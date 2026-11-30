@@ -1,0 +1,281 @@
+---
+title: Cluster Scheduling and Dominant Resource Fairness
+category: Scheduling
+tags:
+  - scheduling
+  - cluster scheduling
+  - dominant resource fairness
+  - mesos
+  - placement
+  - multi-resource fairness
+date: 2026-07-31
+updated: 2026-11-30
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Fair allocation when tasks need several resources at once. Dominant shares, DRF by progressive filling on the DRF paper's example, its four properties against asset fairness and CEEI, what indivisible tasks do to the guarantees, measurements on the Google 2011 cluster trace, placement and preemption, and how Mesos, YARN, Borg and Kubernetes divide the problem.
+sources:
+  - title: "Ghodsi, Zaharia, Hindman, Konwinski, Shenker and Stoica (2011), Dominant Resource Fairness: Fair Allocation of Multiple Resource Types"
+    url: https://www.usenix.org/system/files/conference/nsdi11/nsdi11-ghodsi.pdf
+    type: paper
+  - title: "Hindman et al. (2011), Mesos: A Platform for Fine-Grained Resource Sharing in the Data Center"
+    url: https://www.usenix.org/event/nsdi11/tech/full_papers/Hindman.pdf
+    type: paper
+  - title: "Verma et al. (2015), Large-scale cluster management at Google with Borg"
+    url: https://research.google/pubs/pub43438/
+    type: paper
+  - title: "Reiss and Wilkes, Google cluster data: ClusterData 2011 traces"
+    url: https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md
+    type: dataset
+  - title: "Apache Mesos documentation: roles and weighted DRF"
+    url: https://github.com/apache/mesos/blob/master/docs/roles.md
+    type: documentation
+  - title: "Apache Hadoop YARN: Fair Scheduler and Capacity Scheduler documentation"
+    url: https://github.com/apache/hadoop/tree/trunk/hadoop-yarn-project/hadoop-yarn/hadoop-yarn-site/src/site/markdown
+    type: documentation
+  - title: "Kueue KEP-1714: Fair sharing"
+    url: https://github.com/kubernetes-sigs/kueue/blob/main/keps/1714-fair-sharing/README.md
+    type: documentation
+---
+
+Cluster scheduling allocates the resources of a set of machines among users or frameworks whose tasks each demand a vector of resources (CPU, memory, GPUs, network bandwidth), and places those tasks on machines. Dominant Resource Fairness (DRF) defines a fair allocation of such vectors: it equalizes, across users, each user's largest share of any single resource ([Ghodsi et al., 2011](https://www.usenix.org/system/files/conference/nsdi11/nsdi11-ghodsi.pdf)).
+
+On one processor, fairness divides a single quantity, so a fair share is one fraction per user. In a cluster, one user's tasks may be limited by memory and another's by CPU. "Half the cluster" then has no single meaning, and a fairness rule must say which resource it counts.
+
+DRF measures each user on the resource it uses most, relative to the cluster. The sections below follow from that choice: why it is fair, what it costs in utilization, and where real schedulers depart from it.
+
+## Why one resource is not enough
+
+Take a cluster of 12 CPUs and 12 GB. User A runs tasks of (3 CPU, 1 GB); user B runs tasks of (1 CPU, 3 GB).
+
+A fair-share rule that looks only at CPU treats B as a light user, since each B task takes one CPU. It keeps granting B tasks until B's CPU share matches A's. By then B holds most of the memory, which A also needs.
+
+A rule that looks only at memory makes the mirror-image mistake with A. Any single-resource rule favors the user whose tasks are heavy in the resource the rule ignores.
+
+## Dominant share
+
+A user's **share** of a resource is the fraction of the cluster's capacity of that resource that the user holds. Its **dominant resource** is the one where that fraction is largest, and its **dominant share** is that fraction.
+
+Formally, let the cluster capacity be $C = (C_1, \dots, C_m)$ over $m$ resources and let user $i$ hold $x_i = (x_{i,1}, \dots, x_{i,m})$. Then
+
+$$
+s_{i,r} = \frac{x_{i,r}}{C_r}, \qquad d_i = \max_r \, s_{i,r}.
+$$
+
+In the 12 CPU / 12 GB cluster, one A task gives A shares $(3/12, 1/12)$, so A's dominant resource is CPU and $d_A = 1/4$. One B task gives B shares $(1/12, 3/12)$, so B's dominant resource is memory and $d_B = 1/4$. One task each is balanced under DRF, though A holds three times B's CPU.
+
+DRF assumes **Leontief** demands: a task needs its resources in fixed proportions, so extra memory is of no use to a user that has run out of CPU. Under that assumption the dominant share measures how much of the cluster a user's tasks actually consume.
+
+## DRF by progressive filling
+
+DRF's allocation can be built one task at a time. **Progressive filling** repeats one step: give the next task to the user with the lowest dominant share, provided that task still fits. Dominant shares then rise together until a resource runs out.
+
+Continuing the example, after two A tasks and one B task, $d_A = 6/12 = 1/2$ while $d_B$ is still $1/4$. B is lowest, so B gets the next task, which brings $d_B$ to $1/2$ as well.
+
+DRF is [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|max-min fairness]] applied to dominant shares. It maximizes the smallest dominant share, then the next smallest, and so on, which is the objective fair queueing applies to link bandwidth.
+
+### The DRF paper's example
+
+The DRF paper's running example has a cluster of (9 CPU, 18 GB). User A's tasks need (1 CPU, 4 GB), so A is memory-dominant: each task is $4/18 = 0.222$ of memory. User B's tasks need (3 CPU, 1 GB), so B is CPU-dominant: each task is $3/9 = 0.333$ of CPU.
+
+Progressive filling grants five tasks:
+
+| grant | to | A tasks | A dominant share | B tasks | B dominant share | CPU used | memory used |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | A | 1 | 4/18 = 0.222 | 0 | 0 | 1 of 9 | 4 of 18 |
+| 2 | B | 1 | 0.222 | 1 | 3/9 = 0.333 | 4 | 5 |
+| 3 | A | 2 | 0.444 | 1 | 0.333 | 5 | 9 |
+| 4 | B | 2 | 0.444 | 2 | 0.667 | 8 | 10 |
+| 5 | A | 3 | 0.667 | 2 | 0.667 | 9 | 14 |
+
+After grant 5 the CPU is full, so neither user's next task fits. A holds (3 CPU, 12 GB) and B holds (6 CPU, 2 GB). Their shares of each single resource differ, but both dominant shares are $2/3$.
+
+The same answer comes from treating tasks as divisible. With $x$ tasks for A and $y$ for B, DRF solves
+
+$$
+\max\ x \quad \text{subject to} \quad x + 3y \le 9,\quad 4x + y \le 18,\quad \tfrac{4x}{18} = \tfrac{3y}{9}.
+$$
+
+The equal-share constraint gives $y = 2x/3$, so the CPU constraint binds at $x = 3$, $y = 2$, and 4 GB of memory stay idle.
+
+The figure runs progressive filling on that cluster. Step through the grants, or change the demands and capacity; the run is recomputed and shown at its end.
+
+<DrfFilling preset="paper" />
+
+The figure skips a user whose next task no longer fits and keeps filling for the others, so a run ends only when no task fits at all. Its grant order is tested against a separate exact-arithmetic implementation ([fill_ref.py](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/4-cluster-and-datacenter/drf-lab)).
+
+### Weights
+
+Weighted DRF gives user $i$ a weight $w_i$ and equalizes $d_i / w_i$ instead of $d_i$. A user with weight 2 receives twice the dominant share of a user with weight 1, the role weights play in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|weighted fair queueing]]. The DRF paper also allows a weight per user and resource, $w_{i,r}$, with dominant share $\max_r x_{i,r} / w_{i,r}$.
+
+## Four properties
+
+The DRF paper argues that a cluster allocator should have four properties. Each rules out a specific way a user could be harmed or could game the allocator.
+
+| property | plain meaning |
+| --- | --- |
+| **Sharing incentive** | Every user does at least as well as on a static $1/n$ slice of every resource, so sharing the cluster never hurts. |
+| **Strategy-proofness** | A user cannot get more useful tasks by misreporting its demand vector. |
+| **Envy-freeness** | No user would rather have another user's allocation. |
+| **Pareto efficiency** | No user's allocation can grow without shrinking another's. |
+
+For divisible Leontief demands, DRF has all four. Sharing incentive follows from the filling procedure. Filling raises all dominant shares together, and a user's share of any resource is at most its dominant share. While every dominant share is below $1/n$, every resource is therefore less than full, so the first resource fills only once every user has reached its $1/n$ slice.
+
+The paper compares DRF with two alternatives, which fail different properties.
+
+### Asset fairness
+
+**Asset fairness** equalizes the sum of a user's shares, $\sum_r s_{i,r}$, as if each resource had a fixed price per unit and every user an equal budget. It is strategy-proof and envy-free, but it fails sharing incentive.
+
+Consider a cluster of (24 CPU, 24 GB). User A runs balanced tasks of (2 CPU, 2 GB); user B runs CPU-heavy tasks of (4 CPU, 1 GB). A static half of the cluster, (12 CPU, 12 GB), would let A run 6 tasks.
+
+Each A task adds $2/24 + 2/24 = 0.167$ to A's sum, and each B task adds $4/24 + 1/24 = 0.208$ to B's. B's tasks use little memory, so they count as cheap, and B keeps receiving CPU. Filling ends with 4 tasks each and the CPU full: A runs 4 tasks, fewer than the 6 it would get alone on half the cluster.
+
+With divisible tasks the outcome is the same in kind: A gets about 4.6 tasks. DRF on the same cluster gives A 6 tasks and B 3, both at dominant share $1/2$. The figure below starts in asset fairness; switch its policy to DRF to compare.
+
+<DrfFilling preset="asset" />
+
+### CEEI
+
+**Competitive equilibrium from equal incomes** (CEEI) gives every user the same budget, then sets prices for CPU and memory at which every user buys as many of its own tasks as it can afford and the market clears. For Leontief users it is the allocation that maximizes the product of the users' task counts.
+
+CEEI has sharing incentive, envy-freeness and Pareto efficiency, and it often uses more of the cluster than DRF. On the paper's cluster it gives A $45/11 \approx 4.09$ tasks and B $18/11 \approx 1.64$, using all 9 CPUs and all 18 GB, where DRF left 4 GB idle.
+
+CEEI fails strategy-proofness. A user can shift the equilibrium prices by misstating the shape of its tasks, and on some inputs the shift leaves it with more useful tasks.
+
+| policy | sharing incentive | strategy-proof | envy-free | Pareto efficient |
+| --- | --- | --- | --- | --- |
+| asset fairness | no | yes | yes | yes |
+| CEEI | yes | no | yes | yes |
+| DRF | yes | yes | yes | yes |
+
+## Measured on a real cluster trace
+
+The four properties are theorems about an idealized model. Two experiments check them on real demand vectors from the [Google 2011 cluster trace](https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md), 29 days of one Borg cell of about 12,500 machines.
+
+Both use 8 windows of about 1.4 hours spread across the month, with 121 to 260 users per window. The trace normalizes requests to the largest machine, so CPU and memory are in comparable units.
+
+### Experiment 1: the idealized model
+
+The first experiment pools the cell's capacity, treats tasks as divisible, and gives each user one task shape: the mean (CPU, memory) request of its tasks in the window. Every user has an unbounded backlog, which is the setting of the theorems.
+
+| policy (8 windows) | CPU used | memory used | users below their $1/n$ slice | best misreport gain, all users | same, 4-user cluster |
+| --- | --- | --- | --- | --- | --- |
+| DRF | 100% | 70% (63 to 73%) | 0 | none | none |
+| asset fairness | 100% | 66% (59 to 69%) | 54 (30 to 73) | none | none |
+| CEEI | 100% | 100% (95 to 100%) | 0 | under $10^{-6}$ | +5% median, up to +48% |
+
+- **Asset fairness fails sharing incentive at scale.** In every window, 21% to 29% of users received less than a static $1/n$ slice would give them, and the worst-off user got 80% to 85% of its slice. Under DRF the worst-off user got 1.11 to 1.19 times its slice.
+- **DRF gives up utilization for strategy-proofness.** CPU is the bottleneck in every window. DRF stops when CPU is full and leaves 27% to 37% of memory idle; CEEI shifts tasks toward CPU-light users and uses nearly all of both.
+- **CEEI's manipulability depends on the number of users.** Among the 20 largest users of each full window, no misreport gained more than one part in a million. In a 4-user cluster built from each window's 4 largest users, the best misreport gained 0.8% to 48% in five of the eight windows.
+
+A misreport here scales the user's stated CPU and memory per task by factors from 0.25 to 4. Useful tasks are then counted with the true demand: a user that inflates its memory request receives the extra memory but cannot use it.
+
+### Experiment 2: real tasks on real machines
+
+The second experiment drops the idealizations. It takes a 10% sample of each window's actual tasks, keeping each user's tasks in submission order with their individual requests. It samples real machine shapes from the trace until capacity reaches half the demand on each resource, then places tasks first-fit while progressive filling decides whose task goes next.
+
+Besides DRF and asset fairness, it runs two older policies. **CPU-only fairness** equalizes CPU share alone. **Slot-based** scheduling, modeled on Hadoop's original fair scheduler, cuts each machine into $K$ equal slots and equalizes the number of slots each user holds; a task occupies as many slots as its larger dimension needs.
+
+| policy (40 runs) | CPU used | memory used | dominant-share spread |
+| --- | --- | --- | --- |
+| DRF | 91% (83 to 98%) | 76% (49 to 87%) | 1.01 (1.00 to 1.05) |
+| asset fairness | 91% (83 to 99%) | 77% (48 to 88%) | 1.56 (1.20 to 1.73) |
+| CPU-only fairness | 85% (74 to 99%) | 85% (49 to 95%) | 3.3 (1.0 to 6.3) |
+| slots, 4 per machine | 26% | 20% | 16 |
+| slots, 16 per machine | 57% | 43% | 3.2 |
+| slots, 64 per machine | 72% | 56% | 1.5 |
+
+**Dominant-share spread** is the largest dominant share divided by the smallest, among users whose demand was not fully met. A value of 1 means those users ended equal on their dominant resources.
+
+DRF holds the spread to 1.01 in the median run, even with indivisible tasks and first-fit placement. Under CPU-only fairness, users with memory-heavy tasks reach up to 6 times another user's dominant share.
+
+Slots waste capacity in two ways. A small task still occupies a whole slot, and a task's larger dimension sets its slot count, so part of its other dimension sits idle. Even at 64 slots per machine, CPU utilization stays 19 points below DRF's.
+
+> [!note]- Strategy-proofness with indivisible tasks
+> Experiment 2 also re-ran DRF and asset fairness with each of a run's 5 largest users stating inflated requests: CPU, memory or both multiplied by 1.5 or 2. The user's true tasks were then counted.
+>
+> - Under asset fairness, 0 of 985 misreports increased the user's task count.
+> - Under DRF, 20 of 960 misreports did, by at most 2.2%.
+>
+> The gains come from indivisibility and first-fit placement: a larger stated request changes which tasks fit on which machine, and so the order in which users are blocked. The theorem holds for the divisible model, and the measured violation is small.
+
+> [!note]- How this was measured
+> Code and outputs are in [drf-lab](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/4-cluster-and-datacenter/drf-lab).
+>
+> - **Data:** `sh fetch.sh data` downloads `machine_events` and `task_events` parts 25, 85, 145, 205, 265, 325, 385 and 445 of 500 from `clusterdata-2011-2` (about 24 MB). `prep.py` keeps the first SUBMIT event of each task with positive CPU and memory requests (40,471 to 105,285 tasks per window) and each machine's first capacity (12,555 machines).
+> - **Experiment 1:** `pooled.py`. Capacity is the cell total. CEEI is solved as the Eisenberg-Gale program by golden-section search on the price ratio. Misreports scale the stated CPU and memory by every pair of factors in \{0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4\}.
+> - **Experiment 2:** `placement.py`, 8 windows × 5 seeds. Each seed draws its own 10% task sample and machine order (88 to 527 machines, 59 to 129 users). A user whose next task fits on no machine stops receiving tasks. Slot runs use 4, 8, 16, 32 and 64 slots per machine (8: 42% CPU, spread 6.8; 32: 68% CPU, spread 1.7). Counting users more than one task short of a pooled $1/n$ slice gives 0 in every run for DRF, asset and CPU-only fairness, and a median of 24 users at 4 slots per machine.
+> - **Ranges:** medians, with the minimum and maximum over windows (experiment 1) or runs (experiment 2) in parentheses.
+> - **Machine:** a 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Python 3.13, NumPy 2.5.3), shared with other jobs, using 2 cores. These are simulations and no timing is reported, so the machine affects only run time (20 s and 2.5 min).
+
+## Indivisible tasks
+
+DRF's guarantees are proved for divisible demands. Real tasks are indivisible, and when some tasks are large relative to the cluster, sharing incentive can fail.
+
+Consider a cluster of (37 CPU, 73 GB) with four users whose tasks need (7, 19), (5, 18), (1, 23) and (0, 18). All start at dominant share 0, so ties hand the first three grants to A, B and C. They take 60 GB, and D's 18 GB task no longer fits. D ends with nothing, though a quarter of the cluster would hold one D task.
+
+The shortfall is bounded by task size. Let $\delta_j$ be the dominant share of one of user $j$'s tasks, and consider the moment user $i$ is first blocked:
+
+- Every user $j$ received each task so far while its dominant share was no higher than $i$'s, so $d_j \le d_i + \delta_j$.
+- The resource that blocks $i$ has less than $\delta_i$ of its capacity free, and each user's share of it is at most that user's dominant share.
+
+Summing over users gives
+
+$$
+d_i > \frac{1 - \sum_j \delta_j}{n}.
+$$
+
+In the Google trace a task is a tiny fraction of a cell, so $\sum_j \delta_j$ is close to 0 and DRF behaves like the divisible model. That matches experiment 2, where no user ended more than one task short of its slice. The figure's tests check this bound on 800 random instances.
+
+## From allocation to placement
+
+DRF decides which user receives resources next. A cluster scheduler must also decide which machine runs each task, and those placement goals conflict with each other.
+
+- **Data locality.** A task should run near its input. Delay scheduling (Zaharia et al., EuroSys 2010) waits briefly for a slot on a machine that holds the data instead of taking the first free slot, trading a small relaxation of fairness for most of the locality.
+- **Packing and fragmentation.** Packing tasks tightly raises utilization but leaves irregular gaps that no pending task fits. Multi-resource vectors make this worse: a machine can have free CPU and no free memory.
+- **Spreading.** Replicas of one service should not share a machine, rack or power domain, which works against packing.
+- **Preemption.** When a high-priority task cannot be placed, the scheduler can evict lower-priority tasks. Eviction costs little for stateless batch work that checkpoints and much for tasks with warm state.
+
+Kubernetes, for example, picks preemption victims of the lowest priority first and tries not to violate a workload's PodDisruptionBudget ([Kubernetes documentation](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/scheduling-eviction/pod-priority-preemption.md)).
+
+Many schedulers keep the two problems apart: a fairness policy decides whose turn it is, and a placement policy decides where. [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers and speculation]] add a third concern once tasks are running.
+
+## DRF in production schedulers
+
+| system | what is shared fairly | multi-resource policy |
+| --- | --- | --- |
+| Mesos | roles, then frameworks within a role | weighted DRF by default (`HierarchicalDRF`) |
+| YARN Fair Scheduler | queues and applications | memory only by default; DRF with `schedulingPolicy` set to `drf` |
+| YARN Capacity Scheduler | queues | memory only by default; DRF with `DominantResourceCalculator` |
+| Borg | jobs within priority bands | quota at admission, no continuous DRF |
+| Kubernetes with Kueue | namespaces; Kueue ClusterQueues | ResourceQuota caps; Kueue fair sharing uses a DRF-style share |
+
+**Mesos** separates allocation from placement through resource offers. Its default allocator applies weighted DRF to pick the role furthest below its fair share of its dominant resource and offers it resources; the framework's own scheduler then accepts or declines each offer ([Mesos roles](https://github.com/apache/mesos/blob/master/docs/roles.md), [allocator flag](https://github.com/apache/mesos/blob/master/docs/configuration/master.md)).
+
+**YARN** ships DRF in both of its schedulers, but neither uses it by default: both compare memory alone unless configured otherwise ([Fair Scheduler](https://github.com/apache/hadoop/blob/trunk/hadoop-yarn-project/hadoop-yarn/hadoop-yarn-site/src/site/markdown/FairScheduler.md), [Capacity Scheduler](https://github.com/apache/hadoop/blob/trunk/hadoop-yarn-project/hadoop-yarn/hadoop-yarn-site/src/site/markdown/CapacityScheduler.md)).
+
+**Borg** admits jobs against per-user quota in priority bands (monitoring, production, batch, best effort) and places them by feasibility checking followed by scoring ([Verma et al., 2015](https://research.google/pubs/pub43438/)). It reclaims reserved but unused resources for lower-priority work. The paper reports that splitting production and non-production work into separate cells would need 20% to 30% more machines in the median cell, which is the economic case for sharing a cell.
+
+**Kubernetes** places pods in two phases, filtering out infeasible nodes and scoring the rest ([kube-scheduler](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/scheduling-eviction/kube-scheduler.md)). The core scheduler has no fair-share policy across tenants; ResourceQuota caps what each namespace can request.
+
+[Kueue](https://github.com/kubernetes-sigs/kueue/blob/main/keps/1714-fair-sharing/README.md) adds fair sharing of borrowed quota. For each resource, a ClusterQueue's usage above its nominal quota is divided by the total lendable quota around it; the share value is the maximum over resources, divided by the queue's weight. That is weighted DRF over borrowed resources, used to order admission and to choose preemption victims.
+
+### Where the model breaks down
+
+GPU clusters depart from DRF's model in three ways. GPUs come in whole units, so tasks are lumpy and the indivisibility bound above is loose. Training jobs are gang-scheduled: all of a job's workers start together or none do. Placement depends on interconnect topology, so two free GPUs are not interchangeable.
+
+Schedulers for such clusters add reservation and packing above the fairness layer. Scheduling on the serving side is covered in [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]].
+
+> [!note]- Potentially interesting ideas
+> - Experiment 1 shows DRF leaving 27% to 37% of memory idle when CPU is the bottleneck. A scheduler could run DRF and then offer the idle resource to users who can still use it. How much of CEEI's utilization that recovers on the trace, and which properties survive, was not measured.
+> - The DRF misreport gains in experiment 2 come from first-fit placement. Whether best-fit or a scoring placer like Borg's makes them larger or smaller was not tested.
+
+## Related notes
+
+- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair Queueing, WFQ, and DRR]]
+- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers, Speculation, and Overload]]
+- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload]]
+- [[systems/distributed-systems/load-balancing|Load Balancing]]
+- [[ml/recommender-systems/intro-mapreduce-spark|MapReduce and Spark]]
