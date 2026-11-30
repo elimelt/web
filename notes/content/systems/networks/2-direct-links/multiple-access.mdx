@@ -1,0 +1,424 @@
+---
+title: Multiple Access
+aliases:
+  - networks/2-direct-links/multiple-access
+category: Networks
+tags:
+  - multiplexing
+  - tdm
+  - fdm
+  - aloha
+  - csma
+  - csma-cd
+  - csma-ca
+  - binary-exponential-backoff
+  - ethernet
+  - 802.11
+date: 2024-02-05
+updated: 2026-11-30
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The sharing of one channel by several senders, covering TDM and FDM, pure and slotted ALOHA, CSMA and its persistence rules, CSMA/CD with truncated binary exponential backoff on classic Ethernet, the capture effect, and CSMA/CA in 802.11, with simulations checked against the closed forms, Bianchi's model and 1988 Ethernet measurements.
+sources:
+  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Ethernet"
+    url: https://book.systemsapproach.org/direct/ethernet.html
+    type: textbook
+  - title: "Abramson (1970), The ALOHA System: Another Alternative for Computer Communications"
+    url: https://doi.org/10.1145/1478462.1478502
+    type: paper
+  - title: "Roberts (1975), ALOHA Packet System With and Without Slots and Capture"
+    url: https://doi.org/10.1145/1024916.1024920
+    type: paper
+  - title: "Kleinrock and Tobagi (1975), Packet Switching in Radio Channels: Part I, Carrier Sense Multiple-Access Modes"
+    url: https://doi.org/10.1109/TCOM.1975.1092768
+    type: paper
+  - title: "Metcalfe and Boggs (1976), Ethernet: Distributed Packet Switching for Local Computer Networks"
+    url: https://doi.org/10.1145/360248.360253
+    type: paper
+  - title: "Boggs, Mogul and Kent (1988), Measured Capacity of an Ethernet: Myths and Reality"
+    url: https://doi.org/10.1145/52325.52347
+    type: paper
+  - title: "Aldous (1987), Ultimate Instability of Exponential Back-Off Protocol"
+    url: https://www.stat.berkeley.edu/~aldous/Papers/me28.pdf
+    type: paper
+  - title: "Håstad, Leighton and Rogoff (1996), Analysis of Backoff Protocols for Multiple Access Channels"
+    url: https://doi.org/10.1137/S0097539792233828
+    type: paper
+  - title: "Bianchi (2000), Performance Analysis of the IEEE 802.11 Distributed Coordination Function"
+    url: https://doi.org/10.1109/49.840210
+    type: paper
+  - title: UW CSE 461 Computer Networks
+    url: https://courses.cs.washington.edu/courses/cse461/
+    type: course
+---
+
+A multiple-access protocol, also called a medium access control (MAC) protocol, is the rule by which several stations share one broadcast channel. It decides which station may transmit at each moment, and what happens when two transmit at once and their signals garble each other, an event called a **collision**.
+
+Put plainly, a shared wire or radio band carries one frame at a time. The protocol either keeps two stations from sending at once or recovers when they do.
+
+There are three broad approaches. A fixed partition gives each station its own share of time or frequency. A central controller can schedule who sends. Or stations can transmit on their own and recover from collisions, which is called **random access**. Classic Ethernet is the best-known random-access protocol, and 802.11 (WiFi) uses a close relative.
+
+## Three ways to share a channel
+
+| Approach | How a station gets the channel | Examples | Main cost |
+| --- | --- | --- | --- |
+| Fixed partition | A reserved time slot (TDM) or frequency band (FDM) | Broadcast radio and TV (FDM), GSM (TDM within FDM) | An idle share cannot be used by anyone else |
+| Central scheduling | A controller grants access | Cellular base stations | The controller is a single point of failure |
+| Random access | Transmit, detect collisions, retry later | ALOHA, Ethernet (CSMA/CD), WiFi (CSMA/CA) | Collisions, and idle time while stations contend |
+
+## Fixed partitions: TDM and FDM
+
+**Multiplexing** is sharing one resource among several users. Time and frequency are the two classic dimensions to divide.
+
+In **time division multiplexing (TDM)**, users take turns on a fixed schedule, usually round robin. Each user sends at the full channel rate, but only during its own slot.
+
+In **frequency division multiplexing (FDM)**, each user gets its own frequency band and transmits continuously in it. Each user sends all the time, but at a fraction of the channel rate.
+
+The two combine. GSM (2G cellular) divides its spectrum into 200 kHz carriers and each carrier into eight time slots, so a call occupies one slot on one carrier.
+
+### Why a fixed share wastes capacity on bursty traffic
+
+Data traffic is bursty: a host sends a burst, then nothing for a while. A fixed share cannot lend its idle time to a neighbour with a queue, so frames can wait while part of the channel sits idle.
+
+Queueing theory puts a number on this. Model a channel as an M/M/1 queue: frames arrive at random (a Poisson process) at rate $\lambda$, and the channel serves them at rate $\mu$. The mean time a frame spends waiting and being sent is
+
+$$T = \frac{1}{\mu - \lambda}.$$
+
+Now split the channel into $N$ equal fixed shares, each with $1/N$ of the capacity and $1/N$ of the traffic. Each share is its own M/M/1 queue with rates $\mu/N$ and $\lambda/N$, so
+
+$$T_N = \frac{1}{\mu/N - \lambda/N} = N \cdot T.$$
+
+**Worked example.** A 10 Mb/s channel carries 1,000-byte frames, so it can send $\mu = 1{,}250$ frames per second. Ten hosts offer 500 frames per second in total, a 40% load. Shared, a frame spends $1/(1250 - 500) = 1.3$ ms in the system. Split into ten 1 Mb/s channels, each serves 125 frames per second against 50 arriving, and a frame spends $1/(125 - 50) = 13.3$ ms: ten times as long at the same load.
+
+Fixed shares suit steady streams such as broadcast audio, where each share stays busy. Bursty data is better served when stations share the whole channel on demand.
+
+## Who decides: central or distributed control
+
+Sharing on demand needs a rule for who goes next. Either one party decides, or the stations decide among themselves.
+
+**Centralized** control gives the decision to a privileged scheduler. Its overhead is low, and it can enforce policy such as quality-of-service guarantees. It is also a single point of failure and a bottleneck as the number of stations grows. Cellular networks work this way: the base station schedules every mobile's transmissions.
+
+**Distributed** control leaves coordination to the stations. It needs no setup and survives the failure of any one station. Its cost is contention: stations acting on incomplete information collide, and the time spent recovering grows with load. Ethernet and WiFi work this way.
+
+## Random access: ALOHA
+
+A random-access protocol has no controller. A station with a frame sends it. If the frame collides, the station waits a random time and tries again; the random wait makes it unlikely that the same stations collide twice in a row.
+
+Three quantities describe such a channel:
+
+- **Frame time**: the time to transmit one frame. Time is measured in frame times, and all frames are assumed to be the same length.
+- **Offered load $G$**: the mean number of transmission attempts per frame time, retries included.
+- **Throughput $S$**: the mean number of frames per frame time that get through. $S = 1$ would mean the channel is always busy with useful frames.
+
+### Pure ALOHA
+
+ALOHA was built at the University of Hawaii to link terminals on several islands to a central computer by radio ([Abramson, 1970](https://doi.org/10.1145/1478462.1478502)). Its rule is the simplest possible: send whenever a frame is ready. The receiver acknowledges frames that arrive intact, and a sender that hears no acknowledgment retransmits after a random delay.
+
+A frame is lost if any other frame overlaps it, even partly. A frame sent at time $t$ occupies $[t, t+1)$, so another frame overlaps it if that frame starts anywhere in $(t-1, t+1)$. Every frame therefore has a **vulnerable period** of two frame times.
+
+To count successes, assume that attempts form a Poisson process with rate $G$, the standard model for a large population of stations. The probability that no other attempt falls in a window of two frame times is $e^{-2G}$, so
+
+$$S_{\text{pure}} = G e^{-2G}.$$
+
+Setting the derivative to zero puts the peak at $G = 1/2$, where $S = 1/(2e) \approx 0.184$. At best, pure ALOHA carries useful frames 18.4% of the time.
+
+**Worked example.** On a 10 Mb/s channel at the best load, $G = 0.5$, half a frame is attempted per frame time, and $e^{-1} = 36.8\%$ of attempts survive. So $S = 0.184$, or 1.84 Mb/s of useful traffic. Above $G = 1/2$, extra attempts destroy more frames than they deliver, and throughput falls.
+
+<AlohaTimeline mode="pure" load="0.5" />
+
+### Slotted ALOHA
+
+[Roberts (1975)](https://doi.org/10.1145/1024916.1024920) halved the vulnerable period. Time is divided into slots one frame time long, and stations may start only at a slot boundary. Two frames now collide only if they choose the same slot: a frame that starts in the next slot cannot overlap the current one.
+
+The vulnerable period is one slot, so
+
+$$S_{\text{slotted}} = G e^{-G},$$
+
+which peaks at $G = 1$ with $S = 1/e \approx 0.368$, twice pure ALOHA's maximum. The cost is that every station needs a common clock.
+
+**Worked example.** At $G = 1$, the number of attempts in a slot is Poisson with mean 1. A slot is empty with probability $e^{-1} = 36.8\%$, carries exactly one frame with probability $1 \cdot e^{-1} = 36.8\%$, and holds a collision with the remaining 26.4%. Even at the best load, almost two thirds of the slots are wasted.
+
+<AlohaTimeline mode="slotted" load="1" />
+
+Both closed forms match a separate simulation of the same model ([`sims.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/multiple-access-harness/sims.py)). Over eight loads from 0.1 to 3, with five seeds of 200,000 frame times each, the simulated mean differs from the formula by at most 0.0005.
+
+> [!note]- Deep dive: the Poisson model and why ALOHA is unstable
+> The derivations treat every attempt, new or retried, as an independent point of a Poisson process of rate $G$. This holds approximately when there are many stations, each sending rarely, and retry delays are long and random enough to scramble the timing.
+>
+> The model hides a feedback loop. Suppose new frames arrive at rate $\lambda$ and each backlogged station retries with a fixed probability. A run of collisions grows the backlog, so more stations retry each slot. $G$ rises past the peak, throughput falls, and the backlog grows further. With a fixed retry probability and an unbounded population, slotted ALOHA drifts into this state and stays there.
+>
+> Adapting the retry rate to the backlog fixes this in principle. Stations cannot observe the backlog, which is the problem that [binary exponential backoff](#binary-exponential-backoff) addresses by inferring it from collisions. Backoff has stability limits of its own, covered under [backoff in the long run](#backoff-in-the-long-run).
+
+## Listening first: CSMA
+
+ALOHA stations transmit without checking whether anyone else is sending. **Carrier sense multiple access (CSMA)** adds one rule: a station listens first and does not start while another transmission is audible.
+
+Carrier sense cannot prevent every collision. A signal takes time to travel, so a station that starts just after another may not yet hear it. That window is the one-way **propagation delay**, $D$.
+
+What matters is $D$ relative to the frame time. Define
+
+$$a = \frac{D}{\text{frame time}}.$$
+
+When $a$ is small, a frame becomes audible to every station long before it ends, so most of it is protected. As $a$ approaches 1, CSMA behaves more and more like ALOHA. Carrier sense is reliable on a wire; over radio, a sender cannot hear what its receiver hears, as the note on [[systems/networks/2-direct-links/wireless|wireless]] access explains.
+
+### What to do when the channel is busy
+
+A **persistence** rule says what a station does when it senses a busy channel ([Kleinrock and Tobagi, 1975](https://doi.org/10.1109/TCOM.1975.1092768)):
+
+- **1-persistent**: keep listening, and transmit the moment the channel goes idle.
+- **Non-persistent**: stop listening, wait a random time, and sense again.
+- **$p$-persistent** (slotted channels): when the channel goes idle, transmit with probability $p$; otherwise wait one slot and repeat.
+
+1-persistence wastes no idle time at light load. Under heavy load it causes collisions: every station that queued behind the current frame transmits the instant that frame ends. Non-persistence spreads those stations out, at the cost of idle gaps. With $N$ stations waiting, the best $p$ is about $1/N$, so that on average one of them goes.
+
+Kleinrock and Tobagi derived each rule's throughput under the same Poisson model as ALOHA. Their formulas, checked here by simulation, give these peaks:
+
+| Protocol | Peak $S$, $a = 0.01$ | Peak $S$, $a = 0.1$ |
+| --- | --- | --- |
+| Pure ALOHA | 0.184 | 0.184 |
+| Slotted ALOHA | 0.368 | 0.368 |
+| 1-persistent CSMA | 0.529 | 0.454 |
+| Non-persistent CSMA | 0.815 | 0.515 |
+
+A shorter propagation delay helps non-persistent CSMA most: at $a = 0.01$ it carries useful frames 81.5% of the time.
+
+> [!note]- The CSMA formulas and the simulation check
+> For unslotted CSMA with normalized propagation delay $a$, Kleinrock and Tobagi give
+>
+> $$S_{\text{non-persistent}} = \frac{G e^{-aG}}{G(1+2a) + e^{-aG}},$$
+>
+> $$S_{\text{1-persistent}} = \frac{G\left[1 + G + aG\left(1 + G + \tfrac{aG}{2}\right)\right]e^{-G(1+2a)}}{G(1+2a) - (1 - e^{-aG}) + (1+aG)e^{-G(1+a)}}.$$
+>
+> The simulator in [`sims.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/multiple-access-harness/sims.py) implements the rules directly. Attempts arrive as a Poisson process. An attempt within $a$ of a transmission's start does not yet sense it and transmits too, causing a collision. Frames last one frame time (no collision detection). A 1-persistent station that finds the channel busy transmits when it goes idle.
+>
+> Over five seeds of 100,000 frame times at 20 combinations of rule, $a$ and $G$, the simulated mean differs from the formula by at most 0.0011. The peaks in the table are the formulas' maxima over $G$ in steps of 0.01. Non-persistent CSMA at $a = 0.01$ peaks at $G = 9.4$: most attempts find the channel busy and are deferred, so the offered load can be high without many collisions.
+
+## CSMA/CD: collision detection
+
+Without collision detection, a collided frame occupies the channel for its full length. On a wire, a transmitting station can also listen, compare what it hears with what it sends, and notice a collision within a fraction of the frame. **CSMA with collision detection (CSMA/CD)**, the protocol of classic Ethernet, uses this.
+
+A station that detects a collision stops sending its frame, sends a 32-bit **jam signal** so that every station involved notices, and backs off before retrying ([Peterson and Davie](https://book.systemsapproach.org/direct/ethernet.html)).
+
+### The minimum frame size
+
+Detection takes time. In the worst case, the sender notices a collision only after a full round trip, $2D$:
+
+```mermaid
+sequenceDiagram
+    participant A as Node A
+    participant B as Node B
+
+    Note over A: t = 0, channel sounds idle, A starts sending
+    A->>B: leading edge of A's frame
+    Note over B: just before t = D, channel still sounds idle, B starts sending
+    Note over B: t = D, A's signal arrives, collision at B, B stops
+    B->>A: interference from the collision
+    Note over A: t = 2D, A finally hears the collision
+    Note over A,B: A must still be transmitting at t = 2D, hence the minimum frame length
+```
+
+If A finished its frame before $2D$, it would stop listening and never learn that the frame was destroyed. So every frame must last at least one worst-case round trip.
+
+**Worked example.** Classic 10 Mb/s Ethernet allowed up to four repeaters between any two hosts, for a reach of 2,500 m. The worst-case round trip through that network, repeaters included, was set at 51.2 µs ([Peterson and Davie](https://book.systemsapproach.org/direct/ethernet.html)). At 10 Mb/s, 51.2 µs is 512 bits, so the minimum frame is 512 bits, or 64 bytes. This round-trip budget is the **slot time**.
+
+The slot time is set by the whole collision domain. The better-known cable limits, 500 m for a thick-coaxial segment and 100 m for a twisted-pair link, apply to each piece of cable and do not by themselves set the minimum frame.
+
+> [!note]- Deep dive: the slot time at higher speeds
+> At a higher bit rate, a 512-bit frame lasts less time, so either the network shrinks or the minimum frame grows. 100 Mb/s Ethernet kept 512 bit times and shrank the collision domain. Half-duplex gigabit Ethernet raised the slot time to 4,096 bit times (512 bytes) and padded short frames with *carrier extension* symbols to fill it.
+>
+> Switching made the question moot. A switched link is full duplex: each direction has one sender, so nothing can collide and CSMA/CD is switched off. Ethernet at 10 Gb/s and above defines full-duplex operation only.
+
+## Binary exponential backoff
+
+After a collision, how long should a station wait? If $N$ stations are contending, each could wait a random number of slots chosen from a window of about $N$, giving each a fair chance of being alone. The difficulty is that no station knows $N$.
+
+**Binary exponential backoff (BEB)** infers it from collisions. Each collision suggests the window is too small, so the station doubles it. After the $n$-th collision of a frame, a station picks an integer $k$ uniformly from $\{0, 1, \dots, 2^{\min(n, 10)} - 1\}$ and waits $k$ slot times before trying again.
+
+The IEEE 802.3 parameters for classic Ethernet ([Peterson and Davie](https://book.systemsapproach.org/direct/ethernet.html)):
+
+| Parameter | Value |
+| --- | --- |
+| Slot time | 512 bit times (51.2 µs at 10 Mb/s) |
+| Window after collision $n$ | $\{0, \dots, 2^{\min(n,10)} - 1\}$ slots |
+| Largest window | 1,024 choices, so a wait of up to 1,023 slots (52.4 ms) |
+| Attempt limit | 16; then the frame is discarded and the error reported |
+| Jam signal | 32 bits |
+
+```python
+import random
+
+SLOT = 51.2e-6       # seconds: 512 bit times at 10 Mb/s
+BACKOFF_LIMIT = 10   # the window stops growing after 10 collisions
+ATTEMPT_LIMIT = 16   # give up after 16 attempts
+
+def send(frame):
+    for attempt in range(1, ATTEMPT_LIMIT + 1):
+        if transmit_and_listen(frame):   # True if no collision was detected
+            return True
+        k = random.randrange(2 ** min(attempt, BACKOFF_LIMIT))   # 0 .. 2^n - 1
+        wait(k * SLOT)
+    return False   # excessive collisions: drop the frame
+```
+
+The expected wait after the $n$-th collision is the mean of a uniform choice from $0$ to $2^{\min(n,10)} - 1$ slots:
+
+$$E[W_n] = \frac{2^{\min(n,10)} - 1}{2} \text{ slots}.$$
+
+**Worked example.** After the third collision, $k$ is drawn from $\{0, \dots, 7\}$, so the mean wait is 3.5 slots, or 179 µs. Two stations that collided three times pick the same $k$ with probability $1/8$. After the tenth collision the mean wait is 511.5 slots (26.2 ms), and it stays there for attempts 11 to 16.
+
+### How well it works
+
+[Metcalfe and Boggs (1976)](https://doi.org/10.1145/360248.360253) estimated Ethernet's efficiency with an idealized model. Suppose $Q$ stations always have a frame, and each transmits in a contention slot with probability $1/Q$. A slot then succeeds with probability $A = (1 - 1/Q)^{Q-1}$, which tends to $1/e$ as $Q$ grows.
+
+Each frame of $P$ slot times costs on average $W = (1-A)/A$ wasted slots, so the efficiency is
+
+$$E = \frac{P}{P + W}.$$
+
+For minimum-size frames this model gives efficiency near $1/e$, the source of a claim that circulated for years: "Ethernet saturates at 37%". [Boggs, Mogul and Kent (1988)](https://doi.org/10.1145/52325.52347) tested it on a real 10 Mb/s Ethernet with 24 hosts. With 1,536-byte packets they measured about 97% efficiency. With 64-byte packets they measured about 13,500 packets per second, against a theoretical maximum they gave as about 14,200.
+
+A simulation of real BEB reproduces those measurements. It models $N$ always-busy stations on one collision domain, with the 802.3 parameters above, backoff timers that run in real time, and 1-persistent deferral. It covers two cables. On a short cable, a collision costs the preamble, the jam and a gap (0.375 slot). On the worst-case 2,500 m network, it wastes a full slot.
+
+With 24 stations, over five seeds of 10.24 s of channel time each:
+
+| 24 stations | 1,536-byte frames: efficiency | 64-byte frames: frames per second |
+| --- | --- | --- |
+| Measured, Boggs et al. (1988) | about 97% | about 13,500 |
+| BEB simulation, short cable | 96.5% | 13,435 ± 21 |
+| BEB simulation, worst-case network | 92.8% | 12,099 ± 24 |
+| Metcalfe–Boggs model, short cable | 97.5% | 10,091 |
+| Metcalfe–Boggs model, worst-case network | 92.5% | 5,945 |
+
+For large frames, the model and the simulation agree within a point; contention is a small fraction of a 1,536-byte frame either way. For 64-byte frames, BEB carries 33% more frames than the model on a short cable and twice as many on the long one.
+
+The 64-byte comparison with the measurement is approximate. The simulation's maximum is 14,881 frames per second (672 bits per frame, counting the preamble and the gap), above the 14,200 that Boggs et al. state; in absolute frames per second the two agree within 1%.
+
+BEB outperforms the model because it is unfair, as the next section shows, and its unfairness avoids collisions.
+
+### The capture effect
+
+Take two always-busy stations, A and B. They collide, and each picks a backoff from $\{0, 1\}$. Say A picks 0 and B picks 1. A transmits; B finds the channel busy and defers.
+
+When A's frame ends, A starts its next frame with its collision count back at zero. B, 1-persistent, transmits at the same moment, and they collide again. Now A draws from $\{0, 1\}$ (its first collision for this frame) while B draws from $\{0, 1, 2, 3\}$ (its second). A is more likely to win again, and each loss widens B's window further.
+
+One station **captures** the channel and sends a long run of frames. The other's frame accumulates collisions until it reaches the attempt limit and is discarded. [Ramakrishnan and Yang (1994)](https://doi.org/10.1109/LCN.1994.386597) analyzed this as the *Ethernet capture effect*.
+
+In the simulator, with two stations sending 64-byte frames on a short cable:
+
+- runs of consecutive frames from one station average 2,425 frames (99th percentile 6,496);
+- the losing station discards 5.2 frames per second at the attempt limit.
+
+With 24 stations, runs average 43 frames, and about 91 frames per second (0.7%) are discarded. Over 10 s, the per-station share of frames has a coefficient of variation of 0.19 ± 0.02. Boggs et al. measured a standard deviation of about 20% of the mean with 20 hosts.
+
+While one station holds the channel, the others back off with large windows, so few slots are lost to contention. This is why measured Ethernet efficiency exceeded the 37% prediction. The cost is short-term unfairness and occasional dropped frames.
+
+### Backoff in the long run
+
+The simulations use a fixed set of always-busy stations. With frames arriving at random from an unbounded population, BEB fares worse. [Aldous (1987)](https://www.stat.berkeley.edu/~aldous/Papers/me28.pdf) proved that in that model BEB is unstable at every positive arrival rate: the backlog grows without bound, and the long-run rate of successful transmissions is zero.
+
+With a finite number of stations $N$, [Håstad, Leighton and Rogoff (1996)](https://doi.org/10.1137/S0097539792233828) showed that BEB becomes unstable above a total arrival rate of 1/2 once $N$ is large enough. Backoff with a polynomially growing window, such as quadratic, is stable for any total arrival rate below 1.
+
+Both results are asymptotic. Aldous notes that the system may run for a long time in a quasi-stable state before the instability appears, and Ethernet's attempt limit bounds how long any one frame stays in the backlog.
+
+## CSMA/CA: backoff in 802.11
+
+A radio cannot detect a collision while it transmits: its own signal swamps anything it might hear. 802.11 (WiFi) therefore uses **CSMA with collision avoidance (CSMA/CA)** in its distributed coordination function (DCF). It differs from Ethernet in three ways.
+
+- **Backoff before transmitting.** A station waits a random number of idle slots after each transmission and whenever it finds the channel busy, not only after a collision. Without collision detection, a collision costs a whole frame, so avoiding one is worth an idle slot or two.
+- **Frozen counters.** The backoff counter decreases only during idle slots and pauses while the channel is busy. A station that loses a round keeps its remaining count and goes sooner next time, which limits the capture effect.
+- **Acknowledgments.** The receiver confirms each frame after a short gap. No acknowledgment means a collision or a loss; the sender doubles its contention window and retries.
+
+Parameters for the 802.11a/g OFDM physical layer:
+
+| Parameter | Value |
+| --- | --- |
+| Slot time | 9 µs |
+| SIFS (gap before an acknowledgment) | 16 µs |
+| DIFS (idle time before contending) | SIFS + 2 slots = 34 µs |
+| Contention window | 16 choices at first (CWmin = 15), doubling to 1,024 (CWmax = 1023) |
+| Retry limits | 7 for short frames, 4 for long frames |
+
+CWmin and CWmax are the values the Linux mac80211 stack programs for OFDM channels (CWmin is 31 for 802.11b), and the retry limits are the Linux cfg80211 defaults.
+
+[Bianchi (2000)](https://doi.org/10.1109/49.840210) modeled saturated DCF, where every station always has a frame, with a Markov chain for one station's backoff state. Its key approximation is that every transmission collides with the same probability $p$, whatever the station's history. That gives two equations in two unknowns: $p$, and the probability $\tau$ that a station transmits in a given slot.
+
+A simulation of the protocol, which makes no such approximation, agrees with the model to within 1.5%. The table uses 1,500-byte payloads at 54 Mb/s, acknowledgments at 24 Mb/s and no RTS/CTS. Each simulation row is five seeds of 200,000 transmission rounds.
+
+| Stations | Bianchi model (Mb/s) | Simulation (Mb/s, mean ± sd) | Collision probability, model / simulation |
+| --- | --- | --- | --- |
+| 2 | 31.50 | 31.04 ± 0.03 | 0.105 / 0.110 |
+| 5 | 30.13 | 29.68 ± 0.01 | 0.272 / 0.264 |
+| 10 | 28.30 | 28.08 ± 0.04 | 0.384 / 0.367 |
+| 20 | 26.32 | 26.28 ± 0.03 | 0.481 / 0.459 |
+| 30 | 25.08 | 25.10 ± 0.03 | 0.533 / 0.510 |
+| 50 | 23.40 | 23.54 ± 0.02 | 0.595 / 0.572 |
+
+Throughput falls slowly as stations are added, from 31 Mb/s with two stations to 23.5 Mb/s with fifty. It never approaches the 54 Mb/s physical rate: even a lone station spends time on the preamble, the gaps, the acknowledgment and an average of 7.5 backoff slots per frame.
+
+> [!note]- Deep dive: Bianchi's fixed point
+> With minimum window $W$ (CWmin + 1) and $m$ doublings (here $W = 16$, $m = 6$), the stationary distribution of the backoff chain gives
+>
+> $$\tau = \frac{2(1-2p)}{(1-2p)(W+1) + pW\left(1 - (2p)^m\right)}.$$
+>
+> A transmission collides when any of the other $n - 1$ stations transmits in the same slot:
+>
+> $$p = 1 - (1 - \tau)^{n-1}.$$
+>
+> The two are solved numerically. Let $P_{tr} = 1 - (1-\tau)^n$ be the probability that a slot holds a transmission, and $P_s = n\tau(1-\tau)^{n-1}/P_{tr}$ the probability that it succeeds. The normalized throughput is
+>
+> $$S = \frac{P_s P_{tr}\,E[\text{payload}]}{(1 - P_{tr})\sigma + P_{tr}P_s T_s + P_{tr}(1 - P_s) T_c},$$
+>
+> where $\sigma$ is the slot time, $T_s$ the channel time of a success (data, SIFS, acknowledgment, DIFS) and $T_c$ that of a collision (data, DIFS). For the table, $T_s = 326$ µs, $T_c = 282$ µs, and the payload alone takes 222 µs. The model assumes no retry limit, and so does the simulation.
+>
+> The model's collision probability runs about 0.02 above the simulation's from 10 stations up. One likely cause: the chain decrements every waiting station's counter once per slot, busy or idle, while the simulator follows the standard and freezes counters during a busy period, so its stations transmit slightly less often.
+
+## Ethernet
+
+Classic Ethernet (IEEE 802.3) ran at 10 Mb/s over shared coaxial cable and was widely deployed in the 1980s and 1990s. Its multiple-access scheme is 1-persistent CSMA/CD with truncated binary exponential backoff. Modern Ethernet is built on [[systems/networks/2-direct-links/switching|switches]], which give each host a full-duplex point-to-point link and remove the need for CSMA/CD.
+
+### Ethernet frames
+
+- Source and destination addresses identify the sender and the receiver.
+- A CRC-32 checksum detects errors. The MAC sends no acknowledgments: it retransmits after a collision it detects, but a frame that arrives corrupted is dropped and left to higher layers.
+- An 8-byte preamble (seven bytes of alternating bits and a one-byte start-of-frame delimiter) lets the receiver synchronize.
+- Payloads shorter than 46 bytes are padded so that the frame reaches 64 bytes.
+
+```plaintext
++----------------+
+| Preamble (8B)  |
+|                |
++----------------+
+| Destination    |
+| Address (6B)   |
++----------------+
+| Source Address |
+| (6B)           |
++----------------+
+| Type (2B)      |
++----------------+
+| Data (0-1500B) | --->
+|                | ---> network layer (IP packet)
+|      ...       | --->
++----------------+
+| Padding (0-46B)|
++----------------+
+| Checksum (4B)  |
++----------------+
+```
+
+> [!note]- How the experiments were run
+> - **Code.** [`multiple-access-harness/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/multiple-access-harness): `sims.py` holds the simulators and closed forms. `python3 experiment.py` runs everything and writes `results.json`, in about 4 minutes on two cores; `python3 experiment.py csma` runs one section.
+> - **Machine.** A shared cloud VM (4 vCPU KVM guest, Intel Xeon, Linux 6.18), with other jobs running; it is not the author's own machine. The simulations count events and do not measure time, so the load affects only how long they take. Python 3.13, numpy 2.5.
+> - **Seeds.** Every configuration runs with five seeds. Tables give the mean, with the standard deviation across seeds where it is not negligible.
+> - **ALOHA and CSMA.** Infinite-population Poisson model; 200,000 frame times per ALOHA run and 100,000 per CSMA run.
+> - **Ethernet.** $N$ saturated stations; 10.24 s of 10 Mb/s channel time per run. Frame time includes the 8-byte preamble and 12-byte gap. Two transmissions collide when they start within the vulnerable window (0.005 slot on the short cable, 0.5 slot on the worst-case network). A collision occupies the channel for 0.375 slot (short) or 1.19 slots (worst case), each including the gap. Simplifications: every station hears every collision at the same moment, and there is no jitter in transmission start times.
+> - **802.11.** Saturated DCF executed round by round: the stations whose counters reach zero transmit; an idle slot lasts 9 µs; a busy period lasts $T_s$ or $T_c$; counters freeze while the channel is busy.
+> - **Figure.** The figure runs the same ALOHA model in the browser with a seeded generator. Its tests compare it with the closed forms over several seeds and with a brute-force overlap check.
+
+## Related notes
+
+- [[systems/networks/2-direct-links/wireless|wireless]], for the hidden and exposed terminal problems and RTS/CTS
+- [[systems/networks/2-direct-links/switching|switching]], for why modern Ethernet has no collisions
+- [[systems/networks/2-direct-links/retransmission|retransmission]], for the ARQ that 802.11 uses after a lost acknowledgment
+- [[systems/networks/2-direct-links/framing|framing]]
