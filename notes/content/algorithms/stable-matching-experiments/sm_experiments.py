@@ -6,6 +6,7 @@ Run from this directory:
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py random       # proposals and ranks vs n
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py lattice      # number of stable matchings
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py correlated   # correlated preferences
+    nice -n 10 taskset -c 0,1 python3 sm_experiments.py knuth        # n = 8 check of the mean count
 
 Each part writes results_<part>.json beside this file. Python 3.13 and NumPy;
 nothing is timed, so the numbers do not depend on the machine.
@@ -410,9 +411,32 @@ def correlated():
     return {"rows": rows, "seconds": round(time.time() - t0, 1)}
 
 
+# ---------------------------------------------------------------- Knuth's integral
+
+def knuth():
+    """Mean number of stable matchings for n = 8 from Knuth's integral,
+    E[count] = n! * E[prod_{i != j} (1 - x_i y_j)] with x, y uniform on [0,1]^n,
+    estimated by Monte Carlo; an independent check of the enumeration. The
+    estimator's variance explodes for n >= 16, so only n = 8 is reported."""
+    t0 = time.time()
+    n = 8
+    rng = np.random.default_rng([19, n])
+    vals = []
+    for _ in range(200):
+        x = rng.random((20000, n))
+        y = rng.random((20000, n))
+        L = np.log1p(-x[:, :, None] * y[:, None, :])
+        idx = np.arange(n)
+        L[:, idx, idx] = 0.0
+        vals.append(np.exp(L.sum(axis=(1, 2)) + math.lgamma(n + 1)))
+    v = np.concatenate(vals)
+    return {"n": n, "samples": int(v.size), "mean_count": float(v.mean()),
+            "standard_error": float(v.std(ddof=1) / math.sqrt(v.size)), "seconds": round(time.time() - t0, 1)}
+
+
 if __name__ == "__main__":
     part = sys.argv[1]
-    fn = {"exhaustive": exhaustive, "random": random_prefs, "lattice": lattice, "correlated": correlated}[part]
+    fn = {"exhaustive": exhaustive, "random": random_prefs, "lattice": lattice, "correlated": correlated, "knuth": knuth}[part]
     res = fn()
     res["python"] = sys.version.split()[0]
     res["numpy"] = np.__version__
