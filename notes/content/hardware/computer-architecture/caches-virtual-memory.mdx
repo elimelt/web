@@ -12,12 +12,12 @@ tags:
   - memory-controller
   - memory-hierarchy
 date: 2026-08-01
-updated: 2026-11-30
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: How a load is served from L1 to DRAM, measured on a Granite Rapids cloud VM; the tag, index and offset of a set-associative cache; compulsory, capacity and conflict misses classified on Valgrind traces of a matrix transpose and gzip; an AMAT check against pointer chases; and summaries of MSHRs, TLBs, DRAM row buffers and prefetching with links to their benchmark notes.
+description: How a load is served from L1 to DRAM, measured on a cloud VM; set-associative lookup; compulsory, capacity and conflict misses in a matrix transpose; AMAT checked against pointer chases; and MSHRs, TLBs, DRAM row buffers and prefetching.
 sources:
   - title: What Every Programmer Should Know About Memory (Ulrich Drepper)
     url: https://www.akkadia.org/drepper/cpumemory.pdf
@@ -37,46 +37,31 @@ sources:
   - title: "rocket-chip: NBDcache.scala (MSHR, MSHRFile)"
     url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/NBDcache.scala
     type: source
-  - title: Latency, conflict, AMAT and three-C measurements on a 4-vCPU Granite Rapids KVM guest (caches-experiments)
+  - title: Code and data for this note's measurements (caches-experiments)
     url: https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/caches-experiments
     type: dataset
 ---
 
-The memory system of a processor is the set of structures that serve a load or store: the translation lookaside buffers (TLBs) and page tables that turn a virtual address into a physical one, the caches that hold copies of recently used data, and the DRAM behind them. A load's latency is set by the first level that holds its data.
-
-A program sees one flat array of bytes. The hardware keeps copies of the parts in use in a few small, fast memories close to the core. A load that finds its data in the first cache takes about a nanosecond; one that has to go to DRAM takes over a hundred times longer. The rest of the page is about predicting which of those happens, and why.
+A program sees one flat array of bytes. Behind it, the memory system translates each virtual address to a physical one (TLBs and page tables), keeps copies of the parts in use in small, fast caches near the core, and falls back to DRAM. A load that finds its data in the first cache takes about a nanosecond; one that has to go to DRAM takes over a hundred times longer. This note is about predicting which of those happens, and why.
 
 ## One machine's hierarchy
 
-A **cache** holds copies of memory in fixed-size **blocks**, also called **lines**: 64 bytes on current x86 cores. A **hit** finds the block in the cache; a **miss** has to fetch it from the next level. Levels are numbered outward from the core. L1 is the smallest and fastest; the last-level cache, here L3, is the largest and slowest.
+A **cache** holds copies of memory in fixed-size **blocks**, also called **lines**: 64 bytes on current x86 cores. A **hit** finds the block in the cache; a **miss** fetches it from the next, larger and slower level.
 
-The levels show up clearly in a **pointer chase**. An array's blocks are linked into one random cycle, each holding the address of the next, and the program follows the links. Each load needs the result of the previous one, so loads cannot overlap, and the random order defeats the prefetchers. The time per load is the latency of whichever level holds the array.
+The levels show up in a **pointer chase**. An array's blocks are linked into one random cycle, each holding the address of the next. Each load needs the result of the previous one, so loads cannot overlap, and the random order defeats the prefetchers. The time per load is the latency of whichever level holds the array.
 
 On a 4-vCPU cloud VM with an Intel Xeon reporting family 6, model 173 (Granite Rapids), the chase gives four plateaus:
 
-| Level | Size, as the guest reports it | Working sets on the plateau | Time per dependent load |
+| Level | Size (as reported) | Working sets | ns per load |
 |---|---|---|---|
-| L1 data | 48 KiB, 12-way | 4 to 45 KiB | 1.31 ns |
-| L2 | 2 MiB, 16-way | 64 KiB to 1.4 MiB | 4.2 ns |
-| L3 | 480 MiB, shared | 2 to 11 MiB | 30 to 75 ns, varying by run |
-| DRAM | 15 GB | 16 MiB to 1 GiB | 140 to 200 ns |
+| L1 data | 48 KiB, 12-way | 4 to 45 KiB | 1.31 |
+| L2 | 2 MiB, 16-way | 64 KiB to 1.4 MiB | 4.2 |
+| L3 | 480 MiB, shared | 2 to 11 MiB | 30 to 75 |
+| DRAM | 15 GB | 16 MiB to 1 GiB | 140 to 200 |
 
-Each value is the median of five runs. On the L1 and L2 plateaus every single run was within 12% of its median, and nine in ten within 5%.
+The L3 row is uncertain. The guest reports 480 MiB, but loads approached DRAM latency by 16 MiB: the L3 is shared with other tenants, and between 2 and 11 MiB one run took 35 ns where another took 130 ns.
 
-The L3 row is the uncertain one. The guest reports 480 MiB, but loads already approached DRAM latency at 16 MiB. The L3 is shared with every other tenant on the host's socket, and between 2 and 11 MiB one run took 35 ns where another took 130 ns. The [[systems/operating-systems/benchmarks/tlb|TLB benchmark]] found a similar effective L3 of a few MiB on an Emerald Rapids VM.
-
-> [!note]- Per-run latency in the L3 range (ns per load)
-> | Working set | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
-> |---|---:|---:|---:|---:|---:|
-> | 2 MiB | 25.6 | 44.2 | 44.1 | 10.2 | 36.0 |
-> | 4 MiB | 73.1 | 75.0 | 69.8 | 32.2 | 33.5 |
-> | 8 MiB | 34.9 | 35.1 | 129.3 | 128.3 | 37.2 |
-> | 16 MiB | 184.5 | 97.3 | 115.3 | 106.5 | 161.3 |
-> | 64 MiB | 147.3 | 194.1 | 139.7 | 143.3 | 197.5 |
->
-> Each run is a full sweep over all sizes, so the spread within a row reflects other tenants' load at different times. The fastest DRAM runs, about 140 ns, are close to the 151.6 ns single-chain latency that the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] measured on the Emerald Rapids VM.
-
-The path of a load through these structures, translation included:
+The path of a load, translation included:
 
 ```mermaid
 flowchart LR
@@ -96,25 +81,21 @@ flowchart LR
 
 ## Finding a block: tag, index and offset
 
-A cache cannot search every block on every access, so it limits where each block may live. It is divided into **sets**, and each memory block maps to exactly one set. A set holds a fixed number of blocks, its **ways**. The number of ways is the cache's **associativity**.
-
-- **Direct-mapped** (one way): each block has exactly one possible place.
-- **$A$-way set-associative**: each block may go in any of the $A$ ways of its set.
-- **Fully associative** (one set): any block may go anywhere.
+A cache cannot search every block on every access, so it limits where each block may live. It is divided into **sets**, and each memory block maps to exactly one set. A set holds a fixed number of blocks, its **ways**, and their number is the cache's **associativity**: one way is **direct-mapped**, and a cache with a single set is **fully associative**.
 
 The address itself says where to look. With $B$-byte blocks and $S$ sets, both powers of two, an address splits into three fields:
 
 - **offset**, the low $\log_2 B$ bits: the byte within the block;
 - **index**, the next $\log_2 S$ bits: the set;
-- **tag**, the remaining high bits. The cache stores each block's tag and compares it with all ways of the set in parallel to find which way, if any, holds the block.
+- **tag**, the remaining bits, compared in parallel with the stored tag of every way in the set.
 
 ### Worked example
 
-The L1 measured above holds 48 KiB in 12 ways of 64-byte blocks, so it has $49152 / (12 \times 64) = 64$ sets. An address therefore has 6 offset bits (bits 0 to 5) and 6 index bits (bits 6 to 11); the rest is tag.
+The L1 above holds 48 KiB in 12 ways of 64-byte blocks, so it has $49152 / (12 \times 64) = 64$ sets. An address has 6 offset bits (bits 0 to 5) and 6 index bits (bits 6 to 11); the rest is tag.
 
 Take the address `0x403b628`. Its low 6 bits are 40, the byte within the block. The next 6 bits are 24, the set. The remaining bits, `0x403b`, are the tag that the cache compares with the 12 tags stored in set 24.
 
-Two addresses exactly 4 KiB apart have the same index and differ only in the tag. They compete for the same 12 ways, which the [conflict-miss experiment](#conflict-misses-on-real-hardware) exploits.
+Two addresses exactly 4 KiB apart have the same index and differ only in the tag, so they compete for the same 12 ways, as the [next experiment](#conflict-misses-on-real-hardware) shows.
 
 > [!note]- Why the L1 index fits inside the page offset
 > Offset and index together are bits 0 to 11, exactly the offset within a 4 KiB page. Those bits are the same in the virtual and the physical address, so the L1 can select the set while the TLB is still translating the upper bits, then compare the physical tag. This is called virtually indexed, physically tagged (VIPT) lookup. It works without aliasing only while one way is at most one page, $64 \text{ sets} \times 64 \text{ B} = 4 \text{ KiB}$, so a larger L1 built this way gets more ways rather than more sets: $48 \text{ KiB} = 12 \times 4 \text{ KiB}$.
@@ -124,31 +105,25 @@ Two addresses exactly 4 KiB apart have the same index and differ only in the tag
 A miss can be classified by what would have prevented it. Hill's "three Cs" ([Hill and Smith 1989](https://doi.org/10.1109/12.40842)) are:
 
 - **Compulsory**: the first reference to a block. Even an infinite cache misses.
-- **Capacity**: the program used more distinct blocks since the last use of this one than the cache can hold. A fully associative cache of the same size with LRU replacement misses too.
-- **Conflict**: that fully associative cache would have hit, but too many recently used blocks mapped to the same set and evicted this one.
+- **Capacity**: a fully associative LRU cache of the same size would also miss; the program used too many other blocks since.
+- **Conflict**: that fully associative cache would have hit, but too many recent blocks mapped to the same set.
 
-The classes are found by simulation. Replay an address trace through the real cache shape and, in parallel, through a fully associative LRU cache with the same number of blocks, keeping a record of every block seen. A miss in the real cache is compulsory if the block is new, capacity if the fully associative cache also missed, and conflict otherwise.
-
-Each class has its own remedy. Compulsory misses fall with larger blocks or prefetching; capacity misses with a larger cache or a smaller working set; conflict misses with more ways or a different data layout.
+The classes are found by replaying an address trace through the real cache and, alongside it, a fully associative LRU cache of the same size. Each has its own remedy: larger blocks or prefetching for compulsory misses, a larger cache or smaller working set for capacity misses, more ways or a different layout for conflict misses.
 
 ## Conflict misses on real hardware
 
-Conflict misses can be produced on purpose. Chase pointers around $N$ blocks spaced exactly 4 KiB apart: all of them have the same L1 index, so they share one set of 12 ways.
+Conflict misses can be produced on purpose. Chase pointers around $N$ blocks spaced exactly 4 KiB apart: all have the same L1 index, so they share one set of 12 ways. Median ns per load:
 
-Median ns per load over five runs, for $N$ blocks at four spacings:
+| Blocks $N$ | 4,096 B apart | 4,160 B apart | 131,072 B apart |
+|---:|---:|---:|---:|
+| 2 to 12 | 1.31 | 1.31 | 1.31 |
+| 13 | 4.16 | 1.31 | 4.17 |
+| 17 | 4.19 | 1.31 | 20.8 |
+| 64 | 4.19 | 1.31 | 37.0 |
 
-| Blocks $N$ | 4,096 B apart | 4,160 B apart | 131,072 B apart | 131,136 B apart |
-|---:|---:|---:|---:|---:|
-| 2 to 12 | 1.31 | 1.31 | 1.31 | 1.31 |
-| 13 | 4.16 | 1.31 | 4.17 | 1.31 |
-| 16 | 4.19 | 1.31 | 4.20 | 1.31 |
-| 17 | 4.19 | 1.31 | 20.8 | 1.31 |
-| 24 | 4.19 | 1.32 | 41.1 | 1.31 |
-| 64 | 4.19 | 1.31 | 37.0 | 1.31 |
+With a 4 KiB spacing the load time jumps from the L1 latency to the L2 latency at $N = 13$, one block more than the set's 12 ways. The data is only 13 blocks, 832 bytes, in a 48 KiB cache. Shifted a further 64 bytes, the blocks fall in different sets and stay at L1 speed up to 64.
 
-With a 4 KiB spacing the load time jumps from the L1 latency to the L2 latency at $N = 13$, one block more than the set's 12 ways. The data is only 13 blocks, 832 bytes, in a 48 KiB cache. Shifting each block a further 64 bytes (4,160 B apart) moves each into a different set, and the same chase stays at L1 speed up to 64 blocks.
-
-The L2 shows the same step at its own associativity. Its 2,048 sets of 64 bytes repeat every 128 KiB, so blocks 128 KiB apart share one L2 set as well as one L1 set. That chase leaves the L1 at 13 blocks and the L2 at 17, one more than the L2's 16 ways; from there each load goes to the L3. The medians rise from 21 ns at 17 blocks to 35 to 41 ns from 22 blocks on, except at 32 blocks, where three of the five runs took 85 ns, the same run-to-run variation as in the L3 sweep. Shifted by 64 bytes, the same blocks stay in L1.
+Blocks 128 KiB apart share one L2 set as well as one L1 set, and that chase leaves the L2 at 17 blocks, one more than its 16 ways.
 
 ## Conflict misses in a real program
 
@@ -160,73 +135,34 @@ for (int j = 0; j < n; j++)
     dst[j][i] = src[i][j];
 ```
 
-The inner loop walks down a column of `src`, so consecutive loads are one row apart. When a row is a power of two bytes long, the whole column maps to a few sets.
+The inner loop walks down a column of `src`, so consecutive loads are one row apart. When a row is a power of two bytes long, the column maps to a few sets.
 
-For a $64 \times 64$ array of doubles a row is 512 bytes. Take an 8 KiB, 4-way cache with 64-byte blocks: 32 sets, repeating every 2 KiB. The column's 64 blocks all land in sets 0, 8, 16 and 24, which hold 16 blocks between them.
-
-By the time the loop comes back to row 0 for the next column, row 0's block has been evicted, although the cache as a whole could hold all 64. Padding each row by one element, to 520 bytes, spreads the column over every set.
+For a $64 \times 64$ array of doubles a row is 512 bytes. Take an 8 KiB, 4-way cache with 64-byte blocks: 32 sets, repeating every 2 KiB. The column's 64 blocks all land in sets 0, 8, 16 and 24, which hold 16 blocks between them. By the time the loop comes back to row 0 for the next column, row 0's block has been evicted, although the cache as a whole could hold all 64. Padding each row by one element, to 520 bytes, spreads the column over every set.
 
 <CacheThreeC />
 
-The figure replays the address trace of this loop, recorded from the compiled program with Valgrind. At the default settings, 3,584 of the 4,608 misses are conflict misses. The padded layout has none: its 1,088 misses are 1,040 compulsory and 48 capacity. A fully associative cache also removes them from the unpadded trace, by definition.
+The figure replays this loop's Valgrind trace. At the default settings, 3,584 of the 4,608 misses are conflict misses. The padded layout has none: its 1,088 misses are 1,040 compulsory and 48 capacity.
 
 ### The same effect at this machine's L1
 
-This machine's L1 has 64 sets, so the 512-byte rows of a $64 \times 64$ array spread over 8 sets holding 96 blocks, and that transpose has no conflict misses there. At $256 \times 256$ doubles a row is 2,048 bytes, and a column lands in just 2 of the 64 sets, 24 blocks.
+This machine's L1 has 64 sets, so a $64 \times 64$ transpose has no conflict misses there, and padding makes no difference to its time. At $256 \times 256$ doubles a row is 2,048 bytes, and a column lands in just 2 of the 64 sets, 24 blocks. Simulated on this L1, that kernel has 57,344 conflict misses; with padded rows it has none.
 
-Valgrind traces of the $256 \times 256$ kernel, replayed through a simulated 48 KiB, 12-way LRU cache:
+Timed, the padded $256 \times 256$ transpose takes 0.313 ns per element against 0.847 ns, a factor of 2.7. The extra misses hit in L2, and the out-of-order core overlaps many of them, so the slowdown is smaller than the 4.5x ratio of miss counts. At $1024 \times 1024$ the factor is 7.3.
 
-| Row pitch | Accesses | Misses | Compulsory | Capacity | Conflict |
-|---|---:|---:|---:|---:|---:|
-| 2,048 B (256 doubles) | 131,074 | 73,730 (56.3%) | 16,385 | 1 | 57,344 |
-| 2,112 B (264 doubles) | 131,074 | 16,386 (12.5%) | 16,385 | 1 | 0 |
-
-The padded kernel misses only on the first touch of each block. That is one access in eight, because a 64-byte block holds eight doubles and each double is loaded once and stored once.
-
-Timed on the same machine (median ns per element over five timings, each of about 40 million elements; every timing was within 7% of its median):
-
-| Array (doubles) | Power-of-two pitch | Padded pitch | Ratio |
-|---|---:|---:|---:|
-| $64 \times 64$ | 0.381 (pitch 64) | 0.387 (pitch 65) | 1.0 |
-| $256 \times 256$ | 0.847 (pitch 256) | 0.313 (pitch 257), 0.345 (pitch 264) | 2.7, 2.5 |
-| $1024 \times 1024$ | 6.73 (pitch 1024) | 0.927 (pitch 1032) | 7.3 |
-
-The $64 \times 64$ case confirms the simulation: no conflict misses in this L1, and no difference in time. At $256 \times 256$ the conflict misses cost a factor of 2.7. They are L1 misses that hit in L2, and the out-of-order core overlaps many of them, so the slowdown is smaller than the 4.5x ratio of miss counts. At $1024 \times 1024$ a column's 1,024 blocks all share one L1 set, and each load in a column also touches a different 4 KiB page; which of these, or the L2, accounts for the larger factor was not measured.
-
-### A general-purpose program
-
-A transpose is an extreme case. For gzip compressing 128 KiB of text, 6.5 million data accesses over the whole run, the same simulator gives:
-
-| L1 shape | Miss rate | Compulsory | Capacity | Conflict |
-|---|---:|---:|---:|---:|
-| 8 KiB, 4-way | 23.8% | 0.1% | 22.3% | 1.4% |
-| 32 KiB, direct-mapped | 18.1% | 0.1% | 10.6% | 7.4% |
-| 32 KiB, 8-way | 13.0% | 0.1% | 11.9% | 1.0% |
-| 48 KiB, 12-way | 9.1% | 0.1% | 8.1% | 1.0% |
-
-All percentages are of all accesses. Most of gzip's misses are capacity misses: its working set exceeds every L1 shape here. At 32 KiB, going from direct-mapped to 8-way removes 86% of the conflict misses, and going from 8 to 12 ways (and 48 KiB) changes the conflict rate little.
-
-> [!note]- Checking the simulator
-> The simulator replays virtual addresses. Every shape simulated here takes its index from bits below 12, inside the page offset, so virtual and physical addresses select the same sets.
->
-> The Python simulator ([`sim3c.py`](caches-experiments/sim3c.py)) and the figure's TypeScript model were written separately. They agree exactly on 204 combinations of trace, cache size, associativity, block size and replacement policy (LRU, FIFO and random), which the figure's test checks.
->
-> As a third check, Valgrind's Cachegrind tool simulated the same programs with the same L1 shapes. On the whole gzip run, where both tools counted the same 6,513,483 accesses, the miss counts differ by 0.14% to 0.49%. On the four whole transpose programs, where Cachegrind counted 23 more accesses in start-up code, they differ by at most 0.26%, and by at most one miss for the 8- and 12-way shapes. The remaining gzip difference was not traced; Cachegrind's own count moved by about 400 when only the size of the environment, and so the stack's alignment, changed.
+For contrast, gzip has a 9.1% miss rate on the same simulated L1, mostly capacity misses; at 32 KiB, going from direct-mapped to 8-way removes 86% of its conflict misses.
 
 ## Writes
 
-A store needs two further policies: when the next level sees the new data, and whether a store miss brings the block in.
+A store needs two more policies: when the next level sees the data, and whether a store miss brings the block in.
 
-- **Write-back**: the cache keeps the modified (dirty) block and writes it to the next level only on eviction. **Write-through** forwards every store at once.
-- **Write-allocate**: a store miss first fetches the block, then writes into it. **No-write-allocate** sends the store on and caches nothing.
+- **Write-back** keeps the modified (dirty) block until eviction; **write-through** forwards every store at once.
+- **Write-allocate** fetches the block on a store miss, then writes into it; **no-write-allocate** sends the store on and caches nothing.
 
-Write-back is usually paired with write-allocate, since a block just written is likely to be written again. Rocket's non-blocking L1 data cache works this way for cacheable addresses: its miss handler issues a TileLink `AcquireBlock` for a store miss just as for a load miss ([`NBDcache.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/NBDcache.scala)). The simulator above is write-allocate too, so it treats stores like loads.
-
-Write-allocate costs bandwidth when a program writes data it does not read first: every store miss reads a block that the stores then overwrite. The [[systems/operating-systems/benchmarks/bandwidth|bandwidth benchmark]] measures that extra read and the streaming stores that avoid it.
+Write-back is usually paired with write-allocate, since a block just written is likely to be written again; Rocket's L1 data cache issues the same TileLink `AcquireBlock` for a store miss as for a load miss ([`NBDcache.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/NBDcache.scala)). The cost is bandwidth when a program writes data it never reads: every store miss reads a block that the stores then overwrite, which the [[systems/operating-systems/benchmarks/bandwidth|bandwidth benchmark]] measures.
 
 ## What a miss costs: AMAT
 
-The **average memory access time** (AMAT) turns hit times and miss rates into one expected latency. For one level of cache,
+The **average memory access time** (AMAT) turns hit times and miss rates into one expected latency. For one cache level,
 
 $$\text{AMAT} = t_{\text{hit}} + m \cdot t_{\text{penalty}},$$
 
@@ -236,7 +172,7 @@ $$\text{AMAT} = t_{1} + m_{1}\Big(t_{2} + m_{2}\big(t_{3} + m_{3}\, t_{\text{DRA
 
 ### Worked example
 
-A pointer chase measures the total time of a load served at each level, $T_{L1}$ and $T_{L2}$, not the extra time beyond the level before. With totals, the same model is a weighted average. If a fraction $p$ of loads hit L1 and the rest hit L2,
+A pointer chase measures the total time of a load served at each level, $T_{L1}$ and $T_{L2}$, not the extra time beyond the level before. With totals, the model is a weighted average. If a fraction $p$ of loads hit L1 and the rest hit L2,
 
 $$\text{AMAT} = p \cdot T_{L1} + (1 - p)\, T_{L2} = p \times 1.31 + (1 - p) \times 4.2 \text{ ns}.$$
 
@@ -244,127 +180,64 @@ With $p = 0.9$ that is $1.18 + 0.42 = 1.6$ ns. In the first form, the penalty is
 
 ### Checking it against measurement
 
-AMAT can be tested with a chase whose hit rate is fixed by construction. The cycle visits two kinds of node in random order: hot nodes in blocks that stay in L1, and cold nodes in blocks laid out so that each is evicted from L1 before it comes round again but stays in L2. The fraction $p$ of hot nodes is then the L1 hit rate.
-
-The prediction uses only the two plateau latencies measured by the cold-only and hot-only chases, $T_{L1} = 1.31$ ns and $T_{L2} = 4.19$ ns. Medians of five runs:
-
-| Hot blocks | Cold blocks | L1 hit rate $p$ | Predicted (ns) | Measured (ns) |
-|---:|---:|---:|---:|---:|
-| 256 | 64 | 0.970 | 1.40 | 1.40 |
-| 256 | 256 | 0.889 | 1.63 | 1.63 |
-| 64 | 128 | 0.800 | 1.89 | 1.89 |
-| 64 | 256 | 0.667 | 2.27 | 2.27 |
-| 256 | 1,536 | 0.571 | 2.54 | 2.57 |
-| 64 | 512 | 0.500 | 2.75 | 2.75 |
-| 64 | 1,024 | 0.333 | 3.23 | 3.23 |
-| 64 | 1,536 | 0.250 | 3.47 | 3.71 |
-
-For dependent loads, AMAT predicts the measured time to within 1% at seven of eight mixes. The exception, at $p = 0.25$, had two runs at 3.48 and 3.52 ns, close to the prediction, and three at 3.71 to 3.74 ns; the cause of the slower runs was not found.
+A chase can fix its hit rate by construction: it visits, in random order, hot blocks that stay in L1 and cold blocks that are always evicted from L1 but stay in L2. The fraction $p$ of hot nodes is then the L1 hit rate. Using only the measured plateaus, $T_{L1} = 1.31$ ns and $T_{L2} = 4.19$ ns, the formula predicted the measured time within 1% at seven of eight hit rates between 0.97 and 0.25. The exception was $p = 0.25$: 3.47 ns predicted, 3.71 ns measured.
 
 ### Where AMAT stops working
 
-The model assumes that each miss is served alone and costs a fixed time. Both hold for a pointer chase and fail for most other code.
-
-- **Overlapping misses.** Independent loads can have many misses in flight at once. On an Emerald Rapids VM the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] measured 151.6 ns per access for one pointer chase and 9.8 ns per access for 20 independent chases run together, about 15 misses overlapping.
-- **Prefetching.** A sequential scan of a DRAM-sized array mostly hits, because the hardware prefetcher fetched the blocks before the loads asked for them. Its miss rate depends on the prefetcher, not on the cache shape.
-
-AMAT therefore predicts the latency of dependent loads, as in a linked-list or tree walk. For throughput, the number of misses in flight matters as much as the miss rate.
+The model assumes that each miss is served alone at a fixed cost. That holds for a pointer chase, such as a linked-list or tree walk, and fails for most other code. Independent loads overlap their misses: on an Emerald Rapids VM the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] measured 151.6 ns per access for one chase and 9.8 ns for 20 chases run together. And a sequential scan of a DRAM-sized array mostly hits, because the prefetcher fetched the blocks first.
 
 ## Misses in flight: MSHRs
 
-A **non-blocking** cache keeps serving hits while misses are outstanding. Each outstanding miss occupies a **miss status holding register** (MSHR), which records the block being fetched and the loads and stores waiting for it. Intel calls the L1's MSHRs fill buffers and documents 16 for the Golden Cove core ([optimization manual, section 2.4](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf)).
+A **non-blocking** cache keeps serving hits while misses are outstanding. Each outstanding miss occupies a **miss status holding register** (MSHR), recording the block being fetched and the accesses waiting for it. Intel calls the L1's MSHRs fill buffers and documents 16 for the Golden Cove core ([optimization manual, section 2.4](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf)).
 
-The MSHR count bounds memory-level parallelism. With 16, a core has at most 16 distinct L1 misses in flight, and by Little's law its demand-miss rate is at most 16 divided by the miss latency. The [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] finds that plateau at about 15 misses in flight.
+The MSHR count bounds memory-level parallelism: with 16, by Little's law, the demand-miss rate is at most 16 divided by the miss latency. The MLP benchmark's 151.6 ns and 9.8 ns above put about 15 misses in flight. A second miss to a block already being fetched, a **secondary miss**, takes no new MSHR; it waits on the first one's entry.
 
-A second miss to a block already being fetched, a **secondary miss**, does not take a new MSHR. It waits on the first miss's entry and is served when the block arrives.
+## Address translation
 
-> [!note]- Deep dive: MSHRs in Rocket's non-blocking cache
-> Rocket's `MSHRFile` holds `cfg.nMSHRs` `MSHR` modules, a build-time parameter, and arbitrates their outgoing requests onto the TileLink bus with `TLArbiter.lowestFromSeq`. Each MSHR is a nine-state machine:
+A **TLB** caches recent virtual-to-physical translations so that most accesses skip the page table. On a TLB miss, a hardware **page walker** reads the page table: with x86-64 four-level paging, one dependent load per level, each of which may hit or miss in the data caches.
+
+The [[systems/operating-systems/benchmarks/tlb|TLB benchmark]] separates that cost by chasing the same blocks on 4 KiB, 2 MiB and 1 GiB pages, on an Emerald Rapids VM. A load that missed the 96-entry L1 DTLB but hit the second-level TLB took 2.4 to 2.9 ns longer. Once every load needed a page walk, it took about 14 ns longer while the page tables still fit in the caches, and 50 to 300 ns longer at 1 to 8 GiB, where they did not.
+
+Larger pages cut the cost: a 2 MiB TLB entry covers 512 times the range of a 4 KiB one, which is why the chases above use 2 MiB pages.
+
+> [!note]- Deep dive: MSHRs and the TLB in Rocket
+> Rocket's `MSHRFile` holds `cfg.nMSHRs` MSHRs, a build-time parameter. Each is a nine-state machine, and a new miss is merged into a busy one as a secondary miss only when `sec_rdy` holds:
 >
 > ```scala
-> val s_invalid :: s_wb_req :: s_wb_resp :: s_meta_clear :: s_refill_req :: s_refill_resp :: s_meta_write_req :: s_meta_write_resp :: s_drain_rpq :: Nil = Enum(9)
-> ...
 > val sec_rdy = idx_match &&
 >                 (state.isOneOf(states_before_refill) ||
 >                   (state.isOneOf(s_refill_req, s_refill_resp) &&
 >                     !cmd_requires_second_acquire && !refill_done))
 > ```
 >
-> (from [rocket-chip `NBDcache.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/NBDcache.scala))
+> The tag must match too, and the new request may need no more permission than the one in flight; a store behind a load that acquired the block read-only does not qualify. Merged requests wait in the replay queue `rpq` and are replayed after the refill. A miss to the same set with a different tag waits until that MSHR finishes ([`NBDcache.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/NBDcache.scala)).
 >
-> A new miss whose set index matches a busy MSHR is accepted only if its tag matches too and `sec_rdy` holds: while the MSHR is still writing back the evicted block or waiting for the refill, and only if the new request needs no more permission than the one in flight (`cmd_requires_second_acquire` covers, for example, a store behind a load that acquired the block read-only). The request then waits in the replay queue `rpq` and is replayed after the refill (`s_drain_rpq`). A miss to the same set with a different tag is not accepted until that MSHR finishes.
-
-## Address translation
-
-Every load and store uses a virtual address, which the page table maps to a physical one. A **TLB** caches recent translations so that most accesses skip the page table. On a TLB miss, a hardware **page walker** reads the page table: on x86-64 with four-level paging, one dependent load per level, each of which may hit or miss in the data caches.
-
-The [[systems/operating-systems/benchmarks/tlb|TLB benchmark]] separates that cost with a pointer chase over the same blocks backed by 4 KiB, 2 MiB and 1 GiB pages, on an Emerald Rapids VM:
-
-- A load that missed the 96-entry L1 DTLB but hit the second-level TLB took 2.4 to 2.9 ns longer.
-- Once every load needed a page walk, past about 2,048 pages of 4 KiB, a load took about 14 ns longer than with 2 MiB pages while the page tables still fit in the caches.
-- At 1 to 8 GiB, where they no longer fit, the walk added 50 to 300 ns.
-
-Larger pages cut the cost by covering more memory per TLB entry: a 2 MiB page covers 512 times the range of a 4 KiB page. The chases above use 2 MiB pages for that reason.
-
-> [!note]- Deep dive: Rocket's TLB
-> Rocket's L1 `TLB` keeps three kinds of entry: a set-associative array for 4 KiB pages, a small fully associative array for superpages, and, when physical memory protection is finer than a page, one special entry for those mappings:
->
-> ```scala
-> val sectored_entries = Reg(Vec(cfg.nSets, Vec(cfg.nWays / cfg.nSectors, new TLBEntry(cfg.nSectors, false, false))))
-> val superpage_entries = Reg(Vec(cfg.nSuperpageEntries, new TLBEntry(1, true, true)))
-> val special_entry = (!pageGranularityPMPs).option(Reg(new TLBEntry(1, true, false)))
-> val s_ready :: s_request :: s_wait :: s_wait_invalidate :: Nil = Enum(4)
-> ```
->
-> (from [rocket-chip `TLB.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/TLB.scala))
->
-> A sectored entry stores one tag for `nSectors` (4 by default) adjacent pages, so neighbouring translations share tag storage.
->
-> On a miss the TLB reports `io.resp.miss`, moves from `s_ready` to `s_request` and sends the virtual page number to the page-table walker, then waits in `s_wait` for the refill. It accepts no new request until it is back in `s_ready` (`io.req.ready := state === s_ready`), and the requester replays the access. An `SFENCE.VMA` that arrives during a refill moves it to `s_wait_invalidate`, so the translation that returns is discarded rather than installed after the fence.
->
-> Superpages make it possible for two entries to match one address, which a comment in the source calls a software bug. The TLB cannot return a mix of two translations, so `multipleHits` invalidates every entry and reports a miss.
+> Rocket's L1 `TLB` keeps a set-associative array for 4 KiB pages, whose sectored entries share one tag among 4 adjacent pages, and a small fully associative array for superpages ([`TLB.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/rocket/TLB.scala)). On a miss it reports `io.resp.miss`, sends the virtual page number to the page-table walker and accepts no new request until the refill is done (`io.req.ready := state === s_ready`); the requester replays the access. An `SFENCE.VMA` during a refill discards the returning translation. If a superpage and a regular entry both match, `multipleHits` invalidates every entry and reports a miss.
 
 ## DRAM: rows and the row buffer
 
-A DRAM chip stores bits as charge in an array of rows. To read, the chip **activates** a row, copying it into its sense amplifiers, which serve as a **row buffer**, and then reads a **column** from that buffer. Before a different row can be activated, the open one must be **precharged** (closed).
+A DRAM chip stores bits as charge in an array of rows. To read, it **activates** a row, copying it into the sense amplifiers that serve as a **row buffer**, then reads a **column** from that buffer. Before another row can be activated, the open one must be **precharged** (closed).
 
-A DRAM access therefore has two possible costs:
+So a **row hit**, to the open row, needs only the column access, while a **row miss** needs a precharge, an activate and then the column access. The three steps take similar times. For a JEDEC DDR4-3200AA part, CL, tRCD and tRP are each 22 cycles of the 1.6 GHz clock, 13.75 ns, so a row miss spends about three times as long in the DRAM as a row hit.
 
-- a **row hit**, to the row that is already open, needs only the column access;
-- a **row miss** needs a precharge, an activate and then the column access.
-
-The three steps take similar times. For a JEDEC DDR4-3200AA part, CL, tRCD and tRP are each 22 cycles of the 1.6 GHz clock, 13.75 ns, so a row miss spends about three times as long in the DRAM as a row hit. A row is typically 1 KiB per x8 chip, 8 KiB across the eight chips of a 64-bit rank ([Drepper, section 2.2](https://www.akkadia.org/drepper/cpumemory.pdf)).
-
-The 140 to 200 ns measured above is far more than those 41 ns. It also includes the miss path through L1, L2 and L3, the on-chip interconnect, the memory controller's queue and, on a VM, other tenants' traffic. Memory controllers reorder pending requests to serve row hits first, but a pointer chase gives them one request at a time and nothing to reorder.
+The 140 to 200 ns measured above is far more than those 41 ns: it also includes the miss path through the caches, the interconnect, the memory controller's queue and other tenants' traffic. Controllers reorder pending requests to serve row hits first, but a pointer chase gives them nothing to reorder.
 
 ## Prefetching
 
-A **hardware prefetcher** watches the stream of misses for patterns, such as consecutive blocks or a constant stride, and fetches blocks before they are requested. It cannot help a pointer chase, because the next address is unknown until the current load returns.
+A **hardware prefetcher** watches the misses for patterns, such as a constant stride, and fetches blocks before they are requested. It cannot help a pointer chase, because the next address is unknown until the current load returns.
 
-A **software prefetch** is an instruction (`__builtin_prefetch` in GCC) that requests a block without waiting for it. It helps when the program can compute an address several iterations ahead that the hardware cannot predict, such as `a[idx[i]]`. On the Emerald Rapids VM the [[systems/operating-systems/benchmarks/prefetch|prefetch benchmark]] measured speedups of 1.07x to 3.7x on such a gather, growing with the work done per element.
+A **software prefetch** (`__builtin_prefetch` in GCC) requests a block without waiting for it. It helps when the program knows an address ahead that the hardware cannot predict, such as `a[idx[i]]`. On the Emerald Rapids VM the [[systems/operating-systems/benchmarks/prefetch|prefetch benchmark]] measured speedups of 1.07x to 3.7x on such a gather, growing with the work done per element.
 
-Prefetching does not add memory parallelism. A prefetch that misses L1 occupies a fill buffer like a demand miss, so it changes when requests are issued, not how many can be outstanding.
+Prefetching does not add memory parallelism: a prefetch that misses L1 occupies a fill buffer like a demand miss, so it changes when requests are issued, not how many can be outstanding.
 
 > [!note]- How this was measured
-> - **Machine.** A shared 4-vCPU KVM guest on an Intel Xeon reporting family 6, model 173 (Granite Rapids), stepping 1. Per core, from `/sys/devices/system/cpu/cpu2/cache`: L1d 48 KiB, 12-way, 64 sets; L2 2 MiB, 16-way, 2,048 sets; 64-byte lines. L3 480 MiB, 16-way, shared. 15 GB of memory, Linux 6.18.44, transparent huge pages in `madvise` mode, gcc 13.3 with `-O2`, Valgrind 3.22.0, gzip 1.12. This is a cloud sandbox, not the author's machine, and other jobs ran on the other cores throughout.
-> - **Latency runs.** [`cache_chase.c`](caches-experiments/cache_chase.c), restricted to cores 2 and 3 for the working-set sweep and pinned to core 2 for the rest, while no other timing job held the machine's benchmark lock. Every node is one 64-byte block whose first word points to the next block of one random cycle (Sattolo's algorithm), in a 2 MiB-aligned buffer advised with `MADV_HUGEPAGE`; `AnonHugePages` confirmed 2 MiB backing in every run. Each point warms up with one pass and then times 20 million dependent loads (4 million above 64 MiB, and at least two visits per block). Five runs, each a full sweep; tables give medians and ranges.
->   - `./cache_chase ws 5`: 37 working sets from 4 KiB to 1 GiB in steps of $\sqrt 2$.
->   - `./cache_chase stride 5`: $N = 2$ to 64 blocks at spacings of 4,096, 4,160, 131,072 and 131,136 bytes.
->   - `./cache_chase amat 5`: the hot and cold mix. Hot nodes are the 8 words of $H = 64$ or 256 blocks at L1 sets 0 to 31, at most 8 per set. Cold nodes are $K$ blocks, one per 4 KiB page, at L1 sets 32 to 35 and spread over 128 L2 sets; with $K \ge 64$ they overflow those 48 L1 ways but fit in the L2. Hot and cold blocks share no L1 or L2 set.
-> - **Transpose timing.** [`transpose_bench.c`](caches-experiments/transpose_bench.c), the kernel of [`transpose.c`](caches-experiments/transpose.c), about 40 million elements per timing, one warm-up and five timed repetitions per shape, on core 2.
-> - **Traces.** `valgrind --tool=lackey --trace-mem=yes` on `transpose.c` (cut to the kernel by two reads of a marker variable) and on `gzip -6 -c` over the first 128 KiB of the `systems/operating-systems/benchmarks` notes' Markdown as of commit a98b381. The figure's traces are committed as [`lackey-transpose-64-p64.txt.gz`](caches-experiments/lackey-transpose-64-p64.txt.gz) and [`lackey-transpose-64-p65.txt.gz`](caches-experiments/lackey-transpose-64-p65.txt.gz) and encoded for the page by [`encode_trace.py`](caches-experiments/encode_trace.py). The miss tables come from [`sim3c.py`](caches-experiments/sim3c.py), and [`results.json`](caches-experiments/results.json) holds every measured and simulated number on the page. [`run.sh`](caches-experiments/run.sh) repeats everything.
-
-> [!note]- Potentially interesting ideas
-> - **The L1's replacement policy.** The 4 KiB-stride chase goes straight from the L1 to the L2 latency at 13 blocks, as LRU would for a cyclic pattern; random replacement would keep some hits. A non-cyclic pattern could tell true LRU from the tree pseudo-LRU and adaptive policies reported for other Intel cores.
-> - **The guest's share of the L3.** Latencies from 2 to 11 MiB varied by a factor of four between runs. Many interleaved repetitions, alongside a probe of the other tenants' load, could tell whether the guest's L3 capacity is partitioned or only contended.
+> A shared 4-vCPU KVM guest on an Intel Xeon reporting family 6, model 173 (Granite Rapids), with L1d and L2 shapes from sysfs; Linux 6.18.44, gcc 13.3 `-O2`, Valgrind 3.22.0. This is a cloud sandbox, not the author's machine, and other jobs ran on the other cores throughout.
+>
+> Latencies come from [`cache_chase.c`](caches-experiments/cache_chase.c), pinned to one core, on 2 MiB pages: one 64-byte block per node in a random cycle, 20 million dependent loads per point, medians of five runs. The transpose was timed with [`transpose_bench.c`](caches-experiments/transpose_bench.c) (medians of five). Miss classes come from Valgrind Lackey traces replayed by [`sim3c.py`](caches-experiments/sim3c.py), which agrees with Cachegrind within 0.5% and exactly with the figure's model on 204 configurations. [`results.json`](caches-experiments/results.json) holds every number on the page, and [`run.sh`](caches-experiments/run.sh) repeats everything.
 
 ## Related notes
 
 - [[systems/operating-systems/benchmarks/README|measuring real DRAM latency]]
-- [[systems/operating-systems/benchmarks/mlp|memory-level parallelism]]
-- [[systems/operating-systems/benchmarks/tlb|TLB and page walk benchmarks]]
-- [[systems/operating-systems/benchmarks/prefetch|software prefetching benchmarks]]
-- [[systems/operating-systems/benchmarks/bandwidth|memory bandwidth benchmarks]]
 - [[systems/operating-systems/lecture-notes/paging|virtual memory and paging]]
 - [[systems/operating-systems/lecture-notes/tlb|TLB (lecture notes)]]
 - [[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessors, cache coherence, and memory consistency]]
