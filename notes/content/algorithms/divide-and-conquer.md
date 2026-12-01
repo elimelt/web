@@ -7,7 +7,7 @@ tags:
   - recursive algorithms
   - computational-geometry
 date: 2024-04-24
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -70,7 +70,7 @@ flowchart TD
 
 Halving continues for $\log_2 n$ levels before subproblems reach constant size, and each level sums to $n$, giving the $O(n \log n)$ total.
 
-The iterative brute force algorithm incurs no recursive-call overhead and can be faster on small inputs, so an implementation may stop the recursion at a cutoff size and solve the remaining subproblems by brute force. Quick sort with random splitters is implemented this way.
+The iterative brute force algorithm incurs no recursive-call overhead and can be faster on small inputs, so an implementation may stop the recursion at a cutoff size and solve the remaining subproblems by brute force. For example, `std::sort` in libstdc++ stops partitioning subarrays of 16 or fewer elements and finishes them with one insertion sort pass ([`stl_algo.h`](https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/bits/stl_algo.h)).
 
 ## Finding the Root of a Function
 
@@ -102,19 +102,23 @@ $$
 T(n) = T\left(\frac{n}{2}\right) + O(1) = O(\log n) = O\left(\log \frac{b - a}{\epsilon}\right)
 $$
 
+For $f(x) = x^2 - 2$ on $[1, 2]$ with $\epsilon = 10^{-6}$, the naive approach checks up to $10^6$ intervals. Bisection evaluates $f$ 20 times, since $2^{20} > 10^6$, and returns $1.4142132$, within $4 \times 10^{-7}$ of $\sqrt{2}$.
+
 ### Correctness
 
-$P(n)$: for all $a < b$ with $f(a) \le 0$, $f(b) \ge 0$, and $\frac{b - a}{\epsilon} = n$, `bisection` returns a value $c$ such that $\exists r$ with $f(r) = 0$ and $|r - c| \le \epsilon$.
+$P(k)$: for all $a < b$ with $f(a) \le 0$, $f(b) \ge 0$, and $b - a < 2^k \epsilon$, `bisection` returns a value $c$ such that $\exists r$ with $f(r) = 0$ and $|r - c| \le \epsilon$.
 
-**Base case** $P(1)$: by the intermediate value theorem, $\exists r \in [a, b]$ with $f(r) = 0$. We output $a$, and $|a - r| \le |b - a| \le \epsilon$.
+Every input satisfies $b - a < 2^k \epsilon$ for some integer $k \ge 0$, so proving $P(k)$ for all $k$ proves correctness. Inducting on $k$ instead of on $\frac{b - a}{\epsilon}$ covers ratios that are not powers of 2.
 
-**Inductive hypothesis**: assume $P(n)$.
+**Base case** $P(0)$: $b - a < \epsilon$, so `bisection` returns $a$. By the intermediate value theorem, $\exists r \in [a, b]$ with $f(r) = 0$, and $|a - r| \le b - a < \epsilon$.
 
-**Inductive step** $P(2n)$: given arbitrary $a < b$ with $\frac{b - a}{\epsilon} = 2n$, $f(a) \le 0$, and $f(b) \ge 0$, let $m = \frac{a + b}{2}$.
+**Inductive hypothesis**: assume $P(k)$.
 
-Case 1: $f(m) \ge 0$. Then $a, m$ satisfy the premises of $P(n)$, since $\frac{m - a}{\epsilon} = n$, $f(a) \le 0$, and $f(m) \ge 0$.
+**Inductive step** $P(k + 1)$: take arbitrary $a < b$ with $b - a < 2^{k+1} \epsilon$, $f(a) \le 0$, and $f(b) \ge 0$. If $b - a < \epsilon$, the base case applies. Otherwise let $m = \frac{a + b}{2}$; each half has length $\frac{b - a}{2} < 2^k \epsilon$.
 
-Case 2: $f(m) < 0$. Then $m, b$ satisfy the premises of $P(n)$ by the same reasoning.
+Case 1: $f(m) \ge 0$. The call recurses on $a, m$, which satisfy the premises of $P(k)$, since $f(a) \le 0$ and $f(m) \ge 0$.
+
+Case 2: $f(m) < 0$. The call recurses on $m, b$, which satisfy the premises of $P(k)$, since $f(m) < 0$ and $f(b) \ge 0$.
 
 Either way the recursive call returns a valid answer by the inductive hypothesis. $\blacksquare$
 
@@ -122,11 +126,11 @@ Either way the recursive call returns a valid answer by the inductive hypothesis
 
 Given $n$ points in the plane, find the pair with the smallest Euclidean distance between them. Checking every pair takes $O(n^2)$ time. A packing argument in the plane eliminates all but $O(n)$ of the comparisons between the two halves at each level of the recursion.
 
-### 1 Dimensional Version
+### One-Dimensional Version
 
 Given $n$ points on the real line, sort them and compare each consecutive pair. The closest pair must be consecutive in sorted order.
 
-### 2 Dimensional Version
+### Two-Dimensional Version
 
 - *Divide*: draw a vertical line $L$ with $\approx \frac{n}{2}$ points on each side.
 - *Conquer*: find the closest pair on each side recursively.
