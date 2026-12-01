@@ -36,10 +36,6 @@ flowchart TD
     P -->|miss| E[CDN edge location]
     E -->|miss| O[Origin server]
 
-    style B fill:#e8f5e9
-    style P fill:#e3f2fd
-    style E fill:#e3f2fd
-    style O fill:#f9d0d0
 ```
 
 Each layer serves the requests it can satisfy from its cache and forwards only misses to the next layer.
