@@ -13,28 +13,42 @@ tags:
   - page-faults
   - context-switch
 date: 2024-02-16
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How the TLB caches virtual-to-physical translations, hardware and software miss handling, the reason context switches flush it, and the mechanisms page tables support, namely shared libraries, memory-mapped files and soft faults.
+description: How the TLB caches address translations, how misses, shootdowns and context switches are handled, and the mechanisms page tables support, namely shared libraries, memory-mapped files and soft faults.
 sources:
   - title: Operating systems course lecture notes
     type: lecture
+  - title: Intel SDM, Volume 3A, section 4.10
+    url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
+    type: documentation
+  - title: "Black et al. (1989), Translation Lookaside Buffer Consistency: A Software Approach"
+    url: https://doi.org/10.1145/68182.68193
+    type: paper
+  - title: "Babaoglu and Joy (1981), Converting a Swap-Based System to Do Paging in an Architecture Lacking Page-Referenced Bits"
+    url: https://doi.org/10.1145/800216.806595
+    type: paper
+  - title: Linux mmap(2) manual page
+    url: https://man7.org/linux/man-pages/man2/mmap.2.html
+    type: documentation
 ---
 
-The translation lookaside buffer (TLB) is a small hardware cache of page table entries, which map virtual page numbers to physical page numbers. Under paging without a TLB, every memory access requires an additional access to read the page table entry. With a TLB, most accesses are translated without reading the page table.
+The translation lookaside buffer (TLB) is a small hardware cache of page table entries, which map virtual page numbers to physical page numbers. Without a TLB, every memory access under paging first reads the page table, one access per level (four on x86-64). With a TLB, most accesses are translated without reading the page table.
 
-## Mapping
+## Associativity
 
 The TLB admits the same associativity options as other caches:
 
 - **Direct mapped**: each virtual page number can occupy exactly one TLB slot. This organization is the simplest and has the fastest lookup, and it has the most conflict misses.
-- **Fully associative**: a translation can occupy any slot, and the hardware searches every slot in parallel on each access. This organization is the most flexible and the most difficult to build with many entries.
+- **Fully associative**: a translation can occupy any slot, and the hardware compares every slot in parallel on each access. This organization is the most flexible and, because each slot needs its own comparator, the most difficult to build with many entries.
 - **N-way set associative**: an intermediate design. The TLB is divided into sets, and a translation can occupy any slot within its set.
 
 TLBs hold fewer entries than data caches, and each miss requires a page table walk, so TLBs are commonly built fully associative or with high set associativity.
+
+The reach of a TLB, the memory it translates without a miss, is its entry count times the page size. The 96-entry first-level data TLB of an Intel Golden Cove core reaches 384 KiB of 4 KiB pages; a 2 MiB page needs one entry in place of 512.
 
 ## Managing the TLB
 
@@ -42,8 +56,8 @@ The TLB satisfies almost all address translations, and the page table is consult
 
 A TLB miss is handled either in hardware or in software:
 
-- Hardware, via the MMU, as on x86. A hardware register holds the location of the page table in memory, and the MMU walks the table itself. The OS maintains the page table, and it must keep it in the hardware-defined format.
-- Software, by the OS, with a software-loaded TLB. A TLB miss traps to the OS like a page fault. The OS finds the page table entry, loads it into the TLB, and restarts the instruction that missed. The handler runs on every miss and must therefore have low latency, so the CPU's ISA includes special instructions for loading TLB entries.
+- Hardware, via the MMU, as on x86 and ARM. A hardware register (CR3 on x86) holds the location of the page table in memory, and the MMU walks the table itself. The OS maintains the page table, and it must keep it in the hardware-defined format.
+- Software, by the OS, with a software-loaded TLB, as on MIPS. A TLB miss traps to the OS like a page fault. The OS finds the page table entry, loads it into the TLB, and restarts the instruction that missed. The handler runs on every miss and must therefore have low latency, so the ISA includes instructions for writing TLB entries (`tlbwr` on MIPS).
 
 ```mermaid
 flowchart TD
@@ -60,31 +74,36 @@ flowchart TD
 ```
 
 > [!tip] Measured cost
-> On x86-64 a miss requires a page walk of up to four dependent memory loads. The [[systems/operating-systems/benchmarks/tlb|TLB benchmarks]] measure roughly 7 ns of additional latency per access when every access touches a new page.
+> On x86-64 a full page walk reads one entry per level, four with 48-bit addresses, but caches in the page walker hold upper-level entries, so most walks read fewer. On an Emerald Rapids virtual machine the [[systems/operating-systems/benchmarks/tlb|TLB benchmarks]] measured 2.4 to 2.9 ns added by a second-level TLB hit, about 14 ns added by a page walk while the page tables fit in the data caches, and 50 to 300 ns at 1 to 8 GiB, where they do not.
+
+### Invalidation and shootdowns
+
+The hardware does not keep the TLB consistent with the page table. When the OS removes a mapping or reduces its permissions, it invalidates the cached translation (`invlpg` on x86). Other CPUs running the address space may hold it too, and one CPU cannot invalidate another's TLB, so the OS interrupts each and waits until it has, a TLB shootdown ([Black et al. 1989](https://doi.org/10.1145/68182.68193)).
 
 ### Context switching
 
-The OS must keep the TLB consistent with the page table, so when the page table changes it invalidates the affected TLB entries. When a process is switched in, the OS must invalidate or flush the entire TLB, and the misses that follow account for a large part of context switch overhead. Including a process identifier in each TLB entry and in the lookup avoids the flush, since entries of different processes can then reside in the TLB at the same time.
+On x86 without process identifiers, loading CR3 to switch page tables flushes every TLB entry not marked global, a flag the kernel sets on its own mappings ([Intel SDM 4.10.4](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)). The misses that follow add to context switch cost. Tagging each entry with an address-space identifier (ASID on MIPS and ARM, PCID on x86) avoids the flush, since entries of different processes can then reside in the TLB at the same time.
 
 ## Functionality built on page tables
 
-- **Memory protection**: each PTE carries protection bits specifying access rights for the page, so violations are detected in hardware, at much lower overhead than detection in software.
+- **Memory protection**: each PTE carries protection bits specifying access rights for the page, and the TLB caches them with the translation, so violations are detected in hardware, at much lower overhead than detection in software.
 - **Shared memory**: multiple processes can map the same physical page. Shared libraries and shared memory use this, and copy-on-write builds on it.
 
 ### Loading shared libraries
 
-The OS loads a shared library once and maps the same physical pages into the address space of every process that uses it, transparently to the user. The library need not occupy the same virtual address in every process, but the OS attempts to place it there, and each library typically has a preferred virtual address, which simplifies loading. Once many libraries are loaded, the preferred addresses may not all be available, so libraries must be dynamically relocatable.
+The OS loads a shared library once and maps the same physical pages into every process that uses it. The library need not occupy the same virtual address in every process, but its code pages can be shared only if no process patches them. Linux libraries are position-independent code, which reaches process-specific addresses through a per-process global offset table ([GCC manual](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)). A Windows DLL loaded away from its preferred address is relocated; Windows relocates it once and reuses that address in other processes, so the patched pages are shared ([Chen 2016](https://devblogs.microsoft.com/oldnewthing/20160413-00/?p=93301)).
 
 ### Memory-mapped files
 
-A memory-mapped file is mapped into a process's address space, and the process accesses it with loads and stores in place of read and write calls. A store to a mapped address becomes a write to the file. Depending on the OS and the caching policy (write-through or write-back), the file is updated immediately or later. Many applications use memory mapping because it is an efficient method of reading and writing files.
+A process accesses a memory-mapped file with loads and stores in place of read and write calls. In a shared mapping (`MAP_SHARED`), a store modifies the file's page in the page cache, visible to other processes mapping it, and the OS writes it to disk later or on `msync` ([mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html)). In a private mapping (`MAP_PRIVATE`), a store makes a copy-on-write copy and the file does not change. Mapping avoids a system call and a copy per access, at the cost of a page fault on first touch and a TLB shootdown on unmap.
 
 #### Soft page faults
 
-A soft fault is a fault on a page that is actually in memory, with the PTE deliberately marked invalid. Resolving one has low overhead because it involves no disk I/O. Soft faults serve any mechanism that requires the OS to be notified when a page is referenced, such as a debugger watchpoint. Windows uses soft faults in its page replacement strategy; see [[systems/operating-systems/lecture-notes/windows-memory-management|Windows memory management]].
+A soft (minor) fault is a fault on a page that is in memory but not mapped valid in the faulting process's page table, so resolving it involves no disk I/O. Marking a resident page invalid notifies the OS of its next reference; Berkeley UNIX simulated the reference bit the VAX lacks this way ([Babaoglu and Joy 1981](https://doi.org/10.1145/800216.806595)), and Windows uses soft faults in its page replacement strategy; see [[systems/operating-systems/lecture-notes/windows-memory-management|Windows memory management]].
 
 ## Related notes
 
 - [[systems/operating-systems/lecture-notes/paging|paging]]
 - [[systems/operating-systems/lecture-notes/page-faults|page faults]]
 - [[systems/operating-systems/benchmarks/tlb|TLB benchmarks]]
+- [[hardware/computer-architecture/caches-virtual-memory|caches and virtual memory]]
