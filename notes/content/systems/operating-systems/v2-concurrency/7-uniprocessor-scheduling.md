@@ -245,8 +245,6 @@ flowchart TD
     Q1 -- uses full quantum --> Q2
     Q2 -- yields early or falls behind fair share --> Q1
     Q1 -- yields early or falls behind fair share --> Q0
-    style Q0 fill:#e8f5e9
-    style Q2 fill:#fce4ec
 ```
 
 To avoid starvation and approximate max-min fairness, the scheduler also monitors per-process CPU time and schedules the processes that have yet to receive their fair share, demoting processes that have already received theirs and promoting processes that have fallen behind.
