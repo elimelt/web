@@ -100,7 +100,7 @@ Within the processors it holds, a parallel program that generates tasks dynamica
 
 ```mermaid
 flowchart TD
-    subgraph DQ[Victim worker's deque]
+    subgraph DQ[Victim deque]
         TOP[Top, oldest task, largest unexplored subtree]
         MID[older tasks]
         BOT[Bottom, newest spawned task]
@@ -109,8 +109,6 @@ flowchart TD
     end
     OWN[Owner] -- push and pop, LIFO, cache-hot --> BOT
     THF[Idle thief, picks victim at random] -- steal, FIFO --> TOP
-    style BOT fill:#e8f5e9
-    style TOP fill:#e3f2fd
 ```
 
 This greedy, uncoordinated scheme is provably near-optimal. Model the program as a DAG with total work $T_1$ (time on one processor) and span $T_\infty$ (critical path). Any scheduler obeys the work law $T_P \ge T_1/P$ and span law $T_P \ge T_\infty$. [Blumofe and Leiserson](https://dl.acm.org/doi/10.1145/324133.324234) proved randomized work stealing achieves
