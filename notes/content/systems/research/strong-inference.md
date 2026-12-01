@@ -60,8 +60,6 @@ flowchart TD
     E --> R
     R --> X
     X -->|recycle on what survives| H
-    style H fill:#e3f2fd,stroke:#1565c0
-    style X fill:#f9d0d0,stroke:#c00
 ```
 
 Each pass chooses a branch at one fork of what Platt, after Francis Bacon, calls the conditional inductive tree. He recommends spending a half hour or an hour a day on this analysis and writing the tree, the alternatives and the crucial experiments in a permanent notebook.
