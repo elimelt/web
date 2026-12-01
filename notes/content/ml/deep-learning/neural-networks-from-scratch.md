@@ -207,9 +207,9 @@ With the loss averaged over the $B$ rows and $Y$ the one-hot target matrix, the 
 $$
 \begin{aligned}
 G_2 &= (\hat{Y} - Y)/B \\
-\partial \mathcal{L}/\partial W_2 &= G_2^\top A_1, \quad \partial \mathcal{L}/\partial b_2 = \textstyle\sum_{\text{rows}} G_2 \\
+\partial \mathcal{L}/\partial W_2 &= G_2^\top A_1,\; \partial \mathcal{L}/\partial b_2 = \textstyle\sum_{\text{rows}} G_2 \\
 G_1 &= (G_2W_2) \odot \phi'(Z_1) \\
-\partial \mathcal{L}/\partial W_1 &= G_1^\top X, \quad \partial \mathcal{L}/\partial b_1 = \textstyle\sum_{\text{rows}} G_1
+\partial \mathcal{L}/\partial W_1 &= G_1^\top X,\; \partial \mathcal{L}/\partial b_1 = \textstyle\sum_{\text{rows}} G_1
 \end{aligned}
 $$
 
