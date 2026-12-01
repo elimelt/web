@@ -10,15 +10,18 @@ tags:
   - functional-programming
   - collections
 date: 2024-12-08
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Java streams and lambdas and the reason for their introduction, with imperative and declarative versions of filtering, mapping, matching, summing and grouping.
+description: Java streams and lambdas and the reason for their introduction, with imperative and declarative versions of filtering, mapping, matching, summing and grouping, and the rules on laziness, single use and variable capture.
 sources:
-  - title: java.util.stream package documentation
-    url: https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html
+  - title: java.util.stream package documentation (Java 21)
+    url: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html
+    type: docs
+  - title: "Java Language Specification (SE 21), 15.27: Lambda Expressions"
+    url: https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27
     type: docs
 ---
 
@@ -38,7 +41,7 @@ List<User> getAdmins(List<User> users) {
 }
 ```
 
-It iterates over the provided list of users and keeps those that are admins. A check that *all* users are admins has the same structure:
+It iterates over the list and keeps the users that are admins. A check that *all* users are admins has the same structure:
 
 ```java
 boolean allAdmins(List<User> users) {
@@ -51,28 +54,50 @@ boolean allAdmins(List<User> users) {
 }
 ```
 
-Each of these simple operations takes several lines of loop code. Streams and lambdas express the same operations in a *declarative* style.
+Each of these operations takes six or more lines of loop code, and the condition that distinguishes them is a single line inside the loop.
 
 ## Java Streams
 
-Streams resemble iterators in that they traverse the elements of a collection, and they add operations on those elements that compose into a pipeline. The admin filter becomes:
+Streams resemble iterators in that they traverse the elements of a source such as a collection, and they add operations on those elements that compose into a pipeline. The admin filter becomes:
 
 ```java
 List<User> admins = users.stream()
     .filter(user -> user.isAdmin())
     .collect(Collectors.toList());
 
-// note while using collect(Collectors.to*()) is going to work in most cases,
-// when terminating a stream to a list you can also use the toList() method
+// Java 16+: Stream.toList() is shorter, but its list is unmodifiable;
+// admins.add(...) throws UnsupportedOperationException
 List<User> admins = users.stream().filter(User::isAdmin).toList();
 ```
 
 The parts of the pipeline are:
 
-- `users.stream()`: This converts the list of users into a Stream (`java.util.stream.Stream`).
-- `user -> user.isAdmin()`: This is a Lambda expression. It passes a function as an argument, in this case a function that takes a `User` object and returns a boolean. The method reference `User::isAdmin` is equivalent and calls the `isAdmin` method on the `User` object passed as the argument.
-- `filter(...)`: This is an intermediate operation. It takes a predicate (a function that returns a boolean) and filters out elements that don't satisfy the predicate.
-- `collect(...)`: This is a terminal operation. It collects the elements of the Stream into a list.
+- `users.stream()` returns a `Stream<User>` over the list's elements.
+- `user -> user.isAdmin()` is a lambda expression: a function, passed as an argument, that takes a `User` and returns a boolean. The method reference `User::isAdmin` is equivalent; it calls `isAdmin` on the `User` passed to it.
+- `filter(...)` is an *intermediate operation*. It takes a predicate (a function that returns a boolean) and returns a new stream of the elements that satisfy it.
+- `collect(...)` is a *terminal operation*. It performs a mutable reduction described by a `Collector`; `Collectors.toList()` accumulates the elements into a `List`. The [documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Collectors.html#toList()) makes no guarantee about that list's type or mutability (JDK 21 returns an `ArrayList`), whereas [`Stream.toList()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html#toList()) guarantees an unmodifiable list and `Collectors.toCollection(ArrayList::new)` guarantees a mutable one.
+
+### Laziness and single use
+
+Intermediate operations only describe the pipeline. No element is read until a terminal operation runs. Elements then pass through stateless stages such as `filter` and `map` one at a time, so a short-circuiting terminal operation such as `findFirst` stops early:
+
+```java
+Stream<String> twoLetter = Stream.of("ana", "bo", "cy", "dee")
+    .filter(n -> {
+        System.out.println("filter " + n);
+        return n.length() == 2;
+    });
+// nothing printed yet
+
+// prints "filter ana", "filter bo"; returns Optional[bo]
+twoLetter.findFirst();
+
+// throws IllegalStateException: stream has already been operated
+// upon or closed
+twoLetter.count();
+```
+
+The predicate ran on two of the four elements. A stream is also single-use. The [`Stream` documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html) requires that it be operated on only once, and the JDK throws on reuse, so a second pipeline over the same data starts again from `users.stream()`.
 
 ## Lambdas
 
@@ -92,7 +117,23 @@ Function<String, String> toUpperCase = s -> s.toUpperCase();
 Predicate<String> isEmpty = s -> s.isEmpty();
 ```
 
-In stream code, lambdas are usually passed directly as arguments and never assigned to a variable, so these interface names are rarely written. A lambda assigned to a variable requires an explicit functional interface type such as those above. `var` cannot be used, since the compiler needs an explicit target type to determine the lambda's type.
+In stream code, lambdas are usually passed directly as arguments and never assigned to a variable, so these interface names are rarely written. A lambda assigned to a variable requires an explicit functional interface type such as those above. `var` cannot be used (`var f = () -> 1;` fails with "lambda expression needs an explicit target-type"), since a lambda has no type of its own until a target type supplies one.
+
+A lambda body can use local variables of the enclosing method only if they are final or *effectively final*, meaning never assigned after initialization ([JLS 15.27.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27.2)). The loop-style accumulator therefore does not carry over:
+
+```java
+String role = "eng";  // effectively final, so this compiles
+long engineers = users.stream()
+    .filter(u -> u.getRole().equals(role))
+    .count();
+
+int count = 0;
+users.forEach(u -> count++);
+// error: local variables referenced from a lambda expression
+//        must be final or effectively final
+```
+
+In stream code a count or sum is the result of a terminal operation (`count()`, `sum()`, `reduce`), as in the [Sum](#sum) example.
 
 ## Common Operations
 
@@ -172,11 +213,12 @@ for (int i : numbers) {
 // Declarative
 int sum = numbers.stream().reduce(0, Integer::sum);
 
-// alternatively, you can use the sum() method
+// or an IntStream, which sums ints without boxing
 int sum = numbers.stream().mapToInt(Integer::intValue).sum();
 
 // or Collectors.summingInt()
-int sum = numbers.stream().collect(Collectors.summingInt(Integer::intValue));
+int sum = numbers.stream()
+    .collect(Collectors.summingInt(Integer::intValue));
 ```
 
 ### Grouping
