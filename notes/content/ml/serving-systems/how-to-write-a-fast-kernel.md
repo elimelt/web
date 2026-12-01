@@ -93,13 +93,13 @@ Global memory is accessed in 32-byte sectors. When a warp executes a load or sto
 
 ```mermaid
 flowchart TB
-    subgraph Sliced["Naive: thread i reads from offset 8i"]
+    subgraph Sliced["Naive: stride 8"]
         t0["thread 0"] --> a0["addr 0"]
         t1["thread 1"] --> a8["addr 8"]
         t2["thread 2"] --> a16["addr 16"]
         t31["thread 31"] --> a248["addr 248"]
     end
-    subgraph Contig["Coalesced: consecutive threads, consecutive addresses"]
+    subgraph Contig["Coalesced: stride 1"]
         u0["thread 0"] --> b0["addr 0"]
         u1["thread 1"] --> b1["addr 1"]
         u2["thread 2"] --> b2["addr 2"]
