@@ -52,12 +52,12 @@ Inside an AS, interior routers run an intra-domain protocol, or interior gateway
 
 ```mermaid
 flowchart LR
-    subgraph AS1 [AS 1, runs OSPF internally]
+    subgraph AS1 [AS 1: OSPF]
         A1[interior router] --- A2[interior router]
         A2 --- AB[border router]
     end
 
-    subgraph AS2 [AS 2, runs RIP internally]
+    subgraph AS2 [AS 2: RIP]
         BB[border router] --- B1[interior router]
         B1 --- B2[interior router]
     end
