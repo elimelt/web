@@ -90,7 +90,7 @@ The iterative version pushes neighbors in reverse so that it pops them in list o
 
 DFS visits every vertex in the starting vertex's connected component, so it finds [[algorithms/connected-components|connected components]], as BFS does.
 
-In an undirected graph, adding any non-tree edge to any spanning tree creates a cycle, so BFS also detects cycles in undirected graphs. The ancestor property makes the cycle easy to report: when DFS at $u$ examines an already-visited neighbor $v$ other than $u$'s parent, $v$ is an ancestor of $u$, and the cycle is the tree path from $v$ down to $u$ (the current recursion stack from $v$ to $u$) followed by the edge $(u, v)$.
+In an undirected graph, adding any non-tree edge to any spanning tree creates a cycle, so BFS also detects cycles in undirected graphs. The ancestor property makes the cycle easy to report: when DFS at $u$ examines an already-visited neighbor $v$ other than the parent of $u$, $v$ is an ancestor of $u$, and the cycle is the tree path from $v$ down to $u$ (the current recursion stack from $v$ to $u$) followed by the edge $(u, v)$.
 
 In a directed graph the lemma does not hold as stated. A non-tree edge can also point from a vertex to a descendant (a forward edge) or between vertices in different subtrees (a cross edge). The edges that point to an ancestor, called back edges, are those whose head is still on the recursion stack. A directed graph has a cycle if and only if DFS finds a back edge, and in a [[algorithms/DAGs|directed acyclic graph]] the vertices in decreasing order of the time their DFS call returns form a topological ordering ([CLRS](https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/), sections on depth-first search and topological sort).
 
