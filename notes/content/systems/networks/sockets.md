@@ -37,7 +37,7 @@ sources:
 
 The BSD sockets API is the system call interface through which a program creates communication endpoints, binds or connects them to network addresses, and sends and receives data over them. A socket is a file descriptor, so `close`, `read` and `write` also work on it. Each call below is given as its C prototype, following the [Linux man pages](https://man7.org/linux/man-pages/man2/socket.2.html), and its Python equivalent. The client and server at the end are adapted from [Computer Networks: A Systems Approach](https://book.systemsapproach.org/foundation/software.html). [[systems/networks/4-transport/TCP|TCP]] and [[systems/networks/4-transport/UDP|UDP]] describe the protocols beneath these calls.
 
-The diagram shows the lifecycle these calls implement, with the server's passive open on the left and the client's active open on the right. The kernel completes the [[systems/networks/4-transport/TCP#Three-way handshake|three-way handshake]] against the listening socket and queues the finished connection; `connect` returns at that point, even if the server has not yet called `accept`.
+The diagram shows the lifecycle these calls implement, with the client's active open on the left and the server's passive open on the right. The kernel completes the [[systems/networks/4-transport/TCP#Three-way handshake|three-way handshake]] against the listening socket and queues the finished connection; `connect` returns at that point, even if the server has not yet called `accept`.
 
 ```mermaid
 flowchart TD
