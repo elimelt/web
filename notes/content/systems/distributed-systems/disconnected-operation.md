@@ -57,7 +57,7 @@ sequenceDiagram
     participant C as Venus (client)
     participant S as Server
 
-    Note over C,S: Hoarding: cache files listed in the hoard database
+    Note over C,S: Hoarding: cache the files<br/>listed in the hoard database
     Note over C,S: Network partition
     C->>C: Emulation: serve from cache, append to replay log
     Note over C,S: Reconnection
@@ -65,7 +65,7 @@ sequenceDiagram
     alt Storeids match
         S-->>C: Log replayed in one transaction
     else Another client updated the object
-        S-->>C: Transaction aborts, log saved to a replay file for manual repair
+        S-->>C: Transaction aborts,<br/>log saved for manual repair
     end
 ```
 
