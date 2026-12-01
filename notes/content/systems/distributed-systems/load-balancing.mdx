@@ -1,0 +1,158 @@
+---
+title: Load Balancing
+aliases:
+  - distributed-systems/load-balancing
+category: Distributed Systems
+tags:
+  - load-balancing
+  - distributed-systems
+  - power-of-two-choices
+  - balls-into-bins
+  - queueing theory
+  - zipf
+  - sharding
+date: 2024-05-06
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Balls into bins and request dispatch: why a second random choice helps so much, four dispatch policies on a real HTTP balancer, why stale load information makes the shortest queue herd, and hot keys."
+sources:
+  - title: "Azar, Broder, Karlin and Upfal (1999), Balanced Allocations, SIAM Journal on Computing 29(1)"
+    url: https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf
+    type: paper
+  - title: "Mitzenmacher (2001), The Power of Two Choices in Randomized Load Balancing, IEEE TPDS 12(10)"
+    url: https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf
+    type: paper
+  - title: "Mitzenmacher (2000), How Useful Is Old Information?, IEEE TPDS 11(1)"
+    url: https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf
+    type: paper
+---
+
+**Load balancing** is the assignment of units of work (requests, keys or jobs) to servers so that no server receives much more than its share. Its quality is measured by the load on the busiest server, or by the tail of the response time.
+
+A random choice of server needs no information but leaves some servers overloaded. Consulting the servers' load fixes this, if the load information is fresh.
+
+## Requirements
+
+A load balancing scheme should satisfy the following properties.
+
+1. All clients compute the same assignment.
+2. Load is evenly distributed, as measured by the busiest server.
+3. Adding or removing a server moves only a few keys.
+4. Tail latency stays low.
+5. Moving keys during rebalancing does not overload any single server.
+6. Load stays even when some keys are far more popular than others.
+
+Properties 1, 3 and 5 concern placing long-lived keys on servers, covered in [[systems/distributed-systems/sharding|sharding]]. This note is about the rest.
+
+## One random choice leaves hot spots
+
+Send 1,000 requests to 1,000 servers, each chosen at random. A given server receives nothing with probability $(1 - 1/1000)^{1000} \approx 1/e$, so about 37% sit idle, while in simulation the busiest server received 5.5 requests on average.
+
+This is the **balls-into-bins** model: $m$ balls, each placed in one of $n$ bins chosen uniformly at random. For $m = n$ the **maximum load**, the number of balls in the fullest bin, is $(1 + o(1)) \ln n / \ln \ln n$ with high probability.
+
+## Two random choices
+
+Now let each request sample two servers and join the one with fewer requests. A bin reaches a high load only if both samples land on already loaded bins. If a fraction $\beta$ of bins hold at least $i$ balls, a new ball reaches level $i+1$ with probability about $\beta^2$, so each level is roughly the square of the one below.
+
+[Azar, Broder, Karlin and Upfal (1999)](https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf) proved that with $d \ge 2$ choices the maximum load for $m = n$ is
+
+$$
+\frac{\ln \ln n}{\ln d} + \Theta(1)
+$$
+
+with high probability. Going from one choice to two is an exponential improvement; going from two to $d$ gains only a constant factor. With a million balls and bins, the fullest bin held 8.75 balls on average with one choice and 4 with two.
+
+## Dispatching requests
+
+In dispatch, requests also leave. Each server is a queue, and what matters is **response time**: waiting plus service.
+
+### Utilization sets the tail
+
+With Poisson arrivals and exponential service times at one server (the M/M/1 queue), the mean response time is
+
+$$
+R = \frac{S}{1 - U}
+$$
+
+where $S$ is the mean service time and $U$ the **utilization**, the fraction of time the server is busy. The response time is itself exponentially distributed, so its 99th percentile is $R \ln 100 \approx 4.6 R$. With $S = 4$ ms, the p99 is 37 ms at 50% utilization, 92 ms at 80% and 368 ms at 95%. Real traffic is burstier than Poisson, so services keep spare capacity.
+
+> [!warning] Utilization drives tail latency
+> As $U \to 1$, both the mean response time and its standard deviation grow as $S / (1 - U)$. A server run near full utilization has a high tail latency even when its average load looks efficient.
+
+### Measured on a real balancer
+
+Random dispatch gives every server Poisson arrivals, so each behaves as its own M/M/1 queue, as if there were no balancer. Better policies use more information: **round robin** a counter, **two choices** the in-flight counts (requests sent and not yet answered) at two random servers, and **least connections** the counts at every server.
+
+A Go HTTP balancer in front of eight single-request backends, at 80% utilization with exponential service of mean about 4 ms, gave a p99 of 96 ms for random, 56 ms for round robin, 35 ms for two choices and 27 ms for least connections.
+
+When service times vary widely, round robin stops helping. With 99% of requests taking 2 ms and 1% taking 200 ms, the median request took 62 ms under random and 55 ms under round robin, stuck behind long requests. Least connections avoids a server holding a long request, because its in-flight count grows while that request runs, and the median stayed at 3.2 ms.
+
+## Stale load information
+
+Least connections needs current queue lengths, but often they come from periodic reports. Picture a board listing every server's queue length, rewritten once per second. Right after an update, every dispatcher sends to the server listed as shortest, and by the next update it has the longest queue. This is **herd behavior**.
+
+[Mitzenmacher (2000)](https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf) analyzed it as the **periodic update model**: servers with Poisson arrivals and service of mean 1, and a board refreshed every $T$ time units. The figure runs that model with ten servers, all three rows fed the same requests. At $T = 2$ the shortest-on-board row grows one tall column at a time; moving the slider to "always current" reverses the ranking.
+
+<StaleBoard T={2} rho={0.9} />
+
+In simulation with 100 servers at 90% load, a current board gives the shortest queue a mean response time of 1.07 service times, against 2.67 for two choices and 9.86 for random. A board one service time old makes the shortest queue (3.99) worse than two choices (2.98); at ten it reaches 23.9, while two choices is at 5.11. Sampling limits the herd, because only requests whose sample includes the apparently shortest server go there.
+
+On the real balancer, with queue lengths polled every 100 ms, the shortest reported queue averaged 136 ms, six times random's 21.8 ms; two choices on the same reports averaged 27.7 ms.
+
+Two fixes work well. Sample instead of scanning, as Envoy's least-request balancer does to resist herding ([Envoy](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers)). Or add the requests the balancer itself has sent since the last report, which brought the 136 ms back to 11.7 ms.
+
+> [!note]- Deep dive: why two choices keeps queues short
+> With a current board and $d \ge 2$ choices, the fraction of servers holding at least $i$ requests as $n \to \infty$ is $\rho^{(d^i - 1)/(d - 1)}$, where $\rho$ is the load ([Mitzenmacher, 2001](https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf)). With one choice it is $\rho^i$. Long queues are doubly exponentially rare, the queueing analogue of the balls-into-bins result.
+>
+> Summing these fractions and applying Little's law gives the mean response time. For two choices at load 0.9 the limit is 2.61, against 2.67 simulated with 100 servers. The figure's simulator is tested against these values.
+
+## Skewed key popularity
+
+When each key lives on a fixed server, a uniform hash spreads keys evenly but not requests. Key popularity is often approximately **Zipf-like**: the $k$-th most popular key gets a share proportional to $1 / k^{\alpha}$, with $\alpha$ varying by workload ([Breslau et al., 1999](https://pages.cs.wisc.edu/~cao/papers/zipf-implications.html)).
+
+The two-choices result is about independent requests and does not cover this. A key with a fraction $p$ of all requests overloads its server whenever $p > 1/n$: with 32 servers, a key with 6% of requests needs at least two.
+
+- **Two choices per key.** Partial key grouping hashes each key to two servers and splits its requests between them ([Nasir et al., 2015](https://arxiv.org/abs/1504.00788)). Both must be able to serve the key, and two suffice only while $p \le 2/n$.
+- **A small front-end cache.** [Fan et al. (2011)](https://www.pdl.cmu.edu/PDL-FTP/HECStorage/socc11_caching_abs.shtml) proved that caching $O(n \log n)$ of the hottest keys balances $n$ servers, however many keys there are.
+
+## Scaling Paxos with sharding
+
+This design combines [[systems/distributed-systems/paxos-intro|Paxos]] with sharding. The key space is split into shards, each served by its own Paxos group running the state machine for its keys. A dedicated Paxos group, the **shard master**, owns the assignment of shards to groups.
+
+```mermaid
+flowchart TD
+    Client[Client] -->|where does key k live?| SM[Shard master<br/>Paxos group]
+    Client -->|request for key k| S2
+
+    subgraph Shards
+        S1[Shard 1<br/>Paxos group<br/>keys a–h]
+        S2[Shard 2<br/>Paxos group<br/>keys i–p]
+        S3[Shard 3<br/>Paxos group<br/>keys q–z]
+    end
+
+    SM -.assigns key ranges.-> S1
+    SM -.-> S2
+    SM -.-> S3
+```
+
+Requests and data both spread across the groups, and the shard master can move shards to rebalance load.
+
+## Edge caching
+
+Content specific to one user is best cached on that user's machine. Shared content, such as `logo.png`, can be cached on one server chosen by hashing its name, so each object occupies memory on one server instead of every server. An object hotter than one server can handle is the hot-key problem again, and must be spread across several.
+
+> [!note]- How the numbers were measured
+> Code and raw results are in [load-balancing-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/load-balancing-experiments), beside this note. Everything ran on a shared 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Go 1.24.7), not dedicated hardware.
+>
+> - **Simulations.** `lbsim` (Go) places balls one at a time, each joining the least loaded of $d$ sampled bins (20 trials at $n = 10^6$), and simulates the periodic update model (five runs of 400,000 requests). `check.py` checks them against the Poisson approximation, the fluid limit and the fixed point above.
+> - **Balancer.** `lbbench` runs eight backends that each serve one request at a time by sleeping, a balancer tracking in-flight counts, and an open-loop generator sending 1,400 Poisson requests per second, timed from each scheduled send time. Values are medians of three 20 s runs pinned to two vCPUs. Simulating the same eight queues gave nearly the same numbers, and the polled runs were within 10% of the periodic update model.
+
+## Related notes
+
+- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing models and tail latency]], for least work left and shared queues
+- [[systems/performance/tail-latency-percentiles|Tail latency and percentiles]]
+- [[systems/distributed-systems/sharding|Sharding]]
+- [[systems/networks/5-application/CDNs|Content delivery networks]]
