@@ -12,38 +12,46 @@ tags:
   - icmp
   - bgp
 date: 2024-02-16
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The limits of the link layer as a basis for the internet, the functions the network layer adds, and the distinction between routing and forwarding, with an index of the other network layer notes.
+description: Why switched link layer networks do not extend to an internet, the hierarchical addressing, common protocol and routing the network layer adds, and the distinction between routing and forwarding, with an index of the other network layer notes.
 sources:
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
+  - title: "Computer Networks: A Systems Approach, 3.2 Switched Ethernet"
+    url: https://book.systemsapproach.org/internetworking/ethernet.html
     type: textbook
+  - title: "Computer Networks: A Systems Approach, 3.4 Routing"
+    url: https://book.systemsapproach.org/internetworking/routing.html
+    type: textbook
+  - title: "UW CSE 461 (23au), Network Layer slides"
+    url: https://courses.cs.washington.edu/courses/cse461/23au/slides/9-network.pdf
+    type: lecture
+  - title: "Huston, BGP in 2025 (APNIC blog, January 2026)"
+    url: https://blog.apnic.net/2026/01/08/bgp-in-2025/
+    type: article
 ---
 
-The network layer delivers packets between hosts on different networks. The link layer with packet forwarding can build a single network, but it lacks the global addressing, scalable routing state and interoperation across technologies that an internet requires, and the network layer supplies each of these.
+The network layer delivers packets between hosts that may sit on different networks, each built from its own link layer technology. Switches can join hosts into a single network, but that network does not grow to the size of the Internet, cannot span different link technologies, and gives little control over the paths traffic takes. The network layer addresses all three limits with hierarchical addresses, a common packet format (IP) and routing.
 
 ## Shortcomings of the link layer
 
-- **No global addressing**: link layer addresses only mean something on the local network. Reaching hosts on other networks needs an address scheme that spans networks.
-- **Limited scale**: no host can maintain a routing table with an entry for every other host on the internet.
-- **Only one technology**: link layer technologies are not interoperable with each other. Ethernet and 802.11 frames cannot interoperate without a layer above them.
-- **Limited traffic control**: the link layer has no mechanism for handling congestion, routing around failures, or controlling the bandwidth different applications use.
+- **Scale**: a switch keeps one forwarding entry per host address it has learned, and it floods broadcast frames, and frames for unknown destinations, out of every port. MAC addresses are flat identifiers: they carry no information about where a host is attached, so the entries for neighboring hosts cannot be merged into one. Table size and broadcast traffic both grow with the number of hosts.
+- **One technology**: a switch can join Ethernet and 802.11 networks because they share a header format and 48-bit addresses. It cannot join networks whose addressing and framing differ, such as an Ethernet LAN and a cellular link.
+- **Little traffic control**: switches forward along a single spanning tree. Links outside the tree carry no traffic until a failure forces a new tree, and frames cannot take another path to avoid congestion or to lower cost.
 
 ## Network layer approach
 
-- **Scaling**: hierarchical addressing in the form of prefixes, so routers track networks instead of hosts.
-- **Heterogeneity**: IP as a common protocol that any link layer technology can carry.
-- **Bandwidth control**: congestion control and lowest-cost routing manage traffic, and the layer leaves room for quality of service (QoS).
+- **Scaling**: addresses are hierarchical. An IP address is a network prefix followed by a host part, so a router outside that network keeps one entry for the whole prefix; a /16 prefix covers 65,536 addresses with one entry. In January 2026 the IPv4 default-free routing table held about 1.05 million prefixes spanning about 3.1 billion addresses, an average of roughly 3,000 addresses per entry ([Huston](https://blog.apnic.net/2026/01/08/bgp-in-2025/)).
+- **Heterogeneity**: IP is the one packet format every network carries. A link technology joins the Internet by defining how it carries IP packets between neighboring nodes.
+- **Bandwidth control**: routing computes lowest-cost paths over the whole topology, and IP leaves room for quality of service (QoS). Congestion control itself runs end to end in the transport layer (TCP); routers contribute by dropping or marking packets when their queues fill.
 
 ## Routing vs. forwarding
 
-**Routing** is the process of deciding which paths traffic should take. It happens on a global scale and involves routers exchanging information.
+**Forwarding** is the per-packet action at one router: look up the destination address in the forwarding table and send the packet to the next hop that the table names. It has to keep up with the link rate: a 100 Gb/s Ethernet port receiving minimum-size frames (64 bytes plus 20 bytes of preamble and inter-frame gap, 672 bits) delivers 148.8 million packets per second, about 6.7 ns per packet, so high-speed routers implement forwarding in hardware.
 
-**Forwarding** is the process of sending a packet from one node to the next, one local table lookup per packet.
+**Routing** is the process by which forwarding tables are built. Routers exchange information about links and reachable prefixes and run a distributed algorithm to choose paths. It is network-wide, runs in software when the topology or policy changes, and can take seconds or longer to settle. The two functions are also called the data plane (forwarding) and the control plane (routing).
 
 ## Network layer topics
 
