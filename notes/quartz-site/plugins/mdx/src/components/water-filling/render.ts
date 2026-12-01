@@ -59,7 +59,7 @@ export function chart(alpha: number[], s: Solution, interactive = false): string
     `<text class="wf-tick wf-level-label" x="${W - M.right}" y="${Math.max(M.top + 12, ly - 7)}" text-anchor="end">1/ν* = ${num(s.level, 3)}</text>`,
   );
   const label = `Water-filling with noise levels ${alpha.map((a) => num(a, 2)).join(", ")}. ${readoutText(alpha, s)}`;
-  return `<svg class="wf-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
+  return `<svg class="wf-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label.replace(/<[^>]*>/g, ""))}">${parts.join("")}</svg>`;
 }
 
 export function readoutText(alpha: number[], s: Solution): string {
