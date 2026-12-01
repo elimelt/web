@@ -10,13 +10,14 @@ tags:
   - datagrams
   - bytestreams
   - encapsulation
+  - ports
 date: 2024-02-25
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: What the transport layer provides on top of the network layer, and the two service models it exposes, datagrams via UDP and bytestreams via TCP.
+description: Port demultiplexing, header overhead on Ethernet, and the transport layer's two service models, datagrams via UDP and bytestreams via TCP.
 sources:
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
@@ -24,22 +25,35 @@ sources:
   - title: "Computer Networks: A Systems Approach"
     url: https://book.systemsapproach.org/
     type: textbook
+  - title: "RFC 9293: Transmission Control Protocol (TCP)"
+    url: https://www.rfc-editor.org/rfc/rfc9293
+    type: spec
 ---
 
-The transport layer provides end-to-end communication between application processes on different hosts, built on the network layer's delivery of packets between hosts. In terms of encapsulation, application data is carried in segments, segments in packets, and packets in frames.
+The transport layer provides end-to-end communication between application processes on different hosts, built on the network layer's best-effort delivery of packets between hosts. Transport protocols run in the end hosts, not in routers.
+
+IP delivers a packet to a host; to reach a process, TCP and UDP headers carry 16-bit source and destination ports, which the receiver uses to demultiplex each segment to a socket. UDP demultiplexes on the local address and port alone. A TCP connection is identified by the addresses and ports of both ends ([RFC 9293](https://www.rfc-editor.org/rfc/rfc9293)), so a web server on port 443 holds one connection per client.
+
+## Encapsulation
+
+Application data is carried in segments (datagrams in UDP), segments in packets, and packets in frames, each layer adding its own header.
 
 ```mermaid
 flowchart LR
     A[Application data] --> S[Segment, transport layer]
     S --> P[Packet, network layer]
     P --> F[Frame, link layer]
-
-    style S fill:#e3f2fd
 ```
 
-The layer exposes two service models. Messages, also called datagrams, are discrete units of data delivered independently, and UDP provides them with no delivery guarantees. Bytestreams are continuous ordered streams of bytes, and TCP provides them with reliability, flow control, and congestion control layered on top of the network's best-effort delivery.
+On Ethernet the largest packet (the MTU) is 1500 bytes. IPv4 and TCP headers without options take 20 bytes each, leaving 1460 bytes of data, the maximum segment size (MSS) TCP advertises; UDP's 8-byte header leaves 1472. With Ethernet's 18 bytes of header and checksum, data fills 1460 of 1518 frame bytes (96%).
 
-The choice between them depends on whether an application requires delivery guarantees more than low overhead. [[systems/networks/4-transport/TCP|TCP]] and [[systems/networks/4-transport/UDP|UDP]] treat the two protocols in detail.
+## Service models
+
+Messages, or datagrams, are discrete units delivered independently. [[systems/networks/4-transport/UDP|UDP]] provides them, adding only ports and a checksum, so each may be lost, duplicated or reordered. Bytestreams are ordered streams of bytes, and [[systems/networks/4-transport/TCP|TCP]] provides them with retransmission, [[systems/networks/4-transport/flow-control|flow control]] and congestion control.
+
+Only datagrams preserve message boundaries. If a sender writes 100 bytes, then 200, a UDP receiver reads two datagrams of those sizes, if they arrive. A TCP receiver may read 300 bytes at once, or 150 and 150, since TCP guarantees no correlation between segment boundaries and write boundaries (RFC 9293, §3.7). Applications must delimit messages sent over TCP, as HTTP/2 does with a length field per frame.
+
+The choice depends on whether an application needs reliable, in-order delivery more than low latency. A retransmitted audio frame arrives too late to play, so real-time media uses UDP.
 
 ## Related notes
 
