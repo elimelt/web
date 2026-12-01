@@ -1,0 +1,210 @@
+---
+title: Fair Queueing, WFQ, and DRR
+category: Scheduling
+tags:
+  - scheduling
+  - packet scheduling
+  - fair queueing
+  - wfq
+  - drr
+  - generalized processor sharing
+  - virtual time
+  - fairness
+date: 2026-07-31
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Max-min fairness on a shared link, the fluid GPS reference and its virtual clock, weighted fair queueing, and deficit round robin, with an interactive DRR stepper and measurements on a real packet capture.
+sources:
+  - title: "Demers, Keshav and Shenker (1989), Analysis and Simulation of a Fair Queueing Algorithm"
+    url: https://dl.acm.org/doi/10.1145/75247.75248
+    type: paper
+  - title: "Nagle (1985), RFC 970: On Packet Switches With Infinite Storage"
+    url: https://www.rfc-editor.org/rfc/rfc970.html
+    type: standard
+  - title: "Parekh and Gallager (1993), A Generalized Processor Sharing Approach to Flow Control in Integrated Services Networks: The Single-Node Case"
+    url: https://doi.org/10.1109/90.234856
+    type: paper
+  - title: "Golestani (1994), A Self-Clocked Fair Queueing Scheme for Broadband Applications"
+    url: https://dblp.org/rec/conf/infocom/Golestani94
+    type: paper
+  - title: "Shreedhar and Varghese (1996), Efficient Fair Queuing Using Deficit Round-Robin"
+    url: https://doi.org/10.1109/90.502236
+    type: paper
+  - title: "Goyal, Vin and Cheng (1996), Start-time Fair Queuing: A Scheduling Algorithm for Integrated Services Packet Switching Networks"
+    url: https://www.cs.utexas.edu/ftp/techreports/tr96-02.pdf
+    type: paper
+  - title: "Bennett and Zhang (1996), WF2Q: Worst-case Fair Weighted Fair Queueing"
+    url: https://dblp.org/rec/conf/infocom/BennettZ96
+    type: paper
+  - title: "RFC 8290: The Flow Queue CoDel Packet Scheduler and Active Queue Management Algorithm"
+    url: https://www.rfc-editor.org/rfc/rfc8290.html
+    type: standard
+  - title: "Linux kernel documentation: EEVDF Scheduler"
+    url: https://docs.kernel.org/scheduler/sched-eevdf.html
+    type: documentation
+  - title: "tcpreplay sample captures"
+    url: https://tcpreplay.appneta.com/reference/sample-captures/
+    type: dataset
+---
+
+Fair queueing is a class of packet scheduling disciplines for an output link shared by several flows. Each flow has its own queue, and the scheduler chooses packets so that the link's bandwidth is divided by max-min fairness, optionally weighted. A flow that sends faster than its share only lengthens its own queue.
+
+The reference is a fluid model, generalized processor sharing (GPS), in which every backlogged flow receives its share of the link at every instant. Real links send whole packets, so implementations approximate it. WFQ simulates the fluid system, at $O(\log n)$ per packet plus the simulation; DRR uses per-flow byte budgets at $O(1)$ per packet. FIFO keeps one queue and provides no fairness between flows.
+
+## One Queue Is Not Fair
+
+A **flow** is a sequence of packets that the scheduler treats as one user of the link, such as a TCP connection. A FIFO queue serves packets in arrival order, so under overload each flow's share is proportional to the rate at which it sends, and every packet waits behind whatever backlog the fastest sender has built.
+
+[Nagle (RFC 970)](https://www.rfc-editor.org/rfc/rfc970.html) proposed one queue per source, served round robin, one packet per turn. This isolates flows but does not divide bandwidth fairly, because a turn is one packet of any size: a flow sending 1000-byte packets receives 10 times the bandwidth of one sending 100-byte packets. Fair queueing keeps the per-flow queues and removes this dependence on packet size.
+
+## Max-Min Fairness
+
+An allocation is **max-min fair** if no flow's rate can be increased without decreasing the rate of a flow whose rate is already no larger. It can be computed by water filling: raise every flow's rate together, freeze each flow when its demand is met, and stop when the link is full.
+
+**Example.** Three flows demand 2, 4 and 10 Mb/s of a 9 Mb/s link. An equal split is 3 each; the first needs only 2, so it receives 2 and leaves 7 for the others: (2, 3.5, 3.5).
+
+With weights $w_i$, rates rise in proportion to $w_i$, so a weight-2 flow gets twice a weight-1 flow's share.
+
+## The Fluid Reference: GPS
+
+[Demers, Keshav and Shenker](https://dl.acm.org/doi/10.1145/75247.75248) defined fairness through an idealized scheduler, **bit-by-bit round robin**, that sends one bit from each backlogged flow per round. Each round takes the same amount from every flow, so packet sizes no longer matter.
+
+In the fluid limit this is **generalized processor sharing** (GPS): each backlogged flow is served at rate $C\,w_i / \sum_j w_j$, where $C$ is the link rate and the sum is over the flows backlogged at that instant, much like [[systems/operating-systems/v2-concurrency/7-uniprocessor-scheduling|processor sharing]] for CPUs. GPS cannot run on a link that sends whole packets, but it can be simulated alongside one.
+
+### Virtual time
+
+Count the rounds that bit-by-bit round robin has completed. This count, **virtual time** $V(t)$, is a clock that runs fast when few flows are backlogged and slowly when many are:
+
+$$
+\frac{dV}{dt} = \frac{C}{\sum_{j \in B(t)} w_j},
+$$
+
+where $B(t)$ is the set of flows backlogged *in the fluid system*.
+
+A packet of length $L$ that starts fluid service at virtual time $S$ finishes at virtual time $F = S + L/w_i$. This **virtual finish time** is known on arrival, though the real time at which GPS finishes the packet depends on later arrivals.
+
+**Example.** Flows A (three 1000-byte packets), B (three 600-byte packets) and C (ten 100-byte packets) are queued at time 0, with equal weights and a link that sends one byte per time unit. The finish tags are each flow's cumulative bytes: A 1000, 2000, 3000; B 600, 1200, 1800; C 100 to 1000. While all three are backlogged, $V$ advances one unit per three time units, so C's last packet finishes at time 3000. Then $V$ advances one unit per two: B finishes at $3000 + 2 \times 800 = 4600$, and A at $4600 + 1200 = 5800$.
+
+## Weighted Fair Queueing
+
+Whenever the link is free, WFQ sends the waiting packet with the smallest virtual finish time. For packet $k$ of flow $i$, arriving at time $a_i^k$ with length $L_i^k$:
+
+$$
+F_i^k = \max\left(F_i^{k-1},\; V(a_i^k)\right) + \frac{L_i^k}{w_i}.
+$$
+
+The $\max$ starts a backlogged flow's packet where its previous packet finishes, and an idle flow's at the current virtual time, so idling earns no credit.
+
+Demers, Keshav and Shenker gave the unweighted algorithm. [Parekh and Gallager](https://doi.org/10.1109/90.234856) analyzed the weighted packet version, which they call packet-by-packet GPS (PGPS) and attribute to Demers, Keshav and Shenker under the name WFQ.
+
+On the A, B, C example, WFQ sends C's first five packets (tags 100 to 500), then B's first (600) and C's sixth (600), and continues in tag order. All ten of C's packets leave before A's second. Under FIFO with A enqueued first, C would wait behind all 3000 bytes of A.
+
+### The guarantee and the cost
+
+Parekh and Gallager proved that, for any arrival pattern, every packet finishes under WFQ at most $L_{\max}/C$ after it would under GPS, where $L_{\max}$ is the largest packet, and no flow falls more than $L_{\max}$ bytes behind its GPS service. Neither bound depends on the number of flows. With a per-flow traffic limit such as a token bucket, they give each flow a worst-case delay bound, the basis of guaranteed-service QoS.
+
+The price is two kinds of work per packet. Only each flow's head packet needs to sit in a priority queue, so choosing the next packet costs $O(\log n)$ for $n$ backlogged flows. The GPS clock is harder: computing $V(a)$ requires knowing which flows are backlogged in the fluid system, and one update may have to remove many of them. Each packet causes at most one removal, so the amortized cost is constant, but a single arrival can cost $O(n)$. At 10 Gb/s a minimum Ethernet frame with preamble and gap (84 bytes) arrives every 67.2 ns, the budget per decision at line rate.
+
+> [!note]- Deep dive: WFQ can run ahead of GPS, and WF²Q
+> Parekh and Gallager bound how far WFQ falls *behind* GPS but not how far it runs *ahead*. [Bennett and Zhang](https://dblp.org/rec/conf/infocom/BennettZ96) construct a link shared by one flow with half the weight and $N$ light flows. WFQ sends the heavy flow's $N$ queued packets back to back, because their finish tags are all small, and serves no other flow meanwhile. Its worst-case fair index grows linearly in $N$, about $(N-1)/2 \cdot L_{\max}/C$.
+>
+> **WF²Q** adds an eligibility test. Only packets that have already *started* service in GPS ($S \le V(t)$) may be sent, and among those the smallest finish tag goes first. This keeps each flow's lead over GPS within $(1 - r_i/C)\,L_{i,\max}$ bytes, where $r_i$ is its guaranteed rate, as well as its lag within $L_{\max}$.
+
+## Cheaper Clocks: SCFQ and SFQ
+
+Two schedulers replace the GPS clock with one read off the packet system. **Self-clocked fair queueing** ([SCFQ, Golestani 1994](https://dblp.org/rec/conf/infocom/Golestani94)) sets $V$ to the finish tag of the packet in service. **Start-time fair queueing** ([SFQ, Goyal, Vin and Cheng 1996](https://www.cs.utexas.edu/ftp/techreports/tr96-02.pdf)) sets it to the packet's *start* tag and sends the smallest start tag.
+
+Throughput fairness survives: Goyal, Vin and Cheng prove that two flows backlogged over the same interval receive weighted service within $L_f^{\max}/w_f + L_m^{\max}/w_m$ of each other, even on a link whose rate varies. Delay does not, because a newly active flow's tags can sit behind every other flow's current packet.
+
+Start-time fair queueing is unrelated to **stochastic fairness queueing** (Linux's `sch_sfq`), which also goes by SFQ and hashes flows into a fixed set of queues served round robin.
+
+## Deficit Round Robin
+
+[Deficit round robin](https://doi.org/10.1109/90.502236) (DRR, Shreedhar and Varghese) keeps Nagle's round robin and removes its size bias with a byte allowance. Each flow has a **quantum** $Q_i$, the bytes it may send per round, and a **deficit counter** $D_i$, the allowance it has not yet spent. On each visit to a backlogged flow:
+
+1. Add the quantum: $D_i \leftarrow D_i + Q_i$.
+2. While the head packet fits ($L \le D_i$), send it and subtract its size.
+3. If the queue is now empty, reset $D_i$ to 0, so an idle flow cannot bank credit. Otherwise keep $D_i$ for the next round.
+
+```python
+for flow in active_flows:
+    flow.deficit += flow.quantum
+    while flow.queue and flow.queue[0].size <= flow.deficit:
+        pkt = flow.queue.pop(0)
+        send(pkt)
+        flow.deficit -= pkt.size
+    if not flow.queue:
+        flow.deficit = 0
+```
+
+The carried-over deficit is the essential mechanism: a flow with large packets accumulates credit across rounds until a packet fits.
+
+### Worked trace
+
+The same three flows with a 500-byte quantum. Each cell is the deficit after adding the quantum, then the number of packets it sends:
+
+| Round | A (1000 B) | B (600 B) | C (100 B) |
+| --- | --- | --- | --- |
+| 1 | 500: none | 500: none | 500: 5 |
+| 2 | 1000: 1 | 1000: 1 | 500: 5, done |
+| 3 | 500: none | 900: 1 | |
+| 4 | 1000: 1 | 800: 1, done | |
+| 5 | 500: none | | |
+| 6 | 1000: 1, done | | |
+
+All 5800 bytes leave in six rounds. In the figure, the upper lane marks when GPS would finish each packet, the lower lane when DRR sends it.
+
+<DrrRounds preset="abc" caption="DRR on the worked example. Step replays one visit; the slider reruns it with another quantum. A's first packet leaves at 1500, half of GPS's 3000, while C's sixth leaves at 2200, 400 after GPS (red line): DRR runs both ahead of and behind the fluid schedule." />
+
+### Fairness and the quantum
+
+Shreedhar and Varghese measure fairness as the largest difference between the bytes two flows send over any interval in which both are backlogged. For DRR this is at most $Q + 2L_{\max}$, where $Q$ is the smallest quantum (Theorem 3 of the 1996 journal version), however many flows there are and however long the interval.
+
+The quantum trades work against burstiness. With $Q \ge L_{\max}$ every visit sends at least one packet, so the work is $O(1)$ per packet. Drag the slider to 100 bytes: the example takes 58 visits instead of 12, though no packet then leaves later than GPS would finish it. A larger quantum lets a flow send a whole quantum back to back, so a small packet arriving at an empty queue can wait for every other flow's full turn.
+
+## Measured on a Real Capture
+
+I replayed the tcpreplay project's [`smallFlows.pcap`](https://tcpreplay.appneta.com/reference/sample-captures/) (14,261 packets, 1,211 flows) through a bottleneck link and compared each packet's departure with exact fluid GPS.
+
+- **Lag behind GPS**, worst over 12 runs, in units of $L_{\max}/C$: WFQ 0.94 to 0.96, inside the bound. SCFQ reached 2.4 to 7.5, start-time SFQ 25 to 59, DRR with a 1514-byte quantum 21 to 40, and FIFO 333 to 625.
+- **Small flows** (at most 10 KB): every fair scheduler cut their p99 delay by a factor of 4.0 to 10.4 relative to FIFO, at every load.
+
+> [!note]- How this was measured
+> Each of four 60-second windows of the capture is replayed alone through a link whose rate makes its mean utilization 0.5, 0.8 or 0.95; the capture is bursty, so the link is overloaded for seconds at a time. [`fq.py`](./fq-experiments/fq.py) implements exact fluid GPS with an event-driven virtual clock, WFQ, WF²Q, SCFQ, SFQ, DRR and FIFO, all non-preemptive with equal weights. [`run_trace.py`](./fq-experiments/run_trace.py) runs the replay; results are in [`summary.json`](./fq-experiments/summary.json). [`check_fq.py`](./fq-experiments/check_fq.py) checks the GPS against a literal byte-by-byte round robin, the WFQ bound, and DRR against a round-by-round version. The simulations are deterministic and ran on a shared 4-vCPU cloud VM, not a dedicated machine, with Python 3.13.
+>
+> ```sh
+> cd notes/content/systems/scheduling/3-network-and-packet/fq-experiments
+> curl -LO https://s3.amazonaws.com/tcpreplay-pcap-files/smallFlows.pcap
+> python3 -I parse_pcap.py smallFlows.pcap trace.json
+> python3 -I check_fq.py
+> python3 -I run_trace.py trace.json exp1.json
+> python3 -I aggregate.py exp1.json summary.json
+> python3 -I make_fixture.py ../../../../../quartz-site/plugins/mdx/test/drr-rounds.fixture.json
+> ```
+
+## In Practice
+
+**Linux `fq_codel`** ([RFC 8290](https://www.rfc-editor.org/rfc/rfc8290.html)) is DRR over 1024 queues, with flows hashed in by their 5-tuple and a quantum of 1514 bytes (an Ethernet MTU plus header); two flows that collide share one fair share. A queue that empties before using its quantum, such as a DNS flow, is served ahead of bulk flows. CoDel on each queue drops packets when their queueing delay stays above 5 ms for 100 ms, as in [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|admission control]].
+
+**CPU schedulers.** Linux's CFS ran the task with the smallest weighted virtual runtime, WFQ's tag rule applied to threads. Since Linux 6.6 it is being replaced by [EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html), which considers only tasks owed CPU time (non-negative lag, like WF²Q's eligibility test) and runs the one with the earliest virtual deadline. [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Dominant resource fairness]] applies the same max-min criterion to several resources at once.
+
+## Comparison
+
+| | FIFO | WFQ | SFQ (start-time) | DRR |
+| --- | --- | --- | --- | --- |
+| Throughput fairness | proportional to sending rate | within $L_{\max}$ of GPS | within $L_f^{\max} + L_m^{\max}$ | within $Q + 2L_{\max}$ |
+| Lag behind GPS | unbounded | at most $L_{\max}/C$ | grows with flows | grows with $Q$ and flows |
+| Work per packet | $O(1)$ | $O(\log n)$ plus GPS clock | $O(\log n)$ | $O(1)$ if $Q \ge L_{\max}$ |
+
+Bounds are for equal weights; with weights, each flow's term is divided by its weight.
+
+## Related Notes
+
+- [[systems/operating-systems/v2-concurrency/7-uniprocessor-scheduling|Uniprocessor scheduling]]
+- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]]
+- [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Cluster Scheduling and DRF]]
+- [[systems/networks/4-transport/TCP|TCP]]
+- [[systems/networks/2-direct-links/multiple-access|Multiple Access]]
