@@ -55,11 +55,11 @@ A cross enters the logit additively, and only where it equals 1. With illustrati
 
 ```mermaid
 flowchart TD
-    subgraph W["Wide component (memorization)"]
+    subgraph W["Wide (memorize)"]
         SF["Sparse features<br/>+ cross-product transforms"] --> LM["Linear model"]
     end
 
-    subgraph D["Deep component (generalization)"]
+    subgraph D["Deep (generalize)"]
         CF["Categorical features"] --> EMB["Embeddings"]
         EMB --> CAT["Concatenate with<br/>continuous features"]
         CAT --> MLP["ReLU hidden layers"]
