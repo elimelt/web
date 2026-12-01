@@ -8,12 +8,12 @@ tags:
   - systems
   - performance analysis
 date: 2024-03-07
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Single-server queueing results extending the treatment in OSPP chapter 7, covering definitions and notation, Little's Law, M/M/1 response time and queue lengths, M/D/1 and M/G/1 via Pollaczek-Khinchine, the effect of burstiness, and a simulation that checks each formula.
+description: Single-server queueing results extending the treatment in OSPP chapter 7, covering definitions and notation, Little's Law, M/M/1 response time and queue lengths, M/D/1 and M/G/1 via Pollaczek-Khinchine, the effect of burstiness and Kingman's G/G/1 approximation, and a simulation that checks each formula.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
     url: https://ospp.cs.washington.edu/
@@ -32,7 +32,7 @@ The results give approximate answers, without simulation, to questions such as h
 
 Two simplifying assumptions hold throughout:
 
-- **Work preserving**: the system will eventually process all requests.
+- **Work-conserving**: the server is never idle while a task is waiting, so every task is eventually served.
 - **FIFO scheduling**: requests are processed in the order they arrive.
 
 ## Definitions
@@ -40,7 +40,7 @@ Two simplifying assumptions hold throughout:
 - **Server**: anything that performs tasks, e.g. CPU, disk, network link.
 - **Queueing delay ($W$)**: total time a task spends waiting to be scheduled. In a time-slicing system the task may wait many separate times, and $W$ is the sum of those waits.
 - **Tasks queued ($Q$)**: number of tasks in the queue.
-- **Service time ($S$)**: time to complete a task, assuming no waiting.
+- **Service time ($S$)**: time to complete a task, assuming no waiting. In the formulas below, $S$ is the mean service time.
 - **Response time ($R$)**: time for a task to complete, including queueing and service time.
     - $R = W + S$. Improving overall response time means reducing either the queueing time or the service time.
 - **Arrival rate ($\lambda$)**: number of tasks arriving per unit time.
@@ -70,7 +70,7 @@ flowchart LR
 
 ## Little's Law
 
-For any stable system, regardless of arrival distribution or scheduling policy:
+For any stable system, regardless of arrival distribution or scheduling policy, the long-run averages satisfy
 
 $$N = X \cdot R$$
 
@@ -106,20 +106,18 @@ With perfectly evenly spaced arrivals:
 
 Requests often arrive in groups. The queue grows during a burst and drains between bursts, and average response time increases even when the average arrival rate is well below the service rate. Two systems illustrate the effect:
 
-- System 1: $\lambda = 1$ request/second, $S = 1$ second, uniform arrivals.
-- System 2: $\lambda = 1$ request/second, $S = 1$ second, bursty arrivals of 10 requests every 10 seconds.
+- System 1: $\lambda = 1$ request/second, $S = 0.5$ seconds, uniform arrivals.
+- System 2: $\lambda = 1$ request/second, $S = 0.5$ seconds, bursty arrivals of 10 requests every 10 seconds.
 
-System 1 serves each request as it arrives. The queue stays empty and every request sees $R = 1$ second:
+Both servers have $U = 0.5$.
 
-$$
-R = \frac{1}{10} \sum_{i=1}^{10} 1 = 1 \text{ second}
-$$
+System 1 serves each request as it arrives. The queue stays empty and every request sees $R = S = 0.5$ seconds.
 
-System 2 serves each burst sequentially. The $i$-th request in the burst waits for the $i - 1$ requests ahead of it, finishing at time $i$:
+System 2 serves each burst sequentially. The $i$-th request in the burst waits for the $i - 1$ requests ahead of it, finishing $0.5i$ seconds after the burst arrives:
 
-$$R = \frac{1}{10} \sum_{i=1}^{10} i = 5.5 \text{ seconds}$$
+$$R = \frac{1}{10} \sum_{i=1}^{10} 0.5\,i = 2.75 \text{ seconds}$$
 
-With the same average arrival rate, System 2 has 5.5 times the average response time of System 1. In general, for bursts of $n$ requests with service time $S$ each, the $i$-th request in a burst finishes at $i \cdot S$, so
+With the same average arrival rate, System 2 has 5.5 times the average response time of System 1. In general, for bursts of $n$ requests with service time $S$ each, spaced far enough apart that each burst drains before the next, the $i$-th request in a burst finishes at $i \cdot S$, so
 
 $$
 R = \frac{1}{n} \sum_{i=1}^{n} i \cdot S = \frac{(n+1) S}{2}
@@ -143,10 +141,7 @@ $$
 R = \frac{S}{1 - U}
 $$
 
-At low utilization, response time is only slightly above $S$. As $U$ approaches 1, the denominator approaches zero and response time grows without bound. Response time is 2x the service time at $U = 0.5$ and 10x at $U = 0.9$. For this reason operators provision headroom instead of running servers near full utilization.
-
-> [!warning] Response time near full utilization
-> Plotted against $U$, the curve $R = S/(1-U)$ is nearly flat below $U \approx 0.5$, bends visibly around $0.7$, and has a vertical asymptote at $1$. Each halving of the remaining headroom doubles response time (2x at 0.5, 10x at 0.9, 100x at 0.99). A system provisioned at 95% utilization already has 20x its unloaded latency, and any burst moves it closer to the asymptote.
+At low utilization, response time is only slightly above $S$. As $U$ approaches 1, the denominator approaches zero and response time grows without bound. Response time is 2x the service time at $U = 0.5$, 10x at $U = 0.9$, 20x at $U = 0.95$ and 100x at $U = 0.99$: $R$ is inversely proportional to the headroom $1 - U$, so halving the headroom doubles response time. For this reason operators provision headroom instead of running servers near full utilization.
 
 ## M/M/1 Reference Results
 
@@ -176,13 +171,13 @@ where $C_s^2 = \operatorname{Var}[S]/\mathbb{E}[S]^2$. The utilization pole is u
 
 - **M/D/1** (deterministic service, $C_s^2 = 0$): half the M/M/1 wait. At $\rho = 0.9$, $S = 1$: $R = 1 + 0.9/(2 \cdot 0.1) = 5.5$ versus M/M/1's 10. Fixed-size work units halve the waiting time at identical load.
 - **M/M/1** ($C_s^2 = 1$): the baseline.
-- **Heavy-tailed service** ($C_s^2 \gg 1$): waits scale linearly in $C_s^2$. A bimodal workload where 5% of requests take 10 s and the rest take 0.53 s (mean 1 s, $C_s^2 = 4.26$) at $\rho = 0.9$ has $R = 24.7$, which is 2.5x the M/M/1 value and 4.5x the M/D/1 value with the *same mean service time and same utilization*.
+- **High-variance service** ($C_s^2 \gg 1$): the wait grows linearly with $C_s^2$. A bimodal workload where 5% of requests take 10 s and the rest take 0.53 s (mean 1 s, $C_s^2 = 4.26$) at $\rho = 0.9$ has $R = 24.7$, which is 2.5x the M/M/1 value and 4.5x the M/D/1 value with the *same mean service time and same utilization*.
 
 Service-time variance is therefore a direct capacity cost. Splitting occasional large requests into uniform chunks, capping request sizes, or isolating slow request classes in their own queue each reduce $\mathbb{E}[S^2]$ and lower latency without additional hardware.
 
 ## Checking the Formulas by Simulation
 
-A single-server FIFO queue can be simulated with a four-line recurrence, in which a request starts when it arrives or when its predecessor departs, whichever is later. The script below (run in the repo venv, 2M requests per case) checks the M/M/1, M/D/1 and M/G/1 closed forms:
+A single-server FIFO queue can be simulated with Lindley's recurrence: a request starts service when it arrives or when its predecessor departs, whichever is later. The script below (2M requests per case) checks the M/M/1, M/D/1 and M/G/1 closed forms:
 
 ```python
 import numpy as np
@@ -207,25 +202,28 @@ print(sim(0.9, lambda n: np.full(n, 1.0)))          # M/D/1
 print(sim(0.9, bimodal))                            # M/G/1
 ```
 
-Simulated and predicted values, all at $\rho = 0.9$ and $\mathbb{E}[S] = 1$, are as follows.
+Simulated and predicted values, all at $\rho = 0.9$ and $\mathbb{E}[S] = 1$, are as follows. Simulated values are medians over seven seeds.
 
 | Model | predicted $R$ | simulated $R$ | simulated p99 |
 | --- | --- | --- | --- |
-| M/M/1 | 10.00 | 10.18 | 45.2 (predicted 46.1) |
-| M/D/1 | 5.50 | 5.55 | 23.2 |
-| M/G/1 bimodal | 24.68 | 24.71 | 120 |
+| M/M/1 | 10.00 | 10.01 | 45.9 (predicted 46.1) |
+| M/D/1 | 5.50 | 5.54 | 23.5 |
+| M/G/1 bimodal | 24.68 | 24.80 | 127 |
 
-The Pollaczek-Khinchine prediction for the bimodal case is within 0.2% of the simulated value. The heavy-tailed workload's p99 is 5x that of the M/D/1 queue at identical mean load.
+The M/M/1 and M/D/1 means stay within 2% of their predictions on every seed. The bimodal mean varies more across seeds (24.6 to 26.2), since occasional clusters of 10 s requests create long backlogs. Its p99 is about 5x that of the M/D/1 queue at identical mean load. The [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#the-simulator|queueing simulator]] runs the same experiment interactively.
+
+> [!note]- Simulation setup
+> Python 3.13 and NumPy 2.5 on a shared 4-vCPU cloud VM (Intel Xeon), not the author's machine; seeds 0 to 6. The table reports the median over seeds of each run's mean and p99.
 
 ## Burstiness Revisited
 
-The [bursty arrival example](#bursty-arrival) gives 5.5x the mean response time at identical average $\lambda$. The M/G/1 result generalizes to the *arrival* side, where variability plays the same role as variability in service. Kingman's approximation for a general-arrivals, general-service queue (G/G/1) is
+The [bursty arrival example](#bursty-arrival) gives 5.5x the mean response time at identical average $\lambda$. Variability in arrivals affects waiting in the same way as variability in service. For a queue with general arrivals and general service (G/G/1), [Kingman's approximation](https://doi.org/10.1017/S0305004100036094) is
 
 $$
 W \approx \frac{\rho}{1-\rho} \cdot \frac{C_a^2 + C_s^2}{2} \cdot S,
 $$
 
-with $C_a^2$ the squared coefficient of variation of interarrival times. Uniform arrivals have $C_a^2 = 0$, Poisson $C_a^2 = 1$, and bursty traffic (retry storms, thundering herds after a cache flush, synchronized cron jobs) has $C_a^2$ far above 1. Mean utilization does not appear in $C_a^2$, which is why the observations "the server is only 60% busy on average" and "requests time out every hour at :00" are consistent. Smoothing arrivals (jittered retries, staggered schedules, admission control) reduces $C_a^2$ in the same way that chunking work reduces $C_s^2$.
+with $C_a^2$ the squared coefficient of variation of interarrival times. Its relative error goes to zero as $\rho \to 1$, and with Poisson arrivals ($C_a^2 = 1$) it is the Pollaczek-Khinchine formula. Uniform arrivals have $C_a^2 = 0$, and bursty traffic (retry storms, thundering herds after a cache flush, synchronized cron jobs) has $C_a^2$ far above 1. Average utilization carries no information about $C_a^2$, which is why the observations "the server is only 60% busy on average" and "requests time out every hour at :00" are consistent. Smoothing arrivals (jittered retries, staggered schedules, admission control) reduces $C_a^2$ in the same way that chunking work reduces $C_s^2$.
 
 The consequences for tail-latency engineering (percentile SLOs, fan-out amplification, hedged requests) are treated in [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]], and the consequences for scheduling policy in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queueing models and tail latency]].
 
