@@ -48,14 +48,9 @@ Edges model a symmetric relation between pairs of objects, such as friendship. S
 
 The graph below has $V = \{0, 1, 2, 3, 4\}$ and $E = \{\{0,1\}, \{0,2\}, \{1,2\}, \{2,3\}\}$, so $n = 5$ and $m = 4$.
 
-```mermaid
-flowchart LR
-    v0((0)) --- v1((1))
-    v0 --- v2((2))
-    v1 --- v2
-    v2 --- v3((3))
-    v4((4))
-```
+<figure>
+<svg viewBox="0 0 340 140" width="340" style="max-width:100%;height:auto" role="img" aria-label="Undirected graph: edges 0-1, 0-2, 1-2, 2-3; vertex 4 isolated"><g stroke="currentColor" stroke-width="2"><line x1="40" y1="30" x2="40" y2="110"/><line x1="40" y1="30" x2="130" y2="70"/><line x1="40" y1="110" x2="130" y2="70"/><line x1="130" y1="70" x2="220" y2="70"/></g><g fill="var(--light)" stroke="currentColor" stroke-width="2" font-size="14" text-anchor="middle" dominant-baseline="central"><circle cx="40" cy="30" r="15"/><text fill="currentColor" stroke="none" x="40" y="30">0</text><circle cx="40" cy="110" r="15"/><text fill="currentColor" stroke="none" x="40" y="110">1</text><circle cx="130" cy="70" r="15"/><text fill="currentColor" stroke="none" x="130" y="70">2</text><circle cx="220" cy="70" r="15"/><text fill="currentColor" stroke="none" x="220" y="70">3</text><circle cx="300" cy="70" r="15"/><text fill="currentColor" stroke="none" x="300" y="70">4</text></g></svg>
+</figure>
 
 The degrees are $2, 2, 3, 1, 0$. Vertex 4 is isolated, so the graph is not connected; its components are $\{0, 1, 2, 3\}$ and $\{4\}$. The sequence $0, 2, 3$ is a path of length 2, and $0, 1, 2$ is a cycle.
 
