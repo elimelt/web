@@ -13,7 +13,7 @@ tags:
   - numpy
   - pytorch
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -52,7 +52,7 @@ The training procedure consists of four steps:
 - differentiate it with the chain rule
 - update parameters
 
-Rumelhart, Hinton, and Williams (1986) showed that once a network is written as a composition of differentiable operations, the gradient can be propagated backward one local Jacobian at a time.
+Rumelhart, Hinton, and Williams (1986) showed that this procedure trains multilayer networks whose hidden units learn useful internal representations. Once a network is written as a composition of differentiable operations, the gradient is propagated backward one local Jacobian at a time.
 
 ## One Affine Layer
 
@@ -109,9 +109,7 @@ $$
 \frac{\partial \mathcal{L}}{\partial z_2} = \hat{y} - y
 $$
 
-The identity follows from differentiating the softmax and the cross-entropy together. The remaining derivatives follow from the chain rule.
-
-The forward pass evaluates the computation graph from left to right, and the backward pass traverses the same graph in reverse.
+The identity follows from differentiating softmax and cross-entropy together; the remaining derivatives follow from the chain rule.
 
 ```mermaid
 flowchart LR
@@ -125,7 +123,7 @@ flowchart LR
     a1 -. "dL/dz1 = da1 * phi'(z1)" .-> z1
 ```
 
-The solid edges are the forward pass; the dotted edges are the gradients flowing back through the same nodes.
+Solid edges are the forward pass; dotted edges carry gradients back through the same nodes.
 
 > [!tip] Backpropagation is local
 > Each node requires only the gradient arriving from the layer above and the values it cached during the forward pass. Each weight gradient is the outer product of these two quantities; for example, $\partial \mathcal{L}/\partial W_2 = (\hat{y} - y)a_1^\top$ combines the upstream gradient with the cached input. Because of this locality, the forward pass must store activations, and autodiff frameworks can differentiate any composition of primitives without global analysis.
@@ -189,7 +187,7 @@ $$
 \frac{\partial \mathcal{L}}{\partial z_1}
 $$
 
-These equations contain the complete backpropagation pattern for this network. Other architectures apply the same procedure with more structured Jacobians.
+Other architectures apply the same procedure with more structured Jacobians.
 
 ## Batch Form
 
@@ -204,11 +202,22 @@ Z_2 &= A_1W_2^\top + b_2 \\
 \end{aligned}
 $$
 
-In practice the loss is averaged over the batch.
+With the loss averaged over the $B$ rows and $Y$ the one-hot target matrix, the backward pass is
+
+$$
+\begin{aligned}
+G_2 &= (\hat{Y} - Y)/B \\
+\partial \mathcal{L}/\partial W_2 &= G_2^\top A_1, \quad \partial \mathcal{L}/\partial b_2 = \textstyle\sum_{\text{rows}} G_2 \\
+G_1 &= (G_2W_2) \odot \phi'(Z_1) \\
+\partial \mathcal{L}/\partial W_1 &= G_1^\top X, \quad \partial \mathcal{L}/\partial b_1 = \textstyle\sum_{\text{rows}} G_1
+\end{aligned}
+$$
+
+Each weight gradient sums the per-example outer products over the batch. These lines map one to one onto the [NumPy implementation](#numpy-implementation).
 
 ## Output Heads and Loss Families
 
-The softmax-cross-entropy pair is one instance of a general pattern. When the output head is matched to the loss, the gradient with respect to the logits reduces to prediction minus target ([Deep Learning ch. 6.2](https://www.deeplearningbook.org/contents/mlp.html)). The table lists the three canonical pairings.
+When the output head is matched to the loss, the gradient with respect to the logits reduces to prediction minus target ([Deep Learning ch. 6.2](https://www.deeplearningbook.org/contents/mlp.html)). Softmax with cross-entropy is one of three canonical pairings.
 
 | Task | Head | Loss | $\partial \mathcal{L} / \partial z$ |
 |---|---|---|---|
@@ -227,11 +236,11 @@ $$
 = \sigma(z) - y
 $$
 
-The $\hat{y}(1-\hat{y})$ factor from the sigmoid exactly cancels the denominators from the log loss. The same cancellation is the reason, for numerical stability, to compute the loss from logits (`CrossEntropyLoss`, `binary_cross_entropy_with_logits`) rather than from probabilities; the fused form never evaluates the $\log$ of a saturated sigmoid or softmax. Pairing MSE with a sigmoid head, by contrast, leaves a $\sigma'(z)$ factor in the gradient that vanishes whenever the unit saturates, a well-known cause of slow training.
+The $\hat{y}(1-\hat{y})$ factor from the sigmoid cancels the denominators from the log loss. For numerical stability the loss is computed from logits (`CrossEntropyLoss`, `binary_cross_entropy_with_logits`), which never evaluates the $\log$ of a saturated sigmoid or softmax. Pairing MSE with a sigmoid head instead leaves a $\sigma'(z)$ factor in the gradient that vanishes whenever the unit saturates, which slows training.
 
 ## Optimizer Updates
 
-The `step` method of the [NumPy implementation](#numpy-implementation) implements plain SGD, $\theta \leftarrow \theta - \alpha g$. Two extensions, momentum and Adam, are widely used. [[math/numerical-optimization|Numerical Optimization for Machine Learning]] treats them fully, including conditioning theory and a measured comparison.
+The `step` method of the [NumPy implementation](#numpy-implementation) implements plain SGD, $\theta \leftarrow \theta - \alpha g$. Momentum and Adam extend it; [[math/numerical-optimization|Numerical Optimization for Machine Learning]] treats both in depth, with conditioning theory and a measured comparison.
 
 Momentum accumulates a velocity, so that gradient components with a consistent sign add across steps and oscillating components cancel:
 
@@ -239,7 +248,7 @@ $$
 v \leftarrow \mu v - \alpha g, \qquad \theta \leftarrow \theta + v
 $$
 
-with $\mu$ typically 0.9 ([Sutskever et al. 2013](https://proceedings.mlr.press/v28/sutskever13.html) schedule it from 0.5 up to 0.99). [Adam](https://arxiv.org/abs/1412.6980) keeps per-parameter moving averages of the gradient and its square, corrects their zero-initialization bias, and scales each coordinate's step:
+with $\mu$ typically 0.9 ([Sutskever et al. 2013](https://proceedings.mlr.press/v28/sutskever13.html) raise it on a schedule from 0.5 to a cap of up to 0.999). [Adam](https://arxiv.org/abs/1412.6980) keeps per-parameter moving averages of the gradient and its square, corrects their zero-initialization bias, and scales each coordinate's step:
 
 $$
 \begin{aligned}
@@ -260,7 +269,7 @@ def step_momentum(self, grads, state, lr=1e-2, mu=0.9):
 
 ## Schedules and Gradient Clipping
 
-Two further settings are separate from the optimizer's update rule. A learning-rate schedule varies $\alpha$ over training. Examples are step decay (multiply by 0.1 every $N$ epochs), cosine annealing $\alpha_t = \frac{\alpha_0}{2}(1 + \cos(\pi t/T))$, and a linear warmup over the first few hundred or thousand steps, which is most important with Adam because its second-moment estimate is unreliable early in training ([DL ch. 8.5](https://www.deeplearningbook.org/contents/optimization.html)). Gradient clipping bounds the update when the loss surface produces a rare, very large gradient, as in recurrent nets ([DL ch. 10.11.1](https://www.deeplearningbook.org/contents/rnn.html)). Clip-by-norm rescales the whole gradient vector when its norm exceeds a threshold $\tau$:
+A learning-rate schedule varies $\alpha$ over training. Examples are step decay (multiply by 0.1 every $N$ epochs), cosine annealing $\alpha_t = \frac{\alpha_0}{2}(1 + \cos(\pi t/T))$, and a linear warmup over the first few hundred or thousand steps. Warmup matters most with Adam, because its second-moment estimate is computed from few samples early in training and the resulting per-coordinate step sizes have high variance ([Liu et al. 2020](https://arxiv.org/abs/1908.03265)). Gradient clipping bounds the update when a rare, very large gradient occurs, as in recurrent nets ([DL ch. 10.11.1](https://www.deeplearningbook.org/contents/rnn.html)). Clip-by-norm rescales the whole gradient vector when its norm exceeds a threshold $\tau$:
 
 $$
 g \leftarrow \begin{cases} g & \lVert g \rVert \le \tau \\ \tau\, g / \lVert g \rVert & \text{otherwise} \end{cases}
@@ -278,9 +287,15 @@ $$
 
 which has $O(h^2)$ error versus $O(h)$ for the one-sided version. The comparison metric is relative error $|g_a - g_n| / \max(|g_a|, |g_n|)$; per the [CS231n conventions](https://cs231n.github.io/neural-networks-3/), below $10^{-7}$ is excellent for smooth networks, up to $10^{-4}$ is acceptable when ReLU kinks are involved, and above $10^{-2}$ indicates a bug. The check should use float64 (float32 cancellation error alone can reach $10^{-2}$), $h \approx 10^{-5}$ and a few examples, with dropout and other stochastic components disabled.
 
-The following check perturbs one entry of each weight matrix of the NumPy MLP (run in the repository's virtual environment, float64, $h = 10^{-5}$).
+The following check perturbs one entry of `W1` in the NumPy MLP on a small random float64 problem.
 
 ```python
+rng = np.random.default_rng(1)
+X = rng.normal(size=(16, 8))
+y = rng.integers(0, 4, size=16)
+model = MLP(8, 32, 4)
+_, grads = model.loss_and_grads(X, y)
+
 i, j, h = 1, 2, 1e-5
 orig = model.W1[i, j]
 model.W1[i, j] = orig + h; lp, _ = model.loss_and_grads(X, y)
@@ -289,7 +304,7 @@ model.W1[i, j] = orig
 numeric = (lp - lm) / (2 * h)
 ```
 
-For `W1[1,2]` the analytic gradient is $+0.35312938$ and the numeric gradient $+0.35312938$, a relative error of $4.2 \times 10^{-12}$; for `W2[1,2]` the relative error is $1.7 \times 10^{-10}$. Both are far inside the "excellent" band. This is the expected outcome for this loss, because the loss is smooth in the parameters except where a ReLU preactivation is zero, and the check reaches such a kink only if a perturbation changes the sign of a unit's preactivation.
+For `W1[1,2]` the analytic and numeric gradients both print as $-0.01410227$, a relative error of $1.2 \times 10^{-9}$; for `W2[1,2]` it is $4.9 \times 10^{-10}$. Over all 420 parameters the largest relative error is $1.0 \times 10^{-7}$ (NumPy 2.5.3), inside the "excellent" band. The loss is smooth except where a ReLU preactivation is zero, and the check reaches such a kink only if a perturbation flips the sign of a preactivation.
 
 ## Initialization
 
@@ -307,19 +322,7 @@ $$
 W_{ij} \sim \mathcal{N}\left(0, \frac{2}{n_{in}}\right)
 $$
 
-This is He initialization. The factor of $2$ compensates for ReLU setting about half of its inputs to zero.
-
-The same paper also proposes PReLU:
-
-$$
-f(y_i) =
-\begin{cases}
-y_i & y_i > 0 \\
-a_i y_i & y_i \le 0
-\end{cases}
-$$
-
-with learned negative slope $a_i$. The paper reports **4.94%** top-5 test error on ImageNet 2012, a **26% relative improvement** over GoogLeNet's **6.66%**.
+This is He initialization. For a symmetric preactivation, ReLU zeroes half of it, so $\mathbb{E}[a^2] = \tfrac{1}{2}\operatorname{Var}[z]$; the factor of $2$ cancels that halving. The paper trains a 30-layer rectifier network from scratch with this initialization, where Xavier initialization stalls.
 
 ## Batch Normalization
 
@@ -336,25 +339,23 @@ $$
 y^{(k)} = \gamma^{(k)} \hat{x}^{(k)} + \beta^{(k)}
 $$
 
-The learnable $\gamma$ and $\beta$ allow the layer to represent any affine transformation of the normalized activation, so normalization stabilizes optimization without restricting the activations to zero mean and unit variance.
+Setting $\gamma^{(k)} = \sqrt{\operatorname{Var}[x^{(k)}] + \epsilon}$ and $\beta^{(k)} = \mathbb{E}[x^{(k)}]$ recovers the original activation, so normalization does not restrict what the layer can represent. At inference, running averages collected during training replace the batch statistics, which is why frameworks have separate training and evaluation modes.
 
-The BatchNorm paper reports the same accuracy in **14 times fewer training steps** on a state-of-the-art ImageNet model, and an ensemble reaching **4.9%** top-5 validation error.
+On an ImageNet model the paper reports the same accuracy in **14 times fewer training steps**.
 
 ## Dropout
 
-Dropout randomly removes units during training. If $m$ is a Bernoulli mask:
+Dropout randomly removes units during training. With drop probability $p$ and an independent mask $m_i \sim \text{Bernoulli}(1-p)$:
 
 $$
-\tilde{h} = m \odot h
+\tilde{h} = \frac{m \odot h}{1-p}
 $$
 
-Srivastava et al. describe training as sampling from an exponential number of "thinned" subnetworks, with test-time inference approximating their average by a single full network.
+Srivastava et al. describe training as sampling from an exponential number of "thinned" subnetworks, and test-time inference as approximating their average with the full network. Masking scales the expected activation by $1-p$; the paper compensates by scaling weights by $1-p$ at test time. The $1/(1-p)$ factor above (inverted dropout, the form frameworks implement) compensates during training instead, so $\mathbb{E}[\tilde{h}] = h$ and inference uses the network unchanged.
 
-They describe dropout as a way to prevent units from **co-adapting too much**. In several experiments they found dropping **20% of input units** and **50% of hidden units** worked well.
+They describe dropout as a way to prevent units from **co-adapting too much**. In their experiments, dropping **20% of input units** and **50% of hidden units** worked well.
 
 ## Choosing Initialization and Normalization
-
-These choices interact. The table lists common configurations.
 
 | Choice | Formula / rule | When |
 |---|---|---|
@@ -362,14 +363,14 @@ These choices interact. The table lists common configurations.
 | He init | $\operatorname{Var}[W] = \tfrac{2}{n_{in}}$ | ReLU-family activations |
 | Batch norm | normalize per-dimension over the batch | large batches; convolutional nets |
 | Layer norm | normalize per-example over features | small/variable batches; transformers |
-| L2 / weight decay | add $\tfrac{\lambda}{2}\lVert \theta \rVert^2$ (or decoupled decay) | default regularizer |
+| L2 / weight decay | add $\tfrac{\lambda}{2}\lVert \theta \rVert^2$ (or decoupled decay) | most networks, alone or with dropout |
 | Dropout | Bernoulli mask, $p \approx 0.5$ hidden / $0.2$ input | large fully connected layers |
 
-Normalization layers reduce the sensitivity of training to initialization scale, because activations are renormalized at each layer independently of the scale of the weights. With batch norm, a poorly scaled initialization slows early training but does not prevent it. Weight decay and He or Xavier initialization are compatible, since both keep weights in a moderate range, but weight decay interacts with adaptive optimizers; [[math/numerical-optimization|Numerical Optimization]] discusses decoupled weight decay. Dropout raises activation variance during training, which is why implementations use inverted dropout (rescale by $1/(1-p)$ at train time) so that test-time inference needs no correction.
+Normalization layers reduce the sensitivity of training to initialization scale: batch norm output is unchanged when the preceding weights are multiplied by a positive scalar (Ioffe and Szegedy, section 3.3). With adaptive optimizers, an L2 penalty and weight decay are no longer equivalent; [[math/numerical-optimization|Numerical Optimization]] discusses decoupled weight decay.
 
 ## NumPy Implementation
 
-The implementation computes the forward pass, the gradients and the SGD update explicitly.
+The implementation computes the forward pass, the gradients and the SGD update explicitly. The loss comes from log-probabilities, as recommended under [Output Heads and Loss Families](#output-heads-and-loss-families).
 
 ```python
 import numpy as np
@@ -380,10 +381,9 @@ def relu(x):
 def relu_grad(x):
     return (x > 0).astype(x.dtype)
 
-def softmax(logits):
+def log_softmax(logits):
     shifted = logits - logits.max(axis=1, keepdims=True)
-    exp = np.exp(shifted)
-    return exp / exp.sum(axis=1, keepdims=True)
+    return shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
 
 class MLP:
     def __init__(self, d_in, d_hidden, d_out, seed=0):
@@ -397,19 +397,16 @@ class MLP:
         z1 = X @ self.W1.T + self.b1
         a1 = relu(z1)
         z2 = a1 @ self.W2.T + self.b2
-        probs = softmax(z2)
-        cache = (X, z1, a1, probs)
-        return probs, cache
+        return log_softmax(z2), (z1, a1)
 
     def loss_and_grads(self, X, y):
-        probs, (X, z1, a1, probs) = self.forward(X)
+        logp, (z1, a1) = self.forward(X)
         B = X.shape[0]
+        loss = -logp[np.arange(B), y].mean()
 
-        one_hot = np.zeros_like(probs)
+        one_hot = np.zeros_like(logp)
         one_hot[np.arange(B), y] = 1.0
-        loss = -np.log(probs[np.arange(B), y] + 1e-12).mean()
-
-        dz2 = (probs - one_hot) / B
+        dz2 = (np.exp(logp) - one_hot) / B
         dW2 = dz2.T @ a1
         db2 = dz2.sum(axis=0)
 
@@ -456,7 +453,7 @@ The PyTorch version is shorter because autograd performs the computation derived
 
 ## Executable Experiments
 
-The first notebook trains the NumPy model on MNIST and shows the loss curve, predictions and failure cases.
+The first notebook trains the NumPy model on MNIST and shows the loss curve and sample predictions.
 
 [Run the MLP-from-scratch experiment](/ml/deep-learning/mlp-from-scratch-on-mnist.ipynb)
 
@@ -469,9 +466,8 @@ The second isolates softmax regression so the symbolic gradient, finite differen
 - Backpropagation is repeated local application of the chain rule.
 - When the output head is matched to the loss, the gradient with respect to the logits is prediction minus target.
 - A hand-written backward pass should be gradient-checked before it is used.
-- Initialization scale is part of the model specification.
-- Normalization layers can change optimization behavior more than small architectural changes.
-- Dropout is an ensemble-style regularizer implemented within a single training loop.
+- He initialization keeps activation variance roughly constant across ReLU layers; normalization layers make training less sensitive to that scale.
+- Batch norm and dropout behave differently in training and inference.
 
 ## Related Notes
 
