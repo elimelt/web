@@ -28,7 +28,7 @@ sources:
 
 ## Citation
 
-- D. D. Clark, [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf), *Proc. SIGCOMM '88*, Computer Communication Review 18(4):106–114, August 1988.
+- D. D. Clark, [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf), *Proc. SIGCOMM ’88*, Computer Communication Review 18(4):106–114, August 1988.
 
 ## Problem
 
