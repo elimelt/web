@@ -1,0 +1,206 @@
+---
+title: Work Stealing, Affinity, and NUMA
+category: Scheduling
+tags:
+  - scheduling
+  - work stealing
+  - affinity scheduling
+  - numa
+  - locality
+  - multiprocessor scheduling
+date: 2026-07-31
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Randomized work stealing: per-worker deques, the T1/P + O(T_inf) bound, the Chase-Lev deque, real runtimes, and how stealing meets affinity and NUMA."
+sources:
+  - title: "Blumofe and Leiserson (1999), Scheduling Multithreaded Computations by Work Stealing,"
+    url: https://dl.acm.org/doi/10.1145/324133.324234
+    type: paper
+  - title: "Frigo, Leiserson and Randall (1998), The Implementation of the Cilk-5 Multithreaded Language"
+    url: https://dl.acm.org/doi/10.1145/277650.277725
+    type: paper
+  - title: "Chase and Lev (2005), Dynamic Circular Work-Stealing Deque"
+    url: https://dl.acm.org/doi/10.1145/1073970.1073974
+    type: paper
+  - title: "Lê, Pop, Cohen and Zappa Nardelli (2013), Correct and Efficient Work-Stealing for Weak Memory Models"
+    url: https://dl.acm.org/doi/10.1145/2442516.2442524
+    type: paper
+  - title: "Acar, Blelloch and Blumofe (2000), The Data Locality of Work Stealing"
+    url: https://www.cs.cmu.edu/~guyb/papers/locality2000.pdf
+    type: paper
+  - title: "Go runtime scheduler source (proc.go)"
+    url: https://github.com/golang/go/blob/master/src/runtime/proc.go
+    type: code
+  - title: "Linux kernel docs, Scheduler Domains"
+    url: https://www.kernel.org/doc/html/latest/scheduler/sched-domains.html
+    type: docs
+  - title: "Linux NUMA Memory Policy"
+    url: https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html
+    type: docs
+---
+
+Work stealing is a scheduling discipline for dynamic parallel computations in which each processor keeps its own double-ended queue (deque) of ready tasks, and a processor whose deque is empty takes (steals) a task from the deque of another processor chosen at random. Load is balanced by idle processors only, so a busy processor does no scheduling coordination.
+
+On a multicore machine the placement of a task also matters, because caches and memory are local to cores and sockets. Processor affinity keeps a thread on a core whose caches hold its state, and NUMA awareness keeps it near the memory it accesses. Both pull against stealing, which moves tasks to whichever core is idle.
+
+## Tasks, work and span
+
+A fork-join program splits a problem into subproblems that may run in parallel (a fork, or spawn) and later waits for them and combines their results (a join, or sync). Its execution is a directed acyclic graph (DAG) of unit-time nodes; an edge means one node must finish before another starts.
+
+- **Work** $T_1$ is the number of nodes, the running time on one processor.
+- **Span** $T_\infty$ is the length of the longest path, the running time with unlimited processors.
+
+Their ratio $T_1/T_\infty$ is the **parallelism**, the largest speedup any number of processors could give.
+
+Recursive Fibonacci makes a good test because its subtrees differ in size, so no fixed split balances it. `fib(k)` for $k \ge 2$ is a spawn node that forks `fib(k-1)` and `fib(k-2)`, followed later by a join node that adds their results; `fib(0)` and `fib(1)` are leaves. Then $T_1 = 3F_{n+1} - 2$, where $F$ is the Fibonacci sequence, and $T_\infty = 2n - 1$. For `fib(10)`, $T_1 = 265$ and $T_\infty = 19$, a parallelism of about 14.
+
+No schedule on $P$ processors can do more than $P$ units of work per step (the work law) or finish sooner than the longest chain of dependent nodes (the span law):
+
+$$
+T_P \ge \max\left(\frac{T_1}{P},\ T_\infty\right)
+$$
+
+For `fib(10)` on 4 processors, $T_1/P = 66.25$ and $T_\infty = 19$, so no schedule finishes in fewer than 67 steps.
+
+## How work stealing works
+
+### One deque per worker
+
+Each worker owns a deque of tasks it has spawned but not started. The owner pushes and pops at the bottom, like a stack; thieves take from the top. Each end has a reason:
+
+1. **The owner's order is the sequential order.** Popping the newest task first runs the program depth-first. A worker from which nothing is stolen behaves like the serial program, with the same order, cache behavior and stack depth.
+2. **The top holds the largest pending work.** Tasks near the top were spawned earliest, close to the root of the recursion. In `fib`, the top of a deque always holds its largest `fib(k)`, so one steal gives a thief a long run of local work.
+
+```python
+def worker_loop(me):
+    while not finished:
+        task = me.deque.pop_bottom()          # own work first, newest first
+        if task is None:
+            victim = random.choice(other_workers(me))
+            task = victim.deque.steal_top()   # oldest task of a random victim
+        if task is not None:
+            run(task)                         # may push new tasks on me.deque
+```
+
+### Stepping through a run
+
+The figure runs this policy on `fib(n)` one tick at a time; in each tick a worker runs one node or makes one steal attempt. Below the timeline are the deques, top first.
+
+<WorkStealingStepper n={6} workers={3} seed={1} />
+
+Most of each row is blue: once a worker has stolen a task, it runs a long stretch from its own deque. A thief always takes the leftmost (oldest) entry. Failed attempts (gray) cluster at the start, while little work exists, and at the end, when little is left.
+
+### Child stealing and continuation stealing
+
+At a spawn the worker can run the child or continue the parent (its continuation); the other goes on the deque. **Child stealing** pushes the child and keeps running the parent, needing no compiler support; TBB, ForkJoinPool, rayon and the figure do this. **Continuation stealing** pushes the continuation and runs the child at once, like a function call; Cilk does this with compiler support.
+
+The difference shows on a loop that spawns $n$ tasks: under child stealing all $n$ children can sit in the deque at once, while continuation stealing holds at most one continuation per active frame. Cilk's space bound relies on this.
+
+### The work-first principle
+
+A well-parallelized program spawns on the order of $T_1$ times but steals only on the order of $P\,T_\infty$ times, so a runtime should make spawns cheap and move cost onto steals. The Cilk-5 authors call this the [work-first principle](https://dl.acm.org/doi/10.1145/277650.277725). Their spawn cost 2 to 6 times a C function call.
+
+## How fast is it?
+
+### Every tick is work or a steal attempt
+
+In each tick, each of the $P$ workers either runs a node or makes a steal attempt. Summing over all workers and all $T_P$ ticks gives
+
+$$
+P \cdot T_P = T_1 + A, \qquad\text{so}\qquad T_P = \frac{T_1}{P} + \frac{A}{P},
+$$
+
+where $A$ is the total number of steal attempts, successful or not. So the analysis reduces to bounding $A$.
+
+The figure prints this identity for every run. Set it to `fib(10)` on 4 workers and it finishes in $T_P = 81$ ticks with $A = 59$: $4 \times 81 = 324 = 265 + 59$.
+
+### The bound
+
+[Blumofe and Leiserson (1999)](https://dl.acm.org/doi/10.1145/324133.324234) proved that with victims chosen uniformly at random, the expected number of steal attempts is $O(P\,T_\infty)$, so
+
+$$
+E[T_P] = \frac{T_1}{P} + O(T_\infty).
+$$
+
+This is within a constant factor of the lower bound, and when the parallelism is much larger than $P$ the speedup is close to $P$. The theorem covers **fully strict** computations, in which every join edge goes to the parent, as in nested spawn and sync. The same paper bounds space by $S_1 P$, where $S_1$ is the serial space.
+
+> [!note]- Deep dive: why steal attempts are $O(P\,T_\infty)$
+> Blumofe and Leiserson's proof uses a delay-sequence argument. A shorter potential-function proof, from Arora, Blumofe and Plaxton's later analysis of nonblocking work stealing, shows the mechanism more directly.
+>
+> Each ready node gets a weight that grows with its distance from the end of the computation, so nodes early on the critical path weigh the most. The total weight $\Phi$ starts exponential in $T_\infty$ and reaches zero when the computation ends.
+>
+> The node at the top of a deque carries a constant fraction of that deque's weight, so a steal from that deque, or the owner running its assigned node, removes a constant fraction of it. In a round of $P$ steal attempts at random victims, each deque is chosen with at least a constant probability. So each round of $P$ attempts reduces $\Phi$ by a constant fraction with constant probability.
+>
+> Since $\Phi$ starts at $2^{O(T_\infty)}$, only $O(T_\infty)$ such rounds can occur before it reaches zero, which is $O(P\,T_\infty)$ attempts in expectation.
+
+The bound hides the constant. A simulation of the figure's model up to $P = 64$ (280 runs) never needed more than $1.5\,P\,T_\infty$ attempts; on 64 workers `fib(24)` reached a speedup of 62.95, while `fib(12)`, with parallelism 30, stopped at 17.
+
+## Measured on two cores
+
+A small C runtime compares two schedulers on the same fork-join code: **ws**, one Chase-Lev deque per worker with random victims, and **central**, one shared stack behind a mutex that every spawn and pop takes.
+
+With every `fib(32)` call a task (3,524,577 spawns), the serial program takes 3.0 ms, so nearly all the time is scheduling overhead:
+
+| Scheduler | 1 worker | 2 workers |
+| --- | --- | --- |
+| ws | 51.6 ms | 26.3 ms (15 steals) |
+| central | 106 ms | 913 ms |
+
+Work stealing halves the time with 15 steals. The central queue gets 8.6 times slower, because both workers fight over the lock. With coarser tasks (`fib(42)`, calls below 16 run serially, 514,228 tasks), work stealing runs 2.01 times faster than serial with 17 steals, and the central queue at 0.57 times.
+
+> [!note]- How this was measured
+> - **Code:** [`ws.c`](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab), about 250 lines of C11 following Lê et al.'s deque. Both schedulers use rayon's form of join: `join(a, b)` makes `b` available to other workers, runs `a`, then runs `b` itself if nobody took it. The simulator `ws_sim.py` in the same folder produced the tick counts; the figure's test replays its runs tick by tick.
+> - **Machine:** a shared 4-vCPU cloud VM (Intel Xeon, Linux 6.18, GCC 13.3, one NUMA node), not the author's machine. Two vCPUs were reserved for timing and checked to run independently. Median of 5 runs. Scaling beyond 2 workers was not measured.
+
+## The Chase-Lev deque
+
+The [Chase-Lev deque (2005)](https://dl.acm.org/doi/10.1145/1073970.1073974) lets the owner push and pop without locks while thieves steal. It keeps two indices, `top` and `bottom`, into a circular array that grows when full:
+
+- **push** (owner) writes the task at `bottom`, then increments `bottom`. Only the owner writes `bottom`, so this needs no atomic read-modify-write.
+- **steal** (thief) reads the task at `top` and claims it with a compare-and-swap (CAS) on `top`. Every steal is a CAS, because thieves may race each other.
+- **pop** (owner) decrements `bottom`, then reads `top`. With more than one task left it takes the bottom one with no CAS. With exactly one left, owner and thieves race, and the owner also uses a CAS.
+
+The write of `bottom` must be visible to thieves before the owner reads `top`, or both can take the last task. x86, ARM and POWER may all reorder a store before a later load, so pop needs a full fence. [Lê, Pop, Cohen and Zappa Nardelli (2013)](https://dl.acm.org/doi/10.1145/2442516.2442524) gave C11, ARM and POWER versions with minimal fences and proved an optimized version correct. Cilk-5 instead locked: thieves lock the victim's deque, and the owner locks only when it may be racing for the last task.
+
+## Work stealing in real runtimes
+
+| Runtime | A thief takes | Owner's order |
+| --- | --- | --- |
+| Cilk, OpenCilk | the parent's continuation | LIFO |
+| Intel TBB | a spawned child | LIFO |
+| Java ForkJoinPool | a spawned child | LIFO, or FIFO in `asyncMode` |
+| Rust rayon | the second closure of `join(a, b)` | LIFO |
+| Go runtime | half of another P's run queue | FIFO, plus a one-slot `runnext` |
+| Linux CFS/EEVDF | threads from the busiest run queue | fair-scheduling policy |
+
+**ForkJoinPool.** A worker joining an unfinished child first runs it from its own queue if it is still there (`tryRemoveAndExec`); otherwise `helpJoin` steals tasks back from the thief, a variant of leapfrogging per the [source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/ForkJoinPool.java).
+
+**Go.** Each P has a 256-slot FIFO ring plus a `runnext` slot that holds the newest goroutine so it runs next. A thief takes half, rounded up (`runqgrab` in [`runtime/proc.go`](https://github.com/golang/go/blob/master/src/runtime/proc.go)).
+
+**Linux.** Periodically, and when it is about to go idle, each CPU pulls tasks from the busiest run queue of the busiest group in its [scheduling domain](https://www.kernel.org/doc/html/latest/scheduler/sched-domains.html). Its threads are long-lived and carry priorities, which the work-stealing analysis does not cover.
+
+## Affinity
+
+Processor affinity keeps a thread on the core it ran on before, whose caches, TLB and branch predictors still hold its state; moving it means misses to rebuild that state. Per-core run queues exist largely for this reason ([[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|multiprocessor scheduling]]).
+
+Work stealing is mostly compatible with affinity. A worker runs its own tasks in serial order, so locality is lost only at steals, and a stolen task is large. [Acar, Blelloch and Blumofe (2000)](https://www.cs.cmu.edu/~guyb/papers/locality2000.pdf) showed that, for the computations they analyze, cache misses on $P$ processors satisfy $M_P(C) \le M_1(C) + 2C\nu$, where $M_1(C)$ is the serial miss count with $C$ cache lines and $\nu$ is the number of steals: each steal costs at most two full cache reloads. Their locality-guided variant, which prefers the processor that last touched a task's data, improved performance by up to 80% in their experiments.
+
+## NUMA, and where the two conflict
+
+On a NUMA machine each socket (node) has its own memory, and reaching another node's memory crosses a slower, shared interconnect ([[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling]] has the numbers). With workers split over two sockets, about half of all random victims are remote. Hierarchical victim selection tries the local node first.
+
+Moving work costs a cache warm-up once, plus a remote-memory penalty on every later access if the data stays behind. That ongoing cost is why a NUMA-aware scheduler may leave some imbalance in place.
+
+Stealing and locality conflict when tasks are small relative to the data they touch, or many tasks across sockets share data: each steal then moves little work but much data, and a balanced schedule can still be slow.
+
+## Related Notes
+
+- [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|Multiprocessor Scheduling]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-Aware Scheduling and Locality]]
+- [[systems/operating-systems/benchmarks/bandwidth|Memory Bandwidth]]
+- [[systems/operating-systems/benchmarks/false_sharing|False Sharing]]
+- [[systems/operating-systems/benchmarks/mlp|Memory-Level Parallelism]]
+- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and Rate-Monotonic]]
