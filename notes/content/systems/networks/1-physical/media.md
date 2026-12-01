@@ -9,15 +9,16 @@ tags:
   - coaxial-cable
   - fiber
   - wireless
+  - attenuation
   - nyquist-limit
   - shannon-capacity
 date: 2024-02-03
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The physical media that carry signals, comparing twisted pair, coaxial cable, fiber, and wireless, and the channel properties and the Nyquist and Shannon limits that apply to all of them.
+description: Twisted pair, coaxial cable, optical fiber and wireless, how attenuation and interference limit each, and the Nyquist and Shannon limits applied to a telephone line.
 sources:
   - title: A Mathematical Theory of Communication (Shannon, 1948)
     url: https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf
@@ -29,59 +30,68 @@ sources:
 
 A transmission medium is the physical path along which a signal propagates from sender to receiver. Wired media guide the signal along a conductor or a glass fiber, and wireless media radiate it through space.
 
-Media differ in data rate, reach, susceptibility to interference and cost. The Nyquist limit and the Shannon capacity bound the data rate of every medium.
+Media differ in data rate, reach, susceptibility to interference and cost. **Attenuation** is the loss of signal power with distance, quoted in decibels per kilometer because each kilometer removes the same fraction of the power entering it. **Interference** is energy from other sources that adds to the noise at the receiver. Both lower the signal-to-noise ratio, which with the bandwidth bounds the data rate through the [[#Shannon capacity|Shannon capacity]].
 
 ## Wires
 
 ### Twisted pair
 
-Twisted pair consists of two insulated copper wires twisted around each other. The twisting reduces radiation and crosstalk, so the pair picks up less interference than parallel wires would. Twisted pair is widely used in LANs and telephone lines, and Ethernet and DSL run over it.
+Twisted pair consists of two insulated copper wires twisted around each other, carrying the signal as the voltage difference between them. Each twist swaps the wires' positions, so an external field induces nearly equal voltages in both and the difference cancels them; the twisting also reduces radiation and crosstalk into neighboring pairs. Telephone lines, DSL and Ethernet LANs run over twisted pair.
+
+Copper loss grows with length and frequency, so a longer pair has less usable bandwidth. Ethernet over twisted pair is specified to 100 m, which at 10 Gb/s requires Category 6A cable, rated to 500 MHz ([CommScope](https://commscope.com/insights/the-enterprise-source/cat6a-the-fact-file)).
 
 ### Coaxial cable
 
-Coaxial cable consists of a copper core surrounded by insulation, a braided metal shield and an outer plastic jacket. The shielding supports higher data rates and longer distances than twisted pair. The cable is more expensive, more difficult to install and much less flexible. Cable TV and cable Internet run over it.
+Coaxial cable consists of a copper core surrounded by insulation, a braided metal shield and an outer plastic jacket. The shield keeps the signal's field in and external fields out, so coax carries higher frequencies over longer runs than twisted pair, at higher cost and with much less flexibility. Cable TV and cable Internet run over it.
 
 ### Fiber
 
-Optical fiber consists of long, thin strands of very pure glass that carry modulated light. Fiber supports very high data rates over long distances and is immune to electromagnetic interference, but its hardware and installation are expensive. The Internet backbone runs on fiber. In multi-mode fiber light travels through the strand along multiple paths, and in single-mode fiber along one.
+Optical fiber consists of a thin glass core inside a glass cladding with a lower refractive index, so light meeting the boundary at a shallow angle is totally internally reflected and stays in the core. Glass is a dielectric, so fiber is immune to electromagnetic interference, though its transceivers and installation cost more than copper. The Internet backbone and most long-distance links run on fiber.
+
+In **multi-mode** fiber the core is 50 or 62.5 µm wide, and light travels along many paths (modes) of different lengths. A pulse arrives spread out in time (modal dispersion), which limits 10 Gb/s links to a few hundred meters. **Single-mode** fiber has a core of about 9 µm that admits one path, so attenuation sets the reach, about 0.25 dB/km at 1550 nm ([FOA](https://thefoa.org/tech/ref/OSP/fiber.html)). An 80 km single-mode span loses 20 dB, delivering 1% of the launched power.
 
 ## Wireless
 
-A wireless sender radiates its signal through a region of space in all directions. Nearby signals **interfere** with each other, especially on the same frequency, so senders must coordinate their use of time and frequency.
+A wireless sender radiates its signal through a region of space. Every receiver in range picks up every sender on the same frequency, so nearby transmissions **interfere**, and senders must coordinate their use of time and frequency (see [[systems/networks/2-direct-links/wireless|wireless links]]).
 
-WiFi largely uses unlicensed (ISM) spectrum, which is free to use and therefore crowded. A running microwave oven can interfere with WiFi on the 2.4 GHz band.
+WiFi uses unlicensed spectrum, which is free to use and therefore crowded: the 2.4 GHz ISM band and bands near 5 and 6 GHz. A running microwave oven, at about 2.45 GHz, can interfere with 2.4 GHz WiFi.
 
-Signals also take multiple paths to the receiver (**multipath**) and get absorbed by physical barriers. Higher frequencies get absorbed more easily by walls and obstacles, which is why millimeter-wave 5G has poor indoor coverage.
-
-## Channel properties
-
-- **Bandwidth** $B$ (Hz): the range of frequencies the channel can carry. This is a different quantity from the data rate of a link, though it bounds it.
-- **Signal power** $S$ (Watts): the strength of the signal.
-- **Noise power** $N$ (Watts): the strength of the noise.
+Signals also reach the receiver along several paths of different lengths (**multipath**), and the copies add or cancel. Walls and obstacles absorb signal power, more so at higher frequencies, which is one reason millimeter-wave 5G has poor indoor coverage.
 
 ## Nyquist limit
 
-The maximum symbol rate is twice the bandwidth, $2B$ symbols per second. Reaching it requires signaling at the channel's maximum frequency and reading a symbol from each peak and trough of the wave.
-
-With $V$ signal levels, and ignoring noise, the maximum data rate is $2B \log_2 V$ bits/sec.
+The **bandwidth** $B$ of a channel is the width in hertz of the range of frequencies it carries, a different quantity from its data rate. A channel of bandwidth $B$ carries at most $2B$ independent symbols per second. A signal whose highest frequency is $B$ has $2B$ peaks and troughs per second, and each can carry one symbol. With $V$ distinguishable signal levels each symbol carries $\log_2 V$ bits, so without noise the maximum data rate is $2B \log_2 V$ bits/s.
 
 ## Shannon capacity
 
-Noise limits how many signal levels the receiver can tell apart. The signal-to-noise ratio (SNR) determines that number. It is expressed in decibels as
+Noise limits how many signal levels the receiver can tell apart. That number depends on the ratio of the received signal power $S$ to the noise power $N$ (interference included), usually quoted in decibels:
 
 $$
 SNR_{dB} = 10 \log_{10} \left( \frac{S}{N} \right)
 $$
 
-Capacity $C$ is the maximum lossless data rate over the channel:
+The capacity $C$ of a channel with bandwidth $B$ and additive white Gaussian noise is the highest rate at which data can be sent with arbitrarily small error probability:
 
 $$
 C = B \log_2 \left( 1 + \frac{S}{N} \right)
 $$
 
-The derivation is in [Shannon's 1948 paper](https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf), and [[systems/networks/0-foundation/information-theory|information theory]] explains the intuition. With fixed noise power, capacity grows linearly in bandwidth and only logarithmically in SNR.
+The derivation is in [Shannon's 1948 paper](https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf), and [[systems/networks/0-foundation/information-theory|information theory]] gives the intuition. At a fixed SNR, capacity grows linearly in bandwidth and only logarithmically in SNR. A wider band admits more white noise, so at fixed signal power capacity approaches a finite limit as $B$ grows.
+
+### Worked example: a telephone line
+
+The telephone network passes roughly 300 to 3400 Hz of a voice call. Take $B = 3\text{ kHz}$ and an SNR of 30 dB, which is $S/N = 1000$:
+
+$$
+C = 3000 \log_2 (1 + 1000) \approx 29.9 \text{ kbit/s}
+$$
+
+Setting $2B \log_2 V = C$ gives $V = \sqrt{1 + S/N} \approx 32$ usable levels. Dial-up modems peaked at 33.6 kbit/s (V.34), since real lines are slightly wider than 3 kHz.
+
+DSL uses the same copper pair without the voice filter. ADSL uses frequencies up to about 1.1 MHz in narrow subchannels and loads each with as many bits as its measured SNR supports ([UBC lecture notes](https://people.ece.ubc.ca/edc/4550.fall2017/lec5.pdf)). Attenuation grows with length and frequency, so on a long loop the upper subchannels fall into the noise, and DSL rates drop with distance from the exchange.
 
 ## Related notes
 
+- [[systems/networks/0-foundation/2-physical-layer|the physical layer]]
 - [[systems/networks/1-physical/coding-and-modulation|coding and modulation]]
 - [[systems/networks/0-foundation/information-theory|information theory]]
