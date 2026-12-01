@@ -13,7 +13,7 @@ tags:
   - machine-learning
   - kv-cache
 date: 2025-05-25
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -28,8 +28,11 @@ sources:
   - title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills"
     url: https://arxiv.org/abs/2308.16369
     type: paper
-  - title: "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving"
-    url: https://arxiv.org/abs/2401.09383
+  - title: "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (OSDI 2024)"
+    url: https://arxiv.org/abs/2403.02310
+    type: paper
+  - title: "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving (OSDI 2024)"
+    url: https://arxiv.org/abs/2401.09670
     type: paper
 ---
 
@@ -58,11 +61,11 @@ Service level objectives combine these. An end-to-end deadline is the least rest
 
 ### Simple batching
 
-Simple batching forms a batch, runs prefill for all of its requests, then decodes them in lockstep until the last request finishes. Throughput is the lowest of the four strategies because the batch completes only when its longest decode does, and the slots of finished requests remain idle until then. TTFT and TPOT are short, and the implementation is simple.
+Simple (request-level) batching forms a batch, runs prefill for all of its requests, then decodes them in lockstep until the last request finishes. Throughput is the lowest of the four strategies because the batch completes only when its longest decode does, and the slots of finished requests remain idle until then. TPOT is short and stable, since no prefill runs while the batch decodes. A request that arrives during decoding waits for the whole batch to drain, so under load its TTFT is dominated by queuing time.
 
 ### Continuous batching (Orca)
 
-[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) admits new requests at token granularity, assigning each decode slot to a waiting request as soon as the slot is freed. Requests do not wait for the longest request in the batch, so throughput rises, the GEMM batch size stabilizes, and queuing time drops. The disadvantage is interference between the phases. Prefills run inside the same iteration as decodes, so a large arriving prompt stalls every concurrent decode, and prefill itself waits on decode work.
+[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) schedules at iteration granularity. The batch is re-formed before every forward pass, and a slot freed by a finished request goes to a waiting request at the next iteration. Requests do not wait for the longest request in the batch, so the number of running requests stays near the maximum, throughput rises and queuing time drops. The disadvantage is interference between the phases. Prefills run inside the same iteration as decodes, so a long arriving prompt makes that iteration slow and stalls the next token of every running request.
 
 The timelines below assume two decode slots, with R1 and R2 arriving at $t=0$ and R3 at $t=2$. Simple batching holds R1's finished slot idle and R3 in the queue until the whole batch drains, while continuous batching assigns the slot to R3 as soon as R1 finishes.
 
@@ -91,17 +94,17 @@ Longer prompts increase the GEMM batch size, and longer decodes reduce it toward
 
 ### Chunked prefill
 
-Continuous batching still produces generation stalls because prefill sizes vary. Chunked prefill (introduced by [Sarathi](https://arxiv.org/abs/2308.16369)) fixes a token budget per iteration and fills it with all the pending decodes plus a fixed-size chunk of whatever prefill is in progress. The GEMM batch size becomes constant, decode latency becomes bounded, and throughput is the highest of the four strategies. TTFT increases, since a prompt now takes several iterations to prefill, and the scheduler must manage chunk state.
+Continuous batching still produces generation stalls because prefill sizes vary. Chunked prefill splits each prompt into fixed-size chunks ([SARATHI](https://arxiv.org/abs/2308.16369)) and caps the tokens per iteration at a budget. [Sarathi-Serve](https://arxiv.org/abs/2403.02310) admits all running decodes first and fills the rest of the budget with prefill chunks, choosing the budget as the largest that keeps an iteration under the TPOT target ([SLO constraints](#slo-constraints)). The GEMM batch size becomes constant, decode latency becomes bounded, and the prefill tokens use compute that a decode-only iteration would leave idle, which gives the highest throughput of the four strategies. TTFT increases, since a prompt now takes several iterations to prefill, and the scheduler must manage chunk state.
 
 ### Prefill-decode disaggregation
 
-Prefill-decode disaggregation runs prefill and decode on separate clusters ([DistServe](https://arxiv.org/abs/2401.09383) is the reference design). The prefill server processes the prompt and sends the KV cache to a decode server, which generates the tokens. Both TTFT and TPOT can be short because neither phase interferes with the other, and in the limit a machine can be dedicated to each request. Throughput is lower, since the decode cluster runs memory bound at modest batch sizes, and the KV transfer adds latency. A lecture figure gives about 160 ms to move the KV cache for a 16K-token prompt. Chunked prefill combined with layer-wise transfer hides most of that latency by streaming KV pages while later chunks are still computing; only the last layer of the last chunk has to move after prefill finishes.
+Prefill-decode disaggregation runs prefill and decode on separate GPUs ([DistServe](https://arxiv.org/abs/2401.09670) is the reference design). The prefill server processes the prompt and sends the KV cache to a decode server, which generates the tokens. Both TTFT and TPOT can be short because neither phase interferes with the other, and each pool can be sized and parallelized for its own latency target. Raw throughput is lower than with chunked prefill, since decode-only iterations run memory bound with the batch the KV cache allows (see [KV cache capacity](#kv-cache-capacity)) and no prefill tokens fill the idle compute. DistServe measures goodput instead, the request rate served within both the TTFT and TPOT targets, and reports up to 7.4 times more requests than colocated systems. The KV transfer adds latency. A lecture figure gives about 160 ms for a 16K-token prompt; for Llama-3-8B at 128 KiB per token that is 2 GiB, which implies a link of about 13 GB/s, roughly one 100 Gb/s NIC. Chunked prefill combined with layer-wise transfer hides most of that latency by streaming KV pages while later chunks are still computing; only the last layer of the last chunk has to move after prefill finishes.
 
 ## What limits batch size
 
 ### SLO constraints
 
-For disaggregated serving, the prefill batch is limited by TTFT and the decode batch by TPOT. The decode constraint is $B \cdot \text{attn} + \text{GEMM}(B) + C < \text{TPOT}$, where $\text{attn}$ is the per-request attention (KV read) cost, $\text{GEMM}(B)$ is the dense compute for batch size $B$, and $C$ is fixed overhead.
+For disaggregated serving, the prefill batch is limited by TTFT and the decode batch by TPOT. The decode constraint is $B \cdot \text{attn} + \text{GEMM}(B) + T_0 < \text{TPOT}$, where $\text{attn}$ is the per-request attention (KV read) cost, $\text{GEMM}(B)$ is the dense compute for batch size $B$, and $T_0$ is fixed per-iteration overhead.
 
 For chunked prefill with dense token budget $B_{dense}$, the fraction $\frac{d}{p+d}$ of the budget is decode tokens, so
 
@@ -111,7 +114,7 @@ with the constraints that cycle time stays under TPOT and $\frac{p+d}{B_{dense}}
 
 ### KV cache capacity
 
-An 8B model on an H100 leaves room for roughly 512K tokens of KV cache (derivation in [[ml/serving-systems/memory-management|Memory Management]]). A request holds its $p$ prefill tokens for its entire decode and its decode allocation grows linearly from 0 to $d$, so on average it occupies $p + \frac{d}{2}$ token slots. With capacity $C$ tokens:
+Llama-3-8B on an 80 GB H100 leaves about 64 GB after its 16 GB of weights, or 512K token slots at 128 KiB per token. [[ml/serving-systems/memory-management|Memory Management]] derives the per-token cost and reserves part of that space for activations, which leaves 458,752 slots; the lecture example below uses the round 512K. A request holds its $p$ prefill tokens for its entire decode and its decode allocation grows linearly from 0 to $d$, so on average it occupies $p + \frac{d}{2}$ token slots. With capacity $C$ tokens:
 
 $$B = \frac{C}{p + \frac{1}{2}d}$$
 
@@ -119,22 +122,22 @@ When lengths vary, longer requests occupy the cache for more iterations, which w
 
 $$B = \frac{d_{avg}\,C}{(pd)_{avg} + \frac{1}{2}(d^2)_{avg}}$$
 
-In the lecture example, inputs have 1K tokens, output length is uniform on 0 to 4K, and $C = 512K$. Then $d_{avg} = 2K$, $(pd)_{avg} = 2M$, $(d^2)_{avg} = \frac{(4K)^2}{3} \approx 5.33M$, giving $B \approx \frac{2K \times 512K}{2M + 2.67M} \approx 220$.
+In the lecture example, inputs have 1K tokens, output length is uniform on 0 to 4K, and $C = 512K$. Then $d_{avg} = 2K$, $(pd)_{avg} = 2M$, $(d^2)_{avg} = \frac{(4K)^2}{3} \approx 5.33M$, giving $B \approx \frac{2K \times 512K}{2M + 2.67M} \approx 220$. Putting the averages $p = 1K$ and $d = 2K$ into the first formula gives 256, which overestimates the batch by 17%.
 
 The decode length $d$ is unknown at admission time, so the cache fills gradually and can be exhausted mid-decode.
 
 ### Handling memory pressure
 
-Mitigations fall into two families. Prediction-based control uses a small encoder model to predict output length, stops admitting prefills when the predicted KV footprint would exceed capacity, and (for disaggregated setups) parks requests in a decode pending queue. When the system still runs out, it evicts. Offloading a victim's KV cache to CPU memory is faster than recomputing it, by roughly 12x in the lecture's A100 estimate (see the eviction analysis in [[ml/serving-systems/memory-management|Memory Management]]), with least-recently-used requests evicted first.
+Mitigations fall into two families. Prediction-based control uses a small encoder model to predict output length, stops admitting prefills when the predicted KV footprint would exceed capacity, and (for disaggregated setups) parks requests in a decode pending queue. When the system still runs out, it preempts running requests. vLLM preempts the most recently admitted requests first and either swaps their KV cache to CPU memory or discards it and recomputes the prefix on readmission. At peak PCIe bandwidth and peak FLOPs, reloading Llama-3-8B's cache on an A100 is about 12.6 times faster than recomputing it, but vLLM measured the two as comparable end to end for its block sizes, because many small block copies fall well short of peak bandwidth (see the eviction analysis in [[ml/serving-systems/memory-management|Memory Management]]).
 
 ## Comparison
 
-| Method              | Throughput | TTFT    | TPOT             | Infra complexity |
-| ------------------- | ---------- | ------- | ---------------- | ---------------- |
-| Simple              | Lowest     | Short   | Short            | Low              |
-| Continuous batching | High       | Longer  | Long, unstable   | Low              |
-| Chunked prefill     | Highest    | Longest | Long, controlled | Medium           |
-| PD disaggregation   | Low        | Short   | Short            | High             |
+| Method              | Throughput | TTFT           | TPOT             | Infra complexity |
+| ------------------- | ---------- | -------------- | ---------------- | ---------------- |
+| Simple              | Lowest     | Long (queuing) | Short            | Low              |
+| Continuous batching | High       | Short          | Long, unstable   | Low              |
+| Chunked prefill     | Highest    | Longer         | Long, controlled | Medium           |
+| PD disaggregation   | Low        | Short          | Short            | High             |
 
 > [!tip] Matching strategy to SLO shape
 > The table also serves as a guide to choosing a strategy by SLO. A deadline-shaped SLO tolerates chunked prefill's long TTFT, which makes its higher throughput available. TTFT plus average TPOT favors continuous batching, which keeps queuing short and lets occasional slow iterations average out. Under TTFT plus maximum TPOT, prefill interference violates the SLO, and this is the case that justifies the additional hardware of PD disaggregation.
