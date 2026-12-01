@@ -6,25 +6,19 @@ category: Networks
 tags:
   - tcp
   - three-way-handshake
-  - connection-release
   - time-wait
-  - adaptive-timeout
   - retransmission-timeout
   - congestion-control
   - AIMD
   - slow-start
-  - fast-retransmit
-  - sack
   - cubic
-  - ack-clocking
-  - rtt
 date: 2024-02-25
-updated: 2026-11-30
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: TCP connection setup and release (including TIME_WAIT), the RFC 6298 retransmission timer, and congestion control from AIMD and slow start through Reno, NewReno, SACK, RACK-TLP and CUBIC, with an interactive Reno and CUBIC simulation and measurements of the Linux TCP stack on loopback.
+description: TCP connection setup and release, the RFC 6298 retransmission timer, and congestion control from AIMD and slow start through Reno, SACK and CUBIC, with an interactive Reno and CUBIC simulation.
 sources:
   - title: "RFC 9293: Transmission Control Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc9293
@@ -35,14 +29,8 @@ sources:
   - title: "RFC 5681: TCP Congestion Control"
     url: https://datatracker.ietf.org/doc/html/rfc5681
     type: spec
-  - title: "RFC 6582: The NewReno Modification to TCP's Fast Recovery Algorithm"
-    url: https://datatracker.ietf.org/doc/html/rfc6582
-    type: spec
   - title: "RFC 2018: TCP Selective Acknowledgment Options"
     url: https://datatracker.ietf.org/doc/html/rfc2018
-    type: spec
-  - title: "RFC 6675: A Conservative Loss Recovery Algorithm Based on Selective Acknowledgment (SACK) for TCP"
-    url: https://datatracker.ietf.org/doc/html/rfc6675
     type: spec
   - title: "RFC 8985: The RACK-TLP Loss Detection Algorithm for TCP"
     url: https://datatracker.ietf.org/doc/html/rfc8985
@@ -50,23 +38,11 @@ sources:
   - title: "RFC 9438: CUBIC for Fast and Long-Distance Networks"
     url: https://datatracker.ietf.org/doc/html/rfc9438
     type: spec
-  - title: "RFC 6928: Increasing TCP's Initial Window"
-    url: https://datatracker.ietf.org/doc/html/rfc6928
-    type: spec
-  - title: "RFC 7323: TCP Extensions for High Performance"
-    url: https://datatracker.ietf.org/doc/html/rfc7323
-    type: spec
-  - title: "RFC 3168: The Addition of Explicit Congestion Notification (ECN) to IP"
-    url: https://datatracker.ietf.org/doc/html/rfc3168
-    type: spec
   - title: "Jacobson and Karels (1988), Congestion Avoidance and Control"
     url: https://ee.lbl.gov/papers/congavoid.pdf
     type: paper
   - title: "Chiu and Jain (1989), Analysis of the Increase and Decrease Algorithms for Congestion Avoidance in Computer Networks"
     url: https://doi.org/10.1016/0169-7552(89)90019-6
-    type: paper
-  - title: "Fall and Floyd (1996), Simulation-based Comparisons of Tahoe, Reno, and SACK TCP"
-    url: https://doi.org/10.1145/235160.235162
     type: paper
   - title: "Mathis, Semke, Mahdavi and Ott (1997), The Macroscopic Behavior of the TCP Congestion Avoidance Algorithm"
     url: https://doi.org/10.1145/263932.264023
@@ -74,7 +50,7 @@ sources:
   - title: "Cardwell et al. (2016), BBR: Congestion-Based Congestion Control"
     url: https://queue.acm.org/detail.cfm?id=3022184
     type: paper
-  - title: "Linux v6.18 TCP source (include/net/tcp.h, net/ipv4/tcp_cong.c, tcp_cubic.c, tcp_ipv4.c, tcp_bbr.c)"
+  - title: "Linux v6.18 TCP source"
     url: https://github.com/torvalds/linux/tree/v6.18/net/ipv4
     type: code
   - title: "CSE 461: Computer Networks, University of Washington"
@@ -85,37 +61,17 @@ sources:
     type: textbook
 ---
 
-The Transmission Control Protocol (TCP), specified in [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293), provides a reliable, ordered byte stream between two endpoints over IP. It opens and closes connections explicitly, retransmits data that is lost, and limits its own sending rate through flow control and congestion control.
+The Transmission Control Protocol (TCP), specified in [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293), provides a reliable, ordered byte stream over IP. It sets up and releases connections explicitly, retransmits lost data under an adaptive timeout, and limits each sender's rate through congestion control. [[systems/networks/4-transport/flow-control|Flow control]], which protects the receiver, has its own note.
 
-Most of TCP's behavior comes from three mechanisms. Handshakes set up and tear down each connection. A retransmission timer, helped by faster loss detection from acknowledgments, repairs losses. Congestion control sizes the amount of data in flight so that the sender uses the network without overloading it. Flow control, which protects the receiver rather than the network, has its own note: [[systems/networks/4-transport/flow-control|flow control]].
-
-## Terms
-
-| Term | Meaning |
-| --- | --- |
-| Segment | One TCP packet: a header plus up to one MSS of data. |
-| MSS | Maximum segment size, the largest payload in one segment: 1,460 bytes on a 1,500-byte Ethernet path, 1,448 with timestamps. |
-| Sequence number | The byte offset of a segment's first data byte. Each direction has its own sequence space. |
-| ACK | An acknowledgment. TCP ACKs are cumulative: ACK $n$ means every byte before $n$ has arrived. |
-| RTT | Round-trip time, from sending a segment to receiving its ACK. |
-| cwnd | Congestion window, the sender's limit on unacknowledged data, set by congestion control. |
-| rwnd | Receive window, the free buffer space the receiver advertises. The sender keeps at most $\min(\text{cwnd}, \text{rwnd})$ in flight. |
-| ssthresh | Slow-start threshold, the cwnd at which the sender switches from slow start to congestion avoidance. |
-| Flight size | Data sent but not yet acknowledged. |
-
-Windows below are counted in segments (packets), as Linux counts them. The RFCs count bytes.
+Windows below are counted in segments (packets), as Linux counts them; the RFCs count bytes.
 
 ## Connection establishment
 
-Before data flows, both sides must know that the other is ready, and each must learn the sequence numbers the other will use. They also negotiate options: the MSS, window scaling, timestamps ([RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)) and whether selective acknowledgments are permitted.
+Before data flows, each side must learn that the other is ready and which sequence numbers it will use. They also agree on options such as the maximum segment size (MSS).
 
 ### Three-way handshake
 
-Each side picks an Initial Sequence Number (ISN) and announces it in a SYN (synchronize) segment. The peer acknowledges that ISN.
-
-1. The client sends SYN with sequence number $x$.
-2. The server replies with SYN, sequence number $y$, and ACK $x + 1$.
-3. The client replies with ACK $y + 1$.
+Each side picks an Initial Sequence Number (ISN), announces it in a SYN (synchronize) segment, and the peer acknowledges it with ISN + 1:
 
 ```mermaid
 sequenceDiagram
@@ -129,28 +85,15 @@ sequenceDiagram
     Note over C,S: Connection established, data can flow
 ```
 
-The ISN is not a counter that starts at zero. [RFC 9293 §3.4.1](https://datatracker.ietf.org/doc/html/rfc9293#section-3.4.1) derives it from a clock plus a keyed hash of the connection's addresses and ports. A segment left over from an earlier connection on the same ports is then unlikely to fall inside the new connection's window, and an off-path attacker cannot predict the numbers.
+[RFC 9293 §3.4.1](https://datatracker.ietf.org/doc/html/rfc9293#section-3.4.1) derives the ISN from a clock plus a keyed hash of the addresses and ports, so a stale segment from an earlier connection is unlikely to fit the new window, and an attacker cannot predict it.
 
-The handshake costs one RTT before the client can send data. TCP Fast Open ([RFC 7413](https://datatracker.ietf.org/doc/html/rfc7413)) removes that RTT for repeat connections by carrying data in the SYN, authorized by a cookie from an earlier connection.
-
-### When a SYN is lost
-
-A lost SYN is retransmitted under the retransmission timer, which starts at the 1-second initial value of [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298) and doubles after each loss. Linux 6.18 departs from pure doubling. With a firewall rule dropping every SYN to one port, the client's SYNs went out at these intervals, identical in three runs:
-
-| SYN number | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Seconds after the previous SYN | 1.01 | 1.02 | 1.02 | 1.02 | 1.02 | 2.02 | 4.16 | 8.19 |
-
-The first retransmissions use a fixed 1-second timeout and only the later ones double. This is the `tcp_syn_linear_timeouts` sysctl (4 on this machine), which also adds its value to the retry limit. With `TCP_SYNCNT` set to 4, `connect()` sent nine SYNs and gave up after 35.6 s.
+Lost SYNs are retransmitted. The handshake costs one round trip (RTT) before data can flow.
 
 ## Connection release
 
 ### Closing in two halves
 
-Each direction of a connection closes separately. A side that has finished sending sends a FIN, and the peer acknowledges it. The other direction stays open until that side sends its own FIN, so a half-closed connection can still carry data one way.
-
-1. The active closer sends FIN with sequence number $x$; the passive side ACKs $x + 1$.
-2. Later, the passive side sends FIN with sequence number $y$; the active closer ACKs $y + 1$.
+Each direction closes separately. A side that has finished sending sends a FIN, and the peer acknowledges it. The other direction stays open until that side sends its own FIN, so a half-closed connection can still carry data one way.
 
 ```mermaid
 sequenceDiagram
@@ -165,42 +108,24 @@ sequenceDiagram
     Note over A: TIME_WAIT
 ```
 
-When the passive application closes promptly, its ACK and FIN travel in one segment, and the close takes three segments. On Linux loopback, in 30 connections whose server closed as soon as it read end-of-file, every close was FIN, FIN+ACK, ACK. In 30 connections whose server waited 50 ms before closing, every close took four segments: the ACK went out at once and the FIN 50 ms later.
-
-Lost FINs are retransmitted like any other segment.
+If the passive side closes promptly, its ACK and FIN share one segment. Lost FINs are retransmitted, as SYNs are.
 
 ### TIME_WAIT
 
-The side that closes first does not discard the connection at once. It stays in the TIME_WAIT state, for two reasons:
+The side that closed first then waits in the TIME_WAIT state, for two reasons:
 
 - **The last ACK may be lost.** The peer then retransmits its FIN, and the active closer must still exist to acknowledge it.
-- **Old segments may still be in the network.** If a new connection reused the same addresses and ports right away, a delayed segment from the old one could be accepted as new data.
+- **Old segments may still be in the network.** A new connection on the same ports could otherwise accept one as new data.
 
-[RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293) sets the wait to twice the maximum segment lifetime (MSL). With its MSL of 2 minutes, that is 4 minutes.
-
-Linux uses a fixed 60 seconds instead, the constant `TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h). Three connections watched in `/proc/net/tcp` left TIME_WAIT after 60.5, 61.9 and 62.2 s; the extra second or two comes from the coarse timer that reaps these entries.
-
-The active closer holds this state, so a host that closes many short connections, typically a client or a proxy, accumulates TIME_WAIT entries.
-
-> [!note]- Deep dive: reusing a four-tuple that is in TIME_WAIT
-> Linux lets a new connection take over a four-tuple still in TIME_WAIT when both connections use timestamps. PAWS ([RFC 7323 §5](https://datatracker.ietf.org/doc/html/rfc7323#section-5)) then rejects old duplicates by their older timestamps. The logic is `tcp_twsk_unique` in [`net/ipv4/tcp_ipv4.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c).
->
-> - When the application binds the source port itself and connects to the same server, reuse is allowed whenever timestamps were in use. On the test machine, reconnecting from the same bound port succeeded 0.1 s and 1.5 s after the close, while `/proc/net/tcp` still listed the old connection in TIME_WAIT.
-> - When the kernel picks the port, reuse depends on `net.ipv4.tcp_tw_reuse` (default 2, meaning loopback only) and `tcp_tw_reuse_delay` (default 1,000 ms).
-> - `tcp_fin_timeout` is often mistaken for a TIME_WAIT setting. It bounds FIN_WAIT_2, the state of an active closer whose FIN was acknowledged but whose peer has not yet sent its own.
+[RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293) sets the wait to twice the maximum segment lifetime (MSL): with its MSL of 2 minutes, 4 minutes. Linux uses a fixed 60 seconds instead (`TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h)). A host that closes many short connections accumulates these entries.
 
 ## Retransmission timeout
 
-When an ACK does not arrive, the sender must at some point assume the segment is lost and send it again. The retransmission timeout (RTO) is how long it waits.
-
-A timeout that is too short retransmits segments that were only delayed, adding load. One that is too long leaves the connection idle after a real loss. RTTs vary with the path and with queueing, so no fixed value works; TCP measures the RTT and adapts.
+The retransmission timeout (RTO) is how long a sender waits for an ACK before resending. Too short, and it resends segments that were only delayed; too long, and the connection idles after a real loss. RTTs vary with path and queueing, so TCP measures them and adapts.
 
 ### The RFC 6298 estimator
 
-The sender keeps two running averages of its RTT samples:
-
-- the smoothed RTT, SRTT, an exponentially weighted moving average;
-- the RTT variation, RTTVAR, the average distance of samples from SRTT (a mean deviation, not a variance).
+The sender keeps two running averages of its RTT samples: the smoothed RTT, SRTT, and the RTT variation, RTTVAR, the average distance of samples from SRTT (a mean deviation, not a variance).
 
 For each new sample $R$, [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298) updates RTTVAR first, using the old SRTT, and then SRTT, with $\alpha = 1/8$ and $\beta = 1/4$:
 
@@ -212,142 +137,80 @@ $$\text{RTO} = \text{SRTT} + \max(G,\ 4\,\text{RTTVAR})$$
 
 $G$ is the clock granularity. The first sample sets SRTT $= R$ and RTTVAR $= R/2$. Before any sample, the RTO is 1 second.
 
-**Worked example.** Samples of 100, 120 and 80 ms give:
+**Worked example.** A first sample of 100 ms gives SRTT = 100, RTTVAR = 50 and an RTO of 300 ms. A second of 120 ms gives RTTVAR = 0.75 × 50 + 0.25 × 20 = 42.5, then SRTT = 102.5, and an RTO of 272.5 ms.
 
-| Sample | RTTVAR | SRTT | SRTT + 4 RTTVAR |
-| --- | --- | --- | --- |
-| 100 ms | 50 ms | 100 ms | 300 ms |
-| 120 ms | 0.75 × 50 + 0.25 × 20 = 42.5 ms | 102.5 ms | 272.5 ms |
-| 80 ms | 0.75 × 42.5 + 0.25 × 22.5 = 37.5 ms | 99.7 ms | 249.7 ms |
-
-The margin of four mean deviations keeps spurious timeouts rare when the RTT jitters, and it shrinks as the samples settle.
-
-### Rules around the estimator
+Three rules surround the estimator:
 
 - **Minimum.** RFC 6298 says the RTO should be at least 1 second. Linux uses 200 ms (`TCP_RTO_MIN`).
-- **Backoff.** Each timeout doubles the RTO, and the doubled value stays until a new RTT sample arrives.
-- **Karn's algorithm.** The ACK of a retransmitted segment does not say which copy it acknowledges, so it yields no RTT sample. Timestamps ([RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323)) remove the ambiguity.
+- **Backoff.** Each timeout doubles the RTO until a new RTT sample arrives.
+- **Karn's algorithm.** The ACK of a retransmitted segment is ambiguous about which copy it acknowledges, so it yields no RTT sample (unless timestamps, [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323), tell them apart).
 
-### Measured: timeouts on loopback
-
-On loopback the measured SRTT was 2 to 3 µs, yet the RTO was 204 ms, because the 200 ms floor dominates. A firewall rule then dropped every packet to the server, and a 100-byte write was retransmitted at these intervals, identical on three connections:
-
-| Copy | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Seconds after the previous copy | 0.207 | 0.208 | 0.440 | 0.832 | 1.664 | 3.520 | 6.656 |
-
-The first retransmission is consistent with a tail loss probe (see [SACK and RACK-TLP](#sack-and-rack-tlp)), which with one segment in flight waits about the 200 ms floor. The RTO comes next and then doubles. The rule was lifted after 8 s, but the data arrived only at 13.5 s, when the next doubled timer fired.
+On fast paths the floor dominates: over Linux loopback the measured SRTT was 2 to 3 µs, yet the RTO was 204 ms. With every packet dropped, two quick retransmissions came first, then gaps of 0.44, 0.83, 1.66, 3.52 and 6.66 s.
 
 ## Congestion
 
-Congestion is the condition in which the traffic offered to part of a network exceeds the capacity available to carry it. A router buffers packets per output port, so short bursts wait in a queue. When packets arrive faster than the port can send them for long enough, the queue fills and further packets are dropped.
+Congestion is the condition in which the traffic offered to part of a network exceeds the capacity available to carry it. Routers queue packets per output port to absorb bursts; when packets arrive faster than the port can send them for long enough, the queue fills and packets are dropped.
 
-Congestion depends on traffic patterns. One link can be congested while the network as a whole has spare capacity.
-
-### Congestion collapse
-
-As offered load grows, useful throughput should rise toward the link capacity and then stay there. Without congestion control it can instead fall sharply. Dropped packets time out, senders retransmit, the retransmissions add load, and more packets are dropped, until the network carries mostly copies that are dropped again.
-
-This happened on the early internet. In October 1986, throughput between Lawrence Berkeley Laboratory and UC Berkeley, 400 yards apart, fell from 32 kbit/s to 40 bit/s ([Jacobson and Karels, 1988](https://ee.lbl.gov/papers/congavoid.pdf)). Their remedies, slow start, congestion avoidance and the RTT variation estimate, remain the basis of TCP congestion control.
-
-### Fairness
-
-How should a bottleneck's capacity be divided among the flows crossing it? TCP divides it per flow, which is not obviously fair, since one application can open many connections.
-
-A precise target is **max-min fairness**: the allocation that maximizes the smallest rate any flow receives, then the next smallest, and so on. Progressive filling computes it. All rates rise together until some link saturates; the flows crossing that link are frozen at their share while the others keep rising. Whenever a flow starts or stops, the allocation changes.
+Without congestion control, throughput can then collapse: dropped packets time out, senders retransmit, the retransmissions add load, and more packets drop. In 1986 this cut throughput between LBL and UC Berkeley from 32 kbit/s to 40 bit/s; [Jacobson and Karels (1988)](https://ee.lbl.gov/papers/congavoid.pdf) answered with slow start, congestion avoidance and the RTT variation estimate.
 
 ### TCP's approach
 
-No single entity observes the whole network, and flows start and stop continuously. TCP's approach is for every sender to probe for capacity and back off when it sees congestion. TCP congestion control is:
+No one observes the whole network, so every sender probes for capacity and backs off when it sees congestion. The scheme is closed loop, host-driven and window-based, and relies on hosts cooperating. Algorithms differ in their signal:
 
-- **closed loop**: it measures and adjusts while sending, rather than reserving bandwidth in advance;
-- **host-driven**: the endpoints set the rate, and routers only drop or mark packets;
-- **window-based**: it limits the data in flight rather than setting a rate.
-
-Nothing compels a host to run it, so the scheme depends on hosts cooperating. Algorithms differ in the signal they react to:
-
-| Signal | Examples | Property |
-| --- | --- | --- |
-| Packet loss | Reno, NewReno, CUBIC (Linux default since 2.6.19, also Windows and macOS) | Needs nothing from routers; the signal arrives only after a queue has overflowed |
-| Rising delay | TCP Vegas, LEDBAT | Reacts before loss; yields bandwidth to loss-based flows that share the queue |
-| A model of the path | BBR, deployed by Google for google.com and YouTube ([Cardwell et al., 2016](https://queue.acm.org/detail.cfm?id=3022184)) | Estimates bottleneck bandwidth and minimum RTT and paces to them; the original BBR, which mainline Linux implements, "does not react directly to packet losses or delays" ([`tcp_bbr.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_bbr.c)) |
-| Marks from routers | ECN with Reno or CUBIC, DCTCP | Early and unambiguous; every router on the path must take part |
+- **Packet loss**: Reno, CUBIC. Needs nothing from routers, but arrives only once a queue overflows.
+- **Rising delay**: TCP Vegas. Reacts earlier, but yields to loss-based flows.
+- **A model of the path**: BBR ([Cardwell et al., 2016](https://queue.acm.org/detail.cfm?id=3022184)) paces to estimates of bottleneck bandwidth and minimum RTT; the original BBR in mainline Linux "does not react directly to packet losses or delays" ([`tcp_bbr.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_bbr.c)).
+- **Router marks**: ECN, below.
 
 ### AIMD
 
-Additive increase, multiplicative decrease (AIMD) is the control law of loss-based TCP. While there is no sign of congestion, each sender adds a constant to its window every RTT. On congestion, it multiplies the window by a factor below one. [Chiu and Jain (1989)](https://doi.org/10.1016/0169-7552(89)90019-6) showed that among linear controls, this combination is the one that converges to an allocation that is both efficient and fair.
+Additive increase, multiplicative decrease (AIMD) is the control law of loss-based TCP: add a constant to the window every RTT, and on congestion multiply it by a factor below one. [Chiu and Jain (1989)](https://doi.org/10.1016/0169-7552(89)90019-6) showed that among linear controls, this is the one that converges to an allocation both efficient and fair.
 
-A phase plot shows why. Two hosts share a link of capacity 1, with $x$ the rate of H1 and $y$ the rate of H2. Fair points lie on $x = y$, efficient ones on $x + y = 1$. Additive increase moves the operating point at 45°, parallel to the fair line. Multiplicative decrease moves it straight toward the origin, which shrinks the difference between $x$ and $y$. Each cycle ends closer to where the two lines meet.
+A phase plot shows why. Two hosts share a link of capacity 1, with $x$ the rate of H1 and $y$ the rate of H2. Fair points lie on $x = y$, efficient ones on $x + y = 1$. Additive increase moves the point at 45°, parallel to the fair line; multiplicative decrease moves it toward the origin, shrinking the gap between $x$ and $y$. Each cycle ends closer to where the lines meet.
 
 ![AIMD phase plot of two hosts converging to the fair and efficient allocation](./AIMD.png)
 
-The repeated increase and decrease gives TCP's sending rate its sawtooth shape.
-
 ## The congestion window
 
-The sender keeps at most cwnd segments unacknowledged, so it sends about cwnd segments per RTT:
+The sender keeps at most cwnd (the congestion window) segments unacknowledged, so it sends about cwnd segments per RTT:
 
 $$\text{rate} \approx \frac{\text{cwnd} \times \text{MSS}}{\text{RTT}}$$
 
-To keep a path busy, cwnd must cover the **bandwidth-delay product** (BDP), the amount of data the path holds in flight. A 100 Mbit/s path with a 20 ms RTT holds $10^8 \times 0.02 / 8 = 250{,}000$ bytes, or 167 packets of 1,500 bytes.
+To keep a path busy, cwnd must cover the **bandwidth-delay product** (BDP), the data the path holds in flight. A 100 Mbit/s path with a 20 ms RTT holds $10^8 \times 0.02 / 8 = 250{,}000$ bytes, or 167 packets of 1,500 bytes. A larger cwnd only lengthens the bottleneck queue, and once that overflows, packets are dropped.
 
-A cwnd above the BDP only lengthens the queue at the bottleneck. Once it also exceeds the bottleneck's buffer, packets are dropped. The figures below mark both levels.
+### Slow start and congestion avoidance
 
-Loss-based congestion control moves cwnd through two growth phases and two kinds of loss response.
+A new connection does not know the BDP. Slow start finds it in a few RTTs: cwnd grows by one segment per segment acknowledged, so each ACK releases two new segments and cwnd doubles every RTT. It starts from the initial window: three or four segments under [RFC 5681](https://datatracker.ietf.org/doc/html/rfc5681), or 10 under the experimental [RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928), which Linux uses. From 10, cwnd reaches 20, 40, 80 and 160 after four RTTs, close to the 167-packet BDP above.
 
-### Slow start
-
-A new connection does not know the BDP. Slow start finds it in a few RTTs: cwnd grows by one segment for every segment acknowledged. Each ACK thus releases two new segments, and cwnd doubles every RTT.
-
-The starting value is the initial window. [RFC 5681](https://datatracker.ietf.org/doc/html/rfc5681) allows three or four segments depending on the MSS (three for a 1,460-byte MSS). [RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928), an experimental RFC, raises it to 10, which Linux uses (`TCP_INIT_CWND`).
-
-**Worked example.** From 10 segments, cwnd reaches 20, 40, 80 and 160 after four RTTs, close to the 167-packet BDP above. At 20 ms per RTT that takes 80 ms.
-
-Linux shows the doubling exactly. In rounds driven by the application (send exactly cwnd segments, wait until all are acknowledged, read cwnd from `TCP_INFO`), cwnd went 10, 20, 40, 80 in all 20 runs. In the next round the receiver's advertised window, rather than cwnd, limited the sender, and cwnd reached 128 instead of 160.
-
-### Congestion avoidance
-
-Once cwnd reaches ssthresh, the sender switches to additive increase: about one segment per RTT. RFC 5681 adds $\text{MSS}^2 / \text{cwnd}$ bytes per ACK, which sums to one MSS over a window of ACKs. Linux counts acknowledged segments and adds one segment per full window.
-
-In the figure, the initial ssthresh is 64, so slow start stops at 64 and growth turns linear. Set the slider to "none" to let slow start run until the buffer overflows.
-
-<TcpCwnd preset="slow-start" />
+Once cwnd reaches the slow-start threshold, ssthresh, the sender switches to congestion avoidance: additive increase of about one segment per RTT.
 
 ### Two ways to detect loss
 
-A sender learns of a loss in one of two ways:
-
-- **Timeout.** The RTO expires with no ACK. Nothing is coming back, so the ACK clock has stopped (see [[systems/networks/4-transport/ACK-clocking|ACK clocking]]).
-- **Duplicate ACKs.** ACKs are cumulative, so every segment that arrives after a hole produces another ACK for the same byte. These duplicates also show that later segments are getting through.
-
-RFC 5681 treats three duplicate ACKs as a loss signal, since one or two can come from reordering.
+- **Timeout.** The RTO expires with no ACK. Nothing is coming back, so the [[systems/networks/4-transport/ACK-clocking|ACK clock]] has stopped.
+- **Duplicate ACKs.** ACKs are cumulative, so every segment that arrives after a hole produces another ACK for the same byte, which also shows that later segments are getting through. Three duplicates count as a loss, since one or two can come from reordering.
 
 ### Tahoe: restart after any loss
 
-The first congestion-controlled TCP, in 4.3BSD-Tahoe (1988), responded to every loss the same way:
+The first congestion-controlled TCP, in 4.3BSD-Tahoe (1988), responded to every loss the same way: set ssthresh to half the flight size (data sent but not yet acknowledged), at least 2 segments; set cwnd to 1 segment, the loss window; and slow start again. After a timeout this restart is necessary, because no ACKs return to clock out new segments.
 
-1. Set ssthresh to half the flight size, and at least 2 segments.
-2. Set cwnd to 1 segment (the loss window).
-3. Slow start again.
-
-After a timeout this restart is necessary, because no ACKs return to clock out new segments. Tahoe also introduced **fast retransmit**: on three duplicate ACKs it resent the missing segment at once instead of waiting for the RTO ([Fall and Floyd, 1996](https://doi.org/10.1145/235160.235162)). It still dropped cwnd to 1 afterward.
+Tahoe also introduced **fast retransmit**: on three duplicate ACKs it resent the missing segment at once instead of waiting for the RTO ([Fall and Floyd, 1996](https://doi.org/10.1145/235160.235162)). It still dropped cwnd to 1 afterward.
 
 ### Reno: fast recovery
 
-Duplicate ACKs mean the network is still delivering packets, so restarting from one segment gives up throughput for no reason. Reno (4.3BSD-Reno, 1990) added **fast recovery**. After a fast retransmit, the sender:
+Duplicate ACKs mean packets are still being delivered, so restarting from one segment wastes throughput. Reno (4.3BSD-Reno, 1990) added **fast recovery**. After a fast retransmit, the sender:
 
-1. sets ssthresh to half the flight size, and at least 2 segments;
-2. sets cwnd to ssthresh + 3, counting the three segments the duplicate ACKs show have left the network;
+1. sets ssthresh to half the flight size, at least 2 segments;
+2. sets cwnd to ssthresh + 3, for the three segments the duplicates show have left the network;
 3. adds one segment to cwnd for each further duplicate ACK;
-4. on the ACK that covers the retransmitted segment, sets cwnd to ssthresh and continues in congestion avoidance.
+4. on the ACK that covers the retransmission, sets cwnd to ssthresh and continues in congestion avoidance.
 
-Step 3 keeps the sender silent for roughly the first half of the duplicate ACKs. Only once the inflated cwnd exceeds the data still in flight does each duplicate ACK release one new segment. Linux replaces the inflation with Proportional Rate Reduction ([RFC 6937](https://datatracker.ietf.org/doc/html/rfc6937)), which spreads sending evenly across the recovery and ends at the same ssthresh.
+Step 3 keeps the sender silent for roughly the first half of the duplicate ACKs. Only once the inflated cwnd exceeds the data still in flight does each duplicate release one new segment.
 
 The result is the sawtooth, with no return to slow start:
 
 ![TCP Reno congestion window over time, showing slow start, the sawtooth of additive increase, and multiplicative decrease on loss](./TCP-sawtooth.png)
 
-A timeout still sends Reno back to cwnd = 1. The phases form a state machine:
+A timeout still sends Reno back to cwnd = 1:
 
 ```mermaid
 stateDiagram-v2
@@ -365,126 +228,58 @@ stateDiagram-v2
     FR --> SS: timeout, cwnd = 1
 ```
 
-The figure below adds a timeout at 8 s, which loses a whole window. The red band is the wait for the RTO, here the 200 ms floor. The larger cost comes afterward: the sender restarts at one segment, slow-starts only to half its old window, and spends the rest of the run climbing back one segment per RTT.
+### Several losses in one window: NewReno, SACK, RACK-TLP
 
-<TcpCwnd preset="timeout" />
+If a window lost several segments, the first new ACK covers only the first hole, and Reno often stalls until a timeout. NewReno ([RFC 6582](https://datatracker.ietf.org/doc/html/rfc6582)) stays in recovery and retransmits the next hole on each partial ACK. This avoids the timeout but repairs only one loss per RTT.
 
-### NewReno: several losses in one window
+With selective acknowledgments, SACK ([RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018)), the receiver reports which blocks above the hole it holds, so the sender sees every hole and can repair several in one RTT.
 
-Reno leaves fast recovery on the first new ACK. If a window lost several segments, that ACK is "partial": it covers the first hole but not the others. Reno then needs a fresh set of duplicate ACKs for each further hole, and it often stalls until a timeout.
+Linux now detects loss by time with RACK ([RFC 8985](https://datatracker.ietf.org/doc/html/rfc8985)): a segment is lost once a later-sent one is acknowledged and a short reordering window has passed. At the end of a window, where no later segment exists, its tail loss probe (TLP) resends the last segment after about two SRTTs of silence to provoke a SACK.
 
-NewReno ([RFC 6582](https://datatracker.ietf.org/doc/html/rfc6582)) stays in fast recovery until an ACK covers everything that was outstanding when recovery began. Each partial ACK triggers the retransmission of the next hole. This avoids the timeout, but repairs only one lost segment per RTT.
-
-### SACK and RACK-TLP
-
-With selective acknowledgments ([RFC 2018](https://datatracker.ietf.org/doc/html/rfc2018)), the receiver reports which blocks above the hole it holds. The sender sees every hole and can retransmit several in one RTT ([RFC 6675](https://datatracker.ietf.org/doc/html/rfc6675)).
-
-Linux now detects loss by time rather than by counting duplicates. RACK ([RFC 8985](https://datatracker.ietf.org/doc/html/rfc8985)) marks a segment lost once a segment sent after it has been acknowledged and a short reordering window has passed.
-
-Its companion, the tail loss probe (TLP), handles losses at the end of a window. There, no later segment exists to be acknowledged, so no duplicate ACKs come. After about two SRTTs without an ACK, TLP retransmits the last segment to provoke a SACK that reveals the hole.
-
-The two cases differ by orders of magnitude on loopback. In one round of 128 segments, a firewall rule dropped one packet, which on loopback carries a run of segments:
-
-| Lost segments | Retransmitted after | Reno ssthresh | CUBIC ssthresh |
-| --- | --- | --- | --- |
-| 45 to 89 (mid-window) | 18 to 21 µs | 86 in 5 of 5 runs | 121 in 5 of 5 runs |
-| 90 to 127 (tail) | 4.9 to 7.8 ms, by TLP | 109 in 5 of 5 runs | 122 in 4 runs, 152 in 1 |
-
-The ssthresh values also show the two decrease factors. In the mid-window case, 45 segments were acknowledged before the hole, each adding one to cwnd in slow start, so cwnd was 128 + 45 = 173 when the loss was detected. Reno halved it to 86; CUBIC kept 0.7 of it, 121.
-
-In the tail case Reno saw 128 + 90 = 218 and halved it to 109. CUBIC's tail values imply a cwnd of about 175 in four runs and 218 in one; HyStart, which can end slow start early, is a likely cause but was not confirmed.
+An induced loss on Linux loopback shows the decrease factors. In a slow-start round of 128 segments, one drop took out segments 45 to 89; the 45 acknowledged before it had raised cwnd to 173. Reno set ssthresh to 86, half of that, and CUBIC to 121, 0.7 of it, in 5 of 5 runs each.
 
 ## Throughput under random loss
 
-How fast can loss-based TCP send on a path that loses a fraction $p$ of its packets? [Mathis et al. (1997)](https://doi.org/10.1145/263932.264023) derived the answer for Reno in congestion avoidance:
+How fast can Reno send on a path that loses a fraction $p$ of its packets? [Mathis et al. (1997)](https://doi.org/10.1145/263932.264023) derived it from the sawtooth, where one loss ends each climb from $W/2$ to $W$:
 
 $$\text{throughput} \approx \frac{\text{MSS}}{\text{RTT}} \sqrt{\frac{3}{2p}}$$
 
-The derivation follows the sawtooth. If cwnd climbs from $W/2$ to $W$ and then loses one packet, a cycle lasts $W/2$ RTTs and carries about $\tfrac{3}{8}W^2$ packets. One loss per cycle means $p = 8 / (3W^2)$. The mean window is $\tfrac{3}{4}W$, which works out to $\sqrt{3/(2p)}$ packets per RTT.
-
-**Worked example.** With 1,500-byte packets, a 40 ms RTT and $p = 10^{-4}$ (one packet in 10,000), $\sqrt{15{,}000} \approx 122$ packets per RTT, or $122 \times 12{,}000$ bits $/ 0.04$ s $\approx 36.7$ Mbit/s. A tenfold lower loss rate gives only $\sqrt{10} \approx 3.2$ times the throughput, and doubling the RTT halves it.
-
-The figure runs both algorithms at that setting on a 100 Mbit/s link. Reno settles near the Mathis value. CUBIC sends faster, because at this RTT its cubic curve grows faster than one segment per RTT.
-
-<TcpCwnd preset="random-loss" />
-
-> [!note]- Deep dive: assumptions behind the formula
-> The derivation assumes one loss per cycle, congestion avoidance throughout, no timeouts, and one ACK per segment. With delayed ACKs (one ACK per two segments) and no byte counting, cwnd grows half as fast and the constant becomes $\sqrt{3/4} \approx 0.87$ in place of $\sqrt{3/2} \approx 1.22$.
->
-> Random rather than periodic losses change the constant slightly. In the simulation behind the figure, Reno with random losses ran 2% above the formula at $p = 10^{-3}$ and 12% above at $p = 10^{-4}$. Where timeouts are common, the model of [Padhye et al. (1998)](https://doi.org/10.1145/285237.285291) fits better.
+**Worked example.** With 1,500-byte packets, a 40 ms RTT and $p = 10^{-4}$, $\sqrt{15{,}000} \approx 122$ packets per RTT, or $122 \times 12{,}000$ bits $/ 0.04$ s $\approx 36.7$ Mbit/s. Ten times less loss gives only $\sqrt{10} \approx 3.2$ times the throughput, and doubling the RTT halves it.
 
 ## CUBIC
 
-Reno adds one segment per RTT, which is slow on a long, fast path. A 10 Gbit/s path with a 100 ms RTT holds about 83,000 packets. After halving, Reno would need 41,000 RTTs, over an hour, to return.
+Reno adds one segment per RTT, which is slow on a long, fast path. A 10 Gbit/s path with a 100 ms RTT holds about 83,000 packets; after halving, Reno needs 41,000 RTTs, over an hour, to return.
 
-Reno's growth also depends on the RTT: on a shared bottleneck, a flow with a short RTT regains its window sooner than one with a long RTT.
+CUBIC ([RFC 9438](https://datatracker.ietf.org/doc/html/rfc9438)), the default in Linux, Windows and macOS, makes the window a function of the time since the last reduction, not of the number of RTTs. On a loss it records the window as $W_{\max}$ and multiplies cwnd by $\beta = 0.7$, where Reno uses 0.5. It then grows cwnd along
 
-CUBIC ([RFC 9438](https://datatracker.ietf.org/doc/html/rfc9438)) addresses both by making the window a function of the time since the last reduction, not of the number of RTTs.
+$$W(t) = C\,(t - K)^3 + W_{\max}$$
 
-### The window function
+$$K = \sqrt[3]{\frac{W_{\max} - \text{cwnd}_{\text{epoch}}}{C}}$$
 
-On a loss, CUBIC records the window as $W_{\max}$ and multiplies cwnd by $\beta = 0.7$, where Reno uses 0.5. It then grows cwnd along
+with $C = 0.4$, $t$ the seconds since the reduction, and $\text{cwnd}_{\text{epoch}}$ the window just after it. The curve rises quickly, flattens near $W_{\max}$, where the last loss happened, then accelerates again to probe for new capacity.
 
-$$W(t) = C\,(t - K)^3 + W_{\max}, \qquad K = \sqrt[3]{\frac{W_{\max} - \text{cwnd}_{\text{epoch}}}{C}}$$
+**Worked example.** With $W_{\max} = 1{,}000$ segments, the reduction leaves 700, and $K = \sqrt[3]{300 / 0.4} \approx 9.1$ s. CUBIC is back at 1,000 segments 9.1 s after the loss, whatever the RTT. Reno would need 300 RTTs: 3 s at 10 ms, 30 s at 100 ms.
 
-with $C = 0.4$, $t$ the seconds since the reduction, and $\text{cwnd}_{\text{epoch}}$ the window just after it.
+### Reno and CUBIC side by side
 
-The curve rises quickly at first and flattens as it nears $W_{\max}$, where the last loss happened. Past $W_{\max}$ it accelerates again, probing for capacity that may have become free.
-
-**Worked example.** With $W_{\max} = 1{,}000$ segments, the reduction leaves 700, and $K = \sqrt[3]{300 / 0.4} = \sqrt[3]{750} \approx 9.1$ s. CUBIC is back at 1,000 segments 9.1 s after the loss, whatever the RTT. Reno, adding one segment per RTT, would need 300 RTTs: 3 s at 10 ms, 30 s at 100 ms.
-
-### Reno-friendly region
-
-At short RTTs or small windows, Reno can grow faster than the cubic curve. CUBIC therefore also tracks the window an AIMD flow would have, growing by $\alpha = 3(1 - \beta)/(1 + \beta) \approx 0.53$ segments per RTT. With $\beta = 0.7$, this $\alpha$ gives the same average throughput as Reno. CUBIC uses whichever window is larger.
-
-Linux's `tcp_cubic` uses $\beta = 717/1024$ and $C = 41 \times 10/1024 \approx 0.4$. It also applies fast convergence: a flow that loses again below its previous $W_{\max}$ lowers $W_{\max}$ further, which releases capacity to newer flows.
-
-### Comparing Reno and CUBIC
-
-The difference grows with the RTT. In the simulated minute below, at 160 ms, Reno's second reduction (at 14.5 s) leaves it about 1,000 segments below the drop threshold, and it spends the rest of the run climbing back one segment per RTT. CUBIC reaches the threshold again 8 to 19 s after each loss; the gaps alternate because of fast convergence. Its larger $\beta$ keeps the window above the BDP after every reduction. Over the minute, Reno averages 87% of the link and CUBIC 98%. At 10 ms the two traces look alike.
+In the simulated minute below, at a 160 ms RTT, Reno's second reduction leaves it about 1,000 segments below the drop threshold, and it spends the rest of the run climbing back. CUBIC returns 8 to 19 s after each loss, and its larger $\beta$ keeps the window above the BDP. Reno averages 87% of the link, CUBIC 98%.
 
 <TcpCwnd preset="long-rtt" />
 
-> [!note]- What the simulation includes, and how it was checked
-> The figure runs a simulation in the browser, one round trip per step ([`model.ts`](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/src/components/tcp-cwnd/model.ts)). Each round the sender transmits $\lfloor\text{cwnd}\rfloor$ packets. Packets beyond the BDP queue at the bottleneck and lengthen that round's RTT; packets beyond the BDP plus the buffer are dropped.
->
-> In slow start each ACK releases two packets, so the queue also grows by one packet per ACK, and the first drop comes once half the window exceeds the buffer. Every congestion event costs one window reduction and one round of recovery, as with SACK. HyStart, delayed ACKs, pacing and receive-window limits are left out.
->
-> It was checked three ways, in [`tcp-cwnd.test.mjs`](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/test/tcp-cwnd.test.mjs):
->
-> - Against a separate packet-level, per-ACK simulator, [`cwnd_reference.py`](tcp-lab/cwnd_reference.py), for Reno and CUBIC at 10, 20, 40 and 80 ms on 100 Mbit/s with half a BDP of buffer. Utilization agreed within 0.6 percentage points and mean cwnd within 4%. The number of window reductions agreed within one, except CUBIC at 10 ms (34 against 39).
-> - Against the Mathis formula for Reno with exactly one loss every $1/p$ packets: within 1% at $p = 10^{-4}$ and 4% at $p = 10^{-3}$.
-> - Against RFC 9438's average window for CUBIC under the same deterministic loss, $\left(\frac{C(3+\beta)}{4(1-\beta)}\right)^{1/4} \frac{\text{RTT}^{3/4}}{p^{3/4}}$, within 1% at $p = 10^{-4}$ and RTTs of 100 and 200 ms, with fast convergence off as the formula assumes.
+At 10 ms the traces look alike. With random loss of $10^{-4}$ at 40 ms, Reno settles near the Mathis value and CUBIC sends faster. The timeout button shows the cost of an RTO.
 
 ## Router-assisted congestion control
 
-### Explicit Congestion Notification (ECN)
+With **Explicit Congestion Notification** ([RFC 3168](https://datatracker.ietf.org/doc/html/rfc3168)), a router whose queue is building marks a packet instead of dropping it. The sender reduces cwnd as for a loss, but nothing needs retransmitting. Endpoints and routers must all support it, so it is common in data centers, where one operator controls both.
 
-With ECN ([RFC 3168](https://datatracker.ietf.org/doc/html/rfc3168)), a router whose queue is building marks a packet instead of dropping it. The receiver echoes the mark to the sender, which reduces cwnd as it would for a loss. No data is lost, so nothing is retransmitted and no timeout can follow.
+A drop-tail queue drops only when full, so it stays full and many flows lose packets at once. **Random Early Detection** (RED) drops or marks packets at random before then, more often as the average queue grows, so senders back off at different times.
 
-The endpoints and the routers must all support it. Data centers use it widely because one operator controls all three. DCTCP ([RFC 8257](https://datatracker.ietf.org/doc/html/rfc8257)) reduces cwnd in proportion to the fraction of marked packets rather than halving it.
-
-### Random Early Detection (RED)
-
-A drop-tail queue drops only when full, which keeps it full and makes many flows lose packets at the same moment. RED drops packets at random before the queue is full (or marks them, with ECN), with a probability that rises with the average queue length (Floyd and Jacobson, 1993). Senders then back off at different times and the queue stays short.
-
-[RFC 7567](https://datatracker.ietf.org/doc/html/rfc7567) recommends active queue management of this kind in general. Later schemes such as CoDel and PIE act on queueing delay instead of queue length.
-
-## Measurement record
-
-> [!note]- Setup, method and raw results
-> - **Machine**: a shared cloud VM used for this work, not the author's own computer. 4 vCPUs (Intel Xeon, KVM guest), 15 GB RAM, Linux 6.18.44, Python 3.13.18. All experiments ran over loopback, pinned to two cores under `nice` while other jobs ran on the machine. The machine's default congestion control was BBR; each experiment selected Reno or CUBIC per socket with `TCP_CONGESTION`.
-> - **Packet timing**: [`capture.py`](tcp-lab/capture.py) reads every segment on `lo` through an `AF_PACKET` socket with kernel timestamps (`SO_TIMESTAMPNS`). Window and RTT state come from `getsockopt(TCP_INFO)` ([`tcpinfo.py`](tcp-lab/tcpinfo.py)).
-> - **Losses**: loopback has no delay or loss, and the machine has no `tc`/netem. Losses came from `iptables` rules that matched only the experiment's port on `lo` and were removed after each run.
-> - **Handshake and close** ([`exp_handshake.py`](tcp-lab/exp_handshake.py), [`results_handshake.json`](tcp-lab/results_handshake.json)): 30 connections per close pattern, and three TIME_WAIT lifetimes from `/proc/net/tcp` polled every 0.25 s. SYN to SYN-ACK took 1.4 µs (median) in one batch and 6.3 µs in the other; on loopback this is kernel processing time only.
-> - **Windows** ([`exp_cwnd.py`](tcp-lab/exp_cwnd.py), [`results_cwnd.json`](tcp-lab/results_cwnd.json)): `TCP_MAXSEG` 1448 (MSS 1436 with timestamps), Nagle off. Each round writes exactly cwnd × MSS bytes and waits until `tcpi_unacked` is 0. In round 4 an `iptables` rule drops the round's 2nd packet (mid-window) or 3rd (tail); on loopback these are GSO packets of about 45 and 38 segments. Five runs per algorithm and loss position.
-> - **Timeouts** ([`exp_rto.py`](tcp-lab/exp_rto.py), [`results_rto.json`](tcp-lab/results_rto.json)): three connections in parallel for the SYN experiment and three for the data experiment. Data: 50 one-byte ping-pongs to settle SRTT, then every packet to the server's port dropped for 8 s.
-> - **Commands**, as root from `tcp-lab`: `python3 exp_handshake.py > results_handshake.json`, `python3 exp_cwnd.py 5 > results_cwnd.json`, `python3 exp_rto.py > results_rto.json`, and for the simulation reference `python3 cwnd_reference.py > reference.json`.
-> - **Limits**: one machine, loopback only. Loopback has no propagation delay, so the rounds in the window experiment are set by the application, and microsecond timings reflect kernel processing on a shared VM. The figure's long-RTT and random-loss behavior is simulated, not measured.
-
-> [!note]- Potentially interesting ideas
-> - After the induced loss, CUBIC's window grew by exactly one segment per application-driven round on loopback, like Reno's. At sub-millisecond round times its cubic curve is nearly flat, and its Reno-friendly estimate should add about 0.53 per round. Integer rounding in `bictcp_update` near the start of an epoch is one possible cause; it was not traced.
-> - The tail loss probe fired 4.9 to 7.8 ms after the lost transmission although SRTT was a few microseconds. The values sit near multiples of 4 ms, which suggests the kernel's timer tick, rather than the RTT, sets the TLP delay on very short paths.
+> [!note]- Method: measurements and simulation
+> - **Machine**: a shared 4-vCPU cloud VM (KVM), not the author's computer; Linux 6.18.44, loopback only, two cores under `nice` while other jobs ran. Reno or CUBIC was set per socket with `TCP_CONGESTION`.
+> - **Tools**: [`capture.py`](tcp-lab/capture.py) reads segments on `lo` with kernel timestamps; [`tcpinfo.py`](tcp-lab/tcpinfo.py) reads `TCP_INFO`. Losses came from `iptables` rules matching only the experiment's port.
+> - **Timeout** ([`exp_rto.py`](tcp-lab/exp_rto.py), [`results_rto.json`](tcp-lab/results_rto.json)): 50 ping-pongs to settle SRTT, then all packets to the server dropped for 8 s. Three connections gave identical timings.
+> - **Window reduction** ([`exp_cwnd.py`](tcp-lab/exp_cwnd.py), [`results_cwnd.json`](tcp-lab/results_cwnd.json)): each round writes exactly cwnd segments and waits for all ACKs; in round 4 one packet, about 45 segments on loopback, is dropped. Five runs per algorithm.
+> - **Simulation**: the figure steps one RTT at a time ([`model.ts`](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/src/components/tcp-cwnd/model.ts)). Its [tests](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/test/tcp-cwnd.test.mjs) check it against a per-ACK simulator ([`cwnd_reference.py`](tcp-lab/cwnd_reference.py), utilization within 0.6 points), the Mathis formula and RFC 9438's average CUBIC window (each within 1%). Long-RTT and random-loss behavior is simulated, not measured.
 
 ## Related notes
 
