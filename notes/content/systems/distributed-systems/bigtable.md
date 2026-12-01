@@ -9,7 +9,7 @@ tags:
   - google
   - paper-notes
 date: 2024-05-17
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -25,7 +25,7 @@ The [Bigtable paper](https://static.googleusercontent.com/media/research.google.
 
 ## Problem
 
-Google needed one storage system that could serve workloads as different as throughput-oriented batch jobs and latency-sensitive user-facing products (Personalized Search, Google Earth, Google Analytics, all as of 2006), while scaling to petabytes across thousands of commodity machines. A full relational model was more than these applications needed, and existing databases did not scale this way.
+Google needed one storage system for workloads as different as throughput-oriented batch jobs and latency-sensitive products (Personalized Search, Google Earth, Google Analytics, as of 2006), scaling to petabytes across thousands of commodity machines. Bigtable gives up the full relational model for a simpler one in which clients control data layout and format.
 
 ## Main idea
 
@@ -35,53 +35,44 @@ Bigtable is a sparse, distributed, persistent, multi-dimensional sorted map. The
 (row:string, column:string, time:int64) -> string
 ```
 
-The model is deliberately simple. Clients get dynamic control over data layout and format, and because the system sorts by row key, schema design directly controls locality. Clients can reason about where their data lives, including whether it is served from memory or disk.
+Because the system sorts by row key, schema design directly controls locality, and schema parameters let clients choose whether data is served from memory or from disk.
 
 ### Rows
 
-Row keys are arbitrary strings up to 64KB. Every read or write of a single row is atomic, which makes concurrent updates to the same row easy to reason about.
+Row keys are arbitrary strings up to 64KB (10 to 100 bytes is typical). Every read or write of a single row is atomic, however many columns it touches.
 
-Data is kept in lexicographic order by row key. The row range of a table is dynamically partitioned into ranges called *tablets*, the unit of distribution and load balancing. Reads over short row ranges therefore touch only a few machines, and clients can choose row keys to obtain this locality. The paper's example is storing webpage content keyed by reversed domain name, so pages from the same domain sit adjacent and host-level analyses stay local.
+Data is kept in lexicographic order by row key. The row range of a table is dynamically partitioned into *tablets*, the unit of distribution and load balancing, so a scan of a short row range touches few machines. The paper's example keys webpages by reversed hostname (`com.google.maps/index.html`), so pages from one domain sit adjacent.
 
 ### Column families
 
-Column keys are grouped into sets called column *families*, written as `<family>:<qualifier>`. Both parts are strings, though family names must be printable. Data in the same family is usually the same type, though the system does not enforce that. A table can have an unbounded number of columns, but the number of families should stay small, in the hundreds at most, since families are the unit of access control and locality tuning.
+Column keys are grouped into sets called column *families*, written as `<family>:<qualifier>`. The family name must be printable; the qualifier may be any string. A family must be created before data is stored under it. A table can have an unbounded number of columns, but families should be few (hundreds at most) and rarely change, since access control and disk and memory accounting are done per family.
 
 ### Timestamps
 
-Each cell holds multiple versions of its data indexed by a 64-bit timestamp. Clients can assign timestamps themselves or let Bigtable assign real time in microseconds at execution. Versions are stored in decreasing timestamp order, so the most recent version is read first.
+Each cell holds multiple versions indexed by a 64-bit timestamp, either assigned by the client (which must then keep them unique) or set by Bigtable to real time in microseconds. Versions are stored newest first.
 
-Garbage collection is configurable per family: keep the last $n$ versions, or keep versions within a time window, and rules can be combined.
+Garbage collection of old versions is configured per family: keep the last $n$ versions, or keep only versions written recently enough (for example, in the last seven days).
 
 **Extension (not in the paper).** A garbage-collection rule could retain progressively sparser snapshots as records age, similar in spirit to level tiering in an LSM tree.
 
 ## API
 
-The base API provides:
-
-- Reads and writes of individual and multiple cells
-- Reads and writes of a row, and reads over multiple rows
-- Creating and deleting tables and column families
-- Changing cluster, table, and column family metadata such as access control
-- Single-row transactions (no multi-row transactions)
-- Client-side batching of writes across row keys
-- Cells used as integer counters
-- Input source and output sink integration for MapReduce
+The API covers reads, writes and deletes of cells and rows, scans over row ranges, and creation of tables and column families and changes to their metadata, such as access control. Transactions are limited to a single row (atomic read-modify-write); writes across rows can only be batched by the client. Cells can serve as integer counters, client-supplied Sawzall scripts can run inside the servers (reading and filtering, not writing back), and tables can be MapReduce inputs and outputs.
 
 ## Building blocks
 
-Bigtable stores log and data files in [[systems/distributed-systems/google-file-system|GFS]]. On-disk data uses the [[systems/databases/foundations/ch3-storage-and-retrieval|SSTable]] format, a persistent, ordered, immutable map from byte-string keys to byte-string values. An SSTable supports point lookups and range iteration. Internally it is a sequence of blocks (64KB by default, configurable) with a block index at the end of the file. The index is loaded into memory when the SSTable is opened, so a lookup is a binary search in memory to find the block, then one disk seek to read and scan it. An SSTable can also be mapped fully into memory to avoid disk entirely.
+Bigtable stores log and data files in [[systems/distributed-systems/google-file-system|GFS]]. On-disk data uses the [[systems/databases/foundations/ch3-storage-and-retrieval#SSTables and LSM-trees|SSTable]] format, a persistent, ordered, immutable map from byte-string keys to byte-string values. It is a sequence of blocks (64KB by default) followed by a block index, which is loaded into memory when the SSTable is opened, so a lookup costs one binary search in memory and one disk seek. An SSTable can also be mapped entirely into memory.
 
-Bigtable also depends on *Chubby*, Google's distributed lock service, which runs a five-node Paxos group with one leader serving requests. Chubby provides locks and small-file storage, and Bigtable uses it for:
+Bigtable also depends on *Chubby*, Google's lock service: five replicas kept consistent with [[systems/distributed-systems/paxos-made-simple|Paxos]], live while a majority can communicate, providing locks and small files. Bigtable uses it to:
 
-- Master election
-- Storing the bootstrap location of Bigtable data
-- Discovering tablet servers and finalizing their deaths
-- Storing schema information and access control metadata
+- Ensure at most one active master
+- Store the bootstrap location of Bigtable data
+- Discover tablet servers and finalize their deaths
+- Store schema information and access control lists
 
 ## Mechanism
 
-The implementation has three components: a client library, one master, and many tablet servers. The master assigns tablets to tablet servers, drives garbage collection, and handles schema changes. Tablet servers each manage a set of tablets, typically 10 to 1000 per server, and can be added or removed to match load. Clients rarely communicate with the master, since data moves through tablet servers directly, so the master stays lightly loaded and does not bottleneck the system.
+The implementation has three components: a client library, one master, and many tablet servers. The master assigns tablets to tablet servers, detects added and expired servers, balances load, garbage-collects GFS files, and handles schema changes. Each tablet server serves 10 to 1000 tablets and splits those that grow too large. Clients locate tablets without the master and send data to tablet servers directly, so one master does not bottleneck the cluster.
 
 ```mermaid
 flowchart TD
@@ -97,44 +88,38 @@ flowchart TD
     TS2 -->|commit logs and SSTables| G
 ```
 
-> [!tip] The master is off the data path
-> Clients find tablets through the location hierarchy and talk to tablet servers directly, so the master handles only assignment, schema changes, and garbage collection. As a result, a single master does not bottleneck a cluster of thousands of servers.
-
-A Bigtable *cluster* stores a number of tables, each made of tablets, each tablet holding all data for a row range. A table starts as one tablet and splits automatically as it grows, targeting 100 to 200 MB per tablet by default.
+A table starts as one tablet and splits automatically as it grows, to about 100 to 200 MB per tablet by default.
 
 ### Tablet location
 
-Tablet locations live in a three-level hierarchy that behaves like a B+ tree. A Chubby file stores the location of the *root tablet*. The root tablet is the first tablet of a special `METADATA` table and is never split, so the hierarchy stays exactly three levels deep. Each `METADATA` row stores the location of one tablet, keyed by an encoding of that tablet's table identifier and end row. This scheme addresses $2^{34}$ tablets, which at 128 MB per tablet is $2^{61}$ bytes.
+Tablet locations live in a three-level hierarchy that behaves like a B+ tree. A Chubby file stores the location of the *root tablet*. The root tablet is the first tablet of a special `METADATA` table and is never split, so the hierarchy has at most three levels. The root tablet holds the locations of the other `METADATA` tablets, whose rows each hold the location of one user tablet, keyed by its table identifier and end row.
 
-The client library caches tablet locations. On a miss it walks up the hierarchy, and with an empty cache location takes three network round trips including one Chubby read. The library also prefetches `METADATA` entries to reduce misses. `METADATA` additionally carries secondary information such as an event log per tablet, used for debugging.
+The capacity follows from two sizes in the paper. A `METADATA` row is about 1KB, and `METADATA` tablets are limited to 128 MB, so each holds about $2^{27} / 2^{10} = 2^{17}$ rows. The root tablet indexes $2^{17}$ `METADATA` tablets, each of which indexes $2^{17}$ user tablets, giving $2^{34}$ tablets. At 128 MB ($2^{27}$ bytes) per user tablet that is $2^{61}$ bytes, or 2 EiB.
+
+The client library caches tablet locations and walks up the hierarchy when an entry is missing or wrong. With an empty cache a lookup takes three network round trips, one of them a Chubby read; with a stale cache it can take six, because stale entries are discovered only on a miss. The library prefetches several `METADATA` entries per read.
 
 ### Tablet assignment
 
 Each tablet is assigned to one tablet server at a time. When a tablet is unassigned and a server has room, the master sends that server a *tablet load* request.
 
-Chubby tracks tablet server liveness. On startup, a tablet server creates and acquires an exclusive lock on a uniquely named file in a *servers* directory in Chubby, and the master monitors that directory to discover servers. A tablet server serves as long as its file exists and it holds the lock; if the file disappears the server kills itself. When a server is removed deliberately during reconfiguration, it releases its lock gracefully so the master reassigns its tablets quickly.
+Chubby tracks tablet server liveness. On startup a tablet server takes an exclusive lock on a uniquely named file in a *servers* directory, which the master monitors. A server that loses its lock (say, through a network partition) stops serving and tries to reacquire it while the file exists; if the file is gone, the server kills itself.
 
-The master periodically polls each server's lock status. If a server has lost its lock, the master checks Chubby itself for problems, and if Chubby is healthy the master deletes the server's file, which ensures that the server can no longer serve, and then reassigns its tablets.
+The master periodically asks each server about its lock. If a server reports losing it, or is unreachable for several attempts, the master tries to take the lock on that server's file itself. Success shows that Chubby is live and the server is dead or cut off, so the master deletes the file, which guarantees the server never serves again, and marks its tablets unassigned.
 
-When the cluster management system starts a master, it:
+A starting master takes the unique *master* lock in Chubby, scans the servers directory to find live servers, asks each which tablets it serves, and scans `METADATA` to mark every other tablet unassigned.
 
-1. Acquires the unique *master* lock in Chubby, preventing concurrent masters
-2. Scans the servers directory in Chubby
-3. Asks every live tablet server for its current tablet assignments
-4. Scans the `METADATA` table and marks any unknown tablets as unassigned
+The set of tablets changes only on table creation or deletion, and on tablet splits and merges. The master initiates all of these except splits, which the tablet server commits by writing the new tablet's entry to `METADATA` and then notifying the master.
 
-The set of tablets changes only on table creation or deletion, and on tablet splits and merges. The master initiates all of these except splits, which the tablet server commits by writing the new tablet's entry directly to `METADATA`.
-
-The master kills itself if its Chubby session expires. This does not change tablet assignments, since assignment state is reconstructed by the next master.
+The master kills itself if its Chubby session expires. Tablet assignments survive, since the next master reconstructs them.
 
 > [!warning] Chubby availability bounds Bigtable availability
-> Liveness depends entirely on Chubby. A tablet server kills itself if its lock file disappears, and the master kills itself if its Chubby session expires. If Chubby is unreachable for an extended period, Bigtable can neither track servers nor elect a master.
+> Both servers and master kill themselves when they lose Chubby, so if Chubby is unreachable for long, Bigtable is unavailable. Across 14 clusters using 11 Chubby instances, the paper measured an average of 0.0047% of Bigtable server hours with some data unavailable because of Chubby (0.0326% in the worst cluster).
 
 ### Tablet serving
 
-Persistent tablet state lives in GFS. Updates go to a *commit log*; the most recent committed updates sit in an in-memory *memtable*, and older updates sit in a sequence of SSTables.
+Persistent tablet state lives in GFS. Updates go to a *commit log* of redo records; recent updates sit in an in-memory *memtable*, older ones in a sequence of SSTables.
 
-A read is checked for authorization against a Chubby file, then answered from a merged view over the memtable and the tablet's SSTables. A write is checked for authorization, appended to the commit log using group commit, then inserted into the memtable.
+A write is checked against a list of permitted writers in a Chubby file (almost always a client-cache hit), appended to the commit log with group commit, then inserted into the memtable. A read is checked the same way and answered from a merged view of the memtable and SSTables, which are all sorted, so the merge is cheap.
 
 ```mermaid
 flowchart LR
@@ -148,62 +133,64 @@ flowchart LR
     SST --> MV
 ```
 
+To recover a tablet, a server reads its `METADATA` entry, which lists the SSTables and *redo points* (commit log positions), loads the SSTable indexes, and rebuilds the memtable by replaying updates after the redo points.
+
 ### Compactions
 
-When the memtable reaches a threshold it is frozen, converted to an SSTable, written to GFS, and replaced by a fresh memtable. This *minor compaction* shrinks tablet server memory use and reduces how much commit log must be replayed during recovery. Periodically a *major compaction* merges all of a tablet's SSTables into one SSTable containing no deleted data.
+When the memtable reaches a threshold it is frozen and written to GFS as an SSTable. This *minor compaction* bounds memory use and the log replayed during recovery.
+
+Each minor compaction adds an SSTable that reads must merge, so a background *merging compaction* periodically combines a few SSTables and the memtable into one; its output may carry deletion entries that mask data in older SSTables. A *major compaction* rewrites all of a tablet's SSTables into one with no deletion entries or deleted data, so deleted data leaves the system in bounded time.
 
 ## Refinements
 
 ### Locality groups
 
-Clients can group column families into a *locality group*, and each locality group gets its own SSTables. Tuning knobs like serving from memory apply per locality group. The `METADATA` table uses the in-memory option for its location family.
+Clients can group column families into a *locality group* with its own SSTables, so families not read together, such as Webtable's page metadata and page contents, do not scan each other's data. Tuning such as in-memory serving is per locality group; `METADATA` keeps its location family in memory.
 
 ### Compression
 
-Clients choose whether and how SSTables for a locality group are compressed, applied per SSTable block. Many clients use a two-pass scheme, first Bentley and McIlroy's algorithm to compress long common strings across a large window, then a fast pass that finds repetitions in a 16 KB window. The scheme is designed for encoding and decoding speed and still achieves a high compression ratio.
+Compression is chosen per locality group and applied per SSTable block, so a small read decompresses one block. Many clients use two passes: Bentley and McIlroy's scheme for long common strings across a large window, then a fast pass for repetitions within 16 KB. It encodes at 100 to 200 MB/s and decodes at 400 to 1000 MB/s. On Webtable page contents it reached 10-to-1, against 3-to-1 or 4-to-1 for Gzip on HTML, because reversed-hostname keys put similar pages from one host next to each other.
 
 ### Caching for read performance
 
-Tablet servers keep two caches. The *scan cache* holds key-value pairs returned by the SSTable layer and helps repeated reads. The *block cache* holds SSTable blocks read from GFS and helps sequential and nearby reads.
+Tablet servers keep a *scan cache* of key-value pairs returned by the SSTable layer, for repeated reads of the same data, and a *block cache* of SSTable blocks read from GFS, for reads near recent ones (sequential scans, other columns of a hot row).
 
 ### Bloom filters
 
-Clients can request a Bloom filter per SSTable, held in tablet server memory. The filter answers whether an SSTable might contain data for a given row and column, so lookups for nonexistent rows skip disk entirely.
+A read may have to consult every SSTable of a tablet. Clients can request in-memory [[algorithms/probabilistic/bloom-filters|Bloom filters]] for a locality group's SSTables; each answers whether an SSTable might hold a given row and column, so most lookups for nonexistent data skip disk.
 
 ### Commit log implementation
 
-Each tablet server writes a single commit log shared by all its tablets, avoiding concurrent writes to many GFS files. Recovery would normally force every new server to read the whole shared log to find its tablets' entries, so instead the log is sorted by key `(table, row name, log sequence number)` before replay. The sort is parallelized by partitioning the log into 64 MB segments sorted on different tablet servers, coordinated by the master.
+Each tablet server writes one commit log shared by all its tablets, which avoids many concurrent GFS files and makes group commit more effective. It complicates recovery: if a dead server's tablets went to 100 servers, each would read the whole log. Instead the master has the log sorted by `(table, row name, log sequence number)` first, in 64 MB segments on different servers, so each tablet's entries are contiguous.
 
-To mitigate GFS write latency spikes, each server keeps two log-writing threads targeting two different files, only one active at a time. If writes to the active file become slow, the server switches to the other file.
+To ride out GFS latency spikes, each server has two log-writing threads with separate files, one active at a time, and switches when the active one is slow. Sequence numbers let recovery drop entries written to both.
 
 ### Speeding up tablet recovery
 
-Before the master moves a tablet, the source server does a minor compaction, stops serving the tablet, then does a second minor compaction to absorb any log state that arrived during the first. The tablet then loads on the target server with no log replay needed.
+Before the master moves a tablet, the source server does a minor compaction, stops serving the tablet, then does a second, usually very fast, minor compaction for updates that arrived during the first. The target server then loads the tablet with no log replay.
 
 ### Exploiting immutability
 
-SSTables are immutable, so reads of SSTables require no synchronization. The memtable is the only mutable structure read concurrently, and it uses copy-on-write per row to allow parallel reads and writes. Deleted data is removed permanently by mark-and-sweep garbage collection over obsolete SSTables. Immutability also makes splits fast, since child tablets can keep reading the parent's SSTables instead of rewriting them.
+SSTables are immutable, so reading them needs no synchronization; the memtable, the only mutable structure, makes each row copy-on-write. Permanent deletion becomes mark-and-sweep of obsolete SSTables by the master, with the SSTables listed in `METADATA` as roots. Splits are fast because child tablets share the parent's SSTables.
 
 ## Evidence
 
-The paper's evaluation shows sublinear scaling. Going from 1 to 500 tablet servers increased random-read-from-disk throughput by only about 100x, because each random read transfers a 64KB block over the network and the network link saturates. Random reads from memory scaled better, around 300x over the same range.
-
-> [!warning] Scaling is sublinear
-> Aggregate throughput does not grow linearly with server count. Random reads from disk gained only ~100x from 1 to 500 servers because each read moves a 64KB block over a network link that saturates.
+From 1 to 500 tablet servers, aggregate throughput in the paper's benchmarks grows by more than 100x, and random reads from memory by almost 300x, but per-server throughput drops sharply from 1 to 50 servers, which the paper attributes to load imbalance (rebalancing is throttled). Random reads from disk scale worst, about 100x for 500x the servers, because each 1000-byte read moves a full 64KB block over the network, which saturates shared 1 Gbit/s links.
 
 ## Applications
 
 ### Google Analytics
 
-Google Analytics embeds a JavaScript snippet in pages, records per-visit information, and surfaces reports to site owners. It uses two Bigtable tables, a raw click table with a row per end-user session and a summary table of predefined per-site summaries computed periodically by [[ml/recommender-systems/intro-mapreduce-spark|MapReduce]] over the raw click table. The click table's row keys make sessions for the same site contiguous and chronologically sorted. The paper reports the click table compressing to 14% of its original ~200 TB, and the summary table to 29% of its ~20 TB.
+The raw click table (about 200 TB) has a row per end-user session, keyed by site name and session start time, so a site's sessions are contiguous and in time order. A summary table (about 20 TB) holds per-site summaries computed periodically by [[ml/recommender-systems/intro-mapreduce-spark|MapReduce]] over it. They compress to 14% and 29% of their original sizes.
 
 ### Google Earth
 
-Google Maps and Google Earth store part of their data in Bigtable, with one table for preprocessing and a set of tables for serving. The preprocessing table stores raw imagery with compression off, since the imagery is already compressed. Each row is one geographic segment, named so adjacent segments sit near each other, and the pipeline relies heavily on MapReduce over Bigtable. The serving system indexes data in GFS through a single table that is small, around 500 GB, but serves tens of thousands of queries per second, so it runs on hundreds of tablet servers with in-memory column families.
+The imagery preprocessing table holds about 70 TB with compression off, since the images are already compressed; each row is a geographic segment, named so adjacent segments sit together. The serving index table is small (about 500 GB) but takes tens of thousands of queries per second per datacenter, so it spans hundreds of tablet servers with in-memory column families.
 
 ## Related notes
 
 - [[systems/distributed-systems/google-file-system|Google File System]]
 - [[systems/distributed-systems/sharding|sharding]]
+- [[systems/distributed-systems/failure-detectors-leases-leader-election|failure detectors, leases and leader election]]
 - [[systems/databases/foundations/ch3-storage-and-retrieval|Storage and Retrieval Techniques]]
 - [[ml/recommender-systems/intro-mapreduce-spark|Distributed Computing for Data Mining]]
