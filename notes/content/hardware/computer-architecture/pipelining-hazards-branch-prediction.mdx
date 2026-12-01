@@ -11,7 +11,7 @@ tags:
   - tage
   - cpu
 date: 2026-08-01
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -48,44 +48,39 @@ the following cycle. Two instructions in flight may require the same hardware (a
 an instruction may require a value that an earlier one has not yet produced (a data hazard), or fetch
 may require the outcome of a branch that has not yet executed (a control hazard).
 
-While one instruction executes, the next is decoded and the one after it fetched. The overlap raises
-throughput without additional functional units until one of the three hazards occurs. Control hazards
-are addressed by branch prediction. The misprediction rates for branch prediction are measured by
-replaying conditional-branch traces of seven programs (gzip, bzip2, xz, sort, grep, the Python
-interpreter and GCC's compiler proper) through simulated predictors, from a static "backward taken"
-rule up to an 8 KB TAGE. The tracer, simulator and checks are in the directory
+Forwarding and stalls resolve the first two; branch prediction addresses the third. The
+misprediction rates quoted come from replaying conditional-branch traces of seven programs (gzip,
+bzip2, xz, sort, grep, the Python interpreter and GCC's compiler proper) through simulated
+predictors, with the tracer and simulator in
 [`branch-prediction-lab/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/branch-prediction-lab).
-
 The pipeline extends the datapath of [[hardware/computer-architecture/isa-datapath-control|ISA, datapath, and control]],
 and [[hardware/computer-architecture/out-of-order-execution|out-of-order execution]] removes most of
 its data hazards by register renaming.
 
 ## Five-stage RV32I pipeline
 
-The five-stage pipeline divides the multicycle datapath's steps (IF fetch, ID decode and register
-read, EX execute, MEM memory access, WB write back) into pipeline stages, each followed by a pipeline register that
-carries the instruction's state forward:
+The five-stage pipeline splits the multicycle datapath's steps (IF fetch, ID decode and register
+read, EX execute, MEM memory access, WB write back) into stages, each followed by a pipeline register
+that carries the instruction's state forward:
 
 ```text
 IF  ->  ID  ->  EX  ->  MEM  ->  WB
    [IF/ID] [ID/EX] [EX/MEM] [MEM/WB]
 ```
 
-In steady state five instructions are in flight, one per stage, and one finishes every cycle, so
-CPI approaches 1 instead of the multicycle design's 3 to 5. The clock period is set by the slowest
-stage plus the pipeline register overhead. Each pipeline register carries whatever later stages
-need: control signals, register values, the computed address, the destination register number,
-and a valid bit, so that a bubble inserted by a stall or a flush does nothing when it reaches
-MEM or WB.
+In steady state five instructions are in flight and one finishes every cycle, so CPI approaches 1
+instead of the multicycle design's 3 to 5. The clock period is set by the slowest stage plus the
+pipeline register overhead. Each pipeline register carries what later stages need (control signals,
+operands, destination register) and a valid bit, so that a bubble inserted by a stall or flush does
+nothing when it reaches MEM or WB.
 
 ## Hazards
 
 **Structural hazards.** Two instructions need the same hardware in the same cycle. A single
-memory port shared by instruction fetch and data access causes one, and separate instruction and
-data caches remove it. The register file is read in ID and written in WB by different
-instructions in the same cycle. The textbook design (Patterson and Hennessy) writes in the first
-half of the cycle and reads in the second half, so an instruction in ID sees a value being written
-back in the same cycle; other designs add a bypass from WB to ID for the same effect.
+memory port shared by fetch and data access causes one; separate instruction and data caches remove
+it. The register file is read in ID and written in WB in the same cycle by different instructions.
+Patterson and Hennessy's design writes in the first half of the cycle and reads in the second, so
+ID sees the value being written back; other designs add a WB-to-ID bypass.
 
 **Data hazards.** Three orderings of accesses to the same register can produce a data hazard:
 
@@ -95,16 +90,13 @@ back in the same cycle; other designs add a bypass from WB to ID for the same ef
 | WAR (write after read) | A later instruction writes a register before an earlier one reads it | No. Registers are read in ID, before any later instruction can reach WB |
 | WAW (write after write) | Two writes to one register land out of order | No. Every instruction writes in WB, one stage, in program order |
 
-WAR and WAW need some instruction to finish before an earlier one, which cannot happen when every
-instruction takes the same five stages in order. They do appear in in-order pipelines with
-functional units of different latencies (a 4-cycle floating-point operation followed by a 1-cycle
-integer operation to the same register is WAW). They arise generally once
-[[hardware/computer-architecture/out-of-order-execution|out-of-order execution]] lets instructions
-complete out of program order, and register renaming removes them there.
+WAR and WAW appear once instructions can finish out of order: in in-order pipelines whose
+functional units have different latencies (a 4-cycle floating-point multiply followed by a 1-cycle
+floating-point add to the same register is WAW) and in out-of-order cores, where register renaming
+removes them.
 
 **Control hazards.** Fetch needs the next PC every cycle, but a conditional branch's direction and
-target are only known once it executes. Each cycle before the branch resolves is spent either
-stalled or fetching along a predicted path.
+target are known only once it executes. Until then, fetch either stalls or follows a predicted path.
 
 ## Forwarding and stalls
 
@@ -126,10 +118,10 @@ flowchart LR
     HZ -.load-use: stall PC & IF/ID, bubble ID/EX.-> ID
 ```
 
-Forwarding cannot resolve one RAW case, the **load-use** hazard. A load's value exists only at the end of
-MEM, so an instruction that uses it immediately would need it before it exists. The hazard unit
-compares the load's destination (in ID/EX) with the sources of the instruction behind it (in
-IF/ID); on a match it holds the PC and IF/ID for one cycle and puts a bubble into ID/EX:
+Forwarding cannot resolve the **load-use** hazard: a load's value exists only at the end of MEM, a
+cycle after the next instruction's EX needs it. The hazard unit compares the load's destination (in
+ID/EX) with the sources of the instruction behind it (in IF/ID); on a match it holds the PC and
+IF/ID for one cycle and puts a bubble into ID/EX:
 
 ```text
 lw   x1, 0(x2)     IF ID EX MEM WB
@@ -141,16 +133,12 @@ a load.
 
 ## Control hazards: what a branch costs
 
-Suppose branches resolve in EX. By the time a branch is in EX, the two instructions behind it are
-already in ID and IF. If fetch waits, every branch costs two bubbles. If fetch guesses
-"not taken" and keeps going, a correct guess costs nothing and a wrong one costs the same two
-bubbles, because those two instructions are squashed and fetch restarts at the target. In general
-the cost of a wrong guess is the number of stages between fetch and the stage that resolves the
-branch: 2 here, 15 or more on modern out-of-order cores (see
-[misprediction recovery](#misprediction-recovery)).
-
-In the seven traced programs, conditional branches account for 86 to 191 of every 1000
-instructions, between 1 in 12 and 1 in 5:
+Suppose branches resolve in EX, by which point the two instructions behind the branch are in ID
+and IF. If fetch waits, every branch costs two bubbles. If it guesses "not taken" and keeps going, a
+correct guess costs nothing and a wrong one squashes those two instructions and restarts fetch at
+the target. A wrong guess thus costs the number of stages between fetch and branch resolution: 2 here, 15 or more on modern out-of-order cores
+([misprediction recovery](#misprediction-recovery)). In the seven traced programs, 1 in 12 to 1
+in 5 instructions is a conditional branch:
 
 | program | branches per 1000 insns | taken | backward | backward, taken | branch sites | sites for 90% / 99% |
 |---|---|---|---|---|---|---|
@@ -162,77 +150,67 @@ instructions, between 1 in 12 and 1 in 5:
 | python | 182.6 | 26.4% | 32.4% | 42.9% | 8085 | 1168 / 3760 |
 | cc1 | 166.9 | 23.1% | 23.8% | 54.1% | 5451 | 472 / 1279 |
 
-Each row is the first 8 million user-mode instructions of one program; "branch sites" counts the
-distinct conditional branches that ran, and the last column how few of them cover 90% and 99% of
-all branch executions. The [measurement notes](#how-this-was-measured) give the exact commands. Fewer than half of
-branches are taken in five of the seven programs, so "predict taken" is a poor default. A handful
-of static branches account for most branch executions in the compressors and sort, while the
-interpreter and the compiler spread their branches over thousands of sites, and these sites fill
-predictor tables.
+Each row covers the first 8 million user-mode instructions of one program
+([method](#how-this-was-measured)). "Branch sites" counts distinct conditional branches, and the
+last column how few of them cover 90% and 99% of executions. Fewer than half of branches are taken
+in five of the seven programs. In the compressors and sort a handful of sites dominate, while the
+interpreter and the compiler spread over thousands, which fill predictor tables.
 
 ## Static prediction
 
-A static predictor decides from the instruction alone. Two such rules have been widely used:
+A static predictor decides from the instruction alone. **Always taken** mispredicts every branch
+that falls through. **Backward taken, forward not taken (BTFNT)** treats a backward branch as the
+bottom of a loop and a forward branch as skipping an unusual case.
 
-- **Always taken.** The rule requires no state and mispredicts every branch that falls through.
-- **Backward taken, forward not taken (BTFNT).** A backward branch is usually the bottom of a loop
-  and is taken on every iteration but the last; a forward branch usually skips an unusual case.
-
-On the traces, BTFNT has a much lower miss rate than always-taken but still mispredicts 16.5% of
-gzip's branches, 21% of cc1's, and 59% of bzip2's, where most backward branches are *not* taken
-(only 32.6% are). Static rules remain in use as the fallback a core applies to a branch with no
-prediction state, and in compiler code layout that places the likely path on the fall-through.
+On the traces BTFNT has a quarter of always-taken's misses (geometric mean) but still mispredicts
+16.5% of gzip's branches, 21% of cc1's, and 59% of bzip2's, where most backward branches are *not*
+taken. Static rules survive in compiler code
+layout, which puts the likely path on the fall-through, and as the default some cores apply to a
+branch with no prediction state.
 
 ## Dynamic prediction with counters
 
 A dynamic predictor learns each branch's behavior while the program runs. The simplest keeps one
 bit per branch, the last outcome, in a table indexed by low bits of the branch address. The table
-has no tags, so two branches whose addresses share those bits share an entry. This sharing is called
-aliasing.
+has no tags, so branches whose addresses share those bits share an entry (aliasing).
 
-A 1-bit predictor correctly predicts a branch that always goes one way. On a loop branch, the loop
-exit flips the bit to "not taken", and the first iteration of the next execution of the loop is then
-mispredicted as well, so every loop exit costs two misses. A branch with this behavior occurs in gzip
-compressing text. gzip's `ct_tally()` writes out a byte of match/literal flags every 8 symbols
-(`if ((last_lit & 7) == 0)`), so the jump around that code is taken 7 times in 8. Replay steps a
-1-bit predictor through 64 recorded executions of it:
+On a loop branch, the exit flips the bit to "not taken", so the first iteration of the loop's next
+run also mispredicts, two misses per loop exit. In gzip, `ct_tally()` writes a byte of
+match/literal flags every 8 symbols (`if ((last_lit & 7) == 0)`), so the jump around that code is
+taken 7 times in 8. Replay steps a 1-bit predictor through 64 recorded executions of it:
 
 <CounterPredictor preset="loop" bits={1} />
 
-A **2-bit saturating counter** adds hysteresis. Taken moves the counter up, not taken
-moves it down, it stops at 0 and 3, and it predicts taken in states 2 and 3. A single outcome against
-the prediction moves it from "strongly" to "weakly" but does not change the prediction, so the loop exit costs one
-miss instead of two. Smith's [1981 study](https://research.cs.wisc.edu/arch/uwarch-wiki2/index.php/PubsUWArch/B2hd-DBLPconfiscaSmith81)
-of branch prediction strategies describes these counters, and small cores still use them; CVA6's
-branch history table, described [under CVA6's frontend](#hardware-example-cva6s-frontend), is a
-table of them. The same 64 outcomes are replayed here through a 2-bit counter:
+A **2-bit saturating counter** adds hysteresis. Taken moves it up, not taken down, it stops at 0
+and 3, and it predicts taken in states 2 and 3. One outcome against the prediction moves it from
+"strongly" to "weakly" without changing the prediction, so the loop exit costs one miss instead of
+two. Smith's [1981 study](https://research.cs.wisc.edu/arch/uwarch-wiki2/index.php/PubsUWArch/B2hd-DBLPconfiscaSmith81)
+describes these counters, and small cores still use them ([CVA6](#hardware-example-cva6s-frontend)).
+The same 64 outcomes through a 2-bit counter:
 
 <CounterPredictor preset="loop" bits={2} />
 
 Over the whole trace, the 1-bit predictor mispredicts this branch 25.0% of the time and the 2-bit
-counter 12.5%. Across all seven programs, with 4096 entries each, the 2-bit table has 22% fewer
-misses per thousand instructions than the 1-bit table (geometric mean 5.32 against 6.80 MPKI).
+counter 12.5%. Across all seven programs, a 4096-entry 2-bit table has 22% fewer mispredictions per
+thousand instructions (MPKI) than a 1-bit one.
 
 ### Limits of per-branch counters
 
-A counter records only how often a branch has gone each way recently, so its accuracy cannot exceed
-the frequency of the branch's majority direction. Two gzip branches illustrate two forms of this
-limit.
-
-The first branch mostly alternates. Each outcome moves the counter toward the direction that the
-next outcome contradicts, so the 2-bit counter mispredicts most executions, and the 1-bit predictor
-mispredicts more (82.6% of this branch's 12,669 executions):
+A counter tracks only which way a branch has gone recently. It follows long runs in one direction,
+but not a branch whose direction changes from one execution to the next, in a fixed pattern or with
+the data. Two gzip branches show both cases. The first mostly alternates, so each outcome moves the
+counter toward the direction that the next one contradicts; the 2-bit counter mispredicts most
+executions, and the 1-bit predictor 82.6% of them:
 
 <CounterPredictor preset="alternate" bits={2} />
 
-The second is the branch in which gzip tests whether the symbol just found is a literal byte or a
-match (`if (dist == 0)` in `ct_tally()`). Its outcome depends on the input text, and a counter
-predicts it as it would a biased coin, with 38.1% misses over the run. A branch in gzip's main loop,
-which executes just before this one, tests a closely related condition. In the trace, this branch's
-outcome is the opposite of that branch's latest outcome 80% of the time, and with the outcomes of a
-few neighboring branches included the correlation is nearly exact. A predictor that records the
-most recent outcomes of *all* branches, a global history, therefore has the information needed to
-predict it. The [TAGE](#history-based-predictors) predictor mispredicts this branch 0.4% of the time:
+The second tests whether the symbol just found is a literal byte or a match (`if (dist == 0)` in
+`ct_tally()`). Its outcome depends on the input text, and a counter misses 38.1% of it, as it would
+a biased coin. A branch in gzip's main loop, executed just before it, tests a closely related
+condition. This branch goes the opposite way to that one's latest outcome 80% of the time, and with
+a few more neighboring branches the correlation is nearly exact. A predictor that records the
+recent outcomes of *all* branches, a global history, can use this; [TAGE](#history-based-predictors)
+mispredicts the branch 0.4% of the time:
 
 <CounterPredictor preset="correlated" bits={2} />
 
@@ -241,39 +219,37 @@ predict it. The [TAGE](#history-based-predictors) predictor mispredicts this bra
 **Two-level predictors.** Yeh and Patt's
 [two-level adaptive predictors](https://www.eecg.utoronto.ca/~moshovos/ACA05/read/isca-92.2-level-adaptive.pdf)
 keep a history of recent outcomes, either one global history register for all branches or one
-history per branch, and use it to select the 2-bit counter that makes the prediction. A branch that alternates
-has a history of `...TNTN` before every taken outcome and `...NTNT` before every not-taken one, so
-the two cases land in different counters and both become predictable. Their naming (GAg, PAg, PAp
-and so on) indicates whether the history and the counter table are global or per-address.
+history per branch, and use it to select the 2-bit counter that makes the prediction. An
+alternating branch has the history `...TNTN` before every taken outcome and `...NTNT` before every
+not-taken one, so the two cases land in different counters and both become predictable.
 
 **gshare.** McFarling's
 [combining-predictors report](https://classes.cs.uchicago.edu/archive/2007/spring/22200-1/WRL-TN-36.pdf)
-indexes one table of 2-bit counters with the branch address XORed with the global history, so a
-single table serves both. The XOR spreads one branch over many entries, one per history with which it
-occurs, so that its behavior under each history is predicted separately. It also means that a program
-with many branches needs a larger table before the spreading stops causing collisions.
+indexes one table of 2-bit counters with the branch address XORed with the global history. This
+spreads a branch over one entry per history with which it occurs, so each history is predicted
+separately, at the cost of more collisions in a small table.
 
 **Tournament.** The same report combines two predictors (here a per-address bimodal table and
-gshare) and adds a table of 2-bit choosers that learns, per branch, which of the two to use.
-The Alpha 21264 combined a per-branch local-history predictor and a global-history one this way.
+gshare) with a table of 2-bit choosers that learns, per branch, which to use. The Alpha 21264
+combined a local-history and a global-history predictor this way.
 
 **TAGE.** Seznec and Michaud's
 [TAgged GEometric history length predictor](http://www.jilp.org/vol8/v8paper1.pdf) keeps a small
-untagged base table plus several tagged tables, each indexed by the address hashed with a
-different length of global history, the lengths forming a geometric series (the simulated version
-uses 5, 15, 44 and 130 branches). A tag identifies the branch and history for which an entry was
-allocated, so the prediction comes from the matching table with the longest history, and the
-next-longest match is kept as a fallback for newly allocated entries. Tables with short histories
-train quickly, and tables with long histories capture correlations with distant branches. Descendants such as Seznec's
-[TAGE-SC-L](https://jilp.org/cbp2016/paper/AndreSeznecLimited.pdf), an entry to the 2016 branch
-prediction championship, add a statistical corrector and a loop predictor.
+untagged base table plus several tagged tables, each indexed by the address hashed with a different
+length of global history, the lengths forming a geometric series (5, 15, 44 and 130 branches in the
+simulated version). Tags identify the branch and history an entry was allocated for, so the
+prediction comes from the matching table with the longest history, with the next-longest match as a
+fallback while a new entry is still weak. Short histories train quickly; long ones capture
+correlations with distant branches. [TAGE-SC-L](https://jilp.org/cbp2016/paper/AndreSeznecLimited.pdf)
+adds a statistical corrector and a loop predictor. The latter targets branches like gzip's
+flag-byte test, which repeats with period 8 yet misses 12.9% under the simulated TAGE, no better
+than a 2-bit counter, because the data-dependent branches between its executions scramble the
+global history.
 
 ## Measured: seven programs, nine predictors
 
-Each entry is mispredictions per thousand instructions (MPKI); lower is better. MPKI combines how
-often branches occur with how often they are missed, so it converts directly to lost cycles. Each cell is the mean of
-three runs; the runs differ only in where address-space randomization loaded the code, which moved
-results by at most 1.8%.
+Each entry is MPKI (lower is better), which converts directly to lost cycles. Each cell is the
+mean of three runs that differed only in address-space randomization and agree within 1.8%.
 
 | predictor | storage | gzip | bzip2 | xz | sort | grep | python | cc1 | geo. mean |
 |---|---|---|---|---|---|---|---|---|---|
@@ -287,47 +263,29 @@ results by at most 1.8%.
 | gshare, 32768 | 8 KB | 13.2 | 1.05 | 8.74 | 0.14 | 16.3 | 10.3 | 4.99 | 3.94 |
 | TAGE, 4 tagged tables | 8.3 KB | 11.3 | 0.92 | 7.14 | 0.12 | 13.9 | 6.84 | 2.98 | 3.06 |
 
-- **Every dynamic predictor has at least 3 times fewer misses than either static rule.** BTFNT's
-  geometric mean is 22.2 MPKI, and a half-kilobyte table of 1-bit entries reaches 6.80.
-- **Enlarging the counter table beyond 4096 entries has little effect.** Going from 1 KB to 8 KB of 2-bit
-  counters moves the geometric mean only from 5.32 to 5.20, because the programs run a few hundred
-  to a few thousand static branches and 4096 entries already give most of them their own counter.
-  The remaining misses reflect the [limits of per-branch counters](#limits-of-per-branch-counters).
-- **History-based predictors need larger tables.** gshare keeps improving with size (4.44 at 1 KB, 3.94 at 8 KB) because it
-  spreads each branch over one entry per history. At 1 KB that spreading collides for the
-  programs with the most branches: on python, gshare (13.7) is worse than the plain counter
-  table of the same size (11.3), and on grep the two are even.
-- **TAGE has the lowest MPKI of the predictors measured.** At 8.3 KB it has 22% fewer misses than gshare at 8 KB in the
-  geometric mean, and 40% fewer on the compiler (2.98 against 4.99 MPKI), the most
-  branch-diverse workload.
-- **Some programs retain a high floor.** gzip, xz and grep keep a floor of 7 to 14 MPKI under every
-  predictor measured. Their hot branches test bytes of the input, as the literal-or-match branch
-  does, and only some of them correlate with earlier branches.
-
-> [!note]- Deep dive: what these numbers leave out
-> The simulation updates each predictor as soon as a branch is predicted, with the true outcome.
-> A real core predicts several branches ahead of resolving them, sometimes along the wrong path,
-> and must repair its history when it mispredicts. Only conditional branches are counted, not
-> indirect jumps or returns. The traces are the first 8 million instructions of each run, which
-> for python and cc1 is mostly start-up (loading modules, building the compiler's tables) rather
-> than steady-state work. The simulated TAGE is small, with no path history, one allocation per
-> miss, and a simple periodic aging of the useful bits. The
-> [TAGE-SC-L](https://jilp.org/cbp2016/paper/AndreSeznecLimited.pdf) designs from the branch
-> prediction championships are larger and add components that it lacks. The ranking is expected to
-> hold more generally than the absolute values, which are specific to these traces.
+- **In the geometric mean, every dynamic predictor has at least 3 times fewer misses than either
+  static rule.**
+- **Counter tables gain little beyond 4096 entries** (5.32 to 5.20 going from 1 KB to 8 KB), since
+  most hot branches already have their own counter. The remaining misses are the
+  [limits of per-branch counters](#limits-of-per-branch-counters).
+- **History-based predictors need larger tables.** gshare improves from 4.44 at 1 KB to 3.94 at 8 KB.
+  At 1 KB its spreading collides on the programs with the most branch sites: on python it is worse
+  than the counter table of the same size (13.7 against 11.3).
+- **TAGE has the lowest MPKI measured**, 22% below 8 KB gshare in the geometric mean and 40% below
+  it on the compiler.
+- **gzip, xz and grep keep 7 to 14 MPKI under every predictor.** Their hot branches test input
+  bytes, as the literal-or-match branch does, and only some correlate with earlier branches.
 
 ## Hardware example: CVA6's frontend
 
 The [CVA6](https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a)
-RISC-V core illustrates the prediction structures of a small core and the division of work among
-them. Its
-`cv64a6_imafdc_sv39` configuration has a 128-entry branch history table (BHT), a 32-entry branch
-target buffer (BTB) and a 2-entry return address stack (RAS).
+RISC-V core divides prediction among three structures. Its `cv64a6_imafdc_sv39` configuration has
+a 128-entry branch history table (BHT), a 32-entry branch target buffer (BTB) and a 2-entry return
+address stack (RAS).
 
-**Conditional branches use the BHT**, a table of 2-bit saturating counters with a valid bit,
-indexed by PC bits, with no tags. Counters reset to `2'b10` (weakly taken), the prediction is the
-counter's top bit, and the update implements the 2-bit counter described
-[above](#dynamic-prediction-with-counters):
+**Conditional branches use the BHT**, an untagged table of 2-bit counters indexed by PC bits.
+Counters reset to `2'b10` (weakly taken), the prediction is the top bit, and the update is the
+[2-bit counter](#dynamic-prediction-with-counters):
 
 ```systemverilog
 if (saturation_counter == 2'b11) begin
@@ -347,11 +305,11 @@ end
 
 (from [`core/frontend/bht.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/bht.sv), comments trimmed)
 
-A conditional branch's target is PC-relative, so the frontend computes it from the instruction
-bits once the instruction is fetched and needs no table for it.
+A conditional branch's target is PC-relative, so the frontend computes it from the fetched
+instruction and needs no table for it.
 
-**The BTB is only for indirect jumps** (`jalr` that is not a return), whose target comes from a
-register. CVA6 writes an entry only when such a jump was mispredicted:
+**The BTB is only for indirect jumps** (`jalr` other than a return), whose target comes from a
+register. An entry is written only when such a jump mispredicts:
 
 ```systemverilog
 // only update mispredicted branches e.g. no returns from the RAS
@@ -362,16 +320,13 @@ assign btb_update.valid = resolved_branch_i.valid
 
 (from [`core/frontend/frontend.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/frontend.sv))
 
-An entry is a valid bit and a target address, indexed by a slice of the PC. Like the BHT it has no
-tag, so two branches whose PCs share the index bits share an entry, which is the aliasing measured
-above. A comment in the source notes that a tag field "to mitigate aliasing effects"
-might be added, and `btb.sv` declares an `ANTIALIAS_BITS` parameter that nothing uses at this
-commit. Larger cores tag the BTB and use it for every taken branch, so fetch can redirect before
-the instruction is decoded.
+An entry is a valid bit and a target address, indexed by a slice of the PC with no tag, so it
+aliases like the BHT (a comment in `btb.sv` suggests adding a tag). Larger cores tag the BTB and
+use it for every taken branch, so fetch can redirect before the instruction is decoded.
 
 **Returns use the RAS.** A function called from several places returns to a different address each
-time, so a BTB that stores the last target mispredicts every alternation. A return address
-stack is pushed on a call and popped on a return:
+time, so a BTB holding the last target would mispredict every alternation. The RAS is pushed on a
+call and popped on a return:
 
 ```systemverilog
 if (push_i) begin
@@ -391,30 +346,24 @@ end
 
 (from [`core/frontend/ras.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/ras.sv))
 
-When calls nest deeper than the stack (2 entries in this configuration), the oldest return
-addresses fall off the bottom, and those returns are mispredicted when the program unwinds back to
-them.
+Calls nested deeper than 2 push the oldest return addresses off the bottom, and those returns
+mispredict.
 
 ## Misprediction recovery
 
-On a misprediction, every instruction fetched after the branch is on the wrong path and is
-squashed: valid bits are cleared, turning them into bubbles, and fetch restarts at the correct
-target. In the five-stage pipeline the penalty is the 2 cycles derived
-[above](#control-hazards-what-a-branch-costs).
-
-On deep out-of-order cores the distance from fetch to branch resolution is much longer, and the
-penalty grows with it. Agner Fog's
+On a misprediction, the valid bits of every instruction fetched after the branch are cleared,
+turning them into bubbles, and fetch restarts at the correct target, at the cost of 2 cycles in the
+five-stage pipeline ([above](#control-hazards-what-a-branch-costs)). On deep out-of-order cores
+the distance from fetch to branch resolution, and the penalty with it, is much longer. Agner Fog's
 [microarchitecture manual](https://www.agner.org/optimize/microarchitecture.pdf) puts it at
-"between 10 and 20 clock cycles" on the Pentium Pro, II and III, at "rarely less than 24 clock
-cycles" on the long-pipelined Pentium 4, and at "15 clock cycles or more" on Sandy Bridge.
+"rarely less than 24 clock cycles" on the long-pipelined Pentium 4 and "15 clock cycles or more"
+on Sandy Bridge.
 
-The [[systems/operating-systems/benchmarks/branch|branch misprediction benchmark]] measures the cost
-directly by summing an array under a branch that is either predictable (sorted data) or a coin flip
-(random data). The difference, divided by the number of mispredictions, comes to about 3.8 ns per
-miss, which the benchmark note converts to roughly 11 cycles by assuming a 3 GHz clock; the machine's model
-and clock were not recorded, so the cycle count is an estimate. An out-of-order core can also keep
-executing independent older work while the wrong path is flushed, which hides part of the
-penalty; a five-stage in-order pipeline has no such overlap.
+The [[systems/operating-systems/benchmarks/branch|branch misprediction benchmark]] sums an array
+under a branch that is either predictable (sorted data) or a coin flip (random data). The difference
+is about 3.8 ns per misprediction, roughly 11 cycles if the unrecorded clock was 3 GHz. That is
+below the quoted penalties, consistent with an out-of-order core executing independent older work
+while the wrong path is flushed, an overlap a five-stage in-order pipeline lacks.
 
 ## Worked example: what the predictor is worth
 
@@ -425,8 +374,7 @@ $$
 $$
 
 where $f_{lu}$ is the fraction of instructions that stall on a load-use pair (assume 0.10) and $k$
-is the misprediction penalty in cycles. With the measured MPKI of the 1 KB counter table (6.88)
-and of TAGE (2.98):
+is the misprediction penalty in cycles. The 1 KB counter table measured 6.88 MPKI and TAGE 2.98:
 
 - **Five-stage pipeline**, $\text{CPI}_\text{base} = 1$, $k = 2$: the counter table gives
   $1 + 0.10 + 0.0138 = 1.114$, TAGE gives $1.106$. The two differ by less than 1%, so a simple
@@ -436,73 +384,54 @@ and of TAGE (2.98):
   $0.25 + 0.045 = 0.295$. With TAGE the core runs about 20% faster.
 
 The same misses cost 7.5 times as many cycles on the deep core, and each of those cycles wastes
-four instruction slots instead of one. This difference explains why predictor storage grew from a few hundred bits
-in early pipelines to kilobytes of tagged tables in current ones.
+four instruction slots instead of one. Deep, wide cores therefore spend kilobytes on tagged
+predictor tables where a five-stage pipeline needs a few hundred bits.
 
 ## Edge cases and limits
 
-The forwarding and stall logic here assumes single issue. A second in-order issue lane adds
-forwarding between the two lanes, more register file ports, and two branches that may resolve in
-the same cycle. Predictor tables without tags alias silently: a collision looks like an ordinary
-misprediction, so it appears only in measurements such as gshare's at 1 KB. Branch prediction is
-also a form of speculation. The wrong-path instructions that a misprediction squashes still execute
-far enough to modify cache state, and Spectre-style attacks exploit this.
+The forwarding and stall logic here assumes single issue; a second lane adds forwarding between
+lanes, more register file ports, and two branches that may resolve in one cycle. Branch prediction
+is also a form of speculation. Squashed wrong-path instructions still execute far enough to change
+cache state, which Spectre-style attacks exploit.
 
-> [!note]- How this was measured
+## How this was measured
+
+> [!note]- Traces, predictors and checks
 > **Traces.** [`btrace.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/btrace.c)
-> runs a program under `ptrace`, lets the dynamic loader run at full speed to the program's ELF
-> entry point, then single-steps every user-mode instruction. It decodes x86-64 conditional jumps
-> (`Jcc`, `JRCXZ`, `LOOPcc`) and records each one's address, direction and outcome (taken if the
-> next PC is not the fall-through; it also checks that a taken branch landed on its decoded target,
-> and all 21 traces had zero mismatches). Single-stepping in this VM runs at about 20,000
-> instructions per second per process, so each run is capped at the first 8 million instructions.
+> runs a program under `ptrace`, lets the dynamic loader run to the ELF entry point, then
+> single-steps every user-mode instruction, decoding x86-64 conditional jumps (`Jcc`, `JRCXZ`,
+> `LOOPcc`) and recording each one's address, direction and outcome. It also checks that every
+> taken branch landed on its decoded target; all 21 traces had zero mismatches. Single-stepping runs
+> at about 20,000 instructions per second, so each run stops after 8 million instructions.
 > [`trace.sh`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/trace.sh)
-> builds the inputs from this site's own notes (a 2 MB Markdown corpus, a list of 200,000 words,
-> and `btrace.c` preprocessed) and runs:
->
-> | name | command | version |
-> |---|---|---|
-> | gzip | `gzip -6 -c corpus.txt` | GNU gzip 1.12 |
-> | bzip2 | `bzip2 -9 -c corpus.txt` | bzip2 1.0.8 |
-> | xz | `xz -T1 -6 -c corpus.txt` | XZ Utils 5.4.5 |
-> | sort | `sort --parallel=1 -S 64M words.txt` | GNU coreutils 9.4 |
-> | grep | `grep -E -c -i` with a pattern for prediction words and timings, over `corpus.txt` | GNU grep 3.11 |
-> | python | `python3 -S wordfreq.py corpus.txt` | CPython 3.13.18 |
-> | cc1 | `cc1 -quiet -O2 btrace.i -o /dev/null` | GCC 13.3.0 |
->
-> Program output goes to a file: GNU grep notices when standard output is `/dev/null` and stops at
-> the first match, which silently truncated the first grep traces. As an independent check of the
-> tracer, Valgrind's cachegrind (3.22) counted about 3.10 million conditional branches in 16.9
-> million instructions for the full grep run, 183 per 1000, against 183.8 per 1000 in the traced
-> first 8 million. Each program ran three times with address-space randomization on.
->
-> **Machine.** A 4-vCPU cloud VM reporting "Intel Xeon Processor @ 2.10GHz", Ubuntu 24.04, x86-64.
-> The predictors are simulated, so the host CPU only matters for which code paths glibc picked at
-> run time.
+> builds inputs from this site's notes (a 2 MB Markdown corpus, 200,000 words, `btrace.c`
+> preprocessed) and runs gzip 1.12 (`-6`), bzip2 1.0.8 (`-9`), xz 5.4.5 (`-T1 -6`), GNU sort 9.4,
+> GNU grep 3.11 (`-E -c -i`), CPython 3.13.18 (a word-frequency script) and GCC 13.3.0's `cc1 -O2`,
+> each three times with address-space randomization on. Output goes to a file, because GNU grep
+> stops at the first match when standard output is `/dev/null`. As a check, cachegrind 3.22 counted
+> 183 conditional branches per 1000 instructions over the full grep run, against 183.8 in the trace.
+> Machine: a 4-vCPU cloud VM ("Intel Xeon Processor @ 2.10GHz"), Ubuntu 24.04.
 >
 > **Predictors.** [`predsim.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/predsim.c)
-> replays a trace through every configuration (1-bit, bimodal and gshare tables from 64 to 65,536
-> entries, tournament from 64 to 32,768, and TAGE) and writes JSON;
+> replays a trace through every configuration;
 > [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/summarize.py)
 > builds the tables and
 > [`results.json`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/results.json),
-> which keeps every run and every table size. Tables are indexed by the low bits of the branch's
-> byte address; counters start weakly not taken. The TAGE has a 4096-entry 2-bit base table and
-> four 1024-entry tagged tables with 8 to 11-bit tags, 3-bit counters and 2-bit useful counters,
-> histories of 5, 15, 44 and 130 branches, about 8.3 KB in all.
+> which keeps every run and table size. Tables are indexed by low bits of the branch's byte address;
+> counters start weakly not taken. The TAGE has a 4096-entry 2-bit base table and four 1024-entry
+> tagged tables (8 to 11-bit tags, 3-bit counters, 2-bit useful counters).
 > [`check_predsim.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/check_predsim.py)
-> re-implements the static rules, 1-bit, bimodal, gshare, tournament and TAGE in Python (TAGE's
-> folded histories computed from the full history rather than incrementally) and reproduced
-> predsim's miss counts exactly on all seven programs.
+> re-implements every predictor in Python and reproduces predsim's miss counts exactly on all seven
+> programs. The figure replays 64 outcomes from each branch's 3000th execution in the first gzip run
+> ([`pick_branches.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/pick_branches.py),
+> [`figure-windows.json`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/figure-windows.json)).
 >
-> **Figure.** [`pick_branches.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/pick_branches.py)
-> lists each static branch's own 1-bit, 2-bit and TAGE miss rates, and cut the three windows the
-> figure replays
-> ([`figure-windows.json`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/figure-windows.json)):
-> 64 consecutive outcomes from each branch's 3000th execution in the first gzip run, with the
-> state its own counters held at that point. Offsets are into `/usr/bin/gzip`; the source lines
-> named in the text were matched against the disassembly and gzip's `trees.c`. The figure's own
-> tests check its counters against a closed form and an independent transition table.
+> **Limits.** Each predictor is updated with the true outcome as soon as it predicts, whereas a real
+> core predicts several branches ahead, sometimes on the wrong path, and repairs its history after a
+> miss. Indirect jumps and returns are not counted. For python and cc1 the first 8 million
+> instructions are mostly start-up. The simulated TAGE is small (no path history, one allocation per
+> miss, simple aging) next to championship designs, so the ranking should transfer better than the
+> absolute values.
 >
 > ```sh
 > cd notes/content/hardware/computer-architecture/branch-prediction-lab
@@ -514,15 +443,6 @@ far enough to modify cache state, and Spectre-style attacks exploit this.
 > python3 check_predsim.py /tmp/bp/gzip.1.bin /tmp/bp/res/gzip.1.json --tage
 > python3 summarize.py /tmp/bp/res
 > ```
-
-> [!note]- Potentially interesting ideas
-> - The gzip flag-byte branch repeats with period 8 exactly, yet this TAGE still misses 12.9% of
->   it, no better than a 2-bit counter, because the data-dependent branches between its executions
->   scramble the global history. A per-branch loop predictor, the "L" in TAGE-SC-L, should get it
->   close to zero; it would be worth measuring how much of gzip's remaining MPKI comes from
->   branches like this one.
-> - gshare at 1 KB loses to a plain counter table on python. Whether a better hash (more PC bits,
->   or fewer history bits for small tables) recovers that can be tested with `predsim.c`.
 
 ## Sources
 
