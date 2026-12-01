@@ -86,18 +86,17 @@ Removing `notes.txt` drops the shared inode's link count to 1; the symbolic link
 
 ```mermaid
 flowchart LR
-    subgraph HL[Hard links: two names, one file]
+    subgraph HL[Hard links]
         A[Name: /home/a/notes.txt]
         B[Name: /home/b/shared.txt]
     end
     F[(File data + metadata)]
     A --> F
     B --> F
-    subgraph SL[Symbolic link: a name for a name]
+    subgraph SL[Symlink]
         S[Name: /home/c/link.txt]
     end
     S -.->|stores the path| A
-    style F fill:#e3f2fd,stroke:#1565c0
 ```
 
 Similar features also exist above the file system. Windows has **shortcuts**, ordinary `.lnk` files that the shell follows. macOS has **aliases**, which behave like symbolic links but still resolve after the target is moved.
