@@ -15,12 +15,12 @@ tags:
   - count-to-infinity
   - ecmp
 date: 2024-02-25
-updated: 2026-11-30
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Intra-domain routing with distance vector (Bellman-Ford, RIP) and link state (flooding, Dijkstra, OSPF, IS-IS) protocols, count to infinity and the split-horizon rules, equal-cost multipath and link metrics, with an interactive count-to-infinity stepper and simulated RIP convergence, flooding cost and shortest-path work on Internet Topology Zoo networks.
+description: Distance vector (RIP) and link state (OSPF, IS-IS) routing within a domain, with an interactive count-to-infinity stepper and simulated RIP convergence on real backbones.
 sources:
   - title: "Peterson and Davie, Computer Networks: A Systems Approach, section 3.4 (Routing)"
     url: https://book.systemsapproach.org/internetworking/routing.html
@@ -44,42 +44,33 @@ sources:
 
 Intra-domain routing is the computation, by the routers of a single administrative domain, of lowest-cost paths to every destination in that domain. The routers model the network as a weighted graph and run a distributed protocol, of the distance vector or the link state family, that keeps those paths current as links fail and recover.
 
-For each destination, every router ends up with the cost of the best path and the neighbor to send the packet to (the **next hop**), or several neighbors when paths tie. The two protocol families differ in what routers tell each other to reach that answer. Routing between domains, where policy matters more than cost, is a separate problem handled by [[systems/networks/3-network/BGP|BGP]].
+For each destination, every router ends up with the cost of the best path and the neighbor to send the packet to (the **next hop**). Routing between domains is a separate problem handled by [[systems/networks/3-network/BGP|BGP]].
 
 ## Routing table and forwarding table
 
-A router keeps two related tables ([Peterson and Davie, 3.4](https://book.systemsapproach.org/internetworking/routing.html)).
-
-- The **routing table** is what the routing protocol builds. It maps a network prefix to a next hop and the cost the protocol computed.
-- The **forwarding table** is what the router consults for every packet, so it is laid out for fast lookup. It maps a prefix to an outgoing interface and the link-layer details needed to send the frame, such as the next hop's MAC address.
-
-The routing protocol changes the routing table when it learns something new about the topology, and the router derives the forwarding table from it.
+The **routing table** is what the routing protocol builds: it maps a network prefix to a next hop and the cost the protocol computed. The **forwarding table** is derived from it and consulted for every packet, so it is laid out for fast lookup. It maps a prefix to an outgoing interface and the link-layer details needed to send the frame, such as the next hop's MAC address ([Peterson and Davie, 3.4](https://book.systemsapproach.org/internetworking/routing.html)).
 
 ## The network as a graph
 
-Routers are the nodes of a graph and links are its edges. Each edge has a **cost** (also called a metric or weight), and the cost of a path is the sum of its edge costs. The graph here is undirected, which is a simplification: the two directions of a real link can be configured with different costs.
+Routers are the nodes of a graph and links are its edges. Each edge has a **cost**, and a path costs the sum of its edges.
 
-Computing shortest paths on a fixed graph is a solved problem. Running Dijkstra's algorithm once (see [[algorithms/graphs-intro|graph fundamentals]]) and installing the result would work until the first link failed. Real networks lose and gain links and change costs, so each router runs its share of a distributed algorithm and recomputes when something changes.
+Running Dijkstra's algorithm once (see [[algorithms/graphs-intro|graph fundamentals]]) would work until the first link failed, so each router runs its share of a distributed algorithm and recomputes when something changes.
 
 The time between a change and the moment every router again has correct routes is the **convergence time**. During that window packets can be dropped, or circulate in a **routing loop**: a cycle of routers in which each names the next as its next hop.
 
-### The two families
+The two families differ in what routers tell each other:
 
 | | Distance vector | Link state |
 | --- | --- | --- |
-| What a router sends | its current cost to every destination | the cost of each of its own links |
+| What a router sends | its cost to every destination | the cost of each of its own links |
 | Sent to | its neighbors only | every router (by flooding) |
 | What a router knows | its neighbors' claimed costs | the whole topology |
-| Algorithm | distributed Bellman-Ford | Dijkstra on its own copy of the map |
+| Algorithm | distributed Bellman-Ford | Dijkstra on its own map |
 | Protocols | RIP, Cisco's EIGRP | OSPF, IS-IS |
-
-A distance vector router relies on its neighbors' summaries. A link state router collects the raw link costs and does the whole computation itself. Most of the differences in convergence below follow from that.
 
 ## Distance vector routing
 
-### The idea
-
-A distance vector router does not know the topology. It knows the cost of each of its own links and, for every destination, the cost that each neighbor most recently claimed. From those it picks the neighbor that gives the cheapest total.
+A distance vector router does not know the topology. It knows the cost of each of its own links and the cost to each destination that each neighbor most recently claimed, and it picks the neighbor that gives the cheapest total.
 
 Write $c(x, v)$ for the cost of the link from router $x$ to neighbor $v$, and $D_v(d)$ for the cost that $v$ advertised for destination $d$. Router $x$ sets
 
@@ -87,41 +78,29 @@ $$
 D_x(d) = \min_{v \in \text{neighbors}(x)} \bigl( c(x, v) + D_v(d) \bigr),
 $$
 
-and its next hop for $d$ is the $v$ that attains the minimum. This is the update rule of the Bellman-Ford algorithm (see [[algorithms/dynamic-programming#shortest-paths-with-negative-edge-weights-bellman-ford|Bellman-Ford as a dynamic program]]), run asynchronously with each router computing only its own row. The vector of its costs $D_x(\cdot)$ is what $x$ sends to its neighbors, hence the family's name.
+and its next hop for $d$ is the $v$ that attains the minimum. This is the update rule of the Bellman-Ford algorithm (see [[algorithms/dynamic-programming#shortest-paths-with-negative-edge-weights-bellman-ford|Bellman-Ford as a dynamic program]]), run asynchronously with each router computing only its own row. The vector of costs $D_x(\cdot)$ is what $x$ sends to its neighbors, hence the family's name.
 
-### A worked example: new routes spread one hop per round
-
-Take a chain A–B–C–D in which every link costs 1, and suppose D has just come up. In each round, every router sends its vector to its neighbors.
-
-| After round | A | B | C |
-| --- | --- | --- | --- |
-| 0 | ∞ | ∞ | ∞ |
-| 1 | ∞ | ∞ | 1 via D |
-| 2 | ∞ | 2 via C | 1 via D |
-| 3 | 3 via B | 2 via C | 1 via D |
-
-A new route spreads one hop per round, so the network converges in as many rounds as the longest shortest path has hops. Losing a route can take much longer, as [count to infinity](#bad-news-travels-slowly-count-to-infinity) shows.
+Good news spreads one hop per round. Take a chain A–B–C–D in which every link costs 1, and let D come up. In the first round C learns "1 via D", in the second B learns "2 via C", and in the third A learns "3 via B".
 
 ### RIP
 
-The **Routing Information Protocol** ([RFC 2453](https://datatracker.ietf.org/doc/html/rfc2453)) is the standard distance vector protocol for IPv4. Its parameters are small and fixed.
+The **Routing Information Protocol** ([RFC 2453](https://datatracker.ietf.org/doc/html/rfc2453)) is the standard distance vector protocol for IPv4.
 
 | Parameter | Value (RFC 2453) |
 | --- | --- |
 | Metric | hop count: every link costs 1 |
 | Infinity | 16, so the longest usable path has 15 hops |
-| Periodic update | the full table to every neighbor every 30 s, offset by a random 0 to 5 s each time |
+| Periodic update | the full table to every neighbor every 30 s, offset by a random 0 to 5 s |
 | Route timeout | 180 s without a refresh, then the metric becomes 16 |
-| Garbage collection | an unreachable route is still advertised (at 16) for 120 s, then deleted |
-| Triggered update | sent when a route changes and carrying only changed routes; later ones wait a random 1 to 5 s |
+| Triggered update | sent when a route changes, carrying only changed routes |
 | Transport | UDP port 520 |
 
 A router updates a route under one asymmetric rule (RFC 2453, 3.9.2). A message from the route's current next hop is always believed, even when it reports a worse cost, because that neighbor is the one carrying the traffic. A message from any other neighbor is adopted only when it offers a strictly lower cost.
 
-Hop count ignores bandwidth and delay, so RIP prefers a two-hop path over slow links to a three-hop path over fast ones. The 15-hop limit also caps the size of the network. Of 16 Internet Topology Zoo networks measured [below](#dijkstra-versus-bellman-ford), 9 have a hop diameter above 15, from 17 hops (Interoute) to 58 (Kdl), so RIP could not route between every pair of their routers.
+Hop count ignores bandwidth and delay, so RIP prefers a two-hop path over slow links to a three-hop path over fast ones. The 15-hop limit also caps network size: 9 of 16 [Internet Topology Zoo](https://doi.org/10.1109/JSAC.2011.111002) backbones have router pairs more than 15 hops apart.
 
 > [!note]- Deep dive: a route merge in C and the RIP message format
-> A distance vector routing-table merge, adapted from [Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html). `new->NextHop` is the neighbor that sent the advertisement, and the merge adds 1 for the link to that neighbor. It omits RIP's cap at 16.
+> A routing-table merge adapted from [Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html). `new->NextHop` is the advertising neighbor, and the merge adds 1 for the link to it; RIP's cap at 16 is omitted.
 >
 > ```c
 > #define MAX_ROUTES      128     /* maximum size of routing table */
@@ -166,23 +145,13 @@ Hop count ignores bandwidth and delay, so RIP prefers a two-hop path over slow l
 > }
 > ```
 >
-> A RIPv2 message (RFC 2453, section 4) is a 4-byte header followed by 1 to 25 route entries of 20 bytes each:
+> A RIPv2 message (RFC 2453, section 4) is a 4-byte header followed by 1 to 25 route entries of 20 bytes each. Periodic and triggered updates are both responses (command 2), and a request (command 1) asks a neighbor for its table.
 >
 > ```text
-> Header:
->     Command       (1 byte: 1 = request, 2 = response)
->     Version       (1 byte: 2)
->     Must be zero  (2 bytes)
-> Route entry (repeated 1 to 25 times):
->     Address Family Identifier  (2 bytes)
->     Route Tag                  (2 bytes)
->     IP Address                 (4 bytes)
->     Subnet Mask                (4 bytes)
->     Next Hop                   (4 bytes)
->     Metric                     (4 bytes, 1 to 16)
+> Header:       Command (1 byte: 1 = request, 2 = response), Version (1 byte: 2), Must be zero (2 bytes)
+> Route entry:  Address Family Identifier (2), Route Tag (2), IP Address (4),
+>               Subnet Mask (4), Next Hop (4), Metric (4, 1 to 16)
 > ```
->
-> Periodic and triggered updates are both responses (command 2). A request asks a neighbor for its table, for example when a router starts.
 
 ### Bad news travels slowly: count to infinity
 
@@ -190,117 +159,59 @@ Now cut the link C–D in the chain. C sees that the interface is down and marks
 
 The trouble starts when B advertises its old cost of 2 to C. C has no route, so 2 + 1 = 3 beats 16, and C adopts "3 via B". B's own route runs through C, so when B hears 3 from C, its next hop, it must accept 4. The routers keep raising each other's metric by one hop per exchange until it reaches 16.
 
-This is **count to infinity**. It is why RIP's infinity is as small as 16: RFC 2453 (3.4.1) says the value was chosen small to limit how long the counting lasts, at the price of the 15-hop limit. In a real network the bogus routes of B and C often overlap in time, and packets for D then bounce between them until their IP TTL expires.
+This is **count to infinity**, and it is why RIP's infinity is as small as 16: RFC 2453 (3.4.1) says the value was chosen small to limit how long the counting lasts. While the bogus routes last, packets for D can bounce between B and C until their IP TTL expires.
 
-The figure runs RIP on this chain in lock-step rounds, one round per 30 s periodic update and without triggered updates. Step forward to cut C–D and watch the metrics climb; the faint lines show the whole run. The rule buttons switch on the remedies of the [next section](#split-horizon-and-poisoned-reverse).
+The figure runs RIP on this chain in lock-step rounds, one round per 30 s periodic update, without triggered updates. Step forward to cut C–D and watch the metrics climb; with no rule the chain needs 14 rounds, about 7 minutes, to settle. The rule buttons switch on the remedies below.
 
 <DvCountToInfinity preset="chain" />
-
-With no rule the chain needs 14 rounds, about 7 minutes of periodic updates, to settle. In lock-step rounds B and C alternate, so one of them is always at 16 and no packet loops; asynchronous timing removes that alternation.
-
-> [!note]- How the figure's model works
-> Each round, every router sends its current metric to each neighbor (subject to the selected rule). Then every router processes the round's messages in increasing order of sender with RIP's acceptance rule. Links cost 1 and 16 means unreachable. A route that no message refreshes for 6 rounds (180 s) becomes unreachable, and unreachable routes keep being advertised at 16. The figure's code is tested round by round against a separate Python implementation ([`dvsync.py`](routing-experiments/dvsync.py)) on both presets and 150 random graphs under each rule, and every run is checked to end at the true shortest hop counts.
 
 ### Split horizon and poisoned reverse
 
 The loop above formed because B told C about a route that went through C. Two rules stop that.
 
 - **Split horizon**: a router does not advertise a route to the neighbor it uses as that route's next hop.
-- **Split horizon with poisoned reverse**: the router does advertise the route to that neighbor, but with metric 16, which tells it explicitly that the path is not available through this router.
+- **Poisoned reverse**: the router does advertise the route to that neighbor, but with metric 16, saying explicitly that the path is not available through it.
 
-Router requirements ([RFC 1812](https://datatracker.ietf.org/doc/html/rfc1812), cited in RFC 2453, 3.4.3) say that RIP implementations must use split horizon and should use poisoned reverse. The two differ when a two-router loop has already formed. An explicit 16 replaces the bad route at once, while plain split horizon leaves it until the 180 s timeout.
+RIP implementations must use split horizon and should use poisoned reverse ([RFC 1812](https://datatracker.ietf.org/doc/html/rfc1812), cited in RFC 2453, 3.4.3). Once a two-router loop has formed, an explicit 16 replaces the bad route at once, while plain split horizon leaves it until the 180 s timeout.
 
-Neither rule prevents loops through three or more routers, as RFC 2453 states. In the figure below, A and B both reach D through C, and they are also linked to each other. When C–D fails, A and B each hear C's withdrawal and then adopt the other's stale route.
-
-Now A routes through B and B through A. Split horizon stops them from advertising the route to each other, but not to C. C adopts it, and the stale route then circulates around the triangle, gaining one hop per round.
+Neither rule prevents loops through three or more routers, as RFC 2453 states. In the triangle below, A and B both reach D through C and are also linked to each other. When C–D fails, A and B each hear C's withdrawal and then adopt the other's stale route. Split horizon stops them from advertising it to each other, but not to C, so the stale route circulates around the triangle, gaining one hop per round.
 
 <DvCountToInfinity preset="loop" rule="split" />
 
-With split horizon the A–B loop holds for six rounds until its routes time out, and then the count runs around the triangle: 19 rounds in all. Poisoned reverse breaks the A–B loop at once, but the count around the triangle still runs to 16, in 14 rounds, the same as with no rule.
+With split horizon the A–B loop holds for six rounds until its routes time out, then the count runs around the triangle: 19 rounds in all. Poisoned reverse breaks the A–B loop at once, but the count still runs to 16 in 14 rounds, the same as with no rule.
 
-Whether a three-router loop forms depends on message timing. Here A and B process C's withdrawal before each other's stale routes; in other orders the loop does not form.
+**Triggered updates** shrink that window. A router that changes a route advertises the change at once instead of waiting up to 30 s, so a withdrawal usually reaches every router before a stale periodic update can contradict it.
 
-**Triggered updates** shrink that window. A router that changes a route advertises the change at once instead of waiting up to 30 s, so a withdrawal usually reaches every router before a stale periodic update can contradict it. The experiment below measures how much that matters.
+### On real topologies
 
-### How it behaves on real topologies
+A simulator ([`rip_async.py`](routing-experiments/rip_async.py)) ran RIP with RFC 2453's timers on the five Topology Zoo backbones within the 15-hop limit (11 to 69 routers), failing one link per run. Only losing a **bridge**, a link whose loss cuts the network in two, leaves destinations unreachable, so only bridges can count to infinity. All 1,692 runs ended at the correct hop counts.
 
-The simulator [`rip_async.py`](routing-experiments/rip_async.py) ran RIP on five backbones from the [Internet Topology Zoo](https://doi.org/10.1109/JSAC.2011.111002), the Zoo networks small enough for RIP's 15-hop limit: Abilene (11 routers, 14 links), AttMpls (25, 56), Geant2012 (40, 61), Surfnet (50, 68) and Uninett2011 (69, 96).
+- **Periodic updates only:** every bridge failure counted to 16 under all three rules (72 of 72 each), around cycles of three or more routers, taking about five minutes (median 293 to 294 s).
+- **With triggered updates:** counting occurred in 2 of 216 bridge runs, and the median bridge failure settled in well under a second.
+- **Alternatives are slower.** After a non-bridge failure the median settle time was 25 s even with triggered updates, since those carry only changed routes; an unchanged alternative arrives only with the neighbor's next periodic update.
 
-It follows RFC 2453's timers: jittered 30 s periodic updates with random phases, 180 s timeouts and rate-limited triggered updates. Messages take 1 to 10 ms per link. Each run fails one link and records when the last route changes.
-
-A failed link either has a path around it or is a **bridge**, a link whose loss cuts part of the network off. Only bridge failures leave destinations unreachable, so only they can count to infinity. 94 links were failed (all 24 bridges and 70 others), with three random seeds per link, under each rule, with and without triggered updates. All 1,692 runs ended at the correct shortest hop counts.
-
-| Failure | Updates | Rule | Settle time, median (p10 to p90) | Runs that counted |
-| --- | --- | --- | --- | --- |
-| bridge | periodic only | none | 293 s (257 to 329) | 72 of 72 |
-| bridge | periodic only | split horizon | 294 s (269 to 329) | 72 of 72 |
-| bridge | periodic only | poisoned reverse | 294 s (269 to 329) | 72 of 72 |
-| bridge | triggered | none | 0.0 s (0.0 to 0.1) | 1 of 72 |
-| bridge | triggered | split horizon | 0.0 s (0.0 to 0.1) | 0 of 72 |
-| bridge | triggered | poisoned reverse | 0.0 s (0.0 to 0.0) | 1 of 72 |
-| other | periodic only | any of the three | 76 to 78 s (31 to 166) | 0 of 210 |
-| other | triggered | any of the three | 25 s (13 to 30) | 0 of 210 |
-
-**The split-horizon rules did not prevent counting** when only periodic updates ran. Every bridge failure counted to 16, around cycles of three or more routers in the three networks that have bridges (Geant2012, Surfnet and Uninett2011). The rules left the settle time at about five minutes.
-
-**Triggered updates nearly eliminated it.** Counting occurred in 2 of the 216 bridge runs with triggered updates. The one with no rule took 21.7 s to settle; the one with poisoned reverse settled within 0.1 s.
-
-**Finding an alternative still takes up to one periodic interval.** After a non-bridge failure the median settle time was 25 s even with triggered updates, because triggered updates carry only routes that changed. A router that has lost its route hears of a neighbor's unchanged alternative only in that neighbor's next periodic update, which comes within about 30 s.
-
-Split horizon also reduced traffic. With triggered updates, a bridge failure caused a median of 162 triggered packets with no rule or poisoned reverse and 105 with split horizon, since a packet whose entries would all be withheld is not sent.
-
-> [!note]- How this was measured
-> - **Topologies.** GraphML files from the Topology Zoo repository (`sk2/topologyzoo` on GitHub, `sources/`), parsed by [`zoo.py`](routing-experiments/zoo.py): parallel links merged, self-loops dropped, the largest connected component kept. Of the 16 networks examined, these five have a hop diameter of at most 15.
-> - **Protocol model** ([`rip_async.py`](routing-experiments/rip_async.py)). Event-driven RIP for all destinations at once: hop count, infinity 16, RFC 2453's acceptance rule, a 30 s periodic timer re-armed with a uniform offset of ±5 s and an independent random phase per router, 180 s route timeout, triggered updates carrying only changed routes (the first sent at once, later ones held by a uniform 1 to 5 s timer), and a per-message delay uniform in 1 to 10 ms. Both ends of the failed link detect the failure at once, the best case for RIP; a router that must notice a silent neighbor waits up to 180 s more. Unreachable routes keep being advertised at 16 (the 120 s garbage collection is not modelled). Before the failure every router holds its shortest-path route, with ties broken toward the lowest-numbered neighbor.
-> - **Measurements.** The settle time is the time of the last route change after the failure. A run counted when some route that ends unreachable held a finite metric at any point after the failure. Each run checks that its final metrics equal breadth-first-search distances on the surviving graph.
-> - **Sample.** Up to 20 failed links per topology: every bridge, then non-bridges in a fixed random order. Three seeds per link, rule and update mode; 1,692 runs in all.
-> - **Machine.** A shared, noisy 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Python 3.13), not the author's machine; two cores, about 6 minutes of wall time. The results are simulated times, so the machine affects only how long the simulation takes.
-> - **Reproduce.** Download the five `.graphml` files into a directory, then run `python3 run_dv.py <dir> dv_raw.json 3` and `python3 summarize_dv.py dv_raw.json dv_summary.json`. Pooled results: [`dv_summary.json`](routing-experiments/dv_summary.json).
+> [!note]- How the figure and the simulation work
+> **Figure.** Each round, every router sends its metric to each neighbor (subject to the rule), then applies RIP's acceptance rule to the messages in order of sender. A route no message refreshes for 6 rounds (180 s) becomes unreachable. The code is tested round by round against a separate Python model ([`dvsync.py`](routing-experiments/dvsync.py)) on both presets and 150 random graphs under each rule.
+>
+> **Simulation.** Event-driven RIP with 30 s periodic updates (±5 s, random phase per router), 180 s timeouts, triggered updates (later ones held 1 to 5 s) and 1 to 10 ms per link. Both ends detect the failure at once, the best case for RIP. Every bridge plus other links, up to 20 per topology, three seeds per case; settle time is the last route change. Results: [`dv_summary.json`](routing-experiments/dv_summary.json). Hop diameters come from [`spf.py`](routing-experiments/spf.py).
+>
+> **Machine.** A shared 4-vCPU cloud VM, not the author's machine. Times are simulated, so the machine affects only wall time.
 
 ## Link state routing
 
-### The idea
+A link state router reports only what it observes directly: its neighbors and the cost of each link. Every router delivers its report to every other router, so each assembles the same complete map and computes shortest paths on its own copy. No router depends on another's computed costs, so count to infinity cannot happen. Loops are possible only while an update is in flight and routers disagree about the map.
 
-A link state router reports only what it observes directly: which neighbors it has and what each link costs. Every router delivers its report to every other router, so each assembles the same complete map. Each router then runs a shortest-path computation on its own copy.
+### Link state packets and reliable flooding
 
-No router depends on another's computed costs, so the stale-route counting of distance vector cannot happen. Loops are still possible for the short time an update is in flight, when some routers have the new map and others the old one.
+Each router creates a **link state packet (LSP)** containing its ID, its neighbors with the cost of the link to each, a **sequence number** incremented with every new LSP, and a **time to live** so that a stale LSP eventually expires.
 
-### Link state packets
+An LSP reaches every router by **flooding**: a router that receives an LSP it has not seen before stores it and forwards it on every link except the one it arrived on. Each hop is acknowledged and retransmitted if lost. Of two LSPs from the same origin, a router keeps the one with the higher sequence number, so old information never overwrites new. When a stored LSP's TTL reaches 0, the router floods it again with TTL 0, telling every other router to delete it too.
 
-Each router periodically creates a **link state packet (LSP)** containing:
-
-- the ID of the router that created it;
-- each of its directly connected neighbors, with the cost of the link to each;
-- a **sequence number**, incremented whenever the router issues a new LSP;
-- a **time to live**, so that a stale LSP eventually expires.
-
-### Reliable flooding
-
-An LSP reaches every router by **flooding**. A router that receives an LSP it has not seen before stores it and forwards it on every link except the one it arrived on. A router that has already seen it drops it.
-
-Three mechanisms keep flooding correct.
-
-- **Acknowledgments.** Each LSP crosses each link reliably, with acknowledgment and retransmission, so one lost packet does not leave a router with an old map.
-- **Sequence numbers.** Of two LSPs from the same origin, a router keeps the one with the higher sequence number, so old information never overwrites new.
-- **Aging.** Each stored LSP's TTL counts down. When it reaches 0, the router floods the LSP again with TTL 0, which tells every other router to delete it too.
-
-A router issues a new LSP when a neighbor goes down, and also at long intervals to refresh its old one. Neighbors detect failures by exchanging short **hello** messages; a router that stops hearing them from a neighbor declares it down. The periodic refresh can be infrequent because failures trigger their own LSPs.
-
-#### How much flooding costs
-
-Count the transmissions when one router floods one LSP through a connected network of $N$ routers and $E$ links. The origin sends on all its links, and every other router forwards on all its links but one, so the total is
-
-$$
-\sum_v \deg(v) - (N - 1) = 2E - (N - 1).
-$$
-
-For Abilene ($N = 11$, $E = 14$) that is $28 - 10 = 18$ transmissions per LSP, plus as many acknowledgments.
-
-A link failure makes both endpoints issue an LSP. Over the 94 failures of the [RIP experiment](#how-it-behaves-on-real-topologies), the two LSPs took a median of 162 transmissions (at most 244) and reached the farthest router in a median of 6 hops (at most 13). At the simulated 1 to 10 ms per link, that is tens of milliseconds of propagation before every router can recompute. Implementations add configurable delays before the recomputation, which are not modelled.
+Neighbors detect failures by exchanging short **hello** messages. A router that stops hearing them declares the neighbor down and issues a new LSP at once, so periodic refreshes can be rare.
 
 ### Route calculation
 
-Each router runs Dijkstra's algorithm over its LSP database, with itself as the source. Write $N$ for the set of routers, $s$ for the computing router, $l(w, n)$ for the cost of the link between $w$ and $n$ (infinite if there is none), $C(n)$ for the best cost found so far from $s$ to $n$, and $M$ for the set of routers whose cost is final:
+Each router runs Dijkstra's algorithm over its LSP database, with itself as the source $s$. Here $N$ is the set of routers, $l(w, n)$ the cost of the link between $w$ and $n$ (infinite if none), $C(n)$ the best cost found so far to $n$, and $M$ the set of routers whose cost is final:
 
 ```text
 M = {s}
@@ -312,102 +223,27 @@ while N != M:
         C(n) = MIN(C(n), C(w) + l(w,n))
 ```
 
-The router also records, for each destination, the first hop of the path that achieved $C(n)$. That first hop is the next hop in its routing table.
+The router also records, for each destination, the first hop of the path that achieved $C(n)$, which becomes the next hop in its routing table.
 
-> [!note]- Deep dive: forward search, with a worked run
-> [Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html) describe a realization of Dijkstra's algorithm, which they call **forward search**, that builds the routing table directly. It keeps two lists, `Confirmed` and `Tentative`, of entries `(Destination, Cost, NextHop)`.
->
-> 1. Put the computing router itself on `Confirmed` with cost 0.
-> 2. Call the router just added to `Confirmed` `Next`, and select its LSP.
-> 3. For each neighbor of `Next`, compute the cost to reach it as the cost to `Next` plus the cost of the link from `Next`. If the neighbor is on neither list, add `(Neighbor, Cost, NextHop)` to `Tentative`, where `NextHop` is the next hop used to reach `Next`.
-> 4. If the neighbor is already on `Tentative` with a higher cost, replace that entry.
-> 5. If `Tentative` is empty, stop. Otherwise move its lowest-cost entry to `Confirmed` and return to step 2.
->
-> A run at A on a triangle with costs A–B = 5, A–C = 1 and C–B = 2:
->
-> | Step | Confirmed | Tentative |
-> | --- | --- | --- |
-> | 1 | (A, 0, –) | |
-> | 2 to 4, Next = A | (A, 0, –) | (B, 5, B), (C, 1, C) |
-> | 5 | (A, 0, –), (C, 1, C) | (B, 5, B) |
-> | 2 to 4, Next = C | (A, 0, –), (C, 1, C) | (B, 3, C) |
-> | 5 | (A, 0, –), (C, 1, C), (B, 3, C) | |
->
-> A reaches B more cheaply through C, so B's entry ends with next hop C.
+[Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html) describe a realization they call **forward search**, which keeps `Confirmed` and `Tentative` lists of `(Destination, Cost, NextHop)` entries. Each step confirms the cheapest tentative entry, then adds or improves tentative entries for its neighbors, which inherit its next hop. On a triangle with A–B = 5, A–C = 1 and C–B = 2, a run at A first holds (B, 5, B) and (C, 1, C). It confirms C, then finds B for 1 + 2 = 3 and replaces B's entry with (B, 3, C).
 
-#### Dijkstra versus Bellman-Ford
+### OSPF and IS-IS
 
-Both families compute the same shortest paths, but the work differs. Dijkstra examines each link once in each direction, $2E$ relaxations per source. Bellman-Ford in synchronous passes examines every link in every pass, and needs one pass per hop of the longest shortest path plus one to see that nothing changed.
+**Open Shortest Path First** ([RFC 2328](https://datatracker.ietf.org/doc/html/rfc2328)) is a link state protocol widely deployed in enterprise and service-provider IP networks. It floods **link state advertisements (LSAs)**; a router-LSA lists the router's links, each with a Link ID (for a point-to-point link, the neighbor's router ID), Link Data and a metric. Of its five packet types, type 1 (Hello) discovers neighbors and shows they are alive; the other four describe, request, carry and acknowledge LSAs. OSPF adds three features.
 
-On the Zoo networks with unit link costs ([`spf.py`](routing-experiments/spf.py)), the ratio of Bellman-Ford to Dijkstra relaxations grows with the network's diameter.
+- **Authentication.** A packet can carry none, a clear-text password, or a cryptographic digest. Only the digest stops a router that can see OSPF traffic from injecting false LSAs.
+- **Areas.** The domain can be divided into areas joined by a backbone area. A router holds the full topology of its own area only and sees other areas as summarized prefixes. Autonomous systems apply the same idea to the [[systems/networks/3-network/global-internet|global Internet]].
+- **Equal-cost multipath (ECMP).** When several paths to a destination tie for lowest cost, RFC 2328 (1.1) distributes traffic equally among them.
 
-| Network | Routers | Links | Hop diameter | Dijkstra relaxations | Bellman-Ford relaxations | Ratio |
-| --- | --- | --- | --- | --- | --- | --- |
-| Abilene | 11 | 14 | 5 | 28 | 143 | 5.1 |
-| Uninett2011 | 69 | 96 | 9 | 192 | 1,592 | 8.3 |
-| Cogentco | 197 | 243 | 28 | 486 | 10,579 | 21.8 |
-| Kdl | 754 | 895 | 58 | 1,790 | 82,091 | 45.9 |
+Earlier OSPF specifications could compute separate routes for each IP Type of Service. That feature "was never deployed and was subsequently deprecated" ([RFC 4915](https://www.rfc-editor.org/rfc/rfc4915.html)).
 
-Counts are per source, averaged over all sources. Across all 16 networks the ratio ran from 4.0 (Sprint) to 45.9 (Kdl). Dijkstra also pays for heap operations, which these counts leave out.
-
-In a distance vector protocol the Bellman-Ford work is spread across the routers, and each pass is an exchange of updates between neighbors. The number of passes, not the CPU time, is therefore what bounds its convergence.
-
-> [!note]- How this was measured
-> [`spf.py`](routing-experiments/spf.py) runs both algorithms from every source on the largest connected component of each of 16 Topology Zoo networks, with every link cost 1, and asserts that they return the same distances. It counts edge relaxations (one per directed edge examined) and Bellman-Ford passes, the last pass being the one that changes nothing. The counts are deterministic, so one run suffices: `python3 spf.py <zoo-dir> spf_counts.json 0`, about 6 s on two cores of the shared cloud VM. Output: [`spf_counts.json`](routing-experiments/spf_counts.json).
-
-### OSPF
-
-**Open Shortest Path First** ([RFC 2328](https://datatracker.ietf.org/doc/html/rfc2328)) is a link state protocol widely deployed in enterprise and service-provider IP networks. Its units of link state are **link state advertisements (LSAs)**, carried in Link State Update packets. A router-LSA lists the router's links, each with a Link ID (for a point-to-point link, the router ID of the neighbor), Link Data and a metric.
-
-OSPF has five packet types.
-
-| Type | Packet | Purpose |
-| --- | --- | --- |
-| 1 | Hello | discover neighbors and show they are alive |
-| 2 | Database Description | summarize a router's database when an adjacency forms |
-| 3 | Link State Request | ask for LSAs that are missing or out of date |
-| 4 | Link State Update | carry LSAs (flooding) |
-| 5 | Link State Acknowledgment | acknowledge LSAs |
-
-Beyond basic link state routing, OSPF adds three features.
-
-- **Authentication.** Every OSPF packet carries an authentication type: none, a simple password, or a cryptographic digest. A simple password travels in clear text, so only the cryptographic form protects against a router that can observe OSPF traffic and inject false LSAs.
-- **Areas.** The domain can be divided into areas joined by a backbone area. A router holds the full topology of its own area only and sees other areas as summarized prefixes, which bounds the size of each database and each Dijkstra run. Autonomous systems apply the same idea at the scale of the [[systems/networks/3-network/global-internet|global Internet]].
-- **Equal-cost multipath (ECMP).** When several paths to a destination tie for lowest cost, RFC 2328 (1.1) distributes traffic equally among them. Ties are common. With unit costs, 22% (Abilene) to 55% (TataNld) of router pairs in the 16 Zoo networks have more than one shortest path, and in Kdl one pair has 40.
-
-Earlier OSPF specifications could compute separate routes for each IP Type of Service. That feature "was never deployed and was subsequently deprecated" ([RFC 4915](https://www.rfc-editor.org/rfc/rfc4915.html)), which reuses the TOS metric fields for multi-topology routing.
-
-### IS-IS
-
-**Intermediate System to Intermediate System** is the other widely deployed link state protocol. It was designed for the OSI network layer (ISO/IEC 10589) and carries IP routes through the extensions of [RFC 1195](https://datatracker.ietf.org/doc/html/rfc1195).
-
-It floods link state PDUs and runs Dijkstra as OSPF does. It runs directly over the link layer instead of over IP, and uses a two-level hierarchy: level 1 within an area, level 2 between areas. Many large service-provider backbones run IS-IS.
+**Intermediate System to Intermediate System** (IS-IS) is the other widely deployed link state protocol. Designed for the OSI network layer, it carries IP routes through [RFC 1195](https://datatracker.ietf.org/doc/html/rfc1195). It floods and runs Dijkstra as OSPF does, but runs directly over the link layer, with level 1 routing within an area and level 2 between areas.
 
 ## Choosing link metrics
 
-The costs fed to either algorithm are a design choice. The ARPANET tried three metrics, a history recounted by [Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html).
+The ARPANET shows the risk of load-sensitive costs ([Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html)). Its first metric counted packets queued on each link, ignoring bandwidth and latency. The second used measured delay, which oscillated under load: a congested link looked costly, traffic left it, it then looked cheap, and the traffic returned. The third compressed the range of costs to damp this.
 
-1. **Queue length.** The first metric counted the packets queued on each link. It ignored bandwidth and latency, and moved traffic toward short queues rather than toward the destination.
-2. **Measured delay.** The second timestamped packets and combined queueing delay with transmission time and latency, so it reflected both bandwidth and load. Under heavy load it oscillated: a congested link advertised a high cost, traffic left it, the idle link then advertised a low cost, and the traffic returned.
-3. **Revised metric.** The third compressed the range. A fully loaded link never appeared more than three times as costly as when idle, the most expensive link cost at most seven times the cheapest, and each update could move a cost only by a bounded step.
-
-Deployed networks have since moved away from load-sensitive costs. Operators set metrics statically, commonly as a constant divided by the link bandwidth.
-
-Cisco's OSPF default is $10^8 / \text{bandwidth in b/s}$, a reference bandwidth of 100 Mb/s ([Cisco community documentation](https://community.cisco.com/t5/networking-documents/how-to-configure-ospf-cost/ta-p/3133153)). Every link at or above the reference bandwidth then costs 1, so a 1 Gb/s link and a 100 Gb/s link look alike until the operator raises the reference. Under that default a network of fast links routes by hop count, the setting of the measurements above.
-
-## Comparing the two families
-
-| | Distance vector (RIP) | Link state (OSPF, IS-IS) |
-| --- | --- | --- |
-| State per router | one route per destination | the whole topology of its area |
-| After a link failure | withdrawals in milliseconds with triggered updates; alternatives within a periodic update (median 25 s simulated) | flooding in tens of milliseconds, then a Dijkstra run |
-| Loops | count to infinity through three or more routers is possible | only transient loops while maps disagree |
-| Computation | spread across routers and update rounds | a full Dijkstra run at every router after every change |
-| Size limit | 15 hops in RIP | area size, through database and Dijkstra cost |
-
-> [!note]- Potentially interesting ideas
-> - In the simulation, a router that lost a route waited a median of about 25 s for a neighbor's next periodic update to learn an alternative. A router that answered a poisoned route by sending a RIP request to its other neighbors would learn the alternative within a round trip. Whether that would cause more transient loops on these topologies was not tested.
-> - The one long counting run with triggered updates needed a periodic update to leave a router within milliseconds of a withdrawal. Its probability should grow with link delay, so long-haul links might make RIP's remaining count-to-infinity risk measurable; only 1 to 10 ms delays were simulated.
+Deployed networks set metrics statically, commonly a constant divided by the link bandwidth. Cisco's OSPF default, $10^8 / \text{bandwidth in b/s}$ ([Cisco documentation](https://community.cisco.com/t5/networking-documents/how-to-configure-ospf-cost/ta-p/3133153)), gives every link of 100 Mb/s or more a cost of 1 until the operator raises the reference bandwidth.
 
 ## Related notes
 
