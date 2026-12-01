@@ -10,7 +10,7 @@ tags:
   - seq2seq
   - translation
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -23,6 +23,9 @@ sources:
   - title: Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate
     url: https://arxiv.org/abs/1409.0473
     type: paper
+  - title: Xiong et al. (2020), On Layer Normalization in the Transformer Architecture
+    url: https://arxiv.org/abs/2002.04745
+    type: paper
   - title: einops
     url: https://einops.rocks/
     type: docs
@@ -30,7 +33,7 @@ sources:
 
 An encoder-decoder transformer is a sequence-to-sequence model in which an encoder maps the source sequence to a sequence of hidden states and a decoder generates the target sequence autoregressively. Each decoder layer attends to the target prefix through masked self-attention and to the encoder's states through cross-attention.
 
-This is the architecture of the original transformer of Vaswani et al. (2017). Cross-attention from the decoder into the separately encoded source is the component that distinguishes it from a decoder-only stack of self-attention layers.
+This is the architecture of the original transformer of Vaswani et al. (2017). Cross-attention from the decoder into the separately encoded source is the component that distinguishes it from a [[ml/deep-learning/decoder-only-transformers|decoder-only]] stack of self-attention layers.
 
 ## What Problem It Solves
 
@@ -50,7 +53,7 @@ Translation and many other transduction tasks have this structure.
 
 ## Bahdanau Attention
 
-Before transformers, Bahdanau, Cho, and Bengio argued that the plain encoder-decoder architecture suffered from a fixed-length bottleneck. They proposed that the decoder form a context vector by attending softly over the source annotations:
+Bahdanau, Cho, and Bengio argued that compressing the source into one fixed-length vector was the bottleneck of recurrent encoder-decoders. They proposed that the decoder form a context vector for each output step $i$ by attending softly over the encoder's per-token states (annotations) $h_j$:
 
 $$
 c_i = \sum_{j=1}^{T_x} \alpha_{ij} h_j
@@ -64,24 +67,24 @@ $$
 e_{ij} = a(s_{i-1}, h_j)
 $$
 
-The transformer inherits this idea and replaces recurrence with attention blocks.
+where $s_{i-1}$ is the previous decoder state and $a$ is a small feed-forward network (additive attention). The transformer keeps this soft alignment as cross-attention, scores it with a scaled dot product, and replaces recurrence with attention layers.
 
 ## The Original Transformer Architecture
 
-The base model of Vaswani et al. uses the following configuration.
+The base model of Vaswani et al. uses:
 
 - **$N = 6$** encoder layers
 - **$N = 6$** decoder layers
 - **$d_{model} = 512$**
 - **$d_{ff} = 2048$**
-- **$h = 8$** attention heads
+- **$h = 8$** attention heads, each with $d_k = d_v = d_{model}/h = 64$
 - dropout rate **0.1**
 
-The "big" model increases the width and the number of heads.
+The "big" model uses $d_{model} = 1024$, $d_{ff} = 4096$ and $h = 16$.
 
 ## Encoder
 
-The encoder stack applies unmasked self-attention followed by a positionwise feed-forward network. In the original post-norm presentation:
+Each encoder layer applies unmasked self-attention followed by a positionwise feed-forward network. Each sublayer is wrapped in a residual connection followed by layer normalization (the post-norm placement):
 
 $$
 \operatorname{EncoderLayer}(x)
@@ -89,25 +92,21 @@ $$
 \operatorname{LayerNorm}\left(x + \operatorname{Sublayer}(x)\right)
 $$
 
-where the first sublayer is multi-head self-attention and the second is the feed-forward block.
-
-The feed-forward block is:
+The feed-forward block is
 
 $$
 \operatorname{FFN}(x) = \max(0, xW_1 + b_1)W_2 + b_2
 $$
-
-with input/output dimension $512$ and inner dimension $2048$.
 
 ## Decoder
 
 Each decoder layer contains three sublayers:
 
 1. masked self-attention over the target prefix
-2. encoder-decoder attention
+2. encoder-decoder attention (cross-attention)
 3. feed-forward network
 
-The second sublayer is cross-attention.
+As in the encoder, each sublayer has a residual connection and layer normalization.
 
 ```mermaid
 flowchart LR
@@ -124,17 +123,11 @@ flowchart LR
     dffn --> out["Softmax over target vocabulary"]
 ```
 
-The edge from encoder to decoder is the only connection between the two stacks. The encoder runs once per source sequence; the decoder consumes its output at every layer and every generation step.
+The edge from encoder to decoder is the only connection between the two stacks. Every decoder layer attends to the same tensor, the output of the last encoder layer, through its own key and value projections.
 
 ## Cross-Attention
 
-Cross-attention differs from self-attention only in the origin of $Q$, $K$, and $V$:
-
-- queries come from decoder states
-- keys come from encoder states
-- values come from encoder states
-
-Formally,
+Cross-attention differs from self-attention only in where its inputs come from: queries from decoder states, keys and values from encoder states.
 
 $$
 \operatorname{CrossAttn}(Q_{dec}, K_{enc}, V_{enc})
@@ -142,10 +135,12 @@ $$
 \operatorname{softmax}\left(\frac{Q_{dec}K_{enc}^\top}{\sqrt{d_k}}\right)V_{enc}
 $$
 
-Through this mechanism, target position $t$ attends to the source positions relevant to predicting $y_t$.
+Target position $t$ thus attends to the source positions relevant to predicting $y_t$.
+
+For example, with $S = 6$ source tokens, $T = 4$ target positions and the base model, one head has a $4 \times 64$ query matrix and $6 \times 64$ key and value matrices. The $4 \times 6$ score matrix holds, in row $t$, a distribution over the six source positions, the counterpart of $\alpha_{ij}$ above.
 
 > [!tip] Cross-attention is self-attention with one substitution
-> The computation is identical to self-attention; only the inputs change. Queries come from the decoder, keys and values from the encoder. No causal mask is needed, because the entire source is observed. The heads, scaling, softmax and output projection are unchanged.
+> The heads, scaling, softmax and output projection are unchanged; only the inputs differ. No causal mask is needed, because the entire source is observed. In a padded batch, a padding mask hides the source pad positions.
 
 ## Positional Encoding
 
@@ -163,17 +158,17 @@ $$
 \cos\left(pos / 10000^{2i/d_{model}}\right)
 $$
 
-These are added to the token embeddings.
+These are added to the token embeddings, which the paper scales by $\sqrt{d_{model}}$.
+
+## Training and Inference
+
+Training uses teacher forcing: the decoder input is the reference target shifted right by one position behind a start token, so position $t$ sees $y_{<t}$ and predicts $y_t$. The causal mask lets all $T$ positions train in parallel.
+
+At inference the encoder runs once, and the decoder generates one token at a time, feeding each output back in. The cross-attention keys and values depend only on the encoder output, so each layer computes them once; the self-attention keys and values of the prefix go in a [[ml/serving-systems/memory-management|KV cache]]. The paper decodes with [[ml/nlp/decoding-strategies|beam search]] (beam size 4, length penalty $\alpha = 0.6$).
 
 ## Optimization Details
 
-The paper trains with Adam, using
-
-- $\beta_1 = 0.9$
-- $\beta_2 = 0.98$
-- $\epsilon = 10^{-9}$
-
-and learning rate
+The paper trains with Adam ($\beta_1 = 0.9$, $\beta_2 = 0.98$, $\epsilon = 10^{-9}$) and learning rate
 
 $$
 \operatorname{lrate}
@@ -182,7 +177,7 @@ d_{model}^{-0.5}
 \min\left(\text{step}^{-0.5}, \text{step} \cdot \text{warmup}^{-1.5}\right)
 $$
 
-with **4000 warmup steps**.
+with **4000 warmup steps**. The rate rises linearly to a peak at step 4000 of $512^{-0.5} \cdot 4000^{-0.5} \approx 7.0 \times 10^{-4}$, then decays as $\text{step}^{-0.5}$.
 
 They also use **label smoothing** with $\epsilon_{ls} = 0.1$, which the paper says hurts perplexity but improves accuracy and BLEU.
 
@@ -190,11 +185,11 @@ They also use **label smoothing** with $\epsilon_{ls} = 0.1$, which the paper sa
 
 The paper reports:
 
-- **28.4 BLEU** on WMT 2014 English-to-German, improving over prior best ensembles by more than 2 BLEU
-- **41.8 BLEU** on WMT 2014 English-to-French for a single model
-- training of the big English-to-French model in **3.5 days on 8 GPUs**
+- **28.4 BLEU** on WMT 2014 English-to-German, more than 2 BLEU above the best previously reported models, including ensembles
+- **41.8 BLEU** on WMT 2014 English-to-French, a single-model state of the art
+- training of the big English-to-French model in **3.5 days on 8 P100 GPUs**
 
-These results showed that a sequence transduction model built only from attention was competitive in quality with prior models and required less training compute.
+Both came at a fraction of the training FLOPs of the recurrent and convolutional models compared.
 
 ## NumPy Cross-Attention
 
@@ -217,6 +212,8 @@ def cross_attention(dec_states, enc_states, Wq, Wk, Wv):
 
 ## PyTorch Decoder Block with Cross-Attention
 
+The block below uses pre-norm, $x + \operatorname{Sublayer}(\operatorname{LayerNorm}(x))$, unlike the post-norm [[#Encoder|encoder]] formula; pre-norm can train without warmup ([Xiong et al., 2020](https://arxiv.org/abs/2002.04745)).
+
 ```python
 import torch
 import torch.nn as nn
@@ -234,8 +231,7 @@ class MultiHeadAttention(nn.Module):
         self.out = nn.Linear(d_model, d_model, bias=False)
 
     def forward(self, q_in, k_in, v_in, causal=False):
-        B, Tq, D = q_in.shape
-        Tk = k_in.shape[1]
+        Tq, Tk = q_in.shape[1], k_in.shape[1]
         q = rearrange(self.q_proj(q_in), "b t (h d) -> b h t d", h=self.n_heads)
         k = rearrange(self.k_proj(k_in), "b t (h d) -> b h t d", h=self.n_heads)
         v = rearrange(self.v_proj(v_in), "b t (h d) -> b h t d", h=self.n_heads)
@@ -258,13 +254,14 @@ class Seq2SeqDecoderBlock(nn.Module):
         self.cross_attn = MultiHeadAttention(d_model, n_heads)
         self.ln3 = nn.LayerNorm(d_model)
         self.mlp = nn.Sequential(
-            nn.Linear(d_model, 4 * d_model),
+            nn.Linear(d_model, 4 * d_model),  # d_ff = 2048 when d_model = 512
             nn.ReLU(),
             nn.Linear(4 * d_model, d_model),
         )
 
     def forward(self, y, enc):
-        y = y + self.self_attn(self.ln1(y), self.ln1(y), self.ln1(y), causal=True)
+        h = self.ln1(y)
+        y = y + self.self_attn(h, h, h, causal=True)
         y = y + self.cross_attn(self.ln2(y), enc, enc, causal=False)
         y = y + self.mlp(self.ln3(y))
         return y
@@ -274,14 +271,13 @@ class Seq2SeqDecoderBlock(nn.Module):
 
 - translation
 - summarization from a fully observed source
-- speech or vision to text
+- speech or vision to text, as in [[systems/research/padded-encoder-decoder|Whisper]]
 - tasks where source and target have distinct roles
 
-Decoder-only models have a simpler structure. When one sequence is given in full and the other is generated conditioned on it, the encoder-decoder structure corresponds directly to the task.
+A decoder-only model handles these by concatenating source and target into one causally masked sequence.
 
 ## Related Notes
 
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers and the WikiText-2 experiment]]
 - [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
 - [[ml/deep-learning/recurrent-neural-networks|Recurrent Neural Networks]]
 
@@ -289,4 +285,5 @@ Decoder-only models have a simpler structure. When one sequence is given in full
 
 - [Vaswani et al. (2017), Attention Is All You Need](https://arxiv.org/abs/1706.03762)
 - [Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate](https://arxiv.org/abs/1409.0473)
+- [Xiong et al. (2020), On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745)
 - [einops documentation](https://einops.rocks/)
