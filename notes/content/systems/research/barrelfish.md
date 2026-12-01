@@ -15,7 +15,7 @@ updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
-status: evergreen
+status: incomplete
 description: Review notes on the Multikernel (Barrelfish) paper, which structures the OS as a distributed system of per-core kernels that communicate by message passing.
 sources:
   - title: "The Multikernel: A new OS architecture for scalable multicore systems (SOSP 2009)"
