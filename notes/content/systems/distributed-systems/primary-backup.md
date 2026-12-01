@@ -136,7 +136,7 @@ sequenceDiagram
 
     C->>P: put(k, v)
     Note over P: Primary crashes
-    Note over VS: n pings missed from P.<br/>New view i+1: B primary, S backup.
+    Note over VS,P: P missed n pings.<br/>View i+1: B primary,<br/>S backup.
 
     B->>VS: ping(i)
     VS-->>B: view i+1
