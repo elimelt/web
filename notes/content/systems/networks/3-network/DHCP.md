@@ -52,19 +52,19 @@ The DHCP server assigns IP addresses on the network. It is typically a router or
 
 The Request is broadcast, even though the client knows the chosen server's address, so that every server that made an offer sees it. A server whose identifier does not appear in the Request takes it as a refusal of its offer and can assign the offered address to another client. If the chosen server can no longer grant the address, it answers with a **DHCP Nak** and the client starts over.
 
-The sequence below shows the exchange on a home network whose router, 192.168.1.1, runs the DHCP server.
+The sequence below shows the exchange on a home network whose router, 192.168.1.1, runs the DHCP server. The Ack gives the client 192.168.1.57 with mask 255.255.255.0, and names 192.168.1.1 as both router and DNS server.
 
 ```mermaid
 sequenceDiagram
     participant C as Client (no IP yet)
-    participant S as DHCP server 192.168.1.1
+    participant S as Server 192.168.1.1
 
-    Note over C,S: Client broadcasts from 0.0.0.0:68 to 255.255.255.255:67
-    C->>S: DHCP Discover (broadcast)
-    S-->>C: DHCP Offer, yiaddr 192.168.1.57, lease 86400 s
-    C->>S: DHCP Request (broadcast), requested IP 192.168.1.57, server ID 192.168.1.1
-    S-->>C: DHCP Ack, 192.168.1.57 mask 255.255.255.0, router and DNS 192.168.1.1
-    Note over C: Client probes 192.168.1.57 with ARP, then configures it
+    Note over C,S: Client sends from 0.0.0.0 to 255.255.255.255
+    C->>S: Discover (broadcast)
+    S-->>C: Offer 192.168.1.57, lease 24 h
+    C->>S: Request 192.168.1.57 (broadcast)
+    S-->>C: Ack with mask, router, DNS
+    Note over C: ARP probe, then configure the address
 ```
 
 Before using the address, the client should check that no other host already holds it, for example with an [[systems/networks/3-network/ARP|ARP]] request for the address (RFC 2131, section 2.2). If some host answers, the client sends a **DHCP Decline** to the server and restarts the exchange.
@@ -79,7 +79,7 @@ DHCP clients are built into most devices that connect to a network. Assignments 
 - At **T2**, by default 7/8 of the lease, if no Ack has arrived, the client enters the rebinding state and broadcasts the Request, so that any server able to extend the lease can answer.
 - If the lease expires with no Ack, the client must stop using the address and return to the Discover step.
 
-With the 86400 s (24 hour) lease above, the client renews at hour 12 and, if its server is down, broadcasts at hour 21. A server can override both defaults with the renewal (58) and rebinding (59) time options. A client that leaves the network can end its lease early with a **DHCP Release**.
+With the 24 hour (86400 s) lease above, the client renews at hour 12 and, if its server is down, broadcasts at hour 21. A server can override both defaults with the renewal (58) and rebinding (59) time options. A client that leaves the network can end its lease early with a **DHCP Release**.
 
 ## DHCP relay
 
