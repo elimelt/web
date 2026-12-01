@@ -1,5 +1,5 @@
 ---
-title: Bipartite Graphs Properties, Proofs, and Detection Algorithm
+title: "Bipartite Graphs: Properties, Proofs, and Detection Algorithm"
 category: Algorithms
 tags:
   - bipartite graphs
@@ -8,12 +8,12 @@ tags:
   - odd cycles
   - breadth-first search
 date: 2024-04-14
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Definition of bipartite graphs, the equivalence between bipartiteness and having no odd cycle, and the BFS layer algorithm for testing bipartiteness in O(|V| + |E|).
+description: Definition of bipartite graphs, the equivalence between bipartiteness and having no odd cycle, and the BFS layer algorithm that tests bipartiteness in O(|V| + |E|) and returns either the two sides or an odd cycle.
 sources:
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
 ---
@@ -51,7 +51,7 @@ flowchart LR
     style z fill:#fde8c8,stroke:#c80
 ```
 
-Bipartite graphs arise when the vertices are of two kinds and edges join only vertices of different kinds, for example machines and jobs in scheduling, or companies and applicants in [[algorithms/stable-matching|stable matching]]. Some problems admit simpler algorithms on bipartite graphs than on general graphs. Maximum matching in a bipartite graph, for example, reduces to maximum flow (see [[algorithms/network-flows|network flows]]).
+Bipartite graphs arise when the vertices are of two kinds and edges join only vertices of different kinds, for example machines and jobs in scheduling, or companies and applicants in [[algorithms/stable-matching|stable matching]]. Some problems admit simpler algorithms on bipartite graphs than on general graphs. Maximum matching in a bipartite graph, for example, [[algorithms/network-flows#Bipartite maximum matching|reduces to maximum flow]]. The same gap separates 2-coloring from 3-coloring. Deciding whether a graph has a proper 2-coloring takes linear time (see [[#Algorithm]]), while deciding whether it has a proper 3-coloring is NP-complete (Kleinberg and Tardos, §8.7).
 
 ## Odd-Length Cycles
 
@@ -64,9 +64,9 @@ Bipartite graphs arise when the vertices are of two kinds and edges join only ve
 1. No edge of $G$ joins two nodes of the same layer, and $G$ is bipartite.
 2. An edge of $G$ joins two nodes of the same layer, and $G$ contains an odd cycle (and is thus not bipartite).
 
-**Proof**: In case 1, every edge joins vertices in adjacent layers (BFS layers differ by at most one across an edge), so coloring even layers one color and odd layers the other gives a proper 2-coloring.
+**Proof**: The endpoints of any edge lie in the same or [[algorithms/BFS#Difference in levels|adjacent BFS layers]]. In case 1 no edge lies within a layer, so every edge joins adjacent layers, and coloring even layers one color and odd layers the other gives a proper 2-coloring.
 
-In case 2, let $(x, y)$ be an edge with $L(x) = L(y)$, and let $z$ be the lowest common ancestor of $x$ and $y$ in the BFS tree. The tree paths from $z$ to $x$ and from $z$ to $y$ have the same length, say $k$, because $x$ and $y$ lie in the same layer. Those two paths plus the edge $(x, y)$ form a cycle of length $2k + 1$, which is odd. $\blacksquare$
+In case 2, let $(x, y)$ be an edge with $L(x) = L(y)$, and let $z$ be the lowest common ancestor of $x$ and $y$ in the BFS tree. The tree paths from $z$ to $x$ and from $z$ to $y$ have the same length, say $k$, because $x$ and $y$ lie in the same layer, and they share no vertex other than $z$, because $z$ is the lowest common ancestor. Those two paths plus the edge $(x, y)$ therefore form a cycle of length $2k + 1$, which is odd. $\blacksquare$
 
 In the following instance of case 2 with $k = 2$, the tree paths $z, p, x$ and $z, q, y$ and the same-layer edge $(x, y)$ form a cycle of length 5.
 
@@ -91,24 +91,41 @@ flowchart TD
 
 Run BFS from any vertex (repeating per connected component) and record each vertex's layer. Then scan every edge. If some edge joins two vertices in the same layer, output `false`. Otherwise output `true`, and the even/odd layers give the two sides of the partition. Correctness follows from the second lemma of [[#Odd-Length Cycles]], and the runtime is the BFS runtime plus an edge scan, $O(|V| + |E|)$.
 
+The proof of that lemma is constructive, so a `false` answer can carry a certificate as cheaply as a `true` one. Keep each vertex's BFS parent. For a same-layer edge $(x, y)$, climb from $x$ and $y$ one parent at a time in lockstep; both walks are at the same depth, so they first meet at the lowest common ancestor $z$, and the two walks joined at $z$ and closed by $(x, y)$ are the odd cycle. The climb visits at most $|V|$ vertices, so the bound stays $O(|V| + |E|)$. A self-loop $(x, x)$ is reported as the cycle $[x]$ of length 1.
+
+The function below takes `G` as a dict mapping each vertex to a list of its neighbors, with every edge listed in both directions. It returns the side (0 or 1) of each vertex, or the vertices of an odd cycle in order.
+
 ```python
 from collections import deque
 
-def is_bipartite(G):
-    layer = {}
+def two_color(G):
+    layer, parent = {}, {}
     for s in G:
         if s in layer:
             continue
-        layer[s] = 0
+        layer[s], parent[s] = 0, None
         q = deque([s])
         while q:
             u = q.popleft()
             for v in G[u]:
                 if v not in layer:
-                    layer[v] = layer[u] + 1
+                    layer[v], parent[v] = layer[u] + 1, u
                     q.append(v)
-    return all(layer[u] != layer[v] for u in G for v in G[u])
+    for x in G:
+        for y in G[x]:
+            if layer[x] == layer[y]:
+                return False, odd_cycle(parent, x, y)
+    return True, {v: layer[v] % 2 for v in G}
+
+def odd_cycle(parent, x, y):
+    left, right = [x], [y]
+    while left[-1] != right[-1]:   # same depth, so the walks meet at the LCA
+        left.append(parent[left[-1]])
+        right.append(parent[right[-1]])
+    return left + right[-2::-1]    # x .. z .. y; the edge (y, x) closes it
 ```
+
+On the 5-cycle example in [[#Odd-Length Cycles]], with `G = {"z": ["p", "q"], "p": ["z", "x"], "q": ["z", "y"], "x": ["p", "y"], "y": ["q", "x"]}`, BFS from `z` puts `x` and `y` in layer 2, and `two_color(G)` returns `(False, ["x", "p", "z", "q", "y"])`.
 
 ## Related notes
 
