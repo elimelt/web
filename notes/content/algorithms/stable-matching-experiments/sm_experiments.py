@@ -5,8 +5,6 @@ Run from this directory:
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py exhaustive   # n = 3, every profile
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py random       # proposals and ranks vs n
     nice -n 10 taskset -c 0,1 python3 sm_experiments.py lattice      # number of stable matchings
-    nice -n 10 taskset -c 0,1 python3 sm_experiments.py correlated   # correlated preferences
-    nice -n 10 taskset -c 0,1 python3 sm_experiments.py knuth        # n = 8 check of the mean count
 
 Each part writes results_<part>.json beside this file. Python 3.13 and NumPy;
 nothing is timed, so the numbers do not depend on the machine.
@@ -372,71 +370,9 @@ def lattice():
     return {"bruteforce_agreement_instances": agree, "rows": rows, "seconds": round(time.time() - t0, 1)}
 
 
-# ---------------------------------------------------------------- correlated preferences
-
-def correlated():
-    """u[a][b] = sqrt(rho) * q[b] + sqrt(1 - rho) * e[a][b], with q and e i.i.d.
-    N(0,1); each agent ranks the other side by u. Both sides use the same rho."""
-    t0 = time.time()
-    rows = []
-    for n, seeds in [(64, 100), (512, 30)]:
-        for rho in [0.0, 0.25, 0.5, 0.75, 0.9, 0.99, 1.0]:
-            P, cnt, moved = [], [], []
-            for seed in range(seeds):
-                rng = np.random.default_rng([17, n, int(rho * 1000), seed])
-                def lists():
-                    q = rng.standard_normal(n)
-                    e = rng.standard_normal((n, n))
-                    u = math.sqrt(rho) * q[None, :] + math.sqrt(1 - rho) * e
-                    return [list(map(int, row)) for row in np.argsort(-u, axis=1, kind="stable")]
-                prop, recv = lists(), lists()
-                m, props = gale_shapley(prop, recv)
-                P.append(props)
-                # receiver-proposing run gives the receiver-optimal matching
-                mrecv, _ = gale_shapley(recv, prop)
-                mr_as_p = [0] * n
-                for j, i in enumerate(mrecv):
-                    mr_as_p[i] = j
-                moved.append(sum(a != b for a, b in zip(m, mr_as_p)) / n)
-                if n <= 64:
-                    cnt.append(len(all_stable_rotations(prop, recv)))
-            row = {"n": n, "rho": rho, "seeds": seeds,
-                   "proposals_over_nHn": summarize([p / (n * harmonic(n)) for p in P]),
-                   "proposals_over_n(n+1)/2": summarize([p / (n * (n + 1) / 2) for p in P]),
-                   "fraction_with_different_partner_in_the_two_extremes": summarize(moved)}
-            if cnt:
-                row["stable_matchings"] = summarize(cnt)
-            rows.append(row)
-            print("corr", n, rho, round(row["proposals_over_nHn"]["mean"], 3), round(time.time() - t0, 1), flush=True)
-    return {"rows": rows, "seconds": round(time.time() - t0, 1)}
-
-
-# ---------------------------------------------------------------- Knuth's integral
-
-def knuth():
-    """Mean number of stable matchings for n = 8 from Knuth's integral,
-    E[count] = n! * E[prod_{i != j} (1 - x_i y_j)] with x, y uniform on [0,1]^n,
-    estimated by Monte Carlo; an independent check of the enumeration. The
-    estimator's variance explodes for n >= 16, so only n = 8 is reported."""
-    t0 = time.time()
-    n = 8
-    rng = np.random.default_rng([19, n])
-    vals = []
-    for _ in range(200):
-        x = rng.random((20000, n))
-        y = rng.random((20000, n))
-        L = np.log1p(-x[:, :, None] * y[:, None, :])
-        idx = np.arange(n)
-        L[:, idx, idx] = 0.0
-        vals.append(np.exp(L.sum(axis=(1, 2)) + math.lgamma(n + 1)))
-    v = np.concatenate(vals)
-    return {"n": n, "samples": int(v.size), "mean_count": float(v.mean()),
-            "standard_error": float(v.std(ddof=1) / math.sqrt(v.size)), "seconds": round(time.time() - t0, 1)}
-
-
 if __name__ == "__main__":
     part = sys.argv[1]
-    fn = {"exhaustive": exhaustive, "random": random_prefs, "lattice": lattice, "correlated": correlated, "knuth": knuth}[part]
+    fn = {"exhaustive": exhaustive, "random": random_prefs, "lattice": lattice}[part]
     res = fn()
     res["python"] = sys.version.split()[0]
     res["numpy"] = np.__version__
