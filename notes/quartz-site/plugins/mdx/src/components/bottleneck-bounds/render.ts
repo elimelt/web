@@ -163,6 +163,6 @@ ${slider("think", "think time Z, ms", p.think, 0, 40, 0.1, 1)}
 <div class="bb-legend"><span class="bb-key bb-key-bound">asymptotic bound</span><span class="bb-key bb-key-mva">MVA prediction</span><span class="bb-key bb-key-pt">measured median (min–max of 3 runs)</span></div>
 <div data-part="chart">${chart(c, p, kind)}</div>
 <div data-part="table">${table(c, p)}</div>
-<figcaption>Bounds and mean-value analysis are computed in the browser from the demands in the table. The measured points come from the Go server described below, run with the preset's demands, and are hidden once a slider moves away from them. In the throughput view, the shaded band lies between the optimistic and pessimistic bounds.</figcaption>
+<figcaption>Bounds and mean-value analysis are computed in the browser from the demands in the table. The measured points come from the Go test server, run with the preset's demands, and are hidden once a slider moves away from them. In the throughput view, the shaded band lies between the optimistic and pessimistic bounds.</figcaption>
 </figure>`;
 }
