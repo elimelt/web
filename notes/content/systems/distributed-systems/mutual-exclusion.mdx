@@ -1,0 +1,134 @@
+---
+title: Distributed Mutual Exclusion
+aliases:
+  - distributed-systems/mutual-exclusion
+category: Distributed Systems
+tags:
+  - distributed-systems
+  - mutual exclusion
+  - locking
+  - ordering
+  - quorums
+  - leases
+  - fencing
+date: 2024-04-24
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "How processes without shared memory take turns in a critical section, from Lamport's timestamped queue to Maekawa's quorums, and the leases and fencing tokens that real lock services rely on."
+sources:
+  - title: "Lamport (1978), Time, Clocks, and the Ordering of Events in a Distributed System, CACM 21(7)"
+    url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
+    type: paper
+  - title: "Ricart and Agrawala (1981), An Optimal Algorithm for Mutual Exclusion in Computer Networks, CACM 24(1)"
+    url: https://www.cs.mcgill.ca/~carl/ricartagrawala.pdf
+    type: paper
+  - title: "Maekawa (1985), A √N Algorithm for Mutual Exclusion in Decentralized Systems, ACM TOCS 3(2)"
+    url: https://courses.grainger.illinois.edu/CS425/fa2023/p145-maekawa.pdf
+    type: paper
+  - title: "Kleppmann (2016), How to do distributed locking"
+    url: https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
+    type: article
+---
+
+Distributed mutual exclusion is the problem of guaranteeing that at most one of a set of processes, which share no memory and communicate only by messages, is in a **critical section** at any time, and that every process that asks to enter eventually does. A solution is a distributed lock.
+
+No process can read a shared variable to see whether the lock is free. Every decision is made from messages, which take time to arrive and can cross in flight.
+
+## The problem
+
+An algorithm must provide **safety** (at most one process in the critical section at a time) and **liveness** (every request is eventually granted, provided every holder eventually exits).
+
+Two costs compare algorithms, with $D$ the one-way delay of a message: **messages per entry**, and **synchronization delay**, the time from one process leaving the critical section to the next waiting process entering it, which bounds throughput under contention.
+
+## One process decides: a coordinator
+
+One process acts as coordinator. A process sends it *request*; the coordinator replies *grant* if the lock is free and otherwise queues the requester. On exit the holder sends *release*, and the coordinator grants the head of the queue.
+
+That is three messages per entry and a synchronization delay of $2D$: release, then grant. With $D = 1$ ms and a 1 ms critical section, at most one entry completes every 3 ms. The coordinator is also a single point of failure.
+
+## Every process decides: Lamport's algorithm
+
+In [Lamport's algorithm](https://lamport.azurewebsites.net/pubs/time-clocks.pdf) (1978), every process keeps its own copy of a waiting line. Requests are stamped with the requester's [[systems/distributed-systems/clocks#Lamport Clocks|logical clock]], ties broken by process number, so every process orders any two requests the same way. A process may enter when its own request is first in line. The difficulty is knowing that the line is complete, since an earlier request might still be in transit. Lamport's answer is to wait for a later-timestamped message from every other process: links deliver in the order sent, so any earlier request from that process has already arrived.
+
+No process grants the lock. Each computes locally, by the same rule, who holds it. The copies of the line can differ while messages are in flight; what the processes agree on is the order of the requests.
+
+### Rules
+
+Links are FIFO and reliable. Each message carries its sender's logical timestamp, and each process keeps a request queue ordered by timestamp.
+
+1. **Request.** $P_i$ puts the request $T_m{:}P_i$ in its own queue and sends it to every other process.
+2. **Receive a request.** $P_j$ queues it and sends a timestamped *acknowledgment* to $P_i$.
+3. **Release.** On exit, $P_i$ removes its request and sends a timestamped *release* to every other process, which removes the request too.
+4. **Enter.** $P_i$ enters when (i) its request is ahead of every other in its queue and (ii) it has received a message from every other process timestamped later than $T_m$.
+
+### Example
+
+P1 asks at time 0, and P2 asks at time 0.5, before P1's request reaches it. Both requests carry timestamp 1, so the process number decides: $(1, P1)$ comes first.
+
+<DmeSpacetime algo="lamport" preset="tie" />
+
+P2 has both acknowledgments by $t = 4.9$, but P1's request is ahead of its own, so P2 waits for P1's release at $t = 9.3$. Two entries cost 12 messages, $3(N - 1)$ per entry. The synchronization delay is $D$: the release is the only message between one holder and the next.
+
+> [!note]- Why two processes cannot both enter
+> Suppose $P_i$ and $P_j$ are both in the critical section, and $(T_i, i)$ comes before $(T_j, j)$. By condition (ii), $P_j$ has received a message from $P_i$ timestamped later than $T_j$, and so later than $T_i$. The clock of $P_i$ only increases, so $P_i$ sent its request before that message, and FIFO delivery put the request in the queue of $P_j$ first. $P_i$ has not released, so its request is still in the queue of $P_j$, ahead of the request from $P_j$ itself. That contradicts condition (i) at $P_j$.
+>
+> The argument depends on FIFO links. Lamport notes that the assumption can be removed by numbering and acknowledging messages, which is what TCP does.
+
+The algorithm tolerates no crash: condition (ii) needs a message from every process, and without physical time a failed process cannot be told apart from a slow one.
+
+## Fewer messages: Ricart and Agrawala
+
+[Ricart and Agrawala (1981)](https://www.cs.mcgill.ca/~carl/ricartagrawala.pdf) merged Lamport's acknowledgment and release. A process replies to a request at once, unless it is in the critical section or is waiting with an earlier request. Then it **defers** the reply until it exits. A process enters once all $N - 1$ replies are in.
+
+<DmeSpacetime algo="ra" preset="tie" />
+
+Here P2 replies to P1 at once, but P1 defers its reply to P2 (the red ring) until it exits. The deferred reply does the job of Lamport's release, sent only to the process that needs it. Two entries now cost 8 messages, $2(N - 1)$ per entry.
+
+The paper calls this optimal, but only "if parallel, distributed, symmetric control is used", meaning every process takes part in every decision. Algorithms that consult a subset send fewer. A single crash still blocks everyone.
+
+## Fewer voters: Maekawa's quorums
+
+[Maekawa (1985)](https://courses.grainger.illinois.edu/CS425/fa2023/p145-maekawa.pdf) has each process ask only a **quorum** of $K \approx \sqrt{N}$ processes. Each process gives its one vote to one requester at a time. If every two quorums overlap, any two requesters share a voter, who can vote for only one of them. With $N = 7$, the quorums $\{i, i + 1, i + 3\} \bmod 7$ pairwise share exactly one process.
+
+Simple voting is safe but can deadlock: three requesters can each hold one contested vote while waiting for another. In the measurements, it deadlocked before a single entry in all 20 runs where every process asked at once. Maekawa's full algorithm lets a voter take its vote back from a lower-ranked request (*inquire*, *relinquish*). [Sanders (1987)](https://www.dcc.fc.up.pt/~ines/aulas/1314/SDM/papers/InfoStructDMEsanders.pdf) found that the published version "neglects to send a FAIL message" in one case and can still deadlock; with the fix, it never deadlocked in 30 runs.
+
+## Comparison
+
+| Algorithm | Messages per entry | Sync delay |
+|---|---|---|
+| Coordinator | 3 | $2D$ |
+| Lamport | $3(N - 1)$ | $D$ |
+| Ricart and Agrawala | $2(N - 1)$ | $D$ |
+| Maekawa | $3(K - 1)$ to $5(K - 1)$ | $2D$ |
+
+Each one stops when a process it depends on crashes: the coordinator, any process (Lamport, Ricart and Agrawala), or a quorum member (Maekawa). The coordinator-free algorithms trade one bottleneck for a dependence on many processes being alive.
+
+## Lock services in practice
+
+Lock services such as Chubby, ZooKeeper and etcd go back to a coordinator and replicate it with consensus (see [[systems/distributed-systems/paxos-intro|Paxos]]). The remaining problem is a *client* that stops while it holds the lock.
+
+The service grants a **lease** that expires unless renewed. A lease protects the lock, not the resource. A client can check its lease, then freeze in a garbage-collection pause that outlasts it. The service rightly grants the lock to someone else, the first client wakes and writes, and two clients have each written as the holder.
+
+A **fencing token** fixes this at the resource ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)). The service hands out a number that grows with every grant, and storage rejects a write whose token is lower than the highest it has seen. If the stalled client holds token 33 and the new holder 34, the late write carrying 33 is refused.
+
+A test with real processes shows the failure: four clients incremented a shared counter under 100 ms leases while a random one was frozen for 200 ms about every 250 ms. Without fencing, 108 of 3,073 acknowledged increments were lost (3.5%). With storage checking tokens, none were lost. Pauses of 50 ms lost nothing, but no lease outlasts every pause.
+
+[Jepsen's analysis of etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) found that its locks "do not provide mutual exclusion" under process pauses, and recommends the lock key's revision as a fencing token.
+
+> [!note]- How this was measured
+> Code: [mutual-exclusion-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/mutual-exclusion-experiments). Machine: a shared 4-vCPU cloud VM (Intel Xeon, Linux, Python 3.13), not the author's machine, pinned to two busy cores.
+>
+> - **Algorithms.** Each process is a separate OS process, connected to every other by TCP on loopback. The receiver holds each message for 20 ms plus 0 to 5 ms of jitter and keeps each link FIFO, so message delay dominates scheduler noise. Messages per entry matched the papers' counts for $N = 3$ to 31, and the three runs of each configuration agreed within 0.6%. A run counts as deadlocked when no process enters for 3 s. Run `sh run_all.sh`, then `python3 summarize.py raw`.
+> - **Fencing.** A lock server (100 ms leases, increasing tokens), a storage server holding one counter, and four clients that read, work 10 ms, check the lease and write; `SIGSTOP` freezes them. Each figure sums three 20-second runs. Run `sh run_fencing.sh > fencing.jsonl`, then `python3 summarize_fencing.py < fencing.jsonl`.
+> - **Figure.** The stepper's model is tested against the same Python classes, replayed with fixed link delays by `reference.py`.
+
+## Related notes
+
+- [[systems/distributed-systems/clocks|Clocks]]
+- [[systems/distributed-systems/ordering-events-in-distributed-systems|Ordering events in distributed systems]]
+- [[systems/distributed-systems/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
+- [[systems/distributed-systems/paxos-intro|Paxos]]
+- [[systems/operating-systems/v2-concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]]
