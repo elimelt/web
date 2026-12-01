@@ -13,7 +13,7 @@ tags:
   - online learning
   - spark
 date: 2025-05-17
-updated: 2026-11-15
+updated: 2026-12-01
 status: evergreen
 description: How Facebook's 2014 ads CTR paper combines boosted-tree leaf features with logistic regression, then handles freshness, online learning, and calibration.
 authors:
@@ -28,20 +28,9 @@ sources:
 
 [He et al. (2014)](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) describe the click-through-rate (CTR) prediction model in the final stage of Facebook's ads ranking cascade and measure the modeling and systems factors that determined its accuracy. The central result is a hybrid model in which gradient-boosted decision trees learn non-linear feature combinations, each reached leaf becomes a sparse binary feature, and logistic regression maps those features to a predicted click probability.
 
-The paper also measures the effects of training-data freshness, online updates, feature pruning, and negative downsampling. It is a case study of the production system as of 2014, and Facebook's current ads stack may differ from it.
-
-| Design question | Result reported in the paper |
-| --- | --- |
-| Which model works best? | GBDT leaf features followed by logistic regression outperform either component alone on normalized entropy |
-| How much does freshness matter? | Daily rather than weekly retraining improves normalized entropy by about 1% in the reported setup |
-| Which signals matter most? | Historical features provide most of the measured gain; contextual features still help with cold start |
-| How are delayed clicks joined? | An online joiner buffers impressions until a click arrives or the labeling window expires |
+The paper also measures the effects of training-data freshness, online updates, feature pruning, and negative downsampling; the [[#Summary of Findings|summary]] lists the results. It is a case study of the production system as of 2014, and Facebook's current ads stack may differ from it.
 
 The paper is a ranking case study relevant to [[ml/recommender-systems/retrieval-and-ranking|retrieval and ranking]], [[ml/recommender-systems/ranking-objectives|ranking objectives]], and [[ml/recommender-systems/recommender-systems|recommender systems]].
-
-## Citation
-
-- [Practical Lessons from Predicting Clicks on Ads at Facebook (He et al., ADKDD 2014)](https://quinonero.net/Publications/predicting-clicks-facebook.pdf)
 
 ## Background
 
@@ -69,7 +58,7 @@ $$
 H_{\max} = -(p \log(p) + (1 - p) \log(1 - p))
 $$
 
-Here $p$ is the empirical background CTR and $p_i$ is the model's predicted click probability for impression $i$. Lower is better.
+Here the label $y_i \in \{-1, +1\}$ records whether impression $i$ was clicked, $p_i$ is the predicted click probability, and $p$ is the empirical background CTR. The fractions $(1 \pm y_i)/2$ select one of the two log terms, so $H$ is ordinary log loss. Lower is better. A model that predicts the background CTR for every impression scores NE $= 1$, so NE below 1 measures how much the model improves on that constant. Log loss is easier to drive down when the background CTR is close to 0 or 1, and dividing by $H_{\max}$ removes most of that dependence; at $p = 0.02$, for example, $H_{\max} \approx 0.098$ nats, and a raw log loss of $0.09$ would mean NE $\approx 0.92$.
 
 The paper also tracks **calibration**, defined as
 
@@ -87,7 +76,7 @@ The hybrid model is built in three steps:
 - use the leaf reached in each tree as a sparse categorical feature
 - feed that transformed feature vector into a logistic regression model
 
-Each tree path becomes a learned rule. An example reaches one leaf of each tree, so the input to the linear model is a sparse binary code indicating which rules apply. The trees provide supervised non-linear feature crosses, and logistic regression learns a weight for each of those rules.
+Each tree path becomes a learned rule. An example reaches one leaf of each tree, so the input to the linear model is a sparse binary code indicating which rules apply. In the paper's Figure 1 example, the first tree has 3 leaves and the second has 2; an impression that lands in leaf 2 of the first tree and leaf 1 of the second becomes the vector $[0, 1, 0, 1, 0]$. The trees provide supervised non-linear feature crosses, and logistic regression learns a weight for each of those rules.
 
 Table 1 of the paper gives the main result:
 
@@ -97,7 +86,7 @@ Table 1 of the paper gives the main result:
 | LR only | 99.43% |
 | Trees only | 100% |
 
-Since lower NE is better, the hybrid outperforms either model alone. Relative to plain logistic regression, the tree transform reduces NE by about 2.85%. Relative to trees alone, it reduces NE by about 3.42%. The paper describes this as a large effect, since most routine feature engineering improves NE by only a few tenths of a percent.
+Since lower NE is better, the hybrid outperforms either model alone. It reduces NE by 3.4% relative to trees alone and by 2.9% relative to plain logistic regression. The paper calls this a significant gain, since most of its feature-engineering experiments reduced NE by only a fraction of a percent.
 
 Boosted trees model non-linearity and feature interactions, while logistic regression keeps the final scorer small, sparse, and inexpensive to evaluate.
 
@@ -105,19 +94,17 @@ Boosted trees model non-linearity and feature interactions, while logistic regre
 
 The authors train on one day and test on the following six days. Accuracy degrades steadily as the gap grows. They report that moving from weekly retraining to daily retraining reduces NE by about 1% for both trees and the hybrid LR-plus-tree model.
 
-A 1% NE gain from freshness indicates that the data distribution changes from day to day. User behavior, inventory, and advertiser behavior shift quickly enough that a model trained on stale data loses revenue.
-
-The training cost of the trees makes fully real-time retraining impractical, while the linear layer is inexpensive enough to update online.
+A 1% NE gain from freshness indicates that user, ad, and advertiser behavior shift from day to day. The paper concludes that the models are worth retraining at least daily. Training the trees on hundreds of millions of examples is expensive, so the paper trains them daily or every couple of days and updates the inexpensive linear layer online.
 
 ## Online Learning for the Linear Layer
 
 The paper compares five SGD learning-rate schemes for online logistic regression:
 
-1. Per-coordinate learning rate
-2. Per-weight square-root decay
-3. Per-weight decay
-4. Global decay
-5. Constant learning rate
+1. Per-coordinate: the rate below, driven by accumulated squared gradients
+2. Per-weight square root: $\alpha / \sqrt{n_{t,i}}$, where $n_{t,i}$ counts the training examples with feature $i$ up to step $t$
+3. Per-weight: $\alpha / n_{t,i}$
+4. Global: $\alpha / \sqrt{t}$
+5. Constant: $\alpha$
 
 The best-performing scheme is the per-coordinate schedule
 
@@ -127,7 +114,7 @@ $$
 
 with tuned parameters $\alpha = 0.1$ and $\beta = 1.0$.
 
-The paper reports that this scheme achieves the best NE, roughly 5% better than the worst scheme. Feature frequencies are highly uneven, and a single global schedule decays the learning rate too quickly for rare features. A per-weight schedule also decays too aggressively, and per-coordinate adaptation accommodates the imbalance better.
+This scheme achieves the best NE, almost 5% lower than the per-weight $\alpha / n_{t,i}$ schedule, which performs worst. Feature frequencies are highly uneven, and a single global schedule decays the learning rate too quickly for rare features. The per-weight schedule adapts to frequency but decays every rate so fast that training stalls at a suboptimal point. Per-weight square root and constant rates achieve similar, slightly worse NE than per-coordinate.
 
 The paper also compares this best SGD-trained logistic regression to **Bayesian online probit regression** (BOPR). Table 3 gives:
 
@@ -173,11 +160,7 @@ The authors state that the bias from incomplete click coverage can be kept to de
 
 ### Number of Trees
 
-More trees improve NE, but with diminishing returns. The paper reports that almost all of the gain comes from the first 500 trees. The last 1,000 trees reduce NE by less than 0.1%.
-
-The last 1,000 trees add memory, CPU, and latency costs for a reduction in NE of less than 0.1%, so the number of trees can be reduced with little loss of accuracy.
-
-The paper also observes overfitting in one smaller submodel after 1,000 trees.
+More trees improve NE, but with diminishing returns. The paper reports that almost all of the gain comes from the first 500 trees. The last 1,000 trees reduce NE by less than 0.1% while adding memory, CPU, and latency costs, so the tree count can be cut with little loss of accuracy. One submodel, trained on 4 times less data than the others, starts to overfit after 1,000 trees.
 
 ### Feature Importance
 
@@ -192,7 +175,7 @@ Pruning the least important features therefore reduces model size with little lo
 
 The paper splits features into:
 
-- **contextual** features, such as time of day, device, or page context
+- **contextual** features, such as the user's device or the current page
 - **historical** features, such as past ad CTR or user CTR
 
 Historical features dominate the top-ranked features. The top 10 by importance are all historical. Among the top 20, only 2 are contextual.
@@ -234,7 +217,7 @@ where:
 - $w$ is the negative downsampling rate
 - $q$ is the recalibrated live-space prediction
 
-Sampling changes the label distribution of the training data, and the change must be inverted at serving time.
+Keeping each negative with probability $w$ multiplies the odds of a click by $1/w$, and the correction multiplies them back by $w$: $q/(1-q) = w \cdot p/(1-p)$. At the paper's best rate $w = 0.025$, a prediction of $p = 0.2$ in training space maps to $q = 0.2 / (0.2 + 0.8/0.025) \approx 0.0062$, a live predicted CTR of about 0.6%.
 
 ## Summary of Findings
 
