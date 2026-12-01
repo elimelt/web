@@ -10,7 +10,7 @@ tags:
   - attention
   - resnet
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -37,6 +37,12 @@ sources:
     type: paper
   - title: Srivastava et al. (2014), Dropout
     url: https://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf
+    type: paper
+  - title: Besiroglu et al. (2024), Chinchilla Scaling - A replication attempt
+    url: https://arxiv.org/abs/2404.10102
+    type: paper
+  - title: Porian et al. (2024), Resolving Discrepancies in Compute-Optimal Scaling of Language Models
+    url: https://arxiv.org/abs/2406.19146
     type: paper
 ---
 
@@ -75,7 +81,7 @@ Each architecture encodes assumptions about the structure of its input.
 | long-range relational sequences | content-based routing | Transformer |
 | irregular graphs | neighborhood message passing | GNN |
 
-An architecture encodes a hypothesis about which symmetries of the data are relevant. When the hypothesis holds, the model requires fewer parameters and less data. When it does not, the constraint makes optimization harder without improving generalization.
+An architecture encodes a hypothesis about which symmetries of the data are relevant. When the hypothesis holds, the model requires fewer parameters and less data. When it does not, the model either cannot represent the dependencies that matter or needs more data to learn around the constraint.
 
 > [!abstract] Architecture selection as prior selection
 > Each row of the table corresponds to an assumption about the data. A CNN assumes that a pattern is equally relevant at every position of the grid, an RNN that the past can be summarized in a fixed-size state, and a GNN that a node's neighbors are informative about it. The choice of architecture determines which of these assumptions are built into the model and which must instead be learned from data.
@@ -90,11 +96,9 @@ When the structure of the data is known, it can be encoded in the architecture, 
 - causal masking instead of unconstrained sequence attention
 - message passing instead of flattening a graph into arbitrary order
 
-The heuristic applies across data modalities and architecture families.
-
 ## Optimization Choices Are Architectural Choices
 
-Several widely cited techniques are often described as "training tricks." They can also be understood as changes to the effective architecture.
+Techniques often described as training tricks also change the effective architecture.
 
 ### Residual Connections
 
@@ -104,9 +108,7 @@ $$
 y = x + F(x)
 $$
 
-so that the block learns a residual instead of the mapping $H(x)$ directly. The paper's motivation is the **degradation problem**: deeper plain nets can have higher training error than shallower ones even though a deeper model contains the shallower solution as a special case via identity layers.
-
-The identity path gives both activations and gradients a direct route through the network that bypasses the learned transformation.
+so that the block learns a residual instead of the mapping $H(x)$ directly. The paper's motivation is the **degradation problem**: deeper plain nets can have higher training error than shallower ones even though a deeper model contains the shallower solution as a special case via identity layers. The identity path gives activations and gradients a route that bypasses $F$.
 
 ### Normalization
 
@@ -118,11 +120,11 @@ $$
 y^{(k)} = \gamma^{(k)} \hat{x}^{(k)} + \beta^{(k)}
 $$
 
-into the network. Normalization changes the conditioning of the optimization problem with respect to parameter scale. In practice it often permits larger learning rates and reduces sensitivity to initialization.
+into the network. During training $\mu_\mathcal{B}$ and $\sigma_\mathcal{B}$ are computed over the mini-batch, so the output is invariant to the scale of the weights that produce $x$. In practice this permits larger learning rates and reduces sensitivity to initialization.
 
 ### Regularization
 
-Dropout changes the training distribution itself. Instead of a single deterministic hidden layer, training samples a different subnetwork at each step from a family that shares weights. Weight decay changes which solutions have low regularized loss. Data augmentation changes which invariances the training objective favors.
+Dropout changes the training distribution itself. Instead of a single deterministic hidden layer, training samples a different subnetwork for each training example from a family that shares weights. Weight decay changes which solutions have low regularized loss. Data augmentation changes which invariances the training objective favors.
 
 When the architecture is appropriate for the data, these choices can affect the result more than further architectural changes.
 
@@ -143,13 +145,13 @@ For sequence models these choices can change the task itself. Bahdanau attention
 
 ## Compute, Data, and Scale
 
-For language models, the relationship between loss, model size, data and compute has been measured precisely enough to be used for planning. $N$ denotes the non-embedding parameter count, $D$ the number of training tokens, $C$ the training compute in FLOPs, and $L$ the autoregressive cross-entropy loss in nats per token. For dense transformers, training cost is approximately
+For language models, the relationship between loss, model size, data and compute has been measured precisely enough to be used for planning. $N$ denotes the parameter count (Kaplan et al. exclude embedding parameters; Hoffmann et al. include them), $D$ the number of training tokens, $C$ the training compute in FLOPs, and $L$ the autoregressive cross-entropy loss in nats per token. For dense transformers, training cost is approximately
 
 $$
 C \approx 6ND
 $$
 
-FLOPs, since a forward pass costs about $2N$ FLOPs per token and the backward pass about $4N$ ([Kaplan et al. 2020](https://arxiv.org/abs/2001.08361), §2.1). The scaling relations that follow are empirical fits to training runs rather than derived laws. The fits hold over many orders of magnitude, but extrapolation beyond the measured range is conjecture.
+FLOPs, since a forward pass costs about $2N$ FLOPs per token and the backward pass about $4N$ ([Kaplan et al. 2020](https://arxiv.org/abs/2001.08361), §2.1). The relations below are empirical fits to training runs, not derived laws.
 
 ### Kaplan-style scaling
 
@@ -161,35 +163,42 @@ L(D) = \left(\frac{D_c}{D}\right)^{\alpha_D}, \quad
 \alpha_N \approx 0.076, \;\; \alpha_D \approx 0.095,
 $$
 
-with $N_c \approx 8.8 \times 10^{13}$, $D_c \approx 5.4 \times 10^{13}$, and loss along the compute-efficient frontier falling as $L \propto C^{-0.050}$. Within a wide range of shapes, the ratio of width to depth has little effect on loss compared with total scale. Two consequences follow. Larger models are more sample-efficient, and compute-optimal training stops well before convergence. For a fixed budget, the paper concluded that $N \propto C^{0.73}$, so that most additional compute should go to model size, with **very large models trained on a relatively modest amount of data and stopped significantly before convergence**.
+with $N_c \approx 8.8 \times 10^{13}$, $D_c \approx 5.4 \times 10^{13}$, and loss along the compute-efficient frontier falling as $L \propto C^{-0.050}$. Within a wide range of shapes, the ratio of width to depth has little effect on loss compared with total scale. Larger models are more sample-efficient. For a fixed budget, the paper concluded that $N \propto C^{0.73}$, so that most additional compute should go to model size: "optimally compute-efficient training involves training very large models on a relatively modest amount of data and stopping significantly before convergence."
 
 ### Chinchilla: compute-optimal rebalanced
 
-[Hoffmann et al. (2022)](https://arxiv.org/abs/2203.15556) repeated the measurement with the learning-rate schedule matched to each token budget. Kaplan's runs had reused schedules tuned for longer horizons, which understated the benefit of additional data. Hoffmann et al. fit a parametric loss surface (their eq. 10):
+[Hoffmann et al. (2022)](https://arxiv.org/abs/2203.15556) repeated the measurement with the learning-rate schedule matched to each token budget. They attributed the difference from Kaplan mainly to Kaplan's single fixed schedule, whose intermediate checkpoints overstate the loss reachable with fewer tokens. [Porian et al. (2024)](https://arxiv.org/abs/2406.19146) later found the decay schedule inessential and traced the discrepancy to last-layer compute, warmup duration and optimizer tuning at small scale. Hoffmann et al. estimated the optimum three ways, which gave $N^\star \propto C^{a}$ and $D^\star \propto C^{1-a}$ with $a$ between 0.46 and 0.50. Parameters and tokens should therefore scale **together**, at about 20 tokens per parameter, in place of Kaplan's $N \propto C^{0.73}$.
+
+Their third method fits a parametric loss surface:
 
 $$
-L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}},
-\qquad
-E \approx 1.69,\; A \approx 406.4,\; B \approx 410.7,\; \alpha \approx 0.34,\; \beta \approx 0.28.
+L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}}.
 $$
 
-$E$ is the irreducible entropy of text; the other two terms are the finite-model and finite-data penalties. Minimizing subject to $C = 6ND$ gives $N^\star \propto C^{0.46}$ and $D^\star \propto C^{0.54}$, so parameters and tokens should scale **together**, at roughly 20 tokens per parameter at the measured scales, in place of Kaplan's $N \propto C^{0.73}$. The principal validation was that Chinchilla (70B parameters, 1.4T tokens) outperformed Gopher (280B parameters, 300B tokens) across benchmarks with the same training budget. The fitted surface accounts for this result. With both at $C \approx 5.8 \times 10^{23}$, $L(N,D)$ is 1.937 for Chinchilla's allocation and 1.993 for Gopher's, and the 4x smaller model also has 4x lower inference cost.
+$E$ is the irreducible entropy of text; the other two terms are the finite-model and finite-data penalties. The constants published with it (their eq. 10, with $\alpha \approx 0.34$ and $\beta \approx 0.28$) imply a tokens-per-parameter ratio that grows with budget, which contradicts the other two methods. [Besiroglu et al. (2024)](https://arxiv.org/abs/2404.10102) could not reproduce that fit from the same data. Their refit,
+
+$$
+E \approx 1.82,\; A \approx 482,\; B \approx 2085,\; \alpha \approx 0.35,\; \beta \approx 0.37,
+$$
+
+puts the optimum between 17 and 22 tokens per parameter from $10^{21}$ to $10^{25}$ FLOPs, and the calculations below use it. The principal validation was that Chinchilla (70B parameters, 1.4T tokens) outperformed Gopher (280B parameters, 300B tokens) on a large range of downstream tasks with the same training budget, about $5.76 \times 10^{23}$ FLOPs. Under the refit surface $L(N,D)$ is 1.974 for Chinchilla's allocation and 2.000 for Gopher's, consistent with it, and the 4x smaller model also has 4x lower inference cost per token.
 
 ### A worked sizing example
 
-Consider a training budget of $C = 10^{23}$ FLOPs. The table evaluates the Chinchilla fit at several values of $N$, with $D = C/6N$ (computed with the constants above, by a script run in the repository's virtual environment).
+Consider a training budget of $C = 10^{23}$ FLOPs. The table evaluates the refit surface at several values of $N$, with $D = C/6N$.
 
 | Allocation | $N$ | $D$ | predicted $L$ |
 | --- | --- | --- | --- |
-| fit optimum | 15B | 1.1T | 2.005 |
-| 2x larger model | 30B | 0.56T | 2.013 |
-| Gopher-style | 280B | 60B | 2.137 |
+| fit optimum | 29B | 570B | 2.032 |
+| half-size model | 15B | 1.1T | 2.039 |
+| 2x larger model | 59B | 280B | 2.039 |
+| Gopher-style | 280B | 60B | 2.106 |
 
-The optimum at this budget is near 15B parameters and 1.1T tokens, about 78 tokens per parameter. Because the fitted exponents satisfy $\alpha \ne \beta$, the optimal ratio increases with budget instead of remaining at exactly 20. The predicted loss is asymmetric about the optimum. Doubling the parameter count beyond the optimum increases it by 0.008 nats, while the Gopher-style allocation, with far fewer tokens, increases it by 0.13 nats, which at these scales is roughly the gap between successive model generations.
+The optimum at this budget is near 29B parameters and 570B tokens, about 19 tokens per parameter. Near the optimum the predicted loss is flat; halving or doubling $N$ at fixed compute raises it by 0.007 nats. The Gopher-style allocation, about 10x past the optimum in $N$, raises it by 0.074 nats.
 
 ### Inference changes the optimum
 
-Compute-optimal allocation is the appropriate target only when training is the only cost. Serving cost scales with $N$ for every token generated over the model's deployment. [LLaMA](https://arxiv.org/abs/2302.13971) made this argument explicitly: the Chinchilla objective "disregards the inference budget," and given a target quality level "the preferred model is not the fastest to train, but the fastest at inference." Touvron et al. accordingly trained 7B to 65B models on 1 to 1.4T tokens, far beyond the guideline of about 20 tokens per parameter, and [Llama 2](https://arxiv.org/abs/2307.09288) increased the count to 2T. The table lists the allocations of several widely cited models.
+Compute-optimal allocation ignores serving, whose cost scales with $N$ for every token generated over the model's deployment. [LLaMA](https://arxiv.org/abs/2302.13971) made this argument explicitly: the Chinchilla objective "disregards the inference budget," and given a target quality level "the preferred model is not the fastest to train but the fastest at inference." Touvron et al. accordingly trained 7B to 65B models on 1 to 1.4T tokens, far beyond the guideline of about 20 tokens per parameter, and [Llama 2](https://arxiv.org/abs/2307.09288) increased the count to 2T.
 
 | Model | $N$ | $D$ | tokens/param |
 | --- | --- | --- | --- |
@@ -199,21 +208,19 @@ Compute-optimal allocation is the appropriate target only when training is the o
 | LLaMA-7B (2023) | 7B | 1T | ~143 |
 | Llama 2-70B (2023) | 70B | 2T | ~29 |
 
-By the Chinchilla criterion, the models before Chinchilla were undertrained, and the open models after LLaMA are deliberately overtrained. They spend additional training compute once to reduce inference compute on every token served. The fitted loss surface quantifies the cost. LLaMA-7B's allocation predicts $L \approx 2.052$, and the same $4.2 \times 10^{22}$ FLOPs allocated compute-optimally predicts $2.050$, a negligible difference, while inference cost falls, relative to the compute-optimal alternative of about 10B parameters, by the ratio of the model sizes. Because the loss surface is flat near the optimum, overtraining costs little in loss.
+By the Chinchilla criterion, the models before Chinchilla were undertrained, and the open models after LLaMA are deliberately overtrained. They spend additional training compute once to reduce inference compute on every token served. The refit surface quantifies the cost. LLaMA-7B's allocation predicts $L \approx 2.084$; the same $4.2 \times 10^{22}$ FLOPs allocated compute-optimally (about 19B parameters and 370B tokens) predicts 2.068. LLaMA-7B gives up 0.016 nats of predicted loss for a model 2.7x smaller, with 2.7x less inference compute per token.
 
 > [!tip] Flat loss optimum and inference cost
-> Near the Chinchilla optimum, moving along the fixed-compute curve changes the loss by thousandths of a nat, while halving $N$ halves the cost of every token the model serves. When deployment volume is large, this asymmetry makes the smaller, overtrained model the lower-cost choice, although it is "suboptimal" by the training-only criterion.
+> Near the compute-optimal allocation, a factor of 2 in $N$ at fixed compute changes the predicted loss by under 0.01 nats, while halving $N$ halves the cost of every token the model serves. When deployment volume is large, this asymmetry makes the smaller, overtrained model the lower-cost choice, although it is "suboptimal" by the training-only criterion.
 
 Architecture affects the same tradeoff. Sparse mixture-of-experts models decouple parameter count from per-token FLOPs, increasing capacity without a proportional increase in inference cost, at the cost of memory, routing complexity and more difficult [[ml/serving-systems/parallelism|parallelism]]. Small dense overtrained models make the opposite tradeoff and are the simplest to serve.
 
 ### Data-side caveats
 
-Token count is not a sufficient statistic for $D$. Deduplication affects results (near-duplicates consume budget and encourage memorization), as does mixture composition (code, web and books scale differently and interact with downstream tasks), and the supply of data is finite. [Muennighoff et al. (2023)](https://arxiv.org/abs/2305.16264) measured that repeating a fixed corpus for up to about 4 epochs costs almost nothing compared with fresh data, and that the returns from repetition decay to zero by about 16 epochs. All the scaling fits also assume a fixed data distribution in which only quantity varies. An intervention on data quality changes the fitted constants, which is why it can be worth more than additional parameters.
+Token count is not a sufficient statistic for $D$. Deduplication affects results (near-duplicates consume budget and encourage memorization), as does mixture composition (code, web and books scale differently and interact with downstream tasks), and the supply of data is finite. [Muennighoff et al. (2023)](https://arxiv.org/abs/2305.16264) measured that repeating a fixed corpus for up to about 4 epochs costs almost nothing compared with fresh data, that repetition yields meaningful gains up to about 16 epochs, and that returns diminish rapidly beyond that. The fits also assume a fixed data distribution. Improving data quality changes the constants themselves, which is why it can be worth more than additional parameters.
 
 > [!warning] Scaling fits as interpolations
-> The power-law fits hold over the measured range with the measured data distribution. Extrapolating orders of magnitude beyond the fitted runs, or applying the constants after a major change in data mixture or quality, is conjecture. Chinchilla was itself a correction to Kaplan's fit, made necessary by a learning-rate-schedule confound.
-
-Once the architecture family is adequate for the data, data quality and compute allocation tend to affect loss more than small structural changes. The scaling results make this quantitative. The loss reduction from each additional parameter or token follows a power law with a small exponent, so the largest gains come from the allocation between parameters and tokens and from the constants that data quality determines.
+> The power-law fits hold over the measured range with the measured data distribution. Extrapolating orders of magnitude beyond the fitted runs, or applying the constants after a major change in data mixture or quality, is conjecture. Chinchilla was itself a correction to Kaplan's fit, and its own published constants did not survive a refit.
 
 ## A Practical Decision Order
 
@@ -224,8 +231,6 @@ Before a model is designed, the following questions should be answered.
 3. Is training compute scarce, inference latency scarce, or labeled data scarce?
 4. What kinds of errors are expensive?
 5. What part of the data pipeline is policy-shaped, biased, or weakly labeled?
-
-The answers narrow the design space.
 
 ## Example: Translation
 
@@ -260,20 +265,22 @@ import torch.nn as nn
 @dataclass
 class Spec:
     input_dim: int
-    output_dim: int
+    output_dim: int  # classes, regression targets, or vocabulary size
     task: str
 
-def make_head(spec: Spec) -> nn.Module:
+def make_head_and_loss(spec: Spec) -> tuple[nn.Module, nn.Module]:
+    head = nn.Linear(spec.input_dim, spec.output_dim)
     if spec.task == "classification":
-        return nn.Linear(spec.input_dim, spec.output_dim)
+        return head, nn.CrossEntropyLoss()
     if spec.task == "regression":
-        return nn.Linear(spec.input_dim, spec.output_dim)
+        return head, nn.MSELoss()
     if spec.task == "autoregressive":
-        return nn.Linear(spec.input_dim, spec.output_dim, bias=False)
+        # logits at position t are scored against token t + 1
+        return head, nn.CrossEntropyLoss()
     raise ValueError(spec.task)
 ```
 
-The specification is deliberately minimal. It fixes the interface, meaning the input dimension, output dimension and task, before any architectural choice is made.
+The head is a linear map in all three cases. The interface fixes its output dimension and the loss before any choice of backbone is made.
 
 ## Failure Modes
 
@@ -302,4 +309,6 @@ The specification is deliberately minimal. It fixes the interface, meaning the i
 - [Touvron et al. (2023), LLaMA: Open and Efficient Foundation Language Models](https://arxiv.org/abs/2302.13971)
 - [Touvron et al. (2023), Llama 2: Open Foundation and Fine-Tuned Chat Models](https://arxiv.org/abs/2307.09288)
 - [Muennighoff et al. (2023), Scaling Data-Constrained Language Models](https://arxiv.org/abs/2305.16264)
+- [Besiroglu et al. (2024), Chinchilla Scaling: A replication attempt](https://arxiv.org/abs/2404.10102)
+- [Porian et al. (2024), Resolving Discrepancies in Compute-Optimal Scaling of Language Models](https://arxiv.org/abs/2406.19146)
 - [Srivastava et al. (2014), Dropout](https://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf)
