@@ -8,12 +8,12 @@ tags:
   - placement
   - memory locality
 date: 2026-08-01
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Scheduling when memory locality is part of the cost model, covering why CPU load balance alone misplaces work on NUMA machines, the mechanics of thread and page placement, cited local and remote access penalties, and the tension between locality, fairness and utilization.
+description: Scheduling when memory locality is part of the cost model, covering why CPU load balance alone misplaces work on NUMA machines, how firmware reports node distances, thread and page placement in Linux, and the tension between locality, fairness and utilization.
 sources:
   - title: Lameter (2013), NUMA (Non-Uniform Memory Access) - An Overview, ACM Queue
     url: https://queue.acm.org/detail.cfm?id=2513149
@@ -24,6 +24,15 @@ sources:
   - title: Drepper (2007), What Every Programmer Should Know About Memory
     url: https://www.akkadia.org/drepper/cpumemory.pdf
     type: paper
+  - title: Linux kernel docs, sysctl numa_balancing
+    url: https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing
+    type: docs
+  - title: Linux kernel docs, NUMA policy hit/miss statistics
+    url: https://docs.kernel.org/admin-guide/numastat.html
+    type: docs
+  - title: Linux v6.18, kernel/sched/fair.c
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c
+    type: code
 ---
 
 A non-uniform memory access (NUMA) machine is a multiprocessor in which the latency and bandwidth of a memory access depend on the location of the memory relative to the accessing core. NUMA-aware scheduling places threads, and the pages they access, so that the cost model includes the node on which a thread's memory resides as well as which CPU is free.
@@ -32,13 +41,15 @@ A scheduler that balances runnable-thread counts across nodes but ignores placem
 
 ## The Cost Asymmetry
 
-A multi-socket machine is a network of nodes, each a package of cores with its own memory controller and local DRAM, joined by a cache-coherent interconnect (QPI/UPI, Infinity Fabric). A local access goes through the on-package controller; a remote access crosses the link, which adds latency and contends for link bandwidth. [Lameter's Queue article](https://queue.acm.org/detail.cfm?id=2513149) puts the remote penalty for a 2017-era two-socket Intel system at roughly **1.8x local latency**, with earlier SMP interconnects far worse; [Drepper](https://www.akkadia.org/drepper/cpumemory.pdf) measured read latency increasing with hop count on multi-hop AMD topologies (1.2-1.5x at one hop, approaching 2x at two). Bandwidth is divided in the same way. The interconnect's capacity is a fraction of the aggregate local DRAM bandwidth, so workloads dominated by remote accesses saturate the link well before the memory controllers. The single-socket bandwidth ceiling that motivates multi-threaded measurement in [[systems/operating-systems/benchmarks/bandwidth|the bandwidth benchmark]] has a second, lower ceiling for remote traffic, and the overlap arithmetic of the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] also degrades, since each outstanding remote miss occupies its miss-handling slot longer.
+A multi-socket machine is a network of nodes, each a package of cores with its own memory controller and local DRAM, joined by a cache-coherent interconnect (QPI/UPI, Infinity Fabric). A local access goes through the on-package controller; a remote access crosses the link, which adds latency and contends for link bandwidth. Firmware describes the asymmetry to the operating system as relative node distances in the ACPI System Locality Information Table (SLIT), which `numactl --hardware` prints. The distance from a node to itself is 10 (Linux [rejects a SLIT](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/numa/srat.c) whose diagonal holds any other value), and Linux assumes 20 for every remote node when firmware supplies no table. These distances are relative costs chosen by the platform vendor, not measured latencies. The measured penalty grows with the number of interconnect hops and with load, since a congested link or memory controller adds queueing delay to every access that crosses it.
+
+Bandwidth is divided in the same way. The interconnect's capacity is a fraction of the aggregate local DRAM bandwidth, so workloads dominated by remote accesses saturate the link well before the memory controllers. The single-socket bandwidth ceiling that motivates multi-threaded measurement in [[systems/operating-systems/benchmarks/bandwidth|the bandwidth benchmark]] has a second, lower ceiling for remote traffic, and the overlap arithmetic of the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] also degrades, since each outstanding remote miss occupies its miss-handling slot longer.
 
 ```mermaid
 flowchart LR
-    C0[Node 0 cores] --> M0[Node 0 DRAM: local, 1x]
-    C1[Node 1 cores] --> M1[Node 1 DRAM: local, 1x]
-    C0 --> X[Interconnect: about 1.8x latency, fraction of local bandwidth]
+    C0[Node 0 cores] --> M0[Node 0 DRAM: local, distance 10]
+    C1[Node 1 cores] --> M1[Node 1 DRAM: local, distance 10]
+    C0 --> X[Interconnect: distance above 10, shared link bandwidth]
     X --> M1
     style C0 fill:#e3f2fd
     style C1 fill:#e3f2fd
@@ -47,40 +58,44 @@ flowchart LR
     style X fill:#f9d0d0,stroke:#c00
 ```
 
-For scheduling, the relevant property is that the penalty applies per access and persists. A thread migrated across sockets does not incur a one-time cost, as with a cache refill; it incurs ~1.5-2x latency on every miss until its pages are also moved. NUMA placement is therefore a scheduling problem, and its cost is not limited to a warm-up period.
+For scheduling, the relevant property is that the penalty applies per access and persists. A thread migrated across sockets does not incur a one-time cost, as with a cache refill; it incurs the remote latency on every miss until its pages are also moved, or until it moves back. NUMA placement is therefore a scheduling problem, and its cost is not limited to a warm-up period.
 
 ## Limits of CPU Load Balancing
 
-Under first-touch allocation (the default, in which a page is allocated on the node of the CPU that first writes it), a thread's pages accumulate on the node where it starts running. Suppose the load balancer finds five runnable threads on socket 0 and three on socket 1 and migrates two threads across. CPU utilization equalizes, but the entire working sets of the migrated threads are now remote, and throughput can *fall* although the load appears better balanced. The balancer also lacks the information needed to choose which two threads to move: the appropriate choice is the pair with the smallest live working sets, which the runqueue does not record.
+Under first-touch allocation (the default: a page is allocated on the node of the CPU that first writes it), a thread's pages accumulate on the node where it starts running. Suppose the load balancer finds five runnable threads on socket 0 and three on socket 1 and migrates one thread across. Runqueue lengths equalize, but the entire working set of the migrated thread is now remote, and throughput can *fall* although the load appears better balanced. A balancer that sees only runqueue lengths also cannot tell which thread to move: the appropriate choice is the one with the smallest live working set, which a runqueue does not record. Linux obtains part of this information from automatic NUMA balancing ([below](#placement-mechanisms)), whose per-task fault statistics give each task a preferred node. The load balancer then prefers to move tasks that are already away from their preferred node, and favors moves toward a preferred node ([`migrate_degrades_locality`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L9291)).
 
-Two well-known patterns make this worse:
+Two patterns make this worse:
 
-- **The migrated-parent trap**: a process starts on node 0, allocates its heap (first-touch: node 0), and is then balanced to node 1. Every child thread it spawns starts on node 1, and the shared heap remains remote for the life of the process.
-- **The zero-page-init trap**: a single thread initializes a large array (all pages are allocated on its node), and a parallel phase then reads it from every node, so one memory controller serves the whole machine while three are idle. The remedy is to initialize the array in parallel with the partitioning the compute phase will use, which is application-level scheduling of *pages* rather than of threads.
+- **The migrated-parent trap**: a process starts on node 0, allocates its heap (first-touch: node 0), and is then balanced to node 1. The threads it spawns afterwards tend to start near it, on node 1, and the shared heap remains remote until the kernel or the application migrates it.
+- **The serial-initialization trap**: a single thread initializes a large array, so all of its pages are allocated on that thread's node, and a parallel phase then reads it from every node. On a four-node machine, one memory controller serves the whole machine while three are idle. The remedy is to initialize the array in parallel with the partitioning the compute phase will use, which is application-level scheduling of *pages* rather than of threads.
 
 ## Placement Mechanisms
 
 **Thread affinity.** Threads can be pinned to nodes (`sched_setaffinity`, `numactl --cpunodebind`), or the scheduler's NUMA domains can place them softly. Pinning makes placement predictable, at the risk of the load imbalance to which any affinity policy is exposed.
 
-**Page placement policy.** The [kernel's NUMA memory policies](https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html) are `default` (first-touch/local), `bind` (restrict to nodes, fail otherwise), `preferred` (try one node, fall back), and `interleave` (round-robin pages across nodes). Interleaving gives up best-case locality in exchange for a uniform average cost, since every access averages over the topology. It outperforms local placement for shared structures accessed evenly from every node (page caches, large hash tables), because it spreads load that would otherwise concentrate on one memory controller.
+**Page placement policy.** The main [NUMA memory policies](https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html) are `default` (fall back to the system default, which is local allocation, i.e. first touch), `bind` (allocate only from the given nodes), `preferred` (try one node, then fall back to the nearest others), and `interleave` (round-robin pages across nodes). Interleaving gives up best-case locality in exchange for a uniform average cost, since every access averages over the topology. It suits shared structures accessed evenly from every node (page caches, large hash tables), because it spreads load that would otherwise concentrate on one memory controller. Linux applies it to itself for this reason: the system default policy interleaves during boot so that boot-time allocations do not all land on the boot node, and large boot-time hash tables are spread across nodes ([`hashdist`](https://docs.kernel.org/admin-guide/kernel-parameters.html), on by default for 64-bit NUMA).
 
-**Page migration.** Data can be moved to the compute, either explicitly (`migrate_pages`, `move_pages`) or automatically. Linux's **AutoNUMA** balancing periodically unmaps pages and uses the resulting minor faults as a sampling probe. A page that repeatedly faults from a remote node is migrated toward the accessing node, or the task is migrated toward its pages; the kernel considers both. The probing and copying are overhead incurred on a prediction of future access patterns. For workloads whose access patterns shift faster than the sampling converges, the prediction fails, and for this reason databases and JVMs commonly disable AutoNUMA and place memory explicitly.
+**Page migration.** Data can be moved to the compute, either explicitly (`migrate_pages`, `move_pages`) or automatically. Linux's [automatic NUMA balancing](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing) (`kernel.numa_balancing`) periodically unmaps a window of each task's address space, 256 MB by default, and uses the resulting hinting faults as samples of which node accesses each page. Once a task has been scanned a few times, a page migrates toward the faulting node only after two consecutive samples come from that node, a [two-stage filter](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1968) that discards one-off accesses; the kernel can instead move the task toward its pages, and considers both. The default target is one full pass over a task every 1 to 60 s, but scanning is capped at 2,560 MB/s ([`task_scan_min`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1510)), so one pass over a task with a 64 GB resident set takes at least 65,536 MB / 2,560 MB/s = 25.6 s. Access patterns that shift faster than this are never followed, and the probing remains as overhead; the kernel documentation advises disabling the feature for workloads already bound to nodes.
 
-**Replication.** Read-mostly data can be replicated on every node (per-node copies of lookup tables, text segments). The kernel replicates its own read-only data in this way, and applications do so with per-node caches, at a cost in memory.
+**Replication.** Read-mostly data can be replicated on every node (per-node copies of lookup tables, per-node caches), so every read is local, at a cost in memory and in writes that must update every copy. Mainline Linux does not replicate user pages, so applications do this themselves.
 
 ## Locality vs. Fairness vs. Utilization
 
-Placement policy is shaped by three tensions:
+Placement policy is shaped by three tensions.
 
-- **Locality vs. utilization**: leaving a core idle on node 1 instead of migrating a node-0 thread to it preserves locality and leaves capacity unused; the break-even point depends on the thread's miss rate and working-set size. Linux encodes this reluctance in the structure of its scheduling domains: load balancing across NUMA domains runs less often and requires a larger imbalance than balancing within a socket. The rule is a static compromise in place of a per-thread calculation that would be too expensive to perform.
-- **Locality vs. fairness**: a fair scheduler in the [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|max-min sense]] equalizes CPU time, but equal CPU time at unequal memory distance yields unequal *progress*, since a thread running remotely completes less work per allocated cycle. Fairness in progress on NUMA would require accounting for cycles weighted by achieved IPC, which no mainstream scheduler attempts; in practice, schedulers keep placement stable enough that the distortion remains small.
-- **Packing vs. spreading**: threads bound by memory bandwidth perform better spread across nodes, where each uses its own controller (the scaling argument of the bandwidth benchmark), while threads that communicate heavily or share cache perform better packed onto one node, where coherence traffic stays on the package, as in the [[systems/operating-systems/benchmarks/false_sharing|false sharing benchmark]]. The two workloads require opposite placements, and a scheduler that cannot classify them must guess; gang-scheduled parallel jobs remove the guess by requesting a topology.
+**Locality vs. utilization.** Leaving a core idle on node 1 instead of migrating a node-0 thread to it preserves locality and leaves capacity unused. The break-even point depends on how memory-bound the thread is: if it spends a fraction $f$ of its local run time stalled on cache misses and a remote miss costs $r$ times a local one, each unit of work takes $1 + f(r-1)$ times as long remotely. With $f = 0.5$ and an assumed $r = 1.5$, the factor is 1.25, so the thread progresses at 80% of its local rate, which exceeds the 50% it would get sharing a node-0 core with one other thread; with $f = 0.1$ the remote penalty is 5%.
 
-Datacenter schedulers face the same structure one level up, in the tradeoff between [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|placement quality and queue fairness]], with rack locality in place of socket locality. NUMA is the smallest instance of a general property: once data has a location, scheduling compute also schedules data movement.
+Linux does not compute this per thread; its scheduling domains encode a general reluctance instead. A domain's balancing interval starts at its CPU count in milliseconds, so the domains that span nodes are balanced least often. While the destination node is lightly loaded, the balancer leaves a small imbalance between nodes in place, so that a pair of communicating tasks stays on one node ([`adjust_numa_imbalance`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1408)). The comment beside the idle-CPU case in `migrate_degrades_locality` states the policy: "Leaving a core idle is often worse than degrading locality."
+
+**Locality vs. fairness.** A fair scheduler in the [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|max-min sense]] equalizes CPU time, but equal CPU time at unequal memory distance yields unequal *progress*, since a thread running remotely completes less work per allocated cycle. Fairness in progress would require weighting CPU time by achieved IPC; Linux's fair class accounts CPU time only, so the distortion lasts as long as the placement does.
+
+**Packing vs. spreading.** Threads bound by memory bandwidth perform better spread across nodes, where each uses its own controller (the scaling argument of the bandwidth benchmark), while threads that communicate heavily or share cache perform better packed onto one node, where coherence traffic stays on the package, as in the [[systems/operating-systems/benchmarks/false_sharing|false sharing benchmark]]. The two workloads require opposite placements, and a scheduler that cannot classify them must guess; gang-scheduled parallel jobs remove the guess by requesting a topology.
+
+Datacenter schedulers face the same structure one level up, in the tradeoff between [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|placement quality and queue fairness]], with rack locality in place of socket locality.
 
 ## Diagnosing Placement Problems
 
-A NUMA problem typically appears as high memory latency with unremarkable CPU metrics: the machine is busy, IPC is low, and no resource is saturated except the interconnect, which is not visible unless measured. Several tools measure placement directly. `numastat` reports per-node hit/miss/foreign counters, so a rising `numa_miss` count under load indicates remote traffic; hardware counters (`perf stat -e node-loads,node-load-misses`, or the offcore-response events) attribute remote accesses to code; and `numactl --hardware` shows the topology and per-node free memory (a full node forces remote allocations regardless of policy). The simplest experiment is to run the workload under `numactl --cpunodebind=0 --membind=0` and compare it with an unpinned run. If pinning to a single node, at *lower* nominal parallelism, outperforms the unpinned configuration, the balancer's placement is costing more than the extra cores provide, and explicit placement will improve throughput.
+A NUMA problem typically appears as low IPC on a busy machine with no visibly saturated resource, because the saturated one is the interconnect. `numactl --hardware` shows the topology, node distances and per-node free memory; a full node forces remote allocations regardless of policy. `/proc/<pid>/numa_maps` (or `numastat -p <pid>`) shows how many of a process's pages sit on each node. The per-node counters in [`numastat`](https://docs.kernel.org/admin-guide/numastat.html) count *allocations*, not accesses: `numa_miss` and `numa_foreign` rise when allocations fall back from the preferred node, typically because it is full, and `other_node` counts pages allocated on a node for a CPU on another node. Remote *accesses* are measured with hardware counters (`perf stat -e node-loads,node-load-misses`, or the offcore-response events). The simplest experiment is to run the workload under `numactl --cpunodebind=0 --membind=0` and compare it with an unpinned run. If pinning to a single node, at *lower* nominal parallelism, outperforms the unpinned configuration, the balancer's placement is costing more than the extra cores provide, and explicit placement will improve throughput.
 
 ## Related Notes
 
@@ -94,5 +109,8 @@ A NUMA problem typically appears as high memory latency with unremarkable CPU me
 
 - [Lameter (2013), NUMA (Non-Uniform Memory Access): An Overview, ACM Queue 11(7)](https://queue.acm.org/detail.cfm?id=2513149)
 - [Linux kernel docs, NUMA Memory Policy](https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html)
-- [Drepper (2007), What Every Programmer Should Know About Memory](https://www.akkadia.org/drepper/cpumemory.pdf)
+- [Linux kernel docs, sysctl `numa_balancing`](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing)
+- [Linux kernel docs, NUMA policy hit/miss statistics](https://docs.kernel.org/admin-guide/numastat.html)
+- [Linux v6.18, `kernel/sched/fair.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c)
+- [Drepper (2007), What Every Programmer Should Know About Memory](https://www.akkadia.org/drepper/cpumemory.pdf), section 5
 - [LWN, Memory part 4: NUMA support](https://lwn.net/Articles/254445/)
