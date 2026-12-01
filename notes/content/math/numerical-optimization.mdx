@@ -1,0 +1,227 @@
+---
+title: Numerical Optimization for Machine Learning
+category: Mathematics
+tags:
+  - optimization
+  - gradient descent
+  - line search
+  - momentum
+  - newton's method
+  - bfgs
+  - sgd
+  - adam
+  - learning-rate schedules
+date: 2026-08-01
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: Gradient descent and conditioning, line search, momentum, Newton and quasi-Newton methods, SGD and Adam, separating theorems from heuristics.
+sources:
+  - title: Nesterov (2004), Introductory Lectures on Convex Optimization, chapter 2
+    url: https://doi.org/10.1007/978-1-4419-8853-9
+    type: book
+  - title: Nocedal and Wright (2006), Numerical Optimization, 2nd ed.
+    url: https://doi.org/10.1007/978-0-387-40065-5
+    type: book
+  - title: Boyd and Vandenberghe (2004), Convex Optimization, chapter 9
+    url: https://web.stanford.edu/~boyd/cvxbook/
+    type: book
+  - title: Goodfellow, Bengio, and Courville, Deep Learning, chapter 8
+    url: https://www.deeplearningbook.org/contents/optimization.html
+    type: book
+  - title: Bottou, Curtis, and Nocedal (2018), Optimization Methods for Large-Scale Machine Learning
+    url: https://arxiv.org/abs/1606.04838
+    type: paper
+  - title: Kingma and Ba (2015), Adam - A Method for Stochastic Optimization
+    url: https://arxiv.org/abs/1412.6980
+    type: paper
+  - title: Loshchilov and Hutter (2019), Decoupled Weight Decay Regularization
+    url: https://arxiv.org/abs/1711.05101
+    type: paper
+---
+
+Numerical optimization finds a minimizer $\theta^\star$ of an objective $J(\theta)$ by iteration: each step uses local information about $J$ (its value, gradient, sometimes curvature) to choose the next point. In machine learning, $J$ is a training loss and $\theta$ holds the model's weights.
+
+Convergence guarantees are theorems for restricted function classes, mostly convex ones; much of practice, especially Adam and learning-rate schedules, is heuristic. Gradients are derived in [[math/matrix-calculus|Matrix Calculus for Machine Learning]] and convexity in [[math/convexity-lagrangians-kkt|Convexity, Lagrangians, and KKT]].
+
+## Gradient descent and conditioning
+
+### The update
+
+The gradient $\nabla J(\theta)$ points in the direction in which $J$ increases fastest. Gradient descent steps the other way:
+
+$$
+\theta_{t+1} = \theta_t - \alpha \nabla J(\theta_t).
+$$
+
+The scalar $\alpha > 0$ is the step size, or learning rate.
+
+The figure runs gradient descent on logistic regression predicting whether a breast tumour is benign from two measured features. The path runs from $w = 0$ (the circle) toward the minimum (the cross); the right panel plots the optimality gap $f(w_k) - f^\star$ per step.
+
+<OptimizerPaths preset="scaled" />
+
+At the default step $\alpha = 1/L$ (defined next) gradient descent needs 144 steps, and at $4/L$ it needs 10. At $10/L$ the iterates settle into a two-step cycle around the minimum and the gap stops falling.
+
+### How large a step: smoothness
+
+A function is $L$-smooth if its gradient changes by at most $L$ per unit of distance. For a twice-differentiable $J$, every eigenvalue of the Hessian (the matrix of second derivatives) is then at most $L$: $L$ is the largest curvature anywhere. On the parabola $J(x) = \frac{L}{2}x^2$, a step multiplies $x$ by $1 - \alpha L$:
+
+| $\alpha$ | factor $1 - \alpha L$ | behavior |
+|---|---|---|
+| $0.5/L$ | $0.5$ | halves the error each step |
+| $1/L$ | $0$ | lands on the minimum |
+| $1.5/L$ | $-0.5$ | overshoots, but shrinks |
+| $2/L$ | $-1$ | oscillates forever |
+| $2.5/L$ | $-1.5$ | diverges |
+
+### The condition number
+
+A function is $\mu$-strongly convex if its curvature is at least $\mu > 0$ in every direction. The condition number is the ratio of largest to smallest curvature, $\kappa = L / \mu \ge 1$.
+
+Gradient descent uses one step size, small enough for the most curved direction, so the least curved direction moves only a fraction $1/\kappa$ of the way to its minimum per step. A large $\kappa$ is a long, narrow valley: gradient descent bounces between the walls while creeping along the floor.
+
+**Worked example.** Take $J(\theta) = \frac{1}{2}(\theta_1^2 + 100\,\theta_2^2)$, so $\kappa = 100$. With $\alpha = 1/L = 0.01$, the steep coordinate $\theta_2$ reaches zero in one step, but $\theta_1$ shrinks by only $0.99$ per step. Reducing the error by $10^6$ takes 1,341 steps.
+
+The best fixed step, $\alpha = 2/(\mu + L)$, shrinks both directions by the same factor and guarantees
+
+$$
+\lVert \theta_t - \theta^\star \rVert \le \left(\frac{\kappa - 1}{\kappa + 1}\right)^{t} \lVert \theta_0 - \theta^\star \rVert
+$$
+
+for every $L$-smooth, $\mu$-strongly convex function ([Nesterov 2004, Theorem 2.1.15](https://doi.org/10.1007/978-1-4419-8853-9)). In the example the factor is $99/101$, and the $10^6$ reduction takes 691 steps. The step count grows in proportion to $\kappa$.
+
+> [!note]- Rates for each function class
+> After $k$ gradient evaluations from $x_0$ ([Nesterov 2004, §2.1 and §2.2](https://doi.org/10.1007/978-1-4419-8853-9)):
+>
+> | Class | Gradient descent | Nesterov | Any first-order method |
+> |---|---|---|---|
+> | convex, $L$-smooth | $O(L\lVert x_0 - x^\star\rVert^2 / k)$ | $O(L\lVert x_0 - x^\star\rVert^2 / k^2)$ | $\Omega(L\lVert x_0 - x^\star\rVert^2 / k^2)$ |
+> | $\mu$-strongly convex | factor $1 - 1/\kappa$ per step | factor $1 - 1/\sqrt{\kappa}$ | about $\left(\frac{\sqrt\kappa - 1}{\sqrt\kappa + 1}\right)^2$ |
+>
+> A first-order method is one whose iterates stay in the span of the gradients seen so far. The lower bounds come from a quadratic built so that each new gradient reveals one more coordinate. Nesterov's method matches them up to a constant, so to reach accuracy $\varepsilon$ gradient descent needs $O(\kappa \log(1/\varepsilon))$ steps and the best first-order method $O(\sqrt{\kappa}\log(1/\varepsilon))$.
+
+### Feature scaling changes the condition number
+
+For a linear model the Hessian is built from the data (for least squares it is $X^TX/n$), so feature scales enter $\kappa$ directly. Standardizing each feature (subtracting its mean, dividing by its standard deviation) removes them without changing the model's predictions.
+
+On scikit-learn's diabetes data (least squares, 10 features), standardizing cut $\kappa$ from $5.2 \times 10^7$ to 470. Gradient descent then reduced the gap by $10^{10}$ in 2,395 steps. On raw features it removed 11% of the gap in 200,000 steps.
+
+The second copy of the figure leaves mean area and mean texture in their original units (standard deviations 352 and 4.3). The condition number at the minimum rises from 7.3 to about 1,080, and gradient descent no longer reaches the tolerance in 20,000 steps. Click Newton or Adam: Newton takes the same 5 steps in both versions, and Adam about 100.
+
+<OptimizerPaths preset="unscaled" />
+
+## Line search
+
+The step $1/L$ is set by the largest curvature anywhere, often far above the curvature near the minimum. A line search instead picks $\alpha$ at every step. Backtracking tries a large step and halves it until the Armijo condition holds, for a direction $p$ (here $-\nabla J$):
+
+$$
+J(\theta + \alpha p) \le J(\theta) + c_1\,\alpha\,\nabla J(\theta)^T p, \qquad 0 < c_1 < 1.
+$$
+
+The step must land below a line with a fraction $c_1$ of the initial slope, typically $10^{-4}$ ([Nocedal and Wright, §3.1](https://doi.org/10.1007/978-0-387-40065-5)). On standardized logistic regression with the breast cancer data, where $L = 3.3$ but the curvature at the minimum is at most $0.14$, the fixed step needed 16,129 iterations to reach $f - f^\star \le 10^{-8}$ and backtracking 277.
+
+## Momentum
+
+### Heavy ball
+
+In a narrow valley, gradient steps mostly point across the valley and cancel, while the small component along the floor repeats. Polyak's heavy-ball method ([1964](https://doi.org/10.1016/0041-5553(64)90137-5)) adds a velocity $v$ that accumulates past steps:
+
+$$
+v_{t+1} = \beta v_t - \alpha \nabla J(\theta_t), \qquad \theta_{t+1} = \theta_t + v_{t+1}.
+$$
+
+With $\beta \in [0, 1)$, a component that repeats is amplified by $1/(1 - \beta)$, a factor of 10 at $\beta = 0.9$, and one that changes sign every step cancels.
+
+On a quadratic the best parameters are $\alpha = 4/(\sqrt{L} + \sqrt{\mu})^2$ and $\beta = \left((\sqrt{\kappa}-1)/(\sqrt{\kappa}+1)\right)^2$. The error then shrinks by about $(\sqrt\kappa - 1)/(\sqrt\kappa + 1)$ per step, so the step count grows with $\sqrt{\kappa}$ instead of $\kappa$. In the worked example the $10^6$ reduction takes 93 steps instead of 691.
+
+This guarantee is for quadratics only. [Lessard, Recht, and Packard (2016)](https://arxiv.org/abs/1408.3595) construct a strongly convex function with $\kappa = 25$ on which heavy ball, tuned this way, does not converge.
+
+### Nesterov's accelerated gradient
+
+Nesterov's method evaluates the gradient where the velocity is about to carry the iterate, in the form used by [Sutskever et al. (2013)](https://proceedings.mlr.press/v28/sutskever13.html):
+
+$$
+v_{t+1} = \beta v_t - \alpha \nabla J(\theta_t + \beta v_t), \qquad \theta_{t+1} = \theta_t + v_{t+1}.
+$$
+
+When the velocity is about to overshoot, the look-ahead gradient already points back, so the correction comes a step earlier. Unlike heavy ball, it is accelerated on every smooth convex function, matching the lower bounds in the rates callout ([Nesterov 2004, §2.2](https://doi.org/10.1007/978-1-4419-8853-9)). Sutskever et al. showed that with it and careful initialization, SGD trains deep and recurrent networks to levels previously reached only with Hessian-free optimization.
+
+## Newton and quasi-Newton methods
+
+Newton's method minimizes the second-order Taylor expansion of $J$ at each step:
+
+$$
+\theta_{t+1} = \theta_t - \left[\nabla^2 J(\theta_t)\right]^{-1} \nabla J(\theta_t).
+$$
+
+On a quadratic one step suffices. Near a minimum with a positive definite Hessian, the number of correct digits about doubles per iteration ([Nocedal and Wright, Theorem 3.5](https://doi.org/10.1007/978-0-387-40065-5)); farther away, a line search keeps the step from overshooting.
+
+It is affine invariant: rescaling or rotating the parameters transforms its iterates the same way ([Boyd and Vandenberghe, §9.5](https://web.stanford.edu/~boyd/cvxbook/)). On the breast cancer data it took 8 iterations on raw and on standardized features. Its cost is the Hessian, $O(d^3)$ to solve with $d$ parameters, which rules it out for millions of weights.
+
+Quasi-Newton methods such as BFGS build an inverse-Hessian approximation from successive gradients and converge superlinearly near the minimum ([Nocedal and Wright, §6.4](https://doi.org/10.1007/978-0-387-40065-5)). L-BFGS ([Liu and Nocedal 1989](https://doi.org/10.1007/BF01589116)) keeps only the last few gradient differences and is scikit-learn's default solver for logistic regression.
+
+## Stochastic gradients
+
+A training loss averages over $n$ examples, so its exact gradient costs a pass over the data. Stochastic gradient descent (SGD) averages over a random minibatch of $B$ examples. The estimate is unbiased with variance falling as $1/B$, so doubling $B$ doubles the work but cuts the noise only by $\sqrt{2}$ ([Deep Learning, §8.1.3](https://www.deeplearningbook.org/contents/optimization.html)).
+
+With a constant step, SGD does not converge: noise keeps the iterate in a region around the minimum whose size, for strongly convex objectives, is proportional to $\alpha$ ([Bottou, Curtis and Nocedal 2018, Theorem 4.6](https://arxiv.org/abs/1606.04838)). [Robbins and Monro (1951)](https://doi.org/10.1214/aoms/1177729586) showed that steps with
+
+$$
+\sum_t \alpha_t = \infty, \qquad \sum_t \alpha_t^2 < \infty
+$$
+
+reach the solution in mean square: the steps can travel any distance, but the accumulated noise stays finite. In practice the step is seldom annealed to zero; schedules such as step decay and cosine are heuristics.
+
+On standardized logistic regression with $B = 32$, SGD reached $f - f^\star \le 10^{-3}$ in 73 to 74 epochs, each costing one full gradient; full-batch gradient descent needed 1,309 steps. Full-batch methods win only at high accuracy, which training rarely needs.
+
+## Adam and decoupled weight decay
+
+### Adam
+
+[Adam](https://arxiv.org/abs/1412.6980) keeps moving averages of the gradient and of its elementwise square, corrects their bias toward zero at the start, and divides each coordinate's step by the root of its average squared gradient:
+
+$$
+\begin{aligned}
+m_t &= \beta_1 m_{t-1} + (1-\beta_1) g_t, \qquad & \hat{m}_t &= m_t / (1 - \beta_1^t), \\
+v_t &= \beta_2 v_{t-1} + (1-\beta_2) g_t^2, & \hat{v}_t &= v_t / (1 - \beta_2^t), \\
+\theta_{t+1} &= \theta_t - \alpha\, \hat{m}_t / (\sqrt{\hat{v}_t} + \epsilon). &&
+\end{aligned}
+$$
+
+The defaults are $\alpha = 0.001$, $\beta_1 = 0.9$, $\beta_2 = 0.999$, $\epsilon = 10^{-8}$. The first average is momentum. The division leaves a coordinate's update unchanged when its gradient is scaled, so Adam tolerates learning rates at which SGD diverges and partly compensates for badly scaled features.
+
+Adam is not guaranteed to converge even on convex problems ([Reddi, Kale and Kumar 2018](https://arxiv.org/abs/1904.09237)); its wide use rests on training results.
+
+Warmup, raising $\alpha$ gradually over the first few thousand steps, is common with Adam. One explanation, with experimental support, is that early $\hat v$ comes from few gradients and badly scales the first steps ([Liu et al. 2020](https://arxiv.org/abs/1908.03265)).
+
+### AdamW
+
+In plain SGD, an L2 penalty $\frac{\lambda}{2}\lVert\theta\rVert^2$ and shrinking the weights by $1 - \alpha\lambda$ each step (weight decay) are the same. In Adam the penalty's gradient $\lambda\theta$ passes through the division by $\sqrt{\hat v}$, so weights with large past gradients are decayed less.
+
+[Loshchilov and Hutter (2019)](https://arxiv.org/abs/1711.05101) decouple the two. AdamW subtracts $\eta_t \lambda \theta_t$ outside the adaptive scaling, where $\eta_t$ is the schedule multiplier. Their evidence is empirical: on image classification, AdamW lets Adam compete with SGD with momentum in generalization, and it is now common for transformers. PyTorch's `Adam(weight_decay=...)` is the coupled version.
+
+> [!abstract] What is proved and what is practiced
+>
+> | Method | Guarantee | Status |
+> |---|---|---|
+> | Gradient descent | $O(\kappa \log(1/\varepsilon))$ steps, smooth strongly convex | theorem |
+> | Heavy ball | $O(\sqrt{\kappa}\log(1/\varepsilon))$ on quadratics only | theorem; counterexample otherwise |
+> | Nesterov | $O(\sqrt{\kappa}\log(1/\varepsilon))$, smooth strongly convex; optimal | theorem |
+> | Newton, BFGS | quadratic, superlinear near the minimum | theorem |
+> | SGD | converges with Robbins-Monro steps | theorem |
+> | Adam, AdamW, schedules | train deep networks well when tuned | heuristic |
+>
+> The theorems are for convex objectives; their transfer to deep networks is an empirical matter. For high-dimensional nonconvex losses, most critical points are saddle points rather than poor local minima ([Dauphin et al. 2014](https://arxiv.org/abs/1406.2572)), an argument from experiments, not a theorem. That small-batch noise improves generalization is likewise an empirical claim.
+
+> [!note]- How this was measured
+> [`optim_experiments.py`](optimizer-experiments/optim_experiments.py) runs every method on two datasets bundled with scikit-learn: least squares on `load_diabetes` and L2-penalized logistic regression ($\lambda = 10^{-3}$) on `load_breast_cancer`, on raw and on standardized features, each to a fixed tolerance with a cap of 200,000 iterations. Output is in [`results.json`](optimizer-experiments/results.json); the figure's reference values come from [`fig_reference.py`](optimizer-experiments/fig_reference.py). Stochastic runs use minibatches of 32 and seeds 0 to 4. Machine: a shared 4-vCPU cloud VM, not the author's own; single-threaded OpenBLAS, Python 3.13, NumPy 2.5.5, SciPy 1.18.1.
+
+## Related notes
+
+- [[math/matrix-calculus|Matrix Calculus for Machine Learning]]
+- [[math/convexity-lagrangians-kkt|Convexity, Lagrangians, and KKT Conditions]]
+- [[math/linear-algebra/orthogonality-projections-least-squares|Orthogonality, Projections, and Least Squares]]
+- [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]]
+- [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]
