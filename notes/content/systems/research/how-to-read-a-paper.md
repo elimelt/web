@@ -40,9 +40,6 @@ flowchart TD
     P2 --> D2{Can you summarize it, with evidence, to someone else?}
     D2 -->|not yet| RE[Set it aside, read background first, or go on]
     D2 -->|yes, and full understanding is needed| P3[Third pass, about 1 to 5 hours, virtually re-implement the paper]
-    style P1 fill:#e3f2fd,stroke:#1565c0
-    style P2 fill:#e3f2fd,stroke:#1565c0
-    style P3 fill:#e8f5e9,stroke:#2e7d32
 ```
 
 ### First pass
