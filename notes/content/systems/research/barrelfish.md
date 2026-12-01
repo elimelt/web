@@ -69,9 +69,6 @@ flowchart LR
     OS1 <-->|messages| OS2
     OS2 <-->|messages| OS3
     OS1 <-->|messages| OS3
-    style R1 fill:#e8f5e9,stroke:#2e7d32
-    style R2 fill:#e8f5e9,stroke:#2e7d32
-    style R3 fill:#e8f5e9,stroke:#2e7d32
 ```
 
 On each core, Barrelfish runs a privileged CPU driver and a user-mode monitor. The CPU driver is single-threaded, event-driven and nonpreemptable; it enforces protection and time-slices the processes on its core. The monitor runs the agreement protocols that keep replicated state, such as memory allocation tables and address-space mappings, consistent across cores.
