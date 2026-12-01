@@ -155,20 +155,16 @@ The CPU does not touch the data, so the transfer rate is limited by storage thro
 
 ```mermaid
 flowchart LR
-    subgraph RW[read plus write: two CPU copies]
+    subgraph RW[read + write]
         D1[Disk] -->|DMA| K1[Kernel buffer]
         K1 -->|CPU copy| U1[User buffer]
         U1 -->|CPU copy| S1[Socket buffer]
         S1 -->|DMA| N1[NIC]
     end
-    subgraph SF[sendfile: zero CPU copies]
+    subgraph SF[sendfile]
         D2[Disk] -->|DMA| K2[Kernel buffer]
         K2 -->|DMA| N2[NIC]
     end
-    style U1 fill:#f9d0d0,stroke:#c00,color:#000
-    style S1 fill:#f9d0d0,stroke:#c00,color:#000
-    style K2 fill:#e8f5e9,color:#000
-    style N2 fill:#e8f5e9,color:#000
 ```
 
 ## Implementations
