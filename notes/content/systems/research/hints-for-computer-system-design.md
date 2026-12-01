@@ -10,19 +10,22 @@ tags:
   - paper
   - caching
 date: 2025-01-06
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Notes on Lampson's hints paper plus lecture discussion, with a worked treatment of his caching formulation and the interface, implementation, efficiency, and reliability hints.
+description: Notes on Lampson's 1983 hints paper with lecture discussion, covering his formulation of caching and hints and the main design slogans.
 sources:
   - title: Hints for Computer System Design (SOSP 1983)
     url: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/acrobat-17.pdf
     type: paper
+  - title: Hints and Principles for Computer System Design (2020)
+    url: https://www.microsoft.com/en-us/research/publication/hints-and-principles-for-computer-system-design-3/
+    type: paper
 ---
 
-[Hints for Computer System Design](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/acrobat-17.pdf) (Butler Lampson, SOSP 1983) is a collection of heuristics for the design of computer systems, concerning interfaces, implementation, efficiency and reliability. My reading of the paper is combined with lecture discussion of it. Caching is treated in the most depth, because Lampson's formulation generalizes beyond memory hierarchies.
+[Hints for Computer System Design](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/acrobat-17.pdf) (Butler Lampson, SOSP 1983) is a collection of heuristics for designing computer systems, each summarized by a slogan and illustrated with examples from systems such as the Alto. The paper groups the slogans by goal: functionality, speed and fault tolerance. My reading is combined with lecture discussion. Caching gets the most depth, because Lampson's formulation generalizes beyond memory hierarchies.
 
 ## Citation
 
@@ -30,62 +33,72 @@ sources:
 
 ## Lampson's formulation of caching
 
-A cache stores $[f, x, f(x)]$ tuples, mapping a function and its argument to a memoized result.
+A cache stores $[f, x, f(x)]$ triples keyed on $f$ and $x$, so that $f(x)$ is looked up instead of recomputed.
 
-If $f$ is not a pure function, cached entries must be updated when the input changes. Lampson frames invalidation as finding an inexpensive update function $g$ such that
+When $f$ is not functional, meaning it can return different results for the same argument, a cached entry can go stale and must be invalidated or updated. Updating depends on an inexpensive function $g$ such that
 
 $$
 f(x + \Delta) = g(x, \Delta, f(x))
 $$
 
-For example, let $x$ be an `int[]`, let $\Delta$ be a write $(i, v)$, and let $f$ be `int sum(int[] x)`. Then $g(x, \Delta, f(x))$ is `f(x) + v - x[i]`. The sum is not recomputed from scratch; the cached value is updated.
+In Lampson's example, $x$ is an array, $f$ its sum, and $\Delta$ a write of $v$ at index $i$, so $g = f(x) - x[i] + v$. For $x = [3, 5, 9]$ with cached sum 17, writing 2 at index 1 gives $17 - 5 + 2 = 14$: two operations whatever the array length, against 999 additions to resum 1000 elements.
 
-Hardware caching fits the same shape with $[Fetch, \text{address}, \text{content of address}]$ tuples, and virtual memory with $[Page, \text{address}, \text{content of address}]$ tuples. More complex applications also exist. Real-time systems often cache the state of a system under small event-driven changes, and the goal is to invalidate as few entries as possible per event. Caches should ideally have adaptive sizes.
+Hardware caches store $[\text{Fetch}, \text{address}, \text{contents}]$ triples. Fetch is not functional, since a Store changes its result, so stores must update or invalidate entries.
+
+Interactive systems should organize the cache so that a small change invalidates few entries: the Bravo editor caches each displayed line, and an edit invalidates only the lines it overlaps. A cache too small for its active entries thrashes, so its size should adapt to the hit rate.
+
+### Hints
+
+A hint, like a cache entry, saves a computed result, but it may be wrong, so it must be checked against the truth before any unrecoverable action. In the Alto file system, each sector's label is the truth; directory entries and page maps are hints, checked when used and rebuilt by scanning the disk if wrong. [[systems/networks/2-direct-links/multiple-access|Ethernet]] treats an idle carrier as a hint that the channel is free, and a collision shows the hint was wrong.
 
 ## Difficulty of system design
 
-The external interface is not well defined. Requirements are unclear, and the components a system is built against are often poorly designed themselves. The measure of success is also unclear, since there are many ways to interact with a system, and many production systems ship with bugs.
+Compared with an algorithm, a system's requirements are less precise and change more, it has many internal interfaces, and its measure of success is unclear. The lecture added that the components a system builds on are often poorly designed themselves.
 
 ## Interface design
 
-An interface should be simple, complete and efficient at the same time, and these requirements conflict. Designing one resembles language design, since an interface exposes abstractions and operations on which clients build.
+An interface should be simple, complete and admit a small, fast implementation, and these requirements conflict. The hints I found most useful are the following.
 
-The hints I found most useful are the following.
-
-- Do one thing at a time and do it well. Don't over-promise.
-- Get it right, but beware the dangers of abstractions, especially their performance cost.
-- Make it fast rather than general and complete. Small scope keeps a component easy to optimize and easy to compose with other systems.
-- Procedure arguments keep an interface general but extendable. C function pointers and C++ callables are common instances. `LD_PRELOAD` is another, which overrides a call with a wrapper that adds functionality and then calls the original.
-- Leave it to the client. Unix pipes follow this hint, and the [[systems/research/exokernel|Exokernel]] applies it as far as possible.
-- Keep interfaces stable. The frequent interface changes in LLVM are a counterexample.
-- Keep a place to stand. Virtualization is the canonical example.
+- **Do one thing at a time, and do it well.** Don't promise more than the implementation can deliver. Costs compound: six layers each 50% slower than reasonable make the top $1.5^6 \approx 11$ times too slow.
+- **Get it right.** Abstraction can hide cost: one commercial `FindNamedField` ran in $O(n^2)$ time by looping over an $O(n)$ `FindIthField`.
+- **Make it fast, rather than general or powerful.** Slow, powerful operations charge every client for power few use; RISC machines outran the VAX on the same hardware.
+- **Use procedure arguments**, such as a filter procedure instead of a pattern language. Lampson's Spy, which checked untrusted patches before installing them in the supervisor, anticipates the Linux eBPF verifier.
+- **Leave it to the client**, when passing control back and forth is inexpensive. Unix pipelines follow this hint, and the [[systems/research/exokernel|Exokernel]] applies it as far as possible.
+- **Keep basic interfaces stable.** LLVM, whose C++ API changes between releases, is a counterexample.
+- **Keep a place to stand** when an interface must change, such as a compatibility package or virtual machine that runs old software on a new system.
 
 ## Implementation
 
-Plan to throw one away; a prototype is a means of learning and should be expected to be discarded. Keep secrets, that is, hide implementation details from clients, with the qualification that secrecy can conflict with performance optimizations.
+Plan to throw one away; a first implementation of anything new is for learning. Keep secrets of the implementation, though each hidden assumption is one a client cannot exploit for performance.
 
-Handle normal and worst cases separately. Crashing a few processes may be acceptable if the system as a whole can recover. Processor caches and virtual memory paging both optimize for the common case that locality predicts.
+Handle normal and worst cases separately: the normal case must be fast, and the worst case must make progress. Lampson judges one crash a week a small price for 20% better performance. Caches and hints are special treatment for the normal case.
 
-## Efficiency
+## Speed
 
-Split resources. Allocating a fresh resource is faster than waiting for one to be freed, and dedicating specialized hardware to specialized tasks follows the same logic. FPGAs and GPUs running dedicated workloads, like Google's TPU or Microsoft Azure's FPGAs, are current instances. Static analysis helps find the rest.
+Split resources in a fixed way if in doubt, rather than sharing them. Dedicated resources are faster and more predictable, at the cost of more total capacity. Lampson's examples are registers and floating-point coprocessors; GPUs and Google's TPU are current instances.
+
+Safety first: avoid disaster rather than seek an optimum. Lampson's rule of thumb is to keep demand for any resource below two-thirds of capacity unless the load is well characterized.
 
 ## Reliability
 
-Log updates. A log enables recovery after a crash. Because it is append-only it is also inexpensive to write, and the same log can serve as a replication mechanism. Atomic transactions, in the ACID sense, build on that foundation.
+Error recovery must happen [[systems/research/end-to-end-arguments-in-sys-design|end to end]]; checks at lower levels only improve performance.
+
+Log updates. An append-only log is inexpensive to write, easy to keep valid across a crash, and easy to replicate. Replay requires each entry to be a deterministic update procedure with value arguments.
+
+Make actions atomic or restartable. An atomic action completes or has no effect. A restartable (idempotent) action can be partially repeated without changing the result: storing a value is restartable, incrementing a counter is not.
 
 ## Takeaways
 
-Successful systems tend to repeat a small set of themes, many of which Lampson names. A reader of such papers gains most by looking for what is applicable and disregarding irrelevant details. The hints also admit extension, for example along the axis of approximation versus precision, which Lampson leaves open.
+Successful systems repeat a small set of themes, many of which Lampson names. The lecture proposed approximation as a missing axis, and Lampson's 2020 revision, [Hints and Principles for Computer System Design](https://www.microsoft.com/en-us/research/publication/hints-and-principles-for-computer-system-design-3/), lists it among its main techniques.
 
 ## Further reading
 
-- [DPDK](https://github.com/DPDK/dpdk), kernel-bypass networking that follows the "leave it to the client" hint
-- MicroLog
+- [DPDK](https://github.com/DPDK/dpdk), kernel-bypass networking that leaves packet processing to the client
 
 ## Sources
 
 - [Hints for Computer System Design](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/acrobat-17.pdf)
+- [Hints and Principles for Computer System Design](https://www.microsoft.com/en-us/research/publication/hints-and-principles-for-computer-system-design-3/)
 
 ## Related notes
 
