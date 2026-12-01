@@ -51,7 +51,7 @@ Control transfers in both directions, hypercalls going down and events coming ba
 
 ```mermaid
 flowchart TD
-    subgraph GUESTS[Paravirtualized guests]
+    subgraph GUESTS[Guests]
         D0[Domain0, control software]
         G1[XenoLinux]
         G2[Another ported guest OS]
@@ -64,8 +64,6 @@ flowchart TD
     XEN -- events --> G1
     XEN -- events --> G2
     XEN --> HW
-    style GUESTS fill:#e8f5e9,stroke:#2e7d32
-    style XEN fill:#e3f2fd,stroke:#1565c0
 ```
 
 ## How the interface works
