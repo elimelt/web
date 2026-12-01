@@ -25,7 +25,9 @@ sources:
 Chapter 1 of [Designing Data-Intensive Applications](https://dataintensive.net/) by Martin Kleppmann defines reliability, scalability, and maintainability, the three properties of a data system on which the rest of the book relies, and describes how each is reasoned about.
 
 > [!abstract] Reliability, scalability, maintainability
-> **Reliability**: the system continues working correctly even when faults occur. **Scalability**: as the system grows in data volume, traffic, or complexity, there are reasonable ways of coping with the growth. **Maintainability**: engineers and operators can work on the system productively over time.
+> - **Reliability**: the system continues working correctly even when faults occur.
+> - **Scalability**: as the system grows in data volume, traffic, or complexity, there are reasonable ways of coping with the growth.
+> - **Maintainability**: engineers and operators can work on the system productively over time.
 
 ## Data intensive vs. compute intensive
 
