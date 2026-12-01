@@ -8,18 +8,24 @@ tags:
   - message passing
   - gcn
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The message-passing formulation of graph neural networks, the update equations of GCN and GAT, and the assumptions each makes about graph neighborhoods.
+description: The message-passing formulation of graph neural networks, the update equations of GCN and GAT, how each weights a neighborhood, and the limits of neighborhood averaging.
 sources:
   - title: Kipf and Welling (2016), Semi-Supervised Classification with Graph Convolutional Networks
     url: https://arxiv.org/abs/1609.02907
     type: paper
   - title: Velickovic et al. (2017), Graph Attention Networks
     url: https://arxiv.org/abs/1710.10903
+    type: paper
+  - title: Li, Han and Wu (2018), Deeper Insights into Graph Convolutional Networks
+    url: https://arxiv.org/abs/1801.07606
+    type: paper
+  - title: Alon and Yahav (2021), On the Bottleneck of Graph Neural Networks
+    url: https://arxiv.org/abs/2006.05205
     type: paper
   - title: LINQS Cora Dataset
     url: https://linqs-data.soe.ucsc.edu/public/lbc/cora.tgz
@@ -51,7 +57,7 @@ j \in \mathcal{N}(i)
 \right)
 $$
 
-Many named GNN architectures are concrete instantiations of `MSG`, `AGG`, and `UPDATE`.
+Here $e_{ij}$ holds optional edge features. Neighbors have no order, so AGG must be permutation-invariant: a sum, mean or maximum. Many named architectures, including the [message passing neural networks](https://arxiv.org/abs/1704.01212) this template comes from, are concrete choices of `MSG`, `AGG`, and `UPDATE`.
 
 ```mermaid
 flowchart TD
@@ -63,14 +69,20 @@ flowchart TD
     upd --> hnext["h_i, next layer"]
 ```
 
-One layer moves information one hop. Stacking $\ell$ layers gives each node a receptive field of its $\ell$-hop neighborhood, which is the graph analogue of stacking convolutions.
+Each layer moves information one hop, so $L$ layers give each node a receptive field of its $L$-hop neighborhood, the graph analogue of stacking [[ml/deep-learning/convolutional-neural-networks|convolutions]].
 
 > [!tip] GCN and GAT differ only in how AGG weighs neighbors
-> GCN fixes the weights from graph structure: neighbor $j$ contributes with weight $1/\sqrt{\tilde{d}_i \tilde{d}_j}$, determined entirely by degrees. GAT learns the weights: $\alpha_{ij}$ comes from an attention score over the node features themselves. Both fit the message-passing template; they differ in whether neighbor weights are determined by graph structure or by node content.
+> Both send the message $W h_j$, sum the messages with weights, and apply a nonlinearity. GCN fixes the weights from graph structure: neighbor $j$ of node $i$ contributes with weight $1/\sqrt{\tilde{d}_i \tilde{d}_j}$, determined entirely by degrees. GAT learns the weights: $\alpha_{ij}$ comes from an attention score over the node features themselves.
 
 ## GCN from Spectral Approximation
 
-Kipf and Welling motivate GCN as a localized first-order approximation to spectral graph convolutions. The resulting propagation rule is:
+Kipf and Welling motivate GCN as a localized first-order approximation to spectral graph convolutions, filters defined through the eigenvectors of the normalized Laplacian $I - D^{-1/2} A D^{-1/2}$ ($A$ is the adjacency matrix, $D$ the degree matrix). Truncating a Chebyshev expansion of the filter at first order, setting the largest Laplacian eigenvalue to 2, and tying the two coefficients leaves one parameter:
+
+$$
+g_\theta \star x \approx \theta \left(I + D^{-1/2} A D^{-1/2}\right) x .
+$$
+
+This operator has eigenvalues in $[0, 2]$, so repeating it across layers can cause numerical instability and exploding or vanishing gradients. The paper's **renormalization trick** replaces it with $\tilde{D}^{-1/2}\tilde{A}\tilde{D}^{-1/2}$, where $\tilde{A} = A + I$ adds self-loops and $\tilde{D}_{ii} = \sum_j \tilde{A}_{ij}$ is the corresponding degree matrix. With a weight matrix in place of $\theta$, the propagation rule is
 
 $$
 H^{(\ell+1)}
@@ -81,55 +93,51 @@ H^{(\ell)}W^{(\ell)}
 \right)
 $$
 
-where
-
-$$
-\tilde{A} = A + I
-$$
-
-adds self-loops and
-
-$$
-\tilde{D}_{ii} = \sum_j \tilde{A}_{ij}
-$$
-
-is the corresponding degree matrix.
-
-The paper explicitly introduces this as a **renormalization trick** to avoid numerical instability and exploding/vanishing gradients in deeper stacks.
-
 ## Interpretation of the GCN Layer
 
 The GCN update decomposes into three steps:
 
 1. add each node to its own neighborhood
-2. average or normalize neighbor information
-3. apply a learned linear map
+2. take a degree-weighted sum of the neighborhood's features
+3. apply a learned linear map, shared by all nodes
 
-The layer is simple, and after normalization it treats all neighbors symmetrically, which is an inductive bias.
+On the path graph $1 - 2 - 3$, the self-loop degrees are $\tilde{d} = (2, 3, 2)$ and
+
+$$
+\tilde{D}^{-1/2}\tilde{A}\tilde{D}^{-1/2}
+\approx
+\begin{pmatrix}
+0.50 & 0.41 & 0 \\
+0.41 & 0.33 & 0.41 \\
+0 & 0.41 & 0.50
+\end{pmatrix},
+$$
+
+with $0.41 \approx 1/\sqrt{2 \cdot 3}$. The rows sum to $0.91$, $1.15$ and $0.91$, so the layer is not an average; a weight shrinks with neighbor degree and never depends on features.
+
+```python
+import numpy as np
+
+def gcn_layer(A, H, W):
+    A_hat = A + np.eye(A.shape[0], dtype=A.dtype)
+    d_inv_sqrt = A_hat.sum(axis=1) ** -0.5
+    A_norm = d_inv_sqrt[:, None] * A_hat * d_inv_sqrt[None, :]
+    return np.maximum(0.0, A_norm @ H @ W)
+```
 
 ## Datasets and Setting
 
-The paper evaluates on citation-network benchmarks:
-
-- **Cora**
-- **Citeseer**
-- **Pubmed**
-
-and also on NELL. The problem is semi-supervised node classification with few labels.
-
-This setting contributed to the rapid adoption of GCN. The update rule is short and scalable, and it was effective on a widely used family of benchmarks.
+The paper evaluates semi-supervised node classification on the citation networks Cora, Citeseer and Pubmed (20 labels per class) and the knowledge graph NELL. On Cora a two-layer GCN reaches 81.5% test accuracy; a multilayer perceptron (MLP) that ignores edges reaches 55.1%.
 
 ## Executable Cora Experiment
 
-The companion notebook implements sparse graph convolution with PyTorch and uses the official LINQS Cora archive. It compares a feature-only MLP, a GCN over observed citations, and the same GCN after edge destinations are shuffled. Five initialization seeds measure run-to-run variation, and edge-label agreement and the rewired null indicate whether the graph contains structure that neighborhood aggregation can use.
+The companion notebook trains a sparse PyTorch GCN on the LINQS Cora archive beside a feature-only MLP and a GCN whose edge destinations are shuffled. On its own 20-per-class split, over five seeds (mean $\pm$ standard deviation), the GCN reached $77.3 \pm 0.8\%$ test accuracy and the MLP $54.3 \pm 2.8\%$. Shuffling cut the share of citations whose endpoints share a topic from 81.4% to 17.1%, and the GCN fell to $19.5 \pm 2.2\%$, below the MLP.
 
 [Run the Cora node-classification experiment](/ml/deep-learning/graph-neural-networks.ipynb)
 
 ## GAT
 
-Velickovic et al. replace fixed normalized averaging with learned attention over neighborhoods.
-
-The unnormalized attention score is
+Velickovic et al. replace the degree weights with learned [[ml/deep-learning/decoder-only-transformers#Scaled Dot-Product Self-Attention|attention]] over graph edges. The unnormalized score is
 
 $$
 e_{ij}
@@ -141,7 +149,7 @@ e_{ij}
 \right)
 $$
 
-which is normalized over the neighborhood,
+where $\|$ is concatenation, $\vec{a}$ is a learned vector, and the LeakyReLU has negative slope 0.2. Scores are normalized over the neighborhood,
 
 $$
 \alpha_{ij}
@@ -159,81 +167,26 @@ $$
 \sigma\left(
 \sum_{j \in \mathcal{N}_i}
 \alpha_{ij}W\vec{h}_j
-\right)
+\right).
 $$
 
-The paper uses **LeakyReLU** with negative slope **0.2** inside the attention mechanism.
+$\mathcal{N}_i$ includes $i$, like the GCN self-loop. To stabilize learning, GAT runs several independent attention heads, concatenating their outputs in hidden layers and averaging them at the output layer.
 
-## Multi-Head Attention on Graphs
-
-As in transformers, GAT uses multi-head attention to stabilize learning. The paper states that extending the mechanism to **multi-head attention** was beneficial.
-
-Head outputs are combined in one of two ways, depending on the stage of the network:
-
-- concatenation of head outputs in hidden layers
-- averaging of head outputs at the final layer
-
-## Properties and Evaluation of GAT
-
-GAT addresses a limitation of GCN. In GCN, every neighbor contributes through the same normalized operator. In GAT, the model can assign different weights to different neighbors without expensive global matrix operations or requiring a fixed spectral basis.
-
-The paper evaluates on:
-
-- **Cora**
-- **Citeseer**
-- **Pubmed**
-- **PPI**
-
-The PPI result evaluates the method in an inductive setting, in which the test graphs are unseen during training.
-
-## NumPy GCN Layer
-
-```python
-import numpy as np
-
-def gcn_layer(A, H, W):
-    A_hat = A + np.eye(A.shape[0], dtype=A.dtype)
-    D_hat = np.diag(np.sum(A_hat, axis=1))
-    D_inv_sqrt = np.linalg.inv(np.sqrt(D_hat))
-    A_norm = D_inv_sqrt @ A_hat @ D_inv_sqrt
-    return np.maximum(0.0, A_norm @ H @ W)
-```
-
-## PyTorch GCN Module
-
-```python
-import torch
-import torch.nn as nn
-
-class GCNLayer(nn.Module):
-    def __init__(self, d_in: int, d_out: int):
-        super().__init__()
-        self.proj = nn.Linear(d_in, d_out, bias=False)
-
-    def forward(self, A: torch.Tensor, H: torch.Tensor) -> torch.Tensor:
-        A_hat = A + torch.eye(A.size(0), device=A.device, dtype=A.dtype)
-        D = A_hat.sum(dim=1)
-        D_inv_sqrt = torch.diag(torch.rsqrt(D))
-        A_norm = D_inv_sqrt @ A_hat @ D_inv_sqrt
-        return torch.relu(A_norm @ self.proj(H))
-```
+The coefficients are computed per edge from features, so the layer needs no eigendecomposition or upfront access to the whole graph and applies to graphs unseen in training, as in the paper's protein-protein interaction benchmark. GAT reports $83.0 \pm 0.7\%$ on Cora against 81.5% for GCN.
 
 ## Common Failure Modes
 
-Known difficulties for GNNs include
-
-- oversmoothing
-- oversquashing
-- noisy neighborhoods
-- weak or missing node features
+- **Oversmoothing.** A GCN layer is a form of Laplacian smoothing ([Li, Han and Wu](https://arxiv.org/abs/1801.07606)), and many stacked layers make the representations within a connected component converge.
+- **Oversquashing.** The $L$-hop neighborhood can grow exponentially with $L$ but must fit in one fixed-size vector, which hinders tasks that depend on distant nodes ([Alon and Yahav](https://arxiv.org/abs/2006.05205)).
+- **Heterophily.** When neighbors tend to have different labels, aggregation blends classes; the shuffled graph is an extreme case.
+- **Weak node features.** Aggregation only redistributes the information the features carry.
 
 > [!warning] Depth and oversmoothing
-> Because each layer averages over neighborhoods, stacking many layers makes node representations converge toward one another, an effect called oversmoothing. For this reason the strong Cora baselines in the notebook are only two layers deep. Each additional layer extends the receptive field by one hop, and beyond the distance over which node labels are correlated, the additional neighbors contribute mostly noise.
+> The renormalized operator is similar to the row-stochastic matrix $\tilde{D}^{-1}\tilde{A}$, so its eigenvalues lie in $[-1, 1]$. On a connected component, the eigenvalue 1 has eigenvector $\sqrt{\tilde{d}}$, and the self-loops keep every other eigenvalue strictly inside $(-1, 1)$. Without weights and nonlinearities, repeated application therefore drives the row of node $i$ toward $\sqrt{\tilde{d}_i}$ times a vector shared by its whole connected component, so nodes become indistinguishable up to scale. On the path graph above, the limiting row of node 2 is $\sqrt{3/2} \approx 1.22$ times that of nodes 1 and 3.
+>
+> Kipf and Welling report (Appendix B) that on the citation datasets the best results come from 2- or 3-layer models, and that models deeper than 7 layers are difficult to train without residual connections. The notebook's GCN has two layers.
 
-GCN and GAT do not address all of these problems. They establish two designs for neighborhood aggregation:
-
-- fixed normalized neighborhood mixing
-- learned attention-weighted neighborhood mixing
+GCN and GAT do not address all of these problems. They establish two designs for neighborhood aggregation: fixed, degree-normalized mixing and learned, attention-weighted mixing.
 
 ## Related Notes
 
@@ -244,4 +197,6 @@ GCN and GAT do not address all of these problems. They establish two designs for
 
 - [Kipf and Welling (2016), Semi-Supervised Classification with Graph Convolutional Networks](https://arxiv.org/abs/1609.02907)
 - [Velickovic et al. (2017), Graph Attention Networks](https://arxiv.org/abs/1710.10903)
+- [Li, Han and Wu (2018), Deeper Insights into Graph Convolutional Networks](https://arxiv.org/abs/1801.07606)
+- [Alon and Yahav (2021), On the Bottleneck of Graph Neural Networks](https://arxiv.org/abs/2006.05205)
 - [LINQS Cora dataset](https://linqs-data.soe.ucsc.edu/public/lbc/cora.tgz)

@@ -8,7 +8,7 @@ tags:
   - glove
   - representation learning
 date: 2026-08-01
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -27,11 +27,20 @@ sources:
   - title: Bengio et al. (2003), A Neural Probabilistic Language Model
     url: https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf
     type: paper
+  - title: Levy and Goldberg (2014), Neural Word Embedding as Implicit Matrix Factorization
+    url: https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html
+    type: paper
+  - title: Arora et al. (2018), Linear Algebraic Structure of Word Senses, with Applications to Polysemy
+    url: https://aclanthology.org/Q18-1034/
+    type: paper
+  - title: Nissim et al. (2020), Fair Is Better than Sensational - Man Is to Doctor as Woman Is to Doctor
+    url: https://aclanthology.org/2020.cl-2.7
+    type: paper
 ---
 
 Word embeddings are dense, low-dimensional real-valued vectors that represent the words of a vocabulary and are learned so that words occurring in similar contexts have nearby vectors. Static embeddings assign one vector to each word type, and they are trained either by predicting context words (word2vec) or by fitting global co-occurrence statistics (GloVe).
 
-They occupy the position between sparse count representations such as [[ml/nlp/ppmi|PPMI]] and [[ml/nlp/reading/information-retrieval|tf-idf]], whose vectors are as long as the vocabulary, and the learned embedding matrices inside [[ml/deep-learning/decoder-only-transformers|decoder-only transformers]], whose upper layers make each token's representation depend on its context.
+They occupy the position between sparse count representations such as [[ml/nlp/ppmi|PPMI]] and [[ml/nlp/reading/information-retrieval|tf-idf]], whose vectors are as long as the vocabulary, and the learned embedding matrices inside [[ml/deep-learning/decoder-only-transformers|decoder-only transformers]], whose attention layers make each token's representation depend on its context.
 
 ## The distributional hypothesis
 
@@ -39,7 +48,7 @@ The distributional hypothesis states that words occurring in similar contexts te
 
 Sparse methods implement this directly. A co-occurrence matrix (optionally reweighted, as in [[ml/nlp/ppmi|PPMI]]) gives each word a vector as long as the vocabulary. These vectors are adequate for retrieval tasks but have two structural limitations. Their dimensionality equals the vocabulary size, and statistics are not shared between related contexts. A count model that observes "the cat sat" acquires no information about "the dog sat", since the two sets of counts occupy different columns.
 
-[Bengio et al. (2003)](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf) identified this as the curse of dimensionality for n-gram language models and proposed learning a shared real-valued vector for each word (about 60 dimensions in their experiments) jointly with a neural next-word predictor. A single observed sentence then raises the probability of the exponentially many similar sentences obtained by substituting semantically close words. Their neural language model achieved lower perplexity than modified Kneser-Ney trigram models on the Brown and AP News corpora, at a training cost of weeks on 40 CPUs. Later work retained from it the use of embeddings as the first layer of a network trained on a prediction task, more than the language model itself.
+[Bengio et al. (2003)](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf) identified this as the curse of dimensionality for n-gram language models and proposed learning a shared real-valued vector for each word (30 to 100 dimensions in their experiments) jointly with a neural next-word predictor. A single observed sentence then raises the probability of the exponentially many similar sentences obtained by substituting semantically close words. Their model reached test perplexity 24% below the best n-gram baseline on the Brown corpus and 8% below a modified Kneser-Ney 5-gram on AP News, where training took over three weeks on 40 CPUs. Later work retained from it the use of embeddings as the first layer of a network trained on a prediction task, more than the language model itself.
 
 ## word2vec: prediction as the training signal
 
@@ -52,17 +61,17 @@ $$
 \frac{1}{T}\sum_{t=1}^{T} \sum_{\substack{-c \le j \le c \\ j \ne 0}} \log p(w_{t+j} \mid w_t).
 $$
 
-Skip-gram tends to give better representations of rare words, and CBOW trains faster. In both, the computational bottleneck is the softmax over the vocabulary, $p(w_O \mid w_I) = \exp(v'^{\top}_{w_O} v_{w_I}) / \sum_w \exp(v'^{\top}_w v_{w_I})$, whose denominator requires $O(|V|)$ operations per update.
+On the same 783M-word training set, skip-gram reached much higher accuracy on semantic analogies (50.0% against 15.5% for CBOW) while CBOW trained in a third of the time ([Mikolov et al. 2013](https://arxiv.org/abs/1301.3781), Table 5). Each word $w$ has an input vector $v_w$ and an output vector $v'_w$. The exact softmax $p(w_O \mid w_I) = \exp(v'^{\top}_{w_O} v_{w_I}) / \sum_w \exp(v'^{\top}_w v_{w_I})$ requires $O(|V|)$ operations per update, so the first paper used a hierarchical softmax over a Huffman tree of the vocabulary, which costs $O(\log |V|)$; the authors report training on 1.6B words in under a day.
 
-[The follow-up paper](https://arxiv.org/abs/1310.4546) replaced it with **negative sampling**, which converts the multiclass prediction into binary discriminations between one observed (word, context) pair and $k$ sampled noise pairs:
+[The follow-up paper](https://arxiv.org/abs/1310.4546) introduced **negative sampling** as a simpler alternative to the hierarchical softmax. It converts the multiclass prediction into binary discriminations between one observed (word, context) pair and $k$ sampled noise pairs:
 
 $$
 \log \sigma(v'^{\top}_{w_O} v_{w_I}) + \sum_{i=1}^{k} \mathbb{E}_{w_i \sim P_n(w)} \left[ \log \sigma(-v'^{\top}_{w_i} v_{w_I}) \right],
 $$
 
-with noise distribution $P_n(w) \propto U(w)^{3/4}$ (the 3/4 power flattens the unigram distribution so that rare words are sampled more often) and $k$ = 5-20 for small corpora, 2-5 at billion-word scale. The same paper subsamples frequent words, discarding tokens of very common words with a probability tied to their frequency, since a word such as "the" co-occurs with nearly every word and carries little information about it. Together these techniques reduced training to under a day for 1.6B words on one machine.
+with noise distribution $P_n(w) \propto U(w)^{3/4}$ (the 3/4 power flattens the unigram distribution so that rare words are sampled more often) and $k$ = 5-20 for small corpora, 2-5 at billion-word scale. The same paper subsamples frequent words: each token of word $w$ is discarded with probability $1 - \sqrt{t/f(w)}$, where $f(w)$ is the relative frequency of $w$ and $t \approx 10^{-5}$. A word such as "the", with $f \approx 0.05$, loses $1 - \sqrt{2 \times 10^{-4}} \approx 98.6\%$ of its tokens, while words with $f \le t$ are never discarded. Frequent words co-occur with nearly every word and carry little information about any one of them, and subsampling also improved the vectors of rarer words. With these changes the authors report that a single machine can train on more than 100 billion words in a day.
 
-In the resulting space, the vector nearest to $\text{vec}(\text{king}) - \text{vec}(\text{man}) + \text{vec}(\text{woman})$ is $\text{vec}(\text{queen})$. On the paper's semantic/syntactic analogy test set, 300-dimensional skip-gram reached roughly 50-65% total accuracy depending on training data, where prior NNLM embeddings scored under 25% ([Mikolov et al. 2013](https://arxiv.org/abs/1301.3781), Tables 3-4). Relations such as capital-country and adjective-adverb correspond approximately to parallel offsets in the space, so that these relations are represented by linear structure.
+In the resulting space, the vector nearest to $\text{vec}(\text{king}) - \text{vec}(\text{man}) + \text{vec}(\text{woman})$ is $\text{vec}(\text{queen})$. On the paper's semantic/syntactic analogy test set, 300-dimensional skip-gram reached 49-54% total accuracy and a 1000-dimensional model trained on 6B words reached 65.6%. Previously published embeddings scored at most 25%; the authors' own feedforward language model reached 50.8%, but after 14 days on 180 CPU cores ([Mikolov et al. 2013](https://arxiv.org/abs/1301.3781), Tables 4-6). Relations such as capital-country and adjective-adverb correspond approximately to parallel offsets in the space, so that these relations are represented by linear structure.
 
 ## GloVe: regression on global counts
 
@@ -72,27 +81,28 @@ GloVe incorporates this observation by fitting log co-occurrence counts with a w
 
 $$
 J = \sum_{i,j=1}^{|V|} f(X_{ij}) \left( w_i^\top \tilde{w}_j + b_i + \tilde{b}_j - \log X_{ij} \right)^2,
-\qquad
+$$
+
+$$
 f(x) = \begin{cases} (x/x_{\max})^{\alpha} & x < x_{\max} \\ 1 & \text{otherwise} \end{cases}
 $$
 
-with $x_{\max} = 100$, $\alpha = 3/4$. The weighting caps the contribution of the many frequent pairs and reduces the weight of noisy, rarely observed pairs, and zero counts contribute nothing, so the sum runs over observed pairs. Because differences of the fitted quantities are log-ratios, the ratio structure is expressed as vector arithmetic by construction. Skip-gram makes many stochastic passes over windows, while GloVe makes one pass to build counts and then fits them, and the two use the same information. Word2vec with negative sampling implicitly factorizes a shifted PMI matrix, which accounts for the similarity of the embeddings the two methods produce. On the analogy task GloVe reported results competitive with or better than word2vec at equal dimension and corpus.
+with $x_{\max} = 100$, $\alpha = 3/4$. The weighting caps the contribution of the many frequent pairs and reduces the weight of noisy, rarely observed pairs, and zero counts contribute nothing, so the sum runs over observed pairs. Because differences of the fitted quantities are log-ratios, the ratio structure is expressed as vector arithmetic by construction.
+
+Skip-gram streams over context windows, while GloVe builds the counts once and then fits them. [Levy and Goldberg (2014)](https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html) made the connection exact: if the dimension is large enough for every (word, context) pair to be fit independently, the optimum of the negative-sampling objective has $v'^{\top}_c v_w = \operatorname{PMI}(w, c) - \log k$, so skip-gram with negative sampling implicitly factorizes a [[ml/nlp/ppmi|PMI]] matrix shifted by $\log k$, and both methods fit a log transform of the same co-occurrence counts. On the analogy task with 300 dimensions and 6B tokens, GloVe reported 71.7% total accuracy against 69.1% for skip-gram and 65.7% for CBOW trained by the authors on the same corpus (their Table 2).
 
 ## Limits of the embedding geometry
 
-> [!warning] Distributional similarity is not semantic similarity
-> These spaces put words close together when they appear in similar contexts. Antonyms, the senses of a polysemous word and hub vectors each show the difference between the two in a different way.
-
 Nearest neighbors in these spaces reflect distributional similarity, which differs from semantic similarity in the following ways.
 
-- **Antonyms cluster together.** "cheap" and "expensive" occur in nearly identical contexts, so their vectors are close. Distance cannot distinguish synonym from antonym.
-- **One vector per type.** A polysemous word receives approximately a frequency-weighted average of its senses; the vector for "bank" lies between the finance and river senses and close to neither. Contextual models were designed to remove this limitation.
-- **Hubness.** In high dimensions some vectors become nearest neighbors of a disproportionate number of words, degrading k-NN retrieval; cross-lingual embedding work introduced corrections like CSLS specifically for this.
-- **Analogy arithmetic is fragile.** The analogy evaluation excludes the three input words from the candidate set; without that exclusion, the nearest vector to king - man + woman is usually king itself. Accuracy also drops sharply for rare words and relations beyond the curated test set.
+- **Antonyms cluster together.** "cheap" and "expensive" occur in nearly identical contexts, so their vectors are close. Cosine similarity alone does not separate synonyms from antonyms.
+- **One vector per type.** A polysemous word receives approximately a weighted sum of vectors for its senses, with weights proportional to how often each sense occurs ([Arora et al. 2018](https://aclanthology.org/Q18-1034/)). The vector for "bank" therefore lies between the finance and river senses, nearer whichever dominates the corpus. Contextual models were designed to remove this limitation.
+- **Hubness.** In high dimensions some vectors become nearest neighbors of a disproportionate number of words, degrading k-NN retrieval; cross-lingual embedding work introduced corrections such as CSLS ([Conneau et al. 2018](https://arxiv.org/abs/1710.04087)) for this reason.
+- **Analogy arithmetic is fragile.** The analogy evaluation excludes the three input words from the candidate set. Without that exclusion the nearest vector to king - man + woman is king itself, and accuracy on the Google analogy set falls from 74% to 21% ([Nissim et al. 2020](https://aclanthology.org/2020.cl-2.7)).
 
 ## Toy skip-gram with negative sampling
 
-The following minimal implementation trains on a synthetic corpus with two topic clusters and was run in the repository's virtual environment. Words co-occur only within a topic, so the embedding is expected to recover the cluster structure.
+The following minimal implementation trains on a synthetic corpus with two topic clusters. Words co-occur only within a topic, so the embedding is expected to recover the cluster structure. For brevity it draws negatives uniformly instead of from $U(w)^{3/4}$ and does not subsample; with an eight-word vocabulary of equally frequent words, neither changes much.
 
 ```python
 import numpy as np
@@ -130,11 +140,11 @@ cross = np.mean([sims[idx[a], idx[b]] for a in animals for b in tech])
 print(f"within-topic cosine: {same:.3f}, cross-topic: {cross:.3f}")
 ```
 
-The measured output is `within-topic cosine: 0.990, cross-topic: 0.132`. Words that share contexts have nearly identical directions, and the two topics remain separated. With only two disjoint topic clusters, the within-topic similarity is higher than in real corpora, where cosine similarities of 0.5-0.8 between close neighbors are typical.
+The output (Python 3.13, NumPy 2.5, deterministic given the seed) is `within-topic cosine: 0.990, cross-topic: 0.132`. Words that share contexts have nearly identical directions, and the two topics remain separated. The within-topic similarity is near 1 because words of one topic here have identical context distributions; in a real corpus, neighbors share only part of their contexts and their cosine similarities are correspondingly lower.
 
 ## Relation to transformer embeddings
 
-The input layer of a transformer is also a learned embedding matrix $E \in \mathbb{R}^{|V| \times d}$, defined over [[ml/nlp/reading/tokenization|subword tokens]] instead of words and trained end-to-end on next-token prediction. That training signal generalizes skip-gram's from a fixed window to the full causal context, with the transformer stack in place of the log-linear predictor. The two differ in the computation above the lookup. A static embedding model performs none, so every occurrence of a type shares one vector, while the attention layers of a transformer produce token representations conditioned on the sentence, which resolves polysemy. Static embeddings remain in use where their lower computational cost matters, in initialization for low-resource settings, lightweight similarity and retrieval, and interpretability studies.
+The input layer of a transformer is also a learned embedding matrix $E \in \mathbb{R}^{|V| \times d}$, defined over [[ml/nlp/reading/tokenization|subword tokens]] instead of words and trained end-to-end on next-token prediction. Predicting a token from the tokens before it is closer to CBOW than to skip-gram, with the full causal context in place of a symmetric window and the transformer stack in place of the averaged context vector. The two differ in the computation above the lookup. A static embedding model performs none, so every occurrence of a type shares one vector, while the attention layers of a transformer produce token representations conditioned on the sentence, which resolves polysemy. Static embeddings remain in use where their lower computational cost matters, in initialization for low-resource settings, lightweight similarity and retrieval, and interpretability studies.
 
 ## Sources
 
@@ -142,6 +152,10 @@ The input layer of a transformer is also a learned embedding matrix $E \in \math
 - [Mikolov et al. (2013), Distributed Representations of Words and Phrases and their Compositionality](https://arxiv.org/abs/1310.4546)
 - [Pennington et al. (2014), GloVe: Global Vectors for Word Representation](https://aclanthology.org/D14-1162.pdf)
 - [Bengio et al. (2003), A Neural Probabilistic Language Model](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf)
+- [Levy and Goldberg (2014), Neural Word Embedding as Implicit Matrix Factorization](https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html)
+- [Arora et al. (2018), Linear Algebraic Structure of Word Senses, with Applications to Polysemy](https://aclanthology.org/Q18-1034/)
+- [Conneau et al. (2018), Word Translation Without Parallel Data](https://arxiv.org/abs/1710.04087)
+- [Nissim et al. (2020), Fair Is Better than Sensational: Man Is to Doctor as Woman Is to Doctor](https://aclanthology.org/2020.cl-2.7)
 
 ## Related notes
 

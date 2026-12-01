@@ -13,19 +13,22 @@ tags:
   - streaming
   - throughput
 date: 2023-12-23
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Chapter 10 of Designing Data-Intensive Applications, on batch processing with Unix tools, the MapReduce model on distributed filesystems, join strategies, and the outputs of batch workflows.
+description: Chapter 10 of Designing Data-Intensive Applications, on batch processing with Unix tools, MapReduce on distributed filesystems, reduce-side and map-side joins, the outputs of batch workflows, and dataflow engines.
 sources:
   - title: Designing Data-Intensive Applications, Martin Kleppmann
     url: https://dataintensive.net/
     type: book
+  - title: Dean and Ghemawat (2004), MapReduce - Simplified Data Processing on Large Clusters
+    url: https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html
+    type: paper
 ---
 
-Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/), by Martin Kleppmann, treats batch processing, from Unix pipelines to MapReduce on distributed filesystems, together with the join strategies used in MapReduce and the outputs of batch workflows.
+Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/), by Martin Kleppmann, treats batch processing: jobs that read a large, bounded input and write a derived output.
 
 ## Three kinds of systems
 
@@ -33,19 +36,19 @@ Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/
 
 **Batch processing** (offline systems) runs scheduled jobs that process accumulated data. Performance is measured in throughput.
 
-**[[systems/performance/streaming|Stream processing]]** (near-real-time systems) sits between the two. A stream processor consumes a stream of events and computes aggregates as events arrive rather than on a schedule, and performance is measured in latency.
+**Stream processing** (near-real-time systems) sits between the two. A stream processor, like a batch job, consumes inputs and produces outputs, but it handles each event shortly after it occurs instead of waiting for a complete input.
 
 ## Batch processing with Unix tools
 
-The chapter's first example is log analysis. Applications append entries to a log file, and a job periodically turns the file into a report. A pipeline that finds the five most frequently requested URLs is:
+The chapter's first example analyzes a web server's access log, one line per request. In nginx's default log format the requested URL is the seventh field, so a pipeline that finds the five most frequently requested URLs is:
 
 ```bash
-cat /var/log/<application>/<logfile> |  # read the log file
-    awk '{print $<url_idx>}' |          # extract the URL field
-    sort |                              # sort the URLs
-    uniq -c |                           # count occurrences of each URL
-    sort -r -n |                        # sort numerically, descending
-    head -n 5                           # take the top 5
+cat /var/log/nginx/access.log |  # read the log file
+    awk '{print $7}' |           # extract the URL field
+    sort |                       # sort the URLs
+    uniq -c |                    # count adjacent duplicates
+    sort -r -n |                 # sort numerically, descending
+    head -n 5                    # take the top 5
 ```
 
 The equivalent Python program is:
@@ -53,28 +56,30 @@ The equivalent Python program is:
 ```python
 from collections import Counter
 
-with open('/var/log/<application>/<logfile>') as f:
-    urls = [line.split()[url_idx] for line in f]
-    for url, count in Counter(urls).most_common(5):
-        print(url, count)
+with open('/var/log/nginx/access.log') as f:
+    counts = Counter(line.split()[6] for line in f)
+for url, count in counts.most_common(5):
+    print(url, count)
 ```
 
-The Python version keeps its counts in an in-memory hash table. The Unix pipeline sorts instead, and `sort` spills to disk and merges, so the pipeline handles datasets larger than memory. MapReduce applies the same sort-based approach across many machines.
+The Python version keeps one hash-table entry per distinct URL, so its memory grows with the number of distinct URLs. When those do not fit in memory, the pipeline still works, because GNU `sort` writes sorted runs to temporary files and merges them. MapReduce applies the same sort-based approach across many machines.
 
 ## MapReduce and distributed filesystems
 
-**[[ml/recommender-systems/intro-mapreduce-spark|MapReduce]]** is a programming model for processing large amounts of data in bulk across many machines. A job runs a user-defined map function in parallel over many input records, then runs a user-defined reduce function over the map output grouped by key.
+**[[ml/recommender-systems/intro-mapreduce-spark|MapReduce]]** ([Dean and Ghemawat, 2004](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html)) is a programming model for bulk processing across many machines. A job runs a user-defined map function in parallel over the input records, then a user-defined reduce function over the map output grouped by key.
 
-**Hadoop** is an open source implementation of MapReduce, and it ships with **HDFS** (Hadoop Distributed Filesystem). HDFS stores large files for streaming access, optimized for throughput over latency, and follows the design of the Google File System. It differs from an object store like Amazon S3 in that computation runs on the machines storing the data.
+**Hadoop** is an open source implementation of MapReduce, and it ships with **HDFS** (Hadoop Distributed Filesystem). HDFS stores large files for streaming access, optimized for throughput over latency, and follows the design of the [[systems/distributed-systems/google-file-system|Google File System]]. Where it can, the scheduler runs each map task on a machine that stores a replica of its input.
 
 As a single-node MapReduce job, the URL-counting pipeline has four steps:
 
 1. Read the input logs and break them into records (lines)
-2. Map: extract the URL from each record and emit a key-value pair `(URL, _)`
+2. Map: extract the URL from each record and emit a key-value pair `(URL, 1)`
 3. Sort all key-value pairs by key
-4. Reduce: count the occurrences of each URL
+4. Reduce: sum the values for each URL
 
-The multi-node version inserts a shuffle: map output is partitioned by hash of key, each partition is written to disk sorted by key, and one reduce task processes each partition. Chaining jobs so one job's output is the next job's input is called a workflow, managed either by convention over files or by a scheduler such as Airflow.
+The multi-node version inserts a **shuffle**. Each map task partitions its output by `hash(key) mod R`, for `R` reduce tasks, and writes each partition to its local disk sorted by key. Reduce task `r` fetches partition `r` from every mapper and merges the sorted files. If `/home` hashes to partition 0 and each of two mappers emitted `(/home, 1)`, reducer 0 receives both pairs and emits `(/home, 2)`.
+
+Chaining jobs so that one job's output is the next job's input is called a workflow; a scheduler such as Airflow starts each job once its inputs are complete.
 
 ```mermaid
 flowchart LR
@@ -96,9 +101,11 @@ flowchart LR
 
 ## Joins in MapReduce
 
+The chapter's running example joins a large log of user activity events with a smaller table of user profiles. The algorithms are distributed versions of the [[systems/databases/query-planning-and-joins|single-machine sort-merge and hash joins]].
+
 ### Reduce-side joins
 
-A **sort-merge join** joins two sorted streams of records on a shared key. In MapReduce, mappers over both datasets emit records keyed by the join key, the shuffle brings all records for a key to the same reducer, and the reducer combines them.
+In a reduce-side **sort-merge join**, mappers over both datasets emit records keyed by user id, so the shuffle brings all records for one user to the same reducer. A **secondary sort** puts the user record first, followed by that user's events, so the reducer holds one user record in memory at a time.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -106,18 +113,17 @@ A **sort-merge join** joins two sorted streams of records on a shared key. In Ma
 
 #user: { user_id, name, date_of_birth, ... }
 map_user_data(user):
-    emit_intermediate(user.user_id, user.date_of_birth)
+    emit_intermediate(user.user_id, ('user', user.date_of_birth))
 
 #event: { user_id, event_type, ... }
 map_events(event):
-    emit_intermediate(event.user_id, event.event_type)
+    emit_intermediate(event.user_id, ('event', event.event_type))
 
-#join: { user_id, date_of_birth, event_type, ... }
+#values for one user_id: the user record first (secondary sort), then events
 reduce_join(user_id, values):
-    user = values[0]
-    event = values[1]
-    payload = { dob: user.date_of_birth, event: event.event_type }
-    emit(user_id, payload)
+    _, date_of_birth = values[0]
+    for _, event_type in values[1:]:
+        emit(user_id, { dob: date_of_birth, event: event_type })
 ```
 
 **Group-by** uses the same machinery without a second dataset: map emits the grouping key, reduce aggregates each group.
@@ -135,19 +141,13 @@ reduce_group(user_id, values):
     emit(user_id, values)
 ```
 
-Skew causes load imbalance among reducers. If one user has a disproportionate share of events, the reducer handling that user becomes the straggler that delays the whole job. Skew-handling join algorithms exist and are implemented in tools like Pig and Hive.
-
-> [!warning] Hot keys make stragglers
-> The shuffle sends **every** record for a key to a single reducer. One celebrity user's events can make that reducer run long after all others finish, and the job completes only when its slowest reducer completes.
+**Skew** unbalances reducers. Every record for a key goes to one reducer, so if one user has a disproportionate share of events, that reducer finishes long after the others, and the job completes only when its slowest reducer does. Pig's [skewed join](https://pig.apache.org/docs/latest/perf.html) samples the input to find [[systems/distributed-systems/sharding|hot keys]], spreads each hot key's records over several reducers, and sends the matching records of the other input to all of them.
 
 ### Map-side joins
 
-The joins above run in the reducer. A **map-side join** performs the join in the mapper, which avoids the shuffle entirely, and applies when the inputs satisfy assumptions about their size or layout.
+A **map-side join** performs the join in the mapper, which avoids the shuffle and its sort, but applies only when the inputs satisfy assumptions about their size or layout.
 
-> [!tip] Map-side joins depend on input layout
-> A map-side join omits the shuffle by relying on assumptions about its inputs (one dataset fits in memory, or both are partitioned and sorted the same way). Those assumptions become part of the job's contract with the process that produced the inputs.
-
-A **broadcast hash join** joins a large dataset with a small one by loading the small dataset into an in-memory hash table on every mapper. Pig calls this a replicated join, Hive a MapJoin. A small dataset that does not fit in memory can sit in a disk index instead, where frequently accessed entries remain in the page cache.
+A **broadcast hash join** joins a large dataset with a small one by loading the small dataset into an in-memory hash table on every mapper. Pig calls this a replicated join, Hive a MapJoin. A small dataset that does not fit in memory can sit in a read-only index on local disk instead, where frequently accessed entries remain in the page cache.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -159,11 +159,10 @@ users = load_users()
 #event: { user_id, event_type, ... }
 map_events(event):
     user = users[event.user_id]
-    payload = { dob: user.date_of_birth, event: event.event_type }
-    emit(user_id, payload)
+    emit(event.user_id, { dob: user.date_of_birth, event: event.event_type })
 ```
 
-A **partitioned hash join** applies the same idea when both datasets are partitioned the same way, for example by the last digit of the user id. Each mapper then only loads the one partition of the small dataset matching its input partition, roughly a tenth of it in the ten-partition case. Hive calls these bucketed map joins.
+A **partitioned hash join** applies the same idea when both datasets are partitioned the same way, for example into ten partitions by the last digit of the user id. Mapper 3 reads the events whose user id ends in 3 and loads only the users whose id ends in 3, about a tenth of the user table. Hive calls these bucketed map joins. If both inputs are also sorted by the join key, a **map-side merge join** merges the two partitions in order without a hash table.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -175,20 +174,12 @@ users_partition = load_users_with(ENV.partition_key)
 #event: { user_id, event_type, ... }
 map_events(event):
     user = users_partition[event.user_id]
-    payload = { dob: user.date_of_birth, event: event.event_type }
-    emit(user_id, payload)
+    emit(event.user_id, { dob: user.date_of_birth, event: event.event_type })
 ```
 
 ## Output of batch workflows
 
-**Search indexes** were the original application of MapReduce at Google. Building an index over a large document collection takes four steps:
-
-1. Extract the text from each document
-2. Tokenize the text into words
-3. Remove common words (stop words)
-4. Build an index from words to documents
-
-The documents are partitioned by id, an index is built for each partition in parallel, and the partial indexes are merged.
+**Search indexes** were the original application of MapReduce at Google. In the MapReduce paper, map emits a `(word, document id)` pair for each word of each document, and reduce emits the sorted list of document ids for each word. When the documents change, the job reruns and replaces the index files.
 
 ```python
 #pseudocode to build a search index
@@ -202,36 +193,22 @@ map_document(document):
 
 #index: { word, [document_id, ...] }
 reduce_index(word, values):
-    emit(word, values)
+    emit(word, sorted(values))
 ```
 
-**Recommendation systems** suggest items to users based on past behavior. The recommendations need to be queryable in real time with low latency, while the heavy computation runs in batches so that it adds no load to the serving database. Instead of querying the database directly, the batch job works on an immutable copy of the data extracted into the distributed filesystem, transforms it there, and loads the results into a serving store, following the extract-transform-load (ETL) pattern.
+**Recommendation systems** compute their results in batch and serve them from a key-value store with low-latency lookups. Writing results into the production database one record at a time is slow, can overload it, and exposes partial output if the job fails. Instead, the job writes the store's data files to the distributed filesystem, and read-only serving nodes (Voldemort, for example) load them and switch over at once.
 
-```python
-#pseudocode to build a recommendation index
-#running on a machine that doesn't handle user requests
+Because a job never modifies its input and replaces its output wholesale, a buggy job is undone by rerunning fixed code or reverting to the previous output.
 
-#load a partition of the data into memory (without relying on db client)
-inmem_store_partition = load_data_from_db(ENV.partition_key)
+## Beyond MapReduce
 
-#process data of this partition
-index = build_index_with_map_reduce(inmem_store_partition)
-
-#write the partition's index to the filesystem
-write_partition_index_to_fs(ENV.partition_key, index)
-```
-
-```python
-#pseudocode to query a recommendation index
-
-def query(user_id):
-    result = offload_query_to_partition(user_id)
-    return result
-```
+MapReduce writes every intermediate result to the replicated filesystem, even when the next job is its only reader, and each job waits for all of the previous one to finish. Dataflow engines such as [Spark](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia), Tez and Flink run a whole workflow as one graph of operators. They sort only where an operator needs sorted input, keep intermediate data in memory or on local disk, and start an operator as soon as its input is ready. After a failure they recompute lost data from its inputs (Spark tracks each dataset's lineage), which requires deterministic operators.
 
 ## Sources
 
 - [Designing Data-Intensive Applications](https://dataintensive.net/), Martin Kleppmann, chapter 10
+- [MapReduce: Simplified Data Processing on Large Clusters](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), Dean and Ghemawat, OSDI 2004
+- [Apache Pig: Performance and Efficiency](https://pig.apache.org/docs/latest/perf.html)
 
 ## Related notes
 
