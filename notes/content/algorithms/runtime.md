@@ -93,7 +93,7 @@ $$
 
 Each of the $n$ factors of $n!$ is at most $n$, so $n! \le n^n$ for all $n \ge 1$.
 
-## "Efficient" Algorithms
+## “Efficient” Algorithms
 
 A single CPU core executes on the order of $10^9$ simple operations per second. At that rate an exponential algorithm is impractical on all but small inputs. $2^{60}$ operations take about 37 years, and $n!$ exceeds that count at $n = 20$.
 
