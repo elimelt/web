@@ -40,15 +40,15 @@ export function chart(alpha: number[], s: Solution, interactive = false): string
     const water = s.x[i] > 0 ? `<rect class="wf-water" x="${x0}" y="${y(s.level)}" width="${bw}" height="${y(a) - y(s.level)}"/>` : "";
     const second =
       s.x[i] > 0
-        ? `<text class="wf-label wf-wet" x="${cx}" y="${H - M.bottom + 44}" text-anchor="middle">x = ${num(s.x[i], 2)}</text>`
-        : `<text class="wf-label wf-dry" x="${cx}" y="${H - M.bottom + 44}" text-anchor="middle">λ = ${num(s.lambda[i], 3)}</text>`;
+        ? `<text class="wf-label wf-wet" x="${cx}" y="${H - M.bottom + 50}" text-anchor="middle">x = ${num(s.x[i], 2)}</text>`
+        : `<text class="wf-label wf-dry" x="${cx}" y="${H - M.bottom + 50}" text-anchor="middle">λ = ${num(s.lambda[i], 3)}</text>`;
     parts.push(
       `<g class="wf-bar" data-index="${i}"${focus}>`,
       `<rect class="wf-hit" x="${cx - col / 2}" y="${M.top}" width="${col}" height="${plotH}"/>`,
       `<rect class="wf-ground" x="${x0}" y="${y(a)}" width="${bw}" height="${y(0) - y(a)}"/>`,
       water,
       `<line class="wf-handle" x1="${x0}" x2="${x0 + bw}" y1="${y(a)}" y2="${y(a)}"/>`,
-      `<text class="wf-label" x="${cx}" y="${H - M.bottom + 22}" text-anchor="middle">α${SUB[i]} = ${num(a, 2)}</text>`,
+      `<text class="wf-label" x="${cx}" y="${H - M.bottom + 24}" text-anchor="middle">α${SUB[i]} = ${num(a, 2)}</text>`,
       second,
       `</g>`,
     );
