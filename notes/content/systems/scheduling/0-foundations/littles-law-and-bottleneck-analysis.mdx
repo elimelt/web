@@ -1,0 +1,152 @@
+---
+title: Little's Law and Bottleneck Analysis
+category: Scheduling
+tags:
+  - scheduling
+  - queueing
+  - little's law
+  - bottlenecks
+  - throughput
+  - latency
+  - operational analysis
+date: 2026-07-31
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Little's law, the utilization and service demand laws, the bottleneck bound and the asymptotic bounds for closed systems, checked against a two-stage Go server."
+sources:
+  - title: "Little (1961), A proof for the queuing formula L = λW"
+    url: https://doi.org/10.1287/opre.9.3.383
+    type: paper
+  - title: "Little (2011), Little's Law as viewed on its 50th anniversary"
+    url: https://doi.org/10.1287/opre.1110.0940
+    type: paper
+  - title: "Stidham (1974), A last word on L = λW"
+    url: https://doi.org/10.1287/opre.22.2.417
+    type: paper
+  - title: "Denning and Buzen (1978), The operational analysis of queueing network models"
+    url: https://doi.org/10.1145/356733.356735
+    type: paper
+  - title: "Lazowska, Zahorjan, Graham and Sevcik (1984), Quantitative System Performance"
+    url: https://homes.cs.washington.edu/~lazowska/qsp/
+    type: book
+  - title: "Reiser and Lavenberg (1980), Mean-value analysis of closed multichain queuing networks"
+    url: https://doi.org/10.1145/322186.322195
+    type: paper
+  - title: "Anderson and Dahlin, Operating Systems: Principles and Practice"
+    url: https://ospp.cs.washington.edu/
+    type: textbook
+---
+
+Operational laws are relations among averages measured over an observation window: arrival rate, throughput, service demand, utilization, response time and the number of requests present. They need no model of arrivals or service times, so they hold for a thread pool, a disk or a whole service.
+
+## Little's law
+
+Suppose 10 requests arrive per second and each stays inside for 0.2 s. At a typical instant the requests from the last 0.2 s are inside: about $10 \times 0.2 = 2$ of them.
+
+Little's law makes this exact. With $L$ the time-average number in the system, $\lambda$ the arrival rate and $W$ the mean time each request spends inside:
+
+$$
+L = \lambda W
+$$
+
+**Why it holds.** Plot the number of requests present against time. Over a window of length $T$ the area under the curve is $L \cdot T$. Summed request by request, each contributes a strip as long as its stay, so the area is also $\lambda T \cdot W$. Nothing depends on the arrival or service distributions, the number of servers or the service order. [Little (1961)](https://doi.org/10.1287/opre.9.3.383) gave the first proof.
+
+> [!note]- Deep dive: the exact conditions
+> - **Window empty at both ends.** The two sums count the same strips, so $L = \lambda W$ holds exactly for that window ([Little 2011](https://doi.org/10.1287/opre.1110.0940), Theorem LL.1).
+> - **Window not empty.** Requests inside at the start or end have strips cut by the window. Counting only the part of each stay inside the window makes the law exact again (LL.2). Averaging the full response times of requests that *completed* in the window is off by an end effect that shrinks as the window grows relative to $W$.
+> - **Infinite horizon.** [Stidham (1974)](https://doi.org/10.1287/opre.22.2.417) proved that if the long-run $\lambda$ and $W$ exist and are finite, then $L$ exists and equals $\lambda W$. No stationarity or independence is needed.
+> - **Throughput.** When arrivals equal completions over the window (*flow balance*), $\lambda$ equals the throughput $X$, and the law is often written $N = XR$ ([Lazowska et al. 1984, ch. 3](https://homes.cs.washington.edu/~lazowska/qsp/Images/Chap_03.pdf)).
+
+The "system" can be any boundary requests cross: a service, one queue, one RPC stage, or the decode batch of a model server. A service completing 20,000 requests/s at a mean of 50 ms has $L = 20{,}000 \times 0.05 = 1{,}000$ requests in flight. A design that claims this with 100 threads, one request each, is inconsistent: 900 requests must be waiting somewhere.
+
+On a test server that measures $L$, $\lambda$ and $W$ independently (described below), $L$ and $\lambda W$ agreed within 1.3% over 84 runs below capacity. Past capacity, at 425 requests/s, they still agreed within 0.6%, but throughput times response time underestimated $L$ by 6 to 8%. The law needs the arrival rate, which equals the throughput only when arrivals and completions balance.
+
+## Utilization and service demand
+
+A resource's **utilization** $U$ is the fraction of time it is busy. If it completes $X$ requests per second and each needs $S$ seconds of it:
+
+$$
+U = X S
+$$
+
+This is Little's law applied to the server without its queue. A stage that needs 3 ms of CPU per request, offered 500 requests/s on one core, has $U = 1.5$, and no scheduling policy makes that feasible.
+
+A request may visit a resource several times; a query may read the disk three times. With $V_k$ visits of mean length $S_k$, the **service demand** $D_k = V_k S_k$ is the total time one request needs from resource $k$. Resource $k$ sees $V_k X$ visits per second (the **forced flow law**), which with the utilization law gives the **service demand law**:
+
+$$
+U_k = X D_k, \qquad D_k = \frac{U_k}{X}
+$$
+
+The second form is how demands are measured.
+
+## The bottleneck
+
+A resource with $m_k$ servers can be at most $m_k$ busy, so $X D_k \le m_k$. The tightest cap wins:
+
+$$
+X_{\max} = \min_k \frac{m_k}{D_k} = \frac{1}{D_{\max}}, \qquad D_{\max} = \max_k \frac{D_k}{m_k}
+$$
+
+The resource with the largest demand per server is the **bottleneck**. Optimizing anything else leaves $X_{\max}$ unchanged.
+
+Suppose a request uses 3 ms of CPU on one core, then waits 6 ms on a downstream call from a pool of 4 workers. The CPU caps throughput at $1/0.003 = 333$ requests/s and the pool at $4/0.006 = 667$. The CPU is the bottleneck: halving the RPC latency leaves the system at 333.
+
+## Closed systems
+
+In an **open** system, requests arrive at a rate that ignores the system, like a public API with many users. If that rate exceeds $X_{\max}$, the queue grows without limit.
+
+In a **closed** system, $N$ clients each send a request, wait for the response, pause for a **think time** $Z$, and send again. Connection pools and fixed-thread benchmarks behave this way. Arrivals slow when the system slows, so a closed load generator can never push a server past saturation.
+
+Little's law over the whole loop, think time included, gives the **interactive response time law** ([Denning and Buzen 1978](https://doi.org/10.1145/356733.356735)):
+
+$$
+N = X (R + Z) \qquad\Longrightarrow\qquad R = \frac{N}{X} - Z
+$$
+
+### Asymptotic bounds
+
+Let $D = \sum_k D_k$, the response time with no queueing. A cycle takes at least $D + Z$, and the bottleneck caps throughput, so ([Lazowska et al. 1984, ch. 5](https://homes.cs.washington.edu/~lazowska/qsp/Images/Chap_05.pdf)):
+
+$$
+X(N) \le \min\left( \frac{N}{D + Z},\ \frac{1}{D_{\max}} \right), \qquad R(N) \ge \max\left( D,\ N D_{\max} - Z \right)
+$$
+
+The bounds cross at the **saturation point** $N^* = (D + Z)/D_{\max}$. Past it, throughput is flat and each extra client adds at least $D_{\max}$ to response time. With $D = 10$ ms, $Z = 10$ ms and $D_{\max} = 3$ ms, $N^* \approx 6.7$, and ten clients wait at least $10 \times 3 - 10 = 20$ ms, double the unloaded 10 ms.
+
+### The bounds against a real server
+
+The test server sends every request through a **CPU stage** (one worker hashing for a mean of 2 ms) and then an **I/O stage** (a pool of workers sleeping a mean of 5 ms). It measures each stage's demand from its busy time. The figure plots the bounds from those demands, the exact curve from mean-value analysis (MVA, see below), and measured throughput as dots.
+
+<BottleneckBounds preset="m2" />
+
+With 2 I/O workers, $D_{\max} = 5.14/2 = 2.57$ ms, so $X_{\max} = 389$ requests/s and $N^* = 7.0$. At 24 clients the server reached 389. Near the knee it falls short (323 at $N = 8$) because random service times make requests collide even below $N^*$. MVA models those collisions and stays within 2.5% of the measured throughput.
+
+Switch to **4 I/O workers**: the CPU stage (2.11 ms) becomes the bottleneck, and doubling I/O capacity buys only 23%, to about 480 requests/s. In the **response time** view, each client past $N^*$ adds about $D_{\max}$: 2.07 ms per client from 16 to 24 clients.
+
+> [!note]- Deep dive: mean-value analysis
+> MVA assumes a product-form network (for example, exponential service at first-come first-served stations) and in exchange predicts the whole curve. Its key step, the arrival theorem, says a request arriving at station $k$ with $n$ clients sees the mean queue of the same network with $n - 1$ clients. That gives a recursion from $n = 1$:
+>
+> $$
+> R_k(n) = D_k \bigl(1 + Q_k(n-1)\bigr), \qquad X(n) = \frac{n}{Z + \sum_k R_k(n)}, \qquad Q_k(n) = X(n) R_k(n)
+> $$
+>
+> The second equation is the response time law and the third is Little's law. A multi-server station like the I/O pool needs the load-dependent form of [Reiser and Lavenberg (1980)](https://doi.org/10.1145/322186.322195). Lazowska et al. state the asymptotic bounds for single-server stations; using $D_k / m_k$ for $m_k$ servers keeps them valid, but the true curve bends more gradually near $N^*$. The figure's tests check its MVA against a direct Markov-chain solve ([`ctmc_reference.py`](littles-law-lab/ctmc_reference.py)) to within $10^{-13}$.
+
+## Limits of the laws
+
+- **Means only.** In an M/M/1 queue the p99 is 4.6 times the mean at every load; see [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]].
+- **Flow balance.** Little's law and the utilization law hold per window, but the response time law and the bounds also need arrivals to equal completions; see [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload]].
+- **Demands that change with load.** The bounds assume fixed $D_k$. In a [first version](littles-law-lab/data/closed-m2-noyield.jsonl) of the test server the CPU worker never yielded, I/O demand rose 21% with load, and the server peaked at 301 requests/s, not the 365 that light-load demand predicted.
+- **Unmeasured resources.** A lock or a downstream rate limit still caps throughput. A ceiling below every computed $m_k / D_k$ points to one.
+
+> [!note]- How this was measured
+> A shared 4-vCPU cloud VM (Xeon Granite Rapids, Linux 6.18.44, Go 1.24.7), not a dedicated host: server on core 3, load generator on core 2, each with `GOMAXPROCS=1`, while other jobs used cores 0-1. The [server](littles-law-lab/server/main.go) keeps the exact time integral of requests present, per stage and overall. The [load generator](littles-law-lab/loadgen/main.go) sends a Poisson stream (open) or runs $N$ clients with a mean think time of 10 ms (closed; measured 10.6). Each point is three 6 s windows after a 2 s warm-up. [`run.py`](littles-law-lab/run.py) has the commands; [`summarize.py`](littles-law-lab/summarize.py) produces [`results.json`](littles-law-lab/results.json).
+
+## Related notes
+
+- [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
+- [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]]
+- [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]]
