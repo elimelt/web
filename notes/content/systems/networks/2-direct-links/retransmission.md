@@ -11,12 +11,12 @@ tags:
   - sequence-numbers
   - timeouts
 date: 2024-02-05
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Reliable delivery over a lossy link with ARQ, covering stop-and-wait, sliding window, and go-back-N, and the two design problems every ARQ scheme must address, timeouts and sequence numbers.
+description: Reliable delivery over a lossy link with ARQ. Stop-and-wait with its timeouts, one-bit sequence numbers and throughput limit of one frame per round trip, and the sliding window schemes that remove that limit.
 sources:
   - title: "Computer Networks: A Systems Approach (Peterson and Davie)"
     url: https://book.systemsapproach.org/
@@ -26,19 +26,13 @@ sources:
     type: course
 ---
 
-Automatic Repeat reQuest (ARQ) is a family of error-control protocols in which the receiver acknowledges frames that arrive intact and the sender retransmits frames that are not acknowledged, so that a lossy link delivers every frame.
+Automatic Repeat reQuest (ARQ) is a family of error-control protocols in which the receiver acknowledges frames that arrive intact and the sender retransmits any frame whose acknowledgement (ACK) does not arrive before a timeout. [Peterson and Davie](https://book.systemsapproach.org/direct/reliable.html) use the term for the general strategy of implementing reliable delivery with acknowledgements and timeouts.
 
-Frames are lost or corrupted in transit, and [[systems/networks/2-direct-links/errors|error detection]] only identifies that a frame is damaged. Retransmission is the mechanism by which the link recovers from such losses.
+Frames are lost or corrupted in transit, and [[systems/networks/2-direct-links/errors|error detection]] only identifies that a frame is damaged; the receiver drops it. Retransmission is the mechanism by which the link recovers the dropped frame. Wired Ethernet leaves that recovery to higher layers. Wi-Fi, which loses frames more often than wired links, acknowledges each unicast data frame at the link layer and retransmits it when no ACK returns, and TCP applies the same idea end to end.
 
-## Automatic Repeat reQuest (ARQ)
+## Stop-and-wait
 
-ARQ is used when errors are frequent or must be corrected, as on wireless links. The receiver acknowledges each correctly received frame, and the sender retransmits any frame that is not acknowledged before a timeout.
-
-- **Stop-and-wait ARQ**: send one frame, wait for its ACK, send the next.
-- **Sliding window ARQ**: send up to $n$ frames before requiring an ACK. With window size $n$, the sender transmits up to $n$ frames per RTT.
-- **Go-back-N ARQ**: a sliding window where a lost frame forces the sender to retransmit that frame and everything after it.
-
-The diagram shows stop-and-wait in the normal case and in the two failure cases that every ARQ scheme must handle:
+The simplest ARQ scheme sends one frame, waits for its ACK, and only then sends the next. If the timer expires first, it sends the same frame again. The diagram shows the normal case and the two failure cases that every ARQ scheme must handle:
 
 ```mermaid
 sequenceDiagram
@@ -69,17 +63,69 @@ sequenceDiagram
 
 ### Timeouts
 
-A timeout that is too long leaves the link idle after a loss, and one that is too short causes the sender to retransmit frames that arrived correctly. Timeouts are straightforward to set on a LAN, where latency is predictable, and difficult to set over the Internet, where latency varies widely.
+A timeout that is too long leaves the link idle after a loss, and one that is too short causes the sender to retransmit frames that arrived correctly. The timeout must exceed one round trip: the frame's transmission and propagation time, the receiver's processing time, and the ACK's return. On a single link these are nearly constant, so the timeout can be set slightly above them. Over the Internet the round-trip time (RTT) varies with path and queueing, and TCP estimates it continuously to set its [[systems/networks/4-transport/TCP#Retransmission timeout|retransmission timeout]].
 
 ### Sequence numbers
 
-Frames and ACKs both carry sequence numbers so that the sender can determine which frames were received. Stop-and-wait requires only a single bit, 0 or 1, since one frame is in flight at a time. Sliding window and go-back-N number frames modulo $2^k$.
+Frames and ACKs both carry sequence numbers. The frame's number lets the receiver detect the duplicate in the lost-ACK case. The ACK's number matters when a timeout fires early. If ACK 0 is only delayed, the sender retransmits frame 0, then receives the delayed ACK 0 and sends frame 1. The receiver acknowledges the duplicate frame 0 with a second ACK 0, which the sender must not take as an acknowledgement of frame 1.
 
-### Limitations of stop-and-wait
+Stop-and-wait needs a single bit, alternating 0 and 1 (the alternating bit protocol). One bit suffices because only one frame is outstanding and a direct link does not reorder frames, so the receiver only has to distinguish the frame it last accepted from the next one.
 
-Only one frame is outstanding at a time, so the link carries at most one frame per RTT regardless of its rate. This is adequate on a LAN and wasteful on any link with a high [[systems/networks/1-physical/coding-and-modulation|bandwidth-delay product]], where full utilization requires many frames in flight.
+### Throughput
 
-Sliding window addresses this by pipelining. New frames are sent as ACKs return, so the window remains full:
+The sender has at most one frame outstanding, so it sends at most one frame per RTT regardless of the link rate. Peterson and Davie give the example of a 1.5 Mbit/s link with a 45 ms RTT and 1 KB frames:
+
+$$
+\frac{1024 \times 8 \text{ bits}}{0.045 \text{ s}} = 182 \text{ kbit/s}
+$$
+
+This is about one eighth of the link's capacity. The link's [[systems/networks/0-foundation/3-performance#Bandwidth-delay product|bandwidth-delay product]] is $1.5 \times 10^6 \times 0.045 = 67{,}500$ bits, about 8 KB, so keeping it full requires about 8 frames in flight. In general a frame of $L$ bits occupies a link of rate $R$ for $L/R$ out of every $L/R + \text{RTT}$ seconds, so stop-and-wait uses the link fully only when the RTT is small compared with the transmission time of one frame.
+
+### Stop-and-wait in code
+
+The sketch below runs stop-and-wait over a simulated channel that drops each frame and each ACK independently with probability $p$. A round succeeds only when both survive, so each message takes $1/(1-p)^2$ transmissions on average, 1.5625 at $p = 0.2$.
+
+```python
+import random
+
+class Receiver:
+    def __init__(self):
+        self.expected = 0  # sequence bit of the next new frame
+        self.delivered = []
+
+    def on_frame(self, seq, data):
+        if seq == self.expected:  # new frame, not a duplicate
+            self.delivered.append(data)
+            self.expected ^= 1
+        return seq  # ACK every frame, duplicates included
+
+def send_all(messages, rx, p_loss, rng):
+    """Each frame and each ACK is lost with probability
+    p_loss. Returns the number of frames transmitted."""
+    seq, sent = 0, 0
+    for data in messages:
+        while True:
+            sent += 1
+            if rng.random() < p_loss:  # frame lost, timeout
+                continue
+            ack = rx.on_frame(seq, data)
+            if rng.random() < p_loss:  # ACK lost, timeout
+                continue
+            if ack == seq:  # matching ACK: next frame
+                break
+        seq ^= 1
+    return sent
+
+rx = Receiver()
+msgs = list(range(100_000))
+sent = send_all(msgs, rx, 0.2, random.Random(1))
+assert rx.delivered == msgs  # each once, in order
+print(sent / len(msgs))      # 1.56645
+```
+
+## Sliding window
+
+Sliding window ARQ lets the sender have up to $w$ unacknowledged frames outstanding, so it sends up to $w$ frames per RTT. New frames are sent as ACKs return, so the window stays full:
 
 ```mermaid
 sequenceDiagram
@@ -98,79 +144,11 @@ sequenceDiagram
     R-->>S: ACK 2
 ```
 
-## Pseudocode sketches
-
-These are illustrative sketches; real implementations track timers and sequence numbers per frame.
-
-```python
-# Stop and Wait ARQ
-def sender():
-    while True:
-        frame = create_frame()
-        send_frame(frame)
-
-        ack_received = wait_for_ack()
-
-        if ack_received:
-            break
-
-def receiver():
-    while True:
-        frame = receive_frame()
-        process_frame(frame)
-
-        send_ack()
-```
-
-```python
-# Sliding Window ARQ
-def sender():
-    window_size = 3
-    frames = [create_frame() for _ in range(window_size)]
-    send_frames(frames)
-
-    acknowledged_frames = wait_for_acknowledgment()
-
-    # Move window forward
-    frames = frames[len(acknowledged_frames):] + [create_frame()]
-    send_frames(frames)
-
-def receiver():
-    while True:
-        frames = receive_frames()
-        process_frames(frames)
-
-        send_acknowledgment()
-```
-
-```python
-# Go-Back-N ARQ
-def sender():
-    window_size = 3
-    frames = [create_frame() for _ in range(window_size)]
-    send_frames(frames)
-
-    while True:
-        acknowledged_frames = wait_for_acknowledgment()
-
-        if not acknowledged_frames:
-            resend_frames(frames)
-
-def receiver():
-    expected_frame = 0
-
-    while True:
-        frames = receive_frames()
-
-        for frame in frames:
-            if frame.sequence_number == expected_frame:
-                process_frame(frame)
-                expected_frame += 1
-
-        send_acknowledgment()
-```
+The schemes differ in how the receiver treats a frame that arrives after a gap. In **Go-Back-N** the receiver accepts frames only in order, so a lost frame forces the sender to retransmit it and every frame sent after it. In **Selective Repeat** the receiver buffers frames that arrive out of order and the sender retransmits only the lost one. With $k$-bit sequence numbers, Go-Back-N allows a window of up to $2^k - 1$ frames and Selective Repeat up to $2^{k-1}$. [[systems/networks/4-transport/flow-control#Sliding window ARQ|Flow control]] covers both schemes, the sequence number limits and TCP's version, with an interactive simulation.
 
 ## Related notes
 
-- [[systems/networks/2-direct-links/errors|error detection]]
-- [[systems/networks/2-direct-links/framing|framing]]
+- [[systems/networks/2-direct-links/errors|Error detection]]
+- [[systems/networks/2-direct-links/framing|Framing]]
+- [[systems/networks/4-transport/flow-control|Flow control]]
+- [[systems/networks/4-transport/TCP|TCP]]
