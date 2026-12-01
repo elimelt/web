@@ -9,12 +9,12 @@ tags:
   - tcp
   - congestion-control
 date: 2024-02-25
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The use of returning ACKs by a sliding window sender to pace new segments into the network, and the reason this pacing does not protect an overloaded receiver.
+description: The use of returning ACKs by a sliding window sender to space new segments at the bottleneck packet time, the standing queue the window leaves at the bottleneck, the conditions under which the clock fails, and the reason this pacing does not protect an overloaded receiver.
 sources:
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
@@ -22,19 +22,32 @@ sources:
   - title: "Computer Networks: A Systems Approach"
     url: https://book.systemsapproach.org/
     type: textbook
+  - title: "Jacobson and Karels (1988), Congestion Avoidance and Control"
+    url: https://ee.lbl.gov/papers/congavoid.pdf
+    type: paper
+  - title: "Zhang, Shenker and Clark (1991), Observations on the Dynamics of a Congestion Control Algorithm: The Effects of Two-Way Traffic"
+    url: https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf
+    type: paper
+  - title: "RFC 5681: TCP Congestion Control"
+    url: https://www.rfc-editor.org/rfc/rfc5681
+    type: spec
 ---
 
-The ACK clock is the mechanism by which a sliding window sender comes to transmit at the rate of the slowest link on its path, because each returning acknowledgment permits one new segment to enter the network.
+The ACK clock is the mechanism by which a sliding window sender, releasing a new segment only when an acknowledgment arrives, comes to space its segments at the packet time of the slowest link on its path. [Jacobson and Karels (1988)](https://ee.lbl.gov/papers/congavoid.pdf) call such a protocol "self clocking".
 
-The ACK clock matches the sender to the path and does not address a receiver whose application consumes data more slowly than the network delivers it.
+The ACK clock matches the sender to the path. It does not address a receiver whose application consumes data more slowly than the network delivers it.
 
 ## Core idea
 
-Each in-order ACK advances the [[algorithms/patterns/sliding-window|sliding window]] and lets one new segment enter the network. New data is sent exactly as fast as ACKs return, and ACKs return at the rate at which the bottleneck link delivers data, so the network itself sets the sender's timing.
+Each ACK for new data advances the [[algorithms/patterns/sliding-window|sliding window]] and lets one new segment enter the network. Jacobson and Karels describe this as "conservation of packets": in equilibrium, a new packet enters only when an old one leaves. ACKs return at the rate at which the bottleneck link delivers data, so the network sets the sender's timing.
+
+The clock counts data acknowledged, not ACK packets. A receiver using delayed ACKs acknowledges every second full-sized segment ([RFC 5681 §4.2](https://www.rfc-editor.org/rfc/rfc5681#section-4.2)), and each such ACK releases two segments. During slow start each ACK also grows the window, releasing one extra segment. Transmissions remain tied to ACK arrivals in both cases.
+
+The clock fixes the spacing of segments; the window fixes how many are in flight. The sender's average rate is therefore $\min(W/\mathrm{RTT},\ C)$, where $W$ is the window in bits and $C$ is the bottleneck capacity. Only a window at least as large as the bandwidth-delay product, $C$ times the round-trip propagation delay, keeps the bottleneck busy.
 
 ## Intuition
 
-Suppose the sender is attached to a fast link and the path crosses a slow link downstream. The first burst of segments arrives at the slow link faster than it can forward them, so they queue there and leave spaced out in time. The receiver generates ACKs with that same spacing, and the spacing is preserved on the return path because ACKs are small. When those ACKs arrive, the sender releases new segments one per ACK, already spread out to match the bottleneck rate. The bottleneck spreads out the first burst once, and the ACK clock preserves that spacing at the sender for the rest of the transfer.
+Suppose the sender is attached to a fast link and the path crosses a slow link downstream. The first window leaves back to back, arrives at the slow link faster than the link can forward it, queues there, and leaves spaced at the slow link's packet time. The receiver generates ACKs with that same spacing. An ACK is smaller than a data segment, so a gap wide enough for a segment on the bottleneck is wide enough for its ACK, and the spacing survives the return path (Jacobson and Karels, Fig. 1). When those ACKs arrive, the sender releases new segments one per ACK, already spaced to match the bottleneck. The bottleneck spreads out the first burst once, and the ACK clock reproduces that spacing at the sender for the rest of the transfer.
 
 ```mermaid
 sequenceDiagram
@@ -53,14 +66,24 @@ sequenceDiagram
     S->>Q: segment 4
     R-->>S: ACK 2
     S->>Q: segment 5
-    Note over S,R: Sender now transmits at the bottleneck rate
+    Note over S,R: Sender now transmits at the bottleneck spacing
 ```
 
-The ACK clock keeps queues at the slow link small, which keeps loss and queueing delay low. TCP depends on this behavior. The window bounds the number of segments in the network at once, and the ACK clock prevents later segments from arriving in bursts that would refill the queue.
+### Worked example
+
+Take a sender on a 1 Gb/s link, a 10 Mb/s bottleneck, 1500-byte segments (12,000 bits) and a 40 ms round-trip propagation delay. A segment takes 12 µs to transmit on the sender's link and 1.2 ms on the bottleneck. After the first window, ACKs arrive 1.2 ms apart and so do new segments, which is 12,000 bits per 1.2 ms, or 10 Mb/s.
+
+The bandwidth-delay product is $10\ \text{Mb/s} \times 40\ \text{ms} = 400$ kbit, about 33 segments. With a window of 10 segments the sender sends 10 segments spaced 1.2 ms apart and then waits for the first ACK, averaging about 120 kbit per 40 ms, or 3 Mb/s. With a window of 40 segments the bottleneck never idles, and the roughly 7 segments beyond the bandwidth-delay product sit in the bottleneck queue, adding about 8 ms of queueing delay.
+
+When the window exceeds the bandwidth-delay product, the excess is the standing queue at the bottleneck. The ACK clock keeps arrivals evenly spaced, so bursts do not push the queue above that level and cause loss. TCP congestion control relies on this behavior.
+
+### When the clock fails
+
+At the start of a connection and after an idle period there are no ACKs to time new segments; [RFC 5681](https://www.rfc-editor.org/rfc/rfc5681#section-3.1) uses slow start to start the clock and, after idle, to restart it (§4.1). When ACKs share a congested reverse path with data, a group of ACKs can queue behind data packets and leave spaced at the transmission time of an ACK. [Zhang, Shenker and Clark (1991)](https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf) call this ACK compression: the closely spaced ACKs release closely spaced data, and the bottleneck queue fluctuates rapidly. After a retransmission timeout no ACKs are arriving at all, and the [[systems/networks/4-transport/TCP|TCP]] sender restarts from slow start.
 
 ## Problem at the receiver
 
-The ACK clock matches the sender to the network path. It carries no information about whether the receiving application consumes the data. Consider a receiver with $w$ buffers. The application is expected to call `recv` to drain them, but nothing requires it to. If it stops, the buffers fill with segments the network delivered successfully, and every subsequent segment is dropped at the receiver. The sender then retransmits data that was never lost in the network.
+The ACK clock matches the sender to the network path. An ACK reports that data arrived, not that the application has read it. Consider a receiver with a fixed pool of buffers. The application is expected to call `recv` to drain them, but nothing requires it to. If it stops, the buffers fill with segments the network delivered successfully, and every subsequent segment is dropped at the receiver. The sender then retransmits data that was never lost in the network.
 
 Addressing this requires an explicit mechanism by which the receiver informs the sender of the remaining buffer space. TCP does this with the receive window, covered in [[systems/networks/4-transport/flow-control|flow control]].
 
