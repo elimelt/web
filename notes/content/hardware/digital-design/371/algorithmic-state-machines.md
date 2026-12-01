@@ -11,56 +11,38 @@ tags:
   - hardware design
   - datapath
 date: 2025-05-07
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The division of a clocked digital design into a control FSM and a datapath under the Algorithmic State Machine method, the ASM diagram notation, and skeleton SystemVerilog for both parts.
+description: The division of a clocked digital design into a control FSM and a datapath under the Algorithmic State Machine method, ASM and ASMD chart notation, the ASMD design procedure, and a GCD circuit worked through to SystemVerilog.
 sources:
   - title: UW CSE/EE 371 lecture notes
     type: lecture
 ---
 
-An Algorithmic State Machine (ASM) is a method for implementing a sequential algorithm as a synchronous (clocked) digital system. The design is divided into a control unit, usually a finite state machine, and a datapath that performs the operations the control unit selects. An ASM diagram is the flowchart notation in which such a design is specified.
+An Algorithmic State Machine (ASM) is a method for implementing a sequential algorithm as a synchronous (clocked) digital system. The design is divided into a control unit, usually a finite state machine, and a datapath that performs the operations the control unit selects. An ASM chart is the flowchart notation in which such a design is specified.
 
 ## Review: Finite State Machines (FSMs)
 
-A state machine is a set of states, transitions, and outputs. State machines model systems with **finite, discrete states**. They are a basic construct of hardware design and also appear in software as the state machine pattern.
-
-### Mealy vs. Moore
-
-- **Mealy**: Outputs depend on both the current state and the input, so an output can change as soon as an input changes, even without a state transition.
-- **Moore**: Outputs depend only on the current state, so an output can only change when the state changes.
-
-### Mathematical definition
-
-Formally, a finite state machine is a 5-tuple:
+A state machine models a system with **finite, discrete states**. Formally, a finite state machine with outputs is a 6-tuple
 
 $$
-FSM = (S, I, O, T, s_0)
+FSM = (S, I, O, \delta, \lambda, s_0)
 $$
 
-Where:
+where $S$, $I$ and $O$ are the sets of states, inputs and outputs, $\delta : S \times I \to S$ is the transition function, $\lambda$ is the output function, and $s_0 \in S$ is the initial state. The two machine types differ in the domain of $\lambda$:
 
-- $S$ is the set of states
-- $I$ is the set of inputs
-- $O$ is the set of outputs
-- $T$ is the transition function, which maps a state and an input to a new state
-- $s_0$ is the initial state
+- **Moore**: $\lambda : S \to O$. An output can change only when the state changes ([Moore machine](https://en.wikipedia.org/wiki/Moore_machine)).
+- **Mealy**: $\lambda : S \times I \to O$. An output can change as soon as an input changes, without a state transition ([Mealy machine](https://en.wikipedia.org/wiki/Mealy_machine)).
 
 ## What an Algorithmic State Machine is
 
-An ASM is an extended framework for designing and implementing synchronous (clocked) digital systems around an FSM. At the highest level the design is divided into two parts:
+An ASM design is divided into two parts:
 
-1. **Control**: Manages state transitions and controls the flow of the algorithm.
-   - Typically implemented as an FSM.
-   - Generates control signals based on the current state and inputs.
-   - Determines which operations happen and when.
-2. **Datapath**: Performs the actual computations and data manipulation.
-   - Built from combinational and sequential logic.
-   - Consists of registers, multiplexers, arithmetic units, and other components that carry out the operations.
-   - Processes data according to the signals the control unit generates.
+1. **Control**: An FSM that sequences the algorithm. From its state, the external inputs, and status signals from the datapath, it generates the control signals that determine which operations happen and when.
+2. **Datapath**: Registers, multiplexers, arithmetic units, and comparators that perform the operations the control signals select. It reports status signals (comparison results, zero flags) back to the controller.
 
 In software terms, the datapath corresponds roughly to the model and the control unit to the controller of the model-view-controller pattern, although the correspondence is loose.
 
@@ -74,16 +56,7 @@ $$
 r_{\text{dest}} \leftarrow f(r_{\text{src1}}, r_{\text{src2}}, \ldots, r_{\text{srcn}})
 $$
 
-Where:
-
-- $r_{i}$ is a register
-- $f$ is some combinational function
-
-For example:
-
-- $r_{1} \leftarrow r_{2} + r_{3}$ adds the values in registers 2 and 3 and stores the result in register 1.
-- $r_{1} \leftarrow 0$ clears register 1.
-- $y \leftarrow a \cdot a$ multiplies the value in register $a$ by itself and stores the result in register $y$.
+where each $r_{i}$ is a register and $f$ is a combinational function. For example, $r_{1} \leftarrow r_{2} + r_{3}$ stores the sum of registers 2 and 3 in register 1, and $r_{1} \leftarrow 0$ clears register 1.
 
 ### Timing interpretation
 
@@ -91,121 +64,153 @@ For example:
 - During the rest of the clock cycle, those outputs propagate through the combinational logic that performs $f$.
 - At the *next* clock edge, the result is stored into $r_{\text{dest}}$ and the process repeats.
 
-## ASM Diagram (ASMD)
+Every RTL operation therefore takes one clock cycle, and the slowest $f$ sets the clock period. With clock-to-Q delay $t_{co}$, combinational delay $t_{\text{comb}}$ and setup time $t_s$, the period must satisfy $T_{clk} \geq t_{co} + t_{\text{comb}} + t_s$ (see [[hardware/digital-design/371/static-timing-analysis|Static Timing Analysis]]).
 
-An ASM diagram is a graphical representation of an algorithmic state machine. It consists of:
+## ASM and ASMD charts
 
-- **State boxes**: Rectangular boxes representing the states, containing the state name and the Moore-type output signals.
+An ASM chart consists of:
+
+- **State boxes**: Rectangles containing the state name and the Moore outputs.
 - **Transition arrows**: The transitions between states.
-- **Decision boxes**: Diamond-shaped boxes containing a condition with a $0$ and a $1$ transition. These determine state transitions.
-- **Conditional output boxes**: Rounded boxes containing Mealy-type outputs, which depend on the current state and input conditions. A conditional output box must be attached to a decision box.
-- **ASM block**: A single state box grouped with all the decision and conditional output boxes that belong to that state. ASM blocks must not overlap, and a block must not contain an internal feedback loop (shrink the block until the loop goes outside it). All changes in an ASM block happen in a single clock cycle, **particularly at state exit** rather than entrance. The exit-time convention determines when register updates take effect in a trace.
+- **Decision boxes**: Diamonds containing a condition on an input or status signal, with a $0$ exit and a $1$ exit.
+- **Conditional output boxes**: Rounded boxes containing Mealy outputs, attached to an exit of a decision box.
+- **ASM block**: A state box together with all the decision and conditional output boxes connected to its exit path. Blocks do not overlap, every valid combination of inputs selects exactly one exit path, and no path loops back into the block without passing through a state box. A block takes one clock cycle, and its register operations take effect at the clock edge that exits it.
 
-The following diagram shows one ASM block, in which a state box feeds a decision box and a conditional output box is attached to the taken branch:
-
-```mermaid
-flowchart TD
-    subgraph blk["ASM block for S0"]
-        s0["State box S0 with Moore outputs"] --> d{"input x"}
-        d -- "1" --> c(["Conditional output box with Mealy outputs"])
-    end
-    d -- "0" --> s1["State box S1"]
-    c --> s2["State box S2"]
-
-    style s0 fill:#e3f2fd,stroke:#1565c0
-    style c fill:#e8f5e9,stroke:#2e7d32
-```
-
-The Moore outputs in the state box hold for the whole cycle spent in S0. The Mealy outputs in the conditional output box assert only when `x = 1` while in S0. Everything inside the subgraph executes in one clock cycle.
+An ASMD (ASM with datapath) chart is an ASM chart with the datapath's RTL operations written next to the control signals that cause them, such as $a \leftarrow a - b$ beside `sub_a`.
 
 > [!warning] Register updates land at state exit
 > An RTL operation written in an ASM block, such as $r \leftarrow r + 1$, does not change $r$ during that state. The datapath computes $r + 1$ over the cycle and the register captures it on the clock edge that exits the block, so any decision box in the same block still reads the old value of $r$.
 
 ## ASMD design procedure
 
-The procedure for a given sequential algorithm has three steps:
+Starting from a problem description or pseudocode, the procedure taught in [UW CSE/EE 371](https://courses.cs.washington.edu/courses/cse371/26sp/lectures/06/EECSE371-Sp26-06-ASMD-I.pdf) has five steps:
 
-1. Identify **datapath** components and **operations**. These are registers, ALUs and multiplexers, and the additions, subtractions, comparisons and other operations performed on them.
-2. Identify **states** and the **signals** that cause state transitions. These come from external inputs and status signals, based on the required sequence of operations.
-3. Name the control signals. These are the outputs of the control unit and the inputs to the datapath.
+1. Identify the **datapath** components (registers, ALUs, multiplexers) and the **operations** performed on them.
+2. Identify the **states** and the **signals** that cause state transitions: external inputs and status signals from the datapath.
+3. Name the **control signals**, the controller outputs that cause each datapath operation.
+4. Draw the ASM chart for the controller from the states, decision boxes and signals above.
+5. Add the RTL operation associated with each control signal, which makes it an ASMD chart.
 
-## SystemVerilog controller module
+## Example: GCD by repeated subtraction
+
+Euclid's subtractive algorithm computes the greatest common divisor of two positive integers:
+
+```txt
+a = x; b = y
+while a != b:
+    if a > b: a = a - b
+    else:     b = b - a
+return a
+```
+
+Applying the procedure:
+
+1. The datapath holds two $W$-bit registers $a$ and $b$, two subtractors, and two comparators.
+2. `S_idle` waits for the input `start`; `S_calc` runs the loop. The status signals are `a_eq_b` ($a = b$) and `a_gt_b` ($a > b$).
+3. The control signals are `load` ($a \leftarrow x$, $b \leftarrow y$), `sub_a` ($a \leftarrow a - b$) and `sub_b` ($b \leftarrow b - a$), plus `ready`, a Moore output of `S_idle`.
+
+Steps 4 and 5 give the ASMD chart. Each loop iteration becomes one cycle in `S_calc`, and the RTL operations sit in conditional output boxes because each depends on an input or status signal.
+
+```mermaid
+flowchart TD
+    idle["S_idle: ready"] --> st{"start"}
+    st -- "0" --> idle
+    st -- "1" --> ld(["load: a ← x, b ← y"])
+    ld --> calc["S_calc"]
+    calc --> eq{"a_eq_b"}
+    eq -- "1" --> idle
+    eq -- "0" --> gt{"a_gt_b"}
+    gt -- "1" --> sa(["sub_a: a ← a − b"])
+    gt -- "0" --> sb(["sub_b: b ← b − a"])
+    sa --> calc
+    sb --> calc
+```
+
+### SystemVerilog
+
+Both units follow the course template: the controller has a state enum, a state register with synchronous reset, next-state logic and output assignments; the datapath has registers, one register transfer per control signal, and status assignments.
 
 ```verilog
-module controller(
-    input logic clk, reset, // (input signals, e.g. start)
-    // input logic (status signals, e.g. x_le_y, i_eq_z)
-    // output logic {status indicators, e.g. ready, done}
-    // output logic {control signals, e.g. load, incr, set}
+module gcd_controller(
+    input  logic clk, reset, start,      // input signals
+    input  logic a_eq_b, a_gt_b,         // status signals
+    output logic ready,                  // status indicator
+    output logic load, sub_a, sub_b      // control signals
 );
+  // state names
+  enum logic {S_idle, S_calc} ps, ns;
 
-  // define state names (enum) and variables
-  /*
-  enum logic [2:0] {S0, S1, S2, S3} ps, ns;
-  */
-
-  // controller logic with synchronous reset
-  /*
+  // state register with synchronous reset
   always_ff @(posedge clk)
-    if (reset) ps <= S0;
-    else ps <= ns;
-  */
+    if (reset) ps <= S_idle;
+    else       ps <= ns;
 
-  // next state logic
-  /*
-  always_comb
+  // next-state logic
+  always_comb begin
+    ns = ps;                             // default: stay
     case (ps)
-      S0:       ns = ...
-      S1:       ns = ...
-      S2:       ns = ...
-      S3:       ns = ...
-      default:  ns = ...
+      S_idle: if (start)  ns = S_calc;
+      S_calc: if (a_eq_b) ns = S_idle;
     endcase
-  */
+  end
 
   // output assignment
-  /*
-  assign ctrl_sig_1 = (ps == Si) & (...);
-  assign ctrl_sig_2 = (ps == Sj) & (...);
-  ...
-  */
+  assign ready = (ps == S_idle);                    // Moore
+  assign load  = (ps == S_idle) & start;            // Mealy
+  assign sub_a = (ps == S_calc) & ~a_eq_b &  a_gt_b;
+  assign sub_b = (ps == S_calc) & ~a_eq_b & ~a_gt_b;
+endmodule
 
-endmodule // controller
-```
-
-## SystemVerilog datapath module
-
-```verilog
-module datapath #(parameter W=4)(
-    input logic clk,
-    // input logic (input data, e.g. [W-1:0] x)
-    // output logic (output data, e.g. y)
-    // input logic (control signals, e.g. load, incr, set)
-    // output logic (status signals, e.g. x_le_y, i_eq_z)
+module gcd_datapath #(parameter W=8)(
+    input  logic clk,
+    input  logic [W-1:0] x, y,           // input data
+    output logic [W-1:0] result,         // output data
+    input  logic load, sub_a, sub_b,     // control signals
+    output logic a_eq_b, a_gt_b          // status signals
 );
-  // internal datapath signals and regs
-  /*
-  logic [W-1:0] x;
-  */
+  // registers
+  logic [W-1:0] a, b;
 
-  // datapath logic
-  /*
-  always_ff @(posedge clk) begin
-    if (load) x <= ...;
-    else if (incr) x <= x + 1;
-    else if (set) x <= ...;
-  end
-  */
+  // register transfers, one per control signal
+  always_ff @(posedge clk)
+    if      (load)  begin a <= x; b <= y; end
+    else if (sub_a) a <= a - b;
+    else if (sub_b) b <= b - a;
 
-  // output assignments
-  /*
-  assign y = ...;
-  assign x_le_y = (x <= y);
-  assign i_eq_z = (i == z);
-  */
+  // output and status assignments
+  assign result = a;
+  assign a_eq_b = (a == b);
+  assign a_gt_b = (a > b);
+endmodule
 
-endmodule // datapath
+module gcd #(parameter W=8)(
+    input  logic clk, reset, start,
+    input  logic [W-1:0] x, y,
+    output logic ready,
+    output logic [W-1:0] result
+);
+  logic load, sub_a, sub_b, a_eq_b, a_gt_b;
+  gcd_controller c_unit (.*);
+  gcd_datapath #(W) d_unit (.*);
+endmodule
 ```
+
+### Trace for $x = 12$, $y = 18$
+
+Each row is one clock cycle, showing the register values held during it. In cycle 0 the input `start` is 1.
+
+| Cycle | State    | $a$ | $b$ | Asserted |
+| ----- | -------- | --- | --- | -------- |
+| 0     | `S_idle` | –   | –   | `load`   |
+| 1     | `S_calc` | 12  | 18  | `sub_b`  |
+| 2     | `S_calc` | 12  | 6   | `sub_a`  |
+| 3     | `S_calc` | 6   | 6   | none (`a_eq_b`) |
+| 4     | `S_idle` | 6   | 6   | `ready`  |
+
+In cycle 2 the comparator reads $a = 12$ while the subtractor computes $12 - 6$; the new value appears only in cycle 3, as the [exit-time rule](#asm-and-asmd-charts) requires. The run time depends on the data: one cycle in `S_calc` per subtraction plus one for the final comparison, so $\gcd(255, 1)$ spends 255 cycles there. Both inputs must be nonzero; with $b = 0$ the controller asserts `sub_a` forever without changing $a$.
+
+> [!note]- How the example was checked
+> The three modules were compiled with Icarus Verilog 12.0 (`iverilog -g2012`) and simulated against a testbench that runs every pair $1 \le x, y \le 255$ at $W = 8$. For all 65,025 pairs, `result` matched a reference GCD computed with the remainder form of Euclid's algorithm, and the number of cycles from `start` to `ready` equaled the number of subtractions plus two. The trace above is the simulator output for $(12, 18)$.
 
 ## Related
 
