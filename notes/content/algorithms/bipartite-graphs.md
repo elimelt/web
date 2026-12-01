@@ -119,13 +119,20 @@ def two_color(G):
 
 def odd_cycle(parent, x, y):
     left, right = [x], [y]
-    while left[-1] != right[-1]:   # same depth, so the walks meet at the LCA
+    while left[-1] != right[-1]:  # meet at the LCA z
         left.append(parent[left[-1]])
         right.append(parent[right[-1]])
-    return left + right[-2::-1]    # x .. z .. y; the edge (y, x) closes it
+    return left + right[-2::-1]   # x .. z .. y
 ```
 
-On the 5-cycle example in [[#Odd-Length Cycles]], with `G = {"z": ["p", "q"], "p": ["z", "x"], "q": ["z", "y"], "x": ["p", "y"], "y": ["q", "x"]}`, BFS from `z` puts `x` and `y` in layer 2, and `two_color(G)` returns `(False, ["x", "p", "z", "q", "y"])`.
+On the 5-cycle example in [[#Odd-Length Cycles]], BFS from `z` puts `x` and `y` in layer 2, and the certificate is the cycle $x, p, z, q, y$:
+
+```python
+>>> G = {"z": ["p", "q"], "p": ["z", "x"], "q": ["z", "y"],
+...      "x": ["p", "y"], "y": ["q", "x"]}
+>>> two_color(G)
+(False, ['x', 'p', 'z', 'q', 'y'])
+```
 
 ## Related notes
 
