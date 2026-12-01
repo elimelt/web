@@ -13,12 +13,12 @@ tags:
   - flow-control
   - multicore
 date: 2026-08-01
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "The uncore transport layer: bus, crossbar, ring, and mesh topologies; arbitration and credit-based backpressure traced through rocket-chip's TileLink crossbar; DMA and MMIO as instances of one request/response abstraction; and a worked bandwidth and serialization calculation compared with measured DRAM bandwidth."
+description: "Topologies, arbitration, flow control and deadlock freedom in TileLink and on-chip networks; DMA, MMIO and interrupts on one transport; memory-controller scheduling; and a mesh simulation run past saturation."
 sources:
   - title: "rocket-chip: tilelink/Xbar.scala"
     url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Xbar.scala
@@ -26,23 +26,47 @@ sources:
   - title: "rocket-chip: tilelink/Arbiter.scala"
     url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Arbiter.scala
     type: source
+  - title: "rocket-chip: tilelink/Broadcast.scala"
+    url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Broadcast.scala
+    type: source
   - title: "gem5: interconnection network documentation"
     url: https://www.gem5.org/documentation/general_docs/ruby/interconnection-network/
     type: docs
+  - title: "gem5: Garnet 2.0"
+    url: https://www.gem5.org/documentation/general_docs/ruby/garnet-2/
+    type: docs
+  - title: "gem5: MemCtrl.py"
+    url: https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py
+    type: source
+  - title: "Dally and Seitz 1987, Deadlock-Free Message Routing"
+    url: https://doi.org/10.1109/TC.1987.1676939
+    type: paper
+  - title: "Dally 1992, Virtual-Channel Flow Control"
+    url: https://doi.org/10.1109/71.127260
+    type: paper
+  - title: "Karol et al. 1987, Input Versus Output Queueing"
+    url: https://doi.org/10.1109/TCOM.1987.1096719
+    type: paper
+  - title: "Rixner et al. 2000, Memory Access Scheduling"
+    url: https://doi.org/10.1145/339647.339668
+    type: paper
+  - title: "Linux kernel: MSI driver guide"
+    url: https://docs.kernel.org/PCI/msi-howto.html
+    type: docs
 ---
 
-The interconnect of a processor is the transport that carries requests and responses between requesters and responders that are not directly attached to each other, including cache misses, coherence messages, DMA transfers, and MMIO accesses.
+The interconnect of a processor is the transport that carries requests and responses between agents that are not wired directly to each other: cores and their caches, last-level cache slices, memory controllers, and I/O devices. Its traffic includes cache misses, coherence messages, **DMA** (direct memory access) transfers, in which a device or copy engine moves data to or from memory without per-word CPU loads and stores, and **MMIO** (memory-mapped I/O) accesses, in which CPU loads and stores reach device registers mapped into the physical address space.
 
-An interconnect is characterized by its topology, by the arbitration policy applied when two requesters contend for the same link, by the flow control that prevents data loss when a downstream buffer is full, and by the message abstraction that carries on-chip coherence traffic, off-chip DMA, and interrupts alike.
+An interconnect is characterized by its topology, by the arbitration policy applied when two requesters contend for the same output, by the flow control that keeps a sender from overrunning a full downstream buffer, and by the message abstraction that carries coherence traffic, DMA, and MMIO alike. Memory controllers sit at its edge and turn the request stream into DRAM commands.
 
 ## Topologies
 
-- **Bus**: every node shares one set of wires; only one transfer happens at a time. A bus has the lowest hardware cost, but its bandwidth is fixed regardless of node count, so it does not scale beyond a few cores.
-- **Crossbar**: every input port connects to every output port through a dedicated switch matrix; $N$ inputs and $M$ outputs need $O(NM)$ switch points. A crossbar is non-blocking (any input can reach any free output simultaneously), but the area of its switch matrix grows quadratically, so crossbars are practical only for modest port counts. Rocket-chip's `TLXbar` is a crossbar of this kind, parameterized through diplomacy, that connects TileLink masters to managers; it emits a warning once `node.in.size * node.out.size > 8*32`, which reflects the quadratic cost.
-- **Ring**: each node connects to two neighbors; a request hops node to node until it reaches its destination. Wiring is $O(N)$, but worst-case latency is also $O(N)$ hops, and a single ring saturates once enough nodes inject traffic simultaneously (every hop consumes ring bandwidth, including hops by messages in transit to another node).
-- **2D mesh**: nodes arranged on a grid, each connected to its 4 (or fewer, at edges) neighbors. Wiring cost is $O(N)$, worst-case hop count is $O(\sqrt{N})$, and the mesh is a common choice beyond a few dozen cores. gem5's Ruby memory system provides a `Mesh_XY` topology for this regime, with **dimension-order (XY) routing**: a packet is routed fully in X and then fully in Y, which is deadlock-free by construction since it creates no cyclic dependency between the buffer resources of the two dimensions.
+- **Bus**: every node shares one set of wires; only one transfer happens at a time. A bus has the lowest hardware cost and makes every transfer visible to every node, which [[hardware/computer-architecture/multiprocessors-cache-coherence|snooping coherence]] relies on, but its bandwidth is fixed regardless of node count, so it does not scale beyond a few cores.
+- **Crossbar**: every input port connects to every output port through a dedicated switch matrix; $N$ inputs and $M$ outputs need $O(NM)$ switch points. A crossbar is non-blocking (any input can reach any free output simultaneously), but its area grows quadratically, so crossbars are practical only for modest port counts. Rocket-chip's `TLXbar`, which connects TileLink masters to managers, prints a warning once `node.in.size * node.out.size > 8*32`.
+- **Ring**: each node connects to two neighbors; a request hops node to node until it reaches its destination. Wiring is $O(N)$, but worst-case latency is also $O(N)$ hops, and a single ring saturates once enough nodes inject traffic simultaneously (a message in transit consumes bandwidth at every intermediate hop).
+- **2D mesh**: nodes arranged on a grid, each connected to its 4 (or fewer, at edges) neighbors. Wiring cost is $O(N)$ and the worst-case hop count is $2(\sqrt{N}-1)$. gem5's Ruby memory system provides a [`Mesh_XY`](https://github.com/gem5/gem5/blob/stable/configs/topologies/Mesh_XY.py) topology that enforces **dimension-order (XY) routing** through link weights: a packet travels fully in X and then fully in Y.
 
-A 4x4 mesh, the size simulated by `noc-latency-model.py`, consists of router and core tiles, each connected only to its grid neighbors.
+A 4x4 mesh, the size simulated in [[#Latency under load]], has one router per tile, each linked only to its grid neighbors.
 
 ```mermaid
 flowchart TD
@@ -71,60 +95,69 @@ val roundRobin: Policy = (width, valids, select) => if (width == 1) 1.U(1.W) els
 
 (from [rocket-chip `Arbiter.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Arbiter.scala))
 
-`lowestIndexFirst` and `highestIndexFirst` are fixed-priority policies. They are fast to compute, but a low-priority requester can be starved indefinitely under sustained high-priority traffic. `roundRobin` prevents this starvation. A `mask` register records the most recent grant, and subsequent grants exclude that requester until every other pending requester has been served, which bounds waiting time (fairness) at the cost of one register per arbitration point. `TLXbar.circuit` instantiates these at every fan-in point in the crossbar (`out(o).a`, `out(o).c`, `out(o).e`, `in(i).b`, `in(i).d`), one arbiter instance per channel per port, and sets `roundRobin` as the default for the whole crossbar.
+`lowestIndexFirst` and `highestIndexFirst` are fixed-priority policies: fast to compute, but under `lowestIndexFirst` a low-index requester with dense traffic can starve a high-index one indefinitely. `roundRobin` records the most recent winner in its `mask` register and grants next to the following pending requester in a fixed cyclic order, so a pending requester waits for at most $N-1$ other grants. `TLXbar.circuit` instantiates an arbiter at every fan-in point (`out(o).a`, `out(o).c`, `out(o).e`, `in(i).b`, `in(i).d`), one per channel per port, with `roundRobin` as the default policy.
 
-The arbiter also holds the grant for the duration of a multi-beat burst (`beatsLeft`), so a requester granted a multi-flit transfer keeps the output until the whole burst completes instead of being re-arbitrated every cycle. This is a basic form of **virtual cut-through** flow control, in which a whole packet is either granted the resource or not, instead of being interleaved flit by flit with competing packets. Flit-level interleaving, which requires per-flit tagging with virtual channels, prevents one large transfer from occupying a link while latency-sensitive small messages wait, and is the reason NoCs add virtual channels on top of this mechanism.
+The arbiter also holds a grant for a whole multi-beat burst: `beatsLeft` is loaded with the winner's beat count and the selection stays fixed until it reaches zero, while each beat advances only when the sink is ready. This is the channel-allocation rule of **wormhole** flow control, in which a packet holds a channel from its first flit to its last but takes buffer space flit by flit, so a stalled packet can stretch across several switches and block the output of each. **Virtual cut-through** forwards a packet only when the next buffer can hold all of it, so a blocked packet collects in one node. **Virtual channels** give a physical link several independent buffer queues, so flits of different packets interleave on it and a blocked packet no longer holds it ([Dally 1992](https://doi.org/10.1109/71.127260)).
 
 ## Backpressure and deadlock avoidance
 
-A switch cannot accept a request for which it has no buffer space. In `TLXbar.fanout`, the `.ready` of the fanned-out output is driven by `Mux1H(select, filtered.map(_.ready))`, so the input asserts `ready` (accepting the request) only after the *specific selected output* has signaled that it can accept. A request is therefore never accepted into a switch and then dropped. This is **credit-based** or ready/valid backpressure. A sender transmits only after the receiver has signaled available space, so buffers do not overflow, and packets are stalled instead of dropped.
+A switch must not accept a message it has no buffer for. TileLink channels use a **ready/valid** handshake, in which a beat transfers in a cycle where the sender asserts `valid` and the receiver asserts `ready`. In `TLXbar.fanout`, the input's `ready` is `Mux1H(select, filtered.map(_.ready))`, the `ready` of the output the request is addressed to, so a beat leaves its input only when its destination accepts it, and messages stall instead of being dropped.
 
-**Deadlock** occurs when a cycle of full buffers forms in which each buffer waits for the next to drain, so no packet can proceed. Dimension-order routing on a mesh avoids this by construction, because a packet in the X-routing phase never depends on a buffer used only during Y-routing, which rules out any cycle between the two phases. General topologies need explicit **virtual channels** to break potential cycles when adaptive (non-dimension-order) routing is used, since adaptive routes can otherwise form the circular-wait pattern that produces deadlock.
+A combinational `ready` must arrive within one cycle, which limits it to short wires. Routers joined by pipelined links use **credit-based** flow control instead: the upstream router counts free slots in the downstream buffer, sends only while the count is positive, and receives a credit back when a flit leaves that buffer. Full link throughput then requires buffers at least as deep as the credit round trip in cycles. In the simulator below, where a freed slot is visible upstream one cycle later, one-flit buffers cap delivered throughput at 0.29 packets/node/cycle, against 0.62 with four-flit buffers.
+
+**Deadlock** is a cycle of packets, each holding a buffer and waiting for one held by the next. [Dally and Seitz](https://doi.org/10.1109/TC.1987.1676939) showed that routing is deadlock-free if the channel dependency graph, with an edge from $c_1$ to $c_2$ when a packet can hold $c_1$ while requesting $c_2$, is acyclic. XY routing on a mesh never turns from Y to X and moves in one direction within each dimension, so every dependency points forward in a fixed order of channels. A torus's wraparound links, and adaptive routes that turn from Y to X, can close a cycle and need virtual channels or turn restrictions to break it.
+
+Coherence adds **protocol deadlock**: if requests and responses share buffers, full request queues can block the responses that would drain them. Protocols therefore put message classes on separate virtual networks; gem5's `MESI_Two_Level` DMA controller, for example, sends requests to the directory on virtual network 0 and receives responses on virtual network 1.
 
 ## DMA, MMIO, and coherence traffic share one transport
 
-At the transport layer, a cache miss's `AcquireBlock`, a DMA engine's block transfer, and a CPU's memory-mapped I/O write are all request messages that name an address and an operation and are routed through the same crossbar or mesh to the manager that owns that address range. Rocket's TileLink `Get`/`Put`/`AcquireBlock` operations (seen in the `MSHR` of [[hardware/computer-architecture/caches-virtual-memory|the caches note]]) are also the primitives a DMA engine issues. A DMA read is a `Get` sequence into a target buffer, and an MMIO write is a `Put` to a manager registered as an I/O device instead of DRAM. gem5's Ruby coherence protocols make this explicit. `MESI_Two_Level` defines a dedicated **DMA controller** machine type that serves coherent DMA requests through the same request/response network the L1/L2/directory controllers use, without a separate channel for DMA. Interrupts are the asymmetric case, a device-to-CPU notification instead of a CPU-initiated request, but they use the same physical links, typically as a small dedicated message class so that they are not queued behind bulk data traffic.
+At the transport layer, a cache miss, a DMA transfer, and an MMIO write are all request messages that name an address and an operation and are routed to the manager that owns that address. In TileLink an L1 miss issues `AcquireBlock` (see the MSHR in [[hardware/computer-architecture/caches-virtual-memory|the caches note]]), a DMA engine issues the `Get` and `Put` operations that an uncached access uses, and an MMIO write is a `Put` to a manager that is a device's registers instead of DRAM.
 
-## Worked example: bandwidth and serialization latency
+DMA into cacheable memory must stay coherent. Rocket-chip's `TLBroadcast` hub runs every channel-A request, a DMA `Put` included, through its probe filter; a request that needs write permission probes the other caches to invalidate the line (`toN`) before the write proceeds, so software need not flush caches around the transfer ([`Broadcast.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Broadcast.scala)).
 
-For a link with width $w$ bytes/beat, clock frequency $f$, and $k$ beats per packet, peak sustained bandwidth is $BW = w \cdot f$ bytes/s, and pure **serialization latency** (time to push all beats of one packet onto the link, ignoring queueing) is $T_{ser} = k / f$ seconds. A 512-bit (64-byte) TileLink link at 2 GHz gives $BW = 64 \times 2\times10^9 = 128$ GB/s per link and $T_{ser}$ for a 64-byte cache-line refill (1 beat at that width) of 0.5 ns.
+Interrupts do not fit the request/response pattern. In rocket-chip they are wires, connected through diplomacy's interrupt nodes to the PLIC and CLINT. PCIe's message-signaled interrupts (MSI) make an interrupt a memory write by the device to a designated address. PCI ordering rules keep that write behind the device's earlier DMA writes, so the data is in memory when the interrupt arrives, which a separate interrupt pin does not guarantee ([Linux MSI guide](https://docs.kernel.org/PCI/msi-howto.html)).
 
-The [[systems/operating-systems/benchmarks/bandwidth|memory bandwidth benchmark]] measured 63.7 GB/s at 8 threads, well below the 128 GB/s peak of a single on-chip link of this kind, so on that machine the *DRAM channel*, not the on-chip interconnect, limits bandwidth once traffic leaves the mesh. On-chip mesh links (tens to low hundreds of GB/s per link, with aggregate bandwidth scaling with mesh size) generally exceed the bandwidth of a single DRAM channel or PCIe link, so the principal design concern for the uncore is to avoid adding queueing delay to a DRAM or NIC bottleneck that determines overall latency.
+## Worked example: link bandwidth and zero-load latency
 
-## Analytic model: latency vs. throughput under load
+A link that moves $b$ bytes per cycle at frequency $f$ has peak bandwidth $bf$, and an $L$-byte packet occupies it for $\lceil L/b \rceil$ cycles, its **serialization latency**. Over $H$ hops with router delay $t_r$ and link delay $t_w$, the zero-load latency is $T_0 = H(t_r + t_w) + \lceil L/b \rceil$ cycles: the head flit's traversal plus the rest of the packet behind it.
 
-**Little's Law**, $L = \lambda W$ (average packets in the network equals arrival rate times average latency), predicts the qualitative shape of NoC latency under load. At low injection rate $\lambda$, packets rarely queue, so latency $W$ remains near the zero-load value (hop count times per-hop delay). As $\lambda$ approaches the network's saturation throughput $\lambda_{sat}$, queueing delay grows without bound ($W \to \infty$ as $\lambda \to \lambda_{sat}$ from below), because packets arrive faster than buffers can drain and delay accumulates at every router on the path (**head-of-line blocking**: a stalled packet at the front of a buffer blocks every packet behind it even if their outputs are free).
+gem5's [Garnet](https://www.gem5.org/documentation/general_docs/ruby/garnet-2/) network defaults to 16-byte flits, 1-cycle routers and links, and 72-byte data messages (a 64-byte line plus an 8-byte header), or 5 flits. At an assumed 2 GHz a link carries $16 \times 2\times10^9 = 32$ GB/s, and a line refill from corner to corner of a 4x4 mesh ($H = 6$) takes $6 \cdot 2 + 5 = 17$ cycles, or 8.5 ns.
 
-`noc-latency-model.py`, in the same directory, is a cycle-level 4x4 mesh simulator with XY routing, per-link buffers, and round-robin arbitration matching the `TLArbiter.roundRobin` policy, under uniform-random traffic:
+One DDR5-4800 channel peaks at $8\ \text{B} \times 4800\ \text{MT/s} = 38.4$ GB/s ([[systems/operating-systems/benchmarks/bandwidth|measured figures]]), more than one such link carries, while the mesh bisection (4 links each way) carries 128 GB/s each way. Memory traffic converges on the few tiles that host controllers, so the links next to a controller saturate before the bisection does; the uniform-random traffic simulated below spreads load more evenly. Both figures assume no contention, so they bound latency from below and throughput from above.
+
+## Memory controllers
+
+A memory controller turns read and write requests into DRAM commands (activate, read, write, precharge, refresh) that respect the device timing constraints. It maps each physical address to a channel, rank, bank, row, and column. gem5's default mapping, `RoRaBaCoCh` (most to least significant), interleaves consecutive bursts across channels and keeps a sequential stream within one open row per bank.
+
+A row-buffer hit costs only a column access, while a miss adds precharge and activation ([[hardware/computer-architecture/caches-virtual-memory#DRAM: row buffers and why access has two costs|DRAM row buffers]]), so controllers reorder their queues. **FR-FCFS** (first-ready, first-come first-served) issues, among requests whose next command is legal now, row hits first and then the oldest ([Rixner et al. 2000](https://doi.org/10.1145/339647.339668)); it is the default `mem_sched_policy` in gem5's [`MemCtrl`](https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py). It can delay a request to a closed row behind a long run of row hits.
+
+Writes are buffered and drained in batches, since each read/write switch of the data bus costs turnaround time ($t_{WTR}$ is 5 ns in gem5's DDR4-2400 model). gem5's controller starts draining when the write queue is 85% full, or 50% full with no reads waiting, and issues at least 16 writes before switching back.
+
+## Latency under load
+
+Below saturation, latency stays near the zero-load value. As the offered load $\lambda$ approaches the **saturation throughput** $\lambda_{sat}$, queueing delay grows without bound (an M/M/1 queue with service rate $\mu$ has mean time in system $W = 1/(\mu - \lambda)$), and by **Little's law**, $L = \lambda W$, so does the number of packets in the network. The most heavily loaded channel sets $\lambda_{sat}$. With uniform-random traffic and XY routing on a 4x4 mesh, every channel crossing the middle of the mesh carries $\tfrac{16}{15}\lambda$ flits per cycle, so with one-flit packets no router sustains more than $15/16 \approx 0.94$ packets/node/cycle.
+
+`noc-latency-model.py` simulates that mesh cycle by cycle: one-flit packets, XY routing, a four-flit FIFO per router input, one round-robin arbiter per output as in `TLXbar`, and an unbounded source queue per node, with latency measured from packet generation.
 
 ```bash
 python3 content/hardware/computer-architecture/noc-latency-model.py
 ```
 
-The script sweeps the per-node injection rate and reports average packet latency and delivered throughput. With 3000 measured cycles per injection rate after 500 warmup cycles, and uniform-random destinations, it gives the following results.
+Offered and delivered load are in packets/node/cycle; each entry is the median of three seeds, with the range in parentheses.
 
-| injection rate (pkt/node/cycle) | avg latency (cycles) | delivered throughput (pkt/node/cycle) |
+| offered | latency (cycles) | delivered |
 |---|---|---|
-| 0.02 | 2.71 (+/- 0.08) | 0.0206 (+/- 0.0005) |
-| 0.10 | 2.76 (+/- 0.02) | 0.0993 (+/- 0.0014) |
-| 0.20 | 2.89 (+/- 0.05) | 0.1998 (+/- 0.0028) |
-| 0.30 | 3.15 (+/- 0.05) | 0.2986 (+/- 0.0018) |
-| 0.40 | 3.54 (+/- 0.05) | 0.4002 (+/- 0.0020) |
-| 0.45 | 3.87 (+/- 0.07) | 0.4501 (+/- 0.0009) |
+| 0.02 | 2.70 (2.67-2.75) | 0.021 |
+| 0.20 | 2.89 (2.87-2.92) | 0.200 |
+| 0.55 | 5.14 (5.09-5.35) | 0.550 |
+| 0.60 | 10.0 (9.2-13.0) | 0.601 |
+| 0.70 | 212 (206-215) | 0.629 |
+| 0.80 | 428 (425-431) | 0.624 |
 
-Latency remains nearly constant, near the 4-hop-average zero-load value, up to about 0.2 injection/node/cycle, and then rises as queueing begins, in agreement with the predicted shape. The sweep does not extend far enough to show the divergence at saturation, since the saturation throughput of a 4x4 mesh under uniform-random traffic is well above the maximum tested rate of 0.45; the results cover only the region below saturation, in which latency is first flat and then rising. Reaching the saturation knee requires a wider injection-rate sweep in the script.
+At low load the latency matches the mean hop count between distinct nodes of a $k \times k$ mesh, $2k/3 = 8/3 \approx 2.67$ cycles here at one cycle per hop, which the script also computes by enumeration. Above about 0.62 packets/node/cycle the delivered throughput stops rising, the source queues grow for the whole run, and the latencies at 0.7 and 0.8 reflect the run length rather than a steady state. That saturation point is two-thirds of the 0.94 bound, and 64-flit buffers raise it only to 0.72. The gap is consistent with **head-of-line blocking**: a packet at the front of an input FIFO that waits for a busy output blocks the packets behind it, including those bound for idle outputs. [Karol, Hluchyj and Morgan](https://doi.org/10.1109/TCOM.1987.1096719) showed that this limits a large input-queued switch to $2 - \sqrt{2} \approx 58.6\%$ of capacity under uniform traffic; virtual channels reduce it by giving each input several queues.
 
-## Edge cases and limits
-
-- **Fixed-priority arbitration (`lowestIndexFirst`/`highestIndexFirst`) permits unbounded starvation.** Under `lowestIndexFirst`, a low-index requester with dense traffic can starve a high-index one indefinitely, which is why `roundRobin` is `TLXbar`'s default and fixed priority is reserved for cases (such as debug or control-plane ports) that require strict precedence.
-- **Virtual cut-through's whole-packet grant uses more buffer space** than wormhole routing (which forwards flits as soon as the header is routed, before the whole packet has arrived), in exchange for simpler flow control. Rocket-chip's arbiter makes this tradeoff by holding the grant for a burst's `beatsLeft`.
-- **The bandwidth and serialization example assumes zero queueing.** It gives a lower bound on latency and an upper bound on throughput, and the saturation behavior described by the queueing analysis accounts for the difference between these bounds and loaded behavior.
-
-## Sources
-
-- [rocket-chip: tilelink/Xbar.scala](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Xbar.scala)
-- [rocket-chip: tilelink/Arbiter.scala](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Arbiter.scala)
-- [gem5: interconnection network](https://www.gem5.org/documentation/general_docs/ruby/interconnection-network/)
+> [!note]- How the simulation was run
+> The simulator is deterministic for a given seed, so the table does not depend on the machine. I ran it on 2026-12-01 with Python 3.13 on a shared 4-vCPU cloud VM (Intel Xeon, Granite Rapids, Linux 6.18), where the full sweep takes about 10 s. Each point uses seeds 1, 2 and 3, with 500 warmup cycles followed by 3000 measured cycles. The buffer-depth figures (delivered throughput 0.29 at depth 1, 0.62 at 4, 0.70 at 16 and 0.72 at 64, at offered load 0.9) come from calling `simulate(0.9, seed)` after setting `BUFFER_DEPTH`. In this model a flit takes one cycle per hop, a router output passes one flit per cycle, and a slot freed in one cycle is offered upstream in the next.
 
 ## Related notes
 
