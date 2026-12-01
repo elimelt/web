@@ -70,7 +70,7 @@ flowchart TD
 
 Halving continues for $\log_2 n$ levels before subproblems reach constant size, and each level sums to $n$, giving the $O(n \log n)$ total.
 
-The iterative brute force algorithm incurs no recursive-call overhead and can be faster on small inputs, so an implementation may stop the recursion at a cutoff size and solve the remaining subproblems by brute force. For example, libstdc++'s `std::sort` stops partitioning subarrays of 16 or fewer elements and finishes them with one insertion sort pass ([`stl_algo.h`](https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/bits/stl_algo.h)).
+The iterative brute force algorithm incurs no recursive-call overhead and can be faster on small inputs, so an implementation may stop the recursion at a cutoff size and solve the remaining subproblems by brute force. For example, `std::sort` in libstdc++ stops partitioning subarrays of 16 or fewer elements and finishes them with one insertion sort pass ([`stl_algo.h`](https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/bits/stl_algo.h)).
 
 ## Finding the Root of a Function
 
