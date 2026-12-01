@@ -8,7 +8,7 @@ tags:
   - operating systems
   - performance metrics
 date: 2024-03-04
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -19,10 +19,13 @@ sources:
     url: https://ospp.cs.washington.edu/
     type: textbook
   - title: Schrage (1968), A Proof of the Optimality of the Shortest Remaining Processing Time Discipline
-    url: https://dl.acm.org/doi/10.1145/321738.321743
+    url: https://doi.org/10.1287/opre.16.3.687
     type: paper
-  - title: Joseph Hellerstein, CS262 scheduling lecture notes
-    url: https://people.eecs.berkeley.edu/~adj/cs262/Lec_10_22.pdf
+  - title: Waldspurger (1995), Lottery and Stride Scheduling, MIT PhD thesis (MIT/LCS/TR-667)
+    url: https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf
+    type: paper
+  - title: Joseph and Hellerstein, Berkeley CS262 (Fall 2001), lecture on lottery scheduling
+    url: https://people.eecs.berkeley.edu/~adj/cs262/Lec_10_22.html
     type: lecture
 ---
 
@@ -45,17 +48,17 @@ Policies differ in the information they use to make this decision and in how the
 
 ## First in, First Out (FIFO)
 
-FIFO completes tasks in arrival order, finishing one before starting the next. On a uniprocessor with a fully CPU-bound workload, FIFO maximizes throughput, because its scheduling overhead is minimal. In interactive systems short tasks wait behind long ones, and its average response time is in many cases much higher than that of the policies that follow.
+FIFO completes tasks in arrival order, finishing one before starting the next. On a uniprocessor with a fully CPU-bound workload, FIFO maximizes throughput, because its scheduling overhead is minimal. Short tasks wait behind long ones, so its average response time can be far higher than that of the policies below.
 
 FIFO performs well when requests have roughly equal length. Memcached-style cache servers are an example: every request is an in-memory lookup of about the same cost, so no request waits behind a long one, and the simplicity of FIFO supports very high throughput.
 
 ## Shortest Job First (SJF)
 
-SJF runs the task with the shortest remaining time first. For a given set of tasks this minimizes average response time, but it cannot be implemented as stated, since run times are not known in advance. It serves as a bound against which implementable policies are compared.
+SJF runs the waiting task with the shortest run time and lets it finish. When all tasks are present at time 0, this order minimizes average response time: moving a shorter task ahead of a longer one shortens the short task's wait by more than it lengthens the long one's. SJF cannot be implemented as stated, since run times are not known in advance, so it and its preemptive form serve as bounds against which implementable policies are compared.
 
 ### SRPT and Why It Is Optimal
 
-The preemptive version, **shortest remaining processing time** (SRPT), preempts the running task whenever a new arrival has less remaining work. [Schrage (1968)](https://dl.acm.org/doi/10.1145/321738.321743) proved SRPT optimal: among *all* scheduling disciplines, preemptive or not, with or without knowledge of the future, SRPT minimizes the number of jobs in the system at every instant; by Little's Law, minimizing the time-average number of jobs in the system is equivalent to minimizing mean response time. The exchange argument runs as follows. If the schedule ever runs a job with more remaining work while one with less waits, swapping the next unit of service finishes the short one sooner without delaying the long one's completion, reducing the jobs-in-system count during the swapped interval. Repeating the swap until no such pair exists yields SRPT.
+When tasks arrive over time, non-preemptive SJF loses optimality: a long task that starts before a short one arrives holds the processor until it finishes. **Shortest remaining processing time** (SRPT), the preemptive version, preempts the running task whenever a new arrival has less remaining work. [Schrage (1968)](https://doi.org/10.1287/opre.16.3.687) proved that among *all* disciplines, preemptive or not, with or without knowledge of the future, SRPT minimizes the number of jobs in the system at every instant. The sum of response times is the integral of that number over time, so SRPT also minimizes mean response time. The proof is an exchange argument. Suppose a schedule runs job L while job S, with less remaining work, waits. Give S the first units of the processor time the schedule allots to the pair and L the rest: S finishes no later than the earlier of the two old completions and the later completion does not move, so the number of jobs in the system never increases. Repeating the exchange yields SRPT.
 
 The proof assumes one processor, known remaining times and no switching cost. Remaining times are not available to practical schedulers, which must estimate them from observed behavior. [MLFQ](#multi-level-feedback-queue-mlfq) does so, using whether a task has exhausted its quanta as an inexpensive predictor of whether it has much work remaining.
 
@@ -69,7 +72,7 @@ Measurements that compare SJF with other policies are subject to sample bias. If
 
 ### Bandwidth Constrained Web Services
 
-SJF suits a web service limited by network egress bandwidth. The shortest jobs are the responses that leave fastest, and large responses are limited by the network in any case, so favoring short jobs increases the rate at which the system as a whole completes responses. An overloaded server can drop the largest requests, a natural form of load shedding, at the cost of extra logic to handle what was dropped.
+SJF suits a web service limited by network egress bandwidth. A static response's transmission time on the outgoing link is proportional to its size, which the server knows, so SRPT can be implemented exactly. [Harchol-Balter et al. (2003)](https://www.cs.cmu.edu/~harchol/Papers/tocs257.pdf) drained socket buffers in SRPT order and reduced mean response time substantially, with large requests negligibly penalized. An overloaded server can also shed load by dropping the largest requests.
 
 ## Round Robin (RR)
 
@@ -79,15 +82,15 @@ Under round robin, each task in the queue runs for a fixed **time quantum**. A t
 
 Much of the cost of a context switch is the loss of cache state. Each switch lets a new task evict the previous task's cache entries, so with a very short quantum every task runs with a cold cache. Lengthening the quantum does not reduce the cost of a single switch; it reduces the frequency of switches, which restores the cache hit rate.
 
-RR sits between FIFO and SJF. With an infinite quantum, RR is FIFO. With a quantum of a single instruction and zero overhead, tasks complete in order of length, the same completion order SJF would give, although every task's response time increases because all tasks share the processor until they complete.
+RR sits between FIFO and SJF. With an infinite quantum, RR is FIFO. With a quantum of a single instruction and zero overhead, tasks present at the same time complete in order of length, as under SJF, but every task except the longest finishes later, because all tasks share the processor until they complete.
 
-**Simultaneous Multithreading (SMT)** lets multiple threads issue instructions to a superscalar processor in the same cycle, which amounts to hardware-level round-robin without context switch overhead.
+**Simultaneous Multithreading (SMT)** lets multiple threads issue instructions to a superscalar processor in the same cycle, a hardware form of time sharing with no context switch overhead.
 
 ### Deriving RR's Response Time on a Worst-Case Workload
 
 Consider a workload of $n$ tasks, each needing $t$ quanta of length $q$ (so each task takes $t \cdot q$ seconds of CPU). Assume no scheduling overhead. All three policies finish all $n$ tasks at time $n \cdot t \cdot q$, so throughput is identical. They differ in response time.
 
-Under RR, every task progresses at the same rate, and all of them finish during the final round of scheduling. Each round takes $nq$ seconds and there are $t$ rounds, so the last round starts at $nq(t-1)$, and the $i$-th task in the round order finishes at $nq(t-1) + iq$:
+Under RR, all tasks progress at the same rate and finish during the final round. Each round takes $nq$ seconds and there are $t$ rounds, so the last round starts at $nq(t-1)$, and the $i$-th task in the round order finishes at $nq(t-1) + iq$:
 
 $$
 T_{\text{RR}} = \frac{1}{n} \sum_{i=1}^{n} \left( nq(t - 1) + iq \right) = nq(t-1) + q\,\frac{n + 1}{2}
@@ -99,11 +102,11 @@ $$
 T_{\text{SJF}} = T_{\text{FIFO}} = \frac{1}{n} \sum_{i=1}^{n} iqt = qt\,\frac{n + 1}{2}
 $$
 
-The difference is $T_{\text{RR}} - T_{\text{FIFO}} = q(t-1)\frac{n-1}{2} \geq 0$, and for large $n$ and $t$ the averages approach $nqt$ versus $nqt/2$: RR roughly doubles the average response time on equal-length tasks while delivering the same throughput. Equal-length tasks are the worst case for RR, since time slicing reduces mean response time only when task lengths vary. When mean response time is the primary objective, round robin is therefore a poor choice for workloads of equal-length tasks.
+The difference is $T_{\text{RR}} - T_{\text{FIFO}} = q(t-1)\frac{n-1}{2} \geq 0$, and for large $n$ and $t$ the averages approach $nqt$ versus $nqt/2$: RR roughly doubles the average response time on equal-length tasks while delivering the same throughput. Equal-length tasks are the worst case for RR, since time slicing reduces mean response time only when task lengths vary.
 
 ### Processor Sharing: the Fluid Ideal Behind RR
 
-As the quantum shrinks toward zero (with zero overhead), RR converges to **processor sharing** (PS): all $n$ runnable tasks progress simultaneously at rate $1/n$ each. PS stands in the same relation to RR as bit-by-bit round robin does to packet scheduling in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]; it is the continuous ideal that the discrete policy approximates one quantum at a time. PS has a simple analytical property. In the M/M/1-PS queue, a job of size $x$ has expected response time $x/(1-\rho)$, *proportional to its own size* and independent of the shapes of other jobs. Every job is slowed by the same factor $1/(1-\rho)$, no job starves, and the policy requires no knowledge of job sizes. This insensitivity makes PS a common fairness benchmark. SRPT achieves a lower mean response time by favoring short jobs, but under PS no job's slowdown depends on the sizes of the jobs it competes with. Practical RR lies between this ideal and FIFO, degraded by quantum granularity (a task waits up to $(n-1)q$ per round) and switch overhead.
+As the quantum shrinks toward zero (with zero overhead), RR converges to **processor sharing** (PS): all $n$ runnable tasks progress simultaneously at rate $1/n$ each. PS stands in the same relation to RR as bit-by-bit round robin does to packet scheduling in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]. PS has a simple analytical property. In the M/G/1-PS queue at load $\rho$, a job of size $x$ has expected response time $x/(1-\rho)$, *proportional to its own size*; the job-size distribution enters only through $\rho$. Every job is slowed by the same expected factor $1/(1-\rho)$, no job starves, and the policy requires no knowledge of job sizes, which makes PS a common fairness benchmark. SRPT has a lower mean; whether its longest jobs fare worse than under PS depends on the load and the size distribution. Practical RR lies between this ideal and FIFO, degraded by quantum granularity (a task waits up to $(n-1)q$ per round) and switch overhead.
 
 ### Stream Processing
 
@@ -111,37 +114,36 @@ Round robin suits workloads in which tasks are continuous streams rather than di
 
 ### Mixed Workloads
 
-RR performs poorly on workloads that mix I/O-bound and CPU-bound tasks. A text editor must echo keystrokes with low latency, and under RR it may wait a full round of other tasks' quanta before its input handler runs. Similarly, for a browser on a slow link that downloads a large file in the background while the user browses, round-robin scheduling of network I/O degrades interactive browsing in favor of the bulk download.
+RR performs poorly on workloads that mix I/O-bound and CPU-bound tasks. A text editor must echo keystrokes with low latency, and under RR it may wait a full round of other tasks' quanta before its input handler runs. Similarly, on a slow link, round-robin scheduling of network I/O between a background download and interactive browsing slows the browsing.
 
 ## Max-Min Fairness
 
-Max-min fairness maximizes the minimum share of the processor across tasks. Every task receives as much as it can use, subject to the condition that no task receives more while a task with greater demand receives less. This reduces the variance of response times.
+Max-min fairness maximizes the minimum share of the processor across tasks. Every task receives as much as it can use, subject to the condition that no task receives more while a task with greater demand receives less.
 
 If all tasks are compute-bound, max-min reduces to RR. I/O-bound tasks that use less than their full quantum receive all the time they use, and their unused allocation is split evenly among the remaining tasks, repeating until all CPU time is assigned.
 
-A literal implementation would always schedule the task that has consumed the least processor time so far. This fails in practice because two equally short tasks alternate indefinitely, each preempting the other. An approximation tracks CPU usage at quantum granularity and allows a task at most one quantum beyond its ideal max-min allocation. Even the approximation requires a priority queue over tasks, a per-decision bookkeeping cost that commercial operating systems avoid.
+A literal implementation would always schedule the task that has consumed the least processor time so far. Two tasks with equal usage would then alternate after every instruction, and switching overhead would dominate. An approximation tracks usage at quantum granularity and lets a task run at most one quantum beyond its max-min allocation. It needs a priority queue ordered by usage, an $O(\log n)$ cost per decision, which Linux CFS accepts (see [below](#weighted-fairness-lottery-and-stride)).
 
 ## Weighted Fairness: Lottery and Stride
 
-Equal shares are often not the objective; an interactive session, for example, should receive a larger share than a batch reindex. Task $i$ is given a weight $w_i$ and a target allocation $w_i / \sum_j w_j$. Two mechanisms from Waldspurger and Weihl implement weighted shares without measuring job lengths:
+Equal shares are often not the objective; an interactive session, for example, should receive a larger share than a batch reindex. Task $i$ is given a weight $w_i$ and a target allocation $w_i / \sum_j w_j$. Two mechanisms from [Waldspurger and Weihl](https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf) implement weighted shares without measuring job lengths:
 
-- **Lottery scheduling**: each task holds $w_i$ tickets; at each quantum the scheduler draws a ticket uniformly and runs its holder. The expected share is exactly proportional to tickets, starvation is impossible (every ticket has positive probability), and the mechanism composes: a task can subdivide its tickets among its own children, which yields hierarchical shares with no additional mechanism. Its drawback is variance: over a window of $k$ quanta a task's actual allocation fluctuates like a binomial, $\sigma \propto \sqrt{k}$, so fairness over short windows is low.
-- **Stride scheduling** is the deterministic version: task $i$ has stride $\propto 1/w_i$ and a pass counter; the scheduler runs the task with the smallest pass, then advances its pass by its stride. A heavier weight gives a smaller stride and therefore more frequent turns. Allocation error is bounded by a constant (one quantum) over any window, versus lottery's $\sqrt{k}$ drift.
+- **Lottery scheduling**: each task holds $w_i$ tickets; at each quantum the scheduler draws a ticket uniformly and runs its holder. The expected share is exactly proportional to tickets, starvation is impossible (every ticket has positive probability), and ticket currencies let a group subdivide its tickets without affecting other groups. Its drawback is variance: a task with win probability $p$ wins a binomial number of the next $k$ lotteries, with standard deviation $\sqrt{kp(1-p)}$, so its allocation error grows as $\sqrt{k}$.
+- **Stride scheduling** is the deterministic version: task $i$ has stride $\propto 1/w_i$ and a pass counter; the scheduler runs the task with the smallest pass, then advances its pass by its stride. A heavier weight gives a smaller stride and therefore more frequent turns. For any pair of tasks, the error in their relative allocation never exceeds one quantum, however long the window; a single task's absolute error can still grow with the number of tasks.
 
-Stride scheduling is the direct ancestor of Linux CFS's virtual runtime: `vruntime` advances at a rate inversely proportional to weight, and the scheduler runs the task with the minimum `vruntime`, which is the pass and stride idea with different bookkeeping (details in [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|multiprocessor scheduling]]). These mechanisms are the CPU counterparts of WFQ's virtual finish times in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]].
+Linux CFS's virtual runtime applies the same idea: `vruntime` advances at a rate inversely proportional to weight, and the scheduler runs the task with the minimum `vruntime`, kept in a red-black tree; EEVDF, which replaced CFS's pick policy in Linux 6.6, keeps the same accounting (details in [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|multiprocessor scheduling]]). These mechanisms are the CPU counterparts of WFQ's virtual finish times in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]].
 
 ## Starvation and Aging
 
-Any policy that ranks tasks by a static attribute can starve the bottom rank: SJF starves long jobs while short ones keep arriving, and strict priority starves low priorities under sustained high-priority load. Two observations apply to the remedies:
+Any policy that ranks tasks by a static attribute can starve the bottom rank: SJF starves long jobs while short ones keep arriving, and strict priority starves low priorities. Starvation requires *sustained* competition, in which the favored tasks alone keep the processor busy.
 
-- Starvation requires *sustained* competition. Under light load starvation does not arise; it appears exactly when $\rho \to 1$ and the favored class alone can keep the processor busy.
-- The remedy is a form of **aging**, which folds waiting time into effective priority so that a task's priority rises the longer it waits. A common form raises priority linearly with wait ($p_{\text{eff}} = p_{\text{base}} + \alpha \cdot t_{\text{wait}}$), which bounds worst-case wait by $(p_{\max} - p_{\text{base}})/\alpha$ plus the queue drain time above. The starvation bound is tunable, and lowering it reduces how strongly the scheduler favors its preferred class in the short term.
+The remedy is **aging**, which folds waiting time into effective priority so that a task's priority rises the longer it waits. A common form raises priority linearly with wait ($p_{\text{eff}} = p_{\text{base}} + \alpha \cdot t_{\text{wait}}$). A task then reaches the top priority $p_{\max}$ within $(p_{\max} - p_{\text{base}})/\alpha$, after which it waits only for the tasks already at the top. A tighter bound weakens the preference for the favored class.
 
-MLFQ's periodic priority boost, lottery's guaranteed ticket probability, stride's bounded pass drift, and CFS's min-vruntime pick are all forms of aging. A policy can be checked for starvation by asking whether a task can accumulate an unbounded counter while never being scheduled; if such a counter exists, the policy can starve tasks.
+MLFQ's periodic priority boost works the same way. So does the min-pass rule of stride scheduling and CFS: a waiting task's pass stands still while the others' advance, so it eventually has the smallest. Lottery prevents starvation differently, by giving every ticket a positive probability of winning.
 
 ## One Workload, Four Policies
 
-The policies are compared on one workload of three tasks on one CPU. A arrives at $t=0$ needing 8 units, B at $t=1$ needing 4, and C at $t=2$ needing 1. The RR quantum is 1, and response time is finish time minus arrival time. (The trace was generated by a small simulator in the repo venv; the simulator is the ~40 lines of Python below.)
+Three tasks run on one CPU. A arrives at $t=0$ needing 8 units, B at $t=1$ needing 4, and C at $t=2$ needing 1. The RR quantum is 1, and response time is finish time minus arrival time. The RR row can be checked with the short simulator below.
 
 | Policy | A finishes | B finishes | C finishes | Mean response time |
 | --- | --- | --- | --- | --- |
@@ -175,7 +177,7 @@ gantt
     A :r5, 6, 7s
 ```
 
-Under FIFO, C (1 unit of work) has a response time of 11 units, 10 of which it spends waiting behind A and B. Non-preemptive SJF cannot serve B or C until A's 8-unit run ends, because A starts at $t=0$ before either arrives. SRPT preempts A as soon as B arrives and attains the provably minimal mean, at the cost of moving A, the longest job, to last place; A's response time increases from 8 to 13, which is the fairness cost of the optimal mean. RR lies between SRPT and FIFO on the mean and is close to SRPT for the short jobs (C finishes at 4 against 3) without any knowledge of job lengths. Time slicing therefore obtains most of SRPT's benefit for short jobs without requiring clairvoyance.
+Under FIFO, C (1 unit of work) has a response time of 11 units, 10 of which it spends waiting behind A and B. Non-preemptive SJF cannot serve B or C until A's 8-unit run ends, because A starts at $t=0$ before either arrives. SRPT preempts A as soon as B arrives and attains the minimal mean by moving A, the longest job, to last place; A's response time increases from 8 to 13. RR lies between SRPT and FIFO on the mean and is close to SRPT for the short jobs (C finishes at 4 against 3) without any knowledge of job lengths.
 
 ```python
 def rr(tasks, q=1):                       # tasks: (name, arrival, burst)
@@ -201,7 +203,7 @@ def rr(tasks, q=1):                       # tasks: (name, arrival, burst)
 print(rr([("A", 0, 8), ("B", 1, 4), ("C", 2, 1)]))
 ```
 
-The output is `{'C': 2.0, 'B': 8.0, 'A': 13.0}`, which matches the RR row (as response times rather than finish times). Replacing the policy function reproduces the other rows.
+The output is `{'C': 2.0, 'B': 8.0, 'A': 13.0}`, which matches the RR row (as response times rather than finish times).
 
 ### What Each Policy Optimizes
 
@@ -215,7 +217,7 @@ The output is `{'C': 2.0, 'B': 8.0, 'A': 13.0}`, which matches the RR row (as re
 
 ## Multi-level Feedback Queue (MLFQ)
 
-MLFQ is a compromise policy with multiple priority tiers, and most general-purpose kernels build on it. It balances five goals:
+MLFQ is a compromise policy with multiple priority tiers. [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf) names BSD Unix derivatives, Solaris and Windows NT and its successors as using a form of it as their base scheduler; Linux has used a weighted fair scheduler (CFS, then EEVDF) since 2.6.23. MLFQ balances five goals:
 
 | Goal | Description |
 | - | - |
