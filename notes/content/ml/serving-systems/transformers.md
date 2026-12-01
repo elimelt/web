@@ -17,7 +17,7 @@ tags:
   - normalization
   - machine-learning
 date: 2025-05-25
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -38,9 +38,18 @@ sources:
   - title: "RoFormer: Enhanced Transformer with Rotary Position Embedding"
     url: https://arxiv.org/abs/2104.09864
     type: paper
+  - title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism"
+    url: https://arxiv.org/abs/1909.08053
+    type: paper
+  - title: The Llama 3 Herd of Models
+    url: https://arxiv.org/abs/2407.21783
+    type: paper
+  - title: Reducing Activation Recomputation in Large Transformer Models
+    url: https://arxiv.org/abs/2205.05198
+    type: paper
 ---
 
-A decoder-only transformer maps a token sequence to a next-token distribution at every position through a stack of layers, each consisting of causal self-attention and a feed-forward network joined by residual connections and normalization. Llama-style models use RMSNorm, a gated SwiGLU feed-forward network, rotary position encoding and grouped-query attention.
+A decoder-only transformer maps a token sequence to a next-token distribution at every position through a stack of layers, each consisting of causal self-attention and a feed-forward network joined by residual connections and normalization. Llama-style models normalize with RMSNorm before each sublayer and use a gated SwiGLU feed-forward network and rotary position encoding; Llama 2 34B and 70B, and the Llama 3 models, add grouped-query attention.
 
 For serving, the relevant properties of each component are what it computes and whether its execution is bound by compute, memory or network. The attention and KV-cache material supports [[ml/serving-systems/memory-management|Memory Management]], [[ml/serving-systems/quantization|Quantization]], and [[ml/serving-systems/speculative-decoding|Speculative Decoding]].
 
@@ -48,25 +57,35 @@ The material began as notes for CSE 599K "LLM Serving Systems" at the University
 
 ## Prefill and decode
 
-Inference has two phases with opposite performance characteristics. Prefill processes the whole input prompt at once, all tokens in parallel, which makes it compute bound. Decode generates one token at a time, each step reading the accumulated KV cache, which makes it memory bound. Most serving techniques are designed for one of these two regimes.
+Inference has two phases with different performance characteristics. Prefill processes the whole prompt in one forward pass, so each weight read from memory is used for every prompt token, and the phase is compute bound for all but short prompts. Decode generates one token per request per step, and each step reads every weight and the accumulated KV cache, so decode is memory bound until the batch holds a few hundred requests ([numbers below](#where-each-operation-binds)).
 
-An inference iteration is one full forward pass through all layers that produces one output token (or, during prefill, processes the prompt). Activations are the intermediate tensors passed between layers.
+An iteration is one forward pass through all layers, producing one token per request in the batch (or, in prefill, processing the prompt).
 
 ## Components
 
+### Layer structure
+
+Each layer normalizes the input of each sublayer and adds the output back to that input (pre-normalization with residual connections):
+
+$$h = x + \text{Attn}(\text{RMSNorm}(x))$$
+
+$$y = h + \text{FFN}(\text{RMSNorm}(h))$$
+
+The residual path preserves gradient flow in deep stacks. After the last layer, a final RMSNorm and the output head, a linear projection to vocabulary size, produce the logits from which the next token is sampled.
+
 ### Embedding layer
 
-The embedding layer maps each token ID to a dense learned vector, 4096 dimensions in Llama-scale models. It is a table lookup with one row per vocabulary entry.
+The embedding layer maps each token ID to a learned vector of model width (4096 in Llama 2 7B, 8192 in Llama 2 70B). It is a table lookup with one row per vocabulary entry (32,000 in Llama 2).
 
 ### Self-attention
 
 $$\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V$$
 
-from [Attention Is All You Need](https://arxiv.org/abs/1706.03762). Each query in $Q$ is compared with the keys $K$ of all positions, the resulting weights mix the values $V$, and the factor $\sqrt{d_k}$ keeps dot products from growing with head dimension and saturating the softmax.
+from [Attention Is All You Need](https://arxiv.org/abs/1706.03762). Each query is compared with the keys of all positions, the resulting weights mix the values, and the factor $\sqrt{d_k}$ keeps dot products from growing with head dimension and saturating the softmax.
 
 Decoder-only models use causal attention, in which each position attends only to itself and earlier positions. The mask sets future positions to $-\infty$ before the softmax, and since $\text{softmax}(x_i) \to 0$ as $x_i \to -\infty$, masked positions contribute nothing.
 
-Multi-head attention splits the hidden dimension into independent heads that attend separately:
+Multi-head attention splits the hidden dimension into heads that attend separately:
 
 ```python
 #Original query tensor
@@ -82,7 +101,7 @@ sub_q = [[[1, 2, 3],    # Head 1 for Token 1
 #Shape: (seq_len, num_heads, head_dim) = (2, 2, 3)
 ```
 
-[Grouped Query Attention](https://arxiv.org/abs/2305.13245) has multiple query heads share one key/value head (group size 4 means 4 query heads per KV head). Quality is largely preserved, and the KV cache shrinks by the group factor, which permits a larger batch size. [[ml/serving-systems/performance-modeling|Performance Modeling]] quantifies the effect of batch size.
+[Grouped-query attention](https://arxiv.org/abs/2305.13245) (GQA) has several query heads share one key/value head; Llama 2 70B has 64 query heads and 8 KV heads, a group size of 8. Ainslie et al. report quality close to multi-head attention. The KV cache shrinks by the group size, permitting a larger batch.
 
 ### Feed-forward network
 
@@ -98,13 +117,9 @@ $$\text{RMSNorm}(x) = \frac{x}{\sqrt{\frac{1}{n}\sum_{i=1}^n x_i^2 + \epsilon}} 
 
 with $\epsilon$ a small stability constant and $g$ a learned per-dimension scale.
 
-### Residual connections
-
-Each major component's output is added to its input, $\text{output} = \text{input} + \text{component}(\text{input})$, which preserves gradient flow through deep stacks.
-
 ### Rotary positional encoding
 
-RoPE ([RoFormer](https://arxiv.org/abs/2104.09864)) applies position-dependent rotations to query and key vectors, encoding relative position directly in the attention dot product and extrapolating more gracefully to varying sequence lengths than learned absolute embeddings.
+RoPE ([RoFormer](https://arxiv.org/abs/2104.09864)) rotates query and key vectors by angles proportional to position, so the score between positions $m$ and $n$ depends on position only through $m - n$. A key is rotated once, before it is written to the KV cache, and is reused unchanged afterward.
 
 ### Softmax in practice
 
@@ -114,33 +129,36 @@ Implementations subtract the row maximum before exponentiating to avoid overflow
 
 ## KV cache
 
-During decode, each new token needs attention against every previous position's keys and values. Recomputing them every step would make step $t$ cost $O(t)$ full projections, so the K and V vectors are cached as they are produced. The cache is per request and per layer (every layer keeps its own K and V), and it grows linearly with generated length, so at long sequence lengths and large batches it accounts for most of serving memory. Cache sizing and allocation strategies are treated in [[ml/serving-systems/memory-management|Memory Management]].
+During decode, each new token attends to every previous position's keys and values. Without a cache, step $t$ would recompute the K and V projections of all $t$ earlier tokens in every layer, $O(n^2)$ projections over $n$ tokens instead of $O(n)$, so K and V are cached as they are produced. The cache is per request and per layer, and it grows linearly with sequence length.
+
+Llama 2 7B (32 layers, width 4096, multi-head attention) stores $2 \times 32 \times 4096 \times 2 = 524{,}288$ bytes, 512 KiB, per token in FP16. A 4,096-token request holds 2 GiB, and seven such requests (15.0 GB) exceed the 13.5 GB of weights. GQA with group size 4, as in Llama 3 8B, cuts this to 128 KiB. Cache sizing and allocation are treated in [[ml/serving-systems/memory-management|Memory Management]].
 
 ## Multi-GPU execution
 
-Tensor parallelism splits the weight matrices across GPUs: Q, K, V projections are partitioned by head, FFN projections by rows or columns, and each GPU computes its shard (details in [[ml/serving-systems/parallelism|Parallelism]]). The attention output projection and the FFN down projection are split by rows, so each GPU produces a partial sum of the layer's output, and one AllReduce (a ReduceScatter followed by an AllGather) after each of the two sums them, two per layer in the forward pass ([Megatron-LM](https://arxiv.org/abs/1909.08053), Section 3). With sequence parallelism, each AllReduce becomes a ReduceScatter and a later AllGather that send the same bytes.
+Tensor parallelism splits the weight matrices across GPUs ([Megatron-LM](https://arxiv.org/abs/1909.08053), Section 3; details in [[ml/serving-systems/parallelism|Parallelism]]). The Q, K, V, gate and up projections are split by columns, so each GPU computes a subset of the heads or FFN units. The attention output and FFN down projections are split by rows, so each GPU produces a partial sum, and one AllReduce after each sums them, two per layer in the forward pass. With [sequence parallelism](https://arxiv.org/abs/2205.05198), each AllReduce becomes a ReduceScatter and a later AllGather that send the same bytes.
 
 ## Where each operation binds
 
-Compute bound: the dense projections (Q, K, V, output, up, gate, down) and prefill attention, since they are large matmuls over many tokens.
+A matmul against a weight matrix performs 2 FLOPs per weight for each token in the batch, so with 2-byte weights its arithmetic intensity is about $B$ FLOP/byte for $B$ tokens. An H100 SXM (989 TFLOPS dense BF16, 3.35 TB/s) needs about 295 FLOP/byte to be compute bound ([[ml/serving-systems/performance-modeling|Performance Modeling]]).
 
-Memory bound: decode attention, which streams the KV cache to score one new token per request.
+The dense projections are compute bound in prefill, where $B$ counts every prompt token in the batch. In decode $B$ is the number of running requests, and below about 295 they are bound by weight reads. Decoding a single request on Llama 2 7B reads 13.5 GB of weights per token, at least 4.0 ms at 3.35 TB/s.
 
-Network bound: the AllReduce collectives (or, with sequence parallelism, ReduceScatter and AllGather) in tensor-parallel deployments.
+Decode attention is memory bound at every batch size. Each request reads its own KV cache, so its intensity is the GQA group size (1 for multi-head attention, 8 for Llama 2 70B), independent of $B$. Prefill attention reuses each key across all prompt queries and is compute bound for long prompts. The tensor-parallel collectives are network bound.
 
-This division is the reason prefill and decode require different batching treatments ([[ml/serving-systems/batching|Batching]]) and different hardware ratios.
+Prefill and decode therefore call for different batching ([[ml/serving-systems/batching|Batching]]) and different hardware ratios.
 
 ## Original transformer vs Llama
 
 - Structure: encoder-decoder with cross-attention becomes decoder-only.
-- Normalization: LayerNorm becomes RMSNorm.
+- Normalization: LayerNorm after each sublayer becomes RMSNorm before it.
 - Activation: ReLU becomes SwiGLU.
-- Positions: absolute embeddings become rotary (RoPE).
-- Attention: full multi-head becomes grouped-query.
+- Positions: fixed sinusoidal encodings added to the embeddings become rotary (RoPE).
+- Attention: multi-head becomes grouped-query in Llama 2 34B and 70B and in Llama 3.
 
 ## Related notes
 
 - [[ml/serving-systems/memory-management|Memory Management]]
 - [[ml/serving-systems/batching|Batching]]
 - [[ml/serving-systems/parallelism|Parallelism]]
+- [[ml/serving-systems/performance-modeling|Performance Modeling]]
 - [[ml/serving-systems/speculative-decoding|Speculative Decoding]]
