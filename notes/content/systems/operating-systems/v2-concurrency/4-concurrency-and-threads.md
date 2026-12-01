@@ -14,7 +14,7 @@ tags:
   - syscall
   - address-space
 date: 2024-01-15
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -24,6 +24,9 @@ sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 4"
     url: https://ospp.cs.washington.edu/
     type: textbook
+  - title: "Scheduler Activations: Effective Kernel Support for the User-Level Management of Parallelism (Anderson, Bershad, Lazowska and Levy, TOCS 1992)"
+    url: https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf
+    type: paper
 ---
 
 Chapter 4 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) treats the thread abstraction, its implementation by the operating system, and the conditions under which threads, event-driven programming or data parallelism is the appropriate structure for a concurrent program.
@@ -35,33 +38,31 @@ Chapter 4 of [Operating Systems: Principles and Practice](https://ospp.cs.washin
 - **Performance: exploiting multiple processors.** Threads running on several processors complete more work in the same amount of time.
 - **Performance: managing I/O devices.** If one thread blocks waiting for I/O, another thread can run on the CPU instead.
 
-Processors are much faster than I/O devices. Disk I/O latency is measured in milliseconds, enough time for a CPU to execute millions of instructions. I/O such as user input or network requests also has unpredictable latency. Both properties motivate overlapping I/O with computation.
-
-A common pattern in I/O bound applications is to have multiple threads fetching different resources simultaneously. A media player might have one thread fetching the highest quality video, another fetching the highest quality audio, and a third fetching a low quality video stream for previews.
+A hard disk access takes several milliseconds, enough time for a CPU to execute millions of instructions, and user input or network requests arrive with unpredictable latency. Both properties motivate overlapping I/O with computation. A media player, for example, might run one thread fetching high-quality video, another fetching audio, and a third fetching a low-quality stream for previews.
 
 ### Threads vs. Processes
 
 Threads and processes combine in four configurations.
 
-- **One thread per process.** The process is one sequence of instructions, executed from beginning to end. The kernel runs those instructions in user mode, and the process uses system calls to request privileged operations.
-- **Many threads per process.** The process contains several concurrent threads, each executing within the restricted rights of the process. A subset of the process's threads run while the rest are suspended. Any thread in the process can make a system call, blocking itself without blocking its siblings. When an I/O interrupt arrives, the processor preempts one running thread so the kernel can run the handler, then resumes it afterward.
-- **Many single-threaded processes.** Each process resembles a thread: a separate sequence of instructions, executing sometimes in the kernel and sometimes at user level. Concurrent processes can have concurrent system calls, even parallel ones on a multiprocessor.
-- **Many kernel threads.** The kernel itself uses the thread abstraction for its own work, running separate threads in kernel mode.
+- **One thread per process.** The process is one sequence of instructions, run in user mode, that uses system calls to request privileged operations.
+- **Many threads per process.** Several threads execute within the restricted rights of one process. Any of them can make a blocking system call without blocking its siblings.
+- **Many single-threaded processes.** Each process resembles a thread, executing sometimes in the kernel and sometimes at user level. Different processes can be in system calls at the same time, in parallel on a multiprocessor.
+- **Many kernel threads.** The kernel uses threads for its own work, running them in kernel mode.
 
 ## Thread Abstraction
 
 A thread has two defining properties:
 
-- **A single execution sequence.** Each thread has its own stream of instructions it is executing.
-- **Separately schedulable.** The kernel can run, suspend, and resume each thread independently of the others.
+- **A single execution sequence.** Each thread executes its own stream of instructions.
+- **Separately schedulable.** The kernel can run, suspend, and resume each thread independently.
 
 ### Running, Suspending, and Resuming Threads
 
-Threads provide the illusion of infinite processors. The OS uses a _thread scheduler_ to pick which threads run, and how threads are interleaved should be transparent to the application.
+Threads provide the illusion of an unlimited number of processors. A _thread scheduler_ picks which threads run, and the interleaving is transparent to the application.
 
 #### Cooperative vs. preemptive multithreading
 
-Early versions of MacOS used cooperative multithreading, where the kernel switched threads only when the running thread made a system call relinquishing control. A thread that never yields keeps the CPU and starves every other thread. Modern operating systems use preemptive multithreading, where the kernel can preempt a thread at any point.
+Early versions of the Macintosh OS used cooperative multithreading: the system switched threads only when the running thread voluntarily relinquished the processor. A thread that never yields keeps the CPU and starves every other thread. Modern operating systems use preemptive multithreading, where the kernel can preempt a thread at any point.
 
 ### Why "Unpredictable Speed"?
 
@@ -76,7 +77,7 @@ A correctness argument for concurrent code cannot rely on the relative speed of 
 | `pthread_detach(pthread_t thread)`                                                                          | Detach a thread.              |
 | `pthread_self()`                                                                                            | Get the current thread.       |
 | `pthread_exit(void *retval)`                                                                                | Terminate the current thread. |
-| `pthread_cancel(pthread_t thread)`                                                                          | Cancel a thread.              |
+| `pthread_cancel(pthread_t thread)`                                                                          | Request cancellation.         |
 
 Threads enable **asynchronous procedure calls**, where the called function runs in the background. The textbook uses a simplified `thread.h` API for its examples (the real `pthread_create` takes the four arguments in the table above):
 
@@ -113,7 +114,7 @@ Threads enable **asynchronous procedure calls**, where the called function runs 
 
 ### Fork-Join Parallelism
 
-A simple example zeroes a block of memory using multiple threads. Operating systems zero memory frequently, for instance after a process exits so its data does not leak to the next process. The textbook's figures indicate that parallelization is worthwhile: zeroing 1 GB of memory takes about 50 ms on modern hardware, while creating a thread costs on the order of 10 microseconds.
+A simple example zeroes a block of memory using multiple threads. Operating systems zero memory frequently, for instance after a process exits so its data does not leak to the next process. The textbook's estimates indicate that parallelization is worthwhile: zeroing 1 GB of memory takes about 50 ms, while creating a thread costs on the order of 10 microseconds, so the cost of creating 10 threads is negligible next to the work they split.
 
 ```c
  // To pass two arguments, we need a struct to hold them.
@@ -150,7 +151,7 @@ Memory can also be zeroed lazily by a background thread that runs while another 
 
 ## Thread Data Structures and Life Cycle
 
-The state of a multithreaded program divides into shared state and per-thread state. Shared state consists of code, global variables, and heap-allocated memory. Per-thread state consists of the thread's stack, registers, and metadata, tracked in a **thread control block (TCB)** per thread.
+The state of a multithreaded program divides into shared state and per-thread state. Per-thread state consists of the thread's stack, registers, and metadata, tracked in a **thread control block (TCB)** per thread.
 
 ### Thread Control Block
 
@@ -160,29 +161,27 @@ For every thread it creates, the OS allocates a TCB holding both the state of th
 
 Each thread needs a pointer to the top of its own stack, which works the same as a single-threaded program's stack: one frame per function call, holding local variables, parameters, and the return address. **When a new thread is created, the OS allocates it a new stack.**
 
-The TCB also needs the processor registers. Some systems store them at the top of the thread's stack, others put dedicated space in the TCB.
+The TCB also holds the saved processor registers while the thread is not running. Some systems store them on the thread's stack, with the TCB holding only the stack pointer, while others reserve space in the TCB.
 
 #### How big of a stack?
 
-Kernel stacks reside in physical memory, so they are kept small. By convention, kernel code keeps procedure call nesting shallow and allocates all large data structures on the heap, which makes small kernel stacks workable. Allocating a large structure as a local variable in kernel code can overflow the kernel stack.
+Kernel stacks cannot be paged out, so they are kept small (a few pages; 16 KB on x86-64 Linux). By convention, kernel code keeps procedure call nesting shallow and allocates large data structures on the heap. A large structure declared as a local variable in kernel code can overflow the kernel stack.
 
-User-level stacks reside in virtual memory, so they are less constrained. Multithreaded programs still cannot grow stacks indefinitely (Go is an exception, growing stacks automatically), and stack overflow occurs readily in multithreaded programs. POSIX allows the stack size to be configured. Most implementations try to detect overflow by placing known values at the ends of the stack and checking them, which catches many overflows without being foolproof.
+User-level stacks reside in virtual memory and are less constrained, but each thread's stack is still a fixed-size region, so deep recursion or large local arrays can overflow it (Go is an exception: its runtime grows goroutine stacks by copying them). POSIX lets a program set the stack size. To detect overflow, pthread implementations place an inaccessible guard page, one page by default, at the end of each stack, so an overflow into it raises `SIGSEGV` ([`pthread_attr_setguardsize(3)`](https://man7.org/linux/man-pages/man3/pthread_attr_setguardsize.3.html)). A frame larger than the guard page can skip past it.
 
 #### Per-thread Metadata
 
-Per-thread metadata includes the thread id, scheduling priority, status and similar bookkeeping.
-
-Per-thread metadata also includes thread-local variables, which span function calls like globals do while staying private to each thread. `errno` is the classic example: a macro that expands to a thread-local variable holding the error code of the last system call. Heap allocators also use thread-local state, subdividing the heap into per-thread regions so parallel allocation avoids contention.
+Per-thread metadata includes the thread id, scheduling priority and status. It also includes thread-local variables, which span function calls like globals do while staying private to each thread. `errno` is the classic example: a macro that expands to a thread-local variable holding the error code of the most recent failed system call or library function in that thread. Heap allocators also use thread-local state, subdividing the heap into per-thread regions so parallel allocation avoids contention.
 
 ### Shared State
 
-Shared state consists of program code, statically allocated global variables, and dynamically allocated heap variables. The kernel does not enforce protection between threads for per-thread state, so the programmer must know which variables are meant to be shared (globals, heap objects) and which are meant to be private (locals).
+Shared state consists of program code, statically allocated global variables, and dynamically allocated heap variables. Nothing protects one thread's stack from another thread of the same process, so the programmer must know which variables are meant to be shared (globals, heap objects) and which are meant to be private (locals).
 
 ## Thread Life Cycle
 
 | State    | Location of TCB                         | Location of registers |
 | -------- | --------------------------------------- | --------------------- |
-| INIT     | Being created (stack)                   | TCB                   |
+| INIT     | Being created                           | TCB                   |
 | READY    | Ready list                              | TCB                   |
 | RUNNING  | Running list                            | CPU                   |
 | WAITING  | Synchronization variable's waiting list | TCB                   |
@@ -202,37 +201,35 @@ stateDiagram-v2
 
 ### INIT
 
-- Put the thread into INIT state and allocate and initialize its per-thread data structures.
-- Move it to READY and add it to the _ready list_, usually some form of queue, sometimes a priority queue.
+- The thread's per-thread data structures are being allocated and initialized.
+- When they are ready, the thread moves to READY and joins the _ready list_, a queue or priority queue.
 
 ### READY
 
-- The thread could run, and its TCB sits on the ready list holding its register values.
-- At any point the scheduler can load those registers onto a processor and move the thread to RUNNING.
+- The thread could run, and its TCB sits on the ready list holding its saved registers.
+- The scheduler can load those registers onto a processor at any time, moving the thread to RUNNING.
 
 ### RUNNING
 
-- The thread is executing on a processor, so its registers live in the CPU rather than the TCB.
-- The scheduler can preempt it back to READY (saving registers to the TCB and loading another thread's), or the thread can yield voluntarily with `thread_yield`.
-- Some OSes (Linux among them) keep RUNNING threads on the front of the ready list.
+- The thread is executing, so its registers live in the processor rather than the TCB.
+- The scheduler can preempt it back to READY, or the thread can yield with `thread_yield`.
+- Some systems do not separate the two states. Linux marks both ready and running tasks `TASK_RUNNING` and records separately which task each CPU is currently executing.
 
 ### WAITING
 
-- The thread is waiting for some event: I/O completion, a `thread_join`, a lock.
-- Its TCB sits on the wait list of the synchronization variable it is waiting on. When the event occurs, it moves back to READY.
+- The thread is waiting for an event (I/O completion, a `thread_join`, a lock), and its TCB sits on that synchronization variable's waiting list. When the event occurs, it moves back to READY.
 
 ### FINISHED
 
-- The thread has finished and will never run again.
-- Most resources are freed, but the TCB stays on the _finished list_ so a parent can still retrieve the exit status through `thread_join`. After that, the TCB can be fully freed.
+- The thread will never run again. Most resources are freed, but the TCB stays on the _finished list_ so another thread can still retrieve the exit status through `thread_join`. After that, the TCB can be fully freed.
 
 #### The idle thread
 
-A system with k processors keeps exactly k threads in the RUNNING state. When a processor has nothing to run, it runs the idle thread, which on modern systems is a loop that executes `hlt` to drop the CPU into a low power state until the next interrupt. The low power mode is also useful for virtualization, since the host OS can hand the idle VM's resources to a different VM.
+A system with $k$ processors keeps exactly $k$ threads in the RUNNING state. When a processor has nothing to run, it runs the idle thread, a loop that executes an instruction such as x86 `hlt` to put the processor in a low-power state until the next interrupt. Halting also helps under virtualization: a virtual CPU that halts traps to the hypervisor, which can give the physical processor to a different VM.
 
 #### Where is the TCB stored?
 
-On a multiprocessor, each processor runs a different thread, so the current TCB must be located per processor. x86 has hardware support for fetching the ID of the current processor, so the TCB pointer can live in a global array indexed by processor. Without hardware support, the kernel can use the fact that the stack pointer is unique per thread: store a pointer to the TCB at the base of the thread's stack, below the procedure frames, and mask the stack pointer to find it.
+On a multiprocessor, each processor runs a different thread, so the current TCB must be located per processor. x86 has hardware support for fetching the ID of the current processor, so the TCB pointer can live in a global array indexed by processor. Without hardware support, the kernel can use the fact that the stack pointer is unique per thread: allocate each kernel stack at an address aligned to its size, store a pointer to the TCB at the lowest address of the stack (below the procedure frames, since the stack grows down), and find it by masking off the low bits of the stack pointer.
 
 ## Implementing Kernel Threads
 
@@ -268,23 +265,17 @@ On a multiprocessor, each processor runs a different thread, so the current TCB 
  }
 ```
 
-Creating a thread runs `func` asynchronously with the calling thread, in three steps.
-
-1. **Allocate per-thread state.** Space for the new thread's TCB and stack.
-2. **Initialize per-thread state.** Set up the TCB registers for the RUNNING state, and arrange for `func` to return into a stub that calls `thread_exit`.
-3. **Put the TCB on the ready list.** Set state to READY and enqueue it, making it schedulable.
+Creating a thread allocates its TCB and stack, sets up the saved registers so that the thread begins executing in `stub` when first switched to (`stub` calls `func`, then `thread_exit`), and puts the TCB on the ready list.
 
 ### Deleting a thread
 
-When a thread calls `thread_exit`, it must come off the ready lists so it stops being scheduled, and its per-thread state must be freed.
-
-A thread cannot free its own resources. If it were interrupted mid-cleanup, it would never be scheduled again to finish, leaking memory. The exiting thread therefore sets its state to FINISHED and puts itself on the finished list for some _other_ thread to clean up.
+A thread that calls `thread_exit` cannot free its own stack and TCB, since it is still running on that stack, and if it were preempted mid-cleanup it would never be scheduled again to finish. The exiting thread therefore sets its state to FINISHED and puts itself on the finished list for some _other_ thread to clean up.
 
 ### Thread Context Switch
 
 To move a thread from RUNNING to READY, the OS saves its register values into its TCB, then loads the next thread's register values from that thread's TCB.
 
-Interrupts must be disabled during the switch (OSPP p. 47 works through this). In the failure case, a low priority thread checks the ready list, finds a high priority thread, and voluntarily yields to it. If an interrupt arrives between the check and the switch and the handler modifies the ready list, the high priority thread can remain on the ready list while a lower priority thread keeps the processor.
+Interrupts must be disabled during the switch. In `thread_yield` below, suppose a timer interrupt arrives after `getNextThread` has removed `chosenTCB` from the ready list but before `thread_switch` runs. The handler switches to some other thread from the ready list, and `chosenTCB` is then on no list and not running, so it cannot be scheduled until the interrupted thread happens to run again.
 
 ```c
 // We enter as oldThread, but we return as newThread.
@@ -322,7 +313,7 @@ Interrupts must be disabled during the switch (OSPP p. 47 works through this). I
  // the return PC and space for pushad to have stored a copy of the registers.
  // This way, when someone switches to a newly created thread,
  // the last two lines of thread_switch work correctly.
- void thread_dummySwitchFrame(newThread) {
+ void thread_dummySwitchFrame(TCB *tcb) {
    *(tcb->sp) = stub; // Return to the beginning of stub.
    tcb->sp--;
    tcb->sp -= SizeOfPopad;
@@ -331,19 +322,23 @@ Interrupts must be disabled during the switch (OSPP p. 47 works through this). I
 
 #### Separating mechanism from policy
 
-The principle separates the mechanics of performing an action from the rules that decide when to perform it. `thread_switch` is a mechanism for switching threads; the policy for when to switch lives in the scheduler. Different systems can then take their own approach to scheduling without touching the switch code. Virtual memory splits the same way: the MMU is the mechanism for translating addresses, while the page replacement algorithm is the policy for what stays in memory.
+This principle separates the mechanism that performs an action from the policy that decides when to perform it. `thread_switch` is a mechanism for switching threads; the policy for when to switch lives in the scheduler. Virtual memory splits the same way: the MMU is the mechanism for translating addresses, while the page replacement algorithm is the policy for what stays in memory.
 
 Context switches are of two kinds:
 
 - **Voluntary switch**: the thread calls a library function that triggers the switch (`thread_yield`, and similarly `thread_exit` and `thread_join`).
-- **Involuntary switch**: the OS preempts the thread via an interrupt or exception. The interrupt hardware saves the current thread's state, then the handler runs (a timer interrupt switching to another thread, or user I/O like keyboard input).
+- **Involuntary switch**: an interrupt or exception preempts the thread. The interrupt hardware saves part of the current thread's state, the handler saves the rest, and the handler may then switch to another thread (on a timer interrupt, or when I/O such as keyboard input wakes a waiting thread).
 
 ## Combining Kernel Threads and Single-Threaded User Processes
 
+A single-threaded user process behaves like a kernel thread that sometimes runs at user level: the kernel keeps a process control block and a kernel interrupt stack for it and switches to and from it with the same mechanism.
+
 ### Switching between kernel threads and kernel handlers
 
-- **Entering the handler**: the hardware checks the eflags register to see whether it is already in kernel mode. If so, it pushes only the instruction pointer and eflags onto the current stack. If it was in user mode, it also pushes the stack pointer and switches to the interrupt stack.
-- **Returning from the handler**: the saved eflags are inspected to determine whether the return goes back to user mode. If so, pop the stack pointer along with the instruction pointer and eflags; if it stays in the kernel, pop only the instruction pointer and eflags.
+On x86 the processor chooses the stack from the current privilege level (the low bits of the CS register).
+
+- **Entering the handler**: if already in kernel mode, the processor pushes EFLAGS, CS and the instruction pointer onto the current stack. From user mode, it first switches to the kernel interrupt stack and pushes the user stack pointer, then those three registers.
+- **Returning from the handler**: `iret` pops the instruction pointer, CS and EFLAGS, and also pops the user stack pointer when the saved CS is at user privilege.
 
 ## Implementing Multi-threaded Processes
 
@@ -355,7 +350,7 @@ A thread in a process has a user-level stack, a kernel interrupt stack, and a ke
 
 Threading can be added to an OS with no kernel support at all. Early versions of the JVM did this with _green threads_. The process implements the kernel's data structures and scheduling policies in user space, so threading operations become plain procedure calls instead of system calls.
 
-The user-level scheduler is invisible to the OS scheduler and cannot use multiple processors, and when the process blocks on I/O, every thread in it blocks.
+The kernel sees one thread per process, so the user-level threads cannot run on multiple processors, and when any of them makes a blocking system call, every thread in the process blocks.
 
 ### Preemptive User-Level Threads
 
@@ -370,7 +365,7 @@ Preemption at user level is implemented with **signals**. To preempt within proc
 
 ### User-Level Threads with Kernel Support
 
-A process uses $M$ kernel threads, each with its own user-level scheduler multiplexing $N$ user-level threads. The kernel schedules the kernel threads, and the user-level scheduler schedules its threads on top of them. A kernel thread that blocks on I/O still blocks every user-level thread that its scheduler multiplexes, for the duration of the I/O.
+A thread library can multiplex $N$ user-level threads onto $M$ kernel threads, typically one per processor. The kernel schedules the kernel threads, and the user-level scheduler running in each kernel thread picks user-level threads to run on it. The kernel still has no view of the user-level threads, so when one blocks on I/O, its kernel thread blocks and the process loses that processor until the I/O completes.
 
 ```mermaid
 flowchart TD
@@ -400,28 +395,28 @@ flowchart TD
 
 #### Scheduler Activations
 
-Scheduler activations allow the user-level and kernel-level schedulers to coordinate. Coordination requires system calls and upcalls in both directions, but the kernel remains unaware of individual user-level threads, and the common case is optimized.
+[Scheduler activations](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) (Anderson et al., 1992) let the user-level and kernel schedulers coordinate. The kernel decides how many processors the process gets and remains unaware of individual user-level threads; thread operations that need no kernel involvement stay at user level.
 
-- The user-level scheduler makes system calls to request or free processors.
+- The user-level scheduler makes system calls to ask for more processors and to report that a processor is idle.
 - The kernel upcalls the user-level scheduler to notify it of events:
-  - A processor becomes available or unavailable.
-  - A thread transitions to `WAITING` (e.g. for I/O).
-  - A thread transitions from `WAITING` to `READY`.
-  - A processor transitions from `RUNNING` to idle.
+  - A processor has been added to the process.
+  - A processor has been preempted.
+  - A scheduler activation has blocked (for example, on I/O).
+  - A blocked scheduler activation has unblocked.
 
-A **scheduler activation** replaces the kernel thread as the execution context. It has its own stack and CPU context and is schedulable like a kernel thread, but when the kernel interrupts it, execution restarts in the user-level scheduler, which decides which user-level thread runs next.
+A **scheduler activation** replaces the kernel thread as the execution context, with its own stack and CPU context. The kernel never resumes a stopped activation directly: it upcalls into the user-level scheduler in a new activation, passing the stopped thread's saved state, and that scheduler decides which user-level thread runs next.
 
 ## Alternatives to Threads
 
 ### Asynchronous I/O and Event-Driven Programming
 
-Asynchronous I/O is an alternative to dedicating threads to I/O. The process issues an I/O request via system call, the call returns immediately, and the process keeps running. When the I/O completes, the kernel notifies the process by one of:
+With asynchronous I/O, the process issues an I/O request via system call, the call returns immediately, and the process keeps running. When the I/O completes, the kernel notifies the process by one of:
 
 - calling a signal handler (callback)
 - placing the result in a queue in the process's address space
 - placing the result in a queue in the kernel's address space, which the process polls through a system call
 
-A common design is a single thread interleaving many I/O bound tasks by waiting on multiple events at once. A web server with 10 active clients issues one `select` call over all 10 connections, and when it returns, reads from whichever client has data ready, without blocking.
+A single thread can interleave many I/O-bound tasks by waiting on multiple events at once. A web server with 10 active clients issues one `select` call over all 10 connections, and when it returns, reads from whichever client has data ready, without blocking.
 
 #### Event-Driven Programming
 
@@ -429,12 +424,12 @@ The pattern extends to requests that involve a sequence of I/O operations. Handl
 
 #### Event-Driven Programming vs. Threads
 
-The two models are closely related. In either case the program blocks until a task can proceed, restores that task's state, executes its next step, and blocks again. The difference is where the state lives: in a continuation managed by the program, or in a thread managed by the OS.
+In either model the program blocks until a task can proceed, restores that task's state, executes its next step, and blocks again. The difference is where the state lives: in a continuation managed by the program, or in a thread managed by the OS.
 
 A web server that reads from multiple clients and stores the data in a table of buffers can be written in either style:
 
 ```c
-
+ // Event-driven
  Hashtable<Buffer*> *hash;
 
  while(1) {
@@ -447,7 +442,7 @@ A web server that reads from multiple clients and stores the data in a table of 
  }
 
  // Thread-per-client
- Buffer *b;
+ Buffer *buffer;
  while(1) {
    got = read(connection, tmpBuf, TMP_SIZE);
    buffer->append(tmpBuf, got);
@@ -458,16 +453,16 @@ A web server that reads from multiple clients and stores the data in a table of 
 
 The performance argument for event-driven programming rests on two points.
 
-1. **No context switch overhead.** Context switches take time, occur unpredictably, and evict the contents of caches and the TLB.
+1. **No context switch overhead.** Context switches take time, occur unpredictably, and displace cache contents. A switch between processes can also flush the TLB, though threads of one process share an address space and a switch between them does not.
 2. **No memory overhead.** Thread stacks take space. On modern systems this matters less than it used to: 1000 threads with 8 KB stacks on a 1 GB machine is under 1% of memory.
 
 Conversely, a purely event-driven program cannot use multiple processors, so in practice events are combined with threads: a process runs $N$ threads, each multiplexing tasks with an event-driven model. Event-driven code is also harder to reason about, and for substantial background work, threads often give simpler code.
 
 ### Data Parallel Programming
 
-SIMD instructions perform the same operation on multiple pieces of data at once. The x86 `addps` instruction adds 4 single precision floats in one instruction, which matches the structure of image processing, where the same operation applies to every pixel. In data parallel programming the programmer specifies the operation on one piece of data and the hardware applies it across many.
+SIMD instructions perform the same operation on multiple pieces of data at once. The x86 SSE instruction `addps` adds 4 pairs of single-precision floats at once, which matches the structure of image processing, where the same operation applies to every pixel. In data parallel programming the programmer specifies the operation on one piece of data and the hardware applies it across many.
 
-Data parallelism appears in many systems. SQL databases identify which parts of a query can run in parallel. Multimedia streaming uses SIMD to encode and decode video. GPUs implement the same idea in specialized hardware. At datacenter scale, MapReduce splits a large dataset into pieces, applies a function to each piece in parallel, and combines the results.
+SQL databases, video codecs and GPUs all exploit data parallelism. At datacenter scale, MapReduce splits a large dataset into pieces, applies a function to each piece in parallel, and combines the results.
 
 ## Related notes
 
