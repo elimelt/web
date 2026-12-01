@@ -113,7 +113,7 @@ sequenceDiagram
     Note right of A2: Reports highest accepted proposal < n
     A3-->>P: promise(n, accepted: none)
 
-    Note over P: Majority responded.<br/>Pick v from highest-numbered<br/>accepted proposal, or choose freely.
+    Note over P,A1: Majority responded. Pick v from<br/>the highest-numbered accepted<br/>proposal, or choose freely.
 
     Note over P,A3: Phase 2: accept
 
@@ -127,7 +127,7 @@ sequenceDiagram
     A2-->>P: accepted(n, v)
     A3-->>P: accepted(n, v)
 
-    Note over P: Majority accepted.<br/>Value v is now chosen.
+    Note over P,A1: Majority accepted.<br/>Value v is now chosen.
 ```
 
 As an optimization, an acceptor that ignores a request because it has promised a higher number can tell the proposer, which then abandons the proposal. Correctness does not depend on this.
