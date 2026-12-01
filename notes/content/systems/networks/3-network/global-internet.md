@@ -64,8 +64,6 @@ flowchart LR
 
     AB ---|BGP| BB
 
-    style AB fill:#e3f2fd
-    style BB fill:#e3f2fd
 ```
 
 ## Routing state per router
