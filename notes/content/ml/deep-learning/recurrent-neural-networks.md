@@ -12,18 +12,24 @@ tags:
   - sequence modeling
   - attention
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Recurrent neural networks from the simple recurrent network upward, including backpropagation through time, the vanishing-gradient problem, LSTM, and the fixed-length bottleneck that attention was introduced to remove.
+description: Recurrent neural networks from the simple recurrent network upward, including backpropagation through time, the vanishing-gradient problem, LSTM, GRU, and the fixed-length bottleneck that attention was introduced to remove.
 sources:
   - title: Elman (1990), Finding Structure in Time
     url: https://papers.baulab.info/papers/Elman-1990.pdf
     type: paper
   - title: Hochreiter and Schmidhuber (1997), Long Short-Term Memory
     url: https://deeplearning.cs.cmu.edu/S23/document/readings/LSTM.pdf
+    type: paper
+  - title: Gers, Schmidhuber, and Cummins (2000), Learning to Forget, Continual Prediction with LSTM
+    url: https://doi.org/10.1162/089976600300015015
+    type: paper
+  - title: Pascanu, Mikolov, and Bengio (2013), On the Difficulty of Training Recurrent Neural Networks
+    url: https://arxiv.org/abs/1211.5063
     type: paper
   - title: Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate
     url: https://arxiv.org/abs/1409.0473
@@ -36,17 +42,19 @@ RNNs were the principal neural sequence model before transformers. They also mak
 
 ## The Elman Simple Recurrent Network
 
-Elman's simple recurrent network predicts the next symbol from the current input and a copy of the previous hidden state. At time step $t$:
+[Elman's simple recurrent network](https://papers.baulab.info/papers/Elman-1990.pdf) predicts the next symbol from the current input and a copy of the previous hidden state, held in a layer of context units. At time step $t$:
 
 $$
 h_t = \phi(W_{xh}x_t + W_{hh}h_{t-1} + b_h)
 $$
 
-and for logits
+with output logits
 
 $$
 o_t = W_{hy}h_t + b_y
 $$
+
+where $x_t$ is the input (a one-hot symbol or an embedding), $\phi$ is an elementwise nonlinearity such as $\tanh$, and a softmax over $o_t$ gives the distribution of the next symbol.
 
 The model's inductive bias consists of three assumptions:
 
@@ -74,15 +82,9 @@ flowchart LR
     c3 -- "h3" --> etc["..."]
 ```
 
-Every "cell" box is the same function with the same $W_{xh}$, $W_{hh}$, $b_h$. The loop in the rolled form becomes depth in the unrolled form, and gradients must traverse that entire horizontal chain to reach early timesteps.
+Every "cell" box is the same function with the same $W_{xh}$, $W_{hh}$, $b_h$. Backpropagation through time (BPTT) is ordinary backpropagation on this unrolled graph, summing the gradients of the shared weights over steps.
 
-For total loss
-
-$$
-\mathcal{L} = \sum_{t=1}^{T} \mathcal{L}_t
-$$
-
-the gradient to an early hidden state contains repeated Jacobian products:
+For total loss $\mathcal{L} = \sum_{t} \mathcal{L}_t$, the gradient to an early hidden state contains repeated Jacobian products:
 
 $$
 \frac{\partial \mathcal{L}}{\partial h_t}
@@ -93,22 +95,19 @@ $$
 \frac{\partial h_j}{\partial h_{j-1}}
 $$
 
-This product is the source of vanishing and exploding gradients. If the Jacobians tend to shrink norms, the product vanishes; if they amplify norms, it explodes. The effect is a property of the recurrent structure and occurs with any gradient-based optimizer.
+Each factor is the Jacobian of one step,
 
-> [!warning] Vanishing gradients are a property of the parameterization
-> The product $\prod_j \partial h_j / \partial h_{j-1}$ multiplies the same recurrent Jacobian $T$ times, so its norm behaves like $\lambda^T$ for the dominant singular value $\lambda$. Unless $\lambda$ is very close to 1, the long-range gradient either vanishes or grows exponentially in sequence length. Gradient clipping addresses the exploding case. The vanishing case required an architectural change, which the LSTM's additive cell-state update provides.
+$$
+\frac{\partial h_j}{\partial h_{j-1}} = \operatorname{diag}\big(\phi'(a_j)\big)\, W_{hh}
+$$
 
-## Why a Fixed-Length State Can Be a Bottleneck
+where $a_j$ is the argument of $\phi$ at step $j$. For $\tanh$, $\phi' \le 1$, so each factor has norm at most the largest singular value of $W_{hh}$. If that value is below 1, the term from a loss $k - t$ steps later shrinks geometrically in $k - t$ and the gradient vanishes; if $W_{hh}$ amplifies some direction and the units are not saturated, the product can explode ([Pascanu, Mikolov, and Bengio, 2013](https://arxiv.org/abs/1211.5063)). For a scalar linear recurrence $h_j = w h_{j-1} + x_j$ the product over 50 steps is $w^{50}$: about 0.005 for $w = 0.9$ and 117 for $w = 1.1$.
 
-Sequence-to-sequence encoder-decoder models before attention often encoded the source sentence as a single fixed-length vector. Bahdanau, Cho, and Bengio argue that this vector is a bottleneck. Their extension of the encoder-decoder lets the decoder **search softly** over relevant source positions instead of compressing the entire source into one vector.
-
-The paper connects recurrent sequence models to the later attention-based architectures.
+Gradient clipping, which rescales the gradient when its norm exceeds a threshold, handles explosion. Vanishing gradients were addressed mainly by changing the architecture, as in the LSTM. Training usually truncates BPTT to fixed-length windows.
 
 ## LSTM
 
-The central idea of Hochreiter and Schmidhuber is a path for **constant error flow** through the cell state. The paper states that LSTM can bridge lags in excess of **1000** time steps by enforcing this constant error flow through **constant error carousels**.
-
-A common modern formulation is
+The central idea of [Hochreiter and Schmidhuber (1997)](https://deeplearning.cs.cmu.edu/S23/document/readings/LSTM.pdf) is a path for **constant error flow** through a memory cell. In the original LSTM the cell update is $c_t = c_{t-1} + i_t \odot \tilde{c}_t$: the self-connection has fixed weight 1.0, so error flows back along it unscaled. The paper calls this a **constant error carousel** and reports bridging lags in excess of **1000** steps. Input and output gates control cell writes and reads. [Gers, Schmidhuber, and Cummins (2000)](https://doi.org/10.1162/089976600300015015) added the forget gate $f_t$, because a cell with self-weight 1 can grow without bound on a continual input stream. A common modern formulation is
 
 $$
 \begin{aligned}
@@ -121,19 +120,11 @@ h_t &= o_t \odot \tanh(c_t)
 \end{aligned}
 $$
 
-The essential equation is the cell-state update
-
-$$
-c_t = f_t \odot c_{t-1} + i_t \odot \tilde{c}_t
-$$
-
-because an additive state update supports long-range credit assignment better than repeated multiplication through a single general hidden transition.
-
-The original paper also emphasizes locality: LSTM is **local in space and time**, with **$O(1)$ computational complexity per time step and weight**.
+Along the cell path, ignoring the dependence of the gates on $h_{t-1}$, $\partial c_t / \partial c_{t-1} = \operatorname{diag}(f_t)$: a gate value the network can hold near 1, in place of the product of $W_{hh}$ and $\tanh$ derivatives in a vanilla RNN.
 
 ## GRU
 
-The GRU uses fewer gates:
+The gated recurrent unit of [Cho et al. (2014)](https://arxiv.org/abs/1406.1078) keeps a single state vector and uses two gates:
 
 $$
 \begin{aligned}
@@ -144,39 +135,26 @@ h_t &= (1 - z_t)\odot h_{t-1} + z_t \odot \tilde{h}_t
 \end{aligned}
 $$
 
-The GRU does not appear in the sources cited here. It shares the LSTM's main architectural idea, which is to make state updates additive and gate-controlled instead of purely recurrent and multiplicative.
+The update gate $z_t$ interpolates between the old state and the candidate, so the update is additive and gate-controlled as in the LSTM. Cho et al. and PyTorch's `nn.GRU` swap $z_t$ and $1 - z_t$, a relabeling of the gate.
 
-## Attention
+## Encoder-Decoder Models and Attention
 
-Bahdanau attention computes a context vector for decoder step $i$:
-
-$$
-c_i = \sum_{j=1}^{T_x} \alpha_{ij} h_j
-$$
-
-with alignment weights
+An RNN encoder-decoder for translation ([Cho et al., 2014](https://arxiv.org/abs/1406.1078)) compresses the source sentence into one fixed-length vector, from which a second RNN generates the target. [Bahdanau, Cho, and Bengio (2014)](https://arxiv.org/abs/1409.0473) conjecture that this vector is a bottleneck, and in their experiments the basic encoder-decoder loses BLEU sharply on longer sentences. Their extension lets the decoder **search softly** over source positions. A bidirectional encoder produces an annotation $h_j$ for each source position $j$, and decoder step $i$ reads a weighted average of them:
 
 $$
-\alpha_{ij} = \frac{\exp(e_{ij})}{\sum_{k=1}^{T_x} \exp(e_{ik})}
+\begin{aligned}
+c_i &= \sum_{j=1}^{T_x} \alpha_{ij} h_j \\
+\alpha_{ij} &= \frac{\exp(e_{ij})}{\sum_{k=1}^{T_x} \exp(e_{ik})} \\
+e_{ij} &= v_a^\top \tanh(W_a s_{i-1} + U_a h_j)
+\end{aligned}
 $$
 
-and score
-
-$$
-e_{ij} = a(s_{i-1}, h_j)
-$$
-
-where $s_{i-1}$ is the decoder state and $h_j$ is the encoder annotation at source position $j$.
-
-With attention, the decoder no longer depends on a fixed-width hidden state to retain the entire source. The alignment weights determine, for each output step, which source positions are read.
+where $s_{i-1}$ is the decoder state. The alignment weights determine, for each output step, which source positions are read, so no fixed-width vector has to hold the entire source. [[ml/deep-learning/encoder-decoder-transformers|Transformers]] keep the attention and remove the recurrence.
 
 ## NumPy Vanilla RNN
 
 ```python
 import numpy as np
-
-def tanh(x):
-    return np.tanh(x)
 
 class VanillaRNN:
     def __init__(self, d_in, d_hidden, d_out, seed=0):
@@ -188,7 +166,7 @@ class VanillaRNN:
         self.by = np.zeros(d_out)
 
     def step(self, x_t, h_prev):
-        h_t = tanh(x_t @ self.Wxh.T + h_prev @ self.Whh.T + self.bh)
+        h_t = np.tanh(x_t @ self.Wxh.T + h_prev @ self.Whh.T + self.bh)
         o_t = h_t @ self.Why.T + self.by
         return h_t, o_t
 
@@ -228,7 +206,7 @@ class LSTMLM(nn.Module):
 
 ## Executable Experiment
 
-The companion notebook trains a compact character-level GRU on a cropped WikiText-2 corpus and reports the loss curve, a generated sample and the behavior of the hidden state.
+The companion notebook trains a small character-level GRU on WikiText-2 with truncated BPTT over 128-character windows and gradient clipping, reaching about 1.75 nats per character after 400 steps.
 
 [Run the character-level RNN experiment](/ml/deep-learning/character-level-rnn-on-wikitext-2.ipynb)
 
@@ -236,9 +214,9 @@ The companion notebook trains a compact character-level GRU on a cropped WikiTex
 
 - streaming settings where strict online updates are natural
 - smaller-scale sequence problems
-- domains where state compression is acceptable and low latency matters
+- domains where state compression is acceptable and low latency matters, since per-step cost is constant in sequence length
 
-Their main limitation is that the hidden state is a narrow information bottleneck. Attention relaxes this bottleneck by making memory access a data-dependent retrieval.
+Their main limitations are that the hidden state is a narrow information bottleneck and that $h_t$ depends on $h_{t-1}$, so training cannot be parallelized across time steps. Attention relaxes the bottleneck by making memory access a data-dependent retrieval.
 
 ## Related Notes
 
@@ -252,4 +230,6 @@ Their main limitation is that the hidden state is a narrow information bottlenec
 
 - [Elman (1990), Finding Structure in Time](https://papers.baulab.info/papers/Elman-1990.pdf)
 - [Hochreiter and Schmidhuber (1997), Long Short-Term Memory](https://deeplearning.cs.cmu.edu/S23/document/readings/LSTM.pdf)
+- [Gers, Schmidhuber, and Cummins (2000), Learning to Forget: Continual Prediction with LSTM](https://doi.org/10.1162/089976600300015015)
+- [Pascanu, Mikolov, and Bengio (2013), On the Difficulty of Training Recurrent Neural Networks](https://arxiv.org/abs/1211.5063)
 - [Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate](https://arxiv.org/abs/1409.0473)
