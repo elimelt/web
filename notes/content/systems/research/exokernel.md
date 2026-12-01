@@ -57,8 +57,6 @@ flowchart TD
         LIB --> XK
         XK --> HW2
     end
-    style LIB fill:#e8f5e9,stroke:#2e7d32
-    style XK fill:#e3f2fd,stroke:#1565c0
 ```
 
 ## Mechanisms
