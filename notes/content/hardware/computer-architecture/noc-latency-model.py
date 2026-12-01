@@ -1,13 +1,17 @@
 """Cycle-level 2D mesh NoC simulator, dimension-order (XY) routing.
 
-Single-flit packets, per-link input buffers with credit-based backpressure,
-round-robin output arbitration per router (same policy TLArbiter.roundRobin
-uses in rocket-chip). Uniform-random traffic: every node injects toward a
-uniformly random destination with Bernoulli probability `p` per cycle.
+Single-flit packets; each router input port has a FIFO of BUFFER_DEPTH
+flits, and a flit moves only if the downstream FIFO had a free slot at the
+start of the cycle (backpressure, nothing is dropped). Each router output
+has its own round-robin arbiter, as TLXbar instantiates one TLArbiter per
+output. Uniform-random traffic: every node generates a packet toward a
+uniformly random other node with Bernoulli probability `p` per cycle.
+Generated packets wait in an unbounded source queue, and latency is
+measured from generation, so it includes source queueing.
 
 Run: python3 noc-latency-model.py
-Deterministic given a fixed seed; three seeds are averaged per injection
-rate to report run-to-run variability.
+Deterministic given a fixed seed; three seeds per injection rate report
+run-to-run spread.
 """
 import random
 from collections import deque
@@ -67,9 +71,10 @@ class Packet:
 def simulate(injection_rate, seed):
     rng = random.Random(seed)
     # input_buf[node][port]: packets currently held at `node`, arrived via `port`
-    # port in {"N","S","E","W","L"}; "L" = freshly injected, waiting to route out.
+    # port in {"N","S","E","W","L"}; "L" = the node's unbounded source queue.
     input_buf = {n: {p: deque() for p in DIRS + ["L"]} for n in range(N)}
-    rr_state = {n: 0 for n in range(N)}  # round-robin pointer per router
+    # one round-robin pointer per (router, output)
+    rr_state = {(n, o): 0 for n in range(N) for o in DIRS + ["EJECT"]}
     latencies = []
     delivered_measured = 0
 
@@ -77,7 +82,7 @@ def simulate(injection_rate, seed):
     for cycle in range(total_cycles):
         # Injection: Bernoulli(p) per node, uniform random destination != self.
         for n in range(N):
-            if rng.random() < injection_rate and len(input_buf[n]["L"]) < BUFFER_DEPTH:
+            if rng.random() < injection_rate:
                 dst = rng.randrange(N - 1)
                 if dst >= n:
                     dst += 1
@@ -95,7 +100,7 @@ def simulate(injection_rate, seed):
                 ]
                 if not candidates:
                     continue
-                start = rr_state[n] % len(ports)
+                start = rr_state[(n, out_dir)]
                 ordered = ports[start:] + ports[:start]
                 winner = next(p for p in ordered if p in candidates)
                 target = neighbor(n, out_dir) if out_dir != "EJECT" else None
@@ -104,7 +109,7 @@ def simulate(injection_rate, seed):
                     and len(input_buf[target][_opposite(out_dir)]) < BUFFER_DEPTH
                 ):
                     moves.append((n, winner, out_dir))
-                    rr_state[n] = (ports.index(winner) + 1) % len(ports)
+                    rr_state[(n, out_dir)] = (ports.index(winner) + 1) % len(ports)
 
         for n, from_port, out_dir in moves:
             pkt = input_buf[n][from_port].popleft()
@@ -118,7 +123,17 @@ def simulate(injection_rate, seed):
 
     avg_latency = sum(latencies) / len(latencies) if latencies else float("inf")
     throughput = delivered_measured / (MEASURE_CYCLES * N)  # packets/cycle/node
-    return avg_latency, throughput
+    backlog = sum(len(input_buf[n]["L"]) for n in range(N)) / N
+    return avg_latency, throughput, backlog
+
+
+def mean_hops():
+    """Mean XY hop count over distinct pairs (2k/3 for a k x k mesh); the
+    zero-load latency in this model, at one cycle per hop."""
+    pairs = [(a, b) for a in range(N) for b in range(N) if a != b]
+    dist = sum(abs(coords(a)[0] - coords(b)[0]) + abs(coords(a)[1] - coords(b)[1])
+               for a, b in pairs)
+    return dist / len(pairs)
 
 
 def _wants(pkt, at_node, out_dir):
@@ -132,13 +147,14 @@ def _opposite(direction):
 
 if __name__ == "__main__":
     print(f"{ROWS}x{COLS} mesh, XY routing, buffer depth {BUFFER_DEPTH}, "
-          f"{MEASURE_CYCLES} measured cycles after {WARMUP_CYCLES} warmup\n")
-    print(f"{'p (inj/node/cyc)':>18} | {'avg latency (cyc)':>18} | {'throughput (pkt/node/cyc)':>26}")
-    for p in [0.02, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45]:
+          f"{MEASURE_CYCLES} measured cycles after {WARMUP_CYCLES} warmup")
+    print(f"mean hop count (zero-load latency): {mean_hops():.3f} cycles\n")
+    print(f"{'p (inj/node/cyc)':>16} | {'avg latency (cyc)':>20} | "
+          f"{'throughput (pkt/node/cyc)':>26} | {'source backlog (pkt/node)':>25}")
+    for p in [0.02, 0.10, 0.20, 0.30, 0.40, 0.45, 0.50, 0.55, 0.60, 0.70, 0.80]:
         results = [simulate(p, seed) for seed in (1, 2, 3)]
-        lat = [r[0] for r in results]
-        thr = [r[1] for r in results]
-        lat_mean = sum(lat) / len(lat)
-        thr_mean = sum(thr) / len(thr)
-        print(f"{p:>18.2f} | {lat_mean:>10.2f} (+/-{max(lat)-min(lat):.2f}) | "
-              f"{thr_mean:>18.4f} (+/-{max(thr)-min(thr):.4f})")
+        cols = list(zip(*results))
+        lat, thr, bl = (sorted(c) for c in cols)
+        print(f"{p:>16.2f} | {lat[1]:>10.2f} ({lat[0]:.2f}-{lat[2]:.2f}) | "
+              f"{thr[1]:>14.4f} ({thr[0]:.4f}-{thr[2]:.4f}) | "
+              f"{bl[1]:>12.1f} ({bl[0]:.1f}-{bl[2]:.1f})")
