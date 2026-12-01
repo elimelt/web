@@ -12,7 +12,7 @@ tags:
   - autoregressive models
   - pytorch
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -25,6 +25,15 @@ sources:
   - title: Radford et al. (2019), Language Models are Unsupervised Multitask Learners
     url: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
     type: paper
+  - title: Radford et al. (2018), Improving Language Understanding by Generative Pre-Training
+    url: https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf
+    type: paper
+  - title: openai/gpt-2 repository
+    url: https://github.com/openai/gpt-2
+    type: code
+  - title: Haviv et al. (2022), Transformer Language Models without Positional Encodings Still Learn Positional Information
+    url: https://arxiv.org/abs/2203.16634
+    type: paper
   - title: einops
     url: https://einops.rocks/
     type: docs
@@ -32,11 +41,11 @@ sources:
 
 A decoder-only transformer is an autoregressive sequence model built from a stack of residual blocks, each applying causal (masked) multi-head self-attention and a position-wise MLP, that predicts each token from the tokens before it.
 
-It is the original transformer with the encoder and the cross-attention path removed, and it is the architecture of GPT-style language models. [[ml/serving-systems/transformers|Transformer Architecture and Implementation]] treats the same model from a systems perspective.
+It is the architecture of GPT-style language models. [[ml/serving-systems/transformers|Transformer Architecture and Implementation]] treats the same model from a systems perspective.
 
 ## From the Original Transformer to GPT-Style Models
 
-The original transformer is an encoder-decoder model. Decoder-only models keep the masked self-attention stack and language-model objective, then drop the encoder and cross-attention path.
+The original transformer is an encoder-decoder model for translation. Decoder-only models keep the decoder's masked self-attention and next-token objective, and drop the encoder together with the cross-attention sublayer that reads from it.
 
 The model factorizes the probability of a sequence as
 
@@ -48,7 +57,7 @@ Each factor is a next-token prediction, which is the training task.
 
 ## Scaled Dot-Product Self-Attention
 
-Given hidden states $X \in \mathbb{R}^{T \times d_{model}}$:
+Given hidden states $X \in \mathbb{R}^{T \times d_{model}}$ and projections $W_Q, W_K, W_V \in \mathbb{R}^{d_{model} \times d_k}$:
 
 $$
 Q = XW_Q,\quad K = XW_K,\quad V = XW_V
@@ -62,12 +71,12 @@ $$
 \operatorname{softmax}\left(\frac{QK^\top}{\sqrt{d_k}} + M\right)V
 $$
 
-where $M$ is the causal mask. Future positions get $-\infty$ before softmax, so position $t$ can only attend to $1,\dots,t$.
+where $M$ is the causal mask: $M_{ts} = 0$ for $s \le t$ and $-\infty$ for $s > t$. Future positions get weight zero after the softmax, so position $t$ attends only to $1,\dots,t$.
 
 > [!warning] Causal masking is what makes teacher forcing valid
 > Without the mask, position $t$ could attend to position $t+1$ and copy the token it is trained to predict. The mask allows every position to be trained in parallel while the model still matches the autoregressive factorization $p(x_t \mid x_{<t})$ used at generation time.
 
-The $1/\sqrt{d_k}$ scale from Vaswani et al. compensates for the growth of raw dot products with dimension, which would otherwise saturate the softmax.
+The $1/\sqrt{d_k}$ scale is from Vaswani et al. If the components of $q$ and $k$ are independent with mean 0 and variance 1, then $q \cdot k$ has variance $d_k$. At $d_k = 64$ unscaled scores have standard deviation 8, which pushes the softmax toward a one-hot output whose gradients are near zero.
 
 ## Multi-Head Attention
 
@@ -87,14 +96,7 @@ $$
 \operatorname{Attn}(XW_Q^{(i)}, XW_K^{(i)}, XW_V^{(i)})
 $$
 
-In the original transformer base model:
-
-- $N = 6$ layers
-- $d_{model} = 512$
-- $d_{ff} = 2048$
-- $h = 8$ heads
-
-Many later variants scaled up from this configuration.
+Each head has $d_k = d_{model}/h$. The original transformer base model has $N = 6$ layers, $d_{model} = 512$, $d_{ff} = 2048$ and $h = 8$ heads, so $d_k = 64$.
 
 ## Decoder Block
 
@@ -113,9 +115,9 @@ $$
 \operatorname{MLP}(x) = W_2 \phi(W_1x + b_1) + b_2
 $$
 
-with a hidden width of $4 d_{model}$ in the original transformer base model and in GPT-2.
+with a hidden width of $4 d_{model}$ in the original transformer base model, GPT and GPT-2. The activation $\phi$ is ReLU in the original transformer and GELU in GPT and GPT-2.
 
-The original transformer used post-norm. GPT-2 moves layer normalization to the input of each sub-block, as the paper notes, which makes the block resemble a pre-activation residual network.
+The original transformer used post-norm, $\operatorname{LN}(X + \operatorname{Sublayer}(X))$. The GPT-2 paper compares its pre-norm block to a pre-activation residual network.
 
 The full model is this block repeated $N$ times between an embedding and an unembedding:
 
@@ -136,13 +138,13 @@ flowchart TB
     lnf --> head["Unembedding to vocabulary logits"]
 ```
 
-The dotted residual edges are the identity paths. They carry activations forward and gradients backward unchanged, which allows stacks as deep as the 48 layers of GPT-2 1.5B to be trained.
+The dotted residual edges are the identity paths. The gradient reaching any block includes an unattenuated term through them, which helps stacks as deep as the 48 blocks of the largest GPT-2 model train stably.
 
 ## Positional Information
 
-Self-attention alone is permutation-equivariant, so position information must be added to the input.
+Without a mask, self-attention is permutation-equivariant, so input order has no effect. The causal mask breaks this symmetry (position $t$ sees exactly $t$ tokens), and Haviv et al. (2022) find that decoder-only language models without positional encodings learn position implicitly and remain competitive. Most models still supply position explicitly.
 
-The original transformer uses sinusoidal positional encodings:
+The original transformer adds sinusoidal encodings to the token embeddings:
 
 $$
 \operatorname{PE}(pos, 2i) = \sin\left(pos / 10000^{2i/d_{model}}\right)
@@ -152,9 +154,9 @@ $$
 \operatorname{PE}(pos, 2i+1) = \cos\left(pos / 10000^{2i/d_{model}}\right)
 $$
 
-GPT-style models replace this with learned position embeddings (as in GPT-2) or rotary embeddings, which serve the same purpose.
+GPT and GPT-2 add a learned embedding per position instead, which fixes the maximum context length. Rotary embeddings (RoPE), used by Llama-style models, rotate the queries and keys in every layer so that each score depends on the offset between positions ([[ml/serving-systems/transformers#Rotary positional encoding|details]]).
 
-## Training Objective
+## Training and Generation
 
 For a tokenized sequence, training maximizes
 
@@ -162,7 +164,9 @@ $$
 \sum_{t=1}^{T} \log p(x_t \mid x_{<t})
 $$
 
-Teacher forcing makes this parallel over positions during training. Every position predicts the next token simultaneously, with the mask enforcing causality.
+which is the same as minimizing next-token cross-entropy. Teacher forcing feeds the true prefix at every position, so one forward pass over $T$ tokens yields all $T$ predictions.
+
+Generation samples a token from the last position's distribution, appends it, and repeats. Appending a token leaves earlier keys and values unchanged because of the mask, so implementations cache them and compute only the new position ([[ml/serving-systems/transformers#KV cache|KV cache]]).
 
 ## GPT-2 Architectural Details
 
@@ -175,15 +179,15 @@ Radford et al. train four decoder-only transformers with the following sizes:
 | 762M | 36 | 1280 |
 | 1542M | 48 | 1600 |
 
+The GPT-2 repository later states that these counts are wrong. For the smallest model ($d = 768$), the token embedding has $50{,}257 \times 768 \approx 38.6\text{M}$ parameters and the position embedding $0.8\text{M}$. Each block has $4d^2$ attention weights and $8d^2$ MLP weights, $7.1\text{M}$ with biases, so 12 blocks hold $85.0\text{M}$. The unembedding reuses the token embedding, giving $124.4\text{M}$ in total, and the same count gives $354.8\text{M}$, $774.0\text{M}$ and $1557.6\text{M}$ for the larger models.
+
 The paper lists several design changes relative to GPT:
 
 - layer normalization moved to the input of each sub-block
 - an extra layer norm after the final self-attention block
 - vocabulary expanded to **50,257**
 - context length increased from **512** to **1024**
-- residual-layer weights scaled at initialization by $1/\sqrt{N}$ where $N$ is the number of residual layers
-
-The optimization behavior of a decoder-only transformer depends on these choices, in particular the placement of layer normalization and the scale of the residual-layer initialization, in addition to its attention and MLP layers.
+- residual-layer weights scaled at initialization by $1/\sqrt{N_r}$, where $N_r$ is the number of residual layers
 
 ## Adoption of Decoder-Only Models for Language Modeling
 
@@ -206,6 +210,7 @@ def softmax(x, axis=-1):
     return e / e.sum(axis=axis, keepdims=True)
 
 def self_attention(x, Wq, Wk, Wv):
+    # x: (batch, T, d_model)
     Q = x @ Wq
     K = x @ Wk
     V = x @ Wv
@@ -268,19 +273,13 @@ class DecoderBlock(nn.Module):
 
 ## Executable Experiment
 
-The companion notebook trains a small character-level decoder on WikiText-2, plots optimization progress, samples text, and visualizes learned attention maps. The model is small enough to train on a laptop and retains the causal mask, residual blocks, and next-token objective used by larger models.
+The companion notebook trains a small character-level decoder on WikiText-2, plots optimization progress, samples text, and visualizes learned attention maps. The model is small enough to train on a laptop.
 
 [Run the decoder-only Transformer experiment](/ml/deep-learning/decoder-only-transformer-on-wikitext-2.ipynb)
 
 ## Complexity
 
-For sequence length $T$ and width $d$, the compute of full self-attention is
-
-$$
-O(T^2 d)
-$$
-
-and the attention scores occupy $O(T^2)$ memory per head. The quadratic cost in $T$ motivates long-context attention variants and work on inference memory.
+For sequence length $T$ and width $d$, one layer spends $O(T^2 d)$ on attention scores and value sums and $O(Td^2)$ on projections and the MLP. Per token that is about $4Td$ against $24d^2$ FLOPs, a ratio of $T/6d$, which is 0.22 for GPT-2 small at $T = 1024$. A direct implementation also stores a $T \times T$ score matrix per head.
 
 ## Related Notes
 
@@ -292,4 +291,7 @@ and the attention scores occupy $O(T^2)$ memory per head. The quadratic cost in 
 
 - [Vaswani et al. (2017), Attention Is All You Need](https://arxiv.org/abs/1706.03762)
 - [Radford et al. (2019), Language Models are Unsupervised Multitask Learners](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf)
+- [Radford et al. (2018), Improving Language Understanding by Generative Pre-Training](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf)
+- [openai/gpt-2 repository](https://github.com/openai/gpt-2)
+- [Haviv et al. (2022), Transformer Language Models without Positional Encodings Still Learn Positional Information](https://arxiv.org/abs/2203.16634)
 - [einops documentation](https://einops.rocks/)
