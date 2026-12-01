@@ -79,8 +79,6 @@ flowchart TD
     APP -- exception, page fault or divide by zero --> H
     APP -- system call, trap instruction --> H
     H -- resume process, start new process, switch process, or upcall --> APP
-    style APP fill:#e3f2fd
-    style H fill:#e8f5e9
 ```
 
 ### User to Kernel
