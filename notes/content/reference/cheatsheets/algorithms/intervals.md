@@ -8,35 +8,41 @@ tags:
   - interval-scheduling
   - interval-partitioning
 date: 2024-04-28
-updated: 2026-07-30
+updated: 2026-12-01
 status: evergreen
-description: Greedy algorithms and proof sketches for interval scheduling and interval partitioning.
+description: Greedy algorithms, running times and proof sketches for interval scheduling and interval partitioning.
+sources:
+  - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf
 ---
 
-Greedy algorithms for the two classic interval problems, with proof sketches.
+Greedy algorithms for the two classic interval problems, with proof sketches. Interval $j$ is the half-open range $[s(j), f(j))$. Two intervals are **compatible** if they do not overlap, so an interval may start exactly when another finishes. [[algorithms/greedy-algorithms|Greedy Algorithms]] has full proofs and an interactive figure.
 
 ## Scheduling the max number of intervals
 
-- **Algorithm:** sort by finish time and select the next compatible interval
-- **Proof**: Greedy stays ahead, by induction
-  - *Claim*: Greedy algorithm is optimal
-  - **Lemma**
-    - $P(r)$: For greedy choices $g_1, \ldots, g_n$ and optimal choices $k_1, \ldots, k_m$, $f(g_r) \le f(k_r)$
-    - $P(1)$: $g_1$ is chosen to have the minimum finish time, so $f(g_1) \le f(k_1)$
-    - Suppose $P(r)$. Since $f(g_r) \le f(k_r) \le s(k_{r + 1})$, $k_{r + 1}$ is among the candidates considered for $g_{r + 1}$. Of those candidates, it picks the minimum finish time, so $f(g_{r + 1}) \le f(k_{r + 1})$.
-  - By this lemma, we must have $n \ge m$, since otherwise $k_{n + 1}$ is in the set of candidates for $g_{n + 1}$.
+- **Algorithm:** sort by finish time, then scan, keeping each interval that is compatible with the last one kept. For $N$ intervals the sort takes $O(N \log N)$ and the scan $O(N)$.
+- **Example:** in finish order, $[1, 2), [0, 3), [2, 5), [4, 6), [5, 7)$. Greedy keeps $[1, 2), [2, 5), [5, 7)$. Scanning in start order instead keeps $[0, 3)$, which blocks $[1, 2)$ and $[2, 5)$, and ends with two. Scanning by length keeps only $[2, 4)$ from $[0, 3), [2, 4), [3, 6)$.
+- **Proof**: greedy stays ahead, by induction
+  - *Claim*: the greedy algorithm is optimal
+  - **Lemma**: let $g_1, \ldots, g_n$ be the greedy choices and $k_1, \ldots, k_m$ an optimal solution, both in finish order. Then $f(g_r) \le f(k_r)$ for every $r \le \min(n, m)$.
+    - $r = 1$: $g_1$ has the minimum finish time of all intervals, so $f(g_1) \le f(k_1)$.
+    - Suppose $f(g_r) \le f(k_r)$. Since $f(g_r) \le f(k_r) \le s(k_{r + 1})$, the interval $k_{r + 1}$ is compatible with $g_r$ and is among the candidates for $g_{r + 1}$. Greedy picks the candidate with the minimum finish time, so $f(g_{r + 1}) \le f(k_{r + 1})$.
+  - If $m > n$, the lemma gives $f(g_n) \le f(k_n) \le s(k_{n + 1})$, so greedy would not have stopped after $g_n$. Hence $n \ge m$.
 
 ## Partitioning intervals into the minimum number of sets
 
-- **Algorithm**: sort intervals by start time, adding them to **any** compatible set. If no set is compatible, create a new one
-- **Proof**: exploit structural property
-  - *Claim*: greedy algorithm is optimal
-  - Let $d$ be the number of sets the greedy algorithm allocates. The $d$th set, $S_d$ is allocated because we had to assign some interval, $I_i$, that was not compatible with any of the $d - 1$ previous sets.
-  - Since we sorted by start time, all intervals $I_j \in S_1 \cup \ldots \cup S_{d - 1}$ have $s(I_i) \ge s(I_j)$. Thus, we have at least depth $d$ intervals, and so all valid partitions must have $\ge d$ sets.
+- **Algorithm**: sort intervals by start time, adding each to **any** compatible set. If no set is compatible, create a new one. The proof never uses which compatible set was chosen.
+- **Implementation**: keep the sets in a min-heap keyed by the finish time of each set's last interval, which is also its latest finish. Interval $j$ fits in the top set if that key is at most $s(j)$, and otherwise fits in no set. With the sort, this takes $O(N \log N)$.
+- **Depth**: the maximum number of intervals that contain a single point. Those intervals are pairwise incompatible, so every partition needs at least depth sets.
+- **Example**: $[0, 3), [1, 4), [2, 5), [3, 6)$. Greedy opens a set for each of the first three and puts $[3, 6)$ with $[0, 3)$. The point $2$ lies in three intervals, so the depth is 3 and three sets is optimal.
+- **Proof**: greedy uses exactly depth sets
+  - Let $d$ be the number of sets the greedy algorithm allocates. The $d$th set, $S_d$, is allocated because some interval $I_i$ was not compatible with any of $S_1, \ldots, S_{d - 1}$, so each of them holds an interval $I_j$ overlapping $I_i$.
+  - Since we sorted by start time, $s(I_j) \le s(I_i)$, and since $I_j$ overlaps $I_i$, $f(I_j) > s(I_i)$. So these $d - 1$ intervals and $I_i$ all contain the point $s(I_i)$. The depth is at least $d$, and every partition has at least $d$ sets.
+  - The start-time order is what makes the blocking intervals share a point. First fit in finish order can use more sets than the depth ([[algorithms/greedy-algorithms#Why the order matters|example]]).
 
 ## Related
 
 - [[algorithms/greedy-algorithms|Greedy Algorithms]]
+- [[algorithms/dynamic-programming#Weighted Interval Scheduling|Weighted Interval Scheduling]], which needs dynamic programming
 - [[algorithms/practice/4|Problem Set 4 Notes]]
 - [[algorithms/approximation-algorithms|Approximation Algorithms]]
 - [[algorithms/network-flows|Network Flow Algorithms]]
