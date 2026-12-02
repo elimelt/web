@@ -13,7 +13,7 @@ tags:
   - privileged mode
   - syscall
 date: 2023-12-31
-updated: 2026-11-15
+updated: 2026-12-01
 authors:
   - elimelt
   - claude-opus-5-5
@@ -33,41 +33,35 @@ The chapter rests on two definitions. The **kernel** is the lowest level of soft
 
 ## The Process Abstraction
 
-A process is an instance of a program in the same sense that an object is an instance of a class. The program's instructions are stored in a file on disk. The user edits the file and compiles it into a binary executable. When the user runs the executable, the OS creates a new process with its own program data, heap, and stack, loads the executable into memory, and starts it.
+A process is an instance of a program in the same sense that an object is an instance of a class. The program's instructions are stored in an executable file on disk. When the user runs it, the OS creates a new process with its own data, heap and stack, loads the executable into memory, and starts it.
 
-The OS tracks each process in a **process control block** (PCB). The PCB holds the process ID, the process state, the program counter, the stack pointer, memory management information, and accounting information.
-
-Linux calls its PCB `struct task_struct` and links tasks together in a doubly linked list starting from the initial task with pid 0. Processes can be listed with `ps`, and their data read directly from `/proc` for the system and `/proc/<pid>` for a specific process.
+The OS tracks each process in a **process control block** (PCB), which holds the process ID, the process state, the program counter, the stack pointer, memory management information and accounting information. Linux calls its PCB `struct task_struct` and links all tasks into a doubly linked list that starts from the initial task (pid 0). `ps` lists processes, and `/proc/<pid>` exposes the data of one process.
 
 ## Dual-Mode Operation
 
 A single bit in the processor determines whether the CPU is in user mode or kernel mode. In user mode, the hardware checks every instruction and blocks anything that could harm the system. In kernel mode, those checks are disabled.
 
-The **principle of least privilege** says a process should only have access to the resources it needs to do its job. The hardware enforces the principle, since only code in kernel mode has unrestricted access. Some operating system code runs in ordinary user-level processes, the window manager for example. Code that runs in kernel mode must be trusted, because it can access all of the hardware.
+Kernel-mode code can access all of the hardware and must be trusted, so by the **principle of least privilege** operating systems run some of their own code, such as the window manager, in ordinary user-level processes. Hardware support for user mode consists of three mechanisms:
 
-Hardware support for user mode consists of three mechanisms:
+| Feature                 | Description                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| Privileged instructions | Instructions only the kernel can execute.                                                |
+| Memory protection       | Processes cannot access memory that does not belong to them.                             |
+| Timer interrupts        | The hardware can interrupt a running process at any time and hand control to the kernel. |
 
-| Feature                  | Description                                                                            |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| Privileged Instructions  | Instructions only the kernel can execute.                                              |
-| Memory Protection        | Processes cannot access memory that does not belong to them.                           |
-| Timer Interrupts         | The hardware can interrupt a running process at any time and hand control to the kernel. |
+The mode bit is one of several flags in the **processor status register**, which application code cannot write directly. Intel x86 provides four privilege levels (rings 0 to 3); macOS, Windows and Linux use only ring 0 for the kernel and ring 3 for applications.
 
-The mode bit is one of several flags in the **processor status register** (PSR), which the hardware updates when the processor switches between user and kernel mode. Application code cannot write it directly. Intel x86 processors support 4 privilege levels, of which MacOS, Windows and Linux use only two.
+### Memory Protection and Virtual Memory
 
-### User and Kernel Memory
+MS-DOS loaded a program directly into physical memory and gave it the whole machine, which provides no protection, fragments memory, and makes it difficult to grow the stack and heap. **Virtual memory** gives each process its own address space starting at 0, mapped to physical memory in fixed-size chunks called **pages** that the OS can move between memory and disk.
 
-Physical memory is conventionally split with the kernel at the top of the address space and user programs at the bottom. The kernel occupies a fixed location so that its code and data are always mapped, and user programs are loaded at runtime into the lower region.
+The kernel is conventionally mapped at the top of every address space and the user program at the bottom, so kernel code and data are present when a trap arrives, while page permissions keep user-mode code from touching them. Modern systems also randomize the layout (ASLR) to make attacks that depend on known addresses harder.
 
-## Virtual Memory
+### Timer Interrupts
 
-The simplest implementation, used by MS-DOS, loads the program directly into physical memory and gives it the whole address space. This arrangement provides no protection, fragments memory, and makes it difficult to grow the stack and heap. **Virtual memory** addresses these problems by giving each process its own address space starting at 0. The OS maps virtual addresses to physical memory in fixed size chunks called **pages**, and can swap pages in and out of memory as each process needs them. Modern systems also randomize address layout to make attacks harder.
+Each core has a **hardware timer** that interrupts the processor after a set interval and forces a switch into kernel mode, so the kernel regains control whatever user code does and can, for example, terminate a runaway process.
 
-## Timer Interrupts
-
-Each core has a **hardware timer** that fires periodically, either by elapsed time or by instruction count, and forces a switch into kernel mode. The timer guarantees that the kernel regains control regardless of what user code does. When a user asks the OS to terminate a runaway process, the timer interrupt gives the kernel the opportunity to do so.
-
-Older versions of MacOS had no such timer-driven preemption. They used cooperative multitasking, where a process kept the CPU until it voluntarily polled the OS to check whether it should stop. A process caught in an infinite loop never polled, so the OS never regained control, and the user saw the spinning beach ball cursor until the machine was rebooted.
+Classic Mac OS (before Mac OS X) had no timer-driven preemption. Under its cooperative multitasking, an application kept the CPU until it called into the OS for its next event, so an application stuck in an infinite loop froze the machine until restart.
 
 ## Types of Mode Transfer
 
@@ -85,104 +79,77 @@ flowchart TD
     APP -- exception, page fault or divide by zero --> H
     APP -- system call, trap instruction --> H
     H -- resume process, start new process, switch process, or upcall --> APP
-    style APP fill:#e3f2fd
-    style H fill:#e8f5e9
 ```
 
 ### User to Kernel
 
-Three events move the processor from user to kernel mode. _Trapping_ is the general term for synchronously switching into the kernel.
+Three events move the processor from user to kernel mode. OSPP uses _trap_ for the synchronous ones, exceptions and system calls.
 
-**Interrupts** are triggered by external events, such as a hardware device or a signal from another process. The CPU finishes the current user instruction, saves state, switches to kernel mode, and calls the matching interrupt handler. On a multicore system, only one core takes a given interrupt. The alternative to interrupts is for the kernel to **poll** I/O devices, which consumes CPU cycles while no I/O is pending. For high performance I/O the OS uses **direct memory access** (DMA) with a circular queue of requests per device. Each entry in the queue is called a **buffer descriptor**.
+**Interrupts** signal an external event: an I/O device needs attention, the timer fired, or another processor sent an inter-processor interrupt. The CPU finishes the current instruction, saves state, switches to kernel mode and calls the matching handler; on a multicore system only one core takes a given interrupt. The alternative is to **poll** devices, which spends CPU cycles while no I/O is pending. Fast devices use **direct memory access** (DMA), reading and writing memory directly from a circular queue of requests whose entries are called **buffer descriptors**.
 
-**Exceptions** are triggered by internal events, such as a page fault or divide by zero. They are handled in the same way as interrupts: the processor saves state, switches to kernel mode and runs the exception handler. Debuggers rely on this mechanism. A breakpoint is a modified instruction that traps into the kernel when executed. The kernel then restores the original instruction and transfers control to the debugger. Exceptions are also central to virtualization, where the host OS catches privileged instructions issued by a guest and emulates them, letting an entire VM run in user mode.
+**Exceptions** are raised by the running instruction itself, such as a page fault or divide by zero, and are handled the same way. A debugger breakpoint is an instruction replaced by one that traps; the kernel restores the original and transfers control to the debugger. Virtualization also rests on exceptions: the host kernel catches the privileged instructions a guest kernel issues and emulates them.
 
-**System calls** let a user program voluntarily request that the OS do something on its behalf. Most processors have a dedicated `syscall` or `trap` instruction that jumps to a pre-defined address in the kernel. Run `man syscalls` on Linux to see the full table.
+**System calls** let a user program ask the kernel to act on its behalf, through a dedicated `syscall` or `trap` instruction that jumps to a pre-defined kernel address. `man syscalls` lists the Linux system calls.
 
 ### Kernel to User
 
-| Action                           | Description                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| New Process                      | The kernel switches to user mode to start executing a newly created process.                     |
-| Resume Process                   | After handling an interrupt, the kernel switches back to resume the interrupted process.         |
-| Switching to a Different Process | The kernel may resume a different process, for example when the current one is waiting for I/O.  |
-| User-Level Upcall                | To deliver an asynchronous event to a user program, the kernel switches to user mode and runs the program's registered handler. |
+The kernel returns to user mode to start a new process, to resume a process after an interrupt, exception or syscall, to switch to a different process (for example when the current one waits for I/O), or to run an upcall handler the program registered.
 
 ## Implementing Safe Mode Transfer
 
 Safe mode transfer requires three properties.
 
-**Limited entry into the kernel.** User programs may only enter the kernel through paths the kernel defines. If a program violates the rules, the kernel stops it and returns an error code.
-
-**Atomic changes to processor state.** Kernel code sees its own memory and registers plus the user program's, while user code must remain isolated. The switch between those two contexts must be atomic.
-
-**Transparent, restartable execution.** The kernel can stop a user program at any instruction and later resume it with exactly the same state. The interruption should be undetectable by the process. On interrupt, the processor saves the current state to memory, defers further events, switches to kernel mode, and jumps to the handler. Resuming runs the same steps in reverse.
+- **Limited entry into the kernel.** User programs enter the kernel only at entry points the kernel defines.
+- **Atomic changes to processor state.** The mode, program counter, stack and memory protection must change together, so no instruction ever runs with user state and kernel privilege.
+- **Transparent, restartable execution.** The kernel can stop a user program at any instruction and later resume it with exactly the same state, undetectably to the process.
 
 ### Interrupt Vector Table
 
-The hardware finds the right handler through the interrupt vector table. On x86 the table is laid out as follows:
+The hardware finds the handler through the **interrupt vector table**, an array of handler addresses indexed by interrupt, exception or trap number. The kernel fills it at boot and user code cannot modify it, so a trap can enter the kernel only where the kernel chose. On x86 (the interrupt descriptor table, in Intel terms) vectors 0 to 31 are reserved for processor exceptions such as divide error (0) and page fault (14). The OS assigns vectors 32 to 255 to device interrupts, inter-processor interrupts and software traps; 32-bit Linux uses vector 128 (`int $0x80`) for system calls.
 
-| Entry  | Type                 | Example                                 |
-| ------ | -------------------- | ---------------------------------------- |
-| 0-31   | Processor Exceptions | Divide by zero, page fault, etc.         |
-| 32-255 | Interrupts           | Hardware interrupts, system calls, etc.  |
-| 64     | System Call/Trap     | Entry conventionally used for `syscall`. |
-
-On modern multicore systems, interrupt routing is programmable at the kernel level. Programmable routing benefits I/O-intensive systems such as web servers, where the kernel routes interrupts to the core already handling that I/O to avoid cache misses.
+On multicore systems the kernel chooses which core receives each device interrupt, so a web server can route a network card's interrupts to the core already handling that connection and find the data in its cache.
 
 ### Interrupt Stack
 
-Each core has its own **interrupt stack**. On interrupt, the processor pushes the current state onto the interrupt stack, switches to kernel mode, and runs the handler there. When the handler finishes, the processor pops the state back off and resumes the user program.
-
-Most operating systems also allocate a kernel interrupt stack per user process. While a process runs, the hardware interrupt stack pointer points at that process's kernel stack, which simplifies switching processes from inside an interrupt or syscall handler. The kernel stack's contents track the process state:
+The handler runs on a kernel **interrupt stack**, never the user stack, since the user stack pointer may be invalid and another user thread could overwrite state saved there. Most operating systems allocate one kernel stack per process (per thread, in modern kernels) and point the hardware at it while the process runs, which makes it simple to switch processes from inside a handler. Its contents track the process state:
 
 - Running in user mode: the kernel stack is empty.
-- Preempted (ready, off the CPU): the kernel stack holds the state at the point of interruption.
-- Waiting for I/O inside a syscall: the kernel stack holds the process state plus the frames of the syscall handler and I/O driver.
+- Preempted (ready, off the CPU): it holds the user state saved at the interruption.
+- Waiting for I/O inside a syscall: it holds the user state plus the frames of the syscall handler and the I/O driver.
 
 ### Interrupt Masking
 
-Hardware provides a privileged instruction to disable interrupts, used for critical sections that must not be interrupted. On x86, `cli` defers interrupts and `sti` re-enables them, and each applies only to the current CPU. Deferred interrupts are buffered, but the buffer is shallow. Hardware typically holds one pending interrupt per type and drops further ones of the same type. Devices maintain their own interrupt buffers and assign priorities to the interrupt types they raise.
-
-### Hardware Support for Saving and Restoring Registers
-
-On x86, when an interrupt arrives in user mode the hardware:
-
-1. Pushes the interrupted process's stack pointer onto the kernel interrupt stack, then switches to that stack.
-2. Pushes the interrupted process's instruction pointer.
-3. Pushes the processor status word, whose control bits and condition codes are needed to restore the interrupted execution.
+A privileged instruction defers interrupts during short critical sections: on x86, `cli` defers and `sti` re-enables them, on the current CPU only. The hardware buffers typically one pending interrupt per type and drops further ones, so devices keep their own queues of completed work.
 
 ### Interrupt Handlers
 
-The handler is often part of the **device driver**. It must be non-blocking and run to completion, so any waiting inside it has to be bounded. Longer work is deferred by waking another thread (Linux uses semaphores for this), and the rest of the device driver runs as a kernel thread.
+The handler is often part of a **device driver**. It runs with interrupts masked, so it must finish quickly and never block: it acknowledges the device, records what happened, and defers the rest to code that runs with interrupts enabled. Linux calls these the top half and the bottom half; the bottom half runs as a softirq, tasklet, workqueue item or kernel thread.
 
 ## Putting It All Together: x86 Mode Transfers
 
-Anderson and Dahlin describe the relevant x86 state as follows:
+OSPP describes 32-bit x86, which is segmented: the current instruction is the code segment `cs` plus the instruction pointer `eip`, and the stack position is `ss` plus `esp`. The privilege level lives in the low two bits of `cs`, and `eflags` holds the condition codes and control flags such as the interrupt mask.
 
-> "The x86 is segmented, so pointers come in two parts: (i) a segment, a region of memory such as code, data, or stack, and (ii) an offset within that segment. The current user-level instruction is a combination of the code segment (cs register) plus the instruction pointer (eip register). Likewise, the current stack position is the combination of the stack segment (ss) and the stack pointer within the stack segment (esp). The current privilege level is stored as the low-order bits of the cs register rather than in the processor status word (eflags register). The eflags register has condition codes that are modified as a by-product of executing instructions; the eflags register also has other flags that control the processor's behavior, such as whether interrupts are masked or not"
+On an interrupt, exception or trap from user mode, the hardware:
 
-A mode transfer on x86 proceeds in six steps:
+1. Masks interrupts, so the switch cannot itself be interrupted.
+2. Saves the user stack pointer, `eflags` and instruction pointer in internal registers.
+3. Switches to the kernel interrupt stack, whose address the kernel stored in advance (on x86, in the task state segment).
+4. Pushes the saved values onto that stack: `ss`, `esp`, `eflags`, `cs`, `eip`, in that order.
+5. Pushes an error code if the exception carries one, as a page fault does.
+6. Jumps to the handler named in the interrupt vector table.
 
-1. _Mask interrupts_ so the processor cannot be interrupted mid-switch.
-2. _Save the current state_ (stack pointer, execution flags, instruction pointer) to temporary hardware registers.
-3. _Switch onto the kernel interrupt stack_ by pointing the stack pointer at its base.
-4. _Push the saved state_ onto the kernel interrupt stack.
-5. _Optionally push an error code_ if the exception carries one.
-6. _Invoke the handler_ by jumping through the interrupt vector table.
+The handler then saves the remaining general-purpose registers (`pushad`), since the interrupted code expects every register unchanged when it resumes. To return, it restores them (`popad`) and executes `iret`, which pops the instruction pointer, `eflags` and stack pointer, restoring the interrupted process and its privilege level.
 
-The handler saves any callee-saved registers to its own stack before running code that might overwrite them. When it finishes, it pops those registers back, then executes `iret`, which restores the program counter, execution flags, and stack pointer, fully restoring the interrupted process.
-
-For exceptions raised by an instruction that the kernel intends to skip, the handler must advance the saved program counter past the faulting instruction before returning; otherwise the same exception recurs indefinitely.
+After a fault such as a page fault, the saved instruction pointer names the faulting instruction, which re-executes once the kernel fixes the cause. To skip the instruction instead, the handler must advance the saved program counter, or the same exception recurs indefinitely.
 
 ## Implementing Secure System Calls
 
-The kernel constructs a restricted environment for each process. Whenever a process needs to do something outside its protection domain, it asks the kernel via a **system call**. System calls are designed to resemble ordinary function calls, and **stubs** on both sides of the boundary provide that interface:
+System calls are designed to look like ordinary function calls, through a pair of **stubs**, one on each side of the boundary:
 
-1. The user program calls a library function (the user stub).
-2. The user stub loads the syscall number and traps into the kernel.
-3. Hardware transfers control to the kernel stub, which validates arguments and runs the real syscall.
-4. The syscall returns through the kernel stub to the instruction after the trap in the user stub, which returns to the user program.
+1. The user program calls a library function, the user stub.
+2. The user stub loads the syscall number into a register and traps into the kernel.
+3. The hardware transfers control to the kernel stub, which validates the arguments and calls the real kernel routine.
+4. The result returns through the kernel stub to the instruction after the trap, and the user stub returns to the program.
 
 ```mermaid
 sequenceDiagram
@@ -218,22 +185,19 @@ The user-level stub for `open` on x86:
     ret
 ```
 
-`SysCallOpen` is the number of the syscall to run, and `TrapCode` is the index into the interrupt vector table for the syscall handler. The `int` instruction saves the user's program counter, stack pointer, and eflags onto the kernel interrupt stack before jumping to the handler. The kernel stub then performs four tasks.
+`SysCallOpen` is the syscall number and `TrapCode` the vector table index of the syscall handler. On 64-bit x86, Linux uses the `syscall` instruction instead, which jumps to an address held in a model-specific register without consulting the vector table, and passes arguments in registers. The kernel stub's four tasks are the same either way.
 
-**Locate syscall arguments.** The arguments reside in user memory, typically on the user stack, as virtual addresses. The stub must find them, verify that any pointers lie inside the user's address space, and translate them to kernel addresses.
+**Locate the arguments.** They reside in user memory, so the stub verifies that every pointer lies inside the user's address space and translates it to a kernel address.
 
-**Validate parameters.** The stub checks that the arguments describe a legal operation. For `open`, that means the file exists, the user has permission to open it, and so on.
+**Copy before check.** The stub copies the arguments into kernel memory and checks the copy. A check on data still in user memory can be invalidated by another user thread that rewrites it between the check and the use, the time of check to time of use (TOCTOU) attack.
 
-**Copy before check.** The stub copies arguments into kernel memory before checking them. Otherwise a process could pass arguments that look valid, then modify them from another thread after the check but before use. This is the time of check vs. time of use (TOCTOU) attack.
+**Validate the arguments.** For `open`, the file must exist, the user must have permission to open it, and so on.
 
-> [!warning] Check the copy, not the original
-> The stub copies the data first and validates the copy. Any check performed on data still in user memory can be invalidated by another thread that rewrites the data between the check and the use, which is the TOCTOU race. The kernel stub that follows copies the filename into kernel memory so that the bytes checked are the bytes used.
-
-**Copy results back.** The stub copies results into user memory before returning, since the user program cannot read kernel memory.
+**Copy results back** into user memory, since the user program cannot read kernel memory.
 
 ```c
 int KernelStub_Open() {
-    char *localCopy[MaxFileNameSize + 1];
+    char localCopy[MaxFileNameSize + 1];
     // Check that the stack pointer is valid and that the arguments are stored at
     // valid addresses.
     if (!validUserAddressRange(userStackPointer, userStackPointer + size of arguments))
@@ -251,7 +215,7 @@ int KernelStub_Open() {
     // Make sure the local copy of the file name is null terminated.
     localCopy[MaxFileNameSize] = 0;
     // Check if the user is permitted to access this file.
-    if (!UserFileAccessPermitted(localCopy, current_process)
+    if (!UserFileAccessPermitted(localCopy, current_process))
         return error_code;
     // Finally, call the actual routine to open the file. This returns a file
     // handle on success, or an error code on failure.
@@ -261,17 +225,11 @@ int KernelStub_Open() {
 
 ## Starting a New Process
 
-Before running a program, the kernel must:
+Before running a program, the kernel allocates and initializes a process control block, allocates memory and loads the program into it, and allocates a user stack and a kernel stack.
 
-- Allocate and initialize the process control block
-- Allocate memory for the process
-- Load the program from disk into memory
-- Allocate the user-level stack
-- Allocate a kernel stack for handling syscalls, interrupts, and exceptions
+The kernel copies the program's arguments, such as the file name the user double-clicked, into the new process's memory, usually at the base of the new stack. It then enters user mode by the same path as any return from an interrupt: it places the initial user register values on the new kernel stack and "returns" into the start of the program with `popad` and `iret`.
 
-To start the process, the kernel copies the arguments into the process's memory, usually at the base of the new stack. When a user double-clicks a file, for example, the window manager asks the kernel to start the associated application, and the kernel copies the file name from the window manager's memory into the new process's memory. Then the kernel transfers control to user mode, reusing the same path as any other return to user mode: it places the initial user register values at the bottom of the kernel stack and "returns" into the start of the program with `popad` and `iret`.
-
-There is one level of indirection between the kernel and `main`. The compiler wraps the program in a stub that guarantees that `exit` is called:
+That start is not `main`. The toolchain links in C runtime startup code (`crt0`, entry point `_start`) that calls `main` and then `exit`, so the process terminates cleanly when `main` returns:
 
 ```c
 start(int argc, char** argv) {
@@ -282,84 +240,60 @@ start(int argc, char** argv) {
 
 ## Implementing Upcalls
 
-**Upcalls** let the kernel notify a user program of an event, the counterpart of an interrupt in the opposite direction. Unix calls them _signals_; Windows calls them _asynchronous events_. Uses include:
+**Upcalls** let the kernel notify a user program of an event; they are the user-level counterpart of interrupts. Unix calls them _signals_ and Windows calls them _asynchronous events_. Uses include:
 
-| Upcall Purpose                 | Description                                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Preemptive user-level threads  | A threading library uses a periodic timer upcall to switch or terminate threads.                      |
-| Asynchronous I/O notifications | A process issues a syscall asynchronously and gets an upcall when the kernel finishes the operation.  |
-| Interprocess communication     | Processes that need to react to each other in real time, or e.g. kernel-initiated logout notification. |
-| User-level exception handling  | Runtimes with their own exception systems get notified of processor exceptions.                        |
-| User-level resource allocation | A resource-adaptive application monitors its own usage. The JVM does this for garbage collection.      |
+| Purpose                        | Example                                                              |
+| ------------------------------ | -------------------------------------------------------------------- |
+| Preemptive user-level threads  | A threading library switches threads on a periodic timer upcall.     |
+| Asynchronous I/O notification  | The kernel signals completion of an asynchronous syscall.            |
+| Interprocess communication     | A process reacts at once to another process or to a logout.          |
+| User-level exception handling  | A language runtime handles processor exceptions itself.              |
+| User-level resource allocation | A garbage collector is told when its memory allocation changes.      |
 
-Upcalls are not required in every case. Many programs use an event loop instead, and Windows for a long time did not support immediate delivery of upcalls to user level.
+Many programs need none of these and use an event loop instead. Unix signals mirror hardware interrupts:
 
-### Unix Signals
-
-- The kernel defines a fixed set of signal types.
-- A process registers its own handler per type, or the kernel runs a default handler.
-- Handlers run either on the application stack or on a separate signal stack the process allocates.
-- While a handler runs, the OS blocks delivery of further signals of the same type, and provides a syscall to mask signals as needed.
-- The kernel copies the interrupted registers onto the signal stack before invoking the handler, and restores them when the handler returns.
+- The kernel defines a fixed set of signal types, and a process registers a handler per type or accepts the default.
+- Handlers run on the application stack or on a separate signal stack the process allocates (`sigaltstack`).
+- While a handler runs, further signals of the same type are blocked, and a syscall lets the process mask signals explicitly.
+- The kernel saves the interrupted registers on the handler's stack before running it and restores them when it returns.
 
 ## Booting an Operating System Kernel
 
-Systems store boot instructions in read-only memory. On most x86 machines this is the BIOS. ROM is slow, expensive and rarely updated, while kernel code changes often, so the BIOS is kept minimal. It reads a fixed-size block from a fixed disk location, the bootloader, into memory. Newer systems verify a cryptographic signature on the bootloader before running it. The bootloader then loads the kernel into memory and jumps to it, and the kernel initializes the hardware, loads the rest of the OS, and starts the first process.
+On power-on the processor runs firmware: the BIOS on older PCs, UEFI on current ones. Firmware is hard to update and kernels change often, so it does as little as possible. It loads a **bootloader** from disk (a BIOS reads the fixed 512-byte first sector; UEFI reads a file from a dedicated partition) and, on systems with secure boot, verifies the bootloader's cryptographic signature before running it. The bootloader loads the kernel and jumps to it, and the kernel initializes the hardware, loads the rest of the OS, and starts the first process.
 
 ## Virtual Machines
 
-The same mode transfer machinery lets a host kernel run an entire guest OS in user mode.
+The same machinery lets a host kernel run an entire guest OS, kernel included, in user mode. This trap-and-emulate scheme requires every privileged instruction to trap when executed in user mode, which original x86 did not satisfy (exercise 9); Intel VT-x and AMD-V added hardware support in 2005 and 2006.
 
-### To Boot
+**Booting the guest.** The host loads the guest bootloader from a virtual disk, which loads the guest kernel. The guest kernel points its interrupt vector table at its own handlers and loads a process into its emulated memory. To start the process it executes the return-to-user instruction (`iret` on x86); the instruction is privileged, so it traps into the host kernel, which validates the request and simulates the mode transfer exactly as the hardware would.
 
-1. Host OS loads the guest bootloader from a virtual disk and starts running it.
-2. Guest bootloader loads the guest kernel into memory and starts it.
-3. Guest kernel initializes its interrupt vector table to point at its own handlers.
-4. Guest kernel loads a process from the virtual disk into its emulated memory.
-5. When the guest kernel starts the process, it issues the instruction to resume at user level (`iret` on x86). That instruction is privileged, so it traps into the host kernel.
-6. Host kernel validates the request and simulates the mode transfer exactly as the hardware would have.
+**System calls and exceptions.** A guest process's trap enters the host kernel, which saves the user registers onto the guest kernel's interrupt stack and runs the guest kernel's handler, still in user mode. The guest kernel's return to user level traps back into the host, which resumes the guest process as if the guest kernel had returned directly. For an exception, the host also tracks whether the guest was in virtual kernel or virtual user mode and delivers it accordingly.
 
-### User Level System Call
+**Timer interrupts.** The host returns from its own timer handler into the guest kernel's timer handler. The guest kernel may switch guest processes, and its `iret` traps back into the host, which resumes the chosen one.
 
-1. Host kernel saves the registers onto the interrupt stack of the guest operating system.
-2. Host kernel transfers control to the guest kernel's handler, with the guest kernel running in user mode.
-3. Guest kernel performs the system call, saving user state and checking arguments.
-4. The guest kernel's return from the syscall triggers a processor exception, dropping back into the host kernel.
-5. Host kernel restores user state as if the guest OS had returned directly.
-
-### Processor Exceptions
-
-Processor exceptions are handled like guest system calls, except that the host kernel tracks the guest's virtual privilege level and delegates the exception to the guest kernel when the guest was in its virtual kernel mode.
-
-### Timer Interrupts
-
-The host kernel returns from its own timer handler into the guest kernel's timer handler. The guest kernel may switch guest processes, and its `iret` traps back into the host kernel, which resumes the correct guest process.
-
-### I/O Interrupts
-
-Virtual devices do not need to resemble real ones. When the guest OS writes to a virtual disk by filling the device's buffer descriptor ring, the host OS reads those descriptors and performs the physical disk write by any means. The guest kernel later receives a completion interrupt, delivered the same way as a timer interrupt but routed to the guest's disk interrupt handler.
+**I/O.** Virtual devices need not resemble real ones. When the guest kernel fills a virtual disk's buffer descriptor ring, the host reads the descriptors and performs the write on the physical disk by any means, then delivers a completion interrupt to the guest's disk handler.
 
 ## Exercise Notes
 
-The answers to selected chapter exercises are working drafts.
+Working drafts of answers to selected chapter exercises.
 
-1. **Kernel stack on interrupt.** When a user process is interrupted or faults, x86 switches to a kernel stack before saving the process state, so user code can never overwrite or corrupt the saved kernel data.
-2. **Screen buffer protection.** If any application could write any pixel, it could spoof another program's interface, capture what other programs display, or destabilize the system. Protecting the frame buffer protects the integrity of everything on screen.
-3. **Dropping a dual-mode mechanism.** Without privileged instructions, user code could execute sensitive operations directly. Without memory protection, user code could modify kernel memory. Without timer interrupts, a process could monopolize the CPU indefinitely.
-4. **Browser script safety.** Sandboxing, code validation, resource limits, and privilege separation keep buggy or malicious scripts from corrupting the browser.
-5. **User to kernel transfers.** Interrupts, exceptions, and system calls.
-6. **Kernel to user transfers.** Returning from an interrupt, syscall, or exception, starting a new process, and context switching to a different process.
-7. **`iret`.** The interrupt service routine uses `iret` to return from kernel mode to user mode. Application code has no legitimate use for it; letting an application execute a mode-changing return would corrupt the OS's internal state.
-8. **Many registers.** More registers reduce memory traffic, and features like register renaming, out-of-order execution, and branch prediction help hide latency. But a 16-stage pipeline with precise exceptions raises the cost of user-kernel switches, since more in-flight state must be drained or saved.
-9. **x86 virtualization holes.** Instructions like `popf` behave differently in privileged and unprivileged mode instead of trapping, so a guest kernel running in user mode receives incorrect behavior without a trap. Fixing it requires hardware that traps or gives consistent behavior for such instructions.
-10. **Initial program counter.** The kernel sets the initial program counter when it builds the process, as part of the saved state it "returns" into. (At machine boot, the reset vector in the boot ROM plays this role for the first instruction ever executed.)
-11. **Virtualized I/O safety.** Hardware support like an I/O MMU plus software support like device emulation and hypervisor-mediated drivers.
-12. **Syscall vs. procedure call cost.** Syscalls incur the overhead of mode switching and trap handling, so they take longer. A test program that times a trivial syscall (e.g. `getpid`) against a trivial function call in a loop measures the difference.
-13. **No trap instruction.** An intentionally-raised exception (e.g. executing an illegal instruction at an agreed address) can substitute for a trap.
-14. **No interrupts.** The kernel can fall back on polling plus exceptions and traps to regain control, at a cost in complexity and wasted cycles.
-15. **Interrupt handling steps.** Save the current state, identify the interrupt source, run the matching handler, do the work, restore the saved state.
-16. **Separate kernel stack.** Syscalls must run on a kernel stack separate from the application stack, both for isolation and because the user stack pointer cannot be trusted to be valid.
-17. **Rogue syscall testing.** Write a program that issues illegal syscalls (bad numbers, bad pointers, bad arguments) and check the OS rejects each one cleanly.
+1. **Kernel stack on interrupt.** x86 switches to a kernel stack before saving process state, so user code cannot corrupt the saved state.
+2. **Screen buffer protection.** An application that could write any pixel could spoof another program's interface or read what it displays.
+3. **Dropping a dual-mode mechanism.** Without privileged instructions, user code could execute sensitive operations directly; without memory protection, it could modify kernel memory; without timer interrupts, it could monopolize the CPU.
+4. **Browser script safety.** Sandboxing, code validation, resource limits and privilege separation.
+5. **User to kernel transfers.** Interrupts, exceptions and system calls.
+6. **Kernel to user transfers.** Returning from an interrupt, exception or syscall, starting a new process, switching processes, and delivering an upcall.
+7. **`iret`.** On x86 `iret` is not privileged: it can return only to the same or a less privileged level, and in user mode it cannot change the interrupt-enable flag, so a user program gains nothing by executing it.
+8. **Many registers.** More registers reduce memory traffic, but every register the kernel saves and restores, and every in-flight instruction a deep pipeline drains for precise exceptions, adds to the cost of a mode switch.
+9. **x86 virtualization holes.** Some instructions behave differently in user mode instead of trapping. In user mode `popf` silently ignores changes to the interrupt flag, so the host never sees the guest kernel try to mask interrupts.
+10. **Initial program counter.** The kernel sets it as part of the saved state it "returns" into; at machine boot, the reset vector plays this role.
+11. **Virtualized I/O safety.** An I/O MMU, which limits the memory a device can reach by DMA, plus device emulation or hypervisor-mediated drivers.
+12. **Syscall vs. procedure call cost.** A syscall adds a mode switch and trap handling; timing a trivial syscall (e.g. `getpid`) against a trivial function call in a loop measures the difference.
+13. **No trap instruction.** A deliberately raised exception, such as an illegal instruction, can substitute.
+14. **No interrupts.** The kernel can regain control by polling plus exceptions and traps, at a cost in complexity and wasted cycles.
+15. **Interrupt handling steps.** Save state, identify the source, run the handler, restore state.
+16. **Separate kernel stack.** Required for isolation, and because the user stack pointer may be invalid.
+17. **Rogue syscall testing.** Issue syscalls with bad numbers, pointers and arguments, and check that the OS rejects each cleanly.
 
 ## Related notes
 
