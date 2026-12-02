@@ -7,7 +7,7 @@ import { GEMM_M, H100_M, LEVELS, presetById, type Level } from "./model";
 import { START, gemmChart, gemmText, h100Chart, h100Text, levelsChart, levelsText } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.rl");
+  const figure = root.querySelector<HTMLElement>("figure.rflab");
   if (!figure) return () => {};
   const preset = presetById(figure.dataset.preset);
   const { part } = lookup(figure);

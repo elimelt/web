@@ -232,7 +232,7 @@ export function render(props: Props = {}): string {
     chart = p.id === "gemm" ? gemmChart(m) : h100Chart(m);
     text = p.id === "gemm" ? gemmText(m) : h100Text(m);
   }
-  return `<figure class="rl" data-preset="${p.id}">
+  return `<figure class="rflab" data-preset="${p.id}">
 ${controls}
 ${legend(p)}
 <div class="rl-plot" data-part="chart">${chart}</div>
