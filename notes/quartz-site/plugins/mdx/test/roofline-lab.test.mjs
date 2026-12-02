@@ -96,7 +96,7 @@ test("the numbers the note quotes", () => {
 test("every preset renders a finished figure with its controls disabled until the script runs", () => {
   for (const preset of ["levels", "gemm", "h100", "bogus"]) {
     const html = r.render({ preset });
-    assert.match(html, /<figure class="rl"/);
+    assert.match(html, /<figure class="rflab"/);
     assert.match(html, /<svg[^>]*role="img"/);
     assert.match(html, /disabled/);
     assert.doesNotMatch(html, /NaN|undefined|Infinity/);
