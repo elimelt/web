@@ -27,7 +27,7 @@ import {
 
 export const W = 640;
 export const H = 330;
-const M = { left: 58, right: 16, top: 14, bottom: 46 };
+const M = { left: 58, right: 36, top: 14, bottom: 46 };
 
 interface Axes {
   x0: number; // log10 bounds
