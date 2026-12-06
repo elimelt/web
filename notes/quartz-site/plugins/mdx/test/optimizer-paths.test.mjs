@@ -1,6 +1,6 @@
 // Checks the optimizer paths figure against an independent NumPy
 // implementation of the same loss and the same five update rules
-// (content/math/optimizer-experiments/fig_reference.py, which writes
+// (content/math/optimization/optimizer-experiments/fig_reference.py, which writes
 // fig_reference.json), and checks the gradient, the Hessian and the contour
 // tracer against finite differences and a closed form.
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ const m = await load("components/optimizer-paths/model.ts");
 const r = await load("components/optimizer-paths/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ref = JSON.parse(
-  readFileSync(path.join(here, "../../../../content/math/optimizer-experiments/fig_reference.json"), "utf8"),
+  readFileSync(path.join(here, "../../../../content/math/optimization/optimizer-experiments/fig_reference.json"), "utf8"),
 );
 
 const close = (a, b, rel, what) =>

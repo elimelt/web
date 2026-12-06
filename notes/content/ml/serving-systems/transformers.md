@@ -135,7 +135,7 @@ Llama 2 7B (32 layers, width 4096, multi-head attention) stores $2 \times 32 \ti
 
 ## Multi-GPU execution
 
-Tensor parallelism splits the weight matrices across GPUs ([Megatron-LM](https://arxiv.org/abs/1909.08053), Section 3; details in [[ml/serving-systems/parallelism|Parallelism]]). The Q, K, V, gate and up projections are split by columns, so each GPU computes a subset of the heads or FFN units. The attention output and FFN down projections are split by rows, so each GPU produces a partial sum, and one AllReduce after each sums them, two per layer in the forward pass. With [sequence parallelism](https://arxiv.org/abs/2205.05198), each AllReduce becomes a ReduceScatter and a later AllGather that send the same bytes.
+Tensor parallelism splits the weight matrices across GPUs ([Megatron-LM](https://arxiv.org/abs/1909.08053), Section 3; details in [[ml/training-systems/parallelism|Parallelism]]). The Q, K, V, gate and up projections are split by columns, so each GPU computes a subset of the heads or FFN units. The attention output and FFN down projections are split by rows, so each GPU produces a partial sum, and one AllReduce after each sums them, two per layer in the forward pass. With [sequence parallelism](https://arxiv.org/abs/2205.05198), each AllReduce becomes a ReduceScatter and a later AllGather that send the same bytes.
 
 ## Where each operation binds
 
@@ -159,6 +159,6 @@ Prefill and decode therefore call for different batching ([[ml/serving-systems/b
 
 - [[ml/serving-systems/memory-management|Memory Management]]
 - [[ml/serving-systems/batching|Batching]]
-- [[ml/serving-systems/parallelism|Parallelism]]
+- [[ml/training-systems/parallelism|Parallelism]]
 - [[ml/serving-systems/performance-modeling|Performance Modeling]]
 - [[ml/serving-systems/speculative-decoding|Speculative Decoding]]

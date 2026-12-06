@@ -271,7 +271,7 @@ instead of opening a new tab.
 - Put publishable Markdown and attachments in `content/`.
 - Use YAML front matter for `title`, `category`, `tags`, and `date`.
 - Link related notes with Obsidian wikilinks, for example
-  `[[algorithms/BFS|breadth-first search]]`. Quartz turns these links into
+  `[[algorithms/graphs/BFS|breadth-first search]]`. Quartz turns these links into
   backlinks and graph edges.
 - Use `draft: true` in front matter to keep an unfinished note out of the
   published site.

@@ -19,7 +19,7 @@ for np in "64 64" "64 65" "256 256" "256 257" "256 264" "1024 1024" "1024 1032";
 done
 
 # 2. Traces. gzip input: the first 128 KiB of the OS benchmark notes.
-cat ../../../systems/operating-systems/benchmarks/*.md* | head -c 131072 > out/gzin.txt
+cat ../../../systems/performance/microbenchmarks/*.md* | head -c 131072 > out/gzin.txt
 for p in "64 64" "64 65" "256 256" "256 264"; do
   set -- $p
   valgrind --tool=lackey --trace-mem=yes --log-file=out/t$1_$2.txt bin/transpose $1 $2

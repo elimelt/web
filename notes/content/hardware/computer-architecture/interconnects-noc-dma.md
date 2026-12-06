@@ -123,7 +123,7 @@ A link that moves $b$ bytes per cycle at frequency $f$ has peak bandwidth $bf$, 
 
 gem5's [Garnet](https://www.gem5.org/documentation/general_docs/ruby/garnet-2/) network defaults to 16-byte flits, 1-cycle routers and links, and 72-byte data messages (a 64-byte line plus an 8-byte header), or 5 flits. At an assumed 2 GHz a link carries $16 \times 2\times10^9 = 32$ GB/s, and a line refill from corner to corner of a 4x4 mesh ($H = 6$) takes $6 \cdot 2 + 5 = 17$ cycles, or 8.5 ns.
 
-One DDR5-4800 channel peaks at $8\ \text{B} \times 4800\ \text{MT/s} = 38.4$ GB/s ([[systems/operating-systems/benchmarks/bandwidth|measured figures]]), more than one such link carries, while the mesh bisection (4 links each way) carries 128 GB/s each way. Memory traffic converges on the few tiles that host controllers, so the links next to a controller saturate before the bisection does; the uniform-random traffic simulated below spreads load more evenly. Both figures assume no contention, so they bound latency from below and throughput from above.
+One DDR5-4800 channel peaks at $8\ \text{B} \times 4800\ \text{MT/s} = 38.4$ GB/s ([[systems/performance/microbenchmarks/bandwidth|measured figures]]), more than one such link carries, while the mesh bisection (4 links each way) carries 128 GB/s each way. Memory traffic converges on the few tiles that host controllers, so the links next to a controller saturate before the bisection does; the uniform-random traffic simulated below spreads load more evenly. Both figures assume no contention, so they bound latency from below and throughput from above.
 
 ## Memory controllers
 
@@ -163,7 +163,7 @@ At low load the latency matches the mean hop count between distinct nodes of a $
 
 - [[hardware/computer-architecture/caches-virtual-memory|caches, virtual memory, and memory systems]]
 - [[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessors, cache coherence, and memory consistency]]
-- [[systems/operating-systems/benchmarks/bandwidth|memory bandwidth benchmarks]]
-- [[systems/operating-systems/benchmarks/mlp|memory-level parallelism]]
-- [[ml/serving-systems/parallelism|parallelism in LLM serving systems]]
-- [[ml/serving-systems/gpu-basics|GPU architecture and programming]]
+- [[systems/performance/microbenchmarks/bandwidth|memory bandwidth benchmarks]]
+- [[systems/performance/microbenchmarks/mlp|memory-level parallelism]]
+- [[ml/training-systems/parallelism|parallelism in LLM serving systems]]
+- [[ml/gpu-programming/gpu-basics|GPU architecture and programming]]

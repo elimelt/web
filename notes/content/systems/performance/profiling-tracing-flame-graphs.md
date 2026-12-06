@@ -100,15 +100,15 @@ Two prerequisites fail without an error. Stack walks with `-g` follow frame poin
 - **Averaged mixtures.** A profile summed over day and night traffic, or over two request classes, can show a blend that no single request experiences, the same error as averaging latency distributions. Workloads that differ should be segmented before profiling.
 - **Missing symbols and truncated stacks** produce incorrect pictures without reporting an error. A profile with many `[unknown]` frames or disconnected towers indicates a tooling failure and should not be interpreted as data.
 
-The benchmark suites under [[systems/operating-systems/benchmarks/README|the OS benchmarks]] are the controlled-environment counterpart of these tools; they use the same counters without the variability of production traffic.
+The benchmark suites under [[systems/performance/microbenchmarks/README|the OS benchmarks]] are the controlled-environment counterpart of these tools; they use the same counters without the variability of production traffic.
 
 ## Related notes
 
 - [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
 - [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]]
 - [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking in Computer Architecture]]
-- [[systems/operating-systems/benchmarks/README|OS Benchmarks]]
-- [[ml/serving-systems/gpu-basics|GPU Basics]]
+- [[systems/performance/microbenchmarks/README|OS Benchmarks]]
+- [[ml/gpu-programming/gpu-basics|GPU Basics]]
 
 ## Sources
 

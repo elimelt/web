@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const exp = path.join(here, "../../../../content/systems/distributed-systems/sharding-experiments");
+const exp = path.join(here, "../../../../content/systems/distributed-systems/scaling/sharding-experiments");
 const check = JSON.parse(readFileSync(path.join(exp, "figure-check.json"), "utf8"));
 const m = await load("components/hash-ring/model.ts");
 const r = await load("components/hash-ring/render.ts");

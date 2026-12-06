@@ -15,7 +15,7 @@ const { MEASURED } = await load("components/retry-lab/data.ts");
 const { mulberry32 } = await load("shared/random.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const raw = JSON.parse(
-  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/rpc-experiments/sem-results.json"), "utf8"),
+  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/foundations/rpc-experiments/sem-results.json"), "utf8"),
 );
 
 function enumerate(q, rr, sends, mode) {

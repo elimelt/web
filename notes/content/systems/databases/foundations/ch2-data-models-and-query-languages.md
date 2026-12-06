@@ -131,7 +131,7 @@ Schema-on-read suits collections whose items do not share one structure, for exa
 
 A document is stored as one contiguous encoding, so reading a whole document takes one lookup instead of one per table. The database must load the entire document even when the query needs a small part of it, and an update that changes the encoded size usually rewrites all of it, so Kleppmann recommends keeping documents small.
 
-Google Spanner obtains locality in a relational schema by interleaving child rows within a parent table, and column-family databases such as [[systems/distributed-systems/bigtable|Bigtable]], HBase, and Cassandra group columns that are read together.
+Google Spanner obtains locality in a relational schema by interleaving child rows within a parent table, and column-family databases such as [[systems/distributed-systems/case-studies/bigtable|Bigtable]], HBase, and Cassandra group columns that are read together.
 
 ## Choosing a data model
 
@@ -260,5 +260,5 @@ A triple-store holds statements of the form `(subject, predicate, object)`. The 
 - [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]
 - [[ml/recommender-systems/intro-mapreduce-spark|Distributed Computing for Data Mining]]
 - [[reference/slides/system-design-interviews|System Design Interviews]]
-- [[systems/distributed-systems/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
+- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
 - [[reference/slides/system-design|Patterns for Scalability and Reliability in Systems]]

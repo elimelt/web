@@ -12,7 +12,7 @@ import { load } from "./load.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const m = await load("components/alignment-table/model.ts");
 const r = await load("components/alignment-table/render.ts");
-const fixtures = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/dp-harness/align_fixtures.json"), "utf8"));
+const fixtures = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/design-techniques/dp-harness/align_fixtures.json"), "utf8"));
 
 /** Every alignment of x and y, by search: a different algorithm from the table. */
 function brute(x, y, gap, mismatch) {

@@ -1,6 +1,6 @@
 // Checks the augmenting-path figure against independent references: a
 // separate Python Edmonds-Karp and NetworkX's preflow-push max flow and
-// minimum cut (content/algorithms/network-flow-experiments/figure_fixtures.json,
+// minimum cut (content/algorithms/graphs/network-flow-experiments/figure_fixtures.json,
 // written by figure_reference.py), plus the invariants the Edmonds-Karp
 // analysis relies on, on random networks generated here.
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import { load } from "./load.mjs";
 
 const m = await load("components/augmenting-paths/model.ts");
 const r = await load("components/augmenting-paths/render.ts");
-const fixtures = JSON.parse(readFileSync(new URL("../../../../content/algorithms/network-flow-experiments/figure_fixtures.json", import.meta.url), "utf8"));
+const fixtures = JSON.parse(readFileSync(new URL("../../../../content/algorithms/graphs/network-flow-experiments/figure_fixtures.json", import.meta.url), "utf8"));
 
 const toNet = (c) => ({
   names: Array.from({ length: c.n }, (_, i) => `v${i}`),

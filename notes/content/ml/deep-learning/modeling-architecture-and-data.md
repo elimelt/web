@@ -213,7 +213,7 @@ By the Chinchilla criterion, the models before Chinchilla were undertrained, and
 > [!tip] Flat loss optimum and inference cost
 > Near the compute-optimal allocation, a factor of 2 in $N$ at fixed compute changes the predicted loss by under 0.01 nats, while halving $N$ halves the cost of every token the model serves. When deployment volume is large, this asymmetry makes the smaller, overtrained model the lower-cost choice, although it is "suboptimal" by the training-only criterion.
 
-Architecture affects the same tradeoff. Sparse mixture-of-experts models decouple parameter count from per-token FLOPs, increasing capacity without a proportional increase in inference cost, at the cost of memory, routing complexity and more difficult [[ml/serving-systems/parallelism|parallelism]]. Small dense overtrained models make the opposite tradeoff and are the simplest to serve.
+Architecture affects the same tradeoff. Sparse mixture-of-experts models decouple parameter count from per-token FLOPs, increasing capacity without a proportional increase in inference cost, at the cost of memory, routing complexity and more difficult [[ml/training-systems/parallelism|parallelism]]. Small dense overtrained models make the opposite tradeoff and are the simplest to serve.
 
 ### Data-side caveats
 
@@ -296,7 +296,7 @@ The head is a linear map in all three cases. The interface fixes its output dime
 - [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]]
 - [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
 - [[ml/deep-learning/convolutional-neural-networks|Convolutional Neural Networks]]
-- [[ml/serving-systems/parallelism|Parallelism]]
+- [[ml/training-systems/parallelism|Parallelism]]
 - [[ml/serving-systems/performance-modeling|Performance Modeling]]
 
 ## Sources

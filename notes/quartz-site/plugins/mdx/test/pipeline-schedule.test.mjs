@@ -1,6 +1,6 @@
 // Checks the pipeline schedule figure's simulator against pipeline_sim.py, a
 // separate Python implementation (fixtures written by
-// content/ml/serving-systems/parallelism/pipeline_sim.py), and against the
+// content/ml/training-systems/parallelism/pipeline_sim.py), and against the
 // closed forms of Huang et al. (2019), Narayanan et al. (2021) and
 // Korthikanti et al. (2022).
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixtures = JSON.parse(readFileSync(path.join(here, "../../../../content/ml/serving-systems/parallelism/pipeline-fixtures.json"), "utf8"));
+const fixtures = JSON.parse(readFileSync(path.join(here, "../../../../content/ml/training-systems/parallelism/pipeline-fixtures.json"), "utf8"));
 const model = await load("components/pipeline-schedule/model.ts");
 const view = await load("components/pipeline-schedule/render.ts");
 

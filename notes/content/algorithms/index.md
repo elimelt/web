@@ -7,22 +7,23 @@ tags:
   - dynamic programming
   - problem solving
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-06
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Map of the algorithms notes, from graph traversal and proof techniques to reusable problem-solving patterns.
+description: Map of the algorithms notes, grouped into foundations, graphs, design techniques, optimization and approximation, probabilistic data structures, and practice problems.
 ---
 
-The design and analysis of algorithms concerns procedures that solve computational problems, the proofs of their correctness and the bounds on their running time. The notes in this section fall into two groups: core concepts such as [[algorithms/graphs-intro|graph fundamentals]], [[algorithms/tree-intro|trees]] and [[algorithms/induction|induction]], and reusable patterns such as [[algorithms/patterns/BFS|BFS]], [[algorithms/patterns/sliding-window|sliding windows]] and [[algorithms/dynamic-programming|dynamic programming]].
+The design and analysis of algorithms concerns procedures that solve computational problems, the proofs of their correctness and the bounds on their running time. The notes are grouped by subject. [[algorithms/foundations/index|Foundations]] supplies the proof techniques and asymptotic notation the others use, [[algorithms/graphs/index|graphs]] and [[algorithms/design-techniques/index|design techniques]] form the core of an introductory course, and the remaining sections cover optimization, randomized data structures and practice problems.
 
-The graph traversals assume [[algorithms/graphs-intro|graph fundamentals]], and [[algorithms/BFS|breadth-first search]], [[algorithms/DFS|depth-first search]] and [[algorithms/connected-components|connected components]] build on one another in that order. [[algorithms/induction|Induction]] and [[algorithms/tree-intro|trees]] supply most of the counting arguments and proof techniques used in the other notes.
+The graph traversals assume [[algorithms/graphs/graphs-intro|graph fundamentals]], and [[algorithms/graphs/BFS|breadth-first search]], [[algorithms/graphs/DFS|depth-first search]] and [[algorithms/graphs/connected-components|connected components]] build on one another in that order. [[algorithms/foundations/induction|Induction]] and [[algorithms/graphs/tree-intro|trees]] supply most of the counting arguments and proof techniques used in the other notes.
 
-## Entry points
+## Sections
 
-- Graphs: [[algorithms/graphs-intro|graph fundamentals]], [[algorithms/BFS|BFS]], [[algorithms/DFS|DFS]], [[algorithms/DAGs|directed acyclic graphs]]
-- Core structures: [[algorithms/tree-intro|trees]], [[algorithms/bipartite-graphs|bipartite graphs]], [[algorithms/network-flows|network flows]]
-- Techniques: [[algorithms/induction|induction]], [[algorithms/divide-and-conquer|divide and conquer]], [[algorithms/dynamic-programming|dynamic programming]]
-- Patterns: [[algorithms/patterns/BFS|BFS pattern]], [[algorithms/patterns/sliding-window|sliding window]], [[algorithms/greedy-algorithms|greedy algorithms]]
-- Probabilistic data structures: [[algorithms/probabilistic/index|series index and notation]], [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]]
+- [[algorithms/foundations/index|Foundations]]: induction, asymptotic notation, and stable matching
+- [[algorithms/graphs/index|Graphs]]: graph and tree basics, BFS, DFS, connectivity, bipartite graphs, DAGs, and network flow
+- [[algorithms/design-techniques/index|Design techniques]]: greedy algorithms, divide and conquer, and dynamic programming
+- [[algorithms/optimization/index|Optimization and approximation]]: linear programming and approximation algorithms
+- [[algorithms/probabilistic/index|Probabilistic data structures]]: filters, sketches, sampling, and randomized search structures
+- [[algorithms/practice/index|Practice]]: the BFS and sliding window patterns

@@ -32,7 +32,7 @@ sources:
     type: paper
 ---
 
-The roofline model bounds the execution time of a computation by the hardware's arithmetic throughput, its data-movement bandwidth and its memory capacity: a computation takes at least its FLOPs divided by peak FLOP/s and at least its bytes moved divided by bandwidth. The analysis is developed in [[ml/serving-systems/performance-modeling|Performance Modeling]] and applied in [[ml/serving-systems/optimizing-gpu-kernels|Optimizing GPU Kernels]].
+The roofline model bounds the execution time of a computation by the hardware's arithmetic throughput, its data-movement bandwidth and its memory capacity: a computation takes at least its FLOPs divided by peak FLOP/s and at least its bytes moved divided by bandwidth. The analysis is developed in [[ml/serving-systems/performance-modeling|Performance Modeling]] and applied in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
 
 > "When we run algorithms on hardware, we're bounded by three things: how fast it can do math (OPs/second), the bandwidth available for moving data around (bytes/second), and the total memory available to store data (bytes). These "roofline" constraints let us upper and lower bound the time of a given computation." - [How to Scale Your Model - All About Rooflines](https://jax-ml.github.io/scaling-book/roofline/)
 
@@ -152,6 +152,6 @@ Compute is the bottleneck, and throughput is at most $2.496 \times 10^{15} / (1.
 ## Related notes
 
 - [[ml/serving-systems/performance-modeling|Performance Modeling]]
-- [[ml/serving-systems/optimizing-gpu-kernels|Optimizing GPU Kernels]]
+- [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]
 - [[ml/serving-systems/batching|Batching]]
 - [[hardware/computer-architecture/simd-vectors-gpus-accelerators|From SIMD to SIMT: Vectors, GPUs, and Accelerators]]

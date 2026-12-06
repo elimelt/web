@@ -117,5 +117,5 @@ Path explosion remains the limiting factor: paths grow exponentially with input-
 
 ## Related notes
 
-- [[systems/research/paper-review-template|Paper Review Template]]
-- [[systems/research/how-to-read-a-paper|How to Read a Paper]]
+- [[systems/research/methods/paper-review-template|Paper Review Template]]
+- [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]]

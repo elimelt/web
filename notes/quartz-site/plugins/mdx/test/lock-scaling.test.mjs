@@ -12,7 +12,7 @@ import { load } from "./load.mjs";
 const m = await load("components/lock-scaling/model.ts");
 const r = await load("components/lock-scaling/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
-const csv = readFileSync(path.join(here, "../../../../content/systems/operating-systems/v2-concurrency/lock_bench-results.csv"), "utf8")
+const csv = readFileSync(path.join(here, "../../../../content/systems/operating-systems/concurrency/lock_bench-results.csv"), "utf8")
   .split("\n")
   .filter((l) => l && !l.startsWith("#"));
 const head = csv[0].split(",");

@@ -42,7 +42,7 @@ For interactive audio a late packet is as useless as a lost one; [ITU-T G.114](h
 
 [[systems/networks/5-application/DNS|DNS]] sends most queries over UDP because a lookup is one small request and one small response, so it takes one round trip, where TCP adds a handshake round trip and per-connection server state. The client resends after a timeout. Responses too large for UDP (retried after truncation) and zone transfers use TCP, and [RFC 7766](https://datatracker.ietf.org/doc/html/rfc7766) requires both transports.
 
-[[systems/networks/5-application/HTTP|HTTP]]/1.1 and HTTP/2 run over TCP because a page must arrive complete. [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) runs over QUIC, which implements reliability, congestion control and independent streams over UDP, so one lost packet does not stall every stream ([[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]]). Choosing UDP moves the guarantees an application needs into the application or its library, the placement that [[systems/research/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]] argues for.
+[[systems/networks/5-application/HTTP|HTTP]]/1.1 and HTTP/2 run over TCP because a page must arrive complete. [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) runs over QUIC, which implements reliability, congestion control and independent streams over UDP, so one lost packet does not stall every stream ([[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]]). Choosing UDP moves the guarantees an application needs into the application or its library, the placement that [[systems/research/networking/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]] argues for.
 
 ## Related notes
 
@@ -50,4 +50,4 @@ For interactive audio a late packet is as useless as a lost one; [ITU-T G.114](h
 - [[systems/networks/5-application/DNS|DNS]]
 - [[systems/networks/5-application/CDNs|content delivery networks]]
 - [[systems/networks/4-transport/transport-overview|transport layer overview]]
-- [[systems/research/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]]
+- [[systems/research/networking/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]]

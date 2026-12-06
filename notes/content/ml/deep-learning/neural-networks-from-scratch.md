@@ -240,7 +240,7 @@ The $\hat{y}(1-\hat{y})$ factor from the sigmoid cancels the denominators from t
 
 ## Optimizer Updates
 
-The `step` method of the [NumPy implementation](#numpy-implementation) implements plain SGD, $\theta \leftarrow \theta - \alpha g$. Momentum and Adam extend it; [[math/numerical-optimization|Numerical Optimization for Machine Learning]] treats both in depth, with conditioning theory and a measured comparison.
+The `step` method of the [NumPy implementation](#numpy-implementation) implements plain SGD, $\theta \leftarrow \theta - \alpha g$. Momentum and Adam extend it; [[math/optimization/numerical-optimization|Numerical Optimization for Machine Learning]] treats both in depth, with conditioning theory and a measured comparison.
 
 Momentum accumulates a velocity, so that gradient components with a consistent sign add across steps and oscillating components cancel:
 
@@ -366,7 +366,7 @@ They describe dropout as a way to prevent units from **co-adapting too much**. I
 | L2 / weight decay | add $\tfrac{\lambda}{2}\lVert \theta \rVert^2$ (or decoupled decay) | most networks, alone or with dropout |
 | Dropout | Bernoulli mask, $p \approx 0.5$ hidden / $0.2$ input | large fully connected layers |
 
-Normalization layers reduce the sensitivity of training to initialization scale: batch norm output is unchanged when the preceding weights are multiplied by a positive scalar (Ioffe and Szegedy, section 3.3). With adaptive optimizers, an L2 penalty and weight decay are no longer equivalent; [[math/numerical-optimization|Numerical Optimization]] discusses decoupled weight decay.
+Normalization layers reduce the sensitivity of training to initialization scale: batch norm output is unchanged when the preceding weights are multiplied by a positive scalar (Ioffe and Szegedy, section 3.3). With adaptive optimizers, an L2 penalty and weight decay are no longer equivalent; [[math/optimization/numerical-optimization|Numerical Optimization]] discusses decoupled weight decay.
 
 ## NumPy Implementation
 
@@ -475,7 +475,7 @@ The second isolates softmax regression so the symbolic gradient, finite differen
 - [[ml/deep-learning/convolutional-neural-networks|Convolutional Neural Networks]]
 - [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
 - [[ml/deep-learning/recurrent-neural-networks|Recurrent Neural Networks]]
-- [[math/numerical-optimization|Numerical Optimization for Machine Learning]]
+- [[math/optimization/numerical-optimization|Numerical Optimization for Machine Learning]]
 - [[math/matrix-calculus|Matrix Calculus for Machine Learning]]
 
 ## Sources

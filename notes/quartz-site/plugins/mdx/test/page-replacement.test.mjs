@@ -9,7 +9,7 @@ import { gunzipSync } from "node:zlib";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const traces = path.join(here, "../../../../content/systems/operating-systems/lecture-notes/page-fault-experiments/traces");
+const traces = path.join(here, "../../../../content/systems/operating-systems/memory/page-fault-experiments/traces");
 
 const model = await load("components/page-replacement/model.ts");
 const trace = (key) => {

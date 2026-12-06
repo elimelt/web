@@ -1,0 +1,186 @@
+---
+title: Sharding
+aliases:
+  - distributed-systems/sharding
+  - systems/distributed-systems/sharding
+category: Distributed Systems
+tags:
+  - sharding
+  - consistent-hashing
+  - indirection-tables
+  - load-balancing
+  - data-distribution
+  - virtual-nodes
+  - hot-keys
+date: 2024-05-06
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The assignment of keys to servers and the keys that move when servers join or load shifts, covering hash mod n, consistent hashing and virtual nodes, indirection tables, hot keys and range sharding, with measurements on a Twitter cache trace.
+sources:
+  - title: Karger, Lehman, Leighton, Panigrahy, Levine, Lewin (1997), Consistent Hashing and Random Trees, STOC
+    url: https://doi.org/10.1145/258533.258660
+    type: paper
+  - title: "DeCandia et al. (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP"
+    url: https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
+    type: paper
+  - title: "Stoica et al. (2001), Chord: A Scalable Peer-to-peer Lookup Service for Internet Applications, SIGCOMM"
+    url: https://pdos.csail.mit.edu/papers/chord:sigcomm01/chord_sigcomm.pdf
+    type: paper
+  - title: "Adya et al. (2016), Slicer: Auto-Sharding for Datacenter Applications, OSDI"
+    url: https://www.usenix.org/conference/osdi16/technical-sessions/presentation/adya
+    type: paper
+  - title: "Lee et al. (2021), Shard Manager: A Generic Shard Management Framework for Geo-distributed Applications, SOSP"
+    url: https://research.facebook.com/publications/shard-manager-a-generic-shard-management-framework-for-geo-distributed-applications/
+    type: paper
+  - title: Lamping and Veach (2014), A Fast, Minimal Memory, Consistent Hash Algorithm
+    url: https://arxiv.org/abs/1406.2294
+    type: paper
+  - title: "Eisenbud et al. (2016), Maglev: A Fast and Reliable Software Network Load Balancer, NSDI"
+    url: https://research.google/pubs/maglev-a-fast-and-reliable-software-network-load-balancer/
+    type: paper
+  - title: Redis Cluster specification
+    url: https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+    type: docs
+  - title: "Yang, Yue, Rashmi (2020), A large scale analysis of hundreds of in-memory cache clusters at Twitter, OSDI"
+    url: https://www.usenix.org/conference/osdi20/presentation/yang
+    type: paper
+---
+
+Sharding partitions a single keyspace across many servers so that each server stores and serves a subset of the keys. A sharding scheme specifies which server owns a given key, and which keys move when a server joins, leaves or becomes overloaded.
+
+For hashed keys there are two families of schemes. In consistent hashing the owner is computed from the key and the list of servers; in an indirection table it is looked up in a small table that every client holds. Replica placement is a separate question, treated in the [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] and [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup]] notes.
+
+The measurements use 1,000,000 requests from a production cache at Twitter (cluster 52 of the [traces released with Yang, Yue and Rashmi, OSDI 2020](https://www.usenix.org/conference/osdi20/presentation/yang)): 143,542 distinct keys over 509 seconds. Popularity is highly skewed. The hottest key receives 5.9% of all requests, and the hottest 1% of keys receive 57%.
+
+## Modular hashing
+
+The simplest mapping is `server = hash(key) mod n`. Every client computes it without shared state, and keys are spread evenly, but changing `n` moves almost everything. A key stays put only if its hash leaves the same remainder mod `n` and mod `n + 1`, which happens for about one key in `n + 1`. Growing from 32 servers to 33 moved **97.0%** of the trace's keys. A cache then misses on nearly every request; a database must relocate nearly all of its data.
+
+The minimum that must move is $1/(n+1)$ of the keys, the new server's fair share. Consistent hashing and indirection tables both come close to it; they differ in how evenly they spread keys and load, and in how much control an operator has over which keys move.
+
+## Consistent hashing
+
+[Karger et al. (1997)](https://doi.org/10.1145/258533.258660) hash servers and keys into the same circular space. A key belongs to the first server at or after its position, going clockwise, so each server owns the arc between its predecessor and itself. The paper calls the key property *monotonicity*: when a server joins, a key either stays where it was or moves to the new server, never between two old ones.
+
+With one point per server the arcs are uneven. In each copy of the figure, five servers are hashed onto a ring once each; the dots are 60 keys from the trace.
+
+<HashRing scenario="placement" />
+
+Placing $n$ random points cuts the circle into $n$ gaps, and the largest gap averages $H_n/n$ of the circle, where $H_n = 1 + 1/2 + \dots + 1/n \approx \ln n + 0.58$ ([the order statistics of uniform spacings](https://ar5iv.labs.arxiv.org/html/1405.6114)). The busiest server therefore owns about $H_n$ times its fair share, a ratio that grows with the cluster: about 2.7 at 8 servers and 4.1 at 32, which 2,000 simulated placements match to within 0.4%. [Chord](https://pdos.csail.mit.edu/papers/chord:sigcomm01/chord_sigcomm.pdf) states the same result as a bound: with one point per node, a node's load can exceed the average by an $O(\log N)$ factor.
+
+### Virtual nodes
+
+Hashing each server onto the ring many times, as *virtual nodes* or *tokens*, makes its share a sum of many small arcs, which has lower relative variance. Karger et al. use $O(\log C)$ copies per cache. [Dynamo](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf) also uses the count to weight servers by capacity, and a failed node's load spreads over many others instead of one neighbor.
+
+<HashRing scenario="points" />
+
+On the trace with 32 servers, the busiest server's share of keys falls roughly as one over the square root of the point count:
+
+| Points per server | Busiest server, × fair share (mean of 20 placements) | Range |
+| --- | --- | --- |
+| 1 | 4.03 | 2.90 to 5.07 |
+| 16 | 1.57 | 1.33 to 1.80 |
+| 256 | 1.13 | 1.09 to 1.19 |
+| 1,024 | 1.07 | 1.04 to 1.11 |
+
+libmemcached's *ketama* scheme, with 160 points per server, gave 1.17. Some imbalance remains however the ring is divided: with 4,486 keys per server, even 32 exactly equal arcs leave the busiest server at 1.04.
+
+More points cost memory in every client, a longer binary search per lookup, and many tiny ranges to stream and repair. [Cassandra 4.0](https://raw.githubusercontent.com/apache/cassandra/trunk/NEWS.txt) reduced its default from 256 tokens per node to 16 and places new tokens with an allocator that equalizes replicated load.
+
+> [!note]- Other consistent hashes
+> The ring is one of several hashes with the monotonicity property.
+>
+> - **Rendezvous (highest random weight) hashing** ([Thaler and Ravishankar, 1998](https://www.cs.ucr.edu/~ravi/Papers/Jrnl/HRW98.pdf)) scores every server with `hash(key, server)` and picks the highest. It needs no ring and balances like a ring with infinitely many points, but a lookup takes $O(n)$ time.
+> - **Jump consistent hash** ([Lamping and Veach, 2014](https://arxiv.org/abs/1406.2294)) needs no memory and under $\ln n + 1$ expected iterations, but buckets are numbered $0$ to $n - 1$, so it suits storage shards that grow or shrink at the end, not cache servers that join and leave by name. On the trace, 32 to 33 buckets moved 3.09% of keys.
+> - **Maglev hashing** ([Eisenbud et al., 2016](https://research.google/pubs/maglev-a-fast-and-reliable-software-network-load-balancer/)) fills a 65,537-entry lookup table in which backends claim slots in turn, favoring even balance over minimal disruption. At that size, Karger and rendezvous hashing need 29.7% and 49.5% overprovisioning to match it.
+> - **Consistent hashing with bounded loads** ([Mirrokni, Thorup and Zadimoghaddam, SODA 2018](https://research.google/blog/consistent-hashing-with-bounded-loads/)) caps each server at $(1 + \varepsilon)$ times the average and sends overflow clockwise to the next server with room.
+
+### What moves when a server joins
+
+Each point of a new server takes over the part of an arc just before it. With one point per server, the new server takes part of exactly one neighbor's arc, and the hash decides how much.
+
+<HashRing scenario="add" />
+
+With 16 points, it takes a little from each of many servers, and its total is close to a fair share.
+
+<HashRing scenario="add-points" />
+
+On the trace, growing from 32 to 33 servers should move 1/33 = 3.03% of the keys. Every ring configuration moved that much on average, all to the new server, but they differed in who gave up keys and in the new server's load:
+
+| Points per server | Keys moved (mean, range over 20 placements) | Servers that gave up keys | New server's load, × mean |
+| --- | --- | --- | --- |
+| 1 | 3.10% (0.13% to 7.76%) | 1 | 0.04 to 2.56 |
+| 16 | 3.07% (1.87% to 4.96%) | 9 to 16 | 0.62 to 1.64 |
+| 256 | 3.07% (2.79% to 3.37%) | all 32 | 0.92 to 1.11 |
+
+With few points per server, one neighbor does all of the copying, and the hash function rather than the operator determines how much moves.
+
+## Indirection tables
+
+An indirection table adds one level of naming. Keys hash into a fixed number of *entries*, many more than there are servers, and a small table, cached by every client, maps each entry to its server. Placement is then a table edit: rebalancing reassigns entries, and only the keys in a reassigned entry move.
+
+<HashRing scenario="table-add" />
+
+Production systems using this design include:
+
+- [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) hashes keys with CRC16 into 16,384 *slots*. A client that asks the wrong node gets `-MOVED` and updates its copy of the table. During a migration the source node answers `-ASK` for keys that have already left.
+- Dynamo started with random tokens and moved to what its paper calls Strategy 3: $Q$ equal fixed partitions, with each of $S$ nodes holding $Q/S$ of them. This is an indirection table. It balanced load best of the three strategies measured and cut membership state by three orders of magnitude, at the cost of coordination whenever membership changes.
+- Google's [Slicer](https://www.usenix.org/conference/osdi16/technical-sessions/presentation/adya) hashes keys to 63-bit *slice keys*, and a central Assigner splits, merges and assigns ranges of them. In its evaluation, load-aware consistent hashing left the hottest task 50% hotter than the mean.
+- Meta's [Shard Manager](https://research.facebook.com/publications/shard-manager-a-generic-shard-management-framework-for-geo-distributed-applications/) lets each application map keys to shards and then places and moves the shards. Its paper reports that static sharding of this kind is about three times as common at Meta as consistent hashing.
+
+On the trace, 2,048 entries dealt out in turn to 32 servers left the busiest at 1.03 times the mean key count, better than a ring with 1,024 points per server. Adding a 33rd server moved 62 entries, one or two from every server: 3.00% of keys, with the busiest again at 1.03. With only 128 entries, the new server could take just 3 and reached 0.77 of the mean.
+
+The cost is the table itself: an authoritative copy lives in a small replicated service, such as the [[systems/distributed-systems/scaling/load-balancing|shard master]] Paxos group, and client copies go stale. Servers handle staleness by rejecting or redirecting requests for entries they no longer own, as Redis Cluster does, or by versioning assignments, as Slicer does.
+
+## Request load
+
+Requests are not uniform over keys, so every scheme is less balanced by requests than by keys. Each assignment below is planned on the first half of the trace and scored on the second half, at 32 servers:
+
+| Scheme | Busiest server's requests, × mean |
+| --- | --- |
+| Ring, 1 point per server | 4.45 (3.01 to 6.32 over 20 placements) |
+| Ring, 256 points per server | 2.84 (2.50 to 3.76) |
+| Table, 2,048 entries dealt out in turn | 2.58 |
+| Table, 2,048 entries placed by measured load | 1.91 |
+| The hottest key alone | 1.90 |
+
+More ring points help little, because the ring spreads keys rather than requests. A table can be placed by load: assigning entries heaviest first to the least loaded server brought the peak to 1.91, within 1% of the floor set by the hottest key.
+
+A table can also be rebalanced incrementally. Repeatedly moving the one entry that best evens the busiest and idlest servers reached the same 1.91 after 66 moves (3.3% of the keys); recomputing from scratch would have changed 1,978 of the 2,048 entries. Balancing requests slightly unbalances storage; the busiest server ended with 1.15 times the mean number of keys.
+
+<HashRing scenario="hot" />
+
+### Hot keys
+
+No partitioning scheme can split one key. The hottest key alone carries 1.90 times a server's mean load at 32 servers, so its owner is overloaded however everything else is placed, and adding servers raises the ratio. Systems instead change the unit of partitioning or the number of servers that hold a key:
+
+- **Replicate the hot key.** Facebook's memcache [replicates a category of keys across a pool](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf) when its request rate exceeds what one server can handle, instead of dividing the key space further; a write must then invalidate every copy. Slicer gives hot slices more replicas.
+- **Split the key.** DynamoDB's guidance on [write sharding](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html) appends a suffix such as `.1` to `.200` to a hot partition key, so writes spread over 200 keys and reads fan out and merge.
+- **Accept a ceiling.** DynamoDB's [adaptive capacity](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/burst-adaptive-capacity.html) can isolate a hot item on its own partition, but that item still gets at most one partition's throughput, 3,000 reads and 1,000 writes per second.
+
+For caches, bounded-load consistent hashing spills requests to the next server once the owner is full, which works when any server can fetch the value. Vimeo's implementation in HAProxy (`hash-balance-factor`) reduced its cache servers' bandwidth by a factor of almost 8.
+
+> [!note]- How this was measured
+> Code and data are in [sharding-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/scaling/sharding-experiments).
+>
+> - **Trace:** `sh fetch_trace.sh` downloads the first 1,000,000 requests of cluster 52 of the [Twitter cache traces](https://github.com/twitter/cache-trace), as shipped with [libCacheSim](https://github.com/1a1a11a/libCacheSim) at commit `4e3521a`, and checks its SHA-256. Only key names and request counts are used.
+> - **Experiments:** `python3 shard_exp.py > results.json` (Python 3.13.18, NumPy 2.5.3; 11 seconds on a 4-vCPU Intel Xeon at 2.10 GHz). Keys and ring points are hashed with MD5 (first 8 bytes), as Dynamo does, and each of 20 seeds is an independent placement. Table entries are the top bits of the same hash.
+> - **Checks:** `python3 checks.py` confirms that the ketama implementation matches the `uhashring` package on 20,000 keys, and that the one-point busiest share matches $H_n$ over 2,000 placements.
+> - **Figure:** hashes with 32-bit MurmurHash3 in the browser; `python3 figure_data.py` writes the sample keys, hot keys and reference values that its tests check against Python's `mmh3`.
+
+## Range sharding
+
+Hashing does not preserve key order, so a range query must visit every shard. Systems that need ordered scans shard by key range instead: [[systems/distributed-systems/case-studies/bigtable|Bigtable]] tablets, CockroachDB ranges and MongoDB chunks. A range partition is necessarily an indirection table, since nothing about a key says which range it falls in; Bigtable clients cache a three-level hierarchy of tablet locations.
+
+CockroachDB splits a range above [512 MiB](https://docs.cockroachlabs.com/docs/stable/configure-replication-zones) and [splits by load](https://docs.cockroachlabs.com/docs/stable/load-based-splitting) above 2,500 queries per second by default; its documentation notes that when nearly all traffic goes to one key, no split point helps ([[#Hot keys]]). Range sharding also has a hot spot that hashing avoids: sequential keys such as timestamps send every insert to the last range, which is why DynamoDB's [split for heat](https://aws.amazon.com/blogs/database/part-2-scaling-dynamodb-how-partitions-hot-keys-and-split-for-heat-impact-performance/) does not split on a steadily increasing sort key.
+
+## Related notes
+
+- [[systems/distributed-systems/scaling/load-balancing|load balancing]], including the shard master design
+- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]], for replica placement on the ring
+- [[systems/distributed-systems/case-studies/bigtable|Bigtable]], for range partitioning into tablets
+- [[systems/distributed-systems/scaling/scaling-web-services|scaling web services]]
+- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]], which keeps a shard table consistent

@@ -41,9 +41,9 @@ entry points correspond to a performance symptom, an RTL question, or an ISA det
 ## Entry points
 
 - **Performance symptoms** (a benchmark is slower than expected): the
-  [[systems/operating-systems/benchmarks/branch|branch misprediction]],
-  [[systems/operating-systems/benchmarks/mlp|memory-level parallelism]], and
-  [[systems/operating-systems/benchmarks/store_fwd|store-to-load forwarding]] benchmarks, whose "why"
+  [[systems/performance/microbenchmarks/branch|branch misprediction]],
+  [[systems/performance/microbenchmarks/mlp|memory-level parallelism]], and
+  [[systems/performance/microbenchmarks/store_fwd|store-to-load forwarding]] benchmarks, whose "why"
   links lead into [[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipelining]] and
   [[hardware/computer-architecture/out-of-order-execution|out-of-order execution]].
 - **ISA questions** (what an instruction encodes, how a load executes):
@@ -80,20 +80,20 @@ The table maps the notes onto typical Computer Architecture I/II course outcomes
 | Pipeline hazards (structural, data, control) | [[hardware/computer-architecture/pipelining-hazards-branch-prediction\|pipelining note]] | Derivation |
 | Forwarding and stall logic | [[hardware/computer-architecture/pipelining-hazards-branch-prediction\|pipelining note]] | Derivation |
 | Branch prediction (BTB, RAS) | [[hardware/computer-architecture/pipelining-hazards-branch-prediction\|pipelining note]] | CVA6 BTB/RAS source + Agner Fog's measured penalties across microarchitectures |
-| Branch misprediction cost, measured | [[systems/operating-systems/benchmarks/branch\|branch benchmark]] | Real-hardware measurement (~11 cycles/misprediction) |
+| Branch misprediction cost, measured | [[systems/performance/microbenchmarks/branch\|branch benchmark]] | Real-hardware measurement (~11 cycles/misprediction) |
 | Tomasulo's algorithm, register renaming | [[hardware/computer-architecture/out-of-order-execution\|OoO note]] | Derivation + BOOM rename-maptable source |
 | Reorder buffer, precise exceptions | [[hardware/computer-architecture/out-of-order-execution\|OoO note]] | Derivation + BOOM ROB source |
 | Load/store queue, memory disambiguation | [[hardware/computer-architecture/out-of-order-execution\|OoO note]] | Derivation + Drepper's ordering discussion |
-| ILP extraction, measured | [[systems/operating-systems/benchmarks/mlp\|MLP benchmark]], [[systems/operating-systems/benchmarks/reductions\|reductions benchmark]] | Real-hardware measurement |
-| Store-to-load forwarding | [[systems/operating-systems/benchmarks/store_fwd\|store-forwarding benchmark]] | Real-hardware measurement |
+| ILP extraction, measured | [[systems/performance/microbenchmarks/mlp\|MLP benchmark]], [[systems/performance/microbenchmarks/reductions\|reductions benchmark]] | Real-hardware measurement |
+| Store-to-load forwarding | [[systems/performance/microbenchmarks/store_fwd\|store-forwarding benchmark]] | Real-hardware measurement |
 
 The table does not map coherence, interconnects, vector/accelerator ISAs, or an RTL implementation lab
 (a working RV32I core with a testbench).
 
 ## What's measured vs. simulated vs. inferred from source vs. conceptual
 
-- **Measured on real hardware**: the [[systems/operating-systems/benchmarks/branch|branch]],
-  [[systems/operating-systems/benchmarks/mlp|MLP]], and [[systems/operating-systems/benchmarks/store_fwd|store-forwarding]]
+- **Measured on real hardware**: the [[systems/performance/microbenchmarks/branch|branch]],
+  [[systems/performance/microbenchmarks/mlp|MLP]], and [[systems/performance/microbenchmarks/store_fwd|store-forwarding]]
   benchmarks. These are measurements of one specific CPU, whose model is unrecorded (hence
   `needs-review`), and do not generalize to all out-of-order cores.
 - **Inferred from source, not simulated or measured**: every RTL snippet pinned to a commit SHA (CVA6
@@ -118,4 +118,4 @@ The table does not map coherence, interconnects, vector/accelerator ISAs, or an 
 - [[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining, hazards, and branch prediction]]
 - [[hardware/computer-architecture/out-of-order-execution|Out-of-order and superscalar execution]]
 - [[hardware/index|Hardware]]
-- [[systems/operating-systems/benchmarks/README|Operating systems benchmarks]]
+- [[systems/performance/microbenchmarks/README|Operating systems benchmarks]]

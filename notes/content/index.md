@@ -17,12 +17,12 @@ Elijah's own writing is on his [blog](https://blog.elimelt.com).
 
 ## Selected notes
 
-- [[algorithms/greedy-algorithms|Why earliest finish time is optimal for interval scheduling]]: greedy-stays-ahead and exchange proofs, plus why interval partitioning sorts by start time instead.
+- [[algorithms/design-techniques/greedy-algorithms|Why earliest finish time is optimal for interval scheduling]]: greedy-stays-ahead and exchange proofs, plus why interval partitioning sorts by start time instead.
 - [[ml/nlp/decoding-strategies|Beam search, length normalization, and language-model decoding]]: the beam curse, greedy decoding, temperature, top-k, and nucleus sampling.
 - [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|Deep Neural Networks for YouTube Recommendations]]: candidate generation, ranking, sampled softmax, and watch-time objectives.
 - [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|Practical Lessons from Predicting Clicks on Ads at Facebook]]: the GBDT plus logistic-regression model, data freshness, and online learning.
 - [[ml/recommender-systems/two-tower-retrieval|Two-tower retrieval with a MovieLens experiment]]: an executable experiment on embedding retrieval and ranking.
-- [[systems/operating-systems/benchmarks/store_fwd|Store-to-load forwarding benchmarks]]: a runnable x86 harness comparing exact-match, independent, and partially overlapping store/load pairs, with recorded setup and per-run timings.
+- [[systems/performance/microbenchmarks/store_fwd|Store-to-load forwarding benchmarks]]: a runnable x86 harness comparing exact-match, independent, and partially overlapping store/load pairs, with recorded setup and per-run timings.
 
 ## Browse by topic
 

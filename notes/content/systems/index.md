@@ -9,7 +9,7 @@ tags:
   - networks
   - databases
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-06
 authors:
   - elimelt
   - claude-opus-5-5
@@ -30,10 +30,10 @@ The branches overlap by design. Scheduling is a separate branch because the same
 
 ## Sections
 
-- [[systems/operating-systems/index|Operating systems]]
-- [[systems/scheduling/index|Scheduling]]
-- [[systems/networks/index|Networks]]
-- [[systems/distributed-systems/index|Distributed systems]]
+- [[systems/operating-systems/index|Operating systems]]: [[systems/operating-systems/kernels-and-processes/index|kernels and processes]], [[systems/operating-systems/concurrency/index|concurrency]], [[systems/operating-systems/memory/index|memory]], [[systems/operating-systems/storage-and-file-systems/index|storage and file systems]]
+- [[systems/scheduling/index|Scheduling]]: queueing foundations, single-resource and multiprocessor policies, packet, cluster, and model-serving schedulers
+- [[systems/networks/index|Networks]]: from the physical layer through transport to applications
+- [[systems/distributed-systems/index|Distributed systems]]: [[systems/distributed-systems/foundations/index|foundations]], [[systems/distributed-systems/consensus-and-commit/index|consensus and commit]], [[systems/distributed-systems/replication-and-consistency/index|replication and consistency]], [[systems/distributed-systems/scaling/index|scaling]], [[systems/distributed-systems/case-studies/index|case studies]]
 - [[systems/databases/index|Databases and data-intensive systems]]
-- [[systems/performance/index|Performance engineering]]
-- [[systems/research/index|Systems research]]
+- [[systems/performance/index|Performance engineering]]: bottleneck models, profiling, and [[systems/performance/microbenchmarks/index|hardware microbenchmarks]]
+- [[systems/research/index|Systems research]]: [[systems/research/os-and-virtualization/index|OS and virtualization]], [[systems/research/networking/index|networking]], [[systems/research/design-principles/index|design principles]], [[systems/research/methods/index|research methods]]

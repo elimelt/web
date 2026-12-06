@@ -28,7 +28,7 @@ sources:
 
 Latency (response time) is the time from a request's arrival to its completion, throughput is the rate at which requests complete, and utilization is the fraction of time a resource is busy. For a service stage with a given arrival rate and service time, these quantities are related by a few laws that require few assumptions: the utilization law, Little's Law and the bottleneck law. Together they identify the resource that limits a system and estimate how close that resource is to saturation.
 
-More detailed queueing analysis is in [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]], and the distribution of response time is treated in [[systems/performance/tail-latency-percentiles|Tail Latency and Percentiles]].
+More detailed queueing analysis is in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]], and the distribution of response time is treated in [[systems/performance/tail-latency-percentiles|Tail Latency and Percentiles]].
 
 ## The four numbers
 
@@ -93,7 +93,7 @@ and at that bound the bottleneck runs at $\rho = 1$ while the other stages run b
 
 ## The saturation curve
 
-A queueing model gives a definite form to the growth of response time with utilization. For exponential arrivals and service (M/M/1; derivation in [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]]):
+A queueing model gives a definite form to the growth of response time with utilization. For exponential arrivals and service (M/M/1; derivation in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]):
 
 $$
 R = \frac{S}{1 - \rho}
@@ -103,7 +103,7 @@ $$
 | --- | --- | --- | --- | --- | --- |
 | $R/S$ | 2 | 5 | 10 | 20 | 100 |
 
-The pole at $\rho = 1$ separates two regimes. In the **stable** regime ($\lambda < \mu$), queues form and drain, response time is finite, and the table gives the response time at each level of headroom. In the **unstable** regime ($\lambda \ge \mu$) there is no steady state and the formula does not apply. Throughput stays at $\mu$, and every second of overload adds $\lambda - \mu$ requests to a backlog, so the backlog and the response time of a newly arriving request grow linearly with elapsed time rather than with load. On a dashboard this appears as throughput flat at capacity while latency climbs with wall-clock time, and latency stays high after load drops until the backlog drains. A simulation that confirms the table, and the effects of variance and burstiness that the M/M/1 model omits, are in [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]].
+The pole at $\rho = 1$ separates two regimes. In the **stable** regime ($\lambda < \mu$), queues form and drain, response time is finite, and the table gives the response time at each level of headroom. In the **unstable** regime ($\lambda \ge \mu$) there is no steady state and the formula does not apply. Throughput stays at $\mu$, and every second of overload adds $\lambda - \mu$ requests to a backlog, so the backlog and the response time of a newly arriving request grow linearly with elapsed time rather than with load. On a dashboard this appears as throughput flat at capacity while latency climbs with wall-clock time, and latency stays high after load drops until the backlog drains. A simulation that confirms the table, and the effects of variance and burstiness that the M/M/1 model omits, are in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]].
 
 The curve is convex everywhere below 1, so it has no point at which latency starts to rise; each point of utilization costs more latency than the one before. The "knee" that operators provision below is therefore a chosen tradeoff. Millsap defines it as the utilization that minimizes $R/\rho$, the point that balances latency against the capacity in use. For M/M/1, $R/\rho = S/(\rho(1-\rho))$ is minimized at $\rho = 0.5$. With $m$ servers sharing one queue (M/M/$m$) the knee moves right, to about 0.66 for 4 servers, 0.81 for 16 and 0.90 for 64, because a pool of servers is less likely to be entirely busy at the same utilization.
 
@@ -113,7 +113,7 @@ Queues in deployed systems are bounded. A finite buffer converts unbounded delay
 
 ## Limitations of averages
 
-Little's Law, the bottleneck law and the M/M/1 formula are stated in terms of means, which conceal two properties of a workload. The first is the *distribution* of $R$. In a FIFO M/M/1 queue, response time is exponentially distributed, so the p99 is $\ln 100 \approx 4.6$ times the mean at every load, and the two grow together as $1/(1-\rho)$. A target of $R \le 10S$ on the mean holds up to $\rho = 0.9$; the same target on p99 holds only up to $\rho = 1 - 4.6/10 \approx 0.54$. An SLO on p99 is therefore violated at a considerably lower load than a capacity plan based on the mean predicts. The second is *mixtures*. A mean over two request classes, or over bursty and quiet periods, describes no actual request, and burstiness increases queueing delay at the same average $\rho$ (worked example in [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]]). Capacity can be planned with these formulas, while objectives and dashboards are better stated in percentiles; the argument is developed in [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]].
+Little's Law, the bottleneck law and the M/M/1 formula are stated in terms of means, which conceal two properties of a workload. The first is the *distribution* of $R$. In a FIFO M/M/1 queue, response time is exponentially distributed, so the p99 is $\ln 100 \approx 4.6$ times the mean at every load, and the two grow together as $1/(1-\rho)$. A target of $R \le 10S$ on the mean holds up to $\rho = 0.9$; the same target on p99 holds only up to $\rho = 1 - 4.6/10 \approx 0.54$. An SLO on p99 is therefore violated at a considerably lower load than a capacity plan based on the mean predicts. The second is *mixtures*. A mean over two request classes, or over bursty and quiet periods, describes no actual request, and burstiness increases queueing delay at the same average $\rho$ (worked example in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]). Capacity can be planned with these formulas, while objectives and dashboards are better stated in percentiles; the argument is developed in [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]].
 
 ## Worked example
 
@@ -121,12 +121,12 @@ A request touches an API server ($S = 2$ ms CPU) and a database ($S = 8$ ms). Th
 
 ## Related notes
 
-- [[systems/operating-systems/v2-concurrency/7-queueing-theory|queueing theory]]
+- [[systems/scheduling/0-foundations/queueing-theory|queueing theory]]
 - [[systems/performance/tail-latency-percentiles|tail latency, percentiles, and queueing distributions]]
 - [[systems/performance/streaming|Streaming Data]]
 - [[ml/serving-systems/performance-modeling|performance modeling for model serving]]
 - [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's Law and bottleneck analysis]]
-- [[ml/serving-systems/distributed-training|distributed training of LLMs]] (throughput, MFU, and goodput for training clusters)
+- [[ml/training-systems/distributed-training|distributed training of LLMs]] (throughput, MFU, and goodput for training clusters)
 
 ## Sources
 

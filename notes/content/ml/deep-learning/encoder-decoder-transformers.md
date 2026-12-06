@@ -271,7 +271,7 @@ class Seq2SeqDecoderBlock(nn.Module):
 
 - translation
 - summarization from a fully observed source
-- speech or vision to text, as in [[systems/research/padded-encoder-decoder|Whisper]]
+- speech or vision to text, as in [[ml/serving-systems/padded-encoder-decoder|Whisper]]
 - tasks where source and target have distinct roles
 
 A decoder-only model handles these by concatenating source and target into one causally masked sequence.

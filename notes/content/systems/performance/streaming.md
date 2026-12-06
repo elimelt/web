@@ -300,6 +300,6 @@ The writer awaits the transforms in input order, so output order matches input o
 
 - [[systems/performance/latency-throughput-and-utilization|latency, throughput, and utilization]]
 - [[systems/performance/amdahl-gustafson-scalability|Amdahl, Gustafson, and Scalability Limits]]
-- [[systems/operating-systems/benchmarks/bandwidth|Memory Bandwidth Benchmarks]]
+- [[systems/performance/microbenchmarks/bandwidth|Memory Bandwidth Benchmarks]]
 - [[systems/databases/derived-data/ch10-batch-processing|Batch Processing Systems and MapReduce Fundamentals]]
 - [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|Cache Line Efficiency Benchmark]]

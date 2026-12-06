@@ -2,7 +2,7 @@
 // can both count faults fast and explain one step at a time. The fault counts
 // are checked by a test against pagesim.c, which produced the note's tables.
 
-import curvesJson from "../../../../../../content/systems/operating-systems/lecture-notes/page-fault-experiments/traces/window_curves.json";
+import curvesJson from "../../../../../../content/systems/operating-systems/memory/page-fault-experiments/traces/window_curves.json";
 
 export type Policy = "fifo" | "clock" | "lru" | "opt";
 export const POLICIES: Policy[] = ["fifo", "clock", "lru", "opt"];

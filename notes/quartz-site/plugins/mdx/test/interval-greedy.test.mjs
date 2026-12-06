@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 const m = await load("components/interval-greedy/model.ts");
 const r = await load("components/interval-greedy/render.ts");
-const results = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/greedy-intervals/greedy_intervals_results.json"), "utf8"));
+const results = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/design-techniques/greedy-intervals/greedy_intervals_results.json"), "utf8"));
 const toIv = (pairs) => pairs.map(([s, f]) => ({ s, f }));
 
 function* randomInputs(seed, count, maxN = 12) {

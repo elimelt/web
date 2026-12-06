@@ -120,7 +120,7 @@ Batch jobs in recommender systems:
 
 ## Related notes
 
-- [[systems/distributed-systems/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
+- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
 - [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
 
 ## Sources

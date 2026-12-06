@@ -1,5 +1,5 @@
 // A window of a recorded run of snapshot_bench.py, cut out by figure_trace.py
-// (both in content/systems/distributed-systems/consistent-global-state-experiments/).
+// (both in content/systems/distributed-systems/foundations/consistent-global-state-experiments/).
 // Three OS processes transferred money over localhost TCP at about 3,000
 // transfers per second each; times are microseconds of the host's
 // CLOCK_MONOTONIC from the window's first event. Message endpoints are

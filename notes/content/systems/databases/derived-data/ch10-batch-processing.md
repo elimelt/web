@@ -68,7 +68,7 @@ The Python version keeps one hash-table entry per distinct URL, so its memory gr
 
 **[[ml/recommender-systems/intro-mapreduce-spark|MapReduce]]** ([Dean and Ghemawat, 2004](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html)) is a programming model for bulk processing across many machines. A job runs a user-defined map function in parallel over the input records, then a user-defined reduce function over the map output grouped by key.
 
-**Hadoop** is an open source implementation of MapReduce, and it ships with **HDFS** (Hadoop Distributed Filesystem). HDFS stores large files for streaming access, optimized for throughput over latency, and follows the design of the [[systems/distributed-systems/google-file-system|Google File System]]. Where it can, the scheduler runs each map task on a machine that stores a replica of its input.
+**Hadoop** is an open source implementation of MapReduce, and it ships with **HDFS** (Hadoop Distributed Filesystem). HDFS stores large files for streaming access, optimized for throughput over latency, and follows the design of the [[systems/distributed-systems/case-studies/google-file-system|Google File System]]. Where it can, the scheduler runs each map task on a machine that stores a replica of its input.
 
 As a single-node MapReduce job, the URL-counting pipeline has four steps:
 
@@ -141,7 +141,7 @@ reduce_group(user_id, values):
     emit(user_id, values)
 ```
 
-**Skew** unbalances reducers. Every record for a key goes to one reducer, so if one user has a disproportionate share of events, that reducer finishes long after the others, and the job completes only when its slowest reducer does. Pig's [skewed join](https://pig.apache.org/docs/latest/perf.html) samples the input to find [[systems/distributed-systems/sharding|hot keys]], spreads each hot key's records over several reducers, and sends the matching records of the other input to all of them.
+**Skew** unbalances reducers. Every record for a key goes to one reducer, so if one user has a disproportionate share of events, that reducer finishes long after the others, and the job completes only when its slowest reducer does. Pig's [skewed join](https://pig.apache.org/docs/latest/perf.html) samples the input to find [[systems/distributed-systems/scaling/sharding|hot keys]], spreads each hot key's records over several reducers, and sends the matching records of the other input to all of them.
 
 ### Map-side joins
 
@@ -213,7 +213,7 @@ MapReduce writes every intermediate result to the replicated filesystem, even wh
 ## Related notes
 
 - [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]
-- [[systems/distributed-systems/google-file-system|distributed file systems]]
+- [[systems/distributed-systems/case-studies/google-file-system|distributed file systems]]
 - [[ml/recommender-systems/intro-mapreduce-spark|Distributed Computing for Data Mining]]
 - [[systems/performance/streaming|Streaming Data]]
 - [[reference/slides/system-design-interviews|System Design Interviews]]

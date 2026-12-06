@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bench = path.join(here, "../../../../content/systems/operating-systems/benchmarks");
+const bench = path.join(here, "../../../../content/systems/performance/microbenchmarks");
 const summary = JSON.parse(readFileSync(path.join(bench, "tlb-summary.json"), "utf8"));
 const m = await load("components/tlb-reach/model.ts");
 const r = await load("components/tlb-reach/render.ts");

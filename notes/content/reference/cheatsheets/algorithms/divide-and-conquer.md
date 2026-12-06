@@ -18,7 +18,7 @@ sources:
   - https://doi.org/10.1016/S0022-0000(73)80033-9
 ---
 
-Quick reference for three divide and conquer staples, with proof sketches. The longer treatment, with Python implementations and a full induction proof for bisection, is in [[algorithms/divide-and-conquer|Divide and Conquer Examples and Analysis]].
+Quick reference for three divide and conquer staples, with proof sketches. The longer treatment, with Python implementations and a full induction proof for bisection, is in [[algorithms/design-techniques/divide-and-conquer|Divide and Conquer Examples and Analysis]].
 
 ## Master Theorem
 
@@ -74,10 +74,10 @@ Choosing the pivot uniformly at random instead (quickselect) gives expected $O(n
 
 ## Related
 
-- [[algorithms/divide-and-conquer|Divide and Conquer Examples and Analysis]]
-- [[algorithms/runtime|Algorithm Efficiency and Asymptotic Notation]]
-- [[algorithms/approximation-algorithms|Approximation Algorithms]]
-- [[algorithms/dynamic-programming|Dynamic Programming]]
-- [[algorithms/greedy-algorithms|Greedy Algorithms]]
+- [[algorithms/design-techniques/divide-and-conquer|Divide and Conquer Examples and Analysis]]
+- [[algorithms/foundations/runtime|Algorithm Efficiency and Asymptotic Notation]]
+- [[algorithms/optimization/approximation-algorithms|Approximation Algorithms]]
+- [[algorithms/design-techniques/dynamic-programming|Dynamic Programming]]
+- [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]]
 - [[reference/cheatsheets/algorithms/graphs|Graph Theory]]
 - [[reference/cheatsheets/algorithms/intervals|Interval Scheduling/Partitioning]]
