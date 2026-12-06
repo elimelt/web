@@ -221,7 +221,7 @@ Their main limitations are that the hidden state is a narrow information bottlen
 ## Related Notes
 
 - [[ml/nlp/reading/neural-networks|Feedforward Neural Networks]]
-- [[systems/research/sparsity-notes|Faster Causal Self Attention]]
+- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
 - [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]]
 - [[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]
 - [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]

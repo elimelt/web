@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ref = JSON.parse(readFileSync(path.join(here, "../../../../content/systems/distributed-systems/failure-detector-experiments/figure-check.json"), "utf8"));
+const ref = JSON.parse(readFileSync(path.join(here, "../../../../content/systems/distributed-systems/foundations/failure-detector-experiments/figure-check.json"), "utf8"));
 const m = await load("components/phi-detector/model.ts");
 const r = await load("components/phi-detector/render.ts");
 

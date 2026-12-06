@@ -89,5 +89,5 @@ How much would a trained block encoder or content-dependent segmentation improve
 
 - [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]
 - [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]]
-- [[systems/research/sparsity-notes|Faster Causal Self Attention]]
+- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
 - [[ml/nlp/prompting|Prompting Language Models]]

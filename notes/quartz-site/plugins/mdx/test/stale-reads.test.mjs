@@ -14,7 +14,7 @@ const m = await load("components/stale-reads/model.ts");
 const r = await load("components/stale-reads/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ref = JSON.parse(
-  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/dynamo-experiments/figure-reference.json"), "utf8"),
+  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/case-studies/dynamo-experiments/figure-reference.json"), "utf8"),
 );
 
 const comb = (n, k) => {

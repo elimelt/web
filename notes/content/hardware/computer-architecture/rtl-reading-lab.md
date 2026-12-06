@@ -141,7 +141,7 @@ when (is_br || is_jalr) {
 }
 ```
 
-`br_lt` is the same sign rule as Rocket's `slt`, built on an unsigned comparator `br_ltu`. `uop.taken` is the prediction stored with the instruction at fetch, and `pc_sel` is the outcome computed in execute. A mismatch asserts `brinfo.mispredict`, and the core kills every micro-op whose branch mask includes the mispredicted branch. [[systems/operating-systems/benchmarks/branch|A C benchmark]] measures the resulting flush at about 11 cycles per miss on an x86 core.
+`br_lt` is the same sign rule as Rocket's `slt`, built on an unsigned comparator `br_ltu`. `uop.taken` is the prediction stored with the instruction at fetch, and `pc_sel` is the outcome computed in execute. A mismatch asserts `brinfo.mispredict`, and the core kills every micro-op whose branch mask includes the mispredicted branch. [[systems/performance/microbenchmarks/branch|A C benchmark]] measures the resulting flush at about 11 cycles per miss on an x86 core.
 
 VexRiscv's `BranchPlugin.scala` (commit `68075606`) implements the same structure, early prediction and late correction, as a plugin with three build methods (`buildWithoutPrediction`, `buildFetchPrediction`, `buildDecodePrediction`). `build` picks one at elaboration according to which prediction interface, if any, the instruction-fetch plugin requested, and the `earlyBranch` parameter places resolution in the execute stage or one stage later in memory. All three methods contain the same `funct3`-indexed mux, shown here from the no-prediction build:
 
@@ -196,7 +196,7 @@ Commit SHAs pin exact source text, but the projects change frequently, and each 
 - [[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining, Hazards, and Branch Prediction]]
 - [[hardware/computer-architecture/out-of-order-execution|Out-of-Order and Superscalar Execution]]
 - [[hardware/computer-architecture/simd-vectors-gpus-accelerators|From SIMD to SIMT]]
-- [[hardware/digital-design/371/algorithmic-state-machines|Algorithmic State Machines]]
-- [[hardware/digital-design/369/system-verilog|SystemVerilog]]
-- [[systems/operating-systems/benchmarks/branch|Branch Prediction Benchmarks]]
+- [[hardware/digital-design/algorithmic-state-machines|Algorithmic State Machines]]
+- [[hardware/digital-design/system-verilog|SystemVerilog]]
+- [[systems/performance/microbenchmarks/branch|Branch Prediction Benchmarks]]
 - [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking in Computer Architecture]]

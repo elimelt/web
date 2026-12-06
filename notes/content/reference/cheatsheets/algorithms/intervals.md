@@ -15,7 +15,7 @@ sources:
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf
 ---
 
-Greedy algorithms for the two classic interval problems, with proof sketches. Interval $j$ is the half-open range $[s(j), f(j))$. Two intervals are **compatible** if they do not overlap, so an interval may start exactly when another finishes. [[algorithms/greedy-algorithms|Greedy Algorithms]] has full proofs and an interactive figure.
+Greedy algorithms for the two classic interval problems, with proof sketches. Interval $j$ is the half-open range $[s(j), f(j))$. Two intervals are **compatible** if they do not overlap, so an interval may start exactly when another finishes. [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]] has full proofs and an interactive figure.
 
 ## Scheduling the max number of intervals
 
@@ -37,14 +37,14 @@ Greedy algorithms for the two classic interval problems, with proof sketches. In
 - **Proof**: greedy uses exactly depth sets
   - Let $d$ be the number of sets the greedy algorithm allocates. The $d$th set, $S_d$, is allocated because some interval $I_i$ was not compatible with any of $S_1, \ldots, S_{d - 1}$, so each of them holds an interval $I_j$ overlapping $I_i$.
   - Since we sorted by start time, $s(I_j) \le s(I_i)$, and since $I_j$ overlaps $I_i$, $f(I_j) > s(I_i)$. So these $d - 1$ intervals and $I_i$ all contain the point $s(I_i)$. The depth is at least $d$, and every partition has at least $d$ sets.
-  - The start-time order is what makes the blocking intervals share a point. First fit in finish order can use more sets than the depth ([[algorithms/greedy-algorithms#Why the order matters|example]]).
+  - The start-time order is what makes the blocking intervals share a point. First fit in finish order can use more sets than the depth ([[algorithms/design-techniques/greedy-algorithms#Why the order matters|example]]).
 
 ## Related
 
-- [[algorithms/greedy-algorithms|Greedy Algorithms]]
-- [[algorithms/dynamic-programming#Weighted Interval Scheduling|Weighted Interval Scheduling]], which needs dynamic programming
-- [[algorithms/practice/4|Problem Set 4 Notes]]
-- [[algorithms/approximation-algorithms|Approximation Algorithms]]
-- [[algorithms/network-flows|Network Flow Algorithms]]
+- [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]]
+- [[algorithms/design-techniques/dynamic-programming#Weighted Interval Scheduling|Weighted Interval Scheduling]], which needs dynamic programming
+- [[algorithms/practice/problem-set-4|Problem Set 4 Notes]]
+- [[algorithms/optimization/approximation-algorithms|Approximation Algorithms]]
+- [[algorithms/graphs/network-flows|Network Flow Algorithms]]
 - [[reference/cheatsheets/algorithms/divide-and-conquer|Divide and Conquer Algorithms]]
 - [[reference/cheatsheets/algorithms/graphs|Graph Theory]]

@@ -14,7 +14,7 @@ const m = await load("components/list-crdt/model.ts");
 const r = await load("components/list-crdt/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ref = JSON.parse(
-  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/crdts-experiments/reference-sessions.json"), "utf8"),
+  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/replication-and-consistency/crdts-experiments/reference-sessions.json"), "utf8"),
 );
 
 function rng(seed) {

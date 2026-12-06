@@ -3,7 +3,7 @@
 // The loss is f(w) = (1/n) sum_i log(1 + exp(-s_i a_i^T w)) over the 569 rows
 // of the breast cancer data, with two features per preset, labels s_i = +-1,
 // no intercept and no penalty. The same five update rules run in NumPy in
-// content/math/optimizer-experiments/fig_reference.py, which the test
+// content/math/optimization/optimizer-experiments/fig_reference.py, which the test
 // compares against.
 
 import { FEATURES, STD, Y, Z } from "./data";

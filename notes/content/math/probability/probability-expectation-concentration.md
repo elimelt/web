@@ -121,7 +121,7 @@ $$
 
 The sample size grows as $1/\epsilon^2$, so halving the error bar quadruples it. It grows only as $\ln(2/\delta)$ in the failure probability, so raising the confidence from 95% to 99.9% multiplies it by $\ln 2000 / \ln 40 \approx 2.1$. For $\epsilon = 0.01$ and $\delta = 0.05$ the bound requires $n \ge \ln(40)/0.0002 \approx 18{,}445$ samples. Chebyshev, with the largest possible variance $1/4$ for a $[0,1]$ variable, requires $n \ge 1/(4\delta\epsilon^2) = 50{,}000$ for the same guarantee. The normal-approximation formula $n = z^2\sigma^2/\epsilon^2$ with $z = 1.96$ and $\sigma^2 = 1/4$ gives 9,604, but it rests on the central limit theorem and is an approximation for large $n$, not a bound.
 
-An A/B test comparing click-through rates estimates two such means, and detecting a difference of a fraction of a percent requires a sample size of order $1/\epsilon^2$. The same arithmetic bounds how many queries an offline recommender evaluation needs before a metric delta is signal rather than sampling noise, and how many benchmark iterations to run before comparing two systems, the concern in the [[systems/operating-systems/benchmarks/README|OS benchmarks notes]]. Hoeffding assumes independent samples; correlated benchmark iterations (warm caches, interference) violate that and make the bound optimistic.
+An A/B test comparing click-through rates estimates two such means, and detecting a difference of a fraction of a percent requires a sample size of order $1/\epsilon^2$. The same arithmetic bounds how many queries an offline recommender evaluation needs before a metric delta is signal rather than sampling noise, and how many benchmark iterations to run before comparing two systems, the concern in the [[systems/performance/microbenchmarks/README|OS benchmarks notes]]. Hoeffding assumes independent samples; correlated benchmark iterations (warm caches, interference) violate that and make the bound optimistic.
 
 ## Simulation check
 
@@ -152,5 +152,5 @@ The measured tail probability is $8 \times 10^{-5}$ (16 of 200,000 trials) again
 
 - [[algorithms/probabilistic/index|Probabilistic data structures]]
 - [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]]
-- [[systems/operating-systems/benchmarks/README|OS Benchmarks]]
+- [[systems/performance/microbenchmarks/README|OS Benchmarks]]
 - [[math/linear-algebra/cheatsheet|Matrix Theory]]

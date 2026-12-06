@@ -39,7 +39,7 @@ The ACK clock matches the sender to the path. It does not address a receiver who
 
 ## Core idea
 
-Each ACK for new data advances the [[algorithms/patterns/sliding-window|sliding window]] and lets one new segment enter the network. Jacobson and Karels describe this as "conservation of packets": in equilibrium, a new packet enters only when an old one leaves. ACKs return at the rate at which the bottleneck link delivers data, so the network sets the sender's timing.
+Each ACK for new data advances the [[algorithms/practice/sliding-window|sliding window]] and lets one new segment enter the network. Jacobson and Karels describe this as "conservation of packets": in equilibrium, a new packet enters only when an old one leaves. ACKs return at the rate at which the bottleneck link delivers data, so the network sets the sender's timing.
 
 The clock counts data acknowledged, not ACK packets. A receiver using delayed ACKs acknowledges every second full-sized segment ([RFC 5681 §4.2](https://www.rfc-editor.org/rfc/rfc5681#section-4.2)), and each such ACK releases two segments. During slow start each ACK also grows the window, releasing one extra segment. Transmissions remain tied to ACK arrivals in both cases.
 
@@ -91,4 +91,4 @@ Addressing this requires an explicit mechanism by which the receiver informs the
 
 - [[systems/networks/4-transport/flow-control|flow control]]
 - [[systems/networks/4-transport/TCP|TCP]]
-- [[algorithms/patterns/sliding-window|Sliding Window Pattern]]
+- [[algorithms/practice/sliding-window|Sliding Window Pattern]]

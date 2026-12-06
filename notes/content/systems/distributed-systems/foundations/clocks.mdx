@@ -1,0 +1,260 @@
+---
+title: Clocks
+aliases:
+  - distributed-systems/clocks
+  - systems/distributed-systems/clocks
+category: Distributed Systems
+tags:
+  - clocks
+  - distributed-systems
+  - logical-clocks
+  - vector-clocks
+  - hybrid-logical-clocks
+  - clock-synchronization
+  - causality
+date: 2024-04-14
+updated: 2026-12-01
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Physical clock drift and synchronization accuracy, why physical timestamps cannot order events, and the clocks that can (Lamport, vector, hybrid logical, TrueTime), with an interactive space-time diagram and a simulation of a hybrid logical clock's counter.
+sources:
+  - title: Lamport (1978), Time, Clocks, and the Ordering of Events in a Distributed System
+    url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
+    type: paper
+  - title: Mattern (1989), Virtual Time and Global States of Distributed Systems
+    url: https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf
+    type: paper
+  - title: Mills et al. (2010), RFC 5905, Network Time Protocol Version 4
+    url: https://www.rfc-editor.org/rfc/rfc5905
+    type: spec
+  - title: Geng et al. (2018), Exploiting a Natural Network Effect for Scalable, Fine-grained Clock Synchronization (Huygens)
+    url: https://www.usenix.org/conference/nsdi18/presentation/geng
+    type: paper
+  - title: Corbett et al. (2012), Spanner, Google's Globally-Distributed Database
+    url: https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf
+    type: paper
+  - title: Kulkarni et al. (2014), Logical Physical Clocks (hybrid logical clocks)
+    url: https://www.cse.buffalo.edu//~demirbas/publications/hlc.pdf
+    type: paper
+  - title: Preguiça et al. (2010), Dotted Version Vectors
+    url: https://arxiv.org/abs/1011.5808
+    type: paper
+---
+
+A clock in a distributed system assigns each event a timestamp, and comparing timestamps answers ordering questions: which of two conflicting writes is kept, which log entry comes first, whether a snapshot is consistent. A physical clock approximates real time with an error that synchronization bounds but does not remove, so physical timestamps alone cannot answer these questions. Logical clocks answer them from causality instead, and TrueTime answers them by waiting out the error.
+
+## Physical Clocks
+
+### Drift
+
+A server keeps time by counting the oscillations of a quartz crystal, and no two crystals oscillate at quite the same rate; a typical crystal's rate also shifts by about 1 part per million (ppm) per degree Celsius ([NTP FAQ](https://www.eecis.udel.edu/~ntp/ntpfaq/NTP-s-sw-clocks.htm)). Huygens measured datacenter servers whose clocks typically ran 6 to 10 µs per second apart, and at most 32 µs per second, or 32 ppm ([Geng et al. 2018](https://www.usenix.org/conference/nsdi18/presentation/geng), Table 1). Unsynchronized, two such servers diverge by 2 ms within a minute.
+
+### Synchronization
+
+The Network Time Protocol (NTP) corrects drift against a more accurate reference clock. The client records four timestamps: $T_1$ when its request leaves, $T_2$ when the server receives it, $T_3$ when the server replies, and $T_4$ when the reply arrives. $T_1$ and $T_4$ come from the client's clock, $T_2$ and $T_3$ from the server's. [RFC 5905](https://www.rfc-editor.org/rfc/rfc5905) estimates the offset $\theta$ between the clocks and the round-trip delay $\delta$ as
+
+$$
+\theta = \frac{(T_2 - T_1) + (T_3 - T_4)}{2}, \qquad \delta = (T_4 - T_1) - (T_3 - T_2).
+$$
+
+For example, $T_1 = 0$, $T_2 = 15$, $T_3 = 16$ and $T_4 = 11$ ms give $\delta = 10$ ms and $\theta = 10$ ms. If the request and the reply each took 5 ms, the server is exactly 10 ms ahead.
+
+The estimate assumes the two directions took equally long. An asymmetry between them is invisible in the four timestamps, so the true offset can lie anywhere in $\theta \pm \delta/2$ ([Mills](https://www.eecis.udel.edu/~mills/exec.html)). In a busy network the asymmetry comes mostly from queuing, so NTP prefers its lowest-delay samples, and the more precise systems below timestamp packets in the network card instead of in software.
+
+| Setup | Reported accuracy | Source |
+| --- | --- | --- |
+| NTP over the internet | up to several tens of ms on intercontinental paths | [Mills](https://www.eecis.udel.edu/~mills/exec.html) |
+| NTP on a fast LAN | a few hundred µs | [RFC 5905](https://www.rfc-editor.org/rfc/rfc5905) |
+| AWS EC2 (2023) | error bound under 100 µs over NTP, under 40 µs through the hardware clock | [AWS](https://aws.amazon.com/blogs/compute/its-about-time-microsecond-accurate-clocks-on-amazon-ec2-instances) |
+| Meta's PTP rollout (2022) | under 100 ns of variation over 24 hours | [Meta](https://engineering.fb.com/2022/11/21/production-engineering/precision-time-protocol-at-meta/) |
+| Huygens, 40% network load | mean error under 15 ns, 99th percentile under 45 ns | [Geng et al. 2018](https://www.usenix.org/conference/nsdi18/presentation/geng) |
+
+The Precision Time Protocol (PTP) reaches nanoseconds with switches that timestamp packets in hardware and account for their own queuing delay. Huygens reaches similar accuracy in software: it discards probe pairs whose spacing changed in transit, a sign of queuing, and corrects pairwise offset estimates using the fact that offsets around any loop of machines sum to zero. On its testbed, NTP with hardware timestamps averaged 178 ns of error when idle and 78 µs at 40% load, so queuing caused nearly all of that error.
+
+### Wall clocks and monotonic clocks
+
+Operating systems expose two kinds of clock. A wall clock (`CLOCK_REALTIME` on Linux) tracks civil time and can jump when synchronization corrects it. A monotonic clock (`CLOCK_MONOTONIC`) only moves forward and is the one to use for a duration on one machine, such as a timeout or a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]].
+
+Leap seconds make wall clocks less regular still: UTC occasionally inserts a 61st second. Google [smears](https://developers.google.com/time/smear) it over 24 hours, noon to noon, slowing its clocks by about 11.6 ppm, within ordinary crystal error.
+
+## Why Timestamps Alone Can't Order Events
+
+Suppose P1 writes `x = 1` and then sends a message to P2, and P2, having read the message, writes `x = 2`. Under last writer wins, which keeps the write with the later timestamp, `x = 2` should survive. But if P2's clock is behind P1's by more than the message took to arrive, P2's write carries the *earlier* timestamp, so `x = 1` is kept and the newer value is silently discarded.
+
+Better synchronization narrows this window without closing it. A physical timestamp orders two events only when its error has a known bound and the events are further apart than that bound, the condition Spanner's [TrueTime](#truetime-waiting-out-the-uncertainty) is built on. The alternative is to drop physical time and order events by potential causal influence.
+
+## Happens-Before
+
+[Lamport (1978)](https://lamport.azurewebsites.net/pubs/time-clocks.pdf) defines the order a system can actually observe. Event $a$ **happens before** event $b$, written $a \to b$, if any of these hold:
+
+1. $a$ and $b$ are on the same process and $a$ comes first.
+2. $a$ sends a message and $b$ receives it.
+3. $a \to c$ and $c \to b$ for some event $c$.
+
+Sending and receiving are events in their own right. Two events are **concurrent** if neither happens before the other. Concurrent does not mean simultaneous: no chain of process steps and messages connects the two, so neither could have influenced the other, and a correct system must not depend on their order.
+
+## Lamport Clocks
+
+Each process keeps a counter $L$ and follows two rules:
+
+- Before every event, including sends and receives, increment $L$. A send carries the new value.
+- On receiving a message stamped $L_m$, set $L = \max(L, L_m) + 1$.
+
+This guarantees the **clock condition**: if $a \to b$ then $L(a) < L(b)$. In fact $L(e)$ is the length of the longest happens-before chain ending at $e$, counting $e$ itself; the figure's tests check both properties on 300 random diagrams.
+
+The converse fails: $L(a) < L(b)$ says nothing when $a$ and $b$ are concurrent. Breaking ties by process id gives a total order that respects causality, which [[systems/distributed-systems/foundations/mutual-exclusion|Lamport's mutual exclusion]] uses, but that order is arbitrary on concurrent events, and a Lamport timestamp alone cannot tell whether two events were concurrent.
+
+The figure computes all four clocks for an editable space-time diagram whose processes do not communicate until near the end. Lamport stamps the selected a3 and c1 as 3 and 1, so a total order puts c1 first, yet they are concurrent, and only the vector clock says so. Clicking an event shades its causal past blue and its future orange; hollow events are concurrent with it. The "adds an event" and "sends a message" modes build a new diagram.
+
+<ClockDiagram example="concurrent" view="lamport" />
+
+## Vector Clocks
+
+A vector clock, developed independently by Fidge (1988) and [Mattern (1989)](https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf), keeps one counter per process and characterizes causality exactly. Process $i$ keeps a vector $V$:
+
+- Before a local event or a send, increment $V[i]$. A send carries a copy of $V$.
+- On receiving $V_m$, set $V[j] = \max(V[j], V_m[j])$ for every $j$, then increment $V[i]$.
+
+Entry $j$ of $V(e)$ counts the events on process $j$ that happen before $e$, counting $e$ itself. Define $V(a) < V(b)$ when every entry of $V(a)$ is at most the matching entry of $V(b)$ and at least one is smaller. Then
+
+$$
+a \to b \iff V(a) < V(b),
+$$
+
+and $a$ and $b$ are concurrent exactly when neither vector is smaller. For example, $(2, 0, 0) < (2, 1, 0)$, while $(2, 0, 0)$ and $(0, 0, 1)$ are concurrent. The figure's tests check this, and the counting interpretation, on 300 random diagrams.
+
+The price is size: [Charron-Bost (1991)](https://researchr.org/publication/Charron-Bost91) proved that characterizing causality in general requires one entry per process, which is a burden with many participants or ones that come and go. Vector clocks are used to check [[systems/distributed-systems/foundations/consistent-global-state|consistent global snapshots]], and causal delivery in [[systems/distributed-systems/replication-and-consistency/crdts|operation-based CRDTs]] relies on them.
+
+```java
+public class VectorClock {
+  private final int[] clock;
+  private final int id;
+
+  public VectorClock(int id, int n) {
+    this.id = id;
+    this.clock = new int[n];
+  }
+
+  // A local event.
+  public void tick() {
+    clock[id]++;
+  }
+
+  // A send: tick, then attach a copy of the clock to the message.
+  public int[] send() {
+    tick();
+    return clock.clone();
+  }
+
+  // A receive: merge the sender's clock, then tick.
+  public void receive(int[] senderClock) {
+    for (int j = 0; j < clock.length; j++)
+      clock[j] = Math.max(clock[j], senderClock[j]);
+    tick();
+  }
+
+  // True iff the event stamped `a` happens before the event stamped `b`.
+  public static boolean happenedBefore(int[] a, int[] b) {
+    boolean strictlyLess = false;
+    for (int j = 0; j < a.length; j++) {
+      if (a[j] > b[j]) return false;
+      if (a[j] < b[j]) strictlyLess = true;
+    }
+    return strictlyLess;
+  }
+}
+```
+
+Two events are concurrent exactly when `happenedBefore(a, b)` and `happenedBefore(b, a)` are both false.
+
+> [!note]- Deep dive: version vectors and their variants
+> A replicated store only needs to know whether one *version* of an object supersedes another. A **version vector** has an entry per replica that has written the object and compares like a vector clock. [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] stored one per object and returned concurrent versions to the application to merge; to keep the vectors small it dropped the oldest entries past a threshold, which can make a newer version look concurrent with an older one.
+>
+> When clients write through a server that increments its own entry for each write, two clients' concurrent writes can get vectors in which one looks newer, and one write is silently lost. An entry per client fixes this but grows with the number of clients. [Dotted version vectors](https://arxiv.org/abs/1011.5808) keep one entry per server and tag each write with a single extra (server, counter) pair, its *dot*, which is enough to tell concurrent writes apart; Riak adopted them in version 2.0. [Interval tree clocks](https://link.springer.com/chapter/10.1007/978-3-540-92221-6_18) (Almeida, Baquero, and Fonte, 2008) drop the fixed set of process ids by giving each process a share of the interval $[0, 1)$ to count in, so processes can fork and join without a registry.
+>
+> A Git commit graph stores the causal history itself, and `git merge-base --is-ancestor` answers happens-before by searching it. A vector clock is a compressed summary of that history that answers the same question without the graph.
+
+## Hybrid Logical Clocks
+
+A logical timestamp says nothing about when an event happened, so it cannot serve a query for "the state as of 10:00". [Hybrid logical clocks](https://www.cse.buffalo.edu//~demirbas/publications/hlc.pdf) (HLC, Kulkarni et al. 2014) combine logical and physical time. Each process keeps a pair $(l, c)$: $l$ is the largest physical time it has seen, and $c$ is a counter that orders events sharing the same $l$. With $pt$ the process's physical clock reading:
+
+- Before a local event or a send: $l' = l$, then $l = \max(l', pt)$. If $l$ did not change, increment $c$; otherwise set $c = 0$.
+- On receiving $(l_m, c_m)$: $l' = l$, then $l = \max(l', l_m, pt)$. Set $c$ to $\max(c, c_m) + 1$ if $l$ equals both $l'$ and $l_m$, to $c + 1$ if it equals only $l'$, to $c_m + 1$ if it equals only $l_m$, and to 0 if $pt$ is the maximum.
+
+Timestamps compare by $l$, then $c$, and satisfy the clock condition: if $a \to b$, the pair for $a$ is smaller. The paper also proves $l \ge pt$ and $l - pt \le \varepsilon$, where $\varepsilon$ bounds how far apart the physical clocks are, so $l$ stays within the synchronization error of real time. That lets an HLC fit in a 64-bit NTP timestamp: $l$ keeps the top 48 bits (a resolution of $2^{-16}$ s, about 15 µs) and $c$ gets the low 16. [CockroachDB](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/) and [MongoDB](https://researchr.org/publication/TyulenevSKTCM19) both timestamp transactions with HLCs.
+
+In the figure below, P2's clock runs 9 ms slow. P1 sends (a2) at physical time 112 and P2 receives (b1) at its own 106, so physical timestamps put the receive first; the hybrid clock gives b1 112.1, one tick after a2's 112.0. The clock sliders reorder the physical labels, but hybrid labels never contradict an arrow. Setting P3's clock to +20 ms with the Hybrid logical labels shows a fast clock's effect: when c4's message reaches P1, a3 jumps to P3's time, well ahead of P1's own clock.
+
+<ClockDiagram example="skew" view="physical" />
+
+### How large the counter gets
+
+The paper's bound on $c$ is too loose to show that 16 bits suffice, and its measurements (largest $c$ of 3 on four nodes, 9 on eight) used modest event rates, so I simulated higher ones: eight processes with microsecond clocks spread over $\varepsilon$, half of all events sending to a random process, 100 µs median delay, 5 seeds per configuration.
+
+| Clock spread $\varepsilon$ | Events/s per process | Largest $c$ | Largest $l - pt$ |
+| --- | ---: | ---: | ---: |
+| 0.1 ms | 10,000 | 5 ± 1 | 58 µs |
+| 1 ms | 1,000,000 | 199 ± 17 | 0.75 ms |
+| 10 ms | 1,000,000 | 210 ± 12 | 7.6 ms |
+| 1 ms, plus one clock 100 ms ahead | 1,000,000 | 213 ± 22 | 100.3 ms |
+
+Means ± standard deviation over seeds; [all 12 configurations](clocks-experiments/results.txt).
+
+The counter stays small: at a million events per second per process the largest $c$ averaged about 210, a third of a percent of what 16 bits hold. It grows with the event rate and hardly with clock spread past 1 ms, because a counter resets whenever a larger $l$ arrives, and the fastest clock produces one every microsecond.
+
+Hybrid time, however, follows the fastest clock. The largest $l - pt$ equals the clock spread, so slow processes stamp events with the fastest process's time. One clock 100 ms ahead pushed every process's hybrid time 100 ms ahead of its own clock; causality still holds, but the timestamps no longer approximate the current time.
+
+CockroachDB therefore bounds clock offset. Its `--max-offset` [defaults to 500 ms](https://docs.cockroachlabs.com/docs/stable/cockroach-start), and a node [shuts itself down](https://docs.cockroachlabs.com/docs/stable/critical-log-messages.md) if its clock is off by more than 80% of that from at least half the cluster. Reads use the bound too: a read at timestamp $t$ treats a value stamped between $t$ and $t$ plus the maximum offset as *uncertain*, since it may have committed first in real time, and restarts at a higher timestamp ([Cockroach Labs](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/)). A larger maximum offset tolerates worse clocks at the cost of more restarts.
+
+> [!note]- Measurement record
+> - **Code**: [`hlc_counter.py`](clocks-experiments/hlc_counter.py), a discrete-event simulation using only the Python standard library, run as `python3 hlc_counter.py`; output in [`results.txt`](clocks-experiments/results.txt). It simulates the algorithm; it does not measure a cluster.
+> - **Model**: 8 processes; Poisson events at the listed rate per process; each event sends to a uniformly random other process with probability 0.5; one-way delay lognormal, median 100 µs, $\sigma = 0.5$; clocks read whole microseconds, each with a fixed offset drawn uniformly from $[-\varepsilon/2, \varepsilon/2]$. Drift is left out: at 32 µs per second it moves a clock by a few microseconds over a run.
+> - **Runs**: 400,000 events per run, first 10% of simulated time discarded as warmup, 5 seeds, 12 configurations; 48 s on one core of an Intel Xeon at 2.10 GHz, Python 3.13.18.
+> - **Not modeled**: drift, clock steps, bursts, message loss, and sparse communication. A process that rarely receives timestamps from the fastest clock keeps incrementing $c$ in between, so sparse communication probably raises the counter.
+
+## TrueTime: Waiting Out the Uncertainty
+
+Spanner uses physical time directly, with an explicit bound on its error. Its TrueTime API returns an interval, `TT.now() = [earliest, latest]`, guaranteed to contain true time ([Corbett et al. 2012](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf)). Servers poll time masters with GPS receivers or atomic clocks every 30 seconds and in between assume a worst-case drift of 200 µs per second, which adds 6 ms of uncertainty between polls. So $\varepsilon$, half the interval's width, follows a sawtooth between about 1 and 7 ms and averages about 4 ms.
+
+To commit a transaction, Spanner picks a timestamp $s$ no earlier than `TT.now().latest`, then waits until `TT.now().earliest` has passed $s$ before making the commit visible. This **commit wait** lasts at least about $2\varepsilon$. After it, $s$ is certainly in the past, so any transaction that starts later in real time gets a larger timestamp. Timestamp order then matches real-time order, which Spanner calls external consistency (see [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]).
+
+The cost is latency proportional to clock uncertainty. AWS exposes the same kind of interval through [ClockBound](https://github.com/aws/clock-bound), with an error bound under 40 µs on supported EC2 instances, and [Aurora DSQL](https://aws.amazon.com/blogs/database/everything-you-dont-need-to-know-about-amazon-aurora-dsql-part-5-how-the-service-uses-clocks) uses it to wait until a commit timestamp is verifiably past before acknowledging the commit. The wait that averaged about 8 ms in Spanner in 2012 falls below 100 µs.
+
+## Choosing a Clock
+
+| Requirement | Use | Cost |
+| --- | --- | --- |
+| Measure a duration on one machine | A monotonic clock | Nothing |
+| Totally order events consistently with causality | Lamport clock with a process-id tiebreak | One integer per message |
+| Tell concurrent events from ordered ones | Vector clock or version vector | One entry per process or replica |
+| Causal order plus timestamps near real time | Hybrid logical clock | 64 bits; needs a bound on clock offset |
+| Real-time order across machines without messages | TrueTime-style intervals with commit wait | Waiting about twice the clock uncertainty |
+
+## Related Notes
+
+- [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Time, Clocks, and the Ordering of Events]]: Lamport's paper in detail, including physical clock bounds.
+- [[systems/distributed-systems/foundations/mutual-exclusion|Mutual Exclusion]]: the total order from Lamport clocks put to work.
+- [[systems/distributed-systems/foundations/consistent-global-state|Consistent Global State]]: using these clocks to check snapshots.
+- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] and [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]]: version vectors and causal delivery in replicated data.
+- [[systems/distributed-systems/replication-and-consistency/consistency|Consistency]]: the guarantees that TrueTime and HLC timestamps support.
+- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure Detectors, Leases, and Leader Election]]: timeouts that need only a bounded drift rate.
+- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]: where timestamp ordering fails in practice.
+
+## Sources
+
+- [Lamport (1978), Time, Clocks, and the Ordering of Events in a Distributed System](https://lamport.azurewebsites.net/pubs/time-clocks.pdf)
+- [Mattern (1989), Virtual Time and Global States of Distributed Systems](https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf), which also cites Fidge (1988), Timestamps in Message-Passing Systems that Preserve the Partial Ordering
+- [Charron-Bost (1991), Concerning the Size of Logical Clocks in Distributed Systems](https://researchr.org/publication/Charron-Bost91)
+- [Mills et al. (2010), RFC 5905, Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905) and [Mills, NTP executive summary](https://www.eecis.udel.edu/~mills/exec.html)
+- [Geng et al. (2018), Huygens](https://www.usenix.org/conference/nsdi18/presentation/geng)
+- [Meta (2020), Building a more accurate time service at Facebook scale](https://engineering.fb.com/2020/03/18/production-engineering/ntp-service/) and [Meta (2022), How Precision Time Protocol is being deployed at Meta](https://engineering.fb.com/2022/11/21/production-engineering/precision-time-protocol-at-meta/)
+- [AWS (2023), Microsecond-Accurate Clocks on Amazon EC2 Instances](https://aws.amazon.com/blogs/compute/its-about-time-microsecond-accurate-clocks-on-amazon-ec2-instances) and [ClockBound](https://github.com/aws/clock-bound)
+- [AWS (2025), How Aurora DSQL uses clocks](https://aws.amazon.com/blogs/database/everything-you-dont-need-to-know-about-amazon-aurora-dsql-part-5-how-the-service-uses-clocks)
+- [Corbett et al. (2012), Spanner](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf)
+- [Kulkarni et al. (2014), Logical Physical Clocks](https://www.cse.buffalo.edu//~demirbas/publications/hlc.pdf)
+- [Tyulenev et al. (2019), Implementation of Cluster-wide Logical Clock and Causal Consistency in MongoDB](https://researchr.org/publication/TyulenevSKTCM19)
+- [Cockroach Labs (2025), Clock management in CockroachDB](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/)
+- [Preguiça et al. (2010), Dotted Version Vectors](https://arxiv.org/abs/1011.5808) and [Almeida, Baquero, and Fonte (2008), Interval Tree Clocks](https://link.springer.com/chapter/10.1007/978-3-540-92221-6_18)
+- [Google, Leap Smear](https://developers.google.com/time/smear)

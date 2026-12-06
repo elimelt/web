@@ -37,13 +37,13 @@ sources:
 
 A non-uniform memory access (NUMA) machine is a multiprocessor in which the latency and bandwidth of a memory access depend on the location of the memory relative to the accessing core. NUMA-aware scheduling places threads, and the pages they access, so that the cost model includes the node on which a thread's memory resides as well as which CPU is free.
 
-A scheduler that balances runnable-thread counts across nodes but ignores placement can leave every CPU busy while most threads run far from their pages, so that every cache miss crosses the interconnect. The cost hierarchy of migration is in [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|multiprocessor scheduling]], and the task-parallel view is in [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]].
+A scheduler that balances runnable-thread counts across nodes but ignores placement can leave every CPU busy while most threads run far from their pages, so that every cache miss crosses the interconnect. The cost hierarchy of migration is in [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]], and the task-parallel view is in [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]].
 
 ## The Cost Asymmetry
 
 A multi-socket machine is a network of nodes, each a package of cores with its own memory controller and local DRAM, joined by a cache-coherent interconnect (QPI/UPI, Infinity Fabric). A local access goes through the on-package controller; a remote access crosses the link, which adds latency and contends for link bandwidth. Firmware describes the asymmetry to the operating system as relative node distances in the ACPI System Locality Information Table (SLIT), which `numactl --hardware` prints. The distance from a node to itself is 10 (Linux [rejects a SLIT](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/numa/srat.c) whose diagonal holds any other value), and Linux assumes 20 for every remote node when firmware supplies no table. These distances are relative costs chosen by the platform vendor, not measured latencies. The measured penalty grows with the number of interconnect hops and with load, since a congested link or memory controller adds queueing delay to every access that crosses it.
 
-Bandwidth is divided in the same way. The interconnect's capacity is a fraction of the aggregate local DRAM bandwidth, so workloads dominated by remote accesses saturate the link well before the memory controllers. The single-socket bandwidth ceiling that motivates multi-threaded measurement in [[systems/operating-systems/benchmarks/bandwidth|the bandwidth benchmark]] has a second, lower ceiling for remote traffic, and the overlap arithmetic of the [[systems/operating-systems/benchmarks/mlp|MLP benchmark]] also degrades, since each outstanding remote miss occupies its miss-handling slot longer.
+Bandwidth is divided in the same way. The interconnect's capacity is a fraction of the aggregate local DRAM bandwidth, so workloads dominated by remote accesses saturate the link well before the memory controllers. The single-socket bandwidth ceiling that motivates multi-threaded measurement in [[systems/performance/microbenchmarks/bandwidth|the bandwidth benchmark]] has a second, lower ceiling for remote traffic, and the overlap arithmetic of the [[systems/performance/microbenchmarks/mlp|MLP benchmark]] also degrades, since each outstanding remote miss occupies its miss-handling slot longer.
 
 ```mermaid
 flowchart LR
@@ -89,7 +89,7 @@ Linux does not compute this per thread; its scheduling domains encode a general 
 
 **Locality vs. fairness.** A fair scheduler in the [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|max-min sense]] equalizes CPU time, but equal CPU time at unequal memory distance yields unequal *progress*, since a thread running remotely completes less work per allocated cycle. Fairness in progress would require weighting CPU time by achieved IPC; Linux's fair class accounts CPU time only, so the distortion lasts as long as the placement does.
 
-**Packing vs. spreading.** Threads bound by memory bandwidth perform better spread across nodes, where each uses its own controller (the scaling argument of the bandwidth benchmark), while threads that communicate heavily or share cache perform better packed onto one node, where coherence traffic stays on the package, as in the [[systems/operating-systems/benchmarks/false_sharing|false sharing benchmark]]. The two workloads require opposite placements, and a scheduler that cannot classify them must guess; gang-scheduled parallel jobs remove the guess by requesting a topology.
+**Packing vs. spreading.** Threads bound by memory bandwidth perform better spread across nodes, where each uses its own controller (the scaling argument of the bandwidth benchmark), while threads that communicate heavily or share cache perform better packed onto one node, where coherence traffic stays on the package, as in the [[systems/performance/microbenchmarks/false_sharing|false sharing benchmark]]. The two workloads require opposite placements, and a scheduler that cannot classify them must guess; gang-scheduled parallel jobs remove the guess by requesting a topology.
 
 Datacenter schedulers face the same structure one level up, in the tradeoff between [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|placement quality and queue fairness]], with rack locality in place of socket locality.
 
@@ -99,11 +99,11 @@ A NUMA problem typically appears as low IPC on a busy machine with no visibly sa
 
 ## Related Notes
 
-- [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|Multiprocessor Scheduling]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor Scheduling]]
 - [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work Stealing, Affinity, and NUMA]]
-- [[systems/operating-systems/benchmarks/bandwidth|Memory Bandwidth Benchmarks]]
-- [[systems/operating-systems/benchmarks/mlp|Memory-Level Parallelism Benchmarks]]
-- [[systems/operating-systems/benchmarks/false_sharing|False Sharing Benchmarks]]
+- [[systems/performance/microbenchmarks/bandwidth|Memory Bandwidth Benchmarks]]
+- [[systems/performance/microbenchmarks/mlp|Memory-Level Parallelism Benchmarks]]
+- [[systems/performance/microbenchmarks/false_sharing|False Sharing Benchmarks]]
 
 ## Sources
 

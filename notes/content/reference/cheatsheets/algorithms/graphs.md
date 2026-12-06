@@ -29,7 +29,7 @@ sources:
     type: paper
 ---
 
-Reference facts and proof sketches for finite simple graphs $G = (V, E)$ with $n = |V|$ and $m = |E|$. Graphs are undirected except in the DAG section. The BFS pattern gets a fuller treatment in [[algorithms/patterns/BFS|Breadth First Search Pattern]].
+Reference facts and proof sketches for finite simple graphs $G = (V, E)$ with $n = |V|$ and $m = |E|$. Graphs are undirected except in the DAG section. The BFS pattern gets a fuller treatment in [[algorithms/practice/bfs-pattern|Breadth First Search Pattern]].
 
 ## Undirected Graphs
 
@@ -71,7 +71,7 @@ For any graph $G$ with $n \ge 1$, if two of the following are true, then all thr
 - **Source**: vertex with no incoming edges
 - **Sink**: vertex with no outgoing edges
 - Every nonempty DAG has a source and a sink: walking backward along incoming edges cannot repeat a vertex, so it stops at a source within $n$ steps
-- Every DAG has a topological order, and every graph with a topological order is a DAG ([[algorithms/DAGs|proofs]])
+- Every DAG has a topological order, and every graph with a topological order is a DAG ([[algorithms/graphs/DAGs|proofs]])
 
 ### Topological Order
 
@@ -113,11 +113,11 @@ An ordering of nodes $v_1, v_2, \ldots, v_n$ so that for every edge $(v_i, v_j)$
 
 ## Related
 
-- [[algorithms/BFS|Breadth First Search Algorithm]]
-- [[algorithms/graphs-intro|Introduction to Undirected Graphs]]
-- [[algorithms/bipartite-graphs|Bipartite Graphs]]
-- [[algorithms/tree-intro|Tree Properties and Edge Count]]
-- [[algorithms/DFS|Depth First Search Algorithm]]
-- [[algorithms/DAGs|Directed Acyclic Graphs]]
+- [[algorithms/graphs/BFS|Breadth First Search Algorithm]]
+- [[algorithms/graphs/graphs-intro|Introduction to Undirected Graphs]]
+- [[algorithms/graphs/bipartite-graphs|Bipartite Graphs]]
+- [[algorithms/graphs/tree-intro|Tree Properties and Edge Count]]
+- [[algorithms/graphs/DFS|Depth First Search Algorithm]]
+- [[algorithms/graphs/DAGs|Directed Acyclic Graphs]]
 - [[reference/cheatsheets/algorithms/divide-and-conquer|Divide and Conquer Algorithms]]
 - [[reference/cheatsheets/algorithms/intervals|Interval Scheduling/Partitioning]]

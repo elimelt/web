@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bench = path.join(here, "../../../../content/systems/operating-systems/benchmarks");
+const bench = path.join(here, "../../../../content/systems/performance/microbenchmarks");
 const summary = JSON.parse(readFileSync(path.join(bench, "bandwidth_bench-summary.json"), "utf8"));
 // Single-chain pointer-chase samples (block,config,accesses,ns) from the same VM.
 const latSamples = readFileSync(path.join(bench, "bandwidth_bench-latency.txt"), "utf8")

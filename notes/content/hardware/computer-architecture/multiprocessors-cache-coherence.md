@@ -134,7 +134,7 @@ lw a0, 0(y_addr)      lw a1, 0(x_addr)
 
 Under RVWMO, `a0 = 0, a1 = 0` is a **legal** outcome: no PPO rule orders either hart's store before its load. Each store can wait in its hart's store buffer while the following load reads the other variable from memory and returns 0. x86-TSO permits the same outcome, since store-to-later-load is the one reordering TSO allows.
 
-The outcome does not involve store-to-load forwarding, which applies only when a load reads an address that a buffered store wrote ([[systems/operating-systems/benchmarks/store_fwd|measured here]]). Inserting `fence w, r` (or the stronger `fence rw, rw`) between each hart's store and load forbids the outcome. PPO rule 4 then places each store before its own hart's load in the global order. If `a0 = 0`, the load value axiom (a load returns the value of the latest store to that byte among the stores that precede it in global order or in program order) requires that hart 0's load precede hart 1's store to `y` in the global order. The order is then store `x`, load `y`, store `y`, load `x`, and hart 1's load returns 1.
+The outcome does not involve store-to-load forwarding, which applies only when a load reads an address that a buffered store wrote ([[systems/performance/microbenchmarks/store_fwd|measured here]]). Inserting `fence w, r` (or the stronger `fence rw, rw`) between each hart's store and load forbids the outcome. PPO rule 4 then places each store before its own hart's load in the global order. If `a0 = 0`, the load value axiom (a load returns the value of the latest store to that byte among the stores that precede it in global order or in program order) requires that hart 0's load precede hart 1's store to `y` in the global order. The order is then store `x`, load `y`, store `y`, load `x`, and hart 1's load returns 1.
 
 ### Litmus test: message passing (MP)
 
@@ -151,7 +151,7 @@ The fences make it **illegal** for hart 1 to observe `flag == 1` and `data == 0`
 
 ## False sharing: coherence traffic without any real conflict
 
-[[systems/operating-systems/benchmarks/false_sharing|The false-sharing benchmark]] gives each thread its own counter and increments it with an atomic `lock add`. On the Emerald Rapids VM used there, an increment costs 49.8 ns when two threads' counters share a 64-byte line and 5.9 ns when each counter has its own line (8.5x). With four threads in one line the costs are 135.7 ns and 6.3 ns (21.7x).
+[[systems/performance/microbenchmarks/false_sharing|The false-sharing benchmark]] gives each thread its own counter and increments it with an atomic `lock add`. On the Emerald Rapids VM used there, an increment costs 49.8 ns when two threads' counters share a 64-byte line and 5.9 ns when each counter has its own line (8.5x). With four threads in one line the costs are 135.7 ns and 6.3 ns (21.7x).
 
 In terms of the protocol traced above (x86 messages differ, but ownership moves the same way), an atomic increment needs the line in M or E. Core 0's increment leaves the line in M. Core 1's increment of a different counter in the same line misses and sends `GETX`; the directory forwards it to core 0, which sends the dirty line to core 1 and moves to I (`M, Fwd_GETX -> I`). Core 0's next increment repeats the exchange in the other direction. Every increment by a core other than the previous writer waits for one cache-to-cache transfer, measured at 91 to 119 ns on that machine. The protocol is correct, but its granularity (whole 64-byte lines) turns logically independent writes into contention for ownership of one line. Padding each counter to its own line removes the transfers. `perf c2c` locates such lines by sampling loads and stores, grouping the samples by cache line, and reporting HITM events (loads that hit a Modified line in another core's cache).
 
@@ -171,9 +171,9 @@ In terms of the protocol traced above (x86 messages differ, but ownership moves 
 
 ## Related notes
 
-- [[systems/operating-systems/benchmarks/false_sharing|false sharing benchmarks]]
-- [[systems/operating-systems/benchmarks/store_fwd|store-to-load forwarding benchmarks]]
-- [[systems/distributed-systems/consistency|distributed systems consistency models]]
-- [[systems/distributed-systems/distributed-cache-coherence|distributed cache coherence]]
+- [[systems/performance/microbenchmarks/false_sharing|false sharing benchmarks]]
+- [[systems/performance/microbenchmarks/store_fwd|store-to-load forwarding benchmarks]]
+- [[systems/distributed-systems/replication-and-consistency/consistency|distributed systems consistency models]]
+- [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|distributed cache coherence]]
 - [[hardware/computer-architecture/caches-virtual-memory|caches, virtual memory, and memory systems]]
 - [[hardware/computer-architecture/interconnects-noc-dma|interconnects, NoCs, DMA, and memory controllers]]

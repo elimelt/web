@@ -287,5 +287,5 @@ compressed extension) raises an instruction-address-misaligned exception on the 
 - [[hardware/computer-architecture/index|A working map of computer architecture]]
 - [[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining, hazards, and branch prediction]]
 - [[hardware/computer-architecture/out-of-order-execution|Out-of-order and superscalar execution]]
-- [[hardware/digital-design/369/system-verilog|SystemVerilog]]
-- [[hardware/digital-design/371/algorithmic-state-machines|Algorithmic state machines]]
+- [[hardware/digital-design/system-verilog|SystemVerilog]]
+- [[hardware/digital-design/algorithmic-state-machines|Algorithmic state machines]]

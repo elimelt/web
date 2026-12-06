@@ -1,7 +1,7 @@
 // Checks the Gale-Shapley stepper against independent references: a brute
 // force over all perfect matchings written here (not the model's), the
 // exhaustive n = 3 census from the note's Python harness
-// (content/algorithms/stable-matching-experiments/results_exhaustive.json),
+// (content/algorithms/foundations/stable-matching-experiments/results_exhaustive.json),
 // and the theorems the note proves, on random instances.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { load } from "./load.mjs";
 
 const m = await load("components/gale-shapley-stepper/model.ts");
 const r = await load("components/gale-shapley-stepper/render.ts");
-const census = JSON.parse(readFileSync(new URL("../../../../content/algorithms/stable-matching-experiments/results_exhaustive.json", import.meta.url), "utf8"));
+const census = JSON.parse(readFileSync(new URL("../../../../content/algorithms/foundations/stable-matching-experiments/results_exhaustive.json", import.meta.url), "utf8"));
 
 function perms(a) {
   if (a.length <= 1) return [a];

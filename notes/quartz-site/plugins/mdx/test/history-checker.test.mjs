@@ -14,7 +14,7 @@ const m = await load("components/history-checker/model.ts");
 const r = await load("components/history-checker/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = JSON.parse(
-  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/consistency-experiments/fixtures.json"), "utf8"),
+  readFileSync(path.join(here, "../../../../content/systems/distributed-systems/replication-and-consistency/consistency-experiments/fixtures.json"), "utf8"),
 );
 
 const toOps = (ops) => ops.map((o, i) => ({ id: `o${i}`, p: o.p, kind: o.kind, v: o.v, call: o.call, ret: o.ret }));

@@ -35,4 +35,4 @@ sources:
 
 ## Related notes
 
-- [[systems/operating-systems/lecture-notes/components|Components of an OS]]
+- [[systems/operating-systems/kernels-and-processes/components|Components of an OS]]

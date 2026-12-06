@@ -2,7 +2,7 @@
 // closed-form service time of one random request (OSTEP's 13.2 ms for the
 // Barracuda), the mean of the seek curve over uniform track pairs, Little's
 // law, and a separate Python implementation of the same disk and policies
-// (content/systems/operating-systems/lecture-notes/io-experiments/disk_sched_ref.py,
+// (content/systems/operating-systems/storage-and-file-systems/io-experiments/disk_sched_ref.py,
 // output saved in disk-queue.fixture.json).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

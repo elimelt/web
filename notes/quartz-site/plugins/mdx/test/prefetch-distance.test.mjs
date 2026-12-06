@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bench = path.join(here, "../../../../content/systems/operating-systems/benchmarks");
+const bench = path.join(here, "../../../../content/systems/performance/microbenchmarks");
 const summary = JSON.parse(readFileSync(path.join(bench, "prefetch_bench-summary.json"), "utf8")).pages;
 const mlp = JSON.parse(readFileSync(path.join(bench, "mlp_bench-summary.json"), "utf8"));
 const m = await load("components/prefetch-distance/model.ts");

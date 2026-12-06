@@ -9,7 +9,7 @@ import { load } from "./load.mjs";
 
 const m = await load("components/set-cover-greedy/model.ts");
 const r = await load("components/set-cover-greedy/render.ts");
-const results = JSON.parse(readFileSync(new URL("../../../../content/algorithms/approximation-experiments/results.json", import.meta.url), "utf8"));
+const results = JSON.parse(readFileSync(new URL("../../../../content/algorithms/optimization/approximation-experiments/results.json", import.meta.url), "utf8"));
 
 function rng(seed) {
   let s = seed >>> 0;

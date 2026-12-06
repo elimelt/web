@@ -8,7 +8,7 @@ tags:
   - latency
   - throughput
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-06
 authors:
   - elimelt
   - claude-opus-5-5
@@ -26,7 +26,7 @@ sources:
     type: paper
 ---
 
-Scheduling is the allocation of a shared resource (a processor, a link, a cluster's machines, an accelerator) among competing jobs, flows or requests over time, according to a policy that determines which work is served next and where. Scheduling is treated here as a topic that spans domains, independently of the operating-systems chapters. The same questions arise for CPUs, routers, clusters, storage services and model-serving systems:
+Scheduling is the allocation of a shared resource (a processor, a link, a cluster's machines, an accelerator) among competing jobs, flows or requests over time, according to a policy that determines which work is served next and where. Scheduling is treated here as a topic that spans domains, and the scheduling chapters of the operating systems textbook are filed in this section with the rest. The same questions arise for CPUs, routers, clusters, storage services and model-serving systems:
 
 - which job or flow is served next
 - which objective the policy optimizes
@@ -41,10 +41,10 @@ The notes are reference material, with derivations and code sketches for the mai
 The suggested order begins with the queueing results, then the single-resource policies, then the multi-resource and domain-specific schedulers.
 
 1. [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
-2. [[systems/operating-systems/v2-concurrency/7-queueing-theory|Queueing Theory]]
-3. [[systems/operating-systems/v2-concurrency/7-uniprocessor-scheduling|Uniprocessor Scheduling]]
-4. [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|Multiprocessor Scheduling]]
-5. [[systems/distributed-systems/load-balancing|Load Balancing]]
+2. [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]
+3. [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor Scheduling]]
+4. [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor Scheduling]]
+5. [[systems/distributed-systems/scaling/load-balancing|Load Balancing]]
 6. [[ml/serving-systems/batching|Batching]]
 7. [[ml/serving-systems/performance-modeling|Performance Modeling]]
 
@@ -54,21 +54,21 @@ The suggested order begins with the queueing results, then the single-resource p
   - [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's Law and bottleneck analysis]]
   - [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queueing models and tail latency]]
   - [[systems/performance/latency-throughput-and-utilization|latency, throughput, and utilization]]
-  - [[systems/distributed-systems/load-balancing|tail latency and queueing under load balancing]]
+  - [[systems/distributed-systems/scaling/load-balancing|tail latency and queueing under load balancing]]
 - Runnable artifacts:
   - [[systems/scheduling/benchmarks/README|scheduling benchmarks and simulators]]
 - CPU scheduling:
   - [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]]
   - [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]
-  - [[systems/operating-systems/v2-concurrency/7-uniprocessor-scheduling|uniprocessor scheduling]]
-  - [[systems/operating-systems/v2-concurrency/7-multiprocessor-scheduling|multiprocessor scheduling]]
-  - [[systems/operating-systems/v2-concurrency/4-concurrency-and-threads|threads and scheduler activations]]
+  - [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]
+  - [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]]
+  - [[systems/operating-systems/concurrency/4-concurrency-and-threads|threads and scheduler activations]]
 - Parallel and locality-aware scheduling:
   - [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]]
   - [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling and locality]]
 - Resource contention and waiting:
-  - [[systems/operating-systems/v2-concurrency/5-synchronizing-access-to-shared-objects|synchronization and scheduler interaction]]
-  - [[systems/research/locality-principle|locality, working sets, and thrashing]]
+  - [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization and scheduler interaction]]
+  - [[systems/research/design-principles/locality-principle|locality, working sets, and thrashing]]
 - Network and packet scheduling:
   - [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing, WFQ, and DRR]]
 - Cluster and datacenter scheduling:
@@ -78,15 +78,15 @@ The suggested order begins with the queueing results, then the single-resource p
 - Model-serving scheduling:
   - [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]]
   - [[ml/serving-systems/batching|batching]]
-  - [[ml/serving-systems/parallelism|parallelism]]
+  - [[ml/training-systems/parallelism|parallelism]]
   - [[ml/serving-systems/performance-modeling|performance modeling]]
   - [[ml/serving-systems/speculative-decoding|speculative decoding]]
-  - [[ml/serving-systems/distributed-training|distributed training of LLMs]]
-  - [[ml/serving-systems/distributed-ml-runtimes|distributed ML runtime architecture]]
+  - [[ml/training-systems/distributed-training|distributed training of LLMs]]
+  - [[ml/training-systems/distributed-ml-runtimes|distributed ML runtime architecture]]
 - Adjacent systems:
   - [[systems/networks/4-transport/TCP|TCP congestion behavior]]
   - [[systems/networks/2-direct-links/multiple-access|scheduled versus random access on links]]
-  - [[systems/distributed-systems/managing-critical-state|leadership and serialized critical work]]
+  - [[systems/distributed-systems/consensus-and-commit/managing-critical-state|leadership and serialized critical work]]
 
 ## Planned Depth
 

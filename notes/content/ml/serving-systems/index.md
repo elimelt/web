@@ -7,7 +7,7 @@ tags:
   - gpu
   - batching
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-06
 authors:
   - elimelt
   - claude-opus-5-5
@@ -25,15 +25,15 @@ sources:
     type: docs
 ---
 
-Model serving systems execute trained models, large language models in particular, on GPU hardware under latency and throughput objectives. Their analysis concerns where execution time and memory are spent and which optimization changes the binding bottleneck. [[ml/serving-systems/gpu-basics|GPU basics]] and [[ml/serving-systems/performance-modeling|performance modeling]] supply the hardware model and the bottleneck analysis on which the later optimization notes rely.
+Model serving systems execute trained models, large language models in particular, on GPU hardware under latency and throughput objectives. Their analysis concerns where execution time and memory are spent and which optimization changes the binding bottleneck. [[ml/gpu-programming/gpu-basics|GPU basics]] and [[ml/serving-systems/performance-modeling|performance modeling]] supply the hardware model and the bottleneck analysis on which the later optimization notes rely.
 
-The remaining notes fall into several groups. [[ml/serving-systems/batching|Batching]], [[ml/serving-systems/parallelism|parallelism]], [[ml/serving-systems/gpu-interconnects|GPU interconnects]], and [[ml/serving-systems/memory-management|memory management]] concern system design. [[ml/serving-systems/optimizing-gpu-kernels|Optimizing GPU kernels]], [[ml/serving-systems/triton|Triton]], and [[ml/serving-systems/how-to-write-a-fast-kernel|how to write a fast kernel]] concern implementation. [[ml/serving-systems/transformers|Transformers]] and [[ml/serving-systems/speculative-decoding|speculative decoding]] relate the systems work to model structure. [[ml/serving-systems/peft-and-preference-optimization|PEFT and preference optimization]] covers adaptation, the fine-tuning and preference tuning of a base model with a small fraction of its parameters trained, and the serving of the resulting adapters.
+The remaining notes fall into several groups. [[ml/serving-systems/batching|Batching]] and [[ml/serving-systems/memory-management|memory management]] concern system design. [[ml/serving-systems/transformers|Transformers]], [[ml/serving-systems/speculative-decoding|speculative decoding]] and [[ml/serving-systems/mixture-of-experts|mixture of experts]] relate the systems work to model structure, and [[ml/serving-systems/quantization|quantization]] and [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]] shrink the model itself. GPU kernels and interconnects are in [[ml/gpu-programming/index|GPU programming]], and parallelism, distributed training and fine-tuning are in [[ml/training-systems/index|training systems]].
 
 ## Entry points
 
-- Foundations: [[ml/serving-systems/gpu-basics|GPU basics]], [[ml/serving-systems/performance-modeling|performance modeling]], [[ml/serving-systems/roofline-reference|roofline reference]]
-- Scheduling and memory: [[ml/serving-systems/batching|batching]], [[ml/serving-systems/memory-management|memory management]], [[ml/serving-systems/parallelism|parallelism]], [[ml/serving-systems/gpu-interconnects|GPU interconnects]]
-- Kernel work: [[ml/serving-systems/optimizing-gpu-kernels|optimizing GPU kernels]], [[ml/serving-systems/triton|Triton]], [[ml/serving-systems/how-to-write-a-fast-kernel|how to write a fast kernel]]
-- Model-specific techniques: [[ml/serving-systems/transformers|transformers]], [[ml/serving-systems/quantization|quantization]], [[ml/serving-systems/speculative-decoding|speculative decoding]], [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]]
-- Fine-tuning and adaptation: [[ml/serving-systems/peft-and-preference-optimization|PEFT and preference optimization]]
-- Distributed training: [[ml/serving-systems/distributed-training|distributed training of LLMs]], [[ml/serving-systems/distributed-ml-runtimes|distributed ML runtime architecture]], [[ml/serving-systems/mixture-of-experts|mixture of experts]]
+- Foundations: [[ml/serving-systems/performance-modeling|performance modeling]], [[ml/serving-systems/roofline-reference|roofline reference]], [[ml/serving-systems/transformers|transformers]]
+- Scheduling and memory: [[ml/serving-systems/batching|batching]], [[ml/serving-systems/memory-management|memory management]], [[ml/serving-systems/inf-llm|InfLLM]]
+- Decoding and model structure: [[ml/serving-systems/speculative-decoding|speculative decoding]], [[ml/serving-systems/mixture-of-experts|mixture of experts]]
+- Model compression: [[ml/serving-systems/quantization|quantization]], [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]]
+- Research notes: [[ml/serving-systems/padded-encoder-decoder|padded encoder-decoder pruning]], [[ml/serving-systems/sparsity-notes|sparse attention reading notes]]
+- Related sections: [[ml/gpu-programming/index|GPU programming]], [[ml/training-systems/index|training systems]], [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]]

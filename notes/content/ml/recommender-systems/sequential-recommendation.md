@@ -141,7 +141,7 @@ In a [[ml/recommender-systems/retrieval-and-ranking|staged retrieval-and-ranking
 - [[ml/recommender-systems/recommender-systems|Recommender Systems]]
 - [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]]
 - [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]]
-- [[systems/research/sparsity-notes|Faster Causal Self Attention]]
+- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
 
 ## Sources
 

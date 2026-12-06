@@ -4,7 +4,7 @@
 // Table scenarios split the same 32-bit space into equal entries instead and
 // look each entry's owner up in a table.
 
-import data from "../../../../../../content/systems/distributed-systems/sharding-experiments/figure-data.json";
+import data from "../../../../../../content/systems/distributed-systems/scaling/sharding-experiments/figure-data.json";
 
 export const DATA = data as {
   requests: number;

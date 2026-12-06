@@ -3,7 +3,7 @@
 // them a chart shows. Nothing here is simulated: every point is a median of
 // real runs, with the fastest and slowest run as its whiskers.
 
-import summaryJson from "../../../../../../content/systems/operating-systems/v2-concurrency/lock_bench-summary.json";
+import summaryJson from "../../../../../../content/systems/operating-systems/concurrency/lock_bench-summary.json";
 
 export type Lock = "racy" | "atomic" | "tas" | "ttas" | "ticket" | "mcs" | "mutex";
 

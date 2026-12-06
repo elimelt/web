@@ -1,5 +1,5 @@
 // etcd 3.6.16 measurements for the quorum timeline, copied from
-// content/systems/distributed-systems/managing-critical-state-experiments/figure-data.json
+// content/systems/distributed-systems/consensus-and-commit/managing-critical-state-experiments/figure-data.json
 // (written by summarize.py there). The figure's test checks that the two agree.
 // Keys are follower RTTs (ms) | stopped followers | operation | member the client used.
 

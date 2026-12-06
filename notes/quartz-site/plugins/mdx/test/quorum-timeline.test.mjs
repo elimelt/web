@@ -14,7 +14,7 @@ const r = await load("components/quorum-timeline/render.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const data = JSON.parse(
   readFileSync(
-    path.join(here, "../../../../content/systems/distributed-systems/managing-critical-state-experiments/figure-data.json"),
+    path.join(here, "../../../../content/systems/distributed-systems/consensus-and-commit/managing-critical-state-experiments/figure-data.json"),
     "utf8",
   ),
 );
