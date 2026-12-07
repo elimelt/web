@@ -17,8 +17,10 @@ export function mount(root: HTMLElement): () => void {
   const prefix = instancePrefix("sx");
   let view = initialView(key);
 
-  // Marker ids are page-global; give this copy its own.
-  const uniq = (html: string): string => html.replace(/sx-head-/g, `${prefix}-head-`);
+  // Marker ids are page-global; give this copy its own. Only the id and its
+  // url() references change, so the sx-head-* classes keep their theme fills.
+  const uniq = (html: string): string =>
+    html.replace(/id="sx-head-/g, `id="${prefix}-head-`).replace(/url\(#sx-head-/g, `url(#${prefix}-head-`);
 
   const draw = () => {
     const { run, k } = view;
