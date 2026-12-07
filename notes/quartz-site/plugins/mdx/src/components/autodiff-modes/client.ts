@@ -4,7 +4,7 @@
 
 import { frameScheduler, lookup } from "../../shared/dom";
 import { endOfPass, startMode, startOutput, stateAt, type Mode, type Output } from "./model";
-import { chain, headline, jacobianPanel, makeView, progress, startSeed, type View } from "./render";
+import { chain, headlineHtml, jacobianPanel, makeView, progress, sizer, startSeed, type View } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.ad");
@@ -13,13 +13,18 @@ export function mount(root: HTMLElement): () => void {
   const select = figure.querySelector<HTMLSelectElement>('select[name="output"]')!;
   let view: View = makeView(startMode(figure.dataset.mode), startOutput(figure.dataset.output), startSeed(figure.dataset.seed));
 
+  let sized = view.run;
   const draw = () => {
     const { run, k } = view;
+    if (run !== sized) {
+      part("sizer").innerHTML = sizer(run);
+      sized = run;
+    }
     const st = stateAt(run, k);
     const active = document.activeElement;
     part("chain").innerHTML = chain(run, st);
     part("jac").innerHTML = jacobianPanel(run, st);
-    part("headline").textContent = headline(run, st);
+    part("headline").innerHTML = headlineHtml(run, st);
     part("progress").textContent = progress(run, st);
     const end = k >= run.steps.length;
     button("step").disabled = end;

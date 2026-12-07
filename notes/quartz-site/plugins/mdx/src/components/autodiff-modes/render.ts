@@ -34,6 +34,26 @@ const SUB = "₁₂₃₄";
 const DOT: Record<NodeId, string> = { x: "ẋ", a: "ȧ", h: "ḣ", z: "ż", L: "L̇" };
 const BAR: Record<NodeId, string> = { x: "x̄", a: "ā", h: "h̄", z: "z̄", L: "L̄" };
 
+/** Precomposed dotted and barred letters, as a letter and a combining mark. */
+const DECOMPOSE: Record<string, string> = { "ẋ": "x\u0307", "ȧ": "a\u0307", "ḣ": "h\u0307", "ż": "z\u0307", "ā": "a\u0304" };
+
+/**
+ * Replaces each dotted or barred letter in escaped HTML with a span that draws
+ * the dot or bar itself. A combining mark after a letter lands beside it in
+ * many fonts (L̇ looks like Ŀ), and precomposed letters exist only for some.
+ * The mark's height follows the letter: above the cap height for capitals and
+ * ascenders, above the x-height otherwise. Screen readers hear "dot" or "bar".
+ */
+export function marks(html: string): string {
+  return html
+    .replace(/[ẋȧḣżā]/g, (c) => DECOMPOSE[c])
+    .replace(/([A-Za-z])([\u0307\u0304])/g, (_, letter: string, mark: string) => {
+      const dot = mark === "\u0307";
+      const tall = /[A-Zbdfhklt]/.test(letter) ? " ad-acc-tall" : "";
+      return `<span class="ad-acc ${dot ? "ad-acc-dot" : "ad-acc-bar"}${tall}">${letter}<span class="ad-sr"> ${dot ? "dot" : "bar"}</span></span>`;
+    });
+}
+
 interface NodeSpec {
   id: NodeId;
   name: string;
@@ -91,7 +111,7 @@ export function chain(run: Run, st: State): string {
       `<div class="ad-node${active ? " ad-active" : ""}" data-node="${spec.id}">` +
         `<div class="ad-head"><span class="ad-name">${esc(name)}</span><span class="ad-space">${spec.space}</span></div>` +
         `<div class="ad-row"><span class="ad-lab">value</span><span class="ad-nums">${cells(value, value.length)}</span></div>` +
-        `<div class="ad-row ad-t"><span class="ad-lab">${tl}</span><span class="ad-nums">${cells(v, value.length)}</span></div>` +
+        `<div class="ad-row ad-t"><span class="ad-lab">${marks(tl)}</span><span class="ad-nums">${cells(v, value.length)}</span></div>` +
         `</div>`,
     );
   });
@@ -136,7 +156,7 @@ export function jacobianPanel(run: Run, st: State): string {
   return (
     `<p class="ad-jtitle">∂${fname}/∂x, ${run.m} × ${N_IN}</p>` +
     `<table class="ad-jac"><thead>${head}</thead><tbody>${rows}</tbody></table>` +
-    lines.join("")
+    marks(lines.join(""))
   );
 }
 
@@ -185,6 +205,17 @@ export function headline(run: Run, st: State): string {
   return text;
 }
 
+/** The step text as HTML, with its dots and bars drawn by marks. */
+export const headlineHtml = (run: Run, st: State): string => marks(esc(headline(run, st)));
+
+/**
+ * Every step text of a run, stacked invisibly in the box's one grid cell, so
+ * the box is as tall as the run's longest text and does not jump as it steps.
+ */
+export function sizer(run: Run): string {
+  return Array.from({ length: run.steps.length + 1 }, (_, k) => `<p>${headlineHtml(run, stateAt(run, k))}</p>`).join("");
+}
+
 export function progress(run: Run, st: State): string {
   if (st.k === run.steps.length) return `Done: ${run.passes} pass${run.passes === 1 ? "" : "es"}, ${run.steps.length} steps`;
   const per = run.steps.length / run.passes;
@@ -227,7 +258,7 @@ export function render(props: Props): string {
     `</select></label>`,
     `</div>`,
     `<div class="ad-bar"><button type="button" name="step" class="ad-primary" disabled>Step</button><button type="button" name="pass" disabled>Finish pass</button><button type="button" name="reset" disabled>Reset</button><button type="button" name="seed" disabled>New weights</button><span class="ad-progress" data-part="progress">${esc(progress(view.run, st))}</span></div>`,
-    `<p class="ad-headline" data-part="headline" aria-live="polite">${esc(headline(view.run, st))}</p>`,
+    `<div class="ad-headline"><p data-part="headline" aria-live="polite">${headlineHtml(view.run, st)}</p><div class="ad-sizer" data-part="sizer" aria-hidden="true">${sizer(view.run)}</div></div>`,
     `<div class="ad-body">`,
     `<div class="ad-chain" data-part="chain">${chain(view.run, st)}</div>`,
     `<div class="ad-side" data-part="jac">${jacobianPanel(view.run, st)}</div>`,

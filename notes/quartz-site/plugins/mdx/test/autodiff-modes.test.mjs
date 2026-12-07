@@ -181,3 +181,22 @@ test("render: disabled controls, no ids, every state's text is complete", () => 
   assert.equal(r.render({ mode: "bogus", output: 7 }), r.render({}));
   assert.equal(r.sci(3.14e-11), "3.1 × 10⁻¹¹");
 });
+
+test("dotted and barred letters are drawn as spans, never left to combining marks", () => {
+  assert.equal(r.marks("L̇ = x"), '<span class="ad-acc ad-acc-dot ad-acc-tall">L<span class="ad-sr"> dot</span></span> = x');
+  assert.equal(r.marks("ā"), '<span class="ad-acc ad-acc-bar">a<span class="ad-sr"> bar</span></span>');
+  for (const mode of MODES) {
+    for (const output of OUTPUTS) {
+      const html = r.render({ mode, output });
+      assert.doesNotMatch(html, /[̇̄ẋȧḣżā]/, `${mode}/${output}`);
+      const view = r.makeView(mode, output, 1);
+      for (let k = 0; k <= view.run.steps.length; k++) {
+        const st = m.stateAt(view.run, k);
+        const text = r.headlineHtml(view.run, st) + r.chain(view.run, st) + r.jacobianPanel(view.run, st);
+        assert.doesNotMatch(text, /[̇̄ẋȧḣżā]/, `${mode}/${output} k=${k}`);
+      }
+      // The sizer holds every step's text, so the box fits the longest one.
+      assert.equal((r.sizer(view.run).match(/<p>/g) ?? []).length, view.run.steps.length + 1);
+    }
+  }
+});
