@@ -21,7 +21,7 @@ The graph traversals assume [[algorithms/graphs/graphs-intro|graph fundamentals]
 
 ## Sections
 
-- [[algorithms/foundations/index|Foundations]]: induction, asymptotic notation, and stable matching
+- [[algorithms/foundations/index|Foundations]]: induction, asymptotic notation, stable matching, and hash tables
 - [[algorithms/graphs/index|Graphs]]: graph and tree basics, BFS, DFS, connectivity, bipartite graphs, DAGs, and network flow
 - [[algorithms/design-techniques/index|Design techniques]]: greedy algorithms, divide and conquer, and dynamic programming
 - [[algorithms/optimization/index|Optimization and approximation]]: linear programming and approximation algorithms
