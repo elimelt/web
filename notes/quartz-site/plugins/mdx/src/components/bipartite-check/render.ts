@@ -1,7 +1,7 @@
 // Markup for the bipartite-check figure. Two presets share the frame and the
 // step controls: "colour" replays the BFS two-coloring with its odd-cycle
 // certificate, "matching" replays Hopcroft-Karp phase by phase and ends on the
-// Kőnig cover. The build renders the finished run; the client redraws the
+// Kőnig cover. The build renders step 0 of the run; the client redraws the
 // same parts with these functions as the reader steps.
 
 import { esc } from "../../shared/format";
@@ -59,7 +59,6 @@ export function initialState(preset: unknown): State {
     step: 0,
     seed: 0,
   };
-  s.step = total(s);
   return s;
 }
 
@@ -301,7 +300,7 @@ export function matchNarration(state: State): string {
   const cov = [...ev.coverL.map((x) => g.left[x]), ...ev.coverR.map((y) => g.right[y])];
   const size = s.mateL.filter((y) => y >= 0).length;
   return esc(
-    `Phase ${ev.phase}: the search reaches no free vertex of Y, so no augmenting path exists and M is maximum (Berge). Let Z be the shaded vertices it reached. (X \\ Z) ∪ (Y ∩ Z) = {${cov.join(", ")}} covers every edge and has ${cov.length} vertices, equal to |M| = ${size} (Kőnig).`,
+    `Phase ${ev.phase}: the search reaches no free vertex of Y, so no augmenting path exists and M is maximum (Berge). Let Z be the vertices it reached, filled orange. (X \\ Z) ∪ (Y ∩ Z) = {${cov.join(", ")}} covers every edge and has ${cov.length} vertices, equal to |M| = ${size} (Kőnig).`,
   );
 }
 
@@ -328,13 +327,13 @@ export function render(props: Props = {}): string {
   const colourKind = state.preset === "colour";
   const legend = colourKind
     ? `<span><i class="bpc-sw bpc-side0"></i>even layer</span><span><i class="bpc-sw bpc-side1"></i>odd layer</span><span><i class="bpc-sw bpc-none"></i>not yet reached</span><span><i class="bpc-key bpc-key-tree"></i>BFS tree edge</span><span><i class="bpc-key bpc-key-clash"></i>same-layer edge</span>`
-    : `<span><i class="bpc-key bpc-key-matched"></i>matched edge</span><span><i class="bpc-key bpc-key-path"></i>augmenting path</span><span><i class="bpc-sw bpc-sw-z"></i>reached by the last search (Z)</span><span><i class="bpc-sw bpc-sw-cover"></i>Kőnig cover</span>`;
+    : `<span><i class="bpc-key bpc-key-matched"></i>matched edge</span><span><i class="bpc-key bpc-key-path"></i>augmenting path</span><span><i class="bpc-sw bpc-sw-m"></i>matched vertex</span><span><i class="bpc-sw bpc-sw-z"></i>reached by the last search (Z)</span><span><i class="bpc-sw bpc-sw-cover"></i>Kőnig cover</span>`;
   const chord = colourKind
     ? `<button type="button" name="chord" aria-pressed="true" disabled>Edge h – i</button>`
     : "";
   const caption = colourKind
     ? "Breadth-first two-coloring computed in the browser. Columns are BFS layers; each step dequeues one vertex and colors its new neighbors. An edge inside one column ends the run and the cycle it closes is highlighted. Edge h – i toggles the one edge that makes the preset graph non-bipartite; Random graph draws a connected graph on nine vertices that may or may not be bipartite."
-    : "Hopcroft-Karp computed in the browser, one phase and one augmenting path per step. During a breadth-first step, numbers give each vertex's distance from the free vertices of X and the edges of the layered graph are drawn darker. The last step shows the Kőnig cover read off the final search. Random graph draws a bipartite graph with seven vertices on each side.";
+    : "Hopcroft-Karp computed in the browser, one phase and one augmenting path per step. During a breadth-first step, numbers give each vertex's distance from the free vertices of X and the edges of the layered graph are drawn darker. The last step fills the set Z reached by the final search and rings the Kőnig cover read off it. Random graph draws a bipartite graph with seven vertices on each side.";
   return `<figure class="bpc" data-preset="${state.preset}" aria-label="${colourKind ? "Breadth-first two-coloring stepper" : "Hopcroft-Karp matching stepper"}">
 <div class="bpc-graph-wrap" data-part="graph">${graphSvg(state)}</div>
 <div class="bpc-status" data-part="status">${statusHtml(state)}</div>

@@ -70,7 +70,7 @@ export function mount(root: HTMLElement): () => void {
         state.chord = true;
         state.graph = COLOUR_GRAPH;
         state.bgraph = MATCH_GRAPH;
-        reload(true);
+        reload(false);
         break;
       default:
         return;

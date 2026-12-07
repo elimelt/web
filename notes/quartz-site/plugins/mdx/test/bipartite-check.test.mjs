@@ -144,6 +144,13 @@ test("render is a complete, disabled figure", () => {
     assert.ok((html.match(/disabled/g) ?? []).length >= 6);
     assert.ok(!html.includes("undefined") && !html.includes("NaN"));
   }
-  assert.match(r.render({ preset: "colour" }), /odd cycle h – e – b – a – c – f – i – h of length 7/);
-  assert.match(r.render({ preset: "matching" }), /Kőnig/);
+  // Both steppers open on step 0; the last step carries the certificate.
+  for (const preset of ["colour", "matching"]) assert.equal(r.initialState(preset).step, 0);
+  const atEnd = (preset) => {
+    const s = r.initialState(preset);
+    return r.narration({ ...s, step: r.total(s) });
+  };
+  assert.match(atEnd("colour"), /odd cycle h – e – b – a – c – f – i – h of length 7/);
+  assert.match(atEnd("matching"), /Let Z be the vertices it reached, filled orange\..*Kőnig/);
+  assert.match(r.render({ preset: "matching" }), /matched vertex/);
 });
