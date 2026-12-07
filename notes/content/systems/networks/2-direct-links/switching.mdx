@@ -1,0 +1,227 @@
+---
+title: Switched Ethernet
+aliases:
+  - networks/2-direct-links/switching
+category: Networks
+tags:
+  - ethernet
+  - switching
+  - mac-address
+  - forwarding-table
+  - mac-learning
+  - broadcast-storm
+  - spanning-tree
+  - stp
+  - rstp
+  - linux-bridge
+  - sdn
+date: 2024-02-07
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: How L2 switches learn MAC addresses and flood unknown frames, why a loop turns one broadcast into a storm, and how the 802.1D spanning tree protocol elects a root and blocks ports, with convergence, failure and storm measurements on Linux bridges; also RSTP, switch hardware and SDN.
+sources:
+  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Switched Ethernet"
+    url: https://book.systemsapproach.org/internetworking/ethernet.html
+    type: textbook
+  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Implementation"
+    url: https://book.systemsapproach.org/internetworking/impl.html
+    type: textbook
+  - title: "Perlman (1985), An Algorithm for Distributed Computation of a Spanning Tree in an Extended LAN"
+    url: https://doi.org/10.1145/318951.319004
+    type: paper
+  - title: "RFC 4188: Definitions of Managed Objects for Bridges"
+    url: https://datatracker.ietf.org/doc/html/rfc4188
+    type: rfc
+  - title: "RFC 4318: Definitions of Managed Objects for Bridges with Rapid Spanning Tree Protocol"
+    url: https://datatracker.ietf.org/doc/html/rfc4318
+    type: rfc
+  - title: "Linux 6.18 bridge spanning tree (net/bridge/br_stp.c)"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c
+    type: source-code
+  - title: "Cisco, Understand Rapid Spanning Tree Protocol (802.1w)"
+    url: https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html
+    type: documentation
+  - title: "McKeown et al. (2008), OpenFlow: Enabling Innovation in Campus Networks"
+    url: https://doi.org/10.1145/1355734.1355746
+    type: paper
+---
+
+An Ethernet switch, which IEEE 802.1D calls a MAC bridge, is a link-layer (L2) device that forwards each frame from the port on which it arrives to the port associated with the frame's destination MAC address, and learns those associations from the source addresses of the frames it receives. A LAN of several switches stays free of loops by running a spanning tree protocol, which blocks enough ports that exactly one active path joins any two switches.
+
+Modern Ethernet is switched. Each host has a full-duplex link to a switch, in place of a shared cable on which hosts arbitrate access with [[systems/networks/2-direct-links/multiple-access|CSMA/CD]], so frames do not collide. A switch reads only the [[systems/networks/2-direct-links/framing|frame]] header and needs no configuration.
+
+## Learning switches
+
+A **learning switch** builds its forwarding table from traffic. When a frame arrives, the switch records the source MAC address and the arrival port. It then looks up the destination address. If the table names a port, the frame goes out that port only, or is dropped if that port is the one it arrived on. If the destination is not in the table, the switch **floods** the frame out every port except the arrival port. Broadcast frames, such as an [[systems/networks/3-network/ARP|ARP]] request, are always flooded. In a loop-free topology flooding always delivers the frame, so the table is only an optimization.
+
+For example, a switch with an empty table has hosts A, B and C on ports 1, 2 and 3. A sends a frame to B: the switch records A on port 1, finds no entry for B, and floods the frame to ports 2 and 3. B replies: the switch records B on port 2 and sends the reply out port 1 only. Later frames between A and B never reach C. A Linux bridge did exactly this in all eight runs (method in the callout at the end).
+
+The figure runs the same procedure on four switches whose spanning tree is already in place, so S2–S3 and S2–S4 carry no frames.
+
+<SwitchedLan />
+
+Entries older than the **ageing time** are removed, so a host that moves is relearned at its new port; until then, frames for it go to the old one. IEEE 802.1D-1998 recommends 300 s ([RFC 4188](https://datatracker.ietf.org/doc/html/rfc4188)), the Linux default. A Linux bridge stopped listing its entries 300.01 to 300.10 s after the host's last frame, but kept forwarding with them until 308.2 to 308.7 s (three runs). Its forwarding path does not check an entry's age ([`br_input.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_input.c)), and the timer of the garbage collector that deletes it may fire a 300 s timeout up to 16 s late at a 250 Hz tick ([`timer.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/time/timer.c)). A full table drops new entries, which is safe because unknown destinations are flooded. The following code is adapted from [Peterson and Davie](https://book.systemsapproach.org/internetworking/ethernet.html), who expire entries after 120 s.
+
+```c
+#define BRIDGE_TAB_SIZE   1024  /* max size of bridging table */
+#define MAX_TTL           120   /* time (in seconds) before an entry is flushed */
+
+typedef struct {
+    MacAddr     destination;    /* MAC address of a node */
+    int         ifnumber;       /* interface to reach it */
+    u_short     TTL;            /* time to live */
+    Binding     binding;        /* binding in the Map */
+} BridgeEntry;
+
+int     numEntries = 0;
+Map     bridgeMap = mapCreate(BRIDGE_TAB_SIZE, sizeof(BridgeEntry));
+
+void
+updateTable (MacAddr src, int inif)
+{
+    BridgeEntry       *b;
+
+    if (mapResolve(bridgeMap, &src, (void **)&b) == FALSE )
+    {
+        /* this address is not in the table, so try to add it */
+        if (numEntries < BRIDGE_TAB_SIZE)
+        {
+            b = NEW(BridgeEntry);
+            b->binding = mapBind( bridgeMap, &src, b);
+            /* use source address of packet as dest. address in table */
+            b->destination = src;
+            numEntries++;
+        }
+        else
+        {
+            /* can't fit this address in the table now, so give up */
+            return;
+        }
+    }
+    /* reset TTL and use most recent input interface */
+    b->TTL = MAX_TTL;
+    b->ifnumber = inif;
+}
+```
+
+## Loops and broadcast storms
+
+An Ethernet frame carries no hop count, unlike an IP packet's [[systems/networks/3-network/internetworking|TTL]], so a flooded frame circulates around a loop until a link is removed. A switch with three or more looped ports turns each copy into two or more. Learning fails too: the sender's address arrives on different ports as copies come round, and its table entry moves with each one.
+
+On Linux bridges with the spanning tree off, one broadcast frame sufficed. In a triangle of three bridges two copies circulated, one each way, and in one second every host received 0.41 to 1.00 million copies (five runs), a rate set by one CPU core's forwarding speed. In the four-switch LAN of the figure, where S2 and S3 each have three looped links, the copies multiplied until the kernel's per-CPU input queue (1,000 frames) overflowed, dropping 0.92 to 1.10 million frames per second while each host still received 0.19 to 0.42 million. The entry for the sender at S1 alternated between two ports.
+
+Below, the figure's LAN has the spanning tree off after one broadcast from A.
+
+<SwitchedLan preset="storm" />
+
+## Spanning tree protocol
+
+The switches therefore agree on a spanning tree of the topology and forward data frames only along it. The distributed algorithm is due to [Radia Perlman](https://doi.org/10.1145/318951.319004) and is the basis of the IEEE 802.1D Spanning Tree Protocol (STP).
+
+Every switch has a **bridge ID**, a two-octet priority followed by its MAC address, so an administrator chooses the root by setting priorities ([RFC 4188](https://datatracker.ietf.org/doc/html/rfc4188)). Every port has a **path cost**, inversely related to link speed; Linux assigns 19 to 100 Mb/s and 5 to 1 Gb/s ([`br_if.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_if.c)). Switches exchange **configuration BPDUs** (bridge protocol data units) carrying the root ID the sender believes in, the sender's path cost to it, the sender's bridge ID and port ID, and timer values.
+
+Initially every switch claims to be the root. On each port a switch keeps the best BPDU heard there, comparing root ID, root path cost, sender bridge ID and sender port ID in that order, lowest first. A switch that hears of a lower root ID stops claiming the root, and its port with the lowest cost to that root (received cost plus port cost) becomes its **root port**. On each other port it is **designated** if its own BPDU beats the one heard there. Data frames use only root and designated ports; the rest are **blocked**, though they still receive BPDUs. Only the root originates BPDUs; each other switch sends its own on its designated ports when one arrives on its root port ([`br_stp.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c)).
+
+In the figure's LAN, S1 has the lowest ID and becomes the root. S4 reaches it at cost 8 through S3 rather than 23 over the 100 Mb/s link to S2. On S2–S3 both ends offer cost 4, so the lower ID makes S2 designated and S3 blocks; on S2–S4, S2 offers 4 against S4's 8, so S4 blocks. Frames from A to B cross four switches although S4–S2 is a direct link.
+
+The per-switch logic, with distance counted in hops as in Perlman's description and the timers omitted:
+
+```c
+// Pseudocode for one switch in the distributed spanning tree algorithm
+
+#define NPORTS 8
+
+struct config {
+    int root;                  // ID of the switch the sender believes is the root
+    int distance;              // sender's distance (in hops) to that root
+    int sender;                // ID of the sender
+};
+
+int my_id;
+struct config mine;            // what this switch advertises; initially {my_id, 0, my_id}
+struct config heard[NPORTS];   // best message heard on each port; initially worse than any
+int root_port = -1;            // -1 while this switch believes it is the root
+
+// lower root, then lower distance, then lower sender
+int
+better(struct config *a, struct config *b)
+{
+    if (a->root != b->root)         return a->root < b->root;
+    if (a->distance != b->distance) return a->distance < b->distance;
+    return a->sender < b->sender;
+}
+
+void
+receive(struct config *m, int port)
+{
+    if (better(m, &heard[port]))
+        heard[port] = *m;
+
+    root_port = -1;
+    for (int p = 0; p < NPORTS; p++)
+        if (heard[p].root < my_id && (root_port < 0 || better(&heard[p], &heard[root_port])))
+            root_port = p;
+
+    if (root_port >= 0)        // relay the root's message one hop farther
+        mine = (struct config){ heard[root_port].root, heard[root_port].distance + 1, my_id };
+}
+
+// send mine, and forward data frames, on this port?
+int
+designated(int port)
+{
+    return port != root_port && better(&mine, &heard[port]);
+}
+```
+
+### Timers and port states
+
+A newly chosen port spends one **forward delay** (15 s) *listening*, exchanging BPDUs while the tree settles, and another *learning*, filling its table, before it forwards, so that a port a later BPDU would block never forwards meanwhile. Stored BPDU information expires after **max age** (20 s) without a refresh, and the root sends a BPDU every **hello time** (2 s); these are Linux's defaults ([`br_device.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_device.c)).
+
+A port accepts a BPDU only if it is better than the stored information or equal to it; a worse one, even from the same neighbor, is ignored until the stored information reaches max age (`br_supersedes_port_info`). This rule sets how long a failure lasts. Linux bridges in the figure's LAN, three runs per link:
+
+| Event | What the switches do | Longest outage between hosts |
+| --- | --- | --- |
+| Power-on | every port listens 15 s, learns 15 s | first frame after 30.1–30.4 s (15 runs) |
+| S1–S3 or S3–S4 fails | the switch that lost its root port promotes a blocked port that already holds the root's BPDU | 30.3–30.5 s (6 runs) |
+| S1–S2 fails | S2 claims to be root; S3 and S4 ignore the worse claim until S2's last BPDU expires, 18.1–20.9 s later | 48.5–51.3 s (3 runs) |
+| S2–S3 or S2–S4 fails | a blocked link; nothing changes | no probe lost (6 runs) |
+
+The figure simulates Linux's state machine and fails a link at t = 41 s; after each failure its port changes match the kernel's in order and to within 2.5 s.
+
+<SwitchedLan preset="stp" fail="S1-S2" />
+
+When a port starts or stops forwarding, its switch sends a **topology change notification** toward the root, which sets a flag in its BPDUs for max age plus forward delay; the root held it 35.1 to 36.9 s in the experiment. While it is set, Linux ages table entries after 15 s instead of 300 s, so entries along the old tree are replaced (`hold_time` in [`br_fdb.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_fdb.c)).
+
+### Rapid spanning tree
+
+The Rapid Spanning Tree Protocol (IEEE 802.1w, clause 17 of 802.1D-2004; [RFC 4318](https://datatracker.ietf.org/doc/html/rfc4318)) removes most of these waits. Every switch sends BPDUs each hello time, and information can be aged out after three missed hellos. Blocked ports are kept as *alternates* ready to take over; a designated port starts forwarding after a proposal and agreement handshake with its neighbor; and an **edge port**, configured as leading to a host, forwards at once until it receives a BPDU. [Cisco](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html) gives convergence "sometimes in the order of a few hundred milliseconds". The Linux kernel implements the 1998 protocol; RSTP runs in user space, for example in [mstpd](https://github.com/mstpd/mstpd).
+
+## Implementation
+
+A software switch such as the Linux bridge is limited by memory bandwidth, because every packet passes into and out of main memory, and with minimum-sized packets by per-packet processing, in which the table lookup is typically the most expensive step ([Peterson and Davie](https://book.systemsapproach.org/internetworking/impl.html)). Spanning tree runs outside that path, in the **control plane**; per-packet forwarding is the **data plane**. Bare-metal switches built on network processing units (NPUs), which combine SRAM, TCAM and a multi-stage pipeline, forward terabits per second. When ports belong to such a chip, Linux passes each spanning tree port state to its driver (`br_set_state`).
+
+**Software defined networking** (SDN) moves the control plane off the switches: [[systems/networks/3-network/routing|routing]] and other control programs run on servers and install forwarding rules through a standard interface, originally [OpenFlow](https://doi.org/10.1145/1355734.1355746).
+
+> [!note]- How this was measured
+> **Setup.** Each run builds the LAN from Linux bridges and veth pairs inside a fresh network and mount namespace (`unshare -nm`, with sysfs remounted), so the host's interfaces are never visible. The `ip` tool is not installed; the harness uses [pyroute2](https://pypi.org/project/pyroute2/) 0.9.7 over netlink and reads port states, topology-change flags and the forwarding database from sysfs. Bridge priorities 4096 to 16384 set the IDs of S1 to S4; path costs are 4, and 19 on S2–S4. Hosts are plain veth ends that send and receive raw frames (ethertype 0x88B5).
+>
+> **Spanning tree.** Kernel STP with default timers. The script samples every port's state every 10 ms while each pair of hosts exchanges a probe every 100 ms, fails one link 40 to 42 s after power-on (a random phase against the hello timer) by setting one veth end down, and samples for 65 s more. Three runs for each of the five links. An outage is the longest gap between probes received by a host pair, so it is resolved to about 0.1 s.
+>
+> **Storm.** STP off, one broadcast frame from A, receive counters sampled every 10 ms for 1 s, then every inter-switch link set down. Sending and softirq forwarding ran on one dedicated core. Five runs per topology.
+>
+> **Ageing.** One bridge with three hosts, STP off; the database was polled every 100 ms. Three runs at the default ageing time, five at 10 s.
+>
+> **Machine and code.** A shared 4-vCPU Intel Xeon VM (2.3 GHz, KVM), Linux 6.18.44, Python 3.13. Harness and results: [`switching-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/switching-experiments) ([`stp_runs.py`](switching-experiments/stp_runs.py), [`storm.py`](switching-experiments/storm.py), [`learning.py`](switching-experiments/learning.py), summary in [`summary.json`](switching-experiments/summary.json), commands in [`run.sh`](switching-experiments/run.sh)). The figure's model is checked event by event against a separate Python model ([`stp_ref.py`](switching-experiments/stp_ref.py)) on 96 LANs, and against the kernel runs above.
+
+## Related notes
+
+- [[systems/networks/2-direct-links/multiple-access|multiple access]]
+- [[systems/networks/2-direct-links/framing|framing]] and [[systems/networks/2-direct-links/errors|error detection]]
+- [[systems/networks/2-direct-links/wireless|wireless]], where an access point bridges radio and wired LAN
+- [[systems/networks/0-foundation/2-physical-layer#Cut-through routing|cut-through switching]]
+- [[systems/networks/3-network/ARP|ARP]] and [[systems/networks/3-network/internetworking|internetworking]]
+- [[systems/networks/3-network/routing|routing]], path selection at layer 3
