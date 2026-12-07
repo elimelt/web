@@ -381,7 +381,7 @@ function analysisStep(s: Rcv) {
     s.redoLSN = recs.length ? Math.min(...recs) : 0;
     s.mark = { wrote, outcome: "table" };
     s.note =
-      `End of the log. ${wrote.length ? `End records for committed ${plural(wrote.length, "transaction")} (LSN ${wrote.join(", ")}). ` : ""}` +
+      `End of the log. ${wrote.length ? `Wrote end records for the ${plural(wrote.length, "committed transaction")} still in the table (LSN ${wrote.join(", ")}). ` : ""}` +
       `Losers: ${ls.length ? ls.join(", ") : "none"}. ` +
       (s.redoLSN ? `Redo starts at the smallest recLSN in the dirty page table, LSN ${s.redoLSN}.` : "The dirty page table is empty, so there is nothing to redo.");
     if (s.redoLSN) {
