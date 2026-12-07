@@ -1,0 +1,193 @@
+---
+title: "Hash Tables: Chaining, Open Addressing, and SIMD Probing"
+category: Algorithms
+tags:
+  - hash tables
+  - hashing
+  - linear probing
+  - robin hood hashing
+  - open addressing
+  - data structures
+  - simd
+date: 2026-12-06
+updated: 2026-12-06
+authors:
+  - elimelt
+status: draft
+description: Separate chaining, linear probing, double hashing, tombstone and backward-shift deletion, Robin Hood and cuckoo hashing, and the SwissTable and F14 group-probing layouts, with probe counts checked against Knuth's formulas and lookup times measured in C against std::unordered_map.
+sources:
+  - title: Knuth (1998), The Art of Computer Programming, vol. 3, section 6.4, Hashing
+    url: https://www-cs-faculty.stanford.edu/~knuth/taocp.html
+    type: book
+  - title: Cormen, Leiserson, Rivest and Stein (2009), Introduction to Algorithms, 3rd ed., chapter 11
+    url: https://mitpress.mit.edu/9780262033848/introduction-to-algorithms/
+    type: book
+  - title: Celis (1986), Robin Hood hashing, PhD thesis, University of Waterloo (CS-86-14); Celis, Larson and Munro (1985), FOCS
+    url: https://xlinux.nist.gov/dads/HTML/robinHoodHashing.html
+    type: paper
+  - title: Pagh and Rodler (2004), Cuckoo hashing
+    url: https://doi.org/10.1016/j.jalgor.2003.12.002
+    type: paper
+  - title: Bender, Kuszmaul and Kuszmaul (2021), Linear probing revisited, tombstones mark the demise of primary clustering
+    url: https://arxiv.org/abs/2107.01250
+    type: paper
+  - title: Farach-Colton, Krapivin and Kuszmaul (2025), Optimal bounds for open addressing without reordering
+    url: https://arxiv.org/abs/2501.02305
+    type: paper
+  - title: Lueker and Molodowitch (1993), More analysis of double hashing
+    url: https://doi.org/10.1007/BF01202791
+    type: paper
+  - title: Abseil, Swiss Tables design notes
+    url: https://github.com/abseil/abseil.github.io/blob/master/about/design/swisstables.md
+    type: docs
+  - title: Abseil, raw_hash_set.h and raw_hash_set.cc
+    url: https://github.com/abseil/abseil-cpp/blob/master/absl/container/internal/raw_hash_set.h
+    type: code
+  - title: Kulukundis (2017), Designing a fast, efficient, cache-friendly hash table, step by step, CppCon
+    url: https://www.youtube.com/watch?v=ncHmEUmJZf4
+    type: talk
+  - title: Meta, folly F14 hash table design (F14.md)
+    url: https://github.com/facebook/folly/blob/main/folly/container/F14.md
+    type: docs
+  - title: Pagh, Pagh and Ružić (2009), Linear probing with constant independence
+    url: https://doi.org/10.1137/070702278
+    type: paper
+  - title: Appleby, SMHasher and MurmurHash3
+    url: https://github.com/aappleby/smhasher
+    type: code
+---
+
+A *dictionary* maintains a set $S$ of $n$ keys from a universe $U$, each with an associated value, under the operations insert, delete and lookup. A hash table implements it with an array of $m$ cells and a hash function $h: U \to \{0, \dots, m - 1\}$; key $x$ is stored at or near cell $h(x)$, its *home*. The ratio $\alpha = n/m$ is the *load factor*. Two keys with the same home *collide*, and a hash table is defined by how it resolves collisions: *separate chaining* keeps a list per cell, and *open addressing* stores every key in the array itself, at the first free cell of a key-dependent *probe sequence* $h_0(x), h_1(x), \dots$.
+
+The cost of an operation is the number of cells or list nodes it inspects, its *probes*. The analyses below assume *simple uniform hashing*: each key's home is uniform and independent of the others'. Which hash families supply enough independence is covered in [[algorithms/probabilistic/hashing-for-sketches|hashing for sketches]]; for linear probing, 5-independence suffices for constant expected time ([Pagh, Pagh and Ružić 2009](https://doi.org/10.1137/070702278)). All experiments here hash 64-bit keys with MurmurHash3's finalizer `fmix64` ([Appleby](https://github.com/aappleby/smhasher)) applied to `key ^ seed`.
+
+## Separate chaining
+
+Each of the $m$ cells, or *buckets*, heads a linked list of the keys that hash to it. Under simple uniform hashing the expected list length is $\alpha$, so an unsuccessful search compares $\alpha$ keys on average, plus the access to the bucket. A successful search for a random stored key compares, on average, the key itself and the keys inserted into its list after it, $1 + \alpha/2 - \alpha/(2n)$ ([CLRS, §11.2](https://mitpress.mit.edu/9780262033848/introduction-to-algorithms/)). Both are $\Theta(1 + \alpha)$, so chaining works for $\alpha > 1$. With $2^{20}$ buckets at $\alpha = 0.9$ the measured means were 1.450 and 0.900 comparisons, and the longest list held 8 keys in each of 5 seeds.
+
+Each comparison after the bucket is a dependent load from an unrelated address. `std::unordered_map` in libstdc++ is a chained table with one heap node per element.
+
+## Open addressing
+
+With open addressing the probe sequence of key $x$ is a permutation of the cells. Insertion places $x$ in the first empty cell of the sequence, and a lookup follows it until it finds $x$ or an empty cell. The load factor cannot exceed 1.
+
+### Linear probing
+
+Linear probing uses $h_i(x) = (h(x) + i) \bmod m$. The probes of one search are consecutive cells, usually in one or two cache lines. Knuth's analysis gives the expected number of probes, for large $m$, as
+
+$$
+\begin{aligned}
+C_n &\approx \tfrac12\Bigl(1 + \frac{1}{1 - \alpha}\Bigr) && \text{(successful)}, \\
+C'_n &\approx \tfrac12\Bigl(1 + \frac{1}{(1 - \alpha)^2}\Bigr) && \text{(unsuccessful)},
+\end{aligned}
+$$
+
+([TAOCP vol. 3, §6.4](https://www-cs-faculty.stanford.edu/~knuth/taocp.html)), where a probe is one cell inspected, including the empty cell that ends an unsuccessful search. At $\alpha = 0.9$ these are 5.5 and 50.5.
+
+The quadratic term is *primary clustering*. A maximal run of $L$ occupied cells, a *cluster*, receives every new key whose home lies in it or in the empty cell before it, so it grows with probability $(L + 1)/m$ per insertion, and two clusters merge when the cell between them fills. An unsuccessful search that starts in a cluster walks to its end.
+
+<ProbeLab scheme="linear" n={24} />
+
+Filling a $2^{20}$-slot table with random keys reproduces the formulas. Unsuccessful costs are exact averages over all $m$ home cells; the longest hit is the range over 5 seeds.
+
+| $\alpha$ | Hit: Knuth / measured | Miss: Knuth / measured | Longest hit |
+| ---: | ---: | ---: | ---: |
+| 0.50 | 1.50 / 1.501 | 2.50 / 2.502 | 32–39 |
+| 0.75 | 2.50 / 2.496 | 8.50 / 8.463 | 135–184 |
+| 0.90 | 5.50 / 5.486 | 50.5 / 50.15 | 785–1,111 |
+| 0.95 | 10.5 / 10.44 | 200.5 / 196.6 | 2,584–4,179 |
+
+The means agree with the formulas to within 2%; across seeds the measured miss cost ranged from 49.3 to 51.3 at $\alpha = 0.9$ and from 192.7 to 201.4 at 0.95. The maxima are far larger: at $\alpha = 0.9$ the longest successful search inspected 785 to 1,111 cells, 140 to 200 times the mean.
+
+Linear probing is also the scheme most sensitive to a weak hash function. With the identity function, $h(x) = x \bmod 2^{16}$, a $2^{16}$-slot table of page-aligned addresses (multiples of 4096) uses only 16 distinct homes; at $\alpha = 0.5$ a successful search took 1,024.5 probes on average. Keys that arrive in runs of 256 consecutive integers at random bases produced clusters that cost 300 probes per unsuccessful search at $\alpha = 0.5$ (216 to 423 over 3 seeds). With `fmix64` both key sets gave 1.50 and 2.50, the random-key values.
+
+### Quadratic probing and double hashing
+
+*Quadratic probing* uses $h_i(x) = h(x) + c_1 i + c_2 i^2 \bmod m$; with $c_1 = c_2 = 1/2$ and $m$ a power of two the offsets $i(i+1)/2$ visit every cell. Keys with the same home still share a whole sequence (*secondary clustering*). *Double hashing* uses $h_i(x) = h(x) + i \cdot g(x) \bmod m$ with a second hash $g(x)$ coprime to $m$, so keys with the same home usually diverge after one probe. Its cost approaches that of *uniform hashing*, in which each probe sequence is an independent random permutation and the expected probes are $\frac{1}{\alpha}\ln\frac{1}{1-\alpha}$ (successful) and $\frac{1}{1-\alpha}$ (unsuccessful); [Lueker and Molodowitch (1993)](https://doi.org/10.1007/BF01202791) proved the asymptotic equivalence for random hash functions. At $\alpha = 0.9$ the $2^{20}$-slot tables measured 2.559 and 10.01 probes for double hashing (uniform hashing: 2.558 and 10.0) and 2.873 and 12.12 for triangular quadratic probing, against 5.49 and 50.1 for linear probing. Each jump, however, is a likely cache miss.
+
+## Deletion
+
+Emptying a deleted key's cell would hide every later key whose probe sequence passed through it. Two remedies exist.
+
+A *tombstone* marks the cell as deleted. Lookups skip it and insertions may reuse it. Tombstones work with any probe sequence, but under steady insertions and deletions they accumulate, and unsuccessful searches, which stop only at an empty cell, grow longer until the table is rebuilt.
+
+*Backward-shift deletion*, Knuth's Algorithm R ([TAOCP vol. 3, §6.4](https://www-cs-faculty.stanford.edu/~knuth/taocp.html)), applies to linear probing. After emptying cell $i$ it scans forward through the cluster; a key at cell $j$ whose home is not cyclically in $(i, j]$ is moved back to $i$, and the scan continues from $j$. The table afterwards is exactly as if the deleted key had never been inserted, so no tombstones accumulate.
+
+<ProbeLab scheme="linear" mode="tomb" n={26} seed={3} />
+
+To measure the difference, a $2^{20}$-slot table was filled to a fixed $\alpha$, then a random key was repeatedly deleted and a new one inserted. With tombstones and no rebuild at $\alpha = 0.5$, tombstones occupied 42% of the cells after $m$ replacements and the mean unsuccessful search rose from 2.50 to 17.2 probes; it was 85.6 after $2m$, and 540 to 565 at about $3.1m$, when fewer than 0.2% of cells were empty. At $\alpha = 0.8$ the cost reached 287 probes after $m$ replacements, against 13.0 at the start. At $\alpha = 0.9$ tombstones reached 9.8% of the cells after $0.75m$ replacements and the cost 1,266 probes. Backward shift held the cost at the fresh-table value for $8m$ replacements at every load: the seed averages stayed between 12.8 and 13.2 at $\alpha = 0.8$ and between 49.1 and 51.9 at $\alpha = 0.9$. Rebuilding every $n/(2x)$ insertions, with $x = 1/(1 - \alpha)$, kept tombstones below 3% of the cells; at $\alpha = 0.9$ the unsuccessful cost then varied between 49 and 78 probes over each rebuild cycle and averaged 64.7.
+
+Tombstones also have a benefit. They shorten the distance from a key's home to the first free cell, where an insertion lands: at $\alpha = 0.9$ it fell from 50.5 in the fresh table to about 22 with tombstones, and averaged 33.7 with periodic rebuilds. [Bender, Kuszmaul and Kuszmaul (2021)](https://arxiv.org/abs/2107.01250) analyze this for *ordered* linear probing, in which clusters are sorted by home. With insertions and deletions alternating at load $1 - 1/x$ and rebuilds every $n/(2x)$ insertions, the amortized expected insertion cost is $\tilde O(x^{1.5})$, against $\Theta(x^2)$ for the last insertion into a freshly filled table; with rebuilds every $n/\operatorname{polylog}(x)$ insertions it is $\tilde O(x)$. Their *graveyard hashing* inserts $\Theta(n/x)$ evenly spaced tombstones at each rebuild and takes $O(x)$ expected time per operation for any sequence of operations.
+
+## Robin Hood hashing
+
+*Robin Hood hashing* ([Celis 1986](https://xlinux.nist.gov/dads/HTML/robinHoodHashing.html); Celis, Larson and Munro 1985) changes which key gets a contested cell. During an insertion, the new key's displacement $d$ (its distance from home) is compared with the displacement $d'$ of each resident it passes; if $d > d'$, the new key takes the cell and the evicted resident continues the insertion. In a linear-probing table the result keeps every cluster sorted by home cell.
+
+The sum of displacements in a linear-probing table depends only on the set of keys, so the mean successful cost is unchanged: 5.486 at $\alpha = 0.9$ in both. The distribution narrows. The variance of the successful cost fell from 310 to 23.5 and the longest search from 785 to 1,111 probes to 46 to 55. Unsuccessful search gains more, because it can stop at the first resident closer to its home than the search is to the sought key's: 5.94 probes at $\alpha = 0.9$ against 50.1, and 10.9 against 197 at $\alpha = 0.95$. Deletion uses backward shift, with the rule that a key is moved back if its displacement is nonzero.
+
+<ProbeLab scheme="robin" n={28} seed={5} />
+
+## Cuckoo hashing
+
+*Cuckoo hashing* ([Pagh and Rodler 2004](https://doi.org/10.1016/j.jalgor.2003.12.002)) gives each key exactly two possible cells, one in each of two tables with independent hash functions. A lookup inspects both, so it costs at most two probes. An insertion that finds its cell occupied evicts the resident to that key's other cell, and so on, until a free cell is found or a bound on the walk forces a rebuild with new hash functions. With two tables of at least $(1 + \varepsilon) n$ cells each, insertion takes expected amortized constant time. The load is therefore below 1/2; buckets of several slots raise the threshold, to 0.8970 for two slots and 0.9804 for four, as measured for the fingerprint variant in [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters#How full the table gets|cuckoo filters]].
+
+## Group probing: SwissTable and F14
+
+The tables above compare a full key at each probe. Google's SwissTable, released as Abseil's `flat_hash_map` ([design notes](https://github.com/abseil/abseil.github.io/blob/master/about/design/swisstables.md); [Kulukundis, CppCon 2017](https://www.youtube.com/watch?v=ncHmEUmJZf4)), adds one control byte per slot in a separate array. The 64-bit hash is split into a 57-bit $H_1$, which selects the starting position, and a 7-bit $H_2$. A full slot's control byte holds $H_2$ with the high bit clear; an empty slot holds `0x80` and a deleted slot `0xFE` ([`hashtable_control_bytes.h`](https://github.com/abseil/abseil-cpp/blob/master/absl/container/internal/hashtable_control_bytes.h)). A lookup loads 16 control bytes at once and compares all of them with $H_2$ in one SSE2 instruction:
+
+```cpp
+// Abseil design notes: candidate slots in a group of 16
+auto match = _mm_set1_epi8(h2);
+return Mask(_mm_movemask_epi8(_mm_cmpeq_epi8(match, ctrl)));
+```
+
+Only slots whose bit is set are compared with the key, and the search ends at the first group that contains an empty slot. If not, it moves to the next group along a triangular sequence: offsets $16, 32, 48, \dots$ from the previous group. Erasing writes `0xFE` unless the nearest empty slots on either side are less than 16 apart, in which case no 16-slot window containing the slot was ever full and it becomes empty again (`WasNeverFull` in [`raw_hash_set.cc`](https://github.com/abseil/abseil-cpp/blob/master/absl/container/internal/raw_hash_set.cc)). The table grows past a load of 7/8.
+
+In the same $2^{20}$-slot experiment, a SwissTable-layout table with 16-wide groups loaded 1.115 groups per successful search and 2.40 per unsuccessful search at $\alpha = 0.9$, and compared 1.028 and 0.28 keys. Linear probing inspects 50.1 cells per miss at that load, about 800 bytes of 16-byte slots.
+
+Meta's F14 ([F14.md](https://github.com/facebook/folly/blob/main/folly/container/F14.md)) applies the same filtering to chunks of 14 slots, whose one-byte tags share a 16-byte header with 2 bytes of metadata, and resolves overflow by double hashing between chunks. Instead of tombstones, each chunk counts the keys that were displaced past it; erasing a displaced key decrements the counts along its path, so a steady insert–erase workload does not accumulate dead entries. The design document gives expected probe lengths of 1.04 chunks for a hit and 1.275 for a miss at its maximum load factor of 12/14.
+
+## Measured lookup cost
+
+The tables give nanoseconds per lookup over $2^{20}$ independent random lookups, the median of 5 runs. In cache the lowest and highest runs stayed within about 10% of the median, except for `std::unordered_map` (up to 27%) and SwissTable at $\alpha = 0.5$ (up to 30%); at $2^{24}$ slots they were up to 30% from the median, so smaller differences there are noise. The full ranges are in [`summary.json`](/algorithms/foundations/hash-tables-experiments/summary.json). `std::unordered_map` holds the same $n$ keys with the same hash. At $2^{16}$ slots the open-addressing tables occupy about 1 MiB and fit in L2.
+
+| $2^{16}$ slots | $\alpha = 0.5$: hit / miss | $\alpha = 0.875$: hit / miss |
+| :--- | ---: | ---: |
+| Chaining | 6.0 / 8.0 | 9.6 / 12.5 |
+| Linear probing | 7.1 / 14.6 | 13.7 / 30.5 |
+| Robin Hood | 7.1 / 10.8 | 20.0 / 17.6 |
+| SwissTable layout | 3.5 / 4.7 | 4.9 / 14.5 |
+| `std::unordered_map` | 14.9 / 17.4 | 25.2 / 33.1 |
+
+| $2^{24}$ slots | $\alpha = 0.5$: hit / miss | $\alpha = 0.875$: hit / miss |
+| :--- | ---: | ---: |
+| Chaining | 47 / 34 | 56 / 50 |
+| Linear probing | 28 / 59 | 91 / 251 |
+| Robin Hood | 29 / 23 | 70 / 60 |
+| SwissTable layout | 29 / 16 | 33 / 33 |
+| `std::unordered_map` | 90 / 82 | 106 / 110 |
+
+In cache, linear-probing hits slowed from 2.1 ns at $\alpha = 0.1$ to 17.7 ns at 0.95 while SwissTable hits stayed between 3.0 and 6.2 ns, and Robin Hood hits cost more than linear-probing hits at equal probe counts. Branch mispredictions in the variable-length probe loops are a plausible cause; no hardware counters were available to confirm it. At $2^{24}$ slots (256 MiB of slots) each hit costs a cache miss; linear probing's unsuccessful search reached 495 ns at $\alpha = 0.95$, against 92 for SwissTable and 88 for Robin Hood. When each lookup's key depends on the previous result, so that misses cannot overlap ([[systems/performance/microbenchmarks/mlp|memory-level parallelism]]), hits at $\alpha = 0.5$ took 213 ns for linear probing, 373 for SwissTable, which reads a control byte and then a slot, 443 for chaining and 554 for `std::unordered_map`.
+
+## Recent theory: open addressing without reordering
+
+Linear probing, double hashing and uniform hashing are *greedy*: each key goes into the first free cell of its probe sequence, and no key moves after insertion. Yao (1985) proved that uniform hashing's amortized expected probe complexity, $\Theta(\log \delta^{-1})$ for a table filled to load $1 - \delta$, is optimal among greedy schemes, and conjectured that the worst-case expected probe complexity of a greedy scheme, the expected cost of the last insertion, is at least $(1 - o(1))\delta^{-1}$. [Farach-Colton, Krapivin and Kuszmaul (2025)](https://arxiv.org/abs/2501.02305) disproved the conjecture. Their *funnel hashing* is greedy and has worst-case expected probe complexity $O(\log^2 \delta^{-1})$, and with high probability no insertion takes more than $O(\log^2 \delta^{-1} + \log \log n)$ probes. *Elastic hashing*, which is not greedy (an insertion may skip free cells), achieves amortized expected probe complexity $O(1)$ and worst-case $O(\log \delta^{-1})$, without moving any key. Each bound has a matching lower bound in the paper.
+
+The model is insertion-only with fully random probe sequences, the bounds are asymptotic with unspecified constants, and the paper reports no implementation or measurements. It makes no claim that funnel or elastic hashing is faster than linear probing or SwissTable at the loads of 7/8 or less at which such tables run. With deletions, the paper notes, the optimal amortized cost is $\delta^{-\Omega(1)}$, so the insertion-only bounds do not carry over.
+
+> [!note]- How this was measured
+> The harness is in [`hash-tables-experiments/`](/algorithms/foundations/hash-tables-experiments/ht.h): [`ht.h`](/algorithms/foundations/hash-tables-experiments/ht.h) holds the C tables (chaining with a node pool; linear probing with tombstone or backward-shift erase; Robin Hood with a displacement byte per slot; a SwissTable layout with SSE2 group match and Abseil's erase rule), all with power-of-two capacity and 8-byte keys and values. Keys are SplitMix64 outputs of distinct counters ([`mix.h`](/algorithms/foundations/hash-tables-experiments/mix.h)). [`check.c`](/algorithms/foundations/hash-tables-experiments/check.c) checks every table against a reference set over 20 runs of 400,000 random inserts and erases.
+>
+> - **Probe counts** ([`probe.c`](/algorithms/foundations/hash-tables-experiments/probe.c), `run_probe.sh`): $2^{20}$ slots, 5 seeds, every load from 0.05 to 0.95 in steps of 0.05. Successful costs average over every stored key; unsuccessful costs for linear probing and Robin Hood average over all $m$ home slots, and for the other schemes over $2^{19}$ absent keys. The structured key sets use $2^{16}$ slots and 3 seeds. The churn runs use $2^{20}$ slots, 3 seeds and $8m$ delete-and-insert steps, sampled every $m/16$ steps.
+> - **Lookup times** ([`bench.c`](/algorithms/foundations/hash-tables-experiments/bench.c), [`bench_std.cpp`](/algorithms/foundations/hash-tables-experiments/bench_std.cpp), `run_bench.sh`): at each load, $2^{20}$ hits, $2^{20}$ misses and $2^{20}$ dependent hits, each the median of 3 timed passes after a warm-up. Five runs with different seeds, each a separate process under the shared bench lock, pinned with `taskset -c 2,3`. `std::unordered_map` uses the same keys and hash, `max_load_factor(1)` and `rehash(m)` up front, so it never rehashes; libstdc++ rounds the bucket count up to a prime and caches the hash in each node. Other jobs on the machine shared L3 and DRAM bandwidth during the runs, which widens the ranges at $2^{24}$ slots.
+> - **Machine**: a shared 4-vCPU KVM guest on an Intel Xeon (family 6, model 173) at 2.3 GHz, 48 KiB L1d and 2 MiB L2 per core, 15 GB RAM, Linux 6.18.44, transparent huge pages in `madvise` mode and not requested, so tables use 4 KiB pages. GCC and G++ 13.3.0 at `-O2` for the default x86-64 target (SSE2). Commands: `cc -O2 -o probe probe.c -lm`, `cc -O2 -o bench bench.c`, `g++ -O2 -o bench_std bench_std.cpp`, then `BIN=. ./run_probe.sh`, `BIN=. ./run_bench.sh` and `python3 summarize.py`, which writes [`summary.json`](/algorithms/foundations/hash-tables-experiments/summary.json).
+> - **The figure** runs the open-addressing schemes in TypeScript with MurmurHash3's 32-bit finalizer. Its tests check lookups against a JavaScript `Map`, the Robin Hood invariant, brute-force search costs, and the formulas over random fills of $2^{13}$ and $2^{14}$ slots.
+
+## Related notes
+
+- [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]], the hash families, their independence and their cost per key
+- [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|Cuckoo, quotient, xor and ribbon filters]], which store fingerprints with cuckoo and linear-probing layouts
+- [[algorithms/probabilistic/bloom-filters|Bloom filters]]
+- [[systems/performance/microbenchmarks/mlp|Memory-level parallelism]], why independent lookups overlap their cache misses
+- [[systems/performance/microbenchmarks/tlb|TLB and page walks]], the other cost of random access over a large table
+- [[algorithms/foundations/runtime|Asymptotic notation]]
