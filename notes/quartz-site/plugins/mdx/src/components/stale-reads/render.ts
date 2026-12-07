@@ -26,7 +26,9 @@ export interface Props {
 
 export const W = 640;
 export const H = 250;
-export const M = { left: 62, right: 14, top: 12, bottom: 42 };
+// Wide enough for "0.01%" and "100 s" at the phone font size (20 units), with
+// room for the axis title under the tick labels.
+export const M = { left: 66, right: 22, top: 12, bottom: 46 };
 /** The t = 0 column sits left of the log axis, which starts at the second time. */
 const ZERO_GAP = 52;
 export const Y_FLOOR = 1e-4;
@@ -41,7 +43,7 @@ export const y = (p: number): number => {
 };
 
 /** Tick labels; the minor ones are hidden at phone width, where the text is larger. */
-const X_TICKS: [number, string, boolean][] = [
+export const X_TICKS: [number, string, boolean][] = [
   [0, "0", false],
   [0.1, "0.1 ms", true],
   [1, "1 ms", false],
@@ -85,14 +87,14 @@ export function chart(main: Result, compare: Result | null, tIndex: number): str
     const lab = e === 0 ? "100%" : e === -1 ? "10%" : e === -2 ? "1%" : e === -3 ? "0.1%" : "0.01%";
     out.push(`<text class="sr-tick" x="${M.left - 6}" y="${(+yy + 4).toFixed(1)}" text-anchor="end">${lab}</text>`);
   }
-  for (const t of [0, 0.1, 1, 10, 100, 1000, 10000, 100000]) {
+  for (const [t, text, minor] of X_TICKS) {
     const xx = x(t).toFixed(1);
     out.push(`<line class="sr-grid sr-vgrid" x1="${xx}" x2="${xx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
-    out.push(`<text class="sr-tick" x="${xx}" y="${H - M.bottom + 16}" text-anchor="middle">${esc(fmtTime(t).replace(" ", " "))}</text>`);
+    out.push(`<text class="sr-tick${minor ? " sr-minor" : ""}" x="${xx}" y="${H - M.bottom + 16}" text-anchor="middle">${esc(text.replace(" ", " "))}</text>`);
   }
   const ym = (M.top + H - M.bottom) / 2;
   out.push(`<text class="sr-axis sr-ylab" x="13" y="${ym}" text-anchor="middle" transform="rotate(-90 13 ${ym})">P(read is stale)</text>`);
-  out.push(`<text class="sr-axis" x="${(X0 + W - M.right) / 2}" y="${H - 6}" text-anchor="middle">time from commit to read</text>`);
+  out.push(`<text class="sr-axis" x="${(X0 + W - M.right) / 2}" y="${H - 5}" text-anchor="middle">time from commit to read</text>`);
   const sx = x(TIMES[tIndex]).toFixed(1);
   out.push(`<line class="sr-cursor" x1="${sx}" x2="${sx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
   if (compare) out.push(`<g class="sr-series sr-compare">${path(compare)}</g>`);

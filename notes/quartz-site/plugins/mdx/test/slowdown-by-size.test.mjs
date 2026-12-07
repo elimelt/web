@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const model = await load("components/slowdown-by-size/model.ts");
 const view = await load("components/slowdown-by-size/render.ts");
@@ -40,4 +41,26 @@ test("renders every preset in the note at every load without NaN", () => {
   const s = view.stateFrom({ policies: "ps,bogus", rho: 0.3 });
   assert.deepEqual(s.policies, ["ps"]);
   assert.equal(s.load, "0.9");
+});
+
+// Label layout at the font sizes style.scss sets, for desktop and inside
+// fig-phone, where the chart is drawn at about half scale and the text is
+// larger in viewBox units. Every label must stay inside the viewBox and keep
+// 2 units clear of every other label.
+function assertFits(svg, sizes, hidden, what) {
+  const boxes = texts(svg, sizes, hidden);
+  assert.ok(boxes.length > 0, `${what}: no labels found`);
+  assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${what}: label outside the viewBox`);
+  assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
+}
+
+test("labels fit on desktop and on phones, and the legend sits under the plot", () => {
+  for (const policies of ["fifo,sjf,ps,srpt", "ps,fb,mlfq,mlfq16", "ps,mlfq,mlfq_boost1s", "ps,srpt,srpt_est1,srpt_bounce1"])
+    for (const load of model.LOADS) {
+      const svg = view.chartSvg({ ...view.stateFrom({ policies }), load });
+      assertFits(svg, { "*": 11, "sb-axis": 11.5 }, [], `${policies} ${load} desktop`);
+      assertFits(svg, { "*": 17, "sb-axis": 15 }, ["sb-thin"], `${policies} ${load} phone`);
+    }
+  const html = view.render({ policies: "ps,srpt,srpt_est1,srpt_bounce1" });
+  assert.ok(html.indexOf('class="sb-legend"') > html.indexOf("</svg>"));
 });

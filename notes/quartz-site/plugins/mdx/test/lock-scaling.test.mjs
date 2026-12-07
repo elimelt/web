@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/lock-scaling/model.ts");
 const r = await load("components/lock-scaling/render.ts");
@@ -85,4 +86,23 @@ test("the comparisons the note states", () => {
   assert.ok(med("atomic", 4) > 3 * Math.max(...["tas", "ttas", "ticket", "mcs", "mutex"].map((l) => med(l, 4))));
   // With 4 threads the racy counter lost most of its updates.
   assert.ok(m.point("racy", 4).lost > 0.7);
+});
+
+// Label layout at the font sizes style.scss sets, for desktop and inside
+// fig-phone, where the chart is drawn at about half scale and the text is
+// larger in viewBox units. Every label must stay inside the viewBox and keep
+// 2 units clear of every other label.
+function assertFits(svg, sizes, hidden, what) {
+  const boxes = texts(svg, sizes, hidden);
+  assert.ok(boxes.length > 0, `${what}: no labels found`);
+  assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${what}: label outside the viewBox`);
+  assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
+}
+
+test("tick labels and axis titles fit and do not collide on desktop and on phones", () => {
+  for (const key of Object.keys(m.PRESETS)) {
+    const svg = r.chart(key, r.startThreads(key));
+    assertFits(svg, { "ls-tick": 12, "ls-axis": 12.5, "ls-note": 11.5 }, [], `${key} desktop`);
+    assertFits(svg, { "ls-tick": 20, "ls-axis": 20, "ls-note": 20 }, [], `${key} phone`);
+  }
 });

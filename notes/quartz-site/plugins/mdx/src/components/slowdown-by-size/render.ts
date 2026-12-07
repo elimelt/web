@@ -1,5 +1,6 @@
 // Markup for the slowdown-by-size chart. One copy shows a few policies at one
-// load; buttons switch the load. The y axis is fixed per copy.
+// load; buttons switch the load. The y axis is fixed per copy. The legend
+// sits under the plot so long policy names wrap without pushing the buttons.
 
 import { esc } from "../../shared/format";
 import { BUCKETS, ceiling, LOADS, NAMES, POLICIES, series } from "./model";
@@ -28,9 +29,12 @@ export function stateFrom(props: Props): State {
   return { policies: list, load, top: ceiling(list) };
 }
 
-const W = 640;
-const H = 270;
-const M = { left: 52, right: 12, top: 12, bottom: 44 };
+export const W = 640;
+export const H = 270;
+// The left margin holds "100k" and the rotated axis title side by side at the
+// phone font sizes (17 and 15 units).
+export const M = { left: 60, right: 12, top: 12, bottom: 44 };
+const Y_TITLE_X = 14;
 const COLORS = ["var(--fig-blue)", "var(--fig-orange)", "var(--fig-green)", "var(--fig-purple)", "var(--fig-red)"];
 
 const sig = (v: number): string => (v >= 100 ? Math.round(v).toLocaleString("en-US") : v >= 10 ? v.toFixed(1) : v.toFixed(2));
@@ -54,7 +58,7 @@ export function chartSvg(s: State): string {
     parts.push(`<text class="sb-xlab${thin}" x="${x(i)}" y="${H - M.bottom + 16}" text-anchor="middle">${b.pct[1]}</text>`);
   });
   parts.push(`<text class="sb-axis" x="${(M.left + W - M.right) / 2}" y="${H - 6}" text-anchor="middle">job size percentile (bucket's upper edge; larger jobs to the right)</text>`);
-  parts.push(`<text class="sb-axis" transform="translate(13 ${(M.top + H - M.bottom) / 2}) rotate(-90)" text-anchor="middle">mean slowdown</text>`);
+  parts.push(`<text class="sb-axis" transform="translate(${Y_TITLE_X} ${(M.top + H - M.bottom) / 2}) rotate(-90)" text-anchor="middle">mean slowdown</text>`);
   // The processor-sharing reference: every size has slowdown 1/(1 - rho).
   const fair = 1 / (1 - Number(s.load));
   parts.push(`<line class="sb-fair" x1="${M.left}" x2="${W - M.right}" y1="${y(fair)}" y2="${y(fair)}"/>`);
@@ -89,8 +93,9 @@ export function render(props: Props): string {
     (l) => `<button type="button" name="load" value="${l}" aria-pressed="${l === s.load}" disabled>ρ = ${l}</button>`,
   ).join("");
   return `<figure class="sb" data-state="${esc(JSON.stringify(s))}">
-<div class="sb-top"><div class="sb-loads" role="group" aria-label="Load">${buttons}</div><div class="sb-legend">${legendHtml(s)}</div></div>
+<div class="sb-loads" role="group" aria-label="Load">${buttons}</div>
 <div data-part="chart">${chartSvg(s)}</div>
+<div class="sb-legend">${legendHtml(s)}</div>
 ${props.caption ? `<figcaption>${esc(props.caption)}</figcaption>` : ""}
 </figure>`;
 }
