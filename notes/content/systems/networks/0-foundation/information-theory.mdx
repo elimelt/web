@@ -1,0 +1,168 @@
+---
+title: Information Theory in Networks
+aliases:
+  - networks/0-foundation/information-theory
+category: Networks
+tags:
+  - information-theory
+  - entropy
+  - source-coding
+  - huffman-coding
+  - compression
+  - nyquist-limit
+  - shannon-capacity
+  - bandwidth
+  - noise
+date: 2024-01-13
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Entropy and the source coding bound H ≤ L < H + 1, Huffman's algorithm and its use in DEFLATE and HPACK, measured entropy of real files against gzip, bzip2, xz, zstd and Brotli, and the Nyquist and Shannon limits on channel rate.
+sources:
+  - title: A Mathematical Theory of Communication (Shannon, 1948)
+    url: https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf
+    type: paper
+  - title: A Method for the Construction of Minimum-Redundancy Codes (Huffman, 1952)
+    url: https://doi.org/10.1109/JRPROC.1952.273898
+    type: paper
+  - title: Elements of Information Theory, 2nd ed., ch. 2, 5 and 9 (Cover and Thomas, 2006)
+    url: https://onlinelibrary.wiley.com/doi/book/10.1002/047174882X
+    type: book
+  - title: "RFC 1951: DEFLATE Compressed Data Format Specification"
+    url: https://datatracker.ietf.org/doc/html/rfc1951
+    type: rfc
+  - title: "RFC 7541: HPACK, Header Compression for HTTP/2"
+    url: https://datatracker.ietf.org/doc/html/rfc7541
+    type: rfc
+  - title: "RFC 7932: Brotli Compressed Data Format"
+    url: https://datatracker.ietf.org/doc/html/rfc7932
+    type: rfc
+  - title: "RFC 8878: Zstandard Compression and the application/zstd Media Type"
+    url: https://datatracker.ietf.org/doc/html/rfc8878
+    type: rfc
+  - title: UW CSE 461 Computer Networks
+    url: https://courses.cs.washington.edu/courses/cse461/
+    type: course
+---
+
+Information theory, founded by [Shannon (1948)](https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf), models a **source** as a random process that emits symbols and a **channel** as a probabilistic map from transmitted to received signals. The **entropy** $H$ of a source is the least average number of bits per symbol with which its output can be represented without loss, and the **capacity** $C$ of a channel is the greatest rate at which it can carry bits with arbitrarily small probability of error.
+
+A network sender compresses data toward its entropy, as gzip, Brotli and zstd do for HTTP message bodies and HPACK does for HTTP/2 header fields, and the link carries the result at a rate no greater than its capacity. Shannon's Theorem 9 joins the two limits: a source of entropy $H$ bits per symbol can be sent over a channel of capacity $C$ bits per second at any average rate below $C/H$ symbols per second, and at no higher rate.
+
+## Entropy
+
+Let a source emit symbol $x$ from a finite alphabet $\mathcal{A}$ with probability $p(x)$. Its entropy is
+
+$$H(X) = \sum_{x \in \mathcal{A}} p(x) \log_2 \frac{1}{p(x)} \ \text{bits/symbol}$$
+
+The term $\log_2(1/p(x))$ is the information in one occurrence of $x$: a symbol of probability $1/8$ carries 3 bits, and a certain symbol carries none. $H$ is its expectation. It is 0 when one symbol has probability 1 and $\log_2 |\mathcal{A}|$ when all are equally likely, so uniformly random bytes carry 8 bits each. Shannon's Theorem 2 shows that this form follows, up to the base of the logarithm, from three axioms on a measure of uncertainty.
+
+Replacing $p(x)$ by the relative frequency of byte $x$ in a file gives the **order-0 empirical entropy** $H_0$. It ignores the order of the bytes, so it bounds only codes that give each byte a fixed codeword. Sources with memory carry less information per symbol; in English a `q` is nearly always followed by a `u`. The **order-$k$ empirical entropy** conditions each byte on the $k$ bytes before it:
+
+$$H_k = \frac{1}{n} \sum_{c} \sum_{x} n_{cx} \log_2 \frac{n_c}{n_{cx}}$$
+
+Here $n_c$ counts occurrences of the $k$-byte context $c$ and $n_{cx}$ those followed by byte $x$. On every file measured below, $H_k$ does not increase with $k$. It charges for the bytes under a model fitted to the same file but not for transmitting the model, so once most contexts occur only once, $H_k$ approaches 0 whatever the data.
+
+## Source coding
+
+A **prefix code** gives each symbol a codeword that is not a prefix of any other, so a receiver can split a concatenation of codewords without separators. Lengths $l_1, \dots, l_m$ belong to some binary prefix code if and only if they satisfy the **Kraft inequality** $\sum_i 2^{-l_i} \le 1$. McMillan showed that every uniquely decodable code satisfies it as well, so prefix codes lose nothing ([Cover and Thomas, ch. 5](https://onlinelibrary.wiley.com/doi/book/10.1002/047174882X)). The prefix code of least average length $L = \sum_i p_i l_i$ satisfies
+
+$$H \le L < H + 1$$
+
+The lower bound holds for every uniquely decodable code, with equality exactly when each $p_i$ is a power of $1/2$ and $l_i = \log_2(1/p_i)$. The upper bound follows from the lengths $l_i = \lceil \log_2(1/p_i) \rceil$, which satisfy the Kraft inequality and are the ones Shannon's construction in section 9 of the 1948 paper uses. Coding blocks of $N$ symbols as single symbols divides the rounding loss by $N$.
+
+### Huffman coding
+
+[Huffman (1952)](https://doi.org/10.1109/JRPROC.1952.273898) gave an algorithm that finds a prefix code of least $L$. It starts with one single-leaf tree per symbol, weighted by the symbol's count, and repeatedly replaces the two trees of least weight by a new node whose children they are and whose weight is their sum, labelling the two branches 0 and 1. After $m - 1$ merges one tree remains, and a symbol's codeword is the sequence of labels from the root to its leaf. Each merge prepends a bit to the codewords of every leaf under the two trees it joins, so frequent symbols, merged late, receive short codewords. With a binary heap it takes $O(m \log m)$ time.
+
+<HuffmanBuilder />
+
+> [!note]- Deep dive: why Huffman's code is optimal, and coding below one bit
+> Some optimal code places the two least probable symbols as siblings at the greatest depth: if a more probable symbol sat deeper, swapping it with one of them would shorten $L$. Merging those two siblings leaves an alphabet one symbol smaller, and an optimal code for it extends to an optimal code for the original by splitting the merged leaf ([Cover and Thomas, §5.8](https://onlinelibrary.wiley.com/doi/book/10.1002/047174882X)). Ties make the tree non-unique, but every way of breaking them gives the same $L$.
+>
+> The bound $L < H + 1$ is loose for skewed sources, because no codeword is shorter than one bit: on the skewed preset above the code spends 1.1 bits per symbol where $H = 0.57$. Arithmetic coding and asymmetric numeral systems (ANS) spend fractional bits per symbol and approach $H$ without coding blocks. Zstandard codes literals with a Huffman code of at most 11-bit codewords and everything else with FSE, an ANS coder ([RFC 8878, §4](https://datatracker.ietf.org/doc/html/rfc8878#section-4)).
+
+Formats that use Huffman codes transmit code lengths rather than trees. DEFLATE ([RFC 1951](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.2)), the format inside gzip and zlib and behind HTTP's `gzip` and `deflate` content codings, sends a canonical Huffman code for each block, defined by the codeword lengths alone, which are at most 15 bits. HPACK ([RFC 7541, Appendix B](https://datatracker.ietf.org/doc/html/rfc7541#appendix-B)) fixes one static code for HTTP/2 header strings, "generated from statistics obtained on a large sample of HTTP headers", with codewords of 5 to 30 bits. A static code costs nothing to transmit but is near-optimal only for headers with similar statistics.
+
+## Entropy of real files
+
+The table gives, in bits per input byte, $H_0$, the output of gzip `-9`, and the smallest output among gzip, bzip2, xz, zstd and Brotli at their highest standard levels.
+
+| File (size) | $H_0$ | gzip | Best of five |
+| --- | ---: | ---: | ---: |
+| GPL-3 text (35 KB) | 4.57 | 2.76 | 2.21 Brotli |
+| `stdtypes.rst` (215 KB) | 4.77 | 2.11 | 1.66 Brotli |
+| `java.1` man page (188 KB) | 5.09 | 2.07 | 1.70 Brotli |
+| `_pydecimal.py` (228 KB) | 4.49 | 1.68 | 1.37 bzip2 |
+| `unicodeobject.c` (473 KB) | 4.73 | 1.53 | 1.20 bzip2 |
+| `package-lock.json` (208 KB) | 5.18 | 1.80 | 1.58 Brotli |
+| PEM certificates (182 KB) | 5.97 | 4.70 | 4.48 Brotli |
+| `libc.so.6` (2.1 MB) | 6.33 | 3.58 | 2.90 xz |
+| `/dev/urandom` (1 MiB) | 8.00 | 8.00 | 8.00 Brotli |
+
+An order-0 Huffman code for each file's own byte counts averaged 0.027 to 0.042 bits per byte above $H_0$ on the eight non-random files. On the first six files, all text, every compressor went below $H_0$: the best output was 25 to 48% of $H_0$, and gzip's 32 to 60%. The compressors exploit the dependencies $H_0$ ignores, through LZ77 matches (gzip, xz, zstd, Brotli) or the Burrows–Wheeler transform (bzip2). On those files the best output fell below $H_2$, by 0.06 to 0.64 bits per byte, but stayed above $H_3$, which ranged from 0.65 to 1.46. On the random file $H_3$ is 0.061 and $H_4$ is 0.000, while every compressor expanded it, by 5 bytes (Brotli) to 4,884 bytes (bzip2), so high-order empirical entropy is no bound for a finite file. The PEM bundle is base64, whose 64 symbols carry at most 6 bits each. Brotli, whose format includes a 122,784-byte static dictionary ([RFC 7932, Appendix A](https://datatracker.ietf.org/doc/html/rfc7932#appendix-A)), gave the smallest output on the 35 KB GPL text, 2.21 bits per byte against 2.44 to 2.76 for the other four.
+
+> [!note]- How this was measured
+> - **Files.** `GPL-3` from `/usr/share/common-licenses`; `Doc/library/stdtypes.rst` and `Objects/unicodeobject.c` from CPython at tag `v3.13.1` on GitHub; `java.1` (OpenJDK 21, decompressed) and `_pydecimal.py` (Python 3.13.18) as installed; the repository's `package-lock.json` at commit `cf6e9698`; `/etc/ssl/certs/ca-certificates.crt` (Ubuntu `ca-certificates` 20260816ubuntu0.24.04.2); `libc.so.6` (glibc 2.39-0ubuntu8.12); and 1 MiB from `/dev/urandom`. SHA-256 digests are in [`inputs.sha256`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/0-foundation/information-theory-experiments/inputs.sha256).
+> - **Compressors.** gzip 1.12 `-9`, bzip2 1.0.8 `-9` and xz 5.4.5 `-9` as command-line tools on standard input; zstd level 19 through `zstandard` 0.26.0 (libzstd 1.6.0); Brotli quality 11 through `brotli` 1.2.1. Sizes include each format's headers.
+> - **Entropy.** $H_k$ for $k = 0$ to 5 over bytes, skipping the first $k$ bytes, which lack a full context; the Huffman code is built with `heapq` from the byte counts. Compressed sizes are deterministic, and a second run gave identical output.
+> - **Setup.** 4 vCPU Intel Xeon (Granite Rapids, 2.3 GHz) VM, 15 GB RAM, Linux 6.18, Python 3.13.18, NumPy 2.5.5. Run `python3 entropy_vs_compressors.py FILE...` in [`information-theory-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/0-foundation/information-theory-experiments); results are in [`results.json`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/0-foundation/information-theory-experiments/results.json).
+
+## Channel capacity
+
+### Channel properties
+
+- **Bandwidth** $B$ (Hz): the width of the band of frequencies the channel passes.
+- **Signal power** $S$ (W): the power of the signal as it arrives at the receiver, after attenuation.
+- **Noise power** $N$ (W): the power of everything else the receiver picks up in that band, such as thermal noise, interference and crosstalk.
+
+The signal-to-noise ratio $S/N$ is a ratio of powers, usually quoted in decibels, $10 \log_{10}(S/N)$, so 30 dB means $S/N = 1000$. The formulas below use the plain ratio.
+
+### Nyquist limit
+
+A channel of bandwidth $B$ can carry at most $2B$ independent symbols per second. A signal with no frequency content beyond a band of width $B$ is fully determined by samples taken at rate $2B$ (the sampling theorem), so symbols sent faster overlap at the receiver and cannot be separated. If each symbol takes one of $V$ distinguishable levels, it carries $\log_2 V$ bits, so the maximum bit rate is
+
+$$R = 2B \log_2 V \ \text{bits/sec}$$
+
+Without noise, $V$ and therefore $R$ could grow without limit. Noise determines how large $V$ can be.
+
+### Shannon capacity
+
+For a channel of bandwidth $B$ with additive white Gaussian noise of power $N$ and average received signal power $S$, [Shannon (1948, Theorem 17)](https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf) showed that
+
+$$C = B \log_2\left(1 + \frac{S}{N}\right) \ \text{bits/sec}$$
+
+Gaussian noise is the worst case for a given noise power (Theorem 18), so for other additive noise of the same power the capacity is at least this large. The noisy-channel coding theorem establishes both directions: below $C$ there exist codes with arbitrarily low error rate, and no code communicates reliably above $C$. Such codes add redundancy, sending $n$ coded bits for every $k$ data bits, and the data rate must stay below $C$. The LDPC and Reed-Solomon codes of Wi-Fi, 5G and Ethernet are described under [[systems/networks/2-direct-links/errors|error detection and correction]].
+
+> [!note]- Deep dive: a heuristic for the formula
+> Noise spreads each received level, so the receiver can distinguish only levels spaced further apart than the typical noise amplitude. Amplitude scales as the square root of power: the received signal spans an amplitude range proportional to $\sqrt{S + N}$, and noise blurs each level over a range proportional to $\sqrt{N}$, so about $\sqrt{1 + S/N}$ levels are distinguishable. Substituting $V = \sqrt{1 + S/N}$ into the Nyquist formula gives $2B \log_2 \sqrt{1 + S/N} = B \log_2(1 + S/N)$.
+>
+> The heuristic recovers the formula but not the theorem. Codes reach capacity by spreading each message over many symbols, so that the noise averages out, rather than by deciding each symbol separately.
+
+#### Example: a voice-band line
+
+Take $B = 3000$ Hz, roughly the passband of an analog telephone line, and $S/N = 1000$ (30 dB). Then
+
+$$C = 3000 \log_2(1001) \approx 29{,}900 \ \text{bits/sec}$$
+
+Nyquist allows $2B = 6000$ symbols per second, so reaching $C$ requires $\log_2 V \approx 5$ bits per symbol, or $V \approx 32$ levels, close to $\sqrt{1001} \approx 31.6$.
+
+#### Diminishing returns from bandwidth
+
+If the noise power $N$ stays fixed while $B$ grows, capacity grows linearly in $B$. White noise, however, has power proportional to the bandwidth used, $N = N_0 B$ for noise density $N_0$ (W/Hz), so
+
+$$C = B \log_2\left(1 + \frac{S}{N_0 B}\right) \xrightarrow{B \to \infty} \frac{S}{N_0} \log_2 e \approx 1.44 \, \frac{S}{N_0}$$
+
+With $S/N_0 = 10^4$ Hz, capacity is 3.46 kbit/s at $B = 1$ kHz, 10 kbit/s at 10 kHz and 13.75 kbit/s at 100 kHz, against a limit of 14.4 kbit/s; a hundredfold increase in bandwidth raises capacity about fourfold. When $S/N \gg 1$, capacity is roughly linear in $B$ and logarithmic in $S$ (bandwidth-limited). When $S/N \ll 1$, $\log_2(1 + x) \approx x \log_2 e$ makes capacity nearly independent of $B$ and linear in $S$ (power-limited).
+
+## Related notes
+
+- [[systems/networks/2-direct-links/errors|Error detection and correction]], for the redundancy channel codes add
+- [[systems/networks/1-physical/media|media]]
+- [[systems/networks/1-physical/coding-and-modulation|coding and modulation]]
+- [[systems/networks/0-foundation/2-physical-layer|the physical layer]]
+- [[systems/networks/0-foundation/3-performance|performance]]
+- [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2 and HTTP/3]], for HPACK and QPACK
+- [[ml/nlp/reading/tokenization|Tokenization]], for byte-pair encoding as compression
