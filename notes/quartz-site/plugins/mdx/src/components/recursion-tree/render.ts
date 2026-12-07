@@ -71,7 +71,10 @@ export function verdict(p: Preset, L: number, counts: Counts | null): string {
   const where = top.depth === 0 ? "the root" : top.depth === L ? "the leaf level" : `level ${top.depth}`;
   const c = masterCase(p.a, p.k);
   const cmp = c === "leaves" ? "&gt;" : c === "root" ? "&lt;" : "=";
-  let lines = `<b>a = ${p.a} ${cmp} 2<sup>k</sup> = ${2 ** p.k}</b>, so each level does ${c === "balanced" ? "the same work as" : `${+r.toFixed(3)} times the work of`} the level above`;
+  let lines =
+    c === "balanced"
+      ? `<b>a = ${p.a} = 2<sup>k</sup></b>, so every level costs the same`
+      : `<b>a = ${p.a} ${cmp} 2<sup>k</sup> = ${2 ** p.k}</b>, so each level does ${+r.toFixed(3)} times the work of the level above`;
   if (c === "balanced") lines += ` and T(n) = ${bigTheta(p)}.`;
   else lines += `; ${c === "leaves" ? "the leaves dominate" : "the root dominates"} and T(n) = ${bigTheta(p)}. ${where[0].toUpperCase() + where.slice(1)} holds ${pct(top.share)} of the total.`;
   let run = "";
@@ -116,9 +119,9 @@ export function rows(p: Preset, L: number, counts: Counts | null): string {
 }
 
 export function legend(p: Preset, counts: Counts | null): string {
-  const model = `<span class="rtree-key"><i class="rtree-sw rtree-model"></i>recurrence: a<sup>i</sup>(n/2<sup>i</sup>)<sup>k</sup></span>`;
+  const model = `<span class="rtree-key"><i class="rtree-sw rtree-model"></i><span>recurrence: a<sup>i</sup>(n/2<sup>i</sup>)<sup>k</sup></span></span>`;
   const run = counts
-    ? `<span class="rtree-key"><i class="rtree-sw rtree-meas"></i>counted in the run: ${esc(p.op)}</span>`
+    ? `<span class="rtree-key"><i class="rtree-sw rtree-meas"></i><span>counted in the run: ${esc(p.op)}</span></span>`
     : `<span class="rtree-key">no algorithm to run</span>`;
   return `${model}${run}`;
 }
