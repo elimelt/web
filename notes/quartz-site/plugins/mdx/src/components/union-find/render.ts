@@ -93,7 +93,7 @@ export interface Layout {
  * by index, each leaf in its own column, each parent centred over its first
  * and last child, one level per depth.
  */
-export function forestLayout(parent: number[]): Layout {
+export function forestLayout(parent: number[], level = LEVEL): Layout {
   const n = parent.length;
   const kids: number[][] = Array.from({ length: n }, () => []);
   const roots: number[] = [];
@@ -115,13 +115,24 @@ export function forestLayout(parent: number[]): Layout {
   for (const root of roots) place(root, 0);
   const slot = Math.min(56, (VIEW_W - 2 * PAD) / Math.max(next, 1));
   const x0 = (VIEW_W - slot * next) / 2 + slot / 2;
-  return { x: col.map((c) => x0 + c * slot), y: depth.map((d) => TOP + d * LEVEL), slot };
+  return { x: col.map((c) => x0 + c * slot), y: depth.map((d) => TOP + d * level), slot };
+}
+
+/** Smallest level spacing: a node diameter plus room for a short arrow between levels. */
+export const LEVEL_MIN = 2 * R + 14;
+/** Depth budget at full spacing; taller forests squeeze their levels toward LEVEL_MIN. */
+const LEVEL_BUDGET = 3 * LEVEL;
+
+const runHeight = (r: Run) => Math.max(1, ...r.steps.map((s) => s.height));
+
+/** Level spacing for a run: full spacing up to height 3, then squeezed so tall naive forests leave less empty space. */
+export function forestLevel(r: Run): number {
+  return Math.max(LEVEL_MIN, Math.min(LEVEL, LEVEL_BUDGET / runHeight(r)));
 }
 
 /** The forest panel's height: enough for the tallest forest of the run, so it never resizes while stepping. */
 export function forestHeight(r: Run): number {
-  const h = Math.max(1, ...r.steps.map((s) => s.height));
-  return TOP + h * LEVEL + R + 10;
+  return TOP + runHeight(r) * forestLevel(r) + R + 10;
 }
 
 export function forestSvg(state: State): string {
@@ -129,7 +140,7 @@ export function forestSvg(state: State): string {
   const n = r.graph.names.length;
   const s = stateAt(r, state.step);
   const step = state.step > 0 ? r.steps[state.step - 1] : null;
-  const lay = forestLayout(s.parent);
+  const lay = forestLayout(s.parent, forestLevel(r));
   const onU = new Set(step?.pathU ?? []);
   const onV = new Set(step?.pathV ?? []);
   const moved = new Set((step?.moved ?? []).map(([v]) => v));
