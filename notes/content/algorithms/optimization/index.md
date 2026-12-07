@@ -17,7 +17,7 @@ The two notes meet at vertex cover. [[algorithms/optimization/linear-programming
 
 ## Linear programming
 
-- [[algorithms/optimization/linear-programming|Linear Programming Fundamentals and Applications in Optimization]]: linear systems, the geometry of the feasible region and why an optimum lies at a vertex, standard form, weak duality, and LP formulations of max-flow, min-cost flow and weighted vertex cover.
+- [[algorithms/optimization/linear-programming|Linear Programming Fundamentals and Applications in Optimization]]: the geometry of the feasible region and why an optimum lies at a vertex, the simplex method with degeneracy and the Klee–Minty cube, interior-point methods, duality and complementary slackness, LP formulations of network flows and weighted vertex cover, and simplex against interior point on the netlib test set.
 
 ## Approximation
 
