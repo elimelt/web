@@ -232,7 +232,8 @@ export function ganttSvg(view: SchedView, jobs: Job[] = BUILD): string {
   out.push(`<line class="topo-lb" x1="${f1(x(b.lower))}" y1="-4" x2="${f1(x(b.lower))}" y2="${LANES_H + 4}"/>`);
   out.push(`<line class="topo-graham" x1="${f1(x(b.graham))}" y1="-4" x2="${f1(x(b.graham))}" y2="${LANES_H + 4}"/>`);
   out.push(`<line class="topo-mk" x1="${f1(x(sch.makespan))}" y1="-4" x2="${f1(x(sch.makespan))}" y2="${LANES_H + 4}"/>`);
-  const aria = `Schedule of ${jobs.length} build steps on ${view.p} workers: makespan ${num(sch.makespan / 1000, 1)} seconds.`;
+  const commands = jobs.filter((j) => j.kind !== "phony").length;
+  const aria = `Schedule of ${commands} commands on ${view.p} worker${view.p === 1 ? "" : "s"}: makespan ${num(sch.makespan / 1000, 1)} seconds.`;
   return `<svg class="topo-gantt" viewBox="0 -6 ${S_W} ${LANES_H + AXIS_H + 6}" role="img" aria-label="${esc(aria)}">${out.join("")}</svg>`;
 }
 
@@ -254,6 +255,11 @@ export function schedReadout(view: SchedView, jobs: Job[] = BUILD): string {
 
 export function priorityButtons(view: SchedView): string {
   return PRIORITIES.map(([k, label]) => `<button type="button" name="prio-${k}" aria-pressed="${view.priority === k}" disabled>${esc(label)}</button>`).join("");
+}
+
+/** The slider's spoken value, kept in step with the visible output. */
+export function workersText(p: number): string {
+  return `${p} worker${p === 1 ? "" : "s"}`;
 }
 
 export const SCHED_DEFAULT: SchedView = { p: 8, priority: "manifest" };
@@ -287,14 +293,14 @@ function renderSchedule(): string {
   const view = SCHED_DEFAULT;
   return `<figure class="topo topo-sched" data-preset="schedule" aria-label="List schedules of the zstd build on p workers">
 <div class="topo-controls">
-<label class="topo-slider"><span>Workers p <output name="p">${view.p}</output></span><input type="range" name="p" min="1" max="8" step="1" value="${view.p}" disabled></label>
+<label class="topo-slider"><span>Workers p <output name="p">${view.p}</output></span><input type="range" name="p" min="1" max="8" step="1" value="${view.p}" aria-label="Workers p" aria-valuetext="${workersText(view.p)}" disabled></label>
 <span class="topo-prio" role="group" aria-label="Priority among ready steps">${priorityButtons(view)}</span>
 </div>
 <div class="topo-gantt-wrap" data-part="gantt">${ganttSvg(view)}</div>
 <p class="topo-axis-label">seconds since the build started; one row per worker</p>
 <p class="topo-readout" data-part="readout">${schedReadout(view)}</p>
 <p class="topo-legend" aria-hidden="true"><span><i class="topo-sw topo-sw-compile"></i>compile</span><span><i class="topo-sw topo-sw-link"></i>archive or link</span><span><i class="topo-sw topo-sw-crit"></i>critical path</span><span><i class="topo-key topo-key-mk"></i>makespan</span><span><i class="topo-key topo-key-lb"></i>max(W/p, L)</span><span><i class="topo-key topo-key-graham"></i>Graham bound</span></p>
-<figcaption>A simulation: list schedules of the ${BUILD.filter((j) => j.kind !== "phony").length} commands of zstd's CMake build (tests included), computed in the browser from durations measured in single-threaded builds on this site's test machine (median of three). A free worker takes the ready command that comes first in the build file (Manifest order, Ninja 1.11), that heads the longest chain of commands (Longest chain, Ninja 1.12 and later), or that heads the longest chain in measured time (Critical path).</figcaption>
+<figcaption>A simulation: list schedules of the ${BUILD.filter((j) => j.kind !== "phony").length} commands of zstd's CMake build (tests included), computed in the browser from durations measured in single-threaded builds on this site's test machine. Each command takes its median duration over three builds, so W and the makespans here differ by a few tenths of a second from the tables, which give the median over three whole-build simulations. A free worker takes the ready command that comes first in the build file (Manifest order, Ninja 1.11), that heads the longest chain of commands (Longest chain, Ninja 1.12 and later), or that heads the longest chain in measured time (Critical path).</figcaption>
 </figure>`;
 }
 

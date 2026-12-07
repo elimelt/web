@@ -4,7 +4,7 @@
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import type { Discipline, Priority } from "./model";
-import { ganttSvg, graphSvg, kahnNarration, kahnView, orderHtml, PRIORITIES, readyHtml, SCHED_DEFAULT, schedReadout, type SchedView } from "./render";
+import { ganttSvg, graphSvg, kahnNarration, kahnView, orderHtml, PRIORITIES, readyHtml, SCHED_DEFAULT, schedReadout, workersText, type SchedView } from "./render";
 
 function mountKahn(figure: HTMLElement): () => void {
   const { part, button, output } = lookup(figure);
@@ -45,6 +45,7 @@ function mountSchedule(figure: HTMLElement): () => void {
   const prio = figure.querySelector<HTMLElement>(".topo-prio")!;
   const draw = () => {
     output("p").value = String(view.p);
+    slider.setAttribute("aria-valuetext", workersText(view.p));
     part("gantt").innerHTML = ganttSvg(view);
     part("readout").innerHTML = schedReadout(view);
     for (const [k] of PRIORITIES) button(`prio-${k}`).setAttribute("aria-pressed", String(view.priority === k));
