@@ -134,8 +134,8 @@ test("render() produces a disabled, complete figure, and two copies coexist", ()
   const a = r.render({ scheme: "linear", n: 20, seed: 1 });
   const b = r.render({ scheme: "robin", mode: "tomb", n: 28, seed: 4 });
   for (const html of [a, b]) {
-    assert.match(html, /<figure class="pl"/);
-    assert.equal((html.match(/class="pl-cell/g) || []).length, 32);
+    assert.match(html, /<figure class="htl"/);
+    assert.equal((html.match(/class="htl-cell/g) || []).length, 32);
     assert.ok(!/<(button|input)(?![^>]*disabled)[^>]*>/.test(html), "every control rendered disabled");
     assert.ok(!/\bid="/.test(html), "no page-global ids");
   }

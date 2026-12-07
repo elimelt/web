@@ -63,31 +63,31 @@ export function grid(v: View): string {
   const cells: string[] = [];
   for (let i = 0; i < t.m; i++) {
     const k = t.slot[i];
-    const cls = ["pl-cell"];
+    const cls = ["htl-cell"];
     let body = "";
     let label = `slot ${i}`;
     if (k === EMPTY) {
-      cls.push("pl-empty");
+      cls.push("htl-empty");
       label += ", empty";
     } else if (k === TOMB) {
-      cls.push("pl-tomb");
-      body = `<span class="pl-key">†</span>`;
+      cls.push("htl-tomb");
+      body = `<span class="htl-key">†</span>`;
       label += ", tombstone";
     } else {
       const d = t.disp(k, i);
-      cls.push("pl-full");
-      body = `<span class="pl-key">${k}</span><span class="pl-d">${d ? `+${d}` : "0"}</span>`;
+      cls.push("htl-full");
+      body = `<span class="htl-key">${k}</span><span class="htl-d">${d ? `+${d}` : "0"}</span>`;
       label += `, key ${k}, displacement ${d}`;
     }
     const j = order.get(i);
     if (j !== undefined) {
-      cls.push(i === last ? (look!.found ? "pl-hit" : "pl-stop") : "pl-path");
-      body += `<span class="pl-step">${j}</span>`;
+      cls.push(i === last ? (look!.found ? "htl-hit" : "htl-stop") : "htl-path");
+      body += `<span class="htl-step">${j}</span>`;
     }
-    if (i === v.sel) cls.push("pl-sel");
+    if (i === v.sel) cls.push("htl-sel");
     const d = k >= 0 ? Math.min(1, t.disp(k, i) / 8) : 0;
     cells.push(
-      `<button type="button" class="${cls.join(" ")}" data-slot="${i}" style="--d:${d.toFixed(3)}" aria-label="${label}" aria-pressed="${i === v.sel}" disabled><span class="pl-idx">${i}</span>${body}</button>`,
+      `<button type="button" class="${cls.join(" ")}" data-slot="${i}" style="--d:${d.toFixed(3)}" aria-label="${label}" aria-pressed="${i === v.sel}" disabled><span class="htl-idx">${i}</span>${body}</button>`,
     );
   }
   return cells.join("");
@@ -136,31 +136,31 @@ export function chart(t: Table, sim: SimPoint[] | null, narrow: boolean): string
   const y = (c: number) => L.top + (1 - Math.log(Math.max(1, Math.min(256, c))) / ymax) * ph;
   const parts: string[] = [];
   for (const g of [1, 2, 5, 10, 20, 50, 100, 200]) {
-    parts.push(`<line class="pl-grid-line" x1="${L.left}" x2="${W - L.right}" y1="${y(g).toFixed(1)}" y2="${y(g).toFixed(1)}"/>`);
-    parts.push(`<text class="pl-tick" x="${L.left - 5}" y="${(y(g) + 4).toFixed(1)}" text-anchor="end">${g}</text>`);
+    parts.push(`<line class="htl-grid-line" x1="${L.left}" x2="${W - L.right}" y1="${y(g).toFixed(1)}" y2="${y(g).toFixed(1)}"/>`);
+    parts.push(`<text class="htl-tick" x="${L.left - 5}" y="${(y(g) + 4).toFixed(1)}" text-anchor="end">${g}</text>`);
   }
   for (const a of [0, 0.25, 0.5, 0.75, 1]) {
-    parts.push(`<text class="pl-tick" x="${x(a).toFixed(1)}" y="${L.top + ph + 15}" text-anchor="middle">${a}</text>`);
+    parts.push(`<text class="htl-tick" x="${x(a).toFixed(1)}" y="${L.top + ph + 15}" text-anchor="middle">${a}</text>`);
   }
-  parts.push(`<text class="pl-axis" x="${L.left + pw / 2}" y="${H - 4}" text-anchor="middle">load factor α</text>`);
+  parts.push(`<text class="htl-axis" x="${L.left + pw / 2}" y="${H - 4}" text-anchor="middle">load factor α</text>`);
   const lin = t.scheme !== "double";
   const curve = (f: (a: number) => number, cls: string) => {
     const pts: string[] = [];
     for (let a = 0; a <= 0.951; a += 0.005) pts.push(`${x(a).toFixed(1)},${y(f(a)).toFixed(1)}`);
     return `<polyline class="${cls}" points="${pts.join(" ")}"/>`;
   };
-  parts.push(curve(lin ? knuthHit : uniformHit, "pl-curve pl-c-hit"));
-  parts.push(curve(lin ? knuthMiss : uniformMiss, "pl-curve pl-c-miss"));
+  parts.push(curve(lin ? knuthHit : uniformHit, "htl-curve htl-c-hit"));
+  parts.push(curve(lin ? knuthMiss : uniformMiss, "htl-curve htl-c-miss"));
   if (sim) {
     for (const p of sim) {
-      parts.push(`<circle class="pl-sim pl-c-hit" cx="${x(p.alpha).toFixed(1)}" cy="${y(p.hit).toFixed(1)}" r="3"><title>simulated hit ${num(p.hit, 2)} at α = ${p.alpha}</title></circle>`);
-      parts.push(`<circle class="pl-sim pl-c-miss" cx="${x(p.alpha).toFixed(1)}" cy="${y(p.miss).toFixed(1)}" r="3"><title>simulated miss ${num(p.miss, 2)} at α = ${p.alpha}</title></circle>`);
+      parts.push(`<circle class="htl-sim htl-c-hit" cx="${x(p.alpha).toFixed(1)}" cy="${y(p.hit).toFixed(1)}" r="3"><title>simulated hit ${num(p.hit, 2)} at α = ${p.alpha}</title></circle>`);
+      parts.push(`<circle class="htl-sim htl-c-miss" cx="${x(p.alpha).toFixed(1)}" cy="${y(p.miss).toFixed(1)}" r="3"><title>simulated miss ${num(p.miss, 2)} at α = ${p.alpha}</title></circle>`);
     }
   }
   const s = stats(t);
   if (s.n > 0) {
-    parts.push(`<circle class="pl-live pl-c-hit" cx="${x(s.alpha).toFixed(1)}" cy="${y(s.hitMean).toFixed(1)}" r="6.5"/>`);
-    parts.push(`<circle class="pl-live pl-c-miss" cx="${x(s.alpha).toFixed(1)}" cy="${y(s.missMean).toFixed(1)}" r="6.5"/>`);
+    parts.push(`<circle class="htl-live htl-c-hit" cx="${x(s.alpha).toFixed(1)}" cy="${y(s.hitMean).toFixed(1)}" r="6.5"/>`);
+    parts.push(`<circle class="htl-live htl-c-miss" cx="${x(s.alpha).toFixed(1)}" cy="${y(s.missMean).toFixed(1)}" r="6.5"/>`);
   }
   const aria = `Mean probes per successful and unsuccessful search against load factor for ${t.scheme} hashing; the drawn table is at α = ${num(s.alpha, 2)}.`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
@@ -169,8 +169,8 @@ export function chart(t: Table, sim: SimPoint[] | null, narrow: boolean): string
 export function legend(scheme: Scheme): string {
   const f = scheme === "double" ? "uniform hashing" : "Knuth's formula";
   return (
-    `<span class="pl-k pl-k-line pl-c-hit">${f}, hit</span><span class="pl-k pl-k-line pl-c-miss">${f}, miss</span>` +
-    `<span class="pl-k pl-k-dot">simulated 4,096-slot table</span><span class="pl-k pl-k-ring">drawn table</span>`
+    `<span class="htl-k htl-k-line htl-c-hit">${f}, hit</span><span class="htl-k htl-k-line htl-c-miss">${f}, miss</span>` +
+    `<span class="htl-k htl-k-dot">simulated 4,096-slot table</span><span class="htl-k htl-k-ring">drawn table</span>`
   );
 }
 
@@ -185,7 +185,7 @@ export function simFor(scheme: Scheme): SimPoint[] {
 }
 
 const segment = (name: string, items: { id: string; label: string }[], value: string, aria: string) =>
-  `<div class="pl-seg" role="group" aria-label="${aria}">${items
+  `<div class="htl-seg" role="group" aria-label="${aria}">${items
     .map((it) => `<button type="button" name="${name}" value="${it.id}" aria-pressed="${it.id === value}" disabled>${it.label}</button>`)
     .join("")}</div>`;
 
@@ -201,21 +201,21 @@ export function render(props: Record<string, unknown>): string {
   const t = filled(LG, scheme, mode, seed, n);
   const v: View = { t, sel: -1 };
   return [
-    `<figure class="pl" data-scheme="${scheme}" data-mode="${mode}" data-n="${n}" data-seed="${seed}">`,
-    `<div class="pl-controls">`,
+    `<figure class="htl" data-scheme="${scheme}" data-mode="${mode}" data-n="${n}" data-seed="${seed}">`,
+    `<div class="htl-controls">`,
     segment("scheme", SCHEMES, scheme, "Collision resolution"),
-    `<div class="pl-delete"><span>Delete with</span>${segment("mode", MODES, t.mode, "Deletion")}</div>`,
+    `<div class="htl-delete"><span>Delete with</span>${segment("mode", MODES, t.mode, "Deletion")}</div>`,
     `</div>`,
-    `<div class="pl-controls">`,
-    `<label class="pl-slider"><span>Keys inserted <output name="n-out">${nLabel(n, t.m)}</output></span><input type="range" name="n" min="0" max="${MAXN}" step="1" value="${n}" disabled></label>`,
-    `<div class="pl-buttons"><button type="button" name="ins" disabled>Insert a key</button><button type="button" name="del" disabled>Delete a key</button><button type="button" name="churn" disabled>Delete + insert ×16</button></div>`,
+    `<div class="htl-controls">`,
+    `<label class="htl-slider"><span>Keys inserted <output name="n-out">${nLabel(n, t.m)}</output></span><input type="range" name="n" min="0" max="${MAXN}" step="1" value="${n}" disabled></label>`,
+    `<div class="htl-buttons"><button type="button" name="ins" disabled>Insert a key</button><button type="button" name="del" disabled>Delete a key</button><button type="button" name="churn" disabled>Delete + insert ×16</button></div>`,
     `</div>`,
-    `<div class="pl-grid" data-part="grid">${grid(v)}</div>`,
-    `<div class="pl-legend"><span class="pl-k pl-k-disp">shade: displacement from home</span><span class="pl-k pl-k-tomb">† tombstone</span><span class="pl-k pl-k-path">numbered: probe order</span></div>`,
-    `<div class="pl-readout" data-part="readout" aria-live="polite">${readout(v)}</div>`,
-    `<p class="pl-title">Mean probes per search against load factor (log scale)</p>`,
-    `<div class="pl-legend" data-part="legend">${legend(scheme)}</div>`,
-    `<div class="pl-chart" data-part="chart">${chart(t, simFor(scheme), false)}</div>`,
+    `<div class="htl-grid" data-part="grid">${grid(v)}</div>`,
+    `<div class="htl-legend"><span class="htl-k htl-k-disp">shade: displacement from home</span><span class="htl-k htl-k-tomb">† tombstone</span><span class="htl-k htl-k-path">numbered: probe order</span></div>`,
+    `<div class="htl-readout" data-part="readout" aria-live="polite">${readout(v)}</div>`,
+    `<p class="htl-title">Mean probes per search against load factor (log scale)</p>`,
+    `<div class="htl-legend" data-part="legend">${legend(scheme)}</div>`,
+    `<div class="htl-chart" data-part="chart">${chart(t, simFor(scheme), false)}</div>`,
     `<figcaption>A simulation in the browser. The drawn table has 32 slots and hashes integer keys with MurmurHash3's 32-bit finalizer; the dots average ${SIM_FILLS} random fills of a 4,096-slot table. A probe is one slot inspected, including the slot where a search stops. Miss costs are exact averages over every possible starting slot (and, for double hashing, every odd step), so they are the expected cost of searching for an absent key. Robin Hood always deletes by backward shift and double hashing always by tombstone; the drawn table's point is plotted at its true load, so tombstones raise it above the curve.</figcaption>`,
     `</figure>`,
   ].join("");

@@ -8,7 +8,7 @@ import { Table, filled, keySequence, type DeleteMode, type Scheme } from "./mode
 import { LG, MAXN, chart, grid, legend, nLabel, readout, simFor } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.pl");
+  const figure = root.querySelector<HTMLElement>("figure.htl");
   if (!figure) return () => {};
   const { part, input, output } = lookup(figure);
   let scheme = (figure.dataset.scheme ?? "linear") as Scheme;
