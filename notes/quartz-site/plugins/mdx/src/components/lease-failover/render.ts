@@ -29,7 +29,7 @@ export const W_NARROW = 400;
 export const NARROW_PX = 520;
 const TOP = 20;
 const LANE = 28;
-const RIGHT = 10;
+const RIGHT = 18;
 const LANES = ["view svc", "S1", "S2", "client A", "client B"];
 const H = TOP + LANE * LANES.length + 30;
 
@@ -54,9 +54,42 @@ function opTitle(op: Op, lost: Set<Op>, stale: Set<Op>): string {
   return `client ${name(op.client)} ${what}, ${op.invoke} to ${op.end} ms, ${how}${extra}`;
 }
 
+const labelWidth = (width: number): number => (width < 500 ? 60 : 70);
+
+/**
+ * The operation nearest a point given in the chart's own coordinates, for a
+ * tap: the point's lane picks the client, and the operation must lie within
+ * 12 units of the point horizontally, since a 20 ms bar is only a few units wide.
+ */
+export function pick(o: Outcome, width: number, px: number, py: number): Op | null {
+  const lane = Math.floor((py - TOP) / LANE);
+  if (lane !== 3 && lane !== 4) return null;
+  const client = lane === 3 ? "a" : "b";
+  const label = labelWidth(width);
+  const x = (t: number): number => label + (Math.min(t, PARAMS.horizon) / PARAMS.horizon) * (width - label - RIGHT);
+  let best: Op | null = null;
+  let bestD = 12;
+  for (const op of o.ops) {
+    if (op.client !== client) continue;
+    const x0 = x(op.invoke);
+    const x1 = Math.max(x(op.end), x0 + 1);
+    const d = px < x0 ? x0 - px : px > x1 ? px - x1 : 0;
+    if (d <= bestD) {
+      best = op;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** The details of an operation, as its hover title and its tap readout show them. */
+export function describe(o: Outcome, op: Op): string {
+  return opTitle(op, new Set(lostWrites(o)), new Set(staleReads(o)));
+}
+
 export function chart(o: Outcome, width: number = W): string {
   const s = o.setting;
-  const LABEL = width < 500 ? 60 : 70;
+  const LABEL = labelWidth(width);
   const x = (t: number): number => LABEL + (Math.min(t, PARAMS.horizon) / PARAMS.horizon) * (width - LABEL - RIGHT);
   const y = (lane: number): number => TOP + LANE * lane + LANE / 2;
   const lost = new Set(lostWrites(o));
@@ -83,6 +116,9 @@ export function chart(o: Outcome, width: number = W): string {
         `</g>`,
     );
   };
+  // The failure, drawn first so that the labels on the bars stay on top of it.
+  const fx = f1(x(s.at));
+  out.push(`<line class="lf-fault" x1="${fx}" x2="${fx}" y1="${TOP - 4}" y2="${axisY}"/>`);
   // View service.
   const vc = o.viewChange ?? PARAMS.horizon;
   bar("lf-view", 0, 0, vc, 16, "view 1: S1 primary");
@@ -110,9 +146,6 @@ export function chart(o: Outcome, width: number = W): string {
   for (const op of o.ops) {
     bar(opClass(op, lost, stale), op.client === "a" ? 3 : 4, op.invoke, op.end, 12, "", opTitle(op, lost, stale));
   }
-  // The failure.
-  const fx = f1(x(s.at));
-  out.push(`<line class="lf-fault" x1="${fx}" x2="${fx}" y1="${TOP - 4}" y2="${axisY}"/>`);
   out.push(`<text class="lf-fault-label" x="${fx}" y="${TOP - 8}" text-anchor="middle">${s.failure === "crash" ? "S1 crashes" : "partition"}</text>`);
   out.push(`</svg>`);
   return out.join("");
@@ -190,15 +223,24 @@ export function controls(pr: Preset, s: Setting): string {
   const label = s.failure === "crash" ? "S1 crashes at" : "S1 and client A are cut off at";
   rows.push(
     `<label class="lf-slider"><span>${label} <output name="at-out">${s.at} ms</output></span>` +
-      `<input type="range" name="at" min="${AT_MIN}" max="${AT_MAX}" step="10" value="${s.at}" disabled></label>`,
+      `<input type="range" name="at" min="${AT_MIN}" max="${AT_MAX}" step="10" value="${s.at}" aria-label="${label}" aria-valuetext="${s.at} ms" disabled></label>`,
   );
   return rows.join("");
 }
 
-export const CAPTION =
-  `Simulation, not a trace. Messages take ${PARAMS.delay} ms; servers ping the view service every ${PARAMS.ping} ms and are declared dead after ${PARAMS.deadPings * PARAMS.ping} ms without a ping; ` +
+const COMMON =
+  `Messages take ${PARAMS.delay} ms; servers ping the view service every ${PARAMS.ping} ms and are declared dead after ${PARAMS.deadPings * PARAMS.ping} ms without a ping; ` +
   `clients time out after ${PARAMS.timeout} ms, ask the view service for the primary and go on with their next operation. ` +
-  `In async mode the backup receives each write ${PARAMS.lag} ms after the primary applies it. A partition separates S1 and client A from the view service, S2 and client B. Hover over an operation for details.`;
+  `In async mode the backup receives each write ${PARAMS.lag} ms after the primary applies it.`;
+
+/** The caption for a failure kind: what the dashed red line marks, then the shared parameters. */
+export function caption(failure: Setting["failure"]): string {
+  const what =
+    failure === "crash"
+      ? "Simulation, not a trace. S1 crashes at the dashed line and does not recover."
+      : "Simulation, not a trace. At the dashed line a partition separates S1 and client A from the view service, S2 and client B; S1 keeps running.";
+  return `${what} ${COMMON} Tap or hover over an operation for its details.`;
+}
 
 export function render(props: Props): string {
   const key = presetKey(props.preset);
@@ -210,7 +252,8 @@ export function render(props: Props): string {
     `<form class="lf-controls">${controls(pr, s)}</form>` +
     `<div class="lf-plot" data-part="plot">${chart(o)}</div>` +
     `<ul class="lf-legend" data-part="legend">${legend(s)}</ul>` +
+    `<p class="lf-detail" data-part="detail" aria-live="polite"></p>` +
     `<div class="lf-readout" data-part="readout" aria-live="polite">${readout(o)}</div>` +
-    `<figcaption>${esc(CAPTION)}</figcaption></figure>`
+    `<figcaption>${esc(caption(s.failure))}</figcaption></figure>`
   );
 }

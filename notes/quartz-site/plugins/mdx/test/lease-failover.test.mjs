@@ -152,3 +152,31 @@ test("render gives each preset its controls, disabled, and a narrow chart", () =
   assert.match(r.chart(o, r.W_NARROW), /viewBox="0 0 400 /);
   assert.equal(m.presetKey("nope"), "crash");
 });
+
+test("a tap on a client lane picks the nearest operation, and each preset has its own caption", () => {
+  for (const key of ["crash", "partition"]) {
+    const o = m.simulate(m.PRESETS[key].setting);
+    for (const width of [r.W, r.W_NARROW]) {
+      const svg = r.chart(o, width);
+      // Every operation's bar, tapped at its centre, picks that operation.
+      for (const op of o.ops) {
+        const re = new RegExp(`<rect x="([0-9.]+)" y="([0-9.]+)" width="([0-9.]+)" height="12" rx="2"><title>${r.describe(o, op).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</title>`);
+        const hit = svg.match(re);
+        assert.ok(hit, `bar for ${r.describe(o, op)}`);
+        const [x0, y0, w] = hit.slice(1, 4).map(Number);
+        assert.equal(r.pick(o, width, x0 + w / 2, y0 + 6), op);
+        // The whole bar is inside the plot, with room to spare on the right.
+        assert.ok(x0 + w <= width - 10, `${x0 + w} within ${width}`);
+      }
+      // Lanes other than the clients' pick nothing.
+      assert.equal(r.pick(o, width, width / 2, 25), null);
+    }
+  }
+  const crash = r.render({ preset: "crash" });
+  const part = r.render({ preset: "partition" });
+  assert.match(crash, /S1 crashes at the dashed line/);
+  assert.doesNotMatch(crash, /partition separates/);
+  assert.match(part, /partition separates S1 and client A/);
+  assert.match(crash, /Tap or hover/);
+  assert.match(crash, /aria-valuetext="370 ms"/);
+});
