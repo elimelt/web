@@ -40,12 +40,19 @@ FILES = {
 }
 
 COMMIT = "6815438ec3f069454764c9806228cf5705ecb849"
-CAPTURES = {
-    "rsasnakeoil2.pcap": "f3f74008e2585d35479b7a234010a584803c240d82723f1f857bac0eb8a8db57",
-    "http2-data-reassembly.pcap": "beaad9c9505c4381bcf2e03d614c2e761a8a499c952be47be6e24346e479afe2",
-    "http2_follow_multistream.pcapng": "e0a782d9abdf01c20fcf6040a4093d48eb9001207edea422cb1e314ad2796a9d",
-    "quic-with-secrets.pcapng": "b7c9de1238aef44d53dbe1add125a7b9e344e9063b98850c78dec23632b83942",
-}
+NAMES = [
+    "rsasnakeoil2.pcap",
+    "http2-data-reassembly.pcap",
+    "http2_follow_multistream.pcapng",
+    "quic-with-secrets.pcapng",
+]
+SHA256 = [
+    "f3f74008e2585d35479b7a234010a584803c240d82723f1f857bac0eb8a8db57",
+    "beaad9c9505c4381bcf2e03d614c2e761a8a499c952be47be6e24346e479afe2",
+    "e0a782d9abdf01c20fcf6040a4093d48eb9001207edea422cb1e314ad2796a9d",
+    "b7c9de1238aef44d53dbe1add125a7b9e344e9063b98850c78dec23632b83942",
+]
+CAPTURES = dict(zip(NAMES, SHA256))
 DATA = Path(__file__).parent / "data"
 LINK_HEADER = {1: 14, 113: 16, 276: 20}  # Ethernet, Linux SLL, Linux SLL2
 
