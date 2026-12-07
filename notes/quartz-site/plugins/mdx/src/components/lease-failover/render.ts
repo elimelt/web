@@ -238,7 +238,7 @@ export function caption(failure: Setting["failure"]): string {
   const what =
     failure === "crash"
       ? "Simulation, not a trace. S1 crashes at the dashed line and does not recover."
-      : "Simulation, not a trace. At the dashed line a partition separates S1 and client A from the view service, S2 and client B; S1 keeps running.";
+      : "Simulation, not a trace. At the dashed line a partition separates S1 and client A from the view service, S2 and client B; S1 keeps running. The primary answers reads itself, without forwarding them to the backup.";
   return `${what} ${COMMON} Tap or hover over an operation for its details.`;
 }
 

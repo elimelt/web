@@ -83,17 +83,95 @@ test("a crash with synchronous replication is safe with or without a lease", () 
   }
 });
 
+/**
+ * Stale reads recomputed here: walk the acknowledged writes in order of
+ * acknowledgement and remember, for each read, the newest one acknowledged
+ * before it was invoked; the read is stale if it returns the initial value or
+ * the value of an acknowledged write that comes earlier in that order.
+ */
+const staleHere = (o) => {
+  const acked = o.ops.filter((op) => op.kind === "w" && op.ok).sort((x, y) => x.end - y.end);
+  const rank = new Map(acked.map((w, i) => [w.value, i]));
+  const unacked = new Set(o.ops.filter((op) => op.kind === "w" && !op.ok).map((op) => op.value));
+  return o.ops.filter((r) => {
+    if (r.kind !== "r" || !r.ok || unacked.has(r.value)) return false;
+    let latest = -1;
+    for (let i = 0; i < acked.length && acked[i].end < r.invoke; i++) latest = i;
+    if (latest < 0) return false;
+    const got = r.value === "" ? -1 : rank.get(r.value);
+    // Earlier in the order, and not tied with the newest one.
+    return got < latest && (got < 0 || acked[got].end < acked[latest].end);
+  });
+};
+
+/** Stale in real time: some acknowledged write began after the returned write ended. Each is a linearizability violation. */
+const strictlyStale = (o) => {
+  const writes = new Map(o.ops.filter((op) => op.kind === "w").map((w) => [w.value, w]));
+  return o.ops.filter((r) => {
+    if (r.kind !== "r" || !r.ok) return false;
+    const w = r.value === "" ? null : writes.get(r.value);
+    if (w && !w.ok) return false;
+    const wEnd = w ? w.end : -Infinity;
+    return o.ops.some((w2) => w2.kind === "w" && w2.ok && w2 !== w && w2.end < r.invoke && w2.invoke > wEnd);
+  });
+};
+
 test("the model's lost writes and stale reads agree with the independent checks", () => {
   let violations = 0;
+  let loose = 0;
   for (const s of all) {
     const o = m.simulate(s);
     assert.deepEqual(m.lostWrites(o).map((op) => op.value), lostHere(o), JSON.stringify(s));
+    const stale = m.staleReads(o);
+    assert.deepEqual(stale, staleHere(o), JSON.stringify(s));
+    const strict = strictlyStale(o);
+    for (const r of strict) assert.ok(stale.includes(r), JSON.stringify(s));
+    loose += stale.length - strict.length;
     const lin = linearizable(o.ops, finalValue(o));
-    // A stale read is a witness of a linearizability violation.
-    if (m.staleReads(o).length > 0) assert.ok(!lin, `stale read in a linearizable history: ${JSON.stringify(s)}`);
+    // A read stale in real time is a witness of a linearizability violation.
+    if (strict.length > 0) assert.ok(!lin, `stale read in a linearizable history: ${JSON.stringify(s)}`);
     if (!lin) violations++;
   }
   assert.ok(violations > 0);
+  // Some reads return a write that overlapped a later-acknowledged one (e.g. a8 and b8 with a crash at 790 ms).
+  assert.ok(loose > 0);
+});
+
+test("every acknowledged write lost in a crash makes later reads of older values stale", () => {
+  let checked = 0;
+  for (const s of all.filter((s) => s.failure === "crash")) {
+    const o = m.simulate(s);
+    const stale = new Set(m.staleReads(o));
+    const writes = new Map(o.ops.filter((op) => op.kind === "w").map((w) => [w.value, w]));
+    for (const lost of m.lostWrites(o)) {
+      for (const r of o.ops) {
+        if (r.kind !== "r" || !r.ok || r.invoke <= lost.end) continue;
+        const w = r.value === "" ? null : writes.get(r.value);
+        // A read returning the initial value or a write acknowledged before the lost one is older than the lost write.
+        if (w === null || (w.ok && w.end < lost.end)) {
+          assert.ok(stale.has(r), `read at ${r.invoke} of ${r.value} after lost ${lost.value}: ${JSON.stringify(s)}`);
+          checked++;
+        }
+      }
+    }
+  }
+  assert.ok(checked > 0);
+});
+
+test("asynchronous replication loses exactly the writes the backup had not received", () => {
+  // The backup receives a write P.lag ms after S1 applies it, and S1 applies
+  // it P.delay ms after the client sent it. S2's writes as primary have no backup.
+  for (const s of all.filter((s) => s.failure === "crash" && !s.sync)) {
+    const o = m.simulate(s);
+    const lost = new Set(m.lostWrites(o));
+    for (const w of o.ops.filter((op) => op.kind === "w" && op.ok && op.server === "s1")) {
+      const arrives = w.invoke + P.delay + P.lag;
+      assert.equal(lost.has(w), arrives >= s.at, `${w.value} reaches S2 at ${arrives}: ${JSON.stringify(s)}`);
+    }
+  }
+  const lostAt = (at) => m.lostWrites(m.simulate({ failure: "crash", at, lease: false, sync: false })).map((w) => w.value);
+  assert.deepEqual(lostAt(790), ["b8"]);
+  assert.deepEqual(lostAt(800), []);
 });
 
 test("without a lease a partition gives stale reads, and async replication loses acknowledged writes", () => {

@@ -29,7 +29,7 @@ export const PARAMS = {
   ping: 100, // each server pings the view service this often
   deadPings: 5, // declared dead after this many ping intervals without a ping
   lease: 500, // lease term, ms, counted from the ping that obtained it
-  lag: 40, // asynchronous replication: the backup receives a write this long after the primary applies it
+  lag: 40, // asynchronous replication: the backup receives a write this long after the primary applies it (delay included)
   timeout: 100, // client RPC timeout
   think: 30, // client pause between operations
   horizon: 1600, // simulated time, ms
@@ -261,7 +261,8 @@ export function simulate(s: Setting): Outcome {
         me.value = m.value;
         me.log.push(m.value);
         send(id, m.from, t, { k: "reply", op: m.op, ok: true, value: "", server: id });
-        if (me.view.backup) send(id, me.view.backup, t, { k: "ship", viewNum: me.view.num, value: m.value }, P.lag);
+        // The write reaches the backup P.lag ms after the primary applied it, message delay included.
+        if (me.view.backup) send(id, me.view.backup, t, { k: "ship", viewNum: me.view.num, value: m.value }, P.lag - P.delay);
       }
     } else if (m.k === "fwd") {
       const ok = me.view.num === m.viewNum && me.view.backup === id;
@@ -359,12 +360,15 @@ export function lostWrites(o: Outcome): Op[] {
 }
 
 /**
- * Reads that return a value already overwritten, in real time, by another
- * acknowledged write before the read began: the read returns the value of a
- * write W although some acknowledged write W2 started after W was acknowledged
- * and was acknowledged before the read started. A write with no
- * acknowledgement may take effect at any later time, so it is never
- * overwritten in this sense.
+ * Reads that return a value older than the latest write acknowledged before
+ * the read began. With one primary at a time the order of acknowledgements is
+ * the order in which the primary applied the writes, so a read is stale when
+ * some acknowledged write W2 ended before the read was invoked and was
+ * acknowledged after the write W whose value the read returns (or W is the
+ * initial value). A write with no acknowledgement may take effect at any later
+ * time, so a read of its value is never stale. Two overlapping writes can be
+ * linearized in either order, so a stale read in this sense is not always a
+ * linearizability violation; it is one whenever W2 also started after W ended.
  */
 export function staleReads(o: Outcome): Op[] {
   const acked = o.ops.filter((op) => op.kind === "w" && op.ok);
@@ -372,8 +376,9 @@ export function staleReads(o: Outcome): Op[] {
   return o.ops.filter((r) => {
     if (r.kind !== "r" || !r.ok) return false;
     const w = r.value === "" ? null : byValue.get(r.value)!;
-    const wEnd = w === null ? -Infinity : w.ok ? w.end : Infinity;
-    return acked.some((w2) => w2 !== w && w2.end < r.invoke && w2.invoke > wEnd);
+    if (w !== null && !w.ok) return false;
+    const wEnd = w === null ? -Infinity : w.end;
+    return acked.some((w2) => w2 !== w && w2.end < r.invoke && w2.end > wEnd);
   });
 }
 
