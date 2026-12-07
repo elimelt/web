@@ -22,6 +22,7 @@ export function mount(root: HTMLElement): () => void {
   const { schedule, cancel } = frameScheduler(() => {
     s.n = Number(slider.value);
     out.value = String(s.n);
+    slider.setAttribute("aria-valuetext", `${s.n} objects`);
     sliderBox.hidden = s.src !== "model";
     for (const b of buttons) b.setAttribute("aria-pressed", String(current(b) === value(b)));
     part("chart").innerHTML = chart(s);

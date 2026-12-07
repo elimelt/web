@@ -204,7 +204,7 @@ ${group("src", "show", ["measured", "model"], s.src, (v) => (v === "model" ? "mo
 ${group("rtt", "round trip", RTTS, s.rtt, (v) => `${v} ms`)}
 ${group("rate", "link", RATES, s.rate, (v) => `${v} Mbit/s`)}
 ${group("k", "HTTP/1.x connections", KS, s.k, (v) => String(v))}
-<label class="hw-slider" data-part="n-slider"${s.src === "model" ? "" : " hidden"}><span>objects <output name="n-out">${s.n}</output></span><input type="range" name="n" min="1" max="100" step="1" value="${s.n}" aria-label="objects on the page, model only" disabled></label>
+<label class="hw-slider" data-part="n-slider"${s.src === "model" ? "" : " hidden"}><span>objects <output name="n-out">${s.n}</output></span><input type="range" name="n" min="1" max="100" step="1" value="${s.n}" aria-label="objects on the page, model only" aria-valuetext="${s.n} objects" disabled></label>
 </div>
 <div class="hw-legend" aria-hidden="true"><span class="hw-key-q">queued</span><span class="hw-key-c">TCP handshake</span><span class="hw-key-w">request to first byte</span><span class="hw-key-r">receiving</span><span class="hw-key-p">page loaded</span></div>
 <div class="hw-plot" data-part="chart">${chart(s)}</div>

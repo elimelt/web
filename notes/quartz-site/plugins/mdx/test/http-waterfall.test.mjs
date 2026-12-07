@@ -98,6 +98,7 @@ test("renders a finished, disabled figure; two copies share no ids", () => {
   const readout = model.match(/<p class="hw-readout"[^>]*>(.*?)<\/p>/s)[1];
   assert.match(readout, /Model: HTTP\/1\.0/);
   assert.ok(!readout.includes("Measured"));
+  assert.match(html, /<input type="range" name="n"[^>]*aria-valuetext="\d+ objects"/);
 });
 
 test("tick labels stay inside the chart and read as seconds past 1 s", () => {
