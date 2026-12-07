@@ -155,7 +155,7 @@ export function svg(run: Run, k: number, box: [number, number, number, number]):
   for (const c of cone) {
     const d = F.dir(c.normal, L * 0.8);
     const neg = sign(c.weight) < 0;
-    parts.push(`<line class="sx-normal${neg ? " neg" : ""}" x1="${f1(v[0])}" y1="${f1(v[1])}" x2="${f1(v[0] + d[0])}" y2="${f1(v[1] + d[1])}" marker-end="url(#sx-head-n)"/>`);
+    parts.push(`<line class="sx-normal${neg ? " neg" : ""}" x1="${f1(v[0])}" y1="${f1(v[1])}" x2="${f1(v[0] + d[0])}" y2="${f1(v[1] + d[1])}" marker-end="url(#sx-head-${neg ? "neg" : "n"})"/>`);
     const lx = v[0] + d[0] * 1.32;
     // Labels of nearly horizontal normals sit above the arrow, clear of the tick labels.
     const ly = v[1] + d[1] * 1.32 + (Math.abs(d[0]) > 2 * Math.abs(d[1]) ? -6 : 4);
@@ -171,6 +171,7 @@ export function svg(run: Run, k: number, box: [number, number, number, number]):
     `<defs>` +
     `<marker id="sx-head-c" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" class="sx-head-c"/></marker>` +
     `<marker id="sx-head-n" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" class="sx-head-n"/></marker>` +
+    `<marker id="sx-head-neg" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" class="sx-head-neg"/></marker>` +
     `</defs>`;
   const label =
     `Feasible region of the LP with constraints ${lp.A.map((a, i) => `${a[0]}x₁ + ${a[1]}x₂ ≤ ${lp.b[i]}`).join(", ")}, x ≥ 0. ` +
