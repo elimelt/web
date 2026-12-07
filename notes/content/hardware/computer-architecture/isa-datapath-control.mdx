@@ -1,0 +1,375 @@
+---
+title: Instruction Sets, Datapaths, and Control
+category: Computer Architecture
+tags:
+  - isa
+  - risc-v
+  - datapath
+  - control
+  - register-file
+  - alu
+  - instruction-mix
+  - cpi
+  - rtl
+  - systemverilog
+date: 2026-08-01
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: RV32I encoding, a single-cycle datapath and its control signals stepped through a compiled program, the multicycle controller, decode and ALU control in CVA6 and Rocket, and the instruction mix and multicycle CPI of 18 Embench-IoT programs run under an emulator.
+sources:
+  - title: The RISC-V Instruction Set Manual, Volume I - Unprivileged ISA
+    url: https://riscv.github.io/riscv-isa-manual/snapshot/spec/
+    type: docs
+  - title: RISC-V ISA manual source, RV32I chapter (riscv/riscv-isa-manual, src/unpriv/rv32.adoc)
+    url: https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc
+    type: docs
+  - title: The RISC-V Instruction Set Manual, Volume II - Privileged Architecture
+    url: https://riscv.github.io/riscv-isa-manual/snapshot/privileged/
+    type: docs
+  - title: CVA6 (openhwgroup/cva6), commit e4184b6
+    url: https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a
+    type: source
+  - title: Rocket Chip (chipsalliance/rocket-chip), commit 55bcad0
+    url: https://github.com/chipsalliance/rocket-chip/tree/55bcad0f59436de98ea510334121de8546b9e9d7
+    type: source
+  - title: Embench-IoT benchmark suite (embench/embench-iot), commit 09c2ed8
+    url: https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70
+    type: source
+  - title: Unicorn CPU emulator
+    url: https://github.com/unicorn-engine/unicorn
+    type: source
+---
+
+An **instruction set architecture** (ISA) specifies the instructions, their encodings, the
+architectural registers, and the memory model that a processor implements. A microarchitecture
+implements the ISA with a **datapath**, the register file, ALU, memories and multiplexers that move
+and transform data, and a **control unit**, a function from the current instruction (and, in a
+multicycle or pipelined design, the current stage) to the multiplexer-select and enable signals that
+configure the datapath for that instruction.
+
+Each instruction is fetched, decoded and executed, may access memory, and writes its result back;
+the designs below differ in how many clock cycles those steps take and how much hardware they share.
+RV32I serves as the concrete ISA because its
+[specification](https://riscv.github.io/riscv-isa-manual/snapshot/spec/) is small enough to decode
+by hand, and because two open cores implement it in different styles: [CVA6](https://github.com/openhwgroup/cva6),
+a six-stage in-order pipeline written by hand in SystemVerilog, and [Rocket](https://github.com/chipsalliance/rocket-chip),
+a five-stage in-order core generated from Chisel. The material precedes
+[[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipelining]] and
+[[hardware/computer-architecture/out-of-order-execution|out-of-order execution]] in
+[[hardware/computer-architecture/index|the computer architecture map]].
+
+## RV32I encoding
+
+RV32I instructions are 32 bits and aligned on a four-byte boundary. The specification defines four
+core formats (R, I, S, U) and two variants (B, J) that differ from S and U only in how the immediate
+is encoded. `opcode` (bits 6:0) is in the same place in every format, so decode can begin before the
+other fields are interpreted. In the layout below, as in the specification, `imm[x]` names bit x of
+the immediate value, not a bit position in the instruction:
+
+```text
+bit:     31          25 24  20 19  15 14  12 11          7 6      0
+R-type:  funct7         rs2    rs1    funct3 rd            opcode
+I-type:  imm[11:0]             rs1    funct3 rd            opcode
+S-type:  imm[11:5]      rs2    rs1    funct3 imm[4:0]      opcode
+B-type:  imm[12|10:5]   rs2    rs1    funct3 imm[4:1|11]   opcode
+U-type:  imm[31:12]                          rd            opcode
+J-type:  imm[20|10:1|11|19:12]               rd            opcode
+```
+
+`rs1`, `rs2`, and `rd` sit in the same bit positions in every format that uses them, so the register
+file read ports can be addressed before decode has resolved the instruction. The cost appears in the
+S format, whose immediate is split between bits 31:25 and the bits where other formats keep `rd`. The
+sign bit of every immediate is instruction bit 31, so sign extension runs in parallel with decoding.
+
+B and J immediates encode offsets in multiples of 2 bytes. Instead of shifting an S- or U-style
+immediate left by one in hardware, the encoding keeps the sign bit and `imm[10:1]` in the instruction
+bits where the S and I formats put them and moves the displaced bit elsewhere: `imm[11]` of a branch
+sits in instruction bit 7, where S keeps `imm[0]`. The specification states that this rotation
+reduces instruction signal fanout and immediate multiplexer costs "by around a factor of 2"
+([`rv32.adoc`](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc)).
+
+For example, `add x5, x6, x7` is R-type with `opcode=0110011`, `funct3=000`,
+`funct7=0000000`, `rd=00101`, `rs1=00110`, `rs2=00111`, giving `0000000 00111 00110 000 00101 0110011`
+= `0x007302B3`. `addi x5, x6, -1` is I-type with `imm=111111111111` (-1 in 12-bit two's complement)
+and `opcode=0010011`, giving `0xFFF30293`. `beq x5, x6, -8` encodes the 13-bit offset `1111111111000`
+as `imm[12|10:5]=1111111` in bits 31:25 and `imm[4:1|11]=11001` in bits 11:7, giving `0xFE628CE3`.
+All three agree with `llvm-mc -triple=riscv32 -show-encoding` and with the figure's decoder.
+
+CVA6's `sign_extend` block builds every immediate variant from `instruction_i[31]` unconditionally,
+beside the main decoder block, then selects one with `imm_select`, which the decoder sets from
+`opcode`:
+
+```systemverilog
+imm_i_type = {{CVA6Cfg.XLEN - 12{instruction_i[31]}}, instruction_i[31:20]};
+imm_s_type = {{CVA6Cfg.XLEN - 12{instruction_i[31]}}, instruction_i[31:25], instruction_i[11:7]};
+imm_sb_type = {{CVA6Cfg.XLEN - 13{instruction_i[31]}}, instruction_i[31], instruction_i[7],
+               instruction_i[30:25], instruction_i[11:8], 1'b0};
+```
+
+(from [CVA6 `core/decoder.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/decoder.sv), commit `e4184b6`, reformatted)
+
+## Single-cycle datapath
+
+A single-cycle RV32I core executes one instruction per clock. The PC, register file and data memory
+update at the rising edge, and everything between them is combinational. A load passes through instruction memory, register
+read, ALU, data memory and the register write in that one cycle, so the clock period is bounded by
+the slowest instruction (the load), even though register-register ALU operations need less time.
+
+The datapath below follows a common teaching organization of RV32I in which the ALU also computes
+branch and jump targets, so the PC has two sources (PC + 4 and the ALU output) and a separate
+comparator evaluates branch conditions. Its nine control signals are `PCSel`, `ImmSel` (immediate
+format), `RegWEn` (register write enable), `BrUn` (unsigned compare), `ASel` and `BSel` (the ALU's
+operand sources), `ALUSel`, `MemRW`, and `WBSel` (the value returned to `rd`). Patterson and
+Hennessy's RISC-V datapath (*Computer Organization and Design, RISC-V Edition*, chapter 4) adds a
+branch-target adder and names the corresponding signals `ALUSrc`, `MemtoReg`, `MemRead`/`MemWrite`,
+`RegWrite` and `PCSrc`.
+
+| Instruction | ASel, BSel, ALUSel | WBSel | PCSel |
+|---|---|---|---|
+| R-type | rs1, rs2, by funct3/funct7 | ALU | PC+4 |
+| I-type ALU | rs1, imm, by funct3 | ALU | PC+4 |
+| Load | rs1, imm, add | Mem | PC+4 |
+| Store | rs1, imm, add | none | PC+4 |
+| Branch | PC, imm, add | none | ALU if taken |
+| `jal` | PC, imm, add | PC+4 | ALU |
+| `jalr` | rs1, imm, add | PC+4 | ALU, bit 0 cleared |
+| `lui` | unused, imm, pass B | ALU | PC+4 |
+| `auipc` | PC, imm, add | ALU | PC+4 |
+
+The figure runs the following C program, compiled by clang 18 at `-O2` for plain RV32I and linked at
+address `0x1000`, one clock cycle per step. Its 37 dynamic instructions use all six formats:
+
+```c
+int a[4] = {3, -1, 4, 1};
+int total;
+int sum(const int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }
+int main(void) { total = sum(a, 4); return 0; }
+```
+
+<RvDatapath start="lw" />
+
+Because each instruction completes within one cycle, the design needs no hazard logic. Each unit
+performs one job per instruction, so instruction and data memories are separate and the PC has its
+own +4 adder. Both memories are assumed to answer within the cycle; real memories take many cycles,
+which [[hardware/computer-architecture/caches-virtual-memory|caches]] hide only in part.
+
+CVA6's integer register file is the flip-flop structure that the model assumes, parameterized over
+read ports and commit (write) ports:
+
+```systemverilog
+for (genvar i = 0; i < NR_READ_PORTS; i++) begin
+  assign rdata_o[i] = mem[raddr_i[i]];
+end
+```
+
+(from [CVA6 `core/ariane_regfile_ff.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/ariane_regfile_ff.sv), commit `e4184b6`)
+
+Reads are combinational (a multiplexer on the address, not a clocked read), and writes are synchronous
+and gated per commit port by a write-enable decoder. The decoder enables `x0` like any other
+register; with the parameter `ZERO_REG_ZERO` set, as `issue_read_operands.sv` sets it for the integer
+file, the same clocked block then assigns `mem[0] <= '0`, which overrides any write to `x0` in that
+cycle.
+
+## Multicycle controller
+
+Splitting fetch, decode, execute, memory access, and write-back into separate cycles turns the single
+combinational controller into a finite state machine. Values that must survive from one cycle to the
+next (the fetched instruction, the register operands, the ALU result, the loaded word) are held in
+non-architectural registers. In a Moore-style controller each state fixes the control signals for
+its cycle, and the opcode selects the next state after decode. In the
+multicycle MIPS design of Patterson and Hennessy's earlier editions, branches take 3 cycles (IF, ID,
+EX), ALU operations and stores take 4, and loads take 5 (IF, ID, EX, MEM, WB).
+
+CPI rises above 1, but the clock period falls to the longest single step instead of the longest whole
+instruction, and one ALU and one memory serve every step; in that design the ALU also increments the
+PC during fetch and computes the branch target during decode. A pipeline forgoes this reuse, since
+all five stages are active at once and each needs its own resources.
+
+## ALU control and register-register instructions
+
+`funct3` and `funct7` together select the ALU operation. Instruction bit 30 (`funct7[5]`) separates
+`SUB` from `ADD` and `SRA` from `SRL` in R-type, and `SRAI` from `SRLI` in the I-type shift encoding.
+`ADDI` has no subtract counterpart, and its bit 30 is part of the immediate, so the ALU decoder must
+check `opcode` before it interprets bit 30.
+
+Rocket's `IDecode` replaces a case statement on raw `funct3`/`funct7` with a truth table: one row
+per instruction, keyed by a bit pattern over `opcode`, `funct3` and `funct7`, mapping to a
+fixed-width control-signal vector:
+
+```scala
+ADD->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_ADD, N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
+SUB->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_SUB, N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
+SLL->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_SL,  N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
+```
+
+(from [Rocket Chip `src/main/scala/rocket/IDecode.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/IDecode.scala), commit `55bcad0`)
+
+At elaboration time, [`DecodeLogic`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/Decode.scala)
+passes the table to Chisel's `decoder` with `QMCMinimizer` (Quine-McCluskey minimization), treating
+`X` entries as don't-cares, and emits the resulting logic. The table enumerates every control signal
+for every instruction, so it is exhaustive and mechanically checkable.
+
+CVA6's ALU folds the base RV32I operations into a wider operation set (RV64 and the Zba/Zbb
+bit-manipulation extensions among them) behind a `case` on a decoded `operation` enum instead of raw
+`funct3`/`funct7` bits. The decoder performs that translation once, and each functional unit
+switches on the internal opcode:
+
+```systemverilog
+unique case (fu_data_i.operation)
+  ANDL, ANDN: result_o = operand_a & operand_b_neg[CVA6Cfg.XLEN:1];
+  ADD, SUB, ADDUW, SH1ADD, SH2ADD, SH3ADD: result_o = adder_result;
+  SLTS, SLTU: result_o = {{CVA6Cfg.XLEN - 1{1'b0}}, less};
+```
+
+(from [CVA6 `core/alu.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/alu.sv), commit `e4184b6`)
+
+## Memory operations, control flow, and traps
+
+Loads use the I-type format and stores the S-type format, with a 12-bit signed byte offset added to
+`rs1`. `LB`/`LH`/`LW` and the unsigned `LBU`/`LHU` set the access width and whether the loaded value
+is sign- or zero-extended into `rd`. Branches (B-type: `BEQ`, `BNE`, `BLT`, `BLTU`, `BGE`, `BGEU`)
+compare `rs1` with `rs2` and, if taken, add the sign-extended offset to the PC, giving a range of
+±4 KiB; otherwise they fall through to `PC+4`. `JAL` (J-type, ±1 MiB) and `JALR` (I-type, target
+`rs1 + imm` with bit 0 cleared) are unconditional; both write `PC+4` into `rd` (by convention `x1`,
+the return address register) before jumping, which is how call and return are built without
+dedicated instructions; the figure's program returns from `sum` with `jalr zero, 0(ra)`. The U-type instructions supply upper bits: `LUI`
+places `imm[31:12]` in `rd` with the low 12 bits zero, and `AUIPC` adds that value to the PC, so
+`AUIPC` followed by `JALR` reaches any 32-bit PC-relative target.
+
+A trap (an exception or interrupt) into machine mode records the PC in `mepc` and the cause in
+`mcause` and jumps to the handler address in `mtvec`; `MRET` restores the PC and the previous
+privilege mode (`SRET` for traps delegated to S-mode), as the
+[privileged specification](https://riscv.github.io/riscv-isa-manual/snapshot/privileged/) defines.
+In a single-cycle or multicycle design this is one more input to the PC multiplexer; in a pipelined
+design, later instructions are already in flight when the trap is detected, which makes it a
+[[hardware/computer-architecture/out-of-order-execution#The reorder buffer makes exceptions precise|precise-exception]]
+problem.
+
+## Instruction mix of real programs
+
+How often each path is exercised depends on the program. Eighteen of the 19
+[Embench-IoT](https://github.com/embench/embench-iot) programs (wikisort needs software floating
+point and was left out) were compiled by clang 18.1.3 at `-O2` for
+RV32IM and run to completion under the [Unicorn](https://github.com/unicorn-engine/unicorn) emulator,
+which counted every instruction in each benchmark's timed region; each program's own result check
+passed. Fractions of dynamic instructions, median and range across the 18 programs:
+
+| Class | Median | Range | Multicycle cycles |
+|---|---|---|---|
+| Loads | 17.7% | 0.17–61.1% | 5 |
+| Stores | 5.5% | 0.04–27.8% | 4 |
+| Conditional branches | 11.0% | 2.1–38.5% | 3 |
+| `jal`, `jalr` | 1.8% | 0.01–8.7% | 4 |
+| ALU, `lui`, `auipc` | 55.7% | 0.19–92.1% | 4 |
+| Multiply, divide | 0.64% | 0–17.8% | 4 (assumed) |
+
+nsichneu, C code generated from a Petri-net model, is 61.1% loads and
+38.5% conditional branches with almost no arithmetic, while the Montgomery multiplication in
+aha-mont64 is 92.1% ALU instructions. The median program's conditional branches are taken 59% of the
+time, with a range from 21% (nsichneu) to 99.6% (crc32). That fraction sets how much a
+[[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipeline]] that always predicts
+fall-through loses.
+
+Built for RV32I alone, the same programs call software multiply and divide routines, and their
+dynamic instruction counts grow by a median factor of 1.46 and at most 25.3 (depthconv, a depthwise
+convolution kernel from TensorFlow Lite); six programs are unchanged. The factor depends on the
+routines, which here are plain shift-and-add and shift-subtract loops.
+
+## CPI, clock period, and the single-cycle vs. multicycle vs. pipelined tradeoff
+
+| Design | CPI | Clock period bound | Hardware reuse |
+|---|---|---|---|
+| Single-cycle | 1 | Slowest instruction (load) | None; each unit used once per instruction |
+| Multicycle | 3 to 5 per instruction, averaged over the mix | Slowest single step | Full; one ALU, one memory |
+| Pipelined | Approaches 1 (plus hazard stalls) | Slowest stage plus pipeline-register overhead | None; each stage has its own units |
+
+Time per instruction is CPI times the clock period. Take stage delays of 200 ps for instruction
+fetch, ALU, and data access and 100 ps for register read and write, the figures Patterson and
+Hennessy use in their pipelining example:
+
+- Single-cycle: the load sets the period at 200 + 100 + 200 + 200 + 100 = 800 ps, so every
+  instruction takes 800 ps.
+- Multicycle: the period is 200 ps. With the cycle counts in the mix table, the 18 measured mixes give
+  CPI from 3.84 (tarfind) to 4.23 (nsichneu), median 4.04, so the average instruction takes 768 to
+  845 ps, median 809 ps, before the overhead of the extra state registers.
+- Pipelined: the period is again about 200 ps and CPI is near 1, so about 200 ps per instruction,
+  four times faster than single-cycle.
+
+With every class but loads and branches at 4 cycles, CPI is 4 plus the load fraction minus the
+branch fraction, so the multicycle design beats the 800 ps single-cycle period exactly when
+conditional branches outnumber loads, which holds for 4 of the 18 programs. Its main advantage is
+hardware reuse. Pipelining keeps the short period and overlaps instructions, which brings CPI back
+toward 1 but introduces hazards.
+
+## Edge cases or limits
+
+RV32I alone has no multiply, divide, or floating point; those are separate extensions (M, F/D) that
+plug into the same register-file and decode structure but add functional units. Rocket's `MulDiv`
+and CVA6's `serdiv` divide iteratively over several cycles, so dependent instructions wait for the
+result. Because `x0` is hardwired to zero, the register file must special-case register 0: Rocket's
+`RegFile.write` skips address 0 and its bypass network treats a read of `x0` as a bypass of the
+constant 0, while CVA6 overrides `mem[0]` as described above. A taken branch or jump to a target that is not four-byte aligned
+(without the compressed extension) raises an instruction-address-misaligned exception, reported on
+the branch or jump rather than on the target.
+
+> [!note]- How this was measured
+> **Builds.** [`harness/build.sh`](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness)
+> compiles each [Embench-IoT](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70)
+> program (commit `09c2ed8`, `GLOBAL_SCALE_FACTOR=1`, `WARMUP_HEAT=0`) with clang 18.1.3
+> (`--target=riscv32-unknown-elf -mabi=ilp32 -ffreestanding`) and links it with ld.lld 18.1.3
+> against a small freestanding C library whose `memcpy` and similar routines copy one byte at a time,
+> which raises the load and store counts of programs that copy much. For `-march=rv32i` it adds
+> software multiply and divide routines. Three configurations: RV32IM `-O2` (the tables), RV32IM
+> `-Os`, RV32I `-O2`.
+>
+> **Counting.** [`mix.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/mix.py)
+> runs each ELF in Unicorn 2.1.4, counts executions of every translated block between
+> `start_trigger` and `stop_trigger`, classifies each block's words by opcode, and records a branch
+> as taken when the next block does not start at the branch's PC + 4. Capstone 5.0.9 disassembles
+> every executed static instruction as a check of the classes (no mismatches), and a per-instruction
+> hook ([`check_codehook.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/check_codehook.py))
+> reproduced the counts exactly for crc32 and slre. Emulation is deterministic, and a full rebuild
+> and rerun gave byte-identical output, so the spread reported is across programs. The timed regions
+> hold 1.76 to 6.30 million instructions per program at RV32IM `-O2`. At `-Os` the median multicycle
+> CPI is 4.04 with the same range; RV32I `-O2` gives a median of 3.95. The cycle counts for jumps and
+> for multiply and divide (4 each) are assumptions; a multicycle divider takes many more cycles.
+>
+> **Figure.** The model decodes and executes instruction words in the browser. Its tests compare it
+> with Unicorn on every cycle of the figure's program (PC, all registers, data and stack) and on 518
+> random instructions covering the 37 RV32I instructions other than `fence`, `ecall` and `ebreak`, and its
+> disassembly with `llvm-mc -M no-aliases`
+> ([`figure/make_fixture.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/figure/make_fixture.py)).
+> Machine: 4-vCPU KVM guest (Intel Xeon, 2.3 GHz), Linux 6.18, Python 3.13.18; no result depends on
+> timing.
+>
+> ```sh
+> cd notes/content/hardware/computer-architecture/isa-datapath-control-experiments
+> git clone https://github.com/embench/embench-iot /tmp/embench && git -C /tmp/embench checkout 09c2ed8
+> python3 -m venv /tmp/venv && /tmp/venv/bin/pip install unicorn==2.1.4 capstone==5.0.9 pyelftools==0.33
+> for c in "rv32im -O2" "rv32im -Os" "rv32i -O2"; do set -- $c
+>   ./harness/build.sh /tmp/embench /tmp/build/$1$2 $1 $2
+>   /tmp/venv/bin/python -I harness/mix.py /tmp/build/$1$2/*.elf > results/$1$2.jsonl; done
+> /tmp/venv/bin/python -I harness/summarize.py results/*.jsonl > results/summary.json
+> ```
+
+## Sources
+
+- [The RISC-V Instruction Set Manual, Volume I](https://riscv.github.io/riscv-isa-manual/snapshot/spec/) and the [source of its RV32I chapter](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc)
+- [The RISC-V Instruction Set Manual, Volume II](https://riscv.github.io/riscv-isa-manual/snapshot/privileged/)
+- [CVA6 source, commit e4184b6](https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a)
+- [Rocket Chip source, commit 55bcad0](https://github.com/chipsalliance/rocket-chip/tree/55bcad0f59436de98ea510334121de8546b9e9d7)
+- [Embench-IoT, commit 09c2ed8](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70)
+- [Unicorn](https://github.com/unicorn-engine/unicorn)
+- D. A. Patterson and J. L. Hennessy, *Computer Organization and Design*, Morgan Kaufmann (RISC-V edition, chapter 4; the multicycle design is in the third edition, chapter 5)
+
+## Related notes
+
+- [[hardware/computer-architecture/index|A working map of computer architecture]]
+- [[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining, hazards, and branch prediction]]
+- [[hardware/computer-architecture/out-of-order-execution|Out-of-order and superscalar execution]]
+- [[hardware/computer-architecture/caches-virtual-memory|Caches and virtual memory]]
+- [[hardware/digital-design/system-verilog|SystemVerilog]]
+- [[hardware/digital-design/algorithmic-state-machines|Algorithmic state machines]]
