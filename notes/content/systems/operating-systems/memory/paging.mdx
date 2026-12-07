@@ -1,0 +1,209 @@
+---
+title: Virtual Memory and Paging
+aliases:
+  - operating-systems/lecture-notes/paging
+  - systems/operating-systems/lecture-notes/paging
+category: Operating Systems
+tags:
+  - virtual-memory
+  - address-space
+  - paging
+  - page-tables
+  - address-translation
+  - x86-64
+  - page-faults
+  - copy-on-write
+  - huge-pages
+  - page-replacement
+  - working-set
+  - lru
+date: 2024-02-07
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The paging mechanism (the x86-64 four-level page walk, page table entry bits, shared and copy-on-write frames) observed in a real Linux process through /proc/self/pagemap, and the policies of virtual memory, namely demand paging, replacement from FIFO to clock, and the working set, measured on gcc and xz with the hardware accessed bit.
+sources:
+  - title: Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 3A, chapter 4 (Paging)
+    url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
+    type: documentation
+  - title: The Linux kernel documentation, Examining Process Page Tables (pagemap)
+    url: https://docs.kernel.org/admin-guide/mm/pagemap.html
+    type: documentation
+  - title: The Linux kernel documentation, The /proc Filesystem (smaps, clear_refs)
+    url: https://docs.kernel.org/filesystems/proc.html
+    type: documentation
+  - title: The Linux kernel documentation, 5-level paging
+    url: https://docs.kernel.org/arch/x86/x86_64/5level-paging.html
+    type: documentation
+  - title: The Linux kernel documentation, /proc/sys/vm
+    url: https://docs.kernel.org/admin-guide/sysctl/vm.html
+    type: documentation
+  - title: Linux 6.18 source, arch/x86/include/asm/pgtable_types.h, arch/x86/mm/pgtable.c and fs/proc/task_mmu.c
+    url: https://github.com/torvalds/linux/tree/v6.18
+    type: code
+  - title: P. J. Denning, "The Working Set Model for Program Behavior" (CACM, 1968)
+    url: https://doi.org/10.1145/363095.363141
+    type: paper
+  - title: L. A. Belady, "A Study of Replacement Algorithms for a Virtual-Storage Computer" (IBM Systems Journal, 1966)
+    url: https://doi.org/10.1147/sj.52.0078
+    type: paper
+  - title: L. A. Belady, R. A. Nelson, and G. S. Shedler, "An Anomaly in Space-Time Characteristics of Certain Programs Running in a Paging Machine" (CACM, 1969)
+    url: https://doi.org/10.1145/363011.363155
+    type: paper
+  - title: Measurements with pagemap_probe.c, pt_snapshot.c, abit_tlb.c and wss_sample.c on a 4-vCPU Granite Rapids KVM guest
+    type: experiment
+  - title: Operating systems course lecture notes
+    type: lecture
+---
+
+Paging is a memory management scheme that divides a process's virtual address space into fixed-size pages and physical memory into frames of the same size, and maps each page to a frame through a per-process page table that the memory management unit (MMU) consults on every access.
+
+Since any page can occupy any frame, a process's memory need not be physically contiguous. Virtual memory adds policies that determine which pages reside in memory at a given time, among them demand paging, page replacement and the working set model.
+
+## Why pages
+
+Dividing memory into fixed-size pages prevents **external fragmentation**, in which free memory is broken into pieces too small and scattered to use although their total would suffice. Keeping the allocation unit small limits **internal fragmentation**, memory allocated to a process beyond what it uses: on average half a page at the end of each contiguous region.
+
+## Protection
+
+A process cannot name another process's memory, since every access is translated through its own page table, so the per-process page table is the isolation boundary between processes. Leaving the lowest page unmapped turns NULL pointer dereferences into faults; Linux refuses user mappings below `vm.mmap_min_addr`, which is 4,096 bytes on the machine measured here ([sysctl/vm](https://docs.kernel.org/admin-guide/sysctl/vm.html)).
+
+## Address translation
+
+A virtual address divides into a **virtual page number (VPN)**, which indexes the page table, and an **offset** within the page. The page table entry (PTE) for that VPN holds a frame number, and the physical address is the frame number concatenated with the offset. The OS builds the page tables in memory, one per process, and a register points at the running process's table: the page table base register (PTBR) in textbook terms, CR3 on x86.
+
+With 32-bit addresses and 4 KiB ($2^{12}$-byte) pages, the low 12 bits of an address are the offset and the high 20 bits are the VPN. The virtual address `0x00403A7C` has VPN `0x00403` and offset `0xA7C`. If PTE `0x00403` holds frame number `0x001F2`, the physical address is `0x001F2A7C`. The offset passes through unchanged, because a page and its frame have the same size and alignment.
+
+A flat table with one 4-byte PTE per page of a 32-bit address space has $2^{20}$ entries, 4 MiB per process, used or not. Multi-level page tables allocate only the parts of the table that cover addresses in use ([[systems/operating-systems/memory/page-faults#page-table-size|page table size]] measures the cost).
+
+### The x86-64 page walk
+
+With 4-level paging, x86-64 translates 48-bit virtual addresses through a radix tree of four levels, named PML4, PDPT, PD and PT. Each level is one 4 KiB table of 512 eight-byte entries, indexed by 9 bits of the address:
+
+$$
+\underbrace{47\ldots39}_{\text{PML4}}\;\underbrace{38\ldots30}_{\text{PDPT}}\;\underbrace{29\ldots21}_{\text{PD}}\;\underbrace{20\ldots12}_{\text{PT}}\;\underbrace{11\ldots0}_{\text{offset}}
+$$
+
+The walk starts at the table whose physical address is in CR3, reads the entry selected by bits 47 to 39, and follows the physical address in that entry to the next table, one dependent memory read per level ([Intel SDM Vol. 3A, §4.5](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)). Two bits in each entry end the walk early. An entry with the present bit (P) clear raises a page fault, whatever level it is at. A PD entry with the page-size bit (PS) set maps a 2 MiB page directly, and a PDPT entry with PS set maps a 1 GiB page, so the low 21 or 30 bits of the address become the offset and the walk reads three or two entries.
+
+Bits 63 to 48 must equal bit 47, so only the lowest and highest 128 TiB of the 64-bit space are usable (canonical); any other address raises a general-protection exception before a walk starts. Linux gives the lower half to user processes and the upper half to the kernel. Five-level paging adds a PML5 level for 57-bit addresses, and Linux still places user mappings below $2^{47}$ unless a program passes `mmap` a higher hint ([kernel docs](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html)). The guest measured here runs 4-level paging: a hint of $2^{50}$ returned an address below $2^{47}$ in all five runs.
+
+The figure walks a page table rebuilt from a real process. [`pt_snapshot.c`](paging-experiments/pt_snapshot.c) maps a 2 MiB transparent huge page, reads some memory without writing it and leaves one mapping untouched, then records the frame number, page size and permissions of every present page from `/proc/self/pagemap`.
+
+<PageWalk preset="libc" />
+
+The walk's entries carry permissions as well as addresses, and they combine across levels: a user-mode write needs R/W set in all four entries, a user-mode access needs U/S set in all four, and the execute-disable bit (XD) in any one entry forbids instruction fetches ([SDM §4.6](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)). Linux sets the upper three levels of a user table to `0x67` (P, R/W, U/S, A, D) and puts the restrictions in the leaf ([`pgtable_types.h`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/pgtable_types.h)). Each read of the walk is a memory access, which the [[systems/operating-systems/memory/tlb|TLB]] avoids for recently used pages; the [[systems/performance/microbenchmarks/tlb|TLB benchmarks]] measure the cost of the walk with 4 KiB, 2 MiB and 1 GiB pages.
+
+## Page table entries
+
+An x86-64 leaf entry for a 4 KiB page has this layout ([SDM Vol. 3A, §4.5](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)):
+
+| Bit | Name | Meaning |
+| --- | --- | --- |
+| 0 | P (present) | the entry maps a page; with P clear the hardware ignores the other bits and any access faults |
+| 1 | R/W | writes allowed |
+| 2 | U/S | user-mode access allowed |
+| 5 | A (accessed) | set by the processor when it uses the entry in a walk |
+| 6 | D (dirty) | set by the processor on the first write through the entry |
+| 7 | PAT (PS in a PD or PDPT entry) | memory type in a PTE; in a PD or PDPT entry, maps a large page |
+| 8 | G (global) | the translation survives a CR3 switch; used for kernel mappings |
+| 51:12 | address | physical frame number (bits above the machine's physical address width are reserved) |
+| 62:59 | protection key | indexes the PKRU register, when protection keys are enabled |
+| 63 | XD | instruction fetches from the page fault |
+
+The referenced bit of textbook descriptions is A, and the modified bit is D: a page whose D bit is clear matches its copy on disk, so evicting it requires no write. The OS clears both; the hardware only sets them.
+
+A PTE can be stricter than the mapping it belongs to. In the snapshot behind the figure, memory that was only read maps the kernel's shared zero page with R/W clear, although the mapping is writable; the first write faults and the kernel gives the page a frame of its own. A non-present PTE need not be zero either: Linux stores the swap location of a swapped-out page in the bits the hardware ignores ([[systems/operating-systems/memory/page-faults#what-the-handler-does|what the handler does]]).
+
+## Shared frames and copy-on-write
+
+Several processes can map the same frame, which is how shared libraries and shared memory work. Sharing also underlies **copy-on-write (COW)**: after `fork`, parent and child map the same frames read-only, and the first write to a page raises a protection fault, on which the kernel copies the page to a new frame and makes the mapping writable. Pages never written are never copied, so a `fork` followed by `exec` copies almost nothing.
+
+[`pagemap_probe.c`](paging-experiments/pagemap_probe.c) reads its own page table through `/proc/self/pagemap` and the state of each frame through `/proc/kpageflags` and `/proc/kpagecount` ([pagemap docs](https://docs.kernel.org/admin-guide/mm/pagemap.html)) after each of these events. All five runs gave the same counts except the contiguity column:
+
+| Event on 1,024 pages (4 MiB) of anonymous memory | Pages present | Distinct frames | Notes |
+| --- | ---: | ---: | --- |
+| `mmap`, nothing touched | 0 | 0 | the mapping exists; no PTE does |
+| every page read | 1,024 | 1 | all map the kernel's zero page |
+| every page written | 1,024 | 1,024 | frames scattered: 634 to 906 runs of consecutive frame numbers |
+| `fork`, then the child writes half | 1,024 | 1,024 | child shares 512 frames with the parent, holds 512 new copies |
+| written with `MADV_HUGEPAGE` | 1,024 | 1,024 | two runs of 512 consecutive frames, and `AnonHugePages` of 4 MiB: two 2 MiB pages |
+
+The first two rows are demand paging: a mapping costs no memory until it is touched, and memory that is only read still costs none. The third shows why the page table exists, since consecutive virtual pages received frames from all over physical memory. In libc's code, 308 of 393 pages were resident, every one mapped by at least two processes, and a freshly started process mapped its first code page to the same frame.
+
+## Paged virtual memory and page faults
+
+Under virtual memory, main memory acts as a cache for an address space kept on secondary storage in page-sized blocks. When the OS evicts a page, writing it back first if it is dirty, it clears the present bit in the page's PTE and records where the page went. A later access faults, and the kernel's handler reads the page into a frame, updates the PTE and restarts the faulting instruction; if no mapping covers the address, it signals the process instead (`SIGSEGV` on Unix). [[systems/operating-systems/memory/page-faults|Page faults]] describes the handler and measures its cost.
+
+A **hard** (major) fault must read the page from disk or other backing storage. A **soft** (minor) fault finds the page already in memory: a page the OS removed from the page table but has not reused, a file page another process brought into the page cache, or a first-touch page that only needs zeroing. See also [[systems/operating-systems/memory/tlb#soft-page-faults|soft page faults]].
+
+## Demand paging
+
+Pages are brought into memory only when referenced, so only code and data in use occupy frames. To start a process, the OS creates its page table with every entry not present, records where each page of the program image lives, and points CR3 at the table; faults then bring pages in. Most systems also read nearby pages with the faulting one. Linux reads ahead in files accessed sequentially, and a swap fault reads up to $2^{\texttt{page-cluster}}$ pages, 8 by default ([sysctl/vm](https://docs.kernel.org/admin-guide/sysctl/vm.html)).
+
+## Page replacement
+
+A page read in takes either a free frame or a frame freed by evicting another page. Good candidates are pages that will not be referenced for some time and clean pages, which need no write-back.
+
+> [!note]- How the algorithms relate
+> Belady's optimal algorithm cannot be implemented and serves as the reference against which the others are measured. Exact LRU requires bookkeeping on every access. Kernels approximate LRU with the referenced bit, using the clock algorithm or a variant of it; Linux uses active and inactive lists built on the same bit. [[systems/operating-systems/memory/page-faults#choosing-the-victim|Choosing the victim]] compares the policies on traces of real programs, with a simulator.
+
+### Belady's optimal algorithm
+
+Replace the page that will not be used for the longest time. It requires knowledge of future references, so it cannot be implemented, but it gives the fewest faults possible for a given number of frames ([Belady 1966](https://doi.org/10.1147/sj.52.0078)).
+
+### FIFO
+
+Replace the page that has been in memory the longest. FIFO suffers from **Belady's anomaly**: increasing the number of frames can increase the number of faults ([Belady, Nelson and Shedler 1969](https://doi.org/10.1145/363011.363155)). On the reference string 1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5, FIFO takes 9 faults with 3 frames and 10 with 4. LRU and OPT never show the anomaly, because the pages they keep in $n$ frames are always a subset of the pages they would keep in $n+1$.
+
+### LRU and its approximations
+
+LRU replaces the page that has not been used for the longest time. Doing this exactly requires recording the time of every reference, so systems approximate it with the A bit. In the aging scheme, the OS keeps a counter per page and at a regular interval increments the counter of each page whose bit is clear, zeroes the counter of each page whose bit is set, and clears the bit. The page with the largest counter is then the least recently used, to within one interval.
+
+The **clock** algorithm keeps the frames in a circle. To evict, a hand sweeps the circle: a page whose bit is set has it cleared and survives, and the first page whose bit is already clear is evicted. With a large memory, a sweep takes so long that most pages are referenced again before the hand returns, and the bits distinguish few pages. The two-handed clock of 4.3BSD addresses this: a leading hand clears bits, and a trailing hand a fixed distance behind evicts pages whose bits are still clear, so a page survives only if it is referenced between the two hands.
+
+On x86, Linux clears the A bit without flushing the TLB, on the grounds that a missed reference only ages a page wrongly ([`arch/x86/mm/pgtable.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/mm/pgtable.c)). The processor sets A only during a walk, so a page whose translation stays in the TLB is not seen as referenced. [`abit_tlb.c`](paging-experiments/abit_tlb.c) clears the bits of 512 pages it is using and touches them again at once: in four of five runs the kernel counted 0 to 2 of them as referenced, and with a TLB flush after the clear it counted all 512 in every run.
+
+## Locality
+
+A location accessed now is likely to be accessed again soon (**temporal locality**), and so are locations near it (**spatial locality**). [[systems/research/design-principles/locality-principle|Locality]] keeps faults infrequent and makes reading several pages at once worthwhile.
+
+## Local vs global replacement
+
+Local replacement evicts only from the faulting process's own pages; global replacement may evict any process's page, which lets frames go to the processes with the greatest demand. Linux replaces globally, except that a memory cgroup at its limit reclaims from its own pages.
+
+## Working set model
+
+Denning defines the working set $W(t, \tau)$ of a process as the set of pages it referenced in the interval $(t-\tau, t]$, where $t$ is the process's own execution time (virtual time) and $\tau$ is the window ([Denning 1968](https://doi.org/10.1145/363095.363141)). Its size $|W(t, \tau)|$ grows with $\tau$ and changes as the program moves between phases.
+
+Sampling the A bit measures it. Writing `1` to `/proc/PID/clear_refs` clears the bit in every PTE of a process, and `Referenced` in `/proc/PID/smaps_rollup` then counts the pages whose bit was set again ([proc docs](https://docs.kernel.org/filesystems/proc.html)). [`wss_sample.c`](paging-experiments/wss_sample.c) does both every $\tau$ of wall time while a program runs alone on one vCPU, then writes `4`, which on this kernel only flushes the process's TLB entries, so that cached translations do not hide references. The programs are gcc 13.3's compiler proper (`cc1 -O2`) on Lua 5.4.7's single-file build `onelua.c`, and `xz -6` on an 11 MiB tar of Python 3.13's standard library. Median $|W|$ over each run's samples, as the range over three runs:
+
+| Program | Peak RSS | $\tau$ = 10 ms | $\tau$ = 100 ms | $\tau$ = 1 s |
+| --- | ---: | ---: | ---: | ---: |
+| `cc1 -O2 onelua.c` | 180 MiB | 13.9–14.4 MiB | 13.9–14.4 MiB0 | 13.9–14.4 MiB00 |
+| `xz -6` | 93 MiB | 35.4–36.3 MiB | 35.4–36.3 MiB0 | 35.4–36.3 MiB00 |
+
+Both working sets grow with $\tau$ and stay below the resident set. In a 10 ms window cc1 touched about 11% of its resident pages and xz about 46%; over 1 s the shares were 53 to 58% and about 91%. At `-6`, xz compresses with an 8 MiB dictionary and needs about 94 MiB of memory ([xz(1)](https://github.com/tukaani-project/xz/blob/v5.4.5/src/xz/xz.1)), and it touched most of that every 100 ms. cc1's working set varied more between samples: its largest 10 ms sample in each run (25.7 to 29.7 MiB) was about twice the median. Without the flush, cc1's medians at 10 ms were 12.6 to 13.0 MiB, about 10% lower; in every other case the two modes were within 6% of each other.
+
+Sampling has a cost. The clear walks the whole page table under the process's `mmap` write lock ([`fs/proc/task_mmu.c`](https://github.com/torvalds/linux/blob/v6.18/fs/proc/task_mmu.c)), and at a 10 ms interval each program received 8.0 to 8.3 ms of CPU time per interval: xz ran for 7.4 to 7.9 s instead of 4.6 to 5.1 s unsampled.
+
+**Thrashing** is the condition in which processes spend more time paging than executing, because each one's faults evict pages the others are about to use. The working set policy prevents it through load control: a process runs only if memory has room for its whole working set, and when the working sets together exceed memory, the OS suspends a process and frees its frames ([Denning 1968](https://doi.org/10.1145/363095.363141)).
+
+> [!note]- How this was measured
+> - **Machine:** a shared KVM guest with 4 vCPUs of an Intel Xeon (family 6, model 173, Granite Rapids) at 2.3 GHz, 15 GiB of memory, no swap, Linux `6.18.44`, 4-level paging (no `la57` flag), transparent huge pages set to `madvise`. All programs ran as root, which `/proc/kpageflags` and the frame numbers in `pagemap` require.
+> - **Tools:** gcc 13.3.0 (`-O2`), xz 5.4.5. Lua 5.4.7 from its [GitHub repository](https://github.com/lua/lua/tree/v5.4.7), preprocessed once with `gcc -O2 -E onelua.c`.
+> - **pagemap:** `./pagemap_probe RUN` five times, results in [`pagemap_probe_results.jsonl`](paging-experiments/pagemap_probe_results.jsonl). The 1 GiB case found no hugetlb page: with the page cache holding most of memory, setting `nr_hugepages` to 1 left it at 0, so the 1 GiB page in the figure is added by the figure.
+> - **Figure data:** `./pt_snapshot > pt_snapshot.json` once; [`make_snapshot_ts.py`](paging-experiments/make_snapshot_ts.py) writes the figure's data module. [`ref_walk.py`](paging-experiments/ref_walk.py) is an independent walker in Python whose results for 421 addresses the figure's tests must match entry for entry.
+> - **A bit and TLB:** `./abit_tlb N 5` for N = 32, 512 and 4,096 pages, results in [`abit_tlb_results.jsonl`](paging-experiments/abit_tlb_results.jsonl).
+> - **Working sets:** `flock /tmp/locks/bench.lock taskset -c 2,3 ./run_wss.sh wss`, with the program pinned to CPU 2 and the sampler to CPU 3. Each program ran three times unsampled and three times per interval with and without the flush; the first sample of each run, which covers start-up, is dropped. [`analyze_wss.py`](paging-experiments/analyze_wss.py) writes [`wss_summary.json`](paging-experiments/wss_summary.json); raw samples, one line per run, are in [`wss_raw.jsonl.gz`](paging-experiments/wss_raw.jsonl.gz). `CLOCK_MONOTONIC` gives wall time and `/proc/PID/schedstat` the program's CPU time.
+
+## Related notes
+
+- [[systems/operating-systems/memory/page-faults|page faults]]
+- [[systems/operating-systems/memory/tlb|translation lookaside buffers]]
+- [[systems/performance/microbenchmarks/tlb|TLB and page walk benchmarks]]
+- [[systems/operating-systems/memory/windows-memory-management|Windows memory management]]
+- [[systems/research/design-principles/locality-principle|The Locality Principle]]
+- [[systems/operating-systems/section-notes/lab-3-questions|Lab 3 Questions]]
