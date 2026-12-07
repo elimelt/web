@@ -119,7 +119,7 @@ export function render(props: Props): string {
   return `<figure class="gp" data-target="${t}" data-hops="${hops}">
 <div class="gp-controls">
 <div class="gp-group" role="group" aria-label="Target node"><span class="gp-label">Test node</span>${targets.map((tg, i) => button("target", i, String(nodes[tg.node].id), i === t, `Node ${nodes[tg.node].id}`)).join("")}</div>
-<div class="gp-group" role="group" aria-label="Layers that propagate"><span class="gp-label">Hops</span>${[0, 1, 2].map((h) => button("hops", h, String(h), h === hops, `${h} hops`)).join("")}</div>
+<div class="gp-group" role="group" aria-label="Layers that propagate"><span class="gp-label">Hops</span>${[0, 1, 2].map((h) => button("hops", h, String(h), h === hops, `${h} hop${h === 1 ? "" : "s"}`)).join("")}</div>
 </div>
 <div class="gp-body">
 <div class="gp-graph" data-part="graph">${graphSvg(vw)}</div>
