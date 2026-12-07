@@ -1,0 +1,15 @@
+module raftbench
+
+go 1.24
+
+require go.etcd.io/raft/v3 v3.6.0
+
+require (
+	github.com/gogo/protobuf v1.3.2 // indirect
+	github.com/golang/protobuf v1.5.4 // indirect
+	google.golang.org/protobuf v1.33.0 // indirect
+)
+
+// setup.sh copies go.etcd.io/raft/v3 v3.6.0 from the module cache into
+// ./etcd-raft and applies etcd-raft.patch.
+replace go.etcd.io/raft/v3 => ./etcd-raft

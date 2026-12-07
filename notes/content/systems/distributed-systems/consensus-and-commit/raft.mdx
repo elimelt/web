@@ -1,0 +1,152 @@
+---
+title: Raft
+category: Distributed Systems
+tags:
+  - raft
+  - consensus
+  - distributed-systems
+  - state-machine-replication
+  - leader-election
+  - etcd
+date: 2026-12-06
+updated: 2026-12-06
+authors:
+  - elimelt
+status: evergreen
+description: "The Raft consensus algorithm: terms, leader election with randomized timeouts, log replication and the AppendEntries consistency check, the current-term commitment rule and the Figure 8 counterexample, the five safety properties, membership changes and the 2015 single-server bug, Pre-Vote and CheckQuorum, snapshots, and the relation to Multi-Paxos; with failover measurements on a five-process etcd raft cluster."
+sources:
+  - title: "Ongaro, Ousterhout (2014), In Search of an Understandable Consensus Algorithm, USENIX ATC"
+    url: https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro
+    type: paper
+  - title: "Ongaro (2014), Consensus: Bridging Theory and Practice, PhD dissertation, Stanford University"
+    url: https://github.com/ongardie/dissertation
+    type: thesis
+  - title: "Ongaro (2015), bug in single-server membership changes, raft-dev mailing list"
+    url: https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E
+    type: discussion
+  - title: "Ongaro, raft.tla (TLA+ specification of Raft)"
+    url: https://github.com/ongardie/raft.tla
+    type: code
+  - title: "etcd-io/raft (go.etcd.io/raft/v3)"
+    url: https://github.com/etcd-io/raft
+    type: code
+  - title: "Howard, Mortier (2020), Paxos vs Raft: Have we reached consensus on distributed consensus?"
+    url: https://arxiv.org/abs/2004.05074
+    type: paper
+---
+
+Raft is a consensus algorithm for maintaining a replicated log across a cluster of $2f + 1$ servers ([Ongaro and Ousterhout, USENIX ATC 2014](https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro)). Its safety properties hold when servers crash and restart with stable storage intact and messages are delayed, lost, duplicated or reordered: at most one leader is elected per term, and no two servers apply different commands at the same log index. It makes progress while a majority of servers run and exchange messages in a time small compared with the election timeout.
+
+Put plainly, one server at a time acts as leader. It appends each client command to its log, copies the entry to the other servers, and declares it committed once a majority store it; every server applies committed entries in log order. When the leader falls silent, another server starts an election, and the voting rules ensure that the winner already holds every committed entry. Raft was designed to be easier to understand than [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] by separating leader election, log replication and safety.
+
+<RaftStepper preset="election" />
+
+## Replicated state machines and terms
+
+A replicated state machine is a set of servers that start in the same state and apply the same deterministic commands in the same order. Consensus is needed only to agree on the sequence, which Raft represents as a log of entries, each holding a command and the **term** in which a leader created it.
+
+Terms are consecutive integers; each starts with an election and has at most one leader, or none if the vote splits. Every message carries the sender's term. A server that sees a larger term adopts it and becomes a follower, and rejects any request with a smaller term. Terms thus expose stale leaders, as proposal numbers do in Paxos and [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|fencing tokens]] do for leases.
+
+The basic algorithm uses two RPCs, RequestVote and AppendEntries. A server writes `currentTerm`, `votedFor` and its log to stable storage before responding to an RPC (Figure 2 of the paper); everything else, including `commitIndex`, is volatile.
+
+## Leader election
+
+A follower that receives no AppendEntries (an empty one serves as a heartbeat) within its **election timeout** becomes a candidate: it increments its term, votes for itself and sends RequestVote to the other servers. It becomes leader on votes from a majority, returns to follower on an AppendEntries from a leader of its term or a later one, and starts a new election if its timeout passes again. Each server votes for at most one candidate per term, first come first served, so two leaders in one term would need two disjoint majorities.
+
+Followers that time out together can split the vote so that no candidate reaches a majority, again and again. Raft makes repeated splits unlikely by drawing each election timeout at random from an interval such as 150 to 300 ms (section 5.2). Liveness requires $\text{broadcastTime} \ll \text{electionTimeout} \ll \text{MTBF}$, with broadcast times of 0.5 to 20 ms depending on the storage technology.
+
+Section 8.3 of the paper measured the time to replace a crashed leader in a five-server cluster of the authors' implementation, LogCabin, with a broadcast time of about 15 ms. Each trial gave the servers logs of different lengths, so that some candidates could not win, and killed the leader at a random point in its heartbeat interval. Without randomization, repeated split votes made elections take more than 10 s; 5 ms of randomness gave a median downtime of 287 ms, and with 50 ms the worst of 1,000 trials was 513 ms.
+
+The experiment was repeated with [etcd's raft library](https://github.com/etcd-io/raft) (`go.etcd.io/raft/v3` v3.6.0): five server processes on one host, UDP messages delayed by 7 to 8 ms each way, and the paper's crash procedure, with the leader's last entry reaching two of the four followers. A small patch made etcd's timeout range configurable. Each cell gives the median, p90 and maximum downtime in ms over 100 crashes, from the leader's exit to the election of its successor:
+
+| Timeout (ms) | Stock etcd | Figure 2 timer | Pre-Vote |
+| --- | --- | --- | --- |
+| 150–150 | 448 / 876 / 1,753 | 163 / 1,050 / 3,031 | 181 / 202 / 375 |
+| 150–151 | 446 / 1,408 / 3,012 | 169 / 905 / 2,316 | 188 / 202 / 556 |
+| 150–155 | 341 / 1,228 / 2,444 | 168 / 510 / 2,540 | 185 / 202 / 510 |
+| 150–175 | 358 / 871 / 1,537 | 181 / 360 / 549 | 189 / 211 / 597 |
+| 150–200 | 377 / 1,009 / 2,801 | 193 / 384 / 606 | 203 / 224 / 380 |
+| 150–300 | 353 / 837 / 1,642 | 245 / 314 / 635 | 236 / 301 / 475 |
+
+Stock etcd took a median of two or three terms at every range, and with at most 5 ms of randomness no trial finished in one. The followers lacking the leader's last entry cannot win, but their RequestVotes raise the other servers' terms, and etcd restarts a server's election timer whenever it adopts a higher term, delaying exactly the servers that can win. The dissertation's rule that a voter refusing a candidate keeps its timer (section 9.5) removes the delay. With it the medians fell to 163 to 245 ms and the shape matches the paper's: without randomization a few trials repeat split votes for seconds, and 25 ms of randomness cuts the p90 from about 1 s to 360 ms. Separate processes still differ by about a millisecond of tick phase, so the 150 to 150 ms tail is shorter than the paper's. With Pre-Vote the doomed candidates never raise terms; 91 to 99 percent of crashes were resolved in one term, with a p90 of 202 to 301 ms.
+
+## Log replication
+
+AppendEntries carries the leader's term, new entries, the leader's `commitIndex`, and the index and term of the entry preceding the new ones (`prevLogIndex`, `prevLogTerm`). A follower accepts it only if its log has an entry at `prevLogIndex` with term `prevLogTerm`; it then deletes any existing entry that conflicts with a new one (same index, different term) together with everything after it, and appends the new entries.
+
+The check maintains **Log Matching**: if two logs contain an entry with the same index and term, they are identical up to that index. A leader creates at most one entry per index in a term, so equal index and term mean the same command, and the check extends a follower's log only from a prefix that matches the leader's, so by induction the prefixes match. After a rejection the leader decrements its `nextIndex` for that follower and retries until the logs agree; the follower's conflicting suffix is overwritten, while the leader never changes its own entries (**Leader Append-Only**).
+
+## Commitment and Figure 8
+
+An entry is committed once no future leader can lack it, and only then is it safe to apply. A leader commits an entry of its own term once a majority store it, which also commits every earlier entry, and sends the new `commitIndex` in later AppendEntries so that followers apply it too.
+
+Storage on a majority is not enough for an entry from an earlier term. Figure 8 of the paper gives the execution. S1, leader in term 2, replicates entry b at index 2 to S2 and crashes. S5 wins term 3 with votes from S3, S4 and itself and accepts a different entry c at index 2, then crashes. S1 restarts, wins term 4, and copies b to S3, so b is now on a majority. If S1 counted those copies and committed b, then crashed, S5 could win term 5 with votes from S2, S3 and S4, since its last entry (term 3) is more recent than theirs (term 2), and overwrite b with c on every server. Raft therefore commits by counting replicas only entries of the leader's current term (section 5.4.2); earlier entries are committed indirectly, by Log Matching, when a later one is. In the figure below the box switches S1 to the counting rule, and the checks fail once S5 wins term 5 without the entry that S1 applied.
+
+<RaftStepper preset="figure8" />
+
+A new leader cannot tell which entries are committed until an entry of its own term is, so each leader commits a blank no-op entry at the start of its term ([dissertation, section 6.4](https://github.com/ongardie/dissertation)); etcd's `becomeLeader` appends an empty entry, and its `raftLog.maybeCommit` compares the entry's term with the current term, as does `AdvanceCommitIndex` in the [TLA+ specification](https://github.com/ongardie/raft.tla).
+
+## Safety
+
+Figure 3 of the paper lists five properties that hold at all times:
+
+- **Election Safety:** at most one leader can be elected in a given term.
+- **Leader Append-Only:** a leader never overwrites or deletes entries in its log.
+- **Log Matching:** if two logs contain an entry with the same index and term, the logs are identical up through that index.
+- **Leader Completeness:** if an entry is committed in a term, it is present in the logs of the leaders of all later terms.
+- **State Machine Safety:** if a server has applied an entry at an index, no other server ever applies a different entry at that index.
+
+Leader Completeness rests on a voting restriction: a voter refuses a candidate whose log is less up to date than its own, comparing the terms of the last entries and then the lengths (section 5.4.1). Suppose the leader of term $T$ commits an entry from its term, and let $U$ be the smallest later term whose leader lacks it. Some server, the voter, both accepted the entry from the leader of $T$ and voted for the leader of $U$, because both sets are majorities; it accepted first, since after voting it would have rejected AppendEntries from the older term, and by the minimality of $U$ it still held the entry when it voted. If the candidate's last term equaled the voter's, the candidate's log was at least as long and by Log Matching contained the voter's; if it was larger, the leader that created that last entry held the committed entry, and Log Matching places it in the candidate's log. Either way the leader of $U$ holds the entry, a contradiction. State Machine Safety follows, since servers apply only committed entries. The dissertation proves it against the [TLA+ specification](https://github.com/ongardie/raft.tla), which omits membership changes.
+
+## Membership changes
+
+Switching from configuration $C_{\text{old}}$ to $C_{\text{new}}$ cannot be atomic across servers. If several servers are added at once, a majority of $C_{\text{old}}$ and a majority of $C_{\text{new}}$ can be disjoint for a moment and elect two leaders in one term. The conference paper avoids this with **joint consensus**: the leader first commits a configuration entry $C_{\text{old,new}}$, under which "agreement (for elections and entry commitment) requires separate majorities from both the old and new configurations", and then commits $C_{\text{new}}$. Configuration entries take effect on a server as soon as they are in its log, committed or not.
+
+The dissertation (chapter 4) adds a simpler method: change one server at a time. Any majority of a cluster overlaps any majority of that cluster with one server added or removed, so the leader can switch directly to $C_{\text{new}}$ if it starts no change before the previous one has committed. On 10 July 2015 Ongaro reported on the [raft-dev list](https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E) that this was unsafe, as Huanchen Zhang and Brandon Amos had found. In one counterexample, S1 leads $\{S_1, \ldots, S_4\}$ in term 1, appends $D = \{S_1, \ldots, S_5\}$, sends it only to S5 and goes offline. S2 wins term 2, appends $E = \{S_2, S_3, S_4\}$ and commits it with S3. S1 then wins term 3 under D with votes from S1, S4 and S5 and overwrites the committed entry: D and E each differ from the original by one server but from each other by two. The fix is that a leader may not append a configuration entry until it has committed an entry from its current term, which the start-of-term no-op provides. etcd implements joint consensus (`EnterJoint` and `LeaveJoint` in its `confchange` package).
+
+## Pre-Vote and CheckQuorum
+
+A follower cut off from the leader times out repeatedly, incrementing its term each time. When it reconnects, its larger term reaches the others in its RequestVotes or its replies to AppendEntries, and the leader steps down ([dissertation, section 9.6](https://github.com/ongardie/dissertation)). In the **Pre-Vote** extension a candidate increments its term only after a majority say they would vote for it, which a server does only if the candidate's log is up to date and the server has not heard from a leader for at least the minimum election timeout. An isolated server then keeps its term, and after reconnecting it returns to follower on the leader's next heartbeat.
+
+The dissertation adds two related rules: a server that hears RequestVote within the minimum election timeout of hearing from a leader neither grants the vote nor adopts the term (section 4.2.3), and a leader steps down if an election timeout passes without a round of heartbeats to a majority (section 6.2). etcd implements both as **CheckQuorum** and checks leader contact only under that flag, so with PreVote alone it grants a pre-vote to any candidate with an up-to-date log. The etcd server always enables CheckQuorum and enables PreVote by default ([`bootstrap.go`](https://github.com/etcd-io/etcd/blob/main/server/etcdserver/bootstrap.go)).
+
+In the same five-process cluster, with stock etcd timeouts of 150 to 300 ms and an idle log, one follower was isolated for 2 s and then reconnected, 25 times per configuration:
+
+| Configuration | Leader replaced | Terms added, median / max | Leaderless ms, median / max |
+| --- | --- | --- | --- |
+| Neither | 25 of 25 | 9 / 10 | 8.2 / 9.8 |
+| Pre-Vote | 1 of 25 | 0 / 1 | 7.7 (one trial) |
+| CheckQuorum | 25 of 25 | 11 / 14 | 189 / 410 |
+| Both | 0 of 25 | 0 / 0 | none |
+
+Without either extension the isolated follower returned about nine terms ahead and, its log being up to date, replaced the leader every time within about 8 ms. CheckQuorum alone made the gap longer: the returning server's reply to a heartbeat still deposed the leader, but the others ignored its RequestVotes while their leases lasted, leaving no leader for a median of 189 ms. With Pre-Vote alone the isolated server kept its term, yet in one trial it won a new term, because etcd checks leader contact only under CheckQuorum. With both, no trial changed leader.
+
+<RaftStepper preset="partition" />
+
+## Log compaction
+
+In the dissertation's snapshot scheme (chapter 5), each server independently writes its state machine as of its last applied entry, with that entry's index and term and the configuration at that index, and discards the log prefix; the recorded index and term serve as `prevLogIndex` and `prevLogTerm` for the next entry. A leader that has discarded entries a follower still needs sends its snapshot with InstallSnapshot. etcd raft's equivalent is `MsgSnap`.
+
+## Relation to Multi-Paxos
+
+In the steady state Raft and Multi-Paxos coincide: a stable leader replicates each command to a majority in one round trip and piggybacks commitment on later messages ([[systems/distributed-systems/consensus-and-commit/managing-critical-state#Multi-Paxos and Raft|Managing Critical State]]). [Howard and Mortier (2020)](https://arxiv.org/abs/2004.05074) restate Multi-Paxos in Raft's terms and locate the differences in leader election. In their Paxos, server $s$ of $n$ may stand only in terms with $t \bmod n = s$, so votes cannot split, and any server may win; voters return their log entries after the candidate's commit index, and the new leader re-proposes them under its own term. In Raft votes can split, but only an up-to-date candidate can win, so no entries travel during the election and old entries keep their terms. The authors call Raft's election "surprisingly efficient for such a simple approach" and attribute much of its reputation for understandability to the paper's presentation.
+
+> [!note]- How this was measured
+> The harness is in [raft-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/raft-experiments): `setup.sh` fetches `go.etcd.io/raft/v3` v3.6.0, applies `etcd-raft.patch` and builds `raftbench` with Go 1.24.7; `run.sh` runs every measurement; `summarize.py` reduces the raw records to `results.json`.
+>
+> - **Cluster.** `raftbench coord` starts five `raftbench node` processes, each a `RawNode` with `MemoryStorage`, a 1 ms ticker and a UDP socket on 127.0.0.1; every message is delayed by a uniform 7 to 8 ms. A node writes its HardState and log to a file (no fsync; only processes are killed) before sending, and reloads it on restart. ElectionTick is 150 and HeartbeatTick 75, half the minimum timeout as in the paper.
+> - **Timeouts.** etcd draws $E + \mathrm{rand}(E)$ ticks. The patch makes the width a variable $w$; $w = 0$ gives exactly $E$, and since tick phases differ between processes the spread is then below 1 ms. $w = 150$ is stock etcd.
+> - **Crash trial.** The leader proposes an entry, sends it to two random followers only, sends heartbeats, runs for a uniform random time below 75 ms and exits. Downtime ends at the first leader report of a higher term. The old leader then restarts, and the next trial starts 200 to 500 ms after a leader is agreed.
+> - **Figure 2 timer.** etcd's `becomeFollower` restarts the election timer on every term change; the patch's second variable keeps it when the higher term comes from a RequestVote.
+> - **Partition trial.** A random follower drops all traffic for 2 s; after healing, the coordinator watches for 1.5 s.
+> - **Machine.** Shared 4-vCPU Intel Xeon VM (KVM, 2.3 GHz), Linux 6.18.44, all processes pinned to two cores with `taskset -c 2,3`, other workloads on the remaining cores.
+>
+> The figure is a simulation. Its model (`quartz-site/plugins/mdx/src/components/raft-stepper/model.ts`) implements Figure 2 with one entry per AppendEntries, 10 to 20 ms delays and the thesis's Pre-Vote. Its test runs 300 random schedules of 500 steps with crashes, restarts, partitions, reordering, losses and forced timeouts, checking Election Safety, Log Matching, Leader Completeness and State Machine Safety after every step with a separately written observer; 60 longer schedules catch a variant that grants votes without comparing logs, and the Figure 8 preset fails the last two checks only under the counting rule.
+
+## Related notes
+
+- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Introduction]]
+- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]
+- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]
+- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
+- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed architectures with Paxos]]
