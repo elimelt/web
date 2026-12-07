@@ -24,7 +24,7 @@ export const PRESETS: Preset[] = [
     id: "dyadic",
     label: "Probabilities 1/2, 1/4, 1/8, 1/8",
     text: "aaaaaaaabbbbccdd",
-    source: "Every probability is a power of 1/2, so Huffman code lengths equal log2(1/p) exactly and L = H.",
+    source: "Every probability is a power of 1/2, so Huffman code lengths equal log₂(1/p) exactly and L = H.",
   },
   {
     id: "skewed",
