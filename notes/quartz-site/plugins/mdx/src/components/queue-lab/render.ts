@@ -22,9 +22,12 @@ import {
   type Stats,
 } from "./model";
 
-const W = 640;
-const CH = 250;
-const M = { left: 46, right: 14, top: 14, bottom: 34 };
+export const W = 640;
+export const CH = 258;
+// Room for "1000" left of the axis and for the axis title under the tick
+// labels at the phone font size (20 units), where the chart is drawn at about
+// half scale.
+const M = { left: 56, right: 14, top: 14, bottom: 44 };
 const Y_MIN = 0.5;
 const Y_MAX = 1000;
 
@@ -92,15 +95,16 @@ export function loadChart(config: Config, points: Point[], ghost?: Ghost): strin
     const y = yOf(tick);
     parts.push(
       `<line class="ql-grid" x1="${M.left}" x2="${W - M.right}" y1="${y}" y2="${y}"/>`,
-      `<text class="ql-tick" x="${M.left - 6}" y="${y + 4}" text-anchor="end">${tick}</text>`,
+      // Only the powers of ten keep a label on phones, where the text is larger.
+      `<text class="ql-tick${String(tick)[0] === "1" ? "" : " ql-minor"}" x="${M.left - 6}" y="${y + 4}" text-anchor="end">${tick}</text>`,
     );
   }
   for (let r = 0; r <= 10; r += 1) {
     const x = xOf(r / 10);
-    parts.push(`<text class="ql-tick" x="${x}" y="${CH - M.bottom + 15}" text-anchor="middle">${r === 10 ? "1" : r === 0 ? "0" : `.${r}`}</text>`);
+    parts.push(`<text class="ql-tick" x="${x}" y="${CH - M.bottom + 16}" text-anchor="middle">${r === 10 ? "1" : r === 0 ? "0" : `.${r}`}</text>`);
   }
   parts.push(
-    `<text class="ql-tick" x="${M.left + plotW / 2}" y="${CH - 3}" text-anchor="middle">load ρ (fraction of capacity in use)</text>`,
+    `<text class="ql-tick" x="${M.left + plotW / 2}" y="${CH - 5}" text-anchor="middle">load ρ (fraction of capacity in use)</text>`,
     `<text class="ql-tick" x="${M.left - 6}" y="${M.top - 3}" text-anchor="end" dy="-2"> </text>`,
     `<line class="ql-axis" x1="${M.left}" x2="${M.left}" y1="${M.top}" y2="${CH - M.bottom}"/>`,
   );
@@ -122,7 +126,8 @@ export function loadChart(config: Config, points: Point[], ghost?: Ghost): strin
 
 const DW = 300;
 const DH = 220;
-const DM = { left: 46, right: 10, top: 10, bottom: 34 };
+// The right margin holds half of the last x tick label, centred on the axis end.
+const DM = { left: 46, right: 16, top: 10, bottom: 34 };
 const P_MIN = 1e-4;
 
 export function ccdfChart(config: Config, d: Detail): string {
@@ -141,9 +146,8 @@ export function ccdfChart(config: Config, d: Detail): string {
       `<text class="ql-tick" x="${DM.left - 6}" y="${y(p) + 4}" text-anchor="end">${p === 1 ? "1" : p === 0.1 ? "10%" : p === 0.01 ? "1%" : p === 0.001 ? "0.1%" : "0.01%"}</text>`,
     );
   }
-  for (let i = 0; i <= 4; i++) {
-    const t = (xmax * i) / 4;
-    parts.push(`<text class="ql-tick" x="${x(t)}" y="${DH - DM.bottom + 15}" text-anchor="middle">${fmt(t).replace(/\.00$/, "")}</text>`);
+  for (const t of ccdfTicks(xmax)) {
+    parts.push(`<text class="ql-tick" x="${x(t)}" y="${DH - DM.bottom + 15}" text-anchor="middle">${tickLabel(t)}</text>`);
   }
   parts.push(
     `<text class="ql-tick" x="${DM.left + pw / 2}" y="${DH - 3}" text-anchor="middle">response time t</text>`,
@@ -177,11 +181,25 @@ export function ccdfChart(config: Config, d: Detail): string {
   return `<svg class="ql-ccdf" viewBox="0 0 ${DW} ${DH}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
 }
 
-function niceCeil(v: number): number {
+export function niceCeil(v: number): number {
   const p = Math.pow(10, Math.floor(Math.log10(v)));
   for (const m of [1, 2, 2.5, 4, 5, 8, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
+
+/**
+ * Ticks from 0 to a niceCeil value in steps of 1, 2 or 5 times a power of
+ * ten, so every label is short and exact (no "12.5" or "10.0").
+ */
+export function ccdfTicks(xmax: number): number[] {
+  const p = Math.pow(10, Math.floor(Math.log10(xmax) + 1e-9));
+  const m = Math.round((xmax / p) * 10) / 10;
+  const n = m === 2 || m === 4 || m === 8 ? 4 : 5;
+  return Array.from({ length: n + 1 }, (_, i) => (xmax * i) / n);
+}
+
+/** A tick value without trailing zeros or float noise: 0, 0.5, 20, 150. */
+export const tickLabel = (v: number): string => String(+v.toPrecision(6));
 
 // ---- table at the chosen load ----------------------------------------------------
 

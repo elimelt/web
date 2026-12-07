@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/stale-reads/model.ts");
 const r = await load("components/stale-reads/render.ts");
@@ -136,4 +137,26 @@ test("the readout reports the run it shows", () => {
   const pBelow = (t) => res.stale[m.TIMES.indexOf(t)] / res.ok[m.TIMES.indexOf(t)];
   assert.ok(pBelow(below) < 0.001);
   for (const t of m.TIMES.filter((t) => t < below).slice(-1)) assert.ok(pBelow(t) >= 0.001);
+});
+
+// Label layout at the font sizes style.scss sets, for desktop and inside
+// fig-phone, where the chart is drawn at about half scale and the text is
+// larger in viewBox units. Every label must stay inside the viewBox and keep
+// 2 units clear of every other label.
+function assertFits(svg, sizes, hidden, what) {
+  const boxes = texts(svg, sizes, hidden);
+  assert.ok(boxes.length > 0, `${what}: no labels found`);
+  assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${what}: label outside the viewBox`);
+  assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
+}
+
+test("axis labels fit inside the chart on desktop and on phones", () => {
+  for (const key of Object.keys(m.PRESETS)) {
+    const p = m.PRESETS[key];
+    const svg = r.chart(m.run(p.main, 2000, 1), p.compare ? m.run(p.compare, 2000, 1) : null, m.TIMES.indexOf(p.t));
+    assertFits(svg, { "sr-tick": 12, "sr-axis": 12.5 }, [], `${key} desktop`);
+    assertFits(svg, { "sr-tick": 20, "sr-axis": 20 }, ["sr-minor", "sr-ylab"], `${key} phone`);
+    // The last tick, 100 s, keeps its label at desktop width.
+    assert.match(svg, /sr-minor[^>]*>100\u202fs</);
+  }
 });

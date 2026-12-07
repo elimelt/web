@@ -51,14 +51,23 @@ The repository map and annotated excerpts cover six open-source RISC-V cores, pi
 
 ## Repository map
 
-| Core | Language | Style | Pipeline | Repo | Commit pinned below |
-|---|---|---|---|---|---|
-| Ibex | SystemVerilog | In-order, 2-stage (optional 3rd) | Fetch; Decode+Execute; optional Writeback | [lowRISC/ibex](https://github.com/lowRISC/ibex) | `3250d994` |
-| CVA6 (Ariane) | SystemVerilog | In-order, 6-stage, single-issue | PC gen, Fetch, Decode, Issue, Execute, Commit | [openhwgroup/cva6](https://github.com/openhwgroup/cva6) | `e4184b66` |
-| Rocket | Chisel | In-order, 5-stage, single-issue | Classic RISC 5-stage | [chipsalliance/rocket-chip](https://github.com/chipsalliance/rocket-chip) | `55bcad0f` |
-| BOOM (v3) | Chisel | Out-of-order, 1- to 5-wide (preset configs) | Fetch, Decode, Rename, Dispatch, Issue, EX, WB, Commit | [riscv-boom/riscv-boom](https://github.com/riscv-boom/riscv-boom) | `97bf5363` |
-| XiangShan | Chisel | Out-of-order, 8-wide rename (default config) | Same stage names as BOOM; 352-entry ROB | [OpenXiangShan/XiangShan](https://github.com/OpenXiangShan/XiangShan) | `4ce2f88a` |
-| VexRiscv | SpinalHDL (Scala DSL) | In-order, plugin-composed pipeline | Configurable stage count via plugins | [SpinalHDL/VexRiscv](https://github.com/SpinalHDL/VexRiscv) | `68075606` |
+| Core | Language | Style and pipeline |
+|---|---|---|
+| Ibex | SystemVerilog | In-order, 2-stage (optional 3rd): Fetch; Decode + Execute; optional Writeback |
+| CVA6 (Ariane) | SystemVerilog | In-order, 6-stage, single-issue: PC gen, Fetch, Decode, Issue, Execute, Commit |
+| Rocket | Chisel | In-order, 5-stage, single-issue: classic RISC 5-stage |
+| BOOM (v3) | Chisel | Out-of-order, 1- to 5-wide (preset configs): Fetch, Decode, Rename, Dispatch, Issue, EX, WB, Commit |
+| XiangShan | Chisel | Out-of-order, 8-wide rename (default config): same stage names as BOOM; 352-entry ROB |
+| VexRiscv | SpinalHDL (Scala DSL) | In-order, plugin-composed pipeline: configurable stage count via plugins |
+
+| Core | Repository and pinned commit |
+|---|---|
+| Ibex | [lowRISC/ibex](https://github.com/lowRISC/ibex) at `3250d994` |
+| CVA6 (Ariane) | [openhwgroup/cva6](https://github.com/openhwgroup/cva6) at `e4184b66` |
+| Rocket | [chipsalliance/rocket-chip](https://github.com/chipsalliance/rocket-chip) at `55bcad0f` |
+| BOOM (v3) | [riscv-boom/riscv-boom](https://github.com/riscv-boom/riscv-boom) at `97bf5363` |
+| XiangShan | [OpenXiangShan/XiangShan](https://github.com/OpenXiangShan/XiangShan) at `4ce2f88a` |
+| VexRiscv | [SpinalHDL/VexRiscv](https://github.com/SpinalHDL/VexRiscv) at `68075606` |
 
 Ibex is a 32-bit microcontroller-class core; Rocket is a 5-stage core with virtual memory that runs Linux. BOOM, the Berkeley Out-of-Order Machine, was built as an out-of-order sibling to Rocket and instantiates Rocket's ALU. XiangShan has the largest out-of-order window of the six: a 352-entry reorder buffer (ROB) by default, against 130 entries in BOOM's largest preset. VexRiscv's pipeline depth and stage composition are not fixed in the source; they are assembled at elaboration time from a list of plugins (`BranchPlugin`, `IntAluPlugin`, and so on), so its branch logic reads more like a builder pattern than fixed RTL.
 

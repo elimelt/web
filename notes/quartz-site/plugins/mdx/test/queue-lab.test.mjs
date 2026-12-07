@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -133,5 +134,42 @@ test("renders a complete figure with no missing numbers", () => {
     // Two figures on one page must not share a radio group, so each keeps its
     // controls in a form of its own.
     assert.match(html, /<form class="ql-controls">[^]*name="servers"[^]*<\/form>/, "server radios sit inside the figure's form");
+  }
+});
+
+// Label layout at the font sizes style.scss sets, for desktop and inside
+// fig-phone, where the chart is drawn at about half scale and the text is
+// larger in viewBox units. Every label must stay inside the viewBox and keep
+// 2 units clear of every other label.
+function assertFits(svg, sizes, hidden, what) {
+  const boxes = texts(svg, sizes, hidden);
+  assert.ok(boxes.length > 0, `${what}: no labels found`);
+  assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${what}: label outside the viewBox`);
+  assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
+}
+
+test("ccdf ticks are short exact labels and the last one fits the chart", () => {
+  for (const v of [0.7, 3, 9, 13, 21, 38, 47, 120, 190, 260, 610, 900]) {
+    const xmax = r.niceCeil(v);
+    const ticks = r.ccdfTicks(xmax);
+    assert.equal(ticks[0], 0);
+    assert.ok(Math.abs(ticks.at(-1) - xmax) < 1e-9 * xmax, `${v}`);
+    assert.ok(ticks.length === 5 || ticks.length === 6);
+    for (const t of ticks) assert.match(r.tickLabel(t), /^\d+(\.\d)?$|^0\.\d{1,2}$/, `${v}: ${t}`);
+  }
+  assert.equal(r.tickLabel(10), "10");
+  assert.equal(r.tickLabel(0.30000000000000004), "0.3");
+});
+
+test("labels fit both charts on desktop and on phones", () => {
+  for (const props of [{}, { servers: 4 }, { dist: "bimodal" }, { dist: "det", rho: 0.5 }, { servers: 16, policy: "random", rho: 0.95 }]) {
+    const { config, seed } = r.configFrom(props);
+    const what = JSON.stringify(props);
+    const chart = r.loadChart(config, r.sweep(config, seed));
+    assertFits(chart, { "ql-tick": 12 }, [], `${what} load chart, desktop`);
+    assertFits(chart, { "ql-tick": 20 }, ["ql-minor"], `${what} load chart, phone`);
+    const ccdf = r.ccdfChart(config, m.detail(config, seed));
+    assertFits(ccdf, { "ql-tick": 12 }, [], `${what} distribution`);
+    assert.doesNotMatch(ccdf, />\d+\.0</, `${what}: no "10.0"-style tick`);
   }
 });

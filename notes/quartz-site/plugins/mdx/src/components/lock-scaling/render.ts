@@ -11,7 +11,11 @@ export interface Props {
 
 export const W = 640;
 export const H = 260;
-export const M = { left: 58, right: 16, top: 12, bottom: 40 };
+// Room for "100M" and the rotated axis title side by side, and for the tick
+// labels above the axis title, at the phone font size (20 units).
+export const M = { left: 82, right: 16, top: 12, bottom: 44 };
+/** Where the rotated y-axis title sits. */
+const Y_TITLE_X = 16;
 
 const log = Math.log10;
 
@@ -77,7 +81,7 @@ export function chart(key: string, selected: number): string {
   out.push(`<text class="ls-axis" x="${(M.left + W - M.right) / 2}" y="${H - 5}" text-anchor="middle">threads</text>`);
   const yLabel = p.metric === "share" ? "slowest thread's share" : "acquisitions per second";
   const ym = (M.top + H - M.bottom) / 2;
-  out.push(`<text class="ls-axis" x="13" y="${ym}" text-anchor="middle" transform="rotate(-90 13 ${ym})">${yLabel}</text>`);
+  out.push(`<text class="ls-axis" x="${Y_TITLE_X}" y="${ym}" text-anchor="middle" transform="rotate(-90 ${Y_TITLE_X} ${ym})">${yLabel}</text>`);
   const sx = x(selected).toFixed(1);
   out.push(`<line class="ls-cursor" data-part="cursor" x1="${sx}" x2="${sx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
   for (const lock of p.locks) {
