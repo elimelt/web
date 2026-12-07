@@ -7,18 +7,30 @@ tags:
   - paxos
   - two-phase commit
 date: 2026-12-06
+updated: 2026-12-07
 status: evergreen
 description: Index of the notes on consensus with Paxos, systems built on it, and atomic commitment with two-phase commit.
 ---
 
-Consensus is the problem of getting a group of processes to agree on one value despite failures, and atomic commitment is the problem of getting every participant in a transaction to commit or every one to abort. These notes cover single-decree and Multi-Paxos, Raft, architectures built on Paxos, the Google SRE view of consensus in production, two-phase commit and a variant that does not block when the coordinator fails.
+Consensus requires a set of processes, some of which may crash, to agree on a single value. Atomic commitment requires every participant in a distributed transaction to reach the same decision, commit or abort, with commit allowed only if every participant voted to commit. Paxos keeps 2f + 1 replicas in agreement despite the crash of any f of them, and the FLP result shows why no such protocol can also guarantee termination in a fully asynchronous system. Raft solves the same problem with a strong leader and randomized election timeouts, and is the protocol etcd implements. Two-phase commit solves atomic commitment but can block when the coordinator fails. The non-blocking variant runs the coordinator and each participant as a Paxos group, which limits blocking to leader failover or the loss of a group's majority.
 
-## Reading order
+[[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] is the starting point: it derives single-decree Paxos and checks a small instance exhaustively. [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]] follows Lamport's own derivation. The next two notes concern Paxos inside systems, and [[systems/distributed-systems/consensus-and-commit/managing-critical-state|managing critical state]] includes measurements of etcd. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]] can be read without Paxos; its non-blocking variant cannot.
 
-1. [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Introduction]]
-2. [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]
-3. [[systems/distributed-systems/consensus-and-commit/raft|Raft]]
-4. [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed Architectures with Paxos]]
-5. [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]
-6. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two Phase Commit]]
-7. [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|Non-Blocking Two Phase Commit]]
+## Paxos
+
+- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Introduction]]: the consensus problem and the FLP result, the prepare and accept phases, why proposing the highest-numbered reported value preserves agreement, duelling proposers, and the step to a replicated log, with a simulation.
+- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]: the protocol derived from its safety requirements, learners, progress, and the state machine built from many instances.
+
+## Raft
+
+- [[systems/distributed-systems/consensus-and-commit/raft|Raft]]: leader election, log replication and the commit rule, membership changes, Pre-Vote and CheckQuorum, and failover times measured on etcd's raft library, with a step-through simulation.
+
+## Consensus in systems
+
+- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed Architectures with Paxos]]: message cost and fault tolerance of a single server, primary-backup and Multi-Paxos, and a Paxos group used as a lease server.
+- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]: chapter 23 of the Google SRE book, covering CAP, ad hoc leader election, Multi-Paxos, system patterns built on consensus, and etcd latency set by the round-trip time to the nearest quorum.
+
+## Atomic commit
+
+- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two Phase Commit]]: the log records each node forces and when, the conditions under which the protocol blocks, an interactive simulator, and the measured latency of forced writes and messages.
+- [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|Non-Blocking Two Phase Commit]]: two-phase commit over Paxos groups, multi-key transactions in a sharded key-value store, and Spanner's use of the design.
