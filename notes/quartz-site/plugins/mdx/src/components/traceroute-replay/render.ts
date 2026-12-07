@@ -177,8 +177,13 @@ export function narration(state: State): string {
     return `The ${pr.len}-byte probe has DF set. ${name} would have to forward it onto the ${rp.mtu}-byte link, so it discards it and returns Fragmentation Needed with the next-hop MTU (${rp.mtu}) in the second word of the ICMP header. The reply carries ${rp.quoted!.bytes} bytes of the probe, as much as fits in 576 bytes.`;
   }
   if (rp.type === 3 && rp.code === 3) {
-    const tail = state.mode === "pmtud" ? "so the datagram crossed every link." : last ? "so traceroute stops after this hop." : "so this TTL reaches the destination.";
-    return `The probe reaches ${name} with TTL ${rp.quoted!.ttl}. No socket is bound to port ${rp.key[3]}, so ${name} answers Port Unreachable, ${tail}`;
+    const tail =
+      state.mode === "pmtud"
+        ? "The datagram has therefore crossed every link."
+        : last
+          ? "Traceroute stops after this hop."
+          : "This TTL is enough to reach the destination.";
+    return `The probe reaches ${name} with TTL ${rp.quoted!.ttl}. No socket is bound to port ${rp.key[3]}, so ${name} answers Port Unreachable. ${tail}`;
   }
   if (rp.type === 0) {
     return `The Echo Request reaches ${name}, which answers with an Echo Reply carrying the same id and sequence number${last ? "; traceroute stops after this hop" : ""}.`;
