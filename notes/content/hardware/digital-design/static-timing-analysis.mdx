@@ -1,0 +1,195 @@
+---
+title: Static Timing Analysis
+aliases:
+  - hardware-design/371/static-timing-analysis
+  - hardware/digital-design/371/static-timing-analysis
+category: Hardware Design
+tags:
+  - static timing analysis
+  - setup time
+  - hold time
+  - clock skew
+  - slack
+  - fpga
+  - verilog
+date: 2025-05-17
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Setup and hold constraints between registers, arrival and required times propagated through a netlist to give per-node slack, clock skew, and nextpnr timing reports for counters and for carry-chain, ripple-carry and Kogge–Stone adders on an iCE40 FPGA.
+sources:
+  - title: UW CSE/EE 371 lecture notes
+    type: lecture
+  - title: Harris and Harris, Digital Design and Computer Architecture, Section 3.5
+    type: textbook
+  - title: Hitchcock (1982), Timing verification and the timing analysis program
+    url: https://doi.org/10.1145/800263.809264
+    type: paper
+  - title: Bhasker and Chadha (2009), Static Timing Analysis for Nanometer Designs
+    url: https://doi.org/10.1007/978-0-387-93820-2
+    type: textbook
+  - title: Kogge and Stone (1973), A parallel algorithm for the efficient solution of a general class of recurrence equations
+    url: https://doi.org/10.1109/TC.1973.5009159
+    type: paper
+  - title: "Intel Quartus Timing Analyzer: Timing Paths"
+    url: https://intel.com/content/www/us/en/docs/programmable/683068/current/timing-paths.html
+    type: docs
+  - title: "Intel Quartus Timing Analyzer: Clock Setup Analysis"
+    url: https://www.intel.com/content/www/us/en/docs/programmable/683243/22-3/clock-setup-analysis.html
+    type: docs
+  - title: "Intel Quartus Design Compilation: Post-Synthesis STA"
+    url: https://www.intel.com/content/www/us/en/docs/programmable/683236/23-3/post-synthesis-static-timing-analysis-sta.html
+    type: docs
+  - title: nextpnr timing analyser (common/kernel/timing.cc)
+    url: https://github.com/YosysHQ/nextpnr/blob/master/common/kernel/timing.cc
+    type: code
+  - title: nextpnr iCE40 timing model (ice40/arch.cc)
+    url: https://github.com/YosysHQ/nextpnr/blob/master/ice40/arch.cc
+    type: code
+  - title: YoWASP Yosys and nextpnr packages
+    url: https://github.com/YoWASP
+    type: code
+---
+
+Static timing analysis (STA) verifies, without simulation, that every register input in a synchronous circuit is stable throughout a window around each clock edge, which extends from the setup time before the edge to the hold time after it.
+
+The analysis turns these constraints into inequalities on the delays of the combinational paths between registers, checking the longest paths for setup and the shortest for hold. It needs no input vectors, so it covers paths a testbench never exercises. It is also pessimistic: a path that no input sequence can sensitize is still checked unless the designer excludes it as a false path ([Intel](https://www.intel.com/content/www/us/en/docs/programmable/683243/23-3/false-paths-set-false-path.html)).
+
+## Sequential timing constraints
+
+- $t_s$ (**setup time**): the minimum time before the clock edge that the data input must be stable.
+- $t_h$ (**hold time**): the minimum time it must remain stable after the edge.
+- $t_{co}$ (**clock-to-Q delay**): the time from the clock edge until the output changes.
+
+Let $t_{\text{input}, i}$ be the time of the $i$-th change of a register input within a clock cycle, measured from the clock edge, and let $T_{clk}$ be the clock period. Every change must fall in the gap between the hold window of one edge and the setup window of the next:
+
+```txt
+edge k                       edge k+1
+|<-t_h->|             |<-t_s->|
+| hold  |  input may  | setup |
+|       |  change     |       |
+0      t_h     T_clk - t_s  T_clk
+```
+
+$$
+t_{h} \leq t_{\text{input}, i} \leq T_{clk} - t_{s} ~ \forall i
+$$
+
+The lower bound protects the value captured at edge $k$, the upper bound the value captured at edge $k+1$. The earliest change comes through the fastest path and the latest through the slowest.
+
+The canonical path runs from a launching register through combinational logic to a capturing register on the same clock:
+
+```mermaid
+flowchart LR
+    clk["clk"] --> r1
+    clk --> r2
+    r1["Launch register"] -- "t_co after edge" --> cl["Combinational logic, delay t_comb"]
+    cl --> r2["Capture register"]
+```
+
+> [!abstract] Register-to-register timing inequalities
+> The capture register's input changes $t_{co} + t_{comb}$ after the clock edge. Substituted into the window:
+>
+> $$t_{co} + t_{comb,max} \leq T_{clk} - t_s \qquad \text{(setup, longest path)}$$
+>
+> $$t_{co} + t_{comb,min} \geq t_h \qquad \text{(hold, shortest path)}$$
+>
+> Setup uses the maximum clock-to-Q delay and hold the minimum. The clock period does not appear in the hold inequality, so a slower clock cannot fix a hold violation ([[hardware/digital-design/sequential-logic#Minimum delay|Sequential Logic]]).
+
+The range of tolerable delays for one component follows from writing both inequalities for the longest and shortest paths through it.
+
+## Arrival time, required time and slack
+
+The number of paths can grow exponentially with logic depth: $n$ stages that each offer two parallel gates give $2^n$ paths. Block-oriented analysis, as in IBM's Timing Analysis program ([Hitchcock 1982](https://doi.org/10.1145/800263.809264)), instead makes two passes over the timing graph, each in time linear in its nodes and edges ([Bhasker and Chadha 2009](https://doi.org/10.1007/978-0-387-93820-2)).
+
+- **Arrival time.** In topological order, a node's latest arrival time is the largest fanin arrival time plus the node's maximum delay, starting from $t_{co}$ at a launch register. The earliest arrival time uses the smallest fanin arrival and the minimum delay.
+- **Required time.** In reverse topological order, a node's setup required time is the smallest, over its fanout, of the fanout's required time minus its maximum delay, starting from $T_{clk} - t_s$ at a capture register. The hold required time is the largest such term with minimum delays, starting from $t_h$.
+- **Slack.** Setup slack is required time minus latest arrival; hold slack is earliest arrival minus hold required time. Negative slack is the amount by which a constraint is missed ([Intel](https://www.intel.com/content/www/us/en/docs/programmable/683243/22-3/clock-setup-analysis.html)).
+
+A node's slack equals the worst slack of all register-to-register paths through it, and the critical path is traced back from the worst endpoint through the fanin that set each latest arrival. nextpnr's timing analyser implements both passes and both checks ([`timing.cc`](https://github.com/YosysHQ/nextpnr/blob/master/common/kernel/timing.cc)). For a single path the slacks reduce to
+
+$$\text{setup slack} = (T_{clk} - t_s) - (t_{co} + t_{comb,max})$$
+
+$$\text{hold slack} = (t_{co} + t_{comb,min}) - t_h$$
+
+As a worked example, take $t_{co} = 1$ ns, $t_s = 2$ ns, $t_h = 1.5$ ns and $T_{clk} = 10$ ns (100 MHz), with combinational logic whose longest path is 6 ns and shortest path 0.3 ns.
+
+- Setup slack is $(10 - 2) - (1 + 6) = 1$ ns, so setup is met. The smallest period that still meets it is $t_{co} + t_{comb,max} + t_s = 9$ ns, a maximum clock frequency of about 111 MHz.
+- Hold slack is $(1 + 0.3) - 1.5 = -0.2$ ns, so hold is violated: the next value arrives 0.2 ns before the hold window closes. Changing $T_{clk}$ leaves this unchanged. Adding at least 0.2 ns to the shortest path fixes it, provided the longest path grows by no more than its 1 ns of setup slack.
+
+The netlist below has these longest and shortest paths among its eight register-to-register paths. $T_{clk}$ shifts every setup slack equally and no hold slack; $t_h \leq 1.3$ ns clears the hold violation at Q3.
+
+<StaNetlist preset="example" />
+
+## Clock skew
+
+The inequalities above assume the clock edge reaches both registers at the same instant. Let the skew $\delta$ be the arrival time of the edge at the capture register minus its arrival time at the launch register. The capture window then shifts by $\delta$:
+
+$$t_{co} + t_{comb,max} \leq T_{clk} + \delta - t_s \qquad \text{(setup)}$$
+
+$$t_{co} + t_{comb,min} \geq t_h + \delta \qquad \text{(hold)}$$
+
+Positive skew adds $\delta$ to the setup budget and removes it from the hold margin; negative skew does the reverse. Hand analyses often subtract a worst-case unsigned skew from both margins (Harris and Harris, Section 3.5), whereas a timing analyzer computes skew per register pair from its clock path delays.
+
+Below, with $T_{clk} = 8.5$ ns and $t_h = 0.5$ ns, setup slack at Q1 is −0.5 ns without skew. A skew of +0.6 ns gives it 0.1 ns and leaves Q3 with 0.2 ns of hold slack, which reaches zero at $\delta = +0.8$ ns.
+
+<StaNetlist preset="skew" />
+
+## Timing reports from an FPGA flow
+
+[Yosys](https://github.com/YosysHQ/yosys) and [nextpnr](https://github.com/YosysHQ/nextpnr), installed as the [YoWASP](https://github.com/YoWASP) Python packages, synthesize, place and route Verilog for a Lattice iCE40 HX8K and report each clock's critical path. The delays come from nextpnr's iCE40 timing model, not from hardware.
+
+In all 110 runs, the reported $f_{max}$ is the reciprocal of the critical path delay (the left side of the setup inequality plus $t_s$) within 0.2%. For an 8-bit counter that delay is $0.54 + 1.01 + 0.85 + 0.34 = 2.74$ ns of clock-to-Q, logic, routing and setup, or 365 MHz. The setup term includes the lookup table (LUT) sharing a logic cell with the flip-flop: nextpnr's HX model sets setup at a LUT input to the LUT delay plus 20 ps, and every logic-cell hold time to 0 ([`ice40/arch.cc`](https://github.com/YosysHQ/nextpnr/blob/master/ice40/arch.cc)). With zero hold time and no skew, only setup can fail.
+
+A counter's increment runs through the dedicated carry chain at 0.126 ns per stage. The 128-bit counter's chain spans 16 logic tiles of up to 8 cells, and each of the 15 tile crossings adds 0.196 ns of routing:
+
+| Bits | Carry-chain logic (ns) | Critical path (ns) | $f_{max}$ (MHz) |
+| ---: | ---: | ---: | ---: |
+| 4 | 0.51 | 2.23 | 448 |
+| 8 | 1.01 | 2.74 | 365 |
+| 16 | 2.02 | 3.94 | 254 |
+| 32 | 4.04 | 6.35 | 158 |
+| 64 | 8.07 | 11.17 | 90 |
+| 128 | 16.14 | 20.80 | 48 |
+
+A register-to-register adder was built four ways. `a + b` maps to the carry chain, or, with the chain disabled, to LUTs arranged by the ABC logic optimizer. A hand-written ripple-carry adder passes the carry from bit to bit through LUTs, and a Kogge–Stone parallel-prefix adder ([Kogge and Stone 1973](https://doi.org/10.1109/TC.1973.5009159)) computes every carry in $\lceil \log_2 W \rceil$ prefix levels; Yosys proved both equivalent to `a + b`. Median $f_{max}$ in MHz over five placement seeds:
+
+| Bits | Carry chain | `+` in LUTs | Ripple in LUTs | Kogge–Stone |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 244 | 192 | 192 | 275 |
+| 16 | 189 | 94 | 94 | 176 |
+| 32 | 130 | 75 | 51 | 139 |
+| 64 | 80 | 69 | 25 | 112 |
+
+The ripple-carry $f_{max}$ roughly halves per doubling of width; at 64 bits its critical path crosses 42 LUTs, fewer than 64 because ABC merges adjacent stages. Kogge–Stone's crosses 2 to 5 LUTs, and at 64 bits routing is 6.33 ns of its 8.97 ns. The carry chain and Kogge–Stone are within 15% of each other up to 32 bits; at 64 bits Kogge–Stone is 40% faster with 1142 logic cells against the chain's 219. Seeds changed nothing for the counters and at most 1.3% for the carry-chain adders; Kogge–Stone varied most, 135.5 to 149.1 MHz at 32 bits.
+
+## STA in the design flow
+
+In the FPGA flow covered in the course, STA runs twice ([[hardware/digital-design/quartus-workflow|Quartus workflow]]). After synthesis, Quartus analyzes the netlist with cell delays and an average-value interconnect model and no routing ([Intel](https://www.intel.com/content/www/us/en/docs/programmable/683236/23-3/post-synthesis-static-timing-analysis-sta.html)). After place and route it uses actual routing delays, the result that reflects the programmed device. nextpnr likewise reports an estimate after placement and a final figure after routing; across the 110 runs the estimate ranged from 10.4% below to 13.6% above the routed $f_{max}$ (median error 3.2%).
+
+The Quartus Timing Analyzer distinguishes four kinds of paths ([Intel](https://intel.com/content/www/us/en/docs/programmable/683068/current/timing-paths.html)):
+
+- **Data paths** run from a port or register output to a port or register data input, and carry the setup and hold checks.
+- **Clock paths** run from clock sources to register clock inputs; their delays set the skew.
+- **Asynchronous paths** end at asynchronous set and clear inputs, and carry recovery and removal checks, the analogues of setup and hold for deasserting those signals ([Intel](https://www.intel.com/content/www/us/en/docs/programmable/683243/23-3/recovery-and-removal-analysis.html)).
+- **Edge paths** connect ports and pins.
+
+A setup failure is fixed with faster logic, such as a carry chain or parallel-prefix adder, or by splitting the path with a pipeline register ([[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining]]); a hold failure by adding delay to the shortest path.
+
+> [!note]- How this was measured
+> [`run.py`](static-timing-analysis-experiments/run.py) synthesizes each design with `synth_ice40` (adding `-nocarry` for the LUT-only adders), then runs `nextpnr-ice40 --hx8k --package ct256 --freq 250 --timing-allow-fail --seed S` for seeds 1 to 5, and parses the JSON report and log. The designs are [`counter.v`](static-timing-analysis-experiments/counter.v) and [`adders.v`](static-timing-analysis-experiments/adders.v); the adders read their operands from shift registers so that every width fits the I/O pins, and the timed path runs from the operand registers to the sum register. [`equiv.sh`](static-timing-analysis-experiments/equiv.sh) proves the hand-written adders equivalent to `a + b` with Yosys `equiv_*` passes for 8 to 64 bits ([`equiv.txt`](static-timing-analysis-experiments/equiv.txt)). Raw results are in [`results.jsonl`](static-timing-analysis-experiments/results.jsonl) and the per-design summary from [`summarize.py`](static-timing-analysis-experiments/summarize.py) in [`summary.txt`](static-timing-analysis-experiments/summary.txt).
+>
+> Versions: yowasp-yosys 0.71.0.0.post1285 (Yosys 0.71), yowasp-nextpnr-ice40 0.11.1.0.post826 (nextpnr 0.11.1), Python 3.13. The results are nextpnr's modelled delays and do not depend on the host; the runs used a shared 4-vCPU Intel Xeon VM (2.3 GHz, Linux 6.18). Reproduce with `python -m venv v && v/bin/pip install yowasp-yosys yowasp-nextpnr-ice40 && PATH=$PWD/v/bin:$PATH python run.py out && python summarize.py out/results.jsonl`.
+>
+> Kept nets (`(* keep *)`) in the hand-written adders do not stop ABC from duplicating logic across them, so the LUT counts on critical paths are those nextpnr reported, not the structure as written.
+
+## Related
+
+- [[hardware/digital-design/sequential-logic|Sequential Logic]]
+- [[hardware/digital-design/combinational-logic|Combinational Logic]]
+- [[hardware/digital-design/waveform-diagram|Waveform Diagrams]]
+- [[hardware/digital-design/verilog-review|SystemVerilog Review]]
+- [[hardware/digital-design/quartus-workflow|Developing FPGA Designs with Quartus and ModelSim]]
+- [[hardware/digital-design/algorithmic-state-machines|Algorithmic State Machines]]
