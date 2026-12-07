@@ -1,0 +1,154 @@
+// Checks the lease failover simulation against independent references: a
+// Wing-Gong linearizability search over each client history (written here,
+// separately from the model's own stale-read detector), the durability of
+// every acknowledged write, the absence of overlapping leases, and closed
+// forms for when the view service changes the view.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { load } from "./load.mjs";
+
+const m = await load("components/lease-failover/model.ts");
+const r = await load("components/lease-failover/render.ts");
+const P = m.PARAMS;
+
+const ATS = [];
+for (let at = m.AT_MIN; at <= m.AT_MAX; at += 10) ATS.push(at);
+const all = [];
+for (const failure of ["crash", "partition"])
+  for (const lease of [false, true]) for (const sync of [true, false]) for (const at of ATS) all.push({ failure, at, lease, sync });
+
+/**
+ * Is the history of one read/write register linearizable? Acknowledged
+ * operations must take effect between invocation and response; a write with
+ * no acknowledgement may take effect at any time after its invocation, or
+ * never; a read with no answer is dropped. Depth-first search with
+ * memoization on (set of linearized operations, register value).
+ */
+function linearizable(ops, finalValue) {
+  const hist = [];
+  for (const op of ops) {
+    if (op.kind === "r" && !op.ok) continue;
+    hist.push({ kind: op.kind, value: op.value, invoke: op.invoke, end: op.ok ? op.end : Infinity, required: op.ok });
+  }
+  // The final state, observed by a read after everything else.
+  hist.push({ kind: "r", value: finalValue, invoke: 1e9, end: 1e9 + 1, required: true });
+  const n = hist.length;
+  const required = hist.reduce((acc, h, i) => (h.required ? acc | (1n << BigInt(i)) : acc), 0n);
+  const seen = new Set();
+  const go = (done, value) => {
+    if ((done & required) === required) return true;
+    const key = `${done}:${value}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    let minEnd = Infinity;
+    for (let i = 0; i < n; i++) if (!(done & (1n << BigInt(i))) && hist[i].required) minEnd = Math.min(minEnd, hist[i].end);
+    for (let i = 0; i < n; i++) {
+      if (done & (1n << BigInt(i))) continue;
+      const h = hist[i];
+      if (h.invoke > minEnd) continue;
+      if (h.kind === "r") {
+        if (h.value === value && go(done | (1n << BigInt(i)), value)) return true;
+      } else if (go(done | (1n << BigInt(i)), h.value)) return true;
+    }
+    return false;
+  };
+  return go(0n, "");
+}
+
+const finalValue = (o) => {
+  const log = o.logs[o.finalPrimary];
+  return log.length ? log[log.length - 1] : "";
+};
+
+/** Acknowledged writes missing from the final primary's log, recomputed here. */
+const lostHere = (o) => {
+  const log = o.logs[o.finalPrimary];
+  return o.ops.filter((op) => op.kind === "w" && op.ok && log.indexOf(op.value) < 0).map((op) => op.value);
+};
+
+test("with synchronous replication and leases, every history is linearizable and loses nothing", () => {
+  for (const s of all.filter((s) => s.sync && s.lease)) {
+    const o = m.simulate(s);
+    assert.ok(linearizable(o.ops, finalValue(o)), JSON.stringify(s));
+    assert.deepEqual(lostHere(o), [], JSON.stringify(s));
+    assert.equal(m.staleReads(o).length, 0);
+  }
+});
+
+test("a crash with synchronous replication is safe with or without a lease", () => {
+  for (const s of all.filter((s) => s.sync && s.failure === "crash")) {
+    const o = m.simulate(s);
+    assert.ok(linearizable(o.ops, finalValue(o)), JSON.stringify(s));
+    assert.deepEqual(lostHere(o), []);
+  }
+});
+
+test("the model's lost writes and stale reads agree with the independent checks", () => {
+  let violations = 0;
+  for (const s of all) {
+    const o = m.simulate(s);
+    assert.deepEqual(m.lostWrites(o).map((op) => op.value), lostHere(o), JSON.stringify(s));
+    const lin = linearizable(o.ops, finalValue(o));
+    // A stale read is a witness of a linearizability violation.
+    if (m.staleReads(o).length > 0) assert.ok(!lin, `stale read in a linearizable history: ${JSON.stringify(s)}`);
+    if (!lin) violations++;
+  }
+  assert.ok(violations > 0);
+});
+
+test("without a lease a partition gives stale reads, and async replication loses acknowledged writes", () => {
+  const p = ATS.map((at) => m.simulate({ failure: "partition", at, lease: false, sync: true }));
+  assert.ok(p.filter((o) => !linearizable(o.ops, finalValue(o))).length >= ATS.length / 2);
+  for (const o of p) assert.deepEqual(lostHere(o), []);
+  const c = ATS.map((at) => m.simulate({ failure: "crash", at, lease: false, sync: false }));
+  assert.ok(c.some((o) => lostHere(o).length > 0));
+  // A lease does not make asynchronous replication durable across a partition.
+  for (const at of ATS) assert.ok(lostHere(m.simulate({ failure: "partition", at, lease: true, sync: false })).length > 0);
+});
+
+test("two servers never hold valid leases at once, and S1's lease ends before the view change", () => {
+  for (const s of all.filter((s) => s.lease)) {
+    const o = m.simulate(s);
+    for (const a of o.leases.s1)
+      for (const b of o.leases.s2) assert.ok(a.to <= b.from || b.to <= a.from, JSON.stringify(s));
+    assert.equal(m.leaseOverlap(o), 0);
+    if (s.failure === "partition") assert.ok(o.s1LeaseEnd !== null && o.s1LeaseEnd < o.viewChange, JSON.stringify(s));
+  }
+});
+
+test("the view changes one tick after 500 ms without a ping from S1, and S2 learns it from its next ping", () => {
+  for (const s of all) {
+    const o = m.simulate(s);
+    // S1 pings at 0, 100, ...; a ping counts if it arrives before the failure.
+    let last = 0;
+    for (let p = 0; p + P.delay < s.at; p += P.ping) last = p + P.delay;
+    assert.equal(o.viewChange, last + P.deadPings * P.ping + 1, JSON.stringify(s));
+    // S2 pings at 50, 150, ...; the first ping to arrive after the change brings view 2 back.
+    let p2 = 50;
+    while (p2 + P.delay <= o.viewChange) p2 += P.ping;
+    assert.equal(o.s2Primary, p2 + 2 * P.delay, JSON.stringify(s));
+  }
+});
+
+test("client B is served again only after S2 is primary", () => {
+  for (const s of all) {
+    const o = m.simulate(s);
+    const g = m.gap(o, "b");
+    assert.ok(g !== null && s.at + g > o.s2Primary, JSON.stringify(s));
+  }
+});
+
+test("render gives each preset its controls, disabled, and a narrow chart", () => {
+  const crash = r.render({ preset: "crash" });
+  const part = r.render({ preset: "partition" });
+  assert.match(crash, /name="sync"/);
+  assert.doesNotMatch(crash, /name="lease"/);
+  assert.match(part, /name="lease"/);
+  for (const html of [crash, part]) {
+    assert.doesNotMatch(html.replace(/<input[^>]*disabled>|<button[^>]*disabled>/g, ""), /<(input|button)[^>]*>/);
+    assert.match(html, /Simulation, not a trace/);
+  }
+  const o = m.simulate(m.PRESETS.partition.setting);
+  assert.match(r.chart(o, r.W_NARROW), /viewBox="0 0 400 /);
+  assert.equal(m.presetKey("nope"), "crash");
+});
