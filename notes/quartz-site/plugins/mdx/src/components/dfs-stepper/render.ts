@@ -368,7 +368,7 @@ export function render(props: Props = {}): string {
   const legend = directed
     ? `<span><i class="dfs-key dfs-key-tree"></i>tree</span><span><i class="dfs-key dfs-key-back"></i>back</span><span><i class="dfs-key dfs-key-forward"></i>forward</span><span><i class="dfs-key dfs-key-cross"></i>cross</span><span><i class="dfs-key dfs-key-unseen"></i>not yet examined</span>`
     : `<span><i class="dfs-key dfs-key-tree"></i>tree</span><span><i class="dfs-key dfs-key-back"></i>back</span><span><i class="dfs-key dfs-key-unseen"></i>not yet examined</span>`;
-  return `<figure class="dfs" data-preset="${preset}" aria-label="Depth-first search stepper on a ${directed ? "directed" : "undirected"} graph">
+  return `<figure class="dfs" data-preset="${preset}" aria-label="Depth-first search stepper on ${directed ? "a directed" : "an undirected"} graph">
 <div class="dfs-graph-wrap" data-part="graph">${graphSvg(state)}</div>
 <div class="dfs-stack" data-part="stack">${stackHtml(state)}</div>
 <div class="dfs-steps">
