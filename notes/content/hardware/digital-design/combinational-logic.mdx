@@ -1,0 +1,224 @@
+---
+title: Combinational Logic
+aliases:
+  - hardware-design/369/combinational-logic
+  - hardware/digital-design/369/combinational-logic
+category: Hardware Design
+tags:
+  - combinational logic
+  - sequential logic
+  - boolean algebra
+  - logic gates
+  - minimization
+  - adders
+  - carry lookahead
+  - parallel prefix
+date: 2024-03-29
+updated: 2026-12-07
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The definition of combinational logic, sum-of-products and product-of-sums expressions read from truth tables, boolean identities, gate and transistor costs, and the depth and gate count of ripple-carry and parallel-prefix adders as synthesized by Yosys and ABC.
+sources:
+  - title: UW CSE 369 lecture notes
+    type: lecture
+  - title: Harris and Harris, Digital Design and Computer Architecture, Section 5.2
+    type: textbook
+  - title: Brent and Kung (1982), A regular layout for parallel adders, IEEE Transactions on Computers C-31(3), 260–264
+    type: paper
+  - title: Kogge and Stone (1973), A parallel algorithm for the efficient solution of a general class of recurrence equations
+    url: https://doi.org/10.1109/TC.1973.5009159
+    type: paper
+  - title: Yosys generic techmap, including the Brent–Kung $lcu (techlibs/common/techmap.v)
+    url: https://github.com/YosysHQ/yosys/blob/main/techlibs/common/techmap.v
+    type: code
+  - title: Yosys alternative carry networks (techlibs/common/choices)
+    url: https://github.com/YosysHQ/yosys/tree/main/techlibs/common/choices
+    type: code
+  - title: Yosys stat pass, CMOS transistor estimate (passes/cmds/stat.cc)
+    url: https://github.com/YosysHQ/yosys/blob/main/passes/cmds/stat.cc
+    type: code
+  - title: ABC, a system for sequential synthesis and verification
+    url: https://github.com/berkeley-abc/abc
+    type: code
+---
+
+A combinational circuit is one whose outputs are a function of its present inputs alone. Structurally, it is an acyclic network of gates: it contains no feedback paths and therefore holds no state.
+
+Such a circuit can be specified by a truth table and built from a boolean expression read off it. Logic minimization replaces the expression with an equivalent one that has fewer gates, literals or levels. These objectives can conflict: the expression with the fewest gates is not always the one with the fewest levels, and the number of levels sets the circuit's delay. Adders show the conflict at scale.
+
+## Combinational vs. sequential
+
+Multiplexers, decoders and adders are combinational: the same inputs always produce the same outputs. Sequential logic adds feedback, so its output depends on the current input and on stored state. [[hardware/digital-design/sequential-logic|Sequential Logic]] treats that case.
+
+## Representation
+
+The same logic can be written as text, a circuit, a truth table, or an equation. A car's warning lights provide an example. The door is ajar if the driver door is open or the passenger door is open:
+
+```plaintext
+DoorAjar = DriverDoorOpen OR PassengerDoorOpen
+```
+
+The seat belt light is on if the driver's belt is unfastened, or if a passenger is present with their belt unfastened:
+
+```plaintext
+SeatBeltLight = (NOT DriverSeatBeltFastened) OR (NOT PassengerSeatBeltFastened AND PassengerPresent)
+```
+
+The gate network for the same expression is:
+
+```mermaid
+flowchart LR
+    dsb["DriverSeatBeltFastened"] --> n1["NOT"]
+    psb["PassengerSeatBeltFastened"] --> n2["NOT"]
+    n2 --> a1["AND"]
+    pp["PassengerPresent"] --> a1
+    n1 --> o1["OR"]
+    a1 --> o1
+    o1 --> out["SeatBeltLight"]
+```
+
+## Truth table to boolean expression
+
+Below, $A'$ (or $\overline{A}$) is NOT $A$, $AB$ is AND, and $+$ is OR. A literal is a variable or its complement.
+
+Sum of products (SOP): for each row where the output is 1, AND the inputs together, complementing any input that is 0 in that row. Each such product is a minterm. OR all of the minterms.
+
+Product of sums (POS): for each row where the output is 0, OR the inputs together, complementing any input that is 1 in that row. Each such sum is a maxterm. AND all of the maxterms.
+
+As an example, the 3-input majority function $M(A,B,C)$ is 1 when at least two inputs are 1, on rows $ABC = 011, 101, 110, 111$. Its canonical SOP is
+
+$$
+M = A'BC + AB'C + ABC' + ABC.
+$$
+
+This minimizes with the [[#Boolean identities|identities]] below: idempotence allows $ABC$ to be repeated three times, once to pair with each of the other minterms, and each pair combines because $X' + X = 1$:
+
+$$
+\begin{aligned}
+M &= (A' + A)BC + (B' + B)AC \\
+  &\quad + (C' + C)AB \\
+  &= BC + AC + AB.
+\end{aligned}
+$$
+
+The canonical form needs four 3-input ANDs, a 4-input OR and three inverters, with 12 literals in its products. The minimized form needs three 2-input ANDs and a 3-input OR, with 6 literals. The dual steps on the four maxterms give the minimal POS $M = (A+B)(A+C)(B+C)$. [[hardware/digital-design/karnaugh-maps|Karnaugh maps]] find such pairings graphically.
+
+> [!tip]- Pick the form from the truth table
+> Sum of products generates one term per 1 in the output column, and product of sums one term per 0. When the output is mostly 0s, SOP starts smaller; when it is mostly 1s, POS does. Both forms compute the same function, so the shorter one is the more convenient starting point. Their minimized forms can still differ in cost: $A + BC$ has 3 literals, while its minimal POS $(A+B)(A+C)$ has 4.
+
+## Boolean identities
+
+AND and OR are commutative and associative. Every identity has a dual, obtained by swapping AND with OR and 0 with 1.
+
+| Name | OR form | AND form |
+|------|---------|----------|
+| Identity | `A+0 = A` | `A·1 = A` |
+| Annihilation | `A+1 = 1` | `A·0 = 0` |
+| Idempotent | `A+A = A` | `A·A = A` |
+| Complement | `A+A' = 1` | `A·A' = 0` |
+| Involution | `(A')' = A` | |
+| Distributive | `A+BC = (A+B)(A+C)` | `A(B+C) = AB+AC` |
+| Absorption | `A+AB = A` | `A(A+B) = A` |
+| Combining | `AB+AB' = A` | `(A+B)(A+B') = A` |
+
+The OR-over-AND distributive law has no counterpart in ordinary arithmetic; it converts SOP to POS.
+
+## Logic minimization
+
+Minimization counts four quantities:
+
+- Number of gates, which sets area.
+- Number of literals (gate inputs), which sets wiring.
+- Number of levels, the gates on the longest path from an input to an output. With equal gate delays, delay is proportional to it.
+- Types of gates, since gate types differ in transistor count.
+
+CMOS transistor counts for 2-input gates, from lecture:
+
+| Type | CMOS transistors required |
+|------|---------------------------|
+| NOT | 2 |
+| AND | 6 |
+| OR | 6 |
+| NAND | 4 |
+| NOR | 4 |
+| XOR | 8 |
+| XNOR | 8 |
+
+A static CMOS gate uses one pMOS and one nMOS transistor per input, so NAND and NOR need 4, and AND and OR add an inverter for 6. XOR is $AB' + A'B$, four transistors in each network; the 8 assumes $A'$ and $B'$ are available, and generating them adds two inverters for 12. Yosys's `stat -tech cmos` estimate uses these counts, with 12 for XOR ([`stat.cc`](https://github.com/YosysHQ/yosys/blob/main/passes/cmds/stat.cc)).
+
+NAND and NOR are universal gates. Every other gate type can be built from either one alone; an inverter, for example, is a NAND with both inputs tied together.
+
+Karnaugh maps and the Quine–McCluskey method minimize two-level (SOP or POS) logic. Multi-level logic can be smaller: synthesis tools factor expressions and map them onto a gate library. Given the canonical SOP of the majority function, the [ABC](https://github.com/berkeley-abc/abc) logic synthesizer, run through Yosys, returned these circuits for four gate sets:
+
+| Gate set | Result | Transistors | Levels |
+| --- | --- | ---: | ---: |
+| As written | 7 AND, 3 OR, 3 NOT | 66 | 6 |
+| AND, OR | $AC + B(A+C)$ | 24 | 3 |
+| NAND, NOR | 3 NAND, 1 NOR, 1 NOT | 18 | 4 |
+| + AOI3, OAI3 | 2 NAND, 1 OAI3 | 14 | 2 |
+
+All gates are 2-input except the 3-input OAI3, which computes $\overline{(X+Y)Z}$. The factored form $AC + B(A+C)$ has 5 literals against the minimal SOP's 6, and the OAI3 computes its $B(A+C)$ term, inverted, in one gate.
+
+## DeMorgan's law
+
+$$
+\overline{A \cdot B} = \overline{A} + \overline{B}
+$$
+
+$$
+\overline{A + B} = \overline{A} \cdot \overline{B}
+$$
+
+In a circuit, DeMorgan's law applies to an AND or OR gate by swapping the gate type and toggling the inversion on every terminal, inputs and output.
+
+Applied to a two-level AND-OR circuit, the rule yields NAND-NAND: every gate becomes a NAND, and the inversions at the AND outputs cancel those at the OR inputs. The minimized majority function $AB + AC + BC$ costs $3 \times 6 + 8 = 26$ transistors as AND-OR (a 3-input OR is a 6-transistor NOR plus an inverter) and $3 \times 4 + 6 = 18$ as NAND-NAND.
+
+## Adders: levels against gates
+
+A full adder adds bits $a_i$, $b_i$ and a carry $c_i$, giving $s_i = a_i \oplus b_i \oplus c_i$ and $c_{i+1} = a_i b_i + c_i(a_i \oplus b_i)$; the carry-out is the majority function of the three inputs. With $g_i = a_i b_i$ (generate) and $p_i = a_i \oplus b_i$ (propagate),
+
+$$
+c_{i+1} = g_i + p_i c_i, \qquad s_i = p_i \oplus c_i.
+$$
+
+A $W$-bit ripple-carry adder evaluates this recurrence bit by bit, so the carry into the top bit passes through all $W$ stages. The recurrence can be regrouped. For a span of bits, the pair $(G, P)$ records whether the span generates a carry and whether it propagates an incoming one, and adjacent spans combine with
+
+$$
+(G, P) \circ (G', P') = (G + P G',\; P P'),
+$$
+
+where the primed span holds the lower bits. Because $\circ$ is associative, every carry $c_{i+1} = G_{i:0}$ is a prefix of $(g_i, p_i) \circ \dots \circ (g_0, p_0)$, and all of them can be computed in $\lceil \log_2 W \rceil$ levels of $\circ$ cells (Brent and Kung 1982; [Kogge and Stone 1973](https://doi.org/10.1109/TC.1973.5009159)). Each cell is an AND-OR pair for $G$ and an AND for $P$. Kogge–Stone computes every span at every level, with $W\log_2 W - W + 1$ cells. Brent–Kung builds a sparse tree and then fills in the missing prefixes, with $2W - 2 - \log_2 W$ cells and close to twice as many levels.
+
+<AdderPaths arch="ripple" width={8} />
+
+Built from 2-input gates, the ripple-carry adder's longest path is $2W - 1$ gates and the Kogge–Stone adder's is $2\log_2 W + 1$. The longest path bounds the delay; the operands determine how much of it an addition uses. A carry chain ends at the first bit with $p_i = 0$, and for random operands such bits are frequent. Over 10,000 random pairs at 64 bits, the unit-delay ripple-carry model settled after a mean of 14.19 gate delays (99th percentile 25, maximum 36), against 127 for the worst case.
+
+Yosys maps `a + b` to a Brent–Kung network by default ([`techmap.v`](https://github.com/YosysHQ/yosys/blob/main/techlibs/common/techmap.v)) and ships Sklansky, Kogge–Stone and Han–Carlson alternatives ([`choices/`](https://github.com/YosysHQ/yosys/tree/main/techlibs/common/choices)). At 64 bits, in 2-input gates before any optimization:
+
+| Network | Gates | Levels | Transistors |
+| --- | ---: | ---: | ---: |
+| Ripple carry | 317 | 127 | 2664 |
+| Brent–Kung | 488 | 22 | 3690 |
+| Han–Carlson | 704 | 15 | 4986 |
+| Sklansky | 704 | 14 | 4986 |
+| Kogge–Stone | 1091 | 13 | 7308 |
+
+Kogge–Stone has about 1/10 of the ripple-carry depth with 2.7 times the transistors. Levels count gates only. A Sklansky cell can drive up to $W/2$ others, and a Kogge–Stone cell at level $k$ takes an input from $2^k$ bits away, so their wires are longer; the count omits both.
+
+Mapped to NAND, NOR and NOT without restructuring, the depths become 129, 25, 18, 17 and 16 in the order of the table. ABC's default script rewrites the logic for area before mapping: with it, Kogge–Stone came back with 3908 transistors and 82 levels and Brent–Kung with 3322 and 83, while ripple carry stayed at 129 levels with 2912. At 16 bits the same script returned 33 levels, the ripple-carry depth, for every network except Kogge–Stone (29). Minimizing area removed most of the gates the prefix networks add, and most of their depth advantage with them. On an FPGA the dedicated carry chain changes the trade-off again; [[hardware/digital-design/static-timing-analysis#Timing reports from an FPGA flow|Static Timing Analysis]] reports placed-and-routed clock frequencies for these adders.
+
+> [!note]- How this was measured
+> [`run.py`](combinational-logic-experiments/run.py) synthesizes [`add.v`](combinational-logic-experiments/add.v), a $W$-bit `a + b` with carry-out, for $W$ = 4 to 64 with Yosys (`proc; alumacc; techmap; opt -fast; opt_clean -purge`). The carry network is chosen by adding `+/choices/sklansky.v`, `kogge-stone.v` or `han-carlson.v`, or [`ripple-lcu.v`](combinational-logic-experiments/ripple-lcu.v), to the techmap; Brent–Kung is the default. Three flows follow: none (2-input AND, OR, XOR), `abc -g cmos2 -script +strash;map` (NAND, NOR and NOT, structure kept), and `abc -g cmos2` (ABC's default script). `stat -tech cmos` gives gates and transistors and `ltp -noff` the levels. All 75 netlists were proved equivalent to `a + b` with Yosys `equiv_*` passes; a netlist with one carry deliberately broken fails the same check. The majority results come from [`maj.v`](combinational-logic-experiments/maj.v) with `abc -g AND,OR`, `cmos2` and `cmos3`.
+>
+> Synthesis is deterministic: each of the 75 configurations was run three times with identical results. Raw rows are in [`adders.jsonl`](combinational-logic-experiments/adders.jsonl) and [`majority.jsonl`](combinational-logic-experiments/majority.jsonl), summarized by [`summarize.py`](combinational-logic-experiments/summarize.py) in [`summary.txt`](combinational-logic-experiments/summary.txt). The random-operand settle times come from the figure's model, whose gate counts by type and levels equal Yosys's for all five networks at every width, via [`settle.mjs`](combinational-logic-experiments/settle.mjs) ([`settle.jsonl`](combinational-logic-experiments/settle.jsonl)).
+>
+> Versions: yowasp-yosys 0.71 (Yosys 0.71 with its bundled ABC), Python 3.13, Node 22, on a shared 4-vCPU Intel Xeon VM (2.3 GHz, Linux 6.18); the results do not depend on the host. Reproduce with `python -m venv v && v/bin/pip install yowasp-yosys && PATH=$PWD/v/bin:$PATH python run.py out && python summarize.py out`.
+
+## Related
+
+- [[hardware/digital-design/karnaugh-maps|Karnaugh Maps]]
+- [[hardware/digital-design/sequential-logic|Sequential Logic]]
+- [[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]
+- [[hardware/digital-design/system-verilog|SystemVerilog]]
