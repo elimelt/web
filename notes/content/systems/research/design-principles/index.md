@@ -7,13 +7,21 @@ tags:
   - locality
   - papers
 date: 2026-12-06
+updated: 2026-12-07
 status: evergreen
 description: "Index of the essays on general principles of system design: Lampson's hints and Denning's locality principle."
 ---
 
-These essays state principles that apply across many kinds of systems. Lampson collects design slogans from building real systems, and Denning traces how locality of reference grew from a fix for thrashing into a general principle.
+A system design principle is a rule that recurs across systems of different kinds, stated together with the conditions under which it holds. Both notes read papers by authors reflecting on systems they built or studied. Lampson's 1983 paper collects slogans drawn from systems such as the Alto and groups them by the goal they serve: functionality, speed and fault tolerance. Denning's 2005 retrospective traces locality of reference from an explanation of thrashing in paged virtual memory to a general principle for memory systems.
 
-## Reading order
+The two can be read in either order. Caching is the point of contact: Lampson treats it as a general technique, and locality is the property of reference streams that makes a cache effective. The working set model that Denning describes is developed as an operating system mechanism in [[systems/operating-systems/memory/paging|virtual memory and paging]].
 
-1. [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]
-2. [[systems/research/design-principles/locality-principle|The Locality Principle]]
+## Notes
+
+- [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]: notes on Lampson's paper with lecture discussion, centered on his formulation of caching and hints and on the main design slogans.
+- [[systems/research/design-principles/locality-principle|The Locality Principle]]: review of Denning's account of thrashing, the working set model, and how locality of reference became a design principle beyond virtual memory.
+
+## Related sections
+
+- [[systems/research/methods/index|Research methods]] for how the paper notes are read and written
+- [[systems/research/os-and-virtualization/index|Operating systems and virtualization papers]]
