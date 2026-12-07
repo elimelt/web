@@ -1,0 +1,208 @@
+---
+title: Write-Ahead Logging and Crash Recovery
+category: Database Systems
+tags:
+  - write-ahead logging
+  - crash recovery
+  - aries
+  - durability
+  - group commit
+  - fsync
+  - postgresql
+date: 2026-12-06
+updated: 2026-12-06
+authors:
+  - elimelt
+status: evergreen
+description: How a database with a buffer pool makes transactions atomic and durable across crashes, covering the steal and force policies, the WAL rule, LSNs and pageLSNs, ARIES analysis, redo and undo with compensation records and fuzzy checkpoints, torn pages and full-page writes, group commit, and the file-system and fsync failures underneath, with commit rates, crash tests and recovery times measured on PostgreSQL 16.
+sources:
+  - title: Härder and Reuter (1983), Principles of Transaction-Oriented Database Recovery
+    url: https://dl.acm.org/doi/10.1145/289.291
+    type: paper
+  - title: Mohan, Haderle, Lindsay, Pirahesh, Schwarz (1992), ARIES
+    url: https://dl.acm.org/doi/10.1145/128765.128770
+    type: paper
+  - title: DeWitt et al. (1984), Implementation Techniques for Main Memory Database Systems
+    url: https://dl.acm.org/doi/10.1145/602259.602261
+    type: paper
+  - title: Pillai et al. (2014), All File Systems Are Not Created Equal
+    url: https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai
+    type: paper
+  - title: PostgreSQL 16 docs, Reliability and the Write-Ahead Log
+    url: https://www.postgresql.org/docs/16/wal.html
+    type: docs
+  - title: PostgreSQL wiki, Fsync Errors
+    url: https://wiki.postgresql.org/wiki/Fsync_Errors
+    type: docs
+  - title: SQLite docs, Atomic Commit and Write-Ahead Logging
+    url: https://sqlite.org/atomiccommit.html
+    type: docs
+---
+
+Write-ahead logging (WAL) is a recovery method in which every change to a database page is first described by a record appended to a sequential log, under two rules: a log record must reach stable storage before the page it describes is written over its previous version on disk, and all of a transaction's log records, including its commit record, must reach stable storage before the commit is acknowledged ([Härder and Reuter 1983](https://dl.acm.org/doi/10.1145/289.291), §3.2). After a crash, recovery uses the log to redo logged changes that never reached the data files and to undo the changes of transactions that never committed.
+
+With a log, a commit costs one sequential flush, and dirty pages are written back later in any order. The rest of the machinery lets recovery tell, page by page, which logged changes are already on disk, and stay correct if it is itself interrupted. The storage engines built on a log are described in [[systems/databases/foundations/ch3-storage-and-retrieval|Storage and Retrieval]], and isolation between running transactions in [[systems/databases/transactions-serializability-isolation|Transactions, Serializability, and Isolation Levels]].
+
+## Buffer policies: steal and force
+
+Härder and Reuter classified recovery schemes by two decisions of the buffer manager, which modifies pages in memory and writes them back later (pp. 299–300):
+
+- **Steal or no-steal.** Under *steal*, a page modified by an uncommitted transaction may be written to disk, for example to free its frame. Under *no-steal*, such pages stay in memory "at least until the end of the transaction."
+- **Force or no-force.** Under *force*, "all modified pages are written and propagated during EOT processing." Under *no-force*, commit writes no data pages.
+
+| | Force | No-force |
+| --- | --- | --- |
+| **No-steal** | no undo, no redo | redo only |
+| **Steal** | undo only | undo and redo |
+
+No-steal bounds transaction size by buffer memory, and force turns every commit into one random write per modified page. Steal with no-force avoids both costs and needs both undo and redo information; it is the policy of ARIES and of PostgreSQL. The two WAL rules follow from it: undo information must be "written to the log file before the corresponding updates are propagated," or a stolen page could hold a change with no record of the value it replaced, and redo information must be logged "before EOT is acknowledged," or a committed change could exist only in a buffer the crash destroyed.
+
+## Log sequence numbers and the pageLSN
+
+Every log record has a log sequence number (LSN) that increases along the log; in PostgreSQL it is the record's byte position in the WAL.
+
+- **pageLSN.** Each data page stores the LSN of the latest record that changed it. The buffer manager enforces the WAL rule with it: "Before the bufmgr can write out a dirty page, it must ensure that xlog has been flushed to disk at least up to the page's LSN" ([PostgreSQL `transam/README`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/README)). During recovery, a record whose LSN is at most the pageLSN is already reflected in the page.
+- **prevLSN.** Each record points to its transaction's previous record, so a rollback walks one transaction's changes backward.
+- **recLSN.** For each dirty page in the buffer pool, the LSN of the record that first dirtied it since it was last written. No change older than the smallest recLSN can be missing from disk.
+
+A record can describe a change physically (bytes before and after), logically ("insert row r into the table"), or *physiologically*, in Gray and Reuter's term: physical in naming one page, logical within it ("insert this tuple into slot 4 of page 17"). Physiological records are small and let a page reorganize its free space without logging it, but they are not idempotent, since an insert applied twice inserts twice. Redo is correct only because the pageLSN test applies each record to a page at most once.
+
+## ARIES
+
+ARIES ([Mohan et al. 1992](https://dl.acm.org/doi/10.1145/128765.128770)) is a steal/no-force recovery algorithm. During normal operation it keeps a **transaction table** (each active transaction's status and lastLSN) and a **dirty page table** (DPT: each dirty page and its recLSN). Restart recovery makes three passes.
+
+**Analysis** rebuilds both tables as of the crash. It starts from the last complete checkpoint and scans to the end of the log: an update or compensation record for a page not in the DPT adds the page with recLSN equal to the record's LSN, a commit marks its transaction committed, and an end record removes it. Transactions left without a commit are *losers*.
+
+**Redo** repeats history: it reapplies every logged change that might be missing, including those of losers and the compensation records of rollbacks in progress, returning the database to its exact state at the crash. It starts at RedoLSN, the smallest recLSN in the DPT (§6.1), which may precede the checkpoint. A record is skipped without reading its page if the page is not in the DPT or the record is older than its recLSN; otherwise the change is applied only if "the affected page's page-LSN is less than the log record's LSN" (§3).
+
+**Undo** rolls back all losers "in reverse chronological order, in a single sweep of the log" (§3), always taking the largest LSN still to be undone. For an update it restores the old value, writes a **compensation log record** (CLR), and continues at the update's prevLSN. Each CLR carries an `UndoNxtLSN`, "the LSN of the next log record of this transaction that is to be processed during rollback" (§4.1), and CLRs "are never undone" (§3). If a crash interrupts the rollback, the next recovery redoes the CLRs already written and resumes where they point, so the undo work is bounded by the number of updates however often recovery restarts.
+
+**Fuzzy checkpoints** bound how much log analysis reads, without stopping transactions or writing pages. A checkpoint writes `begin_checkpoint`, then `end_checkpoint` holding the transaction table and DPT, and stores the begin record's LSN in a master record once the end record is durable (§5.4).
+
+### Step through it
+
+The figure runs this algorithm on three pages. Four transactions add to records (physiological operations that are not idempotent); T2 and T3 commit, T1 rolls back during normal operation, and a fuzzy checkpoint spans LSN 4 to 8. Choose where the log ends and which dirty pages reached disk, then step through recovery.
+
+<AriesStepper />
+
+> [!note]- What the default crash shows
+> With the default crash after LSN 14, analysis starts from the checkpoint's tables (T1 and T2 active, P2 and P3 dirty) and ends with losers T1 and T4 and RedoLSN 2, before the checkpoint. Because P2 was written at the crash, redo skips LSN 2, 9 and 14 by the pageLSN test, and it reapplies T1's CLR at LSN 11. Undo writes a CLR for T4's update of `c`, then reaches CLR 11 and follows its undoNext to LSN 1 instead of undoing it. **Crash now** during undo shows the next recovery redoing these CLRs rather than undoing them.
+
+### PostgreSQL: redo only
+
+PostgreSQL uses steal and no-force, but its recovery has no undo pass. Its MVCC storage never overwrites a row in place; an update writes a new version stamped with the transaction id ([[systems/databases/mvcc-snapshot-isolation|MVCC and Snapshot Isolation]]). A version written by a transaction that never committed is invisible to every snapshot: "in event of a crash we'd be assumed to have aborted anyway" ([`xact.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xact.c)). Recovery reads the last checkpoint's location from `pg_control` and replays WAL forward from the redo location that checkpoint record names ([WAL internals](https://www.postgresql.org/docs/16/wal-internals.html)). No DPT is needed, because a PostgreSQL checkpoint writes every page dirtied before it began.
+
+## Torn pages and full-page writes
+
+The pageLSN test assumes that a page on disk is some complete version of the page. A PostgreSQL page is 8 KiB, and a power failure during its write can leave some sectors new and others old ([reliability](https://www.postgresql.org/docs/16/wal-reliability.html)); a physiological record cannot be replayed onto such a page. PostgreSQL therefore logs the whole page the first time it is modified after each checkpoint (`full_page_writes`, on by default) and on replay restores the image instead of redoing the change ([WAL settings](https://www.postgresql.org/docs/16/runtime-config-wal.html#GUC-FULL-PAGE-WRITES)). Since redo starts at a checkpoint, one image per page per checkpoint interval suffices. The cost is WAL volume, which grows as checkpoints come closer together.
+
+`pg_waldump` shows these records. One transaction that moves 10 between two rows of a freshly checkpointed table writes:
+
+```text
+rmgr: Heap        len (rec/tot):     65/   197, tx:   19335434, lsn: 0/D2FE52D0, prev 0/D2FE5258, desc: HOT_UPDATE old_xmax: 19335434, old_off: 1, old_infobits: [], flags: 0x60, new_xmax: 0, new_off: 3, blkref #0: rel 1663/5/131290 blk 0 FPW
+rmgr: Heap        len (rec/tot):     71/    71, tx:   19335434, lsn: 0/D2FE5398, prev 0/D2FE52D0, desc: HOT_UPDATE old_xmax: 19335434, old_off: 2, old_infobits: [], flags: 0x60, new_xmax: 0, new_off: 4, blkref #0: rel 1663/5/131290 blk 0
+rmgr: Transaction len (rec/tot):     34/    34, tx:   19335434, lsn: 0/D2FE53E0, prev 0/D2FE5398, desc: COMMIT 2026-12-07 00:31:58.514587 UTC
+```
+
+The first update after the checkpoint carries a full-page image (`FPW`), 197 bytes in all because the page's free space is left out of the image; the second update, and each update of a repeat of the transaction, logs 71 bytes. A record's `prev` is the preceding record in the WAL, not in the transaction, since PostgreSQL never walks a transaction backward.
+
+## Group commit
+
+Under synchronous commit a transaction is acknowledged only after its commit record is durable, so a client issuing transactions back to back completes at most one per log flush. On the virtual machine used here, an 8 KiB write followed by `fdatasync` took a median of 108 to 120 µs over three runs of 3,000 (99th percentile 152 to 359 µs), and `pg_test_fsync` reported 8,179 to 9,345 such operations per second.
+
+Group commit lets one flush serve many transactions. [DeWitt et al. (1984)](https://dl.acm.org/doi/10.1145/602259.602261), §5.2: "The transactions with commit records on the same log page are committed as a group," and "a single log I/O is incurred to commit all transactions within the group." In PostgreSQL the grouping comes from the WAL write lock ([`xlog.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlog.c)): a committing backend that finds the lock held waits, then checks whether the holder's flush already covered its record, and the backend holding the lock flushes everything inserted so far. `commit_delay` makes the holder sleep before flushing, but only when at least `commit_siblings` (default 5) other transactions are active ([WAL configuration](https://www.postgresql.org/docs/16/wal-configuration.html)).
+
+Single-row `INSERT` transactions from N pgbench clients, 10 s per run, mean ± standard deviation of 3 runs, flushes from `pg_stat_wal`:
+
+| Clients | Sync commits/s | Commits per flush | Async commits/s |
+| --- | --- | --- | --- |
+| 1 | 6,135 ± 152 | 1.00 | 22,011 ± 2,169 |
+| 2 | 7,027 ± 454 | 1.00 | 31,526 ± 4,299 |
+| 4 | 12,258 ± 832 | 1.99 | 91,364 ± 6,423 |
+| 8 | 18,456 ± 2,352 | 3.5 | 61,864 ± 9,115 |
+| 16 | 23,813 ± 519 | 5.8 | 58,787 ± 3,060 |
+| 32 | 24,674 ± 3,871 | 9.1 | 57,361 ± 3,245 |
+| 64 | 26,227 ± 2,532 | 13.9 | 53,649 ± 6,283 |
+
+One client completes 6,135 commits per second, 163 µs per transaction, of which the flush takes 114 µs on average (`wal_sync_time`). Two clients still need one flush per commit, since each commit record arrives while the other's flush is in progress; the gain comes from overlapping one client's statement with the other's flush. From four clients on, commits queue behind each flush: at 64 clients a flush carries 13.9 commits and throughput is 4.3 times the single-client rate. Throughput levels off past 16 clients because server and clients share two CPUs; asynchronous commit reaches 53,649 to 91,364 commits per second on the same CPUs.
+
+With `commit_delay` = 60 µs:
+
+| Clients | Commits/s | Commits per flush |
+| --- | --- | --- |
+| 1 | 5,833 ± 218 | 1.00 |
+| 2 | 6,991 ± 145 | 1.00 |
+| 4 | 11,473 ± 1,602 | 1.99 |
+| 8 | 17,669 ± 2,054 | 4.9 |
+| 16 | 22,583 ± 1,543 | 8.9 |
+| 32 | 27,871 ± 1,398 | 13.6 |
+| 64 | 28,847 ± 6,303 | 19.7 |
+
+The delay did nothing below six clients, as `commit_siblings` predicts; from eight clients up it raised commits per flush by 39 to 54%, with throughput changes within the run-to-run spread.
+
+## Asynchronous commit and what a crash loses
+
+`synchronous_commit = off` acknowledges a commit once its record is in the WAL buffers in shared memory; the WAL writer flushes them every `wal_writer_delay` (200 ms by default), and the documentation bounds the window of loss at three times that delay ([asynchronous commit](https://www.postgresql.org/docs/16/wal-async-commit.html)). The risk is "data loss, not data corruption": WAL is replayed in order, so if a transaction survives, every transaction committed before it survives too.
+
+Sending SIGKILL to every server process during single-row inserts from 8 clients, then restarting, tests this. With synchronous commit, 6 crashes after 2 to 5 s of load left all 207,069 acknowledged rows present after recovery. With `synchronous_commit = off`, each of 6 crashes lost 8 to 47 acknowledged commits, 172 of 336,010 in all. SIGKILL leaves the kernel's page cache intact, so only records still in the WAL buffers were lost; a power failure would also lose WAL written but not yet flushed, up to the documented window. Restart, recovery included, took 0.21 to 0.32 s.
+
+### Recovery time
+
+The kill was repeated with checkpoints held off once 128 to 1,536 MiB of WAL had accumulated past a checkpoint under pgbench's TPC-B-like load (redo time from 3 runs, record counts from `pg_waldump --stats` in 2):
+
+| WAL replayed | Records | Page-image share of bytes | Redo time |
+| --- | --- | --- | --- |
+| 132 MiB | 105,404 | 95% | 0.14 ± 0.01 s |
+| 513 MiB | 621,408 | 92% | 0.72 ± 0.03 s |
+| 1,024 MiB | 4,826,060 | 70% | 3.57 ± 0.48 s |
+| 1,536 MiB | 12,853,438 | 46% | 8.11 ± 0.62 s |
+
+Redo time grew 58-fold while the WAL grew 12-fold, because it follows the number of records, 0.6 to 1.4 µs each. Right after a checkpoint, the first change to each page logs its full image, so the first 132 MiB held about 800 records per MiB; once the hot pages had been imaged, records shrank to their deltas, and the WAL between 1,024 and 1,536 MiB held about 15,700 records per MiB. Redo kept one CPU 98 to 100% busy; kill to accepting connections took 0.62 s at the smallest size and 9.23 s at the largest.
+
+## Below the database: file system and device
+
+All of the above assumes that the file system preserves the ordering and atomicity the database relies on, that a successful `fsync` means the data is on stable storage, and that a failed one leaves the data in memory to retry. [Pillai et al. (OSDI 2014)](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) tested the first assumption for eleven applications, PostgreSQL and SQLite among them.
+
+> [!note]- Crash vulnerabilities found by Pillai et al.
+> Pillai et al. traced the update protocols of eleven applications and built the crash states that different file-system behaviors permit. They found 60 vulnerabilities, "roughly half" of which manifest on file systems in use at the time; ext3 in `data=journal` mode exposed the fewest (10) and btrfs the most (31). PostgreSQL's one vulnerability was its reliance on small overwrites (under 200 bytes) being atomic, which its documentation states for `pg_control`, a file "small enough (less than one disk page) that it is not subject to partial-write problems." SQLite's default rollback-journal mode did not provide durability; its WAL mode showed no vulnerability.
+
+At the end of March 2018, Craig Ringer reported on pgsql-hackers that PostgreSQL's handling of `fsync` errors could lose data, a discussion later called fsyncgate ([LWN](https://lwn.net/Articles/752063/), [wiki](https://wiki.postgresql.org/wiki/Fsync_Errors)). When Linux fails to write back a file's dirty pages, it marks them clean and reports the error once, so a retried `fsync` can "falsely report success" while the data is gone. A checkpoint that accepted such a retry would let the WAL holding the only other copy be recycled. Since the February 2019 minor releases (11.2, 10.7, 9.6.12, 9.5.16 and 9.4.21) the server raises a PANIC instead, because "If we reissue the fsync() request it will succeed, but in fact the data has been lost," and recovers from WAL ([11.2 release notes](https://www.postgresql.org/docs/release/11.2/)). This is the `data_sync_retry` setting, off by default; a failed `fsync` of the WAL itself was already a PANIC.
+
+Below the file system, a drive with a volatile write cache acknowledges writes early, and `fsync` is safe only if the device honors the cache flush; the documentation warns that "many [SSDs] do not honor cache flush commands by default." A guest virtual machine cannot see what the hypervisor does with a flush, so the latencies measured here do not show that a host power failure would preserve the data ([[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O Systems and Secondary Storage]]).
+
+## SQLite: undo journal and redo log
+
+SQLite offers both designs. In its default rollback-journal mode it "writes into the rollback journal the original content of the database pages that are to be altered," flushes the journal, writes and flushes the database file, then deletes the journal, "the instant where the transaction commits" ([atomic commit](https://sqlite.org/atomiccommit.html)). This is an undo log with force: recovery copies the old pages back, and a commit needs at least two flushes.
+
+In WAL mode, "the changes are appended into a separate WAL file," and "a COMMIT occurs when a special record indicating a commit is appended to the WAL" ([WAL](https://sqlite.org/wal.html)). This is a redo log of page images with no-force: readers find the newest version of each page in the WAL, and a checkpoint, by default at 1000 pages, copies pages back. With `synchronous=FULL` a commit costs one flush; with `synchronous=NORMAL` the WAL is not synced at commit, and transactions "might rollback following a power failure or hard reset."
+
+> [!note]- How this was measured
+> One shared virtual machine: 4 vCPUs ("Intel(R) Xeon(R) Processor @ 2.30GHz", KVM), 15 GB of memory, Linux 6.18.44, and a virtio disk (`/dev/vda`, ext4) that reports a write-back cache and no FUA. PostgreSQL 16.15 from Ubuntu's packages ran in a scratch cluster with `shared_buffers = 1GB`, `max_connections = 200`, `track_wal_io_timing = on` and otherwise defaults (`wal_sync_method = fdatasync`, `full_page_writes = on`); the redo experiment used a second cluster with `checkpoint_timeout = 1h` and `max_wal_size = 4GB`. Server and clients were pinned to two of the four CPUs while holding a lock that kept other benchmarks off them; other work shared the remaining CPUs and the disk. Clients were pgbench 16 and Python 3.13 with psycopg 3.3.9. Scripts and raw results are in [`write-ahead-logging-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/write-ahead-logging-experiments):
+>
+> - `fsync.sh` runs `fsync_lat.c` (3,000 writes of 8 KiB to a preallocated 16 MiB file, each followed by `fdatasync` or `fsync`, or written with `O_DSYNC`) and `pg_test_fsync -s 2`, three times.
+> - `groupcommit.py` runs `insert.sql` (one `INSERT` into a table with a `bigserial` key) with `pgbench -M prepared -T 10` at each client count and mode, after `TRUNCATE` and `CHECKPOINT`, with the mode set through `PGOPTIONS`; three repetitions at different times.
+> - `crash.py` runs 8 client threads and sends SIGKILL to every server process after 2 to 5 s. `redo.py` runs pgbench's TPC-B-like load (scale 50, 8 clients, asynchronous commit) until the target amount of WAL lies past the checkpoint's redo pointer, kills the server, counts the WAL records with `pg_waldump --stats`, and restarts; redo time and WAL replayed come from the startup process's "redo starts at" and "redo done at ... elapsed" log lines.
+> - `waldump.sh` produced the excerpt above; `summarize.py` prints every number used here.
+>
+> The figure's tests (`plugins/mdx/test/aries-stepper.test.mjs`) run 1,500 random workloads with strict two-phase locking on records, rollbacks, page writes, fuzzy checkpoints and log forces, crash each at a random point with a random set of dirty pages written, and compare the result with a separate replay of committed updates only; 800 more crash recovery itself up to three times at random steps before letting it finish. Removing the pageLSN test, undoing CLRs, starting redo at the checkpoint instead of the smallest recLSN, or dropping dirty-page-table entries in analysis each makes them fail.
+
+## Related notes
+
+- [[systems/databases/foundations/ch3-storage-and-retrieval|Storage and Retrieval]]: B-trees and LSM-trees, both of which depend on a log, and SQLite's WAL measured against its B-tree.
+- [[systems/databases/transactions-serializability-isolation|Transactions, Serializability, and Isolation Levels]]: the isolation half of ACID; recovery here assumes strict two-phase locking or MVCC underneath.
+- [[systems/databases/mvcc-snapshot-isolation|MVCC and Snapshot Isolation]]: why PostgreSQL needs no undo pass.
+- [[systems/operating-systems/storage-and-file-systems/file-systems|File Systems]]: journaling, the page cache and what `fsync` guarantees.
+- [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O Systems and Secondary Storage]]: device write caches, flushes and fsync latency on the same kind of virtual disk.
+- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-Phase Commit]]: atomic commit across machines, built from forced log writes at each participant.
+
+## Sources
+
+- [Härder and Reuter (1983), Principles of Transaction-Oriented Database Recovery](https://dl.acm.org/doi/10.1145/289.291), ACM Computing Surveys 15(4)
+- [Mohan, Haderle, Lindsay, Pirahesh, Schwarz (1992), ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging](https://dl.acm.org/doi/10.1145/128765.128770), ACM TODS 17(1), 94–162
+- [DeWitt, Katz, Olken, Shapiro, Stonebraker, Wood (1984), Implementation Techniques for Main Memory Database Systems](https://dl.acm.org/doi/10.1145/602259.602261), SIGMOD
+- Gray and Reuter (1993), *Transaction Processing: Concepts and Techniques*, Morgan Kaufmann (physiological logging)
+- [Pillai, Chidambaram, Alagappan, Al-Kiswany, Arpaci-Dusseau, Arpaci-Dusseau (2014), All File Systems Are Not Created Equal: On the Complexity of Crafting Crash-Consistent Applications](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai), OSDI
+- PostgreSQL 16 docs: [reliability](https://www.postgresql.org/docs/16/wal-reliability.html), [asynchronous commit](https://www.postgresql.org/docs/16/wal-async-commit.html), [WAL configuration](https://www.postgresql.org/docs/16/wal-configuration.html), [WAL internals](https://www.postgresql.org/docs/16/wal-internals.html), [WAL settings](https://www.postgresql.org/docs/16/runtime-config-wal.html), [`data_sync_retry`](https://www.postgresql.org/docs/16/runtime-config-error-handling.html), [11.2 release notes](https://www.postgresql.org/docs/release/11.2/)
+- PostgreSQL 16 source: [`transam/README`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/README), [`xlog.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlog.c), [`xact.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xact.c)
+- [PostgreSQL wiki: Fsync Errors](https://wiki.postgresql.org/wiki/Fsync_Errors); [Corbet, PostgreSQL's fsync() surprise, LWN (2018)](https://lwn.net/Articles/752063/)
+- SQLite: [Atomic Commit](https://sqlite.org/atomiccommit.html), [Write-Ahead Logging](https://sqlite.org/wal.html)
