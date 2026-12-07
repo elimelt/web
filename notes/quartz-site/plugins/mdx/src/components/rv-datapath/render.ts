@@ -208,6 +208,8 @@ interface Field {
 }
 
 const reg = (i: number) => ABI[i];
+/** " + 8" or " − 12": an offset added to a base, with a true minus sign. */
+const plus = (imm: number) => (imm < 0 ? ` − ${-imm}` : ` + ${imm}`);
 
 export function fields(d: Decoded): Field[] {
   const op: Field = { hi: 6, lo: 0, name: "opcode", short: "op", value: OPCODE_NAME[d.opcode] ?? "?" };
@@ -286,20 +288,20 @@ export function status(c: Cycle): string {
   const op = `<code>${esc(d.op)}</code>`;
   if (c.halt) return `${op} ends the program. The model stops here; a real core would raise a breakpoint exception and trap.`;
   if (isLoad(d))
-    return `${op}: the ALU adds ${r1} = ${val(c.rs1v)} and the offset ${d.imm} to form the address ${hex(c.alu, 4)}. DMEM returns ${val(c.wb ?? 0)}, which the write-back mux sends to ${reg(d.rd)}. A load passes through IMEM, the register file, the ALU and DMEM in series, the longest path in the datapath.`;
+    return `${op}: the ALU adds ${r1} = ${val(c.rs1v)} and the offset ${val(d.imm)} to form the address ${hex(c.alu, 4)}. DMEM returns ${val(c.wb ?? 0)}, which the write-back mux sends to ${reg(d.rd)}. A load passes through IMEM, the register file, the ALU and DMEM in series, the longest path in the datapath.`;
   if (isStore(d))
-    return `${op}: the address is ${r1} + ${d.imm} = ${hex(c.alu, 4)}, and R[${reg(d.rs2)}] = ${val(c.rs2v)} is written there at the clock edge. RegWEn is 0, so the write-back mux output is ignored.`;
+    return `${op}: the address is ${r1}${plus(d.imm)} = ${hex(c.alu, 4)}, and R[${reg(d.rs2)}] = ${val(c.rs2v)} is written there at the clock edge. RegWEn is 0, so the write-back mux output is ignored.`;
   if (isBranch(d)) {
     const taken = c.ctrl.PCSel === "ALU";
-    return `${op}: the comparator sees ${r1} = ${val(c.rs1v)} and R[${reg(d.rs2)}] = ${val(c.rs2v)}, so the branch is ${taken ? "taken" : "not taken"}. The ALU computes the target PC + ${d.imm} = ${hex(c.alu, 4)}; PCSel ${taken ? "selects it" : `selects PC + 4 = ${hex(c.nextPc, 4)} instead`}.`;
+    return `${op}: the comparator sees ${r1} = ${val(c.rs1v)} and R[${reg(d.rs2)}] = ${val(c.rs2v)}, so the branch is ${taken ? "taken" : "not taken"}. The ALU computes the target PC${plus(d.imm)} = ${hex(c.alu, 4)}; PCSel ${taken ? "selects it" : `selects PC + 4 = ${hex(c.nextPc, 4)} instead`}.`;
   }
   if (d.op === "jal")
-    return `${op}: the ALU computes the target PC + ${d.imm} = ${hex(c.alu, 4)}, and PC + 4 = ${hex(c.pc + 4, 4)} is written to ${reg(d.rd)} as the return address.`;
+    return `${op}: the ALU computes the target PC${plus(d.imm)} = ${hex(c.alu, 4)}, and PC + 4 = ${hex(c.pc + 4, 4)} is written to ${reg(d.rd)} as the return address.`;
   if (d.op === "jalr")
-    return `${op}: the target is ${r1} + ${d.imm} = ${hex(c.nextPc, 4)} with bit 0 cleared. ${d.rd === 0 ? "rd is zero, so the link value is discarded, which makes this a return." : `PC + 4 is written to ${reg(d.rd)}.`}`;
+    return `${op}: the target is ${r1}${plus(d.imm)} = ${hex(c.nextPc, 4)} with bit 0 cleared. ${d.rd === 0 ? "rd is zero, so the link value is discarded, which makes this a return." : `PC + 4 is written to ${reg(d.rd)}.`}`;
   if (d.op === "lui") return `${op}: ALUSel passes the B input through, so the U-type immediate ${hex(c.alu)} goes to ${reg(d.rd)}; the A input is unused.`;
   if (d.op === "auipc") return `${op}: the ALU adds the PC and the U-type immediate, giving ${hex(c.alu)} in ${reg(d.rd)}.`;
-  const b = c.ctrl.BSel === "rs2" ? `R[${reg(d.rs2)}] = ${val(c.rs2v)}` : `the immediate ${d.imm}`;
+  const b = c.ctrl.BSel === "rs2" ? `R[${reg(d.rs2)}] = ${val(c.rs2v)}` : `the immediate ${val(d.imm)}`;
   return `${op}: the ALU applies ${c.ctrl.ALUSel} to ${r1} = ${val(c.rs1v)} and ${b}, and ${reg(d.rd)} receives ${val(c.alu)}.`;
 }
 
