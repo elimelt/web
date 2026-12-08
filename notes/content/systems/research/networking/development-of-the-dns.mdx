@@ -1,0 +1,187 @@
+---
+title: Development of the Domain Name System
+aliases:
+  - systems-research/development-of-the-dns
+  - systems/research/development-of-the-dns
+category: Systems Research
+tags:
+  - dns
+  - domain-name-system
+  - networking
+  - systems
+  - paper-notes
+  - caching
+  - negative-caching
+  - name-resolution
+date: 2025-01-19
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Review notes on the 1988 DNS retrospective by Mockapetris and Dunlap, covering the requirements, name servers and resolvers, zones, iterative resolution, caching and negative caching, the deployment measurements, and the authors' lessons, with a resolver simulation checked against real DNS messages and a trace of the queries glibc's search list generates.
+sources:
+  - title: Development of the Domain Name System (SIGCOMM 1988)
+    url: https://www.cs.princeton.edu/courses/archive/fall08/cos561/papers/mockapetris88.pdf
+    type: paper
+  - title: Development of the Domain Name System (ACM DOI)
+    url: https://doi.org/10.1145/52324.52338
+    type: paper
+  - title: "RFC 1034: Domain Names, Concepts and Facilities"
+    url: https://datatracker.ietf.org/doc/html/rfc1034
+    type: spec
+  - title: "RFC 1035: Domain Names, Implementation and Specification"
+    url: https://datatracker.ietf.org/doc/html/rfc1035
+    type: spec
+  - title: "RFC 2308: Negative Caching of DNS Queries (DNS NCACHE)"
+    url: https://datatracker.ietf.org/doc/html/rfc2308
+    type: spec
+  - title: "RFC 8020: NXDOMAIN: There Really Is Nothing Underneath"
+    url: https://datatracker.ietf.org/doc/html/rfc8020
+    type: spec
+  - title: "RFC 9520: Negative Caching of DNS Resolution Failures"
+    url: https://datatracker.ietf.org/doc/html/rfc9520
+    type: spec
+  - title: "RSSAC003: Report on Root Zone TTLs"
+    url: https://itp.cdn.icann.org/en/files/root-server-system-advisory-committee-rssac-publications/rssac-003-root-zone-ttls-21aug15-en.pdf
+    type: report
+  - title: resolv.conf(5), Linux man-pages
+    url: https://man7.org/linux/man-pages/man5/resolv.conf.5.html
+    type: docs
+  - title: "Kubernetes kubelet DNS configuration (pkg/kubelet/network/dns/dns.go)"
+    url: https://github.com/kubernetes/kubernetes/blob/eaef64acb64570986153721cfdac4a390432addc/pkg/kubelet/network/dns/dns.go
+    type: source
+---
+
+[Development of the Domain Name System](https://www.cs.princeton.edu/courses/archive/fall08/cos561/papers/mockapetris88.pdf) (Mockapetris and Dunlap, SIGCOMM 1988) is a retrospective on the design of DNS, a distributed, hierarchical database that maps domain names to typed resource records and that replaced the centrally maintained `HOSTS.TXT` file.
+
+A resolver walks the name tree from the root: each name server answers from its own data or refers the resolver to a zone closer to the name. Every answer and referral carries a time to live (TTL) bounding its reuse, and the paper reports that this caching made DNS usable on the slow network of 1988.
+
+## Citation
+
+- Paul V. Mockapetris and Kevin J. Dunlap, [Development of the Domain Name System](https://www.cs.princeton.edu/courses/archive/fall08/cos561/papers/mockapetris88.pdf), SIGCOMM 1988, [doi:10.1145/52324.52338](https://doi.org/10.1145/52324.52338).
+
+## Problem
+
+The original solution for naming was a single shared file, `HOSTS.TXT`, containing every hostname and its IP address. This was adequate while the number of hosts was proportional to the number of timesharing systems. Once the internet consisted of many networks, each with many hosts, a centrally maintained file could not accommodate the size or the rate of change of the host list. Naming required a distributed database.
+
+## Design requirements
+
+The paper states five base assumptions. DNS should:
+
+- provide at least all of the information in `HOSTS.TXT`;
+- allow the database to be maintained in a distributed manner;
+- have no obvious size limits on names, name components, or data associated with a name;
+- interoperate across the DARPA Internet and as many other environments as possible;
+- provide tolerable performance.
+
+A new system was worth its cost only if its services were extensible, so DNS also had to be independent of network topology, able to encapsulate other name spaces, and free of any single required OS, architecture, or organizational style.
+
+## Mechanism
+
+### Architecture
+
+DNS has two main components. The name server holds name-to-data mappings and answers queries from them. The resolver is the interface client programs use; it finds a name server that holds the requested data. The boundary is deliberately loose: an organization can centralize resolution in special name servers, so its hosts share one cache and PCs need not run a full resolver. Today a host's stub resolver forwards queries to such a recursive resolver ([RFC 1034, section 5](https://datatracker.ietf.org/doc/html/rfc1034#section-5)).
+
+### Name space
+
+Domains form a variable-depth tree whose root has the zero-length label. The paper limits labels to 63 octets and names to 256 octets ([RFC 1035](https://datatracker.ietf.org/doc/html/rfc1035) fixes 255), and comparisons are case-insensitive. The paper suggests that a local domain mirror the structure of the organization that controls it.
+
+### Data attached to names
+
+DNS attaches data to names as typed resource records (RRs). Each RR carries a type, a class, a TTL, and application data. Type represents an abstract resource such as a host address or a mailbox; class divides the database orthogonally by protocol family (in 1988: Internet, CHAOS, and Hesiod).
+
+The one criticism of the draft design that reviewers made almost unanimously was that its 8-bit type and class fields should be widened to 16 or 32 bits. In the first five years, two types were adopted, two were dropped, and two classes were allocated. The obstacle was adoption: a new type is useless until its semantics are agreed and applications use it, and MX, for mail routing, required changes to all mail servers and a critical mass of mailers before it was useful.
+
+A name server may add records it expects the client to request next, provided the response still fits in one datagram (additional section processing). When a root server returns the name of a host, such as a name server for a delegated domain, it includes that host's address. The authors report that this halved query traffic.
+
+### Zones
+
+A zone is a complete description of a contiguous section of the name space plus pointers to other zones. A zone can be a single node or the whole tree, but is typically a subtree. An organization obtains a zone by persuading the parent to insert RRs marking a zone boundary; the paper's example is `ISI.EDU`, created when the owner of `EDU` agreed to mark one. The markers are NS records for the child's servers, plus their addresses (glue) when those names lie inside the child zone.
+
+For redundancy a zone is served by several name servers. It is maintained as a master file on a master server, and secondaries run a refresh algorithm that queries the serial number of the zone on the master and copies the zone only if the number has increased. Zone transfers use TCP; ordinary queries use datagrams. A name server can host any number of zones, contiguous or not, and marks answers from its own zone data (as opposed to its cache) as authoritative.
+
+### Caching
+
+Every RR has a TTL in seconds, the maximum time a cache may keep it. A zero TTL suppresses caching. Zone administrators set TTLs; the recommended value for host names was two days. The intent is that cached answers be as good as authoritative ones, although every component prefers authoritative data when both are available locally.
+
+A negative response says that a name does not exist (a name error, now called NXDOMAIN), or that it exists but has no data of the requested type (NODATA). Caching these was added as an optional feature after deployment; see [Negative responses](#negative-responses).
+
+### Lookups and root servers
+
+A resolver starts from the closest ancestor of the target name whose servers it already knows, and is configured with hints pointing at the root servers and at the top of its local domain. A resolver that reaches any root server can reach the whole name space; one partitioned from the Internet still resolves local names. In 1988 the root and the other top-level domains run by SRI-NIC were served by seven redundant name servers spread across the major backbone networks, each receiving on the order of one query per second. The modern root server system is described in [[systems/networks/5-application/DNS#root-name-servers|the DNS note]].
+
+With an empty cache, a lookup costs one query per zone on the path: the root refers the resolver to the top-level domain (TLD), the TLD to the second-level zone, and that zone's server answers. A CNAME (alias) whose target lies in another zone restarts the walk at the target. Cached referrals let later lookups start lower in the tree.
+
+<DnsResolve preset="referrals" />
+
+Delegations near the root are long-lived: every TLD delegation in the root zone has a TTL of 172,800 s, two days ([RSSAC003](https://itp.cdn.icann.org/en/files/root-server-system-advisory-committee-rssac-publications/rssac-003-root-zone-ttls-21aug15-en.pdf)), as in the simulated zones. The first lookup of `www.example.com` takes six queries and a repeat 90 s later none. Once the 5-minute address record expires, a repeat takes one query, sent straight to the cached `example.net` server. The six lookups take 13 queries, against 30 without a cache.
+
+## Evidence
+
+The paper is a retrospective, so its evidence is deployment experience. The underlying network performed far worse than the design expected. Clients saw 500 ms to 5 s even from the closest root server, and queries from the ARPANET to delegated domains typically took 3 to 10 s at peak hours, with occasional 30 to 60 s worst cases. At those latencies a lookup that follows several referrals takes tens of seconds, and the authors call caching essential to the success of the system. Datagram access outperformed TCP circuits and tied up no operating system resources.
+
+### Negative responses
+
+Negative responses were the main surprise: 20 to 60% of root server responses in early monitoring, and a typical 25% after corrective measures. Many came from old-style host names and from search lists, which try several completions of a short name, so one mistyped name produces several name errors. Negative caching, added as an option, gave large performance gains.
+
+Search lists still multiply failed queries. The glibc stub tries a name with fewer than `ndots` dots (default 1) with each search suffix first and as typed last, other names in the opposite order ([resolv.conf(5)](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)), asking for A and AAAA together. Kubernetes pods under the default DNS policy get `ndots:5` and three cluster search domains ([kubelet source](https://github.com/kubernetes/kubernetes/blob/eaef64acb64570986153721cfdac4a390432addc/pkg/kubelet/network/dns/dns.go#L45)). With those domains, I traced the queries glibc 2.39 sent:
+
+| Name, `ndots` | Queries if no name exists | Queries before the name as typed |
+| --- | --- | --- |
+| `printr`, 1 or 5 | 8 | 6 |
+| `www.example.com`, 1 | 8 | 0 |
+| `www.example.com`, 5 | 8 | 6 |
+| `www.example.com.`, 1 or 5 | 2 | 0 |
+
+With `ndots:5`, an existing external name costs six queries for nonexistent names before the two that succeed, and a typo costs eight name errors. A trailing dot makes the name absolute and skips the search list. Five runs of each case sent identical sequences.
+
+<DnsResolve preset="negative" />
+
+With positive caching only, repeated failures reach the `example.com` server every time: 15 queries, 12 answered NXDOMAIN. Caching negative answers for their 15-minute TTL leaves 11 queries and 8 NXDOMAIN answers, each a first query for its name or a repeat after its entry expired.
+
+> [!note]- What later standards fixed
+> [RFC 2308](https://datatracker.ietf.org/doc/html/rfc2308) (1998) made negative caching mandatory: a resolver that caches anything must also cache negative answers. The negative TTL is the smaller of the SOA MINIMUM field and the TTL of the SOA record, which the server includes in the authority section of a negative answer; the RFC suggests one to three hours as a sensible default. [RFC 8020](https://datatracker.ietf.org/doc/html/rfc8020) (2016) lets a resolver treat every name below an NXDOMAIN name as nonexistent, so a cached NXDOMAIN for `corp.example.com` also answers `intranet.corp.example.com`. [RFC 9520](https://datatracker.ietf.org/doc/html/rfc9520) (2023) requires resolvers to cache resolution failures, such as unresponsive servers, for at least 1 s and at most 5 minutes.
+>
+> The paper notes that the security of DNS depended on the integrity of network addressing, which it calls questionable once local networks and PCs were common; origin authentication was later added by DNSSEC ([RFC 4033](https://datatracker.ietf.org/doc/html/rfc4033), 2005). Dynamic update, omitted from the original design, was specified in [RFC 2136](https://datatracker.ietf.org/doc/html/rfc2136) (1997).
+
+> [!note]- How this was measured
+> The harness is in [development-of-the-dns-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/research/networking/development-of-the-dns-experiments). It ran on a shared 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, 15 GB RAM, Linux 6.18.44) with Python 3.13.18, glibc 2.39, strace and dnspython 2.8.0.
+>
+> - **Live DNS** was not reachable. Every UDP query to port 53 from this machine, including one for `com` sent to a root server address, returned NXDOMAIN within about 1 ms from an intercepting proxy, so no measurement here involves real name servers or network latency.
+> - **Search lists** (`search_list.py`, output `search_list.json`): each case runs `lookup.py`, one `socket.getaddrinfo()` call with `AF_UNSPEC`, under `strace -f -e trace=sendto,sendmmsg`, with the search list and `ndots` set through the `LOCALDOMAIN` and `RES_OPTIONS` environment variables, which glibc reads in place of `/etc/resolv.conf`. Each sent payload is parsed as a DNS query. Because the proxy answers NXDOMAIN to everything, each trace is the complete sequence for a failed lookup; for a name that exists, the stub stops at the first success, so the table also counts the queries sent before the name as typed. The run covers no search list, one domain and the three Kubernetes domains, `ndots` 1 and 5, three names, and `AF_UNSPEC` and `AF_INET`, five runs each (`python3 -I search_list.py 5 > search_list.json`). With `AF_INET` every count halves; with no search list every lookup sends one query per address family.
+> - **Resolution figure:** `authserver.py` serves the seven zone files in `zones/` (reserved example names and documentation addresses) over UDP on loopback, one socket per server, answering as RFC 1034 section 4.3.2 describes. `resolver.py` is an iterative resolver with a TTL cache and a virtual clock that sends real DNS messages to those servers. `python3 run_scenarios.py PORT scenarios.json` runs both scenarios in all three cache modes. The figure's model is a separate TypeScript implementation; its test requires every query, response, cache entry and remaining TTL to match `scenarios.json`.
+
+## Strengths of the design
+
+The variable-depth hierarchy models name spaces after organizations, and the same structure provides natural units for delegating authority and distributing data. Caching, controlled by one per-record TTL, gives good performance and availability while keeping policy and implementation simple.
+
+## Assumptions and limits
+
+Caching trades consistency for availability: a change is not visible everywhere until cached copies expire, which can take up to the TTL. Distributing authority did not distribute expertise. Maintainers fixed things until they worked rather than until they worked well, and sample TTLs of one hour in the documentation were copied while text recommending a few days was ignored.
+
+The authors conclude that caching should handle negative responses, that removing a function from a deployed system is harder than adding one, and that distributed software should carry a version number and a table of parameters that can be queried. Variation in how a service is implemented is beneficial; variation in the service provided causes problems.
+
+## Open questions
+
+- How much of the later security work (DNSSEC, encrypted transports) could the original protocol have included without breaking its performance goals?
+- Class is now almost unused outside the Internet class. Was slow type growth a format problem, or mostly the coordination problem the paper describes?
+
+## Sources
+
+- [Development of the Domain Name System](https://www.cs.princeton.edu/courses/archive/fall08/cos561/papers/mockapetris88.pdf) ([ACM](https://doi.org/10.1145/52324.52338))
+- [RFC 1034: Domain Names, Concepts and Facilities](https://datatracker.ietf.org/doc/html/rfc1034)
+- [RFC 1035: Domain Names, Implementation and Specification](https://datatracker.ietf.org/doc/html/rfc1035)
+- [RFC 2308: Negative Caching of DNS Queries](https://datatracker.ietf.org/doc/html/rfc2308)
+- [RFC 8020: NXDOMAIN: There Really Is Nothing Underneath](https://datatracker.ietf.org/doc/html/rfc8020)
+- [RFC 9520: Negative Caching of DNS Resolution Failures](https://datatracker.ietf.org/doc/html/rfc9520)
+- [resolv.conf(5)](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)
+
+## Related notes
+
+- [[systems/networks/5-application/DNS|Domain Name System (DNS)]]
+- [[systems/research/networking/internet-design-philosophy|Design Philosophy of DARPA Internet Protocols]]
+- [[systems/research/networking/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]]
+- [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|Distributed Cache Coherence]]
+- [[reference/slides/system-design-interviews|System Design Interviews]]
+- [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
