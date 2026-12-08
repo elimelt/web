@@ -1,0 +1,182 @@
+---
+title: PEFT and Preference Optimization
+aliases:
+  - llm-serving-systems/peft-and-preference-optimization
+  - ml/serving-systems/peft-and-preference-optimization
+category: Machine Learning Systems
+tags:
+  - peft
+  - lora
+  - qlora
+  - rlhf
+  - dpo
+  - fine-tuning
+  - low-rank-adaptation
+  - singular-value-decomposition
+  - memory-efficiency
+  - machine-learning
+date: 2026-08-01
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: Model adaptation from SFT through RLHF to DPO; LoRA's low-rank update, with a measurement of how much rank a real adaptation needs and the singular-value spectrum of the full fine-tuning update; a worked memory comparison of full fine-tuning, LoRA and QLoRA on Llama-3-8B; and multi-adapter serving.
+sources:
+  - title: "LoRA: Low-Rank Adaptation of Large Language Models"
+    url: https://arxiv.org/abs/2106.09685
+    type: paper
+  - title: "Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning"
+    url: https://arxiv.org/abs/2012.13255
+    type: paper
+  - title: "A Rank Stabilization Scaling Factor for Fine-Tuning with LoRA (rsLoRA)"
+    url: https://arxiv.org/abs/2312.03732
+    type: paper
+  - title: "LoRA Learns Less and Forgets Less"
+    url: https://arxiv.org/abs/2405.09673
+    type: paper
+  - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+    url: https://arxiv.org/abs/2305.14314
+    type: paper
+  - title: "Training language models to follow instructions with human feedback"
+    url: https://arxiv.org/abs/2203.02155
+    type: paper
+  - title: "Direct Preference Optimization: Your Language Model is Secretly a Reward Model"
+    url: https://arxiv.org/abs/2305.18290
+    type: paper
+  - title: "A General Theoretical Paradigm to Understand Learning from Human Preferences"
+    url: https://arxiv.org/abs/2310.12036
+    type: paper
+  - title: "S-LoRA: Serving Thousands of Concurrent LoRA Adapters"
+    url: https://arxiv.org/abs/2311.03285
+    type: paper
+  - title: Llama 3 architecture arguments (meta-llama/llama-models, sku_list.py)
+    url: https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py
+    type: code
+  - title: "Transformers quantizer base class: modules kept in full precision"
+    url: https://github.com/huggingface/transformers/blob/main/src/transformers/quantizers/base.py
+    type: code
+  - title: "TRL DPOTrainer: reference log-probabilities with the adapter disabled"
+    url: https://github.com/huggingface/trl/blob/main/trl/trainer/dpo_trainer.py
+    type: code
+  - title: "Fashion-MNIST (Xiao, Rasul and Vollgraf, 2017), dataset repository"
+    url: https://github.com/zalandoresearch/fashion-mnist
+    type: dataset
+  - title: LoRA rank measurement harness and raw results
+    url: https://github.com/elimelt/web/tree/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments
+    type: code
+---
+
+Parameter-efficient fine-tuning (PEFT) adapts a pretrained model by training a small set of added parameters while the pretrained weights stay frozen. Low-rank adaptation (LoRA) adds to a frozen weight matrix $W_0$ an update $\Delta W = BA$ whose factors have inner dimension $r$, so the update has rank at most $r$. Preference optimization trains a model to assign higher probability to the response people preferred in a pair, either through a learned reward model and reinforcement learning (RLHF) or directly through a loss on the pairs (DPO).
+
+A chat model is produced from a pretrained base by supervised fine-tuning (SFT) followed by preference optimization, and LoRA or its quantized variant QLoRA can carry out either stage. Under the mixed-precision accounting of [[ml/training-systems/parallelism|Parallelism]], LoRA reduces the trainable-state term (gradients and optimizer state) and leaves the weight term unchanged; QLoRA also reduces the weight term by quantizing the frozen base. Whether a rank-$r$ update can match full fine-tuning is an empirical question, [measured below](#how-much-rank-an-adaptation-needs) on a network small enough to fine-tune in full.
+
+## From pretraining to preference: the adaptation pipeline
+
+The pipeline used for [InstructGPT](https://arxiv.org/abs/2203.02155), which follows earlier RLHF work on summarization and text continuation, runs three stages on a pretrained base. SFT trains on instruction-response demonstrations with ordinary cross-entropy. RLHF then trains a reward model on human preference comparisons and uses it to fine-tune the SFT policy with PPO. DPO replaces the reward model and PPO with a single supervised loss on preference pairs. LoRA and QLoRA are ways of running any of these stages, not a separate stage.
+
+## LoRA: low-rank adapters
+
+[LoRA](https://arxiv.org/abs/2106.09685) freezes the pretrained weight matrix $W_0 \in \mathbb{R}^{d \times k}$ and adds a low-rank update $\Delta W = BA$, with $B \in \mathbb{R}^{d \times r}$, $A \in \mathbb{R}^{r \times k}$, and rank $r \ll \min(d,k)$. The forward pass becomes $h = W_0 x + \frac{\alpha}{r} BAx$. $A$ is initialized from a Gaussian and $B$ to zero, so $\Delta W = 0$ and the adapted model equals the base model at the start of training. Only $A$ and $B$ receive gradients; $W_0$ never does. At inference $\frac{\alpha}{r}BA$ can be added into $W_0$, after which the model has the original shape and no added latency.
+
+The authors fix $\alpha$ to the first $r$ they try, since under Adam tuning $\alpha$ is roughly equivalent to tuning the learning rate. Dividing by $r$ shrinks the contribution of each rank-one component as $r$ grows; [rsLoRA](https://arxiv.org/abs/2312.03732) (Kalajdzievski, 2023) argues that this slows learning and limits accuracy at larger ranks, and divides by $\sqrt{r}$ instead.
+
+Trainable parameters per adapted matrix are $r(d+k)$ instead of $dk$. For a square $d \times d$ matrix the reduction factor is $\frac{d}{2r}$: at $d = 4096$ and $r = 16$, a factor of 128 for that matrix. Gradients and optimizer state shrink by the same factor.
+
+The restriction rests on an empirical observation: [Aghajanyan, Zettlemoyer and Gupta](https://arxiv.org/abs/2012.13255) showed that optimizing 200 parameters, randomly projected into the full parameter space, brings RoBERTa to 90% of its full fine-tuning performance on MRPC. LoRA assumes that the update to each weight matrix likewise has a low intrinsic rank. On GPT-3 175B the LoRA authors found that adapters trained at $r = 8$ and $r = 64$ share their top singular direction (normalized subspace similarity above 0.5), which they offer as the reason $r = 1$ already performs well on their tasks, and that $\Delta W$ amplifies directions that $W$ itself does not emphasize, by a factor of about 21.5 at $r = 4$.
+
+### How much rank an adaptation needs
+
+A direct answer needs the full fine-tuning update $\Delta W_\text{full} = W - W_0$ for comparison, which is affordable on a small model. I pretrained a perceptron with two hidden layers (784–256–256, ReLU) on five classes of [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) (trouser, sandal, sneaker, bag, ankle boot), where it reaches 96.9% test accuracy, and adapted it to the other five (T-shirt, pullover, dress, coat, shirt) from 10,000 training images, with a new output head in every method and five seeds. The features of the first task separate the second poorly: training only the new head on the frozen network gives 68.8% test accuracy, and full fine-tuning gives 77.7%. LoRA adapts both hidden layers with $\alpha = 8$ and a learning rate chosen per rank on held-out images.
+
+LoRA at $r = 4$ reaches 75.5%, which closes 75% of the gap between head-only training and full fine-tuning while training 7,493 parameters (the new head included), 2.8% of full fine-tuning's 268,037. At $r = 8$ it reaches 76.5% (86% of the gap), and from there to $r = 32$ the mean stays between 76.1% and 76.8%, 0.9 to 1.6 points below full fine-tuning, with seed ranges that overlap it.
+
+The update that full fine-tuning finds is not low rank in the same sense. Its stable rank $\lVert\Delta W\rVert_F^2/\sigma_1^2$ is 7.0 in the first hidden layer and 5.5 in the second, and its top 8 singular directions hold 56% and 67% of its squared Frobenius norm. With each update replaced by its [[math/linear-algebra/svd-and-pseudoinverse#best-low-rank-approximation|best rank-8 approximation]], keeping its own head and biases, the fully fine-tuned network scores 65.9%, below head-only training; it recovers between $r = 16$ (76.0%) and $r = 32$ (77.1%). A rank-8 LoRA adapter trained for the task outperforms the rank-8 part of the full update because it finds a different update: the input-side singular subspace of its $\Delta W$ overlaps the full update's top-8 subspace with normalized similarity 0.43 in the first layer and 0.13 in the second, where random subspaces would give 0.01 and 0.03. The low-rank hypothesis concerns the existence of a sufficient low-rank update, not the rank of the update that unconstrained gradient descent produces.
+
+<LoraRank rank={4} />
+
+## QLoRA: quantized frozen base
+
+[QLoRA](https://arxiv.org/abs/2305.14314) further reduces memory by storing the frozen base in 4-bit NF4 (a data type built for normally distributed weights) instead of FP16, while keeping the LoRA adapters in BF16. With it the authors fine-tuned a 65B-parameter model on a single 48 GB GPU. Two additional mechanisms reduce memory further.
+
+- **Double quantization.** Block quantization needs one scale constant per block. At block size 64, an FP32 constant adds $32/64 = 0.5$ bits per parameter. QLoRA quantizes the constants themselves (FP32 to FP8, block size 256), reducing that overhead to $8/64 + 32/(64 \times 256) = 0.127$ bits per parameter, a saving of 0.373 bits per parameter, or about 3 GB for a 65B-parameter model.
+- **Paged optimizers.** Optimizer state for the trainable adapters is allocated in NVIDIA unified memory, which pages between CPU and GPU automatically when a memory spike would otherwise trigger an out-of-memory error, at the cost of a stall when a page fault occurs.
+
+Backpropagation flows through the frozen 4-bit weights, dequantized to BF16 for each matmul, into the BF16 adapters; the base weights are never updated and never need gradients or optimizer state.
+
+## Worked example: full fine-tuning vs LoRA vs QLoRA on Llama-3-8B
+
+Consider Llama-3-8B ($P = 8.03 \times 10^9$ parameters, hidden size 4096, 32 layers), the model used in [[ml/serving-systems/memory-management|Memory Management]]'s KV-cache example, with LoRA at rank $r = 16$ on the four attention projections of each layer. The query and output projections are $4096 \times 4096$. Llama-3-8B uses grouped-query attention with 8 KV heads of dimension 128 ([architecture arguments](https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py)), so the key and value projections are $4096 \times 1024$:
+
+$$
+\begin{aligned}
+\text{trainable} &= 32 \times 16 \times \big[2(4096 + 4096) + 2(4096 + 1024)\big] \\
+&= 13.6\text{M}
+\end{aligned}
+$$
+
+This is 0.17% of $P$. Under the ZeRO-style mixed-precision accounting from [[ml/training-systems/parallelism|Parallelism]], each trainable parameter costs 16 bytes: 2 for FP16 weights, 2 for FP16 gradients, and 12 for the FP32 master weights, momentum and variance. A frozen FP16 parameter costs 2 bytes. Full fine-tuning therefore holds $2P$ of weights and $14P$ of gradients and optimizer state, and LoRA holds $2P$ of frozen weights and $16 \times 13.6\text{M}$ bytes of adapter state.
+
+| Method  | Weights | Trainable state | Total    |
+| ------- | ------- | --------------- | -------- |
+| Full FT | 16.1 GB | 112 GB          | ~128 GB  |
+| LoRA    | 16.1 GB | 0.22 GB         | ~16.3 GB |
+| QLoRA   | 5.7 GB  | 0.22 GB         | ~5.9 GB  |
+
+Full fine-tuning exceeds an 80 GB H100 before activations are counted. Under LoRA the frozen 16 GB base dominates the budget, and QLoRA shrinks it. At 4.127 bits per parameter all of $P$ would take 4.1 GB, but Transformers' 4-bit integration replaces only `nn.Linear` layers and [keeps the output embedding in full precision](https://github.com/huggingface/transformers/blob/main/src/transformers/quantizers/base.py). In Llama-3-8B the 6.98B parameters in the transformer blocks' linear layers take 3.6 GB in NF4, while the token embedding and output head ($128{,}256 \times 4096$ each, untied) hold 1.05B parameters and take 2.1 GB in FP16. The base reduction is therefore 2.8x for this model; it approaches 4x for models whose vocabulary is a smaller fraction of their parameters.
+
+QLoRA found that matching full fine-tuning quality required adapters on every linear layer in the transformer blocks, not only the attention projections. Adding the three MLP projections ($4096 \times 14336$) raises the count to 41.9M trainable parameters (0.52% of $P$) and their state to 0.67 GB, which leaves the totals above nearly unchanged.
+
+Activations, which grow with batch size and sequence length, are omitted. With adapters this small they can exceed the trainable state: for LLaMA-7B at batch size 1, QLoRA reports 567 MB of LoRA input gradients against 26 MB of LoRA parameters. Gradient checkpointing (see [[ml/training-systems/parallelism|Parallelism]]) reduces this term.
+
+## Multi-adapter serving
+
+Serving many fine-tuned variants of one base model poses a different memory problem. $N$ full fine-tunes require $N$ times the weight memory, while $N$ LoRA adapters require one frozen base plus $N$ small adapter sets. A server that mixes adapters in one batch keeps them unmerged and computes $W_0 x$ for the whole batch plus a per-request $BAx$ for the adapter each request targets.
+
+[S-LoRA](https://arxiv.org/abs/2311.03285) stores all adapters in host memory and copies the ones used by running requests to the GPU. Its Unified Paging extends the [[ml/serving-systems/memory-management|PagedAttention]] page-table idea to adapter weights: a single memory pool holds both KV-cache pages and adapter-weight pages of varying LoRA rank, so a batch can mix adapters without pre-reserving worst-case space per adapter. Custom CUDA kernels batch the per-request adapter computations. The authors report serving thousands of adapters on one GPU or several, with throughput up to 4x that of HuggingFace PEFT and vLLM's naive LoRA support.
+
+## RLHF: reward model plus PPO
+
+[InstructGPT](https://arxiv.org/abs/2203.02155) trains a reward model on human rankings of model outputs, then fine-tunes the SFT policy with PPO to maximize that reward, subject to a per-token KL penalty against the frozen SFT policy that limits drift toward degenerate text exploiting the reward model (reward hacking). Running this loop requires four models resident at once: the trainable policy (actor), a value (critic) model estimating expected reward, the frozen reward model scoring generated completions, and the frozen reference policy for the KL term. Only the actor and usually the critic carry gradients and optimizer state. The system must also interleave sampling from the current policy with training, a scheduling problem distinct from the batching concerns in [[ml/serving-systems/batching|Batching]].
+
+## DPO: eliminating the reward model and the RL loop
+
+[DPO](https://arxiv.org/abs/2305.18290) starts from the same KL-constrained reward-maximization objective RLHF optimizes. That objective has a closed-form optimal policy, which can be rearranged to express the reward as $\beta \log \frac{\pi(y|x)}{\pi_{ref}(y|x)}$ plus a term that depends only on the prompt $x$. Substituted into the Bradley-Terry preference model, the prompt-only term cancels, leaving a loss on log-probability ratios between the trainable policy $\pi_\theta$ and a frozen reference $\pi_{ref}$, for a preferred completion $y_w$ and dispreferred completion $y_l$:
+
+$$
+\mathcal{L}_{DPO} = -\mathbb{E}_{(x,y_w,y_l)}\Big[\log \sigma\big(\hat r_\theta(x,y_w) - \hat r_\theta(x,y_l)\big)\Big]
+$$
+
+$$
+\hat r_\theta(x,y) = \beta \log\frac{\pi_\theta(y|x)}{\pi_{ref}(y|x)}
+$$
+
+The implicit reward $\hat r_\theta$ is the reward under which $\pi_\theta$ would be the optimal policy. $\beta$ controls the strength of the KL constraint, playing the same role the KL penalty coefficient plays in PPO. DPO trains on static preference data with no sampling loop and no reward or value model. The reference needs only forward passes over the fixed dataset, so its log-probabilities can be computed once before training.
+
+## LoRA and QLoRA with DPO: the frozen base as the reference
+
+DPO sets $\pi_{ref}$ to the SFT model. When the DPO adapter is attached to that SFT model (with any SFT adapter already merged into it), the frozen reference is the same frozen base that the adapter modifies, and because $B$ starts at zero the policy starts equal to the reference. A LoRA-DPO setup therefore holds one frozen base and one trainable adapter instead of two full copies of the weights. The reference log-probabilities come from a forward pass with the adapter disabled and the policy log-probabilities from a forward pass with it enabled, which is what [TRL's `DPOTrainer`](https://github.com/huggingface/trl/blob/main/trl/trainer/dpo_trainer.py) does when it is given a PEFT model with a new adapter and no separate reference model. This halves the weight memory of full-parameter DPO's two-model setup.
+
+## Edge cases or limits
+
+LoRA's rank restriction can limit quality. [Biderman et al.](https://arxiv.org/abs/2405.09673) find that on code and mathematics, with about 100K instruction pairs or 20B tokens of continued pretraining, LoRA at typical ranks substantially underperforms full fine-tuning; full fine-tuning there learns perturbations of 10 to 100 times higher rank than typical LoRA configurations, and LoRA forgets less of the base model's behaviour outside the target domain. In the measurement above the remaining gap at $r = 32$ is 0.9 points and within the seed spread, but it comes from one small classifier and need not carry over to language models. QLoRA's 4-bit base adds a dequantization to every matmul, so it trades compute for memory.
+
+DPO's reference should be the model that generated the preference pairs, normally the SFT model. When that model is unavailable, the DPO authors first fine-tune on the preferred completions, which reduces the distribution shift between the data and $\pi_{ref}$. DPO's KL constraint is also implicit: it acts only through the log-ratios on the training pairs. [Azar et al.](https://arxiv.org/abs/2310.12036) show that when preferences are deterministic or nearly so, the loss keeps decreasing as the margin between $y_w$ and $y_l$ grows without bound, so the policy overfits the preference data whatever the value of $\beta$.
+
+## How this was measured
+
+> [!note]- How this was measured
+> - **Data.** Fashion-MNIST's four files from the [authors' repository](https://github.com/zalandoresearch/fashion-mnist/tree/master/data/fashion) (SHA-256 in [`data-sha256.txt`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/data-sha256.txt)), pixels scaled to $[0, 1]$. Pretraining uses the 30,000 training images of classes 1, 5, 7, 8 and 9. Of the 30,000 training images of classes 0, 2, 3, 4 and 6, a fixed 5,000 choose the learning rates and the next 10,000 train the adaptation; accuracy is measured on the 5,000 test images of those classes.
+> - **Model and training.** [`lora_mlp.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/lora_mlp.py) is written in NumPy (float32; the hand-derived backward pass agrees with finite differences to a relative error of $10^{-6}$). Each seed pretrains its own 784–256–256–5 ReLU network for 5 epochs with Adam at $10^{-3}$, then adapts it for 8 epochs with batch size 128. Head-only trains a new head; LoRA trains a new head plus $A$ and $B$ on both hidden layers ($A \sim \mathcal{N}(0, 1/\text{fan-in})$, $B = 0$, $\alpha = 8$, biases frozen); full fine-tuning trains everything. Each method's learning rate is the best of $\{10^{-3}, 3 \times 10^{-3}, 10^{-2}, 3 \times 10^{-2}\}$ on seed 0's validation images: $3 \times 10^{-2}$ for head-only (the edge of the grid; $10^{-2}$ scored 0.3 points lower), $10^{-3}$ for full fine-tuning and for LoRA at $r = 2$, and $3 \times 10^{-3}$ for the other ranks. Seeds 0 to 4 vary the initializations and the data order of both pretraining and adaptation.
+> - **Analyses.** Singular values of $\Delta W_\text{full}$, its rank-$r$ truncations, and the subspace similarity $\lVert U_\text{LoRA}^\top U_\text{full}\rVert_F^2 / r$ between top-$r$ singular vectors on the input side (the measure of the LoRA paper's Section 7) are computed in float64. [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/summarize.py) writes the figure's data and the numbers quoted here ([`summary.txt`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/summary.txt)); per-seed results, with loss curves and a variant that retrains the head after truncation, are in [`results.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/results.json).
+> - **Commands.** `OPENBLAS_NUM_THREADS=2 taskset -c 0,1 python -I lora_mlp.py --data <dir> --out run/results.json --seeds 5`, then `python -I summarize.py run/results.json lora-rank.json figure-check.json`. The sweep used 16 CPU minutes (40 minutes of wall time on two cores shared with other jobs).
+> - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, AVX-512), 15 GB RAM, Linux 6.18, no GPU; Python 3.13.18, NumPy 2.5.5.
+> - **Not measured.** Transformers, language data, GPUs, the speed or memory of LoRA training, QLoRA and DPO. The Llama-3-8B memory figures are arithmetic from the published architecture.
+
+## Related notes
+
+- [[ml/serving-systems/memory-management|Memory Management]]
+- [[ml/training-systems/parallelism|Parallelism]]
+- [[ml/serving-systems/quantization|Quantization]]
+- [[ml/serving-systems/batching|Batching]]
+- [[math/linear-algebra/svd-and-pseudoinverse|Singular Value Decomposition and the Pseudoinverse]]
