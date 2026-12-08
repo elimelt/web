@@ -145,7 +145,9 @@ function crossLabel(v: View): string {
 
 function selfLabel(v: View): string {
   const shown = Math.min(v.step, v.out.length);
-  return `Causal self-attention of decoder layer ${v.layer + 1}, head ${v.head + 1}, over ${shown} decoder ${shown === 1 ? "input" : "inputs"}; entries above the diagonal are masked.`;
+  const head = `Causal self-attention of decoder layer ${v.layer + 1}, head ${v.head + 1}`;
+  if (shown === 0) return `${head}; no decoder input exists before the first decoding step.`;
+  return `${head}, over ${shown} decoder ${shown === 1 ? "input" : "inputs"}; entries above the diagonal are masked.`;
 }
 
 export function stepLabel(k: number): string {
@@ -173,7 +175,7 @@ export function readout(v: View, check: string): string {
     const t = k - 1;
     const [best, runner] = v.top[t];
     first =
-      `Step ${k}: the decoder reads ${ch(inputs(v)[t])} and emits ${ch(best[0])} (${num(100 * best[1], 1)}%; next ${ch(runner[0])} ${num(100 * runner[1], 1)}%).`;
+      `Step ${k}: the decoder reads ${ch(inputs(v)[t])} and emits ${ch(best[0])} (${num(100 * best[1], 1)}%; runner-up ${ch(runner[0])} ${num(100 * runner[1], 1)}%).`;
     const desc = strongest(v, v.cross[t]).map(([w, u]) => `${ch(v.src[u])} at ${u + 1}, ${num(100 * w, 0)}%`).join("; ");
     second = `Cross-attention, layer ${v.layer + 1} head ${v.head + 1}: ${desc}.`;
   }

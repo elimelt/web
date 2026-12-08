@@ -119,6 +119,11 @@ test("labels: step names, plural rows and the readout's numbers", () => {
   const text = v.readout(view, v.checkText(0));
   assert.match(text, /<strong>10<\/strong> for cross-attention, computed once/);
   assert.match(text, /<strong>2<\/strong> for self-attention, one per step/);
+  assert.match(text, /; runner-up ‘/);
+  const label = (step) => /aria-label="([^"]*)"/.exec(v.selfMatrix({ ...view, step }))[1];
+  assert.match(label(0), /no decoder input exists before the first decoding step\.$/);
+  assert.match(label(1), /over 1 decoder input;/);
+  assert.match(label(2), /over 2 decoder inputs;/);
   assert.equal(v.noteText([], true, 0, true), "Type at least one supported character.");
   assert.equal(v.noteText([], false, 11, false), "No end token after 11 steps.");
 });

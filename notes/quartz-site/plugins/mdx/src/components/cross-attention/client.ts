@@ -44,10 +44,9 @@ export function mount(root: HTMLElement): () => void {
     err = run ? agreement(model, run) : null;
     const ended = !run || run.out[run.out.length - 1] === EOS;
     part("note").textContent = noteText(dropped, !ids.length, run ? run.out.length : 0, ended);
-    // A slider at its last step stays at the last step of the new run.
-    const atEnd = step.value === step.max;
+    // A new source opens on its last step, as the page does, with every row computed.
     step.max = String(run ? run.out.length : 0);
-    if (atEnd || Number(step.value) > Number(step.max)) step.value = step.max;
+    step.value = step.max;
   };
 
   const draw = () => {
