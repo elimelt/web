@@ -39,13 +39,13 @@ export function render(): string {
   const v = initialView();
   const caption =
     `Computed in your browser: a 2-layer, 4-head character-level decoder (d = 64, 108,352 parameters, int8 weights) trained in NumPy on tinyshakespeare. ` +
-    `Rows are query positions and columns key positions; a cell's shade is the square root of its attention weight, and cells above the diagonal are masked. ` +
+    `Rows are query positions and columns key positions; a cell's shade rises with the square root of its attention weight, and the outlined cells above the diagonal are masked. ` +
     `Rows drawn faint were computed at earlier steps and are not recomputed. The strip marks each position's cached key/value row: computed this step, or read from the cache. ` +
     `Decoding is greedy for ${v.G} steps; characters outside the model's 65-symbol alphabet are dropped.`;
   return [
     `<figure class="ka" data-src="${MODEL_SRC}">`,
     `<div class="ka-controls">`,
-    `<label class="ka-prompt"><span>Prompt</span><input type="text" name="prompt" value="${esc(initial.prompt)}" maxlength="${MAX_PROMPT}" spellcheck="false" autocomplete="off" disabled></label>`,
+    `<label class="ka-prompt"><span>Prompt, up to ${MAX_PROMPT} characters</span><input type="text" name="prompt" value="${esc(initial.prompt)}" maxlength="${MAX_PROMPT}" spellcheck="false" autocomplete="off" disabled></label>`,
     `<div class="ka-pick">${group("layer", "Layer", LAYERS, v.layer)}${group("head", "Head", HEADS, v.head)}</div>`,
     `<label class="ka-slider"><span>Step <output name="step-out">${stepLabel(0)}</output></span>`,
     `<input type="range" name="step" min="0" max="${v.G}" step="1" value="0" aria-valuetext="${stepLabel(0)}" aria-label="decoding step" disabled></label>`,

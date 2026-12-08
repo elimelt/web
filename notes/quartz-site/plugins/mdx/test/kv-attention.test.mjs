@@ -109,3 +109,26 @@ test("each step outlines the rows it computes and marks one new key/value row", 
     assert.match(text, k === 0 ? /Prefill/ : new RegExp(`reads ${shown - 1} from the cache`));
   }
 });
+
+test("the map keeps one viewBox for every prompt length, so the figure does not change height", () => {
+  const boxes = new Set();
+  for (const prompt of ["A", "To be", initial.prompt, "abcdefghijklmnopqrst"]) {
+    const run = m.generate(model, m.encode(model, prompt).ids, initial.gen);
+    for (const k of [0, run.G]) {
+      const view = { chars: model.chars, ids: run.ids, P: run.P, G: run.G, next: run.next, rows: run.rows[0][0], top: run.top, step: k, layer: 0, head: 0 };
+      boxes.add(v.matrix(view).match(/viewBox="([^"]+)"/)[1]);
+    }
+  }
+  assert.deepEqual([...boxes], [`0 0 ${v.VIEW_W} ${v.VIEW_H}`]);
+  assert.equal(v.STEPS, initial.gen);
+});
+
+test("the status line stays short: one message, at most about 45 characters", () => {
+  assert.equal(v.noteText([], false), "");
+  assert.equal(v.noteText(["☃", "9"], true), "Type at least one supported character.");
+  assert.equal(v.noteText(["é", "é"], false), "Dropped ‘é’: not in the alphabet.");
+  assert.equal(v.noteText(["é", "☃", "4", "é"], false), "Dropped 4 characters not in the alphabet.");
+  for (const s of [v.noteText(["é", "☃"], false), v.noteText(Array(20).fill("☃"), true), v.noteText(Array.from("éàüöçñ☃☂☁★☆♠♣♥♦♪♫☺☻✓"), false)]) {
+    assert.ok(s.length <= 45, s);
+  }
+});

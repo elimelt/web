@@ -5,12 +5,20 @@
 import { esc, num } from "../../shared/format";
 import { rowCounts, stepOf } from "./model";
 
-export const CELL = 16;
 export const MAX_PROMPT = 20;
-const LEFT = 18;
-const TOP = 18;
+/** Decode steps every run takes; with MAX_PROMPT this bounds the grid. */
+export const STEPS = 10;
+/** The grid always spans the same width in the viewBox, so the figure keeps
+ * one size: a short prompt gets larger cells, never a different height. */
+const GRID = (MAX_PROMPT + STEPS) * 16;
+const LEFT = 20;
+const TOP = 20;
 const GAP = 7;
 const STRIP = 11;
+export const VIEW_W = LEFT + GRID + 2;
+export const VIEW_H = TOP + GRID + GAP + STRIP + 2;
+/** Lowest shade of an unmasked cell, so a near-zero weight still reads as a cell. */
+const FLOOR = 0.12;
 
 export interface View {
   chars: string[];
@@ -39,18 +47,18 @@ export const visible = (P: number, k: number): number => P + k;
 export function matrix(v: View): string {
   const n = v.P + v.G;
   const shown = visible(v.P, v.step);
-  const W = LEFT + n * CELL + 2;
-  const Hh = TOP + n * CELL + GAP + STRIP + 2;
+  const CELL = GRID / n;
   const x = (u: number) => LEFT + u * CELL;
   const y = (t: number) => TOP + t * CELL;
+  const f = (z: number) => +z.toFixed(2);
   const parts: string[] = [];
   // Grid frame for every position the run will reach.
-  parts.push(`<rect class="ka-frame" x="${x(0)}" y="${y(0)}" width="${n * CELL}" height="${n * CELL}"/>`);
+  parts.push(`<rect class="ka-frame" x="${x(0)}" y="${y(0)}" width="${GRID}" height="${GRID}"/>`);
   for (let t = 0; t < shown; t++) {
     const c = v.chars[v.ids[t]];
     parts.push(
-      `<text class="ka-lab" x="${x(t) + CELL / 2}" y="${TOP - 5}" text-anchor="middle">${esc(glyph(c))}</text>`,
-      `<text class="ka-lab" x="${LEFT - 4}" y="${y(t) + CELL / 2 + 4}" text-anchor="end">${esc(glyph(c))}</text>`,
+      `<text class="ka-lab" x="${f(x(t) + CELL / 2)}" y="${TOP - 5}" text-anchor="middle">${esc(glyph(c))}</text>`,
+      `<text class="ka-lab" x="${LEFT - 4}" y="${f(y(t) + CELL / 2)}" dy="0.35em" text-anchor="end">${esc(glyph(c))}</text>`,
     );
   }
   for (let t = 0; t < shown; t++) {
@@ -60,10 +68,10 @@ export function matrix(v: View): string {
     const row = v.rows[t];
     for (let u = 0; u < shown; u++) {
       if (u > t) {
-        cells.push(`<rect class="ka-mask" x="${x(u) + 0.5}" y="${y(t) + 0.5}" width="${CELL - 1}" height="${CELL - 1}"/>`);
+        cells.push(`<rect class="ka-mask" x="${f(x(u) + 1)}" y="${f(y(t) + 1)}" width="${f(CELL - 2)}" height="${f(CELL - 2)}"/>`);
       } else {
-        const a = Math.sqrt(Math.max(0, row[u]));
-        cells.push(`<rect class="ka-w" x="${x(u) + 0.5}" y="${y(t) + 0.5}" width="${CELL - 1}" height="${CELL - 1}" fill-opacity="${a.toFixed(3)}"/>`);
+        const a = FLOOR + (1 - FLOOR) * Math.sqrt(Math.max(0, row[u]));
+        cells.push(`<rect class="ka-w" x="${f(x(u) + 0.5)}" y="${f(y(t) + 0.5)}" width="${f(CELL - 1)}" height="${f(CELL - 1)}" fill-opacity="${a.toFixed(3)}"/>`);
       }
     }
     parts.push(`<g class="${cls}">${cells.join("")}</g>`);
@@ -72,16 +80,16 @@ export function matrix(v: View): string {
   const first = v.step === 0 ? 0 : v.P + v.step - 1;
   const last = v.step === 0 ? v.P - 1 : first;
   parts.push(
-    `<rect class="ka-cur" x="${x(0)}" y="${y(first)}" width="${(last + 1) * CELL}" height="${(last - first + 1) * CELL}"/>`,
+    `<rect class="ka-cur" x="${x(0)}" y="${f(y(first))}" width="${f((last + 1) * CELL)}" height="${f((last - first + 1) * CELL)}"/>`,
   );
   // The K/V cache strip: one cell per position, new this step or read from the cache.
-  const sy = y(n) + GAP;
+  const sy = TOP + GRID + GAP;
   parts.push(`<text class="ka-lab ka-kv" x="${LEFT - 4}" y="${sy + STRIP - 2}" text-anchor="end">KV</text>`);
   for (let u = 0; u < shown; u++) {
     const isNew = stepOf(v.P, u) === v.step;
-    parts.push(`<rect class="${isNew ? "ka-new" : "ka-old"}" x="${x(u) + 1}" y="${sy}" width="${CELL - 2}" height="${STRIP}"/>`);
+    parts.push(`<rect class="${isNew ? "ka-new" : "ka-old"}" x="${f(x(u) + 1)}" y="${sy}" width="${f(CELL - 2)}" height="${STRIP}"/>`);
   }
-  return `<svg class="ka-chart" viewBox="0 0 ${W} ${Hh}" style="aspect-ratio: ${W} / ${Hh}" role="img" aria-label="${esc(ariaLabel(v))}">${parts.join("")}</svg>`;
+  return `<svg class="ka-chart" viewBox="0 0 ${VIEW_W} ${VIEW_H}" style="aspect-ratio: ${VIEW_W} / ${VIEW_H}" role="img" aria-label="${esc(ariaLabel(v))}">${parts.join("")}</svg>`;
 }
 
 function ariaLabel(v: View): string {
@@ -120,3 +128,13 @@ export const cacheText = (err: number | null): string =>
     : err < 1e-12
       ? "Cached logits match a full causal forward pass within 10⁻¹²."
       : `Cached logits differ from a full causal forward pass by ${err.toExponential(1)}.`;
+
+/** The one-line status under the map: kept short enough to fit one line at
+ * phone width, so the figure's height does not change when it appears. */
+export function noteText(dropped: string[], empty: boolean): string {
+  if (empty) return "Type at least one supported character.";
+  if (!dropped.length) return "";
+  const kinds = [...new Set(dropped)];
+  if (kinds.length <= 2) return `Dropped ${kinds.map((c) => `‘${glyph(c)}’`).join(", ")}: not in the alphabet.`;
+  return `Dropped ${dropped.length} characters not in the alphabet.`;
+}

@@ -4,13 +4,13 @@
 
 import { enableControls, frameScheduler, lookup, whenVisible } from "../../shared/dom";
 import { cacheError, decode, encode, generate, type Model, type Run } from "./model";
-import { MAX_PROMPT, cacheText, glyph, matrix, readout, stepLabel } from "./view";
+import { MAX_PROMPT, cacheText, matrix, noteText, readout, stepLabel } from "./view";
 
 let cached: Promise<Model> | null = null;
 
 async function fetchModel(url: string): Promise<Model> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   let bytes = new Uint8Array(await res.arrayBuffer());
   // Some servers decompress .gz files on the way, so only inflate real gzip data.
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -39,16 +39,13 @@ export function mount(root: HTMLElement): () => void {
     if (text === prompt && run) return;
     prompt = text;
     const { ids, dropped } = encode(model, text);
-    const notes: string[] = [];
-    if (dropped.length) notes.push(`Dropped ${[...new Set(dropped)].map((c) => `‘${glyph(c)}’`).join(", ")}: not in the model's alphabet.`);
     if (!ids.length) {
       run = null;
-      notes.push("Type at least one character.");
     } else {
       run = generate(model, ids, G);
       err = cacheError(model, run.ids);
     }
-    part("note").textContent = notes.join(" ");
+    part("note").textContent = noteText(dropped, !ids.length);
   };
 
   const draw = () => {
