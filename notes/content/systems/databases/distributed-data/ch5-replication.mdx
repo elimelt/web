@@ -1,0 +1,232 @@
+---
+title: Replication Strategies in Distributed Data Systems
+aliases:
+  - designing-data-intensive-applications/part-2-distributed-data/ch5-replication
+category: Database Systems
+tags:
+  - data-replication
+  - leader-follower-model
+  - synchronous-vs-asynchronous
+  - replication-lag
+  - session-guarantees
+  - failover
+  - replication-logs
+  - postgresql
+date: 2023-12-26
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Leader-based replication as treated in chapter 5 of Designing Data-Intensive Applications: synchronous and asynchronous propagation, replication lag and the read-your-writes, monotonic-reads and consistent-prefix guarantees with the session tokens that enforce them, failover, and replication log formats, with a simulation of the guarantees and measurements of lag, stale reads and replay conflicts in PostgreSQL 16 streaming replication."
+sources:
+  - title: Designing Data-Intensive Applications, Martin Kleppmann
+    url: https://dataintensive.net/
+    type: book
+  - title: "Chain Replication for Supporting High Throughput and Availability (van Renesse and Schneider, OSDI 2004)"
+    url: https://www.cs.cornell.edu/home/rvr/papers/OSDI04.pdf
+    type: paper
+  - title: "Session Guarantees for Weakly Consistent Replicated Data (Terry et al., PDIS 1994)"
+    url: https://doi.org/10.1109/PDIS.1994.331722
+    type: paper
+  - title: PostgreSQL 16 documentation, Hot Standby
+    url: https://www.postgresql.org/docs/16/hot-standby.html
+    type: docs
+  - title: PostgreSQL 16 documentation, Replication settings
+    url: https://www.postgresql.org/docs/16/runtime-config-replication.html
+    type: docs
+  - title: PostgreSQL 16 documentation, Write Ahead Log settings
+    url: https://www.postgresql.org/docs/16/runtime-config-wal.html
+    type: docs
+  - title: PostgreSQL documentation, Log-Shipping Standby Servers
+    url: https://www.postgresql.org/docs/18/warm-standby.html
+    type: docs
+  - title: MySQL 8.0 Reference Manual, Binary Logging Options and Variables
+    url: https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html
+    type: docs
+  - title: MySQL 8.0 Reference Manual, Functions Used with Global Transaction Identifiers
+    url: https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html
+    type: docs
+  - title: MongoDB Manual, Read Isolation, Consistency, and Recency
+    url: https://www.mongodb.com/docs/manual/core/read-isolation-consistency-recency/
+    type: docs
+  - title: GitHub availability this week (Jesse Newland, 2012)
+    url: https://github.blog/news-insights/the-library/github-availability-this-week/
+    type: article
+---
+
+Replication maintains a copy of the same data on several machines connected by a network. Chapter 5 of [Designing Data-Intensive Applications](https://dataintensive.net/) (first edition) by Martin Kleppmann divides replicated systems into three families: single-leader, multi-leader and leaderless ([[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] is the leaderless example). In single-leader replication one node accepts all writes and records them in a log, and every other node applies that log in the same order. It is the most common of the three.
+
+## Why replicate
+
+Replication serves three purposes: **high availability**, since the data can still be served when a machine fails; **latency**, since users can read from a nearby replica; and **read scalability**, since reads are spread across machines. In each of the three families the principal difficulty is keeping the replicas consistent with one another when the data changes.
+
+## Leaders and followers
+
+Leader-based replication (historically called master-slave, also active/passive) designates one node as the leader and the rest as followers. The leader handles all writes and propagates the changes to the followers, which serve reads. If the leader fails, a follower is promoted.
+
+```mermaid
+flowchart TD
+    C1[Client] -->|writes| L[Leader]
+    L -->|replication log| F1[Follower 1]
+    L -->|replication log| F2[Follower 2]
+    C1 -->|reads| L
+    C2[Client] -->|reads| F1
+    C3[Client] -->|reads| F2
+```
+
+PostgreSQL, MySQL and MongoDB use this configuration, as does Kafka for each partition of a topic.
+
+## Synchronous versus asynchronous replication
+
+With **synchronous replication**, the leader waits for a follower's acknowledgment before confirming a write, so the follower holds every confirmed write. If that follower is slow or unavailable, writes block; making every follower synchronous would let any one outage stop all writes.
+
+In practice, enabling synchronous replication usually means what Kleppmann calls **semi-synchronous** replication: one follower is synchronous and the others asynchronous, and an asynchronous follower takes over the role when the synchronous one becomes unavailable. PostgreSQL's `synchronous_standby_names = 'FIRST 1 (s1, s2)'` behaves this way: if `s1` disconnects, it is "replaced immediately with the next-highest-priority standby" ([docs](https://www.postgresql.org/docs/16/runtime-config-replication.html)). Its `synchronous_commit` setting chooses whether a commit waits for the standby to write the WAL (`remote_write`), flush it (`on`) or replay it so that the change is visible to queries there (`remote_apply`) ([docs](https://www.postgresql.org/docs/16/runtime-config-wal.html)); [[systems/distributed-systems/replication-and-consistency/primary-backup#Measurement: PostgreSQL streaming replication|primary-backup replication]] measures the commit latency of each.
+
+With fully **asynchronous** replication the leader confirms writes without waiting for any follower. It keeps accepting writes while followers are down, but a confirmed write exists on one machine until a follower receives it, so promoting an out-of-date follower loses confirmed writes.
+
+### Chain replication
+
+In [chain replication](https://www.cs.cornell.edu/home/rvr/papers/OSDI04.pdf), a synchronous variant, writes enter at the head of a chain of nodes and the tail replies once it has applied them, so every acknowledged write is on every replica. The tail alone serves reads, which are therefore strongly consistent.
+
+```mermaid
+flowchart LR
+    C[Client] -->|write| H[Head]
+    H --> M[Middle]
+    M --> T[Tail]
+    T -->|ack| C
+```
+
+## Replication lag
+
+**Replication lag** is the time between a write's commit on the leader and its application on a follower: shipping, applying, and any pause in applying. A follower applies the log in order, so its state is always a prefix of the leader's log, a shorter or longer one depending on the follower and the moment. Kleppmann notes that lag is usually a fraction of a second but can reach minutes near capacity or during network problems. In the PostgreSQL measurements [[#Measured: lag and stale reads in PostgreSQL|below]], the median lag was 0.5 ms on the same machine, 11.8 ms behind 10 ms of delay each way, and up to 6.0 s while a query blocked replay.
+
+A read from a lagging follower returns a stale value. Kleppmann names three guarantees, each over the operations of one session, that rule out the anomalies users notice.
+
+**Read-after-write consistency** (read your writes): a user always sees their own writes. In the simulation, A writes x and then reads x from the slower follower.
+
+<ReplicationLag preset="ryw" />
+
+The figure enforces each guarantee with a **session token**, a log position the client keeps (here, that of its latest write); a follower answers only once it has applied that position. B's stale read violates nothing, since B has neither written x nor read a newer value.
+
+**Monotonic reads**: a user never sees data move backward in time, as happens when successive reads go to followers with different lag. Routing each user to one replica prevents it while that replica stays up; a token holding the position the previous read observed works with any replica.
+
+<ReplicationLag preset="monotonic" />
+
+**Consistent prefix reads**: writes are seen in the order they happened. One follower satisfies this automatically, since it holds a prefix of one log. A partitioned database has one log per partition, and partitions lag independently, so in Kleppmann's example an observer sees an answer before its question. Enforcing the guarantee requires tracking causal dependencies across partitions: B's answer carries the position of the question B read, and a reader who has seen the answer waits until the question's partition reaches it.
+
+<ReplicationLag preset="prefix" />
+
+Read your writes and monotonic reads are two of the four session guarantees of [Terry et al. (1994)](https://doi.org/10.1109/PDIS.1994.331722), described in [[systems/distributed-systems/replication-and-consistency/consistency#Session guarantees|consistency models]]; tracking dependencies across partitions amounts to causal consistency. Leaderless stores face the same staleness through partial quorums ([[systems/distributed-systems/case-studies/dynamo-db#How stale is a partial quorum?|Dynamo]]), and reads that must be linearizable go to the leader, which confirms its leadership with a quorum ([[systems/distributed-systems/consensus-and-commit/managing-critical-state#Reads|consensus reads]]).
+
+> [!note]- Deep dive: the guarantees in PostgreSQL and MySQL
+> Without tokens, a system can serve each user's reads of their own data from the leader, or every read for some interval after the user's last write. With them:
+>
+> - **Synchronous replay.** With `synchronous_commit = remote_apply`, a commit returns only after the synchronous standby has replayed it, so every session reads its own writes on that standby; the cost is paid by every commit, and other standbys are not covered.
+> - **LSN token.** After its commit, the client reads `pg_current_wal_lsn()`, which is at least the end of the commit record because the commit flushed the WAL. Before reading at a standby, it waits until the standby's `pg_last_wal_replay_lsn()` reaches that value. PostgreSQL 16 has no server-side wait for this, so the client polls. Keeping the largest replay LSN returned by earlier reads, and waiting for it in the same way, gives monotonic reads across standbys.
+> - **GTID wait.** MySQL's `WAIT_FOR_EXECUTED_GTID_SET()` waits "until the server has applied all of the transactions whose global transaction identifiers are contained in *gtid_set*", with an optional timeout ([docs](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html)). A client that records the GTID of its transaction and calls it on the replica before reading has read your writes.
+>
+> An LSN or GTID token identifies a position only within one history; [[#Leader failure: failover|failover]] can reuse it.
+
+## Measured: lag and stale reads in PostgreSQL
+
+A PostgreSQL 16.15 primary streamed to a near standby, connected directly, and a far standby behind a proxy that delays each direction by 10 ms, all on one machine. A row was updated every 20 ms with asynchronous commits, idle and alongside `pgbench -N` with 4 clients (a median of 3,165 transactions per second). Each cell is the median over five clusters:
+
+| Standby | Load | Median lag (ms) | p99 lag (ms) |
+| --- | --- | --- | --- |
+| near | idle | 0.50 | 1.79 |
+| near | pgbench | 0.73 | 3.55 |
+| far | idle | 11.76 | 14.13 |
+| far | pgbench | 11.67 | 16.11 |
+
+For read your writes, a client updated a row and read it at a standby as soon as the commit returned, 400 times per path and cluster; the last column is the median time from the commit's return to the result, idle:
+
+| Read path | Stale, idle | Stale, loaded | Read (ms) |
+| --- | --- | --- | --- |
+| near, asynchronous | 81.5% | 35.8% | 0.20 |
+| far, asynchronous | 100% | 100% | 0.21 |
+| near, `remote_apply` | 0% | 0% | 0.16 |
+| near, LSN token | 0% | 0% | 0.25 |
+
+The near standby, usually under a millisecond behind, still returned the old value to most reads, which reached it in about 0.2 ms. Neither enforced path returned a stale value; `remote_apply` moved the wait into the commit (median 0.73 ms against 0.43 ms), the token into the read, where 21.5% of reads waited.
+
+For monotonic reads, a writer incremented a counter every millisecond while a reader sent each read to a random standby: 34.9% of reads returned a smaller value than an earlier read. Pinning the reader to one standby, or carrying the largest replay LSN seen as a token, removed every backward read; the token raised the 90th-percentile read time from 0.36 to 6.43 ms.
+
+Replay can also stop. While a `REPEATABLE READ` transaction on the near standby held a snapshot of rows that the primary then deleted and vacuumed, replay waited for `max_standby_streaming_delay` (5 s here; 30 s by default), the standby fell 5.0 to 6.0 s behind, and PostgreSQL then terminated the standby session. With `hot_standby_feedback = on`, vacuum kept the rows and lag stayed below 9 ms, at the cost of table bloat on the primary ([docs](https://www.postgresql.org/docs/16/hot-standby.html)).
+
+> [!note]- How this was measured
+> The harness and raw results are in [ch5-replication-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/distributed-data/ch5-replication-experiments): `lagexp.py` builds a cluster and runs every test, `proxy.py` is the delaying proxy, `run.sh` runs five trials and `summarize.py` writes `results.json` from `results/trial-*.jsonl`.
+>
+> - **Machine and versions.** Shared 4-vCPU Intel Xeon VM at 2.3 GHz (KVM), 15 GB of memory, Linux 6.18.44; PostgreSQL 16.15 (Ubuntu package), Python 3.13.18, psycopg 3.3.10. Every trial ran pinned to two cores (`taskset -c 2,3`), so the three servers, pgbench and the client shared them.
+> - **Cluster.** Each trial runs `initdb`, `pgbench -i -s 5`, and builds both standbys with `pg_basebackup -R`; the servers listen only on Unix sockets, with `fsync = on`, `wal_level = replica` and `synchronous_standby_names = 's1'` (the near standby). Sessions use `synchronous_commit = local` unless stated.
+> - **Lag.** 15 s of probes per condition, about 700 per standby. Lag is the time from the update's return to the first poll that saw the new value; pollers sleep 0.2 ms between polls, which bounds the resolution.
+> - **Read your writes.** Each iteration updates a row and then reads it at the standby; iterations are 5 to 15 ms apart. Token as in the deep dive above, polled every 0.2 ms.
+> - **Monotonic reads.** 1,500 reads per variant, 2 to 6 ms apart, while the writer commits about every 1 ms.
+> - **Conflict.** The standby transaction repeats a `count(*)` every 50 ms for up to 12 s; the primary deletes 20,000 rows and runs `VACUUM`. Probes as above for 9 s.
+>
+> The figure is a simulation with fixed lags chosen for legibility, not a model of PostgreSQL. Its model (`quartz-site/plugins/mdx/src/components/replication-lag/model.ts`) agrees with `replsim.py`, a separate Python implementation, on 270 runs of random scenarios, and on 2,000 random scenarios no enforced guarantee shows its anomaly under checks written from the definitions.
+
+## Setting up new followers
+
+Copying a live leader's data files would capture different parts of the data at different times. A new follower instead starts from a consistent snapshot of the leader, taken without locking writes if possible, then requests every write since the snapshot's position in the replication log (the log sequence number in PostgreSQL, binlog coordinates or a GTID set in MySQL) and applies the backlog until it has caught up.
+
+## Handling node outages
+
+### Follower failure: catch-up recovery
+
+Each follower keeps a log of the changes it has received. A recovering follower finds in that log the last transaction it processed, then requests from the leader every change after that point.
+
+### Leader failure: failover
+
+Failover replaces a failed leader in three steps:
+
+1. Detect the failure, usually by a timeout: a node that does not respond within some period (Kleppmann's example is 30 seconds) is presumed dead.
+2. Choose a new leader, by an election among the remaining replicas or by a previously elected controller node, preferring the most up-to-date replica because promoting it loses the fewest writes. Agreeing on the new leader is a consensus problem.
+3. Reconfigure clients to write to the new leader and the other followers to replicate from it.
+
+Each step can go wrong:
+
+- With asynchronous replication the new leader may lack writes the old leader confirmed. These are usually discarded, which is worse when another store refers to them. In a [2012 GitHub incident](https://github.blog/news-insights/the-library/github-availability-this-week/), a promoted, out-of-date MySQL follower reused auto-increment ids that Redis still associated with other records, and for seven minutes 16 private repositories were accessible to people outside their collaborators. [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]] measures such losses in PostgreSQL.
+- Two nodes can both act as leader (**split brain**), for example when an old leader returns, and if both accept writes their histories diverge. A mechanism that detects two leaders and shuts one down can, if poorly designed, shut down both; a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|fencing token]] checked by the storage rejects writes from a deposed leader.
+- The detection timeout trades unnecessary failovers during load spikes or network glitches against a longer outage before recovery begins.
+
+Because of these failure modes, some operations teams fail over manually even when the software supports automatic failover.
+
+Session tokens need care at failover. After promotion the new leader assigns the log positions of discarded writes to new writes, so a token that is only an LSN can be satisfied by another client's entry. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] identifies a log position by term and index, and PostgreSQL starts a new timeline on promotion and records in a history file the parent timeline and the LSN at which it switched ([`timeline.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/timeline.c)). A token that carries the term can be checked against that history.
+
+<ReplicationLag preset="failover" />
+
+With the term in its token, A learns that its write was lost; without a token, its read returns a value that never reflected that write. MongoDB's causally consistent sessions provide all four session guarantees only for reads and writes with `"majority"` concern ([docs](https://www.mongodb.com/docs/manual/core/read-isolation-consistency-recency/)), which avoids the case, since majority-acknowledged writes survive failover.
+
+## Implementation of replication logs
+
+### Statement-based replication
+
+The leader logs every write statement, and followers execute each one as if a client had issued it. Nondeterministic functions such as `NOW()` and `RAND()` give different values on each replica; statements that use an auto-incrementing column or read existing data (`UPDATE ... WHERE ...`) must run in the same order everywhere, which constrains concurrency; and triggers or stored procedures with side effects may diverge. Nondeterministic calls can be logged as literal values, but other methods are now preferred. MySQL replicated statements before version 5.1. MySQL 8.0 logs rows by default, its `MIXED` format [switches to row-based logging](https://dev.mysql.com/doc/refman/8.0/en/binary-log-mixed.html) for unsafe statements such as those calling `UUID()`, and `binlog_format` has been [deprecated since 8.0.34](https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html).
+
+### Write-ahead log (WAL) shipping
+
+The storage engine already appends every write to a WAL, and the leader ships those bytes to followers, which apply them to build identical data structures; PostgreSQL and Oracle work this way. Because the WAL records which bytes changed in which disk blocks, replication is coupled to the storage format. PostgreSQL [does not support](https://www.postgresql.org/docs/18/warm-standby.html) log shipping between major releases, so a zero-downtime upgrade (upgrade the followers, fail over, upgrade the old leader) works only across minor releases. A physical standby also replays the primary's cleanup records, which is why its queries can conflict with replay.
+
+### Logical (row-based) log replication
+
+A logical log describes row-level changes in a format separate from the storage engine's. An insert logs the new row's column values, a delete enough to identify the row (its primary key, or every column's old value if the table has none), and an update the row's identity and the new values of the changed columns; a transaction becomes one record per row plus a commit record. The MySQL binlog in row-based mode works this way, and PostgreSQL's logical replication decodes its WAL into such records. Decoupling the log from the storage engine lets leader and followers run different versions, and lets other systems such as a data warehouse, a search index or a cache consume the change stream, which is called change data capture.
+
+## Sources
+
+- [Designing Data-Intensive Applications](https://dataintensive.net/), Martin Kleppmann, chapter 5 (first edition)
+- [Chain Replication for Supporting High Throughput and Availability](https://www.cs.cornell.edu/home/rvr/papers/OSDI04.pdf), van Renesse and Schneider, OSDI 2004
+- [Session Guarantees for Weakly Consistent Replicated Data](https://doi.org/10.1109/PDIS.1994.331722), Terry, Demers, Petersen, Spreitzer, Theimer and Welch, PDIS 1994
+- PostgreSQL 16 documentation: [Hot Standby](https://www.postgresql.org/docs/16/hot-standby.html), [Replication](https://www.postgresql.org/docs/16/runtime-config-replication.html) and [Write Ahead Log](https://www.postgresql.org/docs/16/runtime-config-wal.html) settings; [Log-Shipping Standby Servers](https://www.postgresql.org/docs/18/warm-standby.html) (PostgreSQL 18)
+- MySQL 8.0 Reference Manual: [Binary Logging Options and Variables](https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html), [GTID functions](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html)
+- [Read Isolation, Consistency, and Recency](https://www.mongodb.com/docs/manual/core/read-isolation-consistency-recency/), MongoDB Manual
+- [GitHub availability this week](https://github.blog/news-insights/the-library/github-availability-this-week/), Jesse Newland, September 2012
+
+## Related notes
+
+- [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]
+- [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup replication]]
+- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|failure detectors, leases and leader election]]
+- [[systems/distributed-systems/consensus-and-commit/raft|Raft]]
+- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]]
+- [[systems/databases/foundations/ch4-encoding-and-evolution|encoding and evolution]]
