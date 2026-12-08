@@ -9,11 +9,17 @@ uniformly random other node with Bernoulli probability `p` per cycle.
 Generated packets wait in an unbounded source queue, and latency is
 measured from generation, so it includes source queueing.
 
-Run: python3 noc-latency-model.py
+Run: python3 noc-latency-model.py           (table)
+     python3 noc-latency-model.py --json    (per-seed results, the fixture
+                                             that test/noc-mesh.test.mjs checks
+                                             the figure's simulator against)
 Deterministic given a fixed seed; three seeds per injection rate report
-run-to-run spread.
+run-to-run spread. This is an independent implementation of the single-flit,
+one-VC case of the NocMesh figure's model.
 """
+import json
 import random
+import sys
 from collections import deque
 
 ROWS, COLS = 4, 4
@@ -145,13 +151,25 @@ def _opposite(direction):
     return {"N": "S", "S": "N", "E": "W", "W": "E"}[direction]
 
 
-if __name__ == "__main__":
+RATES = [0.02, 0.10, 0.20, 0.30, 0.40, 0.45, 0.50, 0.55, 0.60, 0.70, 0.80]
+
+if __name__ == "__main__" and "--json" in sys.argv:
+    out = {"rows": ROWS, "cols": COLS, "buffer_depth": BUFFER_DEPTH,
+           "warmup": WARMUP_CYCLES, "measure": MEASURE_CYCLES,
+           "mean_hops": mean_hops(), "points": []}
+    for p in RATES:
+        for seed in (1, 2, 3):
+            lat, thr, bl = simulate(p, seed)
+            out["points"].append({"rate": p, "seed": seed, "latency": round(lat, 4),
+                                  "throughput": round(thr, 5), "backlog": round(bl, 2)})
+    print(json.dumps(out, indent=1))
+elif __name__ == "__main__":
     print(f"{ROWS}x{COLS} mesh, XY routing, buffer depth {BUFFER_DEPTH}, "
           f"{MEASURE_CYCLES} measured cycles after {WARMUP_CYCLES} warmup")
     print(f"mean hop count (zero-load latency): {mean_hops():.3f} cycles\n")
     print(f"{'p (inj/node/cyc)':>16} | {'avg latency (cyc)':>20} | "
           f"{'throughput (pkt/node/cyc)':>26} | {'source backlog (pkt/node)':>25}")
-    for p in [0.02, 0.10, 0.20, 0.30, 0.40, 0.45, 0.50, 0.55, 0.60, 0.70, 0.80]:
+    for p in RATES:
         results = [simulate(p, seed) for seed in (1, 2, 3)]
         cols = list(zip(*results))
         lat, thr, bl = (sorted(c) for c in cols)
