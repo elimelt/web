@@ -3,7 +3,7 @@
 // pair's |delta NDCG| by swapping two scores and re-running ndcg_score, and
 // checks the identities the figure's readout relies on.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -91,12 +91,12 @@ test("render: every preset and k renders, figure is self-consistent, no NaN", ()
     for (const k of model.K_OPTIONS) {
       const html = render({ preset, k });
       assert.ok(html.includes(`data-k="${k}"`));
-      assert.equal((html.match(/class="rl-row/g) || []).length, 8);
+      assert.equal((html.match(/class="rlam-row/g) || []).length, 8);
       assert.ok(!/NaN|undefined|Infinity/.test(html), `${preset} ${k}`);
       // build-time controls are disabled
       assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html));
       // exactly one cut line unless k = n
-      assert.equal((html.match(/rl-cut/g) || []).length, k < 8 ? 1 : 0);
+      assert.equal((html.match(/rlam-cut/g) || []).length, k < 8 ? 1 : 0);
     }
   }
   assert.throws(() => render({ preset: "nope" }));
@@ -111,4 +111,33 @@ test("readout stays within the reserved height (at most 200 characters)", () => 
     for (const o of orders) for (const k of model.K_OPTIONS) longest = Math.max(longest, view.readout(o, k).length);
   }
   assert.ok(longest <= 200, `longest readout ${longest}`);
+});
+
+test("bars: widths scale to each column's largest push, colour encodes the sign", () => {
+  const html = render({ preset: "mixed", k: 5 });
+  const fills = [...html.matchAll(/class="rlam-fill (rlam-up|rlam-down)" style="(left|right):50%;width:([0-9.]+)%"/g)];
+  assert.equal(fills.length, 16);
+  for (const [, cls, side] of fills) assert.equal(side, cls === "rlam-up" ? "left" : "right");
+  const widths = fills.map((f) => Number(f[3]));
+  assert.ok(widths.every((w) => w >= 0 && w <= 50));
+  assert.ok(widths.some((w) => w > 1), "some bar has visible width");
+  assert.ok(fills.some((f) => f[1] === "rlam-up") && fills.some((f) => f[1] === "rlam-down"));
+  // the largest bar in each column (RankNet, LambdaRank) is the full half-width
+  const half = (which) => fills.filter((_, i) => (i % 2 === 0) === (which === "rn")).map((f) => Number(f[3]));
+  close(Math.max(...half("rn")), 50, "RankNet max bar", 1e-9);
+  close(Math.max(...half("lr")), 50, "LambdaRank max bar", 1e-9);
+});
+
+test("no other component styles this figure's root class or prefix", () => {
+  const src = path.join(here, "../src/components");
+  for (const name of readdirSync(src)) {
+    if (name === "ranking-lambdas") continue;
+    let css = "";
+    try {
+      css = readFileSync(path.join(src, name, "style.scss"), "utf8");
+    } catch {
+      continue;
+    }
+    assert.ok(!/figure\.rlam\b|\.rlam-/.test(css), `${name}/style.scss uses the rlam prefix`);
+  }
 });

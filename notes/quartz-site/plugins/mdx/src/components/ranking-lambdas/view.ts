@@ -13,8 +13,8 @@ const pct = (x: number): string => `${num(100 * x, x > 0 && x < 0.1 ? 1 : 0)}%`;
 function bar(value: number, max: number, label: string, which: "rn" | "lr", digits: number): string {
   const w = max > 0 ? (50 * Math.abs(value)) / max : 0;
   const side = value >= 0 ? `left:50%` : `right:50%`;
-  const cls = value >= 0 ? "rl-up" : "rl-down";
-  return `<span class="rl-cell rl-cell-${which}"><span class="rl-bar" aria-hidden="true"><span class="rl-fill ${cls}" style="${side};width:${w.toFixed(2)}%"></span></span><span class="rl-val" title="${esc(label)}">${signed(value, digits)}</span></span>`;
+  const cls = value >= 0 ? "rlam-up" : "rlam-down";
+  return `<span class="rlam-cell rlam-cell-${which}"><span class="rlam-bar" aria-hidden="true"><span class="rlam-fill ${cls}" style="${side};width:${w.toFixed(2)}%"></span></span><span class="rlam-val" title="${esc(label)}">${signed(value, digits)}</span></span>`;
 }
 
 export function rows(order: Doc[], k: number, live: boolean): string {
@@ -26,20 +26,20 @@ export function rows(order: Doc[], k: number, live: boolean): string {
     .map((d, i) => {
       const up = live && i > 0 ? "" : " disabled";
       const down = live && i < n - 1 ? "" : " disabled";
-      const cut = i === k - 1 && k < n ? " rl-cut" : "";
+      const cut = i === k - 1 && k < n ? " rlam-cut" : "";
       const aria = `Rank ${i + 1}: ${d.id}, grade ${d.grade}. RankNet push ${signed(g.ranknet[i], 2)}, LambdaRank push ${signed(g.lambdarank[i], 3)}.`;
-      return `<li class="rl-row${cut}" aria-label="${esc(aria)}"><span class="rl-rank">${i + 1}</span><span class="rl-doc"><b>${d.id}</b><span class="rl-grade rl-g${d.grade}" title="grade ${d.grade}">${d.grade}</span></span>${bar(g.ranknet[i], maxRn, `RankNet push on ${d.id}`, "rn", 2)}${bar(g.lambdarank[i], maxLr, `LambdaRank push on ${d.id}`, "lr", 3)}<span class="rl-move"><button type="button" data-move="-1" data-doc="${d.id}" aria-label="Move ${d.id} up"${up}>▲</button><button type="button" data-move="1" data-doc="${d.id}" aria-label="Move ${d.id} down"${down}>▼</button></span></li>`;
+      return `<li class="rlam-row${cut}" aria-label="${esc(aria)}"><span class="rlam-rank">${i + 1}</span><span class="rlam-doc"><b>${d.id}</b><span class="rlam-grade rlam-g${d.grade}" title="grade ${d.grade}">${d.grade}</span></span>${bar(g.ranknet[i], maxRn, `RankNet push on ${d.id}`, "rn", 2)}${bar(g.lambdarank[i], maxLr, `LambdaRank push on ${d.id}`, "lr", 3)}<span class="rlam-move"><button type="button" data-move="-1" data-doc="${d.id}" aria-label="Move ${d.id} up"${up}>▲</button><button type="button" data-move="1" data-doc="${d.id}" aria-label="Move ${d.id} down"${down}>▼</button></span></li>`;
     })
     .join("");
 }
 
 function tile(label: string, value: string): string {
-  return `<div class="rl-tile"><span class="rl-tile-label">${label}</span><span class="rl-tile-value">${value}</span></div>`;
+  return `<div class="rlam-tile"><span class="rlam-tile-label">${label}</span><span class="rlam-tile-value">${value}</span></div>`;
 }
 
 export function metricTiles(order: Doc[], k: number): string {
   const m = metrics(order.map((d) => d.grade), k);
-  const at = `<span class="rl-at">@${k}</span>`;
+  const at = `<span class="rlam-at">@${k}</span>`;
   return [
     tile(`DCG${at}`, num(m.dcg, 2)),
     tile(`NDCG${at}`, m.ndcg === null ? "–" : num(m.ndcg, 3)),
@@ -73,13 +73,13 @@ export function figureHtml(order: Doc[], presetKey: string, k: number, caption: 
     .join("");
   const ks = K_OPTIONS.map((x) => `<button type="button" data-k="${x}"${pressed(x === k)} aria-label="k = ${x}" disabled>${x}</button>`).join("");
   const orderStr = order.map((d) => d.id).join("");
-  return `<figure class="rl" data-order="${orderStr}" data-k="${k}" data-preset="${esc(presetKey)}">
-<div class="rl-controls"><div class="rl-group" role="group" aria-label="Starting order"><span class="rl-glabel">Order</span>${presets}</div><div class="rl-group" role="group" aria-label="Cutoff k"><span class="rl-glabel">k</span>${ks}</div></div>
-<div class="rl-metrics" data-part="metrics" aria-live="polite">${metricTiles(order, k)}</div>
-<div class="rl-head" aria-hidden="true"><span class="rl-h-rank">#</span><span class="rl-h-doc">Doc</span><span class="rl-h-rn">RankNet<span class="rl-h-push"> push</span></span><span class="rl-h-lr">LambdaRank<span class="rl-h-push"> push</span></span><span class="rl-h-move"></span></div>
-<ol class="rl-list" data-part="list">${rows(order, k, false)}</ol>
-<p class="rl-legend"><span class="rl-key rl-up" aria-hidden="true"></span>raises the score <span class="rl-key rl-down" aria-hidden="true"></span>lowers it; each column scaled to its largest bar</p>
-<p class="rl-readout" data-part="readout" aria-live="polite">${readout(order, k)}</p>
+  return `<figure class="rlam" data-order="${orderStr}" data-k="${k}" data-preset="${esc(presetKey)}">
+<div class="rlam-controls"><div class="rlam-group" role="group" aria-label="Starting order"><span class="rlam-glabel">Order</span>${presets}</div><div class="rlam-group" role="group" aria-label="Cutoff k"><span class="rlam-glabel">k</span>${ks}</div></div>
+<div class="rlam-metrics" data-part="metrics" aria-live="polite">${metricTiles(order, k)}</div>
+<div class="rlam-head" aria-hidden="true"><span class="rlam-h-rank">#</span><span class="rlam-h-doc">Doc</span><span class="rlam-h-rn">RankNet<span class="rlam-h-push"> push</span></span><span class="rlam-h-lr">LambdaRank<span class="rlam-h-push"> push</span></span><span class="rlam-h-move"></span></div>
+<ol class="rlam-list" data-part="list">${rows(order, k, false)}</ol>
+<p class="rlam-legend"><span class="rlam-key rlam-up" aria-hidden="true"></span>raises the score <span class="rlam-key rlam-down" aria-hidden="true"></span>lowers it; each column scaled to its largest bar</p>
+<p class="rlam-readout" data-part="readout" aria-live="polite">${readout(order, k)}</p>
 <figcaption>Computed in the browser for eight documents with grades 0 to 3 (the small number beside each letter). Gain 2<sup>grade</sup> − 1, discount 1/log<sub>2</sub>(rank + 1); P@k and RR count grade ≥ ${REL_MIN} as relevant. Model scores are spaced 1 apart in rank order and σ = 1, so a pair's RankNet weight is σ(s<sub>j</sub> − s<sub>i</sub>) and its LambdaRank weight is that times |ΔNDCG| over the whole list. A graded pair is two documents with different grades; AUC is the fraction of graded pairs in the right order. A push is −∂C/∂s summed over the document's pairs. The dashed rule marks the cutoff k. ${esc(caption)}</figcaption>
 </figure>`;
 }

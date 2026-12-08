@@ -7,7 +7,7 @@ import { PRESETS, orderFromString, move, type Doc } from "./model";
 import { metricTiles, readout, rows } from "./view";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.rl");
+  const figure = root.querySelector<HTMLElement>("figure.rlam");
   if (!figure) return () => {};
   const { part } = lookup(figure);
   let order: Doc[] = orderFromString(figure.dataset.order ?? PRESETS.mixed.order);
