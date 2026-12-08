@@ -75,7 +75,7 @@ export function chart(svc: Service, stat: Stat, sel: number): string {
     out.push(`<text class="ll-tick" x="${x(t / 10).toFixed(1)}" y="${H - M.bottom + 22}" text-anchor="middle">${num(t / 10, 1)}</text>`);
   }
   out.push(`<line class="ll-cap" x1="${x(1)}" x2="${x(1)}" y1="${M.top}" y2="${H - M.bottom}"/>`);
-  out.push(`<text class="ll-tick ll-cap-label" x="${x(1) - 5}" y="${H - M.bottom - 7}" text-anchor="end">capacity</text>`);
+  out.push(`<text class="ll-tick ll-cap-label" x="${x(1) - 9}" y="${H - M.bottom - 7}" text-anchor="end">capacity</text>`);
   out.push(`<text class="ll-axis" x="${M.left + PW / 2}" y="${H - 6}" text-anchor="middle">offered load ρ = λ·E[S]</text>`);
   out.push(`<text class="ll-axis" transform="translate(14 ${M.top + PH / 2}) rotate(-90)" text-anchor="middle">${esc(stat.label)} response time, ms</text>`);
   // model curve, stopped where it leaves the plot
@@ -148,6 +148,6 @@ export function render(props: Props): string {
 <div data-part="chart">${chart(svc, stat, sel)}</div>
 <label class="ll-slider"><span>Offered load <output name="load-out">${num(rho, 2)}</output></span><input type="range" name="load" min="0" max="${Math.max(loads.length - 1, 0)}" step="1" value="${sel}" aria-valuetext="${num(rho, 2)}" disabled></label>
 <p class="ll-readout" data-part="readout" aria-live="polite">${readout(svc, stat, sel)}</p>
-<figcaption>Each dot is one 12-second run with its first 2 seconds dropped, with response time measured from the request's scheduled send time. The line is the M/G/1 first-come first-served prediction for the drawn service-time distribution, computed in the page; it includes no overhead outside the drawn service time, which the measured utilization in the readout does include.</figcaption>
+<figcaption>Each dot is one 12-second (20-second below load 0.45) run with its first 2 seconds dropped, with response time measured from the request's scheduled send time. The line is the M/G/1 first-come first-served prediction for the drawn service-time distribution, computed in the page; it includes no overhead outside the drawn service time, which the measured utilization in the readout does include.</figcaption>
 </figure>`;
 }
