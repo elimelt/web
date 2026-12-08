@@ -129,7 +129,7 @@ export function render(props: Props = {}): string {
     `<span class="ope-key"><svg viewBox="0 0 12 14"><line class="ope-logv" x1="6" x2="6" y1="0" y2="14"/></svg>logging policy's value</span>`,
     `</div>`,
     `<table class="ope-table" data-part="table">${table(sim)}</table>`,
-    `<figcaption>Simulation on real data. Each log draws contexts from 899 held-out images of scikit-learn's digits set and logs one action per row with the ε-greedy production policy (a 4-feature classifier, 79.8% accurate); reward is 1 when the action is the image's label. Every estimator then values the greedy candidate policy (a 16-feature classifier) from that log alone; the true value is its accuracy, 0.943. DM and DR share a per-action ridge regression on 8 image features, cross-fitted on two folds. Your browser draws and scores ${REPS} logs per setting; numbers differ slightly from the text, which averages 1,000 logs. Counts at the right edge are estimates off the axis.</figcaption>`,
+    `<figcaption>Simulation on real data. Each log draws contexts from 899 held-out images of scikit-learn's digits set and logs one action per row with the ε-greedy production policy (a 4-feature classifier, 79.8% accurate); reward is 1 when the action is the image's label. Every estimator then values the greedy candidate policy (a 16-feature classifier) from that log alone; the true value is its accuracy, 0.943. DM and DR share a per-action ridge regression on 8 image features, cross-fitted on two folds. Your browser draws and scores ${REPS} logs per setting; numbers differ slightly from the text, which averages 1,000 logs. Numbers right of a strip count estimates off the axis: ‹k below 0, k› above 1.6.</figcaption>`,
     `</figure>`,
   ].join("");
 }

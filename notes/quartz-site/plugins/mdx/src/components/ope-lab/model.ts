@@ -244,7 +244,8 @@ export function stat(x: Float64Array, V: number): Stat {
   let ss = 0;
   let se = 0;
   for (const v of x) if (Number.isFinite(v)) (ss += (v - m) ** 2), (se += (v - V) ** 2);
-  return { mean: m, bias: m - V, sd: Math.sqrt(ss / (c - 1)), rmse: Math.sqrt(se / c), undefined: x.length - c };
+  // Population SD (divide by c), so that rmse^2 = bias^2 + sd^2 holds exactly.
+  return { mean: m, bias: m - V, sd: Math.sqrt(ss / c), rmse: Math.sqrt(se / c), undefined: x.length - c };
 }
 
 /** Seed for a setting, so every (eps, n, seed) shows the same simulated logs. */

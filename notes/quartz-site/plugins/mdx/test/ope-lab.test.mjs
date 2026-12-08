@@ -118,6 +118,18 @@ test("simulations agree with the numpy harness's 1,000-log summaries", () => {
   }
 });
 
+test("summary statistics decompose: rmse^2 = bias^2 + sd^2", () => {
+  const x = Float64Array.from([0.2, 0.5, NaN, 0.9, 1.4]);
+  const s = m.stat(x, 0.6);
+  const ok = [0.2, 0.5, 0.9, 1.4];
+  const mean = ok.reduce((a, b) => a + b) / 4;
+  assert.equal(s.undefined, 1);
+  assert.ok(Math.abs(s.sd - Math.sqrt(ok.reduce((a, v) => a + (v - mean) ** 2, 0) / 4)) < 1e-12);
+  assert.ok(Math.abs(s.rmse ** 2 - s.bias ** 2 - s.sd ** 2) < 1e-12);
+  const sim = m.simulate(P, 0.05, 1000, 40, mulberry32(3));
+  for (const k of m.NAMES) assert.ok(sim.stats[k].rmse >= sim.stats[k].sd - 1e-12, `${k}: rmse below sd`);
+});
+
 test("chunked runs reproduce a single run", () => {
   const a = m.simulate(P, 0.1, 200, 30, mulberry32(9));
   const run = new m.Run(P, 0.1, 200, 30, mulberry32(9));
