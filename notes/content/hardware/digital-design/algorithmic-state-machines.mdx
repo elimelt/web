@@ -1,0 +1,246 @@
+---
+title: Algorithmic State Machines
+aliases:
+  - hardware-design/371/algorithmic-state-machines
+  - hardware/digital-design/371/algorithmic-state-machines
+category: Hardware Design
+tags:
+  - systemverilog
+  - fsm
+  - asmd
+  - state machine
+  - hardware design
+  - datapath
+  - gcd
+  - fpga
+date: 2025-05-07
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The division of a clocked digital design into a control FSM and a datapath under the Algorithmic State Machine method, ASM and ASMD chart notation and its timing rule, the ASMD design procedure, and subtractive and binary GCD circuits in SystemVerilog, checked by gate-level simulation and compared on an iCE40 FPGA.
+sources:
+  - title: UW CSE/EE 371 lecture notes (ASMD I)
+    url: https://courses.cs.washington.edu/courses/cse371/26sp/lectures/06/EECSE371-Sp26-06-ASMD-I.pdf
+    type: lecture
+  - title: Clare (1973), Designing Logic Systems Using State Machines, McGraw-Hill
+    type: textbook
+  - title: Clare (1971), Logic design of algorithmic state machines, Hewlett-Packard (Computer History Museum 102712523)
+    url: https://www.computerhistory.org/collections/catalog/102712523
+    type: report
+  - title: Stein (1967), Computational problems associated with Racah algebra
+    url: https://doi.org/10.1016/0021-9991(67)90047-2
+    type: paper
+  - title: YoWASP Yosys and nextpnr packages
+    url: https://github.com/YoWASP
+    type: code
+  - title: nextpnr timing analyser (common/kernel/timing.cc)
+    url: https://github.com/YosysHQ/nextpnr/blob/master/common/kernel/timing.cc
+    type: code
+---
+
+An Algorithmic State Machine (ASM) is a method for implementing a sequential algorithm as a synchronous digital system, divided into a control unit, which is a finite state machine, and a datapath that performs the register operations the control unit selects. An ASM chart is the flowchart notation in which such a design is specified.
+
+The two units communicate through two sets of wires: control signals from the controller enable datapath operations, and status signals from the datapath (comparison results, zero flags) feed back into the controller's next-state and output logic. C. R. Clare of Hewlett-Packard described the chart notation in a 1971 company report ([Computer History Museum](https://www.computerhistory.org/collections/catalog/102712523)) and in the 1973 book *Designing Logic Systems Using State Machines*.
+
+## Review: finite state machines
+
+A finite state machine with outputs is a 6-tuple
+
+$$
+FSM = (S, I, O, \delta, \lambda, s_0)
+$$
+
+where $S$, $I$ and $O$ are the sets of states, inputs and outputs, $\delta : S \times I \to S$ is the transition function, $\lambda$ is the output function, and $s_0 \in S$ is the initial state. The two machine types differ in the domain of $\lambda$:
+
+- **Moore**: $\lambda : S \to O$. An output can change only when the state changes ([Moore machine](https://en.wikipedia.org/wiki/Moore_machine)).
+- **Mealy**: $\lambda : S \times I \to O$. An output can change as soon as an input changes, without a state transition ([Mealy machine](https://en.wikipedia.org/wiki/Mealy_machine)).
+
+[[hardware/digital-design/verilog-review#finite-state-machines-fsms|SystemVerilog Review]] gives the SystemVerilog template for both types, and [[hardware/digital-design/sequential-logic|Sequential Logic]] the flip-flops that hold the state.
+
+## Register transfer level design
+
+In hardware, registers hold an algorithm's variables, each register operation is combinational logic in front of a register input, and the control FSM sequences the operations. This scheme is register-transfer level (RTL) design. Its basic operation is
+
+$$
+r_{\text{dest}} \leftarrow f(r_{\text{src1}}, r_{\text{src2}}, \ldots, r_{\text{srcn}})
+$$
+
+where each $r_{i}$ is a register and $f$ is a combinational function. For example, $r_{1} \leftarrow r_{2} + r_{3}$ stores the sum of registers 2 and 3 in register 1, and $r_{1} \leftarrow 0$ clears register 1.
+
+### Timing interpretation
+
+- After a clock edge, the outputs of all registers update simultaneously.
+- During the rest of the cycle, those outputs propagate through the combinational logic that computes $f$.
+- At the *next* clock edge, the result is stored into $r_{\text{dest}}$.
+
+Every RTL operation therefore takes one clock cycle, and the slowest $f$ sets the clock period. With clock-to-Q delay $t_{co}$, combinational delay $t_{\text{comb}}$ and setup time $t_s$, the period must satisfy $T_{clk} \geq t_{co} + t_{\text{comb}} + t_s$ (see [[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]).
+
+## ASM and ASMD charts
+
+An ASM chart consists of:
+
+- **State boxes**: Rectangles containing the state name and the Moore outputs.
+- **Transition arrows**: The transitions between states.
+- **Decision boxes**: Diamonds containing a condition on an input or status signal, with a $0$ exit and a $1$ exit.
+- **Conditional output boxes**: Rounded boxes containing Mealy outputs, attached to an exit of a decision box.
+- **ASM block**: A state box together with all the decision and conditional output boxes connected to its exit path. Blocks do not overlap, every valid combination of inputs selects exactly one exit path, and no path loops back into the block without passing through a state box. A block takes one clock cycle, and its register operations take effect at the clock edge that exits it.
+
+Each ASM block corresponds to one state of the controller FSM, and each exit path to one transition. The condition for a transition is the conjunction of the decisions along its path, and a conditional output is asserted in exactly the cycles in which the path through its box is taken. Reading a controller off a chart is therefore mechanical: a `case` arm per state box for the next state, and one product term per conditional output box.
+
+An ASMD (ASM with datapath) chart is an ASM chart with the datapath's RTL operations written next to the control signals that cause them, such as $a \leftarrow a - b$ beside `sub_a`.
+
+> [!warning] Register updates land at state exit
+> An RTL operation written in an ASM block, such as $r \leftarrow r + 1$, does not change $r$ during that state. The datapath computes $r + 1$ over the cycle and the register captures it on the clock edge that exits the block, so any decision box in the same block still reads the old value of $r$.
+
+## ASMD design procedure
+
+Starting from a problem description or pseudocode, the procedure taught in [UW CSE/EE 371](https://courses.cs.washington.edu/courses/cse371/26sp/lectures/06/EECSE371-Sp26-06-ASMD-I.pdf) has five steps:
+
+1. Identify the **datapath** components (registers, ALUs, multiplexers) and the **operations** performed on them.
+2. Identify the **states** and the **signals** that cause state transitions: external inputs and status signals from the datapath.
+3. Name the **control signals**, the controller outputs that cause each datapath operation.
+4. Draw the ASM chart for the controller from the states, decision boxes and signals above.
+5. Add the RTL operation associated with each control signal, which makes it an ASMD chart.
+
+## Example: GCD by repeated subtraction
+
+Euclid's subtractive algorithm computes the greatest common divisor of two positive integers:
+
+```txt
+a = x; b = y
+while a != b:
+    if a > b: a = a - b
+    else:     b = b - a
+return a
+```
+
+Applying the procedure:
+
+1. The datapath holds two $W$-bit registers $a$ and $b$, two subtractors, and two comparators.
+2. `S_idle` waits for the input `start`; `S_calc` runs the loop. The status signals are `a_eq_b` ($a = b$) and `a_gt_b` ($a > b$).
+3. The control signals are `load` ($a \leftarrow x$, $b \leftarrow y$), `sub_a` ($a \leftarrow a - b$) and `sub_b` ($b \leftarrow b - a$), plus `ready`, a Moore output of `S_idle`.
+
+Steps 4 and 5 give the chart below. Each loop iteration becomes one cycle in `S_calc`, and the RTL operations sit in conditional output boxes because each depends on a status signal. The `S_idle` block also contains the `start` decision, so `load` is a Mealy output asserted in the same cycle as `ready`.
+
+<AsmStepper design="subtractive" x={12} y={18} />
+
+### SystemVerilog
+
+Both units follow the course template: the controller has a state enum, a state register with synchronous reset, next-state logic and output assignments; the datapath has registers, one register transfer per control signal, and status assignments.
+
+```verilog
+module gcd_controller(
+    input  logic clk, reset, start,      // input signals
+    input  logic a_eq_b, a_gt_b,         // status signals
+    output logic ready,                  // status indicator
+    output logic load, sub_a, sub_b      // control signals
+);
+  // state names
+  enum logic {S_idle, S_calc} ps, ns;
+
+  // state register with synchronous reset
+  always_ff @(posedge clk)
+    if (reset) ps <= S_idle;
+    else       ps <= ns;
+
+  // next-state logic
+  always_comb begin
+    ns = ps;                             // default: stay
+    case (ps)
+      S_idle: if (start)  ns = S_calc;
+      S_calc: if (a_eq_b) ns = S_idle;
+    endcase
+  end
+
+  // output assignment
+  assign ready = (ps == S_idle);                    // Moore
+  assign load  = (ps == S_idle) & start;            // Mealy
+  assign sub_a = (ps == S_calc) & ~a_eq_b &  a_gt_b;
+  assign sub_b = (ps == S_calc) & ~a_eq_b & ~a_gt_b;
+endmodule
+
+module gcd_datapath #(parameter W=8)(
+    input  logic clk,
+    input  logic [W-1:0] x, y,           // input data
+    output logic [W-1:0] result,         // output data
+    input  logic load, sub_a, sub_b,     // control signals
+    output logic a_eq_b, a_gt_b          // status signals
+);
+  // registers
+  logic [W-1:0] a, b;
+
+  // register transfers, one per control signal
+  always_ff @(posedge clk)
+    if      (load)  begin a <= x; b <= y; end
+    else if (sub_a) a <= a - b;
+    else if (sub_b) b <= b - a;
+
+  // output and status assignments
+  assign result = a;
+  assign a_eq_b = (a == b);
+  assign a_gt_b = (a > b);
+endmodule
+
+module gcd #(parameter W=8)(
+    input  logic clk, reset, start,
+    input  logic [W-1:0] x, y,
+    output logic ready,
+    output logic [W-1:0] result
+);
+  logic load, sub_a, sub_b, a_eq_b, a_gt_b;
+  gcd_controller c_unit (.*);
+  gcd_datapath #(W) d_unit (.*);
+endmodule
+```
+
+### Trace for $x = 12$, $y = 18$
+
+Each row is one clock cycle, showing the register values held during it. In cycle 0 the input `start` is 1.
+
+| Cycle | State    | $a$, $b$ | Asserted |
+| ----- | -------- | -------- | -------- |
+| 0     | `S_idle` | –        | `ready`, `load` |
+| 1     | `S_calc` | 12, 18   | `sub_b`  |
+| 2     | `S_calc` | 12, 6    | `sub_a`  |
+| 3     | `S_calc` | 6, 6     | none (`a_eq_b`) |
+| 4     | `S_idle` | 6, 6     | `ready`  |
+
+In cycle 2 the comparator reads $a = 12$ while the subtractor computes $12 - 6$; the new value appears only in cycle 3, as the [exit-time rule](#asm-and-asmd-charts) requires. Both inputs must be nonzero; with $b = 0$ the controller asserts `sub_a` in every cycle without changing $a$.
+
+## Latency and a second datapath
+
+The subtractive circuit spends one cycle in `S_calc` per subtraction plus one for the final comparison, and one cycle each in `S_idle` before and after. A run of subtractions that reduces $a$ by $b$ is one division step of Euclid's remainder algorithm, so the latency from `start` to `ready` is the sum of the partial quotients of $x / y$ plus one. For $x = 1$, $y = 2^W - 1$ that is $2^W$ cycles; the 8-bit worst case is 256 cycles. Over all 65,025 nonzero 8-bit pairs the median latency is 16 cycles and the mean 21.5, and for random 32-bit pairs the median is 101 to 102 cycles while single pairs in a sample of 20,000 took over $7 \times 10^5$ cycles.
+
+The binary GCD algorithm ([Stein 1967](https://doi.org/10.1016/0021-9991(67)90047-2)) bounds the cycle count by the word length. It uses $\gcd(a, b) = 2\gcd(a/2, b/2)$ for two even operands, $\gcd(a, b) = \gcd(a/2, b)$ for even $a$ and odd $b$, and $\gcd(a, b) = \gcd((a - b)/2, b)$ for odd $a > b$. Each `S_calc` cycle except the last shortens $a$ or $b$ by at least one bit, so `S_calc` lasts at most $2W - 1$ cycles. The binary circuit's ASMD chart ([`gcd_bin.sv`](algorithmic-state-machines-experiments/gcd_bin.sv)) has three states. The `S_calc` block tests four status signals in a tree of five decision boxes, and still takes one exit path per cycle. `S_shift` is a counter loop that doubles $a$ once for each of the $k$ common factors of two removed earlier.
+
+<AsmStepper design="binary" x={12} y={18} />
+
+The binary design trades area and clock period for cycles. Both designs were synthesized with Yosys and placed and routed with nextpnr for a Lattice iCE40 HX8K over five placement seeds; time is the median latency over random operand pairs divided by the median Fmax.
+
+| Circuit           | Logic cells | Fmax (MHz) | Median time (ns) |
+| ----------------- | ----------- | ---------- | ---------------- |
+| Subtractive, 8-bit  | 59  | 143.8 | 111  |
+| Binary, 8-bit       | 119 | 112.1 | 107  |
+| Subtractive, 16-bit | 112 | 121.5 | 337  |
+| Binary, 16-bit      | 201 | 106.2 | 226  |
+| Subtractive, 32-bit | 223 | 92.9  | 1098 |
+| Binary, 32-bit      | 382 | 78.2  | 588  |
+
+The binary circuit adds shift paths, the `k` register and a third state; it uses 1.7 to 2.0 times the logic cells, and its clock is 13 to 22 percent slower. Its median latency is 12, 24 and 46 cycles at 8, 16 and 32 bits against 16, 41 and 102, so it finishes sooner at 16 and 32 bits and about as fast at 8. The tails differ more. The binary circuit never needs more than 17 cycles on 8-bit inputs and needed at most 61 on the 60,000 sampled 32-bit pairs, whereas the subtractive circuit's 32-bit worst case is $2^{32}$ cycles, about 46 s at 92.9 MHz.
+
+> [!note]- How this was measured
+> [`verify.py`](algorithmic-state-machines-experiments/verify.py) synthesizes [`gcd.sv`](algorithmic-state-machines-experiments/gcd.sv) (the code above, verbatim) and [`gcd_bin.sv`](algorithmic-state-machines-experiments/gcd_bin.sv) to Yosys gate-level netlists at $W = 8$, keeping every named wire, and simulates each netlist with a bit-parallel simulator ([`netsim.py`](algorithmic-state-machines-experiments/netsim.py)) on all 65,025 pairs $1 \le x, y \le 255$ at once. Every control signal, the state register and the registers were compared each cycle with cycle-level models written from the charts ([`ref.py`](algorithmic-state-machines-experiments/ref.py)): about $10^7$ signal values per design, no mismatches, and every result equal to the GCD ([`verify.json`](algorithmic-state-machines-experiments/verify.json)). The figure's simulator runs the chart itself as the controller; its tests replay netlist traces and the closed-form latency.
+>
+> [`cycles.py`](algorithmic-state-machines-experiments/cycles.py) draws 20,000 uniform random pairs per width with seeds 1 to 3. Medians agree across seeds to within one cycle; subtractive means do not (260 to 370 cycles at 32 bits) because single pairs with a large partial quotient dominate them, so the table uses medians. [`fpga.py`](algorithmic-state-machines-experiments/fpga.py) runs `synth_ice40` and `nextpnr-ice40 --hx8k --package ct256 --freq 200 --seed S` for seeds 1 to 5. Post-route Fmax ranged over 137.6 to 144.9, 119.2 to 139.3 and 88.3 to 98.0 MHz for the subtractive circuit at 8, 16 and 32 bits, and 109.2 to 114.1, 103.8 to 108.2 and 73.6 to 82.8 MHz for the binary one. The I/O pins are unconstrained, and the Fmax figures are nextpnr's timing model of the HX8K, not hardware measurements. All numbers are in [`summary.txt`](algorithmic-state-machines-experiments/summary.txt) from [`summarize.py`](algorithmic-state-machines-experiments/summarize.py).
+>
+> Versions: yowasp-yosys 0.71.0.0.post1285 (Yosys 0.71), yowasp-nextpnr-ice40 0.11.1.0.post826 (nextpnr 0.11.1), Python 3.13, NumPy 2.5.5, on a shared 4-vCPU Intel Xeon VM (2.3 GHz, Linux 6.18). Reproduce with `python -m venv v && v/bin/pip install yowasp-yosys yowasp-nextpnr-ice40 numpy && export PATH=$PWD/v/bin:$PATH && python verify.py out && python cycles.py out && python fpga.py out && python summarize.py out`.
+
+## Related
+
+- [[hardware/digital-design/sequential-logic|Sequential Logic]]
+- [[hardware/digital-design/verilog-review|SystemVerilog Review]]
+- [[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]
+- [[hardware/computer-architecture/isa-datapath-control|ISA, Datapath and Control]]
+- [[hardware/computer-architecture/rtl-reading-lab|Open-Source CPU RTL Reading Lab]]
