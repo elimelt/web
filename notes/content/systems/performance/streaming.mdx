@@ -1,0 +1,311 @@
+---
+title: Streaming Data
+aliases:
+  - performance-engineering/streaming
+category: Performance Engineering
+tags:
+  - streaming
+  - memory
+  - bandwidth
+  - throughput
+  - performance
+  - data-processing
+  - zero-copy
+  - system-calls
+  - file-formats
+date: 2024-12-08
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Streaming data processing with bounded memory; memory bandwidth limits, file formats (CSV, Parquet, Arrow IPC) and the bytes each one copies, system-call and page-fault overhead of read, mmap and io_uring, zero-copy with sendfile and splice, pipeline and data parallelism, and back-pressure in Java, Node.js and Python, with measurements of each I/O path on one Linux VM.
+sources:
+  - title: Apache Parquet documentation, configurations
+    url: https://parquet.apache.org/docs/file-format/configurations/
+    type: docs
+  - title: Apache Arrow columnar format specification
+    url: https://arrow.apache.org/docs/format/Columnar.html
+    type: docs
+  - title: Node.js stream documentation
+    url: https://nodejs.org/api/stream.html
+    type: docs
+  - title: io_uring(7) man page
+    url: https://man7.org/linux/man-pages/man7/io_uring.7.html
+    type: docs
+  - title: io_uring_prep_read(3) man page
+    url: https://man7.org/linux/man-pages/man3/io_uring_prep_read.3.html
+    type: docs
+  - title: sendfile(2) man page
+    url: https://man7.org/linux/man-pages/man2/sendfile.2.html
+    type: docs
+  - title: splice(2) man page
+    url: https://man7.org/linux/man-pages/man2/splice.2.html
+    type: docs
+  - title: Linux v6.18 source, mm/memory.c (fault-around), fs/splice.c and net/ipv4/tcp.c (MSG_SPLICE_PAGES)
+    url: https://github.com/torvalds/linux/tree/v6.18
+    type: code
+  - title: Oracle, Java 21 virtual threads guide
+    url: https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html
+    type: docs
+  - title: Markus Winand, "We need tool support for keyset pagination"
+    url: https://use-the-index-luke.com/no-offset
+    type: article
+---
+
+Stream processing consumes a dataset as an ordered sequence of chunks, each of which is processed and discarded before later chunks are read. Memory use is then bounded by the chunk size times the number of chunks in flight, independent of the size of the dataset.
+
+The technique applies when a dataset does not fit in memory, or when holding all of it adds latency without benefit. Uploading a large file to S3 is an example: buffering the whole file first delays the upload and raises peak memory, although the network is the bottleneck. The quantities of interest are throughput (bytes per second) and peak memory.
+
+## A basic model of streaming
+
+A streaming workload is bound either by processing, when each record needs expensive work, or by data movement, when the per-byte work is small. In the second case every copy, system call and page fault on the data path is a measurable fraction of the total.
+
+Consider a dataset that is read from memory, passed through $n$ transformations and written back. If each transformation is a separate pass over the whole dataset, every pass reads its input and writes its output, so each input byte costs $2n$ bytes of DRAM traffic. Under an idealized model with memory bandwidth $B$, the effective rate is about $B / (2n)$. Fusing the transformations into one pass over cache-sized chunks keeps the intermediate results in cache, and the rate returns to the bound for a simple copy, $B / 2$ (one read plus one write). With $B = 20$ GB/s and $n = 3$, separate passes run at about 3.3 GB/s and the fused pass at about 10 GB/s. Measured rates fall below these bounds because of NUMA, contention and software overhead, and because on x86 a store to an uncached line first reads it (read for ownership) unless the code uses non-temporal stores, as measured in [[systems/performance/microbenchmarks/bandwidth|Memory Bandwidth Benchmarks]].
+
+CPUs move data in cache lines (typically 64 B), and the access pattern largely determines effective bandwidth. The [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|Cache Line Efficiency Benchmark]] compares three patterns over a 1 GiB buffer:
+
+- `seq8`: a sequential scan that loads 8 B of each 64 B line, so 1/8 of the bytes fetched are used.
+- `seq64`: a sequential scan that consumes every line in full.
+- `rand8`: a pointer chase through the lines in random order. Each step's address depends on the previous step's load, so throughput is set by memory latency rather than bandwidth.
+
+On one core of the VM used for the measurements below, `seq64` reached 11.9 GB/s, `seq8` 1.44 GB/s (0.12 of it) and `rand8` 0.04 GB/s (median of 3 runs; the program prints two decimals). At 8 B per step the last figure is roughly 200 ns per step of the dependent chain, against about 5.4 ns per 64 B line for `seq64`.
+
+## Streaming is like sequential pagination
+
+Streaming is sequential pagination in which pages are processed in order and discarded immediately. Pagination with offsets (`?page=10`) permits any order, but a database still reads and discards every row before the offset, even when an index supplies the sort order, so the cost of a page grows with its offset. Keyset (cursor) pagination resumes from the last key seen with an index seek and gives up random access to page numbers ([Winand](https://use-the-index-luke.com/no-offset)), which makes it the closest form of pagination to streaming. Both bound memory by the page size; streaming needs no index, and reading a file in on-disk order attains `seq64`-style bandwidth.
+
+## File formats
+
+Each format defines its unit of reading differently. The memory required for streaming is that unit times the number processed concurrently, plus any buffers for decompression or parsing.
+
+**Apache Parquet** splits a file into row groups. A row group holds one column chunk per column, and each column chunk is a sequence of pages that are compressed and decoded independently. A reader fetches the projected column chunks one row group at a time. Row-group size is a writer setting: parquet-java closes a row group at 128 MB (`parquet.block.size`), pyarrow at 1,048,576 rows, and the [format documentation](https://parquet.apache.org/docs/file-format/configurations/) recommends 512 MB to 1 GB for larger sequential I/O. As a worked example, take 128 MB row groups on disk with a 3:1 compression ratio, and a query that reads 5 of 20 columns of similar size. Each row group contributes about $128 \times 5/20 = 32$ MB of compressed column chunks, which decode to about 96 MB of values, so about 128 MB of working memory per row group in flight.
+
+**CSV** is read line by line. With 200-byte rows and an 8 KB read buffer, 40 rows are in memory at once, whatever the file size. CSV has no column layout, so reading one column still tokenizes every field of every row.
+
+**Apache Arrow** IPC files (Feather V2) store record batches in Arrow's [in-memory columnar layout](https://arrow.apache.org/docs/format/Columnar.html). An uncompressed file can be memory-mapped and used without copying or decoding: a column of 1 million 64-bit integers takes 8 MB on disk and 8 MB in memory, plus a 125 KB validity bitmap if it has nulls, and pages of unselected columns are never touched. pyarrow's `write_feather` compresses with LZ4 by default when the codec is available, and a compressed column is decompressed into a new buffer on read.
+
+The figure below shows one table, 184,451 rows of file-system metadata in 11 columns (22.0 MB as CSV), read in each format with pyarrow on one core. For the selected format the panel shows the bytes that pass through `read()` (the kernel's `rchar` counter) and the bytes pyarrow allocates for the result.
+
+<IoPaths group="format" />
+
+CSV took 56.7 ms for the whole table and 31.9 ms for one column, since the parser still reads and tokenizes all 22 MB. Parquet with Snappy took 24.7 ms for the table and 2.0 ms for one column, for which it read 0.51 MB. The uncompressed Arrow file produced the table in 0.47 ms with nothing allocated, because the arrays point into the mapping; the LZ4-compressed file took 7.1 ms, most of it spent decompressing 23 MB into new buffers.
+
+## Algorithms
+
+Consider a pipeline that parses JSON, filters records, enriches them with external data, and aggregates results, with these per-record stage times:
+
+- Parse: 50 μs
+- Filter: 5 μs
+- Enrich: 200 μs
+- Aggregate: 20 μs
+
+A single worker that runs each record through all four stages before starting the next spends 275 μs per record, for $1 \div 275\ \mu s \approx 3{,}600$ records/second.
+
+**Pipeline parallelism** gives each stage its own worker. While enrich handles record $i$, parse handles record $i+1$, so the latency per record is still 275 μs but throughput rises to that of the slowest stage, $1 \div 200\ \mu s = 5{,}000$ records/second. Replicating only the bottleneck stage goes further: with four enrich workers that stage sustains 20,000 records/second, and parse at $1 \div 50\ \mu s = 20{,}000$ records/second becomes the limit.
+
+**Data parallelism** runs the complete pipeline on different chunks. Eight workers reach $8 \times 3{,}600 \approx 29{,}000$ records/second with 8 times the working set, if they do not synchronize on every update to a shared aggregate such as a global sum; per-worker partial aggregates merged at the end avoid that serialization. By [[systems/performance/amdahl-gustafson-scalability|Amdahl's law]], if 5% of the work is serial, the maximum speedup is $1 \div 0.05 = 20\times$ regardless of worker count.
+
+**Windowing** introduces time-based memory requirements. A window that buffers raw records needs $W \times T \times R$, where $W$ is the window size in seconds, $T$ is the throughput in records/second, and $R$ is the record size in bytes. A 10-second window at 5,000 records/second buffers 50,000 records, 10 MB at 200 bytes each. An aggregate that can be updated incrementally, such as a count or sum, needs constant space per window and key instead.
+
+## Linux I/O overhead
+
+A [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|system call]] switches to kernel mode, saves and later restores user registers, and runs kernel code; `read` also copies the data from the page cache to the user buffer. The fixed part depends on the CPU, the kernel and the speculative-execution mitigations enabled; on the measurement VM a `getpid` call took 67 ns (median of 9 runs of 2 million calls).
+
+The next copy of the figure streams a 1 GiB file that is already in the page cache, with a loop that sums every byte as the consumer. Each `read` row uses a different buffer size; the mmap rows map the file instead.
+
+<IoPaths group="read" />
+
+With 4 KiB buffers the loop made 262,148 system calls per GiB and ran at 6.58 GB/s. From 16 KiB to 256 KiB it ran at 7.6 to 8.0 GB/s; against the 256 KiB median, each of the 258,048 additional 4 KiB calls cost about 0.11 µs, 1.6 times a `getpid` call. With 4 and 8 MiB buffers the rate fell to about 5.1 GB/s, a drop consistent with the buffer no longer fitting in the 2 MiB per-core L2, so the copy's stores and the sum's loads go to L3. Buffers from 16 KiB to 1 MiB amortized the system calls and kept the buffer in L2.
+
+Reading 1000 blocks of 4 KiB with `read` takes 1000 system calls. [io_uring](https://man7.org/linux/man-pages/man7/io_uring.7.html) queues the requests in a ring shared with the kernel and submits them together:
+
+```c
+// Traditional read(): one system call per block
+for (int i = 0; i < 1000; i++) {
+    read(fd, buffer, 4096);
+}
+```
+
+```c
+// io_uring with liburing; ring created with io_uring_queue_init(1024, &ring, 0)
+for (int i = 0; i < 1000; i++) {
+    struct io_uring_sqe *sqe = io_uring_get_sqe(&ring);
+    io_uring_prep_read(sqe, fd, bufs[i], 4096, (__u64)i * 4096);  // memory writes only
+}
+io_uring_submit_and_wait(&ring, 1000);  // one system call submits all 1000
+// completions are then read from the shared completion ring without system calls
+```
+
+The saving grows with the rate of small requests, as in random reads of a database file, at the cost of managing the rings, completions and short reads ([io_uring_prep_read](https://man7.org/linux/man-pages/man3/io_uring_prep_read.3.html)). For a sequential scan, a larger `read` buffer amortizes the same overhead.
+
+**Memory mapping** (`mmap`) replaces the copy with [[systems/operating-systems/memory/page-faults|page faults]]: the first access to an unmapped page traps into the kernel, which finds the page in the page cache and fills in the page table entry. Fault-around maps the neighbouring cached pages in the same fault, 64 KiB by default (`fault_around_bytes` in [mm/memory.c](https://github.com/torvalds/linux/blob/v6.18/mm/memory.c)), so the 1 GiB scan took 16,387 minor faults, one per 16 pages. `MADV_SEQUENTIAL` and `MADV_RANDOM` left that count and the throughput unchanged, since they govern readahead from disk and fault-around does not consult them. The mapped scan ran at 8.44 GB/s, and at 9.44 GB/s with `MAP_POPULATE`, which maps every page before the loop starts, against 7.95 GB/s for the best `read` buffer. For a sequential scan of cached data, removing the copy and adding the faults left the two paths within 20% of each other, with overlapping ranges.
+
+## Zero-copy: following the data path
+
+A file-to-socket transfer with `read` + `write` moves the data along this path:
+
+1. DMA by the device from disk to the page cache.
+2. CPU copy from the page cache to the user buffer (`read`).
+3. CPU copy from the user buffer to the socket buffer (`write`).
+4. DMA from the socket buffer to the NIC.
+
+[sendfile](https://man7.org/linux/man-pages/man2/sendfile.2.html) and [splice](https://man7.org/linux/man-pages/man2/splice.2.html) remove steps 2 and 3. In Linux 6.18 both reach the socket through `splice_to_socket` in [fs/splice.c](https://github.com/torvalds/linux/blob/v6.18/fs/splice.c), which passes the page-cache pages with `MSG_SPLICE_PAGES`; TCP then attaches the pages to its packets instead of copying them when the device supports scatter-gather ([net/ipv4/tcp.c](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c)). With a NIC that also offloads checksums, the CPU does not touch the payload, and the rate is limited by storage, network and per-packet kernel work rather than memory bandwidth.
+
+The last copy of the figure sends the same 1 GiB file to a socket whose receiver runs on a second core, over TCP on the loopback interface and over an `AF_UNIX` socket.
+
+<IoPaths group="socket" />
+
+Over `AF_UNIX`, `sendfile` and `splice` reduced the sender's CPU time from 0.32 s per GiB with `read` + `write` to 0.08 s and 0.07 s, and raised throughput from 3.25 GB/s to 4.53 and 4.69 GB/s; the receiver's copy, 0.14 to 0.17 s per GiB, then set the rate. Over loopback TCP all four paths ran at 2.7 to 3.0 GB/s with 0.34 to 0.38 s of sender CPU time per GiB, and their ranges overlap. The two copies were a small part of the sender's cost there. Loopback hands each packet to the receive path on the CPU that sent it, so the TCP processing of both ends ran on the sender's core; how that time divides was not broken down further.
+
+## Implementations
+
+The three implementations below share one structure: a bound on the number of chunks in flight, which makes peak memory about the chunk size times that bound.
+
+### Java virtual threads
+
+Java's virtual threads are user-mode threads that the JVM multiplexes onto carrier threads. Oracle's [guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) describes them as suited to tasks that spend most of their time blocked, such as a network call, and notes that they do not run code faster than platform threads, so a CPU-bound transform gains nothing over a fixed pool with one thread per core.
+
+```java
+public class StreamProcessor {
+    private static final int BUFFER_SIZE = 8192;
+    private static final int MAX_CONCURRENT = 100;
+
+    public void processLargeFile(Path inputPath, Path outputPath) throws Exception {
+        try (var input = FileChannel.open(inputPath, StandardOpenOption.READ);
+             var output = FileChannel.open(outputPath, StandardOpenOption.WRITE,
+                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+
+            Semaphore backpressure = new Semaphore(MAX_CONCURRENT);
+            ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE);
+
+            long position = 0;
+            long fileSize = input.size();
+
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                while (position < fileSize) {
+                    backpressure.acquire();
+
+                    buffer.clear();
+                    int bytesRead = input.read(buffer, position);
+                    if (bytesRead == -1) break;
+
+                    buffer.flip();
+                    byte[] data = new byte[bytesRead];
+                    buffer.get(data);
+
+                    long writePosition = position;
+                    executor.submit(() -> {
+                        try {
+                            byte[] processed = transform(data);
+                            ByteBuffer writeBuffer = ByteBuffer.wrap(processed);
+                            output.write(writeBuffer, writePosition);
+                        } catch (Exception e) {
+                            // handle error
+                        } finally {
+                            backpressure.release();
+                        }
+                    });
+
+                    position += bytesRead;
+                }
+            } // close() waits for all submitted tasks
+        }
+    }
+
+    private byte[] transform(byte[] data) {
+        // must preserve length: output is written at the input offset
+        return data;
+    }
+}
+```
+
+The semaphore limits the chunks in flight to 100, so chunk copies occupy at most $100 \times 8$ KB = 800 KB. The direct ByteBuffer lets `FileChannel.read` fill native memory without the intermediate copy a heap buffer would need, but each chunk is then copied into a heap array so that the buffer can be reused for the next read.
+
+### JavaScript stream back-pressure
+
+[Node.js streams](https://nodejs.org/api/stream.html) control buffering with a high water mark per stream. A writable's `write()` returns `false` once its buffer reaches the high water mark; the writer should stop and resume on the `'drain'` event, which `pipeline` and `pipe` handle automatically.
+
+```javascript
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import fs from 'node:fs';
+
+async function processChunk(chunk) {
+    // async processing
+    return chunk;
+}
+
+const processor = new Transform({
+    highWaterMark: 64 * 1024,
+    transform(chunk, encoding, callback) {
+        processChunk(chunk).then((out) => callback(null, out), callback);
+    },
+});
+
+await pipeline(
+    fs.createReadStream('large.file', { highWaterMark: 64 * 1024 }),
+    processor,
+    fs.createWriteStream('output.file'),
+);
+```
+
+The read stream, both sides of the transform and the write stream each buffer up to about 64 KB, so the pipeline holds a few hundred KB regardless of file size. The high water mark is a threshold, not a hard limit. Node calls `transform` for one chunk at a time and waits for its callback before passing the next, so chunks within one Transform are processed serially. `pipeline` also propagates errors and destroys every stream on failure, which `pipe` does not.
+
+### Python asyncio with bounded concurrency
+
+Python's `asyncio` provides a bounded queue for the same pattern:
+
+```python
+import asyncio
+
+CHUNK = 64 * 1024
+
+async def transform(chunk: bytes) -> bytes:
+    return chunk.upper()  # stand-in for async work, e.g. a network call
+
+async def process_file(src: str, dst: str, max_in_flight: int = 20) -> None:
+    # Each queue entry is the task for one chunk, in input order. The bounded
+    # queue suspends the reader once max_in_flight chunks are pending.
+    queue: asyncio.Queue = asyncio.Queue(maxsize=max_in_flight)
+
+    async def reader():
+        with open(src, 'rb') as f:
+            while chunk := await asyncio.to_thread(f.read, CHUNK):
+                await queue.put(asyncio.create_task(transform(chunk)))
+        await queue.put(None)
+
+    async def writer():
+        with open(dst, 'wb') as f:
+            while (task := await queue.get()) is not None:
+                await asyncio.to_thread(f.write, await task)
+
+    await asyncio.gather(reader(), writer())
+
+asyncio.run(process_file('input.dat', 'output.dat'))
+```
+
+The writer awaits the transforms in input order, so output order matches input order. The queue, the chunk the reader is waiting to enqueue and the chunk being written bound the chunks in flight at 22, about 1.4 MB, and at most 22 transforms run at once. This concurrency helps only when `transform` awaits I/O; pure-Python CPU work gains nothing from threads under the GIL of the default CPython build and belongs in a process pool.
+
+> [!note]- How this was measured
+> - **Machine**: a 4-vCPU KVM guest on an Intel Xeon (family 6, model 173, Granite Rapids) at 2.3 GHz with 48 KiB L1D and 2 MiB L2 per core and a 504 MiB shared L3, 15 GB of RAM, ext4, Linux 6.18.44, gcc 13.3 (`-O3 -march=native`), CPython 3.13.18 and pyarrow 26.0.1. Timed runs held a lock that excluded other benchmarks and ran on cores 2 and 3; other jobs ran on cores 0 and 1, which accounts for part of the spread.
+> - **I/O paths**: [`iopath.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/streaming-experiments/iopath.c) streams a 1 GiB file of random bytes from the page cache; [`run_iopath.sh`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/streaming-experiments/run_iopath.sh) runs every variant once per round for 9 rounds. Each time covers open to close, and for the sockets the receiver's exit, so it includes the last byte's receipt. The reading process runs on core 2; the socket receiver runs on core 3 and reads into a 256 KiB buffer. CPU times come from `getrusage` for the sender and `wait4` for the receiver.
+> - **Counters**: every system call in the timed region passes through a counting macro; [`check_syscalls.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/streaming-experiments/check_syscalls.py) compared the counts with `strace` on a 64 MiB file. Page faults are `ru_minflt`.
+> - **Formats**: [`formats.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/streaming-experiments/formats.py) collects `lstat` metadata for every entry under `/usr`, `/opt`, `/var` and `/etc` (184,451 rows, 11 columns, 23.4 MB in Arrow) and writes CSV, Parquet (Snappy and uncompressed, one row group) and Arrow IPC (uncompressed and LZ4). Each scan uses `use_threads=False` and sums the `size` column; 5 processes run 3 rounds each after a warm-up scan. `read()` calls and bytes come from `/proc/self/io` (`syscr`, `rchar`), allocations from `pyarrow.total_allocated_bytes()`, as medians because buffers of one scan are sometimes freed during the next.
+> - **Cache lines**: the benchmark's own `benchmark.c`, built with gcc `-O3 -march=native`, 3 runs on core 2.
+> - **Raw data**: [`streaming-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/performance/streaming-experiments) holds the JSON lines of every run, [`analyze.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/streaming-experiments/analyze.py), which writes `streaming-summary.json` and the figure's data, and the cache-line output. `quartz-site/plugins/mdx/test/io-paths.test.mjs` recomputes every number the figure shows from the raw lines.
+
+> [!note]- Potentially interesting ideas
+> - pyarrow 26.0.1's `feather.read_table(columns=["size"])` on the mapped uncompressed file raised Arrow's allocated bytes by 23.3 MB, the size of the whole file, for one 1.5 MB column, while reading every column allocated nothing. Whether that memory is written, as a copy of the record-batch body, or only reserved was not determined.
+> - Over loopback TCP the receiver used 0.17 s per GiB after `sendfile` and 0.12 s after `read` + `write`. A possible cause is that it copies from page-cache pages in one case and from socket buffers the sender had just written, possibly still in the shared L3, in the other; this was not tested.
+
+## Related notes
+
+- [[systems/performance/latency-throughput-and-utilization|latency, throughput, and utilization]]
+- [[systems/performance/amdahl-gustafson-scalability|Amdahl, Gustafson, and Scalability Limits]]
+- [[systems/performance/microbenchmarks/bandwidth|Memory Bandwidth Benchmarks]]
+- [[systems/databases/derived-data/ch10-batch-processing|Batch Processing Systems and MapReduce Fundamentals]]
+- [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|Cache Line Efficiency Benchmark]]
+- [[systems/operating-systems/memory/page-faults|How the Operating System Handles Page Faults]]
+- [[systems/operating-systems/storage-and-file-systems/file-systems|File Systems]]
+- [[systems/networks/sockets|Socket Reference]]
