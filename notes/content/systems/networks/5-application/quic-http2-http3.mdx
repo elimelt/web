@@ -1,0 +1,133 @@
+---
+title: QUIC, HTTP/2, and HTTP/3
+category: Networks
+tags:
+  - quic
+  - http2
+  - http3
+  - transport protocols
+  - head-of-line blocking
+  - loss recovery
+  - web performance
+date: 2026-08-01
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: HTTP/2 multiplexing over TCP, QUIC's transport design and HTTP/3's mapping onto it, organized around head-of-line blocking; with a simulation of one lost packet under TCP and QUIC loss detection, and measurements of HTTP/2 and HTTP/1.1 over Linux TCP with an injected loss.
+sources:
+  - title: RFC 9000, QUIC - A UDP-Based Multiplexed and Secure Transport
+    url: https://www.rfc-editor.org/rfc/rfc9000
+    type: spec
+  - title: RFC 9002, QUIC Loss Detection and Congestion Control
+    url: https://www.rfc-editor.org/rfc/rfc9002
+    type: spec
+  - title: RFC 9114, HTTP/3
+    url: https://www.rfc-editor.org/rfc/rfc9114
+    type: spec
+  - title: RFC 9113, HTTP/2
+    url: https://www.rfc-editor.org/rfc/rfc9113
+    type: spec
+  - title: RFC 9218, Extensible Prioritization Scheme for HTTP
+    url: https://www.rfc-editor.org/rfc/rfc9218
+    type: spec
+  - title: RFC 5681, TCP Congestion Control
+    url: https://www.rfc-editor.org/rfc/rfc5681
+    type: spec
+  - title: Langley et al. (2017), The QUIC Transport Protocol - Design and Internet-Scale Deployment
+    url: https://dl.acm.org/doi/10.1145/3098822.3098842
+    type: paper
+  - title: Loss experiment harness and results (HTTP/2 and HTTP/1.1 over Linux TCP)
+    url: quic-http2-http3-experiments/
+    type: dataset
+---
+
+HTTP/2, QUIC and HTTP/3 are the successors to HTTP/1.1 in the web's protocol stack. HTTP/2 multiplexes concurrent requests as streams over one TCP connection. QUIC is a connection-oriented, encrypted, multiplexed transport over UDP, and HTTP/3 maps HTTP onto QUIC streams. [[systems/networks/5-application/HTTP|HTTP]] and [[systems/networks/4-transport/TCP|TCP]] describe the protocols they extend or replace.
+
+Their design is organized around one recurring problem, head-of-line (HOL) blocking, in which a lost or delayed unit of data delays delivery of the data queued behind it. HTTP/2 removed HOL blocking at the application layer, which exposed it one layer down in TCP, and QUIC removed it by redesigning the transport. The three stacks are layered as follows.
+
+```text
+HTTP/1.1        HTTP/2          HTTP/3
+   |               |               |
+  TLS             TLS            QUIC   (streams, loss recovery,
+   |               |               |     TLS 1.3 built in)
+  TCP             TCP             UDP
+```
+
+## What HTTP/1.1 costs
+
+HTTP/1.1 processes one request at a time per connection, and a response must complete before the next request is served. Pipelining is specified in the RFC but was never reliably deployed, because broken intermediaries and HOL issues led browsers to disable it. Browsers compensate by opening several TCP connections per origin ([Chromium's limit is 6](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc)), which multiplies handshake and slow-start costs and still serializes requests within each connection. Every new connection incurs a setup latency of 1 RTT for the TCP handshake plus 2 RTT for TLS 1.2 (1 RTT with TLS 1.3) before the first byte of the request is sent. On a 100 ms path that is 200 to 300 ms of protocol overhead per connection before any content is transferred. The load time of a page composed of many small objects is dominated by these fixed costs, as the [[systems/networks/5-application/HTTP#Page load time|page-load-time section]] of the HTTP note argues.
+
+## HTTP/2: multiplexing above TCP
+
+HTTP/2 ([RFC 7540](https://www.rfc-editor.org/rfc/rfc7540), revised as [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113)) replaced the textual protocol with binary framing and made one TCP connection carry many concurrent **streams**, each an independent request/response. Frames from different streams interleave on the connection (RFC 9113 §5), and HPACK compresses headers statefully across requests. The original design also had a stream-priority tree and server push. RFC 9113 deprecates the priority tree (§5.3.2), and [Chrome disabled server push](https://developer.chrome.com/blog/removing-push) in 2022 because its hit rates did not justify its complexity. Its replacement, [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218), gives each response an urgency and an incremental flag. Responses default to urgency 3 and non-incremental, and a server sends non-incremental responses of equal urgency one after another in stream order, interleaving only those marked incremental (§10). One connection per origin replaces six, so a page load incurs one handshake and one slow-start ramp and maintains one congestion-control state.
+
+HTTP/2 eliminates application-layer HOL blocking, since a slow response no longer blocks the connection and frames of other streams continue to flow between its frames. The remedy does not extend below the TCP boundary; RFC 9113 states in its introduction that "TCP head-of-line blocking is not addressed by this protocol." **TCP delivers a single ordered byte stream**, so a single lost segment stalls delivery of *all* data behind it, including frames of streams whose own packets all arrived, until the retransmission arrives. HTTP/1.1 over six connections confines a loss to the connection that carried it. HTTP/2 inherits two further limits from TCP. The handshake latency remains (TCP, then TLS, sequentially), and a connection is identified by its 4-tuple, so a change of network, such as from WiFi to cellular, terminates every connection.
+
+## QUIC: rebuilding the transport on UDP
+
+[QUIC (RFC 9000)](https://www.rfc-editor.org/rfc/rfc9000) is a connection-oriented, encrypted, multiplexed transport that runs over UDP. UDP serves as the means of deployment. Middleboxes drop or mangle unknown IP protocols, so a new transport must be carried inside an existing one, and user-space implementation lets endpoints ship protocol changes at the pace of application updates rather than OS kernel releases. [Langley et al.](https://dl.acm.org/doi/10.1145/3098822.3098842) name both, protocol entrenchment in middleboxes and implementation entrenchment in kernels, as the design drivers. The design addresses each TCP limitation directly.
+
+- **Streams are transport objects** (RFC 9000 §2). A QUIC connection carries many streams, each with its own flow control and its own ordering; "QUIC does not provide any means of ensuring ordering between bytes on different streams" (§2.2). Loss recovery is per-packet and delivery is per-stream, so a lost packet stalls only the streams that had data in that packet. Congestion control remains per-connection, so a loss still lowers the sending rate of every stream; only the delivery stall is confined.
+- **One combined handshake** (§7). The transport and TLS 1.3 handshakes are combined, so a new connection completes in 1 RTT, and a resumed connection can send application data in its first flight (0-RTT). 0-RTT data has no replay protection, so each application protocol must define what it may carry ([RFC 9001 §5.6](https://www.rfc-editor.org/rfc/rfc9001#section-5.6)). For HTTP, [RFC 8470 §4](https://www.rfc-editor.org/rfc/rfc8470#section-4) lets clients send only safe methods such as GET in early data, and a server can refuse a request with `425 Too Early`.
+- **Connection IDs in place of 4-tuples** (§5.1). A connection is named by IDs chosen by each endpoint, so it survives NAT rebinding and network migration (§9). A phone that moves from WiFi to LTE can keep its QUIC connections, whereas every TCP connection would reset. Only the client migrates, and a server that cannot route a moved connection, for example behind a load balancer keyed on the 4-tuple, disables migration with the `disable_active_migration` transport parameter.
+- **Loss recovery without ambiguity.** Packet numbers increase strictly and are never reused; a retransmission carries the lost data in a *new* packet ([RFC 9002 §4.2](https://www.rfc-editor.org/rfc/rfc9002#section-4.2)). An ACK therefore identifies exactly which transmission arrived, which removes TCP's retransmission ambiguity in RTT measurement. ACK frames carry many ranges where TCP's SACK carries three, and report the receiver's ACK delay explicitly (§4.5, §4.6). A packet is declared lost once a packet three numbers later is acknowledged, or once a later packet is acknowledged and the packet was sent 9/8 of an RTT ago ([§6.1](https://www.rfc-editor.org/rfc/rfc9002#section-6.1)); a probe timeout replaces TCP's retransmission timer and tail-loss probe (§4.7, §6.2).
+- **Encryption covers the transport headers.** Payloads, ACK frames included, are encrypted, and header protection hides the packet number and several flag bits ([RFC 9001 §5.4](https://www.rfc-editor.org/rfc/rfc9001#section-5.4)); connection IDs and a few fixed bits stay visible. This serves privacy and also prevents ossification, since middleboxes cannot come to depend on fields they cannot read. Initial packets are the exception: their keys derive from a published salt and the connection ID (§5.2), so they are obfuscated rather than confidential.
+
+## HTTP/3: HTTP on QUIC
+
+[HTTP/3 (RFC 9114)](https://www.rfc-editor.org/rfc/rfc9114) changes how HTTP is mapped onto the transport and leaves its semantics as they were. Methods, status codes, and header fields are unchanged, and the specification is largely about which QUIC stream carries what. Each request/response pair is carried on its own client-initiated bidirectional QUIC stream (§4.1). Request concurrency is delegated to the transport, and unlike HTTP/2, HTTP/3 has no stream layer of its own.
+
+Header compression changes because of HOL blocking. HPACK assumes a total order of header blocks across all streams to keep both dynamic tables in sync, which QUIC's independent streams cannot guarantee. **QPACK** ([RFC 9204](https://www.rfc-editor.org/rfc/rfc9204)) sends dynamic-table insertions on a dedicated unidirectional encoder stream, and the decoder acknowledges them on its own decoder stream (§4.2). A header block that references an unacknowledged entry blocks its stream until the insertion arrives, so the decoder caps how many streams may block (`SETTINGS_QPACK_BLOCKED_STREAMS`, default 0). At the default the encoder references only acknowledged entries and sends literals otherwise, giving up some compression to keep streams independent (§2.1.2).
+
+Prioritization in both versions now uses the RFC 9218 scheme in place of HTTP/2's deprecated tree. Discovery is via the `Alt-Svc` header (§3.1.1) or DNS HTTPS records ([RFC 9460](https://www.rfc-editor.org/rfc/rfc9460)), since a client has no other means of learning that an origin accepts QUIC over UDP.
+
+## One lost packet
+
+TCP and QUIC detect a single loss in about the same time. TCP retransmits on the third duplicate ACK ([RFC 5681 §3.2](https://www.rfc-editor.org/rfc/rfc5681#section-3.2)), which a receiver sends for each segment that arrives above the hole (§4.2). QUIC's packet threshold is also three, and its time threshold of 9/8 of the RTT fires first when the three packets after the lost one take longer to send than about an eighth of the RTT. In both, the data behind the hole waits about one RTT plus the detection delay; see [[systems/networks/4-transport/TCP#Two ways to detect loss|TCP's loss detection]] for the timer-based path. The transports differ in which data waits. Under TCP it is every byte sent after the lost one, on every stream. Under QUIC it is only the later data of the streams that had frames in the lost packet.
+
+<HolLoss />
+
+With responses sent one at a time (the RFC 9218 default), TCP holds only the response in progress and the ones that start before the retransmission arrives. Interleaved responses spread every stream across the window, so one loss holds all of them. The sending rate falls in both transports, since each halves its congestion window on the loss ([RFC 9002 §7.3.2](https://www.rfc-editor.org/rfc/rfc9002#section-7.3.2)); the simulation leaves congestion control out.
+
+### Measured: HTTP/2 and HTTP/1.1 over Linux TCP
+
+A Node.js server sent six 128 KiB responses to a Node.js client across an emulated 20 Mbit/s link with a 50 ms round trip, once as six streams of one HTTP/2 connection and once over six HTTP/1.1 connections, and the link dropped one chosen data packet. A capture of every packet that reached the client, set against the times the client application received each response's bytes, gives how long arrived data waited in the client's receive queue. The same arrival times, released per response in order instead of per connection, give the waits that QUIC's per-stream ordering would have produced for those packets; this replay keeps TCP's retransmission timing and is a computation, not a QUIC measurement. A response counts as held when some of its data waited more than 10 ms; in runs without loss no response waited more than 6.1 ms.
+
+| Configuration | Responses held | Longest wait | Held, per-stream order |
+| --- | --- | --- | --- |
+| HTTP/2, one at a time | 2 of 6 | 66.9 ms | 1 of 6 |
+| HTTP/2, interleaved | 6 of 6 | 67.0 ms | 1 of 6 |
+| HTTP/1.1, 6 connections | 1 of 6 | 70.2 ms | 1 of 6 |
+
+Each row is the median of 20 runs with one loss. The held counts were the same in every run but one, an HTTP/1.1 run in which a second response waited 29 ms with nothing missing ahead of it on its connection, a delay in the client process rather than in TCP.
+
+The counts follow the simulation. Sent one at a time, the loss held the response that lost the packet and the one that started behind it; interleaved, it held all six; on separate connections it held one. Per-stream ordering left only the response that lost the packet waiting, and that response waited as long as under TCP's ordering (66.7 ms against 66.9 ms), so the gain is in the other responses, not the damaged one. The wait is one effective round trip, longer than the 50 ms path because the receive window let more data be in flight than the link's bandwidth-delay product and the excess queued at the link. At a 20 ms path HTTP/2's longest wait was the same 67.0 ms for that reason, and at a 100 ms path, where the window no longer filled a queue, it was 102.3 ms (10 runs each). The held counts were the same at both.
+
+> [!note]- How this was measured
+> Two Linux network namespaces were joined by TUN devices, and a small C program ([`linkem.c`](quic-http2-http3-experiments/linkem.c)) carried packets between them at 20 Mbit/s with 25 ms of one-way delay and a 2 MiB drop-tail queue, because the kernel has no `sch_netem`. Armed before each lossy run, it dropped the 200th server-to-client data packet of the HTTP/2 connection or the 500th of the six HTTP/1.1 connections, whose combined window grows faster, so the loss fell 249 ms and 277 ms after the requests; it wrote every server-to-client packet to a pcap as it left the emulated wire. Both namespaces used Reno with SACK and RACK enabled, `tcp_no_metrics_save=1`, and a client `tcp_rmem` maximum of 256 KiB. The server ([`server.mjs`](quic-http2-http3-experiments/server.mjs)) is Node's `http` and `http2` modules; the client ([`client.mjs`](quic-http2-http3-experiments/client.mjs)) opens its connections before the clock starts, requests the interleaved order with the RFC 9218 header `priority: u=3, i`, and logs every chunk it reads. [`analyze.py`](quic-http2-http3-experiments/analyze.py) reassembles each connection from the capture, maps HTTP/2 bytes to streams by parsing frames, and compares arrival and delivery per byte; releasing bytes by TCP's rule reproduced the measured waits within 6.7 ms in every run except the one above. Across the 20 lossy runs at 50 ms the longest wait ranged over 66.9 to 67.2 ms (HTTP/2, one at a time), 66.9 to 68.6 ms (interleaved) and 67.3 to 74.9 ms (HTTP/1.1). Clean and lossy runs of each configuration alternated, 20 pairs at 50 ms and 10 at 20 and 100 ms. Machine: 4 vCPU Intel Xeon VM at 2.30 GHz, 15 GB RAM, Linux 6.18.44, Node 22.23.5, Python 3.13.18 with NumPy 2.5.5. Commands, per-run results and the summary are in [`quic-http2-http3-experiments/`](quic-http2-http3-experiments/).
+
+## Measured impact
+
+Google's deployment paper ([Langley et al. 2017](https://dl.acm.org/doi/10.1145/3098822.3098842)) reports the largest published QUIC dataset. At publication, QUIC carried over 30% of Google's egress traffic, an estimated 7% of all Internet traffic. Mean search latency fell 8.0% for desktop and 3.6% for mobile users, and YouTube rebuffer rates fell 18.0% for desktop and 15.3% for mobile.
+
+The gains are concentrated where the protocol arguments predict, on slow and lossy paths. Desktop search latency improved 1.5% at the median and 16.7% at the 99th percentile. By country, India saw a 13.2% desktop improvement against 1.3% in South Korea, which had the lowest RTT and loss in the study. The paper attributes most of the search gain to the shorter handshake (about 88% of desktop connections completed in 0-RTT), with loss recovery likely contributing at high RTT. On fast, low-loss networks QUIC showed little gain and occasionally a regression: mobile latency at the 1st and 5th percentiles was slightly worse, which the authors attribute to the cost of running the protocol in user space. QUIC's benefit lies in the tail of the latency distribution and on poor networks rather than on the fast path, the same statistical pattern as in [[systems/performance/tail-latency-percentiles|Tail Latency and Percentiles]].
+
+## Related notes
+
+- [[systems/networks/5-application/HTTP|HTTP]]
+- [[systems/networks/4-transport/TCP|TCP]]
+- [[systems/networks/4-transport/UDP|UDP]]
+- [[systems/networks/4-transport/flow-control|Flow control]]
+- [[systems/networks/5-application/CDNs|CDNs]]
+- [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]]
+
+## Sources
+
+- [RFC 9000, QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000); [RFC 9001, Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001); [RFC 9002, QUIC Loss Detection and Congestion Control](https://www.rfc-editor.org/rfc/rfc9002)
+- [RFC 9114, HTTP/3](https://www.rfc-editor.org/rfc/rfc9114); [RFC 9204, QPACK](https://www.rfc-editor.org/rfc/rfc9204); [RFC 9218, Extensible Prioritization Scheme for HTTP](https://www.rfc-editor.org/rfc/rfc9218)
+- [RFC 9113, HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), which obsoletes [RFC 7540](https://www.rfc-editor.org/rfc/rfc7540); [RFC 8470, Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470)
+- [RFC 5681, TCP Congestion Control](https://www.rfc-editor.org/rfc/rfc5681); [RFC 8985, The RACK-TLP Loss Detection Algorithm for TCP](https://www.rfc-editor.org/rfc/rfc8985)
+- [Langley et al. (2017), The QUIC Transport Protocol: Design and Internet-Scale Deployment, SIGCOMM](https://dl.acm.org/doi/10.1145/3098822.3098842)
+- Harness and results: [`quic-http2-http3-experiments/`](quic-http2-http3-experiments/)
