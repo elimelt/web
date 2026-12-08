@@ -8,12 +8,12 @@ import { N, presetKey, run } from "./model";
 import { aria, chart, defs, legend, seedOf, stats } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.ss");
+  const figure = root.querySelector<HTMLElement>("figure.shs");
   if (!figure) return () => {};
   const { part, button } = lookup(figure);
   const select = figure.querySelector<HTMLSelectElement>('select[name="preset"]');
   if (!select) return () => {};
-  const clip = instancePrefix("ss-clip");
+  const clip = instancePrefix("shs-clip");
   let key = presetKey(select.value || figure.dataset.preset);
   let seed = seedOf(figure.dataset.seed);
   let r = run(key, seed);

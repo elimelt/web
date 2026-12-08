@@ -38,10 +38,10 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
   const yMid = p.top + CHART_TOP + CHART_H / 2;
   const y = (e: number) => yMid - (e / YMAX) * (CHART_H / 2);
   const out: string[] = [];
-  out.push(`<text class="ss-title" x="0" y="${p.top + 9}">${p.title}</text>`);
+  out.push(`<text class="shs-title" x="0" y="${p.top + 9}">${p.title}</text>`);
   // Strip: who ran in each quantum so far.
   const sy = p.top + 13;
-  out.push(`<rect class="ss-track" x="${X0}" y="${sy}" width="${X1 - X0}" height="${STRIP_H}"/>`);
+  out.push(`<rect class="shs-track" x="${X0}" y="${sy}" width="${X1 - X0}" height="${STRIP_H}"/>`);
   const w = (X1 - X0) / N;
   for (let q = 0; q < k; q++) {
     out.push(`<rect x="${f1(x(q))}" y="${sy}" width="${(w + 0.05).toFixed(2)}" height="${STRIP_H}" style="fill:${color(t.seq[q])}"/>`);
@@ -49,8 +49,8 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
   // Axes and grid.
   for (const e of [YMAX, YMAX / 2, 0, -YMAX / 2, -YMAX]) {
     const yy = f1(y(e));
-    out.push(`<line class="${e === 0 ? "ss-zero" : "ss-grid"}" x1="${X0}" x2="${X1}" y1="${yy}" y2="${yy}"/>`);
-    if (e % YMAX === 0) out.push(`<text class="ss-tick" x="${X0 - 3}" y="${f1(y(e) + 3)}" text-anchor="end">${e > 0 ? "+" : ""}${num(e, 0)}</text>`);
+    out.push(`<line class="${e === 0 ? "shs-zero" : "shs-grid"}" x1="${X0}" x2="${X1}" y1="${yy}" y2="${yy}"/>`);
+    if (e % YMAX === 0) out.push(`<text class="shs-tick" x="${X0 - 3}" y="${f1(y(e) + 3)}" text-anchor="end">${e > 0 ? "+" : ""}${num(e, 0)}</text>`);
   }
   // Lottery: task A's +-2 sigma band, the binomial spread of its error.
   if (p.name === "lottery") {
@@ -62,7 +62,7 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
       up.push(`${f1(x(q))},${f1(y(s))}`);
       dn.unshift(`${f1(x(q))},${f1(y(-s))}`);
     }
-    out.push(`<polygon class="ss-band" points="${up.concat(dn).join(" ")}"/>`);
+    out.push(`<polygon class="shs-band" points="${up.concat(dn).join(" ")}"/>`);
   }
   // Error lines, one per task, up to quantum k, clipped to the chart.
   // With many tasks, A is drawn heavier and the others lighter so A stands out.
@@ -70,7 +70,7 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
   const lines = r.weights.map((_, i) => {
     const pts: string[] = [];
     for (let q = 0; q <= k; q++) pts.push(`${f1(x(q))},${f1(y(t.err[q][i]))}`);
-    const cls = many ? (i === 0 ? "ss-err ss-err-lead" : "ss-err ss-err-minor") : "ss-err";
+    const cls = many ? (i === 0 ? "shs-err shs-err-lead" : "shs-err shs-err-minor") : "shs-err";
     return `<polyline class="${cls}" points="${pts.join(" ")}" style="stroke:${color(i)}"/>`;
   });
   out.push(`<g clip-path="url(#${clip}-${p.name})">${lines.reverse().join("")}</g>`);
@@ -81,12 +81,12 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
 export function chart(r: Run, k: number, clip: string): string {
   const parts = [panel(r, r.lottery, PANELS[0], k, clip), panel(r, r.stride, PANELS[1], k, clip)];
   const base = PANELS[1].top + CHART_TOP + CHART_H;
-  parts.push(`<line class="ss-axis" x1="${X0}" x2="${X1}" y1="${base}" y2="${base}"/>`);
+  parts.push(`<line class="shs-axis" x1="${X0}" x2="${X1}" y1="${base}" y2="${base}"/>`);
   for (const q of [0, 50, 100, 150, 200]) {
-    parts.push(`<line class="ss-axis" x1="${f1(x(q))}" x2="${f1(x(q))}" y1="${base}" y2="${base + 4}"/><text class="ss-tick" x="${f1(x(q))}" y="${base + 15}" text-anchor="${q === 0 ? "start" : q === N ? "end" : "middle"}">${q}</text>`);
+    parts.push(`<line class="shs-axis" x1="${f1(x(q))}" x2="${f1(x(q))}" y1="${base}" y2="${base + 4}"/><text class="shs-tick" x="${f1(x(q))}" y="${base + 15}" text-anchor="${q === 0 ? "start" : q === N ? "end" : "middle"}">${q}</text>`);
   }
-  parts.push(`<text class="ss-tick" x="${(X0 + X1) / 2}" y="${base + 28}" text-anchor="middle">quantum</text>`);
-  if (k > 0 && k < N) parts.push(`<line class="ss-now" x1="${f1(x(k))}" x2="${f1(x(k))}" y1="${PANELS[0].top + 13}" y2="${base}"/>`);
+  parts.push(`<text class="shs-tick" x="${(X0 + X1) / 2}" y="${base + 28}" text-anchor="middle">quantum</text>`);
+  if (k > 0 && k < N) parts.push(`<line class="shs-now" x1="${f1(x(k))}" x2="${f1(x(k))}" y1="${PANELS[0].top + 13}" y2="${base}"/>`);
   return parts.join("");
 }
 
@@ -96,8 +96,8 @@ export function defs(clip: string): string {
 
 /** Chips naming each task and its tickets, and the band. */
 export function legend(r: Run): string {
-  const chips = r.weights.map((w, i) => `<span class="ss-chip"><span class="ss-sw" style="background:${color(i)}"></span><span>${NAMES[i]}: ${w}</span></span>`);
-  chips.push(`<span class="ss-chip"><span class="ss-sw ss-sw-band"></span><span>A ±2σ, lottery</span></span>`);
+  const chips = r.weights.map((w, i) => `<span class="shs-chip"><span class="shs-sw" style="background:${color(i)}"></span><span>${NAMES[i]}: ${w}</span></span>`);
+  chips.push(`<span class="shs-chip"><span class="shs-sw shs-sw-band"></span><span>A ±2σ, lottery</span></span>`);
   return chips.join("");
 }
 
@@ -121,18 +121,18 @@ export function render(props: Props = {}): string {
   const seed = seedOf(props.seed);
   const r = run(key, seed);
   const caption = typeof props.caption === "string" ? props.caption : "";
-  const clip = "ss-clip";
+  const clip = "shs-clip";
   const options = Object.entries(PRESETS)
     .map(([k, p]) => `<option value="${k}"${k === key ? " selected" : ""}>${esc(p.label)}</option>`)
     .join("");
-  return `<figure class="ss" data-preset="${key}" data-seed="${seed}">
-<div class="ss-controls">
-<label class="ss-select"><span>Tickets</span><select name="preset" disabled>${options}</select></label>
-<span class="ss-buttons"><button type="button" name="reset" disabled>Reset</button><button type="button" name="step" disabled>Step</button><button type="button" name="play" class="ss-play" disabled>Play</button><button type="button" name="draw" disabled>New draw</button></span>
+  return `<figure class="shs" data-preset="${key}" data-seed="${seed}">
+<div class="shs-controls">
+<label class="shs-select"><span>Tickets</span><select name="preset" disabled>${options}</select></label>
+<span class="shs-buttons"><button type="button" name="reset" disabled>Reset</button><button type="button" name="step" disabled>Step</button><button type="button" name="play" class="shs-play" disabled>Play</button><button type="button" name="draw" disabled>New draw</button></span>
 </div>
-<div class="ss-legend" data-part="legend">${legend(r)}</div>
-<svg class="ss-chart" viewBox="0 0 440 254" role="img" aria-label="${esc(aria(r, N))}" data-part="chart"><defs data-part="defs">${defs(clip)}</defs><g data-part="plot">${chart(r, N, clip)}</g></svg>
-<div class="ss-stats" data-part="stats" aria-live="polite">${stats(r, N)}</div>
+<div class="shs-legend" data-part="legend">${legend(r)}</div>
+<svg class="shs-chart" viewBox="0 0 440 254" role="img" aria-label="${esc(aria(r, N))}" data-part="chart"><defs data-part="defs">${defs(clip)}</defs><g data-part="plot">${chart(r, N, clip)}</g></svg>
+<div class="shs-stats" data-part="stats" aria-live="polite">${stats(r, N)}</div>
 ${caption ? `<figcaption>${esc(caption)}</figcaption>` : ""}
 </figure>`;
 }

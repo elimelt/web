@@ -108,7 +108,7 @@ test("render shows every preset with finite numbers and disabled controls", () =
   for (const key of Object.keys(m.PRESETS)) {
     const html = r.render({ preset: key, caption: "c" });
     assert.ok(!/NaN|undefined|Infinity/.test(html), key);
-    assert.match(html, /<figure class="ss"/);
+    assert.match(html, /<figure class="shs"/);
     assert.equal((html.match(/<option /g) || []).length, Object.keys(m.PRESETS).length);
     assert.ok((html.match(/disabled/g) || []).length >= 5);
     assert.match(html, /<figcaption>c<\/figcaption>/);
@@ -116,9 +116,9 @@ test("render shows every preset with finite numbers and disabled controls", () =
   assert.match(r.render({ preset: "nope" }), /data-preset="3-2-1"/);
   // Six tasks: A drawn heavier, the five light tasks lighter; three tasks: plain lines.
   const six = r.chart(m.run("5-1", 1), m.N, "x");
-  assert.equal((six.match(/ss-err-lead/g) || []).length, 2);
-  assert.equal((six.match(/ss-err-minor/g) || []).length, 10);
-  assert.ok(!/ss-err-(lead|minor)/.test(r.chart(m.run("3-2-1", 1), m.N, "x")));
+  assert.equal((six.match(/shs-err-lead/g) || []).length, 2);
+  assert.equal((six.match(/shs-err-minor/g) || []).length, 10);
+  assert.ok(!/shs-err-(lead|minor)/.test(r.chart(m.run("3-2-1", 1), m.N, "x")));
   const run = m.run("3-2-1", 1);
   for (const k of [0, 1, 57, m.N]) {
     const s = r.stats(run, k);
