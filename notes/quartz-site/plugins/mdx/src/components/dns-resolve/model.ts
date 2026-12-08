@@ -258,6 +258,8 @@ export interface Frame {
   cache: Entry[];
   /** Queries sent by this lookup up to this frame, as the zones they went to, in order. */
   lookupQueries: string[];
+  /** Keys of the cache entries this lookup has used up to this frame, in order. */
+  lookupHits: string[];
   queries: number;
   nxdomain: number;
 }
@@ -277,12 +279,13 @@ export function simulate(scenario: Scenario, mode: Mode): Run {
   let nxdomain = 0;
   const live = (t: number): Entry[] =>
     [...cache.values()].filter((e) => t < e.expires).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  frames.push({ lookup: -1, t: 0, tryName: "", event: null, nextTry: false, result: undefined, cache: [], lookupQueries: [], queries: 0, nxdomain: 0 });
+  frames.push({ lookup: -1, t: 0, tryName: "", event: null, nextTry: false, result: undefined, cache: [], lookupQueries: [], lookupHits: [], queries: 0, nxdomain: 0 });
 
   scenario.lookups.forEach((lk, li) => {
     const t = lk.t;
     for (const [k, e] of cache) if (t >= e.expires) cache.delete(k);
     const lookupQueries: string[] = [];
+    const lookupHits: string[] = [];
     const tries = candidates(lk.name, scenario.search, scenario.ndots);
     let result: { name: string; address: string } | null = null;
     tries.forEach((tryName, ti) => {
@@ -304,6 +307,7 @@ export function simulate(scenario: Scenario, mode: Mode): Run {
           result: undefined,
           cache: live(t),
           lookupQueries: [...lookupQueries],
+          lookupHits: [...lookupHits],
           queries,
           nxdomain,
         });
@@ -313,6 +317,7 @@ export function simulate(scenario: Scenario, mode: Mode): Run {
       for (let guard = 0; guard < 16 && !outcome; guard++) {
         const hit = get(`neg ${name}`) ?? get(`A ${name}`) ?? get(`CNAME ${name}`);
         if (hit) {
+          lookupHits.push(hit.key);
           emit({ kind: "hit", name, entry: hit });
           if (hit.kind === "neg") outcome = hit.value as "nxdomain" | "nodata";
           else if (hit.kind === "A") {
@@ -360,6 +365,13 @@ export function simulate(scenario: Scenario, mode: Mode): Run {
     frames[frames.length - 1].result = result;
   });
   return { scenario, mode, frames, queries, nxdomain };
+}
+
+/** Index of the first frame of lookup `li` (0 for li < 0). */
+export function lookupStart(run: Run, li: number): number {
+  if (li < 0) return 0;
+  const k = run.frames.findIndex((f) => f.lookup === li);
+  return k < 0 ? 0 : k;
 }
 
 /** Index of the last frame of lookup `li` (0 for li < 0). */

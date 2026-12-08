@@ -126,11 +126,33 @@ test("query numbers fit inside their box and labels fit at both widths", () => {
           for (const z of f.lookupQueries) per[z] = (per[z] ?? 0) + 1;
           for (const [z, c] of Object.entries(per)) {
             const n = nodes.get(z);
-            const leftmost = n.cx + n.w / 2 - r.CHIP_R - 3 - (c - 1) * (2 * r.CHIP_R + 3) - r.CHIP_R;
-            assert.ok(leftmost >= n.cx - n.w / 2 + 2, `${k} ${mode} ${z} ${c} chips at ${width}`);
+            const rightmost = r.chipX(n, c - 1) + r.CHIP_R;
+            assert.ok(r.chipX(n, 0) - r.CHIP_R >= n.cx - n.w / 2 + 2, `${k} ${mode} ${z} first chip at ${width}`);
+            assert.ok(rightmost <= n.cx + n.w / 2 - 2, `${k} ${mode} ${z} ${c} chips at ${width}`);
           }
         }
   }
+});
+
+test("query numbers on one server read in ascending order, left to right", () => {
+  const run = m.simulate(m.SCENARIOS.negative, "full");
+  const f = run.frames[m.lookupEnd(run, 2)];
+  const svg = r.chart(f, r.W);
+  const chips = [...svg.matchAll(/<circle cx="([\d.]+)" cy="168" r="9"\/><text[^>]*>(\d+)<\/text>/g)].map((x) => [Number(x[1]), Number(x[2])]);
+  assert.ok(chips.length >= 2, "several queries to example.com in lookup 3");
+  const byX = [...chips].sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  assert.deepEqual(byX, [...byX].sort((a, b) => a - b));
+});
+
+test("the cache list marks every entry the lookup has used", () => {
+  const run = m.simulate(m.SCENARIOS.referrals, "full");
+  const html = r.cacheList(run.frames[m.lookupEnd(run, 3)], r.slots("referrals"));
+  assert.match(html, /dr-entry dr-used"><span class="dr-name">www\.example\.com</);
+  assert.match(html, /dr-entry dr-used"><span class="dr-name">www\.example\.net</);
+  const neg = m.simulate(m.SCENARIOS.negative, "full");
+  const end = neg.frames[m.lookupEnd(neg, 3)];
+  assert.equal(end.lookupHits.length, 3);
+  assert.equal((r.cacheList(end, r.slots("negative")).match(/dr-used/g) ?? []).length, 3);
 });
 
 test("the cache list reserves a slot for every entry it will show", () => {

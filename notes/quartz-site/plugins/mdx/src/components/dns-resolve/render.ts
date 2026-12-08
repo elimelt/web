@@ -6,6 +6,7 @@
 
 import { esc } from "../../shared/format";
 import {
+  candidates,
   fmtTtl,
   MODE_LABEL,
   MODES,
@@ -36,7 +37,7 @@ const ROW_Y = [12, 90, 168];
 const H = ROW_Y[2] + BOX_H + 6;
 export const CHIP_R = 9;
 
-interface Node {
+export interface Node {
   zone: string;
   cx: number;
   y: number;
@@ -62,6 +63,11 @@ const zoneWord = (z: string): string => (z === "." ? "root" : show(z));
 const delegation = (f: Frame, z: string): Entry | undefined => f.cache.find((e) => e.key === `NS ${z}`);
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Centre x of the k-th query number (from 0) on node n: left to right from the box's left edge. */
+export function chipX(n: Node, k: number): number {
+  return n.cx - n.w / 2 + CHIP_R + 3 + k * (2 * CHIP_R + 3);
+}
 
 /** The zone tree as SVG, `width` wide. */
 export function chart(f: Frame, width: number): string {
@@ -89,14 +95,15 @@ export function chart(f: Frame, width: number): string {
     );
     labels.push(`${zoneWord(n.zone)} server ${state}`);
   }
-  // Query numbers of this lookup, right to left along the top edge of the box they reached.
+  // Query numbers of this lookup, left to right in the order sent, along the
+  // top edge of the box they reached.
   const count = new Map<string, number>();
   const r = CHIP_R;
   f.lookupQueries.forEach((z, i) => {
     const n = byZone.get(z)!;
     const k = count.get(z) ?? 0;
     count.set(z, k + 1);
-    const cx = n.cx + n.w / 2 - r - 3 - k * (2 * r + 3);
+    const cx = chipX(n, k);
     const last = i === f.lookupQueries.length - 1 && f.event?.kind === "query";
     parts.push(
       `<g class="dr-chip${last ? " dr-current" : ""}"><title>Query ${i + 1} of this lookup, to the ${esc(zoneWord(z))} server</title>` +
@@ -154,7 +161,9 @@ export function explain(run: Run, index: number): string {
   if (f.result !== undefined) {
     const total = run.frames.slice(0, index + 1).filter((x) => x.lookup === f.lookup && x.event?.kind === "query").length;
     const after = total ? `after ${plural(total, "query", "queries")}` : "with no query";
-    s += f.result ? ` Done ${after}: ${show(f.result.name)} is ${f.result.address}.` : ` Lookup failed ${after}: no candidate name exists.`;
+    const tries = candidates(run.scenario.lookups[f.lookup].name, run.scenario.search, run.scenario.ndots).length;
+    const none = tries === 1 ? "the name does not exist" : `none of the ${tries} candidate names exists`;
+    s += f.result ? ` Done ${after}: ${show(f.result.name)} is ${f.result.address}.` : ` Lookup failed ${after}: ${none}.`;
   }
   return s;
 }
@@ -175,9 +184,10 @@ export function cacheTitle(f: Frame): string {
 
 export function cacheList(f: Frame, n: number): string {
   const fresh = new Set(f.event?.kind === "query" ? f.event.stored : []);
-  const used = f.event?.kind === "hit" ? f.event.entry.key : null;
+  // Every entry this lookup has taken from the cache so far, not only this step's.
+  const used = new Set(f.lookupHits);
   const items = answers(f).map((e) => {
-    const cls = fresh.has(e.key) ? " dr-new" : e.key === used ? " dr-used" : "";
+    const cls = fresh.has(e.key) ? " dr-new" : used.has(e.key) ? " dr-used" : "";
     const what = e.kind === "neg" ? (e.value === "nxdomain" ? "NXDOMAIN" : "NODATA") : recordText(e.kind, e.value);
     return `<li class="dr-entry${cls}"><span class="dr-name">${esc(show(e.name))}</span><span class="dr-val">${esc(what)} · ${fmtTtl(e.expires - f.t)} left</span></li>`;
   });

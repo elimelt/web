@@ -3,7 +3,7 @@
 // step. Every run is computed up front, so Back is an index step.
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { lookupEnd, MODES, presetKey, SCENARIOS, simulate, type Mode, type Run } from "./model";
+import { lookupEnd, lookupStart, MODES, presetKey, SCENARIOS, simulate, type Mode, type Run } from "./model";
 import { cacheList, cacheTitle, chart, count, DEFAULT_MODE, explain, head, NARROW_PX, slots, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
@@ -58,10 +58,13 @@ export function mount(root: HTMLElement): () => void {
     schedule();
   };
   const onChange = () => {
-    const li = run().frames[idx].lookup;
+    const old = run();
+    const li = old.frames[idx].lookup;
+    const step = idx - lookupStart(old, li);
     mode = (MODES as string[]).includes(select.value) ? (select.value as Mode) : DEFAULT_MODE;
-    // Keep the reader at the same lookup: show its end state in the new mode.
-    idx = idx === 0 ? 0 : lookupEnd(run(), li);
+    // Keep the reader at the same lookup and step, or at the lookup's last
+    // step when it takes fewer steps in the new mode.
+    idx = li < 0 ? 0 : Math.min(lookupStart(run(), li) + step, lookupEnd(run(), li));
     schedule();
   };
 
