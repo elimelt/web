@@ -190,3 +190,82 @@ test("the step text and check panel agree with the computed values", () => {
   assert.equal(r.sci(2.7e-11), "2.7 × 10⁻¹¹");
   assert.equal(r.g3(-0.000338), "−0.000338");
 });
+
+const unminus = (t) => Number(t.replace("−", "-"));
+const fromSci = (t) => {
+  const m = t.match(/^(−?[\d.]+) × 10([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/);
+  if (!m) return unminus(t);
+  const e = [...m[2]].map((c) => ("⁻⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c) === 0 ? "-" : String("⁻⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c) - 1))).join("");
+  return unminus(m[1]) * 10 ** Number(e);
+};
+const NUM = "(−?[\\d.]+(?: × 10[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)";
+
+test("readouts show enough digits that the shown operands give the shown result", () => {
+  ref.flowers.forEach((_, f) => {
+    const P = m.trained(f);
+    const pass = m.compute(P);
+    for (let k = 0; k < 3; k++) {
+      const text = r.headline(P, pass, m.shownAt(m.stepFor(`b2:${k}`)));
+      const mm = text.match(new RegExp(`ŷ − y = ${NUM} − ([01]) = ${NUM}\\.`));
+      assert.ok(mm, text);
+      const d = fromSci(mm[3]);
+      const diff = fromSci(mm[1]) - Number(mm[2]);
+      assert.ok(Math.abs(diff - d) <= 0.051 * Math.abs(d) + 1e-12, `flower ${f}: ${mm[0]}`);
+    }
+    for (const id of m.paramIds().filter((id) => /^W[12]:/.test(id))) {
+      const html = r.check(P, pass, m.shownAt(m.LAST), id).split("bk-cghost")[0];
+      const mm = html.match(new RegExp(`= ${NUM} × ${NUM} = ${NUM}</p>`));
+      assert.ok(mm, html);
+      const want = fromSci(mm[3]);
+      const got = fromSci(mm[1]) * unminus(mm[2]);
+      // operands are rounded to 2–3 significant figures and 3 decimals
+      assert.ok(Math.abs(got - want) <= 0.03 * Math.abs(want) + 1e-3 * Math.abs(fromSci(mm[1])) + 1e-12, `flower ${f} ${id}: ${mm[0]}`);
+    }
+  });
+  // the first virginica, as in the prose: δ(h₁) −1.485 × petal length 1.024 = −1.521
+  const P = m.trained(0);
+  assert.ok(r.check(P, m.compute(P), m.shownAt(m.LAST), "W1:0:2").includes("−1.485 × 1.024 = −1.521"));
+});
+
+test("δ labels under the units are short and drawn above every edge and unit", () => {
+  assert.equal(r.dLabel(0.000257), "2.6×10⁻⁴");
+  assert.equal(r.dLabel(-5.7e-5), "−5.7×10⁻⁵");
+  assert.equal(r.dLabel(-1.4853), "−1.485");
+  assert.equal(r.dLabel(0.0123), "0.012");
+  assert.equal(r.pShown(0.999921), "0.9999210");
+  assert.equal(r.g3(-7.864e-5), "−7.86 × 10⁻⁵");
+  assert.equal(r.sci(9.996e-5, 2), "1.00 × 10⁻⁴");
+  assert.equal(r.pShown(0.606), "0.606");
+  ref.flowers.forEach((_, f) => {
+    const P = m.trained(f);
+    const pass = m.compute(P);
+    const svg = r.diagram(P, pass, m.shownAt(m.LAST), "W1:0:2");
+    const labels = svg.match(/class="bk-delta"[^>]*>δ ([^<]*)</g).map((t) => t.split("δ ")[1].slice(0, -1));
+    assert.equal(labels.length, 11);
+    for (const l of labels) assert.ok(l.length <= 9, l);
+    assert.ok(svg.indexOf('class="bk-delta"') > svg.lastIndexOf('class="bk-node'), "δ labels are the top layer");
+  });
+});
+
+test("the check panel and step text reserve the height of their longest variants", () => {
+  const P = m.trained(0);
+  const pass = m.compute(P);
+  const longest = r.check(P, pass, m.shownAt(0), "x:0").split("bk-cghost").at(-1);
+  ref.flowers.forEach((_, f) => {
+    const Q = m.trained(f);
+    const qp = m.compute(Q);
+    for (const id of m.paramIds()) {
+      const shown = r.check(Q, qp, m.shownAt(m.LAST), id).split('<div class="bk-cghost"')[0];
+      const lines = shown.match(/<p>.*?<\/p>/g);
+      const ghost = longest.match(/<p>.*?<\/p>/g);
+      lines.forEach((l, i) => assert.ok(l.replace(/<[^>]*>/g, "").length <= ghost[i].replace(/<[^>]*>/g, "").length, `${f} ${id}: ${l}`));
+    }
+  });
+  // the sizer holds, for every step, text at least as long as any flower's
+  const sz = r.sizer(P, pass).match(/<p>.*?<\/p>/g);
+  ref.flowers.forEach((_, f) => {
+    const Q = m.trained(f);
+    const qp = m.compute(Q);
+    for (let k = 0; k <= m.LAST; k++) assert.ok(sz[k].length - 7 >= r.headline(Q, qp, m.shownAt(k)).replace(/&/g, "&amp;").length - 0, `step ${k}`);
+  });
+});

@@ -43,21 +43,55 @@ const SUB = "₀₁₂₃₄₅₆₇₈₉";
 const sub = (n: number) => String(n).replace(/\d/g, (d) => SUB[Number(d)]);
 const SUP: Record<string, string> = { "−": "⁻", "-": "⁻", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
 
-/** 2.1 × 10⁻¹⁰ */
-export function sci(v: number): string {
+/** 2.1 × 10⁻¹⁰, with `digits` decimals in the mantissa */
+export function sci(v: number, digits = 1): string {
   if (v === 0) return "0";
-  const e = Math.floor(Math.log10(Math.abs(v)));
-  const m = v / 10 ** e;
-  return `${num(m, 1)} × 10${String(e).replace(/./g, (c) => SUP[c] ?? c)}`;
+  let e = Math.floor(Math.log10(Math.abs(v)));
+  let m = v / 10 ** e;
+  // 9.96 rounds to 10.0: carry into the exponent
+  if (Math.abs(Number(m.toFixed(digits))) >= 10) {
+    e += 1;
+    m = v / 10 ** e;
+  }
+  return `${num(m, digits)} × 10${String(e).replace(/./g, (c) => SUP[c] ?? c)}`;
 }
 
+/** 2.6×10⁻⁴: the diagram's short form, without spaces. */
+const sciTight = (v: number): string => sci(v).replace(/ /g, "");
+
+/** A δ label under a unit: three decimals down to 0.01, then two significant figures in scientific form. */
+export function dLabel(v: number): string {
+  if (v === 0) return "0";
+  return Math.abs(v) >= 0.01 ? num(v, 3) : sciTight(v);
+}
+
+/**
+ * The prediction ŷ with enough decimals that ŷ − y, done on the shown digits,
+ * gives the shown δ = ŷ − y (g3 keeps two or three significant figures of it).
+ */
+export function pShown(p: number): string {
+  const gap = Math.min(p, 1 - p);
+  if (!(gap > 0)) return num(p, 3);
+  const e = Math.floor(Math.log10(gap));
+  // g3 shows the gap to three significant figures
+  const d = Math.max(3, 2 - e);
+  return num(p, Math.min(d, 12));
+}
+
+/** Three decimals for an activation or input that multiplies a δ in a readout. */
+const f3 = (v: number) => num(v, 3);
+
 const f2 = (v: number) => num(Math.abs(v) < 0.005 ? 0 : v, 2);
-/** Three significant figures for small gradients, two decimals otherwise. */
+/**
+ * Three decimals from 0.1 up, three significant figures below (scientific
+ * form under 10⁻⁴), so a product of two shown values agrees with the shown
+ * result to about its last digit.
+ */
 export function g3(v: number): string {
   if (v === 0) return "0";
   const a = Math.abs(v);
   if (a >= 0.1) return num(v, 3);
-  if (a < 1e-4) return sci(v);
+  if (a < 1e-4) return sci(v, 2);
   return num(v, Math.min(6, 2 - Math.floor(Math.log10(a))));
 }
 
@@ -78,11 +112,11 @@ const toCm = (P: Params, i: number) => P.x[i] * SD[i] + MU[i];
 
 // ---------- the diagram ----------
 
-export const VIEW = { w: 500, h: 344 };
+export const VIEW = { w: 500, h: 362 };
 const R = 25;
 const COL = { in: 100, hid: 250, out: 385 };
-const rowY = (i: number) => 72 + 74 * i;
-const outY = (k: number) => 109 + 74 * k;
+const rowY = (i: number) => 72 + 79 * i;
+const outY = (k: number) => 111.5 + 79 * k;
 
 function edgeLine(x1: number, y1: number, x2: number, y2: number): [number, number, number, number] {
   const dx = x2 - x1;
@@ -130,14 +164,18 @@ function edges(pass: Pass, sh: Shown): Edge[] {
 
 const pt = (v: number) => Math.round(v * 10) / 10;
 
-function nodeSvg(cx: number, cy: number, name: string, value: string, cls: string, delta: string | null, param: string): string {
+/** δ labels go in one layer drawn after every edge and unit, each with a halo in the page colour. */
+function deltaSvg(cx: number, cy: number, delta: string | null, param: string): string {
+  return delta === null ? "" : `<text class="bk-delta" data-param="${param}" x="${cx}" y="${cy + R + 17}">δ ${esc(delta)}</text>`;
+}
+
+function nodeSvg(cx: number, cy: number, name: string, value: string, cls: string, param: string): string {
   return (
     `<g class="bk-node${cls}" data-param="${param}">` +
     (cls.includes("bk-sel") ? `<circle class="bk-ring" cx="${cx}" cy="${cy}" r="${R + 5}"></circle>` : "") +
     `<circle class="bk-disc" cx="${cx}" cy="${cy}" r="${R}"></circle>` +
     `<text class="bk-nname" x="${cx}" y="${cy - 8}">${esc(name)}</text>` +
     `<text class="bk-nval" x="${cx}" y="${cy + 11}">${esc(value)}</text>` +
-    (delta === null ? "" : `<text class="bk-delta" x="${cx}" y="${cy + R + 16}">δ ${esc(delta)}</text>`) +
     `</g>`
   );
 }
@@ -176,11 +214,13 @@ export function diagram(P: Params, pass: Pass, sh: Shown, sel: ParamId): string 
     parts.push(`<line class="bk-hit" data-param="${e.id}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"><title>${esc(paramName(e.id))}</title></line>`);
   }
   const s = sh.step;
+  const deltas: string[] = [];
   const selKind = parse(sel).kind;
   const selA = parse(sel).a;
   for (let i = 0; i < N_IN; i++) {
     const cls = (s.kind === "dx" ? " bk-active" : "") + (selKind === "x" && selA === i ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.in, rowY(i), xName(i), f2(P.x[i]), cls, sh.dx ? g3(pass.gx[i]) : null, `x:${i}`));
+    parts.push(nodeSvg(COL.in, rowY(i), xName(i), f2(P.x[i]), cls, `x:${i}`));
+    deltas.push(deltaSvg(COL.in, rowY(i), sh.dx ? dLabel(pass.gx[i]) : null, `x:${i}`));
     parts.push(`<text class="bk-lab bk-lab-in" x="${COL.in - R - 8}" y="${rowY(i) + 5}">${esc(SHORT[i])}</text>`);
   }
   for (let j = 0; j < N_HID; j++) {
@@ -188,17 +228,19 @@ export function diagram(P: Params, pass: Pass, sh: Shown, sel: ParamId): string 
     const off = known && pass.z1[j] <= 0;
     const active = (s.kind === "hid" || s.kind === "dhid") && s.j === j;
     const cls = (off ? " bk-off" : "") + (active ? " bk-active" : "") + (selKind === "b1" && selA === j ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.hid, rowY(j), hName(j), known ? f2(pass.a1[j]) : "", cls, sh.dhid[j] ? g3(pass.d1[j]) : null, `b1:${j}`));
+    parts.push(nodeSvg(COL.hid, rowY(j), hName(j), known ? f2(pass.a1[j]) : "", cls, `b1:${j}`));
+    deltas.push(deltaSvg(COL.hid, rowY(j), sh.dhid[j] ? dLabel(pass.d1[j]) : null, `b1:${j}`));
   }
   for (let k = 0; k < N_OUT; k++) {
     const active = (s.kind === "out" || s.kind === "dout") && s.k === k;
     const cls = (active ? " bk-active" : "") + (selKind === "b2" && selA === k ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.out, outY(k), "logit", sh.out[k] ? f2(pass.z2[k]) : "", cls, sh.dout[k] ? g3(pass.d2[k]) : null, `b2:${k}`));
+    parts.push(nodeSvg(COL.out, outY(k), "logit", sh.out[k] ? f2(pass.z2[k]) : "", cls, `b2:${k}`));
+    deltas.push(deltaSvg(COL.out, outY(k), sh.dout[k] ? dLabel(pass.d2[k]) : null, `b2:${k}`));
     const target = k === P.y ? " bk-target" : "";
     parts.push(`<text class="bk-lab bk-lab-out${target}" x="${COL.out + R + 7}" y="${outY(k) - 3}">${esc(CLASSES[k])}</text>`);
     if (sh.loss) parts.push(`<text class="bk-lab bk-lab-p" x="${COL.out + R + 7}" y="${outY(k) + 15}">ŷ ${f2(pass.p[k])}</text>`);
   }
-  return parts.join("");
+  return parts.join("") + deltas.join("");
 }
 
 // ---------- the step text ----------
@@ -221,10 +263,10 @@ export function headline(P: Params, pass: Pass, sh: Shown): string {
     case "out":
       return `Logit for ${CLASSES[s.k]}: z = W₂[${s.k + 1},:]·a + b₂[${s.k + 1}] = ${f2(pass.z2[s.k])}, a weighted sum of the cached hidden activations.`;
     case "loss":
-      return `Softmax turns the logits into ŷ = (${pass.p.map(f2).join(", ")}). The target is ${sp}, so L = −log ŷ = −log ${num(pass.p[P.y], 3)} = ${num(pass.L, 3)}. The forward pass is complete.`;
+      return `Softmax turns the logits into ŷ = (${pass.p.map(f2).join(", ")}). The target is ${sp}, so L = −log ŷ = −log ${pShown(pass.p[P.y])} = ${g3(pass.L)}. The forward pass is complete.`;
     case "dout": {
       const y = s.k === P.y ? 1 : 0;
-      return `δ(${CLASSES[s.k]}) = ŷ − y = ${g3(pass.p[s.k])} − ${y} = ${g3(pass.d2[s.k])}. Each weight into this unit gets ∂L/∂W₂[${s.k + 1},j] = δ · aⱼ, the upstream gradient times the activation cached on the forward pass.`;
+      return `δ(${CLASSES[s.k]}) = ŷ − y = ${y ? pShown(pass.p[s.k]) : g3(pass.p[s.k])} − ${y} = ${g3(pass.d2[s.k])}. Each weight into this unit gets ∂L/∂W₂[${s.k + 1},j] = δ · aⱼ, the upstream gradient times the activation cached on the forward pass.`;
     }
     case "dhid": {
       const h = hName(s.j);
@@ -238,9 +280,26 @@ export function headline(P: Params, pass: Pass, sh: Shown): string {
   }
 }
 
-/** Every step's text, stacked invisibly in one grid cell, so the box keeps the height of the longest. */
+let trainedText: string[][] | null = null;
+
+/**
+ * Every step's text, stacked invisibly in one grid cell, so the box keeps the
+ * height of the longest. For each step it holds the longest of that step's
+ * text for the current values and for every flower with the trained weights,
+ * so the box also keeps its height when the flower changes.
+ */
 export function sizer(P: Params, pass: Pass): string {
-  return Array.from({ length: LAST + 1 }, (_, k) => `<p>${esc(headline(P, pass, shownAt(k)))}</p>`).join("");
+  trainedText ??= FLOWERS.map((_, f) => {
+    const Q = trained(f);
+    const qp = compute(Q);
+    return Array.from({ length: LAST + 1 }, (_, k) => headline(Q, qp, shownAt(k)));
+  });
+  const all = trainedText;
+  return Array.from({ length: LAST + 1 }, (_, k) => {
+    let text = headline(P, pass, shownAt(k));
+    for (const t of all) if (t[k].length > text.length) text = t[k];
+    return `<p>${esc(text)}</p>`;
+  }).join("");
 }
 
 export const progress = (sh: Shown): string =>
@@ -251,9 +310,9 @@ export const progress = (sh: Shown): string =>
 function formula(P: Params, pass: Pass, id: ParamId): string {
   const { kind, a, b } = parse(id);
   const g = analytic(pass, id);
-  if (kind === "W1") return `δ(${hName(a)}) · ${xName(b)} = ${g3(pass.d1[a])} × ${f2(P.x[b])} = ${g3(g)}`;
+  if (kind === "W1") return `δ(${hName(a)}) · ${xName(b)} = ${g3(pass.d1[a])} × ${f3(P.x[b])} = ${g3(g)}`;
   if (kind === "b1") return `δ(${hName(a)}) = ${g3(g)}`;
-  if (kind === "W2") return `δ(${CLASSES[a]}) · a(${hName(b)}) = ${g3(pass.d2[a])} × ${f2(pass.a1[b])} = ${g3(g)}`;
+  if (kind === "W2") return `δ(${CLASSES[a]}) · a(${hName(b)}) = ${g3(pass.d2[a])} × ${f3(pass.a1[b])} = ${g3(g)}`;
   if (kind === "b2") return `δ(${CLASSES[a]}) = ${g3(g)}`;
   return `Σⱼ W₁[j,${a + 1}] δ(hⱼ) = ${g3(g)}`;
 }
@@ -279,8 +338,26 @@ function checkLines(P: Params, pass: Pass, id: ParamId, known: boolean, n: numbe
 export function check(P: Params, pass: Pass, sh: Shown, id: ParamId): string {
   const n = central(P, id);
   const known = gradKnown(sh, id);
-  return `<div class="bk-cshow">${checkLines(P, pass, id, known, n)}</div><div class="bk-cghost" aria-hidden="true">${checkLines(P, pass, id, !known, n)}</div>`;
+  return (
+    `<div class="bk-cshow">${checkLines(P, pass, id, known, n)}</div>` +
+    `<div class="bk-cghost" aria-hidden="true">${checkLines(P, pass, id, !known, n)}</div>` +
+    `<div class="bk-cghost" aria-hidden="true">${CHECK_LONGEST}</div>`
+  );
 }
+
+/**
+ * The longest each line of the panel can get: the longest names, every number
+ * in its widest format (scientific, or three decimals of a value near the
+ * slider's ends). Stacked invisibly with the real lines, it keeps the panel at
+ * one height for every parameter, flower and edit, also when a line wraps at
+ * phone width.
+ */
+const WIDE = "−8.88 × 10⁻⁵";
+const CHECK_LONGEST = [
+  `<p><strong>W₂[3,4]</strong> = −2.888 (10.88 cm)</p>`,
+  `<p>Backpropagation: ∂L/∂W₂[3,4] = δ(${CLASSES[1]}) · a(h₄) = ${WIDE} × 38.888 = ${WIDE}</p>`,
+  `<p>Central difference (two more forward passes, h = 10⁻⁵): ${WIDE}, relative error 8.8 × 10⁻¹⁰</p>`,
+].join("");
 
 // ---------- controls ----------
 
