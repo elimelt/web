@@ -244,7 +244,42 @@ test("δ labels under the units are short and drawn above every edge and unit", 
     assert.equal(labels.length, 11);
     for (const l of labels) assert.ok(l.length <= 9, l);
     assert.ok(svg.indexOf('class="bk-delta"') > svg.lastIndexOf('class="bk-node'), "δ labels are the top layer");
+    // each label sits on an opaque plate drawn just before it, wide enough for its glyphs
+    const plates = [...svg.matchAll(/<g class="bk-dl"[^>]*><rect class="bk-plate" x="([-\d.]+)em" y="([-\d.]+)em" width="([\d.]+)em" height="([\d.]+)em"[^>]*><\/rect><text class="bk-delta"[^>]*>([^<]*)<\/text><\/g>/g)];
+    assert.equal(plates.length, 11);
+    for (const [, x, y, w, h, text] of plates) {
+      assert.equal(Number(x), -Number(w) / 2, "plate centred under the label");
+      assert.equal(Number(w), r.plateEm(text));
+      // at least 0.55 em per glyph (0.4 em per superscript, 0.28 em per space or point) plus padding
+      const floor = [...text].reduce((a, c) => a + (/[⁻⁰-⁹¹²³]/.test(c) ? 0.4 : /[ .]/.test(c) ? 0.28 : 0.55), 0);
+      assert.ok(Number(w) >= floor + 0.4, `${text}: ${w}em`);
+      assert.ok(Number(y) <= -0.78 && Number(y) + Number(h) >= 0.1, "plate spans cap height and baseline");
+    }
   });
+});
+
+test("side labels and δ plates stay clear of a selected unit's ring", () => {
+  const P = m.trained(0);
+  const pass = m.compute(P);
+  for (const sel of ["x:3", "b2:1", "b1:2"]) {
+    const svg = r.diagram(P, pass, m.shownAt(m.LAST), sel);
+    const ring = svg.match(/<circle class="bk-ring" cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/);
+    const [cx, cy, rr] = ring.slice(1).map(Number);
+    const outer = rr + 3; // half the 6px ring stroke
+    if (sel.startsWith("x:")) {
+      const lab = svg.match(/class="bk-lab bk-lab-in" x="([\d.]+)" y="([\d.]+)"/g).map((t) => Number(t.match(/x="([\d.]+)"/)[1]));
+      for (const x of lab) assert.ok(cx - outer - x >= 4, `input label at ${x}, ring edge at ${cx - outer}`);
+    }
+    if (sel.startsWith("b2:")) {
+      const x = Number(svg.match(/class="bk-lab bk-lab-out[^"]*" x="([\d.]+)"/)[1]);
+      assert.ok(x - (cx + outer) >= 4, `species label at ${x}, ring edge at ${cx + outer}`);
+    }
+    // the plate under this unit (14px on phones, 0.8 em above the baseline) starts below the ring
+    const dy = r.DELTA_DY;
+    assert.ok(cy + dy - 0.8 * 14 >= cy + outer - 0.5, "own ring clear of the plate");
+    // and ends above the ring of the unit in the next row (79 apart)
+    assert.ok(cy + dy + 0.12 * 14 <= cy + 79 - outer, "next row's ring clear of the plate");
+  }
 });
 
 test("the check panel and step text reserve the height of their longest variants", () => {
