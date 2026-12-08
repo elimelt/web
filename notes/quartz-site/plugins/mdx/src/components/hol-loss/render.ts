@@ -32,7 +32,7 @@ export const W = 640;
 const X0 = 26; // lane labels sit left of this
 const X1 = W - 8;
 const TITLE = 22;
-const LANE = 20;
+const LANE = 28;
 const GAP = 14;
 const PANEL = TITLE + STREAMS * LANE;
 const AXIS = 28;
@@ -88,12 +88,12 @@ export function chart(s: State): string {
       const yc = y0 + p.stream * LANE + LANE / 2;
       if (p.lost) {
         const xl = sx(p.i * TX_MS + TX_MS + s.rtt / 2); // when the original would have arrived
-        marks.push(`<path class="hl-lost" d="M${f1(xl - 4)} ${f1(yc - 4)}l8 8m0 -8l-8 8"/>`);
+        marks.push(`<path class="hl-lost" d="M${f1(xl - 5)} ${f1(yc - 5)}l10 10m0 -10l-10 10"/>`);
       }
       if (p.delivered - p.arrived > 1e-9) {
         held.push(`<line class="hl-held" x1="${f1(sx(p.arrived))}" x2="${f1(sx(p.delivered))}" y1="${yc}" y2="${yc}"/>`);
       }
-      marks.push(`<line class="hl-tickmark" x1="${f1(sx(p.delivered))}" x2="${f1(sx(p.delivered))}" y1="${f1(yc - 6)}" y2="${f1(yc + 6)}" style="stroke:${COLORS[p.stream]}"/>`);
+      marks.push(`<line class="hl-tickmark" x1="${f1(sx(p.delivered))}" x2="${f1(sx(p.delivered))}" y1="${f1(yc - 9)}" y2="${f1(yc + 9)}" style="stroke:${COLORS[p.stream]}"/>`);
     }
     out.push(`<g>${held.join("")}</g><g>${marks.join("")}</g>`);
   });
@@ -185,7 +185,7 @@ export function render(props: Props = {}): string {
 ${group("rtt", "round trip", RTTS, s.rtt, (v) => `${v} ms`)}
 ${group("sched", "server sends", ["interleaved", "sequential"], s.sched, (v) => (v === "interleaved" ? "interleaved" : "one at a time"))}
 </div>
-<p class="hl-strip-label">Packets in the order the server sends them. Select one to lose it.</p>
+<p class="hl-strip-label">Packets in the order the server sends them. Select one to lose it; the outlined last three cannot be lost.</p>
 <div class="hl-strip" data-part="strip">${strip(s)}</div>
 <div class="hl-legend" aria-hidden="true"><span class="hl-key-d">delivered to the application</span><span class="hl-key-h">arrived, held for an earlier packet</span><span class="hl-key-x">lost</span><span class="hl-key-t">loss detected</span></div>
 <div class="hl-plot" data-part="chart">${chart(s)}</div>
