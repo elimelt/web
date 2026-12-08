@@ -1,0 +1,407 @@
+---
+title: Concurrency and Threads
+aliases:
+  - operating-systems/v2-concurrency/4-concurrency-and-threads
+  - systems/operating-systems/v2-concurrency/4-concurrency-and-threads
+category: Operating Systems
+tags:
+  - concurrency
+  - threads
+  - operating systems
+  - context-switch
+  - thread control block
+  - scheduler
+  - ftrace
+  - user-level threads
+  - event-driven programming
+  - benchmark
+date: 2024-01-15
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Chapter 4 of OSPP on the thread abstraction, thread control blocks and the thread life cycle, kernel and user-level thread implementations (context switch, scheduler activations, M:N runtimes), and event-driven and data-parallel alternatives, with a replay of real Linux scheduler traces and measured costs of thread creation, context switches and idle threads on a 4-vCPU VM.
+sources:
+  - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 4"
+    url: https://ospp.cs.washington.edu/
+    type: textbook
+  - title: "Scheduler Activations: Effective Kernel Support for the User-Level Management of Parallelism (Anderson, Bershad, Lazowska and Levy, TOCS 1992)"
+    url: https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf
+    type: paper
+  - title: "Linux v6.18, arch/x86/entry/entry_64.S (__switch_to_asm)"
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/entry_64.S
+    type: source code
+  - title: "Linux v6.18, kernel/sched/core.c (try_to_wake_up, ttwu_queue_cond)"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c
+    type: source code
+  - title: "Linux v6.18, arch/x86/mm/tlb.c (PCID-tagged address spaces)"
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/mm/tlb.c
+    type: source code
+  - title: pthreads(7), Linux manual page
+    url: https://man7.org/linux/man-pages/man7/pthreads.7.html
+    type: documentation
+  - title: pthread_create(3), Linux manual page
+    url: https://man7.org/linux/man-pages/man3/pthread_create.3.html
+    type: documentation
+  - title: "Go runtime scheduler, src/runtime/proc.go"
+    url: https://github.com/golang/go/blob/master/src/runtime/proc.go
+    type: source code
+---
+
+A **thread** is a single sequential execution stream, with its own program counter, registers and stack, that the operating system can schedule independently of every other thread; the threads of one process share its address space, open files and other resources. Chapter 4 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) defines the abstraction, shows how a kernel and a user-level library implement it, and compares it with event-driven and data-parallel programming.
+
+A thread is the unit the scheduler moves on and off a processor; a process is the unit of protection, an address space and set of rights within which threads run. The costs below were measured, and the scheduler traces recorded, on a 4-vCPU Linux virtual machine ([method](#how-this-was-measured)).
+
+## Why programs use threads
+
+OSPP gives four reasons: to express logically concurrent tasks directly as code, to keep a program responsive by moving slow work to a background thread, to use several processors, and to overlap I/O with computation.
+
+Threads and processes combine in four ways: one thread per process (a sequential program); many threads per process, where one blocked in a system call does not block its siblings; many single-threaded processes, each a thread that sometimes runs in the kernel; and kernel threads, which run the kernel's own work.
+
+## The thread abstraction
+
+A thread is **separately schedulable**: the kernel can run, suspend and resume it independently of other threads. A **thread scheduler** maps threads onto processors, giving each program the appearance of an unlimited number of processors; the policy is treated in [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]. Under **cooperative multithreading**, as in early versions of the Macintosh operating system, a thread runs until it yields, so one that never yields keeps its processor. Under **preemptive multithreading** a timer interrupt can return control to the kernel at any instruction.
+
+Interrupts, cache misses and scheduling vary each thread's rate of progress, so a concurrent program must be correct under every possible interleaving, the starting point of [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization]].
+
+## The POSIX thread API
+
+| Function                                                                                                    | Effect                        |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine) (void *), void *arg)` | Create a new thread.          |
+| `pthread_join(pthread_t thread, void **retval)`                                                             | Wait for a thread to finish.  |
+| `pthread_detach(pthread_t thread)`                                                                          | Free resources at exit.       |
+| `pthread_self()`                                                                                            | Get the current thread.       |
+| `pthread_exit(void *retval)`                                                                                | Terminate the current thread. |
+| `pthread_cancel(pthread_t thread)`                                                                          | Request cancellation.         |
+
+Creating a thread is an **asynchronous procedure call**: the caller continues while the function runs, and `join` collects its result. OSPP's examples use a simplified `thread.h`:
+
+```c
+ #include <stdio.h>
+ #include "thread.h"
+ static void go(int n);
+ #define NTHREADS 10
+ static thread_t threads[NTHREADS];
+
+ int main(int argc, char **argv) {
+    int i;
+    long exitValue;
+    for (i = 0; i < NTHREADS; i++){
+       thread_create(&(threads[i]), &go, i);
+    }
+
+    for (i = 0; i < NTHREADS; i++){
+        exitValue = thread_join(threads[i]);
+        printf("Thread %d returned with %ld\n",
+        i, exitValue);
+    }
+
+    printf("Main thread done.\n");
+    return 0;
+ }
+
+ void go(int n) {
+    printf("Hello from thread %d\n", n);
+    thread_exit(100 + n);
+    // Not reached
+ }
+```
+
+The "Hello" lines can appear in any order; the "returned" lines appear in join order.
+
+### Fork-join parallelism
+
+OSPP's `blockzero` splits the zeroing of a buffer among threads, each clearing one slice, then joins them. Kernels zero memory before giving a freed page to another process.
+
+```c
+ // To pass two arguments, we need a struct to hold them.
+ struct params {
+    unsigned char *buffer;
+    int length;
+ };
+
+ #define NTHREADS 10
+ void go (struct params *p) {
+    memset(p->buffer, 0, p->length);
+ }
+ // Zero a block of memory using multiple threads.
+ void blockzero (unsigned char *p, int length) {
+    int i;
+    thread_t threads[NTHREADS];
+    struct params params[NTHREADS];
+
+    // For simplicity, assumes length is divisible by NTHREADS.
+    assert((length % NTHREADS) == 0);
+
+    for (i = 0; i < NTHREADS; i++) {
+        params[i].buffer = p + i * length/NTHREADS;
+        params[i].length = length/NTHREADS;
+        thread_create_p(&(threads[i]), &go, &params[i]);
+    }
+
+    for (i = 0; i < NTHREADS; i++)
+        thread_join(threads[i]);
+ }
+```
+
+Splitting pays when each thread's work is large next to the cost of creating it. OSPP estimates thread creation at about 10 µs and zeroing 1 GB at about 50 ms. On the test VM, creating and joining an empty thread took a median of 8.2 µs, against 47.5 µs to `fork` and reap a process. Zeroing 1 GiB of mapped memory took a median of 125 ms with one thread and 73 ms with two (14 runs in two sessions, 108 to 160 ms and 58 to 140 ms), a speedup of 1.7 limited by the memory bandwidth that both cores and the VM's other jobs share; 64 MiB took 5.9 ms and 2.6 ms.
+
+## Per-thread state: the thread control block
+
+A multithreaded program's state divides into **shared state** (code, globals, the heap) and **per-thread state**, recorded in a **thread control block** (TCB) per thread. Nothing prevents one thread from writing another's stack in the same process, so the programmer must know which variables are meant to be shared.
+
+The TCB holds a pointer to the thread's stack, its registers while it is not running (some systems push them onto the thread's stack and keep only the stack pointer), and metadata: identifier, priority, state, and a pointer to **thread-local storage**, which holds variables such as `errno` that persist like globals but have one copy per thread. Memory allocators keep per-thread caches there so threads can allocate without contending for one lock.
+
+Kernel stacks are not paged and are small, 16 KiB on x86-64 Linux (`THREAD_SIZE` in [page_64_types.h](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/page_64_types.h)), so kernel code avoids deep recursion and large locals. A user-level stack has a fixed size; glibc takes the default from `RLIMIT_STACK` ([pthread_create(3)](https://man7.org/linux/man-pages/man3/pthread_create.3.html)), 8 MiB on the test VM, and places a one-page guard below it whose access raises `SIGSEGV` ([pthread_attr_setguardsize(3)](https://man7.org/linux/man-pages/man3/pthread_attr_setguardsize.3.html)). A frame larger than the guard can step over it, so the man page advises a larger guard for threads with big stack arrays. The 8 MiB is reserved address space: 1,000 idle threads grew the process's virtual size by 8,196 KiB each and its resident memory by 8.4 KiB each. Go instead starts each goroutine on a small stack and copies it to a larger one when it fills.
+
+## The thread life cycle
+
+| State    | Location of TCB                         | Location of registers |
+| -------- | --------------------------------------- | --------------------- |
+| INIT     | Being created                           | TCB                   |
+| READY    | Ready list                              | TCB                   |
+| RUNNING  | Running list                            | Processor             |
+| WAITING  | Synchronization variable's waiting list | TCB                   |
+| FINISHED | Finished list, then deleted             | TCB or deleted        |
+
+```mermaid
+stateDiagram-v2
+    [*] --> INIT: thread_create
+    INIT --> READY: TCB on the ready list
+    READY --> RUNNING: scheduler loads registers from TCB
+    RUNNING --> READY: preempted or thread_yield
+    RUNNING --> WAITING: I/O, thread_join, lock
+    WAITING --> READY: awaited event occurs
+    RUNNING --> FINISHED: thread_exit
+    FINISHED --> [*]: TCB freed after exit status is read
+```
+
+A thread is INIT while its TCB and stack are allocated, then joins the **ready list** as READY. The scheduler makes it RUNNING by loading its registers onto a processor, and returns it to READY on preemption or `thread_yield`. A thread waiting for an event (I/O, another thread's exit, a lock) is WAITING on that event's waiting list until the event makes it READY. A FINISHED thread never runs again; its TCB stays on the **finished list** until `join` collects its exit status.
+
+Linux keeps one ready list per processor (the run queue) and marks both ready and running tasks `TASK_RUNNING`. The `sched_switch` tracepoint reports the state of the task leaving a CPU: `R` if preempted while runnable, `S` or `D` if going to sleep, `X` if exited. The figure replays recorded runs of programs confined to CPUs 2 and 3; the ping-pong recordings belong to [the cost of a switch](#what-a-switch-costs).
+
+<ThreadTrace />
+
+With four threads on two CPUs, a worker is READY whenever the others compute. During the 6 ms compute phase, successive preemptions on the CPU that two workers shared came 3.73 to 4.00 ms apart in the five recordings, about one period of the 4 ms timer tick of a kernel built with `CONFIG_HZ=250`, at which the scheduler checks whether the running thread has used its slice. `main` itself is preempted during creation by one of the workers it has just made ready. When `main` joins the first two workers they have already finished, so `join` returns without blocking. Five recordings took 29.2 to 33.7 ms.
+
+A processor with nothing to run executes the **idle thread**, which uses an instruction such as x86 `hlt` to stop until the next interrupt; a halting virtual CPU traps to the hypervisor, which can run another virtual machine. A system with $k$ processors thus always has exactly $k$ threads RUNNING, counting idle threads.
+
+> [!note]- Deep dive: finding the current thread's TCB
+> On a multiprocessor each processor runs a different thread, so "the current TCB" must be found per processor. OSPP describes two methods. With hardware support for reading the current processor's identifier, the kernel indexes a global array of per-processor TCB pointers. Without it, the kernel aligns each kernel stack to its size and stores a pointer to the TCB at the stack's lowest address; masking the low bits of the stack pointer yields that address. Linux on i386 used the second method for `current_thread_info()` ([thread_info.h in 2.6.20](https://github.com/torvalds/linux/blob/v2.6.20/include/asm-i386/thread_info.h)). On x86-64, Linux keeps a per-CPU variable `current_task` and reaches it through the GS segment base, which the kernel points at the current CPU's per-CPU area, so `current` is a single memory load ([asm/current.h](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/current.h)).
+
+## Implementing kernel threads
+
+```c
+ // func is a pointer to a procedure the thread will run.
+ // arg is the argument to be passed to that procedure.
+ void thread_create(thread_t *thread, void (*func)(int), int arg) {
+   // Allocate TCB and stack
+   TCB *tcb = new TCB();
+   thread->tcb = tcb;
+   tcb->stack_size = INITIAL_STACK_SIZE;
+   tcb->stack = new Stack(INITIAL_STACK_SIZE);
+   // Initialize registers so that when thread is resumed, it will start running at
+   // stub. The stack starts at the top of the allocated region and grows down.
+   tcb->sp = tcb->stack + INITIAL_STACK_SIZE;
+   tcb->pc = stub;
+   // Create a stack frame by pushing stub's arguments and start address
+   // onto the stack: func, arg
+   *(tcb->sp) = arg;
+   tcb->sp--;
+   *(tcb->sp) = func;
+   tcb->sp--;
+   // Create another stack frame so that thread_switch works correctly.
+   // This routine is explained later in the chapter.
+   thread_dummySwitchFrame(tcb);
+   tcb->state = READY;
+   readyList.add(tcb); // Put tcb on ready list
+ }
+
+ void stub(void (*func)(int), int arg) {
+   (*func)(arg); // Execute the function func()
+   thread_exit(0); // If func() does not call exit, call it here.
+ }
+```
+
+`thread_create` allocates a TCB and a stack, sets the saved registers so the thread starts in `stub` when first switched to, and puts the TCB on the ready list. `stub` calls the function and then `thread_exit`, so returning terminates the thread. An exiting thread cannot free its own stack, since it is running on it, so it puts itself on the finished list and another thread frees it (below, the next one through `thread_yield`).
+
+### The context switch
+
+To move a thread from RUNNING to READY, the kernel saves its registers in its TCB and loads the next thread's from that thread's TCB, with interrupts disabled. Otherwise a timer interrupt after `getNextThread` removed `chosenTCB` from the ready list, but before `thread_switch`, could switch elsewhere and leave `chosenTCB` on no list and not running.
+
+```c
+// We enter as oldThread, but we return as newThread.
+ // Returns with newThread's registers and stack.
+ void thread_switch(oldThreadTCB, newThreadTCB) {
+   pushad; // Push general register values onto the old stack.
+   oldThreadTCB->sp = %esp; // Save the old thread's stack pointer.
+   %esp = newThreadTCB->sp; // Switch to the new stack.
+   popad; // Pop register values from the new stack.
+   return;
+ }
+ void thread_yield() {
+   TCB *chosenTCB, *finishedTCB;
+   // Prevent an interrupt from stopping us in the middle of a switch.
+   disableInterrupts();
+   // Choose another TCB from the ready list.
+   chosenTCB = readyList.getNextThread();
+   if (chosenTCB == NULL) {
+      // Nothing else to run, so go back to running the original thread.
+   } else {
+      // Move running thread onto the ready list.
+      runningThread->state = ready;
+      readyList.add(runningThread);
+      thread_switch(runningThread, chosenTCB); // Switch to the new thread.
+      runningThread->state = running;
+   }
+   // Delete any threads on the finished list.
+   while ((finishedTCB = finishedList->getNextThread()) != NULL) {
+      delete finishedTCB->stack;
+      delete finishedTCB;
+   }
+   enableInterrupts();
+ }
+ // thread_create must put a dummy frame at the top of its stack:
+ // the return PC and space for pushad to have stored a copy of the registers.
+ // This way, when someone switches to a newly created thread,
+ // the last two lines of thread_switch work correctly.
+ void thread_dummySwitchFrame(TCB *tcb) {
+   *(tcb->sp) = stub; // Return to the beginning of stub.
+   tcb->sp--;
+   tcb->sp -= SizeOfPopad;
+ }
+```
+
+The switch is a **mechanism**; when to switch is a **policy**, kept in the scheduler. Linux's x86-64 `thread_switch` is `__switch_to_asm` ([entry_64.S](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/entry_64.S)), which pushes only the six callee-saved registers (`rbp`, `rbx`, `r12` to `r15`), swaps stack pointers and pops them. The calling convention has already saved the caller-saved registers, and the user-mode registers were saved at kernel entry. A new task's first switch lands in `ret_from_fork_asm`, the counterpart of OSPP's dummy frame.
+
+A **voluntary** switch happens inside a call such as `thread_yield`, `thread_join` or `thread_exit`. An **involuntary** switch happens when an interrupt preempts the thread: hardware saves part of its state, the handler the rest, and the handler may switch threads (on a timer tick, or when I/O wakes a thread).
+
+### What a switch costs
+
+lmbench's `lat_ctx` measures a switch by passing one byte back and forth over two pipes: each round trip is two `write` and two `read` calls and, when both threads share a CPU, two context switches.
+
+| Operation (14 runs)                  | Median  | Range        |
+| ------------------------------------ | ------- | ------------ |
+| `getppid` system call                | 68 ns   | 65–80 ns     |
+| Pipe round trip, threads, one CPU    | 1.59 µs | 1.56–2.00 µs |
+| Pipe round trip, processes, one CPU  | 1.68 µs | 1.62–1.87 µs |
+| Pipe round trip, threads, two CPUs   | 26.4 µs | 23.3–31.1 µs |
+| Pipe round trip, processes, two CPUs | 24.7 µs | 22.6–27.7 µs |
+| Create and join a thread             | 8.2 µs  | 7.8–8.4 µs   |
+| `fork` and `waitpid`                 | 47.5 µs | 44.9–49.0 µs |
+
+On one CPU a round trip costs about 23 null system calls, so one switch with its `read` and `write` takes under a microsecond. Processes switched within 6% of threads: a process switch also loads a new page-table root, but with PCID Linux tags TLB entries with one of six per-CPU address-space identifiers (`TLB_NR_DYN_ASIDS` in [tlbflush.h](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/tlbflush.h)), so switching to a recently run process does not flush the TLB ([tlb.c](https://github.com/torvalds/linux/blob/v6.18/arch/x86/mm/tlb.c)); the test VM's processor reports PCID. Across two CPUs a round trip took 17 times longer. When the target CPU is idle, the waker queues the wakeup on that CPU and sends it an inter-processor interrupt, and the target wakes the thread in its handler (`ttwu_queue_cond` in [core.c](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c)).
+
+In the figure's ping-pong recordings, on one CPU the woken thread preempts the writer at once (state `R`, before its `read`), and every turn but B's last takes 2 to 8 µs. On two CPUs each wakeup runs in an interrupt handler on the reader's CPU, 3 to 4 µs after the writer blocks once the exchange is under way (15 µs for the first), while each full turn holds a CPU for 11 to 16 µs, so most of the added time is spent on the writer's CPU.
+
+## Implementing threads for processes
+
+A single-threaded process is a kernel thread that sometimes runs at user level, with a process control block and a kernel interrupt stack. On a 32-bit x86 interrupt from user mode, the processor switches to the kernel interrupt stack and pushes the user stack pointer before EFLAGS, CS and the instruction pointer; from kernel mode it pushes only the last three. `iret` reverses either case.
+
+**One kernel thread per user thread (1:1).** Each thread has a user stack, a kernel interrupt stack and a kernel TCB; create, `join`, `exit` and `yield` are system calls. Linux's NPTL in glibc is 1:1: "each thread maps to a kernel scheduling entity" ([pthreads(7)](https://man7.org/linux/man-pages/man7/pthreads.7.html)). `pthread_create` calls `clone` with flags that share the address space, files and signal handlers; that is the fork event in the trace.
+
+**User-level threads only (N:1).** A library implements TCBs, the ready list and the scheduler in user space, so thread operations are procedure calls; early Java virtual machines did this with *green threads*. The kernel sees one thread, so the user threads cannot use several processors, and one blocking system call blocks them all.
+
+**N user threads on M kernel threads (M:N).** A runtime runs a kernel thread per processor, each with a user-level scheduler. A user thread that blocks in the kernel still blocks its kernel thread. Go's scheduler distributes goroutines (G) over worker threads (M), each needing a processor token (P) to run Go code, and hands a P to another worker when a goroutine blocks in a system call ([proc.go](https://github.com/golang/go/blob/master/src/runtime/proc.go)).
+
+> [!note]- Deep dive: preempting user-level threads with a timer signal
+> An N:1 library can still preempt its threads, using signals as its interrupts:
+>
+> 1. The library registers a timer signal handler and a signal stack with the kernel.
+> 2. On a timer interrupt the hardware saves the process's registers and runs the kernel's handler.
+> 3. Instead of resuming the process where it stopped, the kernel copies the saved registers onto the process's signal stack.
+> 4. The kernel resumes the process in the signal handler, on the signal stack.
+> 5. The handler copies the preempted thread's state from the signal stack into that thread's TCB.
+> 6. The handler chooses the next thread, re-enables the signal (the user-level counterpart of re-enabling interrupts) and restores that thread's state from its TCB.
+
+```mermaid
+flowchart TD
+    subgraph P[Process, N user-level threads]
+        U1[User thread 1]
+        U2[User thread 2]
+        U3[User thread 3]
+        U4[User thread 4]
+        S1[User-level scheduler A]
+        S2[User-level scheduler B]
+        U1 --> S1
+        U2 --> S1
+        U3 --> S2
+        U4 --> S2
+    end
+    subgraph K[Kernel, M kernel threads]
+        KT1[Kernel thread 1]
+        KT2[Kernel thread 2]
+    end
+    S1 --> KT1
+    S2 --> KT2
+    KT1 --> C1[Processor 1]
+    KT2 --> C2[Processor 2]
+```
+
+### Scheduler activations
+
+[Scheduler activations](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) (Anderson, Bershad, Lazowska and Levy, 1992) give the M:N user-level scheduler the information it lacks. The kernel decides how many processors a process has but never schedules its user threads. The user-level scheduler requests processors and reports idle ones by system call; the kernel makes **upcalls** to it when a processor is added or preempted and when an activation blocks or unblocks in the kernel. An **activation**, with its own stack and saved state, replaces the kernel thread as the execution context. The kernel never resumes a stopped activation: it upcalls the user-level scheduler in a new one, passing the stopped thread's state, and that scheduler chooses what runs.
+
+## Alternatives to threads
+
+### Asynchronous I/O and event-driven programming
+
+With asynchronous I/O a system call starts the operation and returns at once; the kernel later reports completion by a signal, a queue in the process's memory, or a kernel queue the process polls. One thread can then wait on many events: a server with ten connections calls `select` (on Linux, `epoll_wait`) over all ten and reads whichever has data.
+
+A request served in several I/O steps (accept, read the request, read the file, write the response) needs its progress kept between steps. **Event-driven programming** keeps it in a **continuation**, a record of the task's state and next step. Both models run the same loop (wait until a task can proceed, restore its state, run its next step), but a thread keeps the state on its stack and the kernel picks the task, while an event loop keeps continuations and picks itself:
+
+```c
+ // Event-driven
+ Hashtable<Buffer*> *hash;
+
+ while(1) {
+   connection = use select() to find a
+                  readable connection ID
+   buffer = hash.remove(connection);
+   got = read(connection, tmpBuf, TMP_SIZE);
+   buffer->append(tmpBuf, got);
+   buffer = hash.put(connection, buffer);
+ }
+
+ // Thread-per-client
+ Buffer *buffer;
+ while(1) {
+   got = read(connection, tmpBuf, TMP_SIZE);
+   buffer->append(tmpBuf, got);
+ }
+```
+
+The performance case for events rests on switch time and stack memory. On the test VM a same-CPU switch cost about a microsecond and an idle thread 8.4 KiB of memory; the cache contents a switch displaces are not measured by the pipe benchmark's tiny working set. An event loop uses one processor, so event-driven servers run one loop per processor, and long computations remain simpler as threads.
+
+### Data parallel programming
+
+In **data parallel programming** the program specifies an operation on one element and the system applies it to many. The x86 SSE instruction `addps` adds four pairs of single-precision floats at once, which suits image processing, where every pixel receives the same operation. SQL engines, video codecs and GPUs exploit the same structure, as does MapReduce, which applies one function to every piece of a partitioned dataset.
+
+## How this was measured
+
+> [!note]- How this was measured
+> **Machine.** A KVM guest with 4 vCPUs reported as an Intel Xeon at 2.30 GHz (family 6, model 173), one thread per core, Linux 6.18.44 with `CONFIG_HZ=250`, glibc 2.39, GCC 13.3 with `-O2`. Other jobs shared the VM; every timing run held a lock that excluded the other timing jobs and ran on vCPUs 2 and 3, while builds could still run on vCPUs 0 and 1. The idle loop executes `hlt` (no cpuidle driver).
+>
+> **Programs.** [`switch_cost.c`](4-concurrency-and-threads-experiments/switch_cost.c) times 2 million `getppid` calls, or pipe ping-pong (1,000 warm-up round trips, then 199,000 on one CPU or 19,000 across two) between two threads or two processes pinned with `sched_setaffinity`. [`create_cost.c`](4-concurrency-and-threads-experiments/create_cost.c) creates and joins 20,000 empty threads, or forks and reaps 2,000 processes, on one vCPU. [`blockzero.c`](4-concurrency-and-threads-experiments/blockzero.c) is OSPP's `blockzero`, timing thread creation, `memset` and join over a prefaulted buffer. [`stack_rss.c`](4-concurrency-and-threads-experiments/stack_rss.c) reads `VmSize` and `VmRSS` before and after starting 1,000 threads that block on a barrier. The table gives the median and range of 14 runs.
+>
+> **Traces.** [`traced.c`](4-concurrency-and-threads-experiments/traced.c) enables an ftrace instance for its own process (`set_event_pid` with `event-fork`), with the `sched_switch`, `sched_wakeup`, `sched_wakeup_new`, `sched_process_fork`, `sched_process_exit` and `sched_migrate_task` events and the `mono` clock, and writes a `trace_marker` line before each step of the life-cycle program; the ping-pong loop marks only its start and end, since a marker per read and write would add a system call to each step. [`trace.sh`](4-concurrency-and-threads-experiments/trace.sh) sets up the instance; [`parse_trace.py`](4-concurrency-and-threads-experiments/parse_trace.py) converts five recordings of each scenario (raw ftrace text in `traces/`, such as [`lifecycle-2.txt`](4-concurrency-and-threads-experiments/traces/lifecycle-2.txt)) and keeps the run of median duration for the figure. Tracing and the markers add work at every event, so traced times exceed untraced ones.
+>
+> **Reproduce** (as root, with tracefs available):
+>
+> ```sh
+> flock /tmp/locks/bench.lock taskset -c 2,3 ./run_bench.sh out
+> flock /tmp/locks/bench.lock taskset -c 2,3 ./record_traces.sh traces
+> python3 parse_trace.py traces .
+> python3 summarize.py results-1.jsonl results-2.jsonl --traces figure_fixtures.json > summary.json
+> ```
+>
+> Two sessions of 7 runs each, about 15 minutes apart, are pooled in the table ([`results-1.jsonl`](4-concurrency-and-threads-experiments/results-1.jsonl), [`results-2.jsonl`](4-concurrency-and-threads-experiments/results-2.jsonl), [`summary.json`](4-concurrency-and-threads-experiments/summary.json)). Keeping both vCPUs busy with `SCHED_IDLE` spinners ([`spin.c`](4-concurrency-and-threads-experiments/spin.c)) did not shorten the two-CPU round trip (median 35.3 µs), so the idle loop's `hlt` is not its main cost. **Limits.** A VM on a shared host: cross-CPU wakeups pay for virtual interrupt delivery, and memory bandwidth is shared with other jobs, so the cross-CPU and `blockzero` numbers differ from bare metal and between sessions.
+
+## Related notes
+
+- [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]]
+- [[systems/operating-systems/kernels-and-processes/processes|Processes]]
+- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]] and [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing, affinity and NUMA]]
