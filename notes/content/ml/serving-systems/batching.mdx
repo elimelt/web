@@ -1,0 +1,206 @@
+---
+title: Batching in LLM Serving Systems
+aliases:
+  - llm-serving-systems/batching
+category: Machine Learning Systems
+tags:
+  - batching
+  - continuous-batching
+  - performance
+  - throughput
+  - latency
+  - llm
+  - serving-systems
+  - machine-learning
+  - kv-cache
+date: 2025-05-25
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Static, continuous and chunked-prefill batching and prefill-decode disaggregation for LLM serving; a decode iteration's cost against batch size measured on a CPU, static and continuous batching simulated on that cost with the Azure conversation trace, and the batch-size limits set by TPOT targets and KV-cache capacity.
+sources:
+  - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
+    type: lecture
+  - title: "Orca: A Distributed Serving System for Transformer-Based Generative Models (Yu et al., OSDI 2022)"
+    url: https://www.usenix.org/conference/osdi22/presentation/yu
+    type: paper
+  - title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills (Agrawal et al., 2023)"
+    url: https://arxiv.org/abs/2308.16369
+    type: paper
+  - title: "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (Agrawal et al., OSDI 2024)"
+    url: https://arxiv.org/abs/2403.02310
+    type: paper
+  - title: "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving (Zhong et al., OSDI 2024)"
+    url: https://arxiv.org/abs/2401.09670
+    type: paper
+  - title: "Splitwise: Efficient Generative LLM Inference Using Phase Splitting (Patel et al., ISCA 2024)"
+    url: https://arxiv.org/abs/2311.18677
+    type: paper
+  - title: Azure LLM inference trace 2023 (AzurePublicDataset)
+    url: https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md
+    type: dataset
+  - title: "Efficient Memory Management for Large Language Model Serving with PagedAttention (Kwon et al., SOSP 2023)"
+    url: https://arxiv.org/abs/2309.06180
+    type: paper
+  - title: vLLM serving benchmark (vllm/benchmarks/serve.py)
+    url: https://github.com/vllm-project/vllm/blob/main/vllm/benchmarks/serve.py
+    type: code
+---
+
+Batching in LLM serving executes the forward passes of several requests as one set of matrix multiplications, so that each weight read from memory is applied to many tokens. Batching strategies differ in when a request joins or leaves the batch and in whether prefill and decode share an iteration or a machine.
+
+Batch size sets the operating point between the latency and throughput models in [[ml/serving-systems/performance-modeling|Performance Modeling]], and it is limited by the per-request KV-cache costs in [[ml/serving-systems/memory-management|Memory Management]]. How a scheduler orders, admits and preempts the requests it batches is the subject of [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]].
+
+The material began as notes for CSE 599K "LLM Serving Systems" (University of Washington, Spring 2025, Baris Kasikci and Kan Zhu); numbers attributed to the lecture come from slides that do not give their measurement setup.
+
+## The cost of a decode iteration
+
+A decode iteration produces one token for each of the $B$ requests in the batch. Its multiplications against the weights read every weight once whatever $B$ is, while its attention reads each request's own KV cache. To first order, the iteration takes
+
+$$
+T(B) = T_0 + \text{GEMM}(B) + \text{attn} \sum_{i=1}^{B} c_i ,
+$$
+
+where $T_0$ is fixed overhead, $\text{GEMM}(B)$ the time of the weight multiplications, $c_i$ the number of tokens cached for request $i$ and $\text{attn}$ the time per cached token. $\text{GEMM}(B)$ stays close to the time needed to read the weights until the batch's arithmetic intensity reaches the hardware's ridge point, about 300 tokens in BF16 on an H100 ([[ml/serving-systems/performance-modeling|Performance Modeling]]), so decoding one request at a time leaves almost all of the arithmetic unused.
+
+The same shape appears on a CPU. A 294M-parameter Llama-shaped model written in NumPy (1.18 GB of FP32 weights; method under [How this was measured](#how-this-was-measured)) took a median of 51.8 ms per iteration for one request on two cores, 116.7 ms for 16 requests and 250.8 ms for 64, each request holding 64 cached tokens. Sixteen tokens cost 2.3 times as much as one. The result depends on the kernel: OpenBLAS took 112.0 ms for two requests, more than twice its time for one, so most batch sizes below 48 used a kernel written for matrices with few rows.
+
+Attention cost 3.1 µs per cached token, and batching does not reduce it, since each request reads its own cache. At the mean context of the requests simulated below (1,236 tokens, weighted by time in the batch), 16 requests add 61 ms of attention to every iteration, about half of the time spent on the weights.
+
+## Latency metrics
+
+- **Time to first token (TTFT)**: time from submission to the first generated token, the sum of queueing and prefill time.
+- **Time per output token (TPOT)**: the mean gap between a request's later tokens, $(\text{end-to-end time} - \text{TTFT})/(n-1)$ for $n$ output tokens, as vLLM's [benchmark](https://github.com/vllm-project/vllm/blob/main/vllm/benchmarks/serve.py) computes it. The individual gaps are the inter-token latencies (ITL); the largest is the longest stall a reader sees.
+- **End-to-end time**: queueing, prefill and the whole decode.
+- **Normalized latency**: end-to-end time divided by the number of output tokens.
+
+Service level objectives (SLOs) combine these. An end-to-end deadline is the least restrictive, since the server can shift time between prefill and decode and release buffered tokens at a steady rate. TTFT plus mean TPOT is more restrictive, and TTFT plus maximum ITL the most, because one slow iteration violates it.
+
+## Batching strategies
+
+### Static batching
+
+Static (request-level) batching forms a batch, prefills all of its requests, then decodes them in lockstep until the last one finishes. [Orca](https://www.usenix.org/conference/osdi22/presentation/yu) (§3) describes this behavior in FasterTransformer served by Triton: the batch stays fixed until all of its requests finish, the engine keeps computing requests that have already finished, and those cannot return to the client early. A request that arrives while a batch decodes waits for the whole batch, so under load its TTFT is mostly queueing; TPOT is stable, since no prefill runs meanwhile.
+
+### Continuous batching
+
+Orca schedules at iteration granularity instead. The batch is re-formed before every forward pass: a request leaves as soon as it produces its last token, and a waiting request takes the slot at the next iteration. Its selective batching runs the weight multiplications on all tokens together and attention per request. On GPT-3 175B, Orca reported 36.9 times the throughput of FasterTransformer at the same latency. Prefills run in the same iterations as decodes, so a long arriving prompt slows that iteration and delays the next token of every running request.
+
+The timelines below assume two decode slots, with R1 and R2 arriving at $t=0$ and R3 at $t=2$. Static batching holds R1's finished slot idle and R3 in the queue until the batch drains; continuous batching gives the slot to R3 when R1 finishes.
+
+```mermaid
+gantt
+    dateFormat X
+    axisFormat %s
+    section Static
+    R1 decode      :done, 0, 4
+    R1 slot idle   :crit, 4, 8
+    R2 decode      :active, 0, 8
+    R3 queued      :crit, 2, 8
+    R3 decode      :8, 12
+    section Continuous
+    R1 decode      :done, 0, 4
+    R2 decode      :active, 0, 8
+    R3 queued      :crit, 2, 4
+    R3 decode      :4, 8
+```
+
+The figure runs both policies on a decode-only server with the CPU model's measured iteration cost, with random arrivals and prompt and output lengths drawn from the [Azure LLM inference conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of [Splitwise](https://arxiv.org/abs/2311.18677) (19,366 requests; mean prompt 1,155 tokens, mean output 211, median output 129). The curve gives the throughput of each batch size against its time per iteration; the markers show where each policy operates. A marker below the curve means the server computes finished requests or is idle part of the time.
+
+<DecodeBatching rate={0.2} bmax={16} caption="Simulation on a measured cost model. The curve is the CPU model's measured iteration time at the trace's mean context, with bars spanning five runs; markers and table are means of three simulated runs of 500 requests. Prefill is not simulated, so the wait is TTFT less prefill time. When arrivals outpace the server, the queue and the wait grow with the length of the run." />
+
+Output lengths in the trace are skewed, and the longest of 16 requests runs 507 tokens on average against a mean of 211, so a static batch spends most of its iterations computing requests that have finished. With a cap of 16 and arrivals faster than either policy can serve, static batching computes 15.7 requests per iteration, of which 6.4 still produce tokens, and delivers 35.7 tokens per second; at the sample's mean output of 214 tokens it saturates near 0.17 requests per second. Continuous batching keeps 15.6 requests producing and delivers 90.4 tokens per second. Raising the cap to 64 raises continuous batching's throughput to 126.0 tokens per second and static batching's only to 38.3, because a larger static batch also waits for a longer longest request. The larger batch costs latency: under continuous batching the time per token grows from 173 ms with a cap of 16 to 460 ms with 64. Below saturation the policies differ in the wait: at 0.1 requests per second and a cap of 16, a request waits 17.0 s on average under static batching and 0.10 s under continuous batching.
+
+The steady-state GEMM batch size follows from counting tokens. A request with prompt length $p$ and output length $d$ stays in the batch for about $d + 1$ iterations (one prefill iteration, then $d$ decode iterations) and contributes $p + d$ token computations, so with $B$ requests in flight the average number of tokens per iteration is
+
+$$
+\frac{p+d}{d+1}B \approx \left(1 + \frac{p}{d}\right)B \quad \text{for large } d .
+$$
+
+In a lecture example, $B = 512$ with $p/d = 2$ gives a GEMM batch of about 1,536 tokens.
+
+### Chunked prefill
+
+Continuous batching still stalls decodes, because prefill sizes vary. Chunked prefill ([SARATHI](https://arxiv.org/abs/2308.16369)) splits each prompt into chunks and caps the tokens per iteration at a budget. [Sarathi-Serve](https://arxiv.org/abs/2403.02310) packs all running decodes into the next batch first, then any partly prefilled prompt, then new requests, and sets the budget to the largest number of tokens that a one-time profile shows fits within the TPOT target ([SLO constraints](#slo-constraints)). The tokens per iteration become nearly constant, decode latency becomes bounded, and the prefill tokens use arithmetic that a decode-only iteration leaves idle. Sarathi-Serve reports 2.6 times the serving capacity of vLLM for Mistral-7B on one A100 and up to 3.7 times for Yi-34B on two. TTFT increases, since a prompt takes several iterations to prefill; [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]] simulates the effect of the budget on stalls.
+
+### Prefill-decode disaggregation
+
+Prefill-decode disaggregation runs prefill and decode on separate GPUs, as in [DistServe](https://arxiv.org/abs/2401.09670) and Splitwise. The prefill server sends each prompt's KV cache to a decode server, so TTFT and TPOT stop competing for the same iterations, and each pool can be sized and parallelized for its own target. Decode-only iterations run memory bound with the batch the KV cache allows ([KV cache capacity](#kv-cache-capacity)), so raw throughput is lower than with chunked prefill. DistServe measures goodput instead, the request rate served within both the TTFT and the TPOT target, and reports 7.4 times more requests, or a 12.6 times tighter SLO, than colocated systems.
+
+The KV transfer adds latency. A lecture figure gives about 160 ms for a 16K-token prompt; for Llama-3-8B at 128 KiB per token that is 2 GiB, which implies a link of about 13 GB/s, close to one 100 Gb/s NIC. Splitwise (§IV-C and §VI-A) sends each layer's KV cache as soon as prefill has computed that layer, which leaves about 5 ms of transfer on H100s that does not overlap computation.
+
+## What limits batch size
+
+### SLO constraints
+
+For disaggregated serving, TTFT limits the prefill batch and TPOT limits the decode batch. With the iteration cost above, the decode constraint is $T_0 + \text{GEMM}(B) + B\,\bar c\,\text{attn} < \text{TPOT}$ for a mean context $\bar c$. For the CPU model at the trace's mean context, a TPOT target of 150 ms allows 12 requests (144 ms per iteration, 83 tokens per second), and a target of 300 ms allows 33.
+
+For chunked prefill with a token budget $B_{dense}$, a fraction $\frac{d}{p+d}$ of the budget is decode tokens, so
+
+$$
+\text{cycle time} = \text{GEMM}(B_{dense}) + \frac{d}{p+d}B_{dense}\,\bar c\,\text{attn},
+$$
+
+subject to the cycle time staying under the TPOT target and $\frac{p+d}{B_{dense}}$ cycles, the time to prefill one request, staying under the TTFT target.
+
+### KV cache capacity
+
+Llama-3-8B on an 80 GB H100 leaves about 64 GB after its 16 GB of weights, or 512K token slots at 128 KiB per token. [[ml/serving-systems/memory-management|Memory Management]] derives the per-token cost and reserves part of that space for activations, which leaves 458,752 slots; the examples below use 512K. A request holds its $p$ prompt tokens for its whole decode while its own tokens grow from 0 to $d$, so it occupies $p + d/2$ slots on average. With capacity $C$ tokens and equal lengths,
+
+$$
+B = \frac{C}{p + \frac{1}{2}d}.
+$$
+
+When lengths vary, a request with a longer output holds its slots for more iterations. By Little's law, the number of requests in the batch is the admission rate times the mean output length, and the number of cached tokens is the admission rate times $(pd)_{avg} + \frac{1}{2}(d^2)_{avg}$, so
+
+$$
+B = \frac{d_{avg}\,C}{(pd)_{avg} + \frac{1}{2}(d^2)_{avg}}.
+$$
+
+In the lecture example, prompts have 1K tokens, output length is uniform on 0 to 4K and $C = 512K$. Then $d_{avg} = 2K$, $(pd)_{avg} = 2M$ and $(d^2)_{avg} = (4K)^2/3 \approx 5.6M$, so $B \approx 219$, while the equal-length formula with the averages gives 256, 17% too many. On the Azure conversation trace the two formulas give 427 and 416 for the same $C$. Long outputs still weigh more, but prompt and output lengths in that trace are negatively correlated, with $(pd)_{avg}$ 8% below $p_{avg} d_{avg}$, which more than offsets that weight.
+
+The output length is unknown at admission, so the cache fills gradually and can run out mid-decode.
+
+### Handling memory pressure
+
+Prediction-based control, as presented in lecture, uses a small model to predict output length, stops admitting prefills when the predicted KV footprint would exceed capacity, and in disaggregated setups parks requests in a queue before decode. When the cache still runs out, the server preempts running requests. [vLLM](https://arxiv.org/abs/2309.06180) preempts the most recently admitted requests first and either swaps their KV cache to CPU memory or discards it and recomputes it on readmission; the two measured as comparable end to end, for reasons given in [[ml/serving-systems/memory-management|Memory Management]].
+
+## Comparison
+
+| Method            | Throughput | TTFT         | TPOT           |
+| ----------------- | ---------- | ------------ | -------------- |
+| Static            | Lowest     | Long (queue) | Short          |
+| Continuous        | High       | Short        | Long, unstable |
+| Chunked prefill   | Highest    | Longer       | Long, bounded  |
+| PD disaggregation | Low        | Short        | Short          |
+
+Chunked prefill adds per-request chunk state to the scheduler; disaggregation adds a second pool of machines and the KV transfer between them.
+
+> [!tip] Matching strategy to SLO shape
+> A deadline-shaped SLO tolerates chunked prefill's longer TTFT, which makes its higher throughput available. TTFT plus mean TPOT favors continuous batching, which keeps queueing short and lets occasional slow iterations average out. Under TTFT plus maximum ITL, prefill interference violates the SLO, and this is the case that justifies the additional hardware of PD disaggregation.
+
+## Open issues
+
+Meeting a 95th-percentile SLO target sometimes requires dropping requests with very long inputs or outputs, delaying requests predicted to miss their SLO, or favoring requests with strict SLOs. These conflict with fairness, under which every request makes progress and clients receive comparable shares of throughput; a graded measure of how far a request missed its SLO serves a scheduler better than a binary flag. Output length remains the central uncertainty: long generations occupy the KV cache and make the batch size oscillate, so the accuracy of length prediction limits how close a scheduler comes to the formulas above.
+
+## How this was measured
+
+> [!note]- Machine, model, method and reproduction
+> **Machine.** A KVM guest with 4 vCPUs of an Intel Xeon (Granite Rapids, CPUID family 6, model 173, AVX-512), 2 MiB of L2 per core, a 504 MiB L3 shared with other tenants and 15 GiB of memory, Linux 6.18. Runs used cores 2 and 3 under a lock that kept other benchmarks off them. Python 3.13.18, NumPy 2.5.5 with OpenBLAS 0.3.34, GCC 13.3.0.
+>
+> **Model.** [`decode_bench.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/decode_bench.py): 24 layers, hidden size 1024, 16 query heads sharing one key-value head, SwiGLU width 2816, a 32,000-token vocabulary tied to the embedding, FP32, random weights. With one KV head the cache costs 12 KiB per token, so cache bytes relative to weight bytes are of the same order as in Llama-3-8B. Weight products ran on OpenBLAS or on [`skinny.c`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/skinny.c), adapted from [[ml/serving-systems/performance-modeling|Performance Modeling]]; each run checks that both give the same tokens, and the cost model takes the faster at each batch size. OpenMP waited passively and OpenBLAS ran one thread while `skinny.c` ran, because the two thread pools spinning on the same cores doubled the attention time in a pilot run.
+>
+> **Sweeps.** Each of five runs timed 32 batch sizes from 1 to 64 (64 cached tokens per request) on both backends and 17 combinations of batch size and context on OpenBLAS, in shuffled order; each point is the median of 9 iterations after 3 warm-up iterations, and the cost model uses the median over runs. The attention cost, 3.09 µs per cached token, is a least-squares fit through the origin of the time added beyond the 64-token sweep and lies within 19 ms of every measured point. Making the dense times nondecreasing in batch size (pool adjacent violators) moved no point by more than 6.3 ms.
+>
+> **Simulation.** [`sim.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/sim.py) and the figure's TypeScript port, tested against it request by request, advance one iteration at a time. Static batching takes up to the cap of waiting requests when idle and computes all of them until the longest finishes; continuous batching fills free slots before every iteration. Arrivals are Poisson; lengths come from a seeded sample of 2,000 trace requests (mean output 214 tokens). Values are means of three runs of 500 requests; under saturation, throughput differed between runs by up to 13% for static and 1% for continuous batching. Prefill and KV memory limits are not modeled.
+>
+> **Reproducing.** Build `skinny.c` as its header says, run `decode_bench.py` five times as its docstring says (about 3 minutes each), then [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/summarize.py), which downloads and checks the trace and writes [`cost_model.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/cost_model.json), [`results.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/batching-experiments/results.json) and the figure's data. Raw timings are in [`raw/`](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/batching-experiments/raw).
+
+## Related notes
+
+- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling for LLM serving]]
+- [[ml/serving-systems/performance-modeling|Performance Modeling]]
+- [[ml/serving-systems/memory-management|Memory Management]]
+- [[ml/serving-systems/speculative-decoding|Speculative Decoding]]
