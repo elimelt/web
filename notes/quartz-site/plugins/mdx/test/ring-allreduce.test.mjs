@@ -133,3 +133,29 @@ test("the paced 64 MiB runs sit just above the bandwidth term, as the note state
     assert.ok(ratio > n - 0.25 && ratio < n + 0.05, `ratio ${ratio} at n=${n}`);
   }
 });
+
+test("the NIC line reports one NIC's own counts, and the ring's NICs all match", () => {
+  for (const n of m.WORKERS) {
+    for (const st of m.run("ring", n)) {
+      assert.ok(st.sent.every((x) => x === st.sent[0]) && st.recv.every((x) => x === st.recv[0]));
+    }
+    // After the reduce, the server has received N−1 buffers and sent nothing.
+    const ps1 = m.run("ps", n)[1];
+    const line = r.meters("ps", n, ps1);
+    assert.ok(line.startsWith("W0's NIC so far: sent <b>0 M</b>"), line);
+    assert.ok(line.includes(`received <b>${n - 1} M</b>`), line);
+  }
+});
+
+test("two workers read as both, not all 2", () => {
+  for (const algo of m.ALGOS) {
+    const steps = m.run(algo, 2);
+    steps.forEach((_, i) => {
+      const text = r.phase(algo, 2, steps, i);
+      assert.ok(!/all 2\b/.test(text), text);
+    });
+  }
+  const ring = m.run("ring", 2);
+  assert.match(r.phase("ring", 2, ring, 1), /summed over both workers/);
+  assert.match(r.phase("ps", 2, m.run("ps", 2), 1), /W1 sends both chunks/);
+});

@@ -22,7 +22,7 @@ export function mount(root: HTMLElement): () => void {
     g.style.setProperty("--ar-n", String(n));
     g.innerHTML = grid(n, st);
     part("moves").innerHTML = moves(st, n);
-    part("meters").innerHTML = meters(n, st);
+    part("meters").innerHTML = meters(algo, n, st);
     part("measured").innerHTML = measuredLine(algo, n);
     for (const b of figure.querySelectorAll<HTMLButtonElement>("button[name^='algo-']")) b.setAttribute("aria-pressed", String(b.name === `algo-${algo}`));
     for (const b of figure.querySelectorAll<HTMLButtonElement>("button[name^='n-']")) b.setAttribute("aria-pressed", String(b.name === `n-${n}`));

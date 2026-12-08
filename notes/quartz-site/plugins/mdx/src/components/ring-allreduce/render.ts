@@ -24,14 +24,14 @@ export function phase(algo: Algo, n: number, steps: Step[], i: number): string {
         : `${head}. Each worker holds its own gradient, split into ${n} chunks. W0 acts as the parameter server.`;
     case "reduce-scatter":
       return i === n - 1
-        ? `${head}, ReduceScatter. Each worker adds the chunk from its left neighbour; now each holds one chunk summed over all ${n} workers.`
+        ? `${head}, ReduceScatter. Each worker adds the chunk from its left neighbour; now each holds one chunk summed over ${n === 2 ? "both" : `all ${n}`} workers.`
         : `${head}, ReduceScatter. Each worker sends one chunk to its right neighbour, which adds it to its own copy.`;
     case "all-gather":
       return i === total
         ? `${head}, AllGather. The last summed chunks arrive; every worker holds the full sum.`
         : `${head}, AllGather. Each worker passes a summed chunk to its right neighbour, which overwrites its copy.`;
     case "reduce":
-      return `${head}, reduce. ${others} send${n === 2 ? "s" : ""} all ${n} chunks to W0, which adds them.`;
+      return `${head}, reduce. ${others} send${n === 2 ? "s" : ""} ${n === 2 ? "both" : `all ${n}`} chunks to W0, which adds them.`;
     case "broadcast":
       return `${head}, broadcast. W0 sends the summed buffer back to ${n === 2 ? "W1" : "every other worker"}.`;
   }
@@ -75,10 +75,13 @@ export function moves(st: Step, n: number): string {
     .join("");
 }
 
-export function meters(n: number, st: Step): string {
-  const out = Math.max(...st.sent) / n;
-  const inn = Math.max(...st.recv) / n;
-  return `Busiest NIC so far: sent <b>${frac(out)} M</b>, received <b>${frac(inn)} M</b>. Bandwidth-model time: <b>${frac(st.time)} M/B</b>.`;
+/**
+ * W0's own counts. In the ring every NIC carries the same load; in the
+ * parameter server W0's NIC is the one whose traffic sets the time.
+ */
+export function meters(algo: Algo, n: number, st: Step): string {
+  const who = algo === "ring" ? "Each NIC" : "W0's NIC";
+  return `${who} so far: sent <b>${frac(st.sent[0] / n)} M</b>, received <b>${frac(st.recv[0] / n)} M</b>. Bandwidth-model time: <b>${frac(st.time)} M/B</b>.`;
 }
 
 export function measuredLine(algo: Algo, n: number): string {
@@ -107,7 +110,7 @@ export function render(props: Props = {}): string {
 <p class="ar-phase" data-part="phase" aria-live="polite">${esc(phase(algo, n, steps, 0))}</p>
 <div class="ar-grid" data-part="grid" style="--ar-n: ${n}">${grid(n, st)}</div>
 <div class="ar-moves" data-part="moves">${moves(st, n)}</div>
-<p class="ar-meters" data-part="meters">${meters(n, st)}</p>
+<p class="ar-meters" data-part="meters">${meters(algo, n, st)}</p>
 <div class="ar-nav"><button type="button" name="back" disabled>Back</button><button type="button" name="next" disabled>Next</button><button type="button" name="reset" disabled>Reset</button></div>
 <ul class="ar-legend" aria-label="Legend"><li><span class="ar-key ar-key-sent"></span><span>sent this step</span></li><li><span class="ar-key ar-key-recv"></span><span>received this step</span></li><li><span class="ar-key ar-key-full"></span><span>sum of all workers</span></li></ul>
 <p class="ar-measured" data-part="measured">${measuredLine(algo, n)}</p>
