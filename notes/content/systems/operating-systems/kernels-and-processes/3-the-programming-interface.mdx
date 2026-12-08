@@ -1,0 +1,496 @@
+---
+title: Syscall API Reference
+aliases:
+  - operating-systems/v1-kernels-and-processes/3-the-programming-interface
+  - systems/operating-systems/v1-kernels-and-processes/3-the-programming-interface
+category: Operating Systems
+tags:
+  - operating systems
+  - syscall
+  - process management
+  - i/o operations
+  - fork-exec
+  - posix_spawn
+  - pipes
+  - file descriptors
+  - strace
+date: 2024-01-10
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The UNIX system call interface for processes and I/O from chapter 3 of OSPP. Covers fork, exec and wait compared with Windows CreateProcess and posix_spawn, descriptors, pipes and dup2 replayed from an strace of a real shell pipeline, the measured cost of fork as the parent's memory grows, and monolithic kernels and microkernels.
+sources:
+  - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 3"
+    url: https://ospp.cs.washington.edu/
+    type: textbook
+  - title: "A fork() in the road, Baumann, Appavoo, Krieger and Roscoe, HotOS 2019"
+    url: https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road
+    type: paper
+  - title: "Improving the Reliability of Commodity Operating Systems, Swift, Bershad and Levy, SOSP 2003"
+    url: https://nooks.cs.washington.edu/nooks-sosp.pdf
+    type: paper
+  - title: fork(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/fork.2.html
+    type: documentation
+  - title: wait(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/wait.2.html
+    type: documentation
+  - title: pipe(7), Linux manual page
+    url: https://man7.org/linux/man-pages/man7/pipe.7.html
+    type: documentation
+  - title: select(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/select.2.html
+    type: documentation
+  - title: CreateProcessW function, Win32 API documentation
+    url: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw
+    type: documentation
+  - title: MS Windows NT Kernel-mode User and GDI White Paper
+    url: https://learn.microsoft.com/en-us/previous-versions//cc750820(v=technet.10)
+    type: documentation
+---
+
+A **system call** is a controlled transfer from a user-mode program into the kernel at one of a fixed set of entry points, with arguments in registers, after which the kernel performs a privileged operation for the caller and returns a result. The set of calls, their arguments and their semantics form the operating system's programming interface, the contract between applications and the kernel ([[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|the kernel abstraction]] covers the trap mechanism itself).
+
+Chapter 3 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) treats the UNIX version of that contract for process management and I/O. Two ideas carry most of it: a new process starts as a copy of its parent and then loads a program, and every source or sink of bytes is reached through a small integer, the file descriptor.
+
+## System calls covered
+
+The chapter uses simplified signatures. Where the POSIX call differs, the table says so.
+
+### Creating and managing processes
+
+| Function                  | Description                                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `fork()`                  | Create a child process as a clone of the current process; `fork` returns in both.                               |
+| `exec(prog, args)`        | Run the application `prog` in the current process. POSIX provides the `execve` family.                          |
+| `exit()`                  | Tell the kernel the current process is complete, so its data structures can be reclaimed.                       |
+| `wait(processID)`         | Pause until the child process has exited. POSIX: `waitpid`.                                                     |
+| `signal(processID, type)` | Send an asynchronous notification of a given type to a process. POSIX: `kill(pid, sig)`.                        |
+
+### I/O operations
+
+| Function                                 | Description                                                                                                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fileDesc open(name)`                    | Open the file, channel, or device `name`; return a file descriptor for the other calls.                                                       |
+| `pipe(fileDesc[2])`                      | Create a one-directional pipe; return a descriptor for reading and one for writing.                                                         |
+| `dup2(fromFileDesc, toFileDesc)`         | Make `toFileDesc` a copy of `fromFileDesc`, e.g. to replace a child's `stdin` or `stdout` before `exec`.                                      |
+| `int read(fileDesc, buffer, size)`       | Read up to `size` bytes into `buffer`. Returns the number of bytes actually read.                                                             |
+| `int write(fileDesc, buffer, size)`      | Copy up to `size` bytes into the kernel output buffer; blocks only if the buffer is full.                                                     |
+| `fileDesc select(fileDesc[], arraySize)` | Return a descriptor from the array that has data to read. POSIX `select` instead returns a count and marks the ready descriptors in place.     |
+| `close(fileDescriptor)`                  | Tell the kernel the process is done with this file, channel, or device.                                                                       |
+
+## Where functionality lives
+
+An operating system service, such as process management, a file system or window management, can be placed in any of several components:
+
+| Component                                   | Example                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------ |
+| User-level program                          | Login and process management programs in both UNIX and Windows.          |
+| User-level library                          | User interface widgets in macOS and Windows.                             |
+| Kernel, accessed via system calls           | File system and network stack in UNIX and Windows.                       |
+| Standalone server process invoked by kernel | Window manager in macOS (WindowServer).                                  |
+
+UNIX implements as much as possible in user-level programs and keeps the system call interface small, a "thin waist" analogous to IP in the network stack, so a program written against it ports to most UNIX systems. Three considerations constrain placement.
+
+- **Safety**: protection and resource management in a user-level program or library could be bypassed, so they belong to the kernel.
+- **Reliability**: kernel code is not protected from other kernel code, so a smaller kernel has fewer bugs that can crash the system. The limiting case is the **microkernel**, which runs everything but inter-process communication in user-level servers.
+- **Performance**: each crossing into the kernel costs a mode switch and the kernel's entry and exit work. On the machine measured here, a `getppid` system call, which does almost no work in the kernel, took a median 69 ns (67 to 77 ns over 20 runs), about 160 cycles at 2.3 GHz. Windows NT 3.51 ran its window manager and graphics code in the user-level server process `csrss`; NT 4.0 moved them into the kernel to remove those crossings from every drawing operation ([Microsoft white paper](https://learn.microsoft.com/en-us/previous-versions//cc750820(v=technet.10))).
+
+## Process management
+
+### Windows: one call
+
+Windows creates a process with [`CreateProcess`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw). It creates a process control block (PCB) and an address space, loads the program, copies in its arguments and makes the process runnable. Whatever the parent sets in the child's environment travels as a parameter, ten in all:
+
+```c
+ if (!CreateProcess(NULL, // No module name (use command line)
+     argv[1], // Command line
+     NULL, // Process handle not inheritable
+     NULL, // Thread handle not inheritable
+     FALSE, // Set handle inheritance to FALSE
+     0, // No creation flags
+     NULL, // Use parent's environment block
+     NULL, // Use parent's starting directory
+     &si, // Pointer to STARTUPINFO structure
+     &pi ) // Pointer to PROCESS_INFORMATION structure
+ )
+```
+
+### UNIX: fork, then exec
+
+UNIX splits process creation into two system calls:
+
+```c
+pid_t fork(void);
+int exec(char* prog, char* args);
+```
+
+[`fork`](https://man7.org/linux/man-pages/man2/fork.2.html) creates a PCB and an address space for the child, copies the parent's memory and descriptor table into it, and makes it runnable. It returns twice: 0 in the child and the child's pid in the parent. The child does not inherit memory locks, timers, record locks or pending signals, and only the thread that called `fork` exists in it. On Linux, glibc's `fork` issues the `clone` system call with no sharing flags, which is what the trace in the [[#the-unix-shell|shell figure]] shows.
+
+`exec` (POSIX `execve` and its library variants) loads `prog` into the current address space, copies in `args`, and starts the program at its entry point. It returns only if it fails. The descriptor table survives `exec`, except for descriptors marked close-on-exec.
+
+Between the two calls the child runs the parent's code and can rearrange its own descriptors, so neither call needs parameters describing the new environment; shell redirection and pipelines are built this way. `fork` is also useful without `exec`: on Linux, Chrome forks each renderer from a [zygote](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/zygote.md) process that has already loaded and initialized its shared libraries.
+
+### The cost of copying the parent
+
+Modern kernels do not copy memory at `fork`. Parent and child map the same frames read-only, and a page is duplicated only when one of them writes it ([[systems/operating-systems/memory/paging|copy-on-write]]). According to fork(2), the remaining cost is "the time and memory required to duplicate the parent's page tables", which grows with the parent's resident memory. [Baumann et al.](https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road) measured fork plus exec growing with the parent's size while `posix_spawn` stayed near 0.5 ms, and argued that `fork` should be removed as the primary process-creation primitive.
+
+The table repeats that measurement on Linux 6.18: the median time to start `/usr/bin/true` and reap it, with the parent holding a given amount of touched private memory in 4 KiB pages.
+
+| Parent memory | fork + exec | vfork + exec | posix_spawn |
+| ------------- | ----------- | ------------ | ----------- |
+| 2 MiB         | 0.86 ms     | 0.78 ms      | 0.79 ms     |
+| 64 MiB        | 2.89 ms     | 0.85 ms      | 0.83 ms     |
+| 256 MiB       | 6.10 ms     | 0.88 ms      | 0.85 ms     |
+| 1 GiB         | 18.40 ms    | 0.88 ms      | 0.84 ms     |
+
+At 1 GiB the `fork` call alone returned after a median 7.81 ms, about 30 ns for each of the 262,144 resident pages. Most of the rest is spent unmapping the child's copy: a child that calls `_exit` instead of exec took 17.45 ms in all. The other two methods take 0.78 to 0.88 ms at every size (medians of single repetitions ranged from 0.76 to 0.96 ms), because neither copies the page tables. [`vfork`](https://man7.org/linux/man-pages/man2/vfork.2.html) runs the child on the parent's address space and suspends the parent until the child execs or exits. glibc 2.39's `posix_spawn` does the same with `clone3(CLONE_VM | CLONE_VFORK)` and a separate stack, which strace shows, and takes descriptor actions (`posix_spawn_file_actions_adddup2` and others) in place of the code a forked child would run. With an empty parent that `fork` and `_exit` took 0.15 ms, so most of the 0.8 ms is the `exec` of a dynamically linked program.
+
+### exit, wait and kernel handles
+
+`wait(pid)` (POSIX `waitpid`, Linux `wait4`) blocks until the child exits and returns its exit status, or returns at once if the child has already exited. Windows uses `WaitForSingleObject` on the process handle.
+
+A UNIX process terminates by calling `exit`, which releases its address space and closes its descriptors. The kernel keeps the PCB with the exit status, and the child is a **zombie** until the parent collects it with `wait`. If the parent exits first, the zombie is adopted by `init`, or by the nearest ancestor marked as a subreaper with `prctl(PR_SET_CHILD_SUBREAPER)`, which waits for it ([wait(2)](https://man7.org/linux/man-pages/man2/wait.2.html)). A long-running parent that never calls `wait` accumulates zombies, each holding a slot in the process table.
+
+A pid and a file descriptor are both handles: integers the kernel validates on every use, naming reference-counted kernel objects ([[systems/operating-systems/kernels-and-processes/handle-tables|Handle Tables]]).
+
+### Signals
+
+The chapter's `signal(pid, type)` sends a notification; in POSIX that call is `kill`. The receiving process registers a handler for each signal type with `signal`:
+
+```c
+typedef void (*sig_t) (int);
+sig_t signal(int sig, sig_t func);
+```
+
+Typing the interrupt character (usually ctrl-c) makes the terminal driver send `SIGINT` ([termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html)) to the foreground job, which by default terminates. The semantics of `signal` differ across UNIX variants, so portable code uses `sigaction`:
+
+```c
+int sigaction(int sig,
+              const struct sigaction *restrict act,
+              struct sigaction *restrict oact);
+```
+
+## Input/Output
+
+The UNIX I/O interface rests on six design decisions.
+
+- **Uniformity**: all devices use `open`, `close`, `read` and `write` (plus `lseek` and `ioctl`), so a new device needs no change to the interface.
+- **Open before use**: `open` checks permissions and returns a **file descriptor**, the lowest number not in use. Processes start with stdin (0), stdout (1) and stderr (2) open.
+- **Byte-oriented**: every device is a stream of bytes, even one that stores fixed-size blocks.
+- **Kernel-buffered reads**: streamed sources and block devices look the same, and the kernel can read ahead of the requests.
+- **Kernel-buffered writes**: `write` returns once the data is in a kernel buffer and blocks only when the buffer is full.
+- **Explicit close**: `close` releases the descriptor. When the last descriptor referring to an open file is closed, the kernel frees its resources. `close` does not force buffered data to disk; `fsync` does ([close(2)](https://man7.org/linux/man-pages/man2/close.2.html)).
+
+A descriptor indexes a per-process table whose entries point to shared open-file objects. `fork` copies the table, so parent and child hold references to the same objects; `dup2(old, new)` makes `new` refer to the object `old` refers to ([[systems/operating-systems/storage-and-file-systems/file-systems|file systems]] covers the shared file offset this implies).
+
+## Inter-Process Communication
+
+A **UNIX pipe** is a kernel buffer with a read end and a write end, each reached through descriptors. Data comes out in the order it went in, and the buffer decouples producer from consumer. On Linux a pipe holds 65,536 bytes by default, and a write of at most `PIPE_BUF` (4,096) bytes is atomic ([pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)). When every descriptor for the write end is closed, `read` on an empty pipe returns 0, end of file; when every read end is closed, `write` raises `SIGPIPE`, or fails with `EPIPE` if the signal is ignored. The kernel frees the pipe when no descriptor refers to either end.
+
+A server with pipes open to several clients must read from whichever client has data ready. `select` blocks until one of a set of descriptors is ready:
+
+```c
+int select(int nfds, fd_set *readfds, fd_set *writefds,
+           fd_set *exceptfds, struct timeval *timeout);
+```
+
+`select` handles only descriptors below `FD_SETSIZE` (1024 in glibc), and [select(2)](https://man7.org/linux/man-pages/man2/select.2.html) directs new programs to `poll`, which takes an array of descriptors, or to `epoll`:
+
+```c
+int poll(struct pollfd *fds, nfds_t nfds, int timeout);
+```
+
+## The UNIX shell
+
+The core of a shell is a fork/exec/wait loop:
+
+```c
+//                    [!!!] pseudocode [!!!]
+main() {
+    char *prog = NULL;
+    char **args = NULL;
+    // Read the input a line at a time, and parse each line into the program
+    // name and its arguments. End loop if we've reached the end of the input.
+    while (readAndParseCmdLine(&prog, &args)) {
+        // Create a child process to run the command.
+        int child_pid = fork();
+        if (child_pid == 0) {
+            // I'm the child process.
+            // Run program with the parent's input and output.
+            exec(prog, args);
+            // Reached only if exec fails.
+            exit(1);
+        } else {
+            // I'm the parent; wait for the child to complete,
+            // then read the next command.
+            wait(child_pid);
+        }
+    }
+    return 0;
+}
+```
+
+One iteration of the loop, including the interval in which the child can rewire its descriptors:
+
+```mermaid
+sequenceDiagram
+    participant Shell
+    participant Kernel
+    participant Child
+
+    Shell->>Kernel: fork()
+    Kernel-->>Shell: returns child pid
+    Kernel-->>Child: returns 0
+    Note over Child: rewires stdin/stdout with dup2 if redirecting
+    Child->>Kernel: exec(prog, args)
+    Note over Child: same process, new program
+    Shell->>Kernel: wait(pid), blocks
+    Child->>Kernel: exit()
+    Kernel-->>Shell: wait returns exit status
+```
+
+A program does not know what is behind its descriptors, which gives the shell three capabilities.
+
+- **A file of commands is a program**: a script names its interpreter on its first line, such as `#!/bin/sh`, which `exec` recognizes.
+- **Input/output to files**: for `<` and `>`, the child calls `open` and `dup2` before `exec`.
+- **Input/output to other programs**: for `|`, the shell creates a `pipe`, and each child uses `dup2` to attach one end to its stdin or stdout. The programs in a pipeline run concurrently.
+
+The figure replays every process, descriptor and pipe operation that dash, the `/bin/sh` of Debian and Ubuntu, made to run `ls /etc | wc -l`, as recorded by strace. Library loading after each `execve` is omitted; it closes its own descriptors before the next call shown.
+
+<PipelineTrace />
+
+Each child rewires itself between `fork` and `execve`, moving one pipe end onto descriptor 1 or 0 with `dup2` and closing the original, so `ls` and `wc` run unmodified. The closes decide when the pipeline ends. `wc` reaches end of file only when no descriptor anywhere refers to the write end, so the shell closes its own write end before forking `wc`; a `wc` that inherited one would block in `read` indefinitely on a write end it holds itself. The two runs differ only in scheduling. In one, `wc` blocks in `read` on the empty pipe until `ls` writes; in the other, `ls` writes its 1,403 bytes, exits and is reaped before `wc` reads them from the buffer. Of 30 recorded runs, 15 were of each kind, and all printed the same count.
+
+## Case Study: Inter-Process Communication
+
+### Producer/consumer
+
+```txt
+
+    Producer                            Consumer
+    --------                            --------
+       |                                   | ^
+       | write                        read | |
+       |                                   | |
+       |                                   v |
+       |
+       |                                    ^
+  _____|____________________________________|_________________
+KERNEL |                                    |
+       |                                    |
+       |       _____________                |
+       +-------|||||||||||||----------------+
+               _____________
+             Pipe/Kernel Buffer
+```
+
+The producer and consumer do not coordinate directly. When the buffer is full, the producer's writes block; when it is empty, the consumer's reads block. With the default capacity a producer can run 64 KiB ahead of its consumer. When the producer is done, it closes its end; the consumer reads what remains, then `read` returns 0, the consumer closes its end, and the kernel frees the buffer.
+
+### Client/server
+
+```txt
+         Client                              Server
+       ----------                          ----------
+       |      ^ |                             |     ^ |
+     write    | |                             |     | |
+       |      | |                       write |     | |
+       |      | v read                        |     | v read
+User   |       ^                              |      ^
+_______|_______|______________________________|______|__________
+Kernel |       |                              |      |
+       |       |                              |      |
+       |       |       _______________        |      |
+       |       +-------||||||||||||||| <------+      |
+       |               ---------------               |
+       |                                             |
+       |               _______________               |
+       +-------------->|||||||||||||||---------------+
+                       ---------------
+                       Pipe/Kernel Buffer
+```
+
+Client/server uses two pipes, one per direction. The client writes a request into one and reads the response from the other; the server reads, validates and handles the request, and writes the response.
+
+```c
+//                   [!!!] pseudocode [!!!]
+
+Client:
+    char request[RequestSize];
+    char reply[ReplySize];
+
+    // ..compute..
+
+    // Put the request into the buffer.
+    // Send the buffer to the server.
+    write(output, request, RequestSize);
+
+    // Wait for response.
+    read(input, reply, ReplySize);
+
+    // ..compute..
+
+Server:
+    char request[RequestSize];
+    char reply[ReplySize];
+
+    // Loop waiting for requests.
+    while (1) {
+        // Read incoming command.
+        read(input, request, RequestSize);
+
+        // Do operation.
+
+        // Send result.
+        write(output, reply, ReplySize);
+    }
+```
+
+A one-byte request and reply over two pipes took a median 1.68 µs with both processes on one CPU (1.65 to 1.76 µs over 10 runs) and 8.1 µs on two CPUs, where it varied from 1.8 to 22.4 µs; four null system calls would take 0.28 µs, and the rest is copying, blocking, waking the other process and switching to it. Each side issues a write followed by a read, so the pair could be one system call; Liedtke's L3 microkernel combines a reply with the receive of the next request, so a remote procedure call costs two system calls ([MIT 6.828 notes on Liedtke's design](https://pdos.csail.mit.edu/6.1810/2006/lec/l-mkernel.html)). Because the client always waits for the server, the kernel can also run the server on the client's processor at once. On a multicore system the kernel can instead give client and server a shared memory region, through which they communicate without entering the kernel.
+
+A server that accepts requests from many clients uses `select`:
+
+```c
+Server:
+    char request[RequestSize];
+    char reply[ReplySize];
+    FileDescriptor clientInput[NumClients];
+    FileDescriptor clientOutput[NumClients];
+    // Loop waiting for a request from any client.
+    while (fd = select(clientInput, NumClients)) {
+        // Read incoming command from a specific client.
+        read(clientInput[fd], request, RequestSize);
+        // Do operation.
+        // Send result.
+        write(clientOutput[fd], reply, ReplySize);
+    }
+```
+
+## Operating System Structures
+
+Kernel subsystems depend on one another. Most use the kernel's synchronization primitives, virtual memory depends on the processor's address translation hardware, the file system and virtual memory share physical memory and the disk driver, and a network file system depends on the network stack. Tight coupling improves performance and makes the kernel harder to maintain.
+
+### Monolithic kernels
+
+Monolithic kernels keep most functionality inside the kernel, with modules that call each other freely. Two structuring patterns recur.
+
+#### Hardware abstraction layer
+
+A hardware abstraction layer (HAL) puts processor-specific operations (context switches, interrupts, exceptions, traps) and machine configuration behind platform-independent procedures. Porting the OS to a new processor family then means implementing the HAL for it.
+
+#### Dynamically loaded device drivers
+
+**Dynamically loadable device drivers** are written against a standard kernel interface and added to a running kernel. At boot only a few are present, the disk driver at minimum; the kernel then queries the I/O bus for attached devices and loads their drivers from disk.
+
+Device drivers are a major source of failures: drivers accounted for 85% of recently reported Windows XP failures, and Linux drivers had seven times the coding error rate of the rest of the kernel ([Swift et al., SOSP 2003](https://nooks.cs.washington.edu/nooks-sosp.pdf)). The mitigations in use are inspection and testing before a driver is admitted, crash reports sent to the vendor for analysis, drivers run at user level, legacy drivers run inside a virtual machine whose guest they alone can corrupt, and sandboxes inside the kernel, which cost less than a virtual machine.
+
+### Microkernels
+
+A microkernel runs as much of the OS as possible in user mode. The window server in macOS and the X server or Wayland compositor on Linux are familiar user-level components. Applications rarely see the difference, since user-level libraries either call a server process directly or make system calls that the kernel redirects. Each request to a server costs at least two kernel crossings and a context switch, which is why Windows NT 4.0 moved its window manager and graphics into the kernel.
+
+> [!note]- Exercises from the chapter (without answers)
+> 1. Can UNIX fork return an error? Why or why not?
+>
+> 2. Can UNIX exec return an error? Why or why not?
+>
+> 3. What happens if we run the following program on UNIX?
+>
+>    ```c
+>    main() {
+>        while (fork() >= 0)
+>            ;
+>    }
+>    ```
+>
+> 4. Explain what must happen for UNIX wait to return immediately (and successfully).
+>
+> 5. Suppose you were the instructor of a very large introductory programming class. Explain (in English) how you would use UNIX system calls to automate testing of submitted homework assignments.
+>
+> 6. What happens if you run "exec csh" in a UNIX shell? Why?
+>
+> 7. What happens if you run "exec ls" in a UNIX shell? Why?
+>
+> 8. How many processes are created if the following program is run?
+>
+>    ```c
+>    main(int argc, char ** argv) {
+>        forkthem(5);
+>    }
+>    void forkthem(int n) {
+>        if (n > 0) {
+>            fork();
+>            forkthem(n-1);
+>        }
+>    }
+>    ```
+> 9. Consider the following program:
+>
+>    ```c
+>    main (int argc, char ** argv) {
+>        int child = fork();
+>        int x = 5;
+>
+>        if (child == 0) {
+>            x += 5;
+>        } else {
+>            child = fork();
+>            x += 10;
+>            if(child) {
+>                x += 5;
+>            }
+>        }
+>    }
+>    ```
+>
+>    How many different copies of the variable x are there? What are their values when their process finishes?
+> 10. What is the output of the following programs? (Please try to solve the problem without compiling and running the programs.)
+>
+>     - Program 1:
+>
+>       ```c
+>       main() {
+>           int val = 5;
+>           int pid;
+>
+>           if (pid = fork())
+>               wait(pid);
+>           val++;
+>           printf("%d\n", val);
+>           return val;
+>       }
+>       ```
+>
+>     - Program 2:
+>       ```c
+>       main() {
+>           int val = 5;
+>           int pid;
+>           if (pid = fork())
+>               wait(pid);
+>           else
+>               exit(val);
+>           val++;
+>           printf("%d\n", val);
+>           return val;
+>       }
+>       ```
+> 11. Implement a simple Linux shell in C capable of executing a sequence of programs that communicate through a pipe. For example, if the user types ls | wc, your program should fork off the two programs, which together will calculate the number of files in the directory. For this, you will need to use several of the Linux system calls described in this chapter: fork, exec, open, close, pipe, dup2, and wait. Note: You will need to replace stdin and stdout in the child process with the pipe file descriptors; that is the role of dup2.
+> 12. Extend the shell implemented above to support foreground and background tasks, as well as job control: suspend, resume, and kill.
+
+> [!note]- How this was measured
+> - **Machine:** a shared KVM guest with 4 vCPUs of an Intel Xeon (family 6, model 173, Granite Rapids) at 2.3 GHz, 15 GiB of memory, Linux `6.18.44`, transparent huge pages set to `madvise`. Ubuntu 24.04 userland: glibc 2.39, dash 0.5.12, coreutils 9.4, strace 6.8, gcc 13.3.0 (`-O2`). Timing runs held a lock shared with other jobs on the machine and were pinned to CPUs 2 and 3 with `taskset`.
+> - **Trace:** [`record_trace.sh`](3-the-programming-interface-experiments/record_trace.sh) runs `strace -f -ttt -y` on `sh -c 'ls /etc | wc -l'` with stdin from `/dev/null` and stdout and stderr to files; [`record_runs.sh`](3-the-programming-interface-experiments/record_runs.sh) records 30 runs and [`trace_to_json.py`](3-the-programming-interface-experiments/trace_to_json.py) classifies them and writes [`figure.json`](3-the-programming-interface-experiments/figure.json) from the first run of each kind ([reader first](3-the-programming-interface-experiments/trace-reader-first.txt), [writer first](3-the-programming-interface-experiments/trace-writer-first.txt)). A blocking `read` or `wait4` appears twice, when it began and when it returned. [`figure_reference.py`](3-the-programming-interface-experiments/figure_reference.py) is an independent replay whose state after every call the figure's tests must match; both replays also check every descriptor annotation strace printed against their own tables. strace stops each traced process at every call, so the traced pipeline took a median 13.7 ms end to end, including strace's own start-up, against 2.2 ms untraced ([`pipeline_time.py`](3-the-programming-interface-experiments/pipeline_time.py), 5 repetitions of 100 runs).
+> - **Process creation:** [`spawn_bench.c`](3-the-programming-interface-experiments/spawn_bench.c), run by [`run_spawn.sh`](3-the-programming-interface-experiments/run_spawn.sh), touches the given amount of anonymous memory with `MADV_NOHUGEPAGE`, then times 200 spawns of each method, interleaved, in each of 5 repetitions; results in [`spawn_results.jsonl`](3-the-programming-interface-experiments/spawn_results.jsonl). The table gives the median over repetitions of each repetition's median. Across repetitions, fork plus exec at 1 GiB ranged from 15.23 to 20.62 ms. The 2 MiB row is the benchmark's own resident memory with nothing added.
+> - **Crossings:** [`crossings.c`](3-the-programming-interface-experiments/crossings.c) times 2,000,000 `getppid` calls and 100,000 one-byte round trips between two processes over a pair of pipes, and finds the pipe's capacity by writing single bytes with `O_NONBLOCK` until `EAGAIN`, 10 repetitions with both processes on one CPU and 10 on two; results in [`crossings_1cpu.jsonl`](3-the-programming-interface-experiments/crossings_1cpu.jsonl) and [`crossings_2cpu.jsonl`](3-the-programming-interface-experiments/crossings_2cpu.jsonl).
+
+## Related notes
+
+- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|the kernel abstraction]]
+- [[systems/operating-systems/kernels-and-processes/handle-tables|Handle Tables]]
+- [[systems/operating-systems/kernels-and-processes/components|Components of an OS]]
+- [[systems/operating-systems/memory/paging|Virtual Memory and Paging]]
+- [[systems/research/os-and-virtualization/unix-timesharing-system|The Unix Timesharing System]]
+- [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|Objects Handles and Reference Counts]]
+- [[systems/networks/sockets|Socket Reference]]
