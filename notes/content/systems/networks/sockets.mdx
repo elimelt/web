@@ -1,0 +1,500 @@
+---
+title: Socket Reference
+aliases:
+  - networks/sockets
+category: Networks
+tags:
+  - sockets
+  - system-programming
+  - c
+  - tcp
+  - linux
+date: 2024-01-11
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The BSD sockets API in C and Python (socket, bind, listen, accept, connect, send, recv, close), the TCP states each call drives on Linux, the accept queue and what a full one does to connect latency, with loopback traces and measurements on Linux 6.18.
+sources:
+  - title: "socket(2) - Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/socket.2.html
+    type: docs
+  - title: "listen(2) - Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/listen.2.html
+    type: docs
+  - title: "accept(2) - Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/accept.2.html
+    type: docs
+  - title: "recv(2) - Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/recv.2.html
+    type: docs
+  - title: "socket - Low-level networking interface (Python documentation)"
+    url: https://docs.python.org/3/library/socket.html
+    type: docs
+  - title: "RFC 9293: Transmission Control Protocol (TCP)"
+    url: https://datatracker.ietf.org/doc/html/rfc9293
+    type: standard
+  - title: "IP sysctl documentation (Linux v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst
+    type: docs
+  - title: "Linux v6.18 TCP input path (tcp_conn_request, tcp_fin)"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c
+    type: source
+  - title: "Computer Networks: A Systems Approach"
+    url: https://book.systemsapproach.org/
+    type: textbook
+---
+
+The BSD sockets API is the system call interface through which a program creates communication endpoints, binds or connects them to network addresses, and sends and receives data over them. A socket is a file descriptor, so `close`, `read` and `write` also work on it. Each call below is given as its C prototype, following the [Linux man pages](https://man7.org/linux/man-pages/man2/socket.2.html), and its Python equivalent. The client and server at the end are adapted from [Computer Networks: A Systems Approach](https://book.systemsapproach.org/foundation/software.html). [[systems/networks/4-transport/TCP|TCP]] and [[systems/networks/4-transport/UDP|UDP]] describe the protocols beneath these calls.
+
+For a TCP socket the kernel performs the protocol work: it runs the handshake that `connect` waits for and `accept` collects, moves bytes between per-socket buffers and the network, and finishes the connection release after `close` returns. The connection's state, one of the eleven in [RFC 9293 §3.3.2](https://datatracker.ietf.org/doc/html/rfc9293#section-3.3.2), is visible in `ss -t` and `/proc/net/tcp` but not to the program, which sees only return values and errors. [Kernel state beneath the calls](#kernel-state-beneath-the-calls) replays a recorded connection with those states.
+
+The diagram shows the lifecycle these calls implement, with the client's active open on the left and the server's passive open on the right. The kernel completes the [[systems/networks/4-transport/TCP#Three-way handshake|three-way handshake]] against the listening socket and queues the finished connection; `connect` returns at that point, even if the server has not yet called `accept`.
+
+```mermaid
+flowchart TD
+    subgraph Server [Server, passive open]
+        S1[socket] --> S2[bind]
+        S2 --> S3[listen]
+        S3 --> S4[accept, blocks until a connection is queued]
+        S4 --> S5[recv / send on the new socket]
+        S5 --> S6[close the connection socket]
+        S6 --> S4
+    end
+
+    subgraph Client [Client, active open]
+        C1[socket] --> C2[connect]
+        C2 --> C3[send / recv]
+        C3 --> C4[close]
+    end
+
+    C2 -.->|TCP handshake, completed by the kernel| S3
+```
+
+## Creating a Socket
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+
+/**
+ * @brief Creates a socket.
+ *
+ * @param domain specifies the protocol family to use.
+ *   ex: AF_INET, AF_INET6, AF_UNIX, etc.
+ * @param type The type of the socket.
+ *   ex: SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, etc.
+ * @param protocol The protocol of the socket, or 0 for the default
+ *   protocol of the domain and type (TCP for AF_INET + SOCK_STREAM,
+ *   UDP for AF_INET + SOCK_DGRAM).
+ *
+ * @return The file descriptor of the socket, or -1 on failure
+ *   (with errno set).
+*/
+int socket(int domain, int type, int protocol);
+```
+
+```python
+import socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)  # TCP
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # UDP
+```
+
+## Server Side
+
+### Binding a Socket
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+/**
+ *
+ * @brief Assigns the address specified by @p address to the socket
+ *   @p socket.
+ *
+ * @param socket The socket fd to bind.
+ * @param address The sockaddr struct containing the address and
+ *   port to bind to. Usually retrieved from a call to getaddrinfo().
+ * @param addr_len The length of the sockaddr struct.
+ *
+ * @return 0 on success, -1 on failure.
+*/
+int bind(int socket, const struct sockaddr *address, socklen_t addr_len);
+```
+
+```python
+#...
+port = 5432
+
+serversock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # bind beside old TIME_WAIT sockets
+
+serversock.bind(('', port))  # every local interface
+```
+
+In Python the empty host string means `INADDR_ANY`, every local interface. Binding to `socket.gethostname()` instead binds only the one address the host name resolves to, which on many Linux systems is a loopback address that remote clients cannot reach. On Linux a port below `net.ipv4.ip_unprivileged_port_start` (1024 by default) requires `CAP_NET_BIND_SERVICE`; `bind` to port 80 as an unprivileged user failed with `EACCES`.
+
+`bind` fails with `EADDRINUSE` while another socket holds the address. A connection that the server closed first leaves a [[systems/networks/4-transport/TCP#TIME_WAIT|TIME_WAIT]] socket on the server's port, for 60 seconds on Linux (`TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h)), so a restarted server finds its port taken. `SO_REUSEADDR` permits the new `bind` only if the old socket also had it: with the option on the old listener (and so on its connections) and on the new socket, `bind` succeeded beside the TIME_WAIT socket; with it on the new socket alone, `bind` failed. When the client closed first, the TIME_WAIT socket was on the client's port and the server's port was free at once. Beside a live listener `bind` failed even with `SO_REUSEADDR` on both sockets; several listeners share a port only with `SO_REUSEPORT` ([socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)).
+
+### Listening on a Socket
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+/**
+ * @brief Marks the socket @p socket as a passive socket, that is,
+ *   as a socket that will be used to accept incoming connection
+ *   requests using accept().
+ *
+ * @param socket The socket to listen on.
+ * @param backlog On Linux, the maximum length of the queue of
+ *   connections that have completed the handshake and are waiting
+ *   for accept(). Silently capped at net.core.somaxconn (4096 by
+ *   default since Linux 5.4).
+ *
+ * @return 0 on success, -1 on failure.
+*/
+int listen(int socket, int backlog);
+```
+
+```python
+#...
+
+backlog = 5
+
+serversock.listen(backlog)
+```
+
+#### The accept queue
+
+A listening socket holds connections in two stages. A SYN creates a request socket in state SYN_RECV, bounded in number by `net.ipv4.tcp_max_syn_backlog` unless SYN cookies are in use. When the client's ACK completes the handshake, the kernel creates the connected socket and appends it to the listener's accept queue, and `accept` removes the oldest entry. Since Linux 2.2 the `backlog` argument bounds only the accept queue ([listen(2)](https://man7.org/linux/man-pages/man2/listen.2.html)). Linux caps it at `net.core.somaxconn` and refuses a new connection while the queue holds more than `backlog` entries (`sk_acceptq_is_full` in [`include/net/sock.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/sock.h)), so `backlog + 1` connections fit. With no process calling `accept`, twelve non-blocking `connect` calls completed 1, 2, 3, 5 and 9 handshakes for backlogs 0, 1, 2, 4 and 8, and `listen(1000)` under `somaxconn = 8` admitted 9. For a listening socket `ss -lnt` reports the queue length as `Recv-Q` and the limit as `Send-Q` ([`tcp_diag.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_diag.c)).
+
+#### A full accept queue
+
+While the accept queue is full, `tcp_conn_request` in [`net/ipv4/tcp_input.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c) discards each arriving SYN without a reply and counts it in `ListenOverflows` and `ListenDrops` (`nstat -az`). To the client this is a lost SYN: its socket stays in SYN_SENT, `connect` keeps blocking, and the SYN is retransmitted after the initial retransmission timeout of 1 s ([RFC 6298 §2.1](https://datatracker.ietf.org/doc/html/rfc6298#section-2.1)). Since Linux 6.5 the first `net.ipv4.tcp_syn_linear_timeouts` retransmissions (4 by default) keep that 1 s spacing before exponential backoff starts ([ip-sysctl](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst)); earlier kernels doubled the interval after each one.
+
+<SocketTimeline preset="overflow" backlog={2} />
+
+In these runs the server slept for 2.5 s after `listen`, and eight clients connected 20 ms apart. In 5 runs at each of backlogs 1, 2 and 4, exactly `backlog + 1` clients connected at once. Each of the others had three SYNs dropped, 1.004 to 1.036 s apart, and its `connect` returned 3.05 to 3.08 s after the call, at the first retransmission after the server began accepting. `ListenOverflows` grew by 3 per waiting client: 18, 15 and 9 for backlogs 1, 2 and 4. A burst larger than the accept queue thus adds whole seconds to `connect`, and on the server only the drop counters record it. With backlog 0 the SYN-queue limit is also 0 (`inet_csk_reqsk_queue_is_full`), and the listener answered some SYNs with SYN cookies; in each such run as many clients (one or two) saw `connect` succeed while the server discarded their final ACK, and `accept` returned those connections only when the client sent its next segment, its FIN 0.70 to 0.78 s later.
+
+### Accepting a Connection
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+/**
+ * @brief Takes the first queued connection on the listening socket
+ *   @p socket and returns a new socket for it.
+ *
+ * @param socket The listening socket.
+ * @param address A pointer to a sockaddr struct that will be
+ *   filled with the address of the peer socket, or NULL.
+ * @param addr_len A value-result argument: set it to the size of
+ *   the struct at @p address before the call; on return it holds
+ *   the actual size of the peer address.
+ *
+ * @return The file descriptor of the new socket, or -1 on failure.
+*/
+int accept(int socket, struct sockaddr *address, socklen_t *addr_len);
+```
+
+```python
+#...
+
+clientsock, addr = serversock.accept()
+```
+
+The listening socket is unchanged and keeps accepting; all data for this client goes through the returned socket. In the recorded runs `accept` returned connections in the order their handshakes completed, which can differ from the order of the clients' first SYNs.
+
+## Client Side
+
+### Connecting to a Server
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+/**
+ * @brief Connects the socket @p socket to the address specified
+ *   by @p address.
+ *
+ * @param socket The socket to connect.
+ * @param address The sockaddr struct containing the address and
+ *   port to connect to. Usually retrieved from a call to getaddrinfo().
+ * @param addr_len The length of the sockaddr struct.
+ *
+ * @return 0 on success, -1 on failure.
+*/
+int connect(int socket, const struct sockaddr *address, socklen_t addr_len);
+```
+
+```python
+import socket
+
+port = 80
+
+clientsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+clientsock.connect(('elimelt.com', port))  # a host name, not a URL
+```
+
+The client does not call `bind`; the kernel assigns it an unused ephemeral port from `net.ipv4.ip_local_port_range` (32768 to 60999 by default) during `connect`. Linux tries even ports first for `connect` and leaves odd ones for `bind` to port 0 ([`inet_connection_sock.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inet_connection_sock.c)); all 25,000 ports assigned in the latency runs below were even. A blocking `connect` returns when the handshake completes, whether or not the server has called `accept`.
+
+## Sending and Receiving Data
+
+```c
+#include <sys/types.h>
+#include <sys/socket.h>
+
+/**
+ * @brief Sends up to @p len bytes from @p buf on the socket @p socket.
+ *
+ * @param socket The socket to send data on.
+ * @param buf The buffer containing the data to send.
+ * @param len The length of the data to send.
+ * @param flags Flags to modify the behavior of the send.
+ *
+ * @return The number of bytes sent, which can be less than @p len,
+ *   or -1 on failure.
+*/
+ssize_t send(int socket, const void *buf, size_t len, int flags);
+
+/**
+ * @brief Receives up to @p len bytes from the socket @p socket into
+ *   @p buf.
+ *
+ * @param socket The socket to receive data on.
+ * @param buf The buffer to store the received data in.
+ * @param len The length of the buffer.
+ * @param flags Flags to modify the behavior of the receive.
+ *
+ * @return The number of bytes received, 0 if the peer has closed
+ *   its end of a stream socket, or -1 on failure.
+*/
+ssize_t recv(int socket, void *buf, size_t len, int flags);
+```
+
+```python
+#...
+
+clientsock.sendall(b'Hello, world!')  # bytes, not str
+
+data = clientsock.recv(1024)  # b'' means the peer closed
+```
+
+A TCP socket carries a byte stream, so the boundaries between `send` calls are not preserved. If the client sends `hello\n` and then `world\n`, 6 bytes each, the server's `recv(1024)` may return all 12 bytes at once, or `hel` followed by the remaining 9 bytes in a second call. Over loopback, with the receiver reading 10 ms after both writes, `recv(1024)` returned all 12 bytes in each of 5 trials; in the trace below the two writes crossed as two segments and one `recv` returned both. A receiver therefore loops until it has a complete message by its own framing (a newline, a length prefix) and treats a return of 0 as end of file. On the sending side, `send` returns the number of bytes it queued, which can be fewer than requested on a non-blocking socket or after a signal; Python's `sendall` retries until every byte is sent. [[systems/networks/4-transport/UDP|UDP]] sockets keep datagram boundaries instead: each `recv` returns one datagram.
+
+## Closing a Socket
+
+```c
+#include <unistd.h>
+
+/**
+ * @brief Closes the socket @p socket.
+ *
+ * @param socket The socket to close.
+ *
+ * @return 0 on success, -1 on failure.
+*/
+int close(int socket);
+```
+
+```python
+#...
+
+clientsock.close()
+```
+
+`close` releases the descriptor and, for TCP, starts the [[systems/networks/4-transport/TCP#Connection release|connection release]], which the kernel completes after `close` has returned. If another descriptor still refers to the socket (after `dup` or `fork`), `close` releases only that descriptor and the connection stays open ([close(2)](https://man7.org/linux/man-pages/man2/close.2.html)). If received data is still unread, Linux sends RST instead of FIN and discards the connection (`__tcp_close` in [`net/ipv4/tcp.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c)); the peer's next `recv` then failed with `ECONNRESET`, where after the server had read the data it returned 0. To send end of file while still reading the peer's reply, call `shutdown(socket, SHUT_WR)` first.
+
+## Kernel state beneath the calls
+
+The figure replays one connection recorded over loopback. The server calls `listen(4)` at 0 ms and `accept` at 20 ms; the client calls `connect` at 10 ms, writes `hello\n` and `world\n` with two `send` calls at 30 ms and closes at 60 ms; the server reads at 40 ms and closes at 70 ms.
+
+<SocketTimeline preset="lifecycle" />
+
+Three properties of the trace held in all 5 recorded runs. `connect` returned 10.0 to 10.1 ms before `accept` returned, the gap the script left between them, because the connection waited in the accept queue. The first `recv` returned 12 bytes. The server's kernel did not acknowledge the client's FIN at once: `tcp_fin` moves the socket to CLOSE_WAIT and schedules a delayed acknowledgment, the server's FIN 8.5 to 10.1 ms later carried it, and the client went from FIN_WAIT1 to TIME_WAIT without entering FIN_WAIT2.
+
+With the server already blocked in `accept`, a blocking `connect` from a C client over loopback took a median of 16.1 to 19.1 µs per run, and the server's `accept` returned a median of 10.5 to 16.4 µs after `connect` returned (5 runs of 5,000 connections, client and server on separate cores).
+
+## Simple Client
+
+The client reads lines from standard input and sends each to port 5432 on the named host.
+
+```c
+// adapted from book.systemsapproach.org
+
+#include <stdio.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+
+#define SERVER_PORT "5432"
+#define MAX_LINE 256
+
+int
+main(int argc, char * argv[])
+{
+  struct addrinfo hints, *res;
+  char buf[MAX_LINE];
+  int s, err;
+
+  if (argc != 2) {
+    fprintf(stderr, "usage: simplex-talk host\n");
+    exit(1);
+  }
+
+  /* translate host name into peer's IPv4 address */
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  if ((err = getaddrinfo(argv[1], SERVER_PORT, &hints, &res)) != 0) {
+    fprintf(stderr, "simplex-talk: %s: %s\n", argv[1], gai_strerror(err));
+    exit(1);
+  }
+
+  /* active open */
+  if ((s = socket(res->ai_family, res->ai_socktype, res->ai_protocol)) < 0) {
+    perror("simplex-talk: socket");
+    exit(1);
+  }
+  if (connect(s, res->ai_addr, res->ai_addrlen) < 0) {
+    perror("simplex-talk: connect");
+    close(s);
+    exit(1);
+  }
+  freeaddrinfo(res);
+
+  /* main loop: get and send lines of text */
+  while (fgets(buf, sizeof(buf), stdin)) {
+    if (send(s, buf, strlen(buf), 0) < 0) {
+      perror("simplex-talk: send");
+      break;
+    }
+  }
+  close(s);
+  return 0;
+}
+```
+
+```python
+import socket
+import sys
+
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.connect((sys.argv[1], 5432))
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    s.sendall(line.encode())
+s.close()
+```
+
+## Simple Server
+
+The server accepts one connection at a time and copies whatever it receives to standard output until the client closes.
+
+```c
+// adapted from book.systemsapproach.org
+#include <stdio.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+
+#define SERVER_PORT  5432
+#define MAX_PENDING  5
+#define MAX_LINE     256
+
+int
+main()
+{
+  struct sockaddr_in sin, peer;
+  char buf[MAX_LINE];
+  ssize_t buf_len;
+  socklen_t addr_len;
+  int s, new_s;
+
+  /* build address data structure */
+  memset(&sin, 0, sizeof(sin));
+  sin.sin_family = AF_INET;
+  sin.sin_addr.s_addr = htonl(INADDR_ANY);
+  sin.sin_port = htons(SERVER_PORT);
+
+  /* setup passive open */
+  if ((s = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+    perror("simplex-talk: socket");
+    exit(1);
+  }
+  if (bind(s, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
+    perror("simplex-talk: bind");
+    exit(1);
+  }
+  if (listen(s, MAX_PENDING) < 0) {
+    perror("simplex-talk: listen");
+    exit(1);
+  }
+
+  /* wait for connection, then receive and print text */
+  while (1) {
+    addr_len = sizeof(peer);
+    if ((new_s = accept(s, (struct sockaddr *)&peer, &addr_len)) < 0) {
+      perror("simplex-talk: accept");
+      exit(1);
+    }
+    while ((buf_len = recv(new_s, buf, sizeof(buf), 0)) > 0)
+      fwrite(buf, 1, buf_len, stdout);
+    fflush(stdout);
+    close(new_s);
+  }
+}
+```
+
+```python
+import socket
+
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.bind(('', 5432))
+s.listen(5)
+
+while True:
+    clientsock, addr = s.accept()
+    while True:
+        data = clientsock.recv(1024)
+        if not data:
+            break
+        print(data.decode(), end='')
+    clientsock.close()
+```
+
+> [!note]- Changes from the book's version
+> The book's server passes `accept` an uninitialized `addr_len`, loops forever if `recv` returns -1, and prints each buffer with `fputs`, which reads past the received bytes whenever a `recv` does not end on the client's terminating NUL byte. The server above initializes `addr_len`, stops on 0 or -1, and writes exactly `buf_len` bytes with `fwrite`, so the client no longer sends the NUL. The client resolves the host with `getaddrinfo` instead of the obsolete `gethostbyname`, checks `send`, and closes its socket. The four programs were compiled and run against each other over loopback on a Linux 6.18 VM (gcc, Python 3).
+
+> [!note]- How this was measured
+> **Isolation.** Every run executes in a fresh network namespace (`unshare -n`) with its own loopback interface, port space, sysctls and counters, so no other process on the machine shares the listener or the `TcpExt` counters. [`nsutil.py`](sockets-experiments/nsutil.py) brings `lo` up with an ioctl (iproute2 is not installed), reads `/proc/net/tcp`, `TCP_INFO` and `/proc/net/netstat`, and captures every segment on `lo` with an `AF_PACKET` socket and kernel timestamps.
+>
+> **Traces.** [`lifecycle.py`](sockets-experiments/lifecycle.py) forks a server, a client and a sampler that reads `/proc/net/tcp` every 0.5 ms (each read takes about 0.6 ms, because the file walks the host's whole connection table). [`overflow.py`](sockets-experiments/overflow.py) runs the eight-client experiment; each client binds port 18630 + i so its port names it. [`semantics.py`](sockets-experiments/semantics.py) holds the `bind`, RST, coalescing, queue-capacity and port-80 checks. [`latency.c`](sockets-experiments/latency.c) pins the client to CPU 2 and the server to CPU 3, and pauses 200 µs between connections. Per run, `connect` p99 was 40 to 74 µs and `accept`-after-`connect` p99 was 0.12 to 2.2 ms; the spread in that tail comes from the shared machine.
+>
+> **Figure.** It replays run 1 of the trace and of each overflow backlog ([`figure.json`](sockets-experiments/figure.json)). [`figure_reference.py`](sockets-experiments/figure_reference.py) derives the same states independently, checks every `/proc/net/tcp` observation and the drop rule, and the figure's tests compare against it. Backlog 0 is left out of the figure because of the SYN-cookie case described above. All results are in [`summary.json`](sockets-experiments/summary.json); raw traces are in [`raw/`](sockets-experiments/raw).
+>
+> **Machine.** A shared 4-vCPU KVM guest (Intel Xeon @ 2.30 GHz, 15 GB), Linux 6.18.44, Python 3.13.18, gcc 13.3. As root, in `sockets-experiments`: `gcc -O2 -o /tmp/latency latency.c`, then `taskset -c 2,3 python3 run_all.py /tmp/latency` (about two minutes of runs), `python3 summarize.py`, `python3 figure_data.py` and `python3 figure_reference.py`.
+
+## Related notes
+
+- [[systems/networks/4-transport/TCP|TCP]]
+- [[systems/networks/4-transport/UDP|UDP]]
+- [[systems/networks/4-transport/flow-control|flow control]]
+- [[systems/networks/5-application/HTTP|HTTP]]
+- [[systems/networks/reference|networks reference]]
+- [[systems/networks/3-network/DHCP|Dynamic Host Configuration Protocol (DHCP)]]
