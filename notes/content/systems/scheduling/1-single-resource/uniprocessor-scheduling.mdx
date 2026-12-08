@@ -1,0 +1,246 @@
+---
+title: Uniprocessor Scheduling
+aliases:
+  - operating-systems/v2-concurrency/7-uniprocessor-scheduling
+  - systems/operating-systems/v2-concurrency/7-uniprocessor-scheduling
+category: Scheduling
+tags:
+  - uniprocessor scheduling
+  - operating systems
+  - performance metrics
+  - round robin
+  - lottery scheduling
+  - stride scheduling
+  - proportional share
+  - linux scheduler
+  - nice
+date: 2024-03-04
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Single-processor scheduling policies and the objective each optimizes, covering FIFO, the optimality of SJF and SRPT, round robin and processor sharing, max-min fairness, the error bounds of lottery and stride scheduling, nice weights under Linux CFS and EEVDF with measured CPU shares and autogroup effects, starvation and aging, and MLFQ.
+sources:
+  - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
+    url: https://ospp.cs.washington.edu/
+    type: textbook
+  - title: Schrage (1968), A Proof of the Optimality of the Shortest Remaining Processing Time Discipline
+    url: https://doi.org/10.1287/opre.16.3.687
+    type: paper
+  - title: Harchol-Balter, Schroeder, Bansal and Agrawal (2003), Size-based scheduling to improve web performance
+    url: https://www.cs.cmu.edu/~harchol/Papers/tocs257.pdf
+    type: paper
+  - title: Motwani, Phillips and Torng (1994), Nonclairvoyant scheduling
+    url: https://doi.org/10.1016/0304-3975(94)90151-1
+    type: paper
+  - title: "Waldspurger and Weihl (1994), Lottery scheduling: flexible proportional-share resource management"
+    url: https://www.usenix.org/legacy/publications/library/proceedings/osdi/full_papers/waldspurger.pdf
+    type: paper
+  - title: Waldspurger (1995), Lottery and Stride Scheduling, MIT PhD thesis (MIT/LCS/TR-667)
+    url: https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf
+    type: paper
+  - title: Linux v6.18 kernel/sched/core.c (sched_prio_to_weight)
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c
+    type: source code
+  - title: Linux v6.18 kernel/sched/fair.c (EEVDF, base slice)
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c
+    type: source code
+  - title: EEVDF Scheduler, Linux kernel documentation
+    url: https://docs.kernel.org/scheduler/sched-eevdf.html
+    type: documentation
+  - title: sched(7), Linux manual page
+    url: https://man7.org/linux/man-pages/man7/sched.7.html
+    type: documentation
+  - title: Arpaci-Dusseau and Arpaci-Dusseau, OSTEP, chapter 8 (MLFQ)
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf
+    type: textbook
+---
+
+A uniprocessor scheduling policy is a rule that, whenever a task arrives, blocks, finishes or exhausts its time quantum, selects which runnable task receives the processor next. The rule determines each task's response time, the system's throughput and each task's share of processor time.
+
+Policies differ in the information they use (arrival order, task length, processor time consumed, an assigned weight) and in how they trade response time, throughput and fairness against one another. The material follows chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/). [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]] works through the size-based policies on example schedules and a production trace, and [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]] extends them to several processors.
+
+## Performance Terminology
+
+| Key Word | Description |
+| - | - |
+| **Task/Job** | A unit of work that can be scheduled. |
+| **Response time/delay** | The user-perceived time to do some task. |
+| **Throughput** | The number of tasks completed per unit time. |
+| **Predictability** | Inversely related to variance in response time for repeated tasks. |
+| **Scheduling Overhead** | The time to switch between tasks. |
+| **Fairness** | Equality in the number and timeliness of resource allocations. |
+| **Starvation** | Lack of progress for one task due to resources being allocated to higher-priority tasks. |
+| **Workload** | The set of tasks to be scheduled. |
+
+## First in, First Out (FIFO)
+
+FIFO completes tasks in arrival order, finishing one before starting the next. On a fully CPU-bound workload it maximizes throughput, because it switches tasks only when one completes. Short tasks wait behind long ones, so its average response time can be far higher than that of the policies below, except when service times are nearly equal, as for in-memory lookups in a cache server.
+
+## Shortest Job First (SJF)
+
+SJF runs the waiting task with the shortest run time and lets it finish. When all tasks are present at time 0, this order minimizes average response time: moving a shorter task ahead of a longer one shortens the short task's wait by more than it lengthens the long one's. SJF cannot be implemented as stated, since run times are not known in advance, so it and its preemptive form serve as bounds against which implementable policies are compared.
+
+### SRPT and Why It Is Optimal
+
+When tasks arrive over time, non-preemptive SJF loses optimality: a long task that starts before a short one arrives holds the processor until it finishes. **Shortest remaining processing time** (SRPT), the preemptive version, preempts the running task whenever a new arrival has less remaining work. [Schrage (1968)](https://doi.org/10.1287/opre.16.3.687) proved that among *all* disciplines, preemptive or not, with or without knowledge of the future, SRPT minimizes the number of jobs in the system at every instant. The sum of response times is the integral of that number over time, so SRPT also minimizes mean response time. The proof is an exchange argument. Suppose a schedule runs job L while job S, with less remaining work, waits. Give S the first units of the processor time the schedule allots to the pair and L the rest: S finishes no later than the earlier of the two old completions and the later completion does not move, so the number of jobs in the system never increases. Repeating the exchange yields SRPT.
+
+The proof assumes one processor, known remaining times and no switching cost. Practical schedulers must estimate remaining times; [MLFQ](#multi-level-feedback-queue-mlfq) uses whether a task has exhausted its quanta as the predictor.
+
+### Bias Towards Short Tasks
+
+SJF's bias toward short tasks can starve long ones, and it lowers average response time at the cost of higher variance. A user can also exploit the bias by splitting a long task into many short ones. Measurements of SJF are subject to sample bias as well, since a mean over completed tasks omits the long tasks that are still starving.
+
+### Bandwidth-Constrained Web Services
+
+SRPT suits a web server limited by egress bandwidth: a static response's transmission time is proportional to its size, which the server knows. [Harchol-Balter et al. (2003)](https://www.cs.cmu.edu/~harchol/Papers/tocs257.pdf) drained socket buffers in SRPT order; on their LAN testbed mean response time was a factor of 3 to 8 lower than under Linux's default fair scheduling of the buffers at uplink loads above 0.5, and requests for large files were only negligibly penalized.
+
+## Round Robin (RR)
+
+Under round robin, each task in the queue runs for a fixed **time quantum**. A task that does not finish is preempted by a timer interrupt and moved to the back of the queue, so no task can starve indefinitely. The quantum must be long enough to keep context switch overhead small and short enough to keep response time low.
+
+### Overhead of RR Context Switching
+
+Besides saving and restoring registers, a context switch lets the next task evict the previous task's cache and TLB entries, so with a very short quantum every task runs with a cold cache. A longer quantum reduces the frequency of switches, not the cost of each.
+
+### Response Time of RR
+
+With an infinite quantum, RR is FIFO. With a quantum of one instruction and zero overhead, tasks present at the same time complete in order of length, as under SJF, but every task except the longest finishes later than under SJF.
+
+On $n$ equal-length tasks present at time 0, RR delivers the same throughput as FIFO, and for large $n$ nearly twice its mean response time. [Motwani, Phillips and Torng (1994)](https://doi.org/10.1016/0304-3975(94)90151-1) proved this is the worst case: on any set of jobs present at time 0, round robin's total completion time is at most $2 - 2/(n+1)$ times the optimum.
+
+> [!note]- Deep dive: RR's response time on equal-length tasks
+> Consider a workload of $n$ tasks, each needing $t$ quanta of length $q$ (so each task takes $t \cdot q$ seconds of CPU). Assume no scheduling overhead. RR, SJF and FIFO all finish all $n$ tasks at time $n \cdot t \cdot q$, so throughput is identical. They differ in response time.
+>
+> Under RR, all tasks progress at the same rate and finish during the final round. Each round takes $nq$ seconds and there are $t$ rounds, so the last round starts at $nq(t-1)$, and the $i$-th task in the round order finishes at $nq(t-1) + iq$:
+>
+> $$
+> T_{\text{RR}} = \frac{1}{n} \sum_{i=1}^{n} \left( nq(t - 1) + iq \right) = nq(t-1) + q\,\frac{n + 1}{2}
+> $$
+>
+> SJF and FIFO behave identically on this workload (all tasks are equal length and already queued): task $i$ finishes at $iqt$, so
+>
+> $$
+> T_{\text{SJF}} = T_{\text{FIFO}} = \frac{1}{n} \sum_{i=1}^{n} iqt = qt\,\frac{n + 1}{2}
+> $$
+>
+> The difference is $T_{\text{RR}} - T_{\text{FIFO}} = q(t-1)\frac{n-1}{2} \geq 0$. As $t$ grows with $tq$ fixed, the ratio $T_{\text{RR}}/T_{\text{SJF}}$ approaches $2n/(n+1) = 2 - 2/(n+1)$, the bound of Motwani et al. Time slicing reduces mean response time relative to FIFO only when task lengths vary.
+
+### Processor Sharing: the Fluid Ideal Behind RR
+
+As the quantum shrinks toward zero (with zero overhead), RR converges to **processor sharing** (PS): all $n$ runnable tasks progress simultaneously at rate $1/n$ each. Bit-by-bit round robin plays the same role in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]. In the M/G/1-PS queue at load $\rho$, a job of size $x$ has expected response time $x/(1-\rho)$, *proportional to its own size*; the job-size distribution enters only through $\rho$ ([[systems/scheduling/0-foundations/queueing-theory|queueing theory]]). Every job is slowed by the same expected factor $1/(1-\rho)$ without any knowledge of job sizes, which makes PS a common fairness benchmark. SRPT has a lower mean; whether its longest jobs fare worse than under PS depends on the load and the size distribution. Practical RR departs from this ideal through quantum granularity (a task waits up to $(n-1)q$ per round) and switch overhead.
+
+### Mixed Workloads
+
+RR performs poorly on workloads that mix I/O-bound and CPU-bound tasks. A text editor must echo keystrokes with low latency, and under RR it may wait a full round of other tasks' quanta before its input handler runs.
+
+## Max-Min Fairness
+
+Max-min fairness maximizes the minimum share of the processor across tasks. Every task receives as much as it can use, subject to the condition that no task receives more while a task with greater demand receives less.
+
+If all tasks are compute-bound, max-min reduces to RR. I/O-bound tasks that use less than their full quantum receive all the time they use, and their unused allocation is split evenly among the remaining tasks, repeating until all CPU time is assigned.
+
+A literal implementation would always run the task that has consumed the least processor time, so two tasks with equal usage would alternate after every instruction. An approximation tracks usage at quantum granularity and lets a task run at most one quantum beyond its allocation, at the cost of an $O(\log n)$ priority queue ordered by usage, which Linux uses ([below](#weights-in-linux-nice-vruntime-and-eevdf)).
+
+## Weighted Fairness: Lottery and Stride
+
+Weighted fairness gives task $i$ a weight $w_i$ and, among CPU-bound tasks, a target share $w_i / W$ of the processor, where $W = \sum_j w_j$. [Waldspurger (1995)](https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf) measures a mechanism by its error. After $k$ quanta in which task $i$ received $c_i$, its **absolute error** is $c_i - k w_i / W$. The **pairwise error** of tasks $i$ and $j$ is the absolute error of $i$ in the system of $i$ and $j$ alone, $c_i - (c_i + c_j)\, w_i / (w_i + w_j)$.
+
+**Lottery scheduling** ([Waldspurger and Weihl, 1994](https://www.usenix.org/legacy/publications/library/proceedings/osdi/full_papers/waldspurger.pdf)) gives task $i$ $w_i$ tickets and, at each quantum, draws one ticket uniformly at random and runs its holder; a tree of partial ticket sums makes a draw $O(\log n)$. No task starves, and the expected allocation is exactly proportional to tickets. The quanta a task with win probability $p = w_i/W$ receives in $k$ draws are binomial, with standard deviation $\sqrt{kp(1-p)}$, so its absolute error grows as $\sqrt{k}$ while its share converges as $1/\sqrt{k}$. **Ticket currencies** let a group subdivide its tickets without changing other groups' shares. A task that uses only a fraction $f$ of its quantum before blocking receives **compensation tickets** that inflate its value by $1/f$ until it next wins, so an I/O-bound task still obtains its share of the time it asks for. On their Mach prototype, two Dhrystone tasks holding tickets in the ratio 2 : 1 ran iterations in the ratio 2.01 : 1.
+
+**Stride scheduling** is the deterministic counterpart. Task $i$ has a stride $L/w_i$ for a large constant $L$ and a pass value, which in the figure starts at one stride. Each quantum runs the task with the smallest pass and advances its pass by its stride. The pairwise error of any two tasks is never greater than one quantum, independent of how many quanta have elapsed (Waldspurger 1995, §3.3.1). The bound follows from an invariant: a task is chosen only when its pass is the smallest, so $\text{pass}_i - \text{pass}_j \le \text{stride}_i$ for every pair, which rearranges to a pairwise error of at most $\max(w_i, w_j)/(w_i + w_j) < 1$. A single task's absolute error is not bounded by a constant. With one task of $n$ tickets and $n$ tasks of one ticket each, all passes start in step, the heavy task runs $n$ quanta in a row before any light task (ties going to it), and its absolute error reaches $n/2$; the error of basic stride is $O(n)$ for such skewed distributions, and hierarchical stride scheduling reduces it to $O(\log n)$.
+
+<ShareScheduler preset="3-2-1" caption="Lottery and stride scheduling simulated for 200 quanta. Each strip shows which task ran in each quantum, and each line is a task's quanta received minus its ticket share. The figure opens at quantum 200; Reset and Play replay the run, and New draw reruns the lottery with another seed. The shaded band is ±2 standard deviations of task A's binomial error. Under stride, no pairwise error exceeds max(wᵢ, wⱼ)/(wᵢ + wⱼ), at most 0.75 quanta for 3 : 2 : 1. The 5 : 1 : 1 : 1 : 1 : 1 preset shows stride's absolute error of 2.5 quanta for task A while every pairwise error stays below 1." />
+
+## Weights in Linux: nice, vruntime and EEVDF
+
+A Linux thread's nice value, from −20 to 19, selects its weight from `sched_prio_to_weight` in [`kernel/sched/core.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c): nice 0 has weight 1024, each step of one nice level divides the weight by about 1.25, nice 19 has weight 15 and nice −20 has 88761. Each thread's **virtual runtime** advances by its real runtime multiplied by $1024/w$. CFS (Linux 2.6.23 to 6.5) ran the thread with the smallest virtual runtime, kept in a red-black tree: stride scheduling with virtual runtime as the pass. Since Linux 6.6, EEVDF selects among threads whose lag (the service owed relative to their weighted share) is non-negative the one with the earliest virtual deadline, its virtual runtime plus its slice scaled by $1024/w$ ([kernel documentation](https://docs.kernel.org/scheduler/sched-eevdf.html), [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]]). The default slice is $0.7\,\text{ms} \times (1 + \log_2 \min(\text{ncpus}, 8))$, 2.1 ms on 4 CPUs ([`kernel/sched/fair.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c)). Unless the `HRTICK` feature is enabled (it is off by default), a CPU-bound thread is checked against its deadline only at the scheduler tick, so on a kernel built with `HZ=250` its slices end on 4 ms tick boundaries.
+
+Two CPU-bound processes pinned to one CPU of a Linux 6.18 virtual machine ran for 4 s at a time, A at nice 0 and B at nice $d$, five times per setting. A's measured share of the CPU time the pair received matched the weight table to within 0.0008 in every run:
+
+| B's nice | Weights | A's share, predicted | A's share, measured |
+| --- | --- | --- | --- |
+| 0 | 1024 : 1024 | 0.5000 | 0.5001 |
+| 1 | 1024 : 820 | 0.5553 | 0.5552 |
+| 2 | 1024 : 655 | 0.6099 | 0.6098 |
+| 3 | 1024 : 526 | 0.6606 | 0.6604 |
+| 5 | 1024 : 335 | 0.7535 | 0.7533 |
+| 10 | 1024 : 110 | 0.9030 | 0.9028 |
+| 19 | 1024 : 15 | 0.9856 | 0.9850 |
+
+Each measured value is the mean of five runs, which spanned at most 0.0008. The kernel realizes the ratios as stride does, by running the heavier process for several consecutive ticks per tick of the lighter one. At nice 5 and above B ran for one 3.98 ms tick at a time, and A's longest uninterrupted run was 16.0 ms (4 ticks) at nice 5, 40.0 ms (10 ticks) at nice 10 and 276 ms (69 ticks) at nice 19, against weight ratios of 3.1, 9.3 and 68.3. The pairwise error stayed bounded: A's cumulative CPU time never differed from its weighted share of the pair's total by more than 7.1 ms in any of the 35 runs, and the median of the per-run maxima was 3.2 ms, under one tick.
+
+Nice values compare threads only within one scheduling group. With `CONFIG_SCHED_AUTOGROUP`, which this kernel enables, each session created by `setsid` gets its own autogroup, the scheduler divides the CPU between autogroups first, and a nice value "has an effect only for scheduling relative to other processes executed in the same session" ([sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)). With A and B started in separate sessions, B at nice 10 or 19 still received half the CPU: A's share was between 0.4999 and 0.5004 in all 10 such runs. Renicing a background job from another terminal therefore does not favor a foreground job in a different session; writing to `/proc/<pid>/autogroup` changes the group's weight instead.
+
+> [!note]- How this was measured
+> **Machine.** A KVM virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz, family 6 model 173), 15 GB of memory, Linux 6.18.44 built with `HZ=250`, `PREEMPT_DYNAMIC`, `CONFIG_FAIR_GROUP_SCHED` and `CONFIG_SCHED_AUTOGROUP` (`sched_autogroup_enabled = 1`), gcc 13.3.0 and Python 3.13. The machine was shared with other jobs, which were confined to CPUs 0 and 1 while the experiment ran on CPU 3 under an exclusive lock. CPU 3 was not isolated from kernel threads, and its steal time in `/proc/stat` was at most 40 ms per 4-s run.
+>
+> **Harness.** `spin.c` sleeps until an absolute `CLOCK_MONOTONIC` start time, spins reading `CLOCK_MONOTONIC` for 4 s, and records every gap longer than 20 µs between consecutive reads, including the delay from the start time to its first read. It reports its own CPU time from `CLOCK_PROCESS_CPUTIME_ID`. `run.py` starts A at nice 0 and B at nice $d$, both with `taskset -c 3`, from the same session or each under `setsid`, with a common start time 300 ms ahead, and repeats the ten settings in turn five times. `analyze.py` computes A's share as its CPU time over the pair's CPU time and the predicted share from the kernel's weight table. A's lag at time $t$ is $S_A(t) - \phi\,(S_A(t) + S_B(t))$, where $S$ is a process's cumulative running time reconstructed from its gaps and $\phi = w_A/(w_A + w_B)$; it is evaluated at every gap boundary of either process. The two processes received at least 97.9% of CPU 3's time in every run. Slice lengths are the intervals between gaps of at least 0.2 ms.
+>
+> **Files.** The harness and per-run results are in [`share-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/1-single-resource/share-experiments). Raw gap traces (1.6 MB) are not committed.
+>
+> ```sh
+> gcc -O2 -Wall -o spin spin.c
+> flock /tmp/locks/bench.lock taskset -c 2,3 python3 run.py --spin ./spin --cpu 3 --reps 5 --ms 4000 --raw raw/   # about 4 minutes
+> python3 analyze.py raw/index.json > results.json
+> ```
+
+## Starvation and Aging
+
+Any policy that ranks tasks by a static attribute can starve the bottom rank: SJF starves long jobs while short ones keep arriving, and strict priority starves low priorities. Starvation requires *sustained* competition, in which the favored tasks alone keep the processor busy.
+
+The remedy is **aging**, which raises a task's effective priority the longer it waits. With a linear rule, $p_{\text{eff}} = p_{\text{base}} + \alpha \cdot t_{\text{wait}}$, a task reaches the top priority $p_{\max}$ within $(p_{\max} - p_{\text{base}})/\alpha$, after which it waits only for the tasks already at the top; a tighter bound weakens the preference for the favored class.
+
+MLFQ's periodic priority boost works the same way, as does the min-pass rule of stride scheduling and CFS: a waiting task's pass stands still while the others' advance. Lottery instead gives every ticket a positive probability of winning.
+
+## What Each Policy Optimizes
+
+| Policy | Optimizes / approximates | At the cost of |
+| --- | --- | --- |
+| FIFO | switching overhead, simplicity; fine when jobs are uniform | mean response time under variable job sizes |
+| SJF / SRPT | mean response time (SRPT provably optimal, Schrage 1968) | long-job response time and variance; needs size estimates |
+| RR / PS | proportional slowdown, no starvation, no job-size knowledge | up to 2x mean response time on equal-length jobs |
+| Lottery / stride | weighted proportional shares | lottery: error grows as √k; stride: O(n) absolute error |
+| MLFQ | SRPT-like means without clairvoyance + responsiveness | gameable heuristics, needs aging against starvation |
+
+## Multi-level Feedback Queue (MLFQ)
+
+MLFQ is a compromise policy with multiple priority tiers. [OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf) names BSD Unix derivatives, Solaris and Windows NT and its successors as using a form of it as their base scheduler; Linux has used a weighted fair scheduler (CFS, then EEVDF) since 2.6.23. MLFQ balances five goals:
+
+| Goal | Description |
+| - | - |
+| **Responsiveness** | Short tasks should be completed quickly. |
+| **Low Overhead** | Minimize the number of preemptions, as well as the time spent scheduling. |
+| **Starvation Avoidance** | All tasks should be able to make progress. |
+| **Background Tasks** | Deferrable tasks like system maintenance should not interfere with foreground tasks. |
+| **Fairness** | Assign non-background tasks an approximately max-min fair share of the CPU. |
+
+### MLFQ Algorithm
+
+MLFQ maintains several RR queues, each with its own priority and time quantum; higher priority queues have smaller quanta and preempt lower ones.
+
+A new task enters the highest priority queue. A task that uses its entire quantum is demoted one level; a task that yields before its quantum expires remains at its level or is promoted. The effect approximates SJF: short interactive tasks remain at high priority while long CPU-bound tasks move to lower priorities.
+
+```mermaid
+flowchart TD
+    NEW[New task] --> Q0
+    Q0[Q0: top, short quantum]
+    Q1[Q1: middle]
+    Q2[Q2: bottom, long quantum]
+    Q0 -- full quantum --> Q1
+    Q1 -- full quantum --> Q2
+    Q2 -- yields early --> Q1
+    Q1 -- yields early --> Q0
+```
+
+To avoid starvation and approximate max-min fairness, the scheduler also tracks per-process CPU time, demoting processes that have received their fair share and promoting those that have fallen behind.
+
+## Related notes
+
+- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]]
+- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|real-time scheduling]]
+- [[systems/scheduling/0-foundations/queueing-theory|queueing theory]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]]
+- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]
+- [[systems/operating-systems/concurrency/4-concurrency-and-threads|concurrency and threads]]
