@@ -1,0 +1,259 @@
+---
+title: Optimizing GPU Kernels
+aliases:
+  - llm-serving-systems/optimizing-gpu-kernels
+  - ml/serving-systems/optimizing-gpu-kernels
+category: Machine Learning Systems
+tags:
+  - gpu
+  - kernel
+  - optimization
+  - cuda
+  - triton
+  - memory-coalescing
+  - shared-memory
+  - bank-conflicts
+date: 2025-05-25
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: needs-review
+description: Memory coalescing, shared-memory staging, bank-conflict avoidance and divergence control, with sector and wavefront counts for every warp instruction of four transpose kernels and three reduction kernels derived from the CUDA access rules, cited GPU timings, tiled and Tensor Core GEMM, Hopper TMA pipelines, Blackwell limits, kernel fusion, the choice between libraries, Triton, CUTLASS and CUDA, and a benchmark protocol.
+sources:
+  - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
+    type: lecture
+  - title: CUDA Programming Guide, Writing SIMT Kernels (coalesced global access, shared memory access patterns)
+    url: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html
+    type: docs
+  - title: CUDA C++ Best Practices Guide, Coalesced Access to Global Memory and Shared Memory
+    url: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html
+    type: docs
+  - title: CUDA Programming Guide, Compute Capabilities
+    url: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
+    type: docs
+  - title: An Efficient Matrix Transpose in CUDA C/C++ (Mark Harris, NVIDIA technical blog)
+    url: https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc/
+    type: docs
+  - title: Optimizing Parallel Reduction in CUDA (Mark Harris, NVIDIA)
+    url: https://developer.download.nvidia.com/compute/cuda/1.1-Beta/x86_website/projects/reduction/doc/reduction.pdf
+    type: docs
+  - title: NVIDIA H100 Tensor Core GPU
+    url: https://www.nvidia.com/en-us/data-center/h100/
+    type: docs
+  - title: NVIDIA Hopper Architecture In-Depth (NVIDIA technical blog, 2022)
+    url: https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/
+    type: docs
+  - title: NVIDIA Blackwell Tuning Guide
+    url: https://docs.nvidia.com/cuda/archive/12.8.1/blackwell-tuning-guide/index.html
+    type: docs
+  - title: DeepSeek-V3 Technical Report
+    url: https://arxiv.org/abs/2412.19437
+    type: paper
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    url: https://arxiv.org/abs/2205.14135
+    type: paper
+---
+
+GPU kernel optimization restructures a kernel's memory accesses and control flow so that its achieved throughput approaches the peak of the resource that bounds it, either memory bandwidth or arithmetic throughput.
+
+The unit of cost is the warp instruction. A load or store from the 32 threads of a warp is serviced as a whole, from global memory in 32-byte sectors and from shared memory in passes over 32 banks, and the number of sectors or passes depends only on the 32 addresses it presents. Coalescing, shared-memory staging and bank-conflict avoidance change which addresses a warp presents together; divergence control changes how many of its lanes do useful work. The hardware model is in [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] and [[hardware/gpu-architecture|GPU Architecture from First Principles]].
+
+The material began as notes for CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. The transpose timings come from the course demo, whose GPU the slides do not record, so only their ratios are meaningful. Other GPU timings are quoted from cited sources. The sector and wavefront counts are computed from the documented access rules, not measured.
+
+## The memory hierarchy
+
+On an H100 SXM the levels a kernel addresses are:
+
+- **HBM3**: 80 GB at 3.35 TB/s ([H100 product page](https://www.nvidia.com/en-us/data-center/h100/)).
+- **L2**: 50 MB, shared by all 132 SMs ([Hopper architecture](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)).
+- **L1 and shared memory**: 256 KB per SM, up to 228 KB of it shared memory, 227 KB per block ([compute capabilities](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html)). Its 32 banks each deliver one 4-byte word per clock, 128 bytes per SM; at the 1.98 GHz clock derived in [[hardware/gpu-architecture|GPU Architecture from First Principles]], 132 SMs read about 33 TB/s, ten times HBM.
+- **Registers**: 64K 32-bit registers per SM (256 KB).
+
+These techniques help only a kernel that is memory bound, which its position on the roofline ([[ml/serving-systems/performance-modeling|Performance Modeling]], [[ml/serving-systems/roofline-reference|Roofline reference]]) shows. A transpose performs no arithmetic, so data movement sets its runtime.
+
+## Case study 1: matrix transpose
+
+A transpose reads one matrix along its rows and writes the other along its columns, so one side of every warp instruction is strided unless the kernel is restructured. A pass over an 8192x8192 FP32 matrix moves 536,870,912 bytes, which converts a course timing into a bandwidth. The kernels are written out in [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]].
+
+**V0, PyTorch.** `x.t()` only swaps the strides, and `.contiguous()` moves the data: 0.561 ms in the course demo, 957 GB/s.
+
+**V1, row-wise partitioning.** One 1024-thread block per row, each thread owning 8 consecutive columns: 3.65 ms. On any loop iteration, adjacent lanes read addresses 8 floats (32 bytes) apart and write addresses 8 output rows apart.
+
+The [CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html#coalesced-global-memory-access) states the rule for global memory: a warp's accesses are serviced by as many 32-byte transactions as are needed to cover the addresses its active threads touch. 32 consecutive floats fill 4 sectors; lanes 32 or more bytes apart need a sector each, and 4 of every 32 bytes moved are used. A contiguous warp misaligned by 4 bytes touches 5 sectors, though on a V100 such offsets reached about 9/10 of aligned throughput because adjacent warps reuse the over-fetched sectors in cache ([Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory)).
+
+<WarpAccess preset="stride" />
+
+V1 therefore requests 8 times the minimum on both sides. The course profiler reported 117,440,512 excess sectors, 88% of the traffic; enumerating every warp instruction of the launch gives exactly 117,440,512 excess of 134,217,728 sectors, 87.5%.
+
+**V2, coalesced reads.** One element per thread, with `threadIdx.x` running along an input row: 1.40 ms. Reads take 4 sectors per warp, but consecutive lanes now write consecutive output rows, 8192 floats apart, so each store still takes 32. Of 75,497,472 sectors, 58,720,256 (77.8%) are excess. Whichever matrix a warp traverses along its rows, it traverses the other down a column.
+
+**V3, tiles through shared memory.** Each block copies a 32x32 tile into `__shared__ float tile[32][32]` with coalesced row reads, synchronizes, and writes it out row by row at the transposed position, so the strided column read happens in shared memory: 312 µs. That read moves no DRAM sectors but conflicts on banks. Successive 4-byte words lie in successive banks, so element $(r, c)$ lies in bank $(32r + c) \bmod 32 = c$, and a column's 32 words share one bank. The [programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html#shared-memory-bank-conflicts) splits such a request into as many conflict-free passes (wavefronts, in Nsight Compute's terms) as the largest number of distinct words one bank must deliver; lanes reading the same word share it by broadcast.
+
+**V4, padding.** Declaring `tile[32][33]` puts $(r, c)$ in bank $(33r + c) \bmod 32 = (r + c) \bmod 32$, so a column spreads over all 32 banks: 280 µs, about 1.92 TB/s, 13 times faster than V1. With a row pitch of $p$ words, a column read needs $\gcd(p, 32)$ wavefronts, so any odd pitch is conflict-free and a pitch of 34 still conflicts two ways.
+
+<WarpAccess preset="tile" />
+
+Per pass, the four kernels issue these counts (global-memory sectors over loads and stores, shared-memory wavefronts over loads and stores):
+
+| Kernel | Course time | Sectors | Wavefronts |
+| --- | --- | --- | --- |
+| V1 | 3.65 ms | 134,217,728 | 0 |
+| V2 | 1.40 ms | 75,497,472 | 0 |
+| V3 | 312 µs | 16,777,216 | 69,206,016 |
+| V4 | 280 µs | 16,777,216 | 4,194,304 |
+
+V3 and V4 move the minimum number of sectors. Padding cuts shared-memory wavefronts by a factor of 16.5 and shortened the course kernel by 10%. [Harris's transpose article](https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc/) measured the same three structures (its naive kernel is V2) on a 1024x1024 FP32 matrix with ECC enabled. On a Tesla K20c they reached 55.3, 97.6 and 144.3 GB/s against 136.0 GB/s for a plain copy; on a Tesla M2050, 18.8, 51.3 and 99.5 GB/s against 105.2 GB/s.
+
+> [!note]- How the counts were computed
+> No GPU was used. [`warp_rules.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/optimizing-gpu-kernels-experiments) implements the two documented rules in NumPy: distinct 32-byte sectors over the active lanes of a request, and for shared memory the maximum over the 32 banks of distinct 4-byte words, identical words being broadcast. `transpose_counts.py` enumerates every warp instruction of the V1 to V4 launches for $N = 8192$ (1024-thread blocks for V1, 32x8 blocks for V2 to V4, as in [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]]) and sums sectors and wavefronts per instruction, the quantities Nsight Compute reports as `l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum` (and `_st`) and `l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum` (and `_st`). Each load or store in a kernel's source issues 2,097,152 warp requests per pass. `reduction_counts.py` does the same for Harris's reduction loops, with `--g80` for the 16-bank, half-warp rule of compute capability 1.x. The counts are deterministic, so there is nothing to repeat. They are what the rules predict, not hardware measurements, and they ignore caches, which change DRAM traffic but not sector requests.
+>
+> The figures run a separate TypeScript implementation of the same rules, tested against `make_fixture.py`'s output from `warp_rules.py` on all 1,024 stride and offset pairs, every tile pitch, every reduction step and 300 random requests with inactive lanes and repeated words.
+>
+> Environment: a 4-vCPU Intel Xeon (Granite Rapids) VM at 2.3 GHz, Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. `taskset -c 0,1 nice -n 10 python3 transpose_counts.py 8192` takes under a minute; raw output is in `results/`.
+>
+> The course profile also reported "an average 33-way bank conflict across all 524,288 shared load requests" for V3. Neither number fits this launch: one request has 32 lanes and so at most 32 distinct words, and an 8192x8192 launch of this kernel issues 2,097,152 shared load requests (524,288 matches a 4096x4096 matrix). The table above does not use it.
+
+## Branch divergence
+
+Threads of a warp share one instruction stream. When a branch condition differs across lanes, the warp executes every path that any lane takes, masking off the lanes not on that path. A condition uniform within each warp, such as one on `threadIdx.x / 32`, executes one path per warp and costs nothing extra.
+
+## Case study 2: parallel reduction
+
+A reduction combines the elements of an array with an associative operation (sum, max, min) in a tree of $\log_2 n$ steps, each block reducing its slice in shared memory with `sdata[a] += sdata[b]`. In [Harris's sequence](https://developer.download.nvidia.com/compute/cuda/1.1-Beta/x86_website/projects/reduction/doc/reduction.pdf), each kernel removes one inefficiency of the previous one:
+
+1. **Interleaved addressing, divergent branch**: at stride $s$, thread $i$ works when $i \bmod 2s = 0$, so active and idle lanes alternate within every warp.
+2. **Interleaved addressing, strided index**: thread $i$ handles element $2si$, so the active threads are the lowest-numbered and the other warps skip the step. The strided index puts several active lanes in one bank.
+3. **Sequential addressing**: $s$ starts at half the block and halves each step; thread $i < s$ adds element $i + s$, so active lanes read consecutive words.
+4. **First add during load**: each thread adds two elements as it loads them, halving the block count.
+5. **Many elements per thread**: each thread first sums $O(\log n)$ elements (Brent's theorem) in a coalesced grid-stride loop. Harris also unrolls the last warp and the whole loop.
+
+<WarpAccess preset="reduction" />
+
+For one 128-thread block, the shared-memory loops of the first three kernels issue:
+
+| Kernel | Warp-steps | Active lanes | Shared wavefronts |
+| --- | --- | --- | --- |
+| 1 | 23 | 17% | 69 |
+| 2 | 8 | 50% | 69 |
+| 3 | 8 | 50% | 24 |
+
+A warp-step is one warp executing one loop step. Active lanes are the block's 127 additions divided by 32 lanes per warp-step, and wavefronts sum the two loads and the store under the 32-bank rule. Kernel 2 issues 65% fewer warp-steps than kernel 1, and its conflicts (up to 4-way) cost exactly the shared-memory passes this saves. Kernel 3 needs one pass per request. Harris timed the three on a G80 reducing $2^{22}$ integers at 8.054, 3.456 and 1.722 ms; that part had 16 banks per half-warp, under which the loops need 117, 117 and 33 wavefronts. Kernels 2 and 3 still idle half their lanes, because their last five steps run one warp with 16 or fewer active lanes. A CPU version is measured in [[systems/performance/microbenchmarks/reductions|Parallel Reductions Benchmarks]].
+
+## Case study 3: GEMM
+
+For $C = AB$ with $A$ of size $M \times K$ and $B$ of size $K \times N$, each output element consumes a row and a column, $2K$ elements, so a naive kernel performs $2MNK$ element loads against $MK + NK$ unique elements. Tiling loads $T_M \times K$ strips of $A$ and $K \times T_N$ strips of $B$ through shared memory and reuses them across a $T_M \times T_N$ output tile. There are $MN / (T_M T_N)$ output tiles, each loading $K(T_M + T_N)$ elements, so total loads become
+
+$$
+L = \frac{T_M + T_N}{T_M T_N} \, MNK .
+$$
+
+For square tiles $T_M = T_N = T$ this is $2MNK/T$, so a 128x128 tile cuts loads by a factor of 128, until shared-memory and register capacity cap the tile size (the occupancy tradeoff in [[hardware/gpu-architecture|GPU Architecture from First Principles]]). The strips are loaded with coalesced rows and stored in a conflict-free shared-memory layout, as in the transpose.
+
+## Case study 4: Tensor Core GEMM
+
+A Tensor Core is a matrix-multiply-accumulate unit that a warp drives with one instruction on a small fixed shape, such as `mma.m16n8k16`, instead of one scalar FMA per thread. On an H100 SXM [NVIDIA lists](https://www.nvidia.com/en-us/data-center/h100/) 67 TFLOPS for FP32 on CUDA cores and 989 TFLOPS for dense BF16 on Tensor Cores (the listed 1,979 assumes 2:4 sparsity), about 15 times as much, and twice that for FP8. A Tensor Core GEMM tiles at three levels: the block tile sized to shared memory, the warp tile one warp accumulates, and the instruction's fixed shape. For `mma` both operands are in registers; for Hopper's `wgmma`, $B$ comes from shared memory and $A$ from registers or shared memory. Operands must follow fixed fragment layouts (or, for `wgmma`, a swizzled shared-memory layout), so kernels store tiles in a layout from which fragments load without bank conflicts (`ldmatrix` on Ampere).
+
+With FP16, BF16 or FP8 inputs the accumulator is wider, usually FP32. On Hopper the FP8 accumulator is narrower than full FP32: [DeepSeek-V3](https://arxiv.org/abs/2412.19437) reports that FP8 GEMM on H800 retains about 14 bits, and its kernels periodically promote partial sums to FP32 registers on CUDA cores.
+
+After the last Tensor Core instruction the accumulated tile sits in registers, and applying a bias, activation or scale there (the epilogue) avoids a second kernel and HBM round trip; CUTLASS is built around this fusion. The epilogue, index arithmetic and predication run on CUDA cores, so a heavy epilogue can make a GEMM CUDA-core-bound.
+
+## FlashAttention as a tiling problem
+
+FlashAttention (algorithm in [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]) is a tiling chosen to minimize HBM traffic: $\Theta(N^2 d^2 M^{-1})$ accesses against $\Theta(Nd + N^2)$ for standard attention, with sequence length $N$, head dimension $d$ and on-chip memory size $M$ ([Dao et al.](https://arxiv.org/abs/2205.14135)). Its backward pass recomputes the scores, performing more FLOPs to move fewer bytes.
+
+## Hopper and Blackwell
+
+Hopper (compute capability 9.0) implements in hardware the producer/consumer pipeline that earlier GEMM kernels built in software with double buffering, and Blackwell changes the limits that tile sizes are chosen against.
+
+> [!note]- Deep dive: TMA, asynchronous barriers, wgmma and Blackwell limits
+> - **Tensor Memory Accelerator (TMA)**: a copy engine that moves a whole tile between global and shared memory on one instruction from a single thread, replacing the per-thread `cp.async` loops of Ampere kernels.
+> - **Asynchronous transaction barriers**: an `mbarrier` in shared memory is told how many bytes an in-flight TMA transfer will deliver and completes when they arrive, so consumer warps wait on data without polling or a block-wide `__syncthreads()`.
+> - **`wgmma`**: an asynchronous MMA executed by a warpgroup of four warps (128 threads) on a larger tile than one warp's `mma`, with $B$ read directly from shared memory.
+> - **Warp specialization**: producer warps only issue TMA loads while consumer warps run `wgmma`, so the next tile's load overlaps the current tile's compute. Each pipeline stage holds a tile in shared memory, so depth trades against tile size and occupancy.
+>
+> The [Blackwell Tuning Guide](https://docs.nvidia.com/cuda/archive/12.8.1/blackwell-tuning-guide/index.html) expects code that follows earlier best practices to speed up without changes. The portable maximum thread block cluster size is 8; B200 allows 16 after setting `cudaFuncAttributeNonPortableClusterSizeAllowed`, and the guide recommends `cudaOccupancyMaxActiveClusters` for cluster occupancy. GB200 has 126 MB of L2 against 50 MB on H100, and data persistence in L2 is controlled as on Ampere. Compute capability 10.0 (B200) keeps 228 KB of shared memory per SM and 227 KB per block. Compute capability 12.0 (RTX-class Blackwell) has 128 KB of unified L1 and shared memory per SM, of which at most 100 KB can be shared and 99 KB can go to one block ([compute capabilities](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html)), so tiles sized for H100 or B200 do not fit.
+
+## Separate and fused kernels
+
+Fusion removes launch overhead and intermediate HBM traffic at the cost of flexibility. The fusions that recur in LLM serving are:
+
+| Pattern | Separate kernels | Fused kernel |
+| --- | --- | --- |
+| Residual add + RMSNorm | Sum written to HBM, read back by the norm | Add and normalize the row in registers |
+| Projection + activation | Activation kernel rereads the GEMM output | Activation in the GEMM epilogue |
+| Attention | Score matrix written to and read from HBM | FlashAttention, no score matrix in HBM |
+| Quantization + GEMM | Low-precision tensor written, then read | Quantize in the GEMM's load or epilogue |
+
+The saving grows with how memory bound the separate ops are: two elementwise kernels make four passes over the data against two for the fused kernel, while fusing two compute-bound kernels saves little. A memory-bound op in the epilogue of a compute-bound GEMM adds little time, since it runs on CUDA-core cycles the Tensor Core loop leaves idle. Decode issues many small kernels per token at batch sizes far below the compute-bound threshold of [[ml/serving-systems/performance-modeling|Performance Modeling]], so microsecond-scale launch cost ([[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]) is a large fraction of each kernel, and fusion and CUDA graphs matter most there; prefill's large kernels amortize it.
+
+## Libraries, CUTLASS, Triton or CUDA
+
+A hand-written kernel is needed only for an operation or fusion that libraries do not provide: cuBLAS for dense GEMM, FlashInfer for serving attention over paged KV caches and sampling, CUB for reductions, scans and sorts, RAFT for vector search and top-k. CUTLASS supplies C++ templates for tile shapes, layouts, epilogues and Hopper pipelines, from which a GEMM with a custom epilogue or data type is assembled. [[ml/gpu-programming/triton|Triton]] compiles block-level Python, allocating shared memory, choosing layouts and lowering to Tensor Core instructions; it suits a custom fusion over a GEMM- or attention-shaped access pattern, with less control over pipeline structure. CUDA, with inline PTX, controls layout, TMA, barriers, warp specialization and registers, at the largest implementation and maintenance cost.
+
+## Calling a custom kernel from Python
+
+The PyTorch C++ extension API, built on pybind11, exposes a CUDA kernel to Python:
+
+```cpp
+#include <torch/extension.h>
+#include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAException.h>
+
+__global__ void add_kernel(const int *a, const int *b, int *c, int64_t num) {
+    int64_t index = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < num) {
+        c[index] = a[index] + b[index];
+    }
+}
+
+torch::Tensor add(torch::Tensor a, torch::Tensor b) {
+    TORCH_CHECK(a.is_cuda() && b.is_cuda(), "inputs must be CUDA tensors");
+    TORCH_CHECK(a.scalar_type() == torch::kInt32 && b.scalar_type() == torch::kInt32,
+                "inputs must be int32");
+    TORCH_CHECK(a.is_contiguous() && b.is_contiguous() && a.numel() == b.numel(),
+                "inputs must be contiguous and the same size");
+    auto num = a.numel();
+    auto c = torch::empty_like(a);
+    if (num == 0) return c;
+
+    int threads_per_block = 256;
+    int blocks_per_grid = (num + threads_per_block - 1) / threads_per_block;
+
+    // launch on PyTorch's current stream; no cudaDeviceSynchronize
+    auto stream = at::cuda::getCurrentCUDAStream();
+    add_kernel<<<blocks_per_grid, threads_per_block, 0, stream>>>(
+        a.data_ptr<int>(), b.data_ptr<int>(), c.data_ptr<int>(), num);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return c;
+}
+
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    m.def("add", &add, "Add two int32 tensors");
+}
+```
+
+`torch.utils.cpp_extension.load(name="my_addition", sources=["add.cu"])` compiles the file with nvcc and returns the module. Launching on PyTorch's current stream orders the kernel with the surrounding PyTorch operations without a device-wide synchronization.
+
+## Benchmark protocol
+
+1. **Warm up** until clocks, caches and JIT compilation (Triton's autotuner, CUDA's lazy module loading) settle.
+2. **Control the cache state.** A working set under 50 MB stays in an H100's L2 across repetitions and overstates HBM-bound performance; `triton.testing.do_bench` overwrites a large buffer between iterations.
+3. **Time on the GPU** with CUDA events, since launches are asynchronous and host timers measure dispatch ([[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]).
+4. **Report a median and spread** over many iterations.
+5. **Profile.** Nsight Compute (`ncu`) reports throughput as a fraction of peak and the sector, wavefront, divergence and Tensor Core counters the case studies reason about.
+6. **Check end-to-end impact** against the request-level metrics in [[ml/serving-systems/performance-modeling|Performance Modeling]], since a faster kernel off the critical path changes nothing.
+
+> [!note]- Potentially interesting ideas
+> - Shared-memory wavefronts bound a kernel's time independently of HBM. At one wavefront per SM per clock, V3's 69,206,016 wavefronts would occupy 132 SMs at 1.98 GHz for about 265 µs, close to the course's 312 µs, while V4's 4,194,304 would take about 16 µs. The course GPU is unrecorded, so whether V3 was bound by its bank conflicts rather than by HBM is unknown; an `ncu` run of V3 and V4 on a known part would settle it.
+> - Under the 32-bank rule Harris's kernel 2 needs as many shared-memory passes as kernel 1, so on current GPUs its speedup should come from issuing about a third as many warp instructions. Re-timing kernels 1 to 3 on a recent GPU would separate the two effects.
+
+## Related notes
+
+- [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]]
+- [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]
+- [[hardware/gpu-architecture|GPU Architecture from First Principles]] (occupancy and latency hiding)
+- [[ml/serving-systems/performance-modeling|Performance Modeling]] (roofline)
+- [[ml/gpu-programming/triton|Triton]]
+- [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]
+- [[systems/performance/microbenchmarks/reductions|Parallel Reductions Benchmarks]]
