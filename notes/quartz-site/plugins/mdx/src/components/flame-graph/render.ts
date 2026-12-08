@@ -132,14 +132,22 @@ export function chartLabel(state: State): string {
   return `${state.icicle ? "Icicle" : "Flame"} graph of ${int(p.samples)} samples at ${state.rate} Hz, run ${state.run + 1}.${z} Largest self time: ${list}.`;
 }
 
+// The status lines below the search row. Each is kept short enough to fit one
+// line of a 380px-wide figure, and the figure reserves all three, so the chart
+// does not move as they change.
 export function summary(state: State): string {
   const zoom = zoomOf(state);
+  const deep = deeperShare(state.tree, state.p, zoom, windowOf(state, []).offset + ROWS);
+  const deeper = deep > 0 ? `; ${pct(deep)} go deeper than shown` : "";
+  return `${int(state.p.samples)} samples${deeper}.`;
+}
+
+export function zoomText(state: State): string {
+  const zoom = zoomOf(state);
+  if (zoom === 0) return "Not zoomed.";
   const { offset } = windowOf(state, []);
-  const z = zoom > 0 ? `; zoomed to ${pct(state.p.total[zoom] / state.p.samples)} of them` : "";
-  const outer = offset > 0 ? `; ${offset} outer frame${offset === 1 ? "" : "s"} not drawn` : "";
-  const deep = deeperShare(state.tree, state.p, zoom, offset + ROWS);
-  const deeper = deep > 0 ? `; ${pct(deep)} of samples reach deeper than shown` : "";
-  return `${int(state.p.samples)} samples at ${state.rate} Hz, run ${state.run + 1}${z}${outer}${deeper}.`;
+  const outer = offset > 0 ? `; ${offset} outer frame${offset === 1 ? "" : "s"} hidden` : "";
+  return `Zoomed to ${pct(state.p.total[zoom] / state.p.samples)}${outer}.`;
 }
 
 const range = (xs: number[]) => {
@@ -170,7 +178,10 @@ export function matchText(state: State): string {
   const m = matcher(DATA, state.query);
   const here = searchShare(state.tree, state.p, m);
   const runs = Array.from({ length: RUNS }, (_, r) => searchShare(state.tree, profile(state.tree, state.rate, r), m));
-  return `matched ${pct(here)} of samples (runs at ${state.rate} Hz: ${range(runs)})`;
+  const lo = Math.min(...runs);
+  const hi = Math.max(...runs);
+  const spread = lo === hi ? pct(lo) : `${(lo * 100).toFixed(1)}\u2013${pct(hi)}`;
+  return `Matches ${pct(here)} of samples; runs ${spread}`;
 }
 
 const btn = (nm: string, label: string, pressed: boolean, aria?: string) =>
@@ -186,8 +197,8 @@ export function render(props: Props = {}): string {
 <div class="fg-group" role="group" aria-label="Run"><span class="fg-glabel">Run</span>${runs}</div>
 <div class="fg-group" role="group" aria-label="Layout">${btn("flame", "Flame", !state.icicle)}${btn("icicle", "Icicle", state.icicle)}</div>
 </div>
-<div class="fg-search"><input type="search" name="q" value="${esc(state.query)}" placeholder="Search frames" aria-label="Search frame names" autocomplete="off" spellcheck="false" disabled><output name="match">${esc(matchText(state))}</output></div>
-<p class="fg-summary"><output name="summary">${esc(summary(state))}</output><button type="button" name="reset" disabled>Reset zoom</button></p>
+<div class="fg-search"><input type="search" name="q" value="${esc(state.query)}" placeholder="Search frames" aria-label="Search frame names" autocomplete="off" spellcheck="false" disabled><button type="button" name="reset" disabled>Reset zoom</button></div>
+<div class="fg-status"><output name="summary">${esc(summary(state))}</output><output name="zoom">${esc(zoomText(state))}</output><output name="match">${esc(matchText(state))}</output></div>
 <div class="fg-chart${state.icicle ? " fg-icicle" : ""}" data-part="chart" role="img" aria-label="${esc(chartLabel(state))}" style="height:${ROWS * ROW_PX}px">${chart(state)}</div>
 <p class="fg-detail" data-part="detail" aria-live="polite">${detail(state)}</p>
 <figcaption>Profiles recorded with py-spy 0.4.4 while Python-Markdown rendered this site's 203 Markdown files eight times (CPython 3.13, 6 to 7 s each). Each rate has five independent recordings. Width is the share of samples whose stack contains the frame; frames narrower than 0.1% of the view are not drawn.</figcaption>

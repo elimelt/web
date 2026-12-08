@@ -3,7 +3,7 @@
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import { RATES, RUNS, type Rate } from "./model";
-import { chart, chartLabel, detail, initialState, matchText, setProfile, summary, zoomOf, type State } from "./render";
+import { chart, chartLabel, detail, initialState, matchText, setProfile, summary, zoomOf, zoomText, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.fg");
@@ -22,6 +22,7 @@ export function mount(root: HTMLElement): () => void {
     chartEl.classList.toggle("fg-icicle", state.icicle);
     chartEl.setAttribute("aria-label", chartLabel(state));
     output("summary").value = summary(state);
+    output("zoom").value = zoomText(state);
     output("match").value = matchText(state);
     button("reset").disabled = zoomOf(state) === 0 && state.selected === 0;
     for (const r of RATES) button(`rate-${r}`).setAttribute("aria-pressed", String(r === state.rate));

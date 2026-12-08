@@ -92,7 +92,7 @@ test("markup: default figure, presets, and a selection that a run did not sample
   const ice = r.render({ rate: 10, run: 3, layout: "icicle", search: "bracket" });
   assert.match(ice, /data-layout="icicle"/);
   assert.match(ice, /fg-hit/);
-  assert.match(ice, /matched [\d.]+% of samples/);
+  assert.match(ice, /Matches [\d.]+% of samples; runs /);
   // a call path present at 1000 Hz but not in some 10 Hz run
   const s = r.initialState({ rate: 10, run: 2 });
   const p1000 = m.profile(tree, "1000", 0);
@@ -102,4 +102,25 @@ test("markup: default figure, presets, and a selection that a run did not sample
   s.selected = missing;
   assert.equal(r.zoomOf(s), 0);
   assert.match(r.detail(s), /no samples in run 2 at 10 Hz/);
+});
+
+test("status lines stay short enough for one line at 380px in every state", () => {
+  // 44 characters of the body font at 0.85rem is under 300px, the figure's inner
+  // width on a 380px screen; the figure reserves exactly one line for each.
+  const names = [...new Set(m.DATA.frames.map((f) => f[0]))];
+  for (const rate of m.RATES) {
+    for (let run = 1; run <= m.RUNS; run++) {
+      const s = r.initialState({ rate, run });
+      for (let node = 0; node < s.tree.frame.length; node++) {
+        s.selected = node;
+        assert.ok(r.summary(s).length <= 44, r.summary(s));
+        assert.ok(r.zoomText(s).length <= 44, r.zoomText(s));
+      }
+      s.selected = 0;
+      for (const q of ["a", "e", "bracket", "zzz", ...names]) {
+        s.query = q;
+        assert.ok(r.matchText(s).length <= 44, r.matchText(s));
+      }
+    }
+  }
 });
