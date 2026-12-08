@@ -1,6 +1,7 @@
 // Markup for the tablet-location figure: the location hierarchy with each
 // tablet's server, the round trips of one lookup numbered on the tablets they
-// reached, the client's cache before the lookup, and the list of round trips.
+// reached, the client's cache before the lookup, a one-line summary and the
+// list of round trips.
 // The build renders the preset; the client redraws the same parts.
 
 import { esc } from "../../shared/format";
@@ -160,6 +161,39 @@ export function summary(o: Outcome): string {
 
 const pressed = (on: boolean): string => `aria-pressed="${on}"`;
 
+/** Every combination of the figure's controls. */
+export function allSettings(): Setting[] {
+  const out: Setting[] = [];
+  for (const cache of ["empty", "warm"] as const)
+    for (let row = 0; row < ROWS.length; row++)
+      for (let k = 0; k < 8; k++) out.push({ cache, row, moved: { user: !!(k & 1), meta: !!(k & 2), root: !!(k & 4) } });
+  return out;
+}
+
+const textLength = (html: string): number => html.replace(/<[^>]*>/g, "").length;
+
+function longest(htmls: string[]): string {
+  return htmls.reduce((a, b) => (textLength(b) > textLength(a) ? b : a), "");
+}
+
+/**
+ * Invisible copies of the tallest content of each changing part. Each sits in
+ * the same grid cell as the live part, so the part is always as tall as its
+ * tallest state at the current width and the figure does not jump.
+ */
+export function ghosts(): { cache: string; readout: string; trace: string[] } {
+  const all = allSettings().map(simulate);
+  const traces = ROWS.map((_, row) => {
+    const mine = all.filter((o) => o.setting.row === row);
+    const most = Math.max(...mine.map((o) => o.steps.length));
+    return longest(mine.filter((o) => o.steps.length === most).map((o) => trace(o)));
+  });
+  return { cache: longest(all.map(cache)), readout: longest(all.map(summary)), trace: traces };
+}
+
+/** The "Moved meanwhile" buttons do nothing with an empty cache. */
+export const movedInactive = (s: Setting): boolean => s.cache === "empty";
+
 function controls(s: Setting): string {
   const btn = (name: string, value: string, label: string, on: boolean) =>
     `<button type="button" name="${name}" value="${value}" ${pressed(on)} disabled>${esc(label)}</button>`;
@@ -171,7 +205,7 @@ function controls(s: Setting): string {
     s.cache === "warm",
   )}</span></div>
 <div class="tl-row"><span class="tl-row-label">Then read row</span><span class="tl-buttons">${ROWS.map((r, i) => btn("row", String(i), r.label, s.row === i)).join("")}</span></div>
-<div class="tl-row"><span class="tl-row-label">Moved meanwhile</span><span class="tl-buttons">${btn("moved", "user", "its tablet", s.moved.user)}${btn(
+<div class="tl-row${movedInactive(s) ? " tl-inactive" : ""}" data-part="moved"><span class="tl-row-label">Moved meanwhile</span><span class="tl-buttons">${btn("moved", "user", "its tablet", s.moved.user)}${btn(
     "moved",
     "meta",
     "its METADATA tablet",
@@ -194,13 +228,14 @@ export function render(props: Props = {}): string {
   const key = presetKey(props.preset);
   const s = PRESETS[key];
   const o = simulate(s);
+  const g = ghosts();
   return `<figure class="tl" data-preset="${key}" aria-label="Bigtable tablet location with a client cache">
 ${controls(s)}
 <div class="tl-plot" data-part="plot">${chart(o, W)}</div>
 <div class="tl-legend">${legend()}</div>
-<div class="tl-cache"><span class="tl-row-label">Cache before the read</span><span class="tl-entries" data-part="cache">${cache(o)}</span></div>
-<ol class="tl-trace" data-part="trace">${trace(o)}</ol>
-<p class="tl-readout" data-part="readout" aria-live="polite">${esc(summary(o))}</p>
+<div class="tl-cache"><span class="tl-row-label">Cache before the read</span><span class="tl-stack tl-entries-stack"><span class="tl-entries" data-part="cache">${cache(o)}</span><span class="tl-entries tl-ghost" aria-hidden="true">${g.cache}</span></span></div>
+<div class="tl-stack tl-readout-stack"><p class="tl-readout" data-part="readout" aria-live="polite">${esc(summary(o))}</p><p class="tl-readout tl-ghost" aria-hidden="true">${esc(g.readout)}</p></div>
+<div class="tl-stack tl-trace-stack"><ol class="tl-trace" data-part="trace">${trace(o)}</ol>${g.trace.map((t) => `<ol class="tl-trace tl-ghost" aria-hidden="true">${t}</ol>`).join("")}</div>
 <figcaption>${esc(caption())}</figcaption>
 </figure>`;
 }

@@ -141,7 +141,10 @@ export interface Setting {
   /** "warm": the cache was filled by a read of ROWS[0] before anything moved. */
   cache: "empty" | "warm";
   row: number;
-  /** Tablets the master moved after the cache was filled. */
+  /**
+   * Tablets the master moved after the cache was filled. Ignored with an empty
+   * cache, where there is nothing for a move to make stale.
+   */
   moved: { user: boolean; meta: boolean; root: boolean };
 }
 
@@ -165,15 +168,16 @@ export function simulate(s: Setting): Outcome {
   if (s.cache === "warm") lookup(world, cache, ROWS[0].key);
   const t = tabletOf(ROWS[s.row].key);
   const movedIds = new Set<string>();
-  if (s.moved.user) {
+  const moved = s.cache === "warm" ? s.moved : { user: false, meta: false, root: false };
+  if (moved.user) {
     world[t.id] = MOVED_TO.user;
     movedIds.add(t.id);
   }
-  if (s.moved.meta) {
+  if (moved.meta) {
     world[t.meta] = MOVED_TO.meta;
     movedIds.add(t.meta);
   }
-  if (s.moved.root) {
+  if (moved.root) {
     world.root = MOVED_TO.root;
     movedIds.add("root");
   }

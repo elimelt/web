@@ -139,3 +139,32 @@ test("the readout counts round trips with correct plurals", () => {
   assert.equal(one.locate, 1);
   assert.match(r.summary(one), /^1 round trip to locate T6, then the read: 2 in all\.$/);
 });
+
+test("with an empty cache nothing counts as moved, and the moved buttons are switched off", () => {
+  for (const s of all.filter((x) => x.cache === "empty")) {
+    const o = m.simulate(s);
+    assert.equal(o.movedIds.size, 0);
+    assert.deepEqual(o.world, m.INITIAL);
+    assert.ok(!r.chart(o, r.W).includes("tl-moved"));
+  }
+  assert.match(r.render({ preset: "cold" }), /class="tl-row tl-inactive" data-part="moved"/);
+  assert.match(r.render({ preset: "stale" }), /class="tl-row" data-part="moved"/);
+});
+
+test("the height reserves hold the tallest state of each part", () => {
+  const g = r.ghosts();
+  const text = (h) => h.replace(/<[^>]*>/g, "").length;
+  const outcomes = all.map((s) => m.simulate(s));
+  const most = Math.max(...outcomes.map((o) => o.steps.length));
+  assert.equal(most, 7);
+  assert.equal(Math.max(...g.trace.map((t) => (t.match(/<li/g) ?? []).length)), most);
+  for (const o of outcomes) {
+    const mine = g.trace[o.setting.row];
+    assert.ok((mine.match(/<li/g) ?? []).length >= o.steps.length);
+    assert.ok(text(g.cache) >= text(r.cache(o)));
+    assert.ok(g.readout.length >= r.summary(o).length);
+  }
+  const html = r.render({ preset: "cold" });
+  assert.equal((html.match(/class="tl-trace tl-ghost" aria-hidden="true"/g) ?? []).length, m.ROWS.length);
+  assert.equal((html.match(/data-part="trace"/g) ?? []).length, 1);
+});

@@ -3,7 +3,7 @@
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import { cloneSetting, PRESETS, presetKey, simulate, type Setting } from "./model";
-import { cache, chart, NARROW_PX, summary, trace, W, W_NARROW } from "./render";
+import { cache, chart, movedInactive, NARROW_PX, summary, trace, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.tl");
@@ -13,14 +13,25 @@ export function mount(root: HTMLElement): () => void {
   const s: Setting = cloneSetting(PRESETS[presetKey(figure.dataset.preset)]);
   let narrow = figure.clientWidth > 0 && figure.clientWidth < NARROW_PX;
 
-  const draw = () => {
+  // With an empty cache the "Moved meanwhile" buttons have nothing to make
+  // stale, so they are switched off (their choices are kept for later).
+  const syncButtons = () => {
+    const inactive = movedInactive(s);
+    part("moved").classList.toggle("tl-inactive", inactive);
     for (const b of form.querySelectorAll<HTMLButtonElement>("button")) {
       let on = false;
       if (b.name === "cache") on = s.cache === b.value;
       else if (b.name === "row") on = s.row === Number(b.value);
-      else on = s.moved[b.value as keyof Setting["moved"]];
+      else {
+        on = !inactive && s.moved[b.value as keyof Setting["moved"]];
+        b.disabled = inactive;
+      }
       b.setAttribute("aria-pressed", String(on));
     }
+  };
+
+  const draw = () => {
+    syncButtons();
     const o = simulate(s);
     part("plot").innerHTML = chart(o, narrow ? W_NARROW : W);
     part("cache").innerHTML = cache(o);
@@ -55,6 +66,7 @@ export function mount(root: HTMLElement): () => void {
   if (narrow) schedule();
 
   enableControls(figure);
+  syncButtons();
   form.addEventListener("click", onClick);
   form.addEventListener("submit", onSubmit);
   return () => {
