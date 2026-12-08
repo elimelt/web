@@ -141,18 +141,18 @@ export const PRESETS: Record<string, Scenario> = {
   ryw: {
     partitions: ONE(6, 45),
     labels: LABELS1,
-    horizon: 100,
+    horizon: 60,
     intro: "All three replicas hold x = 0. Follower 1 applies the leader's log 6 ms behind it, follower 2 45 ms behind.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "x", value: 1 },
+      { t: 20, client: "B", kind: "r", key: "x", node: "F2" },
       { t: 30, client: "A", kind: "r", key: "x", node: "F2" },
-      { t: 42, client: "B", kind: "r", key: "x", node: "F2" },
     ],
   },
   monotonic: {
     partitions: ONE(6, 45),
     labels: LABELS1,
-    horizon: 100,
+    horizon: 60,
     intro: "All three replicas hold x = 0. Follower 1 applies the leader's log 6 ms behind it, follower 2 45 ms behind.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "x", value: 1 },
@@ -166,7 +166,7 @@ export const PRESETS: Record<string, Scenario> = {
       { id: "2", keys: ["a"], nodes: ["L2", "F2"], lag: { F2: 8 } },
     ],
     labels: { L1: "P1 leader", F1: "P1 follower", L2: "P2 leader", F2: "P2 follower" },
-    horizon: 100,
+    horizon: 80,
     intro: "Key q (a question) lives in partition P1, whose follower is 60 ms behind; key a (its answer) lives in P2, whose follower is 8 ms behind. Both start at 0.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "q", value: 1 },

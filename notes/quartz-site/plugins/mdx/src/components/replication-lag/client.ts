@@ -9,12 +9,12 @@ import { PRESETS, presetKey, sameMoment, simulate, type Guarantees, type Outcome
 import { chart, chips, counter, NARROW_PX, OFF, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.rl");
+  const figure = root.querySelector<HTMLElement>("figure.rlag");
   if (!figure) return () => {};
   const { part, input, button } = lookup(figure);
-  const form = figure.querySelector<HTMLFormElement>("form.rl-controls")!;
+  const form = figure.querySelector<HTMLFormElement>("form.rlag-controls")!;
   const sc = PRESETS[presetKey(figure.dataset.preset)];
-  const ids = instancePrefix("rl");
+  const ids = instancePrefix("rlag");
   const g: Guarantees = { ...OFF };
   let o: Outcome = simulate(sc, g);
   let step = 0;

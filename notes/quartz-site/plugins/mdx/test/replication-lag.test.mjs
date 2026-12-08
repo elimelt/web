@@ -172,7 +172,7 @@ test("presets show the anomaly the note describes, and the matching guarantee re
   assert.equal(f.reads[0].failed, true);
   // Waits: A waits 25 ms in ryw, B 15 ms in monotonic, C 5 ms in prefix.
   const wait = (k) => m.simulate(P[k], ALL).reads.map((x) => x.end - x.start);
-  assert.deepEqual(wait("ryw"), [25, 0]);
+  assert.deepEqual(wait("ryw"), [0, 25]);
   assert.deepEqual(wait("monotonic"), [0, 15]);
   assert.deepEqual(wait("prefix"), [0, 0, 5]);
 });
@@ -180,8 +180,9 @@ test("presets show the anomaly the note describes, and the matching guarantee re
 test("the figure renders every step of every preset at both widths without moving", () => {
   for (const key of Object.keys(m.PRESETS)) {
     const html = r.render({ preset: key });
-    assert.match(html, /<figure class="rl"/);
+    assert.match(html, /<figure class="rlag"/);
     assert.match(html, /disabled/);
+    assert.equal((html.match(/rlag-sizer/g) || []).length, 4);
     for (let b = 0; b < 8; b++) {
       const g = { ryw: !!(b & 1), mr: !!(b & 2), cp: !!(b & 4) };
       const o = m.simulate(m.PRESETS[key], g);
@@ -189,13 +190,22 @@ test("the figure renders every step of every preset at both widths without movin
       for (let s = 0; s < o.steps.length; s++) {
         assert.ok(o.steps[s].t >= o.steps[Math.max(0, s - 1)].t, "steps in time order");
         assert.ok(o.steps[s].text.length <= 230, `step text too long: ${o.steps[s].text}`);
+        // Everything happens inside the axis, so x() never clamps.
+        assert.ok(o.steps[s].t <= m.PRESETS[key].horizon, `${key} step ${s} past the axis`);
         for (const w of [r.W, r.W_NARROW]) {
           const svg = r.chart(o, s, w, "t");
           assert.ok(!svg.includes("NaN") && !svg.includes("undefined"), `${key} step ${s}`);
+          // Value labels come after every line, so no line is drawn across one.
+          const firstLabel = svg.indexOf('class="rlag-val');
+          if (firstLabel >= 0) assert.ok(svg.lastIndexOf("<line") < firstLabel, `${key} step ${s}: a line over a label`);
           assert.match(svg, new RegExp(`viewBox="0 0 ${w} ${r.height(m.PRESETS[key])}"`));
         }
         assert.equal((r.chips(o, s).match(/<li/g) || []).length, key === "failover" ? 4 : 3);
       }
+      for (const e of o.entries) for (const at of Object.values(e.applied)) assert.ok(at === null || at <= m.PRESETS[key].horizon);
+      // The text box reserves the longest explanation of any step and guarantees.
+      const longest = Math.max(...o.steps.map((x) => x.text.length));
+      assert.ok(r.longestTexts(m.PRESETS[key])[0].length >= longest);
       // Changing the guarantees keeps the same moment.
       const other = m.simulate(m.PRESETS[key], ALL);
       for (let s = 0; s < o.steps.length; s++) {
