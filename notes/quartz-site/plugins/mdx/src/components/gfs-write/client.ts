@@ -4,9 +4,8 @@
 // with a smaller coordinate system so the text stays legible.
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { esc } from "../../shared/format";
 import { scenarioKey, steps, type Scenario, type Step } from "./model";
-import { counter, NARROW_PX, svg, W, W_NARROW } from "./render";
+import { counter, NARROW_PX, stepHtml, svg, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.gw");
@@ -21,7 +20,7 @@ export function mount(root: HTMLElement): () => void {
   const draw = () => {
     const s = all[i];
     part("plot").innerHTML = svg(s, narrow ? W_NARROW : W, uid, sc);
-    part("step").innerHTML = `<b>${esc(s.title)}.</b> ${esc(s.text)}`;
+    part("step").innerHTML = stepHtml(s);
     part("count").textContent = counter(i, all.length);
     button("back").disabled = i === 0;
     button("next").disabled = i === all.length - 1;

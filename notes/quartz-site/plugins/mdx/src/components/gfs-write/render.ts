@@ -32,7 +32,7 @@ export const W = 600;
 export const W_NARROW = 380;
 /** Redraw with the narrow coordinate system below this figure width, in px. */
 export const NARROW_PX = 520;
-export const H = 392;
+export const H = 404;
 
 interface Box {
   x: number;
@@ -131,9 +131,10 @@ function boxes(g: Geo, s: Step): string {
   return out.join("");
 }
 
+/** Records r1 to r4 each get their own colour; later records reuse them in turn. */
 const REC_CLASS = (rec: string | undefined): string => {
-  const n = Number((rec ?? "r1").slice(1));
-  return n === 2 || n === 5 ? "gw-r-b" : n % 2 === 0 ? "gw-r-c" : "gw-r-a";
+  const n = Number((rec ?? "r1").slice(1)) || 1;
+  return `gw-r-${((n - 1) % 4) + 1}`;
 };
 
 const STRIP_Y = 184;
@@ -183,30 +184,34 @@ function strips(g: Geo, s: Step): string {
   return out.join("");
 }
 
-const PUSH_Y = 300;
+const PUSH_Y = 312;
 
 function pushPanel(g: Geo, s: Step): string {
   const out: string[] = [];
   const x0 = 8;
   const x1 = g.width - 8;
-  if (!s.push) {
-    out.push(`<text class="gw-head" x="${x0}" y="${PUSH_Y}">Data push</text>`);
-    out.push(`<text class="gw-sub" x="${x0}" y="${PUSH_Y + 22}">No data pushed yet.</text>`);
-    return out.join("");
-  }
   const p = s.push;
-  out.push(`<text class="gw-head" x="${x0}" y="${PUSH_Y}">Pushing ${esc(p.record)} (${p.bytes / (1 << 20)} MiB) to 3 replicas, 100 Mbps links</text>`);
-  const max = Math.max(p.chain, p.storeForward, p.star);
+  out.push(
+    `<text class="gw-head" x="${x0}" y="${PUSH_Y}">` +
+      (p ? `Pushing ${esc(p.record)} (${p.bytes / (1 << 20)} MiB) to 3 replicas, 100 Mbps links` : "Data push to 3 replicas: not started") +
+      `</text>`,
+  );
+  const max = p ? Math.max(p.chain, p.storeForward, p.star) : 1;
   const x = (t: number) => x0 + (t / max) * (x1 - x0);
-  const rows: [string, number, string][] = [
-    ["chain, forwarding 64 KiB pieces", p.chain, "gw-bar-chain"],
-    ["chain, forwarding whole record", p.storeForward, "gw-bar-sf"],
-    ["client sends to each replica", p.star, "gw-bar-star"],
+  const rows: [string, number | null][] = [
+    ["chain, forwarding 64 KiB pieces", p ? p.chain : null],
+    ["chain, forwarding whole record", p ? p.storeForward : null],
+    ["client sends to each replica", p ? p.star : null],
   ];
-  rows.forEach(([label, t, cls], i) => {
+  rows.forEach(([label, t], i) => {
     const y = PUSH_Y + 10 + i * 27;
-    out.push(`<text class="gw-sub" x="${x0}" y="${y + 9}">${esc(label)}: <tspan class="gw-val">${ms(t)}</tspan></text>`);
-    out.push(`<rect class="${cls}" x="${x0}" y="${y + 13}" width="${f1(x(t) - x0)}" height="7" rx="2"/>`);
+    const val = t === null ? "" : `: <tspan class="gw-val">${ms(t)}</tspan>`;
+    out.push(`<text class="gw-sub" x="${x0}" y="${y + 9}">${esc(label)}${val}</text>`);
+    out.push(
+      t === null
+        ? `<rect class="gw-empty" x="${x0}" y="${y + 13}" width="${f1(x1 - x0)}" height="7" rx="2"/>`
+        : `<rect class="gw-pbar" x="${x0}" y="${y + 13}" width="${f1(x(t) - x0)}" height="7" rx="2"/>`,
+    );
   });
   return out.join("");
 }
@@ -253,7 +258,22 @@ export const legend = (): string =>
     ["gw-key-padding", "padding"],
   ]
     .map(([c, t]) => `<li><span class="gw-key ${c}"></span><span>${esc(t)}</span></li>`)
-    .join("");
+    .join("") +
+  `<li><span class="gw-keys">${[1, 2, 3, 4].map((n) => `<span class="gw-key gw-key-r${n}"></span>`).join("")}</span><span>records r1 to r4</span></li>`;
+
+/** The step text as HTML. */
+export const stepHtml = (s: Step): string => `<b>${esc(s.title)}.</b> ${esc(s.text)}`;
+
+/**
+ * Hidden copies of the three longest step texts across all scenarios. They share
+ * a grid cell with the live text, so the box keeps the height of the longest step
+ * at whatever width the figure has.
+ */
+export function ghosts(): string {
+  const all = SCENARIOS.flatMap((k) => steps(k).map(stepHtml));
+  const top = [...new Set(all)].sort((a, b) => b.length - a.length).slice(0, 3);
+  return top.map((h) => `<div class="gw-ghost" aria-hidden="true">${h}</div>`).join("");
+}
 
 export const CAPTION =
   "Simulation of one record append, computed in the browser; not a trace. Region states come from comparing the three replicas byte range by byte range. " +
@@ -269,7 +289,7 @@ export function render(props: Props): string {
     `<div class="gw-scen" role="group" aria-label="Scenario">${scenarioButtons(sc)}</div>` +
     `<div class="gw-bar"><button type="button" name="back" disabled>Back</button><button type="button" name="next" class="gw-primary" disabled>Next</button><button type="button" name="reset" disabled>Reset</button>` +
     `<span class="gw-count" data-part="count">${counter(0, all.length)}</span></div>` +
-    `<div class="gw-step" data-part="step" aria-live="polite"><b>${esc(s.title)}.</b> ${esc(s.text)}</div>` +
+    `<div class="gw-step">${ghosts()}<div data-part="step" aria-live="polite">${stepHtml(s)}</div></div>` +
     `<div class="gw-plot" data-part="plot">${svg(s, W, uid, sc)}</div>` +
     `<ul class="gw-legend">${legend()}</ul>` +
     `<figcaption>${esc(CAPTION)}</figcaption></figure>`

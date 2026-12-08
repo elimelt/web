@@ -205,3 +205,18 @@ test("render: two copies get distinct marker ids, and both widths draw every ste
         for (const msg of s.msgs) assert.ok(svg.includes(`url(#gw-t-${msg.kind})`));
       }
 });
+
+test("render: records get their own colour classes, push bars appear only with a push, and the step box holds the longest text", () => {
+  const full = m.steps("full")[0];
+  const svg = r.svg(full, r.W, "gw-t", "full");
+  for (const n of [1, 2, 3, 4]) assert.match(svg, new RegExp(`gw-seg gw-r-${n}"`));
+  for (const sc of m.SCENARIOS)
+    for (const s of m.steps(sc)) {
+      const bars = (r.svg(s, r.W, "gw-t", sc).match(/class="gw-pbar"/g) ?? []).length;
+      assert.equal(bars, s.push ? 3 : 0, `${sc} ${s.title}`);
+    }
+  const html = r.render({ preset: "ok" });
+  const longest = m.SCENARIOS.flatMap((k) => m.steps(k).map(r.stepHtml)).sort((a, b) => b.length - a.length)[0];
+  assert.ok(html.includes(`<div class="gw-ghost" aria-hidden="true">${longest}</div>`));
+  assert.match(html, /records r1 to r4/);
+});
