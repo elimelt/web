@@ -115,3 +115,20 @@ test("the markup renders both runs with disabled controls", () => {
     }
   }
 });
+
+test("the timeline draws one dot per call, the current one last, and a legend for each mark", () => {
+  for (const key of m.RUNS) {
+    const s = r.load(key, 0);
+    for (s.step = 0; s.step < s.run.steps.length; s.step++) {
+      const svg = r.lanes(s);
+      const dots = [...svg.matchAll(/<circle class="([^"]+)"/g)].map((x) => x[1]);
+      assert.equal(dots.length, s.run.steps.length);
+      assert.equal(dots.filter((c) => c.includes("plt-cur")).length, 1);
+      assert.match(dots[dots.length - 1], /plt-cur/);
+      assert.equal(dots.filter((c) => c.includes("plt-past")).length, s.step);
+      assert.equal((svg.match(/class="plt-cursor"/g) || []).length, 1);
+    }
+  }
+  const html = r.render({});
+  for (const cls of ["plt-dot plt-cur", "plt-dot plt-past", "plt-dot\"", "plt-blk"]) assert.ok(html.includes(`<ul class="plt-legend">`) && html.split(`<ul class="plt-legend">`)[1].includes(cls), cls);
+});

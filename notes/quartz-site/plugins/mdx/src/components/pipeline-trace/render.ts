@@ -123,11 +123,23 @@ export function lanes(s: State): string {
     }
   });
   steps.forEach((st, i) => {
-    out.push(`<circle class="plt-dot${i === s.step ? " plt-cur" : i < s.step ? " plt-past" : ""}" cx="${x(st.t_us)}" cy="${y(st.pid)}" r="${i === s.step ? 5 : 3}"/>`);
+    if (i !== s.step) out.push(`<circle class="plt-dot${i < s.step ? " plt-past" : ""}" cx="${x(st.t_us)}" cy="${y(st.pid)}" r="3"/>`);
   });
+  // The current call goes last, over any neighbours it shares pixels with,
+  // with a cursor across all lanes so it stays findable where calls crowd.
+  const cur = steps[s.step];
+  out.push(`<line class="plt-cursor" x1="${x(cur.t_us)}" x2="${x(cur.t_us)}" y1="2" y2="${10 + LANE * (s.pids.length - 1) + 8}"/>`);
+  out.push(`<circle class="plt-dot plt-cur" cx="${x(cur.t_us)}" cy="${y(cur.pid)}" r="5"/>`);
   const ticks = [0, tmax / 2, tmax].map((t) => `<text class="plt-tick" x="${x(t)}" y="${H - 2}" text-anchor="${t === 0 ? "start" : t === tmax ? "end" : "middle"}">${(t / 1000).toFixed(1)} ms</text>`);
   const aria = `Timeline of ${steps.length} system calls over ${(tmax / 1000).toFixed(1)} ms; the current call, number ${s.step + 1}, is by pid ${steps[s.step].pid}.`;
   return `<svg class="plt-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${out.join("")}${ticks.join("")}</svg>`;
+}
+
+/** Key for the timeline; each swatch is drawn with the timeline's own classes. */
+function legend(): string {
+  const dot = (cls: string, r: number) => `<svg class="plt-key" viewBox="0 0 14 14" aria-hidden="true"><circle class="plt-dot${cls}" cx="7" cy="7" r="${r}"/></svg>`;
+  const seg = `<svg class="plt-key plt-key-wide" viewBox="0 0 22 14" aria-hidden="true"><line class="plt-blk" x1="1" x2="21" y1="7" y2="7"/></svg>`;
+  return `<ul class="plt-legend"><li>${dot(" plt-cur", 5)}current call</li><li>${dot(" plt-past", 3)}earlier call</li><li>${dot("", 3)}later call</li><li>${seg}blocked in read or wait4</li></ul>`;
 }
 
 export function narration(s: State): string {
@@ -147,6 +159,7 @@ export function render(props: Props = {}): string {
 <div class="plt-call" data-part="call">${callLine(s)}</div>
 <p class="plt-narr" data-part="narr" aria-live="polite">${esc(narration(s))}</p>
 <div class="plt-chart" data-part="lanes">${lanes(s)}</div>
+${legend()}
 <div class="plt-steps">
 <button type="button" name="first" aria-label="First call" disabled>⏮</button>
 <button type="button" name="prev" aria-label="Previous call" disabled>◀</button>
@@ -155,6 +168,6 @@ export function render(props: Props = {}): string {
 <output name="step">${stepLabel(s)}</output>
 <label class="plt-scrub"><span class="plt-sr">Call</span><input type="range" name="scrub" min="0" max="${n - 1}" value="0" step="1" aria-valuetext="${esc(stepLabel(s))}" disabled></label>
 </div>
-<figcaption>Replay of the system calls dash made for <code>ls /etc | wc -l</code>, recorded with <code>strace -f -y</code> on Linux 6.18; the descriptor tables and the pipe are computed by applying each call in order. Times are from the trace; strace stops each process at every call, and the traced command took a median 13.7 ms against 2.2 ms without it. The two runs are real recordings that differ only in scheduling: of ${DATA.summary.runs} runs, ${DATA.summary["reader-first"]} had wc reading before ls wrote.</figcaption>
+<figcaption>Replay of the system calls dash made for <code>ls /etc | wc -l</code>, recorded with <code>strace -f -y</code> on Linux 6.18; the descriptor tables and the pipe are computed by applying each call in order. Times are from the trace; strace stops each process at every call, and the traced command took a median 13.7 ms against 2.2 ms without it. The two buttons switch between two of the ${DATA.summary.runs} recorded runs, one of each kind.</figcaption>
 </figure>`;
 }
