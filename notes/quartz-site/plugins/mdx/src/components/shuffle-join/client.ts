@@ -3,8 +3,8 @@
 // the current stage.
 
 import { enableControls, lookup } from "../../shared/dom";
-import { DIM_NAME, STEPS, trace, type Mode } from "./model";
-import { explainHtml, full, maps, reducers, reserveStyle, startMode, stepLabel } from "./render";
+import { STEPS, trace, type Mode } from "./model";
+import { explainHtml, full, legend, maps, reducers, reserveStyle, startMode, stepLabel } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.sj");
@@ -20,7 +20,7 @@ export function mount(root: HTMLElement): () => void {
     part("explain").innerHTML = explainHtml(t, step);
     output("step").textContent = stepLabel(step);
     part("full").innerHTML = full(mode);
-    part("legend-dim").innerHTML = `<b>N1</b> ${DIM_NAME[mode].row} row`;
+    part("legend").innerHTML = legend(mode);
     for (const b of figure.querySelectorAll<HTMLButtonElement>('button[name="mode"]')) b.setAttribute("aria-pressed", String(b.value === mode));
     figure.dataset.mode = mode;
     figure.setAttribute("style", reserveStyle(mode));

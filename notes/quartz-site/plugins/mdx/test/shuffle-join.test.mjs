@@ -83,20 +83,54 @@ test("render: every stage draws three map columns and four reducers, with no und
 });
 
 test("the reserved column height covers the tallest column of every stage", () => {
+  // Rem sizes from style.scss: a record row and a run heading on desktop and on a phone,
+  // and the height of a phone joined-row chip (two 1.1rem lines, padding, 1.5px borders, gap).
+  const sizes = [
+    { row: 1.75, head: 1.25, out: 1.75 },
+    { row: 1.52, head: 1.25, out: 2 * 1.1 + 2 * 0.04 + 3 / 16 + 0.15 },
+  ];
   for (const mode of m.MODES) {
     const t = m.trace(mode);
-    let tallestMap = 0;
-    let tallestReduce = 0;
-    for (let i = 0; i < 3; i++) {
-      // Step 2 draws one heading per non-empty run plus every record.
-      tallestMap = Math.max(tallestMap, t.splits[i].length + t.maps[i].filter((run) => run.length).length);
+    const res = m.reserve(mode);
+    const heads = (runs) => runs.filter((run) => run.length).length;
+    for (const { row, head, out } of sizes) {
+      const mapH = res.map * row + res.mapHeads * head;
+      const redH = res.reduce * row + res.reduceHeads * head;
+      for (let i = 0; i < 3; i++) {
+        // Step 3 draws one heading per non-empty run plus every record; steps 1-2 only the records.
+        assert.ok(t.splits[i].length * row + heads(t.maps[i]) * head <= mapH + 1e-9, `${mode} map ${i}`);
+      }
+      for (let p = 0; p < 4; p++) {
+        // Step 4 draws one heading per map task that sent records; step 6 one chip per joined row.
+        assert.ok(t.merged[p].length * row + heads(t.maps.map((runs) => runs[p])) * head <= redH + 1e-9, `${mode} reducer ${p}`);
+        assert.ok(t.outputs[p].length * out <= redH, `${mode} reducer ${p} output`);
+      }
     }
-    for (let p = 0; p < 4; p++) {
-      // Step 3 draws one heading per map task that sent records, the tallest reducer stage.
-      tallestReduce = Math.max(tallestReduce, t.merged[p].length + t.maps.filter((runs) => runs[p].length).length);
-      assert.ok(t.outputs[p].length <= t.merged[p].length);
-    }
-    assert.deepEqual(m.reserve(mode), { map: tallestMap, reduce: tallestReduce });
-    assert.match(r.render({ mode }), new RegExp(`--sj-map-rows:${tallestMap};--sj-red-rows:${tallestReduce}`));
+    assert.match(
+      r.render({ mode }),
+      new RegExp(`--sj-map-rows:${res.map};--sj-map-heads:${res.mapHeads};--sj-red-rows:${res.reduce};--sj-red-heads:${res.reduceHeads}`),
+    );
   }
+  assert.deepEqual(m.reserve("tailnum"), { map: 8, mapHeads: 4, reduce: 6, reduceHeads: 3 });
+  assert.deepEqual(m.reserve("carrier"), { map: 5, mapHeads: 2, reduce: 11, reduceHeads: 3 });
+});
+
+test("short descriptions keep distinct aircraft models and airlines apart", () => {
+  const planes = m.trace("tailnum").splits[2];
+  assert.deepEqual(
+    planes.map((d) => d.short),
+    planes.map((d) => d.label.slice(d.label.indexOf(" ") + 1)),
+  );
+  // Different models stay different once the maker is dropped.
+  for (const a of planes) for (const b of planes) if (a.label !== b.label) assert.notEqual(a.short, b.short);
+  assert.deepEqual(m.trace("carrier").splits[2].map((d) => d.short), ["American", "JetBlue", "Delta", "ExpressJet", "United"]);
+  // A joined row shows what the join added.
+  const html = r.reducers(m.trace("tailnum"), 5);
+  assert.match(html, /<b>UA1545<\/b> <span class="sj-short">737-824<\/span>/);
+});
+
+test("the legend's sample key matches the join key", () => {
+  assert.match(r.legend("tailnum"), /<b>N1<\/b> plane row/);
+  assert.match(r.legend("carrier"), /<b>UA<\/b> airline row/);
+  assert.doesNotMatch(r.legend("carrier"), /N1/);
 });

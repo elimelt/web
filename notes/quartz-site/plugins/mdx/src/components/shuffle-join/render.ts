@@ -14,15 +14,16 @@ export const startMode = (m: unknown): Mode => (MODES.includes(m as Mode) ? (m a
 const fmt = (n: number): string => n.toLocaleString("en-US");
 
 function sub(t: Trace, rec: Rec): string {
-  if (rec.tag === 0) return rec.label;
+  // A dimension row carries its full description and a short one; the CSS picks by column width.
+  if (rec.tag === 0) return `<span class="sj-long">${esc(rec.label)}</span><span class="sj-short">${esc(rec.short)}</span>`;
   // In carrier mode the key is already the airline code, so show only the flight number.
-  return t.mode === "carrier" ? rec.label.split(" ")[1] : rec.label.replace(" ", "");
+  return `<span>${esc(t.mode === "carrier" ? rec.label.split(" ")[1] : rec.label.replace(" ", ""))}</span>`;
 }
 
 function chip(t: Trace, rec: Rec, colored: boolean): string {
-  const kind = rec.tag === 0 ? `${DIM_NAME[t.mode].row} row` : `flight ${rec.label}`;
+  const kind = rec.tag === 0 ? `${DIM_NAME[t.mode].row} row (${rec.label})` : `flight ${rec.label}`;
   const where = colored ? `, reducer ${rec.part}` : "";
-  return `<li class="sj-rec ${rec.tag === 0 ? "sj-d" : "sj-f"}"${colored ? ` data-p="${rec.part}"` : ""} title="${esc(`${kind}, key ${rec.key}${where}`)}"><b>${esc(rec.key)}</b> <span>${esc(sub(t, rec))}</span></li>`;
+  return `<li class="sj-rec ${rec.tag === 0 ? "sj-d" : "sj-f"}"${colored ? ` data-p="${rec.part}"` : ""} title="${esc(`${kind}, key ${rec.key}${where}`)}"><b>${esc(rec.key)}</b> ${sub(t, rec)}</li>`;
 }
 
 const list = (t: Trace, recs: Rec[], colored: boolean): string => `<ul class="sj-list">${recs.map((r) => chip(t, r, colored)).join("")}</ul>`;
@@ -66,7 +67,7 @@ export function reducers(t: Trace, step: number): string {
         ? `<ul class="sj-list">${rows
             .map(
               (j) =>
-                `<li class="sj-rec sj-out" data-p="${p}" title="${esc(`flight ${j.flight.label} joined with ${j.dim.label}`)}"><b>${esc(j.flight.label.replace(" ", ""))}</b> <span>${esc(j.dim.label)}</span></li>`,
+                `<li class="sj-rec sj-out" data-p="${p}" title="${esc(`flight ${j.flight.label} joined with ${j.dim.label}`)}"><b>${esc(j.flight.label.replace(" ", ""))}</b> <span class="sj-short">${esc(j.dim.short)}</span></li>`,
             )
             .join("")}</ul>`
         : `<p class="sj-wait">no output</p>`;
@@ -99,9 +100,15 @@ export function full(mode: Mode): string {
 
 /** The column heights reserved for a mode, so stepping never changes the figure's height. */
 export const reserveStyle = (mode: Mode): string => {
-  const rows = reserve(mode);
-  return `--sj-map-rows:${rows.map};--sj-red-rows:${rows.reduce}`;
+  const r = reserve(mode);
+  return `--sj-map-rows:${r.map};--sj-map-heads:${r.mapHeads};--sj-red-rows:${r.reduce};--sj-red-heads:${r.reduceHeads}`;
 };
+
+/** Legend chips use a key of the current mode's kind, as the record chips do. */
+export function legend(mode: Mode): string {
+  const k = mode === "carrier" ? "UA" : "N1";
+  return `<span class="sj-key sj-f"><b>${k}</b> flight</span><span class="sj-key sj-d"><b>${k}</b> ${esc(DIM_NAME[mode].row)} row</span><span class="sj-key sj-out"><b>UA1</b> joined row</span><span class="sj-sw"><i data-p="0"></i><i data-p="1"></i><i data-p="2"></i><i data-p="3"></i> reducer 0–3</span>`;
+}
 
 export function modeButtons(mode: Mode): string {
   return MODES.map((m) => `<button type="button" name="mode" value="${m}" aria-pressed="${m === mode}" disabled>${esc(DIM_NAME[m].key)}</button>`).join("");
@@ -121,7 +128,7 @@ export function render(props: Props = {}): string {
 <div class="sj-arrow" aria-hidden="true">shuffle ↓</div>
 <div class="sj-reds" data-part="reds">${reducers(t, 0)}</div>
 </div>
-<div class="sj-legend" aria-hidden="true"><span class="sj-key sj-f"><b>N1</b> flight</span><span class="sj-key sj-d" data-part="legend-dim"><b>N1</b> ${esc(DIM_NAME[mode].row)} row</span><span class="sj-key sj-out"><b>N1</b> joined row</span><span class="sj-sw"><i data-p="0"></i><i data-p="1"></i><i data-p="2"></i><i data-p="3"></i> reducer 0–3</span></div>
+<div class="sj-legend" data-part="legend" aria-hidden="true">${legend(mode)}</div>
 <div class="sj-full" data-part="full">${full(mode)}</div>
 <figcaption>The first eight flights of the nycflights13 dataset (1 January 2013) joined with the planes table on tail number or with the airlines table on carrier code, with 4 reducers and the partition Hadoop's default HashPartitioner computes for each key. The bars replay the same job measured on the whole dataset.</figcaption>
 </figure>`;

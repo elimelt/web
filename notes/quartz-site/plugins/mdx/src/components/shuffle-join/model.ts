@@ -58,7 +58,16 @@ export interface Rec {
   id: string;
   /** Flight number, or the dimension row's description. */
   label: string;
+  /** What a narrow chip shows: the aircraft model without its maker, or the airline's first word. */
+  short: string;
   part: number;
+}
+
+/** "Boeing 737-824" becomes "737-824"; "United Air Lines Inc." becomes "United". */
+export function shortLabel(mode: Mode, label: string): string {
+  const words = label.split(" ");
+  if (words.length < 2) return label;
+  return mode === "tailnum" ? words.slice(1).join(" ") : words[0];
 }
 
 /** Map side order and merge order: (key, tag), so a key's dimension row comes first. */
@@ -100,9 +109,10 @@ export interface Trace {
 export function trace(mode: Mode): Trace {
   const flights: Rec[] = DATA.sample.map((f, i) => {
     const key = f[mode];
-    return { key, tag: 1, id: `F${i}`, label: `${f.carrier} ${f.flight}`, part: partition(key) };
+    const label = `${f.carrier} ${f.flight}`;
+    return { key, tag: 1, id: `F${i}`, label, short: label, part: partition(key) };
   });
-  const dims: Rec[] = DATA.dims[mode].map((d) => ({ key: d.key, tag: 0, id: `D:${d.key}`, label: d.label, part: partition(d.key) }));
+  const dims: Rec[] = DATA.dims[mode].map((d) => ({ key: d.key, tag: 0, id: `D:${d.key}`, label: d.label, short: shortLabel(mode, d.label), part: partition(d.key) }));
   const splits = [flights.slice(0, 4), flights.slice(4), dims];
   const maps = splits.map((split) => {
     const parts: Rec[][] = Array.from({ length: R }, () => []);
@@ -164,14 +174,30 @@ export function explain(t: Trace, step: number): string {
   }
 }
 
-/** The tallest column of a mode, in records plus run headings, over every step. */
-export function reserve(mode: Mode): { map: number; reduce: number } {
+export interface Reserve {
+  map: number;
+  mapHeads: number;
+  reduce: number;
+  reduceHeads: number;
+}
+
+/**
+ * The most records and the most run headings any column of a mode shows over
+ * the steps (step 3's runs for a map, step 4's runs for a reducer). The two are
+ * counted apart because a heading is shorter than a record; taking each maximum
+ * on its own can only over-reserve.
+ */
+export function reserve(mode: Mode): Reserve {
   const t = trace(mode);
-  let map = 0;
-  let reduce = 0;
-  for (let m = 0; m < 3; m++) map = Math.max(map, t.splits[m].length + t.maps[m].filter((p) => p.length).length);
-  for (let p = 0; p < R; p++) reduce = Math.max(reduce, t.merged[p].length + t.maps.filter((runs) => runs[p].length).length);
-  return { map, reduce };
+  const heads = (runs: Rec[][]) => runs.filter((r) => r.length).length;
+  const mapCols = [0, 1, 2];
+  const redCols = Array.from({ length: R }, (_, p) => p);
+  return {
+    map: Math.max(...mapCols.map((m) => t.splits[m].length)),
+    mapHeads: Math.max(...mapCols.map((m) => heads(t.maps[m]))),
+    reduce: Math.max(...redCols.map((p) => t.merged[p].length)),
+    reduceHeads: Math.max(...redCols.map((p) => heads(t.maps.map((runs) => runs[p])))),
+  };
 }
 
 /** Records per reducer for the whole dataset from the carrier histogram, plus one airline row per carrier. */
