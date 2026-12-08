@@ -3,7 +3,7 @@
 
 import { enableControls, lookup as parts } from "../../shared/dom";
 import { parseIPv4, PRESETS } from "./model";
-import { bitsHtml, explain, makeModel, resultHtml, run, stepText, treeHtml } from "./render";
+import { bitsHtml, explain, invalidText, makeModel, resultHtml, run, stepText, treeHtml } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.lt");
@@ -18,6 +18,15 @@ export function mount(root: HTMLElement): () => void {
   const m = makeModel();
   let L = run(m, parseIPv4(addr.value) ?? parseIPv4(PRESETS[0].addr)!);
   let step = 0;
+  let invalid = false;
+
+  // An invalid address dims the walk, which still belongs to the last valid one.
+  const setInvalid = (v: boolean) => {
+    invalid = v;
+    if (v) addr.setAttribute("aria-invalid", "true");
+    else addr.removeAttribute("aria-invalid");
+    figure.classList.toggle("lt-stale", v);
+  };
 
   const draw = () => {
     const n = L.steps.length;
@@ -28,7 +37,7 @@ export function mount(root: HTMLElement): () => void {
     slider.setAttribute("aria-valuetext", `step ${t}`);
     part("bits").innerHTML = bitsHtml(m, L, step);
     part("tree").innerHTML = treeHtml(m, L, step);
-    part("explain").textContent = explain(m, L, step);
+    part("explain").textContent = invalid ? invalidText(L) : explain(m, L, step);
     part("result").innerHTML = resultHtml(m, L, step);
     next.textContent = step >= n ? "Restart" : "Step";
   };
@@ -43,7 +52,7 @@ export function mount(root: HTMLElement): () => void {
     const p = PRESETS.find((x) => x.key === select.value);
     if (!p) return;
     addr.value = p.addr;
-    addr.removeAttribute("aria-invalid");
+    setInvalid(false);
     start(parseIPv4(p.addr)!);
   };
   // While typing, a lookup starts as soon as the text is a valid address; an
@@ -51,12 +60,17 @@ export function mount(root: HTMLElement): () => void {
   const onAddr = (e?: Event) => {
     const a = parseIPv4(addr.value);
     if (a === null) {
-      if (!e || e.type !== "input") addr.setAttribute("aria-invalid", "true");
+      if ((!e || e.type !== "input") && !invalid) {
+        setInvalid(true);
+        draw();
+      }
       return;
     }
-    addr.removeAttribute("aria-invalid");
+    const was = invalid;
+    setInvalid(false);
     select.value = PRESETS.find((p) => parseIPv4(p.addr) === a)?.key ?? "typed";
     if (a !== L.addr) start(a);
+    else if (was) draw();
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Enter") onAddr(e);

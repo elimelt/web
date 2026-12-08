@@ -115,3 +115,48 @@ test("explanations name the winner at the last step", () => {
     assert.doesNotMatch(r.resultHtml(M, L, 0), /lt-chip-win/);
   }
 });
+
+// The figure reserves a hidden row of the widest chip at each chain position,
+// so that no address can make the chip row taller than the reserved one.
+const covers = (ghost, cands) =>
+  cands.length <= ghost.length && cands.every((p, k) => p.length <= ghost[k].length);
+
+test("the reserved chip row is at least as wide, position by position, as every address's chips", () => {
+  const ghost = m.widestChain(table);
+  assert.equal(ghost.length, Math.max(...fixture.cases.map((c) => c.candidates.length)));
+  for (const c of fixture.cases) assert.ok(covers(ghost, c.candidates), c.addr);
+  const rnd = mulberry32(2014);
+  for (let t = 0; t < 40; t++) {
+    const seen = new Set();
+    const src = [];
+    for (let i = 0; i < 1 + Math.floor(rnd() * 40); i++) {
+      const len = Math.floor(rnd() * 33);
+      const p = m.formatPrefix((Math.floor(rnd() * 2 ** 32) & m.mask(len)) >>> 0, len);
+      if (!seen.has(p)) seen.add(p) && src.push([p, `r${i}`]);
+    }
+    const tb = m.parseTable(src);
+    const g = m.widestChain(tb);
+    const pt = m.compressedTrie(tb);
+    const b = m.binaryTrie(tb);
+    for (let k = 0; k < 200; k++) {
+      const base = tb[Math.floor(rnd() * tb.length)];
+      const a = (base.net | (Math.floor(rnd() * 2 ** 32) & ~m.mask(base.len))) >>> 0;
+      const L = m.lookup(tb, pt, b, a);
+      assert.ok(covers(g, L.candidates.map((i) => m.formatPrefix(tb[i].net, tb[i].len))));
+    }
+  }
+});
+
+test("every step and address draws the same fixed parts: bar track and reserved chip row", () => {
+  const M = r.makeModel();
+  const ghostRow = (html) => html.match(/<div class="lt-cands lt-ghost"[^]*?<\/div>/)[0];
+  const want = ghostRow(r.resultHtml(M, r.run(M, m.parseIPv4("145.128.14.250")), 0));
+  for (const addr of [...m.PRESETS.map((p) => p.addr), "145.128.13.5", "10.0.0.1"]) {
+    const L = r.run(M, m.parseIPv4(addr));
+    for (let s = 0; s <= L.steps.length; s++) {
+      assert.equal((r.bitsHtml(M, L, s).match(/class="lt-track"/g) || []).length, 1, `${addr} step ${s}`);
+      assert.equal(ghostRow(r.resultHtml(M, L, s)), want, `${addr} step ${s}`);
+    }
+  }
+  assert.match(r.invalidText(r.run(M, m.parseIPv4("192.0.2.1"))), /still shows the lookup of 192\.0\.2\.1\.$/);
+});

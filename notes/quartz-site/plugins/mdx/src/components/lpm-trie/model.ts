@@ -219,6 +219,26 @@ export function lookup(table: Route[], trie: PNode[], bt: BNode[], a: number): L
   return { addr: a, steps, route: best, candidates, binaryVisits: binaryLookup(bt, a).visits };
 }
 
+/**
+ * The prefixes an address can match form a chain of nested routes, shortest
+ * first. Returns, for each position k in such a chain, the widest label (in
+ * characters) any chain has there, so a reserved row of chips that wide is
+ * at least as tall as the chips of any address.
+ */
+export function widestChain(table: Route[]): string[] {
+  const out: string[] = [];
+  table.forEach((r) => {
+    const chain = table
+      .filter((q) => q.len <= r.len && ((r.net & mask(q.len)) >>> 0) === q.net)
+      .sort((x, y) => x.len - y.len)
+      .map((q) => formatPrefix(q.net, q.len));
+    chain.forEach((p, k) => {
+      if (out[k] === undefined || p.length > out[k].length) out[k] = p;
+    });
+  });
+  return out;
+}
+
 export function bits32(a: number): string {
   return (a >>> 0).toString(2).padStart(32, "0");
 }

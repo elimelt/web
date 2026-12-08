@@ -16,6 +16,7 @@ import {
   plural,
   presetKey,
   PRESETS,
+  widestChain,
   type Lookup,
   type PNode,
   type Route,
@@ -29,11 +30,13 @@ export interface Model {
   table: Route[];
   trie: PNode[];
   bt: ReturnType<typeof binaryTrie>;
+  /** The widest chip at each position of any chain of matching prefixes. */
+  ghost: string[];
 }
 
 export function makeModel(): Model {
   const table = parseTable();
-  return { table, trie: compressedTrie(table), bt: binaryTrie(table) };
+  return { table, trie: compressedTrie(table), bt: binaryTrie(table), ghost: widestChain(table) };
 }
 
 export const run = (m: Model, a: number): Lookup => lookup(m.table, m.trie, m.bt, a);
@@ -62,6 +65,8 @@ export function bitsHtml(m: Model, L: Lookup, step: number): string {
   const cells = [...b].map((c, i) => `<span class="lt-bit ${state[i]}" style="grid-column:${col(i)}">${c}</span>`).join("");
   const best = cur ? cur.best : -1;
   const len = best >= 0 ? m.table[best].len : 0;
+  // The track is always drawn, so the bar's row keeps its height at every step.
+  const track = `<span class="lt-track" style="grid-column:1 / -1"></span>`;
   const bar =
     best < 0
       ? `<span class="lt-barlabel" style="grid-column:1 / -1">no match yet</span>`
@@ -69,7 +74,7 @@ export function bitsHtml(m: Model, L: Lookup, step: number): string {
         ? `<span class="lt-barlabel" style="grid-column:1 / -1">best so far: /0, the default route</span>`
         : `<span class="lt-bar" style="grid-column:1 / ${col(len - 1) + 1}"></span><span class="lt-barlabel" style="grid-column:1 / -1">best so far: /${len}</span>`;
   const ticks = [0, 8, 16, 24, 31].map((i) => `<span class="lt-tick" style="grid-column:${col(i)}">${i}</span>`).join("");
-  return `<div class="lt-grid">${heads}${cells}${ticks}</div><div class="lt-grid lt-bargrid">${bar}</div>`;
+  return `<div class="lt-grid">${heads}${cells}${ticks}</div><div class="lt-grid lt-bargrid">${track}${bar}</div>`;
 }
 
 /** The path-compressed trie as an indented list, with the walk so far marked. */
@@ -140,7 +145,17 @@ export function resultHtml(m: Model, L: Lookup, step: number): string {
     step === n
       ? `${plural(n, "node")} of the path-compressed trie visited; a binary trie, one node per bit, visits ${L.binaryVisits} for this address.`
       : `${plural(step, "node")} of ${n} visited.`;
-  return `<div class="lt-cands"><span class="lt-k">Matching prefixes</span>${chips || `<span class="lt-none">none</span>`}</div><p class="lt-count">${esc(tail)}</p>`;
+  // A hidden copy with the widest chip at every position of the longest chain
+  // shares the grid cell, so the row is as tall for every address as for the
+  // tallest one and the page below does not move when the address changes.
+  const label = `<span class="lt-k">Matching prefixes</span>`;
+  const ghost = m.ghost.map((p) => `<span class="lt-chip">${esc(p)}</span>`).join("");
+  return `<div class="lt-candbox"><div class="lt-cands lt-ghost" aria-hidden="true">${label}${ghost}</div><div class="lt-cands">${label}${chips || `<span class="lt-none">none</span>`}</div></div><p class="lt-count">${esc(tail)}</p>`;
+}
+
+/** Shown in place of the explanation while the address field holds an invalid address. */
+export function invalidText(L: Lookup): string {
+  return `Not a valid IPv4 address: type four numbers from 0 to 255 separated by dots. The figure still shows the lookup of ${formatIPv4(L.addr)}.`;
 }
 
 export function stepText(L: Lookup, step: number): string {
