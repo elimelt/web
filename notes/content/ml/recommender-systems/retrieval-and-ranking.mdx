@@ -1,0 +1,245 @@
+---
+title: Retrieval and Ranking
+category: Recommender Systems
+tags:
+  - recommender systems
+  - retrieval
+  - ranking
+  - candidate generation
+  - collaborative filtering
+  - ann
+  - ivf
+  - faiss
+  - two-tower
+  - wide and deep
+date: 2026-07-31
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The retrieval-and-ranking cascade in recommender systems, the cost and recall of each stage measured on goodbooks-10k (implicit ALS retrieval, inverted-file ANN search in faiss, EASE as the costlier second-stage scorer), cold start, candidate blending, calibration, diversity reranking, and the failures that appear at the boundary between stages.
+sources:
+  - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
+    url: https://research.google.com/pubs/archive/45530.pdf
+    type: paper
+  - title: Cheng et al. (2016), Wide & Deep Learning for Recommender Systems
+    url: https://arxiv.org/pdf/1606.07792
+    type: paper
+  - title: Douze et al. (2024), The Faiss Library
+    url: https://arxiv.org/abs/2401.08281
+    type: paper
+  - title: faiss source, IndexIVF.cpp (spherical k-means default for inner-product IVF)
+    url: https://github.com/facebookresearch/faiss/blob/main/faiss/IndexIVF.cpp
+    type: code
+  - title: Bachrach et al. (2014), Speeding Up the Xbox Recommender System Using a Euclidean Transformation for Inner-Product Spaces
+    url: https://doi.org/10.1145/2645710.2645741
+    type: paper
+  - title: Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets
+    url: https://doi.org/10.1109/ICDM.2008.22
+    type: paper
+  - title: Steck (2019), Embarrassingly Shallow Autoencoders for Sparse Data
+    url: https://arxiv.org/abs/1905.03375
+    type: paper
+  - title: Zajac, goodbooks-10k dataset
+    url: https://github.com/zygmuntz/goodbooks-10k
+    type: dataset
+  - title: Schein, Popescul, Ungar, and Pennock (2002), Methods and Metrics for Cold-Start Recommendations
+    url: http://dpennock.com/papers/schein-sigir-2002-cold-start.pdf
+    type: paper
+  - title: Carbonell and Goldstein (1998), The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries
+    url: https://www.cs.cmu.edu/~jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf
+    type: paper
+  - title: He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook
+    url: https://quinonero.net/Publications/predicting-clicks-facebook.pdf
+    type: paper
+---
+
+A retrieval-and-ranking pipeline is a cascade of models in which a retrieval stage with low per-item cost selects $k \ll N$ candidates from a catalog of $N$ items, and a ranking stage with higher per-item cost orders them. A re-ranking stage may then apply diversity, business and policy constraints.
+
+Scoring the full catalog with the most accurate model would exceed the latency budget of a request. [Covington, Adams, and Sargin](https://research.google.com/pubs/archive/45530.pdf) describe YouTube's version, in which candidate generation retrieves "hundreds" of videos from a corpus of millions and a ranker orders those for display ([[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|paper note]]). The ranker can only order what retrieval returns, so the recall of the first stage bounds the quality of the whole pipeline.
+
+## Why the Pipeline Splits
+
+Suppose the catalog has $N$ items and the ranker costs $c_r$ to score one item. Full scoring costs $N c_r$ per request. If a retrieval stage with total cost $C_{\text{ret}}$ first reduces the catalog to $k$ candidates, the request costs
+
+$$
+C_{\text{ret}} + k c_r .
+$$
+
+With approximate nearest-neighbor (ANN) search over precomputed item vectors, $C_{\text{ret}}$ grows sublinearly in $N$. [Cheng et al.](https://arxiv.org/pdf/1606.07792) give the scale for Google Play: over a million apps, a serving latency requirement "often O(10) milliseconds", and a retrieval stage that returns $O(100)$ items to the ranker.
+
+```mermaid
+flowchart TD
+    C["Full catalog<br/>N items"] -->|"cheap scoring,<br/>optimize recall"| R["Retrieval"]
+    R -->|"k ≪ N candidates"| RK["Ranking<br/>rich features"]
+    RK -->|"ordered candidates"| RR["Re-ranking<br/>diversity, rules"]
+    RR --> S["Final slate"]
+```
+
+I measured both terms on [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), 6.0 million ratings of 10,000 books by 53,424 users. Ratings of 4 or 5 are positives, and each user's last positive is held out. Retrieval uses 64-dimensional item vectors from implicit alternating least squares ([Hu, Koren, and Volinsky](https://doi.org/10.1109/ICDM.2008.22)), scored by dot product. The second stage is EASE ([Steck 2019](https://arxiv.org/abs/1905.03375)), a linear item-item model whose score for item $j$ sums learned weights $B_{ij}$ over the items $i$ the user rated. It stands in for a ranker here: scoring the full catalog, its hit rate at 10 (the share of users whose held-out book is in the top 10) is 0.120, against 0.055 for ALS. Scoring all 10,000 books with EASE takes 2.8 ms per request on one core. IVF retrieval of 200 candidates at nprobe = 16 ([below](#approximate-retrieval-with-an-inverted-file)) takes 48 µs, and EASE scoring of those 200 takes 0.14 ms, so the second term dominates.
+
+| Candidates $k$ | ALS top $k$ holds held-out book | Hit@10 after EASE reranks the $k$ |
+|---:|---:|---:|
+| 10 | 0.055 | 0.055 |
+| 50 | 0.174 | 0.086 |
+| 200 | 0.381 | 0.104 |
+| 1,000 | 0.730 | 0.117 |
+| 10,000 (EASE alone) | 1 | 0.120 |
+
+Retrieval in this table is exact search over all ALS vectors, averaged over 3 training seeds (spread at most 0.003). Reranking 1,000 candidates recovers 98% of EASE's full-catalog hit rate while scoring a tenth of the catalog. At $k = 10$ the reranker cannot change which items form the top 10, and the pipeline equals ALS alone.
+
+## Retrieval Is a Recall Problem
+
+Retrieval requires no calibrated score. Its objective is to avoid discarding items that the ranker would have scored highly. Common candidate sources include recent popularity, item-item or user-item collaborative signals, content similarity, follow-graph or creator-graph heuristics, [[ml/recommender-systems/two-tower-retrieval|two-tower embedding retrieval]] with ANN, and rule-based pools such as new items or inventory-constrained buckets.
+
+Production systems often take the union of several sources, because each has a different failure mode:
+
+- popularity misses niche intent
+- collaborative filtering performs poorly under cold start
+- content similarity misses cross-topic transitions
+- ANN retrieval inherits the gaps in coverage of its embedding space and adds its own search error
+
+## Approximate Retrieval with an Inverted File
+
+An inverted-file (IVF) index partitions the item vectors with a coarse quantizer, typically $k$-means with $n_{\text{list}}$ centroids, and stores each vector in the list of its nearest centroid. A query ranks the centroids by similarity to the query vector and scores every vector in the first $n_{\text{probe}}$ lists exactly ([Douze et al.](https://arxiv.org/abs/2401.08281), §5.1). With $d$-dimensional vectors and balanced lists, a query costs about $n_{\text{list}} d + (n_{\text{probe}}/n_{\text{list}}) N d$ multiply-adds against $N d$ for exact search. Search error arises only when an item of the exact top $k$ lies in a list that was not probed.
+
+Recommendation retrieval is maximum inner-product search (MIPS), and the inner product is not a distance: the item with the largest $f(u)^\top g(i)$ need not lie in the list whose centroid $c$ has the largest $f(u)^\top c$. Item vectors from matrix factorization have widely varying norms, so a user's top items are often spread across many lists. The Faiss paper notes that MIPS "faces multiple issues" for IVF, and the [faiss source](https://github.com/facebookresearch/faiss/blob/main/faiss/IndexIVF.cpp) trains inner-product IVF indexes with spherical $k$-means (unit-norm centroids) by default.
+
+<IvfProbe base="/ml/recommender-systems/retrieval-and-ranking-experiments/" />
+
+The figure shows one user at a time, with the lists in probe order above and the exact top-$k$ items each list holds below. Over 10,000 evaluation users and 9 runs (3 ALS seeds by 3 $k$-means seeds), the default faiss index with $n_{\text{list}} = 100$ gives:
+
+| nprobe | Vectors scanned | Recall@100 vs. exact | Held-out book in top 100 |
+|---:|---:|---:|---:|
+| 1 | 105 | 0.16 | 0.110 |
+| 4 | 385 | 0.44 | 0.193 |
+| 8 | 744 | 0.62 | 0.224 |
+| 16 | 1,480 | 0.80 | 0.246 |
+| 32 | 3,004 | 0.92 | 0.259 |
+| 100 (exact) | 10,000 | 1 | 0.263 |
+
+Across the 9 runs, recall at each setting varies by at most 0.03. At nprobe = 8, IVF finds 62% of the exact top 100 but keeps 85% of the held-out hits, because recall is higher at the head of the list (0.76 for the exact top 10) and IVF fills the vacated slots with the next-best items in the probed lists. Single-threaded faiss takes 146 µs per query for exact search with $k = 200$, and 15, 28 and 48 µs for IVF at nprobe 1, 4 and 16.
+
+The quantizer determines the cost of a given recall. Plain $k$-means with inner-product assignment and unnormalized centroids leaves some lists empty and puts up to 6,001 of the 10,000 vectors in one list, so the vectors scanned at nprobe = 16 range from 1,761 to 5,838 across runs. [Bachrach et al.](https://doi.org/10.1145/2645710.2645741) reduce MIPS to Euclidean nearest-neighbor search with an order-preserving transformation. One such transformation appends $\sqrt{M^2 - \lVert g(i) \rVert^2}$ to each item vector, where $M$ is the largest item norm, and 0 to each query $x$. Every item $y$ then has norm $M$, and $\lVert x - y \rVert^2 = \lVert x \rVert^2 + M^2 - 2 x^\top y$ orders items as the inner product does. With that transformation and a Euclidean IVF index, nprobe = 32 scans 1,231 vectors on average for recall 0.95, where the default index scans 3,004 vectors for 0.92.
+
+## Cold Start and Side-Information Bootstrapping
+
+Popularity and collaborative sources depend on interaction history that a new item or a new user does not yet have, so a system that relies only on interaction data never retrieves a new item.
+
+[Schein, Popescul, Ungar, and Pennock](http://dpennock.com/papers/schein-sigir-2002-cold-start.pdf) address the problem by fitting the collaborative model to content. Their aspect model is a latent-class model of co-occurrence, $P(p, a) = \sum_z P(p)\,P(z \mid p)\,P(a \mid z)$, fit over person–actor pairs instead of person–movie pairs: each observed rating of a movie becomes one pair for each actor in its cast. A new movie is placed in the latent space by "folding in" its cast, which estimates $P(z \mid m)$ by EM with the fitted parameters held fixed. Any component that learns an embedding space can place a cold item in it the same way, by encoding the item's content features.
+
+Retrieval should therefore keep a content-similarity or metadata-based source, so that new items can enter the candidate set independently of the collaborative sources. Ranking features for a cold item should represent missing history explicitly instead of defaulting to zero or to the population mean, since a mean-imputed quality score for a new item is indistinguishable from the score of an item of average quality. User cold start is the symmetric problem; early sessions rely on registration-time signals (stated interests, device, referral source) until enough interactions accumulate.
+
+## Ranking Is a Precision Problem
+
+Once the candidate set is small, ranking can use detailed user history, context, item freshness, quality signals and calibrated historical statistics. The objective may be click probability, conversion, watch time, revenue, or a weighted combination; [[ml/recommender-systems/ranking-objectives|Ranking Objectives]] compares them.
+
+One architecture rarely suits both stages. Retrieval needs a decomposable score, $s(u, i) = f(u)^\top g(i)$, so that every item vector $g(i)$ can be computed offline and indexed; only $f(u)$ is computed per request. Ranking scores few enough items to drop that constraint and to use cross features between user, item and context, calibration, and constraint handling. Systems therefore often pair a two-tower retriever with a feature-rich ranker such as [[ml/recommender-systems/wide-and-deep|Wide and Deep]]. EASE in the measurement above is not decomposable in this sense: its score for an item depends on every item in the user's history, at a cost proportional to the history length (73 items on average among the timed users).
+
+## Candidate Blending and Source-Budget Allocation
+
+Candidate blending controls how many candidates each source contributes. A common implementation sets per-source quotas on the final $k$ candidates, reserving budget for head items, fresh items, long-tail exploration and supplier obligations: for example at most 40% from popularity, at least 10% for items younger than an age threshold, and a fixed floor for any source tied to a paid placement. Without quotas, a step that takes the union and truncates by score keeps whichever source produces the largest raw scores. Scores from different sources are rarely on a common scale, so that source need not be the one the ranker most needs.
+
+The long-tail exploration budget also keeps the logging probability $\pi_0(a\mid x) > 0$ for items that a purely exploitative retriever would never select, which [[ml/recommender-systems/bias-and-marketplace-effects|counterfactual evaluation]] of a later change favoring those items requires.
+
+## Calibration versus Rank-Order Quality
+
+Rank-order quality (measured by NDCG or AUC) concerns only whether higher-relevance items score above lower-relevance ones. Calibration concerns whether the predicted score is correct in absolute terms, for example whether impressions with a predicted 5% click probability are clicked 5% of the time. A ranker can have the first property without the second.
+
+[He et al.](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) define calibration for ad click prediction as "the ratio of the average estimated CTR and empirical CTR", with 1.0 indicating perfect calibration, and state that accurate, calibrated CTR prediction is essential to online bidding and auctions ([[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|paper note]]). An auction that ranks and prices ads by bid times predicted CTR, or a quality gate that drops items below a fixed predicted-engagement threshold, fails if the score is well ordered but systematically inflated or deflated, while NDCG shows no change.
+
+Retrieval needs only rank-order quality, since it discards items and prices nothing; the ALS dot products above are not probabilities and need not be. Ranking needs calibration as well whenever its output feeds an auction, a budget system, or a hard threshold. Calibration needs periodic refitting (for example an isotonic curve fit on recent held-out data), because base rates drift with seasonality, inventory mix and retraining.
+
+## Post-Ranking Reranking for Diversity, Policy, and Supply Constraints
+
+After the main score is computed, systems apply duplicate suppression, diversity heuristics, business rules, supplier exposure constraints, and hard filters for policy or safety. Maximal Marginal Relevance (MMR), from [Carbonell and Goldstein](https://www.cs.cmu.edu/~jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf), formalizes diversity reranking. It builds the slate greedily, at each step adding the candidate
+
+$$
+\begin{aligned}
+\arg\max_{D_i \in R \setminus S} \Bigl[\, & \lambda \,\mathrm{Sim}_1(D_i, Q) \\
+& - (1-\lambda) \max_{D_j \in S} \mathrm{Sim}_2(D_i, D_j) \Bigr]
+\end{aligned}
+$$
+
+where $R$ is the ranked candidate set, $S$ is what has already been selected, $\mathrm{Sim}_1$ measures relevance to the query or user profile $Q$, and $\mathrm{Sim}_2$ measures similarity between two candidates. At $\lambda = 1$ this reproduces the ranked list; at $\lambda = 0$ it maximizes diversity and ignores relevance.
+
+For example, take three candidates with relevance 0.9, 0.85 and 0.6, where the second is a near-duplicate of the first ($\mathrm{Sim}_2 = 0.95$) and the third is unrelated to both ($\mathrm{Sim}_2 = 0.1$). With $\lambda = 0.7$, the first slot goes to the most relevant item. For the second slot, the near-duplicate scores $0.7 \cdot 0.85 - 0.3 \cdot 0.95 = 0.31$ and the unrelated item scores $0.7 \cdot 0.6 - 0.3 \cdot 0.1 = 0.39$, so the unrelated item is placed second.
+
+A typical pipeline first removes hard-filtered items (policy violations, out-of-stock inventory), then applies exposure floors or caps, and then runs diversity reranking over the remainder. Diversifying before applying hard filters can leave the slate less diverse than intended, because the filter removes selected items and their replacements are never compared against the rest of the slate.
+
+## Failure Modes at the Boundary
+
+> [!warning] The boundary hides failures
+> A ranker can order only the candidates that retrieval supplies. If recall drops or the candidate mix concentrates on popular items, end-to-end metrics degrade while the dashboards of each stage show no fault.
+
+Typical boundary failures:
+
+- Retrieval recall is low, so relevant items never reach the ranker.
+- The retrieval embedding space concentrates around popular items.
+- The ranker optimizes a metric that the retriever did not preserve.
+- The candidate mix is too homogeneous, so downstream ranking cannot restore diversity.
+- Logged training data reflects old retrieval decisions, so both stages reinforce the same bias.
+
+### A Concrete Failure Case
+
+Suppose a two-tower retriever and a conversion ranker are trained on the same click logs. A two-week promotion then increases one category's exposure. Clicks on that category rise, and the next retriever refresh moves the item and user embeddings for that category closer together, since nothing in the training data distinguishes clicks caused by the promotion from clicks caused by preference.
+
+After the promotion ends, the shifted embeddings persist and the retriever continues to over-retrieve that category. The ranker, which competes these items mostly against other candidates the retriever selected, learns from the resulting impressions that the category performs adequately. End-to-end CTR stays flat or rises slightly, because it is computed only over the items that were retrieved. Category-level recall against held-out relevance judgments, or a source-coverage metric tracked at the retrieval stage, would show the concentration immediately.
+
+## What to Measure
+
+Each stage needs its own metrics, each with an owner and an alert threshold:
+
+| Stage | Metric | Catches | Blind to |
+|---|---|---|---|
+| Retrieval | recall of held-out relevant items | items the ranker never sees | their ordering |
+| Retrieval | ANN recall@k vs. exact, latency | index below its operating point | ranking quality |
+| Retrieval | source and tail coverage | one source or the head crowding out the rest | quality within a source |
+| Ranking | calibration | well-ordered but wrong scores | rank-order quality |
+| Ranking | top-k engagement, conversion | final ordering against the objective | upstream candidate quality |
+| Ranking | revenue, supplier exposure | allocation failures | user-side relevance |
+
+The two retrieval recalls answer different questions. ANN recall against exact search isolates the index; in the IVF table above it falls to 0.62 while held-out recall falls by 15%. Held-out recall measures the retriever and the index together. A system that measures only end-to-end CTR cannot determine which stage degraded, as in [the failure case above](#a-concrete-failure-case).
+
+> [!note]- How this was measured
+> **Data.** [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k) at commit `6dd165b` (CC BY-SA 4.0), `ratings.csv` from the authors' repository: 5,976,479 ratings, 53,424 users, 10,000 books. The README states that the file is sorted by time. Ratings of 4 or 5 are positives; each user's last positive in file order is held out (53,398 users have at least two positives), and every other rating of that user is excluded from the candidates of both exact and IVF search. Metrics use a fixed sample of 10,000 of those users.
+>
+> **Models.** `implicit` 0.7.3 ALS: 64 factors, regularization 0.1, $\alpha = 5$, 15 iterations, seeds 0, 1 and 2. EASE with $\lambda = 200$ over the training positives, $B = I - P\,\mathrm{diagMat}(1 \oslash \mathrm{diag}(P))$ with $P = (X^\top X + \lambda I)^{-1}$. ALS settings (four tried) and $\lambda$ (200, 1,000, 3,000) were chosen by held-out hits on a 5,000-user sample that overlaps the evaluation users, so absolute hit rates are slightly optimistic.
+>
+> **Index.** faiss-cpu 1.16.1 `IndexIVFFlat` with `METRIC_INNER_PRODUCT`, $n_{\text{list}} = 100$, $k$-means seeds 0, 1 and 2. Recall and held-out hits are computed in NumPy from the trained centroids and list assignments; a check against faiss's own search found no differences on 200 users per run. [variants.py](https://github.com/elimelt/web/blob/main/notes/content/ml/recommender-systems/retrieval-and-ranking-experiments/variants.py) compares the quantizers.
+>
+> **Timing.** One core, one faiss and BLAS thread, 1,000 queries issued one at a time, $k = 200$, 7 repetitions; medians reported. The spread across repetitions is under 15% of the median except for EASE on candidates (124 to 208 µs).
+>
+> **Figure.** [export_figure.py](https://github.com/elimelt/web/blob/main/notes/content/ml/recommender-systems/retrieval-and-ranking-experiments/export_figure.py) records, for 128 users of the first run, the probe order of the lists, the list of each exact top-200 item and, per list, how many candidates score above the held-out book. The figure's tests compare its results with IVF search over the vectors themselves for every user, nprobe and $k$.
+>
+> **Commands.** `python run_quality.py ratings.csv out`, `python variants.py ratings.csv out`, `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python bench.py ratings.csv out`. Source and raw results are in [retrieval-and-ranking-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/retrieval-and-ranking-experiments).
+>
+> **Machine.** 4-vCPU Intel Xeon VM at 2.3 GHz, 15 GB RAM, Linux 6.18, Python 3.13, NumPy 2.5.5, SciPy 1.18.1. With 10,000 items, absolute latencies are small and the gap between IVF and exact search is narrower than at millions of items.
+
+> [!note]- Potentially interesting ideas
+> - The norm-equalizing transformation produced lists of 4 to 3,047 vectors, yet queries mostly probed the small ones. Whether that pattern holds for other embeddings, or only for ALS vectors whose norms may track popularity, was not measured.
+
+## Related Notes
+
+- [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]], including the MovieLens 100K experiment
+- [[ml/recommender-systems/wide-and-deep|Wide and Deep]]
+- [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|Deep Neural Networks for YouTube Recommendations]]
+- [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|Practical Lessons from Predicting Clicks on Ads at Facebook]]
+- [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]]
+- [[algorithms/probabilistic/minhash-lsh|MinHash and LSH]], hashing-based approximate search for set similarity
+- [[ml/nlp/reading/information-retrieval|Indexing and Information Retrieval]]
+
+## Sources
+
+- [Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations](https://research.google.com/pubs/archive/45530.pdf)
+- [Cheng et al. (2016), Wide & Deep Learning for Recommender Systems](https://arxiv.org/pdf/1606.07792)
+- [Douze et al. (2024), The Faiss Library](https://arxiv.org/abs/2401.08281)
+- [faiss source, IndexIVF.cpp](https://github.com/facebookresearch/faiss/blob/main/faiss/IndexIVF.cpp)
+- [Bachrach et al. (2014), Speeding Up the Xbox Recommender System Using a Euclidean Transformation for Inner-Product Spaces](https://doi.org/10.1145/2645710.2645741)
+- [Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets](https://doi.org/10.1109/ICDM.2008.22)
+- [Steck (2019), Embarrassingly Shallow Autoencoders for Sparse Data](https://arxiv.org/abs/1905.03375)
+- [Zajac, goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k)
+- [Schein, Popescul, Ungar, and Pennock (2002), Methods and Metrics for Cold-Start Recommendations](http://dpennock.com/papers/schein-sigir-2002-cold-start.pdf)
+- [Carbonell and Goldstein (1998), The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries](https://www.cs.cmu.edu/~jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf)
+- [He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook](https://quinonero.net/Publications/predicting-clicks-facebook.pdf)
