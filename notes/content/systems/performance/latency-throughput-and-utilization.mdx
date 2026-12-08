@@ -1,0 +1,166 @@
+---
+title: Latency, Throughput, and Utilization
+category: Performance Engineering
+tags:
+  - performance engineering
+  - latency
+  - throughput
+  - utilization
+  - queueing
+  - operational analysis
+  - m-g-1
+date: 2026-07-31
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Service time, arrival rate, queueing and bottlenecks: the utilization law, Little's law and the bottleneck law, the M/G/1 saturation curve for means and percentiles, and measurements of a single-threaded server against that curve, including overload and per-request overhead."
+sources:
+  - title: Millsap (2010), Thinking Clearly about Performance
+    url: https://queue.acm.org/detail.cfm?id=1854041
+    type: paper
+  - title: Millsap (2010), Thinking Clearly about Performance, Part 2, Communications of the ACM 53(10)
+    url: https://cacmb4.acm.org/magazines/2010/10/99486-thinking-clearly-about-performance-part-2
+    type: paper
+  - title: Denning and Buzen (1978), The Operational Analysis of Queueing Network Models
+    url: https://doi.org/10.1145/356733.356735
+    type: paper
+  - title: "Little (1961), A proof for the queuing formula L = λW"
+    url: https://doi.org/10.1287/opre.9.3.383
+    type: paper
+  - title: Harchol-Balter (2013), Performance Modeling and Design of Computer Systems
+    url: https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
+    type: book
+---
+
+Latency (response time) is the time from a request's arrival to its completion, throughput is the rate at which requests complete, and utilization is the fraction of time a resource is busy. For a service stage with a given arrival rate and service time, these quantities are related by a few laws that require few assumptions: the utilization law, Little's law and the bottleneck law. Together they identify the resource that limits a system and estimate how close that resource is to saturation; a queueing model adds the shape of the curve relating load to latency.
+
+Queueing analysis in more depth is in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]] and [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]], and percentiles of response time in [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]].
+
+## The four numbers
+
+Consider a single service stage, described by four quantities.
+
+- arrival rate: $\lambda$ requests per second
+- service time: $S$ seconds of work per request, so one server completes at most $\mu = 1/S$ requests per second
+- throughput: $X$ completed requests per second
+- response time: $R$ seconds from arrival to completion
+
+If the stage is stable, then $X \approx \lambda$. If requests arrive faster than the stage can serve them, a queue grows until an upstream component throttles, times out or drops work.
+
+## Utilization
+
+Utilization is the fraction of time the stage is busy. Over any measurement interval, a server that completes $X$ requests per second, each taking $S$ seconds, is busy for a fraction
+
+$$
+U = X \cdot S
+$$
+
+of the interval. This is the utilization law of [operational analysis](https://doi.org/10.1145/356733.356735); it is an identity between measured quantities and assumes nothing about distributions. For a stable single server $X = \lambda$, and the utilization is written $\rho = \lambda S = \lambda/\mu$. With $m$ identical servers it is $\rho = \lambda S/m$. The stage can stay stable only when $\rho < 1$.
+
+Read in reverse, the law gives service time from two commonly exported metrics. A disk that is 60% busy while serving 300 IO/s has $S = 0.6/300 = 2$ ms. The $S$ obtained this way includes every cost the resource incurs per request, which a profile of the request handler alone does not. The test server in [[#The saturation curve]] spins for a drawn service time with a mean of 1 ms. Its busy fraction divided by its throughput exceeded the mean drawn time by a median of 21 µs over 99 runs: 9 µs for the `read` and `write` system calls around each request, and 11 µs during which the server was descheduled while serving, on a VM shared with other jobs.
+
+## Response time
+
+Response time splits into
+
+$$
+R = W_q + S
+$$
+
+where $W_q$ is time spent waiting in the queue and $S$ is time spent being served.
+
+The decomposition often suffices to localize a latency problem: a large $S$ calls for less work per request, and a large $W_q$ for less load, smoother arrivals, more capacity or a shorter critical section.
+
+## Little's Law
+
+Little's Law requires almost no assumptions. For any stable system observed over a long window,
+
+$$
+N = X \cdot R
+$$
+
+The average number of requests in the system equals the throughput times the average time each request spends inside. The law follows from an accounting identity ([Little, 1961](https://doi.org/10.1287/opre.9.3.383)): over a long interval $T$, the request-seconds spent in the system equal both $N T$ and the sum of the residence times of the $XT$ requests. No distributional or scheduling assumptions enter, so the law applies to any boundary drawn around part of a system, such as a whole service, one queue, a thread pool or a connection pool. The exact conditions, and a check against a server, are in [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's Law and Bottleneck Analysis]].
+
+The law gives the third quantity from two measured ones. A service handling $X = 2{,}000$ req/s with $N = 300$ requests in flight has $R = N/X = 150$ ms, even if latency is not instrumented. Applied in the other direction, the law sizes concurrency. Sustaining 2,000 req/s at 150 ms requires capacity for 300 concurrent requests (threads, connections or whatever the unit of in-flight work is), and a pool capped at 100 limits throughput to $100/0.15 \approx 667$ req/s regardless of the backend's speed.
+
+## Bottlenecks
+
+A bottleneck is the stage with the highest demand relative to its capacity. If stage $i$ needs $S_i$ seconds of a resource per request (summed over all visits a request makes to it), then its maximum throughput is $1 / S_i$ for one server, or $m_i / S_i$ for $m_i$ identical servers. The **bottleneck law** for a pipeline follows directly. System throughput is bounded by the stage with the lowest capacity,
+
+$$
+X \le \min_i \frac{m_i}{S_i},
+$$
+
+and at that bound the bottleneck runs at $\rho = 1$ while the other stages do not. [Denning and Buzen](https://doi.org/10.1145/356733.356735) derive the same bound for closed queueing networks, where throughput approaches it as the number of users grows. Optimizing a stage other than the bottleneck does not change maximum system throughput, and it reduces response time only by the share of $R$ spent at that stage, which is [Millsap's](https://queue.acm.org/detail.cfm?id=1854041) reading of Amdahl's Law: "performance improvement is proportional to how much a program uses the thing you improved." The bottleneck also moves once it is relieved, to the stage with the next-highest demand, so capacity planning is an iterative process of repeated calculation.
+
+## The saturation curve
+
+A queueing model gives a definite form to the growth of response time with utilization. For Poisson arrivals, exponential service and one first-come first-served (FCFS) server (M/M/1; derivation in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]):
+
+$$
+R = \frac{S}{1 - \rho}
+$$
+
+| $\rho$ | 0.5 | 0.8 | 0.9 | 0.95 | 0.99 |
+| --- | --- | --- | --- | --- | --- |
+| $R/S$ | 2 | 5 | 10 | 20 | 100 |
+
+With any service-time distribution (M/G/1), the Pollaczek-Khinchine formula gives the mean wait
+
+$$
+W_q = \frac{\rho}{1-\rho} \cdot \frac{1 + C_s^2}{2} \cdot S,
+$$
+
+where $C_s^2 = \operatorname{Var}[S]/S^2$ is the squared coefficient of variation of service time, 0 for constant service and 1 for exponential ([Harchol-Balter, 2013](https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html)). Variability scales the wait by a constant factor and leaves the pole at $\rho = 1$ in place. The same model determines the whole distribution of the wait, from which the figure computes percentiles.
+
+The figure plots measurements of a single-threaded server over the M/G/1 prediction. The server takes requests from one TCP connection in arrival order and spins for a service time drawn with mean 1 ms, so its capacity is about 1,000 requests/s; an open-loop client sends Poisson arrivals. The bimodal distribution is 0.5 ms with probability 0.9 and 5.5 ms otherwise ($C_s^2 = 2.25$).
+
+<LoadLatency dist="exp" stat="p99" load={0.9} />
+
+At light load the measurements exceed the prediction by a constant: with constant service at load 0.1 the median was 1.06 to 1.07 ms against 1.00 ms, the time outside the spin loop (a median of 35 µs from the client's `write` to the server's `read` when the server was idle, 9 µs back, and the system calls). Up to load 0.8 the medians follow the model, at 3.77 to 4.35 ms against 3.47 ms for exponential service, 2.54 to 2.56 against 2.28 for constant and 5.40 to 5.89 against 5.45 for bimodal, and the exponential p99 at 0.8 was 20.8 to 25.1 ms against 23.0. Constant service had a heavier tail than M/D/1 predicts in 32 of 33 runs (4.4 to 7.7 ms against 4.3 at load 0.5). Preemptions of the server, a median of 0.4% of wall time in pieces of up to 115 ms, add service time that the drawn distribution lacks, and a distribution with no tail of its own shows them most.
+
+Above load 0.85 the runs differ from each other by more than from the model. With exponential service at load 0.9 the three p99 values were 43.6, 47.6 and 156 ms against a prediction of 46.1. The time an M/M/1 queue takes to return to its mean after a burst grows as $(1-\rho)^{-2}$ ([Morse, 1955](https://doi.org/10.1287/opre.3.3.255)), so a 10-second window near saturation holds few independent busy periods and the longest one sets the tail. Three 90-second runs at load 0.9 gave p99 values of 46.6 to 53.6 ms, while their 10-second windows ranged from 33.6 to 64.2 ms. Overhead also raises the true utilization above the offered load: the runs at a nominal 0.95 measured 0.939 to 0.973.
+
+The pole at $\rho = 1$ separates two regimes. In the **stable** regime ($\lambda < \mu$), queues form and drain and response time is finite. In the **unstable** regime ($\lambda \ge \mu$) there is no steady state and the formulas do not apply. Throughput stays at $\mu$, and every second of overload adds $\lambda - \mu$ requests to a backlog, so the backlog and the response time of a newly arriving request grow linearly with elapsed time rather than with load. Offered 1,200 requests/s for 4 s between periods at 500 requests/s, the test server completed 985 to 990 requests/s during the overload in three runs. The latency of new arrivals rose by about 0.2 s per second of overload to 783 to 856 ms, and returned to its earlier level 1.5 to 1.7 s after the load dropped, the time to drain the backlog at the difference between capacity and arrival rate.
+
+The curve is convex below 1, so it has no point at which latency starts to rise, and the "knee" that operators provision below is a chosen tradeoff. [Millsap](https://cacmb4.acm.org/magazines/2010/10/99486-thinking-clearly-about-performance-part-2) defines it as "the utilization value at which response time divided by utilization is at its minimum". For M/M/1, $R/\rho = S/(\rho(1-\rho))$ is minimized at $\rho = 0.5$. With $m$ servers sharing one queue (M/M/$m$) the knee moves right, to 0.665 for 4 servers, 0.811 for 16 and 0.900 for 64 (computed from the Erlang C formula by [`mg1_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/mg1_reference.py)), because a pool of servers is less likely to be entirely busy at the same utilization.
+
+## Finite buffers and dropped work
+
+Queues in deployed systems are bounded. A finite buffer converts unbounded delay into loss: when the queue is full, arrivals are dropped, rejected or timed out upstream. A queue of at most $K$ requests limits the wait of an admitted request to the service of the $K$ requests ahead of it, about $K \cdot S$, at the cost of serving less than the offered load. Under sustained overload an unbounded queue eventually holds only requests whose clients have already timed out. The server then performs the full work of each request to produce responses that no client receives, which is the mechanism of congestion collapse; [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload]] measures it on a Go server whose goodput fell to 2% of offered load at 2.3 times capacity.
+
+## Limitations of averages
+
+Little's Law, the bottleneck law and the Pollaczek-Khinchine mean are stated in terms of means, which conceal two properties of a workload. The first is the *distribution* of $R$. In a FIFO M/M/1 queue, response time is exponentially distributed, so the p99 is $\ln 100 \approx 4.6$ times the mean at every load, and the two grow together as $1/(1-\rho)$. A target of $R \le 10S$ on the mean holds up to $\rho = 0.9$; the same target on p99 holds only up to $\rho = 1 - 4.6/10 \approx 0.54$. On the test server with exponential service, all three runs at load 0.5 had a p99 above 10 ms, with means of 2.2 to 2.7 ms, while the mean stayed below 10 ms up to load 0.85. The second is *mixtures*: a mean over two request classes, or over bursty and quiet periods, describes no actual request, and burstiness increases queueing delay at the same average $\rho$ ([[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]). Capacity can be planned with these formulas, while objectives are better stated in percentiles, as [Millsap](https://queue.acm.org/detail.cfm?id=1854041) argues and [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]] develops.
+
+## Worked example
+
+A request touches an API server ($S = 2$ ms CPU) and a database ($S = 8$ ms). The offered load is 100 req/s. The resulting utilizations are $\rho = 0.2$ for the API and $\rho = 0.8$ for the DB, so the DB is the bottleneck and bounds throughput at $1/0.008 = 125$ req/s. Treating each stage as M/M/1, $R \approx 2/(1-0.2) + 8/(1-0.8) = 2.5 + 40 = 42.5$ ms, and Little's Law gives an expected in-flight count of $N = 100 \times 0.0425 \approx 4.3$ requests. If the measured $N$ is 40, Little's Law gives $R = 40/100 = 400$ ms without latency instrumentation, and the excess over the model lies at the DB or in a queue the model omits, such as a lock or a connection pool. Adding a second DB server ($m = 2$, M/M/2) lowers its $\rho$ to 0.4 and its response time to $S/(1-\rho^2) = 8/0.84 \approx 9.5$ ms. Halving the API service time instead would save about 1.4 ms.
+
+> [!note]- How this was measured
+> - **Hardware**: a 4-vCPU KVM guest (Intel Xeon Granite Rapids at 2.30 GHz, 15 GB), Linux 6.18.44, shared with other jobs, whose benchmarks were kept off cores 2 and 3 by a lock during these runs. The server ran on core 3 and the client on core 2, both at `nice -n -20`; in a first sweep at normal priority, which was discarded, the server was preempted for up to 7% of wall time. GCC 13.3 with `-O2`.
+> - **Server** ([`server.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/server.c)): one thread reads 16-byte requests from one loopback TCP connection, draws a service time, busy-waits on `CLOCK_MONOTONIC` until it has elapsed and writes a 32-byte reply with its timestamps. Requests waiting for it sit in the socket's receive buffer. It counts time blocked in `read` as idle, so $U = 1 - \text{idle}/\text{wall}$; time spent spinning beyond the drawn service time is counted as preemption.
+> - **Client** ([`client.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/client.c)): precomputes a Poisson schedule and busy-polls the clock and a non-blocking socket, sending each request at its scheduled time (median lag 0.07 µs). Response time runs from the scheduled send time, so a late send is not hidden. The schedule depends only on the run's seed, so the three distributions saw the same arrival pattern at each load.
+> - **Runs** ([`run.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/run.py)): 3 distributions × 11 loads × 3 seeds, 12 s per run (20 s below load 0.45) with the first 2 s dropped, loads in shuffled order, a fresh server per run; three locked chunks of about 9 minutes. The overload runs used constant service at 500, 1,200 and 500 requests/s for 3, 4 and 8 s. The long runs used exponential service at load 0.9 for 92 s, with p99 computed over the whole run and over each 10-second window.
+> - **Analysis** ([`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/summarize.py) writes [`results.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/results.json) and the figure's data). The figure solves the Pollaczek-Khinchine renewal equation for the waiting time on a grid of $S/200$; its tests check it against Crommelin's exact M/D/1 distribution and a 4-million-job Lindley simulation computed by [`mg1_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/latency-throughput-and-utilization-experiments/mg1_reference.py) (Python 3.13, NumPy 2.5.5, mpmath 1.4.1), which also computes the M/M/$m$ knees.
+> - **Commands**: `cc -O2 -o server server.c -lm`, `cc -O2 -o client client.c -lm`, then `flock /tmp/locks/bench.lock python3 run.py --bin . --raw raw --dist exp --seed 1` for each distribution and seed, `--overload --seed N` and `--long --seed N`, and `python3 summarize.py raw`.
+
+## Related notes
+
+- [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]
+- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]]
+- [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's Law and Bottleneck Analysis]]
+- [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]]
+- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload]]
+- [[systems/performance/streaming|Streaming Data]]
+- [[ml/serving-systems/performance-modeling|Performance Modeling for Model Serving]]
+- [[ml/training-systems/distributed-training|Distributed Training of LLMs]]
+
+## Sources
+
+- [Millsap (2010), Thinking Clearly about Performance, ACM Queue](https://queue.acm.org/detail.cfm?id=1854041); also in Communications of the ACM 53(9) and [53(10)](https://cacmb4.acm.org/magazines/2010/10/99486-thinking-clearly-about-performance-part-2)
+- [Denning and Buzen (1978), The Operational Analysis of Queueing Network Models, ACM Computing Surveys 10(3)](https://doi.org/10.1145/356733.356735)
+- [Little (1961), A proof for the queuing formula L = λW, Operations Research 9(3)](https://doi.org/10.1287/opre.9.3.383)
+- [Harchol-Balter (2013), Performance Modeling and Design of Computer Systems](https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html)
