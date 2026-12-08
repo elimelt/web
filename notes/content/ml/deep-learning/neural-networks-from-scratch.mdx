@@ -12,13 +12,15 @@ tags:
   - backpropagation
   - numpy
   - pytorch
+  - gradient checking
+  - initialization
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Neural networks from first principles, including backpropagation derivations, loss families and output heads, optimizer updates, schedules and clipping, gradient checking, initialization, normalization, regularization, and small implementations in NumPy and PyTorch.
+description: The two-layer ReLU network and its backpropagation derivation, output heads and losses, SGD, momentum and Adam, gradient checking in float64 and float32, He initialization, batch norm and dropout; with an in-page unit-by-unit backpropagation stepper on a trained iris network and NumPy measurements on scikit-learn digits.
 sources:
   - title: Rumelhart, Hinton, and Williams (1986), Learning Representations by Back-Propagating Errors
     url: https://www.nature.com/articles/323533a0
@@ -41,18 +43,23 @@ sources:
   - title: Srivastava et al. (2014), Dropout
     url: https://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf
     type: paper
+  - title: Glorot and Bengio (2010), Understanding the difficulty of training deep feedforward neural networks
+    url: https://proceedings.mlr.press/v9/glorot10a.html
+    type: paper
+  - title: Liu et al. (2020), On the Variance of the Adaptive Learning Rate and Beyond
+    url: https://arxiv.org/abs/1908.03265
+    type: paper
+  - title: CS231n, Neural Networks Part 3 (gradient checks)
+    url: https://cs231n.github.io/neural-networks-3/
+    type: course
+  - title: scikit-learn, Toy datasets (iris and digits)
+    url: https://scikit-learn.org/stable/datasets/toy_dataset.html
+    type: docs
 ---
 
 A feedforward neural network is a parameterized function formed by composing affine maps with elementwise nonlinearities. It is trained by gradient-based minimization of a scalar loss, with the gradient of the loss with respect to every parameter computed by the chain rule (backpropagation).
 
-The training procedure consists of four steps:
-
-- define a computation
-- define a scalar loss
-- differentiate it with the chain rule
-- update parameters
-
-Rumelhart, Hinton, and Williams (1986) showed that this procedure trains multilayer networks whose hidden units learn useful internal representations. Once a network is written as a composition of differentiable operations, the gradient is propagated backward one local Jacobian at a time.
+Training repeats four operations: evaluate the network on a batch, reduce its outputs to a scalar loss, differentiate the loss with the chain rule, and move every parameter against its derivative. [Rumelhart, Hinton, and Williams (1986)](https://www.nature.com/articles/323533a0) showed that this procedure trains multilayer networks whose hidden units learn useful internal representations. The gradient is propagated backward one local Jacobian at a time, which is reverse-mode automatic differentiation ([[math/matrix-calculus|Matrix Calculus]]).
 
 ## One Affine Layer
 
@@ -110,23 +117,6 @@ $$
 $$
 
 The identity follows from differentiating softmax and cross-entropy together; the remaining derivatives follow from the chain rule.
-
-```mermaid
-flowchart LR
-    x["x"] --> z1["z1 = W1 x + b1"]
-    z1 --> a1["a1 = phi(z1)"]
-    a1 --> z2["z2 = W2 a1 + b2"]
-    z2 --> yhat["y-hat = softmax(z2)"]
-    yhat --> L["loss"]
-    L -. "dL/dz2 = y-hat - y" .-> z2
-    z2 -. "dL/da1 = W2^T dz2" .-> a1
-    a1 -. "dL/dz1 = da1 * phi'(z1)" .-> z1
-```
-
-Solid edges are the forward pass; dotted edges carry gradients back through the same nodes.
-
-> [!tip] Backpropagation is local
-> Each node requires only the gradient arriving from the layer above and the values it cached during the forward pass. Each weight gradient is the outer product of these two quantities; for example, $\partial \mathcal{L}/\partial W_2 = (\hat{y} - y)a_1^\top$ combines the upstream gradient with the cached input. Because of this locality, the forward pass must store activations, and autodiff frameworks can differentiate any composition of primitives without global analysis.
 
 ### Output Layer
 
@@ -187,7 +177,16 @@ $$
 \frac{\partial \mathcal{L}}{\partial z_1}
 $$
 
-Other architectures apply the same procedure with more structured Jacobians.
+Convolutional, recurrent and attention layers apply the same procedure with more structured Jacobians.
+
+The stepper below applies these rules to a network with four inputs, four ReLU hidden units and three softmax outputs, [[#Training on Real Data|trained on iris]]. A forward step computes one unit; a backward step computes one unit's $\delta = \partial \mathcal{L}/\partial z$ and the derivative of every weight entering it.
+
+<BackpropStepper />
+
+For the first flower, a virginica given probability 0.606, hidden unit $h_4$ has $z = -2.64$. The backward pass delivers $W_2^\top \delta_2 = 0.120$ to it, and the ReLU derivative multiplies that by zero, so none of the four weights into $h_4$ changes on this example. The largest weight derivative, $-1.521$ on the edge from petal length into $h_1$, is the product of $\delta(h_1) = -1.485$ and the standardized petal length 1.024.
+
+> [!tip] Backpropagation is local
+> Each node requires only the gradient arriving from the layer above and the values it cached during the forward pass. Each weight gradient is the outer product of these two quantities; for example, $\partial \mathcal{L}/\partial W_2 = (\hat{y} - y)a_1^\top$ combines the upstream gradient with the cached input. Because of this locality, the forward pass must store activations, and autodiff frameworks can differentiate any composition of primitives without global analysis.
 
 ## Batch Form
 
@@ -221,19 +220,21 @@ When the output head is matched to the loss, the gradient with respect to the lo
 
 | Task | Head | Loss | $\partial \mathcal{L} / \partial z$ |
 |---|---|---|---|
-| Regression | linear, $\hat{y} = z$ | MSE $\frac{1}{2}(\hat{y} - y)^2$ | $z - y$ |
-| Binary classification | sigmoid, $\hat{y} = \sigma(z)$ | BCE $-y\log\hat{y} - (1-y)\log(1-\hat{y})$ | $\sigma(z) - y$ |
-| Multiclass | softmax | cross-entropy $-\sum_k y_k \log \hat{y}_k$ | $\hat{y} - y$ |
+| Regression | linear, ${\hat{y} = z}$ | MSE ${\frac{1}{2}(\hat{y} - y)^2}$ | ${z - y}$ |
+| Binary classification | sigmoid, ${\hat{y} = \sigma(z)}$ | BCE $-y\log\hat{y} - (1-y)\log(1-\hat{y})$ | ${\sigma(z) - y}$ |
+| Multiclass | softmax | cross-entropy ${-\sum_k y_k \log \hat{y}_k}$ | ${\hat{y} - y}$ |
 
 Each row is the negative log-likelihood of a distribution family (Gaussian, Bernoulli, multinomial) under its canonical parameterization; the simple form of the gradient follows from this correspondence.
 
-For the binary case, with $\hat{y} = \sigma(z)$ and $\sigma'(z) = \sigma(z)(1 - \sigma(z))$:
+For the binary case, with ${\hat{y} = \sigma(z)}$ and ${\sigma'(z) = \sigma(z)(1 - \sigma(z))}$:
 
 $$
+\begin{aligned}
 \frac{\partial \mathcal{L}}{\partial z}
-= \left( -\frac{y}{\hat{y}} + \frac{1-y}{1-\hat{y}} \right) \hat{y}(1 - \hat{y})
-= -y(1 - \hat{y}) + (1-y)\hat{y}
-= \sigma(z) - y
+&= \left( -\frac{y}{\hat{y}} + \frac{1-y}{1-\hat{y}} \right) \hat{y}(1 - \hat{y}) \\
+&= -y(1 - \hat{y}) + (1-y)\hat{y} \\
+&= \sigma(z) - y
+\end{aligned}
 $$
 
 The $\hat{y}(1-\hat{y})$ factor from the sigmoid cancels the denominators from the log loss. For numerical stability the loss is computed from logits (`CrossEntropyLoss`, `binary_cross_entropy_with_logits`), which never evaluates the $\log$ of a saturated sigmoid or softmax. Pairing MSE with a sigmoid head instead leaves a $\sigma'(z)$ factor in the gradient that vanishes whenever the unit saturates, which slows training.
@@ -248,7 +249,7 @@ $$
 v \leftarrow \mu v - \alpha g, \qquad \theta \leftarrow \theta + v
 $$
 
-with $\mu$ typically 0.9 ([Sutskever et al. 2013](https://proceedings.mlr.press/v28/sutskever13.html) raise it on a schedule from 0.5 to a cap of up to 0.999). [Adam](https://arxiv.org/abs/1412.6980) keeps per-parameter moving averages of the gradient and its square, corrects their zero-initialization bias, and scales each coordinate's step:
+[Sutskever et al. (2013)](https://proceedings.mlr.press/v28/sutskever13.html) raise $\mu$ on a schedule from 0.5 to a cap of up to 0.999. Where the gradient is constant, the velocity converges to $-\alpha g/(1-\mu)$, so momentum with $\alpha = 0.01$ and $\mu = 0.9$ takes steps as long as SGD with $\alpha = 0.1$ ([[#Training on Real Data|measured on digits]]). [Adam](https://arxiv.org/abs/1412.6980) keeps per-parameter moving averages of the gradient and its square, corrects their zero-initialization bias, and scales each coordinate's step:
 
 $$
 \begin{aligned}
@@ -269,7 +270,7 @@ def step_momentum(self, grads, state, lr=1e-2, mu=0.9):
 
 ## Schedules and Gradient Clipping
 
-A learning-rate schedule varies $\alpha$ over training. Examples are step decay (multiply by 0.1 every $N$ epochs), cosine annealing $\alpha_t = \frac{\alpha_0}{2}(1 + \cos(\pi t/T))$, and a linear warmup over the first few hundred or thousand steps. Warmup matters most with Adam, because its second-moment estimate is computed from few samples early in training and the resulting per-coordinate step sizes have high variance ([Liu et al. 2020](https://arxiv.org/abs/1908.03265)). Gradient clipping bounds the update when a rare, very large gradient occurs, as in recurrent nets ([DL ch. 10.11.1](https://www.deeplearningbook.org/contents/rnn.html)). Clip-by-norm rescales the whole gradient vector when its norm exceeds a threshold $\tau$:
+A learning-rate schedule varies $\alpha$ over training. Examples are step decay (multiply by 0.1 every $N$ epochs), cosine annealing $\alpha_t = \frac{\alpha_0}{2}(1 + \cos(\pi t/T))$, and a linear warmup from near zero over the first steps of training. Warmup matters most with Adam, because its second-moment estimate is computed from few samples early in training and the resulting per-coordinate step sizes have high variance ([Liu et al. 2020](https://arxiv.org/abs/1908.03265)). Gradient clipping bounds the update when a rare, very large gradient occurs, as in recurrent nets ([DL ch. 10.11.1](https://www.deeplearningbook.org/contents/rnn.html)). Clip-by-norm rescales the whole gradient vector when its norm exceeds a threshold $\tau$:
 
 $$
 g \leftarrow \begin{cases} g & \lVert g \rVert \le \tau \\ \tau\, g / \lVert g \rVert & \text{otherwise} \end{cases}
@@ -285,7 +286,7 @@ $$
 \frac{\partial \mathcal{L}}{\partial \theta_i} \approx \frac{\mathcal{L}(\theta_i + h) - \mathcal{L}(\theta_i - h)}{2h}
 $$
 
-which has $O(h^2)$ error versus $O(h)$ for the one-sided version. The comparison metric is relative error $|g_a - g_n| / \max(|g_a|, |g_n|)$; per the [CS231n conventions](https://cs231n.github.io/neural-networks-3/), below $10^{-7}$ is excellent for smooth networks, up to $10^{-4}$ is acceptable when ReLU kinks are involved, and above $10^{-2}$ indicates a bug. The check should use float64 (float32 cancellation error alone can reach $10^{-2}$), $h \approx 10^{-5}$ and a few examples, with dropout and other stochastic components disabled.
+which has $O(h^2)$ error versus $O(h)$ for the one-sided version. The comparison metric is relative error $|g_a - g_n| / \max(|g_a|, |g_n|)$; per the [CS231n conventions](https://cs231n.github.io/neural-networks-3/), below $10^{-7}$ is excellent for smooth networks, up to $10^{-4}$ is acceptable when ReLU kinks are involved, and above $10^{-2}$ indicates a bug. CS231n recommends $h \approx 10^{-5}$, double precision, a few examples, and dropout and other stochastic components disabled.
 
 The following check perturbs one entry of `W1` in the NumPy MLP on a small random float64 problem.
 
@@ -304,7 +305,9 @@ model.W1[i, j] = orig
 numeric = (lp - lm) / (2 * h)
 ```
 
-For `W1[1,2]` the analytic and numeric gradients both print as $-0.01410227$, a relative error of $1.2 \times 10^{-9}$; for `W2[1,2]` it is $4.9 \times 10^{-10}$. Over all 420 parameters the largest relative error is $1.0 \times 10^{-7}$ (NumPy 2.5.3), inside the "excellent" band. The loss is smooth except where a ReLU preactivation is zero, and the check reaches such a kink only if a perturbation flips the sign of a preactivation.
+For `W1[1,2]` the analytic and numeric gradients both print as $-0.01410227$, a relative error of $1.2 \times 10^{-9}$; for `W2[1,2]` it is $4.9 \times 10^{-10}$. Over all 420 parameters the median relative error is $1.7 \times 10^{-10}$ and the largest $1.0 \times 10^{-7}$ ([`gradcheck.py`](neural-networks-from-scratch-experiments/gradcheck.py)). The loss is smooth except where a ReLU preactivation is zero, and the check reaches such a kink only if a perturbation flips the sign of a preactivation.
+
+The same check with the network cast to float32 fails although the code is correct. The loss is 1.59 and the median derivative 0.029, so with $h = 10^{-5}$ the two perturbed losses differ by about $6 \times 10^{-7}$, five float32 ulps, and rounding in the forward pass dominates the difference. The median relative error is $8.2 \times 10^{-2}$, and 91% of the parameters exceed the $10^{-2}$ bug threshold. At $h = 10^{-3}$ the median falls to $9.9 \times 10^{-4}$, but 6.4% still exceed $10^{-2}$.
 
 ## Initialization
 
@@ -322,7 +325,9 @@ $$
 W_{ij} \sim \mathcal{N}\left(0, \frac{2}{n_{in}}\right)
 $$
 
-This is He initialization. For a symmetric preactivation, ReLU zeroes half of it, so $\mathbb{E}[a^2] = \tfrac{1}{2}\operatorname{Var}[z]$; the factor of $2$ cancels that halving. The paper trains a 30-layer rectifier network from scratch with this initialization, where Xavier initialization stalls.
+This is He initialization. For a symmetric preactivation, ReLU zeroes half of it, so $\mathbb{E}[a^2] = \tfrac{1}{2}\operatorname{Var}[z]$; the factor of $2$ cancels that halving. The Xavier variance $2/(n_{in} + n_{out})$ of [Glorot and Bengio (2010)](https://proceedings.mlr.press/v9/glorot10a.html) equals $1/n$ for a square layer, half the He value, so in a ReLU network the second moment of the activations halves at every layer. He et al. train a 30-layer rectifier network from scratch with their initialization, where Xavier initialization stalls.
+
+A 30-layer, 128-unit ReLU MLP on the digits data reproduces the effect ([`depth_init.py`](neural-networks-from-scratch-experiments/depth_init.py), 5 seeds). Under He initialization the RMS activation is 0.96 to 0.99 after the first hidden layer and 0.40 to 1.51 after the thirtieth. Under Xavier initialization it is 0.56 to 0.57 after the first layer and falls to between $1.0 \times 10^{-5}$ and $3.8 \times 10^{-5}$, a ratio of $1.8 \times 10^{-5}$ to $6.7 \times 10^{-5}$ around the predicted $2^{-29/2} \approx 4.3 \times 10^{-5}$ for 29 square layers. The logits are then nearly equal, the loss is $\ln 10 = 2.3026$, and after 20 epochs of SGD it is still 2.3025 to 2.3026, with 10% test accuracy. The He runs reach losses of 0.12 to 1.06 and 62% to 94% test accuracy.
 
 ## Batch Normalization
 
@@ -341,7 +346,7 @@ $$
 
 Setting $\gamma^{(k)} = \sqrt{\operatorname{Var}[x^{(k)}] + \epsilon}$ and $\beta^{(k)} = \mathbb{E}[x^{(k)}]$ recovers the original activation, so normalization does not restrict what the layer can represent. At inference, running averages collected during training replace the batch statistics, which is why frameworks have separate training and evaluation modes.
 
-On an ImageNet model the paper reports the same accuracy in **14 times fewer training steps**.
+On an Inception network for ImageNet classification, the paper reports the same accuracy in 14 times fewer training steps.
 
 ## Dropout
 
@@ -353,7 +358,7 @@ $$
 
 Srivastava et al. describe training as sampling from an exponential number of "thinned" subnetworks, and test-time inference as approximating their average with the full network. Masking scales the expected activation by $1-p$; the paper compensates by scaling weights by $1-p$ at test time. The $1/(1-p)$ factor above (inverted dropout, the form frameworks implement) compensates during training instead, so $\mathbb{E}[\tilde{h}] = h$ and inference uses the network unchanged.
 
-They describe dropout as a way to prevent units from **co-adapting too much**. In their experiments, dropping **20% of input units** and **50% of hidden units** worked well.
+They describe dropout as a way to prevent units from "co-adapting too much". In their experiments, dropping 20% of input units and 50% of hidden units worked well.
 
 ## Choosing Initialization and Normalization
 
@@ -449,25 +454,37 @@ loss = nn.CrossEntropyLoss()(logits, torch.randint(0, 10, (32,)))
 loss.backward()
 ```
 
-The PyTorch version is shorter because autograd performs the computation derived under [Backpropagation Derivation](#backpropagation-derivation).
+Autograd replaces the hand-written backward pass derived under [Backpropagation Derivation](#backpropagation-derivation).
 
-## Executable Experiments
+## Training on Real Data
 
-The first notebook trains the NumPy model on MNIST and shows the loss curve and sample predictions.
+The NumPy class above, trained by minibatch SGD with batch size 32 for 30 epochs, classifies scikit-learn's [digits](https://scikit-learn.org/stable/datasets/toy_dataset.html) (1,797 images of $8 \times 8$ pixels with 17 grey levels) with 64 hidden units. Each seed draws its own stratified split of 1,347 training and 450 test images, initialization and batch order; inputs are standardized with the training split's statistics.
+
+| Update | Test accuracy, 10 seeds | Final training loss |
+|---|---|---|
+| SGD, $\alpha = 0.1$ | 97.07% ± 0.54 | 0.0118 |
+| Momentum, $\alpha = 0.01$, $\mu = 0.9$ | 97.02% ± 0.48 | 0.0119 |
+| SGD, $\alpha = 0.01$ | 94.53% ± 0.78 | 0.164 |
+
+Momentum at $\alpha = 0.01$ matches SGD at $\alpha = 0.1$, as the effective step $\alpha/(1-\mu)$ predicts; SGD at $\alpha = 0.01$ has not converged after 30 epochs. With 4 hidden units on the 150 iris flowers (112 training, 38 test, 200 epochs), test accuracy is 95.0% ± 4.0 over 10 seeds, where one test flower is 2.6 points. Seed 0, which classifies all 38 test flowers correctly, supplies the stepper's weights.
+
+> [!note]- How this was measured
+> The harness is in [`neural-networks-from-scratch-experiments/`](neural-networks-from-scratch-experiments/mlp.py): [`mlp.py`](neural-networks-from-scratch-experiments/mlp.py) is the class above with `step_momentum`, [`train.py`](neural-networks-from-scratch-experiments/train.py) the training runs, [`gradcheck.py`](neural-networks-from-scratch-experiments/gradcheck.py) the gradient checks, [`depth_init.py`](neural-networks-from-scratch-experiments/depth_init.py) the 30-layer runs and [`export_figure.py`](neural-networks-from-scratch-experiments/export_figure.py) the stepper's network. Each is run as `python <script>.py` from that directory (`export_figure.py 134 129 55 51 0 100` selects the stepper's flowers by row); raw output is in [`results/`](neural-networks-from-scratch-experiments/results/train.txt).
+>
+> - **Data:** `load_digits` and `load_iris` from scikit-learn 1.9.1, which ships both files. Stratified 75/25 splits with `random_state` equal to the seed; standardization fitted on the training split.
+> - **Training:** He-initialized weights, zero biases, mean cross-entropy per batch, seeds 0 to 9 (0 to 4 for the 30-layer runs). Iris uses batch 16 and $\alpha = 0.05$. Accuracy spreads are sample standard deviations; the per-seed values, test accuracy ranges (digits SGD $\alpha = 0.1$: 96.2% to 98.0%; momentum: 96.4% to 98.0%; SGD $\alpha = 0.01$: 93.3% to 95.8%; iris: 89.5% to 100%) and per-epoch loss curves are in `results/train.json`.
+> - **30-layer runs:** 30 hidden layers of 128 ReLU units, a 10-way softmax, SGD with $\alpha = 0.02$ and batch 32 for 20 epochs; RMS activations and gradient norms are measured on the full training split before the first update.
+> - **Gradient checks:** central differences on every parameter of an `MLP(8, 32, 4)` at seed 0, on 16 random Gaussian inputs with random labels, in float64 and with parameters and inputs cast to float32.
+> - **Environment:** Python 3.13.18, NumPy 2.5.5, 4-vCPU Intel Xeon (Granite Rapids) at 2.3 GHz (KVM), Linux 6.18.44. The 40 training runs of the table and the iris paragraph take 68 seconds of wall time together on a shared machine (per-configuration times in `results/train.json`).
+> - **Stepper:** its forward and backward pass are tested against the losses, softmax outputs and gradients that the NumPy class computes for each of the six flowers, and against central differences of an independent forward pass on the trained weights and on 20 random weight settings.
+
+The first notebook trains the NumPy MLP on MNIST and plots the loss curve and sample predictions.
 
 [Run the MLP-from-scratch experiment](/ml/deep-learning/mlp-from-scratch-on-mnist.ipynb)
 
 The second isolates softmax regression so the symbolic gradient, finite differences, and PyTorch autograd can be compared on the same real minibatch.
 
 [Check manual gradients against autodiff](/ml/deep-learning/checking-manual-gradients-against-autodiff-on-mnist.ipynb)
-
-## Summary
-
-- Backpropagation is repeated local application of the chain rule.
-- When the output head is matched to the loss, the gradient with respect to the logits is prediction minus target.
-- A hand-written backward pass should be gradient-checked before it is used.
-- He initialization keeps activation variance roughly constant across ReLU layers; normalization layers make training less sensitive to that scale.
-- Batch norm and dropout behave differently in training and inference.
 
 ## Related Notes
 
@@ -486,5 +503,8 @@ The second isolates softmax regression so the symbolic gradient, finite differen
 - [Srivastava et al. (2014), Dropout](https://www.cs.toronto.edu/~rsalakhu/papers/srivastava14a.pdf)
 - [Goodfellow, Bengio, and Courville, Deep Learning, chapters 6, 8, and 10](https://www.deeplearningbook.org/)
 - [Kingma and Ba (2015), Adam: A Method for Stochastic Optimization](https://arxiv.org/abs/1412.6980)
+- [Glorot and Bengio (2010), Understanding the difficulty of training deep feedforward neural networks](https://proceedings.mlr.press/v9/glorot10a.html)
+- [Liu et al. (2020), On the Variance of the Adaptive Learning Rate and Beyond](https://arxiv.org/abs/1908.03265)
 - [Sutskever et al. (2013), On the importance of initialization and momentum in deep learning](https://proceedings.mlr.press/v28/sutskever13.html)
 - [CS231n, Neural Networks Part 3: Gradient checks](https://cs231n.github.io/neural-networks-3/)
+- [scikit-learn, Toy datasets](https://scikit-learn.org/stable/datasets/toy_dataset.html)
