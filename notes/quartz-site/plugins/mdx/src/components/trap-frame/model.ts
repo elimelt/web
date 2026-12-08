@@ -10,9 +10,17 @@ import { COST, RECORD } from "./data";
 
 export type PresetKey = "syscall" | "fault";
 export const PRESET_KEYS: PresetKey[] = ["syscall", "fault"];
-export const PRESETS: Record<PresetKey, { label: string }> = {
-  syscall: { label: "System call (getpid)" },
-  fault: { label: "Page fault (store to a read-only page)" },
+export const PRESETS: Record<PresetKey, { label: string; caption: string }> = {
+  syscall: {
+    label: "System call (getpid)",
+    caption:
+      "A replay of one getpid system call on x86-64 Linux 6.18, from user mode into the kernel and back. Register values were recorded with ptrace at the syscall-entry and -exit stops on a KVM guest. The kernel-side steps follow the v6.18 source; kernel addresses, which user space cannot see, appear as symbol names.",
+  },
+  fault: {
+    label: "Page fault (store to a read-only page)",
+    caption:
+      "A replay of a store to a read-only page on x86-64 Linux 6.18: the page fault becomes a SIGSEGV upcall whose handler makes the page writable, and the store runs again. Register values were copied from the handler's ucontext on a KVM guest. The kernel-side steps follow the v6.18 source; kernel addresses appear as symbol names.",
+  },
 };
 
 export function presetKey(v: unknown): PresetKey {
@@ -105,11 +113,17 @@ export interface Region {
   title: string;
   slots: Slot[];
 }
+/** A register shown beside the frame; who is set when this step writes it. */
+export interface Reg {
+  name: string;
+  value: string;
+  who: Who | null;
+}
 export interface Step {
   mode: "user" | "kernel";
   where: string;
   file: string;
-  cpu: [string, string][];
+  cpu: Reg[];
   regions: Region[];
   text: string;
 }
@@ -120,6 +134,7 @@ interface Op {
   where: string;
   file: string;
   cpu: [string, string][];
+  set?: Record<string, Who>; // registers this step writes, and who writes them
   writes?: Write[];
   clear?: string[]; // slot keys popped or freed
   text: string;
@@ -176,39 +191,46 @@ function syscallOps(): Op[] {
     {
       mode: "kernel", where: "SYSCALL instruction", file: "processor",
       cpu: [["CPL", "0"], ["RIP", "entry_SYSCALL_64 (from MSR_LSTAR)"], ["RSP", `${user.rsp} (still the user stack)`], ["RFLAGS", flagStr(kflags)], ["RAX", String(s.entry.orig_rax)], ["RCX", after], ["R11", hex(user.flags)]],
+      set: { CPL: "cpu", RIP: "cpu", RFLAGS: "cpu", RCX: "cpu", R11: "cpu" },
       text: `The processor copies the next RIP into RCX and RFLAGS into R11, clears the RFLAGS bits set in MSR_SYSCALL_MASK (${hex(syscallMask())}), including IF, and loads CS and RIP from MSRs. It writes nothing to memory and leaves RSP unchanged.`,
     },
     {
       mode: "kernel", where: "entry_SYSCALL_64", file: "arch/x86/entry/entry_64.S",
       cpu: [["CPL", "0"], ["RIP", "entry_SYSCALL_64"], ["RSP", "top of the thread's kernel stack"], ["RFLAGS", flagStr(kflags)], ["RAX", String(s.entry.orig_rax)], ["RCX", after], ["R11", hex(user.flags)]],
+      set: { RSP: "entry" },
       text: "SWAPGS points GS at this CPU's per-CPU data. The entry code parks the user RSP in a per-CPU scratch slot and loads the top of the current thread's kernel stack. With page-table isolation it would also switch CR3; this CPU is not affected by Meltdown, so it does not.",
     },
     {
       mode: "kernel", where: "entry_SYSCALL_64", file: "arch/x86/entry/entry_64.S",
       cpu: [["CPL", "0"], ["RIP", "entry_SYSCALL_64"], ["RSP", "kernel stack − 40"], ["RFLAGS", flagStr(kflags)], ["RAX", String(s.entry.orig_rax)], ["RCX", after], ["R11", hex(user.flags)]],
+      set: { RSP: "entry" },
       writes: [["ss", s.entry.ss, "entry"], ["sp", user.rsp, "entry"], ["flags", hex(user.flags), "entry"], ["cs", s.entry.cs, "entry"], ["ip", s.entry.rcx, "entry"]],
       text: "Five pushes build in software the frame that interrupt delivery pushes in hardware: user SS, the parked RSP, RFLAGS from R11, user CS, and RIP from RCX. IRET can return through this frame if SYSRET cannot be used.",
     },
     {
       mode: "kernel", where: "entry_SYSCALL_64", file: "arch/x86/entry/entry_64.S",
       cpu: [["CPL", "0"], ["RIP", "entry_SYSCALL_64"], ["RSP", `kernel stack − ${PT_REGS_BYTES}`], ["RFLAGS", flagStr(kflags)], ["RAX", String(s.entry.orig_rax)], ["RCX", "0 (cleared)"], ["R11", "0 (cleared)"]],
+      set: { RSP: "entry", RCX: "entry", R11: "entry" },
       writes: [["orig_ax", String(s.entry.orig_rax), "entry"], ["dsd", "saved", "entry"], ["cx", s.entry.rcx, "entry"], ["ax", dec(s.entry.rax), "entry"], ["r8_10", "saved", "entry"], ["r11", s.entry.r11, "entry"], ["callee", "saved", "entry"]],
       text: `RAX goes to orig_ax. PUSH_AND_CLEAR_REGS saves the 15 general registers with ax = −ENOSYS (${dec(s.entry.rax)}) and zeroes most live ones. The ${PT_REGS_BYTES}-byte struct pt_regs is complete; ptrace read these values at the syscall-entry stop.`,
     },
     {
       mode: "kernel", where: "do_syscall_64 → __x64_sys_getpid", file: "arch/x86/entry/syscall_64.c",
       cpu: [["CPL", "0"], ["RIP", "__x64_sys_getpid"], ["RSP", "kernel stack (deeper)"], ["RFLAGS", "kernel value"], ["RAX", String(exit.rax)], ["RCX", "kernel value"], ["R11", "kernel value"]],
+      set: { RIP: "kernel", RSP: "kernel", RAX: "kernel" },
       writes: [["ax", String(exit.rax), "kernel"]],
       text: `do_syscall_64 runs entry work (seccomp, ptrace, audit), checks ${s.entry.orig_rax} < NR_syscalls, clamps the index with array_index_nospec, and calls __x64_sys_getpid through x64_sys_call. The result, ${exit.rax}, is stored in pt_regs->ax.`,
     },
     {
       mode: "kernel", where: "do_syscall_64", file: "arch/x86/entry/syscall_64.c",
       cpu: [["CPL", "0"], ["RIP", "do_syscall_64"], ["RSP", `kernel stack − ${PT_REGS_BYTES}`], ["RFLAGS", "kernel value"], ["RAX", "1 (use SYSRET)"], ["RCX", "kernel value"], ["R11", "kernel value"]],
+      set: { RIP: "kernel", RSP: "kernel", RAX: "kernel" },
       text: `Exit work delivers pending signals and reschedules if needed. Then do_syscall_64 checks the saved frame: ${checks.map((c) => c.name).join("; ")}. ${verdict}`,
     },
     {
       mode: "kernel", where: "syscall_return_via_sysret", file: "arch/x86/entry/entry_64.S",
       cpu: [["CPL", "0 → 3"], ["RIP", `${exit.rcx} (from RCX)`], ["RSP", `${exit.rsp} (user stack)`], ["RFLAGS", `${hex(h(exit.r11))} from R11 (IF = ${ifSet(h(exit.r11)) ? 1 : 0})`], ["RAX", String(exit.rax)], ["RCX", exit.rcx], ["R11", exit.r11]],
+      set: { CPL: "cpu", RIP: "cpu", RFLAGS: "cpu", RSP: "entry", RAX: "entry", RCX: "entry", R11: "entry" },
       clear: ["ss", "sp", "flags", "cs", "ip", "orig_ax", "dsd", "cx", "ax", "r8_10", "r11", "callee"],
       text: "The entry code pops the registers, restores the user RSP and executes SWAPGS and SYSRETQ, which loads RIP from RCX and RFLAGS from R11 and returns to CPL 3. The frame's memory is free for the next entry.",
     },
@@ -241,28 +263,33 @@ function faultOps(): Op[] {
     {
       mode: "user", where: "movb $42, (page)", file: "processor (MMU)",
       cpu: [["CPL", "3"], ["RIP", `${f.faultInsn} (the store)`], ["RSP", `${f.rspBefore} (user stack)`], ["RFLAGS", hex(userFlags)], ["CR2", uc.cr2]],
+      set: { CR2: "cpu" },
       text: `The page walk finds R/W = 0 and raises a page fault (#PF, vector ${uc.trapno}) before the store changes memory. The processor writes the address to CR2 and forms error code ${uc.err}: ${bits.join(", ")} (present, write, user mode).`,
     },
     {
       mode: "kernel", where: `IDT vector ${uc.trapno} → asm_exc_page_fault`, file: "processor",
       cpu: [["CPL", "0"], ["RIP", "asm_exc_page_fault"], ["RSP", "per-CPU entry stack − 48"], ["RFLAGS", "kernel value (IF = 0)"], ["CR2", uc.cr2]],
+      set: { CPL: "cpu", RIP: "cpu", RSP: "cpu", RFLAGS: "cpu" },
       writes: [["ss", hex(USER_DS), "cpu"], ["sp", uc.rsp, "cpu"], ["flags", uc.eflags, "cpu"], ["cs", uc.cs, "cpu"], ["ip", uc.rip, "cpu"], ["orig_ax", uc.err, "cpu"]],
       text: `The gate raises CPL to 0, so the processor loads RSP from the TSS (a per-CPU entry stack) and pushes SS, RSP, RFLAGS, CS, RIP and the error code. It sets RF in the saved RFLAGS (${uc.eflags}) and clears IF.`,
     },
     {
       mode: "kernel", where: "error_entry → sync_regs", file: "arch/x86/entry/entry_64.S",
       cpu: [["CPL", "0"], ["RIP", "error_entry"], ["RSP", `kernel stack − ${PT_REGS_BYTES}`], ["RFLAGS", "kernel value (IF = 0)"], ["CR2", uc.cr2]],
+      set: { RIP: "entry", RSP: "entry" },
       writes: [["gprs", "saved", "entry"]],
       text: `error_entry pushes the 15 general registers under the hardware frame, the same ${PT_REGS_BYTES}-byte struct pt_regs a system call builds, with the error code where orig_ax sits. After SWAPGS, sync_regs copies it to the top of the thread's kernel stack.`,
     },
     {
       mode: "kernel", where: "exc_page_fault → do_user_addr_fault", file: "arch/x86/mm/fault.c",
       cpu: [["CPL", "0"], ["RIP", "do_user_addr_fault"], ["RSP", "kernel stack (deeper)"], ["RFLAGS", "kernel value (IF = 1)"], ["CR2", uc.cr2]],
+      set: { RIP: "kernel", RSP: "kernel", RFLAGS: "kernel" },
       text: "The handler reads CR2, finds the VMA that covers the address, and sees a write to a mapping without write permission: an access error, not a missing page. It queues SIGSEGV with code SEGV_ACCERR and leaves the page tables unchanged.",
     },
     {
       mode: "kernel", where: "arch_do_signal_or_restart → setup_rt_frame", file: "arch/x86/kernel/signal_64.c",
       cpu: [["CPL", "0"], ["RIP", "setup_rt_frame"], ["RSP", `kernel stack − ${PT_REGS_BYTES}`], ["RFLAGS", "kernel value"], ["CR2", uc.cr2]],
+      set: { RIP: "kernel", RSP: "kernel" },
       writes: [
         ["uc_rip", uc.rip, "kernel"], ["uc_rsp", uc.rsp, "kernel"], ["uc_eflags", uc.eflags, "kernel"],
         ["uc_trapno", String(uc.trapno), "kernel"], ["uc_err", uc.err, "kernel"], ["uc_cr2", uc.cr2, "kernel"],
@@ -273,12 +300,14 @@ function faultOps(): Op[] {
     {
       mode: "user", where: "on_segv (signal handler)", file: "user code",
       cpu: [["CPL", "3"], ["RIP", "on_segv"], ["RSP", "signal frame (user stack)"], ["RFLAGS", "handler value"], ["CR2", uc.cr2]],
+      set: { CPL: "cpu", RIP: "cpu", RSP: "cpu", RFLAGS: "cpu" },
       clear: ["ss", "sp", "flags", "cs", "ip", "orig_ax", "gprs"],
       text: `IRET enters the handler in user mode, an upcall. The handler reads trap ${uc.trapno}, error ${uc.err} and CR2 from its ucontext, calls mprotect to make the page writable (a system call of its own), and returns to the C library's restorer, which calls rt_sigreturn.`,
     },
     {
       mode: "kernel", where: "rt_sigreturn", file: "arch/x86/kernel/signal_64.c",
       cpu: [["CPL", "0"], ["RIP", "__x64_sys_rt_sigreturn"], ["RSP", `kernel stack − ${PT_REGS_BYTES}`], ["RFLAGS", "kernel value"], ["CR2", uc.cr2]],
+      set: { CPL: "cpu", RIP: "kernel", RSP: "entry" },
       writes: [["ss", hex(USER_DS), "kernel"], ["sp", uc.rsp, "kernel"], ["flags", uc.eflags, "kernel"], ["cs", uc.cs, "kernel"], ["ip", uc.rip, "kernel"], ["orig_ax", "−1", "kernel"], ["gprs", "restored", "kernel"]],
       clear: ["uc_rip", "uc_rsp", "uc_eflags", "uc_trapno", "uc_err", "uc_cr2"],
       text: `rt_sigreturn copies the saved registers from the ucontext back into pt_regs, so RIP again names the store.${rfBlocks ? " RF is still set in RFLAGS, which rules out SYSRET, so the return uses IRET." : ""}`,
@@ -286,6 +315,7 @@ function faultOps(): Op[] {
     {
       mode: "user", where: "movb $42, (page)", file: "user code",
       cpu: [["CPL", "3"], ["RIP", `${uc.rip} (the store, again)`], ["RSP", `${uc.rsp} (user stack)`], ["RFLAGS", `${hex(flags)} (RF = 1 until the store completes)`], ["CR2", uc.cr2]],
+      set: { CPL: "cpu", RIP: "cpu", RSP: "cpu", RFLAGS: "cpu" },
       clear: ["ss", "sp", "flags", "cs", "ip", "orig_ax", "gprs"],
       text: `The store executes again and succeeds; the byte reads ${f.byteAfterRetry}. Fault, signal, handler and retry took ${ns(fault)} per round on this VM, of which the two mprotect calls took ${ns(mp)}.`,
     },
@@ -310,6 +340,7 @@ export function steps(key: PresetKey): Step[] {
         return { key: k, label, value: v?.value ?? null, who: v?.who ?? null, fresh: fresh.has(k) };
       }),
     }));
-    return { mode: op.mode, where: op.where, file: op.file, cpu: op.cpu, regions, text: op.text };
+    const cpu = op.cpu.map(([name, value]) => ({ name, value, who: op.set?.[name] ?? null }));
+    return { mode: op.mode, where: op.where, file: op.file, cpu, regions, text: op.text };
   });
 }

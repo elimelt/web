@@ -20,8 +20,20 @@ export function where(s: Step): string {
   return `<code>${esc(s.where)}</code><span class="tf-file">${esc(s.file)}</span>`;
 }
 
+/** Registers, one row each; a row written in this step is shaded in its writer's colour. */
 export function cpu(s: Step): string {
-  return s.cpu.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  return s.cpu
+    .map((r) => {
+      const cls = r.who ? ` tf-by-${r.who} tf-fresh` : "";
+      const title = r.who ? ` title="written by the ${WHO_LABEL[r.who]} in this step"` : "";
+      return `<div class="tf-reg${cls}"${title}><dt>${esc(r.name)}</dt><dd>${esc(r.value)}</dd></div>`;
+    })
+    .join("");
+}
+
+/** Every step's explanation, hidden, in the same grid cell as the live one, so the box is as tall as the longest. */
+export function sizers(all: Step[]): string {
+  return all.map((s) => `<p class="tf-sizer" aria-hidden="true">${esc(s.text)}</p>`).join("");
 }
 
 export function frame(s: Step): string {
@@ -42,9 +54,6 @@ export function position(i: number, n: number): string {
   return `Step ${i} of ${n - 1}`;
 }
 
-const CAPTION =
-  "A replay of one entry into the Linux 6.18 kernel on x86-64 and the return to user mode. Register values were recorded on a KVM guest: with ptrace for the system call, and from the signal handler's ucontext for the page fault. The kernel-side steps follow the v6.18 source; kernel addresses, which user space cannot see, appear as symbol names.";
-
 export function render(props: Props = {}): string {
   const key = presetKey(props.preset);
   const all = steps(key);
@@ -64,8 +73,8 @@ export function render(props: Props = {}): string {
 <section class="tf-regs"><div class="tf-h">Registers</div><dl data-part="cpu">${cpu(s)}</dl></section>
 <section class="tf-frame" data-part="frame">${frame(s)}</section>
 </div>
-<p class="tf-text" data-part="text" aria-live="polite">${esc(s.text)}</p>
-<div class="tf-legend">Saved by: ${legend}<span class="tf-key"><span class="tf-sw tf-sw-fresh"></span><span>written in this step</span></span></div>
-<figcaption>${esc(CAPTION)}</figcaption>
+<div class="tf-text"><p data-part="text" aria-live="polite">${esc(s.text)}</p>${sizers(all)}</div>
+<div class="tf-legend"><span>Written by:</span>${legend}<span>Shaded rows: written in this step.</span></div>
+<figcaption>${esc(PRESETS[key].caption)}</figcaption>
 </figure>`;
 }

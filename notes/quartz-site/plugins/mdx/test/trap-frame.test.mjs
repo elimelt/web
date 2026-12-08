@@ -128,3 +128,42 @@ test("render: step 0, controls disabled, texts fit the reserved height", () => {
   }
   assert.equal(m.presetKey("nope"), "syscall");
 });
+
+test("registers a step writes are marked, and each one changes", () => {
+  for (const key of m.PRESET_KEYS) {
+    const st = m.steps(key);
+    assert.ok(st[0].cpu.every((g) => g.who === null), `${key}: nothing is written before the entry`);
+    for (let i = 1; i < st.length; i++) {
+      const prev = Object.fromEntries(st[i - 1].cpu.map((g) => [g.name, g.value]));
+      for (const g of st[i].cpu.filter((g) => g.who)) assert.notEqual(g.value, prev[g.name], `${key} step ${i} ${g.name}`);
+      assert.ok(st[i].cpu.some((g) => g.who) || i === st.length - 1, `${key} step ${i} writes some register`);
+    }
+  }
+  const sc = m.steps("syscall");
+  const reg = (st, i, n) => st[i].cpu.find((g) => g.name === n);
+  // SYSCALL: the processor writes RCX (next RIP) and R11 (old RFLAGS) and masks RFLAGS.
+  assert.deepEqual(reg(sc, 1, "RCX"), { name: "RCX", value: rec.syscall.after_syscall_label, who: "cpu" });
+  assert.equal(reg(sc, 1, "R11").value, rec.syscall.entry_stop.eflags);
+  assert.ok(reg(sc, 1, "RFLAGS").value.startsWith(fx.kernel_entry_rflags));
+  // The #PF: the processor writes the faulting address to CR2.
+  const pf = m.steps("fault");
+  assert.deepEqual(reg(pf, 1, "CR2"), { name: "CR2", value: rec.fault.ucontext.cr2, who: "cpu" });
+  // Rendered rows carry the writer's class only when written.
+  const html = r.cpu(sc[1]);
+  assert.equal((html.match(/tf-fresh/g) ?? []).length, 5);
+  assert.match(html, /class="tf-reg tf-by-cpu tf-fresh"[^>]*><dt>RCX<\/dt>/);
+});
+
+test("each instance has its own caption and an explanation box sized by every step", () => {
+  const sc = r.render({ preset: "syscall" });
+  const pf = r.render({ preset: "fault" });
+  const cap = (html) => html.match(/<figcaption>(.*)<\/figcaption>/s)[1];
+  assert.match(cap(sc), /ptrace/);
+  assert.doesNotMatch(cap(sc), /ucontext|page fault/i);
+  assert.match(cap(pf), /ucontext/);
+  assert.doesNotMatch(cap(pf), /ptrace|getpid/);
+  for (const [key, html] of [["syscall", sc], ["fault", pf]]) {
+    assert.equal((html.match(/class="tf-sizer"/g) ?? []).length, m.steps(key).length);
+    assert.doesNotMatch(html, /tf-sw-fresh/);
+  }
+});
