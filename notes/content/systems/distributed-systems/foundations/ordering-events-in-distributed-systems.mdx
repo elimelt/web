@@ -1,0 +1,212 @@
+---
+title: Time, Clocks, and the Ordering of Events in a Distributed System
+aliases:
+  - distributed-systems/ordering-events-in-distributed-systems
+  - systems/distributed-systems/ordering-events-in-distributed-systems
+category: Distributed Systems
+tags:
+  - distributed-systems
+  - logical-clocks
+  - physical-clocks
+  - clock-synchronization
+  - mutual-exclusion
+  - state-machine-replication
+  - paper-notes
+date: 2024-04-07
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Lamport's 1978 paper: the happened-before relation, logical clocks and the total order they induce, mutual exclusion and replicated state machines built on that order, and the bound on physical clock synchronization, with a simulation of the synchronization rule and measurements of it on real processes."
+sources:
+  - title: Time, Clocks, and the Ordering of Events in a Distributed System (Lamport, 1978)
+    url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
+    type: paper
+  - title: Exploiting a Natural Network Effect for Scalable, Fine-grained Clock Synchronization (Geng et al., 2018)
+    url: https://www.usenix.org/conference/nsdi18/presentation/geng
+    type: paper
+---
+
+The **happened-before** relation $\to$ on the events of a distributed system is the smallest transitive relation that orders the events of each process in sequence and orders the sending of each message before its receipt. [Lamport's 1978 paper](https://lamport.azurewebsites.net/pubs/time-clocks.pdf) defines it, constructs logical clocks consistent with it, uses the total order those clocks induce to build a mutual exclusion algorithm and a general replicated state machine, and derives how closely physical clocks must be synchronized for their timestamps to respect causal links that pass outside the system.
+
+A process observes only its own events and the messages it receives, so it cannot see the physical order of events elsewhere. Happened-before contains exactly the orderings the system can observe: $a \to b$ when information could have travelled from $a$ to $b$ through process steps and messages.
+
+## Notation
+
+The paper's orderings are strict: a partial ordering is irreflexive and transitive, and a total ordering is a partial ordering under which any two distinct elements are comparable.
+
+- $a \rightarrow b$: event $a$ happened before event $b$. The relation $\to$ is the smallest relation satisfying three conditions:
+  - If $a$ and $b$ are events in the same process and $a$ comes first, then $a \to b$.
+  - If $a$ is the sending of a message and $b$ is the receipt of that message, then $a \rightarrow b$.
+  - If $a \rightarrow b$ and $b \rightarrow c$, then $a \rightarrow c$.
+
+  Lamport assumes $a \nrightarrow a$ for every event, which makes $\to$ an irreflexive partial ordering. Two distinct events are *concurrent* if neither $a \to b$ nor $b \to a$.
+- $C_i\langle a \rangle$: the clock value of process $P_i$ when event $a$ occurs.
+- $a \Rightarrow b$: the total order built from the clocks. Ties are broken by an arbitrary total order $\prec$ on processes, such as the order of process identifiers. For $a$ in $P_i$ and $b$ in $P_j$:
+
+$$
+\begin{aligned}
+a \Rightarrow b \iff\ & C_i\langle a \rangle < C_j\langle b \rangle \\
+\lor\ & (C_i\langle a \rangle = C_j\langle b \rangle \land P_i \prec P_j)
+\end{aligned}
+$$
+
+Provided the clocks satisfy the clock condition below, $a \to b \implies a \Rightarrow b$, so the total order extends the partial one. The reverse implication fails, since $\Rightarrow$ also orders concurrent events.
+
+In the diagram below, a path along process lines and message arrows is a happened-before chain.
+
+```mermaid
+sequenceDiagram
+    participant P1
+    participant P2
+    participant P3
+    Note over P1: a
+    P1->>P2: m1 (send b, receive c)
+    Note over P3: d
+    Note over P2: e
+    P2->>P3: m2 (send f, receive g)
+    Note over P3: h
+```
+
+Here $a \to b \to c \to e \to f \to g \to h$ is one chain, and $d$ is concurrent with $a$, $b$, $c$, $e$ and $f$.
+
+## Clock condition
+
+For any events $a, b$: if $a \to b$, then $C\langle a \rangle < C\langle b \rangle$.
+
+Two implementation rules guarantee it. By IR1, each process increments its clock between any two of its own events. By IR2, when event $a$ sends a message $m$ carrying the timestamp $T_m = C_i\langle a \rangle$, the receiving process sets its clock at the receipt to a value at least its current value and greater than $T_m$.
+
+A common implementation adds 1 before each event and, on receipt, sets the clock to $\max(C, T_m) + 1$. Starting every clock at 0, the [[#Notation|diagram above]] gives $a = 1$ and $b = 2$ on $P_1$; $c = \max(0, 2) + 1 = 3$, $e = 4$ and $f = 5$ on $P_2$; and $d = 1$, $g = \max(1, 5) + 1 = 6$ and $h = 7$ on $P_3$. The converse fails: $d$ has a smaller timestamp than $b$, yet the two are concurrent, so Lamport timestamps cannot detect concurrency; [[systems/distributed-systems/foundations/clocks#Vector Clocks|vector clocks]] can. Events $a$ and $d$ tie at 1, and $\Rightarrow$ places $a$ first if $P_1 \prec P_3$.
+
+## Mutual exclusion
+
+The paper's first use of $\Rightarrow$ grants a single resource to processes subject to three conditions:
+
+- (I) A process which has been granted the resource must release it before it can be granted to another process.
+- (II) Different requests for the resource must be granted in the order in which they are made.
+- (III) If every process which is granted the resource eventually releases it, then every request is eventually granted.
+
+Condition II rules out a central scheduler $P_0$ that grants requests in arrival order. If $P_1$ sends a request to $P_0$ and then a message to $P_2$, which then sends its own request, the request of $P_2$ can arrive first, and granting it violates II.
+
+The algorithm assumes that messages between two processes arrive in the order sent and are eventually received (message numbers and acknowledgments, as in TCP, provide both), and that every process can reach every other. Each process keeps a request queue ordered by $\Rightarrow$.
+
+1. To request the resource, $P_i$ sends $T_m{:}P_i$ *request* to every other process and puts it on its own queue, where $T_m$ is the message's timestamp.
+2. When $P_j$ receives $T_m{:}P_i$ *request*, it queues it and sends a timestamped *acknowledgment* to $P_i$.
+3. To release the resource, $P_i$ removes its request from its queue and sends a timestamped *release* to every other process.
+4. When $P_j$ receives the *release* from $P_i$, it removes the request of $P_i$ from its queue.
+5. $P_i$ is granted the resource when (i) its request is ordered by $\Rightarrow$ before every other request in its queue, and (ii) it has received a message timestamped later than $T_m$ from every other process.
+
+Condition (ii) makes the local decision safe: channels are FIFO, so once $P_i$ holds a message from $P_j$ timestamped after $T_m$, any earlier request from $P_j$ is already in the queue of $P_i$. An acknowledgment can be omitted when $P_j$ has already sent $P_i$ a later-timestamped message; without that optimization each entry costs $3(N-1)$ messages among $N$ processes. [[systems/distributed-systems/foundations/mutual-exclusion|Distributed mutual exclusion]] steps through the algorithm on a space-time diagram, proves its safety, and compares it with the algorithms of Ricart and Agrawala and of Maekawa.
+
+### State machine perspective
+
+The algorithm is an instance of a general construction. Take $C$ to be a set of commands and $S$ a set of states, with a transition function
+
+$$
+e: C \times S \to S
+$$
+
+where $e(c, s) = s'$ means executing command $c$ in state $s$ moves the machine to state $s'$. For mutual exclusion the state is the request queue, and the commands $P_i$ *request* and $P_i$ *release* append and remove a request. Each process runs a copy of the state machine and executes a command timestamped $T$ only once it has learned of every command, from every process, timestamped at most $T$. Every copy then executes the same commands in the same order, so any synchronization expressible as a state machine can be implemented this way. The construction is the basis of state machine replication; [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] makes it tolerate failures.
+
+Lamport's version requires every process to participate: a command cannot execute until every process has been heard from, so the failure of one process halts the system. The paper observes that failure is meaningful only with physical time, since without it "there is no way to distinguish a failed process from one which is just pausing between events."
+
+## Anomalous behavior
+
+Consider a nationwide system. A person issues request $a$ at computer $A$, then telephones a friend in another city, who issues request $b$ at computer $B$. The total ordering can place $b \Rightarrow a$ even though $a$ was issued first, because the message that establishes the real ordering, the phone call, is external to the system.
+
+Formally, let $\mathscr{L}$ be the set of all relevant events in the world and $L$ the set of events inside the system, so $L \subseteq \mathscr{L}$. In the scenario above, $a \to_{\mathscr{L}} b$ holds but $a \to_{L} b$ does not. No algorithm that uses only the events in $L$ can guarantee that $a$ is ordered before $b$.
+
+The paper gives two remedies.
+
+1. Users carry timestamps across the external channel: the person at $A$ passes on the timestamp $T_a$, and $b$ is issued with a later one. This places the burden on users.
+2. Clocks satisfy the **strong clock condition**: for events $a, b$ in $\mathscr{L}$, if $a \to_{\mathscr{L}} b$, then $C\langle a \rangle < C\langle b \rangle$. Logical clocks do not satisfy it in general, because they observe only $\to_L$. Physical clocks, which advance with physical time, can.
+
+## Physical clocks
+
+Let $C_i(t)$ be the value of clock $C_i$ at physical time $t$, assumed differentiable except at isolated jumps where the clock is reset. A discrete clock fits this model with a reading error of up to half a tick. $dC_i(t)/dt$ is the rate the clock runs at time $t$, and a perfect clock runs at rate 1. Condition PC1 bounds the rate error,
+
+$$
+\exists \kappa \ll 1 \text{ such that } \forall i, t: \left|\frac{dC_i(t)}{dt} - 1\right| < \kappa,
+$$
+
+and PC2 bounds the disagreement between clocks:
+
+$$
+\forall i, j, t: |C_i(t) - C_j(t)| < \epsilon
+$$
+
+The paper takes $\kappa \le 10^{-6}$ for typical crystal-controlled clocks. Server clocks are often worse: [Huygens (Geng et al. 2018)](https://www.usenix.org/conference/nsdi18/presentation/geng) measured pairs of datacenter clocks drifting apart by up to 32 µs per second, so at least one clock of such a pair had a rate error of 16 parts per million or more ($\kappa \ge 1.6 \times 10^{-5}$). [[systems/distributed-systems/foundations/clocks#Physical Clocks|Clocks]] covers drift and NTP. Independent clocks drift apart, so PC2 requires periodic resynchronization.
+
+Let $\mu$ be a lower bound on the delay of any message between processes, including external ones such as the phone call: if $a$ occurs at physical time $t$ and $a \to_{\mathscr{L}} b$ for an event $b$ in another process, then $b$ occurs after $t + \mu$. The shortest distance between two processes divided by the speed of light is always a valid $\mu$. To avoid the anomaly, an event at time $t + \mu$ must get a larger timestamp than any event at time $t$:
+
+$$
+\forall i, j, t: C_i(t + \mu) - C_j(t) > 0
+$$
+
+Assume clocks are only ever reset forward; setting one back could give a later event in the same process a smaller timestamp. PC1 then gives $C_i(t + \mu) - C_i(t) > (1 - \kappa)\mu$, and PC2 gives $C_i(t) > C_j(t) - \epsilon$. Adding these, $C_i(t + \mu) - C_j(t) > (1 - \kappa)\mu - \epsilon$, which is positive whenever
+
+$$
+\frac{\epsilon}{1 - \kappa} \le \mu
+$$
+
+The permitted clock disagreement is therefore bounded by the minimum message delay. If a message can travel between two processes in less time than their clocks may disagree, anomalous orderings are possible.
+
+### Clock synchronization algorithm
+
+Let $m$ be a message sent at time $t$ and received at time $t'$, with total delay $\nu_m = t' - t$. The receiver does not know $\nu_m$, but it knows a lower bound $\mu_m \ge 0$. The **unpredictable delay** is $\xi_m = \nu_m - \mu_m$. The clocks follow two rules.
+
+- IR1′: if $P_i$ does not receive a message at physical time $t$, then $C_i$ is differentiable at $t$ and $dC_i(t)/dt > 0$.
+- IR2′: if $P_i$ sends a message $m$ at physical time $t$, then $m$ carries the timestamp $T_m = C_i(t)$. On receiving $m$ at time $t'$, $P_j$ sets $C_j(t')$ to $\max(C_j(t' - 0), T_m + \mu_m)$, where $C_j(t' - 0)$ is the value just before the receipt.
+
+IR2′ only moves a clock forward, to at least the sender's reading plus the minimum time the message could have taken. Each clock is therefore pulled up to the fastest clock it hears from, directly or through intermediaries. The paper's theorem bounds the result. Let the processes form a strongly connected graph of diameter $d$, so any process reaches any other over at most $d$ links; let $\mu_m \le \mu$ for every message, let PC1 hold, and suppose that every $\tau$ seconds each link carries a message with unpredictable delay less than $\xi$. Then after a startup period of about $\tau d$, PC2 holds with
+
+$$
+\epsilon \approx d(2\kappa\tau + \xi),
+$$
+
+where the approximation assumes $\mu + \xi \ll \tau$; relation (11) in the paper's appendix gives an exact bound, larger by terms of order $\kappa(\mu + \xi)$. Between synchronizing messages two clocks drift up to $2\kappa\tau$ apart, and each of the $d$ hops on a path contributes that drift and one unpredictable delay. With $\kappa = 10^{-6}$, $\tau = 1$ s, $\xi = 100$ µs and $d = 2$, the bound is $\epsilon \approx 2(2 + 100)$ µs $= 204$ µs, dominated by the unpredictable delay. Anomalies are then ruled out for any causal channel whose minimum delay exceeds about 204 µs, which at the speed of light means endpoints more than about 61 km apart.
+
+In the simulation below, a fast clock pulls ahead of the mean until the others hear from it, and slower clocks jump up on each receipt. Lengthening $\tau$ widens the sawtooth in proportion. On the line the fastest clock's value reaches the far end only through intermediate processes, so the spread exceeds that of the complete graph, though it stays well below the bound, whose factor $d$ assumes the worst delay on every hop.
+
+<ClockSync />
+
+### Measured on real processes
+
+The same rules ran as four Linux processes exchanging UDP datagrams over loopback, with drift simulated by fixed clock rates within $\pm 90$ ppm ($\kappa = 10^{-4}$) and real delays from the kernel and the scheduler of a shared machine. Some messages took only 9 µs, so receivers used $\mu_m = 0$. The median delay was 107 µs, each run's 99th percentile lay between 173 and 559 µs, and single messages took up to 14 ms. Entries are the mean ± standard deviation over three 30-second runs, in µs; the bound uses each run's 99th-percentile delay $\xi_{99}$.
+
+| Graph | $\tau$ | Largest spread | $d(2\kappa\tau + \xi_{99})$ |
+| --- | --- | ---: | ---: |
+| Complete, $d = 1$ | 0.1 s | 132 ± 4 | 246 ± 57 |
+| | 0.5 s | 279 ± 26 | 466 ± 173 |
+| | 2 s | 533 ± 65 | 620 ± 3 |
+| Ring, $d = 2$ | 0.1 s | 194 ± 20 | 507 ± 97 |
+| | 0.5 s | 300 ± 34 | 670 ± 55 |
+| | 2 s | 519 ± 18 | 1,306 ± 78 |
+| Line, $d = 3$ | 0.1 s | 306 ± 48 | 653 ± 49 |
+| | 0.5 s | 492 ± 93 | 1,137 ± 216 |
+| | 2 s | 852 ± 74 | 1,950 ± 106 |
+
+The spread stayed below this bound in all 27 runs; with the largest delay as $\xi$ the bound would reach 14 ms. A late message does no harm under IR2′, because the receiver keeps the larger of its own reading and the message's, and the theorem needs only one message per link per period within $\xi$. In every run, the smallest external delay $\mu$ for which $C_i(t + \mu) > C_j(t)$ held for all $i \ne j$ and all $t$ after startup equalled the largest spread divided by $1 - \kappa$, to within 0.2 µs.
+
+> [!note]- How this was measured
+> Code and results: [ordering-events-in-distributed-systems-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/foundations/ordering-events-in-distributed-systems-experiments). Machine: a shared 4-vCPU KVM virtual machine (Intel Xeon at 2.30 GHz, 15 GB, Linux 6.18.44, Python 3.13.18), not the author's machine; runs were pinned to two cores reserved for one benchmark at a time.
+>
+> - **Processes.** `sync_run.py` starts four OS processes, each with its own UDP socket on 127.0.0.1. True time is `CLOCK_MONOTONIC_RAW`, which every process reads identically, so one-way delays are exact. Each process's clock starts at a random offset below 5 ms and runs at its own rate; rates are evenly spaced over $\pm 90$ ppm and dealt out at random. Every $\tau$ seconds, with a random phase per link, a process sends its reading to each neighbour; on receipt the neighbour applies IR2′ with $\mu_m = 0$. Every send and receipt is logged with its true time.
+> - **Sweep.** Three graphs (complete, ring, line of four) × $\tau \in \{0.1, 0.5, 2\}$ s × 3 seeds, 30 s each: 27 runs and 29,245 messages, none lost. Run `sh run_all.sh`, then `python3 analyze.py raw/*.json > summary.json` and `python3 summarize.py summary.json` ([summary.txt](https://github.com/elimelt/web/blob/main/notes/content/systems/distributed-systems/foundations/ordering-events-in-distributed-systems-experiments/summary.txt)).
+> - **Analysis.** `analyze.py` rebuilds every clock from its rate, its offset and its logged receipts; the rebuilt values matched the values the processes logged exactly. Each clock is linear between receipts, so the spread is evaluated exactly at every receipt from both sides, from $t = \tau d$ on. The anomaly threshold is found by bisection on the same piecewise-linear clocks.
+> - **Not measured.** Real oscillator drift: this machine's clock is not disciplined by NTP, and no external time reference was reachable. Loopback has no propagation delay, so every delay here is software and scheduling.
+> - **Figure.** The simulation uses $\mu = 20$ µs and uniform delays. Its test replays 24 random schedules through `reference.py`, an independent Python implementation of IR1′ and IR2′, and checks the spread against the appendix's exact bound in 1,200 random runs.
+
+## Sources
+
+- Leslie Lamport. [Time, Clocks, and the Ordering of Events in a Distributed System](https://lamport.azurewebsites.net/pubs/time-clocks.pdf). *Communications of the ACM* 21(7):558–565, 1978.
+- Yilong Geng et al. [Exploiting a Natural Network Effect for Scalable, Fine-grained Clock Synchronization](https://www.usenix.org/conference/nsdi18/presentation/geng). NSDI 2018.
+
+## Related notes
+
+- [[systems/distributed-systems/foundations/clocks|Clocks]]: vector clocks, hybrid logical clocks, NTP and TrueTime.
+- [[systems/distributed-systems/foundations/mutual-exclusion|Distributed mutual exclusion]]: Lamport's algorithm stepped through, and its successors.
+- [[systems/distributed-systems/foundations/consistent-global-state|Consistent global state]]
+- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]]
+- [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]]
