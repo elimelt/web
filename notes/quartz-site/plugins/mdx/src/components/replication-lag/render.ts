@@ -234,7 +234,7 @@ export function render(props: Props): string {
   const o = simulate(sc, OFF);
   return (
     `<figure class="rlag" data-preset="${key}">` +
-    `<form class="rlag-controls">${controls(OFF)}</form>` +
+    `<form class="rlag-controls" autocomplete="off">${controls(OFF)}</form>` +
     `<div class="rlag-plot" data-part="plot">${chart(o, 0, W, `rlag-${key}`)}</div>` +
     `<div class="rlag-textbox"><p class="rlag-text" data-part="text" aria-live="polite">${esc(o.steps[0].text)}</p>` +
     longestTexts(sc).map((t) => `<p class="rlag-text rlag-sizer" aria-hidden="true">${esc(t)}</p>`).join("") +

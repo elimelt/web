@@ -16,10 +16,12 @@ export function mount(root: HTMLElement): () => void {
   const sc = PRESETS[presetKey(figure.dataset.preset)];
   const ids = instancePrefix("rlag");
   const g: Guarantees = { ...OFF };
+  const boxes = (["ryw", "mr", "cp"] as const).map((k) => [k, input(k)] as const);
+  // A reload or Back can restore ticked boxes; start from what they show.
+  for (const [k, el] of boxes) g[k] = el.checked;
   let o: Outcome = simulate(sc, g);
   let step = 0;
   let narrow = figure.clientWidth > 0 && figure.clientWidth < NARROW_PX;
-  const boxes = (["ryw", "mr", "cp"] as const).map((k) => [k, input(k)] as const);
   const prev = button("prev");
   const next = button("next");
   const first = button("first");

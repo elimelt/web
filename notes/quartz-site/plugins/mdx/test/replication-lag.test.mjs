@@ -216,3 +216,10 @@ test("the figure renders every step of every preset at both widths without movin
     }
   }
 });
+
+test("the controls form opts out of restored form state", () => {
+  // A browser that restores ticked boxes on Back would otherwise show a
+  // guarantee on while the first simulation ran with it off.
+  const html = r.render({ preset: Object.keys(fixture)[0] ?? undefined });
+  assert.match(html, /<form class="rlag-controls" autocomplete="off">/);
+});
