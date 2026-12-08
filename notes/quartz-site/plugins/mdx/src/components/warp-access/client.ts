@@ -3,7 +3,7 @@
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import { PRESETS, presetKey, reductionStep, type Kernel, type State, type TileAccess } from "./model";
-import { barsHtml, gridHtml, readout, stepText } from "./render";
+import { barScale, barScaleText, barsHtml, gridHtml, readout, stepText } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.wa");
@@ -18,7 +18,10 @@ export function mount(root: HTMLElement): () => void {
     const grid = part("grid");
     grid.innerHTML = gridHtml(key, st);
     grid.setAttribute("aria-label", text);
-    if (PRESETS[key].barMax) part("bars").innerHTML = barsHtml(key, st);
+    if (PRESETS[key].barMax) {
+      part("bars").innerHTML = barsHtml(key, st);
+      part("bars-scale").textContent = barScaleText(barScale(key, st));
+    }
     part("readout").textContent = text;
     for (const name of sliders) {
       const input = figure.querySelector<HTMLInputElement>(`input[name="${name}"]`);

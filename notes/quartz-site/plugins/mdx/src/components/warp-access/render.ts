@@ -60,16 +60,32 @@ export function gridHtml(key: PresetKey, st: State): string {
   return [...paths].map(([cls, d]) => `<path class="${cls}" d="${d}"/>`).join("");
 }
 
+// The bars' vertical scale: max(4, tallest bar), shared by both shared-memory
+// presets so a word is the same height in each until a bar needs more room.
+export function barScale(key: PresetKey, st: State): number {
+  const floor = PRESETS[key].barMax;
+  if (!floor) return 0;
+  return Math.max(floor, ...sharedCost(request(key, st)).perBank);
+}
+
+export const barScaleText = (scale: number) =>
+  `lines at ${[1, 2, 3, 4].map((i) => (scale / 4) * i).join(", ")} words`;
+
 export function barsHtml(key: PresetKey, st: State): string {
-  const max = PRESETS[key].barMax;
+  const max = barScale(key, st);
   if (!max) return "";
   const per = sharedCost(request(key, st)).perBank;
-  return per
+  // reference lines at a quarter, half, three quarters and the top of the scale
+  const lines = [1, 2, 3, 4]
+    .map((i) => `<line class="wa-tick" x1="0" x2="${CELL * BANKS}" y1="${40 - i * 9.5}" y2="${40 - i * 9.5}" vector-effect="non-scaling-stroke"/>`)
+    .join("");
+  const bars = per
     .map((n, b) => {
-      const h = (Math.min(n, max) / max) * 38;
+      const h = (n / max) * 38;
       return n ? `<rect class="${n > 1 ? "wa-conflict" : "wa-hit"}" x="${b * CELL + 0.5}" y="${40 - h}" width="${CELL - 1}" height="${h}"/>` : "";
     })
     .join("");
+  return lines + bars;
 }
 
 export function readout(key: PresetKey, st: State): string {
@@ -150,8 +166,10 @@ export function render(props: Props = {}): string {
   const text = readout(key, st);
   const legend = LEGEND[key].map(([cls, label]) => `<span class="wa-key"><span class="wa-swatch ${cls}"></span><span>${esc(label)}</span></span>`).join("");
   const axis = p.space === "global" ? ["sector 0", "sector 1", "sector 2", "sector 3"] : ["bank 0", "bank 31"];
-  const bars = p.barMax
-    ? `<svg class="wa-bars" viewBox="0 0 ${CELL * LANES} 40" preserveAspectRatio="none" aria-hidden="true" data-part="bars">${barsHtml(key, st)}</svg>`
+  const scale = barScale(key, st);
+  const bars = scale
+    ? `<div class="wa-axis wa-bars-label" aria-hidden="true"><span>words per bank</span><span data-part="bars-scale">${barScaleText(scale)}</span></div>
+<svg class="wa-bars" viewBox="0 0 ${CELL * LANES} 40" preserveAspectRatio="none" aria-hidden="true" data-part="bars">${barsHtml(key, st)}</svg>`
     : "";
   return `<figure class="wa" data-preset="${key}">
 <div class="wa-controls">${controls(key, st)}</div>

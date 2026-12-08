@@ -108,7 +108,9 @@ export function reductionStep(kernel: Kernel, step: number): ReductionStep {
 }
 
 // The figure's three presets: which memory space, how many 128-byte rows the
-// grid shows, and the starting controls.
+// grid shows, the floor of the bank-bar scale (0: no bars), and the starting
+// controls. Both shared-memory presets scale their bars to max(barMax, tallest
+// bar), so one word is the same height in each unless a bar exceeds 4.
 export type PresetKey = "stride" | "tile" | "reduction";
 export interface State {
   stride: number;
@@ -120,7 +122,7 @@ export interface State {
 }
 export const PRESETS: Record<PresetKey, { space: "global" | "shared"; rows: number; barMax: number; state: State }> = {
   stride: { space: "global", rows: 32, barMax: 0, state: { stride: 8, offset: 0, pitch: 33, access: "col", kernel: 2, step: 1 } },
-  tile: { space: "shared", rows: 36, barMax: 32, state: { stride: 1, offset: 0, pitch: 32, access: "col", kernel: 2, step: 1 } },
+  tile: { space: "shared", rows: 36, barMax: 4, state: { stride: 1, offset: 0, pitch: 32, access: "col", kernel: 2, step: 1 } },
   reduction: { space: "shared", rows: 4, barMax: 4, state: { stride: 1, offset: 0, pitch: 33, access: "col", kernel: 2, step: 1 } },
 };
 export const STRIDE_MAX = 32;

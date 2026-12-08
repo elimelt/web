@@ -103,3 +103,27 @@ test("the default states match the paragraphs they sit beside", () => {
   assert.match(r.readout("tile", m.PRESETS.tile.state), /32 wavefronts \(a 32-way conflict\)/);
   assert.match(r.readout("reduction", m.PRESETS.reduction.state), /2 wavefronts \(a 2-way conflict\)/);
 });
+
+test("both shared-memory figures draw bank bars on the same scale", () => {
+  const height = (html) => [...html.matchAll(/<rect class="wa-(?:hit|conflict)"[^>]* height="([\d.]+)"/g)].map((x) => Number(x[1]));
+  const tile = (pitch, access) => ({ ...m.PRESETS.tile.state, pitch, access });
+  const red = (kernel, step) => ({ ...m.PRESETS.reduction.state, kernel, step });
+  // a lone word is a quarter of the bar area in both presets
+  assert.deepEqual(new Set(height(r.barsHtml("tile", tile(33, "col")))), new Set([9.5]));
+  assert.deepEqual(new Set(height(r.barsHtml("tile", tile(35, "row")))), new Set([9.5]));
+  assert.ok(height(r.barsHtml("reduction", red(1, 1))).every((h) => h === 9.5));
+  // the scale grows only for the 32-way column read, whose one bar fills it
+  for (let pitch = 32; pitch <= 36; pitch++) {
+    for (const access of ["row", "col"]) {
+      const want = pitch === 32 && access === "col" ? 32 : 4;
+      assert.equal(r.barScale("tile", tile(pitch, access)), want, `pitch ${pitch} ${access}`);
+    }
+  }
+  assert.deepEqual(height(r.barsHtml("tile", tile(32, "col"))), [38]);
+  assert.deepEqual(new Set(height(r.barsHtml("tile", tile(36, "col")))), new Set([38]));
+  for (const kernel of [1, 2, 3]) for (let step = 1; step <= 7; step++) assert.equal(r.barScale("reduction", red(kernel, step)), 4);
+  assert.equal(r.barScaleText(4), "lines at 1, 2, 3, 4 words");
+  assert.equal(r.barScaleText(32), "lines at 8, 16, 24, 32 words");
+  assert.match(r.render({ preset: "tile" }), /data-part="bars-scale">lines at 8, 16, 24, 32 words</);
+  assert.equal(r.barScale("stride", m.PRESETS.stride.state), 0);
+});
