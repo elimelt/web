@@ -105,8 +105,8 @@ export function title(r: Replay, e: Event): string {
   }
   const c = r.sc.calls[e.index];
   const who = c[0] === "server" ? "server" : isLifecycle(r) ? "client" : clientName(r, Number(c[0]));
-  const verb = e.kind === "enter" ? "called" : e.kind === "return" ? "returns" : "";
-  return `${who}: ${c[1]}()${verb ? ` ${verb}` : ""}`;
+  // a call that did not block is one event, at its return
+  return `${who}: ${c[1]}() ${e.kind === "enter" ? "called" : "returns"}`;
 }
 
 /** ", acknowledging the N bytes" when a pure ACK covers the last data segment sent the other way. */
@@ -214,8 +214,11 @@ function bars(r: Replay, g: Geo, key: string, y: number, h: number, labels: bool
   for (const iv of r.sockets.get(key) ?? []) {
     const a = g.x(iv.t0);
     const wd = Math.max(1.2, g.x(iv.t1) - a);
-    out.push(`<rect class="${stateClass(iv)}" x="${f1(a)}" y="${f1(y)}" width="${f1(wd)}" height="${h}"><title>${esc(`${iv.state}${iv.queued ? " (in accept queue)" : ""}: ${fmtT(r, iv.t0)} to ${fmtT(r, iv.t1)}`)}</title></rect>`);
-    const label = iv.state === "ESTABLISHED" && iv.queued ? "queued" : iv.state;
+    // TIME_WAIT outlasts the chart: Linux holds it for 60 s (TCP_TIMEWAIT_LEN)
+    const tw = iv.state === "TIME_WAIT" && iv.t1 >= r.sc.end;
+    const tip = `${iv.state}${iv.queued ? " (in accept queue)" : ""}: ${fmtT(r, iv.t0)} to ${tw ? "60 s later; the chart ends at " : ""}${fmtT(r, iv.t1)}`;
+    out.push(`<rect class="${stateClass(iv)}" x="${f1(a)}" y="${f1(y)}" width="${f1(wd)}" height="${h}"><title>${esc(tip)}</title></rect>`);
+    const label = iv.state === "ESTABLISHED" && iv.queued ? "queued" : tw ? "TIME_WAIT → 60 s" : iv.state;
     if (labels && wd > label.length * 6.4 + 12) {
       out.push(`<text class="skt-in" x="${f1(a + 8)}" y="${f1(y + h / 2 + 3.6)}">${label}</text>`);
     }
@@ -318,6 +321,11 @@ export function chart(state: State, w: number = W): string {
   }
   out.push(axis(r, g, y));
   const cx = f1(g.x(e.t));
+  // what has not happened yet is faded
+  // what has not happened yet is faded (from just past the cursor, so the
+  // current segment's arrow stays at full strength)
+  const fx = g.x(e.t) + 2;
+  if (fx < g.x1 + 1) out.push(`<rect class="skt-future" x="${f1(fx)}" y="0" width="${f1(g.x1 + 1 - fx)}" height="${f1(y)}"/>`);
   out.push(`<line class="skt-cursor" x1="${cx}" x2="${cx}" y1="2" y2="${f1(y)}"/>`);
   const h = y + (isLifecycle(r) ? 36 : 22);
   const aria = `Event ${state.step + 1} of ${r.events.length} at ${fmtT(r, e.t)}: ${title(r, e)}. ${readoutText(state)}`;
@@ -398,6 +406,15 @@ export function legend(state: State): string {
     sw.push(`<span class="skt-leg"><svg viewBox="0 0 14 10" aria-hidden="true"><g class="skt-drop"><line x1="3.5" x2="10.5" y1="1.5" y2="8.5"/><line x1="3.5" x2="10.5" y1="8.5" y2="1.5"/></g></svg><span>SYN dropped</span></span>`);
   } else {
     sw.push(`<span class="skt-leg"><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="skt-qarea" x="0" y="0" width="14" height="10"/></svg><span>accept-queue length</span></span>`);
+    const arrows: [string, string][] = [
+      ["skt-p-syn", "SYN / SYN-ACK"],
+      ["skt-p-data", "data"],
+      ["skt-p-ack", "ACK"],
+      ["skt-p-fin", "FIN"],
+    ];
+    for (const [cls, text] of arrows) {
+      sw.push(`<span class="skt-leg"><svg viewBox="0 0 14 10" aria-hidden="true"><g class="${cls}"><line x1="7" x2="7" y1="0.5" y2="5"/><polygon points="7,9.5 3.8,4.5 10.2,4.5"/></g></svg><span>${text}</span></span>`);
+    }
   }
   return sw.join("");
 }

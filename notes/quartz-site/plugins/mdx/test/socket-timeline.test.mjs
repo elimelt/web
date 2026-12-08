@@ -148,3 +148,27 @@ test("switching backlog keeps the cursor near the same moment", () => {
   assert.ok(s.run.events[s.step].t <= t);
   assert.ok(s.step === s.run.events.length - 1 || s.run.events[s.step + 1].t > t);
 });
+
+test("syscall titles say called or returns; later events are faded, earlier ones are not", () => {
+  for (const props of [{ preset: "lifecycle" }, ...m.BACKLOGS.map((b) => ({ preset: "overflow", backlog: b }))]) {
+    const state = r.initialState(props);
+    const last = state.run.events.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const e = state.run.events[i];
+      if (e.kind !== "pkt") assert.match(r.title(state.run, e), /\(\) (called|returns)$/);
+      state.step = i;
+      for (const w of [r.W, r.W_NARROW]) {
+        const svg = r.chart(state, w);
+        const cursor = Number(/class="skt-cursor" x1="([\d.]+)"/.exec(svg)[1]);
+        const fade = /class="skt-future" x="([\d.]+)" y="0" width="([\d.]+)"/.exec(svg);
+        if (fade) assert.ok(Number(fade[1]) > cursor && Number(fade[2]) > 0, `${props.preset} ${i} ${w}`);
+        else assert.ok(cursor > w - 20, `${props.preset} ${i} ${w}: no fade only at the right edge`);
+      }
+    }
+  }
+});
+
+test("lifecycle: the client's TIME_WAIT bar runs off the chart and says 60 s", () => {
+  const state = r.initialState({ preset: "lifecycle" });
+  for (const w of [r.W, r.W_NARROW]) assert.match(r.chart(state, w), />TIME_WAIT → 60 s</);
+});
