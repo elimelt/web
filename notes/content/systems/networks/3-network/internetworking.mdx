@@ -1,0 +1,253 @@
+---
+title: Internetworking
+aliases:
+  - networks/3-network/internetworking
+category: Networks
+tags:
+  - networks
+  - internetworking
+  - ip-addressing
+  - forwarding
+  - fragmentation
+  - cidr
+  - longest-prefix-match
+  - tries
+  - arp
+  - icmp
+  - ttl
+date: 2024-02-16
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The interconnection by IP of networks that differ in service model, addressing, and packet size, covering the IPv4 header and fragmentation, prefixes and CIDR, and forwarding by longest prefix match, with a trie lookup stepper and lookup rates of four structures on a 2014 BGP table.
+sources:
+  - title: "RFC 791: Internet Protocol"
+    url: https://datatracker.ietf.org/doc/html/rfc791
+    type: rfc
+  - title: "RFC 2474: Definition of the Differentiated Services Field"
+    url: https://datatracker.ietf.org/doc/html/rfc2474
+    type: rfc
+  - title: "RFC 3168: The Addition of Explicit Congestion Notification (ECN) to IP"
+    url: https://datatracker.ietf.org/doc/html/rfc3168
+    type: rfc
+  - title: "RFC 4632: Classless Inter-domain Routing (CIDR)"
+    url: https://datatracker.ietf.org/doc/html/rfc4632
+    type: rfc
+  - title: "RFC 1812: Requirements for IP Version 4 Routers"
+    url: https://datatracker.ietf.org/doc/html/rfc1812
+    type: rfc
+  - title: "RFC 1918: Address Allocation for Private Internets"
+    url: https://datatracker.ietf.org/doc/html/rfc1918
+    type: rfc
+  - title: "RFC 5737: IPv4 Address Blocks Reserved for Documentation"
+    url: https://datatracker.ietf.org/doc/html/rfc5737
+    type: rfc
+  - title: "RFC 1191: Path MTU Discovery"
+    url: https://datatracker.ietf.org/doc/html/rfc1191
+    type: rfc
+  - title: "Morrison (1968), PATRICIA: Practical Algorithm To Retrieve Information Coded in Alphanumeric, JACM 15(4)"
+    url: https://doi.org/10.1145/321479.321481
+    type: paper
+  - title: "Gupta, Lin and McKeown (1998), Routing lookups in hardware at memory access speeds, INFOCOM"
+    url: https://doi.org/10.1109/INFCOM.1998.662938
+    type: paper
+  - title: "Nilsson and Karlsson (1999), IP-address lookup using LC-tries, IEEE JSAC 17(6)"
+    url: https://doi.org/10.1109/49.772439
+    type: paper
+  - title: "Linux v6.18 net/ipv4/fib_trie.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/fib_trie.c
+    type: code
+  - title: "Linux v6.18 LC-trie implementation notes"
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/fib_trie.rst
+    type: docs
+  - title: "DPDK v24.11 LPM library guide"
+    url: https://github.com/DPDK/dpdk/blob/v24.11/doc/guides/prog_guide/lpm_lib.rst
+    type: docs
+  - title: "pyasn test data: IPv4 prefix tables converted from RouteViews RIBs"
+    url: https://github.com/hadiasghari/pyasn/tree/4aa80e9a169713b45a7420f926ccca828a493e70/data
+    type: dataset
+  - title: "Computer Networks: A Systems Approach"
+    url: https://book.systemsapproach.org/
+    type: textbook
+---
+
+Internetworking is the interconnection of networks built on different technologies into a single internet. Routers join the networks and forward datagrams between them using a common protocol, IP, and a common address space.
+
+IP requires of each constituent network only that it can carry a datagram between two attached nodes. In return it provides a global addressing scheme, in which blocks of addresses called prefixes determine how routers forward each datagram.
+
+## How networks may differ
+
+- **Service model** (datagrams or virtual circuits, see [[systems/networks/3-network/networking-services|networking services]]). IP assumes only best-effort datagram delivery.
+- **Addressing.** Every interface gets an IP address; [[systems/networks/3-network/ARP|ARP]] maps it to the link-layer address.
+- **Packet size.** A router fragments a datagram that exceeds the maximum transmission unit (MTU) of the next link (see [Fragmentation](#fragmentation)).
+- **Quality of service** (priorities). The DSCP header field marks a forwarding class, but IP guarantees no delivery.
+- **Security** (encryption, authentication). The base protocol provides neither; IPsec adds both as an option.
+
+### Connecting datagram and virtual circuit networks
+
+To cross a virtual circuit (VC) network, two routers can set up a VC between them and carry datagrams over it:
+
+```plaintext
++--------+   802.11   +--------+ <---- MPLS ----> +--------+  Ethernet  +--------+
+|  host  |------------| Router |                  | Router |------------|  host  |
++--------+            +--------+ <--------------> +--------+            +--------+
+ source                            VC network                           destination
+```
+
+## The IP datagram
+
+IP's service is best effort: [RFC 791](https://datatracker.ietf.org/doc/html/rfc791) specifies no acknowledgments, retransmissions or flow control, so datagrams may be lost, duplicated or reordered. A transport protocol such as TCP adds reliability end to end.
+
+### IPv4 header
+
+The format is RFC 791's, with the second byte redefined by RFC 2474 and RFC 3168.
+
+```plaintext
+0           8           16          24        31
++-----+-----+-------+---+-----------------------+
+| Ver | IHL | DSCP  |ECN|     Total Length      |
++-----+-----+-------+---+-----+-----------------+
+|    Identification     |Flags| Fragment Offset |
++-----------+-----------+-----+-----------------+
+|    TTL    | Protocol  |    Header Checksum    |
++-----------+-----------+-----------------------+
+|                Source Address                 |
++-----------------------------------------------+
+|              Destination Address              |
++-----------------------------------------------+
+|             Options (if IHL > 5)              |
++-----------------------------------------------+
+|                    Payload                    |
++-----------------------------------------------+
+```
+
+- **IHL** (Internet Header Length) gives the header length in 32-bit words, from 5 (20 bytes, no options) to 15 (60 bytes). **Total Length** counts header and payload in bytes, up to 65,535.
+- **DSCP** selects a forwarding class ([RFC 2474](https://datatracker.ietf.org/doc/html/rfc2474)), and in **ECN** a router can mark congestion instead of dropping the datagram ([RFC 3168](https://datatracker.ietf.org/doc/html/rfc3168)).
+- **TTL** is decremented by every router. At 0 the router discards the datagram and sends the source an [[systems/networks/3-network/ICMP|ICMP]] Time Exceeded message, so a datagram in a routing loop cannot circulate indefinitely.
+- **Protocol** identifies the payload, for example 6 for TCP and 17 for UDP.
+- **Header Checksum** covers the header only. Each router recomputes it, since the TTL changes at every hop.
+- **Identification**, **Flags** and **Fragment Offset** support fragmentation. Flags holds a reserved bit, then **DF** (Don't Fragment) and **MF** (More Fragments).
+
+### Fragmentation
+
+A router splits a datagram larger than the next link's MTU into fragments, each with its own header and the original Identification. The Fragment Offset gives a fragment's position in the original payload in 8-byte units, so every fragment except the last carries a multiple of 8 payload bytes. MF is 1 on every fragment except the last. Only the destination host reassembles fragments.
+
+> [!example] Fragmenting a 4000-byte datagram
+> A datagram with a 20-byte header and 3980 bytes of payload reaches a link with a 1500-byte MTU. Each fragment can carry at most 1500 − 20 = 1480 payload bytes, and 1480 is a multiple of 8, so the router produces three fragments, in order:
+>
+> 1. 1480 payload bytes, Fragment Offset 0, MF 1
+> 2. 1480 payload bytes, Fragment Offset 185, MF 1
+> 3. 1020 payload bytes, Fragment Offset 370, MF 0
+>
+> The second fragment starts at byte 185 × 8 = 1480 of the original payload and the third at byte 370 × 8 = 2960. The loss of any one fragment loses the whole datagram, because the destination cannot complete reassembly.
+
+If DF is set, a router that would have to fragment instead discards the datagram and returns an ICMP Destination Unreachable ("fragmentation needed and DF set") message. Path MTU discovery ([RFC 1191](https://datatracker.ietf.org/doc/html/rfc1191)) sets DF on every datagram and lowers the source's size estimate on each such message (see [[systems/networks/3-network/ICMP#path-mtu-discovery|path MTU discovery]]).
+
+## IP addressing
+
+- IPv4 uses 32-bit addresses written in "dotted quad" notation, four 8-bit numbers separated by dots.
+  - Ex: `192.168.1.1`
+- IPv6 uses 128-bit addresses written as eight groups of four hexadecimal digits.
+  - Ex: `2001:0db8:85a3:0000:0000:8a2e:0370:7334`
+
+### IP prefixes
+
+Addresses are allocated in blocks called prefixes. The $2^{32-L}$ addresses of an $L$-bit prefix share their first $L$ bits, and the prefix is written "addr/L": `128.13.0.0/16` is a 16-bit prefix containing $2^{32-16} = 65536$ addresses.
+
+Its first 16 bits name the network and the rest the host:
+
+```plaintext
+        Network                Host
++----------+----------+----------+----------+
+| 10000000 | 00001101 |   ....   |   ....   |
++----------+----------+----------+----------+
+```
+
+Originally the leading bits of an address fixed the size of its block ([RFC 791](https://datatracker.ietf.org/doc/html/rfc791), section 2.3):
+
+- Class A: leading bit `0`, `/8` network prefix, $2^{24}$ addresses
+- Class B: leading bits `10`, `/16` network prefix, $2^{16}$ addresses
+- Class C: leading bits `110`, `/24` network prefix, $2^{8}$ addresses
+
+The address above begins with `10`, so it was a class B network. Class boundaries are now ignored in favor of CIDR, Classless Inter-Domain Routing ([RFC 4632](https://datatracker.ietf.org/doc/html/rfc4632)), which allows prefixes of any length. An organization that needs 2000 addresses can receive a `/21` ($2^{11} = 2048$ addresses) instead of a class B block of 65,536.
+
+`10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16` are reserved for private networks and not routed on the public Internet ([RFC 1918](https://datatracker.ietf.org/doc/html/rfc1918)); `192.0.2.0/24` is one of three blocks reserved for documentation ([RFC 5737](https://datatracker.ietf.org/doc/html/rfc5737)).
+
+## IP datagram forwarding
+
+A sending host first compares the network bits of its own address and the destination's. A host at `128.13.42.7/24` sending to `128.13.42.200` finds the same first 24 bits and delivers directly over the link layer, using [[systems/networks/3-network/ARP|ARP]] to resolve the destination's MAC address. For `128.13.7.9` the network bits differ, so the host sends the datagram to its default gateway, a router, resolving the gateway's MAC address instead; the destination IP address in the header is unchanged.
+
+The router chooses the next hop from the destination address and its forwarding table:
+
+```text
+if NetworkNum of destination == NetworkNum of one of my interfaces:
+    deliver packet to destination over that interface (using ARP)
+else if NetworkNum of destination is in my forwarding table:
+    deliver packet to the NextHop router for that entry
+else:
+    deliver packet to default router
+```
+
+### Longest prefix match
+
+With CIDR, several entries can match one destination, such as a `/16` and a `/24` inside it. The router selects the longest matching prefix, which is the most specific one ([RFC 1812 §2.2.5.2](https://datatracker.ietf.org/doc/html/rfc1812#section-2.2.5.2)). The default route `0.0.0.0/0` matches every address and is chosen only when nothing longer matches:
+
+```text
+best = default route
+for each entry in the forwarding table:
+    if (destination & entry.Mask) == entry.NetworkNum:
+        if entry.Mask is longer than best.Mask:
+            best = entry
+deliver packet to best.NextHop
+```
+
+> [!example]- Longest prefix match on two entries
+> Suppose the table holds `128.13.0.0/16 -> A` and `128.13.42.0/24 -> B`. A packet for `128.13.42.7` matches both entries, and the `/24` is selected because it is more specific, so the packet goes to B. A packet for `128.13.7.9` matches only the `/16` and goes to A.
+
+With no match and no default route, the router discards the datagram and returns an [[systems/networks/3-network/ICMP|ICMP]] Destination Unreachable message.
+
+### Tries
+
+The scan above reads every table entry for every datagram. A binary **trie** indexes the table by address bits instead: a prefix of length $L$ is stored at the node reached from the root by its $L$ bits. A lookup follows the destination's bits, remembers the last node that holds a route, and stops when the path ends. The remembered route is the longest match, found after at most 33 nodes (the root and one per bit) whatever the table's size.
+
+A **path-compressed** trie ([Morrison 1968](https://doi.org/10.1145/321479.321481), PATRICIA) removes the nodes that hold no route and have one child, so $n$ prefixes need at most $2n - 1$ nodes. Each remaining node covers a run of bits, and a mismatch in that run ends the walk.
+
+<LpmTrie />
+
+### Lookups on a real table
+
+A BGP table recorded by RouteViews on 13 May 2014 holds 512,621 IPv4 prefixes ([pyasn test data](https://github.com/hadiasghari/pyasn/tree/4aa80e9a169713b45a7420f926ccca828a493e70/data)). Of these, 52.7% are `/24`s and 99.3% are `/24` or shorter; 52.2% lie inside another prefix of the table, and together they cover 62.5% of IPv4 addresses.
+
+Four C implementations were timed on one core, with destinations inside randomly chosen prefixes.
+
+| Structure | Lookups per second | Memory |
+| --- | --- | --- |
+| Linear scan | 9.3 thousand | 6.2 MB |
+| Binary trie | 3.7 million | 14.4 MB |
+| Path-compressed trie | 2.6 million | 18.8 MB |
+| DIR-24-8 | 205 million | 69.1 MB |
+
+The linear scan slows in proportion to the table: 6.9 million lookups per second on a 1,000-prefix subset, 72 thousand on 100,000. The binary trie visited about 23.5 nodes per lookup at every size; its rate fell from 15.5 to 3.7 million per second as it outgrew the caches. Path compression halved the visits on 1,000 prefixes (11.8 against 23.5) but not on the full table (22.4 against 23.6), whose dense prefixes leave few one-child chains; there its larger nodes made it the slower trie.
+
+Reading several bits per node shortens the walk. DIR-24-8 ([Gupta, Lin and McKeown 1998](https://doi.org/10.1109/INFCOM.1998.662938)) indexes a $2^{24}$-entry table with the destination's first 24 bits, which resolves any prefix up to `/24` in one memory read, and gives each `/24` holding a longer prefix a 256-entry second table. It is a two-level radix tree like a [[systems/operating-systems/memory/paging|page table]], and DPDK implements a variant ([LPM guide](https://github.com/DPDK/dpdk/blob/v24.11/doc/guides/prog_guide/lpm_lib.rst)). The full table needed 1,982 second-level tables beside the fixed 64 MiB first one. Its median 4.9 ns per lookup (4.0 to 7.5 across seeds) is below the 6.7 ns between minimum-size Ethernet frames on a 100 Gb/s link, 84 bytes on the wire each ([[systems/networks/3-network/motivation#routing-vs-forwarding|routing vs. forwarding]]).
+
+Linux stores its forwarding table in an LC-trie ([`fib_trie.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/fib_trie.c), after [Nilsson and Karlsson](https://doi.org/10.1109/49.772439)), which adds level compression to path compression: a dense subtree becomes one node that indexes $k$ bits at once ([notes](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/fib_trie.rst)). For the 2014 table it built 106,324 internal nodes, one indexing 17 bits, over 480,578 leaves (a leaf holds all prefixes with one network address) at an average depth of 2.41 and at most 6, in 63,489 kB.
+
+> [!note]- How this was measured
+> **Data.** [`get_tables.sh`](internetworking-experiments/get_tables.sh) fetches two tables that the [pyasn](https://github.com/hadiasghari/pyasn) project converted from RouteViews RIB dumps (`rib.20140513.0600` and `rib.20080501.0644`) and ships as test data, pinned to commit `4aa80e9` and checked by SHA-256. Each line is a prefix and its origin AS; only the prefixes are used. The figure's ten prefixes are every 2014 entry inside `145.128.0.0/10`, with their origin ASes.
+>
+> **Lookups.** [`lpm_bench.c`](internetworking-experiments/lpm_bench.c) builds a linear array sorted longest prefix first (the first hit is the answer), a binary trie of 12-byte nodes, a path-compressed trie of 20-byte nodes derived from it, and DIR-24-8 with 32-bit entries. Destinations are $2^{22}$ addresses, each inside a prefix chosen uniformly from the table; the linear scan uses the first 4,000 to $2^{22}$ of them, so that one pass takes under a second. All four structures are checked against each other on every destination before timing. Each structure gets one warm-up pass and five timed passes; the rates above are the median over three seeds (different subsets and destinations) of the per-seed medians. The per-seed medians on the full table ranged from 8.9 to 9.5 thousand lookups per second for the linear scan, 3.5 to 4.8 million for the binary trie, 1.9 to 2.9 million for the path-compressed trie and 134 to 251 million for DIR-24-8; the machine is shared, and the order of the four was the same for every seed. Uniformly random destinations, 37.5% of which match no prefix, gave medians of 10.2 million lookups per second for the binary trie, whose walks were shorter (14.2 nodes), and 136 million for DIR-24-8, whose reads spread over its whole first table. Per-seed results are in [`summary.json`](internetworking-experiments/summary.json).
+>
+> **Kernel.** [`kernel_fib.py`](internetworking-experiments/kernel_fib.py) adds every prefix as a blackhole route (which needs no interface) in a fresh network namespace with [pyroute2](https://pypi.org/project/pyroute2/) 0.9.7, then reads `/proc/net/fib_triestat`. Two loads of the 2014 table gave identical statistics.
+>
+> **Machine.** A shared 4-vCPU KVM guest (Intel Xeon @ 2.30 GHz, 15 GB, 8 MiB of L2 per core as reported by `lscpu`), Linux 6.18.44, gcc 13.3 with `-O2 -march=x86-64-v2`, Python 3.13. In `internetworking-experiments`: `sh get_tables.sh`, `gcc -O2 -march=x86-64-v2 -o lpm_bench lpm_bench.c`, then `taskset -c 2,3 sh run_bench.sh S` for seeds 1 to 3, `unshare -n python3 kernel_fib.py table2014.txt` as root, and `python3 summarize.py`. The figure's model is tested against [`figure_reference.py`](internetworking-experiments/figure_reference.py), an independent Python implementation.
+
+## Related notes
+
+- [[systems/networks/3-network/routing|routing]]
+- [[systems/networks/3-network/BGP|BGP]]
+- [[systems/networks/3-network/ARP|ARP]]
+- [[systems/networks/3-network/ICMP|ICMP]]
+- [[systems/networks/3-network/networking-services|networking services]]
