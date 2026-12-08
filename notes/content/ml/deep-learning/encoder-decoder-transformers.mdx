@@ -1,0 +1,291 @@
+---
+title: Encoder-Decoder Transformers
+category: Deep Learning
+tags:
+  - deep learning
+  - transformers
+  - attention
+  - self-attention
+  - cross attention
+  - seq2seq
+  - translation
+  - positional encoding
+  - numpy
+date: 2026-07-31
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The original transformer as a sequence-to-sequence model, covering the encoder and decoder stacks, cross-attention, positional encoding, training and decoding, and the comparison with decoder-only models; with an in-page model trained in NumPy to rewrite dates in seven languages as ISO 8601, whose cross-attention and causal self-attention are shown step by step and measured on held-out dates.
+sources:
+  - title: Vaswani et al. (2017), Attention Is All You Need
+    url: https://arxiv.org/abs/1706.03762
+    type: paper
+  - title: Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate
+    url: https://arxiv.org/abs/1409.0473
+    type: paper
+  - title: Xiong et al. (2020), On Layer Normalization in the Transformer Architecture
+    url: https://arxiv.org/abs/2002.04745
+    type: paper
+  - title: Raffel et al. (2020), Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer
+    url: https://arxiv.org/abs/1910.10683
+    type: paper
+  - title: Radford et al. (2022), Robust Speech Recognition via Large-Scale Weak Supervision
+    url: https://arxiv.org/abs/2212.04356
+    type: paper
+  - title: Babel, with the Unicode CLDR date formats
+    url: https://github.com/python-babel/babel
+    type: code
+  - title: einops
+    url: https://einops.rocks/
+    type: docs
+---
+
+An encoder-decoder transformer is a sequence-to-sequence model in which an encoder maps the source sequence to a sequence of hidden states and a decoder generates the target sequence autoregressively. Each decoder layer attends to the target prefix through masked self-attention and to the encoder's states through cross-attention.
+
+This is the architecture of the original transformer of [Vaswani et al. (2017)](https://arxiv.org/abs/1706.03762). Cross-attention from the decoder into the separately encoded source is the component that distinguishes it from a [[ml/deep-learning/decoder-only-transformers|decoder-only]] stack of self-attention layers.
+
+## Conditional factorization
+
+Given source tokens $x_{1:S}$ and target tokens $y_{1:T}$, the model defines
+
+$$
+p(y_{1:T} \mid x_{1:S}) = \prod_{t=1}^{T} p(y_t \mid y_{<t}, x_{1:S})
+$$
+
+The source is observed in full, so the encoder may let every source position attend to every other. The target is generated left to right, so the decoder conditions each $y_t$ on the prefix $y_{<t}$ and on the whole source. Translation, summarization and speech recognition have this structure.
+
+## Bahdanau attention
+
+[Bahdanau, Cho, and Bengio (2014)](https://arxiv.org/abs/1409.0473) argued that compressing the source into one fixed-length vector was the bottleneck of [[ml/deep-learning/recurrent-neural-networks#Encoder-decoder models and attention|recurrent encoder-decoders]]. In their model the decoder forms a context vector for each output step $i$ by attending over the encoder's per-token states (annotations) $h_j$:
+
+$$
+c_i = \sum_{j=1}^{T_x} \alpha_{ij} h_j
+$$
+
+with
+
+$$
+\alpha_{ij} = \frac{\exp(e_{ij})}{\sum_{k=1}^{T_x}\exp(e_{ik})},
+\qquad
+e_{ij} = a(s_{i-1}, h_j)
+$$
+
+where $s_{i-1}$ is the previous decoder state and $a$ is a feed-forward network (additive attention). The transformer keeps this soft alignment as cross-attention, scores it with a scaled dot product, and replaces the recurrence with attention layers.
+
+## Architecture
+
+The base model of Vaswani et al. has $N = 6$ encoder and 6 decoder layers, $d_{model} = 512$, $d_{ff} = 2048$, $h = 8$ heads of width $d_k = d_v = 64$, and dropout 0.1. The big model has $d_{model} = 1024$, $d_{ff} = 4096$, $h = 16$ and dropout 0.3 (0.1 for English-to-French). One weight matrix serves as both input embeddings and the output projection, over a shared source-target vocabulary (about 37,000 byte-pair tokens for English-German).
+
+Each encoder layer applies unmasked self-attention and then a positionwise feed-forward network. Each sublayer is wrapped in a residual connection followed by layer normalization (the post-norm placement):
+
+$$
+x \leftarrow \operatorname{LayerNorm}\left(x + \operatorname{Sublayer}(x)\right)
+$$
+
+and the feed-forward network is
+
+$$
+\operatorname{FFN}(x) = \max(0, xW_1 + b_1)W_2 + b_2
+$$
+
+Each decoder layer has three sublayers, with the same residual connection and normalization: masked self-attention over the target prefix, encoder-decoder attention (cross-attention), and a feed-forward network.
+
+```mermaid
+flowchart LR
+    subgraph enc["Encoder, x N"]
+        src["Source + positions"] --> esa["Self-attention"]
+        esa --> effn["Feed-forward"]
+    end
+    subgraph dec["Decoder, x N"]
+        tgt["Target prefix + positions"] --> dsa["Masked self-attention"]
+        dsa --> xattn["Cross-attention"]
+        xattn --> dffn["Feed-forward"]
+    end
+    effn -- "K, V" --> xattn
+    dffn --> out["Softmax over vocabulary"]
+```
+
+Apart from the shared embedding matrix, the edge from encoder to decoder is the only connection between the two stacks. Every decoder layer attends to the same tensor, the output of the last encoder layer, through its own key and value projections.
+
+## Cross-attention
+
+Cross-attention takes its queries from the decoder and its keys and values from the encoder output $H_{enc} \in \mathbb{R}^{S \times d_{model}}$:
+
+$$
+\begin{aligned}
+Q &= H_{dec}W_Q,\quad K = H_{enc}W_K,\quad V = H_{enc}W_V \\
+\operatorname{CrossAttn} &= \operatorname{softmax}\left(QK^\top / \sqrt{d_k}\right)V
+\end{aligned}
+$$
+
+The heads, scaling, softmax and output projection are those of self-attention. Row $t$ of the $T \times S$ weight matrix is a distribution over source positions, the counterpart of $\alpha_{ij}$ above. No causal mask is needed, because the whole source is observed; in a padded batch a padding mask hides the source pad positions. A layer's scores and weighted sums cost $O(TSd_{model})$, against $O(T^2 d_{model})$ for the decoder's self-attention.
+
+<CrossAttention />
+
+The model in the figure was trained from scratch to rewrite a date as Unicode CLDR writes it in seven languages ("8. Dezember 2026", "14 de julio de 1969") as ISO 8601. Each output field comes from a different span of the source, in an order that depends on the language. In the head shown first, the rows that emit the year rest on the year's digits, the month's digits on the month name and the day's digits on the day, and the weekday receives little weight. To emit the leading zero of "08" the row rests on the "8", since the zero depends only on the day having one digit.
+
+## Positional encoding
+
+Self-attention without a mask is permutation-equivariant, so position information has to be supplied explicitly. The paper adds sinusoidal encodings to the token embeddings, which it scales by $\sqrt{d_{model}}$:
+
+$$
+\operatorname{PE}(pos, 2i) = \sin\left(pos / 10000^{2i/d_{model}}\right)
+$$
+
+$$
+\operatorname{PE}(pos, 2i+1) = \cos\left(pos / 10000^{2i/d_{model}}\right)
+$$
+
+## Training and inference
+
+Training uses teacher forcing: the decoder input is the reference target shifted right by one position behind a start token, so position $t$ sees $y_{<t}$ and predicts $y_t$. The causal mask lets all $T$ positions train in one pass.
+
+At inference the encoder runs once and the decoder generates one token at a time, feeding each output back in. The cross-attention keys and values depend only on the encoder output, so each layer computes them once, and the self-attention keys and values of the prefix go in a [[ml/serving-systems/memory-management|KV cache]]. The paper decodes with [[ml/nlp/decoding-strategies|beam search]] (beam size 4, length penalty $\alpha = 0.6$), with a maximum output length of the input length plus 50.
+
+## Optimization
+
+The paper trains with Adam ($\beta_1 = 0.9$, $\beta_2 = 0.98$, $\epsilon = 10^{-9}$) and learning rate
+
+$$
+\operatorname{lrate}
+=
+d_{model}^{-0.5}
+\min\left(\text{step}^{-0.5}, \text{step} \cdot \text{warmup}^{-1.5}\right)
+$$
+
+with 4000 warmup steps. The rate rises linearly to a peak at step 4000 of $512^{-0.5} \cdot 4000^{-0.5} \approx 7.0 \times 10^{-4}$, then decays as $\text{step}^{-0.5}$. Label smoothing with $\epsilon_{ls} = 0.1$, according to the paper, raises perplexity but improves accuracy and BLEU. [Xiong et al. (2020)](https://arxiv.org/abs/2002.04745) attribute the need for warmup to the post-norm placement, under which the gradients of the parameters near the output are large at initialization, and show that the pre-norm placement, $x + \operatorname{Sublayer}(\operatorname{LayerNorm}(x))$, trains without warmup.
+
+## Reported results
+
+On WMT 2014 English-to-German the big model reached 28.4 BLEU, more than 2 BLEU above the best previously reported models, ensembles included, and on English-to-French it set a single-model state of the art of 41.8 BLEU. The base models trained for 100,000 steps (12 hours) and the big models for 300,000 steps (3.5 days) on one machine with 8 NVIDIA P100 GPUs, at a fraction of the training cost of the recurrent and convolutional models compared.
+
+## A date model trained from scratch
+
+The figure's model and two more trained with other seeds show what cross-attention learns on a task whose alignment is known. Sources are rendered by [Babel](https://github.com/python-babel/babel) 2.19.0 from 683 CLDR locale and pattern pairs that name the month, in English, German, French, Spanish, Italian, Dutch and Portuguese. Of the 73,049 dates from 1900 through 2099, 2,000 are held out of training in every format. Each model has 61,280 parameters and trained for 3,000 Adam steps of 64 pairs, about 6 CPU minutes.
+
+Greedy decoding was exactly right on 99.23%, 99.70% and 99.07% of 3,000 held-out pairs for seeds 0, 1 and 2. Full formats, which add the weekday name, account for 48 of the 60 errors. The day is wrong in 38, and in 37 of those the wrong day is made of the true day's digits and zero in the wrong order or count (31 as 13, 22 as 02); most of the rest misplace a year digit (2071 as 2021) or give 02 as the month of "dezembro".
+
+The table gives the cross-attention weight on each field's source span, located with Babel's pattern tokenizer and averaged over the decoding steps that emit the field. Uniform attention would put on each field its share of the source characters.
+
+| Field | Share of source | Best of 8 heads, seeds 0, 1, 2 |
+| --- | ---: | ---: |
+| Year | 25% | 97.6%, 93.0%, 92.4% |
+| Month | 31% | 92.5%, 87.7%, 92.5% |
+| Day | 10% | 99.9%, 98.4%, 99.5% |
+
+The day is resolved mainly in the second decoder layer: averaged over the four heads, layer 1 puts 33% to 52% of the weight on the day when emitting it and layer 2 puts 83% to 88%. In full formats the weekday name is 30% of the source characters and receives 10% to 15% of the weight of the ten ISO positions, averaged over heads.
+
+## Encoder-decoder or decoder-only
+
+A decoder-only model handles a transduction task by concatenating source and target into one causally masked sequence, as [[ml/deep-learning/decoder-only-transformers|GPT-style models]] do with a prompt. [Raffel et al. (2020)](https://arxiv.org/abs/1910.10683) compared the two for T5. An encoder-decoder with $L$ layers in each stack has about the parameters of a $2L$-layer language model but the computational cost of an $L$-layer one, since each token passes through one stack. With a denoising objective, the encoder-decoder reached 83.28 on GLUE and 26.98 BLEU on WMT English-to-German, against 74.70 and 25.09 for a decoder-only language model of equal cost and 81.82 and 26.43 for a prefix language model, a decoder-only model whose mask is bidirectional over the input; the encoder-decoder performed best on every task they measured. T5 itself is an encoder-decoder, as is the speech recognizer [Whisper](https://arxiv.org/abs/2212.04356), whose encoder reads a log-Mel spectrogram of a fixed 30-second window ([[ml/serving-systems/padded-encoder-decoder|padding in Whisper]]).
+
+## NumPy cross-attention
+
+```python
+import numpy as np
+
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def cross_attention(dec_states, enc_states, Wq, Wk, Wv, src_pad=None):
+    # dec_states: (T, d_model); enc_states: (S, d_model); src_pad: (S,) bool
+    Q = dec_states @ Wq
+    K = enc_states @ Wk
+    V = enc_states @ Wv
+    scores = Q @ K.T / np.sqrt(Q.shape[-1])          # (T, S)
+    if src_pad is not None:
+        scores = np.where(src_pad[None, :], -np.inf, scores)
+    probs = softmax(scores, axis=-1)                 # row t: weights over the source
+    return probs @ V
+```
+
+The full model, with training, evaluation and a step-by-step decoder, is [`xattn_lab.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/deep-learning/encoder-decoder-transformers-experiments/xattn_lab.py).
+
+## PyTorch decoder block with cross-attention
+
+The block below uses pre-norm, unlike the post-norm formula of the [[#Architecture|original architecture]].
+
+```python
+import torch
+import torch.nn as nn
+from einops import rearrange
+
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_model: int, n_heads: int):
+        super().__init__()
+        assert d_model % n_heads == 0
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        self.q_proj = nn.Linear(d_model, d_model, bias=False)
+        self.k_proj = nn.Linear(d_model, d_model, bias=False)
+        self.v_proj = nn.Linear(d_model, d_model, bias=False)
+        self.out = nn.Linear(d_model, d_model, bias=False)
+
+    def forward(self, q_in, k_in, v_in, causal=False):
+        Tq, Tk = q_in.shape[1], k_in.shape[1]
+        q = rearrange(self.q_proj(q_in), "b t (h d) -> b h t d", h=self.n_heads)
+        k = rearrange(self.k_proj(k_in), "b t (h d) -> b h t d", h=self.n_heads)
+        v = rearrange(self.v_proj(v_in), "b t (h d) -> b h t d", h=self.n_heads)
+
+        scores = torch.matmul(q, k.transpose(-1, -2)) / (self.head_dim ** 0.5)
+        if causal:
+            mask = torch.triu(torch.ones(Tq, Tk, device=q_in.device, dtype=torch.bool), diagonal=1)
+            scores = scores.masked_fill(mask, float("-inf"))
+        attn = scores.softmax(dim=-1)
+        out = torch.matmul(attn, v)
+        out = rearrange(out, "b h t d -> b t (h d)")
+        return self.out(out)
+
+class Seq2SeqDecoderBlock(nn.Module):
+    def __init__(self, d_model: int, n_heads: int):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(d_model)
+        self.self_attn = MultiHeadAttention(d_model, n_heads)
+        self.ln2 = nn.LayerNorm(d_model)
+        self.cross_attn = MultiHeadAttention(d_model, n_heads)
+        self.ln3 = nn.LayerNorm(d_model)
+        self.mlp = nn.Sequential(
+            nn.Linear(d_model, 4 * d_model),  # d_ff = 2048 when d_model = 512
+            nn.ReLU(),
+            nn.Linear(4 * d_model, d_model),
+        )
+
+    def forward(self, y, enc):
+        h = self.ln1(y)
+        y = y + self.self_attn(h, h, h, causal=True)
+        y = y + self.cross_attn(self.ln2(y), enc, enc, causal=False)
+        y = y + self.mlp(self.ln3(y))
+        return y
+```
+
+> [!note]- How this was measured
+> The harness is [`xattn_lab.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/deep-learning/encoder-decoder-transformers-experiments/xattn_lab.py); its docstring gives the commands. Each run's configuration, training log and evaluation are in [`runs/`](https://github.com/elimelt/web/tree/main/notes/content/ml/deep-learning/encoder-decoder-transformers-experiments/runs).
+>
+> - **Data:** Babel 2.19.0 (CLDR data) renders a date with the full, long or medium pattern of a locale of English, German, French, Spanish, Italian, Dutch or Portuguese without a script subtag, wherever the pattern contains a month name; a training pair draws a language uniformly, then one of its locale and pattern pairs, then a date. The 2,000 test dates are fixed by a seeded draw and never occur in training. Characters: 56, plus padding, start and end tokens shared by encoder and decoder.
+> - **Model:** post-norm encoder-decoder as in Vaswani et al.: 2 encoder and 2 decoder layers, $d_{model} = 32$, 4 heads, $d_{ff} = 128$, ReLU, sinusoidal positions added to $\sqrt{d_{model}}$-scaled embeddings, one embedding matrix tied to the output layer, no dropout or label smoothing.
+> - **Training:** 3,000 Adam updates ($eta_1 = 0.9$, $eta_2 = 0.98$, $\epsilon = 10^{-9}$) on batches of 64 random pairs, with the paper's learning rate times 0.4 and 200 warmup steps (peak $5.0 	imes 10^{-3}$); cross-entropy on all 11 target positions; gradients from autograd 1.9.1; seeds 0, 1 and 2, 356 to 359 CPU seconds each.
+> - **Evaluation:** 3,000 pairs drawn with a fixed seed from the test dates; greedy decoding for 11 steps; exact match of all ten characters and the end token. Field weights use the float model under teacher forcing.
+> - **Figure:** seed 1, with every matrix stored as int8 with one scale per column (71,265 bytes gzipped), computing in float64. On the first 1,000 evaluation pairs the int8 model is exact on 99.6% and the float model on 99.7%. The tests compare outputs, probabilities and every attention row with an independent incremental NumPy decoder within $10^{-6}$, and step-by-step decoding with a teacher-forced pass that applies the causal mask explicitly.
+> - **Environment:** Python 3.13.18, NumPy 2.5.5 with single-threaded OpenBLAS, 4-vCPU Intel Xeon at 2.3 GHz (KVM), Linux 6.18.44, shared with other jobs.
+
+## Related notes
+
+- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]: the decoder without the encoder, with an in-page KV-cache figure.
+- [[ml/deep-learning/recurrent-neural-networks|Recurrent Neural Networks]]: the recurrent encoder-decoder and Bahdanau attention.
+- [[ml/serving-systems/transformers|Transformer Architecture and Implementation]]
+- [[ml/nlp/decoding-strategies|Decoding Strategies]]: greedy decoding, beam search and sampling.
+- [[ml/serving-systems/padded-encoder-decoder|Accelerating Padded Encoder-Decoder Transformer Models]]: cross-attention patterns in Whisper.
+
+## Sources
+
+- [Vaswani et al. (2017), Attention Is All You Need](https://arxiv.org/abs/1706.03762)
+- [Bahdanau, Cho, and Bengio (2014), Neural Machine Translation by Jointly Learning to Align and Translate](https://arxiv.org/abs/1409.0473)
+- [Xiong et al. (2020), On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745)
+- [Raffel et al. (2020), Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer](https://arxiv.org/abs/1910.10683)
+- [Radford et al. (2022), Robust Speech Recognition via Large-Scale Weak Supervision](https://arxiv.org/abs/2212.04356)
+- [Babel](https://github.com/python-babel/babel), the source of the CLDR date formats
+- [einops documentation](https://einops.rocks/)
