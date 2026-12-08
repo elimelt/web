@@ -1,0 +1,358 @@
+---
+title: Decoder-Only Transformers
+aliases:
+  - /ml/deep-learning/decoder-only-transformer-on-wikitext-2
+  - /deep-learning/decoder-only-transformer-on-wikitext-2
+category: Deep Learning
+tags:
+  - deep learning
+  - transformers
+  - attention
+  - self-attention
+  - autoregressive models
+  - kv cache
+  - positional encoding
+  - language modeling
+  - numpy
+  - pytorch
+date: 2026-07-31
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: The decoder-only transformer from the modeling side, covering causal self-attention, the pre-norm block, positional information, KV-cache decoding and GPT-2's architecture; with an in-page trained character model that shows attention under the causal mask and cache reuse, NumPy training runs on tinyshakespeare with and without position embeddings, and decode-step timings.
+sources:
+  - title: Vaswani et al. (2017), Attention Is All You Need
+    url: https://arxiv.org/abs/1706.03762
+    type: paper
+  - title: Radford et al. (2019), Language Models are Unsupervised Multitask Learners
+    url: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
+    type: paper
+  - title: Radford et al. (2018), Improving Language Understanding by Generative Pre-Training
+    url: https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf
+    type: paper
+  - title: openai/gpt-2 repository
+    url: https://github.com/openai/gpt-2
+    type: code
+  - title: Haviv et al. (2022), Transformer Language Models without Positional Encodings Still Learn Positional Information
+    url: https://arxiv.org/abs/2203.16634
+    type: paper
+  - title: openai/gpt-2 src/model.py
+    url: https://github.com/openai/gpt-2/blob/master/src/model.py
+    type: code
+  - title: Su et al. (2021), RoFormer, Enhanced Transformer with Rotary Position Embedding
+    url: https://arxiv.org/abs/2104.09864
+    type: paper
+  - title: Karpathy, char-rnn and the tinyshakespeare corpus
+    url: https://github.com/karpathy/char-rnn
+    type: code
+  - title: einops
+    url: https://einops.rocks/
+    type: docs
+---
+
+A decoder-only transformer is an autoregressive sequence model built from a stack of residual blocks, each applying causal (masked) multi-head self-attention and a position-wise MLP, that predicts each token from the tokens before it.
+
+It is the architecture of GPT-style language models: information moves only from earlier to later positions, and every position outputs a distribution over the next token. [[ml/serving-systems/transformers|Transformer Architecture and Implementation]] treats the same model from a systems perspective.
+
+## From the Original Transformer to GPT-Style Models
+
+The [original transformer](https://arxiv.org/abs/1706.03762) is an encoder-decoder model for translation. Decoder-only models keep the decoder's masked self-attention and next-token objective, and drop the encoder together with the cross-attention sublayer that reads from it ([[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]).
+
+The model factorizes the probability of a sequence as
+
+$$
+p(x_{1:T}) = \prod_{t=1}^{T} p(x_t \mid x_{<t})
+$$
+
+Each factor is a next-token prediction.
+
+## Scaled Dot-Product Self-Attention
+
+Given hidden states $X \in \mathbb{R}^{T \times d_{model}}$ and projections $W_Q, W_K, W_V \in \mathbb{R}^{d_{model} \times d_k}$:
+
+$$
+Q = XW_Q,\quad K = XW_K,\quad V = XW_V
+$$
+
+and
+
+$$
+\operatorname{Attn}(Q, K, V)
+=
+\operatorname{softmax}\left(\frac{QK^\top}{\sqrt{d_k}} + M\right)V
+$$
+
+where $M$ is the causal mask: $M_{ts} = 0$ for $s \le t$ and $-\infty$ for $s > t$. Future positions get weight zero after the softmax, so position $t$ attends only to $1,\dots,t$.
+
+> [!warning] Causal masking is what makes teacher forcing valid
+> Without the mask, position $t$ could attend to position $t+1$ and copy the token it is trained to predict. With it, every position trains in parallel under the factorization used at generation time.
+
+The $1/\sqrt{d_k}$ scale is from Vaswani et al. If the components of $q$ and $k$ are independent with mean 0 and variance 1, then $q \cdot k$ has variance $d_k$. At $d_k = 64$ unscaled scores have standard deviation 8, which pushes the softmax toward a one-hot output whose gradients are near zero.
+
+## Multi-Head Attention
+
+Multi-head attention computes $h$ attention maps in parallel, one per head:
+
+$$
+\operatorname{MHA}(X)
+=
+\operatorname{Concat}(\text{head}_1, \dots, \text{head}_h)W_O
+$$
+
+with
+
+$$
+\text{head}_i
+=
+\operatorname{Attn}(XW_Q^{(i)}, XW_K^{(i)}, XW_V^{(i)})
+$$
+
+Each head has $d_k = d_{model}/h$. The original transformer base model has $N = 6$ layers, $d_{model} = 512$, $d_{ff} = 2048$ and $h = 8$ heads, so $d_k = 64$.
+
+## Decoder Block
+
+GPT-style blocks since GPT-2 apply layer normalization at the input of each sub-block (pre-norm):
+
+$$
+\begin{aligned}
+H_1 &= X + \operatorname{MHA}(\operatorname{LN}(X)) \\
+H_2 &= H_1 + \operatorname{MLP}(\operatorname{LN}(H_1))
+\end{aligned}
+$$
+
+The MLP has the form
+
+$$
+\operatorname{MLP}(x) = W_2 \phi(W_1x + b_1) + b_2
+$$
+
+with a hidden width of $4 d_{model}$ in the original transformer base model, GPT and GPT-2. The activation $\phi$ is ReLU in the original transformer and GELU in GPT and GPT-2.
+
+The original transformer used post-norm, $\operatorname{LN}(X + \operatorname{Sublayer}(X))$.
+
+The full model is this block, drawn boxed below, repeated $N$ times between an embedding and an unembedding:
+
+```mermaid
+flowchart TB
+    tok["Token IDs"] --> emb["Token embedding + positional information"]
+    emb --> ln1
+    subgraph block[" "]
+        ln1["LayerNorm"] --> attn["Causal self-attention"]
+        attn --> add1["Add"]
+        add1 --> ln2["LayerNorm"]
+        ln2 --> mlp["MLP, ~4x expansion"]
+        mlp --> add2["Add"]
+    end
+    emb -. "residual" .-> add1
+    add1 -. "residual" .-> add2
+    add2 --> lnf["Final LayerNorm"]
+    lnf --> head["Unembedding to vocabulary logits"]
+```
+
+The dotted edges are the residual stream's identity paths: each sublayer reads a normalized copy and adds its output back, so the gradient reaching any block includes a term that passes through no later sublayer.
+
+## Positional Information
+
+Without positional information and without a mask, self-attention is permutation-equivariant: permuting the input rows permutes the output rows, so word order is invisible. The causal mask breaks this symmetry, since position $t$ attends to exactly $t$ positions. [Haviv et al. (2022)](https://arxiv.org/abs/2203.16634) found causal language models without positional encoding (NoPos) competitive: at 125M parameters on the Pile, NoPos reached a perplexity of 22.15 against 22.04 with learned position embeddings, while a bidirectional masked language model failed without positions.
+
+The original transformer adds sinusoidal encodings to the token embeddings:
+
+$$
+\operatorname{PE}(pos, 2i) = \sin\left(pos / 10000^{2i/d_{model}}\right)
+$$
+
+$$
+\operatorname{PE}(pos, 2i+1) = \cos\left(pos / 10000^{2i/d_{model}}\right)
+$$
+
+GPT and GPT-2 add a learned embedding per position instead, which fixes the maximum context length. Rotary embeddings ([RoPE](https://arxiv.org/abs/2104.09864)), used by Llama-style models, rotate the queries and keys in every layer so that each score depends on the offset between positions ([[ml/serving-systems/transformers#Rotary positional encoding|details]]).
+
+## Training and Generation
+
+For a tokenized sequence, training maximizes
+
+$$
+\sum_{t=1}^{T} \log p(x_t \mid x_{<t})
+$$
+
+which is the same as minimizing next-token cross-entropy. Teacher forcing feeds the true prefix, so one forward pass over $T$ tokens yields all $T$ predictions.
+
+Generation samples a token from the last position's distribution, appends it and repeats. Because of the mask, appending a token changes no key, value or attention weight at an earlier position, so implementations keep each layer's keys and values in a KV cache. Prefill runs the prompt in one pass and fills the cache; each decode step processes only the previous step's choice, computing one new key and value row per layer and head. GPT-2's released code passes the cache between calls as `past` ([model.py](https://github.com/openai/gpt-2/blob/master/src/model.py)).
+
+<KvAttention />
+
+Over 256 validation windows, seven of this model's eight heads put 71% to 90% of their attention on the current and three preceding characters. Head 4 of layer 2, shown first, puts 30% there and 27% on newlines, which are about 4% of the keys.
+
+The cache holds $2 N d_{model}$ values per token: for GPT-2 small, 36 KiB in 16-bit floats and 36 MiB for a 1,024-token context. Sizing and allocating it across requests is treated in [[ml/serving-systems/memory-management|Memory Management]].
+
+## A character-level model on Shakespeare
+
+A decoder with the GPT-2 block, 2 layers, 4 heads, $d_{model} = 64$ and a 64-character context was trained in NumPy on [tinyshakespeare](https://github.com/karpathy/char-rnn), with the data split, batch size, number of Adam updates and parameter budget of the recurrent models in [[ml/deep-learning/recurrent-neural-networks#Character-level language models on Shakespeare|Recurrent Neural Networks]]. Losses are nats per character on the held-out 10%, over three seeds.
+
+| Model | Parameters | Validation loss, mean (range) |
+| --- | ---: | ---: |
+| Decoder, learned positions | 108,352 | **1.695** (1.691 to 1.698) |
+| Decoder, no positions | 104,256 | 2.098 (2.083 to 2.107) |
+| GRU, from the RNN note | 104,701 | 1.753 (1.749 to 1.757) |
+
+The recurrent models carry their state through the whole validation text; the decoder scores every character after the first 32 with 32 to 63 characters of context. Scoring non-overlapping 64-character windows, with 0 to 63 characters of context, gives 1.723 to 1.728, still below the GRU. Without the position embedding the training loss stayed higher (1.95 to 1.96 over the last 100 updates, against 1.55 to 1.56), and non-overlapping windows scored better (2.065 to 2.084), so the NoPos model predicted worse late in a window than early.
+
+## GPT-2 Architectural Details
+
+Radford et al. train four decoder-only transformers with the following sizes:
+
+| Parameters | Layers | $d_{model}$ |
+| --- | ---: | ---: |
+| 117M | 12 | 768 |
+| 345M | 24 | 1024 |
+| 762M | 36 | 1280 |
+| 1542M | 48 | 1600 |
+
+The [GPT-2 repository](https://github.com/openai/gpt-2) later states that these counts were wrong. For $d = 768$, the token embedding has $50{,}257 \times 768 \approx 38.6\text{M}$ parameters and the position embedding $0.8\text{M}$. Each block has $4d^2$ attention and $8d^2$ MLP weights, $7.1\text{M}$ with biases and layer norms, so 12 blocks hold $85.1\text{M}$. With the unembedding tied to the token embedding the total is $124.4\text{M}$, and the same count gives $354.8\text{M}$, $774.0\text{M}$ and $1557.6\text{M}$ for the larger models, the repository's 124M, 355M, 774M and 1558M.
+
+The paper lists several design changes relative to GPT:
+
+- layer normalization moved to the input of each sub-block
+- an extra layer normalization after the final self-attention block (`ln_f` in the released code, applied after the last block)
+- vocabulary expanded to **50,257**
+- context length increased from **512** to **1024**
+- residual-layer weights scaled at initialization by $1/\sqrt{N_r}$, where $N_r$ is the number of residual layers
+
+## Adoption of Decoder-Only Models for Language Modeling
+
+Self-attention connects any two positions with a constant sequential path length and parallelizes training (Vaswani et al.). GPT-2 reported that its **1.5B** parameter model achieves state-of-the-art results on **7 of 8** language-modeling datasets in a zero-shot setting while still underfitting WebText.
+
+## NumPy Self-Attention
+
+```python
+import numpy as np
+
+def causal_mask(T):
+    mask = np.full((T, T), -1e9, dtype=np.float32)
+    return np.triu(mask, k=1)
+
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def self_attention(x, Wq, Wk, Wv):
+    # x: (batch, T, d_model)
+    Q = x @ Wq
+    K = x @ Wk
+    V = x @ Wv
+    scores = Q @ np.swapaxes(K, -1, -2) / np.sqrt(Q.shape[-1])
+    scores = scores + causal_mask(x.shape[1])[None, :, :]
+    probs = softmax(scores, axis=-1)
+    return probs @ V
+```
+
+One decode step with a KV cache, for a single head, where `K_cache` and `V_cache` are preallocated `(T_max, d_k)` arrays and `t` is the number of tokens already processed:
+
+```python
+def decode_step(x_t, Wq, Wk, Wv, K_cache, V_cache, t):
+    # x_t: (d_model,), the newest token's hidden state
+    q = x_t @ Wq
+    K_cache[t] = x_t @ Wk          # the only new key ...
+    V_cache[t] = x_t @ Wv          # ... and value
+    K, V = K_cache[: t + 1], V_cache[: t + 1]
+    probs = softmax(K @ q / np.sqrt(q.shape[-1]))  # no mask: rows > t do not exist yet
+    return probs @ V
+```
+
+The full model, with a hand-written backward pass and a multi-head KV-cache decoder, is [`decoder_lab.py`](decoder-only-transformers-experiments/decoder_lab.py).
+
+## PyTorch Block with `einops`
+
+```python
+import torch
+import torch.nn as nn
+from einops import rearrange
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, d_model: int, n_heads: int):
+        super().__init__()
+        assert d_model % n_heads == 0
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
+        self.out = nn.Linear(d_model, d_model, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, T, D = x.shape
+        qkv = self.qkv(x)
+        q, k, v = qkv.chunk(3, dim=-1)
+
+        q = rearrange(q, "b t (h d) -> b h t d", h=self.n_heads)
+        k = rearrange(k, "b t (h d) -> b h t d", h=self.n_heads)
+        v = rearrange(v, "b t (h d) -> b h t d", h=self.n_heads)
+
+        scores = torch.matmul(q, k.transpose(-1, -2)) / (self.head_dim ** 0.5)
+        mask = torch.triu(torch.ones(T, T, device=x.device, dtype=torch.bool), diagonal=1)
+        scores = scores.masked_fill(mask, float("-inf"))
+        attn = scores.softmax(dim=-1)
+        y = torch.matmul(attn, v)
+        y = rearrange(y, "b h t d -> b t (h d)")
+        return self.out(y)
+
+class DecoderBlock(nn.Module):
+    def __init__(self, d_model: int, n_heads: int, mlp_mult: int = 4):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(d_model)
+        self.attn = CausalSelfAttention(d_model, n_heads)
+        self.ln2 = nn.LayerNorm(d_model)
+        self.mlp = nn.Sequential(
+            nn.Linear(d_model, mlp_mult * d_model),
+            nn.GELU(),
+            nn.Linear(mlp_mult * d_model, d_model),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.attn(self.ln1(x))
+        x = x + self.mlp(self.ln2(x))
+        return x
+```
+
+An older PyTorch notebook trains a small decoder on 300,000 characters of WikiText-2 for 400 steps and plots one attention map.
+
+[Run the decoder-only Transformer experiment](/ml/deep-learning/decoder-only-transformer-on-wikitext-2.ipynb)
+
+## Complexity
+
+For sequence length $T$ and width $d$, one layer spends $O(T^2 d)$ on attention scores and value sums and $O(Td^2)$ on projections and the MLP. For a token attending over $T$ positions that is about $4Td$ against $24d^2$ FLOPs, a ratio of $T/6d$, which is 0.22 for GPT-2 small at $T = 1024$. A direct implementation also stores a $T \times T$ score matrix per head.
+
+Without a cache, generating a token at context length $t$ repeats the whole $O(t\,d^2 + t^2 d)$ forward pass over the prefix; with it, a decode step costs $O(d^2 + t\,d)$ per layer plus the unembedding. In a NumPy model of GPT-2 small's shape on one core, over two runs, the median cached decode step took 33 to 51 ms at every context from 16 to 1,024 tokens. Recomputing the prefix took 97 to 105 ms at 16 tokens, 489 to 520 ms at 256 and 3.1 s at 1,024, 63 to 78 times the cached step. The cached step's 124 million multiply-adds in weight matrices exceed the $2 \times 12 \times 1024 \times 768 \approx 19$ million of attention even at $t = 1024$.
+
+> [!note]- How this was measured
+> The harness is [`decoder_lab.py`](decoder-only-transformers-experiments/decoder_lab.py); its docstring gives the commands, [`summarize.py`](decoder-only-transformers-experiments/summarize.py) produces [`summary.json`](decoder-only-transformers-experiments/summary.json), and the per-run records are in [`runs/`](decoder-only-transformers-experiments/runs/learned-s0.json).
+>
+> - **Data:** `data/tinyshakespeare/input.txt` from [karpathy/char-rnn](https://github.com/karpathy/char-rnn) (1,115,394 characters, 65 symbols); the first 1,003,854 characters for training and the last 111,540 for validation, as in the RNN note.
+> - **Model:** GPT-2's block at $d_{model} = 64$, 4 heads, 2 layers, 64 positions: pre-norm, tanh-approximated GELU, learned position embedding (initialized with standard deviation 0.01), unembedding tied to the token embedding, weights from $\mathcal{N}(0, 0.02^2)$ with residual projections scaled by $1/\sqrt{2N}$. The NoPos variant omits the position embedding.
+> - **Training:** 3,000 Adam updates ($\beta = 0.9, 0.999$) on batches of 32 random 64-character windows, learning rate $2 \times 10^{-3}$ with a 100-step linear warmup and cosine decay to 0, global gradient-norm clipping at 5 (never reached); seeds 0, 1, 2. Each run took 179 to 188 CPU seconds; the largest gradient norm in any run was 3.8.
+> - **Evaluation:** windows of 64 characters advanced by 32; the first window scores every position and later ones their last 32.
+> - **Checks:** the backward pass agrees with central finite differences in float64 to a relative error of $1.7 \times 10^{-7}$ or less. The cached decoder reproduces the full masked forward pass to $2.3 \times 10^{-14}$ in the logits of the trained model.
+> - **Figure:** the browser runs the model of seed 0 with every weight matrix stored as int8 with one scale per column, which raised its validation loss from 1.6908 to 1.6920, computing in float64; its tests compare continuations, attention rows and probabilities with the NumPy reference within $10^{-6}$, and the cached decoder with a full forward pass that applies the mask explicitly.
+> - **Timing:** 12 layers, 12 heads, $d_{model} = 768$, vocabulary 50,257, random float32 weights, one OpenBLAS thread on a core reserved for timing. At context $t$, the cached step follows a prefill of $t - 1$ tokens and produces one token's logits; the full pass runs all $t$ positions and produces the last position's logits. Median of 5 repetitions, in two runs of the benchmark; the spread is in `kvbench.json` and `kvbench-2.json`.
+> - **Environment:** Python 3.13.18, NumPy 2.5.5 with single-threaded OpenBLAS 0.3.34, 4-vCPU Intel Xeon at 2.3 GHz (KVM), Linux 6.18.44, shared with other jobs.
+
+## Related Notes
+
+- [[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]
+- [[ml/deep-learning/recurrent-neural-networks|Recurrent Neural Networks]]: the recurrent models trained on the same text.
+- [[ml/serving-systems/transformers|Transformer Architecture and Implementation]]
+- [[ml/serving-systems/memory-management|Memory Management]]: KV-cache sizing and paged allocation.
+- [[ml/nlp/decoding-strategies|Decoding Strategies]]: greedy decoding, beam search and sampling.
+- [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]
+
+## Sources
+
+- [Vaswani et al. (2017), Attention Is All You Need](https://arxiv.org/abs/1706.03762)
+- [Radford et al. (2019), Language Models are Unsupervised Multitask Learners](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf)
+- [Radford et al. (2018), Improving Language Understanding by Generative Pre-Training](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf)
+- [openai/gpt-2 repository](https://github.com/openai/gpt-2), including [`src/model.py`](https://github.com/openai/gpt-2/blob/master/src/model.py)
+- [Haviv et al. (2022), Transformer Language Models without Positional Encodings Still Learn Positional Information](https://arxiv.org/abs/2203.16634)
+- [Su et al. (2021), RoFormer: Enhanced Transformer with Rotary Position Embedding](https://arxiv.org/abs/2104.09864)
+- [Karpathy, char-rnn](https://github.com/karpathy/char-rnn), the source of the tinyshakespeare corpus
+- [einops documentation](https://einops.rocks/)
