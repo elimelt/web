@@ -173,6 +173,35 @@ for (const design of m.DESIGNS) {
   });
 }
 
+for (const design of m.DESIGNS) {
+  for (const [where, sizes] of Object.entries(SIZES)) {
+    test(`${design}: each 0/1 exit label sits by its own diamond, clear of other boxes (${where})`, () => {
+      const spec = m.SPECS[design];
+      const svg = r.chart(spec, m.trace(design, 12, 18)[0]);
+      const pairs = [...svg.matchAll(/<polyline points="([^"]+)"\/>(?:(?!<\/g>).)*<\/g>(<text class="asm-exit"[^>]*>[01]<\/text>)/g)];
+      assert.equal(pairs.length, spec.edges.filter((e) => e.exit !== undefined).length);
+      for (const [, points, label] of pairs) {
+        const p = points.split(" ").map((q) => q.split(",").map(Number));
+        const e = spec.edges.find((d) => d.pts.map((q) => q.join(",")).join(" ") === points);
+        const from = spec.nodes.find((n) => n.id === e.from);
+        const [w, h] = m.SIZE[from.kind];
+        // The exit's first segment leads away from the diamond, not back across it.
+        const [dx, dy] = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
+        if (p[0][0] === from.x - w / 2) assert.ok(dx < 0, `${e.from}->${e.to} leaves to the left`);
+        else if (p[0][0] === from.x + w / 2) assert.ok(dx > 0, `${e.from}->${e.to} leaves to the right`);
+        else assert.ok(dy > 0 && p[0][1] === from.y + h / 2, `${e.from}->${e.to} leaves downward`);
+        const [b] = texts(label, sizes);
+        for (const n of spec.nodes) {
+          if (n.id === e.from || n.id === e.to) continue;
+          const [nw, nh] = m.SIZE[n.kind];
+          const gap = Math.max(n.x - nw / 2 - b.x2, b.x1 - (n.x + nw / 2), n.y - nh / 2 - b.y2, b.y1 - (n.y + nh / 2));
+          assert.ok(gap >= 8, `${e.from} exit ${e.exit} label is ${gap.toFixed(1)} from ${n.id}`);
+        }
+      }
+    });
+  }
+}
+
 test("render: build-time markup is a finished figure with disabled controls", () => {
   for (const design of m.DESIGNS) {
     const html = r.render({ design, x: 12, y: 18 });
@@ -195,7 +224,7 @@ test("explanations: one per cycle, with the final result", () => {
         assert.ok(s.length > 20 && s.length < 260, s);
         assert.doesNotMatch(s, /undefined|NaN/);
       });
-      assert.match(r.explain(spec, t, t.length - 1, x, y), new RegExp(`a = ${gcd(x, y)}, which is gcd\\(${x}, ${y}\\)`));
+      assert.match(r.explain(spec, t, t.length - 1, x, y), new RegExp(`a\\s=\\s${gcd(x, y)}, which is gcd\\(${x}, ${y}\\)`));
     }
   }
 });

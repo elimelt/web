@@ -136,14 +136,16 @@ const BINARY: Spec = (() => {
   const nodes: Node[] = [
     ...top("load"),
     { id: "aodd", kind: "dec", x: X, y: 256, label: "a_odd" },
-    { id: "boddL", kind: "dec", x: 90, y: 304, label: "b_odd" },
-    { id: "boddR", kind: "dec", x: 244, y: 304, label: "b_odd" },
-    { id: "half_ab", kind: "out", x: 50, y: 354, label: "half_ab" },
-    { id: "half_a", kind: "out", x: 128, y: 354, label: "half_a" },
-    { id: "half_b", kind: "out", x: 206, y: 354, label: "half_b" },
-    { id: "gt", kind: "dec", x: 282, y: 354, label: "a_gt_b" },
-    { id: "sub_a", kind: "out", x: 246, y: 402, label: "sub_a" },
-    { id: "sub_b", kind: "out", x: 308, y: 402, label: "sub_b" },
+    { id: "boddL", kind: "dec", x: 86, y: 304, label: "b_odd" },
+    { id: "boddR", kind: "dec", x: 246, y: 304, label: "b_odd" },
+    { id: "half_ab", kind: "out", x: 46, y: 354, label: "half_ab" },
+    { id: "half_a", kind: "out", x: 124, y: 354, label: "half_a" },
+    { id: "half_b", kind: "out", x: 202, y: 354, label: "half_b" },
+    // a_gt_b sits well clear of half_b so that its exit labels read as its own,
+    // and its children lie outside its corners.
+    { id: "gt", kind: "dec", x: 292, y: 354, label: "a_gt_b" },
+    { id: "sub_a", kind: "out", x: 244, y: 402, label: "sub_a" },
+    { id: "sub_b", kind: "out", x: 340, y: 402, label: "sub_b" },
     { id: "shift", kind: "state", x: X, y: 470, label: "S_shift" },
     { id: "kz", kind: "dec", x: X, y: 518, label: "k_zero" },
     { id: "dbl", kind: "out", x: 262, y: 518, label: "dbl" },
@@ -151,7 +153,7 @@ const BINARY: Spec = (() => {
   ];
   const c = chart(nodes, (n) => [
     ...topEdges(n),
-    { from: "eq", to: "shift", exit: 1, pts: [R(n.eq), [342, n.eq.y], [342, n.shift.y], R(n.shift)] },
+    { from: "eq", to: "shift", exit: 1, pts: [R(n.eq), [378, n.eq.y], [378, n.shift.y], R(n.shift)] },
     { from: "eq", to: "aodd", exit: 0, pts: [B(n.eq), T(n.aodd)] },
     { from: "aodd", to: "boddL", exit: 0, pts: [L(n.aodd), [n.boddL.x, n.aodd.y], T(n.boddL)] },
     { from: "aodd", to: "boddR", exit: 1, pts: [R(n.aodd), [n.boddR.x, n.aodd.y], T(n.boddR)] },
@@ -189,7 +191,7 @@ const BINARY: Spec = (() => {
       k_zero: +(r.k === 0),
     }),
     ...c,
-    width: 350,
+    width: 384,
     height: 580,
   };
 })();

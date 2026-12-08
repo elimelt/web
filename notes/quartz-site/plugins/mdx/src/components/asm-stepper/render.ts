@@ -121,25 +121,29 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+// Non-breaking spaces keep each "name = value" pair on one line.
+const NB = "\u00a0";
+const eq = (name: string, v: number | string) => `${name}${NB}=${NB}${v}`;
+
 export function explain(spec: Spec, t: Cycle[], i: number, x: number, y: number): string {
   const c = t[i];
   const last = t.length - 1;
-  if (i === last) return `Back in S_idle with ready = 1 after ${last} cycles: a = ${c.regs!.a}, which is gcd(${x}, ${y}).`;
+  if (i === last) return `Back in S_idle with ${eq("ready", 1)} after ${last} cycles: ${eq("a", c.regs!.a)}, which is gcd(${x}, ${y}).`;
   const decisions = c.path
     .filter((s) => s.value !== undefined)
-    .map((s) => `${spec.nodes.find((n) => n.id === s.node)!.label} = ${s.value}`);
-  const read = c.regs ? ` (read from ${spec.regs.map((r) => `${r} = ${c.regs![r]}`).join(", ")})` : "";
+    .map((s) => eq(spec.nodes.find((n) => n.id === s.node)!.label, s.value!));
+  const read = c.regs ? ` (read from ${spec.regs.map((r) => eq(r, c.regs![r])).join(", ")})` : "";
   const ctl = c.asserted.filter((s) => s !== "ready");
   const changed = spec.regs.filter((r) => (c.regs ? c.regs[r] !== c.next[r] : ctl.includes("load")));
   const effect = ctl.length
-    ? `${list(ctl)} ${ctl.length > 1 ? "are" : "is"} asserted${changed.length ? `, so ${list(changed.map((r) => `${r} becomes ${c.next[r]}`))} at the clock edge` : ", which leaves every register unchanged"}`
+    ? `${list(ctl)} ${ctl.length > 1 ? "are" : "is"} asserted${changed.length ? `, so ${list(changed.map((r) => `${r}${NB}becomes${NB}${c.next[r]}`))} at the clock edge` : ", which leaves every register unchanged"}`
     : "No control signal is asserted and no register changes";
   return `${list(decisions)}${read}. ${effect}; the next state is ${c.nextState}.`;
 }
 
 const CAPTIONS: Record<string, string> = {
   subtractive:
-    "Simulation of the subtractive GCD circuit, cycle by cycle, for 8-bit inputs. Left: the ASM chart, with the current state box, the decisions taken and the asserted conditional output highlighted; a dashed box stands for the state of that name drawn elsewhere on the chart. Right: the register values during the cycle and after the clock edge that ends it.",
+    "Simulation of the subtractive GCD circuit, cycle by cycle, for 8-bit inputs. The ASM chart highlights the current state box, the decisions taken and the asserted conditional output; a dashed box stands for the state of that name drawn elsewhere on the chart. The panel beside or below the chart gives the register values during the cycle and after the clock edge that ends it.",
   binary:
     "Simulation of the binary GCD circuit, drawn the same way. ≫ and ≪ are shifts by one bit; k counts the common factors of two removed in S_calc and restored in S_shift.",
 };
