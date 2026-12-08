@@ -2,7 +2,7 @@
 //
 // The tree (inode numbers, link counts, modes, symlink targets and the mount
 // on /mnt) comes from build_tree.py beside the note, which also asked the
-// kernel to resolve the preset paths and 1,400 random ones, as root and as
+// kernel to resolve ten named paths and 1,395 random ones, as root and as
 // uid 65534, inside a chroot of the tree. walk() follows the order of
 // link_path_walk() in fs/namei.c: before each component, search (execute)
 // permission on the current directory; "." stays; ".." stops at the process
@@ -92,7 +92,7 @@ export interface Step {
   at: Node;
   /** The node the step looked up or followed, when it differs from at. */
   hit?: Node;
-  /** Remaining components after the step, joined with "/". */
+  /** Remaining components after the step, joined with "/", with the original trailing slash if any. */
   rest: string;
   links: number;
   error?: Errno;
@@ -127,11 +127,14 @@ export function walk(tree: Tree, path: string, user: User): Walk {
   }
   const mustDir = path.endsWith("/");
   let queue = split(path);
-  steps.push({ kind: "start", at: cur, rest: queue.join("/"), links });
+  // The remaining path keeps the trailing slash: it belongs to the original
+  // last component, which stays at the end of the queue.
+  const restOf = (q: string[]) => q.join("/") + (mustDir && q.length > 0 ? "/" : "");
+  steps.push({ kind: "start", at: cur, rest: restOf(queue), links });
   // A failed permission check or lookup leaves its component unresolved, so it stays in the remaining path.
   const fail = (s: Omit<Step, "error" | "rest" | "links">, e: Errno): Walk => {
     const rest = s.kind === "link" ? queue : [s.comp!, ...queue];
-    steps.push({ ...s, rest: rest.join("/"), links, error: e });
+    steps.push({ ...s, rest: restOf(rest), links, error: e });
     return done({ error: e });
   };
   while (queue.length > 0) {
@@ -139,7 +142,7 @@ export function walk(tree: Tree, path: string, user: User): Walk {
     const last = queue.length === 0;
     if (!maySearch(cur, user)) return fail({ kind: "perm", comp, at: cur }, "EACCES");
     if (comp === ".") {
-      steps.push({ kind: "dot", comp, at: cur, rest: queue.join("/"), links });
+      steps.push({ kind: "dot", comp, at: cur, rest: restOf(queue), links });
     } else if (comp === "..") {
       let via: Node | undefined;
       if (cur !== tree.root) {
@@ -149,27 +152,27 @@ export function walk(tree: Tree, path: string, user: User): Walk {
         }
         cur = cur.parent ?? cur;
       }
-      steps.push({ kind: "dotdot", comp, at: cur, via, rest: queue.join("/"), links });
+      steps.push({ kind: "dotdot", comp, at: cur, via, rest: restOf(queue), links });
     } else {
       const child = cur.children.get(comp);
       if (!child) return fail({ kind: "lookup", comp, at: cur }, "ENOENT");
       if (child.mounted) {
-        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: queue.join("/"), links });
-        steps.push({ kind: "mount", comp, at: child.mounted, hit: child.mounted, rest: queue.join("/"), links });
+        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: restOf(queue), links });
+        steps.push({ kind: "mount", comp, at: child.mounted, hit: child.mounted, rest: restOf(queue), links });
         cur = child.mounted;
       } else if (child.kind === "l") {
-        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: queue.join("/"), links });
+        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: restOf(queue), links });
         if (links >= MAXSYMLINKS) return fail({ kind: "link", comp, at: cur, hit: child }, "ELOOP");
         links += 1;
         const t = child.target ?? "";
         if (t.length === 0) return fail({ kind: "link", comp, at: cur, hit: child }, "ENOENT");
         queue = split(t).concat(queue);
         if (t.startsWith("/")) cur = tree.root;
-        steps.push({ kind: "link", comp, at: cur, hit: child, rest: queue.join("/"), links });
+        steps.push({ kind: "link", comp, at: cur, hit: child, rest: restOf(queue), links });
         continue;
       } else {
         cur = child;
-        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: queue.join("/"), links });
+        steps.push({ kind: "lookup", comp, at: cur, hit: child, rest: restOf(queue), links });
       }
     }
     if (!last && !isDir(cur)) {

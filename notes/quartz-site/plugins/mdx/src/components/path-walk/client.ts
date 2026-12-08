@@ -1,5 +1,6 @@
 // Browser side of the pathname-resolution stepper: pick an example or type a
-// path, switch between root and uid 65534, and step through the walk.
+// path (the walk restarts as it is typed), switch between root and uid
+// 65534, and step through the walk.
 
 import { enableControls, lookup } from "../../shared/dom";
 import { buildTree, presetKey, PRESETS, walk, type User } from "./model";
@@ -84,20 +85,15 @@ export function mount(root: HTMLElement): () => void {
     select.value = PRESETS.find((x) => x.path === path)?.key ?? "typed";
     restart();
   };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Enter") onPath();
-  };
 
   figure.addEventListener("click", onClick);
   select.addEventListener("change", onSelect);
-  pathIn.addEventListener("change", onPath);
-  pathIn.addEventListener("keydown", onKey);
+  pathIn.addEventListener("input", onPath);
   enableControls(figure);
   draw();
   return () => {
     figure.removeEventListener("click", onClick);
     select.removeEventListener("change", onSelect);
-    pathIn.removeEventListener("change", onPath);
-    pathIn.removeEventListener("keydown", onKey);
+    pathIn.removeEventListener("input", onPath);
   };
 }

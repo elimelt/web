@@ -2,7 +2,7 @@
 // walk at step 0 with the controls disabled; the client redraws the same parts
 // from these functions as the reader steps, switches user or types a path.
 
-import { esc, num } from "../../shared/format";
+import { esc } from "../../shared/format";
 import { buildTree, kernelResult, modeString, presetKey, PRESETS, walk, MAXSYMLINKS, type Node, type Step, type Tree, type User, type Walk } from "./model";
 
 export interface Props {
@@ -98,7 +98,7 @@ export function narration(tree: Tree, w: Walk, step: number): string {
     case "mount":
       return `Cross the mount: the walk continues at the root of fs B, inode ${ino(s.at)}, and its entries come from that file system.`;
     case "link": {
-      if (s.error === "ELOOP") return `Following it would be link ${s.links + 1} in this lookup. The limit is ${MAXSYMLINKS}, so the call fails with ELOOP.`;
+      if (s.error === "ELOOP") return `Following ${q(s.comp!)} would be link ${s.links + 1} in this lookup. The limit is ${MAXSYMLINKS}, so the call fails with ELOOP.`;
       if (s.error) return `The link is empty: ENOENT.`;
       const t = s.hit!.target!;
       return t.startsWith("/")
@@ -117,7 +117,7 @@ export function verdict(w: Walk, step: number): { text: string; tone: string } {
   const mine = "node" in w.result ? `${w.result.node.path}, inode ${w.result.node.ino}` : w.result.error;
   if (k === undefined) {
     return {
-      text: last ? `Walk ends: ${mine}. No kernel answer was recorded for this path.` : `No kernel answer was recorded for this path; the model matched all ${num(RECORDED, 0)} recorded ones.`,
+      text: last ? `Walk ends: ${mine}. No kernel answer was recorded for this path.` : `No kernel answer was recorded for this path; the model matched all ${RECORDED.toLocaleString("en-US")} recorded ones.`,
       tone: "",
     };
   }
@@ -150,6 +150,38 @@ export function userButtons(user: User): string {
     .join("");
 }
 
+/**
+ * The longest texts the narration and verdict lines show over every example,
+ * both users and every step, plus the verdicts for a typed path. Each is laid
+ * out invisibly in the same grid cell as the live line, so the line takes the
+ * height of the longest one at whatever width the page has.
+ */
+export function sizers(tree: Tree): { say: string[]; verdict: string[] } {
+  const say = new Set<string>();
+  const ver = new Set<string>();
+  for (const p of PRESETS) {
+    for (const u of ["root", "nobody"] as User[]) {
+      const w = walk(tree, p.path, u);
+      for (let i = 0; i < w.steps.length; i++) {
+        say.add(narration(tree, w, i));
+        ver.add(verdict(w, i).text);
+      }
+    }
+  }
+  // A typed path the kernel was not asked about, ending at the longest name in the tree.
+  const far = buildRows(tree)
+    .map(([n]) => n)
+    .filter((n) => n.kind !== "l")
+    .reduce((a, b) => (b.path.length > a.path.length ? b : a));
+  const typed = walk(tree, `/.${far.path}`, "root");
+  ver.add(verdict(typed, 0).text);
+  ver.add(verdict(typed, typed.steps.length - 1).text);
+  const top = (xs: Set<string>, n: number) => [...xs].sort((a, b) => b.length - a.length).slice(0, n);
+  return { say: top(say, 3), verdict: top(ver, 3) };
+}
+
+const sizerSpans = (xs: string[]) => xs.map((t) => `<span class="pwk-sizer" aria-hidden="true">${esc(t)}</span>`).join("");
+
 export function render(props: Props = {}): string {
   const key = presetKey(props.preset);
   const p = PRESETS.find((x) => x.key === key)!;
@@ -157,6 +189,7 @@ export function render(props: Props = {}): string {
   const w = walk(tree, p.path, p.user);
   const st = status(w, 0);
   const v = verdict(w, 0);
+  const size = sizers(tree);
   const options = PRESETS.map((x) => `<option value="${x.key}"${x.key === key ? " selected" : ""}>${esc(x.label)}</option>`).join("") + `<option value="typed" hidden>Typed path</option>`;
   return `<figure class="pwk" data-preset="${key}" aria-label="Pathname resolution stepper">
 <div class="pwk-controls">
@@ -174,9 +207,9 @@ export function render(props: Props = {}): string {
 <div><dt>Links followed</dt><dd data-part="links">${esc(st.links)}</dd></div>
 <div class="pwk-rest"><dt>Remaining</dt><dd data-part="rest"><code>${esc(st.rest)}</code></dd></div>
 </dl>
-<p class="pwk-say" data-part="say">${esc(narration(tree, w, 0))}</p>
+<p class="pwk-say pwk-stack"><span data-part="say">${esc(narration(tree, w, 0))}</span>${sizerSpans(size.say)}</p>
 <ul class="pwk-tree" data-part="tree" aria-label="Directory tree">${treeRows(tree, w, 0)}</ul>
-<p class="pwk-verdict" data-part="verdict" data-tone="${v.tone}">${esc(v.text)}</p>
+<p class="pwk-verdict pwk-stack"><span data-part="verdict" data-tone="${v.tone}">${esc(v.text)}</span>${sizerSpans(size.verdict)}</p>
 <ul class="pwk-legend" aria-hidden="true"><li><i class="pwk-sw pwk-sw-cur"></i>current position</li><li><i class="pwk-sw pwk-sw-hit"></i>entry looked up</li><li><i class="pwk-sw pwk-sw-err"></i>where it fails</li><li><b class="pwk-lg-seen">name</b>visited</li><li><span class="pwk-lg-b">name</span>on fs B</li></ul>
 <figcaption>${esc(caption())}</figcaption>
 </figure>`;

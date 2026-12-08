@@ -60,6 +60,30 @@ test("the presets show what their labels say", () => {
   }
 });
 
+test("the remaining path keeps a trailing slash, and the ELOOP step names its link", () => {
+  const w = m.walk(tree, "/a/b/f.txt/", "root");
+  assert.deepEqual(w.steps.map((s) => s.rest), ["a/b/f.txt/", "b/f.txt/", "f.txt/", ""]);
+  const loop = m.walk(tree, "/loop1", "root");
+  const last = loop.steps.length - 1;
+  assert.match(r.narration(tree, loop, last), /^Following “loop\d+” would be link 41 /);
+});
+
+test("the narration and verdict lines reserve the longest texts they can show", () => {
+  const size = r.sizers(tree);
+  for (const p of m.PRESETS) {
+    for (const u of ["root", "nobody"]) {
+      const w = m.walk(tree, p.path, u);
+      for (let i = 0; i < w.steps.length; i++) {
+        assert.ok(r.narration(tree, w, i).length <= size.say[0].length);
+        assert.ok(r.verdict(w, i).text.length <= size.verdict[0].length);
+      }
+    }
+  }
+  assert.match(size.verdict.join(" "), /No kernel answer was recorded/);
+  const html = r.render({ preset: "loop" });
+  assert.equal((html.match(/class="pwk-sizer" aria-hidden="true"/g) || []).length, size.say.length + size.verdict.length);
+});
+
 test("the symlink limit matches the kernel's measured limit", () => {
   const measured = readFileSync(new URL("../../../../content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/symlink_limit.txt", import.meta.url), "utf8");
   assert.match(measured, /chains up to 40 links open; 41 links -> ELOOP/);
