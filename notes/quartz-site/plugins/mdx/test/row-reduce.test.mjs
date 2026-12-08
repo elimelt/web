@@ -157,11 +157,27 @@ test("render: disabled controls, every preset, bounded text", () => {
 test("the result line names the final state", () => {
   const v = r.makeView(m.PRESETS.free.rows, "first", "exact");
   const last = v.run.steps.length - 1;
-  assert.equal(r.result(v.run, last, v.exact), "Infinitely many solutions: x = (4, 0, 1) + s(−2, 1, 0), with x₂ = s free.");
+  assert.equal(r.result(v.run, last, v.exact), "Infinitely many solutions: x = (4, 0, 1) + t(−2, 1, 0), with x₂ = t free.");
   const s = r.makeView(m.PRESETS["small-pivot"].rows, "first", "sig3");
   const t = r.result(s.run, s.run.steps.length - 1, s.exact);
   assert.equal(t, "Unique solution in 3-digit arithmetic: x = (0, 2, 0). Exact arithmetic: x = (1.001, 0.9993, 0.9997).");
   assert.equal(r.resultTone(s.run, s.run.steps.length - 1, s.exact), "bad");
   const p = r.makeView(m.PRESETS["small-pivot"].rows, "partial", "sig3");
   assert.equal(r.resultTone(p.run, p.run.steps.length - 1, p.exact), "good");
+});
+
+test("rejected entries get a message that fits the result line", () => {
+  for (const t of ["abc", "-1234567", "1.2345", "1/0", "1000/3"]) assert.equal(m.parseEntry(t), null, t);
+  const msg = r.invalidMessage(0, 3, 4);
+  assert.match(msg, /^Row 1, column b /);
+  assert.match(r.invalidMessage(2, 0, 4), /^Row 3, column x₁ /);
+  assert.ok(msg.length <= 170, `message ${msg.length}`);
+});
+
+test("a second instance can use the short caption", () => {
+  const long = r.render({ preset: "free" });
+  const short = r.render({ preset: "small-pivot", caption: "short" });
+  const cap = (h) => /<figcaption>(.*)<\/figcaption>/.exec(h)[1];
+  assert.notEqual(cap(long), cap(short));
+  assert.match(cap(short), /0\.001/);
 });

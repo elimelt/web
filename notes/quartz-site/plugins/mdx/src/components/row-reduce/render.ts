@@ -29,9 +29,10 @@ import {
 
 export interface Props {
   preset?: unknown;
+  caption?: unknown;
 }
 
-const PARAMS = ["s", "t", "u", "v", "w"];
+const PARAMS = ["t", "u", "v", "w", "z"];
 
 /** One matrix entry: an integer or a stacked fraction in exact mode, a decimal otherwise. */
 function cell(a: Q, arith: Arith): string {
@@ -122,6 +123,12 @@ export function result(run: Run, k: number, exact: Run | null): string {
   return `${head} in ${DIGITS}-digit arithmetic: ${describe(sol, run.arith)}. Exact arithmetic: ${approx(exact.solution)}.`;
 }
 
+/** The result line while an input cell does not parse; stepping is disabled until it does. */
+export function invalidMessage(i: number, j: number, N: number): string {
+  const col = j === N - 1 ? "b" : varName(j);
+  return `Row ${i + 1}, column ${col} is not a valid entry. Use at most 3 digits before and after the point, or a fraction such as 1/3 with terms up to 999.`;
+}
+
 export function resultTone(run: Run, k: number, exact: Run | null): string {
   if (k < run.steps.length - 1) return "";
   if (run.solution.kind === "none") return "bad";
@@ -161,7 +168,10 @@ export function initialView(key: string): View {
 
 const CAPTION =
   "Each step applies one elementary row operation, computed in the browser. The forward phase chooses a pivot in each column, swaps it into place and clears the entries below it; the backward phase scales each pivot to 1 and clears the entries above it. " +
-  `With 3 significant digits, every input and every intermediate result is rounded to three decimal digits, a simulation of floating point with a short significand. Edit the entries at step 0 (integers, decimals such as 0.25, or fractions such as 1/3).`;
+  `With 3 significant digits, every input and every intermediate result is rounded to three decimal digits, a simulation of floating point with a short significand. Edit the entries at step 0: integers, decimals such as 0.25, or fractions such as 1/3, with at most 3 digits in each part.`;
+
+const SHORT_CAPTION =
+  "The stepper above, loaded with a system whose first pivot, 0.001, is small next to the other entries of its column. Change the pivot choice or the arithmetic to compare the computed solutions.";
 
 const select = (name: string, label: string, opts: [string, string][], value: string): string =>
   `<label class="rr-sel"><span>${esc(label)}</span><select name="${name}" disabled>${opts
@@ -186,7 +196,7 @@ export function render(props: Props): string {
     `<div class="rr-matwrap" data-part="matrix">${matrix(v.run, 0, v.texts)}</div>`,
     `<p class="rr-result" data-part="result" data-tone="${tone}">${esc(result(v.run, 0, v.exact))}</p>`,
     `<div class="rr-legend"><span><i class="rr-k-piv"></i>pivot</span><span><i class="rr-k-chg"></i>row changed by the step</span><span><i class="rr-k-src"></i>row it uses</span></div>`,
-    `<figcaption>${esc(CAPTION)}</figcaption>`,
+    `<figcaption>${esc(props.caption === "short" ? SHORT_CAPTION : CAPTION)}</figcaption>`,
     `</figure>`,
   ].join("");
 }

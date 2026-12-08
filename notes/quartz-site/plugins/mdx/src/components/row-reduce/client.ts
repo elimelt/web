@@ -4,7 +4,7 @@
 
 import { lookup } from "../../shared/dom";
 import { PRESETS, opLabel, parseEntry, startPreset, type Arith, type Rule } from "./model";
-import { initialView, makeView, matrix, result, resultTone, stepLabel, type View } from "./render";
+import { initialView, invalidMessage, makeView, matrix, result, resultTone, stepLabel, type View } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.rr");
@@ -26,11 +26,17 @@ export function mount(root: HTMLElement): () => void {
     part("op").textContent = opLabel(run.steps[k].op, run.arith);
     part("note").textContent = run.steps[k].note;
     const res = part("result");
-    res.textContent = result(run, k, view.exact);
-    res.dataset.tone = resultTone(run, k, view.exact);
+    const bad = k === 0 ? invalid.flatMap((r, i) => r.flatMap((x, j) => (x ? [[i, j]] : []))) : [];
+    if (bad.length) {
+      res.textContent = invalidMessage(bad[0][0], bad[0][1], invalid[0].length);
+      res.dataset.tone = "bad";
+    } else {
+      res.textContent = result(run, k, view.exact);
+      res.dataset.tone = resultTone(run, k, view.exact);
+    }
     const last = run.steps.length - 1;
-    button("next").disabled = k >= last;
-    button("end").disabled = k >= last;
+    button("next").disabled = k >= last || bad.length > 0;
+    button("end").disabled = k >= last || bad.length > 0;
     button("back").disabled = k === 0;
     button("reset").disabled = k === 0;
     if (active instanceof HTMLButtonElement && active.disabled) (button("next").disabled ? button("back") : button("next")).focus();
@@ -74,6 +80,7 @@ export function mount(root: HTMLElement): () => void {
     invalid[i][j] = v === null;
     if (v === null) {
       el.setAttribute("aria-invalid", "true");
+      draw(false);
       return;
     }
     el.removeAttribute("aria-invalid");
