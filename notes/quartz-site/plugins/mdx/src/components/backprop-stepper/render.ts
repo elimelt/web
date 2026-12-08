@@ -114,7 +114,9 @@ const toCm = (P: Params, i: number) => P.x[i] * SD[i] + MU[i];
 
 export const VIEW = { w: 500, h: 362 };
 const R = 25;
-const COL = { in: 100, hid: 250, out: 385 };
+const COL = { in: 104, hid: 250, out: 378 };
+/** Side labels start this far from a unit's centre: past the selection ring (r = R + 5, 6 wide) with a gap. */
+const LAB_GAP = R + 14;
 const rowY = (i: number) => 72 + 79 * i;
 const outY = (k: number) => 111.5 + 79 * k;
 
@@ -164,9 +166,40 @@ function edges(pass: Pass, sh: Shown): Edge[] {
 
 const pt = (v: number) => Math.round(v * 10) / 10;
 
-/** δ labels go in one layer drawn after every edge and unit, each with a halo in the page colour. */
+/**
+ * Advance widths in em, a little above those of common sans-serif faces at
+ * weight 600 (tabular digits), so the plate under a δ label covers every
+ * glyph whatever the site font.
+ */
+const EM: Record<string, number> = { " ": 0.3, ".": 0.32, δ: 0.62, "−": 0.64, "×": 0.62 };
+const SUP_EM = 0.42;
+const SUPS = "⁻⁰¹²³⁴⁵⁶⁷⁸⁹";
+const PLATE_PAD = 0.28;
+
+/** Width in em of the plate under a δ label: its glyphs plus padding on each side. */
+export function plateEm(text: string): number {
+  let w = 0;
+  for (const c of text) w += EM[c] ?? (SUPS.includes(c) ? SUP_EM : 0.62);
+  return Math.round((w + 2 * PLATE_PAD) * 100) / 100;
+}
+
+/** Baseline of a δ label below its unit's centre: clear of the unit's own selection ring above and the next row's below. */
+export const DELTA_DY = R + 19;
+
+/**
+ * δ labels go in one layer drawn after every edge and unit. Each sits on a
+ * rounded plate in the page colour, sized in em so it follows the label's
+ * font size at every width, so no edge shows between or inside the glyphs.
+ */
 function deltaSvg(cx: number, cy: number, delta: string | null, param: string): string {
-  return delta === null ? "" : `<text class="bk-delta" data-param="${param}" x="${cx}" y="${cy + R + 17}">δ ${esc(delta)}</text>`;
+  if (delta === null) return "";
+  const text = `δ ${delta}`;
+  const w = plateEm(text);
+  return (
+    `<g class="bk-dl" data-param="${param}" transform="translate(${cx} ${cy + DELTA_DY})">` +
+    `<rect class="bk-plate" x="${-w / 2}em" y="-0.8em" width="${w}em" height="0.92em" rx="0.25em"></rect>` +
+    `<text class="bk-delta" x="0" y="0">${esc(text)}</text></g>`
+  );
 }
 
 function nodeSvg(cx: number, cy: number, name: string, value: string, cls: string, param: string): string {
@@ -221,7 +254,7 @@ export function diagram(P: Params, pass: Pass, sh: Shown, sel: ParamId): string 
     const cls = (s.kind === "dx" ? " bk-active" : "") + (selKind === "x" && selA === i ? " bk-sel" : "");
     parts.push(nodeSvg(COL.in, rowY(i), xName(i), f2(P.x[i]), cls, `x:${i}`));
     deltas.push(deltaSvg(COL.in, rowY(i), sh.dx ? dLabel(pass.gx[i]) : null, `x:${i}`));
-    parts.push(`<text class="bk-lab bk-lab-in" x="${COL.in - R - 8}" y="${rowY(i) + 5}">${esc(SHORT[i])}</text>`);
+    parts.push(`<text class="bk-lab bk-lab-in" x="${COL.in - LAB_GAP}" y="${rowY(i) + 5}">${esc(SHORT[i])}</text>`);
   }
   for (let j = 0; j < N_HID; j++) {
     const known = sh.hid[j];
@@ -237,8 +270,8 @@ export function diagram(P: Params, pass: Pass, sh: Shown, sel: ParamId): string 
     parts.push(nodeSvg(COL.out, outY(k), "logit", sh.out[k] ? f2(pass.z2[k]) : "", cls, `b2:${k}`));
     deltas.push(deltaSvg(COL.out, outY(k), sh.dout[k] ? dLabel(pass.d2[k]) : null, `b2:${k}`));
     const target = k === P.y ? " bk-target" : "";
-    parts.push(`<text class="bk-lab bk-lab-out${target}" x="${COL.out + R + 7}" y="${outY(k) - 3}">${esc(CLASSES[k])}</text>`);
-    if (sh.loss) parts.push(`<text class="bk-lab bk-lab-p" x="${COL.out + R + 7}" y="${outY(k) + 15}">ŷ ${f2(pass.p[k])}</text>`);
+    parts.push(`<text class="bk-lab bk-lab-out${target}" x="${COL.out + LAB_GAP}" y="${outY(k) - 3}">${esc(CLASSES[k])}</text>`);
+    if (sh.loss) parts.push(`<text class="bk-lab bk-lab-p" x="${COL.out + LAB_GAP}" y="${outY(k) + 15}">ŷ ${f2(pass.p[k])}</text>`);
   }
   return parts.join("") + deltas.join("");
 }
