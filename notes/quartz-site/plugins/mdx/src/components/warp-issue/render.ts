@@ -32,7 +32,9 @@ const cx = TW / TRACE_LEN; // x units per cycle
 const TICK = 1.8; // minimum drawn width of a one-cycle issue
 
 const POLICY_LABEL: Record<Policy, string> = { gto: "Greedy then oldest", lrr: "Round robin" };
-const pct = (v: number) => `${Math.round(v * 100)}%`;
+// Whole percent, except that a value just short of 1 reads 99.x%, so a curve
+// that has not yet reached 100% is not reported as having done so.
+const pct = (v: number) => (v < 1 && Math.round(v * 100) === 100 ? `${Math.min(99.9, Math.round(v * 1000) / 10).toFixed(1)}%` : `${Math.round(v * 100)}%`);
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
 const warps = (n: number) => `${n} ${n === 1 ? "warp" : "warps"}`;
 
@@ -118,10 +120,10 @@ export function chartSvg(s: State, v: View): string {
   const out: string[] = [];
   for (const u of [0, 0.5, 1]) {
     out.push(`<line class="wis-grid" x1="${CM.left}" x2="${CW - CM.right}" y1="${py(u)}" y2="${py(u)}"/>`);
-    out.push(`<text class="wis-tick" x="${CM.left - 6}" y="${py(u) + 4}" text-anchor="end">${u * 100}%</text>`);
+    out.push(`<text class="wis-tick" x="${CM.left - 9}" y="${py(u) + 4}" text-anchor="end">${u * 100}%</text>`);
   }
   for (const W of [1, 4, 8, 12, 16]) {
-    out.push(`<text class="wis-tick" x="${px(W)}" y="${CH - CM.bottom + 17}" text-anchor="middle">${W}</text>`);
+    out.push(`<text class="wis-tick" x="${px(W)}" y="${CH - CM.bottom + 20}" text-anchor="middle">${W}</text>`);
   }
   out.push(`<text class="wis-axis" x="${(CM.left + CW - CM.right) / 2}" y="${CH - 5}" text-anchor="middle">resident warps per scheduler</text>`);
   // the closed form, sampled finely so its corner is drawn where it falls
@@ -140,7 +142,12 @@ export function chartSvg(s: State, v: View): string {
 
 export function chartLabel(s: State, v: View): string {
   const b = bound(s.kernel, s.L);
-  return `Simulated issue-slot utilisation for 1 to 16 warps: ${v.util.map((u, i) => `${warps(i + 1)} ${pct(u)}`).join(", ")}. Little's-law bound reaches ${pct(b.at(MAX_WARPS))} at 16 warps.`;
+  const fmt = (w: number) => (w >= 100 ? int(w) : num(w, 1));
+  const knee =
+    b.bwCap < 1
+      ? `levels off at ${pct(b.bwCap)} from βT₁/D ≈ ${fmt(b.wBw)} warps`
+      : `reaches 100% at T₁/n ≈ ${fmt(b.wIssue)} warps`;
+  return `Simulated issue-slot utilisation for 1 to 16 warps: ${v.util.map((u, i) => `${warps(i + 1)} ${pct(u)}`).join(", ")}. Little's-law bound ${knee}.`;
 }
 
 export function shapeText(k: Kernel): string {

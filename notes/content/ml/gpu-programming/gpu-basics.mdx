@@ -253,12 +253,12 @@ CUDA streams let independent kernels overlap when the scheduler allows. Events a
 Host data crosses PCIe (or NVLink-C2C on Grace-Hopper and Grace-Blackwell superchips) into device HBM, and the GPU's internal hierarchy moves it to the execution units.
 
 ```mermaid
-flowchart LR
-    Host["Host DRAM"] -->|PCIe Gen5 / NVLink-C2C| HBM["Device HBM"]
+flowchart TD
+    Host["Host DRAM"] -->|PCIe or NVLink-C2C| HBM["Device HBM"]
     HBM --> L2["L2 cache"]
-    L2 --> SM["SM: shared memory / L1"]
+    L2 --> SM["Shared memory / L1"]
     SM --> RF["Register file"]
-    RF --> Exec["CUDA cores / Tensor cores / SFUs"]
+    RF --> Exec["Execution units"]
 ```
 
 PCIe Gen5 x16 tops out around 64 GB/s per direction, about 50 to 75 times below the 3.35 to 4.8 TB/s of HBM bandwidth quoted above. Host-device transfers are therefore overlapped with compute (via `cudaMemcpyAsync` and streams; see [[ml/serving-systems/memory-management|Memory Management]] for KV-cache staging) rather than issued synchronously inside the hot path. [[hardware/gpu-architecture|GPU Architecture from First Principles]] derives the whole hierarchy from RTL primitives.
@@ -276,15 +276,21 @@ $$
 On an H100 SXM, 3.35 TB/s over 132 SMs × 4 sub-partitions at 1.98 GHz gives $\beta \approx 3.2$ bytes per cycle; a global load takes about 656 cycles (Luo et al., above), and a dependent FP32 or INT32 instruction issues 4 cycles after its producer ([Jarmusch et al.](https://arxiv.org/abs/2507.10789), Table III). The figure runs these numbers against the sm_90 machine code nvcc 13.5 emits for three grid-stride loops: the vector add from the CUDA section (10 instructions and 384 bytes per warp per iteration), the same add with 16-byte `float4` accesses (13 instructions, 1,536 bytes), and a kernel applying 128 dependent fused multiply-adds to each loaded float (135 instructions, 256 bytes). The vector add's loop body:
 
 ```text
-IMAD.WIDE R2, R0, 0x4, R8            // &a[i]
-IMAD.WIDE R4, R0.reuse, 0x4, R10     // &b[i]
-LDG.E.CONSTANT R3, desc[UR6][R2.64]  // a[i]
-LDG.E.CONSTANT R4, desc[UR6][R4.64]  // b[i], issued before a[i] returns
-IMAD.WIDE R6, R0.reuse, 0x4, R12     // &c[i]
-IADD3 R0, R0, UR4, RZ                // i += gridDim.x * blockDim.x
-ISETP.GE.AND P0, PT, R0, UR8, PT     // i >= n ?
-FADD R15, R4, R3                     // waits for both loads
-STG.E desc[UR6][R6.64], R15          // c[i]
+// &a[i], &b[i]
+IMAD.WIDE R2, R0, 0x4, R8
+IMAD.WIDE R4, R0.reuse, 0x4, R10
+// load a[i], b[i] (no wait between)
+LDG.E.CONSTANT R3, desc[UR6][R2.64]
+LDG.E.CONSTANT R4, desc[UR6][R4.64]
+// &c[i]; i += gridDim.x * blockDim.x
+IMAD.WIDE R6, R0.reuse, 0x4, R12
+IADD3 R0, R0, UR4, RZ
+// P0 = (i >= n)
+ISETP.GE.AND P0, PT, R0, UR8, PT
+// waits for both loads
+FADD R15, R4, R3
+// store c[i]; loop while i < n
+STG.E desc[UR6][R6.64], R15
 @!P0 BRA 0xe0
 ```
 
