@@ -3,7 +3,7 @@
 // data file is not imported here, so the browser bundle stays small.
 
 import { esc, num } from "../../shared/format";
-import { type Aggregate, curve, type IvfData, maxHits, NPROBES, queryUser, type Settings, type UserResult } from "./model";
+import { type Aggregate, curve, type IvfData, NPROBES, queryUser, type Settings, type UserResult } from "./model";
 
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
 const pct = (v: number) => `${num(v * 100, v < 0.1 && v > 0 ? 1 : 0)}%`;
@@ -50,9 +50,11 @@ export function readout(d: IvfData, s: Settings, r: UserResult, all: Aggregate):
 }
 
 const W = 640;
+// whole-number axis tops for the top-k counts (the figure data peaks at 118 in one list, at k = 200)
+const HIT_STEPS = [2, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200];
 
-export function listsChart(d: IvfData, s: Settings, r: UserResult, hitsMax: number): string {
-  const H = 242;
+export function listsChart(d: IvfData, s: Settings, r: UserResult): string {
+  const H = 250;
   const L = 52;
   const R = 8;
   const top = 14;
@@ -64,7 +66,9 @@ export function listsChart(d: IvfData, s: Settings, r: UserResult, hitsMax: numb
   const slot = pw / d.nlist;
   const bw = slot * 0.76;
   const sMax = niceMax(Math.max(...d.sizes));
-  const hMax = niceMax(hitsMax);
+  // scaled to this user's fullest list, so found and missed stay readable at large k
+  const hTop = Math.max(...r.bars.map((b) => b.hits));
+  const hMax = HIT_STEPS.find((v) => v >= hTop) ?? niceMax(hTop);
   const yu = (v: number) => y0 - (v / sMax) * upH;
   const yd = (v: number) => dn0 + Math.max(v > 0 ? 1.5 : 0, (v / hMax) * dnH);
   let upOn = "";
@@ -109,7 +113,7 @@ export function listsChart(d: IvfData, s: Settings, r: UserResult, hitsMax: numb
     parts.push(`<text class="ivf-tick" x="${x.toFixed(1)}" y="${H - 26}" text-anchor="middle">${t}</text>`);
   }
   parts.push(`<text class="ivf-axis" x="${L + pw / 2}" y="${H - 5}" text-anchor="middle">lists in this user's probe order</text>`);
-  const label = `${d.nlist} inverted lists in the order IVF probes them for user ${s.user + 1}; the first ${p} are scanned, covering ${r.scanned} vectors and ${r.found} of the exact top ${s.k}`;
+  const label = `${d.nlist} inverted lists in the order IVF probes them for user ${s.user + 1}; the first ${p} are scanned, covering ${int(r.scanned)} vectors and ${r.found} of the exact top ${s.k}`;
   return `<svg class="ivf-lists" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
 }
 
@@ -159,7 +163,7 @@ export function figureBody(d: IvfData, s: Settings): string {
   return [
     controls(d, s),
     `<div class="ivf-readout" data-part="readout" aria-live="polite">${readout(d, s, r, c[s.p])}</div>`,
-    `<div data-part="lists">${listsChart(d, s, r, maxHits(d, s.k))}</div>`,
+    `<div data-part="lists">${listsChart(d, s, r)}</div>`,
     LEGEND_LISTS,
     `<div data-part="curve">${curveChart(d, s, c)}</div>`,
     LEGEND_CURVE,

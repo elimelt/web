@@ -4,7 +4,7 @@
 
 import { enableControls, frameScheduler, lookup, whenVisible } from "../../shared/dom";
 import { curveChart, listsChart, readout } from "./draw";
-import { type Aggregate, curve, decode, DEFAULTS, type IvfData, maxHits, NPROBES, queryUser, type RawData } from "./model";
+import { type Aggregate, curve, decode, DEFAULTS, type IvfData, NPROBES, queryUser, type RawData } from "./model";
 
 let cached: Promise<IvfData> | null = null;
 
@@ -17,7 +17,6 @@ export function mount(root: HTMLElement): () => void {
   let d: IvfData | null = null;
   let alive = true;
   const curves = new Map<number, Aggregate[]>();
-  const hits = new Map<number, number>();
 
   const draw = () => {
     if (!d) return;
@@ -25,10 +24,8 @@ export function mount(root: HTMLElement): () => void {
     const r = queryUser(d, s.user, p, s.k);
     let c = curves.get(s.k);
     if (!c) curves.set(s.k, (c = curve(d, s.k)));
-    let h = hits.get(s.k);
-    if (h === undefined) hits.set(s.k, (h = maxHits(d, s.k)));
     part("readout").innerHTML = readout(d, s, r, c[s.p]);
-    part("lists").innerHTML = listsChart(d, s, r, h);
+    part("lists").innerHTML = listsChart(d, s, r);
     part("curve").innerHTML = curveChart(d, s, c);
     output("p-out").textContent = `${p} of ${d.nlist}`;
     slider.setAttribute("aria-valuetext", `${p} of ${d.nlist} lists`);

@@ -143,17 +143,6 @@ export function curve(d: IvfData, k: number): Aggregate[] {
   return NPROBES.map((p) => aggregate(d, p, k));
 }
 
-/** largest number of exact top-k items any user has in one list */
-export function maxHits(d: IvfData, k: number): number {
-  let m = 0;
-  for (let u = 0; u < d.users; u++) {
-    const c = new Array<number>(d.nlist).fill(0);
-    for (let i = 0; i < k; i++) c[d.top[u * d.kmax + i]]++;
-    for (const v of c) if (v > m) m = v;
-  }
-  return m;
-}
-
 export interface Settings {
   user: number;
   /** index into NPROBES */
