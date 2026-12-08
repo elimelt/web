@@ -63,7 +63,7 @@ sources:
 
 Distributed training of a large language model partitions the computation and state of synchronous stochastic gradient descent across the GPUs of a cluster, by combining data, tensor, pipeline, sequence and expert parallelism with sharding of parameters, gradients and optimizer state.
 
-Each training step is a forward and backward pass followed by a gradient collective and an optimizer update. A training system determines which part of the model state each GPU holds and which collectives keep that state consistent. The mechanisms of the individual parallelism strategies are derived in [[ml/training-systems/parallelism|Parallelism]], and the older runtime abstractions from which these systems developed are described in [[ml/training-systems/distributed-ml-runtimes|Distributed ML Runtimes]].
+A training system determines which part of the model state each GPU holds and which collectives keep that state consistent. The mechanisms of the individual parallelism strategies are derived in [[ml/training-systems/parallelism|Parallelism]], and the older runtime abstractions from which these systems developed are described in [[ml/training-systems/distributed-ml-runtimes|Distributed ML Runtimes]].
 
 ## One synchronous training step
 
@@ -130,7 +130,7 @@ The ring's bandwidth term stays below $2M/B$ for every $N$, and [Patarasuk and Y
 
 <RingAllReduce />
 
-Both algorithms were also run as $N$ Python processes exchanging NumPy buffers over loopback TCP, each pacing its outgoing and incoming bytes to $B = 125$ MB/s (1 Gb/s Ethernet) so that the emulated links, and not the shared host, limit throughput ([How this was measured](#how-this-was-measured)). For a 64 MiB buffer the medians of 7 runs are, with the bandwidth term of the model in parentheses:
+Both algorithms were also run as $N$ Python processes exchanging NumPy buffers over loopback TCP, each pacing its outgoing and incoming bytes to $B = 125$ MB/s (1 Gb/s Ethernet) so that the emulated links, and not the shared host, limit throughput. For a 64 MiB buffer the medians of 7 runs are, with the bandwidth term of the model in parentheses:
 
 | $N$ | Ring (s) | Parameter server (s) | PS ÷ ring |
 | --- | --- | --- | --- |
@@ -141,6 +141,14 @@ Both algorithms were also run as $N$ Python processes exchanging NumPy buffers o
 | 6 | 0.94 (0.89) | 5.44 (5.37) | 5.78 |
 
 The parameter server ran 1.1 to 1.6% above its bandwidth term and the ring 1.3 to 5.1%, so the ratio stays close to $N$. The ring's excess is larger at larger $N$ because each of its $2(N-1)$ steps ends only when the slowest of $N$ concurrent transfers ends. No paced 64 MiB run was more than 8.4% slower than its median. Small buffers reverse the order. At 4 KiB on 4 processes the parameter server took 0.13 ms and the ring 0.67 ms, about 0.11 ms for each of its 6 steps; buffers this small fit within the one 64 KiB slice the pacer lets through unthrottled, so these times measure only per-step overhead. With pacing switched off, the two algorithms finished a 64 MiB AllReduce on 4 processes in 0.155 s (ring) and 0.167 s (parameter server): on one host every byte crosses the same memory system and the same two cores, and the per-NIC model no longer applies.
+
+> [!note]- How this was measured
+> - **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) starts $N$ processes with `multiprocessing` (fork) and connects every pair with a loopback TCP socket (`TCP_NODELAY`). Buffers are `float32` NumPy arrays of small integers, so every sum is exact, and every run checks that every worker ends with the elementwise sum; all runs did. The ring uses the chunk indices drawn in the figure: in ReduceScatter step $s$ worker $r$ sends chunk $(r-s) \bmod N$, and in AllGather step $s$ chunk $(r+1-s) \bmod N$. Each step's send runs on a helper thread while the main thread receives. The parameter server is worker 0, which receives from all other workers concurrently, sums, and sends to all of them concurrently.
+> - **Pacing.** Each process has one egress and one ingress token bucket of $B = 125 \times 10^6$ bytes/s, shared by all of its threads. Data moves in 64 KiB slices, and a bucket may run one slice ahead, so a busy link averages exactly $B$ and a message under one slice passes at once. Receivers that read slowly hold back their senders through TCP flow control.
+> - **Timing.** A barrier precedes every run. A run's time is the latest finish minus the earliest start over all processes, read from `time.perf_counter` (system-wide `CLOCK_MONOTONIC`). Each configuration has 2 warm-up runs and 7 measured runs; messages of 4 KiB to 64 MiB in steps of 4, $N$ from 2 to 6.
+> - **Commands.** In `distributed-training-experiments/`: `./run_all.sh`, which runs `allreduce_bench.py --n N --rate 125e6 --runs 7 --warmup 2` for each $N$ and once with `--rate 0` (unpaced), each under `flock` and `taskset -c 2,3`, then [`summarize.py`](distributed-training-experiments/summarize.py) into [`summary.json`](distributed-training-experiments/summary.json). Raw runs are in the `ring-ps-n*.csv` files. [`ring_reference.py`](distributed-training-experiments/ring_reference.py) replays the same chunk schedule on the figure's integers in one process; the figure's tests compare every intermediate grid with it.
+> - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. All processes shared vCPUs 2 and 3, and other jobs ran on vCPUs 0 and 1.
+> - **Not measured.** GPUs, NCCL, RDMA, real NICs and switches, tree or hierarchical algorithms, pipelined (sliced) ring steps, and overlap with computation. The paced links stand in for NICs; the loopback path itself is faster than $B$.
 
 ## Communication cost and overlap
 
@@ -180,16 +188,6 @@ On A100 nodes, GPUs within a node have 600 GB/s of NVLink bandwidth (both direct
 ## Downstream consequences of training choices
 
 A checkpoint can be resharded to whatever tensor- or pipeline-parallel degree the serving system uses, so training parallelism affects deployment only through the checkpoint format. A checkpoint saved as one file per tensor- and pipeline-parallel rank, as in Megatron-LM's original format, has to be merged or converted before a framework that expects a single unsharded state dict can load it. A model overtrained for inference (fewer parameters trained on more tokens, per [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]) moves cost into the one-time training run and lowers the cost of every token served.
-
-## How this was measured
-
-> [!note]- How this was measured
-> - **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) starts $N$ processes with `multiprocessing` (fork) and connects every pair with a loopback TCP socket (`TCP_NODELAY`). Buffers are `float32` NumPy arrays of small integers, so every sum is exact, and every run checks that every worker ends with the elementwise sum; all runs did. The ring uses the chunk indices drawn in the figure: in ReduceScatter step $s$ worker $r$ sends chunk $(r-s) \bmod N$, and in AllGather step $s$ chunk $(r+1-s) \bmod N$. Each step's send runs on a helper thread while the main thread receives. The parameter server is worker 0, which receives from all other workers concurrently, sums, and sends to all of them concurrently.
-> - **Pacing.** Each process has one egress and one ingress token bucket of $B = 125 \times 10^6$ bytes/s, shared by all of its threads. Data moves in 64 KiB slices, and a bucket may run one slice ahead, so a busy link averages exactly $B$ and a message under one slice passes at once. Receivers that read slowly hold back their senders through TCP flow control.
-> - **Timing.** A barrier precedes every run. A run's time is the latest finish minus the earliest start over all processes, read from `time.perf_counter` (system-wide `CLOCK_MONOTONIC`). Each configuration has 2 warm-up runs and 7 measured runs; messages of 4 KiB to 64 MiB in steps of 4, $N$ from 2 to 6.
-> - **Commands.** In `distributed-training-experiments/`: `./run_all.sh`, which runs `allreduce_bench.py --n N --rate 125e6 --runs 7 --warmup 2` for each $N$ and once with `--rate 0` (unpaced), each under `flock` and `taskset -c 2,3`, then [`summarize.py`](distributed-training-experiments/summarize.py) into [`summary.json`](distributed-training-experiments/summary.json). Raw runs are in the `ring-ps-n*.csv` files. [`ring_reference.py`](distributed-training-experiments/ring_reference.py) replays the same chunk schedule on the figure's integers in one process; the figure's tests compare every intermediate grid with it.
-> - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. All processes shared vCPUs 2 and 3, and other jobs ran on vCPUs 0 and 1.
-> - **Not measured.** GPUs, NCCL, RDMA, real NICs and switches, tree or hierarchical algorithms, pipelined (sliced) ring steps, and overlap with computation. The paced links stand in for NICs; the loopback path itself is faster than $B$.
 
 ## Related notes
 
