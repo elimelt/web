@@ -1,0 +1,317 @@
+---
+title: Data Models and Relationships in Database Systems
+aliases:
+  - designing-data-intensive-applications/part-1-foundations-of-data-systems/ch2-data-models-and-query-languages
+category: Database Systems
+tags:
+  - relational-databases
+  - document-databases
+  - graph-databases
+  - data-modeling
+  - query-languages
+  - recursive-queries
+  - sqlite
+  - mapreduce
+date: 2023-12-19
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Relational, document and graph data models after chapter 2 of Designing Data-Intensive Applications: how each represents one-to-many, many-to-one and many-to-many relationships, schema-on-read and schema-on-write, locality, declarative queries and MapReduce, property graphs, Cypher and triple-stores, and how a recursive SQL query is evaluated, with Kleppmann's location query measured in SQLite 3.45 as a recursive CTE in both directions, as per-vertex lookups and as a scan of denormalized documents."
+sources:
+  - title: Designing Data-Intensive Applications, Martin Kleppmann (2017), chapter 2
+    url: https://dataintensive.net/
+    type: book
+  - title: Designing Data-Intensive Applications, 2nd edition, Kleppmann and Riccomini (O'Reilly, 2026), chapter 3
+    url: https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/
+    type: book
+  - title: PostgreSQL 18 documentation, WITH queries (recursive query evaluation)
+    url: https://www.postgresql.org/docs/18/queries-with.html
+    type: docs
+  - title: SQLite documentation, the WITH clause
+    url: https://sqlite.org/lang_with.html
+    type: docs
+  - title: SQLite documentation, the query optimizer (automatic indexes, CROSS JOIN)
+    url: https://sqlite.org/optoverview.html
+    type: docs
+  - title: Map-Reduce, MongoDB Manual
+    url: https://www.mongodb.com/docs/manual/core/map-reduce/
+    type: docs
+  - title: $graphLookup, MongoDB Manual
+    url: https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/
+    type: docs
+  - title: Gheerbrant, Libkin, Peterfreund, Rogova (2025), GQL and SQL/PGQ, Theoretical Models and Expressive Power, PVLDB 18(6)
+    url: https://arxiv.org/abs/2409.01102
+    type: paper
+  - title: Measurements in SQLite 3.45.1 from Python 3.13 on an Intel Xeon KVM guest, December 2026
+    type: experiment
+---
+
+A **data model** specifies the structures in which an application's data is represented and the operations by which it is queried. Chapter 2 of [Designing Data-Intensive Applications](https://dataintensive.net/) by Martin Kleppmann (chapter 3 of the [2026 second edition](https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/)) compares the relational, document and graph models, which differ chiefly in how they represent relationships between records.
+
+The document model offers schema flexibility, storage locality, and a close match to data that forms a tree of one-to-many relationships. The relational model supports joins and therefore many-to-one and many-to-many relationships. Graph models query paths whose length is not known in advance, which SQL expresses with [[#Evaluating a recursive query|recursive queries]].
+
+## The relational and document models
+
+The relational model organizes data into tables of rows queried with SQL; the document model stores self-contained documents, usually JSON. The translation between in-memory objects and tables is called the impedance mismatch. ORM layers such as Hibernate reduce the code it requires, and a JSON document has the nesting of a tree of objects. The models have converged: PostgreSQL and MySQL query JSON columns, and MongoDB joins with [`$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/).
+
+## Relationships
+
+A one-to-many relationship, such as a user's orders, is a foreign key in SQL and usually a nested array in a document, which loads the whole tree in one read.
+
+```sql
+CREATE TABLE users (
+    user_id INT PRIMARY KEY,
+    username VARCHAR(200) UNIQUE
+);
+
+CREATE TABLE orders (
+    order_id INT PRIMARY KEY,
+    user_id INT REFERENCES users (user_id),
+    total_cents INT
+);
+```
+
+```json
+{
+  "user_id": 1,
+  "username": "martin",
+  "orders": [
+    { "order_id": 1, "total_cents": 2500 },
+    { "order_id": 2, "total_cents": 900 }
+  ]
+}
+```
+
+In a many-to-one relationship many records refer to one shared entity, such as many users living in one region. Storing a `region_id` instead of the text "Greater Seattle Area" is normalization: the id has no meaning to humans and never needs to change, while text copied into many records must be updated in every copy. Resolving the id requires a join. A many-to-many relationship is a join table in SQL:
+
+```sql
+CREATE TABLE groups (
+    group_id INT PRIMARY KEY,
+    group_name VARCHAR(200) UNIQUE
+);
+
+CREATE TABLE user_groups (
+    user_id INT REFERENCES users (user_id),
+    group_id INT REFERENCES groups (group_id),
+    PRIMARY KEY (user_id, group_id)
+);
+```
+
+```sql
+SELECT users.* FROM users
+JOIN user_groups USING (user_id)
+JOIN groups USING (group_id)
+WHERE group_name = 'devops';
+```
+
+A document can instead hold an array of `group_ids` and leave the join to application code, or denormalize by copying the group data into each user document:
+
+```json
+{
+  "user_id": 1,
+  "username": "martin",
+  "groups": [
+    { "group_id": 1, "group_name": "devops" },
+    { "group_id": 2, "group_name": "dba" }
+  ]
+}
+```
+
+> [!warning] Denormalization shifts work to writes
+> Copying `group_name` into each document makes reads self-contained, but every rename must then update every document holding a copy, and the application is responsible for keeping the copies consistent.
+
+## Schema flexibility
+
+Relational databases are schema-on-write: a schema is declared first, and only conforming data can be written. Most document databases are schema-on-read: nothing is enforced at write time, and the reading code interprets the structure it finds, as in dynamic type checking. To split a `name` field into `first_name`, a document application handles old documents when it reads them:
+
+```js
+if (user && user.name && !user.first_name) {
+  // documents written before the change have no first_name
+  user.first_name = user.name.split(" ")[0];
+}
+```
+
+A relational database migrates the stored data instead:
+
+```sql
+ALTER TABLE users ADD COLUMN first_name text;
+UPDATE users SET first_name = split_part(name, ' ', 1); -- PostgreSQL
+```
+
+Schema-on-read suits collections whose items do not share one structure, for example data whose structure is set by external systems.
+
+## Data locality
+
+A document is stored as one contiguous encoding, so reading a whole document takes one lookup instead of one per table. The database loads the entire document even when the query needs a small part of it, and an update that changes the encoded size usually rewrites all of it, so Kleppmann recommends keeping documents small. Google Spanner obtains locality in a relational schema by interleaving child rows within a parent table, and column-family databases such as [[systems/distributed-systems/case-studies/bigtable|Bigtable]], HBase and Cassandra group columns that are read together.
+
+## Declarative queries
+
+SQL is declarative: a query states the conditions the result must satisfy, and the [[systems/databases/query-planning-and-joins|optimizer]] chooses indexes, join order and parallelism. In the network (CODASYL) databases of the 1970s a query followed an access path chosen by the programmer. A declarative query can use a new index, or a faster version of the database, without being rewritten.
+
+[[ml/recommender-systems/intro-mapreduce-spark|MapReduce]] is a programming model for bulk processing across many machines. The map function is called once per input document and emits key-value pairs; the values are grouped by key, and the reduce function collapses each group into a result. Both must be pure functions, so the system can run them anywhere, in any order, and rerun them after a failure. MongoDB and CouchDB exposed a restricted MapReduce for reading batches of documents, whose JavaScript functions are opaque to a query optimizer; MongoDB added the declarative aggregation pipeline, and since 5.0 [map-reduce is deprecated](https://www.mongodb.com/docs/manual/core/map-reduce/) in its favor. The same monthly aggregation in SQL, in MongoDB's mapReduce, and in the pipeline:
+
+```sql
+SELECT date_trunc('month', observation_timestamp) AS observation_month,
+       sum(num_animals) AS total_animals
+FROM observations
+WHERE family = 'Sharks'
+GROUP BY observation_month;
+```
+
+```js
+db.observations.mapReduce(
+  function map() {
+    var year = this.observationTimestamp.getFullYear();
+    var month = this.observationTimestamp.getMonth() + 1;
+    emit(year + "-" + month, this.numAnimals);
+  },
+  function reduce(key, values) {
+    return Array.sum(values);
+  },
+  {
+    query: { family: "Sharks" },   // filter applied before map
+    out: "monthlySharkReport"
+  }
+);
+```
+
+```js
+db.observations.aggregate([
+  { $match: { family: "Sharks" } },
+  { $group: {
+      _id: {
+        year: { $year: "$observationTimestamp" },
+        month: { $month: "$observationTimestamp" }
+      },
+      totalAnimals: { $sum: "$numAnimals" }
+  } }
+]);
+```
+
+## Property graphs
+
+In the property graph model each vertex has a unique identifier, a set of outgoing edges, a set of incoming edges, and a collection of properties (key-value pairs). Each edge has a unique identifier, the vertex at which it starts (the **tail**), the vertex at which it ends (the **head**), a label naming the relationship, and its own properties. The model fits in two relational tables:
+
+```sql
+CREATE TABLE vertices (
+    vertex_id integer PRIMARY KEY,
+    properties json
+);
+
+CREATE TABLE edges (
+    edge_id integer PRIMARY KEY,
+    tail_vertex integer REFERENCES vertices (vertex_id),
+    head_vertex integer REFERENCES vertices (vertex_id),
+    label text,
+    properties json
+);
+
+CREATE INDEX edges_tails ON edges (tail_vertex);
+CREATE INDEX edges_heads ON edges (head_vertex);
+```
+
+Kleppmann's example finds people born in the United States who live in Europe, where a birthplace may be a city within a state within a country, so the number of edges between a person and the country is not fixed. In Cypher, `:WITHIN*0..` follows zero or more `WITHIN` edges:
+
+```cypher
+MATCH
+  (person) -[:BORN_IN]-> () -[:WITHIN*0..]->
+      (:Location {name: 'United States'}),
+  (person) -[:LIVES_IN]-> () -[:WITHIN*0..]->
+      (:Location {name: 'Europe'})
+RETURN person.name
+```
+
+In SQL each variable-length path becomes a recursive common table expression. The one below collects every location within the United States; the book's full query (Example 2-5) takes 29 lines and joins it with `in_europe` and the people's edges.
+
+```sql
+WITH RECURSIVE in_usa(vertex_id) AS (
+    SELECT vertex_id FROM vertices
+    WHERE properties ->> 'name' = 'United States'
+  UNION
+    SELECT edges.tail_vertex FROM edges
+    JOIN in_usa ON edges.head_vertex = in_usa.vertex_id
+    WHERE edges.label = 'within'
+)
+SELECT vertex_id FROM in_usa;
+```
+
+SQL/PGQ (2023), which puts `MATCH` inside SQL's `FROM`, and the standalone GQL (2024) have since standardized such queries ([Gheerbrant et al.](https://arxiv.org/abs/2409.01102)).
+
+## Evaluating a recursive query
+
+A recursive CTE is evaluated by iteration. In [PostgreSQL](https://www.postgresql.org/docs/18/queries-with.html) the non-recursive term fills a **working table**. Each iteration evaluates the recursive term with the working table in place of the self-reference, discards rows already in the result (under `UNION`, not `UNION ALL`), appends the rest to the result and makes them the next working table, until an iteration produces nothing. Each working table is one layer of a [[algorithms/graphs/BFS|breadth-first search]] from the seed rows, so `in_usa` takes one iteration per level of the tree below the United States, plus one empty iteration. [SQLite](https://sqlite.org/lang_with.html) instead runs the recursive term on one row at a time taken from a queue, which is FIFO in the current implementation and gives the same breadth-first order.
+
+The question can be evaluated in either direction. The book's SQL walks down from United States and Europe to every location within them, so its cost grows with those two subtrees. Walking up from every person's `born_in` and `lives_in` edges, carrying the person in each row, costs the number of those edges times the depth of the tree. The Cypher pattern fixes no direction, so a planner may start from either end. A document database can avoid recursion by storing each person's chain of locations, or follow references with MongoDB's [`$graphLookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/).
+
+<WithinStepper />
+
+### Measured in SQLite
+
+The query ran on generated location trees with people born and living in random leaves, asking for the people born within one country and living within another continent. All six evaluations, defined in the method notes, returned the same people. Times are medians over three seeds, in milliseconds, with the tree fixed at 23,405 locations or the people at 10,000. The sweep's fourth tree, 113,105 locations, is left out of the table; its times are in the [summary](https://github.com/elimelt/web/blob/main/notes/content/systems/databases/foundations/ch2-data-models-and-query-languages-experiments/summary.txt).
+
+| Evaluation | 1,000 people | 100,000 people | 1,000,000 people |
+| --- | ---: | ---: | ---: |
+| Book's SQL, SQLite's plan | 16 | 91 | 788 |
+| Down from both | 4.5 | 49 | 1,014 |
+| Down, then up | 0.5 | 17 | 278 |
+| Up from every person | 10 | 1,082 | not run |
+| Down, lookups from Python | 13 | 66 | 916 |
+| Document scan | 0.6 | 59 | 611 |
+
+| Evaluation | 1,705 locations | 23,405 locations | 349,525 locations |
+| --- | ---: | ---: | ---: |
+| Book's SQL, SQLite's plan | 3.4 | 12 | 84 |
+| Down from both | 3.4 | 7.7 | 71 |
+| Down, then up | 2.4 | 1.7 | 4.7 |
+| Up from every person | 94 | 101 | 144 |
+| Down, lookups from Python | 4.0 | 16 | 185 |
+| Document scan | 5.9 | 5.8 | 5.9 |
+
+Walking down from both locations grows with the tree (3.4 ms at 1,705 locations, 71 ms at 349,525) and also with the people, because `edges_heads` indexes `head_vertex` alone: at each leaf the search also returns the people's edges, and a fifth of all people live in the target continent. Walking up cost about 10 µs per person: 94 to 144 ms for 10,000 people while the tree grew 205-fold. Walking down from the country, then up the `lives_in` chains of the people born there, starts from the end with fewer rows and was the fastest relational evaluation in every configuration. For the book's SQL as written, SQLite scanned the whole `edges` table for the final joins in every run, and in four of the seven configurations built an [automatic index](https://sqlite.org/optoverview.html) for the recursive step, which lasts one statement.
+
+The document scan reads every document, about 0.6 µs each, and needs no join. Its cost is on writes: moving one region to another country updated one edge row in about 4 µs, while the document encoding rewrote every document containing the region: about 6,300 documents in 1.3 s at 1,000,000 people.
+
+> [!note]- How this was measured
+> - Machine: KVM guest with 4 vCPUs of an Intel Xeon (family 6, model 173) at 2.3 GHz, 15 GB of memory, Linux 6.18.44; Python 3.13.18 with its SQLite 3.45.1, databases in memory. Each run was one process on two vCPUs (`taskset -c 2,3`) holding a lock that kept other benchmarks off them.
+> - Data ([`bench.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/databases/foundations/ch2-data-models-and-query-languages-experiments/bench.py)): the book's tables with a `name` column in place of `properties ->> 'name'`, the indexes `edges_tails`, `edges_heads` and one on `name`, then `ANALYZE`. Five continents with fanout *f* of 4, 8, 12 or 16 at four levels give 1,705 to 349,525 locations. Each person's `born_in` and `lives_in` edges point to independent uniformly random leaves; seeds 1 to 3 draw different people. The query: born within the first country of continent 0, living within continent 1.
+> - Evaluations: *Book's SQL* is Example 2-5 with SQLite's own plan. *Down from both* materializes each CTE and uses `CROSS JOIN` so that the CTE's rows drive index searches of `edges`. *Down, then up* finds the people born within the country, then follows their `lives_in` edge and `within` edges upward with `UNION ALL`. *Up from every person* seeds a `UNION ALL` CTE with every `born_in` and `lives_in` edge. *Down, lookups from Python* walks down breadth-first with one prepared indexed `SELECT` per vertex (10,534 statements at *f* = 8). *Document scan* tests membership with `json_each` in one JSON document per person holding both chains of locations. Each answer was checked against a Python walk of the parent array.
+> - Timing: one discarded warm-up, then five repetitions, three at 1,000,000 people, where *up from every person* was skipped. Tables give the median over seeds of each process's median; in 32 of 47 cells the process medians lie within 5% of each other, and in all but one within 30% (a document scan at 349,525 locations: 9.1 ms against 5.9 ms).
+> - Writes: inside a savepoint that is rolled back, one `UPDATE` moves the first region (a level-2 location) to another country, or Python rewrites every document containing it.
+> - Raw results, with SQLite's plan for every query, are in [`results/`](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/ch2-data-models-and-query-languages-experiments/results). The figure is tested against [`figure_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/databases/foundations/ch2-data-models-and-query-languages-experiments/figure_reference.py), which runs the book's query and the CTEs with an iteration counter in SQLite on the figure's graph.
+>
+> ```sh
+> sh run_sweep.sh     # 24 processes, appends to results/
+> python3 summarize.py results/sweep_people.jsonl results/sweep_fanout.jsonl > summary.txt
+> python3 figure_reference.py > figure_reference.json
+> ```
+
+> [!note]- Potentially interesting ideas
+> - With an index on `(head_vertex, label)` the downward walk would skip the people's edges at the leaves, which should make *down from both* independent of the number of people until the final joins; this was not measured.
+> - A cost-based planner that estimated both ends of the pattern could pick *down, then up* by itself. Whether PostgreSQL's or a graph database's planner does so for this query was not tested.
+
+## Triple-stores and SPARQL
+
+A triple-store holds statements of the form `(subject, predicate, object)`. The subject is a vertex. If the object is a primitive value such as a string, the predicate and object form a property of the subject; if the object is another vertex, the predicate labels an edge. The model is mostly equivalent to a property graph; a property of an edge needs extra triples (reification) or an RDF extension. SPARQL queries triple-stores that use the RDF data model, and Cypher borrowed its pattern matching from SPARQL, so the two look similar.
+
+## Sources
+
+- [Designing Data-Intensive Applications](https://dataintensive.net/), Martin Kleppmann, chapter 2; [second edition](https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/) with Chris Riccomini (2026), chapter 3
+- [WITH queries](https://www.postgresql.org/docs/18/queries-with.html), PostgreSQL 18 documentation (recursive query evaluation)
+- [The WITH clause](https://sqlite.org/lang_with.html) and [the query optimizer](https://sqlite.org/optoverview.html), SQLite documentation
+- [Map-Reduce](https://www.mongodb.com/docs/manual/core/map-reduce/) (deprecated since 5.0), [`$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/) and [`$graphLookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/), MongoDB manual
+- [GQL and SQL/PGQ: Theoretical Models and Expressive Power](https://arxiv.org/abs/2409.01102), Gheerbrant, Libkin, Peterfreund and Rogova, PVLDB 18(6), 2025
+- [Harness and raw results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/ch2-data-models-and-query-languages-experiments) for the SQLite measurements
+
+## Related notes
+
+- [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|reliable, scalable systems]]
+- [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]
+- [[systems/databases/foundations/ch4-encoding-and-evolution|encoding and evolution]]
+- [[systems/databases/query-planning-and-joins|query planning and join execution]]
+- [[algorithms/graphs/BFS|breadth-first search]]
+- [[ml/recommender-systems/intro-mapreduce-spark|Distributed Computing for Data Mining]]
+- [[reference/slides/system-design-interviews|System Design Interviews]]
+- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
+- [[reference/slides/system-design|Patterns for Scalability and Reliability in Systems]]
