@@ -7,10 +7,10 @@ import { run, TAU_STEPS, XI_STEPS_US, type Topology } from "./model";
 import { chart, initialState, PHONE_PX, readout, secs, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.cs");
+  const figure = root.querySelector<HTMLElement>("figure.csync");
   if (!figure) return () => {};
   const { part, input, output } = lookup(figure);
-  const form = figure.querySelector<HTMLFormElement>("form.cs-controls")!;
+  const form = figure.querySelector<HTMLFormElement>("form.csync-controls")!;
   const p = initialState({ topology: figure.dataset.topology, tau: figure.dataset.tau, xi: figure.dataset.xi, seed: figure.dataset.seed });
 
   const sync = () => {

@@ -99,7 +99,7 @@ test("maxSpread agrees with a dense scan", () => {
 test("render shows the default run with its numbers and disabled controls", () => {
   const html = r.render({});
   const run = m.run(r.initialState({}));
-  assert.match(html, /<figure class="cs"/);
+  assert.match(html, /<figure class="csync"/);
   assert.ok(html.includes(r.us(run.spread)) && html.includes(r.us(run.bound)));
   assert.equal((html.match(/disabled/g) || []).length, 3 + 2 + 1);
   assert.ok(run.spread < run.bound);

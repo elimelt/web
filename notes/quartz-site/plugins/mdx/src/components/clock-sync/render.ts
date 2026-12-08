@@ -83,45 +83,45 @@ export function chart(r: Run, width: number = W): string {
   const yBot = (v: number): number => BOT[1] - (Math.min(rBot, Math.max(0, v)) / rBot) * (BOT[1] - BOT[0]);
   const out: string[] = [];
   // startup band
-  out.push(`<rect class="cs-startup" x="${f1(x(0))}" y="${TOP[0]}" width="${f1(x(r.start) - x(0))}" height="${BOT[1] - TOP[0]}"/>`);
+  out.push(`<rect class="csync-startup" x="${f1(x(0))}" y="${TOP[0]}" width="${f1(x(r.start) - x(0))}" height="${BOT[1] - TOP[0]}"/>`);
   // panel titles
-  out.push(`<text class="cs-title" x="${L}" y="${TOP[0] - 9}">offset from the mean clock</text>`);
-  out.push(`<text class="cs-title" x="${L}" y="${BOT[0] - 9}">spread, fastest minus slowest</text>`);
+  out.push(`<text class="csync-title" x="${L}" y="${TOP[0] - 9}">offset from the mean clock</text>`);
+  out.push(`<text class="csync-title" x="${L}" y="${BOT[0] - 9}">spread, fastest minus slowest</text>`);
   // grids and y ticks
   for (const v of [-rTop, 0, rTop]) {
     const y = yTop(v);
-    out.push(`<line class="${v === 0 ? "cs-zero" : "cs-grid"}" x1="${L}" x2="${width - R}" y1="${f1(y)}" y2="${f1(y)}"/>`);
-    out.push(`<text class="cs-tick" x="${L - 5}" y="${f1(y + 4)}" text-anchor="end">${tickUs(v)}</text>`);
+    out.push(`<line class="${v === 0 ? "csync-zero" : "csync-grid"}" x1="${L}" x2="${width - R}" y1="${f1(y)}" y2="${f1(y)}"/>`);
+    out.push(`<text class="csync-tick" x="${L - 5}" y="${f1(y + 4)}" text-anchor="end">${tickUs(v)}</text>`);
   }
   for (const v of [0, rBot / 2, rBot]) {
     const y = yBot(v);
-    out.push(`<line class="${v === 0 ? "cs-zero" : "cs-grid"}" x1="${L}" x2="${width - R}" y1="${f1(y)}" y2="${f1(y)}"/>`);
-    out.push(`<text class="cs-tick" x="${L - 5}" y="${f1(y + 4)}" text-anchor="end">${tickUs(v)}</text>`);
+    out.push(`<line class="${v === 0 ? "csync-zero" : "csync-grid"}" x1="${L}" x2="${width - R}" y1="${f1(y)}" y2="${f1(y)}"/>`);
+    out.push(`<text class="csync-tick" x="${L - 5}" y="${f1(y + 4)}" text-anchor="end">${tickUs(v)}</text>`);
   }
-  out.push(`<text class="cs-tick" x="${L - 5}" y="${TOP[0] - 9}" text-anchor="end">µs</text>`);
-  out.push(`<text class="cs-tick" x="${L - 5}" y="${BOT[0] - 9}" text-anchor="end">µs</text>`);
+  out.push(`<text class="csync-tick" x="${L - 5}" y="${TOP[0] - 9}" text-anchor="end">µs</text>`);
+  out.push(`<text class="csync-tick" x="${L - 5}" y="${BOT[0] - 9}" text-anchor="end">µs</text>`);
   // x ticks every 4 periods
   for (let k = 0; k <= PERIODS; k += 4) {
     const t = k * r.params.tau;
-    out.push(`<line class="cs-grid" x1="${f1(x(t))}" x2="${f1(x(t))}" y1="${BOT[1]}" y2="${BOT[1] + 4}"/>`);
-    out.push(`<text class="cs-tick" x="${f1(x(t))}" y="${AXIS_Y}" text-anchor="${k === 0 ? "start" : k === PERIODS ? "end" : "middle"}">${secs(t)}</text>`);
+    out.push(`<line class="csync-grid" x1="${f1(x(t))}" x2="${f1(x(t))}" y1="${BOT[1]}" y2="${BOT[1] + 4}"/>`);
+    out.push(`<text class="csync-tick" x="${f1(x(t))}" y="${AXIS_Y}" text-anchor="${k === 0 ? "start" : k === PERIODS ? "end" : "middle"}">${secs(t)}</text>`);
   }
   // clocks
   ser.v.forEach((vals, i) => {
     const pts = ser.t.map((t, k) => `${f1(x(t))},${f1(yTop(vals[k]))}`).join(" ");
-    out.push(`<polyline class="cs-clock cs-p${i}" points="${pts}"/>`);
+    out.push(`<polyline class="csync-clock csync-p${i}" points="${pts}"/>`);
   });
   // spread and bound
   const spreadPts = ser.t.map((t, k) => `${f1(x(t))},${f1(yBot(ser.spread[k]))}`).join(" ");
-  out.push(`<polyline class="cs-spread" points="${spreadPts}"/>`);
+  out.push(`<polyline class="csync-spread" points="${spreadPts}"/>`);
   const yb = yBot(r.bound);
-  out.push(`<line class="cs-bound" x1="${L}" x2="${width - R}" y1="${f1(yb)}" y2="${f1(yb)}"/>`);
-  out.push(`<text class="cs-bound-label" x="${width - R - 2}" y="${f1(yb - 5)}" text-anchor="end">bound ${us(r.bound)}</text>`);
+  out.push(`<line class="csync-bound" x1="${L}" x2="${width - R}" y1="${f1(yb)}" y2="${f1(yb)}"/>`);
+  out.push(`<text class="csync-bound-label" x="${width - R - 2}" y="${f1(yb - 5)}" text-anchor="end">bound ${us(r.bound)}</text>`);
   const label =
     `Simulated clocks of four processes on a ${TOPO_WORD[r.params.topology]} over ${secs(H_RUN)}, ` +
     `resynchronized every ${secs(r.params.tau)} with delay jitter up to ${us(r.params.xi)}. ` +
     `After a startup of ${secs(r.start)} the largest spread is ${us(r.spread)}; the bound d(2κτ + ξ) is ${us(r.bound)}.`;
-  return `<svg class="cs-svg" viewBox="0 0 ${width} ${H}" role="img" aria-label="${esc(label)}">${out.join("")}</svg>`;
+  return `<svg class="csync-svg" viewBox="0 0 ${width} ${H}" role="img" aria-label="${esc(label)}">${out.join("")}</svg>`;
 }
 
 export function readout(r: Run): string {
@@ -130,7 +130,7 @@ export function readout(r: Run): string {
   const km = light < 10 ? light.toFixed(1) : Math.round(light).toLocaleString("en-US");
   return (
     `<p>Largest spread after startup: <b>${us(r.spread)}</b>. Bound d(2κτ + ξ) = ${r.d} × (${us(twoKT)} + ${us(r.params.xi)}) = <b>${us(r.bound)}</b>.</p>` +
-    `<p>In this run, an external causal channel with minimum delay above ${us(r.spread / (1 - KAPPA))} (${km} km at the speed of light) cannot produce an anomalous ordering.</p>`
+    `<p>No external causal channel with minimum delay above spread ÷ (1 − κ) = ${us(r.spread / (1 - KAPPA))} (${km} km at light speed) can produce an anomalous ordering in this run.</p>`
   );
 }
 
@@ -140,38 +140,38 @@ export function controls(p: Params): string {
   const topo = TOPOLOGIES.map((t) => `<button type="button" name="topology" value="${t}" ${pressed(p.topology === t)} disabled>${TOPO_LABEL[t]}</button>`).join("");
   const xiUs = Math.round(p.xi * 1e6);
   return (
-    `<div class="cs-row"><span class="cs-row-label">Graph</span><span class="cs-buttons">${topo}</span></div>` +
-    `<div class="cs-sliders">` +
-    `<label class="cs-slider"><span>Resync period τ <output name="tau-out">${secs(p.tau)}</output></span>` +
+    `<div class="csync-row"><span class="csync-row-label">Graph</span><span class="csync-buttons">${topo}</span></div>` +
+    `<div class="csync-sliders">` +
+    `<label class="csync-slider"><span>Resync period τ <output name="tau-out">${secs(p.tau)}</output></span>` +
     `<input type="range" name="tau" min="0" max="${TAU_STEPS.length - 1}" step="1" value="${TAU_STEPS.indexOf(p.tau)}" aria-valuetext="${secs(p.tau)}" disabled></label>` +
-    `<label class="cs-slider"><span>Delay jitter ξ <output name="xi-out">${xiUs} µs</output></span>` +
+    `<label class="csync-slider"><span>Delay jitter ξ <output name="xi-out">${xiUs} µs</output></span>` +
     `<input type="range" name="xi" min="0" max="${XI_STEPS_US.length - 1}" step="1" value="${XI_STEPS_US.indexOf(xiUs)}" aria-valuetext="${xiUs} microseconds" disabled></label>` +
     `</div>`
   );
 }
 
 export function legend(): string {
-  const items = NAMES.map((n, i) => `<li><span class="cs-key cs-key-p${i}"></span>${n}</li>`);
-  items.push(`<li><span class="cs-key cs-key-spread"></span>spread</li>`);
-  items.push(`<li><span class="cs-key cs-key-bound"></span>bound</li>`);
-  items.push(`<li><span class="cs-key cs-key-startup"></span>startup</li>`);
+  const items = NAMES.map((n, i) => `<li><span class="csync-key csync-key-p${i}"></span>${n}</li>`);
+  items.push(`<li><span class="csync-key csync-key-spread"></span>spread</li>`);
+  items.push(`<li><span class="csync-key csync-key-bound"></span>bound</li>`);
+  items.push(`<li><span class="csync-key csync-key-startup"></span>startup</li>`);
   return items.join("");
 }
 
 export const CAPTION =
-  "Simulation of Lamport's rules IR1′ and IR2′ with four processes whose clocks run at fixed rates spread over ±90 ppm (κ = 100 ppm) and start up to 1 ms apart. Every τ seconds each process sends its clock reading to each neighbour; a message takes 20 µs (the known minimum μ) plus a uniform random delay below ξ, and the receiver sets its clock to max(C, Tₘ + μ). The shaded startup lasts d(τ + μ + ξ), the exact form of the paper's τd; values during it are clipped to the scale.";
+  "Simulation of Lamport's rules IR1′ and IR2′ with four processes whose clocks run at fixed rates spread over ±90 ppm (κ = 100 ppm) and start up to 1 ms apart. Every τ seconds each process sends its clock reading to each neighbour; a message takes 20 µs (the known minimum μ) plus a uniform random delay below ξ, and the receiver sets its clock to max(C, Tₘ + μ). The shaded startup lasts d(τ + μ + ξ), the exact form of the paper's τd; values during it are clipped to the scale. New run redraws the rates, offsets and delays.";
 
 export function body(p: Params, width: number = W): string {
   const r = run(p);
   return (
-    `<form class="cs-controls">${controls(p)}</form>` +
-    `<div class="cs-plot" data-part="chart">${chart(r, width)}</div>` +
-    `<div class="cs-foot"><ul class="cs-legend">${legend()}</ul><button type="button" name="reseed" disabled>New delays</button></div>` +
-    `<div class="cs-readout" data-part="readout" aria-live="polite">${readout(r)}</div>`
+    `<form class="csync-controls">${controls(p)}</form>` +
+    `<div class="csync-plot" data-part="chart">${chart(r, width)}</div>` +
+    `<div class="csync-foot"><ul class="csync-legend">${legend()}</ul><button type="button" name="reseed" disabled>New run</button></div>` +
+    `<div class="csync-readout" data-part="readout" aria-live="polite">${readout(r)}</div>`
   );
 }
 
 export function render(props: Props): string {
   const p = initialState(props);
-  return `<figure class="cs" data-topology="${p.topology}" data-tau="${p.tau}" data-xi="${Math.round(p.xi * 1e6)}" data-seed="${p.seed}">${body(p)}<figcaption>${esc(CAPTION)}</figcaption></figure>`;
+  return `<figure class="csync" data-topology="${p.topology}" data-tau="${p.tau}" data-xi="${Math.round(p.xi * 1e6)}" data-seed="${p.seed}">${body(p)}<figcaption>${esc(CAPTION)}</figcaption></figure>`;
 }
