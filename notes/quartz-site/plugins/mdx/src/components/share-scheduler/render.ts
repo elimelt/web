@@ -65,10 +65,13 @@ function panel(r: Run, t: Trace, p: (typeof PANELS)[number], k: number, clip: st
     out.push(`<polygon class="ss-band" points="${up.concat(dn).join(" ")}"/>`);
   }
   // Error lines, one per task, up to quantum k, clipped to the chart.
+  // With many tasks, A is drawn heavier and the others lighter so A stands out.
+  const many = r.weights.length > 3;
   const lines = r.weights.map((_, i) => {
     const pts: string[] = [];
     for (let q = 0; q <= k; q++) pts.push(`${f1(x(q))},${f1(y(t.err[q][i]))}`);
-    return `<polyline class="ss-err" points="${pts.join(" ")}" style="stroke:${color(i)}"/>`;
+    const cls = many ? (i === 0 ? "ss-err ss-err-lead" : "ss-err ss-err-minor") : "ss-err";
+    return `<polyline class="${cls}" points="${pts.join(" ")}" style="stroke:${color(i)}"/>`;
   });
   out.push(`<g clip-path="url(#${clip}-${p.name})">${lines.reverse().join("")}</g>`);
   return out.join("");

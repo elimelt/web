@@ -1,6 +1,7 @@
 // Browser side of the lottery and stride figure: Step advances one quantum,
 // Play runs to quantum N, Reset returns to quantum 0, New draw reruns the
-// lottery with the next seed, and the preset select changes the tickets.
+// lottery with the next seed, and the preset select changes the tickets and
+// returns to quantum N.
 
 import { enableControls, instancePrefix, lookup, prefersReducedMotion } from "../../shared/dom";
 import { N, presetKey, run } from "./model";
@@ -59,8 +60,11 @@ export function mount(root: HTMLElement): () => void {
     draw();
   };
   const onChange = () => {
+    // A new preset opens at quantum N, as the figure does on load.
+    stop();
     key = presetKey(select.value);
     r = run(key, seed);
+    k = N;
     draw();
   };
 
