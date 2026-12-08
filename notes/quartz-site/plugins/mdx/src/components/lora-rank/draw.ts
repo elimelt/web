@@ -57,7 +57,7 @@ export function spectrumChart(d: Data, set: Settings): string {
   const bw = (SR - SL) / NBARS;
   const yOf = (v: number) => ST + SH - v * SH;
   const out = [
-    `<svg class="lr-chart" viewBox="0 0 ${W} 172" role="img" aria-label="${esc(`Singular values of the full fine-tuning update to ${L.name.toLowerCase()}, relative to the largest; the first ${r} are highlighted`)}">`,
+    `<svg class="lr-chart" viewBox="0 0 ${W} 172" role="img" aria-label="${esc(`Singular values of the full fine-tuning update to ${L.name.toLowerCase()}, relative to the largest; ${r === 1 ? "the first is highlighted" : `the first ${r} are highlighted`}`)}">`,
     `<text class="lr-label" x="${SL}" y="12">σᵢ / σ₁ of full fine-tuning's ΔW, ${esc(L.name.toLowerCase())} (first ${NBARS} of ${Math.min(...L.shape)})</text>`,
   ];
   for (const v of [0, 0.5, 1]) {

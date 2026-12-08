@@ -110,8 +110,10 @@ Consider Llama-3-8B ($P = 8.03 \times 10^9$ parameters, hidden size 4096, 32 lay
 
 $$
 \begin{aligned}
-\text{trainable} &= 32 \times 16 \times \big[2(4096 + 4096) + 2(4096 + 1024)\big] \\
-&= 13.6\text{M}
+&\text{trainable} = 32 \times 16 \\
+&\quad \times \big[2(4096 + 4096) \\
+&\qquad + 2(4096 + 1024)\big] \\
+&\quad = 13.6\text{M}
 \end{aligned}
 $$
 
@@ -141,31 +143,31 @@ Serving many fine-tuned variants of one base model poses a different memory prob
 
 ## DPO: eliminating the reward model and the RL loop
 
-[DPO](https://arxiv.org/abs/2305.18290) starts from the same KL-constrained reward-maximization objective RLHF optimizes. That objective has a closed-form optimal policy, which can be rearranged to express the reward as $\beta \log \frac{\pi(y|x)}{\pi_{ref}(y|x)}$ plus a term that depends only on the prompt $x$. Substituted into the Bradley-Terry preference model, the prompt-only term cancels, leaving a loss on log-probability ratios between the trainable policy $\pi_\theta$ and a frozen reference $\pi_{ref}$, for a preferred completion $y_w$ and dispreferred completion $y_l$:
+[DPO](https://arxiv.org/abs/2305.18290) starts from the same KL-constrained reward-maximization objective RLHF optimizes. That objective has a closed-form optimal policy, which can be rearranged to express the reward as $\beta \log \frac{\pi(y|x)}{\pi_\text{ref}(y|x)}$ plus a term that depends only on the prompt $x$. Substituted into the Bradley-Terry preference model, the prompt-only term cancels, leaving a loss on log-probability ratios between the trainable policy $\pi_\theta$ and a frozen reference $\pi_\text{ref}$, for a preferred completion $y_w$ and dispreferred completion $y_l$:
 
 $$
-\mathcal{L}_{DPO} = -\mathbb{E}_{(x,y_w,y_l)}\Big[\log \sigma\big(\hat r_\theta(x,y_w) - \hat r_\theta(x,y_l)\big)\Big]
+\mathcal{L}_\text{DPO} = -\mathbb{E}_{(x,y_w,y_l)}\Big[\log \sigma\big(\hat r_\theta(x,y_w) - \hat r_\theta(x,y_l)\big)\Big]
 $$
 
 $$
-\hat r_\theta(x,y) = \beta \log\frac{\pi_\theta(y|x)}{\pi_{ref}(y|x)}
+\hat r_\theta(x,y) = \beta \log\frac{\pi_\theta(y|x)}{\pi_\text{ref}(y|x)}
 $$
 
 The implicit reward $\hat r_\theta$ is the reward under which $\pi_\theta$ would be the optimal policy. $\beta$ controls the strength of the KL constraint, playing the same role the KL penalty coefficient plays in PPO. DPO trains on static preference data with no sampling loop and no reward or value model. The reference needs only forward passes over the fixed dataset, so its log-probabilities can be computed once before training.
 
 ## LoRA and QLoRA with DPO: the frozen base as the reference
 
-DPO sets $\pi_{ref}$ to the SFT model. When the DPO adapter is attached to that SFT model (with any SFT adapter already merged into it), the frozen reference is the same frozen base that the adapter modifies, and because $B$ starts at zero the policy starts equal to the reference. A LoRA-DPO setup therefore holds one frozen base and one trainable adapter instead of two full copies of the weights. The reference log-probabilities come from a forward pass with the adapter disabled and the policy log-probabilities from a forward pass with it enabled, which is what [TRL's `DPOTrainer`](https://github.com/huggingface/trl/blob/main/trl/trainer/dpo_trainer.py) does when it is given a PEFT model with a new adapter and no separate reference model. This halves the weight memory of full-parameter DPO's two-model setup.
+DPO sets $\pi_\text{ref}$ to the SFT model. When the DPO adapter is attached to that SFT model (with any SFT adapter already merged into it), the frozen reference is the same frozen base that the adapter modifies, and because $B$ starts at zero the policy starts equal to the reference. A LoRA-DPO setup therefore holds one frozen base and one trainable adapter instead of two full copies of the weights. The reference log-probabilities come from a forward pass with the adapter disabled and the policy log-probabilities from a forward pass with it enabled, which is what [TRL's `DPOTrainer`](https://github.com/huggingface/trl/blob/main/trl/trainer/dpo_trainer.py) does when it is given a PEFT model with a new adapter and no separate reference model. This halves the weight memory of full-parameter DPO's two-model setup.
 
 ## Edge cases or limits
 
 LoRA's rank restriction can limit quality. [Biderman et al.](https://arxiv.org/abs/2405.09673) find that on code and mathematics, with about 100K instruction pairs or 20B tokens of continued pretraining, LoRA at typical ranks substantially underperforms full fine-tuning; full fine-tuning there learns perturbations of 10 to 100 times higher rank than typical LoRA configurations, and LoRA forgets less of the base model's behaviour outside the target domain. In the measurement above the remaining gap at $r = 32$ is 0.9 points and within the seed spread, but it comes from one small classifier and need not carry over to language models. QLoRA's 4-bit base adds a dequantization to every matmul, so it trades compute for memory.
 
-DPO's reference should be the model that generated the preference pairs, normally the SFT model. When that model is unavailable, the DPO authors first fine-tune on the preferred completions, which reduces the distribution shift between the data and $\pi_{ref}$. DPO's KL constraint is also implicit: it acts only through the log-ratios on the training pairs. [Azar et al.](https://arxiv.org/abs/2310.12036) show that when preferences are deterministic or nearly so, the loss keeps decreasing as the margin between $y_w$ and $y_l$ grows without bound, so the policy overfits the preference data whatever the value of $\beta$.
+DPO's reference should be the model that generated the preference pairs, normally the SFT model. When that model is unavailable, the DPO authors first fine-tune on the preferred completions, which reduces the distribution shift between the data and $\pi_\text{ref}$. DPO's KL constraint is also implicit: it acts only through the log-ratios on the training pairs. [Azar et al.](https://arxiv.org/abs/2310.12036) show that when preferences are deterministic or nearly so, the loss keeps decreasing as the margin between $y_w$ and $y_l$ grows without bound, so the policy overfits the preference data whatever the value of $\beta$.
 
 ## How this was measured
 
-> [!note]- How this was measured
+> [!note]- Data, model, analyses and commands
 > - **Data.** Fashion-MNIST's four files from the [authors' repository](https://github.com/zalandoresearch/fashion-mnist/tree/master/data/fashion) (SHA-256 in [`data-sha256.txt`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/data-sha256.txt)), pixels scaled to $[0, 1]$. Pretraining uses the 30,000 training images of classes 1, 5, 7, 8 and 9. Of the 30,000 training images of classes 0, 2, 3, 4 and 6, a fixed 5,000 choose the learning rates and the next 10,000 train the adaptation; accuracy is measured on the 5,000 test images of those classes.
 > - **Model and training.** [`lora_mlp.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/lora_mlp.py) is written in NumPy (float32; the hand-derived backward pass agrees with finite differences to a relative error of $10^{-6}$). Each seed pretrains its own 784–256–256–5 ReLU network for 5 epochs with Adam at $10^{-3}$, then adapts it for 8 epochs with batch size 128. Head-only trains a new head; LoRA trains a new head plus $A$ and $B$ on both hidden layers ($A \sim \mathcal{N}(0, 1/\text{fan-in})$, $B = 0$, $\alpha = 8$, biases frozen); full fine-tuning trains everything. Each method's learning rate is the best of $\{10^{-3}, 3 \times 10^{-3}, 10^{-2}, 3 \times 10^{-2}\}$ on seed 0's validation images: $3 \times 10^{-2}$ for head-only (the edge of the grid; $10^{-2}$ scored 0.3 points lower), $10^{-3}$ for full fine-tuning and for LoRA at $r = 2$, and $3 \times 10^{-3}$ for the other ranks. Seeds 0 to 4 vary the initializations and the data order of both pretraining and adaptation.
 > - **Analyses.** Singular values of $\Delta W_\text{full}$, its rank-$r$ truncations, and the subspace similarity $\lVert U_\text{LoRA}^\top U_\text{full}\rVert_F^2 / r$ between top-$r$ singular vectors on the input side (the measure of the LoRA paper's Section 7) are computed in float64. [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/summarize.py) writes the figure's data and the numbers quoted here ([`summary.txt`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/summary.txt)); per-seed results, with loss curves and a variant that retrains the head after truncation, are in [`results.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/peft-and-preference-optimization-experiments/results.json).

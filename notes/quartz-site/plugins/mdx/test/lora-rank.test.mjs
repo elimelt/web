@@ -80,6 +80,8 @@ test("every state draws the same structure, so the figure never changes height",
       assert.equal(s, first, `layer ${layer} rank ${data.ranks[k]}`);
       assert.ok(!html.includes("NaN") && !html.includes("undefined"), "no NaN");
       assert.equal((html.match(/class="lr-bar lr-top"/g) ?? []).length, data.ranks[k]);
+      const label = data.ranks[k] === 1 ? "the first is highlighted" : `the first ${data.ranks[k]} are highlighted`;
+      assert.ok(html.includes(label), `aria-label at rank ${data.ranks[k]}`);
     }
   }
 });
