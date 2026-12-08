@@ -34,7 +34,7 @@ export interface Stage {
   step: string;
   /** The mechanism, e.g. "read() copies". */
   how: string;
-  /** Bytes the CPU writes at this stage, per GiB of file (I/O groups) or per scan (formats). */
+  /** Bytes the CPU writes at this stage per GiB of file (I/O groups), or bytes read() returns and Arrow allocates per scan (formats). */
   bytes: number;
 }
 
@@ -56,6 +56,7 @@ export const fmtBytes = (b: number): string => {
   if (b === 0) return "0";
   if (b >= GiB) return `${+(b / GiB).toFixed(2)} GiB`;
   if (b >= 1e6) return `${(b / 1e6).toFixed(1)} MB`;
+  if (b >= 1e5) return `${(b / 1e6).toFixed(2)} MB`;
   if (b >= 1e3) return `${(b / 1e3).toFixed(1)} kB`;
   return `${b} B`;
 };
@@ -180,7 +181,7 @@ function formatStages(fmt: string, what: What): Stage[] {
     { step: "page cache → mapping", how: "mmap(); only the footer is read", bytes: s.rchar },
     {
       step: "mapping → Arrow arrays",
-      how: fmt === "feather-lz4" ? "LZ4 decompress" : "arrays point into the mapping",
+      how: fmt === "feather-lz4" ? "LZ4 decompress" : one ? "ipc.open_file + select, no copy" : "arrays point into the mapping",
       bytes: s.pool_bytes,
     },
   ];

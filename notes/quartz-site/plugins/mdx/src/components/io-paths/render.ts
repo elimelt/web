@@ -44,9 +44,9 @@ function find(g: Group, what: What, id: string): Row {
 export function panelHtml(g: Group, what: What, id: string): string {
   const r = find(g, what, id);
   const n = maxStages(g);
-  const unit = g === "format" ? "per scan" : "per GiB";
+  const measure = g === "format" ? "bytes read and allocated, per scan" : "bytes the CPU writes, per GiB";
   const name = r.section ? `${r.section}, ${r.label}` : r.label;
-  const out: string[] = [`<div class="iop-head"><span>${esc(name)}: bytes the CPU writes, ${unit}</span></div>`];
+  const out: string[] = [`<div class="iop-head"><span>${esc(name)}: ${measure}</span></div>`];
   for (let i = 0; i < n; i++) {
     const s = r.stages[i];
     if (!s) {
