@@ -161,9 +161,7 @@ export function curveSvg(s: State, curves: Curves, run?: Result): string {
     `<line class="noc-axis" x1="${M.left}" x2="${M.left}" y1="${M.top}" y2="${H - M.bottom}"/>`,
     `<line class="noc-axis" x1="${M.left}" x2="${W - M.right}" y1="${H - M.bottom}" y2="${H - M.bottom}"/>`,
     `<line class="noc-t0" x1="${M.left}" x2="${W - M.right}" y1="${f1(Y(b.t0))}" y2="${f1(Y(b.t0))}"/>`,
-    `<text class="noc-tick" x="${W - M.right - 2}" y="${f1(Y(b.t0) + 13)}" text-anchor="end">zero-load ${f1(b.t0)}</text>`,
     `<line class="noc-bound" x1="${f1(X(b.bound))}" x2="${f1(X(b.bound))}" y1="${M.top}" y2="${H - M.bottom}"/>`,
-    `<text class="noc-tick noc-bound-label" x="${f1(X(b.bound) + (b.bound > 0.8 ? -4 : 4))}" y="${M.top + 10}" text-anchor="${b.bound > 0.8 ? "end" : "start"}">bound ${f2(b.bound)}</text>`,
     `<line class="noc-now" x1="${f1(X(s.rate))}" x2="${f1(X(s.rate))}" y1="${M.top}" y2="${H - M.bottom}"/>`,
   );
   // Draw the chosen configuration last, so it sits on top.
@@ -174,6 +172,16 @@ export function curveSvg(s: State, curves: Curves, run?: Result): string {
     const d = pts.map((p) => `${f1(X(p.rate))} ${f1(Y(p.latency))}`).join("L");
     parts.push(`<path class="noc-curve ${SERIES_CLASS[v]}${v === s.vcs ? " noc-chosen" : ""}" d="M${d}"><title>${esc(vcLabel(v))}</title></path>`);
   }
+  // Labels go on top of the curves, on a halo. The bound label sits at 18 cycles, on the side of
+  // the dashed line where every curve is either still low or already pinned to the top edge; with
+  // the bound near the right edge both labels move to its left so the line does not cross them.
+  const left = b.bound > 0.8;
+  const side = left ? -4 : 4;
+  const anchor = left ? "end" : "start";
+  parts.push(
+    `<text class="noc-tick noc-halo" x="${f1(left ? X(b.bound) - 4 : W - M.right - 2)}" y="${f1(Y(b.t0) + 13)}" text-anchor="end">zero-load ${f1(b.t0)}</text>`,
+    `<text class="noc-tick noc-halo noc-bound-label" x="${f1(X(b.bound) + side)}" y="${f1(Y(18) + 4)}" text-anchor="${anchor}">bound ${f2(b.bound)}</text>`,
+  );
   if (run) parts.push(`<circle class="noc-dot ${SERIES_CLASS[s.vcs]}" cx="${f1(X(s.rate))}" cy="${f1(Y(run.latency))}" r="4.5"/>`);
   const label = `Mean latency against offered load for ${PATTERN_LABEL[s.pattern]} traffic in the simulated mesh, for 1, 2 and 4 virtual channels; zero-load latency ${f1(b.t0)} cycles; channel-load bound ${f2(b.bound)} flits per node per cycle.`;
   return `<svg class="noc-curve-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
@@ -192,7 +200,9 @@ export function readout(s: State, run: Result): string {
   const b = boundsOf(s.pattern);
   const busiest = busiestLink(run);
   const lat = run.latency > YMAX ? `<strong>${Math.round(run.latency)}</strong> cycles and growing with the length of the run` : `<strong>${f1(run.latency)}</strong> cycles`;
-  return `Generated ${f2(run.offered)}, delivered <strong>${f2(run.accepted)}</strong> flits/node/cycle; the worst node delivered ${Math.round(Math.min(run.worst, 1) * 100)}% of the flits it generated. Mean latency ${lat} (zero-load ${f1(b.t0)}). Busiest link ${linkName(busiest)}: ${f2(run.link[busiest])} flits/cycle. ${boundText(s.pattern, b)}`;
+  // A run's generated load is a sample and can land a little above the slider's 1.00.
+  const gen = run.offered > 1 ? "≈1.00" : f2(run.offered);
+  return `Generated ${gen}, delivered <strong>${f2(run.accepted)}</strong> flits/node/cycle; the worst node delivered ${Math.round(Math.min(run.worst, 1) * 100)}% of the flits it generated. Mean latency ${lat} (zero-load ${f1(b.t0)}). Busiest link ${linkName(busiest)}: ${f2(run.link[busiest])} flits/cycle. ${boundText(s.pattern, b)}`;
 }
 
 // ---- whole figure -------------------------------------------------------------------------
@@ -219,7 +229,7 @@ export function render(props: Props): string {
   const curves = allCurves(s.pattern);
   const patternButtons = PATTERNS.map((p) => `<button type="button" name="pattern-${p}" data-pattern="${p}" aria-pressed="${p === s.pattern}" disabled>${esc(PATTERN_LABEL[p])}</button>`).join("");
   const vcButtons = VC_OPTIONS.map((v) => `<button type="button" name="vcs-${v}" data-vcs="${v}" aria-pressed="${v === s.vcs}" disabled><span class="noc-sw ${SERIES_CLASS[v]}"></span><span>${esc(vcLabel(v))}</span></button>`).join("");
-  const legend = BINS.map((_, i) => `<span class="noc-key"><span class="noc-swatch" style="opacity:${OPACITY[i]}"></span><span>${i === 0 ? "&lt; 0.2" : i === BINS.length - 1 ? "≥ 0.8" : `${(i * 0.2).toFixed(1)}–${((i + 1) * 0.2).toFixed(1)}`}</span></span>`).join("");
+  const legend = BINS.map((_, i) => `<span class="noc-key"><span class="noc-swatch"><span style="opacity:${OPACITY[i]}"></span></span><span>${i === 0 ? "&lt; 0.2" : i === BINS.length - 1 ? "≥ 0.8" : `${(i * 0.2).toFixed(1)}–${((i + 1) * 0.2).toFixed(1)}`}</span></span>`).join("");
   return [
     `<figure class="noc" data-state="${esc(JSON.stringify(s))}" data-curves="${esc(JSON.stringify(curves))}">`,
     `<div class="noc-controls">`,
