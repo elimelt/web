@@ -18,7 +18,7 @@ const M = { left: 74, right: 18, top: 14, bottom: 50 };
 /** Batch caps the slider steps through. */
 export const BMAXES = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64];
 /** Arrival rates (requests per second) the slider steps through. */
-export const RATES = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0];
+export const RATES = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 2.0];
 
 /** Mean context a request holds over its decode, weighted by time: (E[pd] + E[d²]/2) / E[d]. */
 export const CBAR = (() => {
@@ -64,11 +64,13 @@ const LABELLED = new Set([1, 8, 16, 32, 64]);
 
 export const NAMES: Record<Policy, string> = { static: "Static", continuous: "Continuous" };
 
-/** Seconds as a short string: 85 ms, 1.4 s, 230 s. */
+/** Seconds as a short string: 85 ms, 1.4 s, 23 s, 4.1 min, 22 min. */
 export function dur(s: number): string {
   if (s < 0.9995) return `${Math.round(s * 1000)} ms`;
   if (s < 9.95) return `${s.toFixed(1)} s`;
-  return `${Math.round(s)} s`;
+  if (s < 99.5) return `${Math.round(s)} s`;
+  const min = s / 60;
+  return min < 9.95 ? `${min.toFixed(1)} min` : `${Math.round(min)} min`;
 }
 
 export interface State {
@@ -89,9 +91,11 @@ function marker(policy: Policy, m: Metrics): string {
   const x = xOf(m.meanTpotS * 1000);
   const y = yOf(m.tokensPerS);
   const title = `<title>${NAMES[policy]}: ${num(m.tokensPerS, 0)} tokens/s, ${dur(m.meanTpotS)} per token</title>`;
+  // The square is larger than the dot, so when both policies sit at the same
+  // point (light load, or a cap of 1) its corners still show around the dot.
   return policy === "static"
-    ? `<rect class="db-pt db-static" x="${(x - 6).toFixed(1)}" y="${(y - 6).toFixed(1)}" width="12" height="12">${title}</rect>`
-    : `<circle class="db-pt db-cont" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6.5">${title}</circle>`;
+    ? `<rect class="db-pt db-static" x="${(x - 8).toFixed(1)}" y="${(y - 8).toFixed(1)}" width="16" height="16">${title}</rect>`
+    : `<circle class="db-pt db-cont" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5">${title}</circle>`;
 }
 
 export function chart(state: State, r: Results): string {
@@ -126,7 +130,8 @@ export function chart(state: State, r: Results): string {
     if (!LABELLED.has(f.b)) continue;
     // Above and to the left of the point: the curve rises and flattens, so
     // that corner is clear of it and of the policy markers, which sit below.
-    out.push(`<text class="db-blabel" x="${(xOf(f.t * 1000) - 5).toFixed(1)}" y="${(yOf(f.tps) - 9).toFixed(1)}" text-anchor="end">B=${f.b}</text>`);
+    // The offset keeps the label's corner outside the cap ring (radius 10).
+    out.push(`<text class="db-blabel" x="${(xOf(f.t * 1000) - 11).toFixed(1)}" y="${(yOf(f.tps) - 12).toFixed(1)}" text-anchor="end">B=${f.b}</text>`);
   }
   // The batch cap's point on the frontier.
   const cap = frontier[state.bmax - 1];
@@ -176,7 +181,7 @@ export function render(props: Props): string {
     `<label class="db-slider"><span>Arrival rate <output name="rate-out">${rateLabel(state.rate)}</output></span><input type="range" name="rate" min="0" max="${RATES.length - 1}" step="1" value="${ri}" aria-valuetext="${esc(rateLabel(state.rate))}" disabled></label>`,
     `<label class="db-slider"><span>Batch cap <output name="bmax-out">${bmaxLabel(state.bmax)}</output></span><input type="range" name="bmax" min="0" max="${BMAXES.length - 1}" step="1" value="${bi}" aria-valuetext="${esc(bmaxLabel(state.bmax))}" disabled></label>`,
     `</form>`,
-    `<div class="db-legend" aria-hidden="true"><span><i class="db-key db-line"></i>measured cost, by batch size B</span><span><i class="db-key db-ring"></i>batch cap</span><span><i class="db-key db-static"></i>static</span><span><i class="db-key db-cont"></i>continuous</span></div>`,
+    `<div class="db-legend" aria-hidden="true"><span><i class="db-key db-line"></i>cost at batch size B</span><span><i class="db-key db-ring"></i>batch cap</span><span><i class="db-key db-static"></i>static</span><span><i class="db-key db-cont"></i>continuous</span></div>`,
     `<div class="db-plot" data-part="chart">${chart(state, r)}</div>`,
     `<div data-part="table">${table(r)}</div>`,
     props.caption ? `<figcaption>${esc(String(props.caption))}</figcaption>` : "",

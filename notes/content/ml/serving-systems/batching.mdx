@@ -88,30 +88,20 @@ Static (request-level) batching forms a batch, prefills all of its requests, the
 
 Orca schedules at iteration granularity instead. The batch is re-formed before every forward pass: a request leaves as soon as it produces its last token, and a waiting request takes the slot at the next iteration. Its selective batching runs the weight multiplications on all tokens together and attention per request. On GPT-3 175B, Orca reported 36.9 times the throughput of FasterTransformer at the same latency. Prefills run in the same iterations as decodes, so a long arriving prompt slows that iteration and delays the next token of every running request.
 
-The timelines below assume two decode slots, with R1 and R2 arriving at $t=0$ and R3 at $t=2$. Static batching holds R1's finished slot idle and R3 in the queue until the batch drains; continuous batching gives the slot to R3 when R1 finishes.
+The table below assumes two decode slots and counts time in iterations. R1 and R2 arrive at $t=0$ and need 4 and 8 tokens; R3 arrives at $t=2$ and needs 4. Static batching holds R1's finished slot idle and R3 in the queue until the batch drains; continuous batching gives the slot to R3 when R1 finishes, so R3 finishes at $t=8$ instead of $t=12$.
 
-```mermaid
-gantt
-    dateFormat X
-    axisFormat %s
-    section Static
-    R1 decode      :done, 0, 4
-    R1 slot idle   :crit, 4, 8
-    R2 decode      :active, 0, 8
-    R3 queued      :crit, 2, 8
-    R3 decode      :8, 12
-    section Continuous
-    R1 decode      :done, 0, 4
-    R2 decode      :active, 0, 8
-    R3 queued      :crit, 2, 4
-    R3 decode      :4, 8
-```
+| Iterations | Static slots        | Continuous slots  |
+| ---------- | ------------------- | ----------------- |
+| 0–2        | R1, R2              | R1, R2            |
+| 2–4        | R1, R2 (R3 waits)   | R1, R2 (R3 waits) |
+| 4–8        | R2, idle (R3 waits) | R2, R3            |
+| 8–12       | R3, idle            | both idle         |
 
 The figure runs both policies on a decode-only server with the CPU model's measured iteration cost, with random arrivals and prompt and output lengths drawn from the [Azure LLM inference conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of [Splitwise](https://arxiv.org/abs/2311.18677) (19,366 requests; mean prompt 1,155 tokens, mean output 211, median output 129). The curve gives the throughput of each batch size against its time per iteration; the markers show where each policy operates. A marker below the curve means the server computes finished requests or is idle part of the time.
 
 <DecodeBatching rate={0.2} bmax={16} caption="Simulation on a measured cost model. The curve is the CPU model's measured iteration time at the trace's mean context, with bars spanning five runs; markers and table are means of three simulated runs of 500 requests. Prefill is not simulated, so the wait is TTFT less prefill time. When arrivals outpace the server, the queue and the wait grow with the length of the run." />
 
-Output lengths in the trace are skewed, and the longest of 16 requests runs 507 tokens on average against a mean of 211, so a static batch spends most of its iterations computing requests that have finished. With a cap of 16 and arrivals faster than either policy can serve, static batching computes 15.7 requests per iteration, of which 6.4 still produce tokens, and delivers 35.7 tokens per second; at the sample's mean output of 214 tokens it saturates near 0.17 requests per second. Continuous batching keeps 15.6 requests producing and delivers 90.4 tokens per second. Raising the cap to 64 raises continuous batching's throughput to 126.0 tokens per second and static batching's only to 38.3, because a larger static batch also waits for a longer longest request. The larger batch costs latency: under continuous batching the time per token grows from 173 ms with a cap of 16 to 460 ms with 64. Below saturation the policies differ in the wait: at 0.1 requests per second and a cap of 16, a request waits 17.0 s on average under static batching and 0.10 s under continuous batching.
+Output lengths in the trace are skewed, and the longest of 16 requests runs 507 tokens on average against a mean of 211, so a static batch spends most of its iterations computing requests that have finished. With a cap of 16 and 2 requests arriving per second, faster than either policy can serve, static batching computes 15.7 requests per iteration, of which 6.4 still produce tokens, and delivers 35.7 tokens per second; at the sample's mean output of 214 tokens it saturates near 0.17 requests per second. Continuous batching keeps 15.6 requests producing and delivers 90.4 tokens per second. Raising the cap to 64 raises continuous batching's throughput to 126.0 tokens per second and static batching's only to 38.3, because a larger static batch also waits for a longer longest request. The larger batch costs latency: under continuous batching the time per token grows from 173 ms with a cap of 16 to 460 ms with 64. Below saturation the policies differ in the wait: at 0.1 requests per second and a cap of 16, a request waits 17.0 s on average under static batching and 0.10 s under continuous batching.
 
 The steady-state GEMM batch size follows from counting tokens. A request with prompt length $p$ and output length $d$ stays in the batch for about $d + 1$ iterations (one prefill iteration, then $d$ decode iterations) and contributes $p + d$ token computations, so with $B$ requests in flight the average number of tokens per iteration is
 

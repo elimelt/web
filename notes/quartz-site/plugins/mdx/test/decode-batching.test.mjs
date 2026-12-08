@@ -99,6 +99,11 @@ test("renders the default case with disabled controls and both policies", () => 
   }
 });
 
+test("durations stay short, and the slider reaches the rates the note quotes", () => {
+  assert.deepEqual([0.1, 5, 45, 120, 1291, 2632].map(render.dur), ["100 ms", "5.0 s", "45 s", "2.0 min", "22 min", "44 min"]);
+  for (const e of fixture.experiments) assert.ok(render.RATES.includes(e.rate), `rate ${e.rate}`);
+});
+
 test("the figure's experiments reproduce the reference's numbers the note quotes", () => {
   assert.ok(fixture.experiments.length >= 4);
   for (const e of fixture.experiments) {
