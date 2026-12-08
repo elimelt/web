@@ -3,15 +3,46 @@
 
 import { enableControls, instancePrefix, lookup } from "../../shared/dom";
 import { esc } from "../../shared/format";
-import { MODES, type Mode } from "./model";
+import { MODES, run, type Mode } from "./model";
 import { graphSvg, stateFor, stepLabel, tableHtml, tallyHtml, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.ws");
+  const figure = root.querySelector<HTMLElement>("figure.wst");
   if (!figure) return () => {};
   const { part, button, output } = lookup(figure);
-  const ids = instancePrefix("ws");
+  const ids = instancePrefix("wst");
   let state: State = stateFor(figure.dataset.mode, ids);
+
+  // The narration reserves the height of its longest text over every step of
+  // every evaluation at the current width, so the figure keeps one height as
+  // the reader steps or switches evaluation, without the blank lines a fixed
+  // reservation for the narrowest phone leaves at wider widths.
+  const texts = MODES.flatMap((m) => run(m).map((s) => s.text));
+  let reservedFor = -1;
+  const reserve = () => {
+    const p = part("narration");
+    const w = p.clientWidth;
+    if (!w || w === reservedFor) return;
+    reservedFor = w;
+    const probe = document.createElement("p");
+    probe.className = p.className;
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${w}px;min-height:0`;
+    figure.appendChild(probe);
+    let h = 0;
+    for (const t of texts) {
+      probe.textContent = t;
+      h = Math.max(h, probe.getBoundingClientRect().height);
+    }
+    probe.remove();
+    p.style.minHeight = `${Math.ceil(h)}px`;
+  };
+  const ro = new ResizeObserver(reserve);
+  ro.observe(figure);
+  document.fonts?.ready.then(() => {
+    reservedFor = -1;
+    reserve();
+  });
 
   const draw = () => {
     const s = state.steps[state.step];
@@ -55,5 +86,9 @@ export function mount(root: HTMLElement): () => void {
   figure.addEventListener("click", onClick);
   enableControls(figure);
   draw();
-  return () => figure.removeEventListener("click", onClick);
+  reserve();
+  return () => {
+    figure.removeEventListener("click", onClick);
+    ro.disconnect();
+  };
 }

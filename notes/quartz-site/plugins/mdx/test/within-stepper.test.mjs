@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "./load.mjs";
-import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
+import { overflow, overlaps, texts, viewBox, width } from "./svg-text.mjs";
 
 const m = await load("components/within-stepper/model.ts");
 const r = await load("components/within-stepper/render.ts");
@@ -94,7 +94,7 @@ test("svg labels fit inside their boxes and the viewBox", () => {
       state.step = step;
       const svg = r.graphSvg(state);
       for (const phone of [0, 1]) {
-        const sizes = { "ws-name": r.FONT["ws-name"][phone], "ws-elabel": r.FONT["ws-elabel"][phone] };
+        const sizes = { "wst-name": r.FONT["wst-name"][phone], "wst-elabel": r.FONT["wst-elabel"][phone] };
         const boxes = texts(svg, sizes);
         assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${mode} phone=${phone}`);
         assert.deepEqual(overlaps(boxes), [], `${mode} phone=${phone}`);
@@ -105,25 +105,51 @@ test("svg labels fit inside their boxes and the viewBox", () => {
   }
 });
 
-test("edge labels clear every vertex box", () => {
+test("edge labels sit beside their edges, clear of every line, box and other label", () => {
+  // Box of each label at the phone font size, centred on its position (dominant-baseline: central).
+  const size = r.FONT["wst-elabel"][1];
+  const labels = [];
   m.EDGES.forEach((e, i) => {
     if (e.label === "within") return;
     const [x, y] = r.edgeLabelAt(i);
-    for (const v of m.VERTICES) {
-      const vy = m.ROW_Y[v.row];
-      const inside = Math.abs(x - v.x) < m.BOX_W / 2 + 30 && Math.abs(y - vy) < m.BOX_H / 2 + 8;
-      assert.ok(!inside, `label of edge ${i} over ${v.label}`);
-    }
+    const hw = width(e.label === "born_in" ? "born in" : "lives in", size) / 2;
+    assert.ok(hw <= r.LABEL_HALF[0] && size / 2 <= r.LABEL_HALF[1], "LABEL_HALF covers the label");
+    labels.push({ i, x1: x - hw, x2: x + hw, y1: y - size / 2, y2: y + size / 2 });
   });
+  // Distance from a segment to a box, by sampling the segment.
+  const segBox = ([x1, y1, x2, y2], b) => {
+    let d = Infinity;
+    for (let k = 0; k <= 400; k++) {
+      const px = x1 + ((x2 - x1) * k) / 400;
+      const py = y1 + ((y2 - y1) * k) / 400;
+      d = Math.min(d, Math.hypot(Math.max(b.x1 - px, 0, px - b.x2), Math.max(b.y1 - py, 0, py - b.y2)));
+    }
+    return d;
+  };
+  const gap = (a, b) => Math.hypot(Math.max(a.x1 - b.x2, 0, b.x1 - a.x2), Math.max(a.y1 - b.y2, 0, b.y1 - a.y2));
+  for (const l of labels) {
+    const own = segBox(r.edgeEnds(l.i), l);
+    assert.ok(own >= 3 && own <= 8, `label of edge ${l.i} is ${own.toFixed(1)} from its edge`);
+    m.EDGES.forEach((_, j) => {
+      if (j !== l.i) assert.ok(segBox(r.edgeEnds(j), l) >= 10, `label of edge ${l.i} near edge ${j}`);
+    });
+    m.VERTICES.forEach((v) => {
+      const vy = m.ROW_Y[v.row];
+      const box = { x1: v.x - m.BOX_W / 2, x2: v.x + m.BOX_W / 2, y1: vy - m.BOX_H / 2, y2: vy + m.BOX_H / 2 };
+      assert.ok(gap(l, box) >= 10, `label of edge ${l.i} near ${v.label}`);
+    });
+    for (const o of labels) if (o !== l) assert.ok(gap(l, o) >= 20, `labels of edges ${l.i} and ${o.i} too close`);
+    assert.ok(l.x1 >= 0 && l.x2 <= m.VIEW_W && l.y1 >= 0 && l.y2 <= m.VIEW_H);
+  }
 });
 
 test("render starts at step 0 with disabled controls, and two copies keep separate marker ids", () => {
   const html = r.render({});
   assert.match(html, /<output name="step">0 \/ \d+<\/output>/);
   assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html));
-  const a = r.graphSvg(r.stateFor("forward", "ws-1"));
-  const b = r.graphSvg(r.stateFor("forward", "ws-2"));
-  assert.match(a, /id="ws-1-arrow"/);
-  assert.match(b, /url\(#ws-2-arrow\)/);
-  assert.ok(!a.includes("ws-2-"));
+  const a = r.graphSvg(r.stateFor("forward", "wst-1"));
+  const b = r.graphSvg(r.stateFor("forward", "wst-2"));
+  assert.match(a, /id="wst-1-arrow"/);
+  assert.match(b, /url\(#wst-2-arrow\)/);
+  assert.ok(!a.includes("wst-2-"));
 });

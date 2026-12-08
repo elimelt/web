@@ -198,6 +198,8 @@ export function documents(): Doc[] {
 export interface Step {
   /** Short name of what this step evaluates. */
   phase: string;
+  /** Heading of the table under the graph, when it is not the working table of a recursion. */
+  head: string;
   /** The working table (or the document read) as chips. */
   working: string[];
   /** One line naming the result so far. */
@@ -220,7 +222,7 @@ export interface Step {
 }
 
 function blank(): Step {
-  return { phase: "", working: [], result: "", frontier: [], done: [], edges: [], chain: [], matched: [], rejected: [], text: "", rows: 0, searches: 0, docs: 0 };
+  return { phase: "", head: "", working: [], result: "", frontier: [], done: [], edges: [], chain: [], matched: [], rejected: [], text: "", rows: 0, searches: 0, docs: 0 };
 }
 
 const set = (xs: number[]) => `{${xs.map(L).join(", ")}}`;
@@ -272,6 +274,7 @@ function backwardSteps(): Step[] {
   searches += inUsa.length;
   rows += born.people.length;
   sb.phase = "born_in_usa";
+  sb.head = "Join";
   sb.working = born.people.map(L);
   sb.frontier = born.people;
   sb.done = [...done];
@@ -285,6 +288,7 @@ function backwardSteps(): Step[] {
   searches += inEurope.length;
   rows += lives.people.length;
   sl.phase = "lives_in_europe";
+  sl.head = "Join";
   sl.working = lives.people.map(L);
   sl.frontier = lives.people;
   sl.done = [...done];
@@ -342,7 +346,7 @@ function forwardSteps(): Step[] {
       s.text = `Non-recursive term: the ${layer.length} born_in and lives_in edges become ${plural(layer.length, "row")} (person, edge type, location). This scan reads every person's edges, however many people there are.`;
     } else if (layer.length) {
       const stop = stopped.length ? ` ${list(stopped.map(rowChip))} ${stopped.length === 1 ? "has" : "have"} reached a root and ${stopped.length === 1 ? "produces" : "produce"} nothing.` : "";
-      const dup = repeated.length ? ` ${list(repeated.map(L))} ${repeated.length === 1 ? "appears" : "appear"} in more than one row: the rows differ in person or edge type, so UNION ALL keeps each.` : "";
+      const dup = repeated.length ? ` ${list(repeated.map(L))} ${repeated.length === 1 ? "is" : "are"} in more than one row; the rows differ in person or edge type, so even UNION would keep them.` : "";
       s.text = `Iteration ${k}: ${plural(prev.length, "index search", "index searches")}, one per row, move each row one level up: ${plural(layer.length, "row")}.${stop}${dup}`;
     } else {
       s.text = `Iteration ${k}: the ${plural(prev.length, "row")} sit at roots, so ${prev.length === 1 ? "its search returns" : "their searches return"} nothing and the recursion stops after ${plural(k - 1, "iteration")} that added rows.`;
@@ -362,7 +366,7 @@ function forwardSteps(): Step[] {
   sf.done = visited;
   sf.matched = match;
   sf.rejected = people.filter((p) => !match.includes(p));
-  sf.text = `The filter keeps each person with a born row at USA and a lives row at Europe: ${list(match.map(L))}. The ${searches} searches track the number of people times the depth of the hierarchy; adding locations nobody lives in adds none.`;
+  sf.text = `The filter keeps each person with a born row at USA and a lives row at Europe: ${list(match.map(L))}. The ${searches} searches, one per row, grow with the number of born_in and lives_in edges times the depth of the hierarchy; adding locations nobody lives in adds none.`;
   sf.rows = rows;
   sf.searches = searches;
   steps.push(sf);
@@ -421,7 +425,7 @@ export function run(mode: Mode): Step[] {
 
 /** Layout of the drawing, in viewBox units. */
 export const VIEW_W = 640;
-export const VIEW_H = 318;
-export const ROW_Y = [26, 90, 154, 218, 292];
+export const VIEW_H = 360;
+export const ROW_Y = [26, 90, 154, 218, 334];
 export const BOX_W = 112;
 export const BOX_H = 30;
