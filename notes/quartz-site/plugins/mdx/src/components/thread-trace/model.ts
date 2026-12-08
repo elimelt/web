@@ -51,18 +51,24 @@ export interface Scenario {
   until: string;
   /** Unit of the time axis and of the times in the text. */
   scale: "ms" | "us";
+  /** The CPUs the recorded program was allowed to run on. */
+  cpus: number[];
+  /** Whether the program writes a trace marker before each step inside the window. */
+  marks: boolean;
 }
 
-const PP = { from: "main: start 3 round trips", until: "main: done, pthread_join B", scale: "us" } as const;
+// Ping-pong marks only the start and end of its loop; a marker per read and
+// write would add a system call to every step it is meant to show.
+const PP = { from: "main: start 3 round trips", until: "main: done, pthread_join B", scale: "us", marks: false } as const;
 
 /** One figure, three recordings: the life-cycle program and the pipe ping-pong on one and on two CPUs. */
 export const PRESETS: Record<string, { label: string; scenarios: Scenario[] }> = {
   trace: {
     label: "Scheduler traces of threads on CPUs 2 and 3",
     scenarios: [
-      { key: "lifecycle", label: "Life cycle", from: "", until: "", scale: "ms" },
-      { key: "pingpong1cpu", label: "Ping-pong, one CPU", ...PP },
-      { key: "pingpong2cpu", label: "Ping-pong, two CPUs", ...PP },
+      { key: "lifecycle", label: "Life cycle", from: "", until: "", scale: "ms", cpus: [2, 3], marks: true },
+      { key: "pingpong1cpu", label: "Ping-pong, one CPU", ...PP, cpus: [2] },
+      { key: "pingpong2cpu", label: "Ping-pong, two CPUs", ...PP, cpus: [2, 3] },
     ],
   },
 };
@@ -191,10 +197,21 @@ const STATE_WORD: Record<string, string> = {
   Z: "zombie, Z",
 };
 
-/** Formats microseconds for the run's scale. */
+/** Non-breaking space: keeps a number on the same line as its unit or noun. */
+export const NB = "\u00a0";
+
+/** Joins each number to the unit or "CPU" beside it with a non-breaking space. */
+export const keepUnits = (text: string): string =>
+  text.replace(/(\d) (ms|µs)/g, `$1${NB}$2`).replace(/\b(CPUs?) (\d)/g, `$1${NB}$2`);
+
+/** "CPU 2", never broken across lines. */
+export const cpuName = (c: number | undefined): string => `CPU${NB}${c}`;
+
+/** Formats a time in microseconds for the run's scale. */
 export function fmt(us: number, scale: "ms" | "us"): string {
-  return scale === "ms" ? `${(us / 1000).toFixed(3)} ms` : `${us} µs`;
+  return scale === "ms" ? `${(us / 1000).toFixed(3)}${NB}ms` : `${us}${NB}µs`;
 }
+
 
 /** One or two sentences describing event i and the transitions it causes. */
 export function describe(run: Run, i: number, scale: "ms" | "us"): string {
@@ -204,22 +221,22 @@ export function describe(run: Run, i: number, scale: "ms" | "us"): string {
     case "fork":
       return `${e.th} calls clone(); the kernel allocates ${e.child}'s task_struct and kernel stack. ${e.child}: created, INIT.`;
     case "new":
-      return `${e.by} finishes creating ${e.th} and puts it on CPU ${e.to}'s run queue. ${e.th}: INIT → READY.`;
+      return `${e.by} finishes creating ${e.th} and puts it on ${cpuName(e.to)}'s run queue. ${e.th}: INIT → READY.`;
     case "wake": {
       const change = `${e.th}: ${before.state[e.th ?? ""] ?? "WAITING"} → READY.`;
-      if (e.irq) return `An interrupt handler on CPU ${e.c} wakes ${e.th} onto CPU ${e.to}'s run queue. ${change}`;
-      return `${who(run, e.by)} wakes ${e.th} onto CPU ${e.to}'s run queue. ${change}`;
+      if (e.irq) return `An interrupt handler on ${cpuName(e.c)} wakes ${e.th} onto ${cpuName(e.to)}'s run queue. ${change}`;
+      return `${who(run, e.by)} wakes ${e.th} onto ${cpuName(e.to)}'s run queue. ${change}`;
     }
     case "migrate":
       return before.state[e.th ?? ""] === "READY"
-        ? `The scheduler moves ${e.th} from CPU ${e.from}'s run queue to CPU ${e.to}'s.`
-        : `The scheduler reassigns ${e.th} from CPU ${e.from} to CPU ${e.to}, where its wakeup will queue it.`;
+        ? `The scheduler moves ${e.th} from ${cpuName(e.from)}'s run queue to ${cpuName(e.to)}'s.`
+        : `The scheduler reassigns ${e.th} from ${cpuName(e.from)} to ${cpuName(e.to)}, where its wakeup will queue it.`;
     case "exit":
       return `${e.th} has returned from its start routine; the kernel runs do_exit() and releases its resources. It still holds the CPU until its next switch.`;
     case "switch": {
       const prev = e.prev ?? "?";
       const next = e.next ?? "?";
-      const parts = [`CPU ${e.c} switches from ${who(run, prev)} to ${who(run, next)}.`];
+      const parts = [`${cpuName(e.c)} switches from ${who(run, prev)} to ${who(run, next)}.`];
       if (isOurs(run, prev)) {
         const st = stateAfterSwitchOut(e.state ?? "");
         const why = st === "READY" ? "preempted while runnable, R" : STATE_WORD[e.state ?? ""] ?? e.state;
@@ -227,7 +244,9 @@ export function describe(run: Run, i: number, scale: "ms" | "us"): string {
       }
       if (isOurs(run, next)) {
         const since = before.readySince[next];
-        const waited = since !== undefined && before.state[next] === "READY" ? ` after ${fmt(e.t - since, scale)} ready` : "";
+        // The trace's timestamps have 1 µs resolution, so a wait of 0 is under 1 µs.
+        const d = since !== undefined && before.state[next] === "READY" ? e.t - since : null;
+        const waited = d === null ? "" : d === 0 ? ` less than 1${NB}µs after its wakeup` : ` after ${fmt(d, scale)} ready`;
         parts.push(`${next}: READY → RUNNING${waited}.`);
       }
       return parts.join(" ");

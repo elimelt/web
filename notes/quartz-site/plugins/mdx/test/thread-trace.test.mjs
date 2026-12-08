@@ -64,7 +64,8 @@ test("ready times in the text agree with the reference's wakeup latencies", () =
     for (const w of lat) {
       const i = run.events.findIndex((e) => e.k === "switch" && e.next === w.th && e.t === w.t + w.us);
       assert.ok(i >= 0, `${k} switch-in of ${w.th} at ${w.t + w.us}`);
-      assert.match(m.describe(run, i, scale[k]), new RegExp(`${w.th}: READY → RUNNING after ${m.fmt(w.us, scale[k]).replace(".", "\\.")} ready`));
+      const want = w.us === 0 ? "less than 1\u00a0µs after its wakeup" : `after ${m.fmt(w.us, scale[k]).replace(".", "\\.")} ready`;
+      assert.match(m.describe(run, i, scale[k]), new RegExp(`${w.th}: READY → RUNNING ${want}`));
     }
   }
 });
@@ -119,4 +120,75 @@ test("markup: one figure, built disabled, three recordings, one row per thread",
   assert.equal(r.scaleOf({ preset: "trace", mode: 0, step: 0 }), "ms");
   assert.equal(r.scaleOf({ preset: "trace", mode: 2, step: 0 }), "us");
   assert.equal((r.chart({ preset: "trace", mode: 1, step: 0 }).match(/class="tt-label"/g) || []).length, 2);
+});
+
+test("text keeps numbers with their units and never shows a zero wait", () => {
+  for (const preset of Object.keys(m.PRESETS)) {
+    m.PRESETS[preset].scenarios.forEach((_, mode) => {
+      const v = { preset, mode, step: 0 };
+      for (let s = 0; s <= r.stepsOf(v).length; s++) {
+        v.step = s;
+        const t = r.eventText(v);
+        const all = t.head + " " + t.body + " " + t.step;
+        assert.ok(!/\d (ms|µs)|CPU \d/.test(all), all);
+        assert.ok(!/after 0[\s\u00a0]/.test(all), all);
+      }
+    });
+  }
+  // visible text only; aria labels are read aloud and never wrap
+  assert.ok(!/\d (ms|µs)|CPUs? \d/.test(r.render({}).replace(/aria-label="[^"]*"/g, "")));
+});
+
+test("ping-pong has no program-step line; one CPU marks CPU 3 unused", () => {
+  for (const mode of [1, 2]) {
+    const v = { preset: "trace", mode, step: 0 };
+    for (let s = 0; s <= r.stepsOf(v).length; s++) assert.equal(r.eventText({ ...v, step: s }).step, "");
+  }
+  const one = r.panel({ preset: "trace", mode: 1, step: 3 });
+  assert.match(one, /CPU\u00a03<\/span><span class="tt-v"><span class="tt-none">unused in this run/);
+  assert.doesNotMatch(one, /not seen yet/);
+  // the life cycle still names each thread's step
+  assert.match(r.eventText({ preset: "trace", mode: 0, step: 5 }).step, /last program step/);
+});
+
+test("legend entries match what the chart draws", () => {
+  m.PRESETS.trace.scenarios.forEach((sc, mode) => {
+    const v = { preset: "trace", mode, step: 0 };
+    const run = m.RUNS[sc.key];
+    const [a, b] = m.window(run, sc);
+    const keys = r.legendKeys(run, a, b);
+    const svg = r.chart({ ...v, step: r.stepsOf(v).length });
+    const cls = { "tt-run0": "tt-run0", "tt-run1": "tt-run1", INIT: "tt-init", READY: "tt-ready", WAITING: "tt-wait", FINISHED: "tt-fin" };
+    for (const [k, c] of Object.entries(cls)) {
+      const widths = [...svg.matchAll(new RegExp(`class="(?:tt-future )?${c}" x="([\\d.]+)" y="[\\d.]+" width="([\\d.]+)"`, "g"))].map((x) => +x[2]);
+      const lines = [...svg.matchAll(new RegExp(`class="(?:tt-future )?${c}" x1="([\\d.]+)" x2="([\\d.]+)"`, "g"))].map((x) => x[2] - x[1]);
+      const widest = Math.max(0, ...widths, ...lines);
+      assert.equal(keys.includes(k), widest >= 2, `${sc.key} ${k} widest ${widest}`);
+    }
+    // swatches use the chart's own classes and the finished line is dashed like the bars
+    const leg = r.legend(v);
+    for (const k of keys) assert.match(leg, new RegExp(`class="${cls[k]}"`));
+  });
+  assert.ok(!r.legend({ preset: "trace", mode: 0, step: 0 }).includes("Init"));
+  assert.ok(m.intervals(m.RUNS.lifecycle).some((x) => x.state === "INIT"));
+});
+
+test("figure height does not depend on the recording", () => {
+  const h = (mode) => r.chart({ preset: "trace", mode, step: 0 }).match(/viewBox="0 0 \d+ (\d+)"/)[1];
+  assert.equal(h(0), h(1));
+  assert.equal(h(0), h(2));
+  const html = r.render({});
+  // hidden sizers hold the tallest event text and every recording's legend
+  assert.equal((html.match(/class="tt-sizer" aria-hidden="true"><div class="tt-legend">/g) || []).length, 3);
+  assert.ok((html.match(/class="tt-sizer" aria-hidden="true"><p class="tt-head">/g) || []).length >= 1);
+  assert.equal((html.match(/data-part="body"/g) || []).length, 1);
+});
+
+test("caption says how long the workers spin and what W2 got", () => {
+  const html = r.render({});
+  assert.match(html, /spins until 6\u00a0ms of clock time have passed/);
+  const w2 = m.intervals(m.RUNS.lifecycle).filter((x) => x.th === "W2" && x.state === "RUNNING" && x.to <= 6200);
+  const cpu = w2.reduce((t, x) => t + x.to - x.from, 0);
+  assert.ok(cpu > 1900 && cpu < 2100, `W2 ran ${cpu} µs before its read`);
+  assert.match(html, /W2 runs for about 2\u00a0ms of its first 6/);
 });
