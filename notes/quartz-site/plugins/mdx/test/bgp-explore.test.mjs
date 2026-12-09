@@ -235,3 +235,31 @@ test("switching topology keeps the event and MRAI and resets the step and table"
   const html = r.render({ preset: "clique" });
   assert.match(html, /name="pre-gao"/);
 });
+
+test("every edge is visible: no line passes under a node other than its two ends", () => {
+  // Pixel geometry as render.ts draws it: width 600, padding 50 / 42 / 44, node ring radius 23.
+  for (const p of m.PRESETS) {
+    const pt = (n) => [50 + p.xy[n][0] * 500, 42 + p.xy[n][1] * (p.height - 86)];
+    for (const [a, b] of p.topo.edges) {
+      const [x1, y1] = pt(a);
+      const [x2, y2] = pt(b);
+      for (const n of p.topo.nodes) {
+        if (n === a || n === b) continue;
+        const [x, y] = pt(n);
+        const t = Math.max(0, Math.min(1, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2)));
+        const d = Math.hypot(x - (x1 + t * (x2 - x1)), y - (y1 + t * (y2 - y1)));
+        assert.ok(d > 23 + 8, `${p.id}: edge ${a}-${b} passes ${d.toFixed(1)} px from AS ${n}`);
+      }
+    }
+  }
+});
+
+test("labels: the origin reads 'not announced' before an announcement; the tally names UPDATEs", () => {
+  const st = r.initialState({ preset: "gao", event: "announce" });
+  assert.match(r.chart(st), />not announced</);
+  assert.doesNotMatch(r.chart(st), />withdrawn</);
+  const w = r.initialState({ preset: "gao", event: "withdraw" });
+  w.step = w.run.steps.length - 1;
+  assert.match(r.chart(w), />withdrawn</);
+  assert.match(r.tally(w), /after \d+ UPDATEs</);
+});

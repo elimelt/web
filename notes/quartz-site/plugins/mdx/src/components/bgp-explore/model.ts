@@ -395,10 +395,12 @@ export const PRESETS: Preset[] = [
     height: 330,
   },
   {
+    // AS 2 sits below the line from AS 1 to AS 3, so the 1–3 peering link
+    // passes above it instead of through it.
     id: "gao",
     topo: GAO,
     policy: "gr",
-    xy: { 1: [0.2, 0.08], 2: [0.5, 0.08], 3: [0.8, 0.08], 8: [0.04, 0.5], 4: [0.33, 0.5], 5: [0.67, 0.5], 6: [0.96, 0.5], 7: [0.5, 0.9] },
+    xy: { 1: [0.2, 0.08], 2: [0.5, 0.3], 3: [0.8, 0.08], 8: [0.04, 0.5], 4: [0.33, 0.5], 5: [0.67, 0.5], 6: [0.96, 0.5], 7: [0.5, 0.9] },
     label: { 1: "left", 2: "above", 3: "right", 8: "below", 4: "left", 5: "right", 6: "below", 7: "below" },
     focus: 2,
     seed: 1,

@@ -72,6 +72,9 @@ export function fmtTime(t: number): string {
 
 const current = (s: State): Step => s.run.steps[s.step];
 
+/** The origin's state when it has no route: before an announcement it has none yet. */
+const originGone = (s: State): string => (s.event === "announce" ? "not announced" : "withdrawn");
+
 export function chart(state: State): string {
   const p = state.preset;
   const st = current(state);
@@ -122,7 +125,7 @@ export function chart(state: State): string {
     const lx = where === "left" ? x - R - 7 : where === "right" ? x + R + 7 : x;
     const ly = where === "above" ? y - R - 9 : where === "below" ? y + R + 20 : y + 5;
     const anchor = where === "left" ? "end" : where === "right" ? "start" : "middle";
-    const label = origin ? (best === null ? "withdrawn" : "origin") : pathText(best);
+    const label = origin ? (best === null ? originGone(state) : "origin") : pathText(best);
     out.push(
       `<g class="${cls}"><circle class="bgpx-ring" cx="${f1(x)}" cy="${f1(y)}" r="${R + 5}"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${R}"/><text class="bgpx-name" x="${f1(x)}" y="${f1(y + 5)}" text-anchor="middle">${n}</text><text class="bgpx-path" x="${f1(lx)}" y="${f1(ly)}" text-anchor="${anchor}">${esc(label)}</text></g>`,
     );
@@ -173,7 +176,7 @@ export function tally(state: State): string {
   const r = state.run;
   const sent = st.kind === "start" ? 0 : st.snap.sent;
   const wd = st.kind === "start" ? 0 : st.snap.withdrawals;
-  return `<span>${esc(stepTitle(state))}</span><span>UPDATEs sent <b>${sent}</b> (${wd} withdrawal${wd === 1 ? "" : "s"})</span><span>settles at <b>${fmtTime(r.settle)}</b> after ${r.sent}</span>`;
+  return `<span>${esc(stepTitle(state))}</span><span>UPDATEs sent <b>${sent}</b> (${wd} withdrawal${wd === 1 ? "" : "s"})</span><span>settles at <b>${fmtTime(r.settle)}</b> after ${r.sent} UPDATEs</span>`;
 }
 
 const REL_SHORT: Record<string, string> = { customer: "cust", peer: "peer", provider: "prov" };
@@ -206,7 +209,7 @@ export function table(state: State): string {
   const own = st.snap.best[i] !== null && st.snap.best[i]!.length === 0;
   const body: string[] = [];
   if (me === p.topo.origin) {
-    body.push(`<tr${own ? ' class="bgpx-win"' : ""}><td>own</td><td>${own ? "(local)" : "–"}</td><td>–</td><td>${own ? "selected" : "withdrawn"}</td></tr>`);
+    body.push(`<tr${own ? ' class="bgpx-win"' : ""}><td>own</td><td>${own ? "(local)" : "–"}</td><td>–</td><td>${own ? "selected" : originGone(state)}</td></tr>`);
   }
   for (const c of rows) {
     const from = c.rel ? `${c.from} ${REL_SHORT[c.rel]}` : String(c.from);
