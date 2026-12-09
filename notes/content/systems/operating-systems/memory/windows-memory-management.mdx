@@ -79,22 +79,21 @@ Microsoft divides page faults into two kinds ([Working Set](https://learn.micros
 
 ## Replacement
 
-Windows combines local and global page replacement, which the course slides summarize as "LRU on top of FIFO". Clean trimmed pages move to the standby list and dirty ones to the modified list, both maintained in FIFO order, and a process that references one of its trimmed pages recovers it through a soft fault. The working sets provide local, approximately LRU replacement, and the lists give trimmed pages a global second chance.
+Windows combines local and global page replacement, which the course slides summarize as "LRU on top of FIFO". Clean trimmed pages go to the standby list and dirty ones to the modified list, both FIFO; a process that references one of its trimmed pages recovers it through a soft fault. The working sets provide local, approximately LRU replacement, and the lists give trimmed pages a global second chance.
 
-A frame for a new page comes from the zeroed list, then the free list, and only when both are empty from the standby list ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)). Reusing a standby page invalidates its old PTE, so the previous owner's next reference to it is a hard fault. The modified page writer writes modified pages and moves them to the standby list when the modified list passes a size threshold or free pages run short.
+A frame for a new page comes from the zeroed list, then the free list, and only when both are empty from the standby list ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)). Reusing a standby page invalidates its old PTE, so the previous owner's next reference to it is a hard fault. The modified page writer writes modified pages out, moving them to standby, when the modified list passes a size threshold or free pages run short.
 
-```mermaid
-stateDiagram-v2
-    Active --> Standby: trimmed while clean
-    Active --> Modified: trimmed while dirty
-    Active --> Free: memory released or process exits
-    Standby --> Active: soft fault, or repurposed for another page
-    Modified --> Active: soft fault
-    Modified --> Standby: written out to disk
-    Free --> Zeroed: zero page thread
-    Zeroed --> Active: demand-zero fault
-    Free --> Active: page read from disk
-```
+| From | To | When |
+| --- | --- | --- |
+| Active | Standby | trimmed while clean |
+| Active | Modified | trimmed while dirty |
+| Active | Free | memory released or process exits |
+| Standby | Active | soft fault, or repurposed for another page |
+| Modified | Active | soft fault |
+| Modified | Standby | written to disk |
+| Free | Zeroed | zero page thread |
+| Free | Active | page read from disk |
+| Zeroed | Active | demand-zero fault |
 
 The figure replays page reference traces of gcc's compiler proper (`cc1`) and bzip2, recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html), through a model of these lists. The programs touch 3,640 and 503 distinct 4 KiB pages.
 
@@ -104,13 +103,13 @@ With 8 MiB of simulated memory and no hard maximum, gcc takes 215 soft and 476 h
 
 ## The idle user problem
 
-Before Windows Vista, the single standby list was ordered only by when each page was trimmed ([Russinovich 2007](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10))). While the user is away, their applications' pages go unreferenced and are trimmed to standby. A memory-intensive background job, such as an antivirus scan, then repurposes those frames. When the user returns, each of those pages takes a hard fault and is read back from disk. Russinovich calls this "after lunch syndrome".
+Before Windows Vista, the single standby list was ordered only by when each page was trimmed ([Russinovich 2007](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10))). While the user is away, their applications' pages are trimmed to standby, and a memory-intensive background job such as an antivirus scan repurposes those frames; when the user returns, each of those pages takes a hard fault. Russinovich calls this "after lunch syndrome".
 
-Windows Vista gave every page a priority from 0 to 7 (5 by default, lower for speculative reads) and split the standby list into eight lists, one per priority, repurposing the lowest priority first. When memory becomes free, as when the background job exits, the SuperFetch service asks the memory manager to read recently evicted pages back into standby, a few pages per second at very low I/O priority.
+Windows Vista gave every page a priority from 0 to 7 (5 by default, lower for speculative reads) and split the standby list into eight lists, one per priority, repurposing the lowest priority first. When memory becomes free, as when the job exits, the SuperFetch service asks the memory manager to read recently evicted pages back into standby, a few pages per second at very low I/O priority.
 
 <WinPageLists preset="lunch" />
 
-In 16 MiB of simulated memory, gcc runs, sits idle while xz compresses 32 KiB of text, then runs again. With one standby list, gcc's second run takes 2,718 hard faults. With the job's pages at priority 1, gcc's second run takes 442 hard faults and the job takes 4,940 instead of 24, since its own pages are now trimmed and repurposed first. Most of that protection comes from the model's trimming order: with one standby list, gcc takes 488. SuperFetch, prefetching at once here, reads all 2,718 repurposed pages back, and gcc's second run takes 3,071 soft faults and no hard faults.
+In 16 MiB of simulated memory, gcc runs, sits idle while xz compresses 32 KiB of text, then runs again. With one standby list, gcc's second run takes 2,718 hard faults. With the job's pages at priority 1 and eight standby lists, gcc's second run takes 442 hard faults and the job 4,940 instead of 24, its own pages now being trimmed and repurposed first. Most of that protection comes from the model's priority-first trimming: with the job at priority 1 and one standby list (not a figure setting), gcc's second run takes 488. SuperFetch, prefetching at once here, reads all 2,718 repurposed pages back, and gcc's second run takes 3,071 soft faults and no hard faults.
 
 > [!note]- What the simulation models and leaves out
 > Each simulated pass replays 1,000,000 memory accesses (four Lackey epochs) of every running program, then runs the working set manager, the modified page writer and the zero page thread once, standing in for the one-second cycle of the balance set manager. A page enters the working set when first touched; code pages (those first touched by an instruction fetch) come from the free list as image reads, other pages from the zeroed list as demand-zero pages, which count as dirty until the modified page writer has written them once. When zeroed, free and standby pages together fall below 4% of memory, the working set manager trims pages untouched in the last pass until they reach 8%, taking lower memory priority first and then the oldest. The modified page writer runs when the modified list exceeds 8% of memory or available pages stay below 4%. A page's memory priority is its process's.

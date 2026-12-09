@@ -117,3 +117,22 @@ test("the build-time markup has the figure, its disabled controls and both prese
   assert.match(lunch, /aria-pressed="true"/);
   assert.doesNotMatch(side + lunch, /NaN|undefined|Infinity/);
 });
+
+test("fault strip: log scale with a fixed top above every count, ticks inside the strip", () => {
+  assert.equal(r.stripHeight(0, 1000), 0);
+  assert.ok(Math.abs(r.stripHeight(1000, 1000) - r.stripHeight(5000, 1000)) < 1e-9, "counts above the top are clamped");
+  // a pass with 3 faults is about a fifth of the strip, not 0.2% of it
+  assert.ok(r.stripHeight(3, 1000) / r.stripHeight(1000, 1000) > 0.15);
+  for (const [f, c] of [[1024, 512], [2048, 0], [1024, 0]]) {
+    const res = r.runSide(f, c);
+    for (const s of res.snaps) assert.ok(s.hard[0] + s.hard[1] + s.soft[0] + s.soft[1] <= r.STRIP_MAX.side, `${f}/${c}`);
+  }
+  const svg = r.sideChart(2048, 0, r.runSide(2048, 0));
+  for (const t of ["0", "10", "100", "1000"]) assert.match(svg, new RegExp(`text-anchor="end">${t}</text>`));
+});
+
+test("working set maximum slider speaks the maximum, not its position", () => {
+  assert.equal(r.capText(0), "no hard maximum");
+  assert.equal(r.capText(512), "hard maximum 512 pages per program");
+  assert.match(r.render({}), /aria-valuetext="no hard maximum"/);
+});

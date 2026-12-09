@@ -42,6 +42,8 @@ export const SIDE = {
 };
 
 export const capLabel = (cap: number): string => (cap === 0 ? "none" : `${nf(cap)} pages`);
+/** The slider's spoken value: the maximum, not its position (the positions run from no maximum to the tightest). */
+export const capText = (cap: number): string => (cap === 0 ? "no hard maximum" : `hard maximum ${nf(cap)} pages per program`);
 
 export function runSide(frames: number, cap: number): Result {
   const a = trace(SIDE.a);
@@ -91,13 +93,20 @@ const W = 640;
 const AREA_TOP = 22;
 const AREA_H = 170;
 const GAP = 34;
-const STRIP_H = 60;
+const STRIP_H = 80;
 const H = AREA_TOP + AREA_H + GAP + STRIP_H + 30;
 const L = 54;
 const R = 10;
 const PW = W - L - R;
-/** The fault strip's fixed scale per preset (faults per pass at its top), the largest count any setting reaches. */
-export const STRIP_MAX = { side: 1000, lunch: 500 } as const;
+/**
+ * The fault strip's fixed top (faults per pass) for both presets, on a log
+ * scale so that a pass with a few faults still shows: the largest count any
+ * setting reaches is 972 (side by side) and 460 (after lunch).
+ */
+export const STRIP_MAX = { side: 1000, lunch: 1000 } as const;
+/** Height of a count on the strip's log scale: log10(1 + v), 0 at the axis. */
+export const stripHeight = (v: number, max: number): number => (Math.log10(1 + Math.min(v, max)) / Math.log10(1 + max)) * STRIP_H;
+const STRIP_TICKS = [0, 10, 100, 1000];
 
 interface Band {
   cls: string;
@@ -137,15 +146,15 @@ function strip(res: Result, procs: number[], max: number): string {
   const n = res.snaps.length;
   const bw = PW / n;
   const y0 = AREA_TOP + AREA_H + GAP + STRIP_H;
-  const h = (v: number) => (Math.min(v, max) / max) * STRIP_H;
   const out: string[] = [];
   res.snaps.forEach((s, i) => {
     const hard = procs.reduce((t, p) => t + s.hard[p], 0);
     const soft = procs.reduce((t, p) => t + s.soft[p], 0);
     const x = (L + i * bw).toFixed(2);
     const w = Math.max(bw - 0.3, 0.6).toFixed(2);
-    const hh = h(hard);
-    const hs = Math.min(h(soft), STRIP_H - hh);
+    // stacked on the log scale: the hard bar ends at log(hard), the soft bar at log(hard + soft)
+    const hh = stripHeight(hard, max);
+    const hs = stripHeight(hard + soft, max) - hh;
     if (hh > 0) out.push(`<rect class="winmm-hard" x="${x}" y="${(y0 - hh).toFixed(1)}" width="${w}" height="${hh.toFixed(1)}"/>`);
     if (hs > 0) out.push(`<rect class="winmm-soft" x="${x}" y="${(y0 - hh - hs).toFixed(1)}" width="${w}" height="${hs.toFixed(1)}"/>`);
   });
@@ -177,9 +186,12 @@ export function chart(res: Result, frames: number, owners: number, faultProcs: n
   const ys = AREA_TOP + AREA_H + GAP;
   out.push(`<line class="winmm-axis-line" x1="${L}" x2="${W - R}" y1="${ys + STRIP_H}" y2="${ys + STRIP_H}"/>`);
   out.push(strip(res, faultProcs, stripMax));
-  out.push(`<text class="winmm-tick" x="${L - 6}" y="${ys + 4}" text-anchor="end">${stripMax}</text>`);
-  out.push(`<text class="winmm-tick" x="${L - 6}" y="${ys + STRIP_H}" text-anchor="end">0</text>`);
-  out.push(`<text class="winmm-axis" x="${L}" y="${ys - 8}">faults per pass</text>`);
+  for (const t of STRIP_TICKS.filter((v) => v <= stripMax)) {
+    const ty = ys + STRIP_H - stripHeight(t, stripMax);
+    if (t > 0) out.push(`<line class="winmm-sgrid" x1="${L}" x2="${W - R}" y1="${ty.toFixed(1)}" y2="${ty.toFixed(1)}"/>`);
+    out.push(`<text class="winmm-tick" x="${L - 6}" y="${(ty + (t === 0 ? 0 : 5)).toFixed(1)}" text-anchor="end">${t}</text>`);
+  }
+  out.push(`<text class="winmm-axis" x="${L + 4}" y="${ys - 12}">faults per pass (log scale)</text>`);
   out.push(`<text class="winmm-axis" x="${L + PW / 2}" y="${H - 6}" text-anchor="middle">time (passes of the working set manager)</text>`);
   out.push(`</svg>`);
   return out.join("");
@@ -300,7 +312,7 @@ ${legend(LEGEND_LUNCH)}
   return `<figure class="winmm" data-preset="side">
 <form class="winmm-controls" autocomplete="off" onsubmit="return false">
 <label class="winmm-slider"><span><span>Physical memory</span> <output name="frames-out">${esc(mib(frames))}</output></span><input type="range" name="frames" min="${SIDE.frames.min}" max="${SIDE.frames.max}" step="${SIDE.frames.step}" value="${frames}" aria-valuetext="${esc(mib(frames))}" disabled></label>
-<label class="winmm-slider"><span><span>Hard working set maximum</span> <output name="cap-out">${esc(capLabel(cap))}</output></span><input type="range" name="cap" min="0" max="${SIDE.caps.length - 1}" step="1" value="${SIDE.capStart}" aria-valuetext="${esc(capLabel(cap))}" disabled></label>
+<label class="winmm-slider"><span><span>Hard working set maximum</span> <output name="cap-out">${esc(capLabel(cap))}</output></span><input type="range" name="cap" min="0" max="${SIDE.caps.length - 1}" step="1" value="${SIDE.capStart}" aria-valuetext="${esc(capText(cap))}" disabled><span class="winmm-hint" aria-hidden="true"><span>none</span><span>tighter →</span></span></label>
 </form>
 ${legend(LEGEND_SIDE)}
 <div data-part="chart">${sideChart(frames, cap, res)}</div>

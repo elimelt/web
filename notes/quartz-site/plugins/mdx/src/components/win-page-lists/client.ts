@@ -3,7 +3,7 @@
 // preset) rerun the simulation and redraw the chart and the readout.
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { capLabel, lunchChart, lunchReadout, mib, runLunch, runSide, sideChart, sideReadout, SIDE } from "./render";
+import { capLabel, capText, lunchChart, lunchReadout, mib, runLunch, runSide, sideChart, sideReadout, SIDE } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.winmm");
@@ -46,7 +46,7 @@ export function mount(root: HTMLElement): () => void {
       output("frames-out").value = mib(f);
       frames.setAttribute("aria-valuetext", mib(f));
       output("cap-out").value = capLabel(c);
-      cap.setAttribute("aria-valuetext", capLabel(c));
+      cap.setAttribute("aria-valuetext", capText(c));
       const res = runSide(f, c);
       part("chart").innerHTML = sideChart(f, c, res);
       part("readout").innerHTML = sideReadout(res);
