@@ -114,3 +114,24 @@ test("measured lines exist only for offered, measurable policies", () => {
       assert.ok(html.includes(pol === "gang" ? "Not measured" : "Measured on Linux 6.18"), `${key} ${pol}`);
     }
 });
+
+test("the slice slider is switched off under space sharing, where the slice changes nothing", () => {
+  for (const key of Object.keys(m.PRESETS)) {
+    if (!m.PRESETS[key].policies.includes("space")) continue;
+    const shown = (q) => JSON.stringify({ ...m.run(key, "space", q), q: undefined });
+    const base = shown(m.Q_MIN);
+    for (let q = m.Q_MIN; q <= m.Q_MAX + 1e-9; q += m.Q_STEP) assert.equal(shown(q), base, `${key} q=${q}`);
+  }
+  assert.equal(r.sliceUsed("space"), false);
+  assert.equal(r.qOut("space", 2.1), "not used");
+  assert.equal(r.qOut("spin", 2.1), "2.1 ms");
+  assert.match(r.render({ preset: "two", policy: "space" }), /<output name="q">not used<\/output>/);
+});
+
+test("measured ratios follow from the printed medians", () => {
+  for (const line of Object.values(m.MEASURED.hog)) {
+    const hit = line.match(/([\d.]+) s, ([\d.]+)× the ([\d.]+) s alone/);
+    if (!hit) continue;
+    assert.equal((Number(hit[1]) / Number(hit[3])).toFixed(2), hit[2], line);
+  }
+});

@@ -270,18 +270,18 @@ export function span(key: string): number {
  * Measured counterparts on Linux 6.18 (EEVDF), CPUs 2 and 3, 2,000
  * supersteps of 1 ms: median wall time over 5 runs. Source:
  * multiprocessor-scheduling-experiments/summary.txt (from raw/bsp-1ms.txt
- * via analyze.py). Two copies run one after the other would take twice the
- * 2.30 s alone, 4.6 s.
+ * via analyze.py). Two copies run one after the other (in turn) would take
+ * twice the 2.30 s alone, 4.60 s. Ratios are computed from the rounded medians.
  */
 export const MEASURED: Record<string, Partial<Record<Policy, string>>> = {
   hog: {
-    block: "Measured on Linux 6.18 (2,000 supersteps of 1 ms, median of 5 runs): 4.56 s, 1.99× the 2.30 s alone.",
-    spin: "Measured on Linux 6.18 (median of 5 runs): 4.68 s, 2.04× alone; the free CPU spent its waits spinning.",
-    space: "Measured on Linux 6.18: A as one thread on one CPU, a CPU-bound program on the other, took 4.24 s.",
+    block: "Measured on Linux 6.18, median of 5 runs: 4.56 s, 1.98× the 2.30 s alone.",
+    spin: "Measured on Linux 6.18, median of 5 runs: 4.68 s, 2.03× the 2.30 s alone; the free CPU spun while it waited.",
+    space: "Measured on Linux 6.18, median of 5 runs: 4.24 s, A as one thread on one CPU, a CPU-bound program on the other.",
   },
   two: {
-    block: "Measured on Linux 6.18 (median of 5 runs): 4.3 s each when Linux placed the threads, 5.0 s pinned; 4.6 s one after the other.",
-    spin: "Measured on Linux 6.18 (median of 5 runs): 6.8 s each pinned, 7.1 and 7.2 s unpinned; 4.6 s one after the other.",
-    space: "Measured on Linux 6.18 (median of 5 runs): 4.24 s for A and 4.45 s for B, each alone on its CPU.",
+    block: "Measured on Linux 6.18, median of 5 runs: 4.31 and 4.33 s with Linux placing threads, 4.96 s pinned; 4.60 s in turn.",
+    spin: "Measured on Linux 6.18, median of 5 runs: 6.80 s each pinned, 7.23 and 7.11 s unpinned; 4.60 s in turn.",
+    space: "Measured on Linux 6.18, median of 5 runs: 4.24 s for A and 4.45 s for B, each alone on its CPU.",
   },
 };

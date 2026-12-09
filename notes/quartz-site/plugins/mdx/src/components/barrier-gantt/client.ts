@@ -5,7 +5,7 @@
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import { policyOf, presetKey, quantumOf, run, span } from "./model";
-import { aria, chart, qText, stats } from "./render";
+import { aria, chart, qOut, qValueText, sliceUsed, stats } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.mpsch");
@@ -24,8 +24,10 @@ export function mount(root: HTMLElement): () => void {
     part("chart").innerHTML = chart(key, r, end);
     part("chart").setAttribute("aria-label", aria(key, r));
     part("stats").innerHTML = stats(key, r);
-    output("q").textContent = qText(q);
-    slider.setAttribute("aria-valuetext", qText(q));
+    // the slice does nothing under space sharing, so the slider is switched off there
+    slider.disabled = !sliceUsed(policy);
+    output("q").textContent = qOut(policy, q);
+    slider.setAttribute("aria-valuetext", qValueText(policy, q));
     for (const b of buttons) b.setAttribute("aria-pressed", String(b.value === policy));
   };
   const frame = frameScheduler(draw);

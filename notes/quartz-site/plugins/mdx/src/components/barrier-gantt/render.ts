@@ -103,10 +103,14 @@ export function stats(key: string, r: Result): string {
 export function aria(key: string, r: Result): string {
   const p = PRESETS[key];
   const who = p.programs === 1 ? `A finishes at ${fms(r.finish[0])} ms` : `A finishes at ${fms(r.finish[0])} ms and B at ${fms(r.finish[1])} ms`;
-  return `Simulated schedule of ${p.label.toLowerCase()} on 2 CPUs, ${POLICY_LABEL[r.policy].toLowerCase()}, time slice ${num(r.q, 1)} ms: ${who}; ${fms(r.spin)} ms of CPU time spent spinning.`;
+  return `Simulated schedule of ${p.label.toLowerCase()} on 2 CPUs, ${POLICY_LABEL[r.policy].toLowerCase()}${sliceUsed(r.policy) ? `, time slice ${num(r.q, 1)} ms` : ""}: ${who}; ${fms(r.spin)} ms of CPU time spent spinning.`;
 }
 
 export const qText = (q: number): string => `${num(q, 1)} ms`;
+/** Under space sharing every thread has a CPU to itself, so the slice never comes into play. */
+export const sliceUsed = (policy: Policy): boolean => policy !== "space";
+export const qOut = (policy: Policy, q: number): string => (sliceUsed(policy) ? qText(q) : "not used");
+export const qValueText = (policy: Policy, q: number): string => (sliceUsed(policy) ? qText(q) : `${qText(q)}, not used: each thread has its own CPU`);
 
 export function render(props: Props = {}): string {
   const key = presetKey(props.preset);
@@ -121,7 +125,7 @@ export function render(props: Props = {}): string {
   return `<figure class="mpsch" data-preset="${key}" data-policy="${policy}">
 <form class="mpsch-controls" autocomplete="off">
 <div class="mpsch-policies" role="group" aria-label="Scheduling policy">${buttons}</div>
-<label class="mpsch-slider"><span>Time slice <output name="q">${qText(q)}</output></span><input type="range" name="q" min="${Q_MIN}" max="${Q_MAX}" step="${Q_STEP}" value="${q}" aria-valuetext="${qText(q)}" disabled></label>
+<label class="mpsch-slider"><span>Time slice <output name="q">${qOut(policy, q)}</output></span><input type="range" name="q" min="${Q_MIN}" max="${Q_MAX}" step="${Q_STEP}" value="${q}" aria-valuetext="${esc(qValueText(policy, q))}" disabled></label>
 </form>
 <div class="mpsch-legend">${legend(key)}</div>
 <svg class="mpsch-chart" viewBox="0 0 440 ${VIEW_H}" role="img" aria-label="${esc(aria(key, r))}" data-part="chart">${chart(key, r, end)}</svg>
