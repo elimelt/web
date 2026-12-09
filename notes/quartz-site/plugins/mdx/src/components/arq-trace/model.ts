@@ -179,3 +179,17 @@ export function closedForm(proto: Proto, W: number, a: number, p: number, timeou
   }
   return Math.min(1, W / R) * (1 - p);
 }
+
+/**
+ * Whether closedForm is the long-run efficiency of the model: always for
+ * stop-and-wait, for Go-Back-N when W >= K, and for Selective Repeat when
+ * W >= K + R, so that the window never blocks during a recovery. Below that,
+ * Selective Repeat's value is only an upper bound, and Go-Back-N's is an
+ * approximation the text does not derive.
+ */
+export function closedFormHolds(proto: Proto, W: number, a: number, timeout = 2 * a): boolean {
+  const R = 1 + 2 * a;
+  const K = 1 + timeout;
+  if (W === 1) return true;
+  return proto === "gbn" ? W >= K : W >= K + R;
+}

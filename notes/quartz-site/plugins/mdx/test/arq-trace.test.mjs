@@ -84,6 +84,36 @@ test("closed forms at the textbook parameters", () => {
   assert.ok(Math.abs(model.closedForm("sr", 20, a, p) - (1 - p)) < 1e-12);
 });
 
+test("the figure marks where the closed forms do not hold", () => {
+  // a = 4, timer 11: R = 9, K = 12, so Go-Back-N needs W >= 12 and Selective Repeat W >= 21.
+  const at = (W) => render.initialState({ w: W, a: 4, p: 0.1 });
+  assert.equal(model.closedFormHolds("gbn", 12, 4, 11), true);
+  assert.equal(model.closedFormHolds("gbn", 11, 4, 11), false);
+  assert.equal(model.closedFormHolds("sr", 20, 4, 11), false);
+  assert.equal(model.closedFormHolds("sr", 21, 4, 11), true);
+  for (const proto of ["gbn", "sr"]) assert.equal(model.closedFormHolds(proto, 1, 4, 11), true);
+  const def = render.summary(at(12));
+  assert.match(def, /<th scope="row">Selective Repeat<\/th><td>≤ 90%<\/td>/);
+  assert.match(def, /<th scope="row">Go-Back-N<\/th><td>\d+%<\/td>/);
+  assert.match(def, /upper bound \(≤, dashed\) below W = K \+ R = 21/);
+  assert.match(render.effChart(at(12)), /class="arqtr-cf arqtr-sr arqtr-bound"/);
+  const small = render.summary(at(8));
+  assert.match(small, /<th scope="row">Go-Back-N<\/th><td>–<\/td>/);
+  assert.doesNotMatch(render.effChart(at(8)), /arqtr-cf arqtr-gbn/);
+  const big = render.summary(at(24));
+  assert.doesNotMatch(big, /≤|upper bound/);
+  assert.doesNotMatch(render.effChart(at(24)), /arqtr-bound/);
+  // The note reserves three lines on the page and five or six on a phone.
+  let longest = 0;
+  for (let W = 1; W <= render.W_MAX; W++)
+    for (let a = 1; a <= render.A_MAX; a++) {
+      const html = render.summary({ ...render.initialState({}), W, a });
+      const note = html.match(/<p class="arqtr-note">([^<]*)<\/p>/)[1];
+      longest = Math.max(longest, note.length);
+    }
+  assert.ok(longest <= 235, `longest note ${longest}`);
+});
+
 test("render: build-time markup is complete, disabled and uses unique prefixes", () => {
   const html = render.render({});
   assert.match(html, /^<figure class="arqtr"/);

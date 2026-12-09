@@ -3,7 +3,7 @@
 // efficiency of both against the closed forms and the UDP measurements.
 
 import { esc } from "../../shared/format";
-import { closedForm, efficiency, simulate, type Params, type Proto, type Run } from "./model";
+import { closedForm, closedFormHolds, efficiency, simulate, type Params, type Proto, type Run } from "./model";
 import { MEASURED, MEASURED_A, type Measured } from "./data";
 
 export interface Props {
@@ -75,7 +75,7 @@ export function headText(proto: Proto, s: State, run: Run = simulate(params(s, p
 
 export function tracePlot(proto: Proto, s: State, width: number = W, run: Run = simulate(params(s, proto), HORIZON)): string {
   const narrow = width < 500;
-  const L = narrow ? 30 : 36;
+  const L = narrow ? 38 : 44;
   const R = 8;
   const T = 8;
   const H = narrow ? 150 : 170;
@@ -92,6 +92,8 @@ export function tracePlot(proto: Proto, s: State, width: number = W, run: Run = 
     out.push(`<text class="arqtr-tick" x="${f1(x(q))}" y="${B + 14}" text-anchor="middle">${q}</text>`);
   }
   out.push(`<text class="arqtr-axis" x="${f1(L + (width - L - R) / 2)}" y="${H - 1}" text-anchor="middle">slot (frame transmission times)</text>`);
+  const my = f1((T + B) / 2);
+  out.push(`<text class="arqtr-axis" x="10" y="${my}" transform="rotate(-90 10 ${my})" text-anchor="middle">frame number</text>`);
   // the sender's window [base, base + W) during each slot
   const top: string[] = [];
   const bot: string[] = [];
@@ -185,7 +187,7 @@ export function effChart(s: State, width: number = W): string {
   const y = (e: number): number => B - e * (B - T);
   const lr = longRun(s);
   const out: string[] = [
-    `<svg viewBox="0 0 ${width} ${H}" class="arqtr-plot" role="img" aria-label="${esc(`Long-run efficiency against frame loss probability for W = ${s.W} and a = ${s.a}: closed forms as lines, simulation as dots, UDP measurements as diamonds where they exist.`)}">`,
+    `<svg viewBox="0 0 ${width} ${H}" class="arqtr-plot" role="img" aria-label="${esc(`Long-run efficiency against frame loss probability for W = ${s.W} and a = ${s.a}: closed forms as lines${closedFormHolds("sr", s.W, s.a, timeoutFor(s.a)) ? "" : " (for Selective Repeat only an upper bound at this window, dashed)"}, simulation as dots, UDP measurements as diamonds where they exist.`)}">`,
   ];
   for (const e of [0, 0.25, 0.5, 0.75, 1]) {
     out.push(`<line class="arqtr-grid" x1="${L}" x2="${width - R}" y1="${f1(y(e))}" y2="${f1(y(e))}"/>`);
@@ -197,12 +199,16 @@ export function effChart(s: State, width: number = W): string {
   out.push(`<text class="arqtr-axis" x="${f1(L + (width - L - R) / 2)}" y="${H - 4}" text-anchor="middle">loss probability per frame, p</text>`);
   out.push(`<line class="arqtr-now" x1="${f1(x(s.p))}" x2="${f1(x(s.p))}" y1="${T}" y2="${B}"/>`);
   for (const proto of ["sr", "gbn"] as Proto[]) {
+    // Go-Back-N below W = K has no closed form in the text; Selective Repeat
+    // below W = K + R gets its upper bound, dashed.
+    const holds = closedFormHolds(proto, s.W, s.a, timeoutFor(s.a));
+    if (!holds && proto === "gbn") continue;
     let d = "";
     for (let i = 0; i <= 60; i++) {
       const p = (PMAX * i) / 60;
       d += `${i ? "L" : "M"}${f1(x(p))},${f1(y(closedForm(proto, s.W, s.a, p, timeoutFor(s.a))))}`;
     }
-    out.push(`<path class="arqtr-cf arqtr-${proto}" d="${d}"/>`);
+    out.push(`<path class="arqtr-cf arqtr-${proto}${holds ? "" : " arqtr-bound"}" d="${d}"/>`);
   }
   for (const proto of ["sr", "gbn"] as Proto[]) {
     lr[proto].forEach((e, i) => {
@@ -228,7 +234,8 @@ export const EFF_LEGEND =
   `<ul class="arqtr-legend">` +
   `<li><svg viewBox="0 0 16 12" class="arqtr-key arqtr-key-wide"><path class="arqtr-cf arqtr-gbn" d="M0,6H16"/></svg>Go-Back-N</li>` +
   `<li><svg viewBox="0 0 16 12" class="arqtr-key arqtr-key-wide"><path class="arqtr-cf arqtr-sr" d="M0,6H16"/></svg>Selective Repeat</li>` +
-  `<li><svg viewBox="0 0 16 12" class="arqtr-key arqtr-key-wide"><path class="arqtr-cf arqtr-ink" d="M0,6H16"/></svg>closed form</li>` +
+  `<li><svg viewBox="0 0 16 12" class="arqtr-key arqtr-key-wide"><path class="arqtr-cf arqtr-gbn" d="M0,6H8"/><path class="arqtr-cf arqtr-sr" d="M8,6H16"/></svg>closed form</li>` +
+  `<li><svg viewBox="0 0 16 12" class="arqtr-key arqtr-key-wide"><path class="arqtr-cf arqtr-sr arqtr-bound" d="M0,6H16"/></svg>upper bound only</li>` +
   `<li><svg viewBox="0 0 12 12" class="arqtr-key"><circle class="arqtr-sim arqtr-ink" cx="6" cy="6" r="3.4"/></svg>simulated</li>` +
   `<li><svg viewBox="0 0 12 12" class="arqtr-key"><path class="arqtr-meas-key" d="M6,2L10,6L6,10L2,6Z"/></svg>measured over UDP</li>` +
   `</ul>`;
@@ -239,11 +246,21 @@ export function summary(s: State): string {
   const row = (proto: Proto) => {
     const m = measuredFor(s, proto)?.points.find((pt) => pt.p === s.p);
     const cf = closedForm(proto, s.W, s.a, s.p, timeoutFor(s.a));
-    return `<tr><th scope="row">${NAME[proto]}</th><td>${pct(cf)}</td><td>${pct(lr[proto][i])}</td><td>${m ? pct(m.mean) : "–"}</td></tr>`;
+    const holds = closedFormHolds(proto, s.W, s.a, timeoutFor(s.a));
+    const shown = holds ? pct(cf) : proto === "sr" ? `≤ ${pct(cf)}` : "–";
+    return `<tr><th scope="row">${NAME[proto]}</th><td>${shown}</td><td>${pct(lr[proto][i])}</td><td>${m ? pct(m.mean) : "–"}</td></tr>`;
   };
   const R = 1 + 2 * s.a;
   const K = 1 + timeoutFor(s.a);
-  const note = `Round trip R = ${R} slots, timer K = ${K} slots. ` + (measuredFor(s, "gbn") || measuredFor(s, "sr") ? "Measured: mean of 3 runs." : `Measured only for a = ${MEASURED_A}: W = 1 or 12, and W = 32 for Selective Repeat.`);
+  const caveat =
+    s.W === 1
+      ? ""
+      : s.W < K
+        ? `Go-Back-N has no closed form below W = K; Selective Repeat's is only an upper bound (≤, dashed) below W = K + R = ${K + R}. `
+        : s.W < K + R
+          ? `Selective Repeat's closed form is only an upper bound (≤, dashed) below W = K + R = ${K + R}. `
+          : "";
+  const note = `Round trip R = ${R} slots, timer K = ${K} slots. ` + caveat + (measuredFor(s, "gbn") || measuredFor(s, "sr") ? "Measured: mean of 3 runs." : `Measured only for a = ${MEASURED_A}: W = 1 or 12, and W = 32 for Selective Repeat.`);
   return (
     `<table class="arqtr-table"><thead><tr><th scope="col">p = ${s.p}</th><th scope="col">closed form</th><th scope="col">simulated</th><th scope="col">measured</th></tr></thead>` +
     `<tbody>${row("gbn")}${row("sr")}</tbody></table><p class="arqtr-note">${esc(note)}</p>`
