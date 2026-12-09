@@ -68,15 +68,15 @@ flowchart TD
     S[Stub AS] -->|customer of| T1
 ```
 
-Intra-domain protocols such as OSPF and RIP ([[systems/networks/3-network/routing|routing]]) minimize a cost metric. BGP has no cost metric to minimize, since cost is not well defined across independently run ASes.
+Unlike intra-domain protocols such as OSPF and RIP ([[systems/networks/3-network/routing|routing]]), BGP minimizes no cost metric, since cost is not well defined across independently run ASes.
 
 ## Mechanism
 
-Each AS has one or more border routers that handle ingress and egress traffic. It also has at least one BGP speaker that exchanges routing information with other ASes. Border routers and BGP speakers are often the same device, but they need not be. Sessions between ASes are external BGP (eBGP); sessions within an AS are internal BGP (iBGP).
+Each AS has border routers, which carry traffic in and out, and at least one BGP speaker, which exchanges routing information with other ASes; the two are often the same device. Sessions between ASes are external BGP (eBGP); sessions within an AS are internal BGP (iBGP).
 
 A BGP route is a prefix, a block of addresses such as `203.0.113.0/24`, together with attributes. The main attribute is the AS_PATH, the sequence of ASes the advertisement has passed through; an AS prepends its own ASN when it advertises a route to another AS. BGP is therefore a path vector protocol: an advertisement carries the whole path rather than a next hop and a cost. An AS discards any received route whose path contains its own ASN, since using it would form a loop, and the full path lets an AS apply policy to every AS a packet would cross.
 
-Speakers connect over TCP port 179. OPEN starts a session, UPDATE advertises and withdraws routes, KEEPALIVE shows an idle session is alive, and NOTIFICATION reports an error and closes the session. A new UPDATE for a prefix replaces the sender's previous route for it, so a speaker sends nothing while its route is unchanged. A speaker is never obligated to advertise a route; when it does, it advertises the one route it selected for that prefix. If a speaker hears nothing from a neighbor within the negotiated hold time (RFC 4271 suggests 90 s, with keepalives every 30 s), it closes the session, discards the routes learned from that neighbor, and withdraws or replaces any of them it had advertised to others.
+Speakers connect over TCP port 179. OPEN starts a session, UPDATE advertises and withdraws routes, KEEPALIVE shows an idle session is alive, and NOTIFICATION reports an error and closes the session. A new UPDATE for a prefix replaces the sender's previous route for it, so a speaker sends nothing while its route is unchanged. A speaker advertises at most the one route it selected for a prefix, and need not advertise any. If a speaker hears nothing from a neighbor within the negotiated hold time (RFC 4271 suggests 90 s, with keepalives every 30 s), it closes the session, discards the routes learned from that neighbor, and withdraws or replaces any of them it had advertised to others.
 
 ## Relationships between ASes
 
@@ -97,7 +97,7 @@ Under these rules every AS path is valley-free ([Gao, 2001](https://doi.org/10.1
 
 ## Route selection
 
-A speaker keeps the latest route from each neighbor in that neighbor's Adj-RIB-In and selects one route per prefix for its Loc-RIB; the export rules then decide which neighbors are offered it. Routes whose AS_PATH contains the speaker's own ASN are excluded. Among the rest, RFC 4271 (section 9.1) prefers, in order:
+A speaker keeps the latest route from each neighbor in that neighbor's Adj-RIB-In and selects one route per prefix for its Loc-RIB; the export rules then decide which neighbors are offered it. Among loop-free routes, RFC 4271 (section 9.1) prefers, in order:
 
 1. the highest LOCAL_PREF, a value the receiving AS assigns by its own policy;
 2. the shortest AS_PATH;
@@ -143,20 +143,18 @@ The **MinRouteAdvertisementInterval** (MRAI) limits how often a speaker sends a 
 | 7 | 272 | 113 | 120 s |
 | 8 | 515.5 | 179.5 | 150 s |
 
-The values are medians over 20 seeds of message delay (5 to 25 ms per message). Without MRAI the median withdrawal settles in 56 ms at 4 ASes and 155 ms at 8. With it, every run took $n - 3$ intervals plus less than 70 ms.
+The values are medians over 20 seeds of message delay (5 to 25 ms per message) of the UPDATEs sent after the withdrawal and of its settle time. Without MRAI the median withdrawal settles in 56 ms at 4 ASes and 155 ms at 8. With it, every run took $n - 3$ intervals plus less than 70 ms.
 
-Real speakers show the exploration without the timer. GoBGP parses an MRAI setting but [no code in its server reads it](https://github.com/osrg/gobgp/tree/v4.12.0/pkg/server), so every route change goes out at once. On a full mesh of GoBGP speakers, a withdrawal produced a median of XX UPDATEs at 5 ASes and XX at 8, against XX and XX for the announcement, and settled within XX ms.
+GoBGP parses an MRAI setting but [no code in its server reads it](https://github.com/osrg/gobgp/tree/v4.12.0/pkg/server), so every route change goes out at once. On a full mesh of GoBGP speakers, a withdrawal produced a median of 35 UPDATEs at 5 ASes and 289.5 at 8, against 20 and 97 for the announcement, and every withdrawal settled within 23 ms.
 
-Gao-Rexford policies limit exploration because most stale paths are never exported. A route learned from a peer or provider goes only to customers, so a stale path through a peer link cannot climb back to the tier-1 ASes and circulate among them. The figure's Hierarchy topology runs the withdrawal on three tier-1 peers, two regional providers that also peer with each other, and a multihomed origin, AS 7.
-
-On this topology the GoBGP speakers sent a median of XX UPDATEs after the withdrawal under Gao-Rexford policies and XX when the same speakers accepted and exported every route.
+Gao-Rexford policies limit exploration because most stale paths are never exported. A route learned from a peer or provider goes only to customers, so a stale path through a peer link cannot climb back to the tier-1 ASes and circulate among them. The figure's Hierarchy topology has three tier-1 peers, two regional providers that also peer, and a multihomed origin, AS 7. On this topology the GoBGP speakers sent a median of 24.5 UPDATEs after the withdrawal under Gao-Rexford policies and 47 when the same speakers accepted and exported every route.
 
 > [!note]- How this was measured
-> **Real speakers.** Each AS is one `gobgpd` process of [GoBGP](https://github.com/osrg/gobgp/tree/v4.12.0) v4.12.0, built with Go 1.24.7, on its own loopback address. The harness ([`run_gobgp.py`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/run_gobgp.py)) writes one configuration per AS, starts the daemons, waits until every session is Established, announces `203.0.113.0/24` at the origin, waits until no UPDATE has been logged for 2 s, reads every Loc-RIB, withdraws the prefix and waits again. UPDATEs are counted from each daemon's debug log, and the settle time runs from the origin's first UPDATE to the last one received, time-stamped as each log line arrives. The Gao-Rexford policy is an import policy that sets LOCAL_PREF to 200, 150 or 100 by relationship and tags the route with a community, and an export policy that rejects peer- and provider-tagged routes toward peers and providers. Ten runs per configuration. XX
+> **Real speakers.** Each AS is one `gobgpd` process of [GoBGP](https://github.com/osrg/gobgp/tree/v4.12.0) v4.12.0, built with Go 1.26.12, on its own loopback address. The harness ([`run_gobgp.py`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/run_gobgp.py)) writes one configuration per AS, starts the daemons, waits until every session is Established, announces `203.0.113.0/24` at the origin, waits until no UPDATE has been logged for 2 s, reads every Loc-RIB, withdraws the prefix and waits again. UPDATEs are counted from each daemon's debug log, and the settle time runs from the origin's first UPDATE to the last one received, time-stamped as each log line arrives. The Gao-Rexford policy is an import policy that sets LOCAL_PREF to 200, 150 or 100 by relationship and tags the route with a community, and an export policy that rejects peer- and provider-tagged routes toward peers and providers. Ten runs per configuration ([`run_all.sh`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/run_all.sh)); every Loc-RIB was empty after each withdrawal. Results: [`gobgp_summary.json`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/gobgp_summary.json). GoBGP v3.37.0 suppresses a route whose AS_PATH holds the neighbor's AS without withdrawing what it sent that neighbor before; on the hierarchy a stale route outlived the withdrawal in 7 of 10 runs.
 >
 > **Simulation.** [`bgpsim.py`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/bgpsim.py) models one prefix with per-session in-order delivery after a seeded delay of 5 to 25 ms, the decision process above (LOCAL_PREF, path length, oldest route, lowest ASN), GoBGP's suppression of paths that contain the receiver's AS, and an MRAI timer per neighbor that also holds withdrawals. The figure runs a TypeScript port, tested event by event against the Python model on both topologies and 40 random ones. Results: [`sim_summary.json`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/sim_summary.json).
 >
-> **Machine.** A shared 4-vCPU Intel Xeon VM at 2.3 GHz with 15 GB of memory, Linux 6.18, with the daemons pinned to two cores. Loopback sessions have no propagation delay, so the measured times reflect processing and logging only.
+> **Machine.** A shared 4-vCPU Intel Xeon VM at 2.3 GHz with 15 GB of memory, Linux 6.18 and Python 3.13, with the daemons pinned to two cores. Loopback sessions have no propagation delay, so the measured times reflect processing and logging only.
 
 ## Related notes
 
