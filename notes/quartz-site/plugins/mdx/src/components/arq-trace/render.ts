@@ -243,7 +243,7 @@ export function summary(s: State): string {
   };
   const R = 1 + 2 * s.a;
   const K = 1 + timeoutFor(s.a);
-  const note = `Round trip R = ${R} slots, timer K = ${K} slots. ` + (measuredFor(s, "gbn") || measuredFor(s, "sr") ? "Measured: mean of 3 runs." : `Measured only for a = ${MEASURED_A} and W = 1, 12 or 32.`);
+  const note = `Round trip R = ${R} slots, timer K = ${K} slots. ` + (measuredFor(s, "gbn") || measuredFor(s, "sr") ? "Measured: mean of 3 runs." : `Measured only for a = ${MEASURED_A}: W = 1 or 12, and W = 32 for Selective Repeat.`);
   return (
     `<table class="arqtr-table"><thead><tr><th scope="col">p = ${s.p}</th><th scope="col">closed form</th><th scope="col">simulated</th><th scope="col">measured</th></tr></thead>` +
     `<tbody>${row("gbn")}${row("sr")}</tbody></table><p class="arqtr-note">${esc(note)}</p>`

@@ -101,3 +101,26 @@ test("render: every preset and slider extreme renders finite numbers", () => {
   const narrow = render.panels(render.initialState({}), render.W_NARROW);
   assert.ok(!narrow.includes("NaN"));
 });
+
+test("measured points are the means and ranges of the raw UDP runs", () => {
+  const raw = readFileSync(
+    new URL("../../../../content/systems/networks/2-direct-links/retransmission-experiments/results.jsonl", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  const s = render.initialState({});
+  for (const [proto, W] of [["gbn", 1], ["gbn", 12], ["sr", 12], ["sr", 32]]) {
+    const m = render.measuredFor({ ...s, W, a: 4 }, proto);
+    assert.ok(m, `${proto} W=${W}`);
+    for (const pt of m.points) {
+      const runs = raw.filter((r) => r.W === W && r.p === pt.p && (W === 1 || r.proto === proto)).map((r) => r.eff);
+      assert.equal(runs.length, 3, `${proto} W=${W} p=${pt.p}`);
+      const mean = runs.reduce((x, y) => x + y, 0) / runs.length;
+      assert.ok(Math.abs(mean - pt.mean) < 6e-5 && Math.abs(Math.min(...runs) - pt.min) < 6e-5 && Math.abs(Math.max(...runs) - pt.max) < 6e-5);
+      assert.ok(render.P_STEPS.includes(pt.p));
+    }
+  }
+  assert.equal(render.measuredFor({ ...s, W: 32, a: 4 }, "gbn"), undefined);
+});
