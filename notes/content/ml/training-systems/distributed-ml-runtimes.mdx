@@ -7,25 +7,29 @@ category: Machine Learning Systems
 tags:
   - distributed-training
   - parameter-server
+  - stale-synchronous-parallel
   - dataflow
   - collectives
   - machine-learning
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The runtime abstractions underlying LLM training frameworks (parameter servers, dataflow-graph runtimes with device placement, and collective-based runtimes), compared by communication pattern, staleness and fault recovery.
+description: Parameter servers, dataflow-graph runtimes with device placement, and collective-based runtimes, compared by communication pattern, consistency and fault recovery; BSP, stale synchronous and asynchronous updates simulated and measured on a parameter server of real processes.
 sources:
   - title: "Large Scale Distributed Deep Networks (DistBelief)"
-    url: https://papers.neurips.cc/paper/4687-large-scale-distributed-deep-networks.pdf
+    url: https://proceedings.neurips.cc/paper_files/paper/2012/file/6aca97005c68f1206823815f66102863-Paper.pdf
     type: paper
   - title: "More Effective Distributed ML via a Stale Synchronous Parallel Parameter Server"
     url: https://proceedings.nips.cc/paper_files/paper/2013/file/b7bb35b9c6ca2aee2df08cf09d7016c2-Paper.pdf
     type: paper
   - title: "Scaling Distributed Machine Learning with the Parameter Server"
-    url: https://www.usenix.org/biblio/scaling-distributed-machine-learning-parameter-server
+    url: https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf
+    type: paper
+  - title: "Toward Understanding the Impact of Staleness in Distributed Machine Learning"
+    url: https://arxiv.org/abs/1810.03264
     type: paper
   - title: "TensorFlow: A System for Large-Scale Machine Learning"
     url: https://arxiv.org/abs/1605.08695
@@ -39,37 +43,71 @@ sources:
   - title: "GSPMD: General and Scalable Parallelization for ML Computation Graphs"
     url: https://arxiv.org/abs/2105.04663
     type: paper
+  - title: "scikit-learn load_digits (UCI Optical Recognition of Handwritten Digits)"
+    url: https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html
+    type: dataset
 ---
 
-The runtime of a distributed training system determines where model state is stored, how computation is placed on devices, and how updates are communicated between workers. Three runtime abstractions have been used for neural network training: parameter servers, dataflow-graph execution with device placement, and collective-based runtimes.
+The runtime of a distributed training system is the layer that decides where model state is stored, on which device each computation runs, and how updates travel between workers and when they become visible. Three runtime abstractions have been used for neural network training: parameter servers, dataflow-graph execution with device placement, and collective-based runtimes.
 
-The PyTorch-based LLM training frameworks (Megatron-LM, DeepSpeed, PyTorch FSDP) are collective-based runtimes. The dataflow line continues in compiler-based systems such as XLA's GSPMD, which partition a graph and lower it to the same collectives ([Compiler-partitioned graphs](#compiler-partitioned-graphs)). Parameter servers remain in use where parameters are sparse, such as embedding tables. How these runtimes compose tensor, pipeline and data parallelism is covered in [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]].
+The PyTorch-based LLM training frameworks (Megatron-LM, DeepSpeed, PyTorch FSDP) are collective-based runtimes; compiler-based systems such as XLA's GSPMD partition a dataflow graph and lower it to the same collectives; parameter servers remain in use where parameters are sparse, such as embedding tables. How these runtimes compose tensor, pipeline and data parallelism is covered in [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]], and the memory and traffic of sharded data parallelism (ZeRO, FSDP) in [[ml/training-systems/parallelism#zero-and-fsdp|Parallelism]].
 
 ## Parameter servers
 
-In a parameter server, a set of server machines holds the authoritative copy of the model's parameters, sharded across servers, and worker machines pull parameters, compute gradients on a data shard, and push gradient updates back. The pattern was first used for topic models (Smola and Narayanamurthy, 2010). [DistBelief](https://papers.neurips.cc/paper/4687-large-scale-distributed-deep-networks.pdf) (Dean et al., NeurIPS 2012) applied it to deep networks trained with "tens of thousands of CPU cores".
+In a parameter server, server machines hold the authoritative copy of the model's parameters, sharded across servers, and worker machines pull parameters, compute gradients on a data shard, and push gradient updates back. "Workers communicate only with the server nodes (not among themselves)" ([Li et al., OSDI 2014](https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf)), who credit the first such system to Smola and Narayanamurthy (VLDB 2010). [DistBelief](https://proceedings.neurips.cc/paper_files/paper/2012/file/6aca97005c68f1206823815f66102863-Paper.pdf) (Dean et al., NeurIPS 2012) applied it to deep networks trained with "tens of thousands of CPU cores".
 
-**Synchronous** parameter-server training waits for all workers to report gradients each step before updating, which has the same effect as an AllReduce through a central node; it makes progress deterministic but ties throughput to the slowest worker. **Asynchronous** training (DistBelief's Downpour SGD) has no barrier: each worker pulls and pushes whenever it is ready, so other workers' pushes may change the parameters between the moment a worker reads them and the moment its gradient is applied. This effect is **staleness**. The DistBelief paper states that a model replica "is almost certainly computing its gradients based on a set of parameters that are slightly out of date", and that the authors found little theoretical support for this on nonconvex problems but good results in practice. With it, DistBelief trained a network 30 times larger than any previously reported, with state-of-the-art accuracy on ImageNet.
+**Synchronous** parameter-server training, the bulk synchronous parallel (BSP) model, waits for every worker's gradient at each step and applies their average as one update. It computes an AllReduce through a central node and ties each step to the slowest worker. **Asynchronous** training (DistBelief's Downpour SGD) has no barrier: each worker pulls and pushes whenever it is ready, so other workers' pushes change the parameters between a worker's read and the application of its gradient, and the gradient is **stale**. The DistBelief authors note that a replica "is almost certainly computing its gradients based on a set of parameters that are slightly out of date" and that there is "little theoretical grounding" for it on nonconvex problems, but found it effective in practice, with Adagrad extending the number of replicas that could work productively. With it, DistBelief trained a network 30 times larger than previously reported, with state-of-the-art accuracy on ImageNet.
 
-Bounded-staleness models lie between the two. Under stale synchronous parallel ([Ho et al., NeurIPS 2013](https://proceedings.nips.cc/paper_files/paper/2013/file/b7bb35b9c6ca2aee2df08cf09d7016c2-Paper.pdf)), each worker counts its iterations, and the fastest worker blocks when it is more than $s$ iterations ahead of the slowest. [Li et al. (OSDI 2014)](https://www.usenix.org/biblio/scaling-distributed-machine-learning-parameter-server) give a similar bounded-delay model, in which a task waits until every task issued more than $\tau$ steps earlier has finished. A bound of 0 gives synchronous training, and an unbounded one gives asynchronous training.
+DistBelief's Sandblaster ran L-BFGS on the same split: the abstraction fixes where state lives and how updates flow, not the optimizer.
 
-DistBelief's second algorithm, Sandblaster, runs L-BFGS on the same server/worker split: a coordinator issues small operations that each parameter shard executes locally. The abstraction concerns *where state lives and how updates flow*, independent of the optimizer.
+### Bounded staleness
 
-The server set is the abstraction's structural weakness. Every worker's gradients pass through it, so its links become a bandwidth bottleneck (the "centralized" implementation in [[ml/training-systems/parallelism|Parallelism]]), and it is a single point of failure unless replicated; Li et al. replicate server shards with chain replication. The design scales well when parameters are sparse and each update touches a small part of them. In an embedding table, each worker pulls and pushes only the rows for the IDs in its batch, which is why parameter servers persisted in recommendation-system training after dense-model training moved to collectives.
+Stale synchronous parallel (SSP; [Ho et al., NeurIPS 2013](https://proceedings.nips.cc/paper_files/paper/2013/file/b7bb35b9c6ca2aee2df08cf09d7016c2-Paper.pdf)) lies between the two. Each worker's clock counts its completed iterations, and a worker may start iteration $c$ only when every worker's clock is at least ${c - s}$ for a staleness threshold $s$, so the fastest worker waits whenever it is more than $s$ clocks ahead of the slowest. A read at clock $c$ is guaranteed to include every worker's updates from clocks before ${c - s}$ and may include later ones. ${s = 0}$ is BSP and ${s = \infty}$ is asynchronous. Li et al.'s bounded delay $\tau$ is the same rule stated over tasks.
+
+The rule also bounds a gradient's delay, the number of gradients the server applies between the worker's read and the gradient's own application. At the read, each of the other ${N - 1}$ workers has completed at least ${c - s}$ iterations, and until the reader pushes, none can start an iteration past ${c + s}$, so each pushes at most ${2s + 1}$ gradients in between:
+
+$$
+\text{delay} \le (2s + 1)(N - 1).
+$$
+
+<SspTimeline scenario="transient" bound="1" />
+
+A bound of one or three clocks absorbs transient stragglers: the other workers continue past a slow iteration and wait only where one worker falls more than $s$ iterations behind. A finite bound does not absorb a persistent straggler. Against one twice as slow, the fast workers gain about half an iteration per iteration, reach the bound after about $2s$ iterations, and then run at its rate. Asynchronous updates keep them running at a cost the throughput hides: each worker contributes gradients in proportion to its speed, so the straggler's data shard is under-sampled.
+
+### Measured on a parameter server
+
+I implemented the protocol with one server process and four worker processes exchanging NumPy arrays over pipes, training a 64-32-10 MLP on scikit-learn's copy of the [UCI handwritten digits](https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html). Each worker computes a real minibatch gradient, then sleeps for a device time drawn from the figure's model in place of accelerator time. Gradients applied per second over 600 gradients, mean of three seeds ([How this was measured](#how-this-was-measured)):
+
+| Rule | Jitter only | Transient stragglers | Persistent straggler |
+| --- | --- | --- | --- |
+| BSP | 148 | 104 | 93 |
+| SSP, $s = 1$ | 180 | 130 | 95 |
+| SSP, $s = 3$ | 185 | 146 | 97 |
+| Asynchronous | 188 | 162 | 165 |
+
+The seeds of each cell span at most 8 gradients per second. With transient stragglers, ${s = 3}$ ran 1.41 times as fast as BSP and asynchronous updates 1.56 times; with the persistent straggler, 1.04 and 1.78 times. Under BSP workers spent 36 to 39% of their time blocked in both straggler scenarios; under ${s = 3}$ that fell to 11% with transient stragglers and stayed at 37% with the persistent one. In the asynchronous runs, the persistent straggler contributed 85 to 87 of the 600 gradients instead of 150.
+
+The mean delay was 2.4 to 3.0 gradients in every SSP and asynchronous cell except SSP with the persistent straggler (1.5 to 1.6), near the ${N - 1 = 3}$ expected when each other worker pushes once per iteration. The largest delay was 6 to 9 with ${s = 1}$ (cap 9), 6 to 14 with ${s = 3}$ (cap 21), and 15 to 18 for asynchronous updates with transient stragglers. Test accuracy was 96.1 to 98.3% in every run, with no ordering by rule: at delays under one synchronous step, staleness did not measurably slow this plain-SGD model. [Dai et al. (2018)](https://arxiv.org/abs/1810.03264) report that SGD and Adagrad tolerate staleness (under twice the work of the non-stale case), while Adam, momentum and RMSProp degrade sharply and deeper networks need up to six times as many batches.
+
+With 16 workers and transient stragglers, which delay 56% of BSP steps, ${s = 3}$ ran 2.05 times as fast as BSP and asynchronous updates 2.61 times, and the largest delay with ${s = 1}$ was 42 to 44 (cap 45). Given each measured run's device times, the figure's simulator underestimated its wall time by 2.5 to 7.1%, the compute and messaging time it omits.
+
+### Sparse parameters
+
+For dense models the server set is the weakness: every worker's gradients pass through it, so its links become a bandwidth bottleneck (compared with the ring in [[ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring|Distributed Training]]), and it is a single point of failure unless replicated; Li et al. replicate each server's key range on its neighbours. The design scales when each update touches a small part of the parameters. A worker needs only the parameters its data references: 7.8% of them per worker with 100 workers, in Li et al.'s sparse logistic regression. In an embedding table, a worker pulls and pushes only the rows for the IDs in its batch, which is why parameter servers persisted in recommendation-system training after dense-model training moved to collectives.
 
 ## Dataflow-graph runtimes
 
-[TensorFlow](https://arxiv.org/abs/1605.08695) (Abadi et al., OSDI 2016) represents the whole computation, including parameter updates, as a dataflow graph of operators and tensors. The runtime places each operator on a device (CPU, GPU or TPU), partitions the graph into one subgraph per device, and replaces every edge that crosses a device boundary with a Send/Recv pair. The paper presents this as a generalization of the parameter server: "whereas in previous 'parameter server' designs the management of shared state is built into the system, TensorFlow enables developers to experiment with novel optimizations and training algorithms." Shared state (a variable) is an ordinary stateful node, so a parameter server, an AllReduce scheme or another scheme is expressed as graph structure.
+[TensorFlow](https://arxiv.org/abs/1605.08695) (Abadi et al., OSDI 2016) represents the whole computation, including parameter updates, as a dataflow graph of operators and tensors. The runtime places each operator on a device (CPU, GPU or TPU), partitions the graph into one subgraph per device, and replaces every edge that crosses a device boundary with a Send/Recv pair. The paper presents this as a generalization of the parameter server: "whereas in previous 'parameter server' designs the management of shared state is built into the system, TensorFlow enables developers to experiment with novel optimizations and training algorithms." A variable is an ordinary stateful node, so a parameter server, an AllReduce or another scheme is expressed as graph structure.
 
-Placement is a constraint problem. The user may pin operators to devices or give partial preferences ("a GPU in any task"), stateful operators must be colocated with the variables they read and write, and the placer selects a device for each colocation group that satisfies these constraints. The design separates placement policy from the runtime; it does not provide an optimal placement algorithm. In the paper's own training setups the policy was a parameter server: client-side helpers pinned the variables to "PS" tasks (17 of them for the Inception-v3 experiments) and the computation to GPU workers, so TensorFlow's distributed training inherited the parameter server's communication pattern.
+Placement is a constraint problem: the user may pin operators or give partial preferences ("a GPU in any task"), stateful operators are colocated with the variables they use, and the placer picks a device for each colocation group. In the paper's own training setups the policy was a parameter server: helpers pinned the variables to "PS" tasks (17 of them for the Inception-v3 experiments) and the computation to GPU workers, so TensorFlow's distributed training inherited the parameter server's communication pattern.
 
 ## Collective-based runtimes
 
-[Horovod](https://arxiv.org/abs/1802.05799) (Sergeev and Del Balso, 2018) narrows the abstraction. Each worker runs an ordinary single-GPU training script, and a thin library averages gradients with a ring AllReduce at each step, using NCCL for the transfers. The paper's motivation was that distributed TensorFlow in its parameter-server configuration "lost about half of our resources due to communication overhead when training on 128 GPUs" and required substantial changes to model code. Horovod reduced the changes a user makes to a single-GPU program to four operations.
+[Horovod](https://arxiv.org/abs/1802.05799) (Sergeev and Del Balso, 2018) narrows the abstraction. Each worker runs an ordinary single-GPU training script, and a thin library averages gradients with a ring AllReduce at each step, first from Baidu's TensorFlow implementation and then through NCCL. The paper's motivation was that distributed TensorFlow in its parameter-server configuration "lost about half of our resources due to communication overhead when training on 128 GPUs". Horovod reduced the changes to a single-GPU program to four: initialize Horovod, pin one GPU per process, wrap the optimizer, and broadcast the initial variables.
 
-Ring AllReduce splits each device's gradient into $N$ chunks for $N$ devices and passes chunks around a ring in two phases, ReduceScatter then AllGather. Each device talks only to its two ring neighbors and sends $2\frac{N-1}{N}$ times the gradient size, which is under twice the gradient size for any $N$. The decomposition and its optimality are derived in [[ml/training-systems/parallelism|Parallelism]], and the mapping onto physical links in [[ml/gpu-programming/gpu-interconnects|GPU Interconnects and Collective Communication]].
+Ring AllReduce splits each device's gradient into $N$ chunks for $N$ devices and passes chunks around a ring in two phases, ReduceScatter then AllGather. Each device talks only to its two ring neighbors and sends ${2\frac{N-1}{N}}$ times the gradient size, under twice the gradient size for any $N$. The schedule is stepped through in [[ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring|Distributed Training]], and its mapping onto physical links is in [[ml/gpu-programming/gpu-interconnects|GPU Interconnects and Collective Communication]].
 
-[Megatron-LM](https://arxiv.org/abs/1909.08053) (Shoeybi et al., 2019) builds on the same model. Its tensor parallelism splits each transformer layer across GPUs and can be "fully implemented with the insertion of a few communication operations in native PyTorch": two AllReduces in the forward pass and two in the backward pass of each layer. Pipeline parallelism, which sends activations point to point between adjacent stages, was added in later Megatron work ([Narayanan et al., 2021](https://arxiv.org/abs/2104.04473)). ZeRO and FSDP keep the collective model but shard parameters, gradients and optimizer state across workers, using AllGather and ReduceScatter in place of a single AllReduce. In each case the communication pattern is fixed by hand in the model or library code. There is no placement decision at run time, and an engineer can analyze the pattern and assign each collective to a suitable link (tensor-parallel AllReduces to NVLink, data-parallel ones across nodes).
+[Megatron-LM](https://arxiv.org/abs/1909.08053) (Shoeybi et al., 2019) builds on the same model. Its tensor parallelism splits each transformer layer across GPUs and can be "fully implemented with the insertion of a few communication operations in native PyTorch": two AllReduces in the forward pass and two in the backward pass of each layer. ZeRO and FSDP keep the collective model but shard parameters, gradients and optimizer state across workers, using AllGather and ReduceScatter in place of a single AllReduce. In each case the communication pattern is fixed by hand in code, with no placement decision at run time, so an engineer can assign each collective to a suitable link (tensor-parallel AllReduces to NVLink, data-parallel ones across nodes).
 
 ## Compiler-partitioned graphs
 
@@ -77,27 +115,27 @@ The dataflow and collective abstractions meet in compiler-based partitioning. In
 
 ## Comparing the three for dense model training
 
-| Property | Parameter server | Dataflow graph (TensorFlow) | Collective-based (Horovod, Megatron, FSDP) |
+| Property | Parameter server | Dataflow graph | Collectives |
 | --- | --- | --- | --- |
-| Where shared state lives | dedicated server processes | variable node on a placed device | replicated on every worker, or sharded across workers (ZeRO, FSDP) |
-| Communication pattern | worker to server, star topology | Send/Recv at placement boundaries, any scheme | fixed collectives (ring or tree), peer to peer |
-| Bottleneck risk | server bandwidth, single point of failure | that of the encoded scheme; placement quality | slowest peer at each collective |
-| Staleness options | synchronous, asynchronous, bounded | whatever the graph encodes | synchronous (barrier at each collective) |
-| Best fit | sparse parameters (embeddings) | heterogeneous devices, research flexibility | dense models on homogeneous GPU clusters |
+| Shared state | server processes | variable on a placed device | every worker, replicated or sharded |
+| Communication | worker to server (star) | Send/Recv across placements | ring or tree collectives |
+| Bottleneck | server links | that of the encoded scheme | slowest peer per collective |
+| Consistency | BSP, SSP or asynchronous | whatever the graph encodes | synchronous |
+| Fits | sparse parameters | heterogeneous devices | dense models, uniform GPUs |
 
-Dense transformer training falls in the last column. Every parameter is used and updated on every step, so a parameter server has no sparsity to exploit and its links carry the full gradient from every worker. The accelerators are identical, so one collective schedule, matched once to the interconnect topology, serves every step. These are the conditions under which Megatron, DeepSpeed and FSDP adopted collectives, and under which GSPMD emits them.
+Dense transformer training falls in the last column. Every parameter is used and updated on every step, so a parameter server has no sparsity to exploit and its links carry the full gradient from every worker. The accelerators are identical, so one collective schedule, matched once to the interconnect topology, serves every step.
 
 ## Fault recovery and stragglers
 
-The runtime abstraction shapes fault recovery. A parameter-server system can often restart one failed worker without disturbing the others, because workers do not coordinate directly, and asynchronous or bounded-staleness updates already tolerate a worker being briefly absent. A collective-based runtime has the opposite property. A synchronous collective needs every participant, so one slow GPU stalls the whole step (the straggler problem, treated in [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers, Speculation, and Overload]]), and a failed GPU requires either restarting the whole group from the last checkpoint or an elastic mechanism that rebuilds the process group with a replacement or one fewer member. Long collective-based runs therefore checkpoint frequently; checkpoint intervals and failure rates at scale are covered in [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]].
+A parameter-server system can often restart one failed worker without disturbing the others, because workers do not coordinate directly, and asynchronous or bounded-staleness updates already tolerate a worker being briefly absent. A synchronous collective needs every participant, so one slow GPU stalls the whole step (the straggler problem, treated in [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers, Speculation, and Overload]]), and a failed GPU requires either restarting the group from the last checkpoint or an elastic mechanism that rebuilds the process group with a replacement or one fewer member.
 
-## An analytic trace of one step
-
-Consider $N$ workers running synchronous data parallelism with per-worker compute time $T_{compute}$, a gradient of $|\theta|$ bytes, and per-link bandwidth $BW$. The bandwidth term of ring AllReduce gives
+Consider $N$ workers running synchronous data parallelism with per-worker compute time $T_c$, a gradient of $|\theta|$ bytes and per-link bandwidth $BW$. The bandwidth term of ring AllReduce is
 
 $$
 T_{comm} \approx 2\,\frac{N-1}{N} \cdot \frac{|\theta|}{BW}.
 $$
+
+For a 1B-parameter model with bf16 gradients (${|\theta| = 2}$ GB) and 50 GB/s per link (400 Gb/s InfiniBand), $T_{comm}$ is 70 ms at ${N = 8}$, 79 ms at ${N = 64}$ and 80 ms at ${N = 1024}$, so with identical workers the step time ${T_c + T_{comm}}$ is nearly independent of $N$. The model omits the ring's ${2(N-1)}$ sequential message latencies and DistributedDataParallel's overlap of the AllReduce with the backward pass.
 
 ```text
 worker 0:   [--- compute T_c ---]......[allreduce][update]
@@ -107,9 +145,16 @@ worker N-1: [---- compute 1.3 T_c ----][allreduce][update]
             (...... = idle at the barrier)
 ```
 
-For a 1B-parameter model with bf16 gradients ($|\theta| = 2$ GB) and 50 GB/s per link (400 Gb/s InfiniBand), $T_{comm}$ is 70 ms at $N = 8$, 79 ms at $N = 64$ and 80 ms at $N = 1024$. If every worker's compute time is identical, the step time $T_{compute} + T_{comm}$ is therefore nearly independent of $N$. The model omits two effects. The ring's latency term, $2(N-1)$ sequential message latencies, grows with $N$. DistributedDataParallel also overlaps the AllReduce with the backward pass bucket by bucket, so less than $T_{comm}$ is exposed.
+If one worker takes ${1.3\,T_c}$, the others idle at the barrier and the step takes ${1.3\,T_c + T_{comm}}$. If each worker is independently a straggler on a given step with probability $p$, the step is delayed with probability ${1 - (1-p)^N}$: at ${p = 0.001}$, 0.8% of steps for ${N = 8}$ and 64% for ${N = 1024}$. The measured BSP runs show the same mechanism at ${N = 4}$: with a 5% chance per iteration of a fourfold slowdown, 19% of steps contain a straggler, and throughput fell from 148 to 104 gradients per second.
 
-If one worker takes $1.3\,T_{compute}$, every other worker idles at the AllReduce barrier until it arrives, and the step takes $1.3\,T_{compute} + T_{comm}$ for all $N$ workers. If each worker is independently a straggler on a given step with probability $p$, the step is delayed with probability $1 - (1-p)^N$. At $p = 0.001$ that is 0.8% of steps for $N = 8$ and 64% for $N = 1024$, so straggler mitigation matters more as the worker count grows. The trace is analytic, not a measurement.
+> [!note]- How this was measured
+> - **Harness.** [`ps_bench.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/ps_bench.py) forks one server and $N$ worker processes connected by `multiprocessing` pipes. The model is a 64-32-10 tanh MLP (2,410 parameters) with softmax cross-entropy, trained on `sklearn.datasets.load_digits` (1,797 8×8 images; 1,437 for training, dealt round-robin to the workers, and 360 held out) with minibatches of 32 and plain SGD at learning rate 0.5. BSP averages each clock's $N$ gradients into one update; SSP and asynchronous runs apply each gradient on arrival scaled by ${1/N}$, so that with no delay $N$ pushes equal one BSP step. A worker's pull carries its clock, and the server answers once every clock is at least that clock minus $s$.
+> - **Device times.** After computing its gradient (median 0.2 ms), a worker sleeps ${20 \cdot e^{0.25 z}}$ ms with $z$ standard normal. Transient: with probability 0.05 the time is multiplied by 4. Persistent: the last worker's times are doubled. The draws come from a NumPy generator seeded by run seed and worker, so every rule sees the same device times.
+> - **Measured.** Wall time from the start barrier to the 600th applied gradient (2,400 with 16 workers), gradients per worker, each gradient's delay (server version at application minus version read), time blocked on pulls, and final test accuracy, for seeds 1 to 3.
+> - **Model check.** [`sim_ref.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/sim_ref.py) replays each run's device times through a discrete-event model with zero compute and messaging time and writes [`sim-check.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/sim-check.json). Its per-worker gradient counts matched the measured ones exactly in 27 of the 36 four-worker runs and within 2 in the rest, and its mean delays differed from the measured ones by at most 0.06 with four workers and 0.25 with sixteen. The figure's TypeScript simulator is tested against fixtures from `sim_ref.py`, gradient by gradient, and against the delay cap. The figure draws device times from its own seeded generator, so its numbers differ slightly from the table's.
+> - **Commands.** In `distributed-ml-runtimes-experiments/`: `PY=python3 ./run_all.sh`, which runs every cell under `flock` and `taskset -c 2,3`, then `sim_ref.py --check` and [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/summarize.py) into [`summary.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/summary.json), each reading `runs-n4.jsonl` and `runs-n16.jsonl`.
+> - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.5, scikit-learn 1.9.1. Server and workers shared vCPUs 2 and 3; other jobs ran on vCPUs 0 and 1.
+> - **Not measured.** GPUs, real networks, sharded or replicated servers, sparse pulls, and models where staleness is reported to hurt. The emulated device time keeps worker speed independent of CPU contention, as separate accelerators would.
 
 ## Related notes
 

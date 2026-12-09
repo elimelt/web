@@ -1,8 +1,8 @@
-// Browser side of the SSP timeline: switches the staleness bound, draws new
+// Browser side of the SSP timeline: switches the scenario and the staleness bound, draws new
 // device times, and redraws with the narrow layout on a phone.
 
 import { enableControls, frameScheduler } from "../../shared/dom";
-import { BOUNDS } from "./model";
+import { BOUNDS, SCENARIOS, type Scenario } from "./model";
 import { chart, compute, NARROW_PX, stats, W, W_NARROW, type Computed, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
@@ -12,6 +12,7 @@ export function mount(root: HTMLElement): () => void {
   const chartEl = figure.querySelector<HTMLElement>('[data-part="chart"]')!;
   const statsEl = figure.querySelector<HTMLElement>('[data-part="stats"]')!;
   const buttons = [...figure.querySelectorAll<HTMLButtonElement>("button[data-bound]")];
+  const scButtons = [...figure.querySelectorAll<HTMLButtonElement>("button[data-scenario]")];
   const reroll = figure.querySelector<HTMLButtonElement>('button[name="reroll"]')!;
   let c: Computed = compute(s);
   let width = W;
@@ -22,6 +23,7 @@ export function mount(root: HTMLElement): () => void {
     chartEl.innerHTML = chart(s, c, width);
     statsEl.innerHTML = stats(s, c);
     for (const b of buttons) b.setAttribute("aria-pressed", String(Number(b.dataset.bound) === s.bound));
+    for (const b of scButtons) b.setAttribute("aria-pressed", String(b.dataset.scenario === s.scenario));
   };
   const sched = frameScheduler(draw);
 
@@ -29,6 +31,13 @@ export function mount(root: HTMLElement): () => void {
     const i = Number((event.currentTarget as HTMLButtonElement).dataset.bound);
     if (!(i >= 0 && i < BOUNDS.length)) return;
     s.bound = i;
+    sched.schedule();
+  };
+  const onScenario = (event: Event) => {
+    const sc = (event.currentTarget as HTMLButtonElement).dataset.scenario as Scenario;
+    if (!(SCENARIOS as readonly string[]).includes(sc) || sc === s.scenario) return;
+    s.scenario = sc;
+    c = compute(s);
     sched.schedule();
   };
   const onReroll = () => {
@@ -41,6 +50,7 @@ export function mount(root: HTMLElement): () => void {
   });
 
   for (const b of buttons) b.addEventListener("click", onBound);
+  for (const b of scButtons) b.addEventListener("click", onScenario);
   reroll.addEventListener("click", onReroll);
   ro.observe(figure);
   enableControls(figure);
@@ -49,6 +59,7 @@ export function mount(root: HTMLElement): () => void {
     sched.cancel();
     ro.disconnect();
     for (const b of buttons) b.removeEventListener("click", onBound);
+    for (const b of scButtons) b.removeEventListener("click", onScenario);
     reroll.removeEventListener("click", onReroll);
   };
 }

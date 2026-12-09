@@ -1,11 +1,25 @@
 // Markup for the SSP timeline: four simulated parameter-server workers, one
 // row each, a bar per iteration and a red segment wherever a worker waits for
-// the staleness bound. Each copy opens on one scenario (jitter only, transient
-// stragglers, or one persistent straggler) and one bound, so it can sit beside
-// the paragraph about that case.
+// the staleness bound. The reader picks the device-time scenario (jitter only,
+// transient stragglers, or one persistent straggler) and the bound.
 
 import { esc } from "../../shared/format";
-import { BOUNDS, delayCap, durations, runAll, SCENARIOS, TOTAL, WORKERS, type Durations, type Scenario, type Summary } from "./model";
+import {
+  BASE_MS,
+  BOUNDS,
+  delayCap,
+  durations,
+  P_TRANSIENT,
+  PERSISTENT_X,
+  runAll,
+  SCENARIOS,
+  TOTAL,
+  TRANSIENT_X,
+  WORKERS,
+  type Durations,
+  type Scenario,
+  type Summary,
+} from "./model";
 
 export interface Props {
   scenario?: unknown;
@@ -29,6 +43,7 @@ export const NARROW_PX = 520;
 export const WINDOW_MS = 600;
 
 const BOUND_LABELS = ["BSP", "s = 1", "s = 3", "Async"];
+const SCENARIO_LABELS: Record<Scenario, string> = { jitter: "Jitter only", transient: "Transient", persistent: "Persistent" };
 const BOUND_NAMES = ["BSP (s = 0)", "SSP with s = 1", "SSP with s = 3", "asynchronous updates"];
 
 export function initialState(props: Props): State {
@@ -134,10 +149,15 @@ export function stats(s: State, c: Computed): string {
   ].join("");
 }
 
-function buttons(s: State, interactive: boolean): string {
-  const dis = interactive ? "" : " disabled";
+function buttons(s: State): string {
   return BOUND_LABELS.map(
-    (label, i) => `<button type="button" name="bound-${i}" data-bound="${i}" aria-pressed="${i === s.bound}"${dis}>${label}</button>`,
+    (label, i) => `<button type="button" name="bound-${i}" data-bound="${i}" aria-pressed="${i === s.bound}" disabled>${label}</button>`,
+  ).join("");
+}
+
+function scenarioButtons(s: State): string {
+  return SCENARIOS.map(
+    (sc) => `<button type="button" name="scenario-${sc}" data-scenario="${sc}" aria-pressed="${sc === s.scenario}" disabled>${SCENARIO_LABELS[sc]}</button>`,
   ).join("");
 }
 
@@ -147,9 +167,10 @@ export function render(props: Props): string {
   const caption =
     typeof props.caption === "string"
       ? props.caption
-      : `Simulation of ${WORKERS} workers and one server with ${scenarioName(s.scenario)}, using the device-time model of the measured runs and no compute or network time. The timeline shows the first ${WINDOW_MS} ms; the numbers cover ${TOTAL} gradients. Delay counts the gradients applied between a worker's read and its push. "New run" draws new device times.`;
+      : `Simulation of ${WORKERS} workers and one server, using the device-time model of the measured runs (lognormal, median ${BASE_MS} ms) and no compute or network time. Transient: ${Math.round(P_TRANSIENT * 100)}% of iterations take ${TRANSIENT_X} times longer. Persistent: the last worker is always ${PERSISTENT_X} times slower. The timeline shows the first ${WINDOW_MS} ms; the numbers cover ${TOTAL} gradients. Delay counts the gradients applied between a worker's read and its push. "New run" draws new device times.`;
   return `<figure class="rzssp" data-state="${esc(JSON.stringify(s))}">
-<div class="rzssp-controls" role="group" aria-label="Staleness bound">${buttons(s, false)}<button type="button" name="reroll" class="rzssp-reroll" disabled>New run</button></div>
+<div class="rzssp-controls" role="group" aria-label="Device times">${scenarioButtons(s)}</div>
+<div class="rzssp-controls" role="group" aria-label="Staleness bound">${buttons(s)}<button type="button" name="reroll" class="rzssp-reroll" disabled>New run</button></div>
 <div class="rzssp-chart" data-part="chart">${chart(s, c)}</div>
 <div class="rzssp-legend" aria-hidden="true"><span><i class="rzssp-sw rzssp-sw-bar"></i>iteration</span><span><i class="rzssp-sw rzssp-sw-slowed"></i>slowed iteration</span><span><i class="rzssp-sw rzssp-sw-wait"></i>waiting for the bound</span></div>
 <div class="rzssp-stats" data-part="stats" aria-live="polite">${stats(s, c)}</div>

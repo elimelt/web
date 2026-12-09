@@ -105,7 +105,9 @@ test("renders every scenario and bound, at both widths, with the same structure"
       const html = r.render({ scenario, bound });
       assert.match(html, /<figure class="rzssp"/);
       assert.equal((html.match(/data-bound=/g) ?? []).length, 4);
-      assert.match(html, /aria-pressed="true"/);
+      assert.equal((html.match(/data-scenario=/g) ?? []).length, 3);
+      assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 2);
+      assert.ok(html.includes(`data-scenario="${scenario}" aria-pressed="true"`));
       const s = r.initialState({ scenario, bound });
       const c = r.compute(s);
       for (const w of [r.W, r.W_NARROW]) {
