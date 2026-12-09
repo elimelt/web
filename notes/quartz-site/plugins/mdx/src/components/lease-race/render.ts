@@ -67,7 +67,7 @@ export function ariaLabel(t: Trace): string {
 }
 
 const CAPTION =
-  "A simulation of a look-aside cache with one key x. Blue clients read through the cache; the orange client W writes the database and then deletes x. Step through a fixed interleaving under each protocol. Tokens: a miss returns a lease token, a delete invalidates it, and a fill is stored only with a valid token. Tokens + wait: as Tokens, with at most one token out per key; other readers that miss wait and retry.";
+  "A simulation of a look-aside cache with one key x. Blue clients read through the cache; the orange client W writes the database and then deletes x. Step through a fixed interleaving under each protocol. Tokens: a miss returns a lease token, a delete invalidates it, and a fill is stored only with a valid token. Tokens + wait: as Tokens, with at most one token out per key; other readers that miss wait and retry. In the log, red marks a step that serves or stores a stale value, green one that keeps the cache current (a fresh hit or a rejected stale fill), and purple a reader told to wait. The cache tile's second line reads stale when the cached version is older than the database's, and otherwise lists the lease tokens outstanding.";
 
 export function render(props: Props = {}): string {
   const key = scenarioKey(props.scenario);
