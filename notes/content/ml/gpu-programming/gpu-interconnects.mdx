@@ -1,0 +1,214 @@
+---
+title: GPU Interconnects and Collective Communication
+aliases:
+  - llm-serving-systems/gpu-interconnects
+  - ml/serving-systems/gpu-interconnects
+category: Machine Learning Systems
+tags:
+  - gpu
+  - interconnect
+  - nvlink
+  - nccl
+  - collective-communication
+  - allreduce
+  - alpha-beta-model
+  - rdma
+  - parallelism
+  - machine-learning
+date: 2026-08-01
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: The link hierarchy from HBM to a remote GPU (peer access, PCIe, NVLink/NVSwitch, RDMA), how NCCL maps collectives onto it, the alpha-beta cost model of ring and tree AllReduce with NCCL's own tuner constants, a measured ring-versus-tree crossover on paced loopback processes, and the network demands of tensor-parallel AllReduce and MoE All-to-All.
+sources:
+  - title: Overview of NCCL
+    url: https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/overview.html
+    type: docs
+  - title: NCCL tuner cost model (src/graph/tuning.cc, v2.28.9-1)
+    url: https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc
+    type: code
+  - title: Massively Scale Your Deep Learning Training with NCCL 2.4
+    url: https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4
+    type: docs
+  - title: "Two-tree algorithms for full bandwidth broadcast, reduction and scan (Sanders, Speck and Träff, Parallel Computing 2009)"
+    url: https://doi.org/10.1016/j.parco.2009.09.001
+    type: paper
+  - title: "Optimization of collective communication operations in MPICH (Thakur, Rabenseifner and Gropp, IJHPCA 2005)"
+    url: https://doi.org/10.1177/1094342005051521
+    type: paper
+  - title: "Bandwidth optimal all-reduce algorithms for clusters of workstations (Patarasuk and Yuan, JPDC 2009)"
+    url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+    type: paper
+  - title: "Horovod: fast and easy distributed deep learning in TensorFlow"
+    url: https://arxiv.org/abs/1802.05799
+    type: paper
+  - title: NVIDIA/nccl-tests
+    url: https://github.com/NVIDIA/nccl-tests
+    type: code
+  - title: nccl-tests performance notes (algbw and busbw)
+    url: https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md
+    type: docs
+  - title: NVIDIA DGX H100 User Guide
+    url: https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html
+    type: docs
+  - title: NVIDIA H100 Tensor Core GPU
+    url: https://www.nvidia.com/en-us/data-center/h100/
+    type: docs
+  - title: NVIDIA Hopper Architecture
+    url: https://www.nvidia.com/en-us/data-center/technologies/hopper-architecture/
+    type: docs
+  - title: NVIDIA GB200 NVL72
+    url: https://www.nvidia.com/en-us/data-center/gb200-nvl72/
+    type: docs
+---
+
+GPU interconnects are the links over which data moves between a GPU's memory and other GPUs: peer-to-peer access within a node, PCIe, NVLink and NVSwitch, and RDMA network fabrics between nodes. A collective communication library such as NCCL implements operations such as AllReduce over these links, choosing an algorithm and a protocol for each call from a cost model of the topology it detects.
+
+In the α–β model a step costs a fixed latency $\alpha$ and each byte costs $1/B$, so an algorithm with few steps finishes first on small messages and one that moves the fewest bytes per link finishes first on large ones. [[ml/training-systems/parallelism|Parallelism in LLM Serving Systems]] defines the collective primitives and places each form of parallelism on the hierarchy of links described here.
+
+## The communication hierarchy
+
+```mermaid
+flowchart TD
+    HBM["GPU HBM"] --> P2P["Peer access, same node"]
+    P2P --> NVLink["NVLink / NVSwitch"]
+    HBM --> PCIe["PCIe host bridge"]
+    PCIe --> NIC["RDMA NIC"]
+    NIC --> Switch["Switch fabric"]
+    Switch --> RemoteNIC["Remote NIC"]
+    RemoteNIC --> RemoteHBM["Remote GPU HBM"]
+```
+
+Bandwidths are NVIDIA's figures and the PCIe and InfiniBand line rates. Link latencies are the per-step constants of NCCL's [tuner](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc), from its LL protocol to its Simple protocol, which include software overhead and are not raw wire latencies.
+
+| Layer | Bandwidth per GPU | Latency | Failure domain |
+| --- | --- | --- | --- |
+| HBM (local) | 3.35 TB/s ([H100 SXM](https://www.nvidia.com/en-us/data-center/h100/)) to 8 TB/s ([GB200](https://www.nvidia.com/en-us/data-center/gb200-nvl72/)) | About 660 cycles per load ([H100 PCIe](https://arxiv.org/abs/2507.10789)) | Single GPU |
+| NVLink 4 (Hopper) | 900 GB/s over both directions | 0.6 to 4.0 µs per step | 8-GPU node |
+| NVLink 5 (Blackwell) | 1.8 TB/s over both directions | 0.6 to 4.0 µs per step | Node, or a 72-GPU NVL72 rack |
+| PCIe Gen5 x16 | 63 GB/s per direction | 1.0 to 5.7 µs per step | Host/device pair |
+| InfiniBand/RoCE NIC | 25 to 50 GB/s per direction (200 to 400 Gb/s) | 2.7 to 14 µs per step | Node-to-node link |
+| Switch fabric | Set by switch radix and bisection bandwidth | Adds switch hops | Switch or link |
+
+A [DGX H100](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html) gives each of its 8 GPUs 900 GB/s of NVLink and one single-port 400 Gb/s ConnectX-7 adapter, which carries 50 GB/s per direction and 100 GB/s over both. Per-GPU bandwidth therefore drops by a factor of 9 at the node boundary. A collective runs at the speed of the slowest level its communication pattern crosses, the same reasoning that [[ml/serving-systems/performance-modeling|Performance Modeling]] applies to HBM and compute.
+
+## CUDA peer access, GPUDirect RDMA, and pinned memory
+
+Three mechanisms avoid staging copies.
+
+- **CUDA peer access** (`cudaDeviceCanAccessPeer`, `cudaDeviceEnablePeerAccess`) lets one GPU read and write another GPU's memory over NVLink or PCIe without staging through host memory.
+- **GPUDirect RDMA** lets a network adapter read and write GPU memory directly. Without it, a cross-node transfer is staged through host memory, which adds a copy and latency.
+- **Pinned (page-locked) host memory** (`cudaMallocHost`) is required for `cudaMemcpyAsync` to overlap with compute, because the DMA engines can only address pages that the OS cannot move. A copy from pageable memory is staged through a pinned bounce buffer and does not overlap.
+
+## How NCCL maps collectives to physical links
+
+[NCCL](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/overview.html) "implements each collective in a single kernel handling both communication and computation operations," which avoids a kernel launch and a synchronization at each step. It provides AllReduce, Broadcast, Reduce, AllGather, ReduceScatter, AlltoAll, Gather and Scatter, plus point-to-point send and receive.
+
+1. **Topology detection.** At initialization NCCL probes NVLink connectivity, the PCIe switch tree, NIC placement and the InfiniBand or RoCE fabric, and searches this graph for rings and trees and their bandwidths. A rank pinned to the CPU socket far from its GPU and NIC therefore loses bandwidth without reporting an error.
+2. **Channels.** NCCL splits a collective's data across parallel channels, each a ring or tree that can be routed over different NVLinks or NICs, so that several links carry traffic at once. Each channel uses a CUDA block, so more channels take more SMs from compute ([environment variables](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)); `NCCL_MIN_NCHANNELS` and `NCCL_MAX_NCHANNELS` bound the count.
+3. **Algorithm and protocol.** For every call the tuner estimates a time for each algorithm (ring, tree, the NVLink SHARP algorithms NVLS and NVLS tree, CollNet and PAT) under each of three protocols, and picks the smallest. Simple sends large chunks and synchronizes on a flag after each. LL [interleaves](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/include/device.h) a 4-byte flag with every 4 bytes of data, so the receiver polls the data itself and the tuner halves a ring's bandwidth; LL128 spends 8 bytes of each 128-byte line on the flag, and the tuner scales a ring's bandwidth by 0.92. `NCCL_ALGO` and `NCCL_PROTO` override the choice.
+
+## Ring, tree, and hierarchical AllReduce
+
+AllReduce decomposes into ReduceScatter followed by AllGather ([[ml/training-systems/parallelism|Parallelism]]).
+
+- **Ring.** $N$ ranks form a logical ring. Each sends to its right neighbor and receives from its left, for $N-1$ ReduceScatter steps and $N-1$ AllGather steps, each moving a $\frac{1}{N}$ chunk. Every rank sends $\frac{2(N-1)}{N}S$ bytes for an $S$-byte buffer, which [Patarasuk and Yuan](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) show is the minimum for any AllReduce. [Horovod](https://arxiv.org/abs/1802.05799) adopted Baidu's 2017 implementation for gradient synchronization, and [[ml/training-systems/distributed-training|Distributed Training]] steps through its schedule.
+- **Binomial tree.** Ranks reduce to a root in $\lceil \log_2 N \rceil$ steps, then the root broadcasts back in as many. Each step moves the whole buffer, so the bandwidth term grows with $\log_2 N$ unless the buffer is split into chunks that are pipelined through the tree.
+- **Double binary tree.** NCCL 2.4 [added](https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4) two complementary binary trees, from [Sanders, Speck and Träff](https://doi.org/10.1016/j.parco.2009.09.001), each carrying half the data. Every rank is an interior node in at most one tree, so the traffic is balanced, and pipelining chunks through both trees gives full bandwidth with $O(\log N)$ latency. On Summit the post reports up to 180 times lower latency than rings at 24,576 GPUs. NCCL's tree latency formula charges $G-1$ intra-node hops and $\lfloor \log_2 M \rfloor$ network hops in each direction on $M$ nodes of $G$ GPUs: a chain within each node and trees across nodes.
+- **Hierarchical.** A ReduceScatter within each node leaves each GPU a $\frac{1}{G}$ shard; GPUs holding the same shard AllReduce it across nodes, each over its own NIC; an AllGather within each node restores the result. The cross-node step has $M$ participants instead of $MG$.
+
+## The α–β cost model
+
+Let each of $N$ ranks hold $S$ bytes, let $B$ be the bandwidth at which a rank sends while it receives at the same rate, and let $\alpha$ be the fixed cost of one step. Following [Thakur, Rabenseifner and Gropp](https://doi.org/10.1177/1094342005051521) and ignoring the cost of the additions,
+
+$$
+\begin{aligned}
+T_{\text{ring}} &= 2(N-1)\,\alpha + \frac{2(N-1)}{N}\cdot\frac{S}{B} \\
+T_{\text{binomial}} &= 2\lceil \log_2 N \rceil\,\alpha + 2\lceil \log_2 N \rceil \cdot \frac{S}{B}
+\end{aligned}
+$$
+
+Both have the form $T = L + S/b$, with a latency term $L$ and an algorithm bandwidth $b$. When the ring has both the larger $L$ and the larger $b$, the two times are equal at
+
+$$
+S^{*} = \frac{L_{\text{ring}} - L_{\text{tree}}}{1/b_{\text{tree}} - 1/b_{\text{ring}}}
+$$
+
+and the tree finishes first below $S^{*}$. The ring's latency term grows linearly in $N$ while its bandwidth term stays below $2S/B$, so $S^{*}$ grows with the number of ranks.
+
+NCCL's tuner is this model with fitted constants: it estimates `lat + nBytes / bw` for every algorithm and protocol ([`tuning.cc`](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc)). For ring AllReduce on $P$ GPUs in $M$ nodes under the Simple protocol, the latency term is $8.4 + (2(P-1) - 2(M-1)) \times 3.4 + 2(M-1) \times 14$ µs with NVLink inside the nodes, and the bandwidth is the bus bandwidth times $\frac{P}{2(P-1)}$. The tree's latency term is $8.4 + 2((G-1) \times 4.0 + \lfloor \log_2 M \rfloor \times 14)$ µs and its bandwidth 0.46 of the bus bandwidth. On 16 DGX H100 nodes (128 GPUs) at peak rates (450 GB/s of NVLink per direction, 8 NICs of 50 GB/s per node), the ring's latency term is 1.19 ms against the tree's 176 µs, the algorithm bandwidths are 202 and 184 GB/s, and the lines cross at 1.99 GiB. Within one node the ring has 56.0 µs and 257 GB/s against the tree's 64.4 µs and 207 GB/s, so the ring is faster at every size.
+
+<AllReduceChooser />
+
+**Large message.** On one H100 node an AllReduce of $S = 500$ MB of gradients per GPU takes $56\ \mu\text{s} + 500\ \text{MB} / 257\ \text{GB/s} \approx 2.0$ ms under the Simple ring. Almost all of it is the bandwidth term, $\frac{2 \times 7}{8} \times \frac{500\ \text{MB}}{450\ \text{GB/s}}$.
+
+**Small message.** A tensor-parallel AllReduce during decode carries one activation row per token: 64 tokens of hidden size 8192 in BF16 is $64 \times 8192 \times 2 = 1$ MiB. On one node the Simple ring spends 56 µs in its latency term and 4.1 µs moving bytes. Under LL the per-step NVLink latency is 0.6 µs and the ring's latency term $6.6 + 14 \times 0.6 = 15$ µs, with the bus bandwidth halved and capped at 141 GB/s on Hopper, so the same AllReduce takes about $15 + 13 = 28$ µs. Decode-time tensor parallelism is latency-bound, which is why NCCL selects the LL protocols for small messages and, on NVSwitch systems, the NVLS algorithms that reduce inside the switch.
+
+## Measured: ring against tree on one host
+
+No GPUs were available, so I ran ring and binomial-tree AllReduce among processes on one VM, each pacing its outgoing bytes at 100 MB/s like a NIC of that bandwidth. The pacing sets $B$; $\alpha$ is the real cost of one step in Python over loopback TCP. Fitting the medians at all 15 sizes (256 B to 4 MiB) to the two formulas above, with one $B$ and a separate $\alpha$ per algorithm, gives:
+
+| Ranks | $\alpha$ ring / tree | Fitted $B$ | Crossover, measured (fit) |
+| --- | --- | --- | --- |
+| 2 | 99 / 65 µs | 91.0 MB/s | 3.61 KiB (6.06 KiB) |
+| 4 | 197 / 91 µs | 93.5 MB/s | 23.3 KiB (29.8 KiB) |
+| 8 | 312 / 134 µs | 92.6 MB/s | 63.5 KiB (75.7 KiB) |
+
+The crossover grows with the number of ranks, as the model predicts, and the fit places it 19% to 68% above the measured one. Above it the ring's advantage approaches the ratio of bandwidth terms: at 4 MiB the tree takes 1.95, 2.56 and 3.06 times as long as the ring on 2, 4 and 8 ranks, against ratios of 2, 2.67 and 3.43. The fitted $B$ recovers the pacing rate to within 9%, but $\alpha$ is not a constant of the link: it grows with the number of ranks because every process shares two cores, so a step waits for the scheduler. The model's root-mean-square error is 7% to 14% across sizes, and its worst point is 37% off, at sizes below 8 KiB where the median of one launch differs from another's by up to 202%; from 256 KiB up the launches agree within 15%. Without pacing, memory copies set $B$, and on 8 ranks the medians cross at 670 KiB.
+
+> [!note]- How this was measured
+> [`collective_bench.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments) forks $N$ processes and connects every pair by loopback TCP with `TCP_NODELAY`. Each rank hands its sends to one sender thread, which releases 64 KiB slices no faster than 100 MB/s (it sleeps until the link would be idle, with the timer slack set to 1 ns), so ring and tree share one send path and differ only in schedule. The ring runs $N-1$ ReduceScatter and $N-1$ AllGather steps on $\frac{1}{N}$ chunks; the tree is a binomial Reduce to rank 0 and a binomial Broadcast back, unpipelined. Buffers are float32 and every run checks that every rank holds the exact sum; all 1,800 runs did.
+>
+> A timed run executes up to 64 AllReduces back to back between two barriers, as `nccl-tests -n` does, and records the slowest rank's time divided by the count. Each size and algorithm has 2 warm-up and 5 timed runs per launch and 3 launches, so every point is the median of 15 runs. `summarize.py` fits the medians by least squares weighted by $1/T$ and writes `summary.json`; the figure's test repeats the fit independently.
+>
+> Hardware: a 4-vCPU Intel Xeon (Granite Rapids, 2.3 GHz) VM with 15 GB of RAM, Linux 6.18.44, shared with other jobs; every launch ran on cores 2 and 3 under a lock that excluded other benchmarks. Software: Python 3.13.18, NumPy 2.5.3. Command: `sh run_all.sh`, which runs `python3 collective_bench.py --n N --rate 100e6 --runs 5 --warmup 2 --launch L` for $N \in \{2, 4, 8\}$ and $L \in \{0, 1, 2\}$, plus `--rate 0` on 8 ranks, then `summarize.py`.
+
+## Hopper and Blackwell systems
+
+In a DGX H100, NVLink 4 and NVSwitch give every pair of the node's 8 GPUs the full 900 GB/s ([Hopper architecture](https://www.nvidia.com/en-us/data-center/technologies/hopper-architecture/)). In a GB200 NVL72, NVLink 5 and the NVLink Switch extend the single-hop domain to 72 GPUs in one rack, with 130 TB/s of aggregate bandwidth ([GB200 NVL72](https://www.nvidia.com/en-us/data-center/gb200-nvl72/)). Tensor and expert parallelism can then span a rack, and the split point of hierarchical AllReduce moves from the node boundary to the rack boundary.
+
+## Mapping parallelism strategies onto topology
+
+[[ml/training-systems/parallelism|Parallelism]] derives each strategy's communication volume; its pattern determines where it fits.
+
+| Strategy | Communication pattern | Topology fit |
+| --- | --- | --- |
+| Tensor parallelism | Two AllReduces per layer in the forward pass, on the critical path; small messages in decode | Fastest single-hop domain (NVLink within a node or NVL72 rack) |
+| Pipeline parallelism | Point-to-point activation transfer per microbatch at each stage boundary | Cross-node network, since traffic is small and only between neighboring stages |
+| Data parallelism | Gradient AllReduce (or ReduceScatter and AllGather) once per step, overlapped with the backward pass | Full cluster, often hierarchical |
+| Expert (MoE) parallelism | All-to-All dispatch and combine in every MoE layer, with data-dependent routing | Whichever fabric connects the expert-hosting GPUs |
+
+## MoE All-to-All and tensor-parallel AllReduce
+
+A tensor-parallel AllReduce moves a fixed volume of activations in every layer among a fixed set of peers, so its network demand is known in advance, and it is optimized mainly by keeping the group inside the fastest NVLink domain.
+
+The MoE All-to-All (see [[ml/serving-systems/mixture-of-experts|Mixture of Experts]] for routing) depends on the data. The amount each GPU sends to each other GPU is set by the token-to-expert routing at runtime, so the traffic matrix is not known in advance and becomes imbalanced when routing favors a subset of experts. The exchange involves every GPU that hosts an expert, so it crosses the node boundary more often. MoE deployments reduce its cost with load-balanced routing, which keeps the traffic matrix close to uniform, and by placing experts that are often activated together in the same NVLink domain.
+
+## Overlap, congestion, and stragglers
+
+NCCL collectives run as CUDA kernels on a stream, so a collective on a separate stream overlaps with compute when independent work exists. Pipeline parallelism overlaps one microbatch's communication with another's compute, and ZeRO-3 and FSDP prefetch the next unit's parameter AllGather during the current unit's forward pass ([[ml/training-systems/parallelism|Parallelism]]). Overlap shortens a step only when the two do not contend for the same resources, and each NCCL channel occupies an SM that compute kernels would otherwise use. Concurrent collectives that share a NIC or a switch port each achieve less bandwidth than in an isolated benchmark.
+
+A collective completes only when its slowest participant does. One slow GPU (thermal throttling, a competing process, a faulty NIC) stalls every other rank, so per-rank timing diagnoses a slowdown better than aggregate utilization. A rank that never calls a collective, because of divergent control flow or an exception on that rank, appears as every other rank hanging in the collective with no error on the rank at fault; per-rank stack traces or `NCCL_DEBUG=INFO` logs identify it.
+
+## Benchmark protocol: nccl-tests
+
+[nccl-tests](https://github.com/NVIDIA/nccl-tests) measures the performance and correctness of NCCL collectives; `all_reduce_perf`, `alltoall_perf` and the other binaries share one harness.
+
+1. **Sweep message sizes** from `-b` to `-e` bytes, multiplying by `-f` at each step, so that the sweep spans the latency-bound and bandwidth-bound regimes and the crossover between algorithms.
+2. **Warm up.** `-w` sets untimed iterations (default 1) that absorb NCCL initialization; `-n` sets timed iterations (default 20), whose mean time is reported.
+3. **Read bus bandwidth.** The `algbw` column is $S/t$. The `busbw` column multiplies it by the collective's per-rank traffic factor, $\frac{2(N-1)}{N}$ for AllReduce ([PERFORMANCE.md](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md)), so results for different collectives and rank counts can be compared with the bandwidth of the hardware's bottleneck link.
+4. **Run at the intended scale.** A single-node run measures only NVLink and NVSwitch; the cross-node fabric needs one rank per GPU across nodes under MPI.
+5. **Check correctness.** `-c` (default 1) checks each iteration's result against a reference, which catches silent data corruption from bit flips or faulty transceivers that a timing-only run would miss.
+
+A vendor bandwidth figure, or a crossover computed from the tuner's constants, applies to a cluster only once this protocol reproduces it there.
+
+## Related notes
+
+- [[ml/training-systems/parallelism|Parallelism in LLM Serving Systems]]
+- [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]]
+- [[ml/serving-systems/mixture-of-experts|Mixture of Experts]]
+- [[ml/serving-systems/performance-modeling|Performance Modeling for LLM Serving Systems]]
+- [[hardware/gpu-architecture|GPU Architecture from First Principles]]
+- [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]
