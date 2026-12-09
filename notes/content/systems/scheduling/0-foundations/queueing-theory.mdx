@@ -8,13 +8,14 @@ tags:
   - queueing theory
   - systems
   - performance analysis
+  - resource pooling
 date: 2024-03-07
-updated: 2026-12-01
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Single-server queueing results extending the treatment in OSPP chapter 7, covering definitions and notation, Little's Law, M/M/1 response time and queue lengths, M/D/1 and M/G/1 via Pollaczek-Khinchine, the effect of burstiness and Kingman's G/G/1 approximation, and a simulation that checks each formula.
+description: Queueing results extending OSPP chapter 7, covering notation, Little's Law, M/M/1, M/D/1 and M/G/1 via Pollaczek-Khinchine, Kingman's G/G/1 approximation, and M/M/c via Erlang C, with a comparison of separate queues, a shared queue and one fast server in an in-page simulation and on a measured UDP server.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
     url: https://ospp.cs.washington.edu/
@@ -25,16 +26,22 @@ sources:
   - title: Larson and Odoni, Urban Operations Research, section 4.7 (M/G/1)
     url: https://web.mit.edu/urban_or_book/www/book/chapter4/4.7.html
     type: book
+  - title: Harchol-Balter, Performance Modeling and Design of Computer Systems, section 14.4
+    url: https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
+    type: book
+  - title: Kingman, The single server queue in heavy traffic (1961)
+    url: https://doi.org/10.1017/S0305004100036094
+    type: paper
+  - title: socket(7), Linux manual page (SO_REUSEPORT, SO_ATTACH_REUSEPORT_CBPF)
+    url: https://man7.org/linux/man-pages/man7/socket.7.html
+    type: documentation
 ---
 
 Queueing theory models a system in which tasks arrive at a server, wait in a queue while the server is busy, and depart after service, and derives quantities such as response time and queue length from the arrival and service processes.
 
-The results give approximate answers, without simulation, to questions such as how response time changes when utilization doubles. The same analysis applies to CPUs, disks, networks, and any other resource that serves requests from a queue. The material extends the queueing theory section of chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/).
+The results answer, without simulation, questions such as how response time changes when utilization doubles, for CPUs, disks, network links and any other resource that serves requests from a queue. The treatment extends chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/).
 
-Two simplifying assumptions hold throughout:
-
-- **Work-conserving**: the server is never idle while a task is waiting, so every task is eventually served.
-- **FIFO scheduling**: requests are processed in the order they arrive.
+Servers are assumed **work-conserving** (never idle while a task waits) and **FIFO** (tasks are served in arrival order).
 
 ## Definitions
 
@@ -42,19 +49,12 @@ Two simplifying assumptions hold throughout:
 - **Queueing delay ($W$)**: total time a task spends waiting to be scheduled. In a time-slicing system the task may wait many separate times, and $W$ is the sum of those waits.
 - **Tasks queued ($Q$)**: number of tasks in the queue.
 - **Service time ($S$)**: time to complete a task, assuming no waiting. In the formulas below, $S$ is the mean service time.
-- **Response time ($R$)**: time for a task to complete, including queueing and service time.
-    - $R = W + S$. Improving overall response time means reducing either the queueing time or the service time.
+- **Response time ($R$)**: time for a task to complete, including queueing and service time, so $R = W + S$.
 - **Arrival rate ($\lambda$)**: number of tasks arriving per unit time.
 - **Arrival process**: the distribution of the time between task arrivals.
 - **Service rate ($\mu$)**: number of tasks completed per unit time when busy. $\mu = 1/S$.
-- **Utilization ($U$)**: fraction of time the server is busy.
-    - $0 \leq U \leq 1$.
-    - $U = \lambda / \mu$ if $\lambda < \mu$.
-    - $U = 1$ if $\lambda \geq \mu$.
-- **Throughput ($X$)**: number of tasks completed per unit time.
-    - $X = U \cdot \mu$.
-    - $X = \lambda$ if $U < 1$.
-    - $X = \mu$ if $U = 1$.
+- **Utilization ($U$)**: fraction of time the server is busy: $U = \lambda/\mu$ if $\lambda < \mu$, otherwise 1.
+- **Throughput ($X$)**: number of tasks completed per unit time, $X = U\mu$: $\lambda$ if $U < 1$, otherwise $\mu$.
 - **Tasks in the system ($N$)**: tasks in the system, both in service and queued.
     - $N = Q + U$ on average, since utilization equals the average number of tasks in service at a single server.
 
@@ -65,8 +65,6 @@ flowchart LR
     A[Arrivals, rate lambda] --> Q[Queue, length Q, wait W]
     Q --> S[Server, service time S, rate mu]
     S --> D[Departures, throughput X]
-    style Q fill:#fce4ec
-    style S fill:#e8f5e9
 ```
 
 ## Little's Law
@@ -93,19 +91,15 @@ $$N = X \cdot R = 10000 \cdot 0.1 = 1000 \text{ queries in the system}$$
 
 ## Response Time vs. Utilization
 
-Operating a system at high utilization raises the risk of overload. If $\lambda > \mu$, the queue grows without bound and response time grows with it. A higher arrival rate $\lambda$ and a burstier arrival process both increase queue lengths.
+If $\lambda > \mu$ the queue grows without bound. Below that point, both a higher arrival rate and a burstier arrival process lengthen the queue.
 
 ### Best Case: Uniform Arrival
 
-With perfectly evenly spaced arrivals:
-
-- $\lambda < \mu$: $R = S$. Queues shrink until empty and stay empty.
-- $\lambda = \mu$: $R = S$. Queues hold steady.
-- $\lambda > \mu$: $R \to \infty$. Queues grow indefinitely. In practice requests are dropped or the system fails.
+With evenly spaced arrivals and $\lambda \le \mu$, every task finds the server free and $R = S$. With $\lambda > \mu$ the queue grows indefinitely and requests are eventually dropped.
 
 ### Bursty Arrival
 
-Requests often arrive in groups. The queue grows during a burst and drains between bursts, and average response time increases even when the average arrival rate is well below the service rate. Two systems illustrate the effect:
+When requests arrive in groups, the queue grows during a burst and drains between bursts, so mean response time rises even when the mean arrival rate is well below the service rate. Two systems illustrate the effect:
 
 - System 1: $\lambda = 1$ request/second, $S = 0.5$ seconds, uniform arrivals.
 - System 2: $\lambda = 1$ request/second, $S = 0.5$ seconds, bursty arrivals of 10 requests every 10 seconds.
@@ -142,7 +136,7 @@ $$
 R = \frac{S}{1 - U}
 $$
 
-At low utilization, response time is only slightly above $S$. As $U$ approaches 1, the denominator approaches zero and response time grows without bound. Response time is 2x the service time at $U = 0.5$, 10x at $U = 0.9$, 20x at $U = 0.95$ and 100x at $U = 0.99$: $R$ is inversely proportional to the headroom $1 - U$, so halving the headroom doubles response time. For this reason operators provision headroom instead of running servers near full utilization.
+Response time is 2x the service time at $U = 0.5$, 10x at $U = 0.9$, 20x at $U = 0.95$ and 100x at $U = 0.99$. $R$ is inversely proportional to the headroom $1 - U$, so halving the headroom doubles response time, which is why capacity plans keep servers below full utilization.
 
 ## M/M/1 Reference Results
 
@@ -174,7 +168,7 @@ where $C_s^2 = \operatorname{Var}[S]/\mathbb{E}[S]^2$. The utilization pole is u
 - **M/M/1** ($C_s^2 = 1$): the baseline.
 - **High-variance service** ($C_s^2 \gg 1$): the wait grows linearly with $C_s^2$. A bimodal workload where 5% of requests take 10 s and the rest take 0.53 s (mean 1 s, $C_s^2 = 4.26$) at $\rho = 0.9$ has $R = 24.7$, which is 2.5x the M/M/1 value and 4.5x the M/D/1 value with the *same mean service time and same utilization*.
 
-Service-time variance is therefore a direct capacity cost. Splitting occasional large requests into uniform chunks, capping request sizes, or isolating slow request classes in their own queue each reduce $\mathbb{E}[S^2]$ and lower latency without additional hardware.
+Splitting large requests into uniform chunks, capping request sizes, or isolating slow request classes in their own queue each reduce $\mathbb{E}[S^2]$, and with it the wait, at the same hardware.
 
 ## Checking the Formulas by Simulation
 
@@ -224,9 +218,47 @@ $$
 W \approx \frac{\rho}{1-\rho} \cdot \frac{C_a^2 + C_s^2}{2} \cdot S,
 $$
 
-with $C_a^2$ the squared coefficient of variation of interarrival times. Its relative error goes to zero as $\rho \to 1$, and with Poisson arrivals ($C_a^2 = 1$) it is the Pollaczek-Khinchine formula. Uniform arrivals have $C_a^2 = 0$, and bursty traffic (retry storms, thundering herds after a cache flush, synchronized cron jobs) has $C_a^2$ far above 1. Average utilization carries no information about $C_a^2$, which is why the observations "the server is only 60% busy on average" and "requests time out every hour at :00" are consistent. Smoothing arrivals (jittered retries, staggered schedules, admission control) reduces $C_a^2$ in the same way that chunking work reduces $C_s^2$.
+with $C_a^2$ the squared coefficient of variation of interarrival times. Its relative error goes to zero as $\rho \to 1$, and with Poisson arrivals ($C_a^2 = 1$) it is the Pollaczek-Khinchine formula. Uniform arrivals have $C_a^2 = 0$, and bursty traffic (retry storms, synchronized cron jobs) has $C_a^2$ far above 1. Average utilization carries no information about $C_a^2$, so a server that is 60% busy on average can still time out requests every hour at :00. Jittered retries, staggered schedules and admission control reduce $C_a^2$ as chunking reduces $C_s^2$.
 
 The consequences for tail-latency engineering (percentile SLOs, fan-out amplification, hedged requests) are treated in [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]], and the consequences for scheduling policy in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queueing models and tail latency]].
+
+## Several Servers: Pooling and Speed
+
+With $c$ identical servers and one shared FIFO queue (M/M/c), the state machine of [exponential arrivals](#exponential-arrivals) changes in one place: with $n$ tasks present, $\min(n, c)$ servers are busy, so the departure rate is $\min(n, c)\,\mu$. Write $a = \lambda/\mu$ for the offered load and $\rho = a/c$ for the utilization of each server. The stationary probabilities are $p_n \propto a^n/n!$ for $n \le c$ and $p_n = p_c\,\rho^{\,n-c}$ for $n > c$. A Poisson arrival sees the time-average state, so it waits exactly when $n \ge c$. Summing the geometric tail gives the Erlang C formula for the probability of waiting:
+
+$$
+C(c, a) = \frac{\dfrac{a^c}{c!\,(1-\rho)}}{\displaystyle\sum_{k=0}^{c-1} \frac{a^k}{k!} + \frac{a^c}{c!\,(1-\rho)}}
+$$
+
+A task that waits sees all $c$ servers busy, and the queue ahead of it drains at rate $c\mu - \lambda$, so its wait is exponential with that rate:
+
+$$
+W = \frac{C(c, a)}{c\,(1-\rho)}\,S, \qquad R = S + W.
+$$
+
+For $c = 1$, $C = \rho$ and the M/M/1 results return. Three arrangements spend the same total service rate $c\mu$ at the same utilization $\rho$ ([Harchol-Balter](https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html), §14.4):
+
+- **Separate queues**: $c$ M/M/1 queues, each receiving an arrival with probability $1/c$. Random splitting leaves each stream Poisson, so $R = S/(1-\rho)$ for every $c$.
+- **Shared queue**: M/M/c, with $R$ as above.
+- **One fast server**: M/M/1 with mean service time $S/c$, so $R = S/(c(1-\rho))$.
+
+For exponential service the fast server has the lowest mean and separate queues the highest. At $c = 4$ the exact means are 2.00, 1.09 and 0.50 service times at $\rho = 0.5$ (separate, shared, fast) and 10.0, 2.97 and 2.50 at $\rho = 0.9$. With separate queues a task can wait at a busy server while another is idle; a shared queue removes that case. It differs from the fast server only when fewer than $c$ tasks are present, so that capacity sits idle while each task still takes the full $S$. The difference of the two formulas is $S\,[1 - (1-C)/(c(1-\rho))]$, which is less than one service time at every load, while both means grow as $1/(1-\rho)$.
+
+High-variance service can reverse the last two. The fast server's mean follows Pollaczek-Khinchine with $S/c$; M/G/c has no closed form, so the shared queue was simulated (five runs of four million tasks). With 2% of tasks at $25\,\mathbb{E}[S]$ ($C_s^2 = 11.8$) and $c = 4$, the shared queue's mean is 13.1 (12.3 to 13.8 across runs) against the fast server's 14.6 at $\rho = 0.9$, and 1.37 against 1.84 at $\rho = 0.5$. On the fast server every task behind a long one waits for it; in the shared queue short tasks pass on the other servers. The p99 moves the other way, since it is set by the long tasks themselves: they take 25 service times on a slow server and 6.25 on the fast one. Dispatch policies between the separate and shared extremes, and the headroom each arrangement needs for a p99 target, are covered in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#many-servers-and-a-shared-queue|queueing models and tail latency]].
+
+<PoolCompare servers={4} dist="exp" metric="mean" load={0.9} />
+
+### A Measured Server
+
+A UDP server on the loopback interface ([`pool_bench.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/0-foundations/queueing-theory-experiments/pool_bench.c)) implements the three arrangements with $c = 4$ worker threads. Each request carries a service time drawn by the client, and the worker sleeps for it, as a handler blocked on I/O would, so the threads do not compete for CPU. In the shared arrangement all four threads call `recvfrom` on one socket, so the kernel's receive queue is the shared queue. In the separate arrangement each thread owns a socket bound to the same port with `SO_REUSEPORT`, and a classic BPF program attached with `SO_ATTACH_REUSEPORT_CBPF` returns a random socket index for each datagram ([socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)). The fast arrangement is one thread that sleeps for a quarter of each service time. The client sends an open-loop Poisson stream with $\mathbb{E}[S] = 1$ ms.
+
+MEASURED_TABLE
+
+MEASURED_PROSE
+
+> [!note]- How the server was measured
+> METHOD
+
 
 ## Related notes
 

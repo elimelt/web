@@ -47,7 +47,7 @@ export interface State {
 
 const W = 640;
 const H = 340;
-const M = { left: 52, right: 14, top: 12, bottom: 50 };
+const M = { left: 68, right: 14, top: 12, bottom: 50 };
 const PW = W - M.left - M.right;
 const PH = H - M.top - M.bottom;
 
@@ -101,7 +101,7 @@ export function chart(st: State, sim: SimResult[]): string {
   }
   for (let t = 0; t <= 10; t += 2) out.push(`<text class="poolq-tick" x="${x(t / 10).toFixed(1)}" y="${H - M.bottom + 21}" text-anchor="middle">${num(t / 10, 1)}</text>`);
   out.push(`<text class="poolq-axis" x="${M.left + PW / 2}" y="${H - 5}" text-anchor="middle">utilization ρ (same for every arrangement)</text>`);
-  out.push(`<text class="poolq-axis" transform="translate(13 ${M.top + PH / 2}) rotate(-90)" text-anchor="middle">${metric === "mean" ? "mean" : "p99"} response, in E[S]</text>`);
+  out.push(`<text class="poolq-axis" transform="translate(16 ${M.top + PH / 2}) rotate(-90)" text-anchor="middle">${metric === "mean" ? "mean" : "p99"} response, in E[S]</text>`);
   for (const a of ARMS) {
     const pts: string[] = [];
     for (let i = 0; i < 95; i++) {
