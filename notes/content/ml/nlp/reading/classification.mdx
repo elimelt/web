@@ -1,0 +1,231 @@
+---
+title: Classification with Multinomial Naive Bayes
+aliases:
+  - natural-language-processing/reading/classification
+category: Natural Language Processing
+tags:
+  - classification
+  - naive bayes
+  - multinomial naive bayes
+  - text classification
+  - bag of words
+  - laplace smoothing
+  - logistic regression
+  - sentiment analysis
+  - calibration
+date: 2025-02-12
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Multinomial Naive Bayes for text classification, covering the bag-of-words representation, the conditional independence assumption, add-alpha smoothing, the log-odds form of the decision, the binary and Bernoulli variants, and evaluation with precision, recall and F1, with measurements on the Pang and Lee movie-review corpus against logistic regression.
+sources:
+  - title: Jurafsky & Martin, Speech and Language Processing (3rd ed. draft), Appendix B, Naive Bayes Classification
+    url: https://web.stanford.edu/~jurafsky/slp3/B.pdf
+    type: textbook
+  - title: Pang & Lee (2004), A Sentimental Education, Sentiment Analysis Using Subjectivity Summarization Based on Minimum Cuts
+    url: https://aclanthology.org/P04-1035/
+    type: paper
+  - title: McCallum & Nigam (1998), A Comparison of Event Models for Naive Bayes Text Classification
+    url: https://cdn.aaai.org/Workshops/1998/WS-98-05/WS98-05-007.pdf
+    type: paper
+  - title: Ng & Jordan (2001), On Discriminative vs. Generative Classifiers, A Comparison of Logistic Regression and Naive Bayes
+    url: https://papers.nips.cc/paper/2020-on-discriminative-vs-generative-classifiers-a-comparison-of-logistic-regression-and-naive-bayes
+    type: paper
+  - title: Wang & Manning (2012), Baselines and Bigrams, Simple, Good Sentiment and Topic Classification
+    url: https://aclanthology.org/P12-2018/
+    type: paper
+---
+
+Multinomial Naive Bayes is a probabilistic text classifier that applies Bayes' rule under the assumption that the features of a document are conditionally independent given its class. The treatment follows Jurafsky & Martin, [SLP3 Appendix B](https://web.stanford.edu/~jurafsky/slp3/B.pdf).
+
+The independence assumption reduces the likelihood of a document to a product of per-word probabilities, each estimated by counting words in the training data. Naive Bayes is generative: it models $P(d|c)P(c)$, how each class produces documents, and inverts that with Bayes' rule. [[ml/nlp/reading/multinomial-logistic-regression|Multinomial logistic regression]] is the discriminative counterpart, which models $P(c|d)$ directly.
+
+## Setup
+
+A classifier maps an input document $d$ to a class $c$ from a fixed set $C$, such as positive and negative sentiment or spam and not spam. In the supervised setting it is trained on $N$ hand-labeled documents $\{(d_1, c_1), \ldots, (d_N, c_N)\}$.
+
+## Multinomial Naive Bayes
+
+For a document $d$, the classifier outputs the class $\hat{c}$ that maximizes the posterior $P(c|d)$:
+
+$$
+\begin{aligned}
+\hat{c} &= \arg \max_{c \in C} P(c|d) \\
+  &= \arg \max_{c \in C} \frac{P(d|c)P(c)}{P(d)}
+\end{aligned}
+$$
+
+$P(d|c)$ is the likelihood and $P(c)$ is the prior. $P(d)$ is the same for every class, so it drops out of the argmax. Writing the document as features $f_1, f_2, \ldots, f_n$:
+
+$$
+\hat{c} = \arg \max_{c \in C} P(f_1, f_2, \ldots, f_n | c)P(c)
+$$
+
+### Two simplifying assumptions
+
+Estimating the joint likelihood $P(f_1, \ldots, f_n | c)$ directly is infeasible: a vocabulary $V$ allows $|V|^n$ documents of length $n$, and almost none occur in training. Two assumptions make it tractable.
+
+The **bag-of-words** assumption treats a document as an unordered multiset of words: counts are kept and positions discarded, so "good, not bad" and "bad, not good" have the same representation. The **naive Bayes** assumption is that the words are conditionally independent given the class, so the likelihood factors:
+
+$$
+P(f_1, f_2, \ldots, f_n | c) = \prod_{i=1}^n P(f_i | c)
+$$
+
+With the word at each position $i$ as the feature, this gives:
+
+$$
+c_{\text{NB}} = \arg \max_{c \in C} P(c) \prod_{i=1}^n P(w_i | c)
+$$
+
+A product of many small probabilities underflows in floating point, so the computation runs in log space, which preserves the argmax because log is monotonic:
+
+$$
+c_{\text{NB}} = \arg \max_{c \in C} \left[ \log P(c) + \sum_{i=1}^n \log P(w_i | c) \right]
+$$
+
+Each class score is then a sum of word counts weighted by $\log P(w|c)$, plus a bias $\log P(c)$, so Naive Bayes is a linear classifier, as logistic regression is; they differ in how the weights are fit.
+
+### Training
+
+The prior is estimated as the fraction of training documents with class $c$:
+
+$$
+\hat{P}(c) = \frac{N_c}{N_{\text{doc}}}
+$$
+
+The maximum likelihood estimate of the word likelihood counts over the concatenation of all training documents in class $c$:
+
+$$
+\hat{P}(w_i | c) = \frac{count(w_i, c)}{\sum_{w \in V} count(w, c)}
+$$
+
+This estimate is zero for any word that never appears with class $c$ in training. A single zero factor makes the whole product zero, so one such word rules out class $c$ whatever the other words are. Laplace (add-one) smoothing adds one to every count, which adds $|V|$ to the denominator:
+
+$$
+\hat{P}(w_i | c) = \frac{count(w_i, c) + 1}{\sum_{w \in V} count(w, c) + |V|}
+$$
+
+A test word that is not in $V$ has no estimate for any class, so it is dropped before scoring.
+
+```text
+function TRAIN_NAIVE_BAYES(D, C) returns V, logprior, loglikelihood
+  Ndoc = number of documents in D
+  V = vocabulary of D
+  for each class c ∈ C do
+    Nc = number of documents from D in class c
+    logprior[c] = log(Nc / Ndoc)
+    bigdoc[c] = concat(d ∈ D where d.class = c)
+    for each word w ∈ V do
+      count[w, c] = number of times w appears in bigdoc[c]
+      loglikelihood[w, c] = log [(count[w, c] + 1) / (sum_{w' ∈ V} count[w', c] + |V|)]
+
+  return logprior, loglikelihood, V
+
+function TEST_NAIVE_BAYES(testdoc, logprior, loglikelihood, C, V) returns best_c
+  for each class c ∈ C do
+    sum[c] = logprior[c]
+    for each position i in testdoc do
+      word = testdoc[i]
+      if word ∈ V then
+        sum[c] = sum[c] + loglikelihood[word, c]
+
+  return argmax_c sum[c]
+```
+
+### Worked example
+
+The sentiment example in SLP3 Section B.3 has three negative training documents ("just plain boring", "entirely predictable and lacks energy", "no surprises and very few laughs") and two positive ones ("very powerful", "the most fun film of the summer").
+
+The priors are $P(-) = 3/5$ and $P(+) = 2/5$. The vocabulary has 20 word types, the negative documents contain 14 tokens and the positive documents contain 9, so the smoothed denominators are $14 + 20 = 34$ and $9 + 20 = 29$.
+
+The test document is "predictable with no fun". The word "with" does not occur in these five training documents, so it is dropped. "Predictable" and "no" each occur once in the negative documents and never in the positive ones, giving smoothed likelihoods $2/34$ and $1/29$; "fun" occurs once in the positive documents only, giving $1/34$ and $2/29$:
+
+$$
+\begin{aligned}
+P(-)\,P(d|-) &= \tfrac{3}{5} \cdot \tfrac{2 \cdot 2 \cdot 1}{34^3} \approx 6.1 \times 10^{-5} \\
+P(+)\,P(d|+) &= \tfrac{2}{5} \cdot \tfrac{1 \cdot 1 \cdot 2}{29^3} \approx 3.3 \times 10^{-5}
+\end{aligned}
+$$
+
+The classifier predicts negative. Without smoothing both scores would be zero, since each class has a test word it never saw.
+
+### Log-odds form
+
+With two classes, the difference of the two class scores is the log posterior odds, one term for the prior plus one per word:
+
+$$
+\log \frac{P(+|d)}{P(-|d)} = \log \frac{P(+)}{P(-)} + \sum_{w \in V} n_w(d) \log \frac{P(w|+)}{P(w|-)}
+$$
+
+$n_w(d)$ counts occurrences of $w$ in $d$. Each word type has a fixed weight, its log likelihood ratio, which is 0 for a word used at the same rate in both classes and large for a word seen almost only in one. The posterior is the logistic function of the score $s$, $P(+|d) = 1/(1 + e^{-s})$.
+
+<NBEvidence preset={3} alpha={1} />
+
+The default text shows the cost of the bag-of-words assumption. "Not" and "never" have weight −0.01, while "bad" (−1.16) and "boring" (−1.52) count as negative evidence regardless of what precedes them, so "not bad at all, and never boring" is classified negative with $P(+|d) = 0.06$. A baseline remedy described in SLP3 Section B.4 prefixes NOT\_ to every token between a negation word and the next punctuation mark, so that "not bad" yields the separate feature NOT\_bad.
+
+### Smoothing as shrinkage
+
+Add-$\alpha$ (Lidstone) smoothing generalizes add-one smoothing to any pseudo-count $\alpha > 0$:
+
+$$
+\hat{P}(w | c) = \frac{count(w, c) + \alpha}{\sum_{w' \in V} count(w', c) + \alpha|V|}
+$$
+
+It is the posterior mean of the class's word distribution under a symmetric Dirichlet prior with parameter $\alpha$. Small $\alpha$ leaves rare, one-sided words with large weights. Across the 2,000 reviews, "seagal" occurs 74 times in negative reviews and twice in positive ones, a weight of −3.71 at $\alpha = 0.01$ and −3.32 at $\alpha = 1$. Larger $\alpha$ pulls every weight toward 0; at $\alpha = 100$ the weight of "seagal" is −0.59.
+
+<NBEvidence preset={4} alpha={1} caption="short" />
+
+### Evaluation
+
+Against gold (human-assigned) labels, a confusion matrix counts true positives (TP), false positives (FP) and false negatives (FN) for a class of interest. Precision is the fraction of predicted positives that are correct, recall is the fraction of actual positives the classifier finds, and $F_1$ is their harmonic mean:
+
+$$
+P = \frac{TP}{TP + FP}, \qquad R = \frac{TP}{TP + FN}, \qquad F_1 = \frac{2PR}{P + R}
+$$
+
+Accuracy is uninformative when the class of interest is rare. If 1% of messages are spam, a classifier that never predicts spam is 99% accurate and has spam recall 0. With more than two classes, macroaveraging computes precision and recall per class and averages them, so each class counts equally; microaveraging pools all decisions into one confusion matrix, so frequent classes dominate.
+
+## Variants
+
+Binary multinomial Naive Bayes clips each word's count to 1 within a document, in training and testing (SLP3 Section B.4). The multivariate Bernoulli model also uses word presence, but its likelihood has a factor $P(w|c)$ for each vocabulary word present and $1 - P(w|c)$ for each word absent. [McCallum and Nigam (1998)](https://cdn.aaai.org/Workshops/1998/WS-98-05/WS98-05-007.pdf) found on five corpora that the multinomial model reduced error by 27% on average, the Bernoulli model being competitive only at small vocabularies.
+
+## Measurements on movie reviews
+
+The polarity dataset v2.0 of [Pang and Lee (2004)](https://aclanthology.org/P04-1035/) holds 1,000 positive and 1,000 negative movie reviews written before 2002. Split into lowercase `[a-z0-9]+` tokens, it has 1.34 million tokens (705,134 in positive reviews, 631,749 in negative), a median of 628 per review, and 39,399 word types. Results are means and standard deviations over the dataset's ten predefined folds.
+
+| Classifier | Features | Accuracy (%) |
+| --- | --- | --- |
+| Multinomial NB, $\alpha = 1$ | counts | 81.2 ± 2.8 |
+| Binary multinomial NB, $\alpha = 1$ | presence | 82.1 ± 2.1 |
+| Bernoulli NB, $\alpha = 1$ | presence | 79.3 ± 2.5 |
+| Logistic regression, L2 | counts | 84.3 ± 2.1 |
+| Logistic regression, L2 | presence | 86.8 ± 2.6 |
+
+Logistic regression on presence features outperformed binary NB in all ten folds, by 1.0 to 8.5 points. Clipping counts helped multinomial NB in six folds and hurt it in three; Bernoulli NB was the least accurate, consistent with McCallum and Nigam. Published results are close: Pang and Lee report 82.8% for Naive Bayes with unigram-presence features and 87.15% for an SVM, and [Wang and Manning (2012)](https://aclanthology.org/P12-2018/) report 83.45% for binary multinomial NB with $\alpha = 1$.
+
+Multinomial NB scores 76.5% at $\alpha = 0.001$, peaks at 82.1% at $\alpha = 3$ and falls to 77.6% at $\alpha = 10$; binary NB peaks at 83.75% at $\alpha = 10$. At $\alpha = 100$ the 3.8 million pseudo-counts per class outnumber the real tokens about six to one. The weight of a frequent word is then close to $(count(w,+) - count(w,-))/\alpha$, a difference of raw counts rather than rates; positive reviews hold 12% more tokens, so frequent words such as "the" lean positive, and multinomial NB labels 99.55% of test reviews positive, for an accuracy of 50.45%. Keeping only the training fold's 3,000 most frequent words leaves accuracy unchanged or slightly higher (81.3% multinomial, 83.6% binary), while 100 words give 67.4% and 65.15%.
+
+[Ng and Jordan (2001)](https://papers.nips.cc/paper/2020-on-discriminative-vs-generative-classifiers-a-comparison-of-logistic-regression-and-naive-bayes) showed that logistic regression reaches a lower asymptotic error than Naive Bayes, while Naive Bayes approaches its own asymptote with fewer examples and can be more accurate on small training sets. On balanced random training subsets, binary NB and logistic regression are within 0.3 points of each other from 20 to 200 reviews (77.1% and 77.3% at 200), with standard deviations of 3 to 5 points across runs. From 400 to 1,800 reviews binary NB gains 2.1 points and logistic regression 5.7, ending 4.6 points ahead.
+
+Naive Bayes produces posteriors far more extreme than its accuracy justifies, since correlated words enter the score as independent evidence and a review of 628 tokens sums hundreds of weights. On held-out folds, multinomial NB assigns a probability above 0.99 to its predicted class for 91.6% of reviews, of which 83.7% are classified correctly; its median confidence is $1 - 3 \times 10^{-14}$ and its log loss 3.13 nats. Logistic regression on presence features exceeds 0.99 for 3.6% of reviews, has median confidence 0.82 and log loss 0.34 nats.
+
+> [!note]- How this was measured
+> Code and outputs are in [classification-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/nlp/reading/classification-experiments), next to the note. Everything ran on a cloud VM with 4 vCPUs (Intel Xeon, Granite Rapids, 2.30 GHz), 15 GB of RAM and Linux 6.18, with Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1 and scikit-learn 1.9.1.
+>
+> - **Data:** `movie_reviews.zip` from NLTK's data repository ([nltk/nltk_data](https://github.com/nltk/nltk_data), `packages/corpora`), which packages polarity dataset v2.0. Fold $k$ is the files `cv{k}00` to `cv{k}99` of both classes, the split Pang and Lee define.
+> - **Run:** `python nb_bench.py movie_reviews results.json --only stats models alpha vocab` writes the corpus statistics, the model comparison and the $\alpha$ and vocabulary sweeps; `python nb_bench.py movie_reviews results-learning-curve.json --only learning_curve` writes the learning curve. Naive Bayes is the from-counts implementation in `nb_bench.py`; its log posteriors agree with scikit-learn's `MultinomialNB` to $9 \times 10^{-13}$. Logistic regression is `LogisticRegressionCV` (liblinear, L2) with $C \in \{0.01, \ldots, 100\}$ chosen by inner 5-fold cross-validation on the training fold; it chose $C$ between 0.01 and 0.3. Vocabulary cuts are chosen inside each training fold.
+> - **Learning curve:** for each fold and five seeds, a balanced random subset of the training fold of each size; 50 runs per size, 10 at 1,800. The full-training-fold logistic regression gives 86.7% here and 86.8% in the table because the training documents are ordered differently, which changes the inner cross-validation splits.
+> - **Fit time** on all 2,000 reviews from the count matrix (vectorizing excluded), median of 21 runs on two cores reserved for timing: 2.0 ms for multinomial NB, 3.0 ms for scikit-learn's `MultinomialNB`, and 49 ms (liblinear) or 252 ms (L-BFGS) for logistic regression at $C = 1$.
+> - **Calibration** uses the held-out posteriors of all ten folds. Expected calibration error with ten confidence bins is 0.18 for multinomial NB and 0.08 for logistic regression.
+> - **Figure:** `python figure_data.py movie_reviews .` writes `nb-figure.json` (per-class counts of the 5,000 most frequent words over all 2,000 reviews) and `nb-figure-expected.json` (scikit-learn's posteriors for the example texts at four values of $\alpha$), against which the figure's TypeScript is tested. With a 5,000-word vocabulary, multinomial NB scores 81.55% in cross-validation.
+
+## Sources
+
+- [Jurafsky & Martin, Speech and Language Processing (3rd ed. draft), Appendix B: Naive Bayes Classification](https://web.stanford.edu/~jurafsky/slp3/B.pdf)
+- [Pang & Lee (2004), A Sentimental Education: Sentiment Analysis Using Subjectivity Summarization Based on Minimum Cuts](https://aclanthology.org/P04-1035/)
+- [McCallum & Nigam (1998), A Comparison of Event Models for Naive Bayes Text Classification](https://cdn.aaai.org/Workshops/1998/WS-98-05/WS98-05-007.pdf)
+- [Ng & Jordan (2001), On Discriminative vs. Generative Classifiers: A Comparison of Logistic Regression and Naive Bayes](https://papers.nips.cc/paper/2020-on-discriminative-vs-generative-classifiers-a-comparison-of-logistic-regression-and-naive-bayes)
+- [Wang & Manning (2012), Baselines and Bigrams: Simple, Good Sentiment and Topic Classification](https://aclanthology.org/P12-2018/)
+- [NLTK data repository (movie_reviews corpus)](https://github.com/nltk/nltk_data)
