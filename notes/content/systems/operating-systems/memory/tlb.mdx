@@ -1,0 +1,157 @@
+---
+title: Translation Lookaside Buffer (TLB)
+aliases:
+  - operating-systems/lecture-notes/tlb
+  - systems/operating-systems/lecture-notes/tlb
+category: Operating Systems
+tags:
+  - virtual-memory
+  - paging
+  - address-translation
+  - tlb
+  - mmu
+  - page-tables
+  - page-faults
+  - context-switch
+  - tlb-shootdown
+  - inter-processor-interrupt
+  - pcid
+date: 2024-02-16
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: How the TLB caches address translations and how misses and context switches are handled; how Linux keeps the TLBs of several CPUs consistent with TLB shootdowns, with an interactive simulation and measured munmap, mprotect and madvise latencies on a KVM guest; and the mechanisms page tables support.
+sources:
+  - title: Operating systems course lecture notes
+    type: lecture
+  - title: Intel SDM, Volume 3A, section 4.10
+    url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
+    type: documentation
+  - title: "Black et al. (1989), Translation Lookaside Buffer Consistency: A Software Approach"
+    url: https://doi.org/10.1145/68182.68193
+    type: paper
+  - title: "Babaoglu and Joy (1981), Converting a Swap-Based System to Do Paging in an Architecture Lacking Page-Referenced Bits"
+    url: https://doi.org/10.1145/800216.806595
+    type: paper
+  - title: Linux 6.18, arch/x86/mm/tlb.c
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/mm/tlb.c
+    type: source
+  - title: Linux 6.18, Documentation/arch/x86/tlb.rst
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/x86/tlb.rst
+    type: documentation
+  - title: Linux 6.18, arch/x86/kernel/kvm.c (paravirtual remote TLB flush)
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/kvm.c
+    type: source
+  - title: Linux 6.18, arch/arm64/include/asm/tlbflush.h
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/arm64/include/asm/tlbflush.h
+    type: source
+  - title: "Kumar et al. (2018), LATR: Lazy Translation Coherence"
+    url: https://doi.org/10.1145/3173162.3173198
+    type: paper
+  - title: Shootdown latency measurements on a 4-vCPU Granite Rapids KVM guest (shootdown.c)
+    url: https://github.com/elimelt/web/tree/main/notes/content/systems/operating-systems/memory/tlb-experiments
+    type: dataset
+  - title: Linux mmap(2) manual page
+    url: https://man7.org/linux/man-pages/man2/mmap.2.html
+    type: documentation
+---
+The translation lookaside buffer (TLB) is a small hardware cache of page table entries, which map virtual page numbers to physical frame numbers together with the page's permissions. Without a TLB, every memory access under paging first reads the page table, one access per level (four on x86-64 with 48-bit addresses). With a TLB, most accesses are translated without reading the page table.
+
+Each CPU has its own TLBs, which the hardware does not keep consistent with the page table. When the operating system changes a mapping, it removes the stale copies itself, on every CPU that may hold one ([TLB shootdown](#invalidation-and-tlb-shootdowns)).
+
+## Associativity
+
+The TLB admits the same associativity options as other caches:
+
+- **Direct mapped**: each virtual page number has exactly one slot, which gives the fastest lookup and the most conflict misses.
+- **Fully associative**: a translation can occupy any slot; every slot is compared in parallel, which needs a comparator per slot and limits the entry count.
+- **N-way set associative**: the TLB is divided into sets, and a translation can occupy any slot within its set.
+
+The reach of a TLB, the memory it translates without a miss, is its entry count times the page size. The 96-entry first-level data TLB of an Intel Golden Cove core reaches 384 KiB of 4 KiB pages; a 2 MiB page needs one entry in place of 512.
+
+## Managing the TLB
+
+On a miss, the translation is read from the page table and inserted into the TLB, either in hardware or in software:
+
+- Hardware, via the MMU, as on x86 and ARM. A register (CR3 on x86) holds the physical address of the top-level page table, and the MMU walks the table itself; [[systems/operating-systems/memory/paging|paging]] steps through such a walk. The OS maintains the page table in the format the hardware defines.
+- Software, by the OS, with a software-loaded TLB, as on MIPS. A miss traps to the OS like a page fault. The OS finds the page table entry, loads it into the TLB, and restarts the instruction that missed. The handler runs on every miss and must therefore have low latency, so the ISA includes instructions for writing TLB entries (`tlbwr` on MIPS).
+
+```mermaid
+flowchart TD
+    A[Memory access] --> T{TLB hit?}
+    T -->|hit| PA[Access proceeds]
+    T -->|miss| W[Walk page table]
+    W --> V{PTE valid?}
+    V -->|valid| FILL[Fill TLB, retry access]
+    V -->|invalid| PF[Page fault]
+```
+
+> [!tip] Measured cost
+> Caches in the page walker hold upper-level entries, so most walks read fewer than four entries. On an Emerald Rapids virtual machine the [[systems/performance/microbenchmarks/tlb|TLB benchmarks]] measured 2.4 to 2.9 ns added by a second-level TLB hit, about 14 ns added by a page walk while the page tables fit in the data caches, and 50 to 300 ns at 1 to 8 GiB, where they do not.
+
+## Invalidation and TLB shootdowns
+
+Hardware keeps data caches [[hardware/computer-architecture/multiprocessors-cache-coherence|coherent]], but on x86 a PTE store does not change a cached translation. After removing a mapping or reducing its permissions, the OS invalidates the cached copy with `invlpg` (one page) or a CR3 write (the whole address space), and both act only on the executing CPU's TLB. Other CPUs running the same address space may hold the translation too, so the OS sends each an inter-processor interrupt (IPI), has it invalidate its own TLB, and waits for every acknowledgement before reusing the physical frame. This is a TLB shootdown ([Black et al. 1989](https://doi.org/10.1145/68182.68193)); without the wait, a thread on another CPU could write a frame already given to another owner.
+
+Linux 6.18 implements it for x86-64 in [`arch/x86/mm/tlb.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/mm/tlb.c). `munmap` and similar calls clear the PTEs and collect the range in an `mmu_gather`, so one call issues one flush. `flush_tlb_mm_range` increments the address space's TLB generation (`tlb_gen`), invalidates locally, and interrupts only the CPUs that run the address space and are not in lazy TLB mode (`should_flush_tlb`). An idle CPU that keeps the page tables loaded lazily, or a CPU running another process with the stale entry still under the old PCID, cannot use the entry until it loads the address space again; `switch_mm_irqs_off` then finds its recorded generation behind `tlb_gen` and flushes the whole PCID. Lazy CPUs are interrupted too when the unmap frees page-table pages, which a speculative walk could read. Above 33 pages (`tlb_single_page_flush_ceiling`) each CPU flushes the whole address space in place of one `invlpg` per page ([tlb.rst](https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/x86/tlb.rst)).
+
+<ShootdownStepper />
+
+### What a shootdown costs
+
+Three calls that each change one resident page were timed on a 4-vCPU KVM guest, with the caller on CPU 2 and, on CPU 3, either nothing of the process or a second thread spinning. The "TLB shootdowns" row of `/proc/interrupts`, which counts the flush handler running on a non-initiating CPU, rose on CPU 3 by 0.89 to 1.00 per call with the spinning thread and by 0 without it. Medians of five run medians, in ns:
+
+| Call (one page) | No other CPU | Thread on CPU 3 |
+| --- | ---: | ---: |
+| `munmap` | 917 | 15,863 |
+| `mprotect` | 750 | 15,946 |
+| `madvise(MADV_DONTNEED)` | 391 | 15,167 |
+
+The interrupt adds about 15 µs, 16 to 38 times the cost of the call itself; per-run medians spread by at most 1.1 µs. With the second thread blocked in `read` (CPU 3 idle in lazy TLB mode), or with another process spinning on CPU 3, there were no interrupts and `munmap` took 936 and 935 ns. Eight spinning threads pinned to CPU 3 still cost one interrupt per call (15,894 ns), since the shootdown targets CPUs.
+
+Without a second thread, `munmap` of 33 pages took 5,451 ns and of 34 pages 2,847 ns: past the ceiling one full flush replaces 33 `invlpg` instructions, which puts one at about 80 ns. From 1 to 64 pages the spinning thread added 14.4 to 15.4 µs.
+
+The 15 µs includes virtualization overhead: in this guest an IPI is a hypercall (`kvm_send_ipi_mask`), and the guest skips vCPUs the host has preempted, marking them to flush when they next run ([`kvm.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/kvm.c)). On bare metal, [Kumar et al.](https://doi.org/10.1145/3173162.3173198) measured shootdowns of up to 6 µs on 16 cores in 2 sockets and up to 80 µs on 120 cores in 8 sockets.
+
+> [!note]- How this was measured
+> - **Machine:** a shared Firecracker KVM guest, 4 vCPUs of an Intel Xeon family 6 model 173 (Granite Rapids) at 2.3 GHz, 15 GiB, Linux `6.18.44`, no PTI (`meltdown: Not affected`), `pcid` and `invpcid` flags present. The boot log reports "KVM setup pv remote TLB flush" and "setup PV IPIs". gcc 13.3.0, `-O2`.
+> - **Harness:** [`shootdown.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/shootdown.c), driven by [`run.sh`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/run.sh) as `flock /tmp/locks/bench.lock taskset -c 2,3 ./run.sh > results.jsonl`. The calling thread is pinned to CPU 2 and the other work to CPU 3. Each run makes 200 untimed calls, then 10,000 timed calls (3,000 in the size sweep), each preceded by a write to every page so the PTEs are present. `mprotect` alternates `PROT_READ` and `PROT_READ|PROT_WRITE`; both directions change the RW bit, on which x86 Linux always flushes (`pte_flags_need_flush`). Each call is timed with `CLOCK_MONOTONIC`, whose two reads cost a median of 19 to 29 ns. The configurations are interleaved within each of five runs.
+> - **Interrupts:** per-CPU deltas of the `TLB` and `CAL` rows of `/proc/interrupts` around the timed loop; an idle interval of equal length right after it showed at most 21 TLB interrupts on CPU 3. A shootdown IPI is a function-call IPI, so `CAL` rose by the same amount.
+> - **Fewer than one interrupt per call:** in some runs other tasks preempted the spinning thread on CPU 3, and calls made then sent no IPI. The harness records each call as slow or fast at 8 µs; in every run with the spinning thread up to 64 pages, the slow fraction matched interrupts per call within 0.018.
+> - **Analysis:** [`analyze.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/analyze.py) writes [`summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/summary.json) from [`results.jsonl`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/results.jsonl). The figure's test compares every frame with [`shootdown_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/shootdown_reference.py), an independent model of the same rules.
+
+### Hardware broadcast invalidation
+
+On ARMv8 an inner-shareable TLBI instruction, such as `tlbi vale1is` followed by `dsb ish`, is broadcast to every core in the domain, so no IPI is needed ([arm64 `tlbflush.h`](https://github.com/torvalds/linux/blob/v6.18/arch/arm64/include/asm/tlbflush.h)). AMD's `INVLPGB` broadcasts on x86; Linux 6.18 uses it for processes active on several CPUs, which it gives one global ASID on every CPU. In software, [[systems/research/os-and-virtualization/barrelfish|Barrelfish]] replaces IPIs with messages, and LATR ([Kumar et al. 2018](https://doi.org/10.1145/3173162.3173198)) records invalidations that each CPU applies at its next scheduler tick or context switch, delaying reuse of the freed pages until all have.
+
+## Context switching
+
+On x86 without process-context identifiers, loading CR3 to switch page tables flushes every TLB entry not marked global, a flag the kernel sets on its own mappings ([Intel SDM 4.10.4](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)). The misses that follow add to the cost of a context switch. Tagging each entry with an address-space identifier (ASID on MIPS and ARM, PCID on x86) avoids the flush, since entries of different processes can then reside in the TLB at the same time. Linux on x86 gives each CPU 6 PCIDs to rotate among processes (`TLB_NR_DYN_ASIDS`) and flushes a returning process's PCID only if its generation is behind.
+
+## Functionality built on page tables
+
+- **Memory protection**: the TLB caches each PTE's protection bits with the translation, so the hardware checks every access.
+- **Shared memory**: multiple processes can map the same physical page. Shared libraries and shared memory use this, and copy-on-write builds on it.
+
+### Loading shared libraries
+
+The OS loads a shared library once and maps the same physical pages into every process that uses it. Its code pages can be shared only if no process patches them. Linux libraries are position-independent code, which reaches process-specific addresses through a per-process global offset table ([GCC manual](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)). A Windows DLL loaded away from its preferred address is relocated; Windows relocates it once and reuses that address in other processes, so the patched pages are shared ([Chen 2016](https://devblogs.microsoft.com/oldnewthing/20160413-00/?p=93301)).
+
+### Memory-mapped files
+
+A process accesses a memory-mapped file with loads and stores in place of read and write calls. In a shared mapping (`MAP_SHARED`), a store modifies the file's page in the page cache, visible to other processes mapping it, and the OS writes it to disk later or on `msync` ([mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html)). In a private mapping (`MAP_PRIVATE`), a store makes a copy-on-write copy and the file does not change. Mapping avoids a system call and a copy per access, at the cost of a page fault on first touch and, when other CPUs run the process, a shootdown on unmap.
+
+#### Soft page faults
+
+A soft (minor) fault is a fault on a page that is in memory but not mapped valid in the faulting process's page table; resolving it needs no disk I/O. Marking a resident page invalid notifies the OS of its next reference; Berkeley UNIX simulated the reference bit the VAX lacks this way ([Babaoglu and Joy 1981](https://doi.org/10.1145/800216.806595)), and Windows uses soft faults in its page replacement strategy; see [[systems/operating-systems/memory/windows-memory-management|Windows memory management]].
+
+## Related notes
+
+- [[systems/operating-systems/memory/paging|paging]]
+- [[systems/operating-systems/memory/page-faults|page faults]]
+- [[systems/performance/microbenchmarks/tlb|TLB benchmarks]]
+- [[hardware/computer-architecture/caches-virtual-memory|caches and virtual memory]]
+- [[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessors and cache coherence]]
+- [[systems/research/os-and-virtualization/barrelfish|Barrelfish]]
