@@ -84,8 +84,8 @@ export function mount(root: HTMLElement): () => void {
         b.setAttribute("aria-pressed", "true");
         timer = window.setInterval(
           () => {
+            if (step < current.frames.length - 1) step += 1;
             if (step >= current.frames.length - 1) stop();
-            else step += 1;
             draw();
           },
           prefersReducedMotion() ? 1600 : 900,

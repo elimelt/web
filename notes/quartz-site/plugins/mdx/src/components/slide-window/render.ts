@@ -16,6 +16,9 @@ const quote = (run: Run, l: number, r: number): string =>
 const span = (l: number, r: number): string => `[${l}, ${r}]`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const ch = (run: Run, i: number): string => `<b>${show(run.items[i])}</b>`;
+// Pointer names in the narration, set as variables so a lone l does not read as I.
+const L = "<var>l</var>";
+const R = "<var>r</var>";
 
 /** The cells, the pointers and the best window, as a grid with one column per element. */
 export function track(run: Run, step: number): string {
@@ -37,7 +40,7 @@ export function track(run: Run, step: number): string {
     if (f.move === "l" && f.index === i) cls.push("swin-leave");
     if (need.has(run.items[i] as string)) cls.push("swin-need");
     if (run.kind === "window-max" && inDeque.has(i)) cls.push(i === f.deque[0] ? "swin-front" : "swin-dq");
-    if (run.kind === "window-max" && f.popped.includes(i)) cls.push("swin-popped");
+    if (run.kind === "window-max" && (f.popped.includes(i) || f.expired === i)) cls.push("swin-popped");
     if (run.kind === "longest-unique" && inside && f.counts[run.items[i] as string] > 1) cls.push("swin-dup");
     idx.push(`<span class="swin-idx">${i}</span>`);
     val.push(`<span class="${cls.join(" ")}">${show(run.items[i])}</span>`);
@@ -77,8 +80,18 @@ function ariaTrack(run: Run, f: Frame): string {
 export function legend(kind: Kind): string {
   const key = (cls: string, text: string) => `<span class="swin-key"><span class="swin-swatch ${cls}"></span><span>${text}</span></span>`;
   const common = [key("swin-in", "in the window"), key("swin-enter", "entered"), key("swin-leave", "left")];
-  if (kind === "window-max") return [key("swin-in", "in the window"), key("swin-front", "deque front (the maximum)"), key("swin-dq", "in the deque"), key("swin-popped", "popped")].join("");
-  if (kind === "longest-unique") return [...common, key("swin-dup", "repeated"), key("swin-best", "longest so far")].join("");
+  const note = (text: string) => `<span class="swin-key swin-key-note">${text}</span>`;
+  if (kind === "window-max")
+    return [
+      key("swin-in", "in the window"),
+      key("swin-enter", "entered"),
+      key("swin-front", "deque front (the maximum)"),
+      key("swin-dq", "in the deque"),
+      key("swin-popped", "popped (back or front)"),
+      note("Number under a cell: the maximum of the window ending there."),
+    ].join("");
+  if (kind === "longest-unique")
+    return [...common, key("swin-dup", "repeated"), key("swin-best", "longest so far"), note("Number under a cell: that character’s count in the window.")].join("");
   return [...common, key("swin-need", "in t"), key("swin-best", "shortest so far")].join("");
 }
 
@@ -88,10 +101,10 @@ export function state(run: Run, step: number): string {
   const line = (label: string, body: string) => `<div class="swin-line"><span class="swin-state-label">${label}</span>${body}</div>`;
   if (run.kind === "window-max") {
     const dq = f.deque.length ? f.deque.map((i) => `${i}`).join(", ") : "empty";
-    const out = f.outputs.length ? f.outputs.map((v) => num(v, 0)).join(", ") : "none yet";
+    const out = f.outputs.length ? f.outputs.map((v) => num(v, 0)).join(", ") : step === run.frames.length - 1 ? "none" : "none yet";
     return line("Deque indices, front to back:", `<span class="swin-text">${dq}</span>`) + line("Window maxima:", `<span class="swin-text">${out}</span>`);
   }
-  const best = f.best ? `${quote(run, f.best.l, f.best.r)}, length ${f.best.r - f.best.l + 1}` : "none yet";
+  const best = f.best ? `${quote(run, f.best.l, f.best.r)}, length ${f.best.r - f.best.l + 1}` : step === run.frames.length - 1 ? "none" : "none yet";
   if (run.kind === "longest-unique") {
     const win = f.r < f.l ? "empty" : `${span(f.l, f.r)} ${quote(run, f.l, f.r)}`;
     return line("Window:", `<span class="swin-text">${win}</span>`) + line("Longest:", `<span class="swin-text">${best}</span>`);
@@ -107,8 +120,8 @@ export function narration(run: Run, step: number): string {
   const f = run.frames[step];
   const last = step === run.frames.length - 1;
   if (run.kind === "window-max") {
-    if (f.move === "start") return `The deque is empty. Each step moves r one place; once r ≥ k − 1 = ${run.k - 1}, the window holds k = ${run.k} values and its maximum sits at the deque's front.`;
-    const parts: string[] = [`r = ${f.r} adds ${ch(run, f.r)}.`];
+    if (f.move === "start") return `The deque is empty. Each step moves ${R} one place; once ${R} ≥ k − 1 = ${run.k - 1}, the window holds k = ${run.k} ${run.k === 1 ? "value" : "values"} and its maximum sits at the deque's front.`;
+    const parts: string[] = [`${R} = ${f.r} adds ${ch(run, f.r)}.`];
     if (f.popped.length) {
       const who = f.popped.slice().reverse();
       const names = who.length === 1 ? `Index ${who[0]} leaves` : `Indices ${who.slice(0, -1).join(", ")} and ${who[who.length - 1]} leave`;
@@ -122,34 +135,34 @@ export function narration(run: Run, step: number): string {
     return parts.join(" ");
   }
   if (run.kind === "longest-unique") {
-    if (f.move === "start") return "The window is empty. r adds one character per step; whenever the new character is already in the window, l advances until it is not.";
+    if (f.move === "start") return `The window is empty. ${R} adds one character per step; whenever the new character is already in the window, ${L} advances until it is not.`;
     const len = f.r - f.l + 1;
     let text: string;
     if (f.move === "r") {
       text = f.valid
-        ? `r = ${f.r} adds ${ch(run, f.r)}, which is not yet in the window. ${span(f.l, f.r)} has no repeat, length ${len}.`
-        : `r = ${f.r} adds ${ch(run, f.r)}, which the window already holds, so l must advance.`;
+        ? `${R} = ${f.r} adds ${ch(run, f.r)}, which is not yet in the window. ${span(f.l, f.r)} has no repeat, length ${len}.`
+        : `${R} = ${f.r} adds ${ch(run, f.r)}, which the window already holds, so ${L} must advance.`;
     } else {
       text = f.valid
-        ? `l moves past ${ch(run, f.index)} at index ${f.index}. ${span(f.l, f.r)} has no repeat again, length ${len}.`
-        : `l moves past ${ch(run, f.index)} at index ${f.index}; ${ch(run, f.r)} still appears twice.`;
+        ? `${L} moves past ${ch(run, f.index)} at index ${f.index}. ${span(f.l, f.r)} has no repeat again, length ${len}.`
+        : `${L} moves past ${ch(run, f.index)} at index ${f.index}; ${ch(run, f.r)} still appears twice.`;
     }
     if (f.improved) text += ` New longest.`;
     if (last) text += ` Done: the longest window has length ${f.best!.r - f.best!.l + 1}.`;
     return text;
   }
-  if (f.move === "start") return `The window is empty and misses all ${plural([...run.t].length, "character")} of t. r advances until the window covers t; then l advances while it still does.`;
+  if (f.move === "start") return `The window is empty and misses all ${plural([...run.t].length, "character")} of t. ${R} advances until the window covers t; then ${L} advances while it still does.`;
   const len = f.r - f.l + 1;
   let text: string;
   const c = run.items[f.index] as string;
   const needed = run.t.includes(c);
   if (f.move === "r") {
-    if (f.valid) text = `r = ${f.r} adds ${ch(run, f.r)}. The window ${span(f.l, f.r)} now covers t, length ${len}; l advances to look for a shorter one.`;
-    else text = `r = ${f.r} adds ${ch(run, f.r)}${needed ? "" : ", which t does not need"}. Still missing ${f.missing}${last ? "" : ", so r advances"}.`;
+    if (f.valid) text = `${R} = ${f.r} adds ${ch(run, f.r)}. The window ${span(f.l, f.r)} now covers t, length ${len}; ${L} advances to look for a shorter one.`;
+    else text = `${R} = ${f.r} adds ${ch(run, f.r)}${needed ? "" : ", which t does not need"}. Still missing ${f.missing}${last ? "" : `, so ${R} advances`}.`;
   } else if (f.valid) {
-    text = `l drops ${ch(run, f.index)}, ${needed ? "a spare copy" : "which t does not need"}. ${span(f.l, f.r)} still covers t, length ${len}.`;
+    text = `${L} drops ${ch(run, f.index)}, ${needed ? "a spare copy" : "which t does not need"}. ${span(f.l, f.r)} still covers t, length ${len}.`;
   } else {
-    text = `l drops ${ch(run, f.index)}, which t needs. The window misses it, so ${last ? "the run ends: r is at the end of the string" : "r advances"}.`;
+    text = `${L} drops ${ch(run, f.index)}, which t needs. The window misses it, so ${last ? `the run ends: ${R} is at the end of the string` : `${R} advances`}.`;
   }
   if (f.improved) text += ` New shortest.`;
   if (last) text += f.best ? ` Done: the shortest window has length ${f.best.r - f.best.l + 1}.` : ` Done: no window covers t.`;

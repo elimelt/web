@@ -91,11 +91,12 @@ export function parse(kind: Kind, seq: string, param: string): Parsed {
     if (!/^\d+$/.test(param.trim()) || k < 1 || k > items.length) return { ok: false, error: `k must be a whole number from 1 to ${items.length}.` };
     return { ok: true, items, k, t: "" };
   }
-  const items = [...seq.replace(/\s+/g, "")];
+  // Spaces are characters here; the cells show them as ␣.
+  const items = [...seq];
   if (items.length === 0) return { ok: false, error: "Enter a string." };
   if (items.length > MAX_CHARS) return { ok: false, error: `Enter at most ${MAX_CHARS} characters.` };
   if (kind === "longest-unique") return { ok: true, items, k: 0, t: "" };
-  const t = param.replace(/\s+/g, "");
+  const t = param;
   if (t.length === 0) return { ok: false, error: "Enter the characters t must contain." };
   if ([...t].length > MAX_T) return { ok: false, error: `t can have at most ${MAX_T} characters.` };
   return { ok: true, items, k: 0, t };
