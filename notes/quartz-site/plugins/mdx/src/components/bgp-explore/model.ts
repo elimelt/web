@@ -389,10 +389,10 @@ export const PRESETS: Preset[] = [
     topo: clique(5),
     policy: "plain",
     xy: { 5: [0.5, 0.9], 1: [0.12, 0.56], 2: [0.27, 0.1], 3: [0.73, 0.1], 4: [0.88, 0.56] },
-    label: { 5: "below", 1: "left", 2: "left", 3: "right", 4: "right" },
+    label: { 5: "below", 1: "below", 2: "left", 3: "right", 4: "below" },
     focus: 1,
     seed: 1,
-    height: 300,
+    height: 330,
   },
   {
     id: "gao",

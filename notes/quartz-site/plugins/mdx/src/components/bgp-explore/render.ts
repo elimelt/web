@@ -31,6 +31,16 @@ export function initialState(props: Props = {}): State {
   return { preset: p, event, mrai, seed: p.seed, run: simulate(p.topo, p.policy, event, mrai, p.seed), step: 0, focus: p.focus };
 }
 
+/** Switches the topology, keeping the event and MRAI; back to step 0. */
+export function choosePreset(state: State, id: string): void {
+  Object.assign(state, initialState({ preset: id, event: state.event, mrai: state.mrai }));
+}
+
+/** The options of the decision-table select for the state's topology. */
+export function focusOptions(state: State): string {
+  return state.preset.topo.nodes.map((n) => `<option value="${n}"${n === state.focus ? " selected" : ""}>AS ${n}</option>`).join("");
+}
+
 /** Changes the event or MRAI and reruns; keeps the step if it still exists. */
 export function configure(state: State, event: Event, mrai: number, seed = state.seed): void {
   state.event = event;
@@ -215,12 +225,12 @@ export function render(props: Props = {}): string {
   const state = initialState(props);
   const p = state.preset;
   const btn = (name: string, label: string, pressed: boolean) => `<button type="button" name="${name}" aria-pressed="${pressed}" disabled>${label}</button>`;
-  const opts = p.topo.nodes.map((n) => `<option value="${n}"${n === state.focus ? " selected" : ""}>AS ${n}</option>`).join("");
-  const key = p.policy === "gr"
-    ? `<span><i class="bgpx-k-line"></i>provider above customer</span><span><i class="bgpx-k-line bgpx-k-peer"></i>peers</span>`
-    : `<span><i class="bgpx-k-line"></i>BGP session</span>`;
+  const opts = focusOptions(state);
+  // one key for both topologies, so switching never changes the figure's height
+  const key = `<span><i class="bgpx-k-line"></i>session; in the hierarchy, provider above customer</span><span><i class="bgpx-k-line bgpx-k-peer"></i>peering (hierarchy)</span>`;
   return `<figure class="bgpx" data-preset="${esc(p.id)}" data-event="${state.event}" data-mrai="${state.mrai}">
 <form class="bgpx-controls" autocomplete="off">
+<div class="bgpx-group" role="group" aria-label="Topology">${btn("pre-clique", "Full mesh", p.id === "clique")}${btn("pre-gao", "Hierarchy", p.id === "gao")}</div>
 <div class="bgpx-group" role="group" aria-label="Event">${btn("ev-withdraw", "Withdraw", state.event === "withdraw")}${btn("ev-announce", "Announce", state.event === "announce")}</div>
 <div class="bgpx-group" role="group" aria-label="MRAI">${btn("mrai-0", "MRAI 0 s", state.mrai === 0)}${btn("mrai-30", "MRAI 30 s", state.mrai === 30)}</div>
 <button type="button" name="reseed" class="bgpx-reseed" disabled>New delays</button>

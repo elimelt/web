@@ -215,3 +215,23 @@ test("render works for both presets and every control state", () => {
     }
   }
 });
+
+test("switching topology keeps the event and MRAI and resets the step and table", () => {
+  const st = r.initialState({ preset: "clique", event: "withdraw", mrai: 30 });
+  st.step = 5;
+  r.choosePreset(st, "gao");
+  assert.equal(st.preset.id, "gao");
+  assert.equal(st.event, "withdraw");
+  assert.equal(st.mrai, 30);
+  assert.equal(st.step, 0);
+  assert.equal(st.focus, 2);
+  assert.equal((r.focusOptions(st).match(/<option/g) || []).length, 8);
+  // both topologies draw at the same size and pad the table to the same rows
+  const g = r.initialState({ preset: "gao" });
+  const c = r.initialState({ preset: "clique" });
+  assert.equal(g.preset.height, c.preset.height);
+  const rows = (s) => (r.table(s).match(/<tr/g) || []).length;
+  assert.equal(rows(g), rows(c));
+  const html = r.render({ preset: "clique" });
+  assert.match(html, /name="pre-gao"/);
+});
