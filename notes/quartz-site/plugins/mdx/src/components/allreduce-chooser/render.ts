@@ -28,33 +28,38 @@ export const M = { left: 72, right: 16, top: 14, bottom: 62 };
 const STRIP = 9;
 const log = Math.log10;
 
-/** 3 significant figures at most, no trailing zeros. */
+/** 3 significant figures at most, no trailing zeros (axis ticks, sizes). */
 const sig = (v: number) => String(+v.toPrecision(3));
+/** exactly 3 significant figures for values below 1000 (readout numbers): 23.0, 25.4, 91.0, 176 */
+const fix3 = (v: number) => (v >= 100 ? String(Math.round(v)) : v.toPrecision(3));
 
-export function fmtBytes(b: number): string {
+/** Size with binary unit; `fixed` keeps trailing zeros (crossover, readout), otherwise they are dropped (ticks). */
+export function fmtBytes(b: number, fixed = false): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let i = 0;
   while (b >= 1024 && i < units.length - 1) {
     b /= 1024;
     i += 1;
   }
-  return `${sig(b)} ${units[i]}`;
+  return `${(fixed ? fix3 : sig)(b)} ${units[i]}`;
 }
 
-export function fmtTime(us: number): string {
-  if (us >= 1e6) return `${sig(us / 1e6)} s`;
-  if (us >= 1e3) return `${sig(us / 1e3)} ms`;
-  return `${sig(us)} µs`;
+/** Time with unit; `fixed` keeps trailing zeros (readout), otherwise they are dropped (ticks). */
+export function fmtTime(us: number, fixed = false): string {
+  const f = fixed ? fix3 : sig;
+  if (us >= 1e6) return `${f(us / 1e6)} s`;
+  if (us >= 1e3) return `${f(us / 1e3)} ms`;
+  return `${f(us)} µs`;
 }
 
 export function fmtBw(gbps: number): string {
-  return gbps >= 1 ? `${sig(gbps)} GB/s` : `${sig(gbps * 1000)} MB/s`;
+  return gbps >= 1 ? `${fix3(gbps)} GB/s` : `${fix3(gbps * 1000)} MB/s`;
 }
 
 export function countLabel(key: PresetKey, count: number): string {
   if (key === "loopback") return `${count} processes`;
   const gpus = count * GPUS_PER_NODE[key];
-  const nodes = `${count} node${count === 1 ? "" : "s"}`;
+  const nodes = `${count.toLocaleString("en-US")} node${count === 1 ? "" : "s"}`;
   return GPUS_PER_NODE[key] === 1 ? nodes : `${nodes} (${gpus.toLocaleString("en-US")} GPUs)`;
 }
 
@@ -136,13 +141,24 @@ export function chart(key: PresetKey, count: number): string {
   out.push(`<g class="rcoll-plotarea">`);
   out.push(line(key, pair, "tree"), line(key, pair, "ring"), dots(key, count));
   out.push(`</g>`);
-  if (cut !== null && v.kind !== "ring-always" && v.kind !== "tree-always" && v.bytes >= s0 && v.bytes <= s1) {
-    const cx = x(v.bytes);
-    out.push(`<line class="rcoll-cross" x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${M.top}" y2="${sy + STRIP}"/>`);
-    const text = `crossover ${fmtBytes(v.bytes)}`;
-    const half = 92; // half the label's width at the phone font size, in viewBox units
-    const tx = Math.min(Math.max(cx, M.left + half), W - M.right - half);
-    out.push(`<text class="rcoll-crosslabel" x="${tx.toFixed(1)}" y="${M.top + 16}" text-anchor="middle">${esc(text)}</text>`);
+  if (v.kind === "tree-below" || v.kind === "ring-below") {
+    // The label sits wholly to one side of the dashed line (it is about 200
+    // viewBox units wide at the phone font size); a crossover outside the
+    // plotted sizes gets an arrow note at that edge instead of a line.
+    const text = `crossover ${fmtBytes(v.bytes, true)}`;
+    const ly = M.top + 16;
+    const wide = 200;
+    if (v.bytes >= s0 && v.bytes <= s1) {
+      const cx = x(v.bytes);
+      out.push(`<line class="rcoll-cross" x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${M.top}" y2="${sy + STRIP}"/>`);
+      const right = cx + 6 + wide <= W - M.right;
+      const tx = right ? cx + 6 : cx - 6;
+      out.push(`<text class="rcoll-crosslabel" x="${tx.toFixed(1)}" y="${ly}" text-anchor="${right ? "start" : "end"}">${esc(text)}</text>`);
+    } else if (v.bytes > s1) {
+      out.push(`<text class="rcoll-crosslabel" x="${W - M.right - 2}" y="${ly}" text-anchor="end">${esc(text)} →</text>`);
+    } else {
+      out.push(`<text class="rcoll-crosslabel" x="${M.left + 4}" y="${ly}" text-anchor="start">← ${esc(text)}</text>`);
+    }
   }
   out.push(`</svg>`);
   return out.join("");
@@ -152,9 +168,9 @@ function ariaLabel(key: PresetKey, count: number, pair: Pair): string {
   const v = verdict(pair);
   const where =
     v.kind === "tree-below"
-      ? `tree is faster below ${fmtBytes(v.bytes)} and ring above`
+      ? `tree is faster below ${fmtBytes(v.bytes, true)} and ring above`
       : v.kind === "ring-below"
-        ? `ring is faster below ${fmtBytes(v.bytes)} and tree above`
+        ? `ring is faster below ${fmtBytes(v.bytes, true)} and tree above`
         : v.kind === "ring-always"
           ? "ring is faster at every size"
           : "tree is faster at every size";
@@ -167,18 +183,19 @@ export function readout(key: PresetKey, count: number): string {
   const row = (which: "ring" | "tree", name: string) =>
     `<li><span class="rcoll-swatch rcoll-${which}"></span><span class="rcoll-name">${name}</span><span>latency term <b>${fmtTime(
       pair[which].lat,
+      true,
     )}</b>, algorithm bandwidth <b>${fmtBw(pair[which].algbw)}</b></span></li>`;
   let text =
     v.kind === "tree-below"
-      ? `Tree is faster below ${fmtBytes(v.bytes)}, ring above.`
+      ? `Tree is faster below ${fmtBytes(v.bytes, true)}, ring above.`
       : v.kind === "ring-below"
-        ? `Ring is faster below ${fmtBytes(v.bytes)}, tree above.`
+        ? `Ring is faster below ${fmtBytes(v.bytes, true)}, tree above.`
         : v.kind === "ring-always"
           ? "Ring is faster at every size."
           : "Tree is faster at every size.";
   if (key === "loopback") {
     const g = measuredGroup(count);
-    text += g.measuredCrossover === null ? " The measured medians never cross." : ` The measured medians cross at ${fmtBytes(g.measuredCrossover)}.`;
+    text += g.measuredCrossover === null ? " The measured medians never cross." : ` The measured medians cross at ${fmtBytes(g.measuredCrossover, true)}.`;
   }
   return `<ul class="rcoll-rows">${row("ring", "Ring")}${row("tree", "Tree")}</ul><p class="rcoll-verdict">${esc(text)}</p>`;
 }

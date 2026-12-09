@@ -177,4 +177,37 @@ test("labels: plural nodes, GPU counts, binary sizes", () => {
   assert.equal(render.fmtBytes(1024), "1 KiB");
   assert.equal(render.fmtBytes(52456727), "50 MiB");
   assert.equal(render.fmtTime(1190), "1.19 ms");
+  assert.equal(render.countLabel("h100", 1024), "1,024 nodes (8,192 GPUs)");
+  assert.equal(render.fmtBytes(52456727, true), "50.0 MiB");
+  assert.equal(render.fmtTime(56, true), "56.0 µs");
+  assert.equal(render.fmtBw(23), "23.0 GB/s");
+  assert.equal(render.fmtBw(0.091047), "91.0 MB/s");
+});
+
+test("the crossover is always named: a dashed line with a label beside it, or an edge note", () => {
+  for (const key of ["h100", "pernode", "loopback"]) {
+    const [s0, s1] = model.PRESETS[key].sizeRange;
+    for (const c of model.PRESETS[key].counts) {
+      const v = model.verdict(model.pairFor(key, c));
+      const svg = render.chart(key, c);
+      if (v.kind !== "tree-below" && v.kind !== "ring-below") {
+        assert.ok(!svg.includes("rcoll-crosslabel"), `${key} ${c}`);
+        continue;
+      }
+      const label = svg.match(/<text class="rcoll-crosslabel" x="([\d.]+)" y="[\d.]+" text-anchor="(\w+)">([^<]*)</);
+      assert.ok(label, `${key} ${c} has a crossover label`);
+      const [, x, anchor, text] = label;
+      assert.ok(text.includes(render.fmtBytes(v.bytes, true)), text);
+      const line = svg.match(/<line class="rcoll-cross" x1="([\d.]+)"/);
+      if (v.bytes > s1) assert.ok(!line && text.endsWith("→"), `${key} ${c}: ${text}`);
+      else if (v.bytes < s0) assert.ok(!line && text.startsWith("←"), `${key} ${c}: ${text}`);
+      else {
+        // the label lies wholly on one side of the line and inside the plot
+        const lx = Number(line[1]);
+        const tx = Number(x);
+        if (anchor === "start") assert.ok(tx > lx && tx + 200 <= render.W - render.M.right, `${key} ${c}`);
+        else assert.ok(tx < lx && tx - 200 >= render.M.left, `${key} ${c}`);
+      }
+    }
+  }
 });
