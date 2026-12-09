@@ -102,12 +102,34 @@ These leases grant the right to fill the cache, not the right to cache, and they
 
 ### Measured on Redis and PostgreSQL
 
-I ran the look-aside protocol against Redis 7.0.15 as the cache and PostgreSQL 16 as the database, with the three protocols from the figure implemented as Lua scripts, which Redis executes atomically ([Redis docs](https://redis.io/docs/latest/develop/programmability/eval-intro/)). Each value is a version number, and a read counts as stale when it returns a version older than one whose cache delete had completed before the read began.
+The measurements below use Redis 7.0.15 as the cache and PostgreSQL 16 as the database, with the figure's three protocols as Lua scripts, which Redis executes atomically ([Redis docs](https://redis.io/docs/latest/develop/programmability/eval-intro/)). Values are version numbers; a read is stale when it returns a version older than one whose cache delete completed before the read began.
 
-MEASUREMENTS
+In the first workload, 16 readers draw from 10,000 keys by a Zipf distribution (exponent 0.99) and two writers target 500 writes/s in total; means of five 15 s runs:
+
+| Metric | Plain | Tokens | Tokens + wait |
+| --- | --- | --- | --- |
+| Stale reads per million | 2,699 | 0 | 0 |
+| DB reads per write, 10 hottest keys | 2.10 | 2.35 | 0.98 |
+| Reads per second | 38,436 | 27,494 | 27,961 |
+
+Plain look-aside returned stale values in every run, 605 to 5,527 per million reads, from 10 to 45 distinct stale (key, version) pairs per run; the oldest stale read came 1.8 s after the delete it should have followed. A later write to the key replaced each stale entry; none remained when a run ended. Tokens removed stale reads but not the extra database reads, since every reader that misses still queries the database; the wait held the hottest keys to about one query per write. The two token protocols read at the same rate, so the throughput loss comes from running Lua scripts in place of plain `GET` and `SET`, not from waiting.
+
+With one key written 20 times per second, database reads per write grow with the number of readers unless they wait (means of three 10 s runs, each within 6% of its mean):
+
+| Readers | Plain | Tokens | Tokens + wait |
+| --- | --- | --- | --- |
+| 4 | 3.94 | 3.92 | 1.00 |
+| 16 | 12.8 | 12.1 | 1.00 |
+| 32 | 22.8 | 19.3 | 1.00 |
 
 > [!note]- How this was measured
-> METHOD
+> A 4-vCPU Intel Xeon VM at 2.3 GHz (Granite Rapids) with 15 GB of RAM, Linux 6.18.44, shared with other jobs. Every run was pinned to cores 2 and 3 with `taskset` and held a lock so that no other benchmark ran at the same time. Redis 7.0.15 and PostgreSQL 16.15 (`synchronous_commit=off`, `shared_buffers=64MB`) listened on Unix sockets; clients were Python 3.13 processes, each with its own connections, using redis-py 8.2.0, psycopg 3.3.10 and NumPy 2.5.5.
+>
+> Each run starts with every key cached at version 0, so every database read follows an invalidation. Readers draw keys from their own seeded Zipf stream; writers run `UPDATE kv SET ver = ver + 1 ... RETURNING ver` and then delete the cache key at a fixed target rate. In Tokens, a miss adds a counter value to a per-key token set, a delete removes the set, and a fill succeeds only if its token is still in the set. In Tokens + wait, a key has at most one token, held for up to 10 s; a reader that misses while it is out sleeps 1 ms and retries. With 18 processes on two cores, the writers fell short of their target in some runs (92 to 500 writes/s).
+>
+> A read counts as stale if it returned a version older than the newest one whose delete had returned before the read began, by `CLOCK_MONOTONIC`, which all processes on the machine share. Reads that overlap a write's commit-to-delete window are therefore not counted.
+>
+> Commands: `PY=venv/bin/python BASE=<dir> ./run.sh`, then `summarize.py <dir>/results`. The [harness, per-run results and summary](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments) are in the repository.
 
 ## Weakly consistent caches: NFS and DNS
 
