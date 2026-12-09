@@ -9,23 +9,38 @@ tags:
   - operating systems
   - cache coherence
   - affinity scheduling
+  - gang scheduling
+  - bulk synchronous parallel
+  - linux eevdf
 date: 2024-03-04
-updated: 2026-12-01
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Per-processor queues and affinity, migration cost, Linux CFS and EEVDF, oblivious and gang scheduling, scheduler activations, work stealing, and multiprocessor EDF.
+description: "Per-processor queues and affinity, the measured cost of migrating a thread, Linux CFS and EEVDF, oblivious, gang and space-shared scheduling of parallel programs with barrier measurements on Linux 6.18, scheduler activations, work stealing, and multiprocessor EDF."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
     url: https://ospp.cs.washington.edu/
     type: textbook
+  - title: Anderson, Bershad, Lazowska and Levy (1992), Scheduler Activations, ACM TOCS 10(1)
+    url: https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf
+    type: paper
   - title: Blumofe and Leiserson (1999), Scheduling Multithreaded Computations by Work Stealing
     url: https://dl.acm.org/doi/10.1145/324133.324234
+    type: paper
+  - title: Chase and Lev (2005), Dynamic Circular Work-Stealing Deque
+    url: https://dl.acm.org/doi/10.1145/1073970.1073974
+    type: paper
+  - title: Graham (1966), Bounds for certain multiprocessing anomalies
+    url: https://doi.org/10.1002/j.1538-7305.1966.tb01709.x
     type: paper
   - title: Linux kernel docs, CFS Scheduler Design
     url: https://www.kernel.org/doc/html/latest/scheduler/sched-design-CFS.html
     type: docs
+  - title: Linux v6.18 scheduler source (fair.c, topology.c)
+    url: https://github.com/torvalds/linux/tree/v6.18/kernel/sched
+    type: code
   - title: Corbet (2024), Completing the EEVDF scheduler, LWN
     url: https://lwn.net/Articles/969062/
     type: article
@@ -34,106 +49,124 @@ sources:
     type: paper
 ---
 
-A multiprocessor scheduler assigns runnable threads to several processors over time, determining both which thread runs next and on which processor it runs.
+A multiprocessor scheduler assigns runnable threads to several processors over time. For each processor it decides which thread runs next, and for each thread it decides on which processor it runs.
 
-The uniprocessor policies in [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]] assume a single processor serving a single queue. Modern systems have multiple processors, each with multiple cores, often with hyperthreading as well, and a scheduler must exploit that parallelism while keeping the cost of coordination between processors low. The material follows the multiprocessor scheduling part of chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/).
+The uniprocessor policies in [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]] make only the first decision, for one queue. With several processors the placement matters as well, and the decisions interact. A thread placed on a processor whose caches hold its data runs faster than one placed elsewhere, a queue shared by all processors serializes them on its lock, and the threads of a parallel program that synchronize progress only as fast as the slowest of them. The material follows chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/), with measurements of migration cost and of a barrier-synchronized program on a Linux 6.18 machine ([method](#how-this-was-measured)).
 
 ## Scheduling Sequential Applications on Multiprocessors
 
-Consider a server processing a large number of requests. The simplest design is one shared multi-level feedback queue (MLFQ, covered in [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]) protected by a lock, with every processor pulling work from it. When a request blocks on I/O, it re-enters the queue and another request runs. The design has three problems:
+Consider a server processing many independent requests. The simplest design is one shared multi-level feedback queue (MLFQ, covered in [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]) protected by a lock, from which every processor takes work. When a request blocks on I/O, it re-enters the queue and another request runs. The design has three problems:
 
-- **Contention for the MLFQ lock**: as the number of processors grows, they spend more time waiting for the lock instead of running work.
-- **Cache coherence overhead**: each scheduling decision writes the shared queue, invalidating other processors' cached copies. The next processor fetches the queue from memory or a remote cache, one to two orders of magnitude slower than a local cache hit, while holding the lock, which lengthens the critical section.
+- **Contention for the MLFQ lock**: as the number of processors grows, they spend more time waiting for the lock and less running work.
+- **Cache coherence overhead**: each scheduling decision writes the shared queue, invalidating other processors' cached copies. The next processor to schedule fetches the queue's lines from another core's cache or from memory while holding the lock, which lengthens the critical section. On the test machine a dependent load took ⟦L1⟧ ns when it hit the L1 cache, ⟦XFER⟧ ns when the line came from another core and ⟦DRAM⟧ ns from DRAM.
 - **Limited cache reuse**: a thread runs on whichever processor is free, so it usually runs on a processor whose cache holds another thread's data.
 
-For these reasons, operating systems commonly use a separate MLFQ per processor. Each processor uses **affinity scheduling**: once a thread is scheduled on a processor, it continues to be scheduled there, so its cache state remains useful. Load is rebalanced by occasionally migrating threads between per-processor queues.
+Operating systems therefore keep a separate run queue per processor and use **affinity scheduling**: a thread that ran on a processor is scheduled there again, so its cache state remains useful. Load is rebalanced by occasionally migrating threads between the per-processor queues.
 
 ## Migration Cost and NUMA
 
-Affinity scheduling avoids the cost of moving a thread between processors. That cost has three components, listed in increasing severity.
+Affinity avoids the cost of moving a thread between processors. That cost has three components.
 
-- **Cache refill.** A migrated thread restarts with cold L1/L2 (and, cross-socket, cold L3). Refilling a 1 MB working set (16,384 lines of 64 bytes) at about 100 ns per DRAM miss would take 1.6 ms if the misses were serialized; overlapping misses and prefetching bring it nearer 100 µs, paid gradually as the thread runs. The [[systems/performance/microbenchmarks/mlp|MLP benchmark]] measures how much of this latency overlapping misses can hide.
-- **Coherence traffic.** Data the thread wrote on the old core must be invalidated or transferred as the thread accesses it from the new core; the [[systems/performance/microbenchmarks/false_sharing|false sharing benchmark]] measures the per-line cost of these transfers between cores.
-- **Remote memory on NUMA.** Cross-socket migration changes the *distance to the thread's own pages*: its memory stays on the old node, and every miss now crosses the interconnect. Remote DRAM latency is roughly 1.5-2x local on two-socket machines, with lower bandwidth; the [[systems/performance/microbenchmarks/bandwidth|bandwidth benchmark]] gives measured local and remote curves. Unlike the cache costs, it persists until the pages also migrate (Linux's automatic NUMA balancing moves pages toward the threads that access them, slowly and heuristically).
+- **Cache refill.** A migrated thread starts with cold private caches (L1 and L2) on the new core, and across sockets with a cold L3 as well. On the test machine, whose four cores share one L3, a thread that moved after warming a 1 MiB working set spent ⟦REFILL_CHASE⟧ µs more on its first pass over it than on its second when each load depended on the previous one, and ⟦REFILL_STREAM⟧ µs more when it read the lines in address order, where independent misses overlap and the hardware prefetcher runs ahead. The cost is paid gradually as the thread touches its data. The [[systems/performance/microbenchmarks/mlp|MLP benchmark]] measures how much miss latency overlap can hide.
+- **Coherence traffic.** Lines the thread wrote on the old core are transferred or invalidated as it accesses them from the new one; the [[systems/performance/microbenchmarks/false_sharing|false sharing benchmark]] measures the cost of such transfers between cores.
+- **Remote memory on NUMA.** A cross-socket migration changes the distance to the thread's own pages: its memory stays on the old node, and every miss now crosses the interconnect. Unlike the cache costs, the penalty applies to every miss and lasts until the pages also move; Linux's [automatic NUMA balancing](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing) migrates pages toward the tasks that access them, by sampling page faults. [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling]] covers the remote-access penalty and placement policies.
 
-Migration cost therefore increases with distance in the hierarchy. It is close to zero between the SMT siblings of one core, small within an L3 domain, noticeable across L3 domains, and large and *persistent* across sockets.
+Migration cost therefore increases with distance in the hierarchy. It is close to zero between the SMT siblings of one core, which share L1 and L2, small within an L3 domain, larger across L3 domains, and large and persistent across sockets.
 
-**Limits of affinity.** Affinity assumes that cached state is worth more than a better load distribution, which fails in two cases. Under load imbalance, a pinned thread waits on a busy core while another core is idle, for longer than a cache refill would take. Under a stale footprint, a thread whose phase has changed (it finished one file and started another) has no reusable cached state, so affinity preserves nothing. Pulling work when idle handles both cases: an idle core takes a thread from a busy one, overriding affinity only when imbalance exists. The Linux kernel does this for its per-CPU queues, and user-level runtimes do it as [work stealing](#work-stealing).
+**Limits of affinity.** Affinity assumes that cached state is worth more than a better load distribution, which fails in two cases. Under load imbalance, a thread queued on a busy core waits while another core is idle, for longer than a cache refill would take. Under a stale footprint, a thread whose working set has changed has no reusable cached state, so affinity preserves nothing. Pulling work when idle handles both cases: an idle core takes a thread from a busy one, overriding affinity only when an imbalance exists. For independent jobs of known length, giving each free processor the next job is Graham's list scheduling, whose makespan on $m$ processors is at most $2 - 1/m$ times the optimum ([Graham 1966](https://doi.org/10.1002/j.1538-7305.1966.tb01709.x)); [[algorithms/graphs/DAGs#Scheduling a DAG on p workers|list scheduling of build graphs]] measures it on real builds. The Linux kernel pulls work for its per-CPU queues, and user-level runtimes do it as [work stealing](#work-stealing).
 
 ## A Real System: Linux CFS and EEVDF
 
-Linux's CFS (Completely Fair Scheduler, 2007-2023) applies the weighted fair-share scheduling of [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]] on each core. Each task accumulates **virtual runtime**, its actual runtime scaled by the inverse of its weight (each `nice` level changes the weight by about 1.25x), and the [scheduler](https://www.kernel.org/doc/html/latest/scheduler/sched-design-CFS.html) always runs the task with minimum `vruntime`, kept at the leftmost node of a red-black tree for $O(\log n)$ maintenance. The scheme is stride scheduling with kernel bookkeeping. A task that falls behind has a smaller vruntime and is selected sooner, which acts as aging, and weighted shares result without any measurement of job lengths.
+Linux's CFS (Completely Fair Scheduler, 2007 to 2023) applies the weighted fair-share scheduling of [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]] on each core. Each task accumulates **virtual runtime**, its actual runtime scaled by the inverse of its weight (each `nice` level changes the weight by a factor of about 1.25), and the [scheduler](https://www.kernel.org/doc/html/latest/scheduler/sched-design-CFS.html) runs the task with the smallest `vruntime`, kept at the leftmost node of a red-black tree. A task that falls behind has a smaller vruntime and is selected sooner, so weighted shares result without any measurement of job lengths.
 
-Each CPU runs its own CFS instance, and **scheduling domains** mirror the hardware hierarchy: SMT siblings, cores sharing L3, sockets. The load balancer runs far more frequently (and moves tasks more willingly) at inner domains than at outer ones, so the policy encodes the migration-cost hierarchy; a CPU about to go idle also tries to pull work from a busier one at once. **Wake affinity** places a woken task on its previous CPU or on its waker's CPU (whose cache holds the data just produced for it), or failing that on an idle CPU sharing their L3.
+Each CPU runs its own instance, and **scheduling domains** mirror the hardware hierarchy: SMT siblings, cores sharing an L3, sockets. In Linux 6.18 a domain's balancing interval starts at one millisecond per CPU it spans, and moving a task requires a load imbalance of 10% between SMT siblings and 17% within an L3 domain ([`sd_init`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/topology.c)), so inner domains balance more often and more readily than outer ones. A CPU about to go idle also tries at once to pull work from a busier one. **Wake affinity** places a woken task on its previous CPU or on its waker's CPU, whose cache holds the data just produced for it, or failing that on an idle CPU sharing their L3.
 
-In kernel 6.6 (2023), CFS's pick policy was replaced by **EEVDF** (earliest eligible virtual deadline first). A task is *eligible* when its lag, the CPU time it is owed relative to its fair share, is non-negative. Among eligible tasks, EEVDF runs the one with the earliest virtual deadline, its eligible time plus its slice divided by its weight. A shorter slice therefore gives lower latency without more CPU time overall, and eligibility keeps short-slice tasks from running ahead of their share and starving the others. Since kernel 6.12 a task can request its slice through the `sched_runtime` field of `sched_setattr()` ([LWN](https://lwn.net/Articles/969062/)).
+In kernel 6.6 (2023), CFS's pick policy was replaced by **EEVDF** (earliest eligible virtual deadline first). A task is *eligible* when its lag, the CPU time it is owed relative to its fair share, is non-negative. Among eligible tasks, EEVDF runs the one with the earliest virtual deadline, its virtual runtime plus its slice divided by its weight. A shorter slice therefore gives lower latency without more CPU time overall, and eligibility keeps short-slice tasks from running ahead of their share. The default slice in 6.18 is 0.7 ms × (1 + log₂ n) for n CPUs, n capped at 8, which gives 2.1 ms on the four-CPU test machine ([`fair.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c)). Since kernel 6.12 a task can request its own slice through the `sched_runtime` field of `sched_setattr()` ([LWN](https://lwn.net/Articles/969062/)).
 
 ## Scheduling Parallel Applications on Multiprocessors
 
-A parallel program maps its work onto processors, but the mapping cannot be fixed at compile time: the number of runnable threads and available processors changes at runtime, and work rarely divides evenly.
+A parallel program maps its work onto processors, but the mapping cannot be fixed at compile time: the number of runnable threads and available processors changes at run time, and work rarely divides evenly.
 
-In **oblivious scheduling**, the scheduler operates without knowledge of the program's intent and schedules each thread independently. It is simple and efficient for the scheduler, and it fails in five recognizable ways:
+In **oblivious scheduling**, the scheduler has no information about the program's structure and schedules each thread independently, as Linux does. The approach is simple and costs the scheduler little, and it fails in five recognizable ways:
 
-- **Bulk synchronous delay**: in staged parallel computation (MapReduce, for example), every stage waits for the slowest thread, so one preempted thread stalls the whole stage.
+- **Bulk synchronous delay**: in staged parallel computation (MapReduce, or any loop of compute phases separated by barriers), every stage waits for the slowest thread, so one preempted thread stalls the whole stage.
 - **Producer-consumer delay**: in a chain of producer and consumer threads (a shell pipeline), the slowest link sets the pace of the chain.
 - **Critical path delay**: in a DAG of parallel work (fork-join programs), preempting a thread on the critical path delays the entire program.
 - **Preemption of lock holder**: preempting a thread that holds a lock stretches the critical section across its time off the processor, delaying every waiter.
-- **I/O**: a thread that blocks in the kernel on a read or write gives up its processor. Keeping the processor busy requires more threads than processors, which aggravates each of the preceding problems.
+- **I/O**: a thread that blocks in the kernel gives up its processor. Keeping the processor busy requires more threads than processors, which aggravates each of the preceding problems.
+
+### Bulk synchronous delay, measured
+
+A program with two threads pinned to the two measurement CPUs ran 2,000 supersteps, each 1 ms of arithmetic per thread, separated by a barrier. Alone it took ⟦ALONE⟧ s. With a CPU-bound thread added on one of the CPUs, EEVDF gave that CPU's program thread half of it, and the program took ⟦HOG_BLOCK_X⟧ times as long, although it had lost only a quarter of its CPU capacity. The thread on the uncontended CPU spent ⟦HOG_WAIT⟧ s of the run waiting at the barrier, which left its CPU idle for half the run with a sleeping barrier, and kept it busy spinning with a spinning barrier at the same running time (⟦HOG_SPIN⟧ s).
+
+<BarrierGantt preset="hog" caption="Simulation: per-CPU round robin with the slice on the slider, 8 supersteps of 1 ms. With the program as a single thread on its own CPU (space shared), it finishes as early and the other thread gets a whole CPU." />
 
 ### Gang Scheduling and Space Sharing
 
-Under gang scheduling, the application decomposes its work into a set of threads, and those threads run together or not at all. The approach suits specialized servers that require fine-grained control over their threads, such as a DBMS. General-purpose kernels do not gang-schedule ordinary threads; such a server instead uses processor affinity (`sched_setaffinity` and cpusets on Linux, affinity masks on Windows) to dedicate processors to its threads.
+Under **gang scheduling**, also called coscheduling, the threads of one application run together or not at all: in each time slice all of its threads hold processors at once, so no thread waits at a barrier for a partner that is descheduled. General-purpose kernels do not gang-schedule ordinary threads. A server that needs this control, such as a DBMS, instead uses processor affinity (`sched_setaffinity` and cpusets on Linux, affinity masks on Windows) to dedicate processors to its threads.
 
-Dedicating processors to programs is called **space sharing**. It minimizes context switches and cache invalidations, and when speedup is sublinear it also outperforms time-slicing gangs across the machine. By Amdahl's law, a program that is 90% parallel runs $1/(0.1 + 0.9/8) \approx 4.7$ times faster on 8 processors and $1/(0.1 + 0.9/4) \approx 3.1$ times faster on 4. Two such programs time-sliced on 8 processors each get an effective speedup of 2.35; with 4 processors each, both run at 3.1 and finish about 24% sooner. When the set of available processors changes dynamically, space sharing needs additional mechanism, which scheduler activations provide.
+Dedicating processors to programs is called **space sharing**. It minimizes context switches and cache invalidations, and when speedup is sublinear it also outperforms time-slicing gangs across the machine. By Amdahl's law, a program that is 90% parallel runs $1/(0.1 + 0.9/8) \approx 4.7$ times faster on 8 processors and $1/(0.1 + 0.9/4) \approx 3.1$ times faster on 4. Two such programs time-sliced on 8 processors each get an effective speedup of 2.35; with 4 processors each, both run at 3.1 and finish about 24% sooner.
+
+Two copies of the measured program, each with one thread on each CPU, show where oblivious time-slicing costs throughput. With sleeping barriers each copy took ⟦TWO_BLOCK⟧ s, within ⟦TWO_BLOCK_PCT⟧% of twice the time alone, because a CPU whose thread sleeps at the barrier runs the other program's thread. With spinning barriers the copies took ⟦TWO_SPIN_PIN⟧ s with each thread pinned and ⟦TWO_SPIN_FREE⟧ s when Linux placed the four threads itself: a thread that reaches the barrier first spins out its slice while its partner waits for the other CPU. Space sharing, one single-threaded copy per CPU, took ⟦SPACE⟧ s.
+
+<BarrierGantt preset="two" policy="spin" caption="Simulation, same rules with two programs. The simulated CPUs choose threads strictly in turn and drift out of phase less than the real ones, so the spinning barrier costs less here than measured." />
+
+When the set of available processors changes at run time, space sharing needs a way for the program to adapt its number of threads, which scheduler activations provide.
 
 ### Scheduler Activations
 
-With scheduler activations, the application receives an *execution context*, a **scheduler activation**, on each processor assigned to it. The kernel informs the application via upcalls whenever its processor allocation changes, and a thread blocking on I/O also triggers an upcall so the application can put that processor to other use. The kernel supplies only this mechanism; the scheduling policy stays with the application. [[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]] covers the mechanism in more depth.
+With [scheduler activations](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) (Anderson, Bershad, Lazowska and Levy, 1992), the application receives an *execution context*, a **scheduler activation**, on each processor assigned to it. The kernel informs the application's user-level scheduler through upcalls whenever its processor allocation changes, and when a thread blocks in the kernel, for instance on I/O, so the application can put that processor to other use. The kernel supplies only this mechanism; the scheduling policy stays with the application. [[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]] covers the mechanism in more depth.
 
 ### Work Stealing
 
-Within the processors it holds, a parallel program that generates tasks dynamically (fork-join, divide-and-conquer) is commonly scheduled by **work stealing**, whose mechanism has four parts.
-
-- Each worker thread owns a **deque** of ready tasks.
-- The owner treats its deque as a stack: it **pushes and pops at the bottom** (LIFO). Newly spawned subtasks are executed next, depth-first. This matches sequential execution order and preserves cache locality, since a new task's inputs were just written.
-- An idle worker becomes a **thief**: it picks a victim **uniformly at random** and **steals from the top** of the victim's deque (FIFO). The stolen task is the *oldest*, which in divide-and-conquer is the largest unexplored subtree, so one steal provides the thief with a long stretch of independent work.
-- Owner and thief operate on opposite ends, so synchronization overhead is low in the common case. In the Chase-Lev deque, a widely used lock-free implementation, the owner's push and pop need no compare-and-swap except when taking the last task; each steal uses one compare-and-swap on the top index.
+Within the processors it holds, a parallel program that generates tasks dynamically (fork-join, divide-and-conquer) is commonly scheduled by **work stealing**. Each worker owns a deque of ready tasks and pushes and pops newly spawned tasks at its bottom (LIFO), which follows sequential execution order and keeps a new task's inputs in cache. An idle worker picks a victim uniformly at random and steals from the top of its deque (FIFO), taking the oldest task, which in divide-and-conquer is the largest unexplored subtree. Owner and thief operate on opposite ends, so in the [Chase-Lev deque](https://dl.acm.org/doi/10.1145/1073970.1073974) the owner needs a compare-and-swap only when it takes the last task, and each steal uses one.
 
 ```mermaid
 flowchart TD
     subgraph DQ[Victim deque]
-        TOP[Top, oldest task, largest unexplored subtree]
-        MID[older tasks]
-        BOT[Bottom, newest spawned task]
-        TOP --- MID
-        MID --- BOT
+        TOP[Top: oldest task]
+        BOT[Bottom: newest task]
+        TOP --- BOT
     end
-    OWN[Owner] -- push and pop, LIFO, cache-hot --> BOT
-    THF[Idle thief, picks victim at random] -- steal, FIFO --> TOP
+    OWN[Owner] -- push and pop, LIFO --> BOT
+    THF[Idle thief] -- steal, FIFO --> TOP
 ```
 
-This greedy, uncoordinated scheme is provably near-optimal. Model the program as a DAG with total work $T_1$ (time on one processor) and span $T_\infty$ (critical path). Any scheduler obeys the work law $T_P \ge T_1/P$ and span law $T_P \ge T_\infty$. [Blumofe and Leiserson](https://dl.acm.org/doi/10.1145/324133.324234) proved randomized work stealing achieves
+Model the program as a DAG with total work $T_1$ (time on one processor) and span $T_\infty$ (the critical path). Any scheduler obeys the work law $T_P \ge T_1/P$ and the span law $T_P \ge T_\infty$. [Blumofe and Leiserson](https://dl.acm.org/doi/10.1145/324133.324234) proved that randomized work stealing achieves
 
 $$
 \mathbb{E}[T_P] \le \frac{T_1}{P} + O(T_\infty),
 $$
 
-with space at most $P \cdot S_1$, where $S_1$ is the space of a serial execution. When the parallelism $T_1/T_\infty \gg P$, the first term dominates, and the speedup is nearly linear. Work stealing is the scheduler in Cilk, Intel TBB, Java's ForkJoinPool, Rust's rayon, and Go's goroutine scheduler. It optimizes the throughput of one job's DAG and does not address priorities or deadlines across jobs; with very fine-grained tasks, steal overhead becomes significant; and stealing ignores NUMA placement, so a stolen task can run far from its data. A treatment with a task-DAG trace is in [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]].
+with space at most $P \cdot S_1$, where $S_1$ is the space of a serial execution. When the parallelism $T_1/T_\infty \gg P$, the first term dominates and the speedup is nearly linear. Work stealing is the scheduler in Cilk, Intel TBB, Java's ForkJoinPool, Rust's rayon and Go's runtime. It optimizes one job's DAG and does not address priorities or deadlines across jobs, and a stolen task can run far from its data. [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing, affinity, and NUMA]] steps through a run and measures it.
 
 ## Real Time Scheduling
 
 When responsiveness matters more than throughput, for instance in control systems or user interfaces, the objective is to complete tasks by a **deadline**. Three techniques apply.
 
 - **Over-provisioning**: schedule only a fraction of the system's capacity, leaving headroom so that deadlines are met during bursts.
-- **Earliest Deadline First (EDF)**: run the task with the earliest deadline next. For preemptible CPU-bound tasks on one processor, EDF meets every deadline whenever any schedule does, and it minimizes the maximum lateness. Mixed workloads complicate the policy, since it can be advantageous to start a later-deadline task's I/O early and then run the earlier-deadline task while the I/O is in flight.
-- **Priority donation**: *priority inversion* happens when a high priority task waits on a lock held by a low priority task that is not scheduled. With priority donation, the waiting task donates its priority to the lock holder, which runs, releases the lock, and drops back to its original priority.
+- **Earliest Deadline First (EDF)**: run the task with the earliest deadline next. For preemptible CPU-bound tasks on one processor, EDF meets every deadline whenever any schedule does, and it minimizes the maximum lateness. Mixed workloads complicate the policy, since it can be advantageous to start a later-deadline task's I/O early and run the earlier-deadline task while the I/O is in flight.
+- **Priority donation**: *priority inversion* happens when a high priority task waits on a lock held by a low priority task that is not scheduled. With priority donation, the waiting task donates its priority to the lock holder, which runs, releases the lock, and returns to its original priority.
 
 EDF is not optimal on several processors. **Global EDF** runs the $m$ earliest-deadline jobs on $m$ processors; **partitioned EDF** assigns each task to one processor, which runs uniprocessor EDF. Global EDF can miss a deadline at total utilization barely above 1 ([Dhall and Liu](https://doi.org/10.1287/opre.26.1.127)). Take $m \ge 2$ processors, $m$ light tasks needing $2\varepsilon$ every 1 time unit, and one heavy task needing 1 unit every $1+\varepsilon$. At time 0 the light jobs have earlier deadlines and occupy every processor until $2\varepsilon$, so the heavy job finishes at $1+2\varepsilon$, after its deadline. Partitioning avoids this by giving the heavy task its own processor, but assigning tasks is bin packing: $m+1$ tasks each needing slightly over half a processor do not fit on $m$ processors, although their total utilization is about $(m+1)/2$. [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|Real-time scheduling]] covers Linux's `SCHED_DEADLINE`, which runs global EDF unless cpusets partition it.
 
-## Related notes
+## How this was measured
 
-- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]]
-- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|real-time scheduling]]
-- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]
-- [[systems/scheduling/0-foundations/queueing-theory|queueing theory]]
-- [[systems/operating-systems/concurrency/4-concurrency-and-threads|concurrency and threads]]
+> [!note]- Method, hardware and commands
+> The harness is in [`multiprocessor-scheduling-experiments`](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments); [`summary.txt`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/summary.txt) holds every number above and `raw/` the runs.
+>
+> - **Machine:** a shared 4-vCPU KVM guest, "Intel(R) Xeon(R) Processor @ 2.30GHz" (family 6, model 173, Granite Rapids), one thread per core, 48 KiB L1D and 2 MiB L2 per core, one 504 MiB L3 as reported by `lscpu`, one NUMA node, 15 GB of memory; Linux 6.18.44, GCC 13.3.0 with `-O2`. Every timed run used CPUs 2 and 3 only, under a lock that kept other benchmarks off them; other processes could still run there.
+> - **Barrier program:** [`bsp.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/bsp.c). Each superstep is 10⁶ iterations of a dependent 64-bit multiply-add, about ⟦STEP_MS⟧ ms on one CPU. The sleeping barrier is glibc's `pthread_barrier_wait` (a futex); the spinning barrier is a sense-reversing counter with `pause`. The competing thread is [`hog.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/hog.c), pinned to CPU 3. [`run_bsp.sh`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/run_bsp.sh) runs every scenario five times, interleaved, as `flock bench.lock taskset -c 2,3 ./run_bsp.sh . 2000 1000000 5`; the times above are medians, and ⟦SPREAD⟧. A second sweep with 200 supersteps of 10 ms gave ⟦TEN_MS⟧.
+> - **Migration:** [`migrate.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/migrate.c) builds a random cyclic chain over the lines of a buffer, warms it on CPU 2, calls `sched_setaffinity` to move to CPU 3, and times the first and second passes there, then a pass after `clflush` of every line; ten repetitions per size, medians reported. The L1 figure is the warm pass over 32 KiB, the cross-core figure the first pass after the move over 1 MiB, and the DRAM figure the pass after the flush over 32 MiB.
+> - **Simulation:** the figure's model steps in ticks of 0.05 ms; [`sim.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling-experiments/sim.py) is an event-driven reimplementation that the figure's test checks against the model for every preset, policy and slice.
+
+## Related Notes
+
+- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing, affinity, and NUMA]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling and locality]]
+- [[algorithms/graphs/DAGs|DAGs and list scheduling]]
+- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|Real-time scheduling]]
+- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]
+- [[systems/scheduling/0-foundations/queueing-theory|Queueing theory]]
+- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers]], the same delay at cluster scale
+- [[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]]
