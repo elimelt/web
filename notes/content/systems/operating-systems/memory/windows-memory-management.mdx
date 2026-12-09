@@ -1,0 +1,168 @@
+---
+title: Windows Memory Management
+aliases:
+  - operating-systems/lecture-notes/windows-memory-management
+  - systems/operating-systems/lecture-notes/windows-memory-management
+category: Operating Systems
+tags:
+  - windows
+  - virtual-memory
+  - paging
+  - pfn-database
+  - page-replacement
+  - working-set
+  - standby-list
+  - soft-page-faults
+  - memory-priority
+  - superfetch
+date: 2024-02-21
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: needs-review
+description: Windows PFN page states, working sets and their limits, trimming to the standby and modified lists, soft and hard faults, memory priorities and SuperFetch, simulated on Valgrind traces of gcc, bzip2 and xz, and measured timings for a 2013 exam question on write strides.
+sources:
+  - title: Windows Internals, Part 1 (Russinovich, Solomon, Ionescu)
+    type: book
+  - title: Windows Operating System Internals, Unit 5.4, Physical Memory Management (Solomon, Russinovich, Polze, 2006)
+    url: https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf
+    type: lecture
+  - title: UW CSE 451 slides, Windows memory management
+    url: https://courses.cs.washington.edu/courses/cse451/25wi/lectures/14-25wi%20Windows%20MM.pdf
+    type: lecture
+  - title: Inside the Windows Vista Kernel, Part 2 (Russinovich, 2007)
+    url: https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10)
+    type: article
+  - title: "PDC10: Mysteries of Windows Memory Management Revealed, Part Two"
+    url: https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two
+    type: article
+  - title: Microsoft Learn, Working Set
+    url: https://learn.microsoft.com/en-us/windows/win32/memory/working-set
+    type: documentation
+  - title: Microsoft Learn, SetProcessWorkingSetSizeEx
+    url: https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex
+    type: documentation
+  - title: Microsoft Learn, MEMORY_PRIORITY_INFORMATION
+    url: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information
+    type: documentation
+  - title: Valgrind Lackey manual
+    url: https://valgrind.org/docs/manual/lk-manual.html
+    type: documentation
+---
+
+The Windows memory manager records the state of every physical page in the page frame number (PFN) database, and it selects pages for replacement by combining per-process working set trimming with global standby and modified lists.
+
+A process's working set is the set of its pages that are resident and mapped by valid page table entries. A page trimmed from a working set waits on one of these lists with its contents intact, so a later reference maps it back without disk I/O.
+
+## Page states in the PFN database
+
+Each physical page has a PFN entry recording one of these states ([Windows Internals](https://www.oreilly.com/library/view/windows-internals-sixth/9780735677265/ch03s13.html)):
+
+- **Active** (also called valid): the page is in a working set or in use by the kernel, and a valid page table entry (PTE) usually points to it.
+- **Transition**: I/O on the page is in progress.
+- **Standby**: the page was removed from a working set, or read ahead, and is unmodified since it was last written to disk. Its old PTE is invalid but still points to it, so the page can be returned to its process without disk I/O, or reused without a write.
+- **Modified**: like standby, but the page was written while in use, so the frame can't be reused until the modified page writer writes it to disk.
+- **Modified no-write**: like modified, but not written until allowed. NTFS uses this for metadata pages, so the log records covering a change reach disk first.
+- **Free**: the page is unused but holds stale data, possibly another process's, so it is zeroed before a user process maps it unless a file read will overwrite it.
+- **Zeroed**: the page is unused and filled with zeros, usually by the zero page thread, which runs at priority 0 and is woken once the free list holds 8 or more pages ([Solomon and Russinovich, slide set 5.4](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf)). Demand-zero faults, the first touches of new memory, take pages from this list.
+- **Rom**: the page is read-only memory.
+- **Bad**: the page produced hardware errors and is never used.
+
+## Working sets and faults
+
+Every process starts with a working set minimum of 50 pages and a maximum of 345 pages. Both are soft limits: when memory is plentiful a working set may grow past its maximum, and when memory is needed it may be trimmed below its minimum. A process can make either limit hard with [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex) (for the maximum, the flag `QUOTA_LIMITS_HARDWS_MAX_ENABLE`). A PDC10 talk went further: by default Windows ignores the maximum and uses the minimum only for commit and locking ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)).
+
+The balance set manager, a kernel thread, wakes once a second and trims working sets when memory is short or paging is heavy. It ages pages and trims the least recently accessed first ([slide set 5.4](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf)). A process's memory priority, from 1 (very low) to 5 (normal, the default), is a hint to this trimming: other factors being equal, lower-priority pages are trimmed first ([`MEMORY_PRIORITY_INFORMATION`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information)).
+
+Microsoft divides page faults into two kinds ([Working Set](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)). A **hard fault** reads the page from its backing store, the paging file or a mapped file. A **soft fault** needs no read: the page is in another process's working set, is in transition (on the standby or modified list, or prefetched), or is being touched for the first time (a demand-zero fault). Linux's minor and major faults are the same split ([[systems/operating-systems/memory/page-faults|page faults]]).
+
+## Replacement
+
+Windows combines local and global page replacement, which the course slides summarize as "LRU on top of FIFO". Clean trimmed pages go to the standby list and dirty ones to the modified list, both FIFO; a process that references one of its trimmed pages recovers it through a soft fault. The working sets provide local, approximately LRU replacement, and the lists give trimmed pages a global second chance.
+
+A frame for a new page comes from the zeroed list, then the free list, and only when both are empty from the standby list ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)). Reusing a standby page invalidates its old PTE, so the previous owner's next reference to it is a hard fault. The modified page writer writes modified pages out, moving them to standby, when the modified list passes a size threshold or free pages run short.
+
+| From | To | When |
+| --- | --- | --- |
+| Active | Standby | trimmed while clean |
+| Active | Modified | trimmed while dirty |
+| Active | Free | memory released or process exits |
+| Standby | Active | soft fault, or repurposed for another page |
+| Modified | Active | soft fault |
+| Modified | Standby | written to disk |
+| Free | Zeroed | zero page thread |
+| Free | Active | page read from disk |
+| Zeroed | Active | demand-zero fault |
+
+The figure replays page reference traces of gcc's compiler proper (`cc1`) and bzip2, recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html), through a model of these lists. The programs touch 3,640 and 503 distinct 4 KiB pages.
+
+<WinPageLists />
+
+With 8 MiB of simulated memory and no hard maximum, gcc takes 215 soft and 476 hard faults besides its 3,640 first touches; at 4 MiB it takes 5,509 hard faults, and at 16 MiB neither program takes a soft or hard fault. At small sizes most trimmed pages return through hard faults, because the standby list turns over before the next reference. A hard maximum of 512 pages per program at 8 MiB gives gcc 19,833 soft faults, cycling pages through the lists while frames sit unused, and 446 hard faults.
+
+## The idle user problem
+
+Before Windows Vista, the single standby list was ordered only by when each page was trimmed ([Russinovich 2007](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10))). While the user is away, their applications' pages are trimmed to standby, and a memory-intensive background job such as an antivirus scan repurposes those frames; when the user returns, each of those pages takes a hard fault. Russinovich calls this "after lunch syndrome".
+
+Windows Vista gave every page a priority from 0 to 7 (5 by default, lower for speculative reads) and split the standby list into eight lists, one per priority, repurposing the lowest priority first. When memory becomes free, as when the job exits, the SuperFetch service asks the memory manager to read recently evicted pages back into standby, a few pages per second at very low I/O priority.
+
+<WinPageLists preset="lunch" />
+
+In 16 MiB of simulated memory, gcc runs, sits idle while xz compresses 32 KiB of text, then runs again. With one standby list, gcc's second run takes 2,718 hard faults. With the job's pages at priority 1 and eight standby lists, gcc's second run takes 442 hard faults and the job 4,940 instead of 24, its own pages now being trimmed and repurposed first. Most of that protection comes from the model's priority-first trimming: with the job at priority 1 and one standby list (not a figure setting), gcc's second run takes 488. SuperFetch, prefetching at once here, reads all 2,718 repurposed pages back, and gcc's second run takes 3,071 soft faults and no hard faults.
+
+> [!note]- What the simulation models and leaves out
+> Each simulated pass replays 1,000,000 memory accesses (four Lackey epochs) of every running program, then runs the working set manager, the modified page writer and the zero page thread once, standing in for the one-second cycle of the balance set manager. A page enters the working set when first touched; code pages (those first touched by an instruction fetch) come from the free list as image reads, other pages from the zeroed list as demand-zero pages, which count as dirty until the modified page writer has written them once. When zeroed, free and standby pages together fall below 4% of memory, the working set manager trims pages untouched in the last pass until they reach 8%, taking lower memory priority first and then the oldest. The modified page writer runs when the modified list exceeds 8% of memory or available pages stay below 4%. A page's memory priority is its process's.
+>
+> The model has no shared pages, no mapped-file cache, no paging-file clustering or prefetch of neighbouring pages, no minimum working sets, and no costs in time; fault counts are its only output. Windows' thresholds scale with installed memory and are not documented; the 4% and 8% values are this model's. Ordering trim candidates by priority before age is a stronger reading of Microsoft's "other factors being equal". The traces come from Linux binaries under Valgrind, whose memory layout differs somewhat from a native run.
+
+## An exam question from 2013
+
+From the course slides: a program on an otherwise idle system allocates an array that fits in memory and times writing every element once at each stride `i`:
+
+```c
+for (i = 1; i < Size/2; i = (i*StrideTimes)+StridePlus) {
+    printf("%8lu", i);
+    StartTime = clock();
+    for (j = 0; j < i; j++) {
+        for (k = j; k < Size; k += i) {
+            Array[k] = k;
+        }
+    }
+    EndTime = clock();
+    printf(", %8.3f\n", ((double)(EndTime - StartTime)/CLOCKS_PER_SEC));
+}
+```
+
+On a 4 GB Linux machine with a 1024 MB array and the stride doubling, a pass took 1.92 s at stride 1 and 1.56 s at stride 2, rose to about 22 s at strides $2^{14}$ and $2^{15}$, then fell to 1.17 s at $2^{26}$. The questions ask why the time rises and then falls, and why stride 1 is slower than stride 2 on Linux but not on Windows. The lecture gave no solution; the slides hint at zero pages, the TLB and caches.
+
+The last stride, $2^{26}$, is below `Size/2` only if the array has $2^{28}$ elements of 4 bytes, so a 64-byte cache line holds 16 elements and a 4 KiB page holds 1024. Stride 1 is the first pass over new memory, so each page takes a demand-zero fault inside the timed loop. Linux zeroes the frame in the fault handler; Windows takes it from the zeroed list, filled ahead of time on an idle system. From stride 16, each write in a pass touches a different cache line, evicted before the pass for the next offset returns to it. At large strides, a pass writes only $\text{Size}/i$ elements, and the next pass writes their neighbors on the same lines, so once those lines stay cached, nearly every write hits.
+
+Three runs of the loop on a 1 GiB array here gave these medians:
+
+| Stride | 4 KiB pages (s) | 2 MiB pages (s) |
+| ---: | ---: | ---: |
+| 1 | 0.42 | 0.33 |
+| 2 | 0.28 | 0.28 |
+| $2^{6}$ | 5.49 | 5.70 |
+| $2^{12}$ | 7.41 | 8.10 |
+| $2^{15}$ | 4.68 | 14.04 |
+| $2^{20}$ | 2.02 | 2.76 |
+| $2^{26}$ | 0.12 | 0.15 |
+
+The stride-1 pass took 262,146 minor faults. With every page written once before timing, it took 0.15 s, faster than stride 2 as on Windows, so each demand-zero fault cost about 1.0 µs. With 4 KiB pages the time peaked at stride $2^{12}$. With 2 MiB pages the array spans 512 pages instead of 262,144, yet the peak moved to $2^{15}$, the 2013 machine's, and nearly doubled, so TLB misses do not account for it here. A likely cause, not checked with hardware counters, is cache set conflicts: a 2 MiB page is physically contiguous, so a power-of-two stride of 128 KiB sends every write of a pass to the same few cache sets, while 4 KiB pages scatter them.
+
+> [!note]- How this was measured
+> - **Machine**: a shared cloud virtual machine, 4 vCPUs of an Intel Xeon (Granite Rapids) at 2.30 GHz, 15 GiB of RAM, no swap, Linux 6.18.44, transparent huge pages set to `madvise`. gcc 13.3.0, Valgrind 3.22.0, bzip2 1.0.8, xz 5.4.5.
+> - **Traces**: [`lackey_epochs.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/lackey_epochs.c) reads `valgrind --tool=lackey --trace-mem=yes` output and prints, for every 250,000 accesses (instruction fetches, loads, stores and modifies), the distinct 4 KiB pages touched, whether each was written and whether an instruction fetch touched it. Programs: gcc's `cc1 -O1` compiling Lua 5.4's `lzio.c` after preprocessing (112.8 million accesses), `bzip2 -9` on the first 128 KiB of Lua 5.4's C sources and headers (62.2 million), and `xz -6` on the first 32 KiB (56.1 million). The sources come from the [lupa 2.8 package on PyPI](https://pypi.org/project/lupa/2.8/). [`pack_traces.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/pack_traces.py) merges four epochs per pass and packs them for the figure; [`traces_summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/traces_summary.json) gives the counts.
+> - **Simulator check**: [`refsim.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/refsim.py) is a second implementation of the model in Python; [`make_fixture.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/make_fixture.py) runs it on 18 settings, and the figure's test requires identical fault counts and list sizes after every pass. The counts quoted above are in [`figure_numbers.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/figure_numbers.json).
+> - **Stride timings**: [`stride.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride.c), built with `gcc -O2`, runs the exam's loop on $2^{28}$ 4-byte integers (1 GiB) in three modes: fresh memory with `MADV_NOHUGEPAGE`, the same with every page written once before timing, and a 2 MiB-aligned region with `MADV_HUGEPAGE` (`AnonHugePages` read 1 GiB in every huge run and 0 otherwise, [`stride_anonhugepages.txt`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_anonhugepages.txt)). Each mode ran three times, each run in a fresh process pinned to two otherwise idle cores; other jobs shared the memory system. Raw results: [`stride_results.jsonl`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_results.jsonl); medians and ranges: [`stride_summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_summary.json).
+> - **Reproduction**: [`capture.sh`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/capture.sh) downloads the inputs and regenerates every file.
+
+## Related notes
+
+- [[systems/operating-systems/memory/paging|paging]]
+- [[systems/operating-systems/memory/page-faults|page faults]], for replacement policies compared on similar traces
+- [[systems/operating-systems/memory/tlb|translation lookaside buffers]]
+- [[systems/operating-systems/memory/windows-rtz|Windows RtlZeroMemory]]
+- [[systems/research/design-principles/locality-principle|The Locality Principle]]
