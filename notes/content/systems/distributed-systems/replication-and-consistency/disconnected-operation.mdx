@@ -1,0 +1,158 @@
+---
+title: Disconnected Operation
+aliases:
+  - distributed-systems/disconnected-operation
+  - systems/distributed-systems/disconnected-operation
+category: Distributed Systems
+tags:
+  - disconnected-operation
+  - distributed-systems
+  - conflict-resolution
+  - eventual-consistency
+  - coda
+  - file-systems
+  - operation-logs
+date: 2024-12-08
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: How systems accept writes while disconnected and reconcile divergent copies afterwards, with Coda's hoarding, client modify log, log optimizations and reintegration in detail (the optimizations measured on recorded vim, make, Git and pip workloads), and Git, operational transformation and local-first applications as further examples.
+sources:
+  - title: Kistler and Satyanarayanan (1992), Disconnected Operation in the Coda File System, ACM TOCS 10(1)
+    url: https://doi.org/10.1145/146941.146942
+    type: paper
+  - title: Mummert, Ebling, Satyanarayanan (1995), Exploiting Weak Connectivity for Mobile File Access, SOSP
+    url: https://doi.org/10.1145/224056.224068
+    type: paper
+  - title: Coda source, coda-src/venus/vol_cml.cc (client modify log)
+    url: https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_cml.cc
+    type: code
+  - title: Coda File System project page (CMU)
+    url: https://coda.cs.cmu.edu/
+    type: docs
+  - title: Git source, environment.c (v2.43.0), default loose-object creation mode
+    url: https://github.com/git/git/blob/v2.43.0/environment.c#L71-L74
+    type: code
+  - title: "Google Drive Blog (2010), What's different about the new Google Docs: Conflict resolution"
+    url: https://drive.googleblog.com/2010/09/whats-different-about-new-google-docs_22.html
+    type: blog
+  - title: git-merge-base documentation
+    url: https://git-scm.com/docs/git-merge-base
+    type: docs
+  - title: Kleppmann, Wiggins, van Hardenberg, McGranaghan (2019), Local-first software, Onward!
+    url: https://www.inkandswitch.com/essay/local-first/
+    type: paper
+---
+
+**Disconnected operation** is the continued reading and writing of data by a client that cannot communicate with the rest of the system. The client writes to a local copy and synchronizes with the rest of the system when connectivity returns. Since two clients can modify the same data while apart, writes can conflict, and conflicts are resolved either automatically or by a human.
+
+A system that accepts writes on both sides of a partition gives up [[systems/distributed-systems/replication-and-consistency/consistency|strong consistency]] for availability, and replicas converge only after they exchange updates. Each such system decides which data is local before a disconnection, how writes are recorded during it, and how divergent copies are reconciled afterwards: first detecting that two writes conflict, then resolving the conflict.
+
+Systems follow one of two communication models. In Coda and SVN, clients communicate only with a central service: a disconnected Coda client logs its updates and replays them on reconnection, and an SVN working copy holds edits offline but needs the server to commit. In Git, clients also communicate with each other; each copy holds the full history, and changes are merged on every exchange between peers.
+
+## Coda
+
+[Coda](https://coda.cs.cmu.edu/) is a distributed file system from CMU, descended from AFS, that caches whole files on clients. Its cache manager, Venus, moves between three states described in [Kistler and Satyanarayanan (1992)](https://doi.org/10.1145/146941.146942).
+
+- **Hoarding** (connected). Venus caches files ahead of a disconnection. A per-workstation hoard database lists pathnames the user cares about, with priorities, and a hoard walk every 10 minutes refills the cache accordingly. A cache miss while disconnected returns an error by default, so what was hoarded bounds what can be used.
+- **Emulation** (disconnected). Venus serves reads from the cache and appends each update to a per-volume replay log, which the source code calls the client modify log (CML). A record holds the system call's arguments and the version state of every object it names. File contents are not logged: when a file opened for writing is closed, Venus logs one *store* record that points to the cached copy. The log is kept in recoverable virtual memory, so it survives a client crash.
+- **Reintegration** (reconnected). Venus sends the log to the servers one volume at a time, and each server replays it in a single transaction that aborts on any error. Replay locks every object the log names, validates and executes each record, fetches the contents of each stored file from the client (back-fetching), and commits.
+
+```mermaid
+sequenceDiagram
+    participant C as Venus (client)
+    participant S as Server
+
+    Note over C,S: Hoarding: cache the files<br/>listed in the hoard database
+    Note over C,S: Network partition
+    C->>C: Emulation: serve from cache, append to log
+    Note over C,S: Reconnection
+    C->>S: Reintegration: send the log for a volume
+    alt No record conflicts
+        S-->>C: Log replayed in one transaction
+    else A record conflicts
+        S-->>C: Transaction aborts,<br/>log saved for manual repair
+    end
+```
+
+### Log optimizations
+
+Many updates made while disconnected are superseded before reconnection, and Venus cancels the records they make redundant. The 1992 paper implements one rule, a new store record for a file replacing the previous one, and describes as work in progress the general rule that an operation overwriting earlier ones (an unlink after a store) or undoing them (an rmdir after its mkdir) cancels their records. Current Venus implements both in [`vol_cml.cc`](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_cml.cc).
+
+- **Overwrite cancellation.** A store cancels earlier store and utimes records for the same file, except stores followed by a chown. A utimes, chown or chmod cancels earlier records that set the same attribute; a chmod does not cancel past a store. Removing an object's last link cancels its store and attribute records.
+- **Identity cancellation.** If the object removed was created during the disconnection, its create, renames and links are cancelled too, and the remove is never logged, so nothing about the object reaches the server. An rmdir of a directory created during the disconnection does the same, provided no remaining record names an entry inside it.
+
+The figure replays two saves of a C file in vim, recorded with `strace`.
+
+<CodaCml preset="vim" />
+
+A cancelled record is also never validated, so a temporary name that another client used in the meantime cannot cause a conflict.
+
+### Measured on recorded workloads
+
+I recorded four workloads with `strace`, mapped each system call that changes the directory tree to the operation Venus would log, and replayed them through a port of `vol_cml.cc`. The workloads were 18 saves of two Lua source files in vim; a build of Lua with make followed by two rebuilds after touching four sources; five edit-and-commit cycles in a Git clone of Lua; and creating a Python virtual environment and installing `requests` into it with pip.
+
+| Workload | Records, unoptimized | Records, optimized | Removed |
+| --- | ---: | ---: | ---: |
+| vim, 18 saves | 218 | 4 | 98.2% |
+| make, build and 2 rebuilds | 137 | 78 | 43.1% |
+| Git, 5 commits | 238 | 116 | 51.3% |
+| pip, install requests | 2,911 | 2,893 | 0.6% |
+
+Each workload ran three times, with identical counts except for Git (237 to 238 records unoptimized, 115 to 116 optimized).
+
+- **vim.** Each save creates and deletes a probe file named `4913` and a backup such as `lapi.c~`, then rewrites the file in place. Only the last store and chmod of each file survive.
+- **make.** A rebuild truncates or deletes the outputs of the previous build, so their earlier records cancel. The 78 left (36 creates, 41 stores, a chmod) describe the final outputs.
+- **Git.** By [default](https://github.com/git/git/blob/v2.43.0/environment.c#L71-L74), Git writes each loose object to a temporary file, hard-links it under its final name and unlinks the temporary name. At that unlink the object has two links, so identity cancellation does not apply, and the 15 objects leave a create, store, link and remove each: 60 of the 116 records.
+- **pip.** The install creates about 1,100 files and deletes almost none, so no rule applies.
+
+The rules shorten the logs of workloads that rewrite or discard their own output and barely change those of workloads that only add files. On five week-long workstation traces cut into 45-minute segments, [Mummert, Ebling and Satyanarayanan (1995)](https://doi.org/10.1145/224056.224068) found that optimizations removed 45% of the log on average across 81 segments with logs of at least 1 MB, and less than 20% in about a third of them. Their weakly connected clients reintegrate in the background (trickle reintegration) and ship only records older than an aging window, 600 seconds by default, so that younger records can still be cancelled.
+
+### Conflicts and repair
+
+Every replica carries a *storeid* identifying its last update, and validation compares the version state in each record with the server's replica. For a store to a file, a mismatch means another client changed the file meanwhile, and the whole reintegration aborts. Directory operations are checked by their meaning instead: a conflict is declared only if a newly created name collides with an existing one, an object updated on one side was removed on the other, or both sides changed the directory's attributes.
+
+<CodaCml preset="conflict" />
+
+A failed reintegration merges nothing. Venus writes the log to a local replay file (a superset of the tar format) and purges the affected cache entries, and the user replays the file selectively or in full with a repair tool. Manual repair suffices only if conflicts are rare. In AFS traces over 99% of modifications were by the same user as the previous one, and two different users modified the same object less than a day apart at most 0.75% of the time. In nearly a year of optimistic server replication in Coda, the authors saw virtually no conflicts from different users updating an object in different network partitions.
+
+## Source code control
+
+In source control, disconnected operation is the normal mode, and the recorded history makes a late merge tractable. Git finds the [merge base](https://git-scm.com/docs/git-merge-base), the best common ancestor of the two commits, and performs a three-way merge against it. If a line read `x = 1` in the base and one branch changed it to `x = 2`, the merge keeps `x = 2`, which the two versions alone could not decide. If both branches changed the line, Git stops and marks the conflict for manual resolution.
+
+## Building apps around local storage
+
+In the [local-first](https://www.inkandswitch.com/essay/local-first/) application model, the application reads and writes a local storage engine (SQLite, LevelDB) and synchronizes with a server or with peers when online, which makes conflict resolution part of the application's design.
+
+### Conflict resolution
+
+> [!info]- Version vectors
+> Detecting a conflict means telling a superseding update from a concurrent one. A **version vector** has one counter per replica, incremented when that replica updates the object. Version $(2, 1)$ dominates $(1, 1)$ because every entry is at least as large, so it can replace it. Versions $(2, 1)$ and $(1, 2)$ are concurrent, since each replica made an update the other has not seen, and they must be merged. The comparison is the same as for [[systems/distributed-systems/foundations/clocks|vector clocks]].
+
+Concurrent versions are resolved in one of four ways.
+
+- **One side wins.** Client wins, server wins and last write wins keep one version and silently discard the other; last write wins orders writes by timestamp, so it depends on [[systems/distributed-systems/foundations/clocks|clocks]] that may disagree.
+- **Merge with history.** A three-way merge, as in Git, combines changes to different parts of the data and reports the rest as conflicts.
+- **Merge by operations.** Operational transformation (OT) rewrites an operation generated against an older version against the operations applied since. In an [example from Google Docs](https://drive.googleblog.com/2010/09/whats-different-about-new-google-docs_22.html), one editor deletes characters 9 to 11 of `EASY AS 123` while another inserts `IT` at the start, so the deletion must shift right by two characters. [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]] are data types whose concurrent updates commute, so replicas that have received the same updates reach the same state without a server ordering them.
+- **Manual resolution.** Both versions are kept for the user to choose between, as in Coda after a failed reintegration or Git for a conflicting hunk.
+
+> [!note]- How this was measured
+> Code and data: [disconnected-operation-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments). Machine: a 4-vCPU Intel Xeon (Granite Rapids) VM at 2.3 GHz with 15 GB of memory, Linux 6.18.44, strace 6.8, vim 9.1, gcc 13.3.0, GNU Make 4.3, Git 2.43.0, Python 3.13.18 with pip 26.2.2. The counts do not depend on timing.
+>
+> - **Recording** (`./run_all.sh OUT`, which calls `workloads.sh`): each workload runs in a fresh directory standing in for one Coda volume, under `strace -f -y` restricted to the calls that open, close, duplicate, create, remove, rename, link or change the attributes of files, plus `clone` and `execve` to follow descriptor tables. The Lua tree is commit `750892d` of [lua/lua](https://github.com/lua/lua). `typist.py` drives vim through a pseudo-terminal at 20 characters per second and pauses 6 s after each save.
+> - **Mapping** (`strace2ops.py`): stores follow Venus's `fsobj::Close`, on the last writer's close of a file opened for writing unless the file was deleted; `O_TRUNC`, `truncate` and `ftruncate` log a store, as Venus's setattr path does. A rename into or out of the volume becomes a create and store, or a removal, since Coda returns `EXDEV` across volumes. Coda allows hard links only within one directory, which holds for every link in the traces. After each run the model's namespace is compared with a snapshot of the directory; all twelve matched exactly.
+> - **Log** (`cml.py`): a port of `LogStore`, `LogUtimes`, `LogChown`, `LogChmod`, `LogRemove`, `LogRmdir`, `LogRename` and `cmlent::cancel`, without the records frozen during an ongoing reintegration. `summarize.py` writes `results.json`; `ops/` holds the converted operations of run 1 of each workload.
+> - **Figure**: its model is a separate TypeScript implementation. Its [tests](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/test/coda-cml.test.mjs) check it against `cml.py` on 150 random sessions (`fixtures.py`) and on the four recorded workloads, and check that the vim preset is operations 15 to 17 and 19 to 29 of the edit trace.
+
+> [!note]- Potentially interesting ideas
+> - The recordings carry no timestamps yet; recorded with `strace -tt`, they could be replayed with Mummert et al.'s aging window to see how much of each workload's cancellation survives trickle reintegration. The vim and make sessions here last minutes, shorter than the default 600-second window, so longer recordings would be needed.
+> - Git's hard-link-then-unlink object creation defeats identity cancellation. Git's `core.createObject=rename` setting replaces the link and remove with one rename, which Venus would still log, so how much shorter the log would be is unmeasured.
+
+## Related notes
+
+- [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]
+- [[systems/distributed-systems/foundations/clocks|clocks]]
+- [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]]
+- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]]
