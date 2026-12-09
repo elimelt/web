@@ -11,13 +11,15 @@ tags:
   - embeddings
   - ann
   - candidate generation
+  - sampled softmax
+  - popularity bias
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Two-tower retrieval as the first stage of large recommenders, the dot-product architecture and its training with sampled or in-batch softmax and the logQ correction, the choice of negatives, and the feature interactions it cannot express in return for approximate nearest-neighbor serving.
+description: Two-tower retrieval as the first stage of large recommenders, the dot-product architecture, training with full, sampled or in-batch softmax, the logQ correction for in-batch sampling bias measured on goodbooks-10k, the choice of negatives, and the feature interactions the factorization cannot express in return for approximate nearest-neighbor serving.
 sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
@@ -34,46 +36,43 @@ sources:
   - title: Malkov and Yashunin (2020), Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs
     url: https://doi.org/10.1109/TPAMI.2018.2889473
     type: paper
+  - title: TensorFlow, _compute_sampled_logits in nn_impl.py
+    url: https://github.com/tensorflow/tensorflow/blob/master/tensorflow/python/ops/nn_impl.py
+    type: code
+  - title: Zajac, goodbooks-10k dataset
+    url: https://github.com/zygmuntz/goodbooks-10k
+    type: dataset
 ---
 
-Two-tower retrieval is a candidate-generation architecture with two encoders. One tower maps the user or query to an embedding, the other maps each item to an embedding in the same space, and the retrieval score is a similarity between the two embeddings, typically their dot product.
+Two-tower retrieval is a candidate-generation architecture with two encoders. One tower maps the user or query to an embedding $f(u)$, the other maps each item to an embedding $g(i)$ in the same space, and the retrieval score is a similarity between the two, typically the dot product $s(u,i) = f(u)^\top g(i)$.
 
 The score depends on the user and the item only through embeddings computed separately, so it cannot represent interactions between user features and item features. In return, the item embeddings can be computed offline and indexed for approximate nearest-neighbor (ANN) search, and the cost of serving a request grows sublinearly with the size of the catalog. YouTube's candidate generator ([Covington et al. 2016](https://research.google.com/pubs/archive/45530.pdf)) is one deployed instance. When each tower is only an embedding lookup by ID, the model is matrix factorization.
 
 ## The Basic Form
 
-Let $f(u)$ be the user embedding and $g(i)$ the item embedding, both in $\mathbb{R}^d$. Retrieval uses
-
-$$
-s(u,i) = f(u)^\top g(i)
-$$
-
-or cosine similarity, which is the dot product of the normalized vectors. Both towers are learned jointly from historical interactions. At serving time the item embeddings are precomputed and indexed, and each request requires three steps:
+Cosine similarity is a common alternative to the raw dot product. At serving time the item embeddings are precomputed and indexed, and each request requires three steps:
 
 1. evaluate the user tower once to get $f(u)$
 2. query the ANN index with $f(u)$
 3. return the top $k$ items
 
-For a catalog of $10^7$ items and $d = 64$, an exhaustive scan costs $6.4 \times 10^8$ multiply-adds per request. A graph index such as HNSW ([Malkov and Yashunin 2020](https://doi.org/10.1109/TPAMI.2018.2889473)) visits a small subset of the items, with query cost growing roughly logarithmically in catalog size, at the price of sometimes missing items of the exact top $k$.
+For a catalog of $10^7$ items and $d = 64$, an exhaustive scan costs $6.4 \times 10^8$ multiply-adds per request. A graph index such as HNSW ([Malkov and Yashunin 2020](https://doi.org/10.1109/TPAMI.2018.2889473)) visits a small subset of the items, with query cost growing roughly logarithmically in catalog size, at the price of sometimes missing items of the exact top $k$. An inverted-file index trades recall for scanned vectors in the same way ([[ml/recommender-systems/retrieval-and-ranking#approximate-retrieval-with-an-inverted-file|measured in Retrieval and Ranking]]).
 
 ```mermaid
 flowchart TD
-    subgraph UT["User tower (online)"]
-        UF["User features<br/>history, queries, context"] --> UE["Encoder f"]
-        UE --> UV["User embedding f(u)"]
+    subgraph UT["User tower, online"]
+        UF["User features"] --> UE["Encoder f"]
+        UE --> UV["f(u)"]
     end
 
-    subgraph IT["Item tower (offline)"]
-        IF["Item features<br/>ID, metadata, content"] --> IE["Encoder g"]
-        IE --> IV["Item embeddings g(i)"]
+    subgraph IT["Item tower, offline"]
+        IF["Item features"] --> IE["Encoder g"]
+        IE --> IV["g(i) for every item"]
     end
 
-    IV -->|precompute and index| ANN["ANN index"]
-    UV -->|"dot product f(u)·g(i)"| ANN
+    IV -->|index| ANN["ANN index"]
+    UV -->|query| ANN
     ANN --> K["Top-k candidates"]
-
-    style UT fill:#e3f2fd,stroke:#1565c0
-    style IT fill:#e8f5e9,stroke:#2e7d32
 ```
 
 If the item tower read user features, or the user tower read item features, the item embeddings could no longer be computed ahead of the request, and each request would need one model evaluation per candidate, as a ranker does.
@@ -86,34 +85,53 @@ $$
 \mathcal{L}(u, i^+) = -\log \frac{e^{s(u,i^+)}}{\sum_{j \in \{i^+\} \cup N} e^{s(u,j)}}
 $$
 
-The model learns an embedding space in which items a user interacts with lie near that user's vector. The objective has two common readings.
+With $N$ the whole catalog this is the full softmax, and $e^{s(u,i)}$ normalized over the catalog models $P(i \mid u)$. Covington et al. pose candidate generation this way, as extreme multiclass classification over millions of videos. At that scale they sample several thousand negatives instead, correct for the sampling with importance weighting, and report a speedup of more than 100 times over the full softmax. DSSM ([Huang et al. 2013](https://dl.acm.org/doi/10.1145/2505515.2505665)) trains each clicked document against four randomly selected unclicked ones, the same loss with $|N| = 4$.
 
-**Softmax view.** Covington et al. pose candidate generation as extreme multiclass classification over millions of videos: predict the next watch. They sample several thousand negatives and correct for the sampling with importance weighting, reporting a speedup of more than 100 times over the full softmax.
+**In-batch negatives.** The other positives in a mini-batch of $B$ examples give each example $B-1$ negatives whose embeddings are already computed, so no separate sampler or item lookups are needed. Batch items, however, are drawn in proportion to their frequency $p_j$ in the training data. The sampled denominator then estimates a sum over the catalog weighted by $p_j$, so with many negatives the loss fits $P(j \mid u) \propto p_j\, e^{s(u,j)}$, and the learned score approaches $\log P(j \mid u) - \log p_j$ plus a per-user constant. Ranking by that score divides the conditional probability by popularity, which pushes popular items down.
 
-**Contrastive view.** DSSM ([Huang et al. 2013](https://dl.acm.org/doi/10.1145/2505515.2505665)) scores a query against documents by cosine similarity and trains on each clicked document against four randomly selected unclicked ones. This is the same loss with $|N| = 4$.
+[Yi et al. (2019)](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) correct every logit in the batch during training:
 
-**In-batch negatives.** The other positives in the same mini-batch give each example $B-1$ negatives whose embeddings are already computed. Batch items are drawn in proportion to their frequency in the logs, so popular items appear as negatives far more often than under uniform sampling and are pushed down too hard. [Yi et al. (2019)](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) correct this by subtracting the log of each item's sampling probability $p_j$ from its logit, $s^c(u,j) = s(u,j) - \log p_j$, with $p_j$ estimated from the stream of training data.
+$$
+s^c(u,j) = s(u,j) - \log p_j
+$$
 
-## Feature Design
+The learned $s$ then estimates $\log P(j \mid u)$ again, and serving uses $s$ without the correction. This logQ correction is the same one TensorFlow's sampled softmax applies by default, where it subtracts the log of each class's expected count under the sampler ([`_compute_sampled_logits`](https://github.com/tensorflow/tensorflow/blob/master/tensorflow/python/ops/nn_impl.py)). Because item frequencies drift during production training, Yi et al. estimate $p_j$ from the stream: for each item they keep the step at which it was last seen and an exponential moving average, with rate $\alpha$, of the gap between sightings, and take $p_j$ as the inverse of that gap. Their models also normalize the embeddings and scale scores by a temperature, with batches of 1,024 and 8,192.
 
-The user tower typically reads recent interactions, search queries, locale, and device and time context. The item tower reads the item ID, metadata, text, image or audio features, and creator or taxonomy information; content features let it embed a new item that has no interactions yet.
+### Measured on goodbooks-10k
 
-Features that depend jointly on the user and the item, such as whether the user has watched this creator before, cannot enter either tower and belong in the ranking stage.
+I trained an ID-embedding two-tower model ($d = 32$) on [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k) ratings from 6,000 users, with the full softmax over all 10,000 books, and with in-batch softmax at $B$ = 64, 256 and 1,024, each with and without the correction, three seeds per configuration. Each user's last positive (rating of 4 or 5) is held out, and recall@$K$ is the share of the 5,997 evaluation users whose held-out book ranks in the top $K$ among all books they had not rated. Popularity buckets split the training positives into thirds: the 312 most popular books (head), the next 1,513 (torso) and the other 8,175 (tail).
 
-## What It Gives Up
+<TwoTowerLogq base="/ml/recommender-systems/two-tower-retrieval-experiments/" />
 
-All information about a user-item pair passes through two $d$-dimensional vectors and one inner product, so the score cannot express arbitrary feature crosses. Consequently:
+At $B$ = 256, mean over three seeds:
 
-- memorized exceptions that a cross feature would capture are difficult to represent
-- the scores are poorly calibrated as probabilities
-- business constraints are awkward to encode
-- exposure balancing and multi-objective tradeoffs are deferred to later stages
+| Loss | Recall@50 | Head | Tail |
+| --- | --- | --- | --- |
+| Full softmax | 14.7% | 31.4% | 7.0% |
+| In-batch | 8.4% | 0.6% | 12.9% |
+| In-batch + logQ | 15.2% | 31.9% | 7.0% |
+| In-batch + streaming logQ | 14.0% | 36.7% | 1.2% |
 
-A separate, more expressive model such as [[ml/recommender-systems/wide-and-deep|Wide and Deep]] does the final ranking.
+Without the correction, head books, 20% of the held-out books, receive 0.7% of the top-50 slots, against 42.9% under the full softmax, and tail books receive 88.6%. Overall recall@50 falls by 43% relative to the full softmax, while tail recall rises, as the division by $p_j$ predicts. With the exact log-frequency correction, in-batch training at every batch size matched or slightly exceeded the full softmax (recall@50 of 14.9% to 15.2% against 14.7%, with seed ranges 0.5 to 0.7 points wide). Batch size had little effect in either direction; uncorrected recall@50 was 8.5%, 8.4% and 8.6% at $B$ = 64, 256 and 1,024.
+
+The streaming estimator, run as specified with $\alpha = 0.01$ and every gap initialized to the catalog size, overcorrected the tail: it left tail books 2.3% of the top-50 slots. An underestimated $p_j$ raises an item's training logit by too much, and the model offsets that by lowering its score. The median tail book has 15 training positives, so it appears about once every 119 steps; after its 150 sightings in ten epochs the initial gap still carries weight $0.99^{150} \approx 0.22$, which leaves the estimate near 2,300 steps, roughly 19 times the true gap. The estimate forgets its initialization only after an item has been seen on the order of $1/\alpha$ times, and most items of a small, long-tailed catalog do not reach that within training.
+
+> [!note]- How this was measured
+> **Data.** `ratings.csv` from [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k) at commit `6dd165b`: 5,976,479 ratings, 53,424 users, 10,000 books; the README states that the file is sorted by time. A seeded random sample of 6,000 users (seed 12345) is kept. Ratings of 4 or 5 are positives; each user's last positive in file order is the test item, and 5,997 users have at least two positives. Training uses the remaining 457,476 positives. A user's other rated books, at any rating, are excluded from the ranking. Popularity buckets are cut on training-positive counts.
+>
+> **Model.** One 32-dimensional embedding per user and per book, initialized from $\mathcal{N}(0, 0.1^2)$, raw dot-product score, no normalization, temperature or regularization. Adam with lazy row updates (learning rate 0.005), 10 epochs. The full softmax uses batches of 512. In-batch runs mask accidental hits (the same book as another row's positive in the batch) and subtract $\log p_j$ from every column, the positive included. The exact correction uses each book's share of training positives. The streaming one implements Yi et al.'s Algorithm 2 with one array (no hashing), $\alpha = 0.01$, gaps initialized to 10,000. Ten epochs were chosen from validation traces (second-to-last positive held out, 1,500 users): recall@50 for in-batch $B$ = 1,024 with logQ rose from 8.3% after one epoch to 15.7% after four and stayed between 15.3% and 16.1% through twelve. Uncorrected at $B$ = 256 it peaked at 9.2% after one epoch and stayed between 7.1% and 8.1% from the fourth on, so early stopping does not close the gap.
+>
+> **Runs.** 24 runs (8 configurations × seeds 0, 1, 2), numpy 2.5.5 on Python 3.13, one BLAS thread per run, on a shared 4-vCPU Intel Xeon (Granite Rapids) VM at 2.3 GHz with 15 GB and Linux 6.18.44. Wall time on the contended machine was 13 to 101 s per in-batch run and 213 to 639 s per full-softmax run; times are not compared. The harness, per-run summaries, validation traces and the figure's data are in [two-tower-retrieval-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/two-tower-retrieval-experiments):
+>
+> ```sh
+> python twotower.py ratings.csv --mode full --batch 512 --epochs 10 --seed 0 --out res/full-s0.npz
+> bash run_all.sh ratings.csv res 10          # the whole grid
+> python export_figure.py res twotower-figure.json figure-check.json summary.json
+> ```
 
 ## Choosing Negatives
 
-Uniform random negatives teach the embeddings to separate a watched item from random catalog items, but not one plausible item from another. Harder negatives address this:
+Random or in-batch negatives teach the embeddings to separate an item the user engaged with from arbitrary catalog items, but not one plausible item from another. Harder negatives address this:
 
 - the highest-scoring other positives within the batch (online hard negative mining)
 - items ranked high by a previous model but not engaged with
@@ -125,9 +143,17 @@ Harder is not monotonically better. For Facebook Search, [Huang et al. (2020)](h
 > [!warning] Very hard negatives become false negatives
 > Items that are semantically close to the positive, or shown and skipped, are often items the user would have liked had they noticed them. Training against them as negatives pushes apart pairs that should stay close. Retrieval is also served against the whole catalog, so a model trained only on near misses sees negatives unlike those it meets at serving time.
 
+Skip-gram word embeddings make the same choice, drawing negatives from a smoothed unigram distribution ([[ml/nlp/word-embeddings|Word Embeddings]]).
+
+## What the Factorization Cannot Express
+
+The user tower typically reads recent interactions, queries and context; the item tower reads the item ID, metadata and content features, which let it embed a new item with no interactions yet. A feature that depends jointly on the user and the item, such as whether the user has watched this creator before, cannot enter either tower.
+
+All information about a pair passes through two $d$-dimensional vectors and one inner product, so the score cannot express arbitrary feature crosses. Memorized exceptions that a cross feature would capture, business constraints, exposure balancing and multi-objective tradeoffs are therefore left to later stages. A model such as [[ml/recommender-systems/wide-and-deep|Wide and Deep]] does the final ranking. When the catalog is small enough to score directly with a richer model, or every decision depends on inventory, auction dynamics or slate-level constraints, the accuracy lost to the decomposition may outweigh its reduction in serving cost.
+
 ## How It Fits the Pipeline
 
-Two-tower retrieval does not determine the final order of results, and its objective is recall: an effective retrieval stage returns most of the items the ranker would place highly while staying within the latency budget. The top $k$ depends only on the order of the scores, so calibration does not affect it. The relevant measures are candidate recall, diversity of candidate sources and coverage of the tail of the catalog ([[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]]).
+Two-tower retrieval does not determine the final order of results; its objective is recall, returning most of the items the ranker would place highly within the latency budget. The top $k$ depends only on the order of the scores, so calibration does not affect it, but the popularity mix of the candidates matters: the uncorrected in-batch model above supplies the ranker almost no head items. The relevant measures are candidate recall, recall by popularity segment, diversity of candidate sources and coverage of the tail of the catalog ([[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]]).
 
 ## Executable Experiment
 
@@ -135,9 +161,9 @@ The companion notebook turns MovieLens 100K ratings of at least 4 into implicit 
 
 [Run the MovieLens two-tower experiment](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb)
 
-## When Not to Use It
-
-A two-tower model is poorly suited to applications that require slate-level reasoning or precise feature interactions. If the catalog is small enough to score directly with a richer model, or if every decision depends on inventory, auction dynamics or complex constraints, the accuracy lost to the tower decomposition may outweigh its reduction in serving cost.
+> [!note]- Potentially interesting ideas
+> - The streaming estimator's tail overcorrection appears to come from its initialization. Starting every gap at the batch count implied by the first epoch's frequencies, or blending the streaming estimate with a count-based prior, might remove it; neither was tried.
+> - Embedding normalization with a temperature, which Yi et al. use, changes how strongly popular items can be pushed apart and was left out of the runs. Whether it narrows the gap between corrected and uncorrected in-batch training on this data is unknown.
 
 ## Related Notes
 
@@ -145,6 +171,7 @@ A two-tower model is poorly suited to applications that require slate-level reas
 - [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|Deep Neural Networks for YouTube Recommendations]]
 - [[ml/recommender-systems/ranking-objectives|Ranking Objectives]]
 - [[ml/recommender-systems/wide-and-deep|Wide and Deep]]
+- [[ml/recommender-systems/bias-and-marketplace-effects|Bias and Marketplace Effects]]
 - [[ml/nlp/reading/information-retrieval|Information Retrieval]] (bi-encoders, the same architecture for text search)
 
 ## Sources
@@ -154,3 +181,5 @@ A two-tower model is poorly suited to applications that require slate-level reas
 - [Yi et al. (2019), Sampling-Bias-Corrected Neural Modeling for Large Corpus Item Recommendations](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/)
 - [Huang et al. (2020), Embedding-based Retrieval in Facebook Search](https://arxiv.org/abs/2006.11632)
 - [Malkov and Yashunin (2020), Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs](https://doi.org/10.1109/TPAMI.2018.2889473)
+- [TensorFlow, `_compute_sampled_logits` in nn_impl.py](https://github.com/tensorflow/tensorflow/blob/master/tensorflow/python/ops/nn_impl.py)
+- [Zajac, goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k)

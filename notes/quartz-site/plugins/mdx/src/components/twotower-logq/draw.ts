@@ -6,8 +6,9 @@ import { esc, num } from "../../shared/format";
 import { BATCHES, BUCKETS, configStats, type ConfigStats, heldShare, type Loss, recallTop, type Settings, type TwoTowerData } from "./model";
 
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
-/** A percentage with one decimal below 10%, none above. */
-export const pct = (v: number) => `${num(v * 100, v < 0.0995 ? 1 : 0)}%`;
+/** A percentage with one decimal, as in the prose. */
+export const pct = (v: number) => `${num(v * 100, 1)}%`;
+const tickPct = (v: number) => `${num(v * 100, Number.isInteger(Math.round(v * 1000) / 10) ? 0 : 1)}%`;
 
 const LOSSES: { id: Loss; label: string }[] = [
   { id: "full", label: "Full softmax" },
@@ -69,14 +70,14 @@ export function recallChart(d: TwoTowerData, s: Settings, c: ConfigStats, ref: C
   for (const f of [0, 0.5, 1]) {
     const yy = y(top * f).toFixed(1);
     parts.push(`<line class="twtw-grid" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>`);
-    parts.push(`<text class="twtw-tick" x="${L - 6}" y="${(Number(yy) + 4).toFixed(1)}" text-anchor="end">${pct(top * f)}</text>`);
+    parts.push(`<text class="twtw-tick" x="${L - 6}" y="${(Number(yy) + 4).toFixed(1)}" text-anchor="end">${tickPct(top * f)}</text>`);
   }
   const names = [...BUCKETS, "All"];
   const books = [...d.bucketBooks, d.bucketBooks.reduce((a, v) => a + v, 0)];
   for (let j = 0; j < 4; j++) {
     const cx = L + slot * j + slot / 2;
-    const xs = cx - bw - 2;
-    const xr = cx + 2;
+    const xs = cx - bw - 5;
+    const xr = cx + 5;
     const m = c.recall.mean[j];
     parts.push(`<rect class="twtw-bar" x="${xs.toFixed(1)}" y="${y(m).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y0 - y(m)).toFixed(1)}"/>`);
     const rm = ref.recall.mean[j];
@@ -102,7 +103,7 @@ export function recallChart(d: TwoTowerData, s: Settings, c: ConfigStats, ref: C
 
 function shareRow(label: string, share: number[], cls = ""): string {
   const segs = share
-    .map((v, j) => `<span class="twtw-seg twtw-b${j}" style="width:${(v * 100).toFixed(2)}%">${v >= 0.1 ? pct(v) : ""}</span>`)
+    .map((v, j) => `<span class="twtw-seg twtw-b${j}" style="width:${(v * 100).toFixed(2)}%">${v >= 0.14 ? pct(v) : ""}</span>`)
     .join("");
   const aria = `${label}: ` + share.map((v, j) => `${BUCKETS[j].toLowerCase()} ${pct(v)}`).join(", ");
   return `<div class="twtw-srow${cls}"><span class="twtw-slabel">${esc(label)}</span><span class="twtw-sbar" role="img" aria-label="${esc(aria)}">${segs}</span></div>`;
