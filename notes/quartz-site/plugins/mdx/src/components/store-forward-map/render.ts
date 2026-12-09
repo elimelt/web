@@ -53,8 +53,8 @@ interface Geo {
   H: number;
   M: { left: number; right: number; top: number; bottom: number };
 }
-const WIDE: Geo = { W: 640, H: 236, M: { left: 40, right: 10, top: 30, bottom: 40 } };
-const NARROW: Geo = { W: 400, H: 280, M: { left: 34, right: 8, top: 30, bottom: 44 } };
+const WIDE: Geo = { W: 640, H: 236, M: { left: 52, right: 10, top: 30, bottom: 40 } };
+const NARROW: Geo = { W: 400, H: 280, M: { left: 48, right: 8, top: 30, bottom: 44 } };
 export const YMAX = 30;
 
 function band(g: Geo, n: number, i: number): { x: number; w: number } {
@@ -132,7 +132,9 @@ export function chartSvg(st: State, narrow = false): string {
   out.push(`<line class="stfwd-axis" x1="${M.left}" x2="${W - M.right}" y1="${H - M.bottom}" y2="${H - M.bottom}"/>`);
   out.push(`<text class="stfwd-axtitle" x="${M.left + (W - M.left - M.right) / 2}" y="${H - 4}" text-anchor="middle">load offset from the store's first byte</text>`);
   const ym = M.top + (H - M.top - M.bottom) / 2;
-  out.push(`<text class="stfwd-axtitle" x="11" y="${f(ym)}" text-anchor="middle" transform="rotate(-90 11 ${f(ym)})">cycles per step</text>`);
+  // The rotated title's glyphs run from about x = 1 to x = 14; the widest tick
+  // label ("30") starts about 16 units left of M.left - 5, so the two never meet.
+  out.push(`<text class="stfwd-axtitle" x="12" y="${f(ym)}" text-anchor="middle" transform="rotate(-90 12 ${f(ym)})">cycles per step</text>`);
   out.push(`</svg>`);
   return out.join("");
 }
@@ -165,6 +167,8 @@ export function bytesSvg(st: State, narrow = false): string {
       out.push(`<line class="stfwd-chunk" x1="${f(x(b))}" x2="${f(x(b))}" y1="12" y2="27"/>`);
     }
   }
+  // A load that shares no byte with the store takes the legend's "no shared byte" fill.
+  if (c.rel === "disjoint") out.push(`<rect class="stfwd-ov stfwd-o-independent" x="${f(x(st.d))}" y="36" width="${f(st.l * px)}" height="15"/>`);
   out.push(`<rect class="stfwd-ld" x="${f(x(st.d))}" y="36" width="${f(st.l * px)}" height="15"/>`);
   const o0 = Math.max(0, st.d);
   const o1 = Math.min(st.s, st.d + st.l);
@@ -190,7 +194,7 @@ function geometry(st: State, c: Cell): string {
 
 export function readoutHtml(st: State): string {
   const c = cellAt(st.s, st.l, st.d);
-  const iqr = c.q3 - c.q1 > 0.05 ? `, IQR ${cyc(c.q1)}–${cyc(c.q3)}` : "";
+  const iqr = c.q3 - c.q1 > 0.05 ? `, IQR ${cyc(c.q1)}–${cyc(c.q3)}` : ", IQR under 0.05";
   return (
     `<span class="stfwd-r1"><b>${st.s}-byte store, ${st.l}-byte load at ${signed(st.d)}</b></span>` +
     `<span class="stfwd-r2">${esc(geometry(st, c))}</span>` +
@@ -246,6 +250,6 @@ export function render(props: Props = {}): string {
 <div class="stfwd-plot" data-part="bytes">${bytesSvg(st)}</div>
 <label class="stfwd-slider"><span>Load offset <output name="offset-out">${signed(st.d)}</output></span><input type="range" name="offset" min="${-st.l}" max="${st.s}" step="1" value="${st.d}" aria-valuetext="${esc(sliderText(st))}" autocomplete="off" disabled></label>
 <p class="stfwd-readout" data-part="readout" aria-live="polite">${readoutHtml(st)}</p>
-<figcaption>Replay of stfwd_lat.c on a 4-vCPU KVM guest (Xeon, Granite Rapids). Each bar is the median over ${SAMPLES} runs of a dependency chain in which the store's data is the previous load's result; the vertical line is the interquartile range. Below 2.5 cycles the chain shows no forwarding latency; at 12 cycles or more forwarding failed. Dashed lines in the byte diagram are 64-byte line boundaries; ticks inside a wide store mark its 8-byte chunks. Values above ${YMAX} cycles are drawn at the top with ▲.</figcaption>
+<figcaption>Replay of stfwd_lat.c on a 4-vCPU KVM guest (Xeon, Granite Rapids). Each bar is the median over ${SAMPLES} runs of a dependency chain in which the store's data is the previous load's result; the vertical line is the interquartile range. Below 2.5 cycles the chain shows no forwarding latency; at 12 cycles or more forwarding failed. Dashed lines in the byte diagram are 64-byte line boundaries; ticks inside a wide store mark its 8-byte chunks.</figcaption>
 </figure>`;
 }

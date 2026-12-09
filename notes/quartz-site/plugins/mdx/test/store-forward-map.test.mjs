@@ -148,3 +148,18 @@ test("render: matrix, bars, defaults and fallbacks", () => {
     }
   }
 });
+
+test("the rotated y-axis title clears the widest tick label", () => {
+  // CSS sizes: ticks 12px wide / 13px narrow, title 12.5px / 13.5px.
+  for (const [narrow, tickPx, titlePx] of [[false, 12, 12.5], [true, 13, 13.5]]) {
+    const svg = r.chartSvg({ s: 16, l: 4, d: 0 }, narrow);
+    const tickX = Number(svg.match(/class="stfwd-tick" x="([\d.]+)"[^>]*text-anchor="end">30</)[1]);
+    const titleX = Number(svg.match(/class="stfwd-axtitle" x="([\d.]+)"[^>]*transform="rotate/)[1]);
+    const tickLeft = tickX - 2 * 0.62 * tickPx; // two digits
+    const titleRight = titleX + 0.3 * titlePx; // descenders of the rotated text
+    assert.ok(tickLeft - titleRight >= 8, `gap ${tickLeft - titleRight} (narrow=${narrow})`);
+  }
+  // A load sharing no byte with the store is filled like the legend's swatch.
+  assert.match(r.bytesSvg({ s: 32, l: 4, d: 32 }), /stfwd-ov stfwd-o-independent/);
+  assert.doesNotMatch(r.render(), /▲/);
+});
