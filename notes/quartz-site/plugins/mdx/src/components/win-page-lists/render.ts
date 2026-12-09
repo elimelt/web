@@ -96,8 +96,8 @@ const H = AREA_TOP + AREA_H + GAP + STRIP_H + 30;
 const L = 54;
 const R = 10;
 const PW = W - L - R;
-/** The fault strip's fixed scale: faults per pass at the top of the strip. */
-export const STRIP_MAX = 400;
+/** The fault strip's fixed scale per preset (faults per pass at its top), the largest count any setting reaches. */
+export const STRIP_MAX = { side: 1000, lunch: 500 } as const;
 
 interface Band {
   cls: string;
@@ -133,11 +133,11 @@ function areaPaths(bs: Band[], frames: number): string {
   return out.join("");
 }
 
-function strip(res: Result, procs: number[]): string {
+function strip(res: Result, procs: number[], max: number): string {
   const n = res.snaps.length;
   const bw = PW / n;
   const y0 = AREA_TOP + AREA_H + GAP + STRIP_H;
-  const h = (v: number) => (Math.min(v, STRIP_MAX) / STRIP_MAX) * STRIP_H;
+  const h = (v: number) => (Math.min(v, max) / max) * STRIP_H;
   const out: string[] = [];
   res.snaps.forEach((s, i) => {
     const hard = procs.reduce((t, p) => t + s.hard[p], 0);
@@ -158,7 +158,7 @@ export interface PhaseMark {
   label: string;
 }
 
-export function chart(res: Result, frames: number, owners: number, faultProcs: number[], phases: PhaseMark[], label: string): string {
+export function chart(res: Result, frames: number, owners: number, faultProcs: number[], phases: PhaseMark[], stripMax: number, label: string): string {
   const n = res.snaps.length;
   const x = (i: number) => L + (i / n) * PW;
   const out: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="winmm-chart" role="img" aria-label="${esc(label)}">`];
@@ -176,8 +176,8 @@ export function chart(res: Result, frames: number, owners: number, faultProcs: n
   }
   const ys = AREA_TOP + AREA_H + GAP;
   out.push(`<line class="winmm-axis-line" x1="${L}" x2="${W - R}" y1="${ys + STRIP_H}" y2="${ys + STRIP_H}"/>`);
-  out.push(strip(res, faultProcs));
-  out.push(`<text class="winmm-tick" x="${L - 6}" y="${ys + 4}" text-anchor="end">${STRIP_MAX}</text>`);
+  out.push(strip(res, faultProcs, stripMax));
+  out.push(`<text class="winmm-tick" x="${L - 6}" y="${ys + 4}" text-anchor="end">${stripMax}</text>`);
   out.push(`<text class="winmm-tick" x="${L - 6}" y="${ys + STRIP_H}" text-anchor="end">0</text>`);
   out.push(`<text class="winmm-axis" x="${L}" y="${ys - 8}">faults per pass</text>`);
   out.push(`<text class="winmm-axis" x="${L + PW / 2}" y="${H - 6}" text-anchor="middle">time (passes of the working set manager)</text>`);
@@ -200,6 +200,7 @@ export function sideChart(frames: number, cap: number, res: Result): string {
     2,
     [0, 1],
     [],
+    STRIP_MAX.side,
     `Simulated frames over time for gcc and bzip2 sharing ${mib(frames)}, working set maximum ${capLabel(cap)}: gcc ${nf(t[0].soft)} soft and ${nf(t[0].hard)} hard faults, bzip2 ${nf(t[1].soft)} soft and ${nf(t[1].hard)} hard faults.`,
   );
 }
@@ -233,6 +234,7 @@ export function lunchChart(key: unknown, res: Result): string {
     2,
     [0],
     lunchPhases(),
+    STRIP_MAX.lunch,
     `Simulated frames over time with ${c.short}: when gcc runs again it takes ${nf(back.soft)} soft and ${nf(back.hard)} hard faults.`,
   );
 }
@@ -240,12 +242,14 @@ export function lunchChart(key: unknown, res: Result): string {
 export function lunchReadout(res: Result): string {
   const first = res.phases[0][0];
   const back = res.phases[3][0];
+  const job = res.phases[1][1];
   const rows = [
     ["gcc, first run", nf(first.soft), nf(first.hard), nf(first.first)],
+    ["xz job", nf(job.soft), nf(job.hard), nf(job.first)],
     ["gcc, after the job", nf(back.soft), nf(back.hard), nf(back.first)],
   ];
   return (
-    grid(["gcc", "Soft", "Hard", "First touch"], rows) +
+    grid(["Run", "Soft", "Hard", "First touch"], rows) +
     `<p class="winmm-note">SuperFetch read ${nf(res.prefetched)} pages back; the modified page writer wrote ${nf(res.writes)} pages.</p>`
   );
 }
@@ -287,7 +291,7 @@ export function render(props: Props): string {
 ${legend(LEGEND_LUNCH)}
 <div data-part="chart">${lunchChart(c.key, res)}</div>
 <div class="winmm-readout" data-part="readout" aria-live="polite">${lunchReadout(res)}</div>
-<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and xz recorded with Valgrind on Linux, in ${mib(LUNCH.frames)} of simulated memory. Each pass replays 1,000,000 memory accesses of the running program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed. Soft faults find the page on the standby or modified list; hard faults read it from disk; first-touch faults are the first reference to a page.</figcaption>
+<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and xz, recorded with Valgrind on Linux, in ${mib(LUNCH.frames)} of simulated memory. gcc runs, sits idle while xz runs and exits, and runs again after ${LUNCH.gap} idle passes. Each pass replays 1,000,000 memory accesses of the running program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed. The fault strip shows gcc only; the table counts first touches separately from soft faults. SuperFetch here prefetches at once, where Windows reads a few pages per second.</figcaption>
 </figure>`;
   }
   const frames = SIDE.frames.start;
@@ -301,6 +305,6 @@ ${legend(LEGEND_LUNCH)}
 ${legend(LEGEND_SIDE)}
 <div data-part="chart">${sideChart(frames, cap, res)}</div>
 <div class="winmm-readout" data-part="readout" aria-live="polite">${sideReadout(res)}</div>
-<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and bzip2 recorded with Valgrind on Linux. Each pass replays 1,000,000 memory accesses of each program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed; each program exits when its trace ends. Soft faults find the page on the standby or modified list, hard faults read it from disk, and first-touch faults are the first reference to a page.</figcaption>
+<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and bzip2, recorded with Valgrind on Linux. Each pass replays 1,000,000 memory accesses of each program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed; each program exits when its trace ends. Soft faults find the page on the standby or modified list, hard faults read it from disk, and first touches (demand-zero or image faults) are counted separately.</figcaption>
 </figure>`;
 }
