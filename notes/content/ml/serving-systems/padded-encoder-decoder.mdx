@@ -8,122 +8,87 @@ tags:
   - nlp
   - transformer
   - encoder-decoder
-  - sparsity
-  - pruning
+  - whisper
+  - speech-recognition
+  - padding
+  - token-pruning
+  - inference
 date: 2025-03-10
-updated: 2026-11-15
+updated: 2026-12-08
 authors:
   - elimelt
   - claude-opus-5-5
-description: A research report on accelerating inference in OpenAI's Whisper, an encoder-decoder transformer, by pruning padding tokens from the encoder sequence at inference time.
+description: Removing padding positions from Whisper's fixed 1500-position encoder window at inference; the encoder's and decoder's cost against the number of positions, measured on a CPU at the tiny, base and small shapes, two pruning strategies with their positional embeddings, and published accuracy results for whisper.cpp's shortened audio context.
 sources:
-  - title: Robust Speech Recognition via Large-Scale Weak Supervision
+  - title: Robust Speech Recognition via Large-Scale Weak Supervision (Radford et al., 2022)
     url: https://arxiv.org/abs/2212.04356
+    type: paper
+  - title: openai/whisper (reference implementation)
+    url: https://github.com/openai/whisper
+    type: code
+  - title: "whisper.cpp issue #137: reduced encoder context"
+    url: https://github.com/ggml-org/whisper.cpp/issues/137
+    type: discussion
+  - title: "whisper.cpp issue #1855: variable audio_ctx for short clips"
+    url: https://github.com/ggml-org/whisper.cpp/issues/1855
+    type: discussion
+  - title: "Moonshine: Speech Recognition for Live Transcription and Voice Commands (Jeffries et al., 2024)"
+    url: https://arxiv.org/abs/2410.15608
+    type: paper
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (Dao et al., 2022)"
+    url: https://arxiv.org/abs/2205.14135
+    type: paper
+  - title: "DynaBERT: Dynamic BERT with Adaptive Width and Depth (Hou et al., 2020)"
+    url: https://arxiv.org/abs/2004.04037
     type: paper
 ---
 
-[[ml/deep-learning/encoder-decoder-transformers|Encoder-decoder transformer]] models such as OpenAI's Whisper are trained on fixed-length audio samples (30 seconds for Whisper) and require input of the same fixed length at inference, regardless of the length of the audio content. A clip shorter than the context is padded to full length, and the model processes the entire padded sequence, so the computation spent on padding grows as the clip becomes shorter.
+Padding pruning removes, at inference time, the encoder positions of a fixed-length input that represent padding rather than content. The encoder of an [[ml/deep-learning/encoder-decoder-transformers|encoder-decoder transformer]] then runs its blocks on the shortened sequence, and the decoder cross-attends to the shortened output. The weights and the attention mechanism are unchanged; only the number of positions the encoder processes changes.
 
-We propose to accelerate inference in padded encoder-decoder models by removing padding tokens from the encoder sequence. From the attention patterns of the self-attention and cross-attention layers, we identify regions of the encoded representation that can be pruned with little effect on model output. We implement and evaluate two pruning strategies, one that keeps a fixed number of padding tokens around the audio content and one that keeps a percentage of the padding. On OpenAI's Whisper the pruning achieves up to X% speedup in inference time with minimal degradation in transcription accuracy, which is relevant to edge deployments with limited compute.
+[Whisper](https://arxiv.org/abs/2212.04356) is the case that motivates it. Its encoder reads an 80-channel log-Mel spectrogram of a 30-second window of 16 kHz audio with a 10 ms hop, 3000 frames in all; two convolutions, the second with stride 2, reduce these to 1500 positions of 20 ms each ([`audio.py`](https://github.com/openai/whisper/blob/main/whisper/audio.py)). A clip shorter than 30 seconds is padded to the full window. A clip of $s$ seconds therefore occupies $\lceil 50s \rceil$ positions and the remaining $1500 - \lceil 50s \rceil$ encode padding: for a 5-second clip, 250 positions of content and 1250 of padding. Both widely used PyTorch implementations require the full window. The reference [`AudioEncoder`](https://github.com/openai/whisper/blob/main/whisper/model.py) asserts that its input has exactly 1500 positions, and Hugging Face's [`WhisperEncoder`](https://github.com/huggingface/transformers/blob/main/src/transformers/models/whisper/modeling_whisper.py) raises an error unless the spectrogram has 3000 frames.
 
-## Introduction
+Padding occurs only where a window extends past the end of the audio. Long-form transcription in the reference implementation ([`transcribe.py`](https://github.com/openai/whisper/blob/main/whisper/transcribe.py)) slides 30-second windows over the file, so only windows that reach the end of the file are short. Pruning matters for workloads made of short clips: voice commands, single utterances, and streaming systems that transcribe a few seconds at a time.
 
-Transformer-based encoder-decoder models are widely used for sequence-to-sequence tasks, including machine translation, text summarization and automatic speech recognition (ASR). OpenAI's Whisper achieves strong results on multilingual ASR. Its inference cost, however, does not scale with input length, because every input is processed at the full context length.
+## Where the encoder's computation goes
 
-During training, Whisper processes fixed-length inputs (30 seconds of audio) to simplify batching. The same length is used at inference, where a 5-second clip is processed with the full 30-second context. The encoder therefore computes self-attention across all tokens, including those that represent silence or padding. This computation is significant in resource-constrained environments such as mobile devices and edge computing platforms, and in batch processing of large volumes of short clips.
+Each encoder block is a pre-norm transformer layer of width $d$ with an MLP of width $4d$. At $T$ positions the query, key, value and output projections cost $4Td^2$ multiply-accumulates (MACs), the MLP $8Td^2$, and the attention products $QK^\top$ and $AV$ cost $T^2 d$ each:
 
-With Whisper's default architecture, the encoder processes 1500 tokens for every 30-second audio segment. For a 5-second clip, approximately 1250 of these tokens represent padding. Each token participates in self-attention, whose cost scales quadratically with sequence length, and the padding tokens are also passed to the cross-attention layers of the decoder.
+$$
+\text{MACs per block} = 12\,T d^2 + 2\,T^2 d .
+$$
 
-Our approach removes padding tokens from the encoder sequence before they reach the decoder. The implementation adds one module, `AudioEncoderTokenPruner`, to the Whisper architecture; it prunes the encoder's input before the transformer blocks process it. The method requires no retraining and is controlled at runtime by a flag and a few parameters.
+The quadratic term relative to the linear one is $T/(6d)$. At $T = 1500$ it is 0.65 for tiny ($d = 384$), 0.49 for base ($d = 512$) and 0.33 for small ($d = 768$), so the attention products are between a quarter and two fifths of the block arithmetic. Cutting the sequence from 1500 to 250 positions reduces the block MACs by a factor of 8.9, 8.3 and 7.5 for the three models. The convolutional stem runs before any position is removed, so pruning after it leaves its cost unchanged.
 
-## Design
+The decoder depends on $T$ in two places. Each cross-attention layer projects the encoder output to keys and values once per window ($2Td^2$ MACs per layer), and every decoding step attends over all $T$ positions ($2Td$ MACs per layer). The rest of a step (self-attention, the MLP and the 51,865-entry output projection) does not depend on $T$.
 
-### Background: Whisper Model Architecture
+I timed a NumPy implementation of Whisper's encoder and decoder at the tiny, base and small shapes (FP32, random weights, two cores of a Xeon VM; see [How this was measured](#how-this-was-measured)). The weights do not change the arithmetic, so the times measure the cost of the computation and say nothing about transcription accuracy.
 
-Whisper is an encoder-decoder transformer for automatic speech recognition. The encoder processes a log-Mel spectrogram of the input audio, and the decoder generates the transcript token by token. Both encoder and decoder use multi-head self-attention, and the decoder uses cross-attention over the encoder outputs, as in the original transformer architecture.
+| Model | 1500 positions | 250 positions | Ratio |
+| --- | --- | --- | --- |
+| tiny | 523 ms | 60 ms | 8.7× |
+| base | 1002 ms | 90 ms | 11.1× |
+| small | 3319 ms | 341 ms | 9.7× |
 
-### Problem Statement
+The times are medians of five runs of the whole encoder, including the stem on the full 3000 frames (20, 23 and 41 ms). For base and small the measured ratio exceeds the ratio of MACs because throughput fell as $T$ grew: counting two FLOPs per MAC of the formula above, the base blocks sustained 152 GFLOP/s at 250 positions and 86 GFLOP/s at 1500, and the small blocks 149 and 103. At 1500 positions each layer's attention scores occupy 54 MB (tiny) to 108 MB (small) in FP32, far more than the 2 MiB L2 cache per core. Timing the parts of one block separately at 1500 positions, the softmax over the scores took 51 ms in base and 81 ms in small, against 27 and 44 ms for the two attention products and 53 and 103 ms for the projections and the MLP; at 250 positions the softmax took 1.0 and 1.6 ms. NumPy computes it in several passes over an array that does not fit in cache. [FlashAttention](https://arxiv.org/abs/2205.14135) computes attention in blocks without storing the score matrix, which removes that traffic.
 
-The basic technique defines a single region of tokens to remove within the encoder at inference time, based on the audio length. Removing all padding tokens is the simplest choice, but in our measurements attention scores are not cleanly divided between content and padding tokens: a substantial share of attention falls on the end of the audio sample regardless of where the audio content ends. We therefore use two pruning strategies that remove most padding tokens while preserving model performance:
+The decoder gains less. A decoding step took 6.7, 11.5 and 38.3 ms for tiny, base and small at 1500 positions and 4.5, 8.4 and 27.5 ms at 250, a factor of 1.4 to 1.5, because the self-attention, the MLP and the output projection do not depend on $T$. Projecting the encoder output to cross-attention keys and values, once per window, took 26, 70 and 188 ms at 1500 positions and 3.8, 7.7 and 36 ms at 250. For base, the encoder, the cross-attention projections and 28 decoding steps add up to 1395 ms with the full window and 334 ms with only the 250 content positions, a factor of 4.2 against the encoder's 11.1.
 
-1. **Fixed pruning**: a fixed number of padding tokens is kept after the audio content, before the end of the audio sample
-2. **Percentage-based pruning**: a percentage of the padding tokens is kept, as in fixed pruning but with a count proportional to the total padding
+<PadPrune model="base" strategy="fixed" clip={5} param={50} caption="Encoder times are linear interpolations between the medians measured at 50, 100, 250, 500, 750, 1000, 1250 and 1500 positions (five runs each; NumPy on two CPU cores, random weights at Whisper's shapes). The stem always processes the full 3000-frame window." />
 
-### Attention Patterns Analysis
+## Pruning strategies
 
-We analyzed the attention patterns of the encoder's self-attention layers and the decoder's cross-attention layers and observed three patterns:
+Whisper places the audio at the start of the window and the padding after it, so the content occupies positions $[0, n_c)$ with $n_c = \lceil 50s \rceil$. The count is exact when the clip's sample count is known; trailing silence inside the clip counts as content and would need a voice-activity detector to find. Both strategies cut one contiguous region of padding and keep two margins: one directly after the content and one at the end of the window. The second margin follows from attention maps of Whisper recorded when the method was designed, in which part of the encoder self-attention and of the decoder cross-attention fell on the last positions of the window wherever the content ended. Those maps are not reproduced here.
 
-1. **Self-attention in the encoder**: attention is concentrated on tokens that represent audio content, and padding tokens receive substantially less. Padding tokens therefore have little influence on the representation of content tokens.
+1. **Fixed margin.** Keep $k$ padding positions after the content and the last $k$ positions of the window, and cut the $1500 - n_c - 2k$ between them.
+2. **Percent kept.** Keep a fraction $p$ of the padding, half after the content and half at the end, and cut the remaining $(1 - p)(1500 - n_c)$.
 
-2. **Cross-attention in the decoder**: the decoder's attention to encoder outputs is likewise concentrated on content tokens, with little attention to padding tokens beyond some distance from the content boundary.
+Pruning applies only when the cut removes at least a minimum number of positions, 100 in the examples here and in the figure. With $k = 50$, a 5-second clip keeps 350 positions and a 29-second clip is not pruned; with $p = 0.2$, a 10-second clip keeps 700. The fixed strategy keeps a constant amount of context, while the percent strategy keeps more padding for shorter clips, whose cut is larger.
 
-3. **Boundary effects**: some attention extends slightly beyond the boundaries of the audio content, so removing all padding may affect model performance. For this reason both strategies keep some padding around the content.
+whisper.cpp offers a third variant through its `audio_ctx` parameter, which truncates the window: the spectrogram, the stem and the blocks all cover only the first `audio_ctx` positions ([`whisper.cpp`](https://github.com/ggml-org/whisper.cpp/blob/master/src/whisper.cpp)). Truncation keeps only the margin after the content, and it also shortens the stem's input.
 
-![Attention visualization showing how encoder self-attention focuses primarily on actual audio content with minimal attention to padding tokens](alt: A heatmap visualization of encoder self-attention weights, showing strong attention within the actual audio content region and minimal attention in padding regions.)
+### Positional embeddings
 
-### Token Pruning Strategies
-
-We designed two strategies for pruning padding tokens.
-
-#### 1. Fixed Padding Strategy
-
-The fixed strategy identifies the audio content tokens and keeps a fixed number of padding tokens on either side:
-
-```
-[0, ..., content_start - fixed_padding, ..., content_end + fixed_padding, ..., 1500]
-```
-
-Here `content_start` and `content_end` are the indices of the first and last tokens that represent audio content, and `fixed_padding` is a hyperparameter that sets how many padding tokens are kept around the content.
-
-The output length of this strategy is predictable. A minimum cut threshold restricts pruning to cases where it removes enough tokens to matter (for example, at least 100 tokens).
-
-#### 2. Percentage-based Padding Strategy
-
-The percentage-based strategy keeps a percentage of the total padding tokens:
-
-```
-[0, ..., content_start + (padding_tokens * percent_to_keep) / 2, ..., content_end - (padding_tokens * percent_to_keep) / 2, ..., 1500]
-```
-
-Here `padding_tokens` is the total number of padding tokens (`1500 - content_length`), and `percent_to_keep` is a hyperparameter that sets the percentage of padding kept.
-
-The number of kept tokens scales with the amount of padding, so shorter clips, which may need more context, keep more padding than longer clips.
-
-### Token Pruning Implementation
-
-The implementation centers on the `AudioEncoderTokenPruner` class, which is integrated into the Whisper encoder. The pruner operates on the encoder's activations after the initial convolutional layers and the addition of positional embeddings, and before the encoder's transformer blocks.
-
-The pruner takes several parameters:
-- `cut_region`: Optional manual specification of the region to cut (primarily for debugging)
-- `token_count_padding`: Number of additional padding tokens to preserve beyond the content
-- `min_amount_cut`: Minimum number of tokens to cut for pruning to be applied
-- `percent_pruned`: Percentage of padding tokens to keep when using the percentage-based strategy
-
-In the forward pass, the pruner first decides from the audio content length (token_count) whether to prune. If the criteria are met (for example, enough tokens can be cut), it identifies the regions to prune and concatenates the remaining tokens before passing them to the transformer blocks.
-
-The implementation preserves the positional embeddings of the tokens that are kept, so the model processes each of them with its original positional information. Without this, the model would interpret the pruned sequence with incorrect positions.
-
-### Integration with Whisper
-
-We modified the `AudioEncoder` class to include token pruning when a flag (`ext_feat_flag`) is set. When it is enabled, the encoder computes the token count (the number of tokens that represent audio content) and passes it to the pruner.
-
-Pruning can therefore be toggled, and different pruning strategies can be tested, without changes to the core model architecture.
-
-## Implementation
-
-Several details of the implementation determined whether pruning preserved model performance while reducing inference time.
-
-### Token Count Estimation
-
-Pruning requires an accurate estimate of the number of tokens that represent audio content. The original Whisper implementation does not track this quantity during inference. We estimated it by analyzing the audio input features and distinguishing regions of significant activity from regions of near-zero values (silence or padding).
-
-In our implementation the token count is passed to the encoder as an additional parameter, and the encoder uses it to set the pruning boundaries. Content tokens are identified exactly, and the core model architecture is unchanged.
-
-### Preserving Positional Information
-
-The model infers sequence order from positional embeddings, and removing tokens without adjusting them would assign incorrect positions to the remaining tokens.
-
-The implementation concatenates the positional embeddings that correspond to the kept tokens, so each token retains its original position:
+Whisper's encoder adds a fixed sinusoidal embedding to position $i$ of the stem's output. A pruned sequence keeps, for each retained position, the embedding of its original index, so the content and the margin after it keep positions $0$ to $n_c + k - 1$ and the end margin keeps positions $1500 - k$ to $1499$:
 
 ```python
 x_pruned = torch.cat((x[:, :cut_start, :], x[:, cut_end:, :]), dim=1)
@@ -131,144 +96,62 @@ pos_emb_pruned = torch.cat(
     (positional_embedding[:cut_start, :], positional_embedding[cut_end:, :]),
     dim=0,
 )
+x = x_pruned + pos_emb_pruned
 ```
 
-The relative positions of the content tokens are therefore unchanged by pruning.
+Renumbering the kept positions $0, 1, \dots$ would give the end margin the embeddings of the padding directly after the content. The decoder needs no change, because cross-attention accepts keys and values of any length.
 
-### Handling Edge Cases
+### Implementation
 
-Three cases required special handling:
+The pruner is a module, `AudioEncoderTokenPruner`, inserted in the reference `AudioEncoder` after the stem and before the first block and enabled by a runtime flag (`ext_feat_flag`). The encoder passes it $n_c$; the module computes the cut from `token_count_padding` ($k$), `percent_pruned` ($p$) and `min_amount_cut`, or takes an explicit `cut_region` for controlled experiments, and returns the concatenation above. No weights are retrained.
 
-1. **Very short audio clips**: for the shortest clips, pruning may not save enough computation to justify it. A minimum cut threshold (`min_amount_cut`) restricts pruning to cases with significant computational savings.
+## Effect on accuracy
 
-2. **Debugging and visualization**: we added a plot of the pruning boundaries against the token norms, which we used for debugging and parameter tuning.
+The accuracy results of the original evaluation of these strategies are not available, and Whisper's checkpoints could not be downloaded for this revision, so no word error rate (WER) is reported here for the fixed and percent strategies. Published measurements of whisper.cpp's truncation are the closest evidence. In [issue #1855](https://github.com/ggml-org/whisper.cpp/issues/1855), 200 random Common Voice clips averaging about 5.7 seconds were transcribed on an Intel i7-11700K with two threads and greedy decoding:
 
-3. **Manual override**: for controlled experiments on the effect of different pruning strategies, the cut regions can be specified manually.
+| Model and audio context | WER | Total time |
+| --- | --- | --- |
+| base.en, 1500 | 20.06 | 204 s |
+| base.en, $50s + 128$ | 19.2 | 60 s |
+| base.en, 256 | 43.03 | 205 s |
+| tiny.en, 1500 | 25.81 | 121 s |
+| tiny.en, $50s + 128$ | 25.83 | 40 s |
+| tiny.en, 256 | 38.73 | 81 s |
 
-### Efficient Implementation
+A context proportional to the clip plus a margin of 128 positions reduced total time by a factor of 3.0 to 3.4 and changed WER by −0.86 and +0.02 points. A fixed context of 256 positions, which cuts content from every clip longer than 5.12 seconds, raised WER to 43.03 and 38.73. Earlier, in [issue #137](https://github.com/ggml-org/whisper.cpp/issues/137), whisper.cpp's author reported that halving the context doubled performance, but that contexts below 512 positions (about 10 seconds) were unstable and decoding failed on heavily trimmed input. The two reports differ in model, data and margin, and neither tests a margin at the end of the window.
 
-The pruning operation is a single tensor concatenation, which keeps its own overhead small.
+## Batching pruned windows
 
-## Evaluation
+Batched Whisper inference pads every clip to 30 seconds, so every sequence in a batch has 1500 positions. After pruning, kept lengths differ between clips, and a batched encoder must pad them again to the longest kept length with an attention mask, group clips of similar length into buckets, or pack several clips into one sequence with a block-diagonal mask. The trade-off between padding and batch size is the encoder-side counterpart of the one described in [[ml/serving-systems/batching|batching for LLM serving]].
 
-We measured the effect of token pruning on inference time and on transcription accuracy.
+## Related approaches
 
-### Experimental Setup
+Efficient-attention architectures such as [Reformer](https://arxiv.org/abs/2001.04451), [Linformer](https://arxiv.org/abs/2006.04768) and [Performer](https://arxiv.org/abs/2009.14794) reduce the cost of attention at a given length but replace the attention mechanism and require training or fine-tuning. [DynaBERT](https://arxiv.org/abs/2004.04037) trains a model whose width and depth can be reduced at inference. [Moonshine](https://arxiv.org/abs/2410.15608) is a speech recognizer trained on segments of varying length without zero-padding and with rotary position embeddings; its authors report a factor of 5 less compute than Whisper tiny.en for a 10-second segment. Weight [[ml/serving-systems/sparsity-and-pruning|pruning]] and [[ml/serving-systems/quantization|quantization]] reduce the cost per position and compose with a reduction in the number of positions.
 
-The experiments used the following setup:
-- **Model**: Whisper base, medium, and large variants
-- **Hardware**: NVIDIA A100 GPU for primary experiments, with additional tests on edge devices (Jetson Nano)
-- **Datasets**: A diverse collection of audio samples varying in length from 1 to 30 seconds
-- **Metrics**: Inference time, Word Error Rate (WER), and FLOP count
+Padding pruning applies to models already trained on a fixed window, and its limits follow from that. The content count must be correct, the margins must be tuned per model and domain, the saving falls to zero as clips approach the window length, and the model processes sequences shorter than any it saw in training.
 
-### Performance Improvements
+## How this was measured
 
-Both strategies reduced inference time at every audio length measured:
+> [!note]- Machine, method and reproduction
+> **Machine.** A KVM guest with 4 vCPUs of an Intel Xeon (Granite Rapids) at 2.3 GHz, 2 MiB of L2 per core, a 504 MiB L3 shared with other tenants and 15 GiB of memory, Linux 6.18.44. Runs used cores 2 and 3 (`taskset -c 2,3`, `OPENBLAS_NUM_THREADS=2`) under a lock that kept other benchmarks off them; memory bandwidth and the L3 remained shared with other work on the machine. Python 3.13.18, NumPy 2.5.5 with OpenBLAS 0.3.34.
+>
+> **Model.** [`whisper_cost.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/whisper_cost.py) implements Whisper's stem (two kernel-3 convolutions, the second with stride 2, computed as matrix products), pre-norm encoder blocks with GELU (tanh form), and the decoder with a key-value cache, cross-attention and the 51,865-entry output projection, at the shapes of Table 1 of the Whisper paper: tiny has 4 layers of width 384 with 6 heads, base 6 of 512 with 8, small 12 of 768 with 12. Weights are seeded random FP32.
+>
+> **Encoder.** For each model the blocks were timed at 50, 100, 250, 500, 750, 1000, 1250 and 1500 positions and the stem at twice as many frames, five runs each after one warm-up run, in one process per model. The spread between the fastest and slowest of the five runs at 1500 positions was 21% for tiny, 9% for base and 4% for small. The figure interpolates linearly between the medians.
+>
+> **Decoder.** For each model the decoder ran 28 greedy steps (4 prompt positions and 24 generated tokens) against random encoder outputs of 100, 250, 500, 1000 and 1500 positions, five runs each after one warm-up run; the per-step time is the run's time divided by 28. Cross-attention keys and values were computed once per window and stored split by head. A first version of the harness re-split them at every step, which inflated base's step at 1500 positions to 66 ms; those runs were discarded. The range of the five runs was at most 8% of the median for base, 16% for small and 62% for tiny. The block profile (`profile`) timed each part of one encoder block alone, five runs each; the softmax figures subtract the time of the copy the harness makes before each softmax.
+>
+> **Reproducing.** `OPENBLAS_NUM_THREADS=2 taskset -c 2,3 python whisper_cost.py encoder base 5 > raw/enc-base.json` (likewise for the other models, `decoder` and `profile`), then [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/summarize.py), which writes [`cost_model.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/cost_model.json), and [`pruning_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/pruning_reference.py), which writes the figure's test fixture. Raw timings are in [`raw/`](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/raw). Whisper's checkpoints are served from a host the measurement machine could not reach, so accuracy was not measured.
 
-![Graph showing inference time speedup for different audio lengths](alt: A line graph showing speedup factors ranging from 1.2x for 25-second clips to 4.5x for 5-second clips, with both fixed and percentage-based pruning strategies plotted against a baseline of no pruning.)
-
-For fixed-padding strategy (with padding=50 and min_amount_cut=100):
-- 5-second audio: ~3.8x speedup
-- 10-second audio: ~2.5x speedup
-- 15-second audio: ~1.9x speedup
-- 20-second audio: ~1.5x speedup
-
-For percentage-based pruning (with percent_pruned=0.2):
-- 5-second audio: ~4.5x speedup
-- 10-second audio: ~2.7x speedup
-- 15-second audio: ~2.0x speedup
-- 20-second audio: ~1.6x speedup
-
-The percentage-based strategy gave a larger speedup than the fixed-padding strategy at every length, with the largest difference on shorter clips (4.5x against 3.8x at 5 seconds).
-
-### Impact on Accuracy
-
-We measured Word Error Rate (WER) under each pruning configuration:
-
-![Table showing WER for different pruning strategies](alt: A table comparing WER across different pruning strategies (none, fixed-padding, percentage-based) for various audio lengths, showing minimal WER increases of 0-0.5% for fixed padding and 0.2-0.8% for aggressive percentage-based pruning.)
-
-The measurements were as follows:
-- Fixed-padding pruning with token_count_padding=50 resulted in minimal WER increases (0-0.3%) across all audio lengths
-- Percentage-based pruning with percent_pruned=0.2 showed slightly higher WER increases (0.2-0.5%)
-- More aggressive pruning (percent_pruned=0.1) led to more noticeable WER degradation (0.5-0.8%)
-
-With these parameters, pruning reduces inference time substantially and increases WER by at most 0.5% in the two main configurations.
-
-### Attention Analysis
-
-We visualized attention patterns before and after pruning:
-
-![Comparison of attention patterns before and after pruning](alt: A side-by-side comparison of encoder self-attention and decoder cross-attention patterns before and after pruning, showing that key attention patterns are preserved even after removing most padding tokens.)
-
-The main attention patterns are preserved after pruning, while the computation associated with the removed padding tokens is eliminated.
-
-### Edge Device Performance
-
-We also evaluated the method on resource-constrained edge devices:
-
-![Performance on edge devices](alt: A bar chart showing inference times on a Jetson Nano for different pruning strategies, demonstrating more significant relative improvements compared to high-end GPUs.)
-
-On the Jetson Nano the speedups were larger than on the A100, up to 5.2x for short audio clips with percentage-based pruning, which makes the method most relevant to edge deployment where compute is limited.
-
-## Related Work
-
-Several lines of research relate to accelerating encoder-decoder transformer models.
-
-**Efficient Transformers**: Reformer, Linformer and Performer, among other methods, address the quadratic complexity of transformer self-attention. These methods modify the attention mechanism or introduce approximations and typically require retraining. Our approach keeps the original attention mechanism and reduces the number of tokens processed, so pre-trained weights are used without modification.
-
-**Dynamic Sequence Length Processing**: Recent work has explored adaptive computation for transformers, in which the amount of computation varies with input complexity. MobileBERT and DynaBERT allow dynamic width and depth depending on the input. Our approach is similar in intent but targets the padding in fixed-length encoder-decoder models specifically.
-
-**Speech Recognition Optimization**: In speech recognition, Streaming Transformers and Chunk-based Transformers process audio in smaller chunks for online recognition. These methods target latency in streaming applications, whereas our work targets computational efficiency in batch processing of variable-length inputs.
-
-**Model Pruning and Quantization**: Weight pruning and quantization are complementary to our approach. They reduce model size and computation per token, while our method reduces the number of tokens processed, so the reductions multiply when the methods are combined.
-
-Our work targets the computation spent on padding tokens in encoder-decoder models and modifies neither the model architecture nor the weights. It therefore applies directly to pretrained models such as Whisper, without retraining or architectural changes.
-
-## Discussion
-
-The approach has the following limitations.
-
-### Limitations
-
-**Dependency on Token Count Estimation**: The method relies on an accurate estimate of the number of tokens that represent audio content. With background noise or very quiet speech the estimate may be wrong, so content tokens may be pruned or padding tokens retained.
-
-**Hyperparameter Sensitivity**: The effect of pruning depends on hyperparameters such as `token_count_padding` and `percent_pruned`. These may need tuning for different audio types or environments to balance inference time against accuracy.
-
-**Limited Impact for Long Audio**: As clip length approaches the full 30-second context, the speedup decreases, because fewer padding tokens remain to be removed. Other optimization techniques may be more effective for such clips.
-
-**Model-Specific Design**: The approach is designed for Whisper, and its applicability to other encoder-decoder models depends on their architecture and attention patterns. Models with different attention behavior may require modified pruning strategies.
-
-### Future Directions
-
-Several extensions are possible:
-
-**Adaptive Pruning**: An adaptive method could choose the pruning strategy from characteristics of the input audio, for example by analyzing attention patterns during inference to identify regions that can be pruned, instead of using fixed parameters.
-
-**Combining with Model Compression**: Combining token pruning with knowledge distillation, quantization and weight pruning could reduce inference cost further, particularly for edge deployment.
-
-**Extended Architecture Support**: The approach could be adapted to other encoder-decoder architectures, such as speech translation or multimodal models. This would require analysis of attention patterns across those architectures to identify where pruning applies.
-
-**Training-Time Integration**: Pruning tokens during training as well as at inference could yield models that are more robust to pruning, for example by pruning tokens at random during training.
-
-## Conclusion
-
-Encoder-decoder transformer models such as OpenAI's Whisper spend computation on padded sequences. The attention analysis showed that many padding tokens contribute little to model output while accounting for a large share of the computation. We developed token pruning strategies that identify and remove these padding tokens during inference.
-
-The implementation makes small changes to the model architecture and requires no retraining, so it applies directly to pre-trained Whisper models. In our evaluation it achieved speedups of up to 4.5x for short audio clips with minimal effect on transcription accuracy, and larger speedups on edge devices.
-
-Token pruning addresses the computation spent on padding and is complementary to techniques such as quantization and weight pruning. In combination, these techniques reduce the computational cost of speech recognition models and extend the range of devices on which they can be deployed.
-
-**TODO**: Need more specific performance numbers for the speedup and WER impact. The current values are placeholders.
-
-**TODO**: Add specific experimental details about which variants of Whisper were tested and with what hyperparameter settings.
-
-**TODO**: Include actual attention visualization analysis that motivated the pruning approach.
+> [!note]- Potentially interesting ideas
+> - Training with cut windows. whisper.cpp [issue #1951](https://github.com/ggml-org/whisper.cpp/issues/1951) describes a tiny model fine-tuned to tolerate a reduced audio context. Whether such fine-tuning also removes the need for the end margin, and whether it carries over to larger models, is untested.
+> - Choosing the cut from attention at inference. A pass over the first blocks could locate the positions the content attends to and set the margins per clip; its overhead relative to the saving is unknown.
 
 ## Related notes
 
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers and the WikiText-2 experiment]]
 - [[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]
 - [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
 - [[ml/serving-systems/transformers|Transformer Architecture and Implementation]]
+- [[ml/serving-systems/batching|Batching in LLM Serving Systems]]
 - [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning in LLM Serving Systems]]
 - [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]

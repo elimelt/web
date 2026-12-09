@@ -7,6 +7,7 @@ Shapes follow Table 1 of Radford et al. (2022) and openai/whisper model.py.
 Usage:
   python whisper_cost.py encoder <model> <runs> > enc-<model>.json
   python whisper_cost.py decoder <model> <runs> > dec-<model>.json
+  python whisper_cost.py profile <model> <runs> > prof-<model>.json
 """
 import json, sys, time, platform
 import numpy as np
@@ -59,15 +60,20 @@ class Block:
             self.cq, self.ck, self.cv, self.co = r(d, d), r(d, d), r(d, d), r(d, d)
             self.cbq, self.cbv, self.cbo = r(d), r(d), r(d)
 
-    def attn(self, q, k, v):  # q: (Tq,d) k,v: (Tk,d)
+    def split_kv(self, k, v):  # (Tk,d) -> (h,hd,Tk), (h,Tk,hd), contiguous
+        h, hd = self.h, self.d // self.h
+        c = np.ascontiguousarray  # strided views would bypass BLAS in np.matmul
+        return c(k.reshape(-1, h, hd).transpose(1, 2, 0)), c(v.reshape(-1, h, hd).transpose(1, 0, 2))
+
+    def attn_split(self, q, k, v):  # q: (Tq,d); k, v already split by split_kv
         h, d = self.h, self.d
         hd = d // h
-        c = np.ascontiguousarray  # strided views would bypass BLAS in np.matmul
-        q = c((q * (hd ** -0.5)).reshape(-1, h, hd).transpose(1, 0, 2))
-        k = c(k.reshape(-1, h, hd).transpose(1, 2, 0))
-        v = c(v.reshape(-1, h, hd).transpose(1, 0, 2))
+        q = np.ascontiguousarray((q * (hd ** -0.5)).reshape(-1, h, hd).transpose(1, 0, 2))
         w = softmax(q @ k)  # (h,Tq,Tk)
         return (w @ v).transpose(1, 0, 2).reshape(-1, d)
+
+    def attn(self, q, k, v):  # q: (Tq,d) k,v: (Tk,d)
+        return self.attn_split(q, *self.split_kv(k, v))
 
     def encoder(self, x):
         y = ln(x, self.g[0], self.b[0])
@@ -132,8 +138,8 @@ def decoder_bench(model, runs, steps=24, prefix=4):
     for T in DEC_T:
         xa = rng.standard_normal((T, d)).astype(F32)
 
-        def cross_kv():
-            return [(xa @ b.ck, xa @ b.cv + b.cbv) for b in blocks]
+        def cross_kv():  # once per window, stored in the layout attention reads
+            return [b.split_kv(xa @ b.ck, xa @ b.cv + b.cbv) for b in blocks]
 
         res["cross_kv"][T] = timeit(cross_kv, runs)
         kv = cross_kv()
@@ -148,7 +154,7 @@ def decoder_bench(model, runs, steps=24, prefix=4):
                     ks.append(y @ b.wk); vs.append(y @ b.wv + b.bv)
                     x = x + b.attn(y @ b.wq + b.bq, np.concatenate(ks), np.concatenate(vs)) @ b.wo + b.bo
                     y = ln(x, b.g[1], b.b[1])
-                    x = x + b.attn(y @ b.cq + b.cbq, ck, cv) @ b.co + b.cbo
+                    x = x + b.attn_split(y @ b.cq + b.cbq, ck, cv) @ b.co + b.cbo
                     y = ln(x, b.g[2], b.b[2])
                     x = x + gelu(y @ b.w1 + b.b1) @ b.w2 + b.b2
                 logits = ln(x, gp, bp) @ emb.T
@@ -161,9 +167,38 @@ def decoder_bench(model, runs, steps=24, prefix=4):
     return res
 
 
+def profile_bench(model, runs, Ts=(250, 1500)):
+    """Split one encoder block's time into its parts at a few lengths."""
+    d, h, _ = DIMS[model]
+    rng = np.random.default_rng(2)
+    b = Block(d, h, rng)
+    hd = d // h
+    res = {"model": model, "runs": runs, "parts": {}}
+    for T in Ts:
+        x = rng.standard_normal((T, d)).astype(F32)
+        y = ln(x, b.g[0], b.b[0])
+        c = np.ascontiguousarray
+        q = c((y @ b.wq).reshape(T, h, hd).transpose(1, 0, 2))
+        k = c((y @ b.wk).reshape(T, h, hd).transpose(1, 2, 0))
+        v = c((y @ b.wv).reshape(T, h, hd).transpose(1, 0, 2))
+        s = q @ k
+        parts = {
+            "projections": lambda: (y @ b.wq, y @ b.wk, y @ b.wv, y @ b.wo),
+            "mlp": lambda: gelu(y @ b.w1 + b.b1) @ b.w2,
+            "qk": lambda: q @ k,
+            "softmax": lambda: softmax(s.copy()),
+            "copy": lambda: s.copy(),  # subtract: softmax works on a copy
+            "av": lambda: s @ v,
+        }
+        res["parts"][T] = {name: timeit(fn, runs) for name, fn in parts.items()}
+        med = {n: round(float(np.median(t)) * 1e3, 2) for n, t in res["parts"][T].items()}
+        print(f"{model} T={T} {med}", file=sys.stderr)
+    return res
+
+
 if __name__ == "__main__":
     kind, model, runs = sys.argv[1], sys.argv[2], int(sys.argv[3])
-    out = encoder_bench(model, runs) if kind == "encoder" else decoder_bench(model, runs)
+    out = {"encoder": encoder_bench, "decoder": decoder_bench, "profile": profile_bench}[kind](model, runs)
     out["numpy"] = np.__version__
     out["python"] = platform.python_version()
     json.dump(out, sys.stdout, indent=1)
