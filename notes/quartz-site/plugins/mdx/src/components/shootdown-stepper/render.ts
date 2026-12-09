@@ -32,7 +32,7 @@ export function cpu(f: Frame, i: number): string {
         .map((e) => {
           const stale = !f.ptePresent && e.mm === "P" && e.page === "X";
           const cls = `tlbsd-entry tlbsd-${e.mm}${stale ? " tlbsd-stale" : ""}`;
-          return `<span class="${cls}" title="${stale ? "stale: X is no longer mapped" : "valid"}">${e.mm}&#183;${e.page}${stale ? `<span class="tlbsd-tag">stale</span>` : ""}</span>`;
+          return `<span class="${cls}" title="${stale ? "stale: X is no longer mapped" : e.mm === "Q" ? "valid, Q's PCID" : "valid"}">${e.mm}&#183;${e.page}${stale ? `<span class="tlbsd-tag">stale</span>` : ""}</span>`;
         })
         .join("")
     : `<span class="tlbsd-empty">empty</span>`;
@@ -79,6 +79,6 @@ export function render(props: Props = {}): string {
 <div class="tlbsd-grid">${cards}</div>
 </form>
 <p class="tlbsd-event" data-part="event" aria-live="polite">${esc(f.text)}</p>
-<figcaption>Simulation of Linux's shootdown on x86-64 with PCIDs; the rules follow <code>arch/x86/mm/tlb.c</code> in Linux 6.18. An entry P&#183;X is the translation of P's page X, tagged with P's PCID. The menus set what CPUs 1 to 3 run when CPU 0 calls munmap; Step advances one action. Not shown: when munmap also frees page tables, lazy CPUs are interrupted too.</figcaption>
+<figcaption>Simulation of Linux's shootdown on x86-64 with PCIDs; the rules follow <code>arch/x86/mm/tlb.c</code> in Linux 6.18. An entry P&#183;X is the translation of P's page X, tagged with P's PCID; a dashed border marks an entry of another process, Q. The menus set what CPUs 1 to 3 run when CPU 0 calls munmap; Step advances one action. Not shown: when munmap also frees page tables, lazy CPUs are interrupted too.</figcaption>
 </figure>`;
 }

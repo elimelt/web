@@ -58,9 +58,10 @@ test("render matches the first frame and two figures do not share ids", () => {
 });
 
 test("explanations stay within the reserved height", () => {
-  // The event line reserves 4 lines on the page and 6 at phone width; at
-  // roughly 74 and 44 characters per line the longest text must fit.
+  // The event line reserves 4 lines on the page, 5 up to 600px and 6 below
+  // 440px; at roughly 74, 53 and 44 characters per line the longest text
+  // must fit.
   let longest = 0;
   for (const c of fixture.cases) for (const f of m.build(c.remotes)) longest = Math.max(longest, f.text.length);
-  assert.ok(longest <= 260, `longest explanation is ${longest} characters`);
+  assert.ok(longest <= 250, `longest explanation is ${longest} characters`);
 });

@@ -129,7 +129,7 @@ export function build(remotes: Remote[]): Frame[] {
   cpus = clone(f.cpus);
   cpus[0].tlb = cpus[0].tlb.filter((e) => !(e.mm === "P" && e.page === "X"));
   cpus[0].gen = 2;
-  next({ cpus, text: "CPU 0 runs invlpg X on its own TLB. No instruction lets it invalidate another CPU's TLB." });
+  next({ cpus, text: "CPU 0 runs invlpg X on its own TLB. Without AMD's INVLPGB, no x86 instruction lets it invalidate another CPU's TLB." });
 
   // 3. Choose the targets.
   const targets: number[] = [];
@@ -150,7 +150,7 @@ export function build(remotes: Remote[]): Frame[] {
     }
   });
   const parts: string[] = [];
-  if (targets.length) parts.push(`${list(targets)} run${targets.length === 1 ? "s" : ""} P and get${targets.length === 1 ? "s" : ""} an IPI`);
+  if (targets.length) parts.push(`${list(targets)} ${targets.length === 1 ? "runs P and gets an IPI" : "run P and each get an IPI"}`);
   if (lazy.length) parts.push(`${list(lazy)} ${lazy.length === 1 ? "is" : "are"} idle in lazy TLB mode and skipped`);
   if (other.length) parts.push(`${list(other)} ${other.length === 1 ? "has" : "have"} Q loaded and ${other.length === 1 ? "is" : "are"} skipped`);
   const joined = parts.length > 1 ? `${parts.slice(0, -1).join("; ")}; ${parts[parts.length - 1]}` : parts[0];
