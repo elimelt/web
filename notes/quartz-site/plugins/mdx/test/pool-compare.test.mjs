@@ -2,7 +2,7 @@
 // content/systems/scheduling/0-foundations/queueing-theory-experiments/pool_reference.py
 // (output committed as pool_reference.json): Erlang C from its defining sum,
 // M/M/c response-time quantiles by numerical convolution, and a heap-based
-// M/G/c simulation for bimodal service. Also closed forms and the render's
+// M/G/c simulation for bimodal service; the measured runs against results.json. Also closed forms and the render's
 // invariants.
 
 import assert from "node:assert/strict";
@@ -17,6 +17,7 @@ const lab = path.join(here, "../../../../content/systems/scheduling/0-foundation
 const ref = JSON.parse(readFileSync(path.join(lab, "pool_reference.json"), "utf8"));
 const m = await load("components/pool-compare/model.ts");
 const r = await load("components/pool-compare/render.ts");
+const data = await load("components/pool-compare/data.ts");
 
 const close = (got, want, rel, msg) => assert.ok(Math.abs(got - want) <= rel * Math.abs(want), `${msg}: ${got} vs ${want}`);
 
@@ -121,4 +122,28 @@ test("the render is deterministic, has every part, and keeps its numbers consist
   assert.doesNotMatch(html.replace(/<[^>]*>/g, ""), /-\d/);
   // bimodal shared queue has no closed form
   assert.match(r.render({ servers: 8, dist: "bi2", metric: "p99" }), /no formula/);
+});
+
+test("the figure's measured runs are the committed results, and the render shows them", () => {
+  const d = data;
+  const results = JSON.parse(readFileSync(path.join(lab, "results.json"), "utf8"));
+  const keyOf = { exp: "exp", bimodal: "bi5" };
+  let count = 0;
+  for (const e of results) {
+    const load = d.MEASURED[keyOf[e.dist]].find((l) => l.rho === e.rho);
+    assert.ok(load, `${e.dist} ${e.rho}`);
+    const runs = load.runs[e.mode];
+    assert.equal(runs.length, e.R_mean.runs.length);
+    runs.forEach((run, i) => {
+      close(run.mean, e.R_mean.runs[i], 2e-3, `${e.dist} ${e.rho} ${e.mode} mean ${i}`);
+      close(run.p99, e.R_p99.runs[i], 5e-3, `${e.dist} ${e.rho} ${e.mode} p99 ${i}`);
+      count++;
+    });
+  }
+  assert.equal(count, 90);
+  // 4 servers, exponential: 3 arrangements x 5 runs x 4 loads squares
+  const html = r.render({ servers: 4, dist: "exp", metric: "mean", load: 0.9 });
+  assert.equal(html.match(/class="poolq-meas /g).length, 60);
+  assert.equal(r.render({ servers: 8, dist: "exp" }).match(/class="poolq-meas /g), null);
+  assert.match(html, /Measured on the UDP server, mean over 5 runs/);
 });

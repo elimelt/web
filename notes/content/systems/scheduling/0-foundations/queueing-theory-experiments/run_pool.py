@@ -25,6 +25,20 @@ def p_wait(mode, c, sent, start, end, worker, ok, keep):
         waited[g] = busy >= servers
     return float(waited[keep].mean())
 
+def turnaround(c, sent, start, end, worker, ok, keep):
+    """Mean idle gap (us) between a worker finishing one request and starting the
+    next, over pairs where the next request was already sent: per-request
+    overhead outside the timed service (reply send, next receive)."""
+    gaps = []
+    for i in range(c):
+        g = np.flatnonzero((worker == i) & ok & keep)
+        g = g[np.argsort(start[g])]
+        a, b = g[:-1], g[1:]
+        busy = sent[b] < end[a]
+        gaps.append((start[b] - end[a])[busy])
+    g = np.concatenate(gaps)
+    return float(g.mean() / 1000.0) if len(g) else float("nan")
+
 def one(mode, c, rho, dist, n, seed, tmp):
     srv = subprocess.Popen([BIN, "server", mode, str(c), str(PORT)], stdout=subprocess.PIPE, text=True)
     assert srv.stdout.readline().strip() == "ready"
@@ -52,6 +66,8 @@ def one(mode, c, rho, dist, n, seed, tmp):
                 svc_mean=float(X.mean()), svc_asked_mean=float(asked.mean()),
                 svc_overrun_us=float((X - asked).mean() * MEAN_US),
                 svc_cv2=float(X.var() / X.mean() ** 2),
+                turnaround_us=turnaround(c, sent, start, end, worker, ok, keep),
+                reply_us_mean=float((recv - end)[keep].mean() / 1000.0),
                 send_late_us_mean=float(late.mean()), send_late_us_p99=pct(late, 99),
                 workers=[int((worker[keep] == i).sum()) for i in range(c)])
 

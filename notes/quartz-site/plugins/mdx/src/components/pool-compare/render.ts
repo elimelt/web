@@ -213,6 +213,6 @@ export function render(props: Props): string {
 <div data-part="readout" aria-live="polite">${readout(st, sim)}</div>
 <p class="poolq-meas-line" data-part="measured">${measuredLine(st)}</p>
 <div class="poolq-foot"><button type="button" name="reseed" disabled>New seed</button><span data-part="seed">${seedLine(st.seed)}</span></div>
-<figcaption>Simulation: Poisson arrivals at rate cρ and the same job sizes for all three arrangements; separate queues receive each job at a server chosen uniformly at random. Response time is in units of one slow server's mean service time E[S], on a log scale. Lines are exact (M/M/1, Erlang C for M/M/c, and Pollaczek-Khinchine means for a single server); with bimodal service the shared queue and every p99 have no closed form and show the simulation only. Squares are runs of the UDP server described below, shown for 4 servers.</figcaption>
+<figcaption>Simulation: Poisson arrivals at rate cρ and the same job sizes for all three arrangements; separate queues receive each job at a server chosen uniformly at random. Response time is in units of one slow server's mean service time E[S], on a log scale. Lines are exact (M/M/1, Erlang C for M/M/c, and Pollaczek-Khinchine means for a single server); with bimodal service the shared queue and every p99 have no closed form and show the simulation only. Squares are runs of the UDP server described below, shown for 4 servers; they sit above the lines by the loopback delay and a per-request overhead of about 11 µs, which matters most for the fast server.</figcaption>
 </figure>`;
 }
