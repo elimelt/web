@@ -63,16 +63,19 @@ export function mentions(r: Rec): number[] {
 export interface Cml {
   recs: Rec[]; // surviving records, oldest first
   next: number; // sequence number of the next record
-  cancelled: number; // records cancelled, counting removes never appended
+  cancelled: number; // logged records later cancelled, so appended - in log = cancelled
+  unlogged: number; // removes and rmdirs that cancelled themselves and were never appended
 }
 
-export const emptyCml = (): Cml => ({ recs: [], next: 0, cancelled: 0 });
+export const emptyCml = (): Cml => ({ recs: [], next: 0, cancelled: 0, unlogged: 0 });
 
 export interface AppendResult {
   cml: Cml;
   appended: Rec[]; // records added (a rename over an existing name adds two)
   cancelled: Rec[]; // records removed, including any added by this call
   absorbed: number; // removes/rmdirs that cancelled themselves and were never added
+  /** Cancellations made by cmlent::cancel's side rule: with `cause` gone, `later` overrides `earlier`. */
+  knock: { cause: Rec; later: Rec; earlier: Rec }[];
 }
 
 /** A mutable working copy used while one operation is logged. */
@@ -81,6 +84,7 @@ class Work {
   next: number;
   gone: Rec[] = [];
   added: Rec[] = [];
+  knock: { cause: Rec; later: Rec; earlier: Rec }[] = [];
   absorbed = 0;
   constructor(c: Cml) {
     this.recs = c.recs.slice();
@@ -109,9 +113,12 @@ class Work {
       // chown: a store after it and one before it -> the earlier store goes.
       const other: OpName = r.op === "store" ? "chmod" : "store";
       const same = this.recs.filter((x) => x.op === other && x.fid === r.fid);
-      const later = same.some((x) => this.recs.indexOf(x) > at);
+      const later = same.find((x) => this.recs.indexOf(x) > at);
       const earlier = same.filter((x) => this.recs.indexOf(x) < at).pop();
-      if (later && earlier) this.drop(earlier);
+      if (later && earlier) {
+        this.knock.push({ cause: r, later, earlier });
+        this.drop(earlier);
+      }
     }
     this.recs.splice(this.recs.indexOf(r), 1);
     this.gone.push(r);
@@ -208,10 +215,11 @@ export function appendOp(c: Cml, op: Op, opts = true): AppendResult {
   }
   const cancelled = w.gone;
   return {
-    cml: { recs: w.recs, next: w.next, cancelled: c.cancelled + cancelled.length + w.absorbed },
+    cml: { recs: w.recs, next: w.next, cancelled: c.cancelled + cancelled.length, unlogged: c.unlogged + w.absorbed },
     appended: w.added,
     cancelled,
     absorbed: w.absorbed,
+    knock: w.knock,
   };
 }
 
@@ -462,7 +470,12 @@ export function viewAt(sc: Scenario, step: number, opts: boolean): View {
           parts.push("Not logged: the object was created during this disconnection.");
         }
         const gone = r.cancelled.filter((x) => !r.appended.includes(x));
-        if (gone.length) parts.push(`Cancelled ${plural(gone.length, "earlier record")}.`);
+        if (gone.length) {
+          const why = r.knock
+            .map((k) => `with ${k.cause.op} ${k.cause.seq + 1} gone, ${k.later.op} ${k.later.seq + 1} now overrides ${k.earlier.op} ${k.earlier.seq + 1}`)
+            .join("; ");
+          parts.push(`Cancelled ${plural(gone.length, "earlier record")}${why ? `; ${why}` : ""}.`);
+        }
         else if (!opts && r.appended.length) parts.push("Optimizations off, so nothing is cancelled.");
         text = parts.join(" ");
       }
@@ -490,7 +503,7 @@ export function viewAt(sc: Scenario, step: number, opts: boolean): View {
       ? "Reconnected. The log is empty, so there is nothing to replay."
       : checks.length
         ? `Reconnected. In one transaction the server checks each record: ${checks.join("; ")}.`
-        : `Reconnected. The server validates all ${plural(c.recs.length, "record")} against its versions; none conflicts.`;
+        : `Reconnected. The server validates ${c.recs.length === 1 ? "the one record" : c.recs.length === 2 ? "both records" : `all ${c.recs.length} records`} against its versions; none conflicts.`;
     return { ...base, phase: "reintegration", text, rows, outcome: "none", tone: found ? "bad" : "plain" };
   }
   if (found) {

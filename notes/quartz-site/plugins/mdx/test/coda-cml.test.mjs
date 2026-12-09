@@ -22,7 +22,9 @@ const trace = (w) => gz(`ops/${w}-1.ops.jsonl.gz`).trim().split("\n").map((l) =>
 
 const summary = (ops, opts) => {
   const { cml, appended } = m.replay(ops, opts);
-  return { surviving: cml.recs.map((x) => [x.seq, x.op, x.fid]), appended, cancelled: cml.cancelled };
+  // cml.py counts self-cancelling removes and rmdirs, which are never appended,
+  // among its cancellations; the model keeps them apart.
+  return { surviving: cml.recs.map((x) => [x.seq, x.op, x.fid]), appended, cancelled: cml.cancelled + cml.unlogged };
 };
 
 test("150 random sessions match the Python port, with and without optimizations", () => {
@@ -74,6 +76,26 @@ test("closed-form cases: repeated stores, scratch files, chown fences, links", (
   // Removing one of two links cancels nothing (Venus requires a link count of 1).
   const linked = [...scratch.slice(0, 2), { op: "link", pfid: 0, name: "u", fid: 9 }, { op: "remove", pfid: 0, name: "t", fid: 9, nlink: 2 }];
   assert.deepEqual(m.replay(linked).cml.recs.map((x) => x.op), ["create", "store", "link", "remove"]);
+});
+
+test("cancelled counts only logged records: appended - in log = cancelled", () => {
+  for (const s of sessions)
+    for (const opts of [true, false]) {
+      const { cml, appended } = m.replay(s.ops, opts);
+      assert.equal(appended - cml.recs.length, cml.cancelled);
+    }
+  const vim = m.presets.vim;
+  for (let k = 0; k <= vim.steps.length + 3; k++) {
+    const v = m.viewAt(vim, k, true);
+    assert.equal(v.appended - v.inLog, v.cancelled, `vim step ${k}`);
+  }
+  // After vim deletes 4913: 6 appended, 2 in the log, 4 cancelled (1 + 3).
+  const at8 = m.viewAt(vim, 8, true);
+  assert.deepEqual([at8.appended, at8.inLog, at8.cancelled], [6, 2, 4]);
+  const end = m.viewAt(vim, vim.steps.length + 3, true);
+  assert.deepEqual([end.ops, end.appended, end.inLog, end.cancelled], [14, 12, 2, 10]);
+  // The store that cancels store 10 also takes chmod 2, which chmod 11 now overrides.
+  assert.match(m.viewAt(vim, 14, true).text, /with store 10 gone, chmod 11 now overrides chmod 2/);
 });
 
 test("reintegration: vim commits, the conflict preset aborts on notes.txt only", () => {
