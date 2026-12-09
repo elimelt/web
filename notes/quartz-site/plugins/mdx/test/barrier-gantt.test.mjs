@@ -15,7 +15,7 @@ const r = await load("components/barrier-gantt/render.ts");
 const fixture = JSON.parse(readFileSync(new URL("./barrier-gantt.fixture.json", import.meta.url)));
 
 const quanta = [];
-for (let q = m.Q_MIN; q <= m.Q_MAX + 1e-9; q += m.Q_STEP) quanta.push(q);
+for (let i = 0; i <= Math.round((m.Q_MAX - m.Q_MIN) / m.Q_STEP); i++) quanta.push(Number((m.Q_MIN + i * m.Q_STEP).toFixed(1)));
 
 test("fixture covers every preset, policy and slider position", () => {
   let n = 0;
@@ -96,7 +96,7 @@ test("render: build-time markup, controls disabled, numbers agree", () => {
   assert.ok(!/<(button|input)(?![^>]*disabled)[^>]*>/.test(html), "every control rendered disabled");
   const res = m.run("two", "spin", m.Q_DEFAULT);
   assert.ok(html.includes(`A finishes at <b>${r.fms(res.finish[0])} ms</b>`));
-  assert.ok(html.includes(`aria-valuetext="2.25 ms"`));
+  assert.ok(html.includes(`aria-valuetext="2.1 ms"`));
   // Unknown props fall back to defaults.
   assert.match(r.render({ preset: "nope", policy: "gang", q: "x" }), /data-preset="hog" data-policy="block"/);
   // Gang is offered only where it is simulated.

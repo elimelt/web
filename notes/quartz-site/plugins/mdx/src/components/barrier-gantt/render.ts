@@ -103,10 +103,10 @@ export function stats(key: string, r: Result): string {
 export function aria(key: string, r: Result): string {
   const p = PRESETS[key];
   const who = p.programs === 1 ? `A finishes at ${fms(r.finish[0])} ms` : `A finishes at ${fms(r.finish[0])} ms and B at ${fms(r.finish[1])} ms`;
-  return `Simulated schedule of ${p.label.toLowerCase()} on 2 CPUs, ${POLICY_LABEL[r.policy].toLowerCase()}, time slice ${num(r.q, 2)} ms: ${who}; ${fms(r.spin)} ms of CPU time spent spinning.`;
+  return `Simulated schedule of ${p.label.toLowerCase()} on 2 CPUs, ${POLICY_LABEL[r.policy].toLowerCase()}, time slice ${num(r.q, 1)} ms: ${who}; ${fms(r.spin)} ms of CPU time spent spinning.`;
 }
 
-export const qText = (q: number): string => `${num(q, 2)} ms`;
+export const qText = (q: number): string => `${num(q, 1)} ms`;
 
 export function render(props: Props = {}): string {
   const key = presetKey(props.preset);

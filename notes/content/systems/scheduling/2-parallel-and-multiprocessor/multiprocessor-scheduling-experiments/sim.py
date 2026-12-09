@@ -16,7 +16,7 @@ PRESETS = {
     "hog": dict(programs=1, hog=True, policies=["block", "spin", "space"], order=[[0], ["hog", 0]]),
     "two": dict(programs=2, hog=False, policies=["block", "spin", "gang", "space"], order=[[0, 1], [1, 0]]),
 }
-QUANTA = [x / 4 for x in range(2, 13)]  # 0.5 .. 3.0 ms
+QUANTA = [x / 10 for x in range(5, 31)]  # 0.5 .. 3.0 ms
 
 
 def threads(p, policy):

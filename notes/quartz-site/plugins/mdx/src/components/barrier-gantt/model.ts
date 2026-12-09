@@ -65,15 +65,19 @@ export const policyOf = (key: string, x: unknown): Policy => {
   return typeof x === "string" && (ps as string[]).includes(x) ? (x as Policy) : ps[0];
 };
 
-/** Quantum slider range in ms. EEVDF's base slice is 0.75 ms × (1 + log2 CPUs), CPUs capped at 8: 2.25 ms on 4 CPUs, 3 ms on 8 or more. */
+/**
+ * Quantum slider range in ms. In Linux 6.18, EEVDF's default slice is
+ * 0.7 ms × (1 + log2 n) for n CPUs, n capped at 8: 2.1 ms on the four-CPU
+ * machine the measurements ran on, 2.8 ms on eight or more.
+ */
 export const Q_MIN = 0.5;
 export const Q_MAX = 3;
-export const Q_STEP = 0.25;
-export const Q_DEFAULT = 2.25;
+export const Q_STEP = 0.1;
+export const Q_DEFAULT = 2.1;
 export const quantumOf = (x: unknown): number => {
   const v = typeof x === "number" ? x : typeof x === "string" ? Number(x) : NaN;
   if (!Number.isFinite(v)) return Q_DEFAULT;
-  const snapped = Math.round(v / Q_STEP) * Q_STEP;
+  const snapped = Number((Math.round(v / Q_STEP) * Q_STEP).toFixed(1));
   return Math.min(Q_MAX, Math.max(Q_MIN, snapped));
 };
 
@@ -257,8 +261,8 @@ export const aloneTicks = (): number => STEPS * W;
 /** The x-axis span for a preset: the latest finish over every policy and quantum. */
 export function span(key: string): number {
   let m = 0;
-  for (const pol of PRESETS[key].policies)
-    for (let qv = Q_MIN; qv <= Q_MAX + 1e-9; qv += Q_STEP) m = Math.max(m, run(key, pol, qv).end);
+  const n = Math.round((Q_MAX - Q_MIN) / Q_STEP);
+  for (const pol of PRESETS[key].policies) for (let i = 0; i <= n; i++) m = Math.max(m, run(key, pol, Q_MIN + i * Q_STEP).end);
   return m;
 }
 
