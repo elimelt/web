@@ -138,8 +138,10 @@ export function chart(s: State, p: Plan): string {
   out.push(`<text class="padprn-axis" x="${(M.left + W - M.right) / 2}" y="${H - 7}" text-anchor="middle">positions processed</text>`);
   const ym = (M.top + H - M.bottom) / 2;
   out.push(`<text class="padprn-axis" x="${Y_TITLE_X}" y="${ym}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 ${Y_TITLE_X} ${ym})">blocks, ms</text>`);
-  // Measured medians joined by the interpolation the readout uses, with min–max whiskers.
-  const pts = [`${x(0).toFixed(1)},${y(0).toFixed(1)}`, ...m.T.map((T, i) => `${x(T).toFixed(1)},${y(m.median[i]).toFixed(1)}`)].join(" ");
+  // Measured medians joined by the interpolation the readout uses, with min–max
+  // whiskers. The line starts at the first measured length (50 positions, a
+  // 1 s clip), the shortest window the controls can produce.
+  const pts = [...m.T.map((T, i) => `${x(T).toFixed(1)},${y(m.median[i]).toFixed(1)}`)].join(" ");
   out.push(`<polyline class="padprn-line" points="${pts}"/>`);
   m.T.forEach((T, i) => {
     const xx = x(T).toFixed(1);
@@ -149,15 +151,25 @@ export function chart(s: State, p: Plan): string {
   // The full window and the pruned length.
   const full = blocksMs(s.model, N_CTX);
   const now = blocksMs(s.model, p.kept);
-  const xk = x(p.kept).toFixed(1);
-  out.push(`<line class="padprn-cursor" x1="${xk}" x2="${xk}" y1="${M.top}" y2="${H - M.bottom}"/>`);
   out.push(`<circle class="padprn-full" cx="${x(N_CTX).toFixed(1)}" cy="${y(full).toFixed(1)}" r="5.5"/>`);
-  out.push(`<circle class="padprn-now" cx="${xk}" cy="${y(now).toFixed(1)}" r="5.5"/>`);
+  if (p.kept < N_CTX) {
+    // The pruned length: a diamond, so it reads apart from the round measured points.
+    const xk = x(p.kept);
+    const yk = y(now);
+    const d = 7;
+    out.push(`<line class="padprn-cursor" x1="${xk.toFixed(1)}" x2="${xk.toFixed(1)}" y1="${M.top}" y2="${H - M.bottom}"/>`);
+    out.push(
+      `<polygon class="padprn-now" points="${xk.toFixed(1)},${(yk - d).toFixed(1)} ${(xk + d).toFixed(1)},${yk.toFixed(1)} ${xk.toFixed(1)},${(yk + d).toFixed(1)} ${(xk - d).toFixed(1)},${yk.toFixed(1)}"/>`,
+    );
+  }
   out.push(`</svg>`);
   return out.join("");
 }
 
 export function chartLabel(s: State, p: Plan): string {
+  if (p.kept === N_CTX) {
+    return `Measured time of Whisper ${s.model}'s encoder blocks against positions processed; all 1500 positions take ${fmtMs(blocksMs(s.model, N_CTX))}.`;
+  }
   return `Measured time of Whisper ${s.model}'s encoder blocks against positions processed; ${p.kept} positions take ${fmtMs(blocksMs(s.model, p.kept))} against ${fmtMs(blocksMs(s.model, N_CTX))} for 1500.`;
 }
 
@@ -169,7 +181,8 @@ export function readout(s: State, p: Plan): string {
   const fullMs = encoderMs(s.model, N_CTX);
   const nowMs = encoderMs(s.model, p.kept);
   let first: string;
-  if (s.strategy === "none") first = `${plural(p.content, "content position")}; Whisper processes all 1500.`;
+  if (p.content === N_CTX) first = `${plural(p.content, "content position")}; no padding to cut.`;
+  else if (s.strategy === "none") first = `${plural(p.content, "content position")}; Whisper processes all 1500.`;
   else if (!p.applied) first = `${plural(p.content, "content position")}; the cut would be under ${MIN_CUT} positions, so nothing is pruned.`;
   else first = `${plural(p.content, "content position")}, ${p.keepAfter + p.keepEnd} padding kept, <b>${p.cut} cut</b>.`;
   const second = p.kept === N_CTX
@@ -197,7 +210,7 @@ export function render(props: Props = {}): string {
   const caption = typeof props.caption === "string" ? props.caption : "";
   const btn = (name: string, value: string, label: string, on: boolean) =>
     `<button type="button" name="${name}" value="${value}" aria-pressed="${on}" disabled>${esc(label)}</button>`;
-  return `<figure class="padprn" data-model="${s.model}" data-strategy="${s.strategy}" data-clip="${s.clip}" data-k="${s.k}" data-pct="${s.pct}">
+  return `<figure class="padprn" data-cut="${p.kept < N_CTX}" data-model="${s.model}" data-strategy="${s.strategy}" data-clip="${s.clip}" data-k="${s.k}" data-pct="${s.pct}">
 <form class="padprn-controls" autocomplete="off">
 <div class="padprn-row" role="group" aria-label="Model">${MODELS.map((m) => btn("model", m, m, m === s.model)).join("")}</div>
 <div class="padprn-row" role="group" aria-label="Strategy">${(["none", "fixed", "percent"] as Strategy[]).map((t) => btn("strategy", t, STRAT_LABEL[t], t === s.strategy)).join("")}</div>
@@ -207,9 +220,9 @@ export function render(props: Props = {}): string {
 </div>
 </form>
 <div class="padprn-stripbox" data-part="strip">${strip(p)}</div>
-<ul class="padprn-legend"><li><span class="padprn-sw padprn-sw-content"></span>content</li><li><span class="padprn-sw padprn-sw-kept"></span>padding kept</li><li><span class="padprn-sw padprn-sw-cut"></span>padding cut</li></ul>
+<ul class="padprn-legend"><li><span class="padprn-sw padprn-sw-content"></span>content</li><li><span class="padprn-sw padprn-sw-kept"></span>padding kept</li><li class="padprn-ifcut"><span class="padprn-sw padprn-sw-cut"></span>padding cut</li></ul>
 <div class="padprn-plot" data-part="chart">${chart(s, p)}</div>
-<ul class="padprn-legend"><li><span class="padprn-sw padprn-sw-pt"></span>measured median, bar: range over runs</li><li><span class="padprn-sw padprn-sw-full"></span>full window</li><li><span class="padprn-sw padprn-sw-now"></span>after pruning</li></ul>
+<ul class="padprn-legend"><li><span class="padprn-sw padprn-sw-pt"></span>measured median, bar: range over runs</li><li><span class="padprn-sw padprn-sw-full"></span>full window</li><li class="padprn-ifcut"><span class="padprn-sw padprn-sw-now"></span>after pruning</li></ul>
 <div class="padprn-readout" data-part="readout" aria-live="polite">${readout(s, p)}</div>
 ${caption ? `<figcaption>${esc(caption)}</figcaption>` : ""}
 </figure>`;

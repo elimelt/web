@@ -102,3 +102,23 @@ test("render and readout agree with the model", () => {
   // Accessible text pluralises.
   assert.match(r.stripLabel(m.plan(0.02, "fixed", 1)), /1 content position,/);
 });
+
+test("states with nothing cut draw no pruned point and hide its keys", () => {
+  for (const props of [{ strategy: "none", clip: 5 }, { strategy: "fixed", clip: 30, param: 50 }, { strategy: "fixed", clip: 29, param: 50 }]) {
+    const s = r.initial(props);
+    const p = r.planOf(s);
+    assert.equal(p.kept, 1500);
+    const html = r.render(props);
+    assert.match(html, /data-cut="false"/);
+    assert.doesNotMatch(r.chart(s, p), /padprn-now|padprn-cursor/);
+    assert.match(r.chartLabel(s, p), /all 1500 positions take [\d.]+ ms\.$/);
+  }
+  const s = r.initial({ strategy: "fixed", clip: 5, param: 50 });
+  assert.match(r.chart(s, r.planOf(s)), /<polygon class="padprn-now"/);
+  assert.match(r.render({ strategy: "fixed", clip: 5, param: 50 }), /data-cut="true"/);
+  // A 30 s clip has no padding at all.
+  assert.match(r.render({ strategy: "fixed", clip: 30, param: 50 }), /1500 content positions; no padding to cut\./);
+  // The line starts at the first measured length, not at the origin.
+  const first = r.chart(s, r.planOf(s)).match(/<polyline class="padprn-line" points="([\d.]+),/)[1];
+  assert.equal(Number(first), Number(r.chartScales("base").x(50).toFixed(1)));
+});

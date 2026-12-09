@@ -3,7 +3,7 @@
 // and every change recomputes the cut and redraws the strip, chart and readout.
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { MODELS, type ModelName, type Strategy } from "./model";
+import { MODELS, N_CTX, type ModelName, type Strategy } from "./model";
 import { CLIP, chart, clipText, clipValuetext, paramLabel, planOf, readout, strip, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
@@ -38,6 +38,7 @@ export function mount(root: HTMLElement): () => void {
     clip.setAttribute("aria-valuetext", clipValuetext(s.clip));
     output("param").textContent = pl.value;
     param.setAttribute("aria-valuetext", pl.valuetext);
+    fig.dataset.cut = String(p.kept < N_CTX);
     part("strip").innerHTML = strip(p);
     part("chart").innerHTML = chart(s, p);
     part("readout").innerHTML = readout(s, p);
