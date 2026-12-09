@@ -19,6 +19,9 @@ export const kLabel = (k: number): string => (k < 1 ? String(k) : k.toLocaleStri
 /** Typed words can be long; the note under the bars shows at most 14 characters of each. */
 const short = (w: string): string => (w.length > 14 ? `${w.slice(0, 13)}…` : w);
 
+/** Training counts under a word; five-digit counts are shortened (41.5k) so the pair fits a phone-width column. */
+export const count = (n: number): string => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : n.toLocaleString("en-US"));
+
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 function bar(x: number, extra = ""): string {
@@ -32,7 +35,7 @@ function bar(x: number, extra = ""): string {
 function row(r: TokenRow): string {
   const times = r.n > 1 ? ` <span class="nbay-times">×${r.n}</span>` : "";
   const label = `${r.word}, ${plural(r.n, "occurrence", "occurrences")}, seen ${r.pos.toLocaleString("en-US")} times in positive and ${r.neg.toLocaleString("en-US")} in negative reviews, log ratio ${signed(r.contrib)}`;
-  return `<li class="nbay-row" aria-label="${esc(label)}"><span class="nbay-tok"><span class="nbay-word">${esc(r.word)}${times}</span><span class="nbay-counts" aria-hidden="true">+${r.pos.toLocaleString("en-US")} / ${MINUS}${r.neg.toLocaleString("en-US")}</span></span>${bar(r.contrib)}<span class="nbay-val" aria-hidden="true">${signed(r.contrib)}</span></li>`;
+  return `<li class="nbay-row" aria-label="${esc(label)}"><span class="nbay-tok"><span class="nbay-word">${esc(r.word)}${times}</span><span class="nbay-counts" aria-hidden="true">+${count(r.pos)} / ${MINUS}${count(r.neg)}</span></span>${bar(r.contrib)}<span class="nbay-val" aria-hidden="true">${signed(r.contrib)}</span></li>`;
 }
 
 export function rows(e: Explanation): string {
@@ -89,6 +92,6 @@ export function figureHtml(m: Model, s: State, caption: string): string {
 <div class="nbay-row nbay-total" data-part="total">${total(e)}</div>
 <p class="nbay-more" data-part="more">${more(e, m.words.length)}</p>
 <p class="nbay-verdict" data-part="verdict" aria-live="polite">${verdict(e)}</p>
-<figcaption>Multinomial Naive Bayes trained on the 2,000 reviews of the Pang &amp; Lee polarity corpus (vocabulary: its ${m.words.length.toLocaleString("en-US")} most frequent words), computed in the browser. Each bar is a word's log P(w|+) − log P(w|−) in nats, times its count in the text; under each word are its training counts in positive / negative reviews. Bars beyond ±${SCALE} are clipped and end in a dark line. The prior ratio is 0 because the corpus is balanced.${caption ? ` ${esc(caption)}` : ""}</figcaption>
+<figcaption>Multinomial Naive Bayes trained on the 2,000 reviews of the Pang &amp; Lee polarity corpus (vocabulary: its ${m.words.length.toLocaleString("en-US")} most frequent words), computed in the browser. Each bar is a word's log P(w|+) − log P(w|−) in nats, times its count in the text; under each word are its training counts in positive / negative reviews (k = thousand). Bars beyond ±${SCALE} are clipped and end in a dark line. The prior ratio is 0 because the corpus is balanced.${caption ? ` ${esc(caption)}` : ""}</figcaption>
 </figure>`;
 }

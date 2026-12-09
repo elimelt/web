@@ -90,6 +90,8 @@ test("the build-time figure has a fixed number of rows for every preset and for 
   // long out-of-vocabulary words are shortened so the note keeps its reserved height
   const odd = view.more(model.explain(m, "x".repeat(60) + " " + "y".repeat(60), 1), m.words.length);
   assert.ok(odd.includes("x".repeat(13) + "…") && !odd.includes("x".repeat(14)));
+  assert.equal(view.count(9999), "9,999");
+  assert.equal(view.count(41498), "41.5k");
   assert.equal(view.signed(-0.001), "0.00");
   assert.equal(view.signed(-1.5), "−1.50");
 });
