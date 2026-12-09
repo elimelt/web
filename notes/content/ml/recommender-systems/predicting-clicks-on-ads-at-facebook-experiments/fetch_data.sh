@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download the small Open Bandit Dataset sample (Saito et al. 2021, CC BY 4.0)
+# Download the small Open Bandit Dataset sample (Saito et al., arXiv:2008.07146)
 # from its authors' repository: 6 files of 10,000 impressions each.
 set -eu
 dir="${1:-data}"
