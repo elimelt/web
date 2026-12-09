@@ -1,0 +1,103 @@
+// The ARQ trace figure: the TypeScript slot model against the independent
+// Python reference (retransmission-experiments/arq_model.py beside the note),
+// the closed forms against long simulated runs, and the markup.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { load } from "./load.mjs";
+
+const fx = JSON.parse(readFileSync(new URL("./arq-trace.fixture.json", import.meta.url), "utf8"));
+const model = await load("components/arq-trace/model.ts");
+const render = await load("components/arq-trace/render.ts");
+
+const CODE = { lost: "L", new: "N", discard: "D", dup: "U", flight: "F" };
+const params = (c) => ({ proto: c.proto, W: c.W, a: c.a, p: c.p, seed: c.seed, timeout: c.timeout });
+
+test("loss draws match the Python hash bit for bit", () => {
+  for (const [s, q, k, u] of fx.loss_u) assert.equal(model.lossU(s, q, k), u, `seed ${s} seq ${q} k ${k}`);
+});
+
+test("traces match the Python reference exactly", () => {
+  for (const c of fx.traces) {
+    const run = model.simulate(params(c), fx.horizon);
+    const got = run.sends.map((x) => [x.t, x.seq, x.k, CODE[x.outcome]]);
+    assert.deepEqual(got, c.sends, `${c.proto} W=${c.W} a=${c.a} p=${c.p}`);
+    assert.deepEqual(run.deliveredAt, c.delivered);
+  }
+});
+
+test("long runs match the Python reference", () => {
+  for (const c of fx.long) {
+    const e = model.efficiency(params(c), fx.long_horizon);
+    assert.ok(Math.abs(e - c.eff) < 1e-12, `${c.proto} W=${c.W}: ${e} vs ${c.eff}`);
+    assert.ok(Math.abs(model.closedForm(c.proto, c.W, c.a, c.p, c.timeout) - c.closed) < 1e-12);
+  }
+});
+
+test("receiver delivers every frame once and in order; sender never exceeds the window", () => {
+  for (const proto of ["gbn", "sr"]) {
+    for (const W of [1, 3, 9, 20]) {
+      const P = { proto, W, a: 3, p: 0.2, seed: 11 };
+      const run = model.simulate(P, 3000);
+      const accepted = run.sends.filter((x) => x.outcome === "new").map((x) => x.seq);
+      if (proto === "gbn") assert.deepEqual(accepted, accepted.map((_, i) => i));
+      else assert.equal(new Set(accepted).size, accepted.length);
+      const byT = new Map(run.sends.map((x) => [x.t, x]));
+      run.baseAt.forEach((b, t) => {
+        const x = byT.get(t);
+        if (x) assert.ok(x.seq >= b && x.seq < b + W, `slot ${t}: seq ${x.seq} outside [${b}, ${b + W})`);
+      });
+      for (let i = 1; i < run.deliveredAt.length; i++) assert.ok(run.deliveredAt[i] >= run.deliveredAt[i - 1]);
+    }
+  }
+});
+
+test("Go-Back-N and stop-and-wait match their closed forms; Selective Repeat does once W >= K + R", () => {
+  const mean = (P) => [1, 2, 3, 4].reduce((s, seed) => s + model.efficiency({ ...P, seed }, 40000), 0) / 4;
+  for (const p of [0.02, 0.1, 0.25]) {
+    for (const [proto, W] of [["gbn", 1], ["gbn", 12], ["sr", 1]]) {
+      const e = mean({ proto, W, a: 4, p, timeout: 10 });
+      const c = model.closedForm(proto, W, 4, p, 10);
+      assert.ok(Math.abs(e - c) / c < 0.03, `${proto} W=${W} p=${p}: sim ${e.toFixed(4)} vs closed ${c.toFixed(4)}`);
+    }
+  }
+  // With no loss every window of at least R slots fills the link once the
+  // first frame arrives (1 + a slots of start-up); W = 8 < R sends 8 frames
+  // per 9-slot round trip.
+  for (const proto of ["gbn", "sr"]) {
+    assert.equal(model.simulate({ proto, W: 9, a: 4, p: 0, seed: 1 }, 5000).deliveredAt.length, 5000 - 5 + 1);
+    assert.equal(model.simulate({ proto, W: 8, a: 4, p: 0, seed: 1 }, 9000).deliveredAt.length, 999 * 8 + 5);
+  }
+  // Selective Repeat with a window between R and K + R blocks during each recovery.
+  const small = mean({ proto: "sr", W: 12, a: 4, p: 0.05, timeout: 10 });
+  const big = mean({ proto: "sr", W: 64, a: 4, p: 0.05, timeout: 10 });
+  assert.ok(small < 0.85 && Math.abs(big - 0.95) < 0.01, `W=12 ${small}, W=64 ${big}`);
+});
+
+test("closed forms at the textbook parameters", () => {
+  // timer equal to the round trip: stop-and-wait (1 - p) / (1 + 2a), Go-Back-N (1 - p) / (1 + 2ap)
+  const a = 5;
+  const p = 0.1;
+  assert.ok(Math.abs(model.closedForm("gbn", 1, a, p) - (1 - p) / (1 + 2 * a)) < 1e-12);
+  assert.ok(Math.abs(model.closedForm("gbn", 20, a, p) - (1 - p) / (1 + 2 * a * p)) < 1e-12);
+  assert.ok(Math.abs(model.closedForm("sr", 20, a, p) - (1 - p)) < 1e-12);
+});
+
+test("render: build-time markup is complete, disabled and uses unique prefixes", () => {
+  const html = render.render({});
+  assert.match(html, /^<figure class="arqtr"/);
+  for (const part of ['data-part="gbn"', 'data-part="sr"', 'data-part="eff"', 'data-part="summary"']) assert.ok(html.includes(part), part);
+  for (const name of ["W", "a", "p"]) assert.match(html, new RegExp(`<input type="range" name="${name}"[^>]*disabled`));
+  assert.ok(!/class="(?!arqtr)[a-z]/.test(html.replace(/class="arqtr[^"]*"/g, "")), "every class starts with arqtr");
+  assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+});
+
+test("render: every preset and slider extreme renders finite numbers", () => {
+  for (const W of [1, 24]) for (const a of [1, 8]) for (const p of [0, 0.3]) {
+    const html = render.render({ w: W, a, p });
+    assert.ok(!html.includes("NaN") && !html.includes("Infinity"), `W=${W} a=${a} p=${p}`);
+  }
+  const narrow = render.panels(render.initialState({}), render.W_NARROW);
+  assert.ok(!narrow.includes("NaN"));
+});
