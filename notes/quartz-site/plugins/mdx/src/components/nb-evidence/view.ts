@@ -16,6 +16,9 @@ export const signed = (x: number): string => (Math.abs(x) < 0.005 ? "0.00" : x >
 
 export const kLabel = (k: number): string => (k < 1 ? String(k) : k.toLocaleString("en-US"));
 
+/** Typed words can be long; the note under the bars shows at most 14 characters of each. */
+const short = (w: string): string => (w.length > 14 ? `${w.slice(0, 13)}…` : w);
+
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 function bar(x: number, extra = ""): string {
@@ -46,7 +49,7 @@ export function more(e: Explanation, vocab: number): string {
     parts.push(`${plural(rest.length, "more word", "more words")} not shown, together ${signed(s)}.`);
   }
   if (e.dropped.length) {
-    const names = e.dropped.slice(0, 3).map((d) => `“${esc(d.word)}”`);
+    const names = e.dropped.slice(0, 3).map((d) => `“${esc(short(d.word))}”`);
     const extra = e.dropped.length > 3 ? ` and ${e.dropped.length - 3} more` : "";
     parts.push(`Not among the ${vocab.toLocaleString("en-US")} vocabulary words, so dropped: ${names.join(", ")}${extra}.`);
   }
@@ -79,7 +82,7 @@ export function figureHtml(m: Model, s: State, caption: string): string {
 <form class="nbay-form" autocomplete="off">
 <label class="nbay-pick"><span>Example</span><select name="preset" disabled>${options}<option value="-1"${s.preset < 0 ? " selected" : ""}>Your own text</option></select></label>
 <textarea name="text" rows="2" maxlength="${MAX_CHARS}" spellcheck="false" aria-label="Review text to classify" disabled>${esc(s.text)}</textarea>
-<label class="nbay-slider"><span>Smoothing constant k <output name="k-out">${kLabel(k)}</output></span><input type="range" name="k" min="0" max="${K_STEPS.length - 1}" step="1" value="${s.kIndex}" aria-valuetext="k = ${kLabel(k)}" disabled></label>
+<label class="nbay-slider"><span>Smoothing α <output name="k-out">${kLabel(k)}</output></span><input type="range" name="k" min="0" max="${K_STEPS.length - 1}" step="1" value="${s.kIndex}" aria-valuetext="alpha = ${kLabel(k)}" disabled></label>
 </form>
 <div class="nbay-head" aria-hidden="true"><span>word</span><span class="nbay-axis"><span>${MINUS}${SCALE}</span><span>negative · positive</span><span>+${SCALE}</span></span><span>log ratio</span></div>
 <ol class="nbay-rows" data-part="rows" aria-label="Words by the size of their contribution">${rows(e)}</ol>

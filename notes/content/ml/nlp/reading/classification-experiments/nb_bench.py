@@ -1,7 +1,11 @@
 """Multinomial Naive Bayes on the Pang & Lee polarity v2.0 corpus (NLTK movie_reviews).
 
 Usage:
-    python nb_bench.py DATA_DIR OUT.json [--only NAME ...]
+    curl -LO https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/movie_reviews.zip
+    unzip movie_reviews.zip
+    python nb_bench.py movie_reviews results.json --only stats models alpha vocab
+    python nb_bench.py movie_reviews results-learning-curve.json --only learning_curve
+    flock /tmp/locks/bench.lock taskset -c 2,3 python nb_bench.py movie_reviews results.json --timing
 
 DATA_DIR is the unzipped movie_reviews/ directory (pos/ and neg/ subdirectories).
 Every experiment uses the ten folds that Pang & Lee (2004) define by file prefix
@@ -145,15 +149,19 @@ def exp_alpha(docs, y, folds):
     alphas = [0.001, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
     out = {"alphas": alphas, "mnb": {}, "binary_mnb": {}}
     res = {kind: {a: [] for a in alphas} for kind in ("mnb", "binary_mnb")}
+    frac_pos = {kind: {a: [] for a in alphas} for kind in ("mnb", "binary_mnb")}
     for k in range(10):
         tr, te = folds != k, folds == k
         Xtr, Xte, _ = vectorize([docs[i] for i in np.where(tr)[0]], [docs[i] for i in np.where(te)[0]])
         for a in alphas:
             for kind, binary in (("mnb", False), ("binary_mnb", True)):
-                m = MNB(a, binary=binary).fit(Xtr, y[tr])
-                res[kind][a].append((m.predict(Xte) == y[te]).mean())
+                pred = MNB(a, binary=binary).fit(Xtr, y[tr]).predict(Xte)
+                res[kind][a].append((pred == y[te]).mean())
+                frac_pos[kind][a].append(pred.mean())
     for kind in res:
         out[kind] = {str(a): summarize(v) for a, v in res[kind].items()}
+    # Share of test reviews labelled positive: heavy smoothing pushes every review to one class.
+    out["frac_predicted_positive"] = {kind: {str(a): summarize(v) for a, v in d.items()} for kind, d in frac_pos.items()}
     return out
 
 
@@ -218,6 +226,7 @@ def corpus_stats(docs, y, folds):
     lens = np.array([len(tokenize(d)) for d in docs])
     X, _, v = vectorize(docs, docs[:1])
     return {"n_docs": len(docs), "n_pos": int(y.sum()), "n_neg": int((1 - y).sum()),
+            "tokens_pos": int(lens[y == 1].sum()), "tokens_neg": int(lens[y == 0].sum()),
             "tokens_total": int(lens.sum()), "tokens_per_doc_median": float(np.median(lens)),
             "tokens_per_doc_min": int(lens.min()), "tokens_per_doc_max": int(lens.max()),
             "vocab_size": len(v.vocabulary_), "fold_sizes": [int((folds == k).sum()) for k in range(10)]}

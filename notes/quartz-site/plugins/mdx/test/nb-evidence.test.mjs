@@ -78,7 +78,7 @@ test("large k shrinks every log ratio toward 0, and the first-order term matches
 test("the build-time figure has a fixed number of rows for every preset and for long text", () => {
   const count = (html) => (html.match(/class="nbay-row[ "]/g) ?? []).length;
   for (let p = 0; p < presets.PRESETS.length; p++) {
-    const html = render.render({ preset: p, k: 1 });
+    const html = render.render({ preset: p, alpha: 1 });
     assert.equal(count(html), view.ROWS + 1, `preset ${p}`); // rows plus the sum row
     assert.ok(html.includes("disabled"));
   }
@@ -86,7 +86,10 @@ test("the build-time figure has a fixed number of rows for every preset and for 
   const html = view.rows(long);
   assert.equal(count(html), view.ROWS);
   assert.match(view.more(long, m.words.length), /more words not shown/);
-  assert.throws(() => render.render({ k: 2 }));
+  assert.throws(() => render.render({ alpha: 2 }));
+  // long out-of-vocabulary words are shortened so the note keeps its reserved height
+  const odd = view.more(model.explain(m, "x".repeat(60) + " " + "y".repeat(60), 1), m.words.length);
+  assert.ok(odd.includes("x".repeat(13) + "…") && !odd.includes("x".repeat(14)));
   assert.equal(view.signed(-0.001), "0.00");
   assert.equal(view.signed(-1.5), "−1.50");
 });
