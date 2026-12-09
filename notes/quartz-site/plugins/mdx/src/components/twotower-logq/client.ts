@@ -44,6 +44,10 @@ export function mount(root: HTMLElement): () => void {
     frame.schedule();
   };
 
+  // The controls stay disabled until the recorded runs arrive; say so.
+  fig.setAttribute("aria-busy", "true");
+  part("loading").textContent = "Loading runs…";
+
   const stopWatching = whenVisible(fig, (visible) => {
     if (!visible || d) return;
     stopWatching();
@@ -57,12 +61,16 @@ export function mount(root: HTMLElement): () => void {
       .then((data) => {
         if (!alive) return;
         d = data;
+        fig.removeAttribute("aria-busy");
+        part("loading").textContent = "";
         enableControls(fig);
         fig.addEventListener("click", onClick);
         frame.schedule();
       })
       .catch((err) => {
         cached = null;
+        fig.removeAttribute("aria-busy");
+        part("loading").textContent = "";
         part("readout").insertAdjacentHTML("beforeend", `<p class="twtw-error">The run data didn't load (${(err as Error).message}).</p>`);
       });
   });

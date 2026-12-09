@@ -17,7 +17,7 @@ const LOSSES: { id: Loss; label: string }[] = [
 ];
 
 export const CAPTION =
-  "Recorded results of 21 training runs of a numpy two-tower model on goodbooks-10k (7 configurations, 3 seeds each). " +
+  "Recorded results of 21 of the 24 training runs of a numpy two-tower model on goodbooks-10k: the 7 configurations without the streaming estimator, 3 seeds each. " +
   "The figure recomputes recall@K by popularity bucket from every run's per-user ranks of the held-out book, for all 5,997 evaluation users. " +
   "Bars show the mean over seeds; whiskers span the lowest and highest seed.";
 
@@ -81,7 +81,7 @@ export function recallChart(d: TwoTowerData, s: Settings, c: ConfigStats, ref: C
     const m = c.recall.mean[j];
     parts.push(`<rect class="twtw-bar" x="${xs.toFixed(1)}" y="${y(m).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y0 - y(m)).toFixed(1)}"/>`);
     const rm = ref.recall.mean[j];
-    parts.push(`<rect class="twtw-ref" x="${(xr + 0.75).toFixed(1)}" y="${y(rm).toFixed(1)}" width="${(bw - 1.5).toFixed(1)}" height="${Math.max(0, Y0 - y(rm)).toFixed(1)}"/>`);
+    if (s.loss !== "full") parts.push(`<rect class="twtw-ref" x="${(xr + 0.75).toFixed(1)}" y="${y(rm).toFixed(1)}" width="${(bw - 1.5).toFixed(1)}" height="${Math.max(0, Y0 - y(rm)).toFixed(1)}"/>`);
     const wx = (xs + bw / 2).toFixed(1);
     const y1 = y(c.recall.min[j]).toFixed(1);
     const y2 = y(c.recall.max[j]).toFixed(1);
@@ -95,9 +95,7 @@ export function recallChart(d: TwoTowerData, s: Settings, c: ConfigStats, ref: C
   const label =
     `Recall at ${K} by popularity bucket of the held-out book, ${lossName(s)}: ` +
     names.map((n, j) => `${n.toLowerCase()} ${pct(c.recall.mean[j])}`).join(", ") +
-    `. Full softmax: ` +
-    names.map((n, j) => `${n.toLowerCase()} ${pct(ref.recall.mean[j])}`).join(", ") +
-    ".";
+    (s.loss === "full" ? "." : `. Full softmax: ` + names.map((n, j) => `${n.toLowerCase()} ${pct(ref.recall.mean[j])}`).join(", ") + ".");
   return `<svg class="twtw-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
 }
 
@@ -112,10 +110,12 @@ function shareRow(label: string, share: number[], cls = ""): string {
 export function shares(d: TwoTowerData, s: Settings, c: ConfigStats, ref: ConfigStats): string {
   const K = d.ks[s.k];
   return [
-    `<p class="twtw-shead">Popularity bucket of the held-out books, and of the top-${K} slots</p>`,
+    `<p class="twtw-shead">Bucket shares: held-out books, top-${K} slots</p>`,
     shareRow("Held-out books", heldShare(d)),
-    shareRow("Full softmax", ref.share.mean),
-    s.loss === "full" ? shareRow("Selected", c.share.mean, " twtw-same") : shareRow(lossName(s), c.share.mean, " twtw-sel"),
+    shareRow("Full softmax", ref.share.mean, s.loss === "full" ? " twtw-sel" : ""),
+    // With the full softmax selected the third row would repeat the second; it
+    // stays in the layout, hidden, so the figure keeps its height.
+    s.loss === "full" ? shareRow("", ref.share.mean, " twtw-same") : shareRow(lossName(s), c.share.mean, " twtw-sel"),
     `<p class="twtw-legend">`,
     BUCKETS.map((b, j) => `<span class="twtw-key"><i class="twtw-sw twtw-b${j}"></i><span>${b}: ${int(d.bucketBooks[j])} books</span></span>`).join(""),
     `</p>`,
@@ -127,7 +127,7 @@ export function readout(d: TwoTowerData, s: Settings, c: ConfigStats, ref: Confi
   const r = c.recall;
   const sh = c.share.mean;
   return [
-    `<p>Recall@${K}, all users: <strong>${pct(r.mean[3])}</strong> (seeds ${pct(r.min[3])} to ${pct(r.max[3])}); full softmax ${pct(ref.recall.mean[3])}.</p>`,
+    `<p>Recall@${K}, all users: <strong>${pct(r.mean[3])}</strong> (seeds ${pct(r.min[3])} to ${pct(r.max[3])})${s.loss === "full" ? "" : `; full softmax ${pct(ref.recall.mean[3])}`}.</p>`,
     `<p>Top-${K} slots: ${pct(sh[0])} head, ${pct(sh[1])} torso, ${pct(sh[2])} tail.</p>`,
   ].join("");
 }
@@ -138,7 +138,7 @@ export function figureBody(d: TwoTowerData, s: Settings): string {
   return [
     controls(d, s),
     `<p class="twtw-status" data-part="status">${status(s)}</p>`,
-    `<div class="twtw-legend twtw-legend-top"><span class="twtw-key"><i class="twtw-sw twtw-sel-sw"></i><span>Selected loss</span></span><span class="twtw-key"><i class="twtw-sw twtw-ref-sw"></i><span>Full softmax</span></span></div>`,
+    `<div class="twtw-legend twtw-legend-top"><span class="twtw-key"><i class="twtw-sw twtw-sel-sw"></i><span>Selected loss</span></span><span class="twtw-key"><i class="twtw-sw twtw-ref-sw"></i><span>Full softmax</span></span><span class="twtw-loading" data-part="loading" role="status"></span></div>`,
     `<div data-part="chart">${recallChart(d, s, c, ref)}</div>`,
     `<div class="twtw-readout" data-part="readout">${readout(d, s, c, ref)}</div>`,
     `<div class="twtw-shares" data-part="shares">${shares(d, s, c, ref)}</div>`,
