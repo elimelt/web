@@ -87,7 +87,7 @@ def e_sample(d):
             z = np.log(p / (1 - p)); b = np.floor(z / BIN).astype(int)
             lo, hi = int(b.min()), int(b.max())
             n = np.bincount(b - lo, minlength=hi - lo + 1); k = np.bincount(b - lo, weights=y, minlength=hi - lo + 1)
-            hist.append({"w": w, "seed": seed, "lo": lo, "n": n.astype(int).tolist(), "k": k.astype(int).tolist()})
+            hist.append({"w": w, "seed": seed, "rows": round(float(np.mean(ntrain)), 1), "lo": lo, "n": n.astype(int).tolist(), "k": k.astype(int).tolist()})
     return {"config": {"C_lr": C_LR, "rates": RATES, "bin": BIN}, "rows": rows}, {"bin": BIN, "rates": RATES, "seeds": SEEDS, "hist": hist}
 
 if __name__ == "__main__":
