@@ -7,7 +7,7 @@
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
 import { num } from "../../shared/format";
 import { LOADS, loadSeed, serversFor, serviceFor, simulate, type SimResult, JOBS } from "./model";
-import { cachedSim, chart, initialState, legend, measuredLine, metricFor, readout, seedLine, type State, storeSim } from "./render";
+import { cachedSim, chart, initialState, legend, loadText, marks, measuredLine, metricFor, readout, seedLine, type State, storeSim } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.poolq");
@@ -32,7 +32,7 @@ export function mount(root: HTMLElement): () => void {
     want.sel = Math.min(Math.max(Number(slider.value) || 0, 0), LOADS.length - 1);
     const rho = num(LOADS[want.sel], 2);
     output("load-out").value = rho;
-    slider.setAttribute("aria-valuetext", rho);
+    slider.setAttribute("aria-valuetext", loadText(want.sel));
     const ready = cachedSim(want);
     if (ready) {
       shown = { ...want };
@@ -41,8 +41,14 @@ export function mount(root: HTMLElement): () => void {
       shown = { ...shown, sel: want.sel, metric: want.metric };
       start();
     }
+    // While a new sweep runs, the chart, table and key still describe the
+    // previous servers, service or seed: dim them and mark them busy.
+    const stale = shown.c !== want.c || shown.svc !== want.svc || shown.seed !== want.seed;
+    figure.dataset.stale = String(stale);
+    for (const name of ["legend", "marks", "chart", "readout", "measured"]) part(name).setAttribute("aria-busy", String(stale));
     if (!shownSim) return;
     part("legend").innerHTML = legend(shown.c);
+    part("marks").innerHTML = marks(shown);
     part("chart").innerHTML = chart(shown, shownSim);
     part("readout").innerHTML = readout(shown, shownSim);
     part("measured").innerHTML = measuredLine(shown);

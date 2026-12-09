@@ -138,7 +138,9 @@ export function readout(st: State, sim: SimResult[]): string {
   const rows = ARMS.map((a) => {
     const em = exact(a, svc, c, rho, "mean");
     const ep = exact(a, svc, c, rho, "p99");
-    const ew = svc.key === "exp" ? exactWaitProb(a, c, rho) : null;
+    // P(wait) = ρ holds for any M/G/1 queue (Poisson arrivals see time averages),
+    // so only the shared queue under non-exponential service lacks a formula.
+    const ew = svc.key === "exp" || a !== "shared" ? exactWaitProb(a, c, rho) : null;
     const ex = (v: number | null, f: (v: number) => string) => (v === null ? "no formula" : `exact ${f(v)}`);
     const pct = (v: number) => `${Math.round(100 * v)}%`;
     return `<tr><th scope="row"><span class="poolq-sw poolq-${a}"></span>${shortName[a]}</th>${cell(fmt(r[a].mean), ex(em, fmt))}${cell(fmt(r[a].p99), ex(ep, fmt))}${cell(pct(r[a].waited), ex(ew, pct))}</tr>`;
@@ -180,6 +182,22 @@ export function simFor(st: State): SimResult[] {
   return s;
 }
 
+/** The slider's accessible value: the load itself, not the slider's index. */
+export const loadText = (sel: number): string => `ρ = ${num(LOADS[sel], 2)}`;
+
+/**
+ * The key to the mark shapes. A shape the chart does not draw in this state
+ * (no exact p99 line under bimodal service, no measured runs except at 4
+ * servers) is greyed out and hidden from assistive technology, keeping its place.
+ */
+export function marks(st: State): string {
+  const lines = st.metric === "mean" || st.svc.key === "exp";
+  const squares = measuredFor(st.svc, st.c).length > 0;
+  const mk = (cls: string, text: string, on: boolean) =>
+    `<span class="poolq-mk ${cls}${on ? "" : " poolq-mk-off"}"${on ? "" : ' aria-hidden="true"'}>${text}</span>`;
+  return mk("poolq-mk-line", "exact formula", lines) + mk("poolq-mk-dot", "simulation", true) + mk("poolq-mk-sq", "measured run", squares);
+}
+
 export const legend = (c: number): string =>
   ARMS.map((a) => `<span class="poolq-key poolq-${a}"><span class="poolq-sw poolq-${a}"></span>${esc(armName(a, c))}</span>`).join("");
 
@@ -207,12 +225,12 @@ export function render(props: Props): string {
   return `<figure class="poolq" data-servers="${st.c}" data-dist="${st.svc.key}" data-metric="${st.metric}" data-seed="${st.seed}">
 <div class="poolq-bar">${group("servers", servers, "servers", String(st.c))}${group("service", [...SERVICES], "dist", st.svc.key)}${group("show", [...METRICS], "metric", st.metric)}</div>
 <div class="poolq-legend" data-part="legend">${legend(st.c)}</div>
-<div class="poolq-marks"><span class="poolq-mk poolq-mk-line">exact formula</span><span class="poolq-mk poolq-mk-dot">simulation</span><span class="poolq-mk poolq-mk-sq">measured run</span></div>
+<div class="poolq-marks" data-part="marks">${marks(st)}</div>
 <div data-part="chart">${chart(st, sim)}</div>
-<label class="poolq-slider"><span>Load in the table: ρ = <output name="load-out">${num(LOADS[st.sel], 2)}</output></span><input type="range" name="load" min="0" max="${LOADS.length - 1}" step="1" value="${st.sel}" aria-valuetext="${num(LOADS[st.sel], 2)}" autocomplete="off" disabled></label>
+<label class="poolq-slider"><span>Load in the table: ρ = <output name="load-out">${num(LOADS[st.sel], 2)}</output></span><input type="range" name="load" min="0" max="${LOADS.length - 1}" step="1" value="${st.sel}" aria-valuetext="${loadText(st.sel)}" autocomplete="off" disabled></label>
 <div data-part="readout" aria-live="polite">${readout(st, sim)}</div>
 <p class="poolq-meas-line" data-part="measured">${measuredLine(st)}</p>
 <div class="poolq-foot"><button type="button" name="reseed" disabled>New seed</button><span data-part="seed">${seedLine(st.seed)}</span></div>
-<figcaption>Simulation: Poisson arrivals at rate cρ and the same job sizes for all three arrangements; separate queues receive each job at a server chosen uniformly at random. Response time is in units of one slow server's mean service time E[S], on a log scale. Lines are exact (M/M/1, Erlang C for M/M/c, and Pollaczek-Khinchine means for a single server); with bimodal service the shared queue and every p99 have no closed form and show the simulation only. Squares are runs of the UDP server described below, shown for 4 servers; they sit above the lines by the loopback delay and a per-request overhead of about 11 µs, which matters most for the fast server.</figcaption>
+<figcaption>Simulation: Poisson arrivals at rate cρ and the same job sizes for all three arrangements; separate queues receive each job at a server chosen uniformly at random. Response time is in units of one slow server's mean service time E[S], on a log scale. Lines are exact (M/M/1, Erlang C for M/M/c, and Pollaczek-Khinchine means for a single server); with bimodal service the shared queue and every p99 have no closed form and show the simulation only. Squares are runs of the UDP server described below, shown for 4 servers; they sit above the lines by the loopback delay and a per-request overhead of about 11 µs, which matters most for the fast server. Each dot is one seeded run of 100,000 jobs, so at high load it scatters about the exact line: at ρ = 0.9 with 4 servers and exponential service, seeds 1 to 20 put the p99s between 23% below and 37% above their exact values and the means between 9.5% below and 17% above. New seed draws another run.</figcaption>
 </figure>`;
 }

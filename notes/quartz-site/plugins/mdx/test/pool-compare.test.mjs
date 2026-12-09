@@ -88,6 +88,9 @@ test("the simulation matches the exact M/M/c, M/M/1 and Pollaczek-Khinchine resu
       for (const a of ["separate", "fast"]) {
         const avg = sims.reduce((s, x) => s + x[a].mean, 0) / sims.length;
         close(avg, m.exactMean(a, c, rho, svc.cv2), 0.06, `${key} ${a} P-K mean c=${c} rho=${rho}`);
+        // Poisson arrivals see time averages: P(wait) = rho for any M/G/1 queue.
+        const waited = sims.reduce((s, x) => s + x[a].waited, 0) / sims.length;
+        assert.ok(Math.abs(waited - rho) < 0.02, `${key} ${a} P(wait) c=${c} rho=${rho}: ${waited}`);
       }
     }
   }
@@ -146,4 +149,26 @@ test("the figure's measured runs are the committed results, and the render shows
   assert.equal(html.match(/class="poolq-meas /g).length, 60);
   assert.equal(r.render({ servers: 8, dist: "exp" }).match(/class="poolq-meas /g), null);
   assert.match(html, /Measured on the UDP server, mean over 5 runs/);
+});
+
+test("the table gives P(wait) = rho under any service, and the key greys shapes the chart does not draw", () => {
+  const bi = r.render({ servers: 4, dist: "bi2", metric: "mean", load: 0.9 });
+  const rowOf = (html, arm) => html.match(new RegExp(`poolq-sw poolq-${arm}"></span>${arm}</th>(.*?)</tr>`))[1];
+  for (const arm of ["separate", "fast"]) assert.match(rowOf(bi, arm), /exact 90%<\/span><\/td>$/);
+  assert.match(rowOf(bi, "shared"), /no formula<\/span><\/td>$/);
+  const st = (servers, dist, metric) => r.initialState({ servers, dist, metric });
+  const off = (s) => [...r.marks(s).matchAll(/poolq-mk (poolq-mk-\w+) poolq-mk-off/g)].map((x) => x[1]);
+  assert.deepEqual(off(st(4, "exp", "mean")), []);
+  assert.deepEqual(off(st(4, "exp", "p99")), []);
+  assert.deepEqual(off(st(4, "bi5", "p99")), ["poolq-mk-line"]);
+  assert.deepEqual(off(st(8, "exp", "mean")), ["poolq-mk-sq"]);
+  assert.deepEqual(off(st(16, "bi2", "p99")), ["poolq-mk-line", "poolq-mk-sq"]);
+  // the line key is off exactly when the chart draws no exact line
+  for (const servers of [2, 4, 8, 16]) for (const dist of ["exp", "bi5", "bi2"]) for (const metric of ["mean", "p99"]) {
+    const s = st(servers, dist, metric);
+    const drawn = /class="poolq-line /.test(r.chart(s, r.simFor(s)));
+    assert.equal(!off(s).includes("poolq-mk-line"), drawn, `${servers} ${dist} ${metric}`);
+    assert.equal(!off(s).includes("poolq-mk-sq"), /class="poolq-meas /.test(r.chart(s, r.simFor(s))));
+  }
+  assert.match(bi, /aria-valuetext="ρ = 0\.90"/);
 });
