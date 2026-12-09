@@ -78,3 +78,12 @@ test("renders the default state at w = 0.025 with every part, twice on a page", 
   assert.ok(!html.includes(" id="), "no page-global ids");
   assert.ok(!/NaN|undefined|Infinity/.test(html));
 });
+
+test("labels: seeds read as random_state values, percentages drop trailing zeros", async () => {
+  const draw = await load("components/ctr-downsample/draw.ts");
+  const html = render({});
+  assert.ok(html.includes('value="0" aria-pressed="true" disabled>0</button>'), "first seed button reads 0");
+  assert.equal(draw.valueText(0.01), "w = 0.01, keeps 1% of non-clicks");
+  assert.equal(draw.valueText(0.025), "w = 0.025, keeps 2.5% of non-clicks");
+  assert.equal(draw.valueText(0.5), "w = 0.5, keeps 50% of non-clicks");
+});

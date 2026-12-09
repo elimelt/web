@@ -8,24 +8,26 @@ import { type CtrData, FOLD_ROWS, groups, type Group, mean, type Metrics, metric
 const W = 640;
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
 const rate = (w: number) => String(w);
-/** three decimals below 2, two above, so 0.970 and 12.60 keep one width */
-const big = (v: number) => num(v, v < 2 ? 3 : 2);
+/** three decimals below 2 (0.970, 1.989), three significant figures above (5.81, 12.6, 31.8) */
+const big = (v: number) => num(v, v < 2 ? 3 : v < 10 ? 2 : 1);
+/** a percentage: whole above 10 (50%), else one decimal without a trailing zero (2.5%, 1%) */
+const pct = (v: number) => (v >= 10 ? num(v, 0) : String(Number(v.toFixed(1))));
 
 export function controls(d: CtrData, s: Settings): string {
   const w = d.rates[s.r];
   const seeds = d.seeds
-    .map((_, i) => `<button type="button" name="seed" value="${i}" aria-pressed="${i === s.s}" disabled>${i + 1}</button>`)
+    .map((_, i) => `<button type="button" name="seed" value="${i}" aria-pressed="${i === s.s}" disabled>${d.seeds[i]}</button>`)
     .join("");
   return [
     `<form class="ctrds-controls" autocomplete="off">`,
     `<label class="ctrds-slider"><span>Negative downsampling rate w <output name="w-out">${rate(w)}</output></span>`,
     `<input type="range" name="r" min="0" max="${d.rates.length - 1}" step="1" value="${s.r}" aria-valuetext="${esc(valueText(w))}" disabled></label>`,
-    `<div class="ctrds-group" role="group" aria-label="Fold split seed"><span class="ctrds-glabel">Fold split seed</span>${seeds}</div>`,
+    `<div class="ctrds-group" role="group" aria-label="Fold split seed (random_state)"><span class="ctrds-glabel">Fold split seed</span>${seeds}</div>`,
     `</form>`,
   ].join("");
 }
 
-export const valueText = (w: number): string => `w = ${rate(w)}, keeps ${num(w * 100, w < 0.1 ? 1 : 0)}% of non-clicks`;
+export const valueText = (w: number): string => `w = ${rate(w)}, keeps ${pct(w * 100)}% of non-clicks`;
 
 export function readout(d: CtrData, s: Settings, raw: Metrics, rec: Metrics): string {
   const r = run(d, s);
@@ -35,7 +37,7 @@ export function readout(d: CtrData, s: Settings, raw: Metrics, rec: Metrics): st
     `<table class="ctrds-tab">`,
     `<thead><tr><th scope="col"><span class="ctrds-sr">Metric</span></th><th scope="col">raw p</th><th scope="col">recalibrated q</th></tr></thead>`,
     `<tbody>`,
-    `<tr><th scope="row">Rows per fold</th><td colspan="2">${int(r.rows)} of ${int(FOLD_ROWS)} (${num(share * 100, share < 0.1 ? 1 : 0)}%)</td></tr>`,
+    `<tr><th scope="row">Rows per fold</th><td colspan="2">${int(r.rows)} of ${int(FOLD_ROWS)} (${pct(share * 100)}%)</td></tr>`,
     row("Normalized entropy", big(raw.ne), `<strong>${big(rec.ne)}</strong>`),
     row("Calibration", big(raw.cal), `<strong>${big(rec.cal)}</strong>`),
     row("AUC", num(raw.auc, 3), num(rec.auc, 3)),
@@ -94,10 +96,12 @@ export function reliabilityChart(d: CtrData, s: Settings, gRaw: Group[], gRec: G
   for (const g of gRaw) parts.push(`<circle class="ctrds-raw" cx="${f(x(g.predicted))}" cy="${f(y(g.observed))}" r="5"/>`);
   for (const g of gRec) parts.push(`<circle class="ctrds-rec" cx="${f(x(g.predicted))}" cy="${f(y(g.observed))}" r="5"/>`);
   const w = d.rates[s.r];
+  // at w = 1 the correction is the identity, so every recalibrated point covers its raw point
+  if (w === 1) parts.push(`<text class="ctrds-axis" x="${L + 10}" y="${top + 20}">at w = 1, q = p</text>`);
   const hiRaw = gRaw[gRaw.length - 1];
   const hiRec = gRec[gRec.length - 1];
   const label =
-    `Reliability diagram at w = ${rate(w)}, seed ${s.s + 1}: ${gRaw.length} groups of impressions ordered by prediction. ` +
+    `Reliability diagram at w = ${rate(w)}, seed ${d.seeds[s.s]}: ${gRaw.length} groups of impressions ordered by prediction. ` +
     `The top group's observed CTR is ${num(hiRaw.observed * 100, 2)}%; its mean raw prediction is ${num(hiRaw.predicted * 100, 2)}% ` +
     `and its mean recalibrated prediction ${num(hiRec.predicted * 100, 2)}%.`;
   return `<svg class="ctrds-rel" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
