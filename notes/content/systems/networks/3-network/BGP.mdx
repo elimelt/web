@@ -1,0 +1,163 @@
+---
+title: Border Gateway Protocol (BGP)
+aliases:
+  - networks/3-network/BGP
+category: Networks
+tags:
+  - networks
+  - bgp
+  - routing
+  - autonomous-systems
+  - policy-routing
+  - path-vector
+  - convergence
+  - mrai
+date: 2024-02-23
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Routing between autonomous systems with BGP, covering the path vector mechanism, customer, provider and peer relationships, the decision process, and path exploration after a withdrawal, with a simulation of MRAI and measurements on real GoBGP speakers.
+sources:
+  - title: "RFC 4271: A Border Gateway Protocol 4 (BGP-4)"
+    url: https://datatracker.ietf.org/doc/html/rfc4271
+    type: rfc
+  - title: "Computer Networks: A Systems Approach"
+    url: https://book.systemsapproach.org/
+    type: textbook
+  - title: "Gao and Rexford, Stable Internet Routing Without Global Coordination (IEEE/ACM ToN, 2001)"
+    url: https://www.cs.princeton.edu/~jrex/papers/ton01-stable.pdf
+    type: paper
+  - title: "Gao, On Inferring Autonomous System Relationships in the Internet (IEEE/ACM ToN, 2001)"
+    url: https://doi.org/10.1109/90.974527
+    type: paper
+  - title: "Labovitz, Ahuja, Bose and Jahanian, Delayed Internet Routing Convergence (IEEE/ACM ToN 9(3), 2001)"
+    url: https://courses.cs.duke.edu/fall19/compsci514/papers/labovitz01ton.pdf
+    type: paper
+  - title: "Griffin, Shepherd and Wilfong, The Stable Paths Problem and Interdomain Routing (IEEE/ACM ToN 10(2), 2002)"
+    url: https://www.cs.princeton.edu/courses/archive/fall14/cos561/papers/SPP02.pdf
+    type: paper
+  - title: "draft-ietf-idr-mrai-dep: Deprecation of MRAI Timer Default Values"
+    url: https://datatracker.ietf.org/doc/html/draft-ietf-idr-mrai-dep-04
+    type: rfc
+  - title: "GoBGP v4.12.0 source"
+    url: https://github.com/osrg/gobgp/tree/v4.12.0
+    type: code
+---
+
+The Border Gateway Protocol (BGP, [RFC 4271](https://datatracker.ietf.org/doc/html/rfc4271)) is the inter-domain routing protocol of the internet. It exchanges reachability information between autonomous systems as paths of ASes, and each AS selects and exports routes according to its own policy rather than by minimizing a link cost.
+
+In practice an AS's policy follows its business relationships with its neighbors, each of which is a customer, a provider or a peer.
+
+## Core idea
+
+The internet is a graph of interconnected autonomous systems (ASes). Each AS is administered independently, handles routing within itself, and has an AS number (ASN). See [[systems/networks/3-network/global-internet|the global Internet]] for why the internet is organized this way.
+
+To an AS, traffic is of two kinds. Transit traffic passes through the AS on its way somewhere else. Local traffic starts or ends at a device inside the AS. The distinction yields three types of AS:
+
+- **Stub AS**: has one connection to another AS and carries only local traffic.
+- **Multihomed AS**: connects to more than one other AS but does not carry transit traffic.
+- **Transit AS**: connects to more than one other AS and carries both local and transit traffic.
+
+```mermaid
+flowchart BT
+    M[Multihomed AS] -->|customer of| T1[Transit AS]
+    M -->|customer of| T2[Transit AS]
+    S[Stub AS] -->|customer of| T1
+    T1 -.- P([peers])
+    T2 -.- P
+```
+
+Unlike intra-domain protocols such as OSPF and RIP ([[systems/networks/3-network/routing|routing]]), BGP minimizes no cost metric, since cost is not well defined across independently run ASes.
+
+## Mechanism
+
+Each AS has border routers, which carry traffic in and out, and at least one BGP speaker, which exchanges routing information with other ASes; the two are often the same device. Sessions between ASes are external BGP (eBGP); sessions within an AS are internal BGP (iBGP).
+
+A BGP route is a prefix, a block of addresses such as `203.0.113.0/24`, together with attributes. The main attribute is the AS_PATH, the sequence of ASes the advertisement has passed through; an AS prepends its own ASN when it advertises a route to another AS. BGP is therefore a path vector protocol: an advertisement carries the whole path rather than a next hop and a cost. An AS discards any received route whose path contains its own ASN, since using it would form a loop, and the full path lets an AS apply policy to every AS a packet would cross.
+
+Speakers connect over TCP port 179. OPEN starts a session, UPDATE advertises and withdraws routes, KEEPALIVE shows an idle session is alive, and NOTIFICATION reports an error and closes the session. A new UPDATE for a prefix replaces the sender's previous route for it, so a speaker sends nothing while its route is unchanged. A speaker advertises at most the one route it selected for a prefix, and need not advertise any. If a speaker hears nothing from a neighbor within the negotiated hold time (RFC 4271 suggests 90 s, with keepalives every 30 s), it closes the session, discards the routes learned from that neighbor, and withdraws or replaces any of them it had advertised to others.
+
+## Relationships between ASes
+
+Two neighboring ASes are either customer and provider or peers:
+
+- **Customer and provider**: the customer pays the provider to carry its traffic to and from the rest of the internet.
+- **Peers**: two ASes exchange traffic between their customers without payment.
+
+The relationship determines which routes an AS exports to each neighbor. Carrying traffic toward a customer earns revenue, while carrying a peer's or provider's traffic over a peer or provider route earns nothing:
+
+| Route learned from | To a customer | To a peer | To a provider |
+| --- | --- | --- | --- |
+| Customer, or own prefix | yes | yes | yes |
+| Peer | yes | no | no |
+| Provider | yes | no | no |
+
+Under these rules every AS path is valley-free ([Gao, 2001](https://doi.org/10.1109/90.974527)): it climbs zero or more customer-to-provider links, crosses at most one peer link, then descends zero or more provider-to-customer links. A path that dipped to a customer and climbed back up would have that customer carry transit traffic without payment.
+
+## Route selection
+
+A speaker keeps the latest route from each neighbor in that neighbor's Adj-RIB-In and selects one route per prefix for its Loc-RIB; the export rules then decide which neighbors are offered it. Among loop-free routes, RFC 4271 (section 9.1) prefers, in order:
+
+1. the highest LOCAL_PREF, a value the receiving AS assigns by its own policy;
+2. the shortest AS_PATH;
+3. the lowest ORIGIN code, then the lowest MULTI_EXIT_DISC among routes from the same neighboring AS;
+4. a route learned over eBGP to one learned over iBGP;
+5. the lowest interior cost to the route's NEXT_HOP;
+6. the lowest BGP identifier of the advertising speaker.
+
+[GoBGP](https://github.com/osrg/gobgp/blob/v4.12.0/internal/pkg/table/destination.go), like many implementations, also keeps the older of two otherwise equal eBGP routes before comparing identifiers ([RFC 5004](https://datatracker.ietf.org/doc/html/rfc5004)).
+
+An AS prefers a customer route to a peer route and a peer route to a provider route, and operators encode this ranking in LOCAL_PREF. Because LOCAL_PREF is compared first, the relationship outranks path length.
+
+As an example, AS 64500 is multihomed to providers AS 64501 and AS 64502 and announces `203.0.113.0/24`. AS 64510 buys transit from AS 64502 and sells it to AS 64503, which sells it to AS 64501.
+
+```mermaid
+flowchart BT
+    S["AS 64500: 203.0.113.0/24"] -->|customer of| A[AS 64501]
+    S -->|customer of| B[AS 64502]
+    A -->|customer of| C[AS 64503]
+    C -->|customer of| X[AS 64510]
+    X -->|customer of| B
+```
+
+AS 64510 learns two routes to the prefix: `64503 64501 64500` from its customer and `64502 64500` from its provider. It selects the customer route although it is one AS longer. It also exports that route to its provider AS 64502. If the link to AS 64503 failed, AS 64510 would fall back to the provider route and withdraw the prefix from AS 64502, since provider routes are not exported to providers.
+
+## Convergence and path exploration
+
+BGP has converged for a prefix when no UPDATE for it is in flight and no speaker's selection will change. Because policies are local, convergence is not guaranteed. [Griffin, Shepherd and Wilfong](https://www.cs.princeton.edu/courses/archive/fall14/cos561/papers/SPP02.pdf) give a configuration of three ASes around one origin (BAD GADGET) whose policies make BGP oscillate indefinitely, and prove that deciding whether a set of policies has a stable solution is NP-complete. [Gao and Rexford](https://www.cs.princeton.edu/~jrex/papers/ton01-stable.pdf) proved that BGP converges, even after links or ASes fail, if every AS prefers customer routes over peer and provider routes, follows the export rules above, and no AS is indirectly its own provider.
+
+A withdrawal takes far longer to converge than an announcement. [Labovitz et al.](https://courses.cs.duke.edu/fall19/compsci514/papers/labovitz01ton.pdf) injected more than 250,000 routing faults into peering sessions with five large ISPs over two years. About 70% of announcements of a new prefix (Tup) and of switches to a shorter path converged within 90 s, against 5% of withdrawals (Tdown) and of switches to a longer path; 40% of withdrawals were still changing after three minutes.
+
+The cause is **path exploration**. An AS that loses its route falls back to the next route in its Adj-RIB-In, which a neighbor advertised before it too heard the withdrawal. The AS advertises that stale path, and when the stale path is withdrawn in turn, the AS and its neighbors move to a longer one. Labovitz et al. bound the number of states explored in a full mesh by a factorial of the number of ASes. The figure simulates a withdrawal in a full mesh of five ASes that accept every route and prefer the shortest; AS 1's table empties one stale path at a time.
+
+<BgpExplore />
+
+The **MinRouteAdvertisementInterval** (MRAI) limits how often a speaker sends a new route for a prefix to one neighbor. RFC 4271 suggests 30 s for eBGP and 5 s for iBGP and applies the timer to withdrawals as well ([draft-ietf-idr-mrai-dep](https://datatracker.ietf.org/doc/html/draft-ietf-idr-mrai-dep-04)). While the timer runs, a speaker skips the intermediate paths it would have sent, so fewer stale paths propagate, but each remaining round of exploration costs a full interval. Labovitz et al. simulated cliques of 4 to 7 ASes with a 30 s MRAI and found withdrawals took 30, 60, 90 and 120 s. The simulator behind the figure gives the same times:
+
+| ASes | Updates, MRAI 0 | Updates, MRAI 30 s | Tdown, MRAI 30 s |
+| --- | --- | --- | --- |
+| 4 | 15.5 | 12 | 30 s |
+| 5 | 48.5 | 29 | 60 s |
+| 6 | 120 | 60.5 | 90 s |
+| 7 | 272 | 113 | 120 s |
+| 8 | 515.5 | 179.5 | 150 s |
+
+The values are medians over 20 seeds of message delay (5 to 25 ms per message) of the UPDATEs sent after the withdrawal and of its settle time. Without MRAI the median withdrawal settles in 56 ms at 4 ASes and 155 ms at 8. With it, every run took $n - 3$ intervals plus less than 70 ms.
+
+GoBGP parses an MRAI setting but [no code in its server reads it](https://github.com/osrg/gobgp/tree/v4.12.0/pkg/server), so every route change goes out at once. On a full mesh of GoBGP speakers, a withdrawal produced a median of 35 UPDATEs at 5 ASes and 289.5 at 8, against 20 and 97 for the announcement, and every withdrawal settled within 23 ms.
+
+Gao-Rexford policies limit exploration because most stale paths are never exported. A route learned from a peer or provider goes only to customers, so a stale path through a peer link cannot climb back to the tier-1 ASes and circulate among them. The figure's Hierarchy topology has three tier-1 peers, two regional providers that also peer, and a multihomed origin, AS 7. On this topology the GoBGP speakers sent a median of 24.5 UPDATEs after the withdrawal under Gao-Rexford policies and 47 when the same speakers accepted and exported every route.
+
+> [!note]- How this was measured
+> **Real speakers.** Each AS is one `gobgpd` process of [GoBGP](https://github.com/osrg/gobgp/tree/v4.12.0) v4.12.0, built with Go 1.26.12, on its own loopback address. The harness ([`run_gobgp.py`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/run_gobgp.py)) writes one configuration per AS, starts the daemons, waits until every session is Established, announces `203.0.113.0/24` at the origin, waits until no UPDATE has been logged for 2 s, reads every Loc-RIB, withdraws the prefix and waits again. UPDATEs are counted from each daemon's debug log, and the settle time runs from the origin's first UPDATE to the last one received, time-stamped as each log line arrives. The Gao-Rexford policy is an import policy that sets LOCAL_PREF to 200, 150 or 100 by relationship and tags the route with a community, and an export policy that rejects peer- and provider-tagged routes toward peers and providers. Ten runs per configuration ([`run_all.sh`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/run_all.sh)); every Loc-RIB was empty after each withdrawal. Results: [`gobgp_summary.json`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/gobgp_summary.json). GoBGP v3.37.0 suppresses a route whose AS_PATH holds the neighbor's AS without withdrawing what it sent that neighbor before; on the hierarchy a stale route outlived the withdrawal in 7 of 10 runs.
+>
+> **Simulation.** [`bgpsim.py`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/bgpsim.py) models one prefix with per-session in-order delivery after a seeded delay of 5 to 25 ms, the decision process above (LOCAL_PREF, path length, oldest route, lowest ASN), GoBGP's suppression of paths that contain the receiver's AS, and an MRAI timer per neighbor that also holds withdrawals. The figure runs a TypeScript port, tested event by event against the Python model on both topologies and 40 random ones. Results: [`sim_summary.json`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/3-network/BGP-experiments/sim_summary.json).
+>
+> **Machine.** A shared 4-vCPU Intel Xeon VM at 2.3 GHz with 15 GB of memory, Linux 6.18 and Python 3.13, with the daemons pinned to two cores. Loopback sessions have no propagation delay, so the measured times reflect processing and logging only.
+
+## Related notes
+
+- [[systems/networks/3-network/routing|routing]], whose distance vector protocols count to infinity for a related reason: a router adopts a neighbor's stale route
+- [[systems/networks/3-network/global-internet|the global Internet]]
