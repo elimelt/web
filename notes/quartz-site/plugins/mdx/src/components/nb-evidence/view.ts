@@ -67,9 +67,12 @@ export function total(e: Explanation): string {
 export function verdict(e: Explanation): string {
   const p = e.pPos;
   const ps = p > 0.999 ? "> 0.999" : p < 0.001 ? "< 0.001" : `= ${p.toFixed(3)}`;
-  const cls = e.total > 0 ? "positive" : e.total < 0 ? "negative" : "a tie";
-  return `P(positive | text) ${ps}; the classifier predicts <strong>${cls}</strong>.`;
+  if (e.total === 0) return `P(positive | text) ${ps}; the two classes <strong>tie</strong>, so neither is predicted.`;
+  return `P(positive | text) ${ps}; the classifier predicts <strong>${e.total > 0 ? "positive" : "negative"}</strong>.`;
 }
+
+/** Caption for a second instance on the same page (caption="short"). */
+const SHORT_CAPTION = "The same classifier, scale and controls as the figure above, opened on another example.";
 
 export interface State {
   preset: number;
@@ -92,6 +95,6 @@ export function figureHtml(m: Model, s: State, caption: string): string {
 <div class="nbay-row nbay-total" data-part="total">${total(e)}</div>
 <p class="nbay-more" data-part="more">${more(e, m.words.length)}</p>
 <p class="nbay-verdict" data-part="verdict" aria-live="polite">${verdict(e)}</p>
-<figcaption>Multinomial Naive Bayes trained on the 2,000 reviews of the Pang &amp; Lee polarity corpus (vocabulary: its ${m.words.length.toLocaleString("en-US")} most frequent words), computed in the browser. Each bar is a word's log P(w|+) − log P(w|−) in nats, times its count in the text; under each word are its training counts in positive / negative reviews (k = thousand). Bars beyond ±${SCALE} are clipped and end in a dark line. The prior ratio is 0 because the corpus is balanced.${caption ? ` ${esc(caption)}` : ""}</figcaption>
+<figcaption>${caption === "short" ? SHORT_CAPTION : `Multinomial Naive Bayes trained on the 2,000 reviews of the Pang &amp; Lee polarity corpus (vocabulary: its ${m.words.length.toLocaleString("en-US")} most frequent words), computed in the browser. Each bar is a word's log P(w|+) − log P(w|−) in nats, times its count in the text; under each word are its training counts in positive / negative reviews (k = thousand). Bars beyond ±${SCALE} are clipped and end in a thick line at the edge of the scale. The prior ratio is 0 because the corpus is balanced.${caption ? ` ${esc(caption)}` : ""}`}</figcaption>
 </figure>`;
 }
