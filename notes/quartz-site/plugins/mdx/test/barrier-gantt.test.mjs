@@ -102,3 +102,15 @@ test("render: build-time markup, controls disabled, numbers agree", () => {
   // Gang is offered only where it is simulated.
   assert.ok(!r.render({ preset: "hog" }).includes('value="gang"'));
 });
+
+test("measured lines exist only for offered, measurable policies", () => {
+  for (const [key, byPolicy] of Object.entries(m.MEASURED)) {
+    assert.ok(key in m.PRESETS, key);
+    for (const pol of Object.keys(byPolicy)) assert.ok(m.PRESETS[key].policies.includes(pol) && pol !== "gang", `${key} ${pol}`);
+  }
+  for (const key of Object.keys(m.PRESETS))
+    for (const pol of m.PRESETS[key].policies) {
+      const html = r.stats(key, m.run(key, pol, m.Q_DEFAULT));
+      assert.ok(html.includes(pol === "gang" ? "Not measured" : "Measured on Linux 6.18"), `${key} ${pol}`);
+    }
+});
