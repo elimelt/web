@@ -1,0 +1,163 @@
+---
+title: Distributed Cache Coherence
+aliases:
+  - distributed-systems/distributed-cache-coherence
+  - systems/distributed-systems/distributed-cache-coherence
+category: Distributed Systems
+tags:
+  - cache coherence
+  - consistency-models
+  - distributed-systems
+  - leases
+  - look-aside caching
+  - memcache
+  - thundering herd
+date: 2024-05-17
+updated: 2026-12-08
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Coherence for distributed caches: Gray and Cheriton leases for linearizable caching and their costs, memcache leases against stale sets and thundering herds in look-aside caches, measured on Redis and PostgreSQL, and the TTL-based consistency of NFS and DNS."
+sources:
+  - title: "Gray and Cheriton (1989), Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency"
+    url: https://dl.acm.org/doi/10.1145/74850.74870
+    type: paper
+  - title: Nishtala et al. (2013), Scaling Memcache at Facebook, NSDI
+    url: https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf
+    type: paper
+  - title: memcached 1.6.46 protocol.txt (meta commands)
+    url: https://github.com/memcached/memcached/blob/1.6.46/doc/protocol.txt
+    type: code
+  - title: Design and Implementation of the Sun Network Filesystem (Sandberg et al., 1985)
+    url: https://pdos.csail.mit.edu/archive/6.824-2005/papers/sandberg-nfs.pdf
+    type: paper
+  - title: "RFC 7530: Network File System (NFS) Version 4 Protocol"
+    url: https://www.rfc-editor.org/rfc/rfc7530
+    type: spec
+  - title: "RFC 2181: Clarifications to the DNS Specification"
+    url: https://www.rfc-editor.org/rfc/rfc2181
+    type: spec
+  - title: nfs(5) Linux manual page
+    url: https://man7.org/linux/man-pages/man5/nfs.5.html
+    type: docs
+  - title: Redis documentation, Scripting with Lua
+    url: https://redis.io/docs/latest/develop/programmability/eval-intro/
+    type: docs
+  - title: Computer systems lecture notes
+    type: lecture
+---
+
+A set of caches is **coherent** under a consistency model when every read served by any cache returns a value that the model permits, given the writes applied to the authoritative copy. Under [[systems/distributed-systems/replication-and-consistency/consistency#Linearizability|linearizability]], once a write completes no cache may return an older value.
+
+A write must therefore remove or update every cached copy before it completes, or the system must accept copies that lag. Leases provide the first at a cost in server state and write latency. NFS, DNS and look-aside caches such as memcache accept the second.
+
+## Linearizable caching with leases
+
+A **lease** ([Gray and Cheriton 1989](https://dl.acm.org/doi/10.1145/74850.74870)) is a time-limited grant of a right, here the right to cache an item. A cache that fetches an item receives a lease with it and serves reads locally while the lease is valid, renewing it as needed. The server does not modify an item until every lease on it has expired or been relinquished, so it records which caches hold leases on which items and until when.
+
+The time limit makes the scheme fault tolerant. If a holder crashes or is partitioned, the server waits for its lease to expire and then proceeds; expiry needs no message, only clocks with [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Leases|bounded drift]], so that the holder stops using a lease before the server reclaims it.
+
+### Writes
+
+Linearizability requires that a write take effect only when no cache can still return the old value. Rather than wait for every lease to expire, Gray and Cheriton's server asks each leaseholder for approval, which the holder gives by invalidating its copy, and applies the write once every holder has approved or its lease has expired. A failed holder therefore delays a write by at most one lease term. While a write waits, the server grants no new leases on the item, so a stream of readers cannot starve it.
+
+```mermaid
+sequenceDiagram
+    participant W as Writer
+    participant S as Server
+    participant C1 as Cache 1
+    participant C2 as Cache 2 (failed)
+
+    W->>S: Update x
+    S->>C1: Invalidate x
+    S->>C2: Invalidate x
+    C1-->>S: Ack
+    Note over S,C2: No reply, so wait for C2's lease to expire
+    Note over S: One copy remains, so apply update
+    S-->>W: OK
+```
+
+### Lease terms
+
+A longer term means fewer renewals, but a write that finds an unreachable holder waits longer. Gray and Cheriton evaluated terms with an analytic model driven by a file-access trace from one V system client, with the degree of sharing as a parameter. At one sharing cache, a 10 s term reduced consistency traffic to 10% of that with a zero term, and total server traffic was 4.5% above that of an infinite term. A heavily write-shared file can be given a zero term, which disables caching for it. Short terms also reduce false sharing, where a write waits on a lease held by a cache that is no longer reading the file.
+
+A single term bounds the time to reclaim every lease; varied terms stagger renewals.
+
+### Costs
+
+Server state grows with the number of cached items and holders. A write cannot complete while any holder is unreachable, and the wait lasts a full term. If each of $N$ holders is independently unreachable with probability $p$, a write waits a full term with probability $1 - (1 - p)^N$; with $p = 0.001$, that is 1% for 10 holders and 63% for 1000. For widely shared data, many systems therefore let caches return stale values.
+
+## Look-aside caches and memcache leases
+
+In a [[systems/distributed-systems/scaling/scaling-web-services#Three-tier architecture: look-aside caching|look-aside cache]] the application reads the cache, on a miss reads the database and fills the cache, and on a write updates the database and then deletes the cached key. Facebook's memcache deletes rather than sets on a write because deletes are idempotent ([Nishtala et al. 2013, §2](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). The cache server tracks no readers and a write waits for no one, so the protocol has none of the costs above; it also gives no bound on staleness.
+
+Two races follow from the cache and the database being separate systems (§3.2.1). A **stale set** occurs when a reader misses, reads the old value from the database, and fills the cache only after a writer has updated the database and deleted the key; the old value then stays cached until the next write or eviction. A **thundering herd** occurs when a write invalidates a heavily read key: every reader that misses before the first refill queries the database.
+
+Memcache's leases address both. On a miss the server returns a 64-bit token bound to the key; a delete invalidates outstanding tokens; and a fill is stored only if its token is still valid, which rejects the stale set. To limit herds, the server issues a token for a key at most once every 10 seconds and tells other readers that miss to wait a short time and retry; the holder typically fills within a few milliseconds. On a set of keys prone to herds, measured for a week, leases reduced the peak database query rate from 17K/s to 1.3K/s. Readers that tolerate slightly stale data can instead be served the recently deleted value, marked stale. Upstream memcached's meta protocol has the same pieces ([protocol.txt](https://github.com/memcached/memcached/blob/1.6.46/doc/protocol.txt)): `mg` with `N` returns a `W` (won) flag to one missing client and `Z` to the rest, `md` with `I` marks an item stale and changes its CAS value, and `ms` with `C` stores only if the CAS value still matches.
+
+These leases grant the right to fill the cache, not the right to cache, and they do not make the cache linearizable. A value can still be read from the cache between the writer's database commit and its delete. With tokens, that window is the only one in which a cached value is older than the database.
+
+<LeaseRace />
+
+### Measured on Redis and PostgreSQL
+
+The measurements below use Redis 7.0.15 as the cache and PostgreSQL 16 as the database, with the figure's three protocols as Lua scripts, which Redis executes atomically ([Redis docs](https://redis.io/docs/latest/develop/programmability/eval-intro/)). Values are version numbers; a read is stale when it returns a version older than one whose cache delete completed before the read began.
+
+In the first workload, 16 readers draw from 10,000 keys by a Zipf distribution (exponent 0.99) and two writers target 500 writes/s in total; means of five 15 s runs:
+
+| Metric | Plain | Tokens | Tokens + wait |
+| --- | --- | --- | --- |
+| Stale reads per million | 2,699 | 0 | 0 |
+| DB reads per write, 10 hottest keys | 2.10 | 2.35 | 0.98 |
+| Reads per second | 38,436 | 27,494 | 27,961 |
+
+Plain look-aside returned stale values in every run, 605 to 5,527 per million reads, from 10 to 45 distinct stale (key, version) pairs per run; the oldest stale read came 1.8 s after the delete it should have followed. A later write to the key replaced each stale entry; none remained when a run ended. Tokens removed stale reads but not the extra database reads, since every reader that misses still queries the database; the wait held the hottest keys to about one query per write. The two token protocols read at the same rate, so the throughput loss comes from running Lua scripts in place of plain `GET` and `SET`, not from waiting.
+
+With one key written 20 times per second, database reads per write grow with the number of readers unless they wait (means of three 10 s runs, each within 6% of its mean):
+
+| Readers | Plain | Tokens | Tokens + wait |
+| --- | --- | --- | --- |
+| 4 | 3.94 | 3.92 | 1.00 |
+| 16 | 12.8 | 12.1 | 1.00 |
+| 32 | 22.8 | 19.3 | 1.00 |
+
+> [!note]- How this was measured
+> A 4-vCPU Intel Xeon VM at 2.3 GHz (Granite Rapids) with 15 GB of RAM, Linux 6.18.44, shared with other jobs. Every run was pinned to cores 2 and 3 with `taskset` and held a lock so that no other benchmark ran at the same time. Redis 7.0.15 and PostgreSQL 16.15 (`synchronous_commit=off`, `shared_buffers=64MB`) listened on Unix sockets; clients were Python 3.13 processes, each with its own connections, using redis-py 8.2.0, psycopg 3.3.10 and NumPy 2.5.5.
+>
+> Each run starts with every key cached at version 0, so every database read follows an invalidation. Readers draw keys from their own seeded Zipf stream; writers run `UPDATE kv SET ver = ver + 1 ... RETURNING ver` and then delete the cache key at a fixed target rate. In Tokens, a miss adds a counter value to a per-key token set, a delete removes the set, and a fill succeeds only if its token is still in the set. In Tokens + wait, a key has at most one token, held for up to 10 s; a reader that misses while it is out sleeps 1 ms and retries. With 18 processes on two cores, the writers fell short of their target in some runs (92 to 500 writes/s).
+>
+> A read counts as stale if it returned a version older than the newest one whose delete had returned before the read began, by `CLOCK_MONOTONIC`, which all processes on the machine share. Reads that overlap a write's commit-to-delete window are therefore not counted.
+>
+> Commands: `PY=venv/bin/python BASE=<dir> ./run.sh`, then `summarize.py <dir>/results`. The [harness, per-run results and summary](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments) are in the repository.
+
+## Weakly consistent caches: NFS and DNS
+
+### Sun Network File System (NFS)
+
+NFS turns file operations on a mounted remote directory into RPCs. Versions 2 and 3 have no open or close RPC: each read or write names a file handle and a byte offset, so the server keeps no per-client state, operations are idempotent, and after a server crash a client simply resends ([Sandberg et al. 1985](https://pdos.csail.mit.edu/archive/6.824-2005/papers/sandberg-nfs.pdf)).
+
+Clients cache file data and attributes. Cached attributes have a timeout, and cached data is revalidated against the modification time in them. The Sun client discarded attributes after 3 s for files and 30 s for directories; Linux uses 3 to 60 s and 30 to 60 s by default ([nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html)). Writes are buffered at the client and flushed on close, and Linux revalidates attributes on open, so a file opened after another client closed it shows that client's writes (close-to-open consistency). Two clients that share a file concurrently can read stale data within the timeout. NFS version 4 ([RFC 7530](https://www.rfc-editor.org/rfc/rfc7530)) is stateful: it adds OPEN and CLOSE and can grant a client a lease-based **delegation** on a file, recalled by callback on a conflicting access as in [[#Writes]].
+
+### Domain Name System (DNS)
+
+DNS resolvers walk a hierarchy of authoritative servers (root, then `com`, then `google.com` for `www.google.com`) and cache answers and referrals for the TTL that the domain owner sets on each record, so a change at the authoritative server reaches clients only as cached copies expire. A TTL can be as large as $2^{31} - 1$ seconds ([RFC 2181, §8](https://www.rfc-editor.org/rfc/rfc2181)).
+
+## Write-through and write-back caches
+
+In a **write-through** cache, writes go to the store, which invalidates the other copies, so caches exploit locality only for reads. In a **write-back** cache, a writer asks the store to invalidate the other copies, waits for every acknowledgement (each possibly carrying modified data), and then writes locally; the store must order concurrent requests to avoid deadlock. Multiprocessor caches run the same invalidation protocol in hardware ([[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessor cache coherence]]).
+
+A failed write-back cache loses writes that have not reached the store. Long-running batch computations can restart from periodic distributed checkpoints; otherwise each cache logs its changes to replicated storage and a replacement replays the log, as in [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup replication]].
+
+## Related notes
+
+- [[systems/distributed-systems/replication-and-consistency/consistency|Consistency models]]
+- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
+- [[systems/distributed-systems/scaling/scaling-web-services|Scaling web services]]
+- [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]]
+- [[hardware/computer-architecture/multiprocessors-cache-coherence|Multiprocessor cache coherence]]
+- [[systems/research/networking/development-of-the-dns|Development of the Domain Name System]]
+- [[systems/networks/5-application/DNS|Domain Name System (DNS)]]
+- [[systems/performance/microbenchmarks/false_sharing|False Sharing Benchmarks]]
+- [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]
+- [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
