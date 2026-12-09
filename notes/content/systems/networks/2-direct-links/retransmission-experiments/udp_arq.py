@@ -2,9 +2,11 @@
 
 Three processes on the loopback interface:
 
-  sender    owns the link: it starts at most one 1000-byte frame per slot
-            (SLOT_MS milliseconds, 2 by default), so the link rate is 1000 bytes per slot;
-            it keeps real timers and retransmits on expiry
+  sender    owns the link: a 1000-byte frame occupies it for one slot
+            (SLOT_MS milliseconds, 2 by default), so the link rate is 1000
+            bytes per slot; the next frame starts as soon as the link is free
+            and the window allows; each transmission's timer expires 1 + T_o
+            slots after it started
   shim      one UDP socket on 127.0.0.1:PORT; it delays each frame by
             1 + a slots (transmission plus propagation) and each ACK by a
             slots, and drops the k-th transmission of frame seq when
@@ -146,6 +148,10 @@ def run_receiver(port: int, proto: str, W: int, N: int, out: str) -> None:
 
 
 def run_sender(port: int, proto: str, W: int, N: int, T_o: int, out: str) -> None:
+    """Event-driven sender. The link carries one frame per SLOT: a frame may
+    start once the previous one has finished and the window allows it. ACKs
+    are handled as soon as they arrive, and each transmission's timer expires
+    (1 + T_o) slots after the transmission started."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 22)
     sock.bind(("127.0.0.1", 0))
@@ -159,91 +165,110 @@ def run_sender(port: int, proto: str, W: int, N: int, T_o: int, out: str) -> Non
     retx: list = []
     queued: set[int] = set()
     attempts: dict[int, int] = {}
-    last_slot: dict[int, int] = {}
+    expiry: dict[int, float] = {}     # seq -> timer expiry of its latest transmission
     send_time: dict[tuple, float] = {}
     rtts: list[float] = []
     sends = 0
-    late_slots = 0
     t0 = now()
-    slot = 0
-    while base < N:
-        # wait for the start of this slot: sleep most of it, spin the rest
-        target = t0 + slot * SLOT
-        d = target - now()
-        if d > 0.0003:
-            time.sleep(d - 0.0003)
-        while now() < target:
-            pass
-        # 1. ACKs
+    link_free = t0
+    INF = float("inf")
+
+    def drain_acks() -> None:
+        nonlocal base, nxt
         while True:
             try:
                 msg = sock.recv(64)
             except BlockingIOError:
-                break
+                return
             kind, ackv, k = HDR.unpack_from(msg)
             if kind != 2:
                 continue
             ta = now()
             (arrived,) = struct.unpack_from("!I", msg, HDR.size)
             st = send_time.get((arrived, k))
+            if st is not None:
+                rtts.append((ta - st) / SLOT)
             if proto == "gbn":
                 if ackv > base:
                     base = ackv
                     nxt = max(nxt, base)
-            else:
-                if ackv >= base:
-                    acked.add(ackv)
-                    while base in acked:
-                        acked.discard(base)
-                        base += 1
-            if st is not None:
-                rtts.append((ta - st) / SLOT)
-        if base >= N:
-            break
-        # 2. timers
+            elif ackv >= base:
+                acked.add(ackv)
+                while base in acked:
+                    acked.discard(base)
+                    base += 1
+
+    def check_timers(t: float) -> None:
+        nonlocal nxt
         if proto == "gbn":
-            if base < nxt and slot >= last_slot[base] + 1 + T_o:
+            if base < nxt and t >= expiry[base]:
                 nxt = base
         else:
             for s in range(base, nxt):
-                if s not in acked and s not in queued and slot >= last_slot[s] + 1 + T_o:
+                if s not in acked and s not in queued and t >= expiry[s]:
                     heapq.heappush(retx, s)
                     queued.add(s)
-        # 3. transmit
-        seq = None
+
+    def pick() -> int | None:
+        nonlocal nxt
         if proto == "gbn":
             if nxt < base + W and nxt < N:
-                seq = nxt
                 nxt += 1
+                return nxt - 1
+            return None
+        while retx:
+            s = heapq.heappop(retx)
+            queued.discard(s)
+            if s >= base and s not in acked:
+                return s
+        if nxt < base + W and nxt < N:
+            nxt += 1
+            return nxt - 1
+        return None
+
+    def ready() -> bool:
+        if proto == "gbn":
+            return nxt < base + W and nxt < N
+        return bool(retx) or (nxt < base + W and nxt < N)
+
+    while base < N:
+        drain_acks()
+        t = now()
+        check_timers(t)
+        if base >= N:
+            break
+        if t >= link_free and ready():
+            seq = pick()
+            if seq is not None:
+                k = attempts.get(seq, 0)
+                attempts[seq] = k + 1
+                send_time[(seq, k)] = t
+                expiry[seq] = t + (1 + T_o) * SLOT
+                sock.sendto(HDR.pack(1, seq, k) + payloads[seq], shim)
+                sends += 1
+                link_free = t + SLOT
+                continue
+        # wait for the next event: the link becoming free, a timer, or an ACK
+        nxt_event = INF
+        if ready():
+            nxt_event = link_free
+        if proto == "gbn":
+            if base < nxt:
+                nxt_event = min(nxt_event, expiry[base])
         else:
-            while retx:
-                s = heapq.heappop(retx)
-                queued.discard(s)
-                if s >= base and s not in acked:
-                    seq = s
-                    break
-            if seq is None and nxt < base + W and nxt < N:
-                seq = nxt
-                nxt += 1
-        if seq is not None:
-            k = attempts.get(seq, 0)
-            attempts[seq] = k + 1
-            last_slot[seq] = slot
-            ts = now()
-            send_time[(seq, k)] = ts
-            sock.sendto(HDR.pack(1, seq, k) + payloads[seq], shim)
-            sends += 1
-        # next slot; if this one overran, skip the slots already past
-        slot += 1
-        behind = int((now() - t0) / SLOT)
-        if behind > slot:
-            late_slots += behind - slot
-            slot = behind
+            for s in range(base, nxt):
+                if s not in acked and s not in queued:
+                    nxt_event = min(nxt_event, expiry[s])
+        d = nxt_event - now()
+        if d > 0.0004:
+            select.select([sock], [], [], d - 0.0003)
+        elif d > 0:
+            pass  # spin: loop polls the socket until the event time
     t_end = now()
     rtts.sort()
     q = lambda f: rtts[min(len(rtts) - 1, int(f * len(rtts)))] if rtts else None
     with open(out, "w") as f:
-        json.dump({"t0": t0, "t_end": t_end, "slots": slot, "sends": sends, "late_slots": late_slots,
+        json.dump({"t0": t0, "t_end": t_end, "sends": sends,
                    "rtt_p50": q(0.5), "rtt_p99": q(0.99), "rtt_max": rtts[-1] if rtts else None,
                    "rtt_samples": len(rtts)}, f)
 

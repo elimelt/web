@@ -73,7 +73,7 @@ def one(port, name, p, seed):
         "eff": N / elapsed_slots, "model_eff": m["eff"], "sends": txr["sends"], "model_sends": m["sends"],
         "closed_form": arq_model.closed_form(proto, W, A, p, T_O),
         "discards": rxr["discards"], "dups": rxr["dups"], "bad": rxr["bad"],
-        "late_slots": txr["late_slots"], "rtt_p50": txr["rtt_p50"], "rtt_p99": txr["rtt_p99"],
+        "rtt_p50": txr["rtt_p50"], "rtt_p99": txr["rtt_p99"],
         "rtt_max": txr["rtt_max"],
     }
 
@@ -97,7 +97,7 @@ def main():
                     f.write(json.dumps(r) + "\n")
                 print(f"{name} p={p} seed={seed} eff={r['eff']:.4f} model={r['model_eff']:.4f} "
                       f"cf={r['closed_form']:.4f} sends={r['sends']}/{r['model_sends']} "
-                      f"rtt50={r['rtt_p50']:.2f} rtt99={r['rtt_p99']:.2f} late={r['late_slots']}", flush=True)
+                      f"rtt50={r['rtt_p50']:.2f} rtt99={r['rtt_p99']:.2f}", flush=True)
 
 
 if __name__ == "__main__":
