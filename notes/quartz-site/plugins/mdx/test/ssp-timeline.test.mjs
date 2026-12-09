@@ -113,10 +113,25 @@ test("renders every scenario and bound, at both widths, with the same structure"
       for (const w of [r.W, r.W_NARROW]) {
         const svg = r.chart(s, c, w);
         assert.equal((svg.match(/class="rzssp-wlabel/g) ?? []).length, 4);
-        assert.equal((svg.match(/class="rzssp-ticklabel/g) ?? []).length, 7);
+        // seven tick labels and the axis title; the unit lives in the title, so
+        // the last tick is a bare number that cannot run into the one before it
+        assert.equal((svg.match(/class="rzssp-ticklabel/g) ?? []).length, 8);
+        const ticks = [...svg.matchAll(/class="rzssp-ticklabel" x="([\d.]+)" y="[\d.]+" text-anchor="(\w+)">(\d+)</g)];
+        assert.equal(ticks.length, 7);
+        assert.equal(ticks[6][3], "600");
+        // 12px digits are at most 7px wide; the last label ends at its x
+        const right = (t) => Number(t[1]) + (t[2] === "end" ? 0 : t[2] === "middle" ? 1 : 2) * t[3].length * 3.5;
+        const left = (t) => Number(t[1]) - (t[2] === "end" ? 2 : t[2] === "middle" ? 1 : 0) * t[3].length * 3.5;
+        for (let i = 1; i < 7; i++) assert.ok(left(ticks[i]) - right(ticks[i - 1]) >= 6, `ticks ${i - 1} and ${i} at width ${w}`);
+        assert.match(svg, />time since the start \(ms\)</);
         for (const v of svg.matchAll(/x="([-\d.]+)"/g)) assert.ok(Number(v[1]) >= 0 && Number(v[1]) <= w, `x ${v[1]} at width ${w}`);
       }
       assert.equal((r.stats(s, c).match(/rzssp-k/g) ?? []).length, 3);
+      if (bound === "0") assert.match(r.stats(s, c), /0 \/ 0 <span class="rzssp-vs">\(averaged per step\)/);
+      const lg = r.legend(s);
+      assert.equal((lg.match(/<span/g) ?? []).length, 3);
+      assert.equal(/<span hidden><i class="rzssp-sw rzssp-sw-slowed"/.test(lg), scenario === "jitter");
+      assert.equal(/<span hidden><i class="rzssp-sw rzssp-sw-wait"/.test(lg), bound === "inf");
     }
   }
   assert.equal(r.initialState({ bound: "async" }).bound, 3);

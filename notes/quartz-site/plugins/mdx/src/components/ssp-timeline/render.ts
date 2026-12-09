@@ -75,7 +75,7 @@ export function chart(s: State, c: Computed, width: number = W): string {
   const TOP = 6;
   const ROW = narrow ? 20 : 22;
   const n = WORKERS;
-  const H = TOP + n * ROW + 30;
+  const H = TOP + n * ROW + 44;
   const x = (t: number): number => LABEL + (Math.min(t, WINDOW_MS) / WINDOW_MS) * (width - LABEL - RIGHT);
   const run = c.runs[s.bound];
   const persistent = s.scenario === "persistent";
@@ -89,7 +89,7 @@ export function chart(s: State, c: Computed, width: number = W): string {
   for (let w = 0; w < n; w++) {
     const y = TOP + w * ROW;
     const slowRow = persistent && w === n - 1;
-    out.push(`<text class="rzssp-wlabel${slowRow ? " rzssp-wslow" : ""}" x="${LABEL - 6}" y="${f1(y + ROW / 2 + 3.5)}" text-anchor="end">${slowRow ? "slow" : `w${w}`}</text>`);
+    out.push(`<text class="rzssp-wlabel${slowRow ? " rzssp-wslow" : ""}" x="${LABEL - 6}" y="${f1(y + ROW / 2 + 3.5)}" text-anchor="end">w${w}</text>`);
   }
   // Waiting segments: from one iteration's end to the next one's start on the same worker.
   const last = new Array<number>(n).fill(0);
@@ -123,8 +123,9 @@ export function chart(s: State, c: Computed, width: number = W): string {
   for (let t = 0; t <= WINDOW_MS; t += 100) {
     out.push(`<line class="rzssp-tick" x1="${f1(x(t))}" x2="${f1(x(t))}" y1="${yAxis}" y2="${yAxis + 4}"/>`);
     const anchor = t === WINDOW_MS ? "end" : t === 0 ? "start" : "middle";
-    out.push(`<text class="rzssp-ticklabel" x="${f1(x(t))}" y="${yAxis + 16}" text-anchor="${anchor}">${t === WINDOW_MS ? `${t} ms` : t}</text>`);
+    out.push(`<text class="rzssp-ticklabel" x="${f1(x(t))}" y="${yAxis + 16}" text-anchor="${anchor}">${t}</text>`);
   }
+  out.push(`<text class="rzssp-ticklabel" x="${f1((LABEL + width - RIGHT) / 2)}" y="${yAxis + 31}" text-anchor="middle">time since the start (ms)</text>`);
   out.push(`</svg>`);
   return out.join("");
 }
@@ -141,12 +142,27 @@ export function stats(s: State, c: Computed): string {
   const ratio = run.pushesPerS / bsp.pushesPerS;
   const vs = s.bound === 0 ? "" : ` <span class="rzssp-vs">(${ratio.toFixed(2)}× BSP)</span>`;
   const b = BOUNDS[s.bound];
-  const cap = b === 0 ? "0 by aggregation" : Number.isFinite(b) ? `cap ${delayCap(b, WORKERS)}` : "no cap";
+  const cap = Number.isFinite(b) ? `cap ${delayCap(b, WORKERS)}` : "no cap";
+  const delay =
+    b === 0
+      ? `0 / 0 <span class="rzssp-vs">(averaged per step)</span>`
+      : `${run.meanDelay.toFixed(1)} / ${run.maxDelay} <span class="rzssp-vs">(${cap})</span>`;
   return [
     `<div><span class="rzssp-k">Gradients per second</span><span class="rzssp-v">${Math.round(run.pushesPerS)}${vs}</span></div>`,
     `<div><span class="rzssp-k">Worker time waiting</span><span class="rzssp-v">${(run.idleFrac * 100).toFixed(1)}%</span></div>`,
-    `<div><span class="rzssp-k">Delay, mean / max</span><span class="rzssp-v">${run.meanDelay.toFixed(1)} / ${run.maxDelay} <span class="rzssp-vs">(${cap})</span></span></div>`,
+    `<div><span class="rzssp-k">Delay, mean / max</span><span class="rzssp-v">${delay}</span></div>`,
   ].join("");
+}
+
+/** Legend entries for what the current timeline can show: no slowed bars under jitter, no waiting without a bound. */
+export function legend(s: State): string {
+  const slowed = s.scenario !== "jitter";
+  const waits = Number.isFinite(BOUNDS[s.bound]);
+  return (
+    `<span><i class="rzssp-sw rzssp-sw-bar"></i>iteration</span>` +
+    `<span${slowed ? "" : " hidden"}><i class="rzssp-sw rzssp-sw-slowed"></i>slowed iteration</span>` +
+    `<span${waits ? "" : " hidden"}><i class="rzssp-sw rzssp-sw-wait"></i>${s.bound === 0 ? "waiting at the barrier" : "waiting for the bound"}</span>`
+  );
 }
 
 function buttons(s: State): string {
@@ -172,7 +188,7 @@ export function render(props: Props): string {
 <div class="rzssp-controls" role="group" aria-label="Device times">${scenarioButtons(s)}</div>
 <div class="rzssp-controls" role="group" aria-label="Staleness bound">${buttons(s)}<button type="button" name="reroll" class="rzssp-reroll" disabled>New run</button></div>
 <div class="rzssp-chart" data-part="chart">${chart(s, c)}</div>
-<div class="rzssp-legend" aria-hidden="true"><span><i class="rzssp-sw rzssp-sw-bar"></i>iteration</span><span><i class="rzssp-sw rzssp-sw-slowed"></i>slowed iteration</span><span><i class="rzssp-sw rzssp-sw-wait"></i>waiting for the bound</span></div>
+<div class="rzssp-legend" data-part="legend" aria-hidden="true">${legend(s)}</div>
 <div class="rzssp-stats" data-part="stats" aria-live="polite">${stats(s, c)}</div>
 <figcaption>${esc(caption)}</figcaption>
 </figure>`;

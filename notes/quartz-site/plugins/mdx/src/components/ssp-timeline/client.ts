@@ -3,7 +3,7 @@
 
 import { enableControls, frameScheduler } from "../../shared/dom";
 import { BOUNDS, SCENARIOS, type Scenario } from "./model";
-import { chart, compute, NARROW_PX, stats, W, W_NARROW, type Computed, type State } from "./render";
+import { chart, compute, legend, NARROW_PX, stats, W, W_NARROW, type Computed, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.rzssp");
@@ -11,6 +11,7 @@ export function mount(root: HTMLElement): () => void {
   const s: State = JSON.parse(figure.dataset.state ?? "{}");
   const chartEl = figure.querySelector<HTMLElement>('[data-part="chart"]')!;
   const statsEl = figure.querySelector<HTMLElement>('[data-part="stats"]')!;
+  const legendEl = figure.querySelector<HTMLElement>('[data-part="legend"]')!;
   const buttons = [...figure.querySelectorAll<HTMLButtonElement>("button[data-bound]")];
   const scButtons = [...figure.querySelectorAll<HTMLButtonElement>("button[data-scenario]")];
   const reroll = figure.querySelector<HTMLButtonElement>('button[name="reroll"]')!;
@@ -22,6 +23,7 @@ export function mount(root: HTMLElement): () => void {
     width = pick();
     chartEl.innerHTML = chart(s, c, width);
     statsEl.innerHTML = stats(s, c);
+    legendEl.innerHTML = legend(s);
     for (const b of buttons) b.setAttribute("aria-pressed", String(Number(b.dataset.bound) === s.bound));
     for (const b of scButtons) b.setAttribute("aria-pressed", String(b.dataset.scenario === s.scenario));
   };
