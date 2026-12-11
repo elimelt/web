@@ -95,14 +95,15 @@ export function timelineHtml(s: State): string {
   const wk = r.wakes[s.wake];
   const t0 = wk.t - 6000, t1 = wk.t + 18000;
   const x = (t: number) => LEFT + ((W - LEFT - RIGHT) * (t - t0)) / (t1 - t0);
-  const ROW = 20, top = 16;
-  const H = top + 3 * ROW + 26;
+  // label rows sit below the lanes, one line each, so a phone's larger text does not collide
+  const ROW = 22, top = 16;
+  const H = top + 3 * ROW + 38;
   const p: string[] = [];
   // the model's ticks fall at tick0 + k * TICK
   const tick0 = probeSpecs(s.slice, s.work, SECONDS, 0).tick0;
   for (let tk = tick0 + Math.ceil((t0 - tick0) / TICK) * TICK; tk <= t1; tk += TICK) {
     p.push(`<line class="eq-tick" x1="${x(tk).toFixed(1)}" x2="${x(tk).toFixed(1)}" y1="${top - 4}" y2="${top + 3 * ROW + 2}"/>`);
-    p.push(`<text class="eq-ticklabel" x="${x(tk).toFixed(1)}" y="${H - 12}">tick</text>`);
+    p.push(`<text class="eq-ticklabel" x="${x(tk).toFixed(1)}" y="${top + 3 * ROW + 16}">tick</text>`);
   }
   NAMES.forEach((n, i) => {
     const y = top + i * ROW;
@@ -135,14 +136,14 @@ export function queueHtml(s: State): string {
   // virtual time relative to V, in ms of a nice-0 task's service
   const lo = -6000, hi = 10000;
   const x = (v: number) => LEFT + ((W - LEFT - RIGHT) * (Math.min(hi, Math.max(lo, v - wk.V)) - lo)) / (hi - lo);
-  const ROW = 22, top = 18;
-  const H = top + 3 * ROW + 30;
+  const ROW = 24, top = 28;
+  const H = top + 3 * ROW + 40;
   const p: string[] = [];
   p.push(`<rect class="eq-elig" x="${x(lo + wk.V).toFixed(1)}" y="${top - 6}" width="${(x(wk.V) - x(lo + wk.V)).toFixed(1)}" height="${3 * ROW + 6}"/>`);
-  p.push(`<text class="eq-eliglabel" x="${(x(wk.V) - 6).toFixed(1)}" y="${top - 8}">eligible (v ≤ V)</text>`);
+  p.push(`<text class="eq-eliglabel" x="${(x(wk.V) - 6).toFixed(1)}" y="${top - 11}">eligible (v ≤ V)</text>`);
   for (let g = lo; g <= hi; g += 2000) {
     p.push(`<line class="eq-grid" x1="${x(g + wk.V).toFixed(1)}" x2="${x(g + wk.V).toFixed(1)}" y1="${top - 6}" y2="${top + 3 * ROW}"/>`);
-    p.push(`<text class="eq-axis eq-mid" x="${x(g + wk.V).toFixed(1)}" y="${top + 3 * ROW + 13}">${g === 0 ? "V" : `${g > 0 ? "+" : "−"}${Math.abs(g / 1000)}`}</text>`);
+    p.push(`<text class="eq-axis eq-mid" x="${x(g + wk.V).toFixed(1)}" y="${top + 3 * ROW + 16}">${g === 0 ? "V" : `${g > 0 ? "+" : "−"}${Math.abs(g / 1000)}`}</text>`);
   }
   p.push(`<line class="eq-V" x1="${x(wk.V).toFixed(1)}" x2="${x(wk.V).toFixed(1)}" y1="${top - 6}" y2="${top + 3 * ROW}"/>`);
   wk.e.forEach((e, i) => {
@@ -193,7 +194,7 @@ export const keyOf = (s: { slice: number; work: number }) => `${s.slice}-${s.wor
 export function plotHtml(s: State): string {
   const r = runFor(s.slice, s.work);
   const m = MEASURED[keyOf(s)];
-  const H = 200, L = LEFT, R = RIGHT, T = 8, B = 32;
+  const H = 212, L = LEFT, R = RIGHT, T = 10, B = 44;
   const xmax = GRID[GRID.length - 1];
   const x = (v: number) => L + ((W - L - R) * v) / xmax;
   const y = (f: number) => T + ((H - T - B) * -Math.log10(Math.max(f, 1e-3))) / 3;
@@ -203,9 +204,9 @@ export function plotHtml(s: State): string {
     return out;
   };
   const g: string[] = [];
-  for (let v = 0; v <= xmax; v += 2000) g.push(`<line class="eq-grid" x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}"/><text class="eq-axis eq-mid" x="${x(v)}" y="${H - B + 14}">${v / 1000}</text>`);
+  for (let v = 0; v <= xmax; v += 2000) g.push(`<line class="eq-grid" x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}"/><text class="eq-axis eq-mid" x="${x(v)}" y="${H - B + 17}">${v / 1000}</text>`);
   for (const e of [0, -1, -2, -3]) g.push(`<line class="eq-grid" x1="${L}" x2="${W - R}" y1="${y(10 ** e)}" y2="${y(10 ** e)}"/><text class="eq-axis eq-endy" x="${L - 6}" y="${y(10 ** e) + 4}">${["1", "0.1", "0.01", "0.001"][-e]}</text>`);
-  g.push(`<text class="eq-axis eq-mid" x="${(L + W - R) / 2}" y="${H - 3}">probe's wakeup latency, ms</text>`);
+  g.push(`<text class="eq-axis eq-mid" x="${(L + W - R) / 2}" y="${H - 4}">probe's wakeup latency, ms</text>`);
   g.push(`<text class="eq-axis eq-mid" x="11" y="${(T + H - B) / 2}" transform="rotate(-90 11 ${(T + H - B) / 2})">fraction later</text>`);
   g.push(`<path class="eq-model" d="${path(ccdf(r.lat, GRID))}"/>`);
   if (m) g.push(`<path class="eq-meas" d="${path(m.ccdf)}"/>`);
