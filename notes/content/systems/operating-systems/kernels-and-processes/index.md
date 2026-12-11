@@ -28,6 +28,7 @@ Three notes follow chapters 1 to 3 of *Operating Systems: Principles and Practic
 - [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The Kernel Abstraction]]: OSPP chapter 2 on dual-mode isolation, mode transfer on x86, system call validation, and the same mechanisms applied to booting and virtual machines.
 - [[systems/operating-systems/kernels-and-processes/kernel-abstraction|Hardware Modes]]: what the hardware restricts in user mode, how the CPU enters and leaves kernel mode, and where the mode is stored on x86 and MIPS.
 - [[systems/operating-systems/kernels-and-processes/kernel-preemption|Kernel Preemption in Linux]]: where Linux can switch away from a task running kernel code under the none, voluntary, full, lazy and PREEMPT_RT models, why lazy became the default in Linux 7.0, and the measured latency a non-preemptible kernel copy adds under none.
+- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux Scheduler Internals]]: how the 6.18 fair class picks a task under EEVDF (lag, eligibility, virtual deadlines, slice protection and requested slices), with CPU bandwidth control, the fair deadline server, load balancing, sched_ext, core scheduling and proxy execution, and measured wakeup latency, throttling and balancing times.
 
 ## Processes and system calls
 
