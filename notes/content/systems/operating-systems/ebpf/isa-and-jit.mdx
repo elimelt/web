@@ -1,0 +1,129 @@
+---
+title: "eBPF, Part 2: Instruction Set and JIT Compiler"
+category: Operating Systems
+tags:
+  - operating systems
+  - linux
+  - ebpf
+  - instruction set architecture
+  - jit compilation
+  - x86-64
+date: 2026-12-14
+status: evergreen
+description: The eBPF instruction set (registers, the 64-bit instruction encoding, instruction classes and the calling convention), the rewrites the kernel applies to a program after verification, and the x86-64 code the JIT compiler emits, with three programs traced from C source to machine code on Linux 6.18 and measured code size, run time and load time for programs of up to 100,000 instructions.
+authors:
+  - elimelt
+sources:
+  - title: "Thaler and Iyengar (2024), RFC 9669: BPF Instruction Set Architecture (ISA)"
+    url: https://www.rfc-editor.org/rfc/rfc9669
+    type: rfc
+  - title: "Linux kernel documentation, Classic BPF vs eBPF"
+    url: https://docs.kernel.org/bpf/classic_vs_extended.html
+    type: documentation
+  - title: "Linux kernel documentation, BPF Instruction Set Architecture"
+    url: https://docs.kernel.org/bpf/standardization/instruction-set.html
+    type: documentation
+  - title: "Linux v6.18, arch/x86/net/bpf_jit_comp.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/net/bpf_jit_comp.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/verifier.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/arraymap.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c
+    type: source
+---
+
+The eBPF instruction set is a load-store architecture with eleven 64-bit registers, `r0` to `r10`, a 512-byte stack addressed through the read-only frame pointer `r10`, and fixed-width 64-bit instructions, standardized as [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669). Linux executes it by compiling each program to native code at load time, after the verifier has checked it. On every architecture with a JIT the translation is close to one-to-one: each eBPF register is assigned a fixed hardware register, and most instructions become one or two native instructions.
+
+This is the second part of the [[systems/operating-systems/ebpf/index|eBPF series]]. It describes the machine a program is written for and what the kernel turns it into; the [[systems/operating-systems/ebpf/verifier|next part]] covers the analysis that runs in between.
+
+## Registers and calling convention
+
+| Register | Role | x86-64 register in the Linux JIT |
+| --- | --- | --- |
+| `r0` | return value of calls and of the program | `rax` |
+| `r1` to `r5` | arguments to calls, not preserved across a call; `r1` holds the program's context pointer on entry | `rdi`, `rsi`, `rdx`, `rcx`, `r8` |
+| `r6` to `r9` | preserved across calls | `rbx`, `r13`, `r14`, `r15` |
+| `r10` | read-only frame pointer; the stack is `r10 - 512` to `r10` | `rbp` |
+
+The convention mirrors the native one. On x86-64 the System V ABI passes the first five integer arguments in `rdi`, `rsi`, `rdx`, `rcx` and `r8` and returns in `rax`, and `rbx`, `r13`, `r14` and `r15` are callee-saved, so the JIT emits a call to a helper as a plain `call` with no argument shuffling. The [kernel documentation](https://docs.kernel.org/bpf/classic_vs_extended.html) gives this as the reason for the limit of five arguments: "eBPF is designed to be JITed with one to one mapping". The table in [`bpf_jit_comp.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/net/bpf_jit_comp.c) notes that `r12` is left unused because as a base register it "always needs an extra byte of encoding"; `r10` and `r11` serve as scratch registers for the JIT itself.
+
+All arithmetic is 64-bit (class `ALU64`) or 32-bit (class `ALU`). A 32-bit operation zero-extends its result into the upper half of the destination, as x86-64 does, so 32-bit code needs no extra instructions on that architecture; the 32-bit forms are written `w0` to `w10` in the kernel's disassembly.
+
+## Instruction encoding
+
+Every instruction is 64 bits:
+
+| Field | Bits | Contents |
+| --- | ---: | --- |
+| `opcode` | 8 | 3-bit instruction class and, depending on the class, the operation and source mode or the access size and mode |
+| `dst_reg` | 4 | destination register |
+| `src_reg` | 4 | source register, or a marker for special operands |
+| `offset` | 16 | signed offset for memory accesses and jumps |
+| `imm` | 32 | signed immediate |
+
+The eight classes are `LD`, `LDX`, `ST`, `STX` (loads and stores), `ALU`, `ALU64`, `JMP` and `JMP32` (64-bit and 32-bit comparisons). The one exception to the fixed width is the 64-bit immediate load `lddw`, which occupies two slots and carries the high 32 bits in the second slot's `imm`. The loader uses its `src_reg` field to mark the immediate as a map file descriptor or as the address of a global variable, and the kernel replaces it with the kernel address of the map or variable before the JIT runs.
+
+Jumps take a signed 16-bit instruction offset (or, for the 32-bit `gotol`, a 32-bit one in `imm`). Calls use `imm` to name a helper by number, a kfunc by its BTF ID, or another function in the same program by relative offset. A program may call other BPF functions to a depth of 8 frames (`MAX_CALL_FRAMES`) with at most 256 functions per program, and may replace itself with another program through a tail call, at most 33 times in a chain (`MAX_TAIL_CALL_CNT`).
+
+RFC 9669 groups the instructions into conformance groups (`base32`, `base64`, `atomic32`, `atomic64`, `divmul32`, `divmul64` and the deprecated `packet`), so that a runtime can state which subset it implements. The `packet` group holds the classic-BPF-style absolute and indirect packet loads, kept for programs converted from classic BPF.
+
+## What the kernel changes before compiling
+
+The program the JIT compiles is not the program the loader submitted. After verification, `do_misc_fixups()` and related passes in [`verifier.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c) rewrite it, using what the verifier learned about each instruction's operands. Three rewrites are visible in the figure below:
+
+- **Context accesses.** An XDP program reads `ctx->data` and `ctx->data_end` as 32-bit fields of `struct xdp_md` at offsets 0 and 4. The kernel's real context is `struct xdp_buff`, whose `data` and `data_end` are 64-bit pointers at offsets 0 and 8, and the verifier rewrites each load accordingly. The stable `xdp_md` layout is the user-visible ABI; the kernel structure behind it can change.
+- **Array map lookups.** A call to `bpf_map_lookup_elem()` on an array map becomes six inline instructions from `array_map_gen_lookup()` in [`arraymap.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c): load the index, compare it against `max_entries` (512 in `count_syscalls`), shift it by the log of the value size, and add the address of the value area, which starts 312 bytes into `struct bpf_array` in this build.
+- **Other map operations.** A lookup in a hash map becomes a direct call to `__htab_map_lookup_elem()` followed by an add of the value's offset within the hash element, and `bpf_map_update_elem()` becomes a direct call to `htab_map_update_elem()`, skipping the generic helper.
+
+The address of each map, of each global variable and of each call target is a 64-bit constant in the JIT output. The figure masks them, since they are specific to one load.
+
+## The x86-64 code
+
+Each row of the figure is one source line, as recorded in the program's line information, with the eBPF instructions after the kernel's rewrites and the x86-64 instructions the JIT emitted for them. Choosing a register marks it in both columns.
+
+<JitExplorer program="0" caption="Three programs loaded on Linux 6.18, from C source to x86-64. The middle column is the program after verification and rewriting, as bpftool prints it (bpf_prog_info.xlated_prog_insns); the right column is objdump's disassembly of the JIT image (jited_prog_insns), joined through the kernel's line info. Map addresses and call targets are masked." />
+
+Every program begins with the same prologue: a 5-byte `nop` that a BPF trampoline can later patch into a call (this is how fentry and fexit programs attach to another BPF program), a 3-byte `nop` that becomes `xor rax, rax` when the program can make tail calls (it initializes the tail-call counter), then `push rbp` and `mov rbp, rsp`, and a `sub rsp` when the program uses its stack. Callee-saved registers are pushed only when the program uses `r6` to `r9`, which none of these three does. The epilogue is `leave` and `ret`.
+
+The rest is close to a transcription. `r1 += 14` becomes `add rdi, 0xe`; a 16-bit packet load becomes `movzx rcx, WORD PTR [rdx+0xc]`; the atomic add generated from `__sync_fetch_and_add()` becomes `lock add QWORD PTR [rax], rdi`. Two places add instructions: a conditional jump becomes a `cmp` and a `jcc`, since eBPF compares and branches in one instruction, and a 64-bit immediate becomes a 10-byte `movabs`.
+
+| Program | eBPF instructions (after rewriting) | x86-64 instructions | Bytes |
+| --- | ---: | ---: | ---: |
+| `count_syscalls` (array and hash map, helper call) | 40 | 50 | 197 |
+| `xdp_udp53` (packet parsing) | 24 | 35 | 122 |
+| `sum_loop` (bounded loop) | 16 | 24 | 86 |
+
+## Measured: size, speed and load time
+
+To measure the translation without the effect of calls and memory, I generated straight-line programs of N random 64-bit and 32-bit additions, subtractions, multiplications, shifts, XORs and ORs on `r1` to `r5`, loaded each 5 times and ran it 1,000 times per load with `BPF_PROG_TEST_RUN`:
+
+| Random ALU instructions | Instructions after rewriting | JIT image | Time per run | Load time |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 7 | 45 B | 6 ns | 0.13 ms |
+| 10 | 17 | 76 B | 6 ns | 0.12 ms |
+| 100 | 107 | 375 B | 10 ns | 0.13 ms |
+| 1,000 | 1,007 | 3,416 B | 128 ns | 0.37 ms |
+| 10,000 | 10,007 | 33,380 B | 1,377 ns | 3.0 ms |
+| 100,000 | 100,007 | 333,785 B | 13,815 ns | 35 ms |
+
+The seven other instructions set `r1` to `r5`, set the return value and exit. The JIT image grows by 3.34 bytes per eBPF instruction, against 8 bytes per instruction in eBPF's own encoding. Run time grows by 0.138 ns per instruction, or 7.2 instructions per nanosecond. At the processor's nominal 2.3 GHz that is about three instructions per clock cycle (the virtual machine does not show whether the processor ran above its nominal frequency), a rate that requires each eBPF instruction to have become a native instruction with no interpreter dispatch between them. Loading, which includes verification, the rewrites and the JIT, takes about 0.35 µs per instruction at the large sizes; for straight-line code the verifier visits each instruction once, and the [[systems/operating-systems/ebpf/verifier|next part]] shows how loops and branches change that.
+
+> [!note]- Deep dive: constant blinding and other hardening
+> An attacker who can load BPF programs chooses the immediates in them, and every immediate appears verbatim in executable kernel memory after JIT compilation. A sequence of chosen 32-bit constants can encode useful x86 instructions if execution jumps into the middle of them, a technique called JIT spraying. When `net.core.bpf_jit_harden` is 1 (for unprivileged programs) or 2 (for all), the kernel rewrites each instruction with an immediate into a load of the immediate XORed with a random value, followed by an XOR with that value, so the immediate never appears in the image. The setting was 0 on the test machine, the default, so the code in the figure is unblinded. The verifier also inserts instructions against speculative execution: for example, it masks pointer arithmetic with values it cannot bound so that a mispredicted branch cannot speculatively access memory outside the object.
+
+> [!note]- How this was measured
+> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44 with `CONFIG_BPF_JIT_ALWAYS_ON` and `net.core.bpf_jit_harden=0`, Ubuntu 24.04, clang 18.1.3 with `-O2 -g`, libbpf 1.3, GNU objdump 2.42.
+> - **Figure data.** [`jitdump.c`](isa-and-jit-experiments/jitdump.c) loads each program from [`jitprogs.bpf.c`](isa-and-jit-experiments/jitprogs.bpf.c) and reads back its rewritten instructions, its JIT image and its line info with `BPF_OBJ_GET_INFO_BY_FD`; [`build_jit_data.py`](isa-and-jit-experiments/build_jit_data.py) disassembles the image with objdump and joins the three through the line info's instruction and JIT offsets, writing [`jit-explorer.json`](isa-and-jit-experiments/jit-explorer.json). The figure's tests check that the x86 offsets are contiguous and sum to the image size, that the prologue and epilogue match the JIT source, and that the register table above predicts the x86 register in every move, add, load and immediate that has a one-to-one eBPF counterpart.
+> - **ALU sweep.** [`alu_gen.py`](isa-and-jit-experiments/alu_gen.py) writes each program as inline assembly in an XDP program; [`testrun.c`](isa-and-jit-experiments/testrun.c) measures the time of `bpf_object__load()` and runs the program with `BPF_PROG_TEST_RUN`, `repeat` = 1,000, on a 64-byte packet; the kernel reports the mean time per run. Medians of 5 loads are in the table; all runs are in [`alu_results.jsonl`](isa-and-jit-experiments/alu_results.jsonl). The time per run includes the test harness's own overhead, which the row with no random instructions bounds at about 6 ns.
+
+> [!note]- What could not be measured here
+> The test kernel is built with `CONFIG_BPF_JIT_ALWAYS_ON`, which removes the eBPF interpreter, so the speed of interpreted against compiled code could not be compared on this machine. Only the x86-64 JIT was available; the arm64 and RISC-V JITs make different register assignments.
+
+## Related notes
+
+- [[systems/operating-systems/ebpf/overview|Part 1: Overview]]: classic BPF, whose two-register machine this instruction set replaced.
+- [[systems/operating-systems/ebpf/verifier|Part 3: The verifier]]: the analysis whose results the rewrites above depend on.
+- [[systems/operating-systems/ebpf/maps|Part 4: Maps and the ring buffer]]: the measured cost of the inlined and called map lookups.
+- [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|The programming interface]]: the system call interface that `bpf(2)` extends.

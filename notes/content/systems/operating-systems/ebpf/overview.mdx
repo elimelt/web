@@ -1,0 +1,124 @@
+---
+title: "eBPF, Part 1: Overview"
+category: Operating Systems
+tags:
+  - operating systems
+  - linux
+  - ebpf
+  - bpf
+  - packet filtering
+  - kernel
+date: 2026-12-14
+status: evergreen
+description: What eBPF is, starting from the 1993 BSD Packet Filter that it extends, how a program goes from C source to code running at a kernel hook, where Linux uses it, and a measurement on Linux 6.18 of what filtering packets in the kernel saves compared with copying every packet to a user-space filter.
+authors:
+  - elimelt
+sources:
+  - title: "McCanne and Jacobson (1993), The BSD Packet Filter: A New Architecture for User-level Packet Capture, USENIX Winter"
+    url: https://www.usenix.org/conference/usenix-winter-1993-conference/bsd-packet-filter-new-architecture-user-level-packet
+    type: paper
+  - title: "Thaler and Iyengar (2024), RFC 9669: BPF Instruction Set Architecture (ISA)"
+    url: https://www.rfc-editor.org/rfc/rfc9669
+    type: rfc
+  - title: "bpf(2), Linux manual page"
+    url: https://www.man7.org/linux/man-pages/man2/bpf.2.html
+    type: documentation
+  - title: "Linux kernel documentation, Classic BPF vs eBPF"
+    url: https://docs.kernel.org/bpf/classic_vs_extended.html
+    type: documentation
+  - title: "Linux kernel documentation, BPF Design Q&A"
+    url: https://docs.kernel.org/bpf/bpf_design_QA.html
+    type: documentation
+  - title: "Gbadamosi et al. (2024), The eBPF Runtime in the Linux Kernel, arXiv:2410.00026"
+    url: https://arxiv.org/abs/2410.00026
+    type: paper
+  - title: "Heo (2024), [GIT PULL] sched_ext: Initial pull request for v6.12, LKML"
+    url: https://lkml.iu.edu/hypermail/linux/kernel/2409.1/07472.html
+    type: article
+  - title: "Linux v6.18, net/core/filter.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/core/filter.c
+    type: source
+---
+
+eBPF is a virtual instruction set with eleven 64-bit registers, together with the Linux kernel's facilities for loading programs written in it, checking them, compiling them to native code and running them at defined points in the kernel. A program is loaded with the `bpf(2)` system call, checked by the **verifier**, which rejects any program that could access memory outside what it was given or fail to terminate, translated to machine code by a **JIT compiler**, and attached to a **hook**, such as the arrival of a packet at a network driver, a tracepoint, the entry of a kernel or user function, or a security check. Programs keep state and pass data to user space through **maps**, kernel data structures that both sides can read and write, and they call into the kernel through a fixed set of **helper functions** and, in newer kernels, **kfuncs**.
+
+The plain version: eBPF lets a privileged process add a small function to the running kernel and have the kernel call it on an event, without writing a kernel module and without the risk that a module carries, since a module runs whatever code it contains while an eBPF program runs only after the kernel has proved properties about it. The cost of that proof is a restricted language: bounded stack, no arbitrary pointer arithmetic, no unbounded loops, and access to kernel data only through checked paths.
+
+## Classic BPF
+
+The BSD Packet Filter of [McCanne and Jacobson (1993)](https://www.usenix.org/conference/usenix-winter-1993-conference/bsd-packet-filter-new-architecture-user-level-packet) answered a narrow question: which packets should a capture program such as `tcpdump` receive? Copying every packet to user space and discarding most of them there costs a copy and a context switch per packet, so the filter runs in the kernel, on the packet as the driver delivered it, and only accepted packets are copied. The filter language is an instruction set for a small virtual machine with a 32-bit accumulator `A`, an index register `X`, a scratch memory of 16 words, loads from fixed or `X`-relative packet offsets, and conditional jumps that can only go forward. Forward-only jumps make every program terminate after at most as many instructions as it has, which is the property the kernel needs before running user-supplied code in its packet path. A filter returns the number of bytes of the packet to keep, with 0 meaning drop.
+
+Linux adopted the same instruction set as its socket filter, which `tcpdump` and libpcap still use, now called **classic BPF** (cBPF). The program below is what `tcpdump -d 'udp dst port 53'` compiles for an Ethernet-framed interface. It has two branches: instructions 2 to 5 handle IPv6, where the UDP header follows the fixed 40-byte IPv6 header, and instructions 6 to 13 handle IPv4, where the code must skip non-first fragments (`jset #0x1fff` tests the fragment offset) and read the header length from the low nibble of byte 14 to find the UDP header. The figure replays 14 real packets that I sent over the loopback interface to a socket with this filter attached, and checks the interpreter's verdict against the kernel's decision for each one.
+
+<CbpfStepper packet="0" caption="Classic BPF from tcpdump -d 'udp dst port 53', run on 14 packets captured on Linux 6.18. The interpreter in the page executes the filter; the last line compares its verdict with whether the kernel delivered the packet to a socket with the same filter attached." />
+
+Two details of the filter are visible in the replay. The IPv4 packet with an IP option has a 28-byte header (IHL 7), so `ldxb 4*([14]&0xf)` loads `X = 28` and the destination port is read at byte 44 instead of 36. The IPv6 branch accepts a packet only if UDP immediately follows the fixed header, so an IPv6 packet with an extension header before UDP would be dropped; `tcpdump` makes this simplification, and the filter is still correct for the packets most captures see.
+
+Linux no longer interprets classic BPF directly. When a socket filter is attached, `bpf_migrate_filter()` in [`net/core/filter.c`](https://github.com/torvalds/linux/blob/v6.18/net/core/filter.c) converts it with `bpf_convert_filter()` into eBPF, which the eBPF JIT then compiles. `seccomp` system call filters are also classic BPF programs converted this way.
+
+## What the extension added
+
+Extended BPF was merged as the `bpf(2)` system call in Linux 3.18 ([bpf(2)](https://www.man7.org/linux/man-pages/man2/bpf.2.html)). The [kernel's comparison of the two](https://docs.kernel.org/bpf/classic_vs_extended.html) lists the changes to the machine: the two 32-bit registers became ten 64-bit general-purpose registers and a read-only frame pointer, a program can call kernel functions with up to five arguments in registers, the 32-bit operations zero-extend into the upper half, and the true/false jump targets of classic BPF became a conditional jump with fall-through. It states the design goal directly: "eBPF is designed to be JITed with one to one mapping", meaning each eBPF register corresponds to one hardware register and most instructions to one or two native instructions, which the [[systems/operating-systems/ebpf/isa-and-jit|second part of this series]] shows for x86-64.
+
+The other additions concern what a program can reach rather than how it computes:
+
+- **Maps** let a program keep state between runs and share it with user space and with other programs. Classic BPF had only its 16-word scratch memory, cleared on every run.
+- **Helpers and kfuncs** are kernel functions a program can call: look up a map element, read the current process ID, read kernel memory safely, send a packet out of another interface.
+- **Program types** let programs run at hooks other than a socket, each with its own context argument, its own set of callable functions and its own meaning for the return value.
+- **The verifier** replaced the forward-jumps-only rule with an analysis of every path through the program, which is what allows pointers, function calls and, since Linux 5.3, bounded loops while still guaranteeing termination and memory safety. The [[systems/operating-systems/ebpf/verifier|third part]] covers it.
+
+The instruction set was standardized as [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669) in October 2024, independently of Linux, and eBPF for Windows and user-space runtimes such as uBPF and rbpf execute the same instruction set. The verifier's rules, the helpers and the program types are not part of the RFC and are specific to each implementation.
+
+## From source to a running program
+
+A typical program is written in C, in a restricted subset that the verifier can analyze, and compiled with `clang -target bpf`, which emits an ELF object containing the program's instructions, its map definitions and BTF type information. A loader library such as libbpf then:
+
+1. creates each map with `bpf(BPF_MAP_CREATE)` and patches the program's references to it with the new map's file descriptor;
+2. resolves the program's accesses to kernel structures against the running kernel's type information (CO-RE relocation, the subject of the [[systems/operating-systems/ebpf/btf-and-core|sixth part]]);
+3. loads the program with `bpf(BPF_PROG_LOAD)`, at which point the kernel runs the verifier, rewrites some instructions (for example, inlining array map lookups and converting context field accesses to the kernel's real structure offsets) and runs the JIT;
+4. attaches the program to its hook, for most hooks by creating a **BPF link** with `bpf(BPF_LINK_CREATE)`, a kernel object whose lifetime is tied to a file descriptor or to a pin in the BPF file system.
+
+Each step returns a file descriptor. A program, map or link stays alive while a descriptor or a pin refers to it, so a loader can exit and leave its program attached. Loading most program types requires `CAP_BPF` (added in Linux 5.8) together with `CAP_PERFMON` for tracing or `CAP_NET_ADMIN` for networking. Unprivileged loading of socket filters exists but is disabled by default: kernels built with `CONFIG_BPF_UNPRIV_DEFAULT_OFF`, the default, set `kernel.unprivileged_bpf_disabled` to 2.
+
+## Where Linux uses it
+
+| Area | Hooks | Examples |
+| --- | --- | --- |
+| Networking | XDP at the driver, tc ingress and egress, sockets, cgroup socket operations | load balancers and DDoS filters that drop packets before the kernel allocates a socket buffer; container networking; socket redirection |
+| Observability | tracepoints, kprobes, uprobes, fentry and fexit, perf events | `bpftrace`, `perf` with BPF, latency histograms computed in the kernel, CPU profilers that aggregate stacks in a map |
+| Security | LSM hooks, seccomp (classic BPF), cgroup device and sysctl hooks | per-container policy at the kernel's permission checks |
+| Scheduling | `sched_ext` (Linux 6.12), through `struct_ops` | CPU schedulers written as BPF programs ([Heo, 2024](https://lkml.iu.edu/hypermail/linux/kernel/2409.1/07472.html)) |
+
+The [[systems/operating-systems/ebpf/hooks|fifth part]] describes the program types behind these hooks and measures what attaching a program costs per event.
+
+## Measured: filtering in the kernel
+
+The argument of the 1993 paper can be checked on a current kernel. A sender thread sends 64-byte UDP datagrams to 127.0.0.1 as fast as it can, one in 100 to port 53, and a capture thread on another CPU holds a packet socket on the loopback interface. The capture thread either receives every frame and parses it in user space, or attaches a filter for UDP port 53, as classic BPF (the program above) or as an equivalent eBPF socket filter written in C. Medians of 5 runs of 3 s each:
+
+| Capture | Datagrams sent per second | Time per datagram | Capture thread CPU |
+| --- | ---: | ---: | ---: |
+| No capture socket | 1.79 M | 559 ns | 0 |
+| Packet socket, no filter, user space parses each frame | 0.49 M (0.47 to 0.57) | 2,030 ns | 73% (67 to 86%) |
+| Classic BPF filter | 1.32 M (1.19 to 1.34) | 759 ns | 4.5% (4.1 to 6.8%) |
+| eBPF socket filter | 1.27 M (1.23 to 1.28) | 790 ns | 4.6% (4.3 to 6.3%) |
+
+On the loopback device the packet taps run in the sending thread's context, so the sender's rate measures the whole cost of capture. Without a filter, every frame is cloned and queued to the packet socket, and the sender slows to 27% of its uncaptured rate while the capture thread spends 73% of a CPU discarding 99% of what it receives. With a filter, the rejected frames are never queued: the sender runs at 74% of its uncaptured rate and the capture thread is idle 95% of the time. The difference between the classic and extended filters, 4% in send rate, is consistent with how they read the packet: the conversion turns each of the classic program's fixed-offset loads into a length check and a direct load, and calls a helper only for its one `X`-relative load, while my eBPF version calls the `bpf_skb_load_bytes()` helper for each of its six reads.
+
+A packet socket on the loopback interface sees each frame twice, once as it is sent and once as it is received, so the filter runs twice per datagram. The 200 ns per datagram between the uncaptured and filtered rows therefore covers two filter runs and two passes through the packet tap.
+
+> [!note]- How this was measured
+> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44 with `CONFIG_BPF_JIT_ALWAYS_ON`, Ubuntu 24.04, tcpdump 4.99, clang 18.1.3, libbpf 1.3.
+> - **Packets for the figure.** [`capture.py`](overview-experiments/capture.py) attaches [`udp53.cbpf`](overview-experiments/udp53.cbpf), the output of `tcpdump -i lo -dd 'udp dst port 53'`, to a packet socket on `lo` with `SO_ATTACH_FILTER`, sends 14 packets and records the frame bytes and whether the socket received each one, in [`packets.json`](overview-experiments/packets.json). Ordinary UDP, TCP and ICMP sockets produce the first ten, including the kernel's ICMP and TCP replies; the IPv4 option, the fragment, the IPv6 packet and the ARP request are built by hand and sent with a packet socket.
+> - **Figure tests.** The figure's interpreter is checked against the kernel: for all 14 packets its verdict and return value equal the kernel's decision, and its disassembly reproduces `tcpdump -d` output ([`udp53.txt`](overview-experiments/udp53.txt)) line for line.
+> - **Benchmark.** [`filterbench.c`](overview-experiments/filterbench.c) and [`sockfilt.bpf.c`](overview-experiments/sockfilt.bpf.c): the sender on CPU 1 uses `sendmmsg()` with batches of 100; the capture thread on CPU 3 reads with `recv()`. Results in [`filterbench.jsonl`](overview-experiments/filterbench.jsonl); commands in [`README.txt`](overview-experiments/README.txt). No run reported kernel drops on the packet socket.
+
+> [!note]- What could not be measured here
+> The kernel was built without IPv6, so the IPv6 packet in the figure was sent as a raw Ethernet frame and its acceptance shows only that the filter matched it. Loopback is not a network device with a driver, so XDP, which runs in the driver, could not be compared with the socket filter here. The test kernel has no BPF interpreter (`CONFIG_BPF_JIT_ALWAYS_ON`), so the filters always ran as JIT-compiled code.
+
+## Related notes
+
+- [[systems/operating-systems/ebpf/index|eBPF series index]]: the remaining five parts.
+- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]]: why the kernel cannot run arbitrary user code, the property the verifier restores for eBPF.
+- [[systems/networks/sockets|Sockets]]: the socket interface the filters attach to.
+- [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing and flame graphs]]: the tracing tools built on eBPF.
+- [[systems/research/os-and-virtualization/exokernel|Exokernel]]: an earlier design that also downloaded code into the kernel, and used packet filters to demultiplex.
