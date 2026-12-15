@@ -1,0 +1,192 @@
+---
+title: Attention Kernels for LLM Serving
+category: Machine Learning Systems
+tags:
+  - attention
+  - flashattention
+  - flash-decoding
+  - online-softmax
+  - kv-cache
+  - paged-attention
+  - mla
+  - gpu
+  - inference
+date: 2026-12-15
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: How serving systems compute attention against a KV cache. The online softmax and the associative merge of attention states, FlashAttention 1 to 4, why decode attention is bound by memory at every batch size, split-KV, paged and shared-prefix kernels, and MLA decode, with the online softmax measured on 589,824 attention rows of T5 v1.1.
+sources:
+  - title: "Milakov and Gimelshein (2018), Online normalizer calculation for softmax"
+    url: https://arxiv.org/abs/1805.02867
+    type: paper
+  - title: "Rabe and Staats (2021), Self-attention Does Not Need O(n^2) Memory"
+    url: https://arxiv.org/abs/2112.05682
+    type: paper
+  - title: "Dao et al. (2022), FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    url: https://arxiv.org/abs/2205.14135
+    type: paper
+  - title: "Dao (2023), FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"
+    url: https://arxiv.org/abs/2307.08691
+    type: paper
+  - title: "Shah et al. (2024), FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision"
+    url: https://arxiv.org/abs/2407.08608
+    type: paper
+  - title: "Zadouri et al. (2026), FlashAttention-4: Algorithm and Kernel Co-Design for Blackwell GPUs"
+    url: https://arxiv.org/abs/2603.05451
+    type: paper
+  - title: Dao, Haziza, Massa and Sizov (2023), Flash-Decoding for long-context inference
+    url: https://crfm.stanford.edu/2023/10/12/flashdecoding.html
+    type: article
+  - title: "Ye et al. (2025), FlashInfer: Efficient and Customizable Attention Engine for LLM Inference Serving"
+    url: https://arxiv.org/abs/2501.01005
+    type: paper
+  - title: "Juravsky et al. (2024), Hydragen: High-Throughput LLM Inference with Shared Prefixes"
+    url: https://arxiv.org/abs/2402.05099
+    type: paper
+  - title: "Kwon et al. (2023), Efficient Memory Management for Large Language Model Serving with PagedAttention"
+    url: https://arxiv.org/abs/2309.06180
+    type: paper
+  - title: "DeepSeek-AI (2024), DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model"
+    url: https://arxiv.org/abs/2405.04434
+    type: paper
+  - title: "Xiao et al. (2023), Efficient Streaming Language Models with Attention Sinks"
+    url: https://arxiv.org/abs/2309.17453
+    type: paper
+  - title: "Kamath et al. (2025), POD-Attention: Unlocking Full Prefill-Decode Overlap for Faster LLM Inference"
+    url: https://arxiv.org/abs/2410.18038
+    type: paper
+  - title: vLLM v0.6.0 paged attention dispatch (paged_attn.py)
+    url: https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py
+    type: code
+  - title: T5 v1.1 LM-adapted checkpoints (gs://t5-data/pretrained_models/t5.1.1.lm100k.base)
+    url: https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md
+    type: dataset
+---
+
+An attention kernel computes $O = \operatorname{softmax}(QK^\top \cdot \sigma + M)\,V$ for a block of queries $Q$ against keys $K$ and values $V$, with scale $\sigma$ (usually $1/\sqrt{d}$ for head dimension $d$) and a mask or bias $M$. In a serving system the keys and values live in the [[ml/serving-systems/memory-management|KV cache]], scattered across fixed-size pages, and the queries come from requests at different stages: a prefill chunk contributes thousands of query rows, a decode step contributes one per request, and a speculative verification step a handful.
+
+Every kernel in this family computes exact attention. They differ in how they partition the key set across thread blocks and in the order in which partial results are combined, and both choices are possible because the softmax-weighted sum over a set of keys can be summarized by a small state that merges associatively. The partition determines how much of the GPU a batch occupies and how many bytes it reads, and for decode the bytes decide the time: decode attention is [bound by memory bandwidth](#decode-attention-is-bound-by-memory) at every batch size, because each request reads its own cache.
+
+## The attention state and its merge
+
+For one query and a set of keys $I$ with logits $s_j$, define the state
+
+$$m_I = \max_{j \in I} s_j, \qquad \ell_I = \sum_{j \in I} e^{s_j - m_I}, \qquad o_I = \sum_{j \in I} e^{s_j - m_I}\, v_j .$$
+
+The attention output over $I$ is $o_I / \ell_I$, and the log-sum-exp $\operatorname{lse}_I = m_I + \ln \ell_I$ is the log of the softmax denominator. Given the states of two disjoint key sets $I$ and $J$, the state of $I \cup J$ follows without revisiting any key:
+
+$$m = \max(m_I, m_J), \quad \ell = e^{m_I - m}\ell_I + e^{m_J - m}\ell_J, \quad o = e^{m_I - m} o_I + e^{m_J - m} o_J .$$
+
+Each term is rescaled to the common reference point $m$, so the result is the same as if the union had been processed at once. The operation is associative and commutative, since it is a sum of the terms $e^{s_j}$ and $e^{s_j} v_j$ written relative to a moving reference point ([Milakov and Gimelshein](https://arxiv.org/abs/1805.02867) introduced this for the softmax normalizer; [Rabe and Staats](https://arxiv.org/abs/2112.05682) applied it to attention). [FlashInfer](https://arxiv.org/abs/2501.01005) treats the pair $(o/\ell, \operatorname{lse})$ as the canonical output of an attention kernel and the merge as its reduction operator, the role that addition plays for a split GEMM.
+
+The reference point $m$ exists for numerical range. $e^{x}$ overflows FP16 above $x = \ln 65504 \approx 11.09$ and FP32 above $x \approx 88.7$, and subtracting the max bounds every exponent by 1. Mathematically $m$ can be any number, since it cancels between $o$ and $\ell$; the choice $m = \max$ is the one that keeps every term in $[0, 1]$.
+
+Streaming the keys of a row block by block and merging each block's state into a running state gives the online softmax used by FlashAttention. When a block raises the maximum, the accumulators are multiplied by $e^{m_{old} - m_{new}} < 1$ before the block is added. The figure runs this on a real row: one query of T5 v1.1's decoder against 256 keys, with the values stored in FP16 and the arithmetic in float64. At every block the partial output equals exact attention over the keys read so far, and the final output equals the reference to rounding.
+
+<AttnMerge preset="stream" row="late-max" step={2} caption="Computed in your browser from one recorded attention row of the T5 v1.1 LM-adapted base decoder (layer 10, head 6, query position 255, Go blog text). Bars are the 256 logits, including T5's relative position bias; the step line is the reference point m used for each block read so far. The lower strip is the 64-dimensional output so far (bars) against the final output (ticks). This row's maximum rises six times when read in 32-key blocks." />
+
+> [!note]- Deep dive: why the merge is exact
+> Write $E_I = \sum_{j\in I} e^{s_j}$ and $F_I = \sum_{j \in I} e^{s_j} v_j$, the unshifted sums. The state stores $\ell_I = e^{-m_I} E_I$ and $o_I = e^{-m_I} F_I$. The merge computes $e^{m_I - m}\ell_I + e^{m_J - m}\ell_J = e^{-m}(E_I + E_J) = e^{-m}E_{I\cup J}$, and the same for $o$, so the merged state is the state of the union with reference point $m$. Addition of $E$ and $F$ is associative and commutative, so the merge is too, and the output $o/\ell = F/E$ does not depend on $m$. In floating point the order changes the rounding, which the [measurements](#measured-on-t5-v11) show to be of the same size as the rounding of untiled attention.
+
+### Measured on T5 v1.1
+
+I ran the released [T5 v1.1 LM-adapted base](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md) checkpoint (12 decoder layers of 12 heads, head dimension 64) on eight Go blog posts, 64 tokens of encoder prefix and 512 teacher-forced decoder tokens each, and recorded all 589,824 causal self-attention rows of the decoder. T5 does not scale its logits by $1/\sqrt{d}$ (the factor is folded into its initialization), so its logits are larger than those of a model that does: the median row maximum is 2.2, the 99th percentile 20.0 and the largest 32.1. A softmax that exponentiates without subtracting the max would overflow FP16 in 14.9% of these rows and FP32 in none.
+
+For the last row of every head (one query against 512 keys, the shape of a decode step) I compared four ways of computing the output against a float64 reference. Untiled attention computes the softmax in FP32 and casts the probabilities and values to the operand type before $PV$. The tiled and split versions stream 64-key blocks as FlashAttention-2 does, with $P$ cast to the operand type and FP32 accumulation, and the split versions divide the 512 keys into $S$ chunks reduced independently and merged with the log-sum-exp rule. Relative error $\lVert o - o_{ref}\rVert / \lVert o_{ref}\rVert$ over the 1,152 rows, median and maximum:
+
+| Operands | Untiled | Tiled, $S = 1$ | Split, $S = 4$ | Split, $S = 16$ |
+| --- | ---: | ---: | ---: | ---: |
+| FP32 | 1.0e-7 / 5.4e-7 | 8.3e-8 / 5.1e-7 | 8.4e-8 / 3.8e-7 | 9.5e-8 / 4.8e-7 |
+| FP16 | 1.6e-4 / 4.6e-4 | 1.4e-4 / 4.3e-4 | 1.4e-4 / 3.4e-4 | 1.3e-4 / 3.4e-4 |
+| BF16 | 1.3e-3 / 3.8e-3 | 1.1e-3 / 3.9e-3 | 1.1e-3 / 2.5e-3 | 1.0e-3 / 2.5e-3 |
+
+The error is set by the operand precision, about $2^{-11}$ for FP16 and $2^{-8}$ for BF16 relative to the output, and tiling and splitting do not increase it. Kernels can therefore choose the partition for speed alone.
+
+<AttnMerge preset="split" row="typical" splits={4} caption="Split-KV on a second recorded row (layer 12, head 7, query position 255). Each chunk reduces its keys independently to an output, a max and a sum; the table gives each chunk's log-sum-exp and its share of the softmax mass in the merged result. Choose the number of chunks: the merged output matches exact attention for every split." />
+
+## FlashAttention: tiling for HBM traffic
+
+A conventional attention implementation materializes the $N \times N$ score matrix in HBM, writes it, reads it back for the softmax, writes the probabilities and reads them again for $PV$. [FlashAttention](https://arxiv.org/abs/2205.14135) tiles $Q$, $K$ and $V$ into blocks that fit in shared memory and applies the online softmax across $K/V$ blocks, so scores and probabilities exist only on chip. In the original kernel the outer loop runs over $K/V$ blocks and the inner loop over $Q$ blocks, so each output block is read from and written back to HBM once per $K/V$ block. It bounds HBM accesses at $\Theta(N^2 d^2 / M)$ for on-chip memory $M$, against $\Theta(Nd + N^2)$ for the standard implementation, and proves that no exact algorithm does asymptotically better for all $M$ in the range $[d, Nd]$. The backward pass recomputes the scores from $Q$, $K$ and the saved log-sum-exp, which costs FLOPs and saves the $N^2$ memory of storing them. Causal masking is applied inside the kernel, and blocks that lie entirely above the diagonal are skipped. Grouped-query attention needs no copies, because the kernel indexes several query heads into the same $K/V$ head.
+
+FlashAttention reached 25-40% of an A100's peak FLOPs. [FlashAttention-2](https://arxiv.org/abs/2307.08691) attributes the gap to work partitioning and makes three changes. It divides the output by $\ell$ once at the end of the loop, instead of after every block, which removes non-matmul FLOPs (the matmul units run 16 times faster than the scalar units on an A100). It makes the outer loop run over $Q$ blocks and gives each its own thread block, adding parallelism over the sequence to the parallelism over batch and heads. Within a thread block it splits $Q$ across warps instead of $K$ and $V$, so in the forward pass no warp exchanges partial results with another through shared memory. The result is about 2x FlashAttention's speed, 50-73% of the A100's peak, and GPT-style training at up to 225 TFLOPS per A100.
+
+## Hopper and Blackwell: overlapping the softmax
+
+On an H100 SXM the Tensor Cores run FP16 matmul at 989 TFLOPS and the special-function units run exponentials at 3.9 TFLOPS. [FlashAttention-3](https://arxiv.org/abs/2407.08608) (§3) estimates that for head dimension 128 the exponentials take about half as many cycles as the matmuls, so a kernel that alternates them leaves the Tensor Cores idle for a third of the time. It overlaps the two in three ways: producer warps issue TMA loads into a circular buffer of shared memory while consumer warps compute (warp specialization); two warpgroups alternate so that one runs its softmax while the other's GEMMs occupy the Tensor Cores (ping-pong scheduling); and within a warpgroup, the softmax of one block runs while the asynchronous WGMMA of the next is in flight. It reaches 740 TFLOPS in FP16, 75% of peak and 1.5 to 2.0 times FlashAttention-2's forward pass. In FP8 it reaches close to 1.2 PFLOPS, and it multiplies $Q$ and $K$ by a random orthogonal matrix before quantizing (incoherent processing), which spreads outlier features across dimensions and lowers the RMSE of FP8 attention from 2.4e-2 to 9.1e-3 in its Table 3.
+
+On a B200 the Tensor Cores roughly double their throughput again and the exponential units do not keep pace. [FlashAttention-4](https://arxiv.org/abs/2603.05451) computes 10 to 25% of the exponentials with a cubic polynomial evaluated on the FMA units, splitting $2^x$ into an integer part placed directly in the exponent bits and a fractional part, so that the special-function units are no longer the bottleneck. It also uses Blackwell's two-SM MMA mode for larger tiles, is written in CuTe-DSL, and reaches 1,613 TFLOPS in BF16, 71% of peak, 1.3 times cuDNN 9.13 and 2.7 times Triton.
+
+FlashAttention-4 also skips most rescales. Because $m$ only needs to keep the exponents in range, the kernel moves it only when a block's maximum exceeds it by more than a threshold $\tau$, set to $\log_2 256 = 8$ in the base-2 arithmetic the kernel uses ($8 \ln 2 \approx 5.55$ in natural-log units). A smaller rise leaves $m$ where it was, and that block's weights $e^{s_j - m}$ may reach 256 instead of 1, which FP32 accumulators hold without loss. The final division by $\ell$ makes the output exact either way.
+
+<AttnMerge preset="fa4" row="late-max" block={32} caption="The same row as the first figure with FlashAttention-4's threshold, τ = 8 ln 2 ≈ 5.55 in natural-log units. The purple dashed line is the true running maximum and the solid line the reference point the kernel uses. Rises smaller than τ leave the reference point in place and are counted as skipped." />
+
+On the T5 rows, read in position order in 64-key blocks, a block raised the running maximum in 15.1% of block steps, and only 2.1% of block steps raised it by more than $\tau$, so the threshold removes 86% of the rescales. For the 512-key decode rows the figures are 10.8% and 1.5%. Rescales are infrequent because the largest logit tends to come early: in 64.6% of the rows with more than 64 keys it falls in the first 64 positions, the pattern [Xiao et al.](https://arxiv.org/abs/2309.17453) call an attention sink. Read in reverse order, which some kernels use for causal attention to start at the diagonal, the same rows rise in 24.2% of block steps and exceed $\tau$ in 7.0%.
+
+## Decode attention is bound by memory
+
+In decode each request contributes one query row per head, and that row is the only reader of the request's KV cache. Per key and per KV head, a query head performs $2d$ FLOPs for $q \cdot k$ and $2d$ for the weighted sum of values, and the key and value occupy $2d$ elements. With $g$ query heads sharing each KV head and 2-byte elements, the arithmetic intensity is
+
+$$\frac{g \cdot 4d \text{ FLOPs}}{2d \times 2 \text{ bytes}} = g \ \text{FLOP/byte},$$
+
+independent of batch size and sequence length. A batched weight GEMM gains intensity as requests are added, because they share the weights; decode attention does not, because they share nothing. An [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/) needs about 295 FLOP/byte to be compute bound ([[ml/serving-systems/performance-modeling|Performance Modeling]]).
+
+| Model | Query heads per KV head | Decode attention intensity (BF16) |
+| --- | ---: | ---: |
+| Llama 2 7B (multi-head attention) | 1 | 1 FLOP/byte |
+| Llama-3-8B (GQA) | 4 | 4 |
+| Llama-3-70B (GQA) | 8 | 8 |
+| DeepSeek-V2/V3 (MLA, absorbed) | 128 on one latent | 242 |
+
+The KV cache is therefore read at memory bandwidth, and the time of decode attention is the total KV bytes of the batch divided by bandwidth. Two mechanisms raise the intensity: more query rows per KV read, from [[ml/serving-systems/speculative-decoding|speculative verification]] (each of $k$ draft positions reuses the same keys) or from [sharing a prefix across requests](#shared-prefixes), and more query heads per stored head, from GQA and [MLA](#multi-head-latent-attention).
+
+### Split-KV: Flash-Decoding
+
+FlashAttention-2 parallelizes over batch, heads and query blocks. A decode batch has one query block per request and head, so a batch of one Llama-3-8B request at 64K tokens launches 32 thread blocks, one per query head (or 8 if the kernel groups each KV head's queries), on an H100 with 132 SMs. [Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) adds parallelism over the keys: it splits each request's KV range into chunks, reduces each chunk in its own thread block to $(o_i/\ell_i, \operatorname{lse}_i)$, and merges the chunk states in a second kernel. Its authors report that FlashAttention's decode at batch size 1 used less than 1% of an A100 and that Flash-Decoding generated up to 8 times faster on CodeLlama-34B at sequence lengths up to 64K.
+
+The split is a tradeoff. Each chunk writes an output vector and a log-sum-exp to HBM and the merge reads them back, so more chunks cost more traffic and a second launch. Splitting helps only when batch × heads leaves SMs idle; a large batch of short requests already fills the GPU. vLLM's original paged kernel encodes this choice: v0.6.0 runs the single-pass kernel when the longest sequence is at most 8,192 tokens and either the sequence fits one 512-token partition or batch × heads exceeds 512, and the two-pass partitioned kernel otherwise ([`paged_attn.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py)).
+
+A batch of requests with different lengths makes a fixed split uneven: one thread block may own a 30K-token request while another owns 200 tokens. FlashInfer plans the partition on the CPU before each step. It cuts every request's KV range into chunks no longer than the total work divided by the number of thread blocks, assigns chunks to the least-loaded block with a cost model $\alpha \ell_q + \beta \ell_{kv}$, and merges the partial states in a fixed order without atomics, so the output is deterministic for given sequence lengths. The plan is computed once per step and reused by every layer, and the kernel has a fixed grid, so it can be captured in a CUDA graph.
+
+### Paged KV in the kernel
+
+With [[ml/serving-systems/memory-management|PagedAttention]], a request's keys are not contiguous. The kernel reads the request's block table, and each page it loads is a separate contiguous region of `page_size × num_kv_heads × head_dim` elements. Larger pages make each load larger and the address arithmetic cheaper; smaller pages waste less memory and let more requests share a prefix at a finer granularity. Kwon et al. (§7.2) chose 16 tokens for vLLM as a compromise. FlashInfer represents the page table as a block-sparse row matrix whose column block size is the page size, so the same kernel handles any page size, including 1, which SGLang's radix cache uses to share prefixes at token granularity.
+
+### Shared prefixes
+
+When $n$ requests share a prefix of $p$ tokens (a system prompt, a few-shot context, $n$ samples of one prompt), a decode kernel that treats each request separately reads the prefix's KV $n$ times per step, each time as a matrix-vector product. [Hydragen](https://arxiv.org/abs/2402.05099) splits each request's attention into the shared prefix and its own suffix, computes the prefix part for all $n$ queries at once as one matrix-matrix product against a single copy of the prefix, computes each suffix separately, and merges the two states per request with the log-sum-exp rule. Reading the prefix once raises its intensity by a factor of $n$ and lets the Tensor Cores do the work. Juravsky et al. report attention over 16 times faster than a FlashAttention baseline and up to 32 times higher end-to-end throughput than vLLM on CodeLlama-13B; at batch 1,024, growing the shared prefix from 1K to 16K tokens lowers Hydragen's throughput by less than 15% and vLLM's by more than 90%. FlashInfer builds the same decomposition from its block-sparse formats: the prefix is one block whose rows are all the queries that share it, and each suffix is a block of one row. Prefix caching saves the memory and the prefill; this decomposition saves the repeated reads at every decode step.
+
+### Multi-head latent attention
+
+[DeepSeek-V2](https://arxiv.org/abs/2405.04434)'s MLA caches, per token and layer, one latent vector of $d_c = 512$ elements and one rotary key of $d_h^R = 64$, 576 elements in place of $2 \times 128 \times 128 = 32{,}768$ for multi-head attention over its 128 heads ([[ml/serving-systems/sparsity-and-pruning#multi-head-latent-attention|cache sizes]]). The keys and values of each head are linear functions of the latent, $k_h = W^{UK}_h c$ and $v_h = W^{UV}_h c$. In decode the paper absorbs $W^{UK}_h$ into the query projection and $W^{UV}_h$ into the output projection, so attention runs directly on the cached latent: each of the 128 heads has a 576-dimensional query, every head attends to the same 576-element key, and the 512-element latent serves as the value. The kernel is multi-query attention with 128 query heads.
+
+Per cached token, that is $128 \times (2 \times 576 + 2 \times 512) = 278{,}528$ FLOPs against 1,152 bytes in BF16, an intensity of 242 FLOP/byte, close to the H100's ridge at 295. MLA decode is the one case in the table near the compute bound, provided the kernel loads each latent once for all of a request's heads. Tensor parallelism undoes part of this: with 128 heads over 8 GPUs, each GPU holds 16 heads on the same full latent and its intensity falls to about 30.
+
+## Mixed batches and prefill against the cache
+
+A serving step with [[ml/serving-systems/batching|chunked prefill]] mixes requests with thousands of query rows and requests with one. The prefill rows attend to their own chunk and to the request's cached prefix, and are bound by compute; the decode rows are bound by memory. Kernels that handle both in one launch (FlashInfer's batch prefill, FlashAttention's variable-length kernels) tile the queries of each request separately and use the same paged, block-sparse KV access for both kinds. [POD-Attention](https://arxiv.org/abs/2410.18038) runs prefill and decode thread blocks concurrently on the same SMs, so that the compute-bound and memory-bound work overlap, and reports attention up to 59% faster (28% on average) than separate prefill and decode kernels.
+
+The merge also lets one request's keys be split across GPUs: in ring attention and context parallelism, each GPU computes a partial state over the keys it holds and the states are merged after an exchange, which is how long prefills are spread across GPUs.
+
+> [!note]- How this was measured
+> - **Code:** [`measure.py`](attention-kernels/measure.py) runs the NumPy T5 forward pass from the [[ml/serving-systems/quantization|quantization]] experiments ([`t5.py`](quantization/t5.py)) with a hook on the decoder self-attention, and writes [`results.json`](attention-kernels/results.json) (every number above) and [`figure.json`](attention-kernels/figure.json) (the two rows the figure replays: logits rounded to four decimals and values in FP16). From `notes/`, run `python3 content/ml/serving-systems/attention-kernels/measure.py CKPT.npz SPM.model TEXT_DIR`; it takes 15 seconds on four cores.
+> - **Model and data:** `gs://t5-data/pretrained_models/t5.1.1.lm100k.base`, converted with [`convert.py`](quantization/convert.py) (bfloat16 to float32 is exact), and the SentencePiece vocabulary `gs://t5-data/vocabs/cc_all.32000/sentencepiece.model`. Text is the Go blog (`golang/website` at commit `01ab0ed`) cleaned by [`prep_text.py`](quantization/prep_text.py). The eight posts are the first eight with at least 576 tokens when ordered by the SHA-256 of their names. Each window gives 64 tokens to the encoder followed by EOS and 512 tokens to the decoder, teacher forced.
+> - **Precision:** logits are recorded in float32 from the float32 forward pass, including the relative position bias. "FP16" and "BF16" round the probabilities $P$ and the values $V$ to that format (round to nearest even) and accumulate in float32, as the kernels do; the logits themselves stay float32. The reference is float64.
+> - **Rescale counts:** a block step is every 64-key block after the first in a row with more than 64 keys. A rise is a block whose maximum exceeds the running maximum; it exceeds $\tau$ when the block maximum exceeds the current reference point by more than $8 \ln 2$.
+> - **Figure:** the browser recomputes the stream and the merge in float64 from `figure.json`. Its test checks the outputs against the float64 references `measure.py` stores with the rows, the rescale counts against `measure.py`'s, and associativity and the $\tau$ bound on random inputs.
+> - **Environment:** Python 3.13.18 and NumPy 2.5.5 on a shared 4-core x86-64 cloud VM with no GPU. Nothing in these measurements depends on timing.
+
+> [!note]- Potentially interesting ideas
+> - The attention-sink pattern made forward order rescale less often than reverse order on T5. Whether that holds for RoPE models with $1/\sqrt{d}$ scaling, and whether a kernel could choose its traversal order per head from the position of the sink, is untested here.
+> - FlashAttention-4's threshold is a fixed 256. The T5 logit ranges (99th percentile of the row range 36.5) suggest a larger threshold would rarely bind in FP32 accumulators; how far it can grow before $\ell$ loses precision is an open question.
+
+## Related notes
+
+- [[ml/serving-systems/memory-management|Memory Management]], for the paged KV cache these kernels read
+- [[ml/serving-systems/transformers|Transformer Architecture]], for attention, GQA and the KV cache
+- [[ml/serving-systems/performance-modeling|Performance Modeling]], for the roofline and the H100 ridge point
+- [[ml/serving-systems/batching|Batching]], for chunked prefill and mixed batches
+- [[ml/serving-systems/speculative-decoding|Speculative Decoding]], which raises the query rows per KV read
+- [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]], for tiling, shared memory and Hopper's TMA
+- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]], for sparse attention kernels

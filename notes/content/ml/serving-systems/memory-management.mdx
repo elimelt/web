@@ -18,7 +18,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: KV cache sizing for Llama-3-8B on an H100, the KV-cache cost of MHA, MQA and GQA, three KV allocators (reserve the maximum length, grow by doubling, PagedAttention) replayed on the Azure LLM inference traces, prefix sharing, recompute versus offload, and FlashAttention, FlashAttention-2 and Flash-Decoding.
+description: KV cache sizing for Llama-3-8B on an H100, the KV-cache cost of MHA, MQA and GQA, three KV allocators (reserve the maximum length, grow by doubling, PagedAttention) replayed on the Azure LLM inference traces, prefix sharing, and recompute versus offload.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -62,7 +62,7 @@ sources:
 
 The KV cache of a transformer serving system stores the key and value vectors computed for every previous token of each active request, so that decoding a new token requires attention over stored vectors instead of recomputation of the prefix. Memory management in LLM serving determines how the cache is sized, allocated, shared between requests and evicted.
 
-The KV cache is the part of GPU memory that grows with load. Weights are fixed once the model is loaded, while every running request adds KV entries for each token it holds. The memory left after the weights therefore determines how many requests fit in a batch ([[ml/serving-systems/batching|Batching]]), and an allocator that reserves more than a request stores lowers that number. FlashAttention, covered at the end, addresses a separate memory cost, the attention score matrix, which it never materializes.
+The KV cache is the part of GPU memory that grows with load. Weights are fixed once the model is loaded, while every running request adds KV entries for each token it holds. The memory left after the weights therefore determines how many requests fit in a batch ([[ml/serving-systems/batching|Batching]]), and an allocator that reserves more than a request stores lowers that number. The attention score matrix is a separate memory cost, which the kernels in [[ml/serving-systems/attention-kernels|Attention Kernels]] never materialize.
 
 The material began as notes for CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. The allocator comparison in [Replaying a production trace](#replaying-a-production-trace) is my own measurement.
 
@@ -241,29 +241,9 @@ $$\frac{2 \times 8.03 \times 10^9 \times 32 \times 10^9}{131{,}072 \times 312 \t
 
 At peak rates, loading is about 12.6 times faster than recomputation. Both rates are optimistic: a prefill does not run at peak FLOPs, and copying many small KV blocks does not reach peak PCIe bandwidth. Kwon et al. (§7.3) measured that small blocks make swapping slow, because each block is a separate small transfer, and found the two methods comparable end to end for block sizes 16 to 64. vLLM v0.6.0 recomputes by default for requests with a single sequence ([`scheduler.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py)).
 
-## FlashAttention
+## Attention over the cache
 
-A conventional attention implementation materializes the $\text{seqlen} \times \text{seqlen}$ score matrix in GPU global memory (HBM), so memory grows quadratically with sequence length and most of the kernel's time goes to reading and writing that matrix. [FlashAttention](https://arxiv.org/abs/2205.14135) computes exact attention without materializing it.
-
-The difficulty lies in the softmax, which normalizes over a full row. The numerically stable form subtracts the row max before exponentiating:
-
-$$sm(x_i) = \frac{e^{x_i - c}}{\sum_{j=1}^d e^{x_j - c}}, \quad c = \max_j x_j$$
-
-The factor $e^{-c}$ cancels between numerator and denominator, so the result is unchanged, and both the row max and the normalizing sum can be maintained incrementally. FlashAttention tiles Q, K and V into blocks that fit in on-chip shared memory and computes attention one block pair at a time. It keeps a running max and sum for every query row and rescales the accumulated output whenever a new block raises the running max, so the score matrix never reaches HBM. In the original algorithm the outer loop runs over K/V blocks and the inner loop over Q blocks, so each output block is read from and written back to HBM once per K/V block. The paper bounds the HBM traffic at $O(N^2 d^2 / M)$ for sequence length $N$, head dimension $d$ and on-chip memory size $M$, against $\Theta(Nd + N^2)$ for standard attention.
-
-Causal masking is applied inside the kernel: masked positions receive $-\infty$ before the softmax, and blocks that are entirely masked are skipped. Grouped-query attention needs no extra memory either, because the kernel indexes several query heads into the same K/V head instead of copying it (FlashAttention-2 paper, §3.1).
-
-## FlashAttention-2
-
-The original FlashAttention kernel reached only 25-40% of an A100's theoretical FLOPs/s. [FlashAttention-2](https://arxiv.org/abs/2307.08691) attributes the gap to work partitioning and changes three things without changing the memory complexity:
-
-- **Fewer non-matmul FLOPs.** The running output is divided by the softmax denominator once, at the end of the loop, instead of after every block.
-- **Parallelism over the sequence.** The loops are swapped, with the outer loop over Q blocks, and each Q block gets its own thread block in addition to the parallelism over batch and heads. This raises GPU occupancy when sequences are long and the batch is small.
-- **Work within a thread block.** FlashAttention-1 split K and V across the four warps, which then had to exchange partial results through shared memory. FlashAttention-2 splits Q across warps instead, so in the forward pass each warp finishes its slice of the output without communication.
-
-The result is about a 2x speedup over FlashAttention-1, 50-73% of the A100's theoretical peak, and GPT-style training at up to 225 TFLOPs/s per A100 (72% model FLOPs utilization).
-
-Parallelism over the query sequence does not help decoding, where each request has one query token. [Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) (Dao, Haziza, Massa and Sizov, 2023) parallelizes over the KV sequence instead. It splits the keys and values into chunks, computes attention over each chunk in parallel while recording a log-sum-exp per row, and combines the partial outputs in a second kernel, weighting each by its log-sum-exp. Its authors report that FlashAttention's decode at batch size 1 uses less than 1% of an A100, and that Flash-Decoding generates up to 8x faster for CodeLlama-34B at sequence lengths up to 64K.
+The attention kernel reads this cache through the block tables. [FlashAttention](https://arxiv.org/abs/2205.14135) and [FlashAttention-2](https://arxiv.org/abs/2307.08691) compute exact attention without writing the $N \times N$ score matrix to HBM, which removes the other memory cost of attention, and [Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) splits one request's KV range across thread blocks so that a decode step with a small batch occupies the whole GPU. [[ml/serving-systems/attention-kernels|Attention Kernels]] covers these kernels, the online softmax they share, and how they read paged and shared-prefix caches.
 
 ## Long-context optimization
 
@@ -276,6 +256,7 @@ The KV cache grows linearly with sequence length, so a 128K-token request needs 
 - [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request Scheduling for LLM Serving]], for admission and preemption in vLLM
 - [[systems/operating-systems/memory/paging|Virtual Memory and Paging]], the mechanism PagedAttention borrows
 - [[ml/serving-systems/inf-llm|InfLLM]]
+- [[ml/serving-systems/attention-kernels|Attention Kernels]], for the kernels that read the paged cache
 - [[ml/serving-systems/transformers|Transformer Architecture]]
 - [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
 - [[ml/serving-systems/quantization|Quantization]]

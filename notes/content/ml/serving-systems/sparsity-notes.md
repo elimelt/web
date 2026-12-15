@@ -34,7 +34,7 @@ Causal self-attention over a sequence of length $n$ computes a score for every q
 
 ## Sparse Causal Flash Attention (SCFA)
 
-[Pagliardini et al. (2023)](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) extend the [[ml/serving-systems/memory-management#FlashAttention|FlashAttention]] kernel to patterns that change with the input. FlashAttention handles causality with a triangular mask over its tiles. SCFA instead gathers the participating queries and keys into smaller dense tensors and stores the original position of each in an index tensor; the kernel compares indices to decide which tiles to skip and which entries to mask.
+[Pagliardini et al. (2023)](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) extend the [[ml/serving-systems/attention-kernels#flashattention-tiling-for-hbm-traffic|FlashAttention]] kernel to patterns that change with the input. FlashAttention handles causality with a triangular mask over its tiles. SCFA instead gathers the participating queries and keys into smaller dense tensors and stores the original position of each in an index tensor; the kernel compares indices to decide which tiles to skip and which entries to mask.
 
 For example, if a head keeps queries at positions 3, 5, 7 and keys at 0, 3, 4, 7, the compacted score matrix is $3 \times 4$, and the query from position 5 may attend to the keys at 0, 3 and 4. The allowed entries no longer form a lower triangle, so the mask comes from the stored indices.
 

@@ -32,7 +32,7 @@ The remaining notes fall into several groups. [[ml/serving-systems/batching|Batc
 ## Entry points
 
 - Foundations: [[ml/serving-systems/performance-modeling|performance modeling]], [[ml/serving-systems/roofline-reference|roofline reference]], [[ml/serving-systems/transformers|transformers]]
-- Scheduling and memory: [[ml/serving-systems/batching|batching]], [[ml/serving-systems/memory-management|memory management]], [[ml/serving-systems/inf-llm|InfLLM]]
+- Scheduling and memory: [[ml/serving-systems/batching|batching]], [[ml/serving-systems/memory-management|memory management]], [[ml/serving-systems/attention-kernels|attention kernels]], [[ml/serving-systems/inf-llm|InfLLM]]
 - Decoding and model structure: [[ml/serving-systems/speculative-decoding|speculative decoding]], [[ml/serving-systems/mixture-of-experts|mixture of experts]]
 - Model compression: [[ml/serving-systems/quantization|quantization]], [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]]
 - Research notes: [[ml/serving-systems/padded-encoder-decoder|padded encoder-decoder pruning]], [[ml/serving-systems/sparsity-notes|sparse attention reading notes]]
