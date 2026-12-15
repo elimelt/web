@@ -1,0 +1,135 @@
+---
+title: "Systems Security, Part 6: Memory Corruption and its Mitigations"
+category: Systems
+tags:
+  - security
+  - memory safety
+  - aslr
+  - exploitation
+  - control-flow integrity
+  - linux
+date: 2026-12-15
+status: evergreen
+description: "Memory-safety violations and how they become control of a program: stack and heap corruption, code reuse and return-oriented programming, and the mitigations layered against each step (stack canaries, non-executable memory, ASLR, control-flow integrity, shadow stacks, kernel hardening), with per-region ASLR entropy measured over 20,000 runs on Linux 6.18, including the 9 bits that libc loses to 2 MiB alignment on ext4."
+authors:
+  - elimelt
+sources:
+  - title: "Szekeres, Payer, Wei and Song (2013), SoK: Eternal War in Memory, IEEE Symposium on Security and Privacy"
+    url: https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf
+    type: paper
+  - title: "Aleph One (1996), Smashing the Stack for Fun and Profit, Phrack 49"
+    url: http://phrack.org/issues/49/14.html
+    type: article
+  - title: "Cowan et al. (1998), StackGuard: Automatic Adaptive Detection and Prevention of Buffer-Overflow Attacks, USENIX Security"
+    url: https://www.usenix.org/legacy/publications/library/proceedings/sec98/cowan.html
+    type: paper
+  - title: "Shacham (2007), The Geometry of Innocent Flesh on the Bone: Return-into-libc without Function Calls (on the x86), CCS"
+    url: https://hovav.net/ucsd/dist/geometry.pdf
+    type: paper
+  - title: "Shacham et al. (2004), On the Effectiveness of Address-Space Randomization, CCS"
+    url: https://hovav.net/ucsd/dist/asrandom.pdf
+    type: paper
+  - title: "Bittau et al. (2014), Hacking Blind, IEEE Symposium on Security and Privacy"
+    url: https://www.scs.stanford.edu/brop/
+    type: paper
+  - title: "Abadi, Budiu, Erlingsson and Ligatti (2005), Control-Flow Integrity, CCS"
+    url: https://dl.acm.org/doi/10.1145/1102120.1102165
+    type: paper
+  - title: "Miller (2024), ASLRn't: How memory alignment broke library ASLR"
+    url: https://blog.zolutal.io/aslrnt/
+    type: article
+  - title: "Liu, Ravichandran and Yan (2023), EntryBleed: A Universal KASLR Bypass against KPTI on Linux, HASP"
+    url: https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf
+    type: paper
+  - title: "Linux kernel documentation, Control-flow Enforcement Technology (CET) Shadow Stack"
+    url: https://docs.kernel.org/arch/x86/shstk.html
+    type: documentation
+  - title: "Microsoft Security Response Center (2019), A proactive approach to more secure code"
+    url: https://www.microsoft.com/en-us/msrc/blog/2019/07/a-proactive-approach-to-more-secure-code
+    type: article
+  - title: "The Chromium Projects, Memory safety"
+    url: https://chromium.org/Home/chromium-security/memory-safety
+    type: documentation
+  - title: "Gruss, Maurice, Fogh, Lipp and Mangard (2016), Prefetch Side-Channel Attacks: Bypassing SMAP and Kernel ASLR, CCS"
+    url: https://gruss.cc/files/prefetch.pdf
+    type: paper
+  - title: "Google Security Blog (2024), Eliminating Memory Safety Vulnerabilities at the Source"
+    url: https://security.googleblog.com/2024/09/eliminating-memory-safety-vulnerabilities-Android.html
+    type: article
+  - title: "Linux kernel source, mm/huge_memory.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/mm/huge_memory.c
+    type: source
+---
+
+A memory-safety violation is an access through a pointer to memory the pointer was not derived to refer to. Spatial violations access outside the bounds of an object (a buffer overflow, an out-of-bounds index). Temporal violations access an object after its lifetime ended (use after free, double free) or before it was initialized. C and C++ define these accesses as undefined behavior and compiled code does not check for them, so a violation reads or writes whatever the address happens to hold: a neighboring variable, allocator metadata, a saved return address, a function pointer.
+
+The mechanisms of parts 1 to 5 assume that the code enforcing a policy runs as written. A memory-safety bug in a privileged program, or in the kernel, lets an attacker change what that code does, and the policy goes with it. Memory-safety bugs are the largest class of serious vulnerabilities in large C and C++ codebases: Microsoft reported in 2019 that about 70% of the vulnerabilities it assigns a CVE each year are memory-safety issues, the Chromium project reports about 70% of 912 high or critical severity bugs since 2015, and Android's share fell from 76% in 2019 to 24% in 2024 as new code moved to memory-safe languages. Szekeres and others describe exploitation as a sequence of steps (corrupt a pointer, use it to read or write, redirect control or data, execute or abuse what is reached), and each mitigation below breaks one step and leaves the others.
+
+## Corrupting control flow
+
+A stack buffer overflow writes past a local array into the rest of the frame. On x86-64 the frame holds the saved frame pointer and the return address above the locals, so overwriting the return address sends the `ret` to an address of the attacker's choosing. Aleph One's 1996 article showed the complete method: place machine code in the buffer and point the return address at it. Heap overflows and use-after-free bugs reach control flow indirectly, by overwriting a function pointer or a C++ virtual-table pointer in an object that the program later calls through.
+
+### Stack canaries
+
+StackGuard (Cowan and others, 1998) places a value, the canary, between the locals and the return address, and checks it before returning. A contiguous overflow that reaches the return address must overwrite the canary, and the check terminates the process. GCC's `-fstack-protector-strong` instruments functions that have local arrays or take the address of a local; glibc's canary is a random 64-bit value whose low byte is zero, so string functions that stop at a NUL byte cannot copy past it. Canaries do not stop non-contiguous writes (an out-of-bounds index that skips the canary) or overwrites of anything other than the return address. A process that forks workers without re-executing gives every child the same canary, and Bittau and others ("Hacking Blind", 2014) recovered a canary one byte at a time by observing which guesses crashed a worker, at most 256 attempts per byte.
+
+### Non-executable memory and code reuse
+
+Marking the stack and heap non-executable (the NX bit in AMD64 page tables from 2003, earlier emulated by PaX) makes injected code fault on its first instruction fetch. Linux maps stacks without execute permission unless a binary asks otherwise, and enforces W^X for its own memory with `CONFIG_STRICT_KERNEL_RWX`.
+
+The response was to reuse code that is already executable. Return-into-libc, posted by Solar Designer to Bugtraq in 1997, sets the return address to a library function such as `system` with an attacker-chosen argument. Shacham's 2007 paper generalized it into return-oriented programming: short instruction sequences ending in `ret` (gadgets) exist throughout any large binary, including at unintended offsets inside longer x86 instructions, and a stack of gadget addresses chains them into a Turing-complete computation. Every code-reuse attack needs the addresses of the code it reuses, which is what address-space layout randomization denies.
+
+## Address-space layout randomization
+
+ASLR places each region of a process (the executable, the heap, the stack, shared libraries and anonymous mappings, the vDSO) at a randomly chosen base at each `execve`, so an attacker who has not learned an address has to guess it. PaX implemented it in 2001 and Linux included stack and mmap randomization in 2.6.12 (2005). Its strength is measured in bits of entropy per region, and it fails in three ways: when the entropy is low enough to guess, when one leaked address reveals the others, and when a process's layout is reused across attempts.
+
+On x86-64, Linux 6.18 randomizes the mmap base by `vm.mmap_rnd_bits` bits of page number (28 by default), the stack top by 22 bits of pages plus a sub-page offset, and the heap (`brk`) within 1 GiB above the end of the executable. A position-independent executable (PIE) is placed at a randomized base; a non-PIE executable is linked at a fixed address. Sampling the address of eight regions in 20,000 executions each of a PIE and a non-PIE build gives the measured entropy as the base-2 logarithm of the observed range divided by the observed alignment.
+
+| Region | PIE | Non-PIE | Alignment |
+| --- | --- | --- | --- |
+| executable text | 28.0 bits | 0 (fixed at `0x4011f6`) | 4 KiB |
+| heap (`brk`) | 28.0 bits | 18.0 bits | 4 KiB |
+| stack variable, `argv` | 30.0 bits | 30.0 bits | 16 bytes |
+| anonymous `mmap`, vDSO, 64 MiB `malloc` | 28.0 bits | 28.0 bits | 4 KiB |
+| `printf` in libc | 19.0 bits | 19.0 bits | 2 MiB |
+
+The figure draws each region's 48-bit address with each bit shaded by how often it varied across the 20,000 runs, and lets you choose a region as leaked to see which other addresses follow from it.
+
+<AslrBits caption="Measured randomness of each address bit across 20,000 executions on Linux 6.18 (ext4 root filesystem). Select a region to treat its address as leaked: regions at a constant offset from it are then known exactly." />
+
+The table and the pairwise differences between regions show three effects.
+
+- **libc has 19 bits.** The dynamic loader reserves libc's address range with one file-backed `mmap` of 2,174,352 bytes. ext4 sets `get_unmapped_area` to `thp_get_unmapped_area`, which, for a file mapping of at least 2 MiB, pads the request and returns a 2 MiB-aligned address so that the page cache can map the file with huge pages. Alignment to 2 MiB fixes the low 21 bits of the base, and 28 bits of page-number randomness become 19. Miller reported the effect in January 2024 for kernels since 5.18, when commit `1854bc6e2420` extended the alignment from DAX to ordinary file mappings; the measurement shows it still present in 6.18 for any shared library of 2 MiB or more on ext4, xfs or btrfs.
+- **One leak reveals several regions.** The vDSO sits at a constant offset from the first anonymous mapping, the stack variable at a constant offset from `argv`, and libc at one of two offsets from the 64 MiB `malloc` (which is served by `mmap`). All mmap-placed regions derive from one random base, so a leaked heap-chunk address from a large allocation narrows libc to a few candidates.
+- **Non-PIE binaries undo much of it.** The executable's code, and every gadget in it, is at a fixed address, which is enough to build a ROP chain without any leak. The heap of a non-PIE binary keeps 18 bits.
+
+<AslrBits leak="mmap" target="libc" caption="Treating the anonymous mmap address as leaked: the vDSO is known exactly and libc keeps 9 bits of uncertainty, 512 candidate positions." />
+
+Entropy translates into attack cost only when each wrong guess has a cost. Shacham and others showed in 2004 that the 16 bits of PaX's mmap randomization on 32-bit x86 could be brute-forced against a forking Apache server in an average of 216 seconds, because each crash killed only a child and the parent's next child had the same layout. On 64-bit, 28 bits require 2^27 (about 134 million) attempts on average under the same conditions, and 19 bits require 2^18 (about 262,000). In practice ASLR is defeated by an information leak more often than by guessing, since a single out-of-bounds read that returns a pointer removes the randomness of its region.
+
+### Kernel ASLR
+
+KASLR randomizes the kernel's own load address, chosen at boot by the decompressor (`arch/x86/boot/compressed/kaslr.c`), within a 1 GiB window at 2 MiB alignment, which gives at most 512 positions, 9 bits. `CONFIG_RANDOMIZE_MEMORY` separately randomizes the bases of the direct map, vmalloc and vmemmap regions. Because the kernel is mapped in every process and the randomization is chosen once per boot, any address leak (a pointer in a log, `/proc` output not covered by `kptr_restrict`) or a timing side channel removes it for the whole uptime. Microarchitectural timing has been effective: prefetch timing (Gruss and others, 2016) and TLB timing distinguish mapped from unmapped kernel pages, and EntryBleed (2022) recovers the base even with kernel page-table isolation enabled, because the syscall entry code must remain mapped in user page tables and its TLB entries can be timed from user space.
+
+## Control-flow integrity and shadow stacks
+
+Control-flow integrity, introduced by Abadi and others in 2005, restricts each indirect branch to targets that the program's control-flow graph permits. Coarse-grained forms check only that an indirect call lands on some function entry. Intel's Indirect Branch Tracking requires every indirect `call` or `jmp` target to begin with an `ENDBR64` instruction, and Linux enables it for the kernel with `CONFIG_X86_KERNEL_IBT` (5.18). Finer-grained forms check the function's type: Clang's kCFI, used by the Linux kernel since 6.1, places a hash of each function's prototype before its entry and checks it at each indirect call site. A forward-edge check limits which functions a corrupted function pointer can reach, and it does not prevent calling the wrong function of the right type.
+
+Return addresses need a separate mechanism, because any return site is a valid target of some `ret`. A shadow stack keeps a second copy of each return address in memory that ordinary stores cannot write, and `ret` faults if the two differ. Intel CET shadow stacks are supported for user space since Linux 6.6 (`CONFIG_X86_USER_SHADOW_STACK`), and glibc enables them for binaries marked as compatible. With both edges protected, an attacker who can write memory but not execute code is limited to data-only attacks: changing the values a program computes with (a length, a uid, a pointer to credentials) without changing which code runs. Data-only attacks are the residual case that only memory safety itself removes. The test machine's kernel had neither kernel IBT nor user shadow stacks configured, and the virtual CPU did not expose CET.
+
+## Kernel hardening
+
+The kernel applies the same ideas to itself and adds protections specific to the user and kernel boundary. Both the test VM's configuration and CPU had:
+
+- **SMEP and SMAP**: the CPU faults if kernel mode executes (SMEP) or accesses (SMAP) a user page outside the explicit `copy_from_user` windows, which stopped the technique of corrupting a kernel function pointer to point at shellcode in user memory.
+- **`CONFIG_STRICT_KERNEL_RWX`** and **`CONFIG_STACKPROTECTOR_STRONG`**: W^X and canaries for the kernel.
+- **`CONFIG_RANDOMIZE_KSTACK_OFFSET`**: a random offset applied to the kernel stack at every system call entry, so that a stack layout learned in one call does not hold in the next.
+- **`CONFIG_HARDENED_USERCOPY`**: `copy_to_user` and `copy_from_user` check that the kernel range lies within one heap object, stack frame or whitelisted field, which turns many overflows into a detected error.
+- **`CONFIG_SLAB_FREELIST_RANDOM`** and **`CONFIG_SLAB_FREELIST_HARDENED`**: randomized allocation order within a slab and obfuscated free-list pointers, which make heap layouts and free-list corruption less predictable.
+
+`CONFIG_INIT_ON_ALLOC_DEFAULT_ON`, which zeroes every allocation to remove uninitialized-memory leaks at a cost of a few percent on allocation-heavy workloads, was off.
+
+These mitigations raise the effort of turning a kernel bug into control, and each has been bypassed in specific exploits. The approaches that remove whole classes of bugs are memory-safe languages for new code (Rust in the Linux kernel since 6.1, Android's move cited above) and hardware that checks pointers: Arm's Memory Tagging Extension, which assigns 4-bit tags to 16-byte granules and checks them on every access, and CHERI, which replaces pointers with hardware capabilities carrying bounds and permissions.
+
+> [!note]- How the ASLR samples were collected
+> `probe.c` in `memory-safety-mitigations-experiments/` prints, in one line, the address of `main`, `sbrk(0)`, a stack variable, `argv`, a fresh anonymous `mmap`, `printf` in libc, the vDSO (`getauxval(AT_SYSINFO_EHDR)`) and a 64 MiB `malloc`. It was compiled twice with GCC, as a PIE (`-fPIE -pie`) and not (`-no-pie`), and each binary was run 20,000 times by `sample.sh`; the samples are in `samples_probe_*.txt.gz`. `analyze.py` computes per-bit frequencies and pairwise differences, and the figure's tests recompute every number it shows from the samples. The libc mapping was identified with `strace -e mmap`. Kernel: Linux 6.18.44, `randomize_va_space=2`, `mmap_rnd_bits=28`, root filesystem ext4, transparent huge pages in `madvise` mode, glibc 2.39.
