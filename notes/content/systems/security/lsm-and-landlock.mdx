@@ -1,0 +1,119 @@
+---
+title: "Systems Security, Part 5: Linux Security Modules and Landlock"
+category: Systems
+tags:
+  - security
+  - linux
+  - lsm
+  - selinux
+  - apparmor
+  - landlock
+  - mandatory access control
+date: 2026-12-15
+status: evergreen
+description: "The Linux Security Module framework: why it exists, where its 273 hooks sit in Linux 6.18 and what complete mediation requires of their placement, SELinux type enforcement and AppArmor path profiles, module stacking, the BPF LSM, and Landlock's unprivileged layered rulesets, with the access rule from security/landlock/fs.c checked against six recorded scenarios and its path-walk cost measured on Linux 6.18."
+authors:
+  - elimelt
+sources:
+  - title: "Wright et al. (2002), Linux Security Modules: General Security Support for the Linux Kernel, USENIX Security"
+    url: https://www.usenix.org/conference/11th-usenix-security-symposium/linux-security-modules-general-security-support-linux-kernel
+    type: paper
+  - title: "Zhang, Edwards and Jaeger (2002), Using CQUAL for Static Analysis of Authorization Hook Placement, USENIX Security"
+    url: https://www.usenix.org/conference/11th-usenix-security-symposium/using-cqual-static-analysis-authorization-hook-placement
+    type: paper
+  - title: "Loscocco and Smalley (2001), Integrating Flexible Support for Security Policies into the Linux Operating System, USENIX ATC FREENIX Track"
+    url: https://www.usenix.org/conference/2001-usenix-annual-technical-conference/integrating-flexible-support-security-policies-linux
+    type: paper
+  - title: "Linux kernel documentation, Linux Security Module Development"
+    url: https://docs.kernel.org/security/lsm-development.html
+    type: documentation
+  - title: "Linux kernel documentation, Landlock: unprivileged access control"
+    url: https://docs.kernel.org/userspace-api/landlock.html
+    type: documentation
+  - title: "Linux kernel documentation, Landlock LSM: kernel documentation"
+    url: https://docs.kernel.org/security/landlock.html
+    type: documentation
+  - title: "Linux kernel documentation, LSM BPF Programs"
+    url: https://docs.kernel.org/bpf/prog_lsm.html
+    type: documentation
+  - title: "Linux kernel source, security/landlock/fs.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/security/landlock/fs.c
+    type: source
+  - title: "Android Open Source Project, Security-Enhanced Linux in Android"
+    url: https://source.android.com/docs/security/features/selinux
+    type: documentation
+  - title: "Watson (2013), A Decade of OS Access-control Extensibility, ACM Queue"
+    url: https://queue.acm.org/detail.cfm?id=2430732
+    type: article
+---
+
+A Linux Security Module (LSM) is a kernel component that registers functions at a fixed set of hooks the kernel calls before operations on its objects: opening a file, creating an inode, connecting a socket, sending a signal, loading a BPF program, changing credentials. Each hook receives the kernel objects involved, already resolved, and may return an error to refuse the operation. The capability checks of [[systems/security/identity-and-capabilities|part 2]] are themselves implemented as an LSM (`capability`), always first in the list; other modules add mandatory policies that the owner of an object cannot change, or, in Landlock's case, restrictions that an unprivileged process applies to itself.
+
+The framework exists because no single access-control model satisfied every party. In 2001 the NSA proposed merging SELinux, and other groups had their own models (domain and type enforcement, path-based profiles, capability systems). Linus Torvalds declined to choose and asked for a generic interface into which any of them could be loaded. Wright and others designed the LSM interface, merged during the 2.5 development series and released in Linux 2.6 (2003). Its rule is that hooks are restrictive only: a module can deny an operation that DAC would allow but cannot allow one that DAC denies, with the exception of the capability module. That rule kept the framework from becoming a way to bypass the kernel's existing checks, and made every module an addition to the policy of [[systems/security/overview|part 1]]'s path rather than a replacement for it.
+
+## Hooks and their placement
+
+Linux 6.18 declares 273 hooks in `include/linux/lsm_hook_defs.h`. They are grouped by object: 47 for inodes, 15 for files, 15 for superblocks and 13 for paths; about 50 for sockets, IPsec and other networking; and the rest for tasks, credentials, System V IPC, keys, BPF, perf events, io_uring, audit and the kernel's own loading of modules and firmware. Each hook is placed at the point in the kernel where an object has been resolved and the operation is about to happen: `security_file_open` after the path walk, `security_socket_connect` after the address has been copied into the kernel, `security_bprm_check` after the executable has been opened.
+
+Complete mediation, in this framework, means every path that performs an operation passes the corresponding hook, and the hook receives the object actually used. Neither holds automatically. Zhang, Edwards and Jaeger checked hook placement in 2002 with the CQUAL type qualifier tool, by marking objects as checked once a hook saw them and requiring checked objects at each use; they found several paths on which a hook checked one kernel object and the operation then used another. Since the 2010s new kernel interfaces have periodically arrived without hooks and had them added later: io_uring operations that perform file and network actions on behalf of a process got their own hooks (`uring_override_creds`, `uring_sqpoll`, `uring_cmd`) in Linux 5.16 and 6.0, after the interface had been in production.
+
+Hooks see kernel objects and nothing in user memory. An LSM deciding on `security_file_open` sees an inode, a mount and a path that the kernel already resolved; the string the process passed is gone, which removes the race that [[systems/security/seccomp|part 4]] described for syscall filters.
+
+## Two models: labels and paths
+
+SELinux, developed at the NSA and released in 2000, implements type enforcement. Every process has a domain and every object a type, stored for files in the `security.selinux` extended attribute. Policy is a set of rules over these labels compiled into a binary loaded at boot, for example `allow httpd_t httpd_sys_content_t:file { read open getattr };`, together with rules for which domain a process enters when it executes a file of a given type. A label stays with the inode through renames and hard links, so the policy describes objects. Android has enforced SELinux for all processes since Android 5.0 (2014).
+
+AppArmor, which Ubuntu and SUSE enable by default, attaches profiles to programs by path, and each profile lists the paths (with globs) and capabilities the program may use, for example `/var/www/** r,`. Path rules are easier to write and read than labels, and they describe names: a hard link to a file from an allowed path makes it reachable under that path, and the same file may be allowed under one name and denied under another. AppArmor resolves the name at the hook from the dentry and the mount, which inside a mount namespace is the name the process sees.
+
+Smack (simplified mandatory access control with labels), TOMOYO (path-based, with a learning mode), Yama (restricting `ptrace` to descendants), LoadPin (restricting kernel module and firmware loading to one filesystem), SafeSetID, Lockdown (restricting interfaces that modify the running kernel, even for root) and IPE (integrity policy enforcement, Linux 6.12) cover narrower policies. The kernel orders active modules by the `lsm=` boot parameter. The test machine reported `lockdown,capability,landlock,bpf`; its kernel had SELinux compiled in but not enabled.
+
+## Stacking
+
+Originally only one module besides `capability` could be active, because kernel objects had a single pointer for a module's security blob (its per-object label). Yama was hard-wired to stack from Linux 3.4, Linux 4.2 replaced the single set of hook functions with per-hook lists so that several modules can register, and Linux 5.1 moved blob allocation into the framework so that modules keeping labels can share an object. At each hook the kernel calls every active module's function in order and returns the first error. "Minor" modules such as Yama and Landlock have stacked with the major ones for years; stacking two major modules such as SELinux and AppArmor needs each to be able to report its own label through `/proc/PID/attr` and the system calls `lsm_get_self_attr` and `lsm_set_self_attr` added in Linux 6.8, work that has proceeded over a decade.
+
+## The BPF LSM
+
+The BPF LSM (Linux 5.7) lets a privileged process attach BPF programs to any LSM hook. A program runs with the hook's arguments, as typed kernel objects through BTF, and its return value is the hook's verdict. It turns the LSM framework into a runtime-programmable policy engine, used for example to forbid a file's execution by inode or to restrict which processes may load kernel modules, without rebuilding the kernel. Loading requires `CAP_SYS_ADMIN` and `bpf` in the `lsm=` list; attachment goes through a BPF trampoline, the same machinery as `fentry` programs. On the test machine `bpf` was active, but loading a minimal LSM program for `file_open` returned `EPERM`, consistent with the unavailability of BPF trampolines that the [[systems/operating-systems/ebpf/hooks|eBPF series]] observed on the same platform, so the BPF LSM is described here and not measured.
+
+## Landlock
+
+Every module above is configured by an administrator. Landlock, merged in Linux 5.13 (2021) and written by Mickaël Salaün, lets any process restrict itself, without privilege, in terms of the file hierarchy, TCP ports and IPC scopes. A process creates a ruleset declaring which access rights it handles, adds rules that grant subsets of those rights beneath particular directories (identified by `O_PATH` descriptors), and enforces it with `landlock_restrict_self`, which requires `no_new_privs` or `CAP_SYS_ADMIN`. From then on, any handled right is denied unless a rule grants it.
+
+Enforcement stacks: each call to `landlock_restrict_self` adds a layer, up to 16, and an access must be allowed by every layer that handles it. A process can therefore drop rights further at any time, and a sandboxed program can sandbox its own children more tightly, but no layer can widen an earlier one. Rights a layer does not handle are not checked by that layer at all. The ABI has grown in versions: v2 (5.19) handles moving files between directories, v3 (6.2) truncation, v4 (6.7) TCP bind and connect by port, v5 (6.10) device `ioctl`s, v6 (6.12) scoping of abstract Unix sockets and signals to the domain, and v7 (6.15) control over audit logging of denials. The test machine reported ABI 7.
+
+### The access check
+
+For files, Landlock decides at the hooks for open, create, rename, link, unlink, truncate and the others, using the path the kernel resolved. `is_access_to_paths_allowed` in `security/landlock/fs.c` starts with, for each layer, the set of requested rights that layer handles. It walks from the file up through its parent directories toward the root of the mount hierarchy. At each dentry it looks up rules attached to that inode; each rule belongs to one layer and removes the rights it grants from that layer's set. The walk stops as soon as every layer's set is empty, and the access is allowed. If the walk reaches the real root with any layer's set non-empty, the access fails with `EACCES`.
+
+The figure runs this rule on the tree used for the recorded scenarios: `/tmp/ll` holding `a/f0`, `a/b/c/f1`, `a/x/f2` and `y/f3`. Layers, handled rights and rules can be edited, and the six presets are the scenarios run on Linux 6.18, all 40 recorded opens of which the model reproduces. A second implementation in the kernel's per-access bitmask form agrees with it on 3,000 random rulesets.
+
+<LandlockWalk preset="s3" file="f0" access="read" caption="Landlock's access check from security/landlock/fs.c: each layer's unsatisfied rights at every dentry of the walk toward the root. The presets are the six scenarios recorded on Linux 6.18; the measured cost is open and close of a file under a ruleset." />
+
+The recorded scenarios show the properties of layering:
+
+- **S3, two layers.** Layer 1 grants read and write beneath `a`; layer 2 grants read beneath `a/b`. Reading `a/b/c/f1` is allowed, and reading `a/f0` fails, because layer 2's only rule is below `a/f0` in the tree. A later layer narrows the earlier one.
+- **S4, layers that handle different rights.** Layer 1 handles only read and grants it beneath `a`; layer 2 handles only write and grants it beneath `y`. Writing `y/f3` is allowed, because layer 1 does not handle write and is not consulted, and reading `y/f3` is denied by layer 1.
+- **S5, a rule at the root.** A read rule on `/` makes every file readable, and the walk for each open climbs every directory to reach it.
+- **S6, a rule granting an unhandled right.** `landlock_add_rule` fails with `EINVAL`: a rule must be a subset of the ruleset's handled rights, so a typo cannot silently grant something the ruleset never restricted.
+
+<LandlockWalk preset="s4" file="f3" access="write" caption="Two layers handling different rights: the read-only layer does not participate in the write check." />
+
+### Cost of the walk
+
+The walk visits one dentry per directory between the file and the nearest directory carrying a rule for every layer, so its cost depends on the depth of files relative to where the rules sit. Each sample is the mean cost of `open` and `close` of a file at a given depth below `/tmp/llb`, over 100,000 iterations, with the ruleset handling read and write and the read rule placed either on `/` or on the file's own directory; the table gives the median of 5 runs, in nanoseconds.
+
+| Depth | No ruleset | 1 layer, rule on leaf | 1 layer, rule on `/` | 16 layers, rule on leaf | 16 layers, rule on `/` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 732 | 899 | 963 | 1,180 | 1,276 |
+| 4 | 813 | 944 | 1,143 | 1,274 | 1,388 |
+| 16 | 1,105 | 1,298 | 1,732 | 1,595 | 2,079 |
+| 64 | 2,404 | 2,634 | 4,480 | 2,798 | 4,668 |
+
+With the rule at the leaf, Landlock adds 130 to 230 ns to an open at any depth. With the rule at the root, the added cost grows with depth: 2,076 ns at depth 64, or about 32 ns per directory visited. The number of layers matters less than the position of the rules, since all layers are checked in one walk; 16 layers add 130 to 350 ns over one. Rules on the directories a program actually uses, rather than one broad rule near the root, keep the walk short.
+
+### What Landlock leaves out
+
+Landlock restricts operations that go through its hooks after the sandbox is entered. A file descriptor opened before `landlock_restrict_self` keeps its access, as with any capability in Lampson's sense ([[systems/security/overview|part 1]]), so a sandboxing program must close or not pass descriptors it does not mean to keep. Rights the running kernel's ABI does not support cannot be restricted, and a program written for ABI 7 that runs on an older kernel has to decide whether to run with fewer restrictions or refuse to start; the documentation recommends best-effort enforcement. Operations outside Landlock's handled rights (network protocols other than TCP, most `ioctl`s on non-device files, and system calls that touch no file, port or scoped IPC) need another mechanism, typically a seccomp filter.
+
+> [!note]- How the Landlock results were recorded
+> `matrix.py` in `lsm-and-landlock-experiments/` creates the tree under `/tmp/ll` and runs each scenario in a child process that builds the rulesets with ctypes calls to `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` after setting `no_new_privs`, then attempts `open` for reading and for writing on each file; results with errno are in `matrix.json`. `llbench.c` builds a chain of directories `/tmp/llb/d1/.../dN/f`, applies the chosen number of identical layers handling `LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE` with a read rule on `/` or on `dN`, and times `open(O_RDONLY)` plus `close` in a loop on CPU 1. `sweep.sh` runs depths 1, 4, 16, 64 and layer counts 0, 1, 4, 16, 5 runs each, into `results.jsonl`. `lsm.bpf.c` and `load.c` are the BPF LSM program and loader whose load failed with `EPERM`. Kernel: Linux 6.18.44, Landlock ABI 7, active LSMs `lockdown,capability,landlock,bpf`.
