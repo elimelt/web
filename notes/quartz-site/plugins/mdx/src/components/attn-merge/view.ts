@@ -17,11 +17,11 @@ export interface ViewState {
 }
 
 const W = 640;
-const H = 210;
-const L = 44;
+const H = 236;
+const L = 52;
 const R = 10;
-const T = 12;
-const B = 28;
+const T = 26;
+const B = 44;
 
 function sci(x: number): string {
   if (x === 0) return "0";
@@ -51,10 +51,10 @@ function axes(row: Row, sc: ReturnType<typeof scales>): string {
     out.push(`<text class="am-tick" x="${L - 6}" y="${sc.y(v) + 4}" text-anchor="end">${num(v, 0)}</text>`);
   }
   for (let j = 0; j <= row.keys; j += 64) {
-    out.push(`<text class="am-tick" x="${sc.x(j)}" y="${H - B + 16}" text-anchor="middle">${j}</text>`);
+    out.push(`<text class="am-tick" x="${sc.x(j)}" y="${H - B + 20}" text-anchor="middle">${j}</text>`);
   }
-  out.push(`<text class="am-axis" x="${W - R}" y="${H - 2}" text-anchor="end">key position</text>`);
-  out.push(`<text class="am-axis" x="4" y="${T + 2}" dominant-baseline="hanging">logit</text>`);
+  out.push(`<text class="am-axis" x="${(L + W - R) / 2}" y="${H - 3}" text-anchor="middle">key position</text>`);
+  out.push(`<text class="am-axis" x="4" y="3" dominant-baseline="hanging">logit</text>`);
   return out.join("");
 }
 

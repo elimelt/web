@@ -37,8 +37,8 @@ export function render(props: Record<string, unknown> = {}): string {
     st.mode === "split"
       ? seg("splits", "Chunks", SPLITS.map((s) => ({ v: String(s), t: String(s) })), String(st.splits))
       : seg("block", "Block", BLOCKS.map((b) => ({ v: String(b), t: String(b) })), String(st.block)) +
-        `<label class="am-slider"><span>Blocks read <output name="step-out">${st.step + 1}</output></span>` +
-        `<input type="range" name="step" min="0" max="${steps - 1}" step="1" value="${st.step}" aria-label="blocks read" disabled></label>`;
+        `<div class="am-slider"><span>Blocks read <output name="step-out">${st.step + 1}</output></span>` +
+        `<input type="range" name="step" min="0" max="${steps - 1}" step="1" value="${st.step}" aria-label="blocks read" disabled></div>`;
   const legend =
     st.mode === "split"
       ? `<span class="am-key am-key-done">logit</span><span class="am-key am-key-cmax">chunk max m<sub>i</sub></span><span class="am-key am-key-ref">final output</span>`
