@@ -1,0 +1,258 @@
+---
+title: Data Parallelism and DDP
+category: Machine Learning Systems
+tags:
+  - distributed-training
+  - data-parallelism
+  - pytorch
+  - ddp
+  - allreduce
+  - gradient-compression
+  - batch-size
+  - machine-learning
+date: 2026-12-15
+updated: 2026-12-15
+authors:
+  - elimelt
+status: evergreen
+description: When DDP's averaged gradient equals the large-batch gradient, how PyTorch 2.15's reducer forms and launches buckets, a derived optimal bucket size and measured overlap on four gloo processes, compression hooks, and the batch-size and bandwidth limits of data parallelism.
+sources:
+  - title: "PyTorch Distributed: Experiences on Accelerating Data Parallel Training"
+    url: https://arxiv.org/abs/2006.15704
+    type: paper
+  - title: "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour"
+    url: https://arxiv.org/abs/1706.02677
+    type: paper
+  - title: An Empirical Model of Large-Batch Training
+    url: https://arxiv.org/abs/1812.06162
+    type: paper
+  - title: "PowerSGD: Practical Low-Rank Gradient Compression for Distributed Optimization"
+    url: https://arxiv.org/abs/1905.13727
+    type: paper
+  - title: How Does Critical Batch Size Scale in Pre-training?
+    url: https://arxiv.org/abs/2410.21676
+    type: paper
+  - title: "Critical Batch Size Revisited: A Simple Empirical Approach to Large-Batch Language Model Training"
+    url: https://arxiv.org/abs/2505.23971
+    type: paper
+  - title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models"
+    url: https://arxiv.org/abs/1910.02054
+    type: paper
+  - title: Fixing Gradient Accumulation (Hugging Face blog, October 2024)
+    url: https://huggingface.co/blog/gradient_accumulation
+    type: article
+  - title: Bugs in LLM Training, Gradient Accumulation Fix (Unsloth blog, October 2024)
+    url: https://unsloth.ai/blog/gradient
+    type: article
+  - title: PyTorch v2.15.0, torch/nn/parallel/distributed.py
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/nn/parallel/distributed.py
+    type: code
+  - title: PyTorch v2.15.0, torch/csrc/distributed/c10d/reducer.cpp
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/csrc/distributed/c10d/reducer.cpp
+    type: code
+  - title: PyTorch v2.15.0, torch/csrc/distributed/c10d/reducer.hpp
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/csrc/distributed/c10d/reducer.hpp
+    type: code
+  - title: PyTorch v2.15.0, torch/csrc/distributed/c10d/ProcessGroupGloo.hpp
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/csrc/distributed/c10d/ProcessGroupGloo.hpp
+    type: code
+  - title: PyTorch v2.15.0, ddp_comm_hooks/default_hooks.py
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/algorithms/ddp_comm_hooks/default_hooks.py
+    type: code
+  - title: PyTorch v2.15.0, ddp_comm_hooks/powerSGD_hook.py
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/algorithms/ddp_comm_hooks/powerSGD_hook.py
+    type: code
+  - title: PyTorch v2.15.0, torch/utils/data/distributed.py (DistributedSampler)
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/utils/data/distributed.py
+    type: code
+  - title: PyTorch v2.15.0, torch/nn/modules/batchnorm.py (SyncBatchNorm)
+    url: https://github.com/pytorch/pytorch/blob/v2.15.0/torch/nn/modules/batchnorm.py
+    type: code
+  - title: NVIDIA H100 Tensor Core GPU (product specifications)
+    url: https://www.nvidia.com/en-us/data-center/h100/
+    type: documentation
+  - title: NVIDIA DGX H100 User Guide, Introduction
+    url: https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html
+    type: documentation
+---
+
+Synchronous data parallelism trains one model on $N$ workers, each holding a full replica of the parameters $\theta$. In every step the global batch of $B$ examples is split into $N$ disjoint shards of $b = B/N$ examples; worker $i$ computes the gradient $g_i$ of the mean loss over its shard, an AllReduce replaces every $g_i$ with $\bar g = \frac{1}{N}\sum_i g_i$, and every worker applies the same optimizer update to the same $\theta$. The replicas start identical and receive identical updates, so they stay identical without ever exchanging parameters.
+
+PyTorch implements this as `DistributedDataParallel` (DDP), a module wrapper whose C++ `Reducer` registers a hook on every parameter's gradient accumulator, copies gradients into flat buckets as the backward pass produces them, and starts one asynchronous AllReduce per bucket while the backward pass continues on earlier layers ([Li et al. 2020](https://arxiv.org/abs/2006.15704), Sec. 3 and 4). The ring AllReduce and its cost of ${2(N-1)\alpha + \frac{2(N-1)}{N}\frac{M}{\beta}}$ for $M$ bytes at link bandwidth $\beta$ are derived in [[ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring|Distributed Training]], and the physical links in [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]].
+
+## When the averaged gradient is the large-batch gradient
+
+The gradient is linear in the loss, so averaging per-replica gradients reproduces the gradient of the average loss whenever the global loss is the plain mean of the per-replica losses. With the loss $L = \frac{1}{B}\sum_{j=1}^{B} \ell_j$ and every shard of equal size $b$,
+
+$$
+\nabla L = \frac{1}{B}\sum_{i=1}^{N}\sum_{j \in S_i} \nabla \ell_j = \frac{1}{N}\sum_{i=1}^{N} \underbrace{\frac{1}{b}\sum_{j\in S_i}\nabla \ell_j}_{g_i} = \bar g .
+$$
+
+I ran this check on 4 gloo processes with an MLP with LayerNorm; the DDP gradient differed from a single-process gradient on the concatenated batch by a relative L2 error of $1.08 \times 10^{-7}$ in float32 and $2.0 \times 10^{-16}$ in float64, which is the rounding of a different summation order. The identity fails in four places.
+
+**Normalization by a count that varies across replicas.** Language-model losses average over non-padding tokens, and the number of such tokens $n_i$ differs between shards. Each replica then computes $S_i/n_i$ with $S_i = \sum_{j\in S_i}\nabla\ell_j$, and DDP averages these, giving $\frac{1}{N}\sum_i S_i/n_i$ where the large batch has $\sum_i S_i / \sum_i n_i$. The two agree only when all $n_i$ are equal; otherwise tokens on short shards receive more weight. On 4 ranks with sequence lengths drawn from a skewed distribution (seed 0 gave 114, 130, 91 and 70 tokens), the per-rank token mean produced relative gradient errors of 0.23 to 0.60 over 5 seeds. Dividing the local sum by the global count $n = \sum_i n_i$ (one scalar AllReduce) and multiplying by $N$ to cancel DDP's division brought the error to between $1.3 \times 10^{-7}$ and $2.5 \times 10^{-7}$. Gradient accumulation has the same defect when each microbatch is averaged over its own tokens and the microbatch losses are averaged; with 4 microbatches of 2 sequences the error was 0.14 to 1.90. This accumulation bug was reported by [Unsloth](https://unsloth.ai/blog/gradient) on 15 October 2024, which notes that it also affects DDP and multi-GPU training, and fixed in Hugging Face Transformers by normalizing by the total number of non-padding tokens ([Hugging Face](https://huggingface.co/blog/gradient_accumulation), 16 October 2024). [Goyal et al. 2017](https://arxiv.org/abs/1706.02677) state the per-example version as their Remark 3: normalize the per-worker loss by the total minibatch size $kn$ rather than the per-worker size $n$.
+
+**Batch normalization.** BatchNorm in training mode normalizes with the mean and variance of the local $b$ examples, so the forward function itself differs from the large-batch one. With ranks drawing differently shifted and scaled inputs, the DDP gradient differed from the reference by a relative error of 0.68. The running statistics also diverge. After one forward, rank 0's running mean differed from another rank's by up to 0.36 in absolute value. DDP's next forward broadcasts rank 0's buffers to all ranks (below), which makes the ranks agree but leaves them with rank 0's statistics, a relative error of 1.04 against the large-batch running mean. `SyncBatchNorm` computes global statistics. Its forward all-gathers each rank's mean, inverse standard deviation and count, and its backward all-reduces the two per-channel sums `sum_dy` and `sum_dy_xmu` ([batchnorm.py](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/nn/modules/batchnorm.py)). In 2.15.0 it accepts only CUDA, XPU or `privateuse1` tensors, so I reproduced its arithmetic with a differentiable `all_reduce` of the per-channel sums and sums of squares; that brought the error to $1.9 \times 10^{-7}$. The cost is two blocking collectives per BatchNorm layer per step, one in forward and one in backward, each on the critical path because the layer's output depends on it. Goyal et al. kept per-worker statistics deliberately, with $n = 32$ examples per worker "regardless of the overall minibatch size" (Sec. 2.3 and 5.1).
+
+**Dropout and other randomness.** DDP does not touch random number generator state. If every rank seeds its generator with the same value, every rank draws the same dropout mask: 100% of 4,096 mask entries agreed between rank 0 and rank 1, against 48.9% (the expected 50% for $p = 0.5$) when the seed included the rank. Identical masks make the step equal to a large-batch step in which the mask is tiled across shards, a correlated sample of the noise dropout is meant to inject.
+
+**Sampling.** `DistributedSampler` gives each rank the indices `indices[rank::num_replicas]` of a list padded to $\lceil m/N\rceil N$ entries for a dataset of $m$ examples by repeating its first elements, unless `drop_last=True` ([distributed.py](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/utils/data/distributed.py)). With 10 examples on 4 ranks every rank receives 3, and two examples (4 and 1 in my run) appear twice per epoch, so the epoch's gradient is not the full-dataset gradient. The shuffle is seeded with `seed + epoch`, and the epoch changes only through `set_epoch`; without that call epoch 1 repeated epoch 0's order exactly, which I confirmed.
+
+## Construction and the forward pass
+
+Parameters must start equal for the invariant to hold, and module buffers that the forward reads must agree. At construction DDP checks that all ranks registered parameters of the same shapes (`_verify_param_shape_across_processes`) and, with `init_sync=True`, broadcasts every parameter and buffer from rank 0 in coalesced messages of up to 250 MiB (`_sync_module_states`). It then builds the `Reducer`, whose constructor attaches a post-hook to each parameter's `AccumulateGrad` autograd node; the hook calls `autograd_hook(index)` after the gradient has been accumulated into `.grad` ([reducer.cpp](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/csrc/distributed/c10d/reducer.cpp)).
+
+Before each forward with gradients enabled, `_pre_forward` calls `prepare_for_forward`, rebuilds the buckets once (in the second iteration, described below), and broadcasts all buffers from rank 0 when `forward_sync_buffers` is true, which it is unless set otherwise. In 2.15.0 `forward_sync_buffers` replaces the deprecated `broadcast_buffers`; setting it to `False` disables only the per-forward broadcast, and the buffers are still synchronized at construction. The broadcast is a blocking collective whose size is the total buffer bytes, so it recurs in every forward of a model with BatchNorm, while a model whose only normalization is LayerNorm, which has no buffers, sends nothing there. The 25.5 M-parameter model I timed below has no buffers, and each rank wrote 145.78 MiB per step, which is $1.5\times$ its 97.17 MiB of gradients, the ring's ${2(N-1)/N}$ for $N = 4$.
+
+## Buckets
+
+One AllReduce per parameter tensor would incur the latency $\alpha$ once per tensor; with the 76 tensors of that model and the $\alpha = 0.84$ ms I fitted on this machine, latency alone would be 64 ms against 101 ms of bandwidth time. One AllReduce of all gradients cannot start until the last gradient exists, so none of it can overlap the backward pass. DDP groups gradients into buckets, each a flat buffer with views for its parameters, and AllReduces each bucket once all its parameters' hooks have fired.
+
+The assignment is `compute_bucket_assignment_by_size` in reducer.cpp. It walks the tensors in a given order, keeping one open bucket per (dtype, device) pair, appends each tensor to its bucket, and closes the bucket when its size reaches the current limit; the limit then advances through a list whose last entry repeats. A sparse gradient gets a bucket of its own. Because the check follows the append, a bucket overshoots its limit by up to one tensor: 25 MiB buckets of a model made of 4 MiB matrices hold 7 matrices, 28 MiB.
+
+The default limits come from `_BucketCapacityConfig`: `bucket_cap_mb=None` gives a first bucket of 1 MiB (`kDefaultFirstBucketBytes`, [reducer.hpp](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/csrc/distributed/c10d/reducer.hpp)) and 25 MiB after it (`_DEFAULT_BUCKET_CAP_MB = 25`). Passing `bucket_cap_mb=25` explicitly sets both limits to 25 MiB, so the first AllReduce waits for 25 MiB of gradients instead of 1 MiB, although the docstring describes `None` as "a default size of 25 MiB". In the first iteration the order of gradient production is unknown. Unless `find_unused_parameters=True` without `static_graph`, `_ddp_init_helper` passes a single limit of `sys.maxsize`, making the whole model one bucket for iteration 1; the source comment gives the reason as avoiding an AllReduce order that could mismatch other collectives. During that iteration each hook appends its parameter to `rebuilt_params_`, and before the second forward `rebuild_buckets()` assigns buckets in that recorded order with the limits $[1\text{ MiB}, 25\text{ MiB}]$, after which rank 0 broadcasts its assignment so that every rank launches the same buckets (`sync_bucket_indices`). The buckets are fixed from then on. Setting the environment variable `DDP_SET_LAST_BUCKET_CAP=1` makes the rebuild reverse the order, assign, and reverse the result, so the small limit applies to the last bucket instead of the first.
+
+The table lists the bucket sizes in launch order that the reducer produced for the 12-block model (each block a LayerNorm and two 4 MiB weight matrices with biases). For every configuration, every rank, and every iteration after the first, the layout equaled the one my reimplementation of the rule predicts from the recorded gradient order, and iteration 1 always had a single bucket.
+
+| `bucket_cap_mb` | Buckets | Sizes in launch order (MiB) |
+| --- | --- | --- |
+| None (default) | 5 | 1.00, 28.05, 28.05, 28.05, 12.03 |
+| None, `DDP_SET_LAST_BUCKET_CAP=1` | 5 | 9.02, 28.05, 28.05, 28.05, 4.00 |
+| 0.25 or 1 | 26 | 1.00, then 24 of 4.01, then 0.004 |
+| 5 | 13 | 5.01, 11 of 8.01, 4.01 |
+| 25 | 4 | 25.04, 28.05, 28.05, 16.03 |
+| 100 | 1 | 97.17 |
+
+A cap below the largest tensor makes every large tensor close a bucket by itself, which is why 0.25 and 1 MiB produce the same layout. With `DDP_SET_LAST_BUCKET_CAP=1` the last bucket is 4.00 MiB because the first tensor considered after reversal is a 4 MiB matrix, which alone exceeds the 1 MiB limit.
+
+`mark_variable_ready_dense` copies each gradient into its bucket view as $\text{grad}/N$ in one `at::mul_out`, with `div_factor_` equal to the process-group size (or, under `Join`, the number of ranks still active). When a communication hook is registered the copy is plain and the hook divides. Buckets are launched strictly in index order: `mark_bucket_ready` starts bucket $k$ only after buckets $0$ to $k-1$, so a bucket that is complete early still waits for its predecessors. After the last bucket is launched, a callback queued on the autograd engine runs `finalize_backward`, which waits on each bucket's future in order and copies the reduced values back into the parameters' `.grad` tensors. That copy is a full extra pass over the gradients and a second gradient-sized buffer. `gradient_as_bucket_view=True` makes each `.grad` a view into its bucket, which removes both; the docstring states the saved memory as the total gradient size. Because `finalize_backward` copies bucket $k$ as soon as it finishes, copies overlap later buckets' communication, and only the last bucket's copy remains after the final AllReduce: I measured 19.8 ms between the end of the AllReduce and the return of `backward()` with one 97 MiB bucket, and 0.2 ms with 26 buckets whose last one is 4 KiB. The 2.15.0 option `lazy_bucket_allocation=True` allocates bucket storage as gradients become ready and releases it after backward, so the bucket copy occupies memory only during the backward pass.
+
+## Overlap and the exposed tail
+
+The backward pass produces gradients from the last layer to the first, so with reversed bucket order the first bucket's AllReduce can run while the earlier layers compute. What remains on the critical path is the communication still unfinished when the last gradient is produced.
+
+We model the backward pass as producing $\Psi$ gradient bytes at a uniform rate over a time $C$, divided into $n = \Psi/b$ equal buckets. Each AllReduce takes $\tau = \alpha + b/\beta$ with algorithm bandwidth $\beta$, and AllReduces run one at a time. Bucket $k$ is ready at $kbC/\Psi$, and the last one finishes at
+
+$$
+F = \max_{1\le k\le n}\Big(\frac{kbC}{\Psi} + (n-k+1)\tau\Big) = \max\Big(\frac{bC}{\Psi} + n\tau,\; C + \tau\Big),
+$$
+
+since the expression is linear in $k$. The exposed communication is $E(b) = F - C$:
+
+$$
+E(b) = \max\Big(\frac{bC}{\Psi} + \frac{\Psi\alpha}{b} + \frac{\Psi}{\beta} - C,\;\; \alpha + \frac{b}{\beta}\Big).
+$$
+
+The second term is the last bucket, which is ready only at $C$ and must then be reduced in full; no bucket size makes $E$ smaller than $\alpha + b_{\text{last}}/\beta$. The first term describes a queue that falls behind. Small buckets make it large through $n\alpha$ (latency-bound), and large buckets through $bC/\Psi$, the wait before the first launch. Its minimum is at $b^* = \Psi\sqrt{\alpha/C}$, where it equals $2\sqrt{\alpha C} + \Psi/\beta - C$.
+
+Let $D = C - \Psi/\beta$ be the slack of the backward pass over the pure bandwidth time. When $D > 0$, the two terms are equal at $b = \Psi$ and at $b_c = \Psi\alpha/D$, and the second term dominates between them. The optimum is therefore $b_{\text{opt}} = \min(b_c, b^*)$; when $b_c < b^*$ it is $b_c$, with
+
+$$
+E_{\min} = \alpha + \frac{b_c}{\beta} = \frac{\alpha C}{D}, \qquad n_{\text{opt}} = \frac{\Psi}{b_c} = \frac{D}{\alpha}.
+$$
+
+The optimal number of buckets is the slack divided by the per-message latency, and the exposed time grows without bound as $D \to 0$. When $D \le 0$ the links cannot carry the gradient within the backward pass at any bucket size, $E \ge \Psi/\beta - C$, and the best bucket is $b^*$. For the timed model, $\Psi = 101.9$ MB, the local backward took $C = 126.0$ ms, and a gloo AllReduce sweep on this machine gave $\alpha = 0.84$ ms and $\beta = 1.01$ GB/s, so $\Psi/\beta = 100.6$ ms, $D = 25.4$ ms, $b_c = 3.4$ MB (3.2 MiB, about 30 buckets), $b^* = 8.3$ MB, and the predicted minimum exposure is 4.2 ms.
+
+<DdpOverlap cap="5" caption="Replay of recorded backward passes of the 25.5 M-parameter MLP stack, rank 0 of 4 gloo processes on a 4-vCPU VM; for each bucket size the step whose backward time is the launch's median. The upper lane is one segment per parameter, ending when its gradient was accumulated; the lower lanes are bucket AllReduces from launch to completion (gloo runs up to two concurrently). The shaded span is the time backward() kept waiting after the last gradient." />
+
+The measurement departs from that prediction in a way that the model explains once its inputs are measured under overlap. I recorded every gradient-ready time and every bucket's launch and completion in 3 launches of 12 steps per configuration, with the configurations interleaved in shuffled order within each launch. Values are the mean of the three per-launch medians, with the smallest and largest median in parentheses, in milliseconds.
+
+| `bucket_cap_mb` | First launch | Exposed after last gradient | Step |
+| --- | --- | --- | --- |
+| None (default) | 1.7 | 64.0 (62.5 to 65.2) | 385 (352 to 448) |
+| None, small last bucket | 17.9 | 79.6 (74.8 to 87.0) | 379 (365 to 399) |
+| 0.25 | 1.5 | 69.6 (57.2 to 76.9) | 396 (372 to 438) |
+| 1 | 1.6 | 67.7 (64.7 to 70.6) | 406 (373 to 470) |
+| 5 | 7.0 | 39.0 (31.7 to 52.1) | 363 (339 to 396) |
+| 25 | 34.7 | 72.2 (56.7 to 86.3) | 385 (354 to 444) |
+| 100 | 145.8 | 144.2 (136.9 to 153.9) | 379 (370 to 396) |
+
+Without DDP the same step took 210 ms (206 to 212), of which 126.0 ms was backward; one AllReduce of all 97 MiB with nothing else running took 103.7 ms (96.5 to 117.9). Every DDP configuration was slower than the 314 ms that running the two in sequence would take. The four vCPUs run four ranks' computation and their gloo threads (`ProcessGroupGloo::Options::threads` defaults to 2), so communication takes cycles from computation instead of running beside it. With 5 MiB buckets the gradient production stretched from 126 ms to 218.7 ms and the AllReduces were in flight for 255.8 ms, against about 111 ms for 13 isolated messages. With those in-situ values $D < 0$, and the model's bound $E \ge \Psi/\beta - C$ gives about 37 ms, against the 39.0 ms measured. The same contention explains why the 12 MiB last bucket of the default layout took 54.7 ms from launch to completion, four times its isolated time, because it queues behind earlier buckets that the slowed links have not finished. With one 100 MiB bucket nothing overlaps, the gradient production took 145.7 ms, and the AllReduce took 123.9 ms instead of 103.7 ms, because a rank's AllReduce cannot finish before the slowest rank joins it; the remaining 19.8 ms of exposure is the copy back into `.grad`.
+
+Only the 5 MiB and 100 MiB exposures lie outside the spread of the others; the step times overlap across all configurations, so this machine resolves the layout and the exposed tail and does not resolve a step-time ranking. [Li et al.](https://arxiv.org/abs/2006.15704) (Sec. 5.2) measured the same trade-off on GPUs: for ResNet50 the fastest iterations used buckets between 10 and 25 MB with NCCL and about 5 MB with Gloo, and BERT was fastest at 50 MB with NCCL. Both optima of the model scale with $\Psi$, which agrees with the larger model taking the larger bucket. Which optimum applies depends on the slack: with $D > 0$ it is $b_c = \Psi\alpha/D$, which shrinks as a faster interconnect raises $D$, and with $D \le 0$ it is $b^* = \Psi\sqrt{\alpha/C}$, which does not depend on $\beta$.
+
+## Gradient accumulation and `no_sync`
+
+Accumulating $k$ microbatches before each optimizer step raises the per-replica batch without raising activation memory, and the gradient only needs to be reduced once. DDP reduces it on every backward pass unless told otherwise. The `no_sync()` context sets `require_backward_grad_sync = False`; `prepare_for_backward` is then not called, `expect_autograd_hooks_` stays false, and every `autograd_hook` returns before touching a bucket, so gradients accumulate locally in `.grad`. The next backward outside the context reduces the accumulated sum. `_post_forward` also sets `require_forward_param_sync = False` inside the context, so the following forward skips the buffer broadcast.
+
+I counted the bytes each rank wrote per optimizer step for a 2-block version of the model (17.86 MB of gradients, 2 buckets):
+
+| $k$ | AllReduce every microbatch | `no_sync` for the first $k-1$ |
+| --- | --- | --- |
+| 1 | 2 calls, 26.8 MB | 2 calls, 26.8 MB |
+| 2 | 4 calls, 53.6 MB | 2 calls, 26.8 MB |
+| 4 | 8 calls, 107.2 MB | 2 calls, 26.8 MB |
+| 8 | 16 calls, 214.4 MB | 2 calls, 26.8 MB |
+
+The resulting gradients differed by at most $1.01 \times 10^{-7}$ relative. The $k$-fold reduction in traffic also shrinks the overlap window. The whole gradient is reduced during the last microbatch's backward pass, so the window $C$ in the overlap model is one microbatch's backward, and the token threshold derived in the last section applies to the microbatch size, not to the accumulated batch. Without `no_sync` the window is $k$ times longer but the bytes are $k$ times larger, so the ratio of communication to computation is the same per microbatch either way. For token-averaged losses the divisor is the token count of all $k$ microbatches summed across ranks.
+
+## `find_unused_parameters` and `static_graph`
+
+A bucket is reduced only when every one of its parameters has fired its hook. A parameter that did not take part in the forward pass (a branch not taken, a frozen head, an expert that received no tokens) never fires, its bucket is never launched, and the step does not complete. With `find_unused_parameters=True`, the forward pass ends with `search_unused_parameters`, a traversal of the autograd graph from the outputs' `grad_fn` along `next_edges` that collects every `AccumulateGrad` node reached. Parameters not reached are marked ready at the first hook of the backward pass, and after the last bucket an extra AllReduce of an int32 `local_used_map` tells each rank which parameters some other rank used. The reducer builds its map from `AccumulateGrad` nodes to parameters only when the flag is set, and in that mode buckets are never rebuilt (`should_rebuild_buckets()` requires `static_graph_ || !find_unused_parameters_`), so the bucket order stays the reversed registration order whether or not it matches execution order.
+
+I measured the traversal on a narrowed model (width 64) of 12, 48 and 192 blocks, whose output graphs have 162, 630 and 2,502 autograd nodes. The median forward time rose from 1.08 to 1.15 ms, from 4.19 to 4.29 ms, and from 17.35 to 17.55 ms; the increase stayed at or below 0.2 ms, about 80 ns per node at the largest depth. The extra bytes per step were exactly 6 bytes per parameter tensor (the 4-byte map entry times the ring's 1.5) plus a constant 1,736 bytes. The direct costs are small; the larger cost is the loss of the order-based rebuild, and a warning (`TORCH_WARN_ONCE` in `Reducer`) fires when the flag is set but no parameter was unused.
+
+`static_graph=True` declares that the set of used parameters and the graph are the same in every iteration. DDP then records the used parameters in the first iteration, skips the search afterwards, and supports cases that otherwise fail; the docstring lists reentrant backward passes, activation checkpointing applied more than once, and checkpointing in a model with unused parameters. `Reducer::set_static_graph` checks that no iteration has run yet.
+
+## Communication hooks and compression
+
+`register_comm_hook(state, hook)` replaces the bucket's AllReduce with any function that takes a `GradBucket` and returns a `Future` of the reduced flat tensor; the reducer waits on that future in `finalize_backward`. The shipped hooks ([default_hooks.py](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/algorithms/ddp_comm_hooks/default_hooks.py)) are `allreduce_hook`, which divides by the world size and then AllReduces, and `fp16_compress_hook` and `bf16_compress_hook`, which cast the bucket to 16 bits, divide, AllReduce, and copy the result back into the float32 bucket. They halve the bytes and add rounding to 8 (bf16) or 11 (fp16) significant bits before the sum.
+
+PowerSGD ([Vogels et al. 2019](https://arxiv.org/abs/1905.13727), Algorithm 1) compresses each $n \times m$ gradient matrix $M$ to rank $r$ with one step of subspace iteration: $P = MQ$, AllReduce $P$, orthogonalize it, $Q = M^\top P$, AllReduce $Q$, and use $PQ^\top$. Both messages are sums of per-rank terms, which is why PowerSGD can use AllReduce where Top-K and sign compression need an AllGather. Each matrix sends $r(n+m)$ values instead of $nm$. The residual $M - PQ^\top$ is kept per rank and added to the next step's gradient (error feedback), and $Q$ is reused as the next iteration's starting point (warm start). In [powerSGD_hook.py](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/algorithms/ddp_comm_hooks/powerSGD_hook.py), `PowerSGDState` defaults to `matrix_approximation_rank=1`, `start_powerSGD_iter=1_000` (plain AllReduce before that), `min_compression_rate=2`, `use_error_feedback=True` and `warm_start=True`. A matrix is compressed only if ${(n+m)\,r \cdot 2 < nm}$, and 1-D tensors are sent uncompressed, so each bucket costs three AllReduces, one each for the uncompressed tensors, the $P$s and the $Q$s. Vogels et al. report more than 120× compression and end-to-end time reductions of 24% for ResNet-18 and 55% for an LSTM, on 16 GPUs over 10 Gbit/s Ethernet.
+
+I trained a 2-layer causal transformer (0.47 M parameters, byte vocabulary, context 64) on this site's notes for 400 Adam steps on 4 ranks with 1,024 tokens per rank, 3 seeds per hook, PowerSGD starting at step 20:
+
+| Hook | Bytes per rank per step | Final train loss | Held-out loss |
+| --- | --- | --- | --- |
+| AllReduce (fp32) | 2,826,432 | 2.3838 (2.3404 to 2.4067) | 2.3568 (2.3213 to 2.3816) |
+| fp16 | 1,414,080 | 2.3838 (2.3403 to 2.4069) | 2.3567 (2.3207 to 2.3816) |
+| bf16 | 1,414,080 | 2.3838 (2.3402 to 2.4068) | 2.3566 (2.3209 to 2.3812) |
+| PowerSGD rank 4 | 149,568 (5.3%) | 2.6000 (2.5791 to 2.6262) | 2.5597 (2.5372 to 2.5822) |
+| PowerSGD rank 1 | 58,560 (2.1%) | 2.7948 (2.7758 to 2.8179) | 2.7562 (2.7500 to 2.7661) |
+| PowerSGD rank 1, no error feedback | 58,560 (2.1%) | 2.9520 (2.9340 to 2.9682) | 2.9091 (2.9000 to 2.9167) |
+
+The mean losses of the 16-bit hooks are within 0.0002 of full precision's. PowerSGD at rank 4 cost 0.20 nats of held-out loss after 400 steps, rank 1 cost 0.40, and switching off error feedback added another 0.15. Vogels et al. tuned PowerSGD with SGD and momentum; with Adam, a rank-$r$ gradient is also rescaled per coordinate by second-moment estimates of compressed gradients, and this short run does not show whether the gap closes with more steps. Compression changes the step time only when communication is exposed. With $D > 0$ and buckets at $b_c$, the exposed time is $\alpha C/D$, and lowering the bytes by a factor $\gamma$ raises the slack to $C - \Psi/(\gamma\beta)$.
+
+PowerSGD's hook hung with gloo whenever the model had two buckets. The hook chains its $P$ and $Q$ AllReduces inside `Future.then` callbacks and calls `.wait()` on each inside the callback; the callbacks run on gloo's worker threads, of which there are two by default, so two buckets in flight can occupy both threads with waits whose collectives need a thread to make progress. A run with default buckets finished 20 steps of plain AllReduce and timed out once PowerSGD started at step 20. I used one bucket (`bucket_cap_mb=64`) for every compression run.
+
+## Large batches and the critical batch size
+
+Data parallelism shortens training only to the extent that a larger batch reduces the number of steps. For SGD, Goyal et al. state the linear scaling rule: when the minibatch size is multiplied by $k$, multiply the learning rate by $k$ (Sec. 2.1), with $\eta = 0.1 \cdot kn/256$ for ResNet-50, plus a gradual warmup from 0.1 to 3.2 over the first 5 epochs for $kn = 8192$ (Sec. 2.2 and 5.2). With 8,192 images on 256 GPUs they reached 23.74% ± 0.09 top-1 error against 23.60% ± 0.12 for the 256-image baseline (Table 1), and 16k images gave 24.79% ± 0.27 (Sec. 5.3). The rule follows from requiring that $k$ small steps and one large step move the weights equally when the gradient changes little over $k$ steps, which fails early in training and when the batch outgrows the noise in the gradient.
+
+[McCandlish et al. 2018](https://arxiv.org/abs/1812.06162) quantify that noise. For per-example gradient covariance $\Sigma$, true gradient $G$ and Hessian $H$, the optimal step on a batch of size $B$ improves the loss by $\Delta L_{\max}/(1 + \mathcal{B}_{\text{noise}}/B)$ with $\mathcal{B}_{\text{noise}} = \operatorname{tr}(H\Sigma)/G^\top H G$ (Eq. 2.6 to 2.8); batches well below $\mathcal{B}_{\text{noise}}$ make progress proportional to $B$, and batches well above it make the same progress per step as an infinite batch. Training to a fixed loss then trades steps $S$ against examples $E$ along $(S/S_{\min} - 1)(E/E_{\min} - 1) = 1$ (Eq. 2.11), and the critical batch size $B_{\text{crit}} = E_{\min}/S_{\min}$ (Eq. 2.12) is where both are twice their minimum. Ignoring curvature gives the simple noise scale $\mathcal{B}_{\text{simple}} = \operatorname{tr}(\Sigma)/|G|^2$ (Eq. 2.9), which can be estimated from gradient norms at two batch sizes (App. A.1):
+
+$$
+|G|^2 \approx \frac{B_{\text{big}}|G_{B_{\text{big}}}|^2 - B_{\text{small}}|G_{B_{\text{small}}}|^2}{B_{\text{big}} - B_{\text{small}}},\qquad
+\operatorname{tr}(\Sigma) \approx \frac{|G_{B_{\text{small}}}|^2 - |G_{B_{\text{big}}}|^2}{1/B_{\text{small}} - 1/B_{\text{big}}} .
+$$
+
+DDP has both batch sizes in every step without extra computation, since a communication hook sees the local gradient ($B_{\text{small}} = b$) before the AllReduce and the averaged one ($B_{\text{big}} = Nb$) after it, and McCandlish et al. describe this use of data-parallel replicas. In the uncompressed runs above, with $b = 1{,}024$ tokens and $Nb = 4{,}096$, averaging each norm over windows of 50 steps before taking the ratio gave $\mathcal{B}_{\text{simple}} \approx 565$ tokens (497 to 603 over seeds) in the first 50 steps and between 2,100 and 5,100 tokens in every later window, so the 4,096-token global batch sat near the noise scale for most of the run. McCandlish et al. note that the noise scale grows as the loss falls, which these 400 steps show only between the first window and the rest.
+
+For language models two recent measurements disagree with the noise scale as a proxy. [Zhang et al. 2024](https://arxiv.org/abs/2410.21676) define the critical batch size as the batch with 20% overhead over linear scaling, train models from 85 M to 1.2 B parameters on C4 with context 512, and find that it "scales primarily with data size rather than model size", with $B^* = 22.91\,D^{0.47}$ ($D$ in billions of tokens) and, for Chinchilla-optimal runs, $\log_2 B^*$ ($B^*$ in sequences) rising from 9.54 at 85 M parameters to 11.31 at 1.2 B, which is about 1.30 M tokens. [Merrill et al. 2025](https://arxiv.org/abs/2505.23971) measure it directly by branching OLMo 1B and 7B checkpoints: it "starts near 0, grows rapidly but diminishingly, and plateaus around 4096" documents of 4,096 tokens (16.8 M tokens), "the gradient noise scale underestimates the CBS by several orders of magnitude", and a batch-size warmup schedule reached a pretraining loss of 2.5891 against 2.6057 for the small-batch control with 43% fewer gradient steps.
+
+## Where data parallelism stops scaling
+
+**Memory.** Every replica holds the full training state, $16\Psi$ bytes for mixed-precision Adam ([ZeRO](https://arxiv.org/abs/1910.02054), Sec. 3.1), plus a gradient-sized bucket copy unless `gradient_as_bucket_view=True`. On an 80 GB H100 that caps pure data parallelism at $\Psi \approx 5 \times 10^9$ parameters before any activation is stored; [[ml/training-systems/distributed/memory-of-a-training-step|Memory in a Training Step]] accounts for the rest of the step, and [[ml/training-systems/distributed/zero-and-fsdp|ZeRO and FSDP]] shard the $16\Psi$ ([[ml/training-systems/parallelism#zero-and-fsdp|ZeRO table]]).
+
+**Batch size.** The global batch is $N b$, so the largest useful $N$ is $B_{\text{crit}}/b$. Beyond it each added replica raises the number of examples needed to reach a given loss faster than it lowers the number of steps.
+
+**Kernel efficiency.** A linear layer with a $d \times d$ weight applied to $T$ tokens does $2Td^2$ FLOPs and, for $T \ll d$, reads about $2d^2$ bytes of bf16 weights, an arithmetic intensity of about $T$ FLOP per byte. The H100 SXM's dense BF16 peak of 989.5 TFLOPS (the product page lists 1,979 with sparsity) over its 3.35 TB/s of HBM gives a ridge point of about 295, so a replica's microbatch needs a few hundred tokens before its matrix multiplies are compute-bound ([NVIDIA H100](https://www.nvidia.com/en-us/data-center/h100/)).
+
+**Communication against computation.** The forward pass costs $2\Psi T$ FLOPs for $T$ tokens and the backward $4\Psi T$, two multiply-adds per weight per token for the input gradient and the weight gradient. A ring AllReduce sends $\frac{2(N-1)}{N} g\Psi$ bytes per GPU for $g$-byte gradients at per-GPU bandwidth $\beta$. The gradient can be hidden in the backward pass of a GPU running at a fraction $u$ of peak $F$ only if
+
+$$
+\frac{2(N-1)}{N}\cdot\frac{g\Psi}{\beta} \le \frac{4\Psi T}{uF}
+\quad\Longleftrightarrow\quad
+T \ge \frac{N-1}{N}\cdot\frac{g\,uF}{2\beta}.
+$$
+
+The model size cancels: the threshold is a number of tokens per GPU per synchronized backward pass, set by hardware alone. A DGX H100 has eight GPUs, eight single-port ConnectX-7 adapters at up to 400 Gb/s InfiniBand (one per GPU), and 900 GB/s of NVLink per GPU, which is 450 GB/s per direction ([DGX H100 User Guide](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html)). With bf16 gradients ($g = 2$), an assumed $u = 0.4$, $F = 989.5$ TFLOPS and $\beta = 50$ GB/s across nodes, large $N$ needs $T \ge 7{,}916$ tokens per GPU, two 4,096-token sequences; fp32 gradients double it to 15,832, and within one NVLink domain ($\beta = 450$ GB/s) it falls to 880. With `no_sync`, $T$ is the last microbatch's tokens. Dividing a critical batch by this threshold bounds the number of GPUs that pure data parallelism over InfiniBand can use with full overlap: about 164 for Zhang et al.'s 1.30 M tokens at 1.2 B parameters, and about 2,120 for Merrill et al.'s 16.8 M-token plateau. Beyond that, the remaining factors of parallelism must split the model rather than the batch, which is the subject of [[ml/training-systems/distributed/tensor-and-sequence-parallelism|Tensor and Sequence Parallelism]], [[ml/training-systems/distributed/pipeline-schedules|Pipeline Schedules]] and [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]].
+
+> [!note]- How this was measured
+> - **Environment.** A 4-vCPU Intel Xeon VM at 2.10 GHz with no GPU and 15 GB of RAM, shared with other jobs (1-minute load average 3.5 to 5.8 during the timed runs); Python 3.13.18, PyTorch 2.15.0 (CPU, gloo over loopback TCP). Every script runs 4 ranks with `python3 -m torch.distributed.run --nproc_per_node 4` and `OMP_NUM_THREADS=1`. The PyTorch source quoted above is the v2.15.0 tag; the installed `distributed.py` is identical to it.
+> - **Models.** [`ddp_common.py`](data-parallelism/ddp_common.py) defines the timed model: 12 pre-LayerNorm MLP blocks of width 512 and hidden size 2,048 plus a 512 × 512 head, 25,472,512 parameters in 76 tensors (97.17 MiB), 128 tokens per rank. The compression runs use a 2-layer, 4-head transformer of width 128 (470,784 parameters) on the 4.63 MB of Markdown under `notes/content` at commit `dc2da9f`, Adam at $10^{-3}$, 16 sequences of 64 bytes per rank, 400 steps, held-out loss on the last 5% of the corpus.
+> - **Timing.** [`bucket_timing.py`](data-parallelism/bucket_timing.py) wraps one module in one DDP instance per configuration, each with a comm hook that performs the default arithmetic (divide, `all_reduce(async_op=True)`) and records the launch time and, in a `then` callback, the completion time; `register_post_accumulate_grad_hook` records each gradient's ready time. Each launch runs the first iteration, 2 warm-up rounds and 12 recorded rounds, with the order of the 9 configurations (no DDP, communication only, and the 7 bucket settings) shuffled each round. Every launch ran under `flock /tmp/dt-bench.lock`; seeds 1 to 3. Reported numbers are the mean of the 3 per-launch medians of rank 0, with the smallest and largest median. Exposed time is the return of `loss.backward()` minus the last gradient-ready time. [`allreduce_sweep.py`](data-parallelism/allreduce_sweep.py) times AllReduces from 4 KiB to 64 MiB (15 per size, latest finish minus earliest start across ranks), and $\alpha$ and $\beta$ are a least-squares fit over 64 KiB to 64 MiB. [`find_unused_cost.py`](data-parallelism/find_unused_cost.py) alternates two DDP instances of one module, 30 measured forwards each.
+> - **Counts and checks.** Bytes are the increase of `wchar` in `/proc/self/io`, gloo's sends being the only writes during a step. [`equivalence.py`](data-parallelism/equivalence.py) computes the single-process reference on every rank from the gathered batch and reports relative L2 errors; [`accum_bytes.py`](data-parallelism/accum_bytes.py) counts AllReduce calls with a counting hook; [`compress_train.py`](data-parallelism/compress_train.py) logs loss, bytes and the squared norms of the local and averaged gradient each step. [`summarize.py`](data-parallelism/summarize.py) checks every recorded bucket layout against an independent implementation of the assignment rule and writes [`results-timing.json`](data-parallelism/results-timing.json) and the figure's data; [`summarize_compress.py`](data-parallelism/summarize_compress.py) writes [`results-compress.json`](data-parallelism/results-compress.json); [`results.json`](data-parallelism/results.json) collects the headline numbers.
+> - **Commands.** From `notes/`: `sh content/ml/training-systems/distributed/data-parallelism/run_all.sh`, which runs `run_counts.sh` (untimed), `run_timing.sh` (each launch under the lock, about 6 minutes) and the summaries. Raw outputs are in `data-parallelism/runs/`.
+> - **Figure.** The replay is rank 0 of seed 1. Its tests reimplement the bucket assignment rule and check every bucket's membership and size against it, check that each bucket launches after its last gradient and in index order, that no two drawn AllReduces overlap in a row, and that the figure's summary numbers equal `results-timing.json`.
+> - **Not measured.** GPUs, NCCL, InfiniBand or NVLink, mixed precision, `SyncBatchNorm` itself (CPU tensors are rejected), and PowerSGD's speed. All GPU numbers above come from the cited sources, and $u = 0.4$ is an assumption.

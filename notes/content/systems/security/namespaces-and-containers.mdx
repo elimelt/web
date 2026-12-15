@@ -1,0 +1,136 @@
+---
+title: "Systems Security, Part 3: Namespaces and Containers"
+category: Systems
+tags:
+  - security
+  - linux
+  - namespaces
+  - containers
+  - user namespaces
+  - capabilities
+date: 2026-12-15
+status: evergreen
+description: "Linux namespaces as a mechanism for giving processes separate instances of global resources: the eight types and what each isolates, user namespaces as owners of the others and of capabilities, the cap_capable walk up the namespace tree, ID mappings and their effect on file access, the attack surface unprivileged user namespaces expose, measured unshare cost per type on Linux 6.18, and what a shared kernel leaves outside a container's boundary."
+authors:
+  - elimelt
+sources:
+  - title: "namespaces(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/namespaces.7.html
+    type: documentation
+  - title: "user_namespaces(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/user_namespaces.7.html
+    type: documentation
+  - title: "Linux kernel source, security/commoncap.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/security/commoncap.c
+    type: source
+  - title: "Linux kernel source, kernel/user_namespace.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/user_namespace.c
+    type: source
+  - title: "Kerrisk (2013), Namespaces in operation, part 1: namespaces overview, LWN.net"
+    url: https://lwn.net/Articles/531114/
+    type: article
+  - title: "Pike et al. (1992), The Use of Name Spaces in Plan 9, Operating Systems Review"
+    url: https://9p.io/sys/doc/names.html
+    type: paper
+  - title: "Crusaders of Rust (2022), CVE-2022-0185: Winning a $31337 Bounty after Pwning Ubuntu and Escaping Google's KCTF Containers"
+    url: https://www.willsroot.io/2022/01/cve-2022-0185.html
+    type: article
+  - title: "Ubuntu (2023), Restricted unprivileged user namespaces are coming to Ubuntu 23.10"
+    url: https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
+    type: article
+  - title: "NVD, CVE-2019-5736 (runc /proc/self/exe overwrite)"
+    url: https://nvd.nist.gov/vuln/detail/CVE-2019-5736
+    type: documentation
+  - title: "Young et al. (2019), The True Cost of Containing: A gVisor Case Study, HotCloud"
+    url: https://www.usenix.org/conference/hotcloud19/presentation/young
+    type: paper
+---
+
+A Linux namespace wraps a global system resource in an abstraction so that the processes inside the namespace see their own isolated instance of it. Each process belongs to exactly one namespace of each type, children inherit their parent's namespaces, and `clone`, `unshare` and `setns` create or switch them. The kernel object behind each namespace (a mount tree, a network stack, a table of process IDs) exists once per instance, and a process can name only what is in the instances it belongs to.
+
+The idea comes from Plan 9, where each process had a private file name space assembled by mounting services into it. Linux added mount namespaces in 2.4.19 (2002) and the other types over the next eighteen years. A container is a set of processes sharing a fresh instance of most of them, with cgroups limiting their resource use, a reduced capability set, a seccomp filter and usually an LSM profile. Namespaces provide only the first of these: they change what names refer to and, through user namespaces, what capabilities mean, but every check in [[systems/security/identity-and-capabilities|part 2]] still runs, and every process still executes in the same kernel.
+
+## The eight types
+
+| Type | Flag | Since | Isolates |
+| --- | --- | --- | --- |
+| Mount | `CLONE_NEWNS` | 2.4.19 | the mount tree, and with it every path name |
+| UTS | `CLONE_NEWUTS` | 2.6.19 | host name and NIS domain name |
+| IPC | `CLONE_NEWIPC` | 2.6.19 | System V IPC objects and POSIX message queues |
+| PID | `CLONE_NEWPID` | 2.6.24 | process IDs; the first process becomes PID 1 of the new namespace |
+| Network | `CLONE_NEWNET` | 2.6.29 | interfaces, routes, firewall rules, sockets bound to ports, `/proc/net` |
+| User | `CLONE_NEWUSER` | 3.8 | user and group IDs, capabilities, and ownership of the other namespaces |
+| Cgroup | `CLONE_NEWCGROUP` | 4.6 | the root of the visible cgroup hierarchy |
+| Time | `CLONE_NEWTIME` | 5.6 | offsets for `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` |
+
+PID namespaces nest: a process has a PID in its own namespace and in each ancestor, so the host sees every container process and the container sees none of the host's. A network namespace starts with only a loopback interface; a container is connected by moving one end of a virtual Ethernet pair into it. Mount namespaces copy the parent's mount tree at creation, and mount propagation (shared, slave and private mounts) decides whether later mounts on one side appear on the other.
+
+## User namespaces own capabilities
+
+Creating most namespace types requires `CAP_SYS_ADMIN`, because a process that controls the mount table or the host name of a namespace can confuse privileged programs running in it. The user namespace is the exception, and since Linux 3.8 an unprivileged process may create one. Inside it, the creating process has every capability. Those capabilities count only for operations on objects that belong to the new user namespace or to namespaces it owns.
+
+Every non-user namespace records the user namespace that was current when it was created, its owning user namespace. A capability check on such an object is a check in the owning user namespace. `ns_capable(ns, cap)` and `capable(cap)` (which is `ns_capable(&init_user_ns, cap)`) reach `cap_capable` in `security/commoncap.c`, which in Linux 6.18 walks the user namespace tree:
+
+1. Start at the target namespace.
+2. If it is the caller's own user namespace, the answer is whether `cap` is in the caller's effective set.
+3. If its nesting level is at or above the caller's level (it is an ancestor or in another branch), stop: `EPERM`.
+4. If the caller's namespace is its parent and the caller's effective user ID owns it, grant: the creator of a user namespace has every capability inside it, whatever its own capability sets say.
+5. Otherwise move to the parent and repeat.
+
+The walk makes privilege relative. Root in the initial namespace has capabilities everywhere, since every namespace descends from the initial one. Root in a container's user namespace has capabilities over the container's network stack and mounts and none over the host's, because the walk from a host object never reaches the container's namespace. A process with uid 1000 and no capabilities in the initial namespace has every capability over namespaces it created, through the ownership rule, and over their descendants.
+
+The figure runs this walk for a tree recorded on Linux 6.18: U1 created by uid 1000, U2 created inside U1 by U1's root, and W created by root with a 65,536-ID mapping. The operation is either `setns` into one of the user namespaces, which `userns_install` permits only to a caller with `CAP_SYS_ADMIN` in the target namespace (and refuses with `EINVAL` for the caller's own namespace), or a read of a mode-0600 file through `CAP_DAC_OVERRIDE`.
+
+<NsCapable preset="owner" caption="The cap_capable walk from security/commoncap.c over a user namespace tree. Each step shows the rule applied; the result is compared with what setns or open returned on Linux 6.18 for the same caller and target." />
+
+The recorded results include cases where the ownership rule and the level rule decide the answer:
+
+- uid 1000 in the initial namespace joins U2, two levels below it. The walk moves from U2 to U1, finds that the caller's namespace is U1's parent and that the caller owns U1, and grants. The same caller is refused for W (`EPERM`), which root created.
+- Root in the initial namespace with `CAP_SYS_ADMIN` removed from its effective set is refused for U1 and U2 but joins W, because the owner of W is kuid 0, and the ownership rule does not consult the effective set.
+- Root inside W, holding every capability there, is refused for U1 and U2 by the level rule: they are not descendants of W.
+
+<NsCapable preset="nocap" caption="Root in the initial namespace without CAP_SYS_ADMIN: refused for U1 and U2, admitted to W by the ownership rule." />
+
+## ID mappings and file access
+
+A user namespace's `uid_map` and `gid_map` translate IDs inside it to kernel IDs (kuids) in the initial namespace. A line `0 100000 65536` maps IDs 0 to 65535 inside to kuids 100000 to 165535. The map can be written once. An unprivileged creator may map only its own ID (one line, `0 1000 1` for uid 1000), and only after writing `deny` to `setgroups`, since otherwise a process could drop a supplementary group that a negative ACL entry relies on and gain access the group was meant to deny. Wider maps require `CAP_SETUID` in the parent namespace, which is why rootless container tools use the set-user-ID helpers `newuidmap` and `newgidmap` with ranges listed in `/etc/subuid`.
+
+Inodes store kuids, so a capability in a user namespace applies to a file only if the file's owner and group are mapped into that namespace (`privileged_wrt_inode_uidgid`). Root in W reads a mode-0600 file owned by kuid 100005, which appears inside W as uid 5, and is refused with `EACCES` for a file owned by kuid 2000, which W does not map. Unmapped IDs appear inside as the overflow ID 65534 (`nobody`).
+
+<NsCapable preset="mapped" caption="Root in W reading a 0600 file: CAP_DAC_OVERRIDE applies only when the file's owner is mapped into W." />
+
+## Attack surface
+
+Unprivileged user namespaces turn the capability checks guarding much of the kernel into checks that any user can pass in a namespace of their own. Code that was written on the assumption that only root reaches it (filesystem mount parsing, network configuration through netlink, nftables) becomes reachable by every local user. CVE-2022-0185, an integer underflow in `legacy_parse_param` in the filesystem context API, required `CAP_SYS_ADMIN`, which an unprivileged user obtained by creating a user namespace; it was used to escape Google's kCTF Kubernetes containers. Several nftables bugs have followed the same pattern.
+
+Distributions responded differently. Debian carried a patch adding the `kernel.unprivileged_userns_clone` sysctl for years. The upstream sysctl `user.max_user_namespaces` limits the number per user and can be set to 0. Ubuntu 23.10 and later restrict unprivileged user namespace creation through AppArmor (`kernel.apparmor_restrict_unprivileged_userns`), allowing it only to programs with a profile that grants it. Container runtimes typically block `unshare` and `clone` with `CLONE_NEWUSER` in their seccomp profiles, which [[systems/security/seccomp|part 4]] examines for Docker's.
+
+## Measured cost
+
+Creating a namespace allocates and initializes its kernel object, and the costs differ by two orders of magnitude between types. Each sample is one `unshare` call in a freshly forked child on CPU 1, so every call creates a new instance; 3 runs of 300 calls each on Linux 6.18.
+
+| Namespace | Median per run (µs) | Notes |
+| --- | --- | --- |
+| none (`unshare(0)`) | 0.7 | baseline |
+| UTS | 3.1 | copies two strings |
+| cgroup | 3.1 | records the current cgroup as root |
+| time | 3.8 | allocates offsets and a vvar page |
+| PID | 4.0 | the namespace takes effect for the next child |
+| user | 7.1 to 7.6 | new credentials and a namespace object |
+| IPC | 15.4 to 15.9 | new IPC tables and an internal mqueue mount |
+| mount | 27.0 to 29.7 | copies the whole mount tree; 99th percentile 227 µs |
+| network | 163 to 208 | initializes every per-namespace network subsystem; 99th percentile 635 µs |
+| all seven of a container | 248 to 273 | 99th percentile 2,294 µs |
+
+The network namespace accounts for most of a container's creation cost, because each registered `pernet_operations` (loopback, routing tables, netfilter, sysctl tables and others) initializes per-namespace state. Destroying a network namespace is deferred to a workqueue and is not included in these numbers. A mount namespace costs in proportion to the number of mounts copied, which on a host with many container mounts is much larger than on the test VM.
+
+## What a container boundary does not cover
+
+Namespaces isolate names. They do not isolate the kernel code that resolves those names. Every system call from a container runs in the same kernel as the host, with access to the same allocators and data structures, so a memory-safety bug in any reachable syscall can break isolation. The surface reachable from a default Docker container is the set of syscalls its seccomp profile allows: the profile's filter returns `ALLOW` for 301 of the 470 x86-64 syscall numbers (called with zero arguments), with whatever arguments those calls accept.
+
+The other gaps are in the parts of the system that are not namespaced: the kernel keyring (partly), `/proc/kcore` and other proc files that runtimes mask by bind-mounting over them, kernel modules, the system clock (`CLOCK_REALTIME` has no namespace), and hardware shared through caches, which [[systems/security/speculative-execution|part 7]] covers. Runtimes have also failed at the boundary itself: CVE-2019-5736 let a process in a container overwrite the host's `runc` binary through `/proc/self/exe` while `runc` was executing inside the container's namespaces.
+
+Projects that run untrusted workloads have moved the boundary. gVisor reimplements the Linux syscall interface in a user-space kernel written in Go, so the host kernel sees a small, fixed set of system calls; Young et al. measured the cost of that design on syscall-heavy workloads. Kata Containers and Firecracker run each workload in a lightweight virtual machine, so the boundary is the hypervisor and the processor's virtualization extensions, and the guest kernel's bugs affect only the guest.
+
+> [!note]- How the namespace measurements were recorded
+> `nscap.c` in `namespaces-and-containers-experiments/` builds the user namespace tree with `unshare(CLONE_NEWUSER)` in child processes, writes the maps (with `PR_SET_DUMPABLE` set so the parent may write `setgroups` and `uid_map` after the child changed credentials), and has root open `/proc/PID/ns/user` for each namespace before forking the subjects, so that only `setns`'s own capability check is measured and not the ptrace access check on the proc file. Each subject sets its credentials, enters its own namespace, and calls `setns` on each descriptor; the file subjects `open` two mode-0600 files owned by kuid 2000 and kuid 100005. Results are in `nscap.jsonl`. `nscost.c` forks a child per sample, pins it to CPU 1, and times `unshare` with `CLOCK_MONOTONIC`; `nscost.jsonl` has every sample. Kernel: Linux 6.18.44, 4 vCPU, run as root.

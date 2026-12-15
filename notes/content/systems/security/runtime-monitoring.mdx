@@ -1,0 +1,113 @@
+---
+title: "Systems Security, Part 8: Runtime Monitoring and its Blind Spots"
+category: Systems
+tags:
+  - security
+  - monitoring
+  - ebpf
+  - tracing
+  - virtualization
+  - linux
+date: 2026-12-15
+status: evergreen
+description: "Where a Linux runtime monitor can observe a system (audit, ptrace, tracepoints, kprobes and fentry, LSM hooks, the hypervisor) and what each placement misses, with a BPF sensor on the openat tracepoint measured logging the wrong file in 41% to 45% of 100,000 calls under a one-byte race, and logging no path at all for every call whose path page was not resident."
+authors:
+  - elimelt
+sources:
+  - title: "Garfinkel (2003), Traps and Pitfalls: Practical Problems in System Call Interposition Based Security Tools, NDSS"
+    url: https://crypto.stanford.edu/cs155old/cs155-spring16/papers/traps.pdf
+    type: paper
+  - title: "Watson (2007), Exploiting Concurrency Vulnerabilities in System Call Wrappers, USENIX WOOT"
+    url: https://www.cl.cam.ac.uk/teaching/0809/Security/concurrency.pdf
+    type: paper
+  - title: "Guo and Zeng (2021), Phantom Attack: Evading System Call Monitoring, DEF CON 29"
+    url: https://infocondb.org/con/def-con/def-con-29/phantom-attack-evading-system-call-monitoring
+    type: talk
+  - title: "Guo and Zeng (2022), Trace me if you can: Bypassing Linux Syscall Tracing, DEF CON 30"
+    url: https://infocondb.org/con/def-con/def-con-30/trace-me-if-you-can-bypassing-linux-syscall-tracing
+    type: talk
+  - title: "Garfinkel and Rosenblum (2003), A Virtual Machine Introspection Based Architecture for Intrusion Detection, NDSS"
+    url: https://www.ndss-symposium.org/ndss2003/virtual-machine-introspection-based-architecture-intrusion-detection/
+    type: paper
+  - title: "Jain, Baig and Porter (2014), SoK: Introspections on Trust and the Semantic Gap, IEEE Symposium on Security and Privacy"
+    url: https://www.cs.unc.edu/~porter/pubs/sok14.pdf
+    type: paper
+  - title: "Linux kernel source, fs/namei.c and fs/open.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/fs/namei.c
+    type: source
+  - title: "Linux kernel source, mm/maccess.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/mm/maccess.c
+    type: source
+  - title: "Linux kernel documentation, BPF ring buffer"
+    url: https://docs.kernel.org/bpf/ringbuf.html
+    type: documentation
+  - title: "seccomp_unotify(2), Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/seccomp_unotify.2.html
+    type: documentation
+---
+
+A runtime monitor records security-relevant events on a running system (process executions, file opens, network connections, privilege changes) so that a detector, a human or a policy can act on them. Unlike the mechanisms of parts 2 to 5, a monitor usually does not decide whether an operation proceeds; it reports what happened. Its value depends on whether the report is true: whether the object it names is the one the kernel acted on, and whether every event it should have recorded reached it.
+
+Both properties depend on where the monitor observes. A system call passes through several layers between the user's arguments and the object the kernel acts on, and each layer offers a different place to attach. A monitor at system call entry sees the arguments as the process passed them, before the kernel has resolved anything; a monitor at a security hook sees the object the kernel resolved, but only for operations that reach that hook.
+
+## Observation points
+
+| Point | Mechanism | Sees | Misses |
+| --- | --- | --- | --- |
+| system call entry | `sys_enter` tracepoints, `ptrace`, seccomp user notification | the raw arguments, including pointers into user memory | what the pointers will refer to when the kernel reads them |
+| kernel functions | kprobes, fentry/fexit BPF programs | the kernel's own copies of arguments and its internal objects | stability: internal functions change across kernel versions |
+| security hooks | LSM hooks, BPF LSM programs | the resolved object (`struct file`, `struct linux_binprm`) at the point of decision | operations that have no hook |
+| audit | the kernel's audit subsystem | names recorded from the kernel's own copies, with results | events that its rules do not select, and anything its fixed record formats cannot express |
+| hypervisor | virtual machine introspection | the guest's memory and registers, from outside the guest | the meaning of those bytes, which it must reconstruct |
+
+Tracepoints at system call entry are the most common choice for BPF-based sensors because they are a stable interface: one program covers every system call, on every kernel since 4.7, with the arguments in a fixed layout.
+
+## Reading arguments twice
+
+A pointer argument such as the path of `openat` refers to user memory, which other threads of the process can write at any time. A monitor at system call entry reads the string from user memory; the kernel later reads it again in `getname()` (`fs/namei.c`), copies it into kernel memory, and resolves the path from that copy. If another thread changes the string between the two reads, the monitor records one path and the kernel opens another. Garfinkel described the race for system call interposition tools in 2003, Watson demonstrated it against several system call wrapper frameworks in 2007, and Guo and Zeng showed in 2021 that an unprivileged process could evade the Falco and Tracee sensors, then described in 2022 time-of-check-to-time-of-use bypasses of Linux system call tracing that worked reliably against Falco.
+
+I measured the race with a minimal sensor: a BPF program on `sys_enter_openat` that copies the path with `bpf_probe_read_user_str` into a ring buffer, and one on `sys_exit_openat` that records the result. A test program opens `/tmp/tt/a` 100,000 times on one CPU while a second thread, on another CPU, alternately writes `a` and `b` to byte 8 of the path, and compares what the sensor logged with the file that `openat` returned, read back from `/proc/self/fd`.
+
+| Condition | Logged path matches opened file | Logged one, opened the other | Logged nothing |
+| --- | --- | --- | --- |
+| no writer (5 runs) | 100,000 of 100,000 | 0 | 0 |
+| one-byte writer (5 runs) | 55,018 to 59,068 | 40,932 to 44,982 | 0 |
+| path page not resident (5 runs) | 0 | 0 | 100,000 |
+
+With a writer, 41% to 45% of opens were logged under the wrong name, split almost evenly between the two directions (logged `a` and opened `b` 20,327 to 22,230 times per run; the reverse 20,605 to 22,752). The writer in this experiment does not try to hit the window; it flips the byte as fast as it can. An attacker who wants the monitor to see a harmless name and the kernel to open a sensitive one can arrange the order and lengthen the window, for example by placing the path where the kernel's read must wait.
+
+The third row shows a different failure. A BPF program attached to a tracepoint runs with page faults disabled, so `bpf_probe_read_user_str` uses a non-faulting copy (`copy_from_user_nofault`, `mm/maccess.c`) and returns `-EFAULT` when the page is not present. The test put the path in a page of a shared file mapping and released the page with `madvise(MADV_DONTNEED)` before each call. The kernel's `getname()` may sleep, so it takes the fault, reads the page back from the page cache and opens the file. The sensor logged an error instead of a path on all 100,000 calls, all of which succeeded. Releasing a page requires no privilege, and a freshly mapped page that has never been touched behaves the same way.
+
+<SensorRace show="timeline" write={26} caption="Simulated timeline of one openat call. Thread A's call reads the path twice: once in the sensor's tracepoint program (copy 1) and once in the kernel's getname (copy 2). Move thread B's write to see which reads observe it, and switch to the non-resident page to see copy 1 fail while copy 2 succeeds." />
+
+A sleepable BPF program could take the fault, and some monitors would use one. On the test machine's 6.18 kernel, the verifier refused to load a sleepable program on the `sys_enter_openat` tracepoint: `Only fentry/fexit/fmod_ret, lsm, iter, uprobe, and struct_ops programs can be sleepable`. A sleepable copy would fix the third row and leave the race in the second, because the second read still happens later.
+
+<SensorRace show="measured" caption="Measured outcomes of 100,000 openat calls per run against the tracepoint sensor, for each of five runs and their median." />
+
+### Reading what the kernel read
+
+The race disappears when the monitor reads the kernel's copy instead of the user's. An fentry or kprobe program on a function that receives the `struct filename` from `getname()` sees the string that path resolution will use; an LSM hook such as `file_open` receives the opened `struct file`, from which a BPF LSM program can produce the resolved path with `bpf_d_path()`. Audit avoids the race the same way: `getname()` calls `audit_getname()` on the kernel copy, so an audit record names the path the kernel used. The cost is the stability of the interface. Tracepoint arguments are documented and stable; internal function signatures and LSM hook lists change between kernel releases (part 5 counted 273 hooks in 6.18, and the count changes most releases), and a sensor that attaches to them must follow those changes. BPF LSM programs need the `bpf` LSM in the boot-time LSM list and BPF trampolines; the test machine's kernel listed the `bpf` LSM but could not attach trampolines, so part 5 could not load one.
+
+The same reasoning applies to enforcement. A seccomp filter cannot dereference pointers at all (part 4), and the seccomp user-notification mechanism, which lets a supervisor read the target's memory to decide, is documented as unsuitable for that reason: its manual page states that the supervisor has no guarantee about what was in the target's memory and that the mechanism cannot be used to implement a security policy. Landlock and the other LSMs decide on resolved objects inside the kernel and are not exposed to the race.
+
+## Losing events
+
+A monitor that is correct about each event can still miss events. BPF programs send events to user space through a ring buffer or a per-CPU perf buffer of fixed size. When the consumer falls behind, `bpf_ringbuf_reserve` fails and the program has nowhere to put the event; the perf buffer instead counts lost records. A process that generates events faster than the consumer drains them, for example by opening files in a tight loop on many CPUs, can hide an event among the ones the buffer drops. The sensor above used a 16 MiB ring buffer and lost none of 200,001 events per run, because one thread on one CPU produced them. Monitors defend by counting drops and reporting them, by filtering in the kernel so that fewer events reach the buffer, and by aggregating in BPF maps instead of sending every event; none of these makes loss impossible under an adversarial load.
+
+## The view from the hypervisor
+
+Virtual machine introspection, proposed by Garfinkel and Rosenblum in 2003, moves the monitor out of the system it watches. A component of the hypervisor reads the guest's memory and registers, so a compromised guest kernel cannot disable or deceive the monitor by changing its code. Its cost is the semantic gap: the hypervisor sees physical pages and register values and must reconstruct processes, files and other kernel data structures from its own knowledge of the guest kernel's version and layout. Jain, Baig and Porter's 2014 survey points out that this reconstruction trusts the guest kernel to lay out its structures as expected, which is exactly what an attacker who controls the guest kernel can change; their survey separates introspection that assumes a benign guest kernel, which is practical, from introspection that resists a malicious one, which remains largely an open problem. Introspection is also expensive when it must stop the guest to read a consistent view, which limits how often it can look and reintroduces a window between observation and action.
+
+## Where this leaves a monitor
+
+Each placement trades fidelity, coverage, stability and cost:
+
+- **System call entry** sees every call and is stable, but its view of pointer arguments is a separate read that can disagree with the kernel's, and its reads fail on pages that are not resident.
+- **Kernel functions and LSM hooks** see what the kernel acted on, but depend on internal interfaces and on kernel features (trampolines, the `bpf` LSM) that are not available everywhere.
+- **Audit** records the kernel's own view, with a fixed vocabulary and a per-event cost that limits how much it can record.
+- **The hypervisor** survives a compromised guest kernel, at the cost of reconstructing everything it reports.
+
+A monitor that records the path from the system call's arguments should treat that path as what the process asked for, and confirm the object at a hook that sees what the kernel opened. The measured case above is a short path and a single byte; the same gap applies to every pointer argument, including the argument vectors of `execve` and the addresses passed to `connect`.
+
+> [!note]- How the sensor experiment was run
+> `sensor.bpf.c` in `runtime-monitoring-experiments/` holds the tracepoint programs; `race.c` loads them with libbpf, restricts them to its own process, runs 100,000 `openat` calls on CPU 1 with the writer thread on CPU 2, and pairs each call, in order, with the next enter event whose recorded path pointer is the test's buffer. The opened file is identified by reading the link `/proc/self/fd/N` of the returned descriptor. In the non-resident condition the path (`/tmp/tt/b`) lives at offset 0 of a read-only `MAP_SHARED` mapping of a file on ext4, released with `MADV_DONTNEED` before every call. `run.sh` runs five repetitions of each condition (`results.jsonl`); `sleepable-load.txt` holds the verifier's refusal of the sleepable variant. The timeline in the figure is a simulation with illustrative times that follows the order of reads in `do_sys_openat2()`; the measured panel replays `results.jsonl`. Kernel: Linux 6.18.44 in a 4-vCPU Firecracker VM, libbpf 1.3.
