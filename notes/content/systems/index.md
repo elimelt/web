@@ -9,7 +9,7 @@ tags:
   - networks
   - databases
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-15
 authors:
   - elimelt
   - claude-opus-5-5
@@ -35,5 +35,6 @@ The branches overlap by design. Scheduling is a separate branch because the same
 - [[systems/networks/index|Networks]]: from the physical layer through transport to applications
 - [[systems/distributed-systems/index|Distributed systems]]: [[systems/distributed-systems/foundations/index|foundations]], [[systems/distributed-systems/consensus-and-commit/index|consensus and commit]], [[systems/distributed-systems/replication-and-consistency/index|replication and consistency]], [[systems/distributed-systems/scaling/index|scaling]], [[systems/distributed-systems/case-studies/index|case studies]]
 - [[systems/databases/index|Databases and data-intensive systems]]
+- [[systems/security/index|Security]]: reference monitors, identity and capabilities, namespaces, seccomp, Linux Security Modules and Landlock, memory-corruption mitigations, speculative execution, runtime monitoring
 - [[systems/performance/index|Performance engineering]]: bottleneck models, profiling, and [[systems/performance/microbenchmarks/index|hardware microbenchmarks]]
 - [[systems/research/index|Systems research]]: [[systems/research/os-and-virtualization/index|OS and virtualization]], [[systems/research/networking/index|networking]], [[systems/research/design-principles/index|design principles]], [[systems/research/methods/index|research methods]]
