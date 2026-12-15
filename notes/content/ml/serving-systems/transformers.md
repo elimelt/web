@@ -125,7 +125,7 @@ RoPE ([RoFormer](https://arxiv.org/abs/2104.09864)) rotates query and key vector
 
 $$\text{softmax}(x_i) = \frac{e^{x_i}}{\sum_j e^{x_j}}$$
 
-Implementations subtract the row maximum before exponentiating to avoid overflow, which leaves the output unchanged; the online version of this computation is the core of FlashAttention (see [[ml/serving-systems/memory-management|Memory Management]]).
+Implementations subtract the row maximum before exponentiating to avoid overflow, which leaves the output unchanged; the online version of this computation is the core of FlashAttention (see [[ml/serving-systems/attention-kernels|Attention Kernels]]).
 
 ## KV cache
 
