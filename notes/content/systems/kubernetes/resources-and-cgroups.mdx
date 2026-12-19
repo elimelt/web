@@ -1,0 +1,204 @@
+---
+title: "Kubernetes Internals, Part 6: Resources, QoS and cgroups"
+category: Systems
+tags:
+  - kubernetes
+  - cgroups
+  - linux
+  - cpu scheduling
+  - resource management
+date: 2026-12-19
+status: evergreen
+description: "How the kubelet turns resource requests and limits into Linux cgroup settings: the QoS classes and the cgroup tree, CPU requests as proportional weights and the conversion from shares to cgroup v2 weight, CPU limits as CFS bandwidth control and the throttling it causes for multi-threaded bursts, memory limits and the OOM killer, node-pressure eviction, in-place resize and pod-level resources, with throttling measured on Linux 6.18."
+authors:
+  - elimelt
+sources:
+  - title: "Kubernetes documentation, Resource Management for Pods and Containers"
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    type: documentation
+  - title: "Kubernetes documentation, Pod Quality of Service Classes"
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+    type: documentation
+  - title: "Kubernetes documentation, Node-pressure Eviction"
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+    type: documentation
+  - title: "Kubernetes source, pkg/kubelet/cm/helpers_linux.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/helpers_linux.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/cm/cgroup_manager_linux.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/cgroup_manager_linux.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/qos/policy.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/qos/policy.go
+    type: source
+  - title: "Linux kernel source, kernel/sched/fair.c (v6.18), CFS bandwidth control"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c
+    type: source
+  - title: "Linux kernel documentation, CFS Bandwidth Control"
+    url: https://docs.kernel.org/scheduler/sched-bwc.html
+    type: documentation
+  - title: "Linux kernel documentation, Control Group v2"
+    url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+    type: documentation
+  - title: "Turner, Rao and Rao (2010), CPU bandwidth control for CFS, Ottawa Linux Symposium"
+    url: https://www.kernel.org/doc/ols/2010/ols2010-pages-245-254.pdf
+    type: paper
+  - title: "Holder (2026), New Conversion from cgroup v1 CPU Shares to v2 CPU Weight, Kubernetes blog"
+    url: https://kubernetes.io/blog/2026/01/30/new-cgroup-v1-to-v2-cpu-conversion-formula/
+    type: article
+  - title: "opencontainers/cgroups, utils.go, ConvertCPUSharesToCgroupV2Value"
+    url: https://github.com/opencontainers/cgroups/blob/main/utils.go
+    type: source
+  - title: "KEP-1287, In-place Update of Pod Resources"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/1287-in-place-update-pod-resources
+    type: documentation
+  - title: "KEP-2837, Pod Level Resource Specifications"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/2837-pod-level-resource-spec
+    type: documentation
+  - title: "Kubernetes v1.38 release announcement"
+    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+    type: article
+---
+
+A **resource request** is the amount of CPU or memory that the scheduler reserves for a container on a node, and a **resource limit** is the most the container may consume there. Requests are a scheduling and sharing concept: the scheduler admits a pod to a node only if the sum of requests on the node stays within the node's allocatable capacity, and the kubelet converts the CPU request into a proportional weight. Limits are an enforcement concept: the kubelet and the container runtime write them into the container's control group (cgroup), and the kernel enforces them, by throttling the container's threads when they exceed the CPU limit and by killing a process when the container exceeds its memory limit.
+
+The two quantities are deliberately different numbers. A node can hold pods whose limits add up to several times its capacity, because most containers use much less than their limit most of the time; the request is what each pod is promised when they do not. The kernel mechanisms underneath the promise and the cap are unrelated: CPU requests become weights in the fair-share scheduler, CPU limits become a quota in CFS bandwidth control, and memory limits become `memory.max` in the memory controller, which has no notion of proportional sharing at all. Each of these behaves in ways that the YAML does not suggest. A 1-CPU limit can stall a request for 75 ms on a machine that is mostly idle, and a memory request by default changes nothing in the kernel.
+
+The examples assume cgroup v2, which Kubernetes has required by default since v1.35 (the kubelet refuses to start on a cgroup v1 node unless `failCgroupV1: false` is set). The measurements were taken on a Linux 6.18 machine whose CPU controller was mounted as cgroup v1; the CFS bandwidth code in `kernel/sched/fair.c` is the same for both, and only the file names differ (`cpu.cfs_quota_us` and `cpu.cfs_period_us` instead of `cpu.max`).
+
+## Allocatable capacity and QoS classes
+
+The scheduler compares requests with a node's **allocatable** resources, which the kubelet reports as its capacity minus `kubeReserved` (for the kubelet and container runtime), `systemReserved` (for the operating system's daemons) and the hard eviction threshold. Limits play no part in placement ([[systems/kubernetes/scheduler|part 4]] covers the `NodeResourcesFit` filter that does the comparison). A container with a limit but no request gets a request equal to the limit, so specifying only limits produces a pod whose requests equal its limits.
+
+From the requests and limits of all containers the API server derives the pod's **quality-of-service (QoS) class**, which is immutable for the pod's lifetime:
+
+| Class | Condition | Parent cgroup | `oom_score_adj` |
+| --- | --- | --- | --- |
+| Guaranteed | every container has CPU and memory requests equal to its limits | `kubepods` | −997 |
+| Burstable | at least one container has a CPU or memory request or limit, and the pod is not Guaranteed | `kubepods/burstable` | 3 to 999, from the memory request |
+| BestEffort | no container has any request or limit | `kubepods/besteffort` | 1000 |
+
+With pod-level resources (stable in v1.38, below), the same rules apply to `spec.resources` on the pod. The class decides three things: where the pod's cgroup sits in the tree, the `oom_score_adj` of its processes, and, indirectly, the order of eviction under node pressure. The kubelet computes the Burstable score in [`GetContainerOOMScoreAdjust`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/qos/policy.go) as `1000 − 1000 × memoryRequest / nodeMemoryCapacity`, clamped to [3, 999], so a container requesting 256 MiB on a 16 GiB node gets 985. The kernel's OOM killer adds the adjustment to each process's badness score, which is roughly its share of memory in thousandths, so a Burstable container that uses more than it requested competes with BestEffort processes, and a container that uses less is protected in proportion to its request.
+
+## From the pod spec to cgroup files
+
+The kubelet builds a cgroup tree with one subtree per QoS class and one cgroup per pod; the container runtime creates one cgroup per container below the pod's. With the systemd cgroup driver, a Burstable container's cgroup is a path such as `/sys/fs/cgroup/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope`. Each level is written by a different piece of code, and the conversion from Kubernetes units to kernel units happens at each:
+
+| Pod spec | Container cgroup (written by the runtime) | Pod cgroup (written by the kubelet) |
+| --- | --- | --- |
+| `requests.cpu` (millicores, m) | `cpu.weight` from shares = m × 1024 / 1000 | `cpu.weight` from the sum of the containers' shares |
+| `limits.cpu` | `cpu.max` = "m × period / 1000 period", period 100 ms | the same, summed, only if every container has a CPU limit |
+| `limits.memory` | `memory.max` | the sum, only if every container has a memory limit |
+| `requests.memory` | nothing by default; `memory.min` or `memory.low` with Memory QoS | likewise |
+
+The BestEffort QoS cgroup gets the minimum weight (2 shares), and the Burstable QoS cgroup gets the shares of the sum of all Burstable pods' CPU requests, which the kubelet updates as pods come and go ([`qos_container_manager_linux.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/qos_container_manager_linux.go)). The `kubepods` cgroup itself gets shares equal to the node's allocatable CPU, which is what protects pods' requests from processes outside Kubernetes.
+
+The "shares" in the first row are a cgroup v1 quantity (default 1024, range 2 to 262144) that survived the move to cgroup v2's `cpu.weight` (default 100, range 1 to 10000), and the conversion between them is not settled. The kubelet's own [`getCPUWeight`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/cgroup_manager_linux.go) still uses the linear map from KEP-2254, `1 + (shares − 2) × 9999 / 262142`, which gives a pod requesting 1 CPU a weight of 39, well below the 100 that an unmanaged system service gets. Runtimes changed the container-level conversion (runc 1.3.2, crun 1.23) to a quadratic in log₂(shares) that passes through (2, 1), (1024, 100) and (262144, 10000). The Kubernetes blog post announcing the change gives 102 for 1 CPU; evaluating runc's [`ConvertCPUSharesToCgroupV2Value`](https://github.com/opencontainers/cgroups/blob/main/utils.go) gives exactly 100.
+
+| `requests.cpu` | shares | kubelet weight (pod, QoS cgroups) | runc ≥ 1.3.2 weight (container) |
+| --- | --- | --- | --- |
+| 100m | 102 | 4 | 17 |
+| 250m | 256 | 10 | 35 |
+| 1 | 1024 | 39 | 100 |
+| 4 | 4096 | 157 | 303 |
+
+Weights only compare siblings, so the mismatch matters at the boundary of the `kubepods` tree, where pods compete with `system.slice`, and not between two pods, whose weights are both linear.
+
+## CPU requests as weights
+
+A CPU request is a minimum share under contention and nothing more. The kernel's fair-class scheduler (EEVDF since Linux 6.6) divides the CPU time of a contended CPU among runnable entities in proportion to their weights, and does so hierarchically: first among the cgroups at each level, then within them. A pod that requests 250m on a 4-CPU node is guaranteed 250m of CPU time when every other pod is busy, and may use all four CPUs when they are idle. Nothing throttles it, so requests alone never produce the latency spikes described next. The cost of requests without limits is predictability: a pod's performance depends on what its neighbours do, which is the reason operators set limits.
+
+## CPU limits as CFS bandwidth control
+
+A CPU limit is enforced by **CFS bandwidth control** ([Turner et al. 2010](https://www.kernel.org/doc/ols/2010/ols2010-pages-245-254.pdf)), which gives a cgroup a quota of CPU time per period. The kubelet sets the period to 100 ms and the quota to `limit × 100 ms`, so a 1-CPU limit is 100 ms of CPU time every 100 ms, summed over all CPUs. The kernel keeps the quota in a global pool per cgroup that a timer refills once per period. Each CPU running the cgroup's threads draws runtime from the pool in slices of `sched_cfs_bandwidth_slice_us` (5 ms by default). When a CPU has used its slice and the pool is empty, the kernel **throttles** the cgroup on that CPU: its threads are taken off the run queue until the next refill, however idle the machine is ([`throttle_cfs_rq`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c)).
+
+The limit is therefore a rate, but it is enforced per period, and a multi-threaded process can spend a whole period's quota in a fraction of the period. Four threads that each need 30 ms of CPU, 120 ms in total, use a 100 ms quota in 25 ms of wall time on four CPUs; they then wait until the refill and finish 5 ms after it. Started just after a refill, the burst takes 105 ms instead of 30 ms. Started 80 ms into the period, the same burst crosses the refill before the quota runs out and is never throttled. The figure simulates the mechanism; the slider moves the start of the burst relative to the refill.
+
+<CfsThrottle preset="limit1" />
+
+I ran this workload on the 4-vCPU test machine, 90 bursts per configuration at random offsets from the period (3 seeds of 30), and read `cpu.stat` before and after. With no limit, the median burst took 32.1 ms. Under a 1-CPU limit the median was 59.3 ms and the 90th percentile 102.0 ms, and the cgroup was throttled in 0.79 periods per burst. The average CPU use over the run was about 0.4 CPU, well under the limit; throttling depends on how much CPU the cgroup asks for within one period, and the average says nothing about that.
+
+| Limit (period) | p50 | p90 | max | throttled periods per burst |
+| --- | --- | --- | --- | --- |
+| none | 32.1 ms | 34.4 ms | 38.6 ms | 0 |
+| 2 CPUs (100 ms) | 31.5 ms | 36.3 ms | 40.3 ms | 0 |
+| 1 CPU (100 ms) | 59.3 ms | 102.0 ms | 110.6 ms | 0.79 |
+| 500m (100 ms) | 158.5 ms | 203.2 ms | 209.5 ms | 1.91 |
+| 1 CPU (10 ms) | 114.6 ms | 119.5 ms | 124.8 ms | 11.0 |
+| 1 CPU (100 ms) + 100 ms burst | 31.4 ms | 34.4 ms | 39.7 ms | 0 |
+
+The number of threads, not the limit alone, determines whether a burst is throttled. With one or two threads the same 1-CPU limit never throttled, because 30 or 60 ms of CPU fits in one period's quota. Runtimes that size their thread pools from the number of CPUs on the machine rather than from the limit produce exactly the four-thread pattern on large nodes. Go since 1.25 sets the default `GOMAXPROCS` to the cgroup's quota divided by its period, rounded up and never below 2, and re-reads it when the limit changes ([`runtime.GOMAXPROCS`](https://pkg.go.dev/runtime#GOMAXPROCS)); the JVM has read cgroup limits since JDK 10.
+
+### Shorter periods and burst
+
+A shorter period does not help a burst that needs more than one period's quota. With a 10 ms period, a 1-CPU limit allows 10 ms of CPU per 10 ms, which on four CPUs is 2.5 ms of wall time, and the burst proceeds at the quota rate: 120 ms of CPU takes about 12 periods, and the measured median was 114.6 ms. The long period does a burst a favour by letting it borrow a whole period's worth of quota at once. Kubernetes exposes the period only as the kubelet's `cpuCFSQuotaPeriod` setting, which applies to every pod on the node; its feature gate was alpha from v1.12 and became stable in v1.36.
+
+<CfsThrottle preset="period10" />
+
+Linux 5.14 added `cpu.max.burst` (`cpu.cfs_burst_us` on cgroup v1), which lets a cgroup carry unused quota from idle periods forward, up to the burst size. With a 100 ms burst on top of the 1-CPU limit, a cgroup that has been idle for a period starts with 200 ms of runtime, the 120 ms burst fits, and the measured distribution matched the unlimited one. The average rate stays capped at the limit over any long interval. Kubernetes does not set `cpu.max.burst`, and no field in the pod spec reaches it.
+
+<CfsThrottle preset="burst" />
+
+> [!note]- Deep dive: how well the simulation matches the kernel
+> The simulation in the figure models only the pool, the 5 ms slices, the refill and the return of unused runtime when a CPU goes idle. Across 150 random configurations it agrees with a separate Python implementation (`sim.py`) to within 0.05 ms. Against the measurements, its median and 90th percentile over 100 start phases are within 15% for every preset in the figure, and its throttled periods per burst (0.75 for the 1-CPU limit, 1.90 for 500m) are within 0.05 of what `cpu.stat` reported. It underestimates the 10 ms and 20 ms period cases by 4 to 10 ms, which is consistent with what it leaves out: the kernel keeps 1 ms of runtime per CPU (`min_cfs_rq_runtime`), unthrottling happens from a timer callback that distributes runtime CPU by CPU, and thread creation and wake-up take time. The period timer also stops after a period in which the cgroup was idle and restarts on the next wake-up aligned to its old grid, so the phase of a burst relative to the refill is effectively random, which is what the figure's strip assumes.
+
+### Limits on a server
+
+Short single-threaded requests behave differently from parallel bursts. I ran an open-loop server with 8 worker threads, Poisson arrivals and 5 ms of CPU per request, with the same 2-CPU capacity enforced four ways, for 15 s at each of two loads and three seeds. The table gives the median of the three seeds.
+
+| Capacity of 2 CPUs as | p99 at 50% load | p99 at 80% load | throttled periods per second at 80% |
+| --- | --- | --- | --- |
+| no limit (4 CPUs) | 8.7 ms | 9.9 ms | 0 |
+| quota, 100 ms period | 8.3 ms | 12.8 ms | 1.1 |
+| quota, 10 ms period | 11.1 ms | 34.6 ms | 46 |
+| quota, 100 ms period, 100 ms burst | 8.2 ms | 9.7 ms | 0 |
+| cpuset of 2 CPUs, no quota | 18.8 ms | 42.1 ms | 0 |
+
+A quota with the default period behaved almost like an unlimited cgroup at 50% load, because requests arriving together can briefly use all four CPUs and the period rarely runs dry. The 2-CPU cpuset without a quota is what the kubelet's static CPU manager policy gives a Guaranteed container with an integer CPU request (since v1.33 such containers get no CFS quota, behind a gate that is locked on in v1.37). It had the worst tail at both loads, because a cluster of arrivals shares two CPUs among eight workers where the quota let it use four. At 80% load the 100 ms quota began to throttle (p99.9 23.4 ms against 13.6 ms unlimited), and the 10 ms period throttled 46 times a second. An exclusive cpuset buys isolation from other pods' cache and scheduler interference, which these numbers do not measure; the measurement shows what it costs in queueing.
+
+## Memory limits and the OOM killer
+
+Memory cannot be throttled after the fact, so a memory limit is a ceiling the kernel defends by reclaim and then by killing. The runtime writes `limits.memory` to `memory.max`. When a charge would push the cgroup over it, the kernel first reclaims the cgroup's own page cache and, if swap is allowed, swaps; if that fails, it invokes the OOM killer inside the cgroup. Page cache counts against the limit, so a container that reads large files fills its limit with cache that the kernel reclaims on demand; the kubelet's metrics subtract `inactive_file` to report the **working set**, which is the number eviction uses. On cgroup v2 the kubelet sets `memory.oom.group` on every container cgroup unless `singleProcessOOMKill` is set, so an OOM kill takes every process in the container rather than leaving a multi-process container partly alive. The kubelet then restarts the container according to the pod's restart policy and reports `OOMKilled`.
+
+The node as a whole can run out of memory before any container reaches its limit, because limits overcommit the node. Then the kernel's global OOM killer chooses by badness score, which is where `oom_score_adj` from the QoS class decides who dies: BestEffort processes first, then Burstable processes that exceed their requests, Guaranteed processes last (−997 leaves only system-critical processes such as the kubelet at −999 below them).
+
+A memory request does nothing in the kernel by default. The alpha `MemoryQoS` feature gate adds two mechanisms from the cgroup v2 memory controller. `memory.high` is a throttle below the limit: above it, the kernel reclaims aggressively and slows the cgroup's allocations instead of killing it, and the kubelet sets it to `request + memoryThrottlingFactor × (limit − request)` for Burstable containers. Since v1.36 the `TieredReservation` policy also writes requests as protection, `memory.min` (never reclaimed) for Guaranteed pods and `memory.low` (reclaimed only when no unprotected memory remains) for Burstable pods.
+
+## Node-pressure eviction
+
+The kubelet runs its own memory, disk and PID accounting beside the kernel's and evicts pods before the kernel has to kill. Its signals compare free resources with thresholds; the hard defaults on Linux are `memory.available<100Mi`, `nodefs.available<10%`, `nodefs.inodesFree<5%`, `imagefs.available<15%` and `imagefs.inodesFree<5%` ([`defaults_linux.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/eviction/defaults_linux.go)). A hard threshold evicts immediately with no grace period; soft thresholds wait for a configured duration. The kubelet ranks pods by whether their usage exceeds their requests, then by pod priority, then by how far usage exceeds requests, so QoS class matters only through requests: a Guaranteed pod never exceeds its requests and is evicted last.
+
+The eviction manager checks its signals every 10 s (`evictionMonitoringPeriod` in the kubelet), which is slower than a memory spike; the kernel's OOM killer, which acts on each allocation, often reaches a container first. Pressure Stall Information (PSI), stable in v1.36, reports the fraction of time tasks were stalled on CPU, memory or I/O per container and pod, which is a direct measure of the throttling and reclaim described above; `cpu.stat`'s `nr_throttled` and `throttled_usec` count only the throttling.
+
+## Changing resources in place
+
+A pod's resources were long immutable, and changing a limit meant recreating the pod. In-place resize ([KEP-1287](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/1287-in-place-update-pod-resources), alpha in v1.27, beta in v1.33, stable in v1.35) makes container requests and limits writable through a `resize` subresource. The kubelet checks the new requests against the node's allocatable capacity, marks the pod `PodResizePending` with reason `Infeasible` or `Deferred` if they do not fit, and otherwise calls the runtime's `UpdateContainerResources`, which rewrites `cpu.weight`, `cpu.max` and `memory.max` without restarting the container unless the container's `resizePolicy` asks for a restart. The QoS class cannot change, and a memory-limit decrease is skipped while usage is above the new limit, a check that races with allocation.
+
+Pod-level resources ([KEP-2837](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/2837-pod-level-resource-spec)) and in-place resize of them are both stable in v1.38. `spec.resources` sets a budget for the whole pod, written to the pod cgroup, and lets containers without their own limits share it. The cgroup hierarchy already enforces a pod-level `cpu.max` and `memory.max` over all its containers, so the feature exposes a level of the tree that the kubelet created all along. When resizing, the kubelet grows the pod cgroup before its containers and shrinks the containers before the pod, so the parent's limit never drops below the sum of the children's.
+
+## Exclusive CPUs
+
+The kubelet's CPU manager with the `static` policy gives each container of a Guaranteed pod with an integer CPU request a set of whole CPUs through `cpuset.cpus`, and removes those CPUs from the shared pool used by every other container. The topology manager aligns those CPUs with devices and memory on one NUMA node. As the server measurement shows, an exclusive cpuset trades away the ability to burst onto idle CPUs; its benefit is that no other pod's threads share the CPU, its caches or its run queue, which matters most for latency-sensitive work that a quota cannot protect from interference.
+
+> [!note]- How this was measured
+> Machine: a 4-vCPU Firecracker virtual machine on an Intel Xeon (family 6, model 207) at 2.1 GHz, Linux 6.18.44 with `PREEMPT_DYNAMIC`, the CPU controller mounted as cgroup v1, `sched_cfs_bandwidth_slice_us` 5000. No other load ran during the measurements.
+>
+> Bursts: `burst.c` starts T threads at a barrier and each burns 30 ms of thread CPU time (`CLOCK_THREAD_CPUTIME_ID`); the wall time runs from the barrier to the last thread's finish. `run.py` places the process in a cgroup with the given `cpu.cfs_period_us`, `cpu.cfs_quota_us` and `cpu.cfs_burst_us`, runs 30 bursts separated by 100 to 300 ms of sleep (so the start is at a random offset from the period and at least one full period of idleness precedes each burst), and records every wall time and the `cpu.stat` delta. Three seeds; T in {1, 2, 4}; limits none, 500m, 1 and 2 CPUs with a 100 ms period; at 1 CPU with T = 4, periods of 10, 20 and 50 ms and a 100 ms burst. Raw data: `cfs.jsonl`.
+>
+> Server: `serve.c` generates Poisson arrivals at 200 or 320 requests per second (50% and 80% of 2 CPUs at 5 ms per request) and serves them with 8 worker threads from a FIFO queue; the first 10% of completions are discarded. `serve_run.py` runs each configuration for 15 s with three seeds. The cpuset configuration uses `taskset -c 0,1` with no quota. Raw data: `serve.jsonl`.
+>
+> Weights: the kubelet's linear conversion and runc's quadratic one were evaluated from their source with Go 1.27.
+>
+> ```sh
+> cd resources-and-cgroups-experiments
+> gcc -O2 -pthread -o burst burst.c && sudo python3 run.py cfs.jsonl
+> gcc -O2 -pthread -o serve serve.c -lm && sudo python3 serve_run.py serve.jsonl
+> python3 sim.py                # simulated vs measured quantiles
+> python3 sim.py --fixture out.json
+> ```
+>
+> Files: [burst.c](/systems/kubernetes/resources-and-cgroups-experiments/burst.c), [run.py](/systems/kubernetes/resources-and-cgroups-experiments/run.py), [sim.py](/systems/kubernetes/resources-and-cgroups-experiments/sim.py), [serve.c](/systems/kubernetes/resources-and-cgroups-experiments/serve.c), [serve_run.py](/systems/kubernetes/resources-and-cgroups-experiments/serve_run.py), [cfs.jsonl](/systems/kubernetes/resources-and-cgroups-experiments/cfs.jsonl), [serve.jsonl](/systems/kubernetes/resources-and-cgroups-experiments/serve.jsonl).
+
+> [!note]- Potentially interesting ideas
+> - The simulation underestimates throttling with 10 and 20 ms periods by up to 10 ms. Adding the 1 ms per-CPU reserve and a timer-driven unthrottle with per-CPU delay might close the gap, and would show how much of a short period's cost is overhead rather than arithmetic.
+> - A pod-level `cpu.max.burst`, set from the difference between a pod's limit and its average use, would remove most of the burst throttling measured here without raising the average limit. No KEP proposes it as of v1.38.
