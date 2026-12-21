@@ -1,0 +1,250 @@
+---
+title: "Kubernetes Internals, Part 8: Sandboxed Runtimes and Virtual Machines"
+category: Systems
+tags:
+  - kubernetes
+  - gvisor
+  - kata containers
+  - firecracker
+  - kubevirt
+  - virtualization
+  - container isolation
+date: 2026-12-19
+status: evergreen
+description: "How Kubernetes runs a pod behind a second isolation boundary: RuntimeClass handlers and containerd shims, pod overhead in admission, quota, scheduling and the pod cgroup, gVisor's Sentry, gofer, directfs and systrap platform, Kata Containers, Firecracker, KubeVirt's virtual machines in pods, and confidential containers. Measured on a Kubernetes v1.38 node, gVisor costs 3.3 µs per intercepted system call against 68 ns for getpid under runc, 68 times native for a page-fault cycle, about 30 MiB per idle pod, and 27 to 40 ms of pod startup."
+authors:
+  - elimelt
+sources:
+  - title: "KEP-585, Runtime Class"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/585-runtime-class
+    type: documentation
+  - title: "KEP-688, Pod Overhead"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/688-pod-overhead
+    type: documentation
+  - title: "Kubernetes source, plugin/pkg/admission/runtimeclass/admission.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/plugin/pkg/admission/runtimeclass/admission.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/component-helpers/resource/helpers.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/component-helpers/resource/helpers.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/volumemanager/volume_manager.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go
+    type: source
+  - title: "containerd, Runtime v2 (shim API and binary naming)"
+    url: https://github.com/containerd/containerd/blob/v2.2.0/core/runtime/v2/README.md
+    type: documentation
+  - title: "gVisor documentation, Platform Guide"
+    url: https://gvisor.dev/docs/architecture_guide/platforms/
+    type: documentation
+  - title: "gVisor documentation, Security Model"
+    url: https://gvisor.dev/docs/architecture_guide/security/
+    type: documentation
+  - title: "gVisor source, pkg/sentry/platform/systrap/README.md"
+    url: https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md
+    type: source
+  - title: "gVisor blog (2023), Releasing Systrap, a high-performance gVisor platform"
+    url: https://gvisor.dev/blog/2023/04/28/systrap-release/
+    type: article
+  - title: "gVisor blog (2023), Faster filesystem access with Directfs"
+    url: https://gvisor.dev/blog/2023/06/27/directfs/
+    type: article
+  - title: "Google Open Source blog (2023), gVisor improves performance with root filesystem overlay"
+    url: https://opensource.googleblog.com/2023/04/gvisor-improves-performance-with-root-filesystem-overlay.html
+    type: article
+  - title: "Young et al. (2019), The True Cost of Containing: A gVisor Case Study, HotCloud"
+    url: https://www.usenix.org/conference/hotcloud19/presentation/young
+    type: paper
+  - title: "Xint (2026), 4 Vulnerabilities That Enabled a gVisor Escape"
+    url: https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape
+    type: article
+  - title: "GKE documentation, GKE Sandbox"
+    url: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods
+    type: documentation
+  - title: "Kata Containers, architecture"
+    url: https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md
+    type: documentation
+  - title: "Kata Containers, hypervisors"
+    url: https://github.com/kata-containers/kata-containers/blob/main/docs/hypervisors.md
+    type: documentation
+  - title: "Kata Containers, how to size overhead for runtime-rs sandboxes"
+    url: https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-size-sandbox-overhead-runtime-rs.md
+    type: documentation
+  - title: "Kata Containers, kata-deploy RuntimeClass templates"
+    url: https://github.com/kata-containers/kata-containers/blob/main/tools/packaging/kata-deploy/helm-chart/kata-deploy/templates/runtimeclasses.yaml
+    type: source
+  - title: "Agache et al. (2020), Firecracker: Lightweight Virtualization for Serverless Applications, NSDI"
+    url: https://www.usenix.org/conference/nsdi20/presentation/agache
+    type: paper
+  - title: "Firecracker CHANGELOG"
+    url: https://github.com/firecracker-microvm/firecracker/blob/main/CHANGELOG.md
+    type: documentation
+  - title: "firecracker-containerd, architecture"
+    url: https://github.com/firecracker-microvm/firecracker-containerd/blob/main/docs/architecture.md
+    type: documentation
+  - title: "KubeVirt, components and VMI creation flow"
+    url: https://github.com/kubevirt/kubevirt/blob/main/docs/components.md
+    type: documentation
+  - title: "KubeVirt user guide, Live Migration"
+    url: https://kubevirt.io/user-guide/compute/live_migration/
+    type: documentation
+  - title: "KubeVirt user guide, Interfaces and Networks"
+    url: https://kubevirt.io/user-guide/network/interfaces_and_networks/
+    type: documentation
+  - title: "Confidential Containers, architecture"
+    url: https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md
+    type: documentation
+---
+
+A **sandboxed container runtime** is an OCI runtime that places a second isolation boundary between a container's processes and the host kernel: either a kernel implemented in user space that services the container's system calls itself (gVisor) or a hardware-virtualized guest kernel dedicated to one pod (Kata Containers and other microVM runtimes). Kubernetes selects such a runtime per pod through a **RuntimeClass**, a cluster-scoped object whose `handler` names a runtime configuration in the node's CRI implementation and whose optional `overhead` is added to the pod's resource accounting. KubeVirt uses the same machinery in the other direction: it runs a full virtual machine, defined by its own custom resources, as a process inside an ordinary pod.
+
+Under runc every system call a container makes executes in the host kernel; sandboxes move the code that interprets those calls to where a bug cannot reach the host directly. gVisor makes each intercepted system call and page fault far more expensive and leaves computation untouched; a VM keeps system calls at native cost and makes device I/O and VM exits the expensive path. The measurements below come from the one-node lab cluster of this series (Kubernetes v1.38.0, containerd 2.4.2, runc 1.5.3, gVisor built from commit 3658bf72ea64 on the systrap platform). That node is itself a 4-vCPU Firecracker guest without `/dev/kvm`, so Kata, Firecracker and KubeVirt were not run; they are described from their sources and tied to the VM-exit and virtio costs measured in the [[systems/operating-systems/virtualization/index|virtualization series]].
+
+## What a shared kernel leaves exposed
+
+[[systems/security/namespaces-and-containers|Namespaces]] isolate names, not the kernel code that resolves them. A container's system calls reach the same allocators, file systems and network stack as the host's, so a memory-safety bug in any reachable handler can break isolation, and Docker's default [[systems/security/seccomp|seccomp]] profile still allows 301 of the 470 x86-64 system call numbers. Sandboxes reduce what of the host kernel the workload can reach:
+
+| Runtime | Kernel that handles the app's system calls | What the host kernel sees | Isolation rests on |
+| --- | --- | --- | --- |
+| runc | host kernel | every allowed system call | namespaces, cgroups, seccomp, LSMs |
+| gVisor | the Sentry, a kernel written in Go, one per pod | the Sentry's restricted set of host calls | the Sentry, its seccomp filter, the gofer |
+| Kata, Firecracker | a guest Linux kernel, one per pod | KVM exits and the VMM's device emulation | virtualization extensions, KVM, the VMM |
+| KubeVirt | a guest OS kernel, one per VM | as for Kata, with QEMU as the VMM | as for Kata, plus the pod's namespaces around QEMU |
+
+## RuntimeClass: from a pod to a shim
+
+RuntimeClass was alpha in v1.12 and GA in v1.20 ([KEP-585](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/585-runtime-class)). The kubelet passes the class's `handler` to the runtime in `RunPodSandbox`. On the lab node the `gvisor` class has `handler: runsc`, containerd's `runtimes.runsc` entry has `runtime_type = "io.containerd.runsc.v1"`, and containerd's [shim v2 naming rule](https://github.com/containerd/containerd/blob/v2.2.0/core/runtime/v2/README.md) turns that into the binary `containerd-shim-runsc-v1`. Nothing checks the handler before scheduling: a pod whose class names a handler the node lacks fails in `RunPodSandbox` with `no runtime for "kata-qemu" is configured` ([`missing-handler.txt`](/systems/kubernetes/vms-and-sandboxes-experiments/missing-handler.txt)). The class's `scheduling` field keeps pods off such nodes; the RuntimeClass admission plugin merges its `nodeSelector` and `tolerations` into the pod and rejects conflicting selectors ([`admission.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/plugin/pkg/admission/runtimeclass/admission.go)).
+
+### Pod overhead
+
+A sandbox consumes memory and CPU that no container requested. **Pod overhead** ([KEP-688](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/688-pod-overhead), GA in v1.24) charges it to the pod. The admission plugin copies `overhead.podFixed` from the class into `spec.overhead` and rejects a pod that sets a different value. The shared helpers in [`component-helpers/resource`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/component-helpers/resource/helpers.go) then add it to the pod's requests, which the scheduler and quota use, and to each nonzero limit, which the kubelet writes to the pod cgroup. With a class of 250m and 120Mi and a Guaranteed pod limited to 500m and 128Mi ([`overhead.txt`](/systems/kubernetes/vms-and-sandboxes-experiments/overhead.txt)):
+
+| Where | Value |
+| --- | --- |
+| `spec.overhead` after admission | cpu 250m, memory 120Mi |
+| ResourceQuota usage | requests.cpu 750m, requests.memory 248Mi |
+| pod cgroup | `cpu.cfs_quota_us` 75000 per 100000, `memory.limit_in_bytes` 248 MiB |
+| a pod requesting free memory minus 60 MiB | runs under `gvisor`; `Insufficient memory` under the class with overhead |
+
+The containers' own cgroups keep their limits. Kata's [sizing guide](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-size-sandbox-overhead-runtime-rs.md) says the right value depends on "a large number of deployment-specific factors" and must cover the guest's and the host's share. Its [kata-deploy templates](https://github.com/kata-containers/kata-containers/blob/main/tools/packaging/kata-deploy/helm-chart/kata-deploy/templates/runtimeclasses.yaml) ship 130Mi and 250m for Cloud Hypervisor, Firecracker and Dragonball, 320Mi for QEMU (rather than 160Mi, because the VMM runs inside the pod cgroup and 160Mi let it be OOM-killed in pods with small limits), and 2048Mi and one CPU for SEV-SNP and TDX. The confidential classes also request an extended resource such as `sev-snp.amd.com/esids: 1` through `podFixed`, so the scheduler cannot place more confidential VMs on a node than it has memory-encryption keys.
+
+## gVisor
+
+gVisor's **Sentry** is an application kernel: a Go program that implements Linux's system call interface, virtual file system, memory management, signals and a TCP/IP stack (netstack), and runs the container's processes as its tasks. It makes a restricted set of host system calls and by default cannot open host files or create host sockets ([security model](https://gvisor.dev/docs/architecture_guide/security/)). Files come through the **gofer**, a host process per container that serves its mounts. Two changes in 2023 took the gofer out of most data paths. The root file system's writable layer moved into the sandbox, backed by a "filestore" file that the Sentry maps ([rootfs overlay](https://opensource.googleblog.com/2023/04/gvisor-improves-performance-with-root-filesystem-overlay.html)). **Directfs** has the gofer pass the Sentry a descriptor for each mount over `SCM_RIGHTS`, after which the Sentry calls `openat`, `fstatat` and similar itself, from an empty mount namespace and under a seccomp filter that requires `O_NOFOLLOW` ([directfs](https://gvisor.dev/blog/2023/06/27/directfs/)). In a pod, the root file system is such an overlay and an emptyDir is a plain gofer mount with directfs ([`gvisor-mounts.txt`](/systems/kubernetes/vms-and-sandboxes-experiments/gvisor-mounts.txt)).
+
+### Platforms: how the Sentry gets control
+
+A **platform** is how the Sentry regains control when application code makes a system call or faults. **systrap**, the default since mid-2023, runs application threads in stub processes whose seccomp filter returns `SECCOMP_RET_TRAP` for every system call. The kernel delivers `SIGSYS` to the stub's handler, which saves the registers in a signal frame on a stack shared with the Sentry, notifies a Sentry thread and waits for it to resume the thread ([systrap README](https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md)); page faults arrive the same way as `SIGSEGV`. On x86-64 the handler also rewrites the common `mov`, `syscall` sequence into a jump to a trampoline, so later calls from that site skip the trap ([systrap release](https://gvisor.dev/blog/2023/04/28/systrap-release/)). The **KVM** platform uses virtualization extensions for isolation and address-space switches and is recommended on bare metal; inside VMs, nested virtualization makes systrap the faster choice. The original **ptrace** platform stops the application at every system call with `PTRACE_SYSEMU` and is "no longer supported" ([platform guide](https://gvisor.dev/docs/architecture_guide/platforms/)).
+
+<SyscallPaths preset="platforms" />
+
+A `getpid` on the node costs 68 ns. Trapped by a seccomp `RET_TRAP` filter and emulated by a `SIGSYS` handler in the same process it costs 0.94 µs, the floor for any design that intercepts with signals. Under systrap it costs 3.3 µs, the rest being the handoff from the stub to a Sentry thread and back; under ptrace, which wakes the Sentry from `wait4` at every stop, 50 µs, with run medians from 24 to 53 µs. `clock_gettime` costs 22 ns natively and 28 ns under every platform, because the Sentry maps its own vDSO into the application and reading the clock never traps.
+
+### Which workloads pay
+
+In pods, gVisor's cost relative to runc ranges from 0.08 to 68 times:
+
+<SyscallPaths preset="runtimes" />
+
+| Operation | runc | gVisor (systrap) | ratio |
+| --- | --- | --- | --- |
+| `clock_gettime` (vDSO) | 21.6 ns | 28.2 ns | 1.3 |
+| `getpid` | 68 ns | 3.25 µs (3.18 to 3.39) | 47 |
+| `read` 64 B from `/dev/zero` | 92 ns | 3.32 µs (3.28 to 3.61) | 36 |
+| `open`, `read`, `close` 1 KiB, image file | 1.05 µs | 16.6 µs (15.0 to 17.2) | 16 |
+| create, close, unlink, emptyDir | 3.30 µs | 25.1 µs (21.4 to 25.8) | 7.6 |
+| `mmap`, write one page, `munmap` | 2.13 µs | 145 µs (143 to 151) | 68 |
+| loopback TCP, 1-byte round trip | 2.08 µs | 29.4 µs (28.7 to 29.9) | 14 |
+| loopback TCP, connect and accept | 6.57 µs | 119 µs (116 to 141) | 18 |
+| write 4 KiB and `fsync`, emptyDir | 53 µs (52 to 55) | 102 µs (97 to 105) | 1.9 |
+| write 4 KiB and `fsync`, root file system | 55 µs (53 to 55) | 4.6 µs (4.3 to 5.2) | 0.08 |
+
+Median of per-run medians, with the range of run medians where it exceeds a few percent ([`syscalls.jsonl`](/systems/kubernetes/vms-and-sandboxes-experiments/syscalls.jsonl)).
+
+Every intercepted call pays about 3.3 µs before the Sentry does any work, so the ratio is largest where the kernel work is small. The page-fault cycle is the most expensive: three traps (two system calls and a `SIGSEGV`), and because the Sentry manages the application's address space, host system calls on the stub's behalf to map a page of the Sentry's memory file into the stub and unmap it again. Workloads that map and unmap memory often, or start many short-lived processes, pay this per page. Loopback TCP stays inside netstack, but each send and receive is a trap plus netstack's Go code. The `fsync` rows go in opposite directions. On an emptyDir the Sentry writes back through a host descriptor and the host flushes the disk, 49 µs more than runc. On the root file system the write lands in the filestore and `fsync` returns without reaching the disk, 12 times faster than runc and not durable, consistent with an overlay whose writable layer is discarded with the container.
+
+Directfs matters only for operations the Sentry cannot answer from its caches. Under `runsc do` with a bind mount ([`variants.jsonl`](/systems/kubernetes/vms-and-sandboxes-experiments/variants.jsonl)), creating, closing and unlinking a file took 24.2 µs with directfs and 414 µs without, and opening, reading and closing a 1 KiB file on the mount 13.1 µs against 135 µs. Without directfs each host operation is a lisafs request over a socket to the gofer, another process that must wake up; `getpid` and cached files cost the same either way.
+
+<SyscallPaths preset="directfs" />
+
+Young et al. ([2019](https://www.usenix.org/conference/hotcloud19/presentation/young)), on the ptrace and KVM platforms before directfs and the rootfs overlay, found simple system calls at least 2.2 times slower than under runc, file open and close on an external tmpfs 216 times slower, and Python imports 2 to 4 times slower; the 2023 changes addressed the file costs.
+
+### Startup and memory
+
+I created pods one at a time and timed each from the `POST` to the watch event that showed it Ready, 10 pods per runtime in each of 3 runs, with the CRI calls taken from containerd's log ([`startup-seq.jsonl`](/systems/kubernetes/vms-and-sandboxes-experiments/startup-seq.jsonl)):
+
+| ms, median (p10 to p90) | runc | gVisor |
+| --- | --- | --- |
+| create to Ready | 525 (480 to 569) | 552 (509 to 614) |
+| `POST` to `RunPodSandbox` | 318 (314 to 321) | 317 (313 to 320) |
+| create to Ready, no token volume | 202 (168 to 250) | 242 (219 to 293) |
+| `RunPodSandbox`, no token volume | 110 (99 to 146) | 130 (119 to 156) |
+| `StartContainer`, no token volume | 39 (34 to 45) | 71 (63 to 80) |
+| 10 pods created at once, last Ready (3 runs) | 852 to 1076 | 1288 to 1475 |
+
+The largest term is a kubelet wait. The kubelet calls `RunPodSandbox` 318 ms after the `POST`, within a 7 ms p10 to p90 band, because its volume manager checks a pod's volumes immediately and then every 300 ms (`podAttachAndMountRetryInterval` in [`volume_manager.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go)), and the projected service-account token is never mounted at the first check. With `automountServiceAccountToken: false` the step takes 14 to 16 ms. gVisor adds 20 ms to `RunPodSandbox`, which starts the Sentry and the pause container's gofer, and 32 ms to `StartContainer`, which starts the application's gofer and first task. Ten pods created together contend for the 4 vCPUs, and gVisor's extra processes delay the last Ready by 0.3 to 0.6 s per run ([`startup-burst.jsonl`](/systems/kubernetes/vms-and-sandboxes-experiments/startup-burst.jsonl)).
+
+For memory I summed the proportional set size (PSS, shared pages divided among the processes that map them) of each idle pod's containerd shim and all its descendants, with 1 and with 8 identical pods on the node, 3 runs each ([`memory.jsonl`](/systems/kubernetes/vms-and-sandboxes-experiments/memory.jsonl)):
+
+| MiB per idle pod, median (range) | runc | gVisor |
+| --- | --- | --- |
+| PSS, 1 pod on the node | 7.8 (7.7 to 7.8) | 65.3 (65.2 to 65.6) |
+| PSS, 8 pods on the node | 5.6 (5.4 to 5.8) | 30.0 (29.4 to 30.7) |
+| of which outside the pod cgroup | 5.4 (shim) | 11.1 (shim, two `runsc wait`) |
+| pod cgroup memory usage | 0.8 (0.5 to 1.3) | 17.1 (16.5 to 17.8) |
+
+The Sentry's resident set is 34 MiB, about 25 MiB of it file-backed pages of its 52 MB binary, which PSS divides among the sandboxes that share them. The 17 MiB in the pod cgroup counts against the pod's memory limit, so a `gvisor` class without overhead takes it from the application, and the 11 MiB outside is charged to no pod.
+
+### Where gVisor's boundary failed
+
+In December 2026 Xint published four chained bugs that took an unprivileged OCI image, in the default configuration, to root on the host ([Xint](https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape)). Three were in systrap's stub management: a writable mapping left behind by a failed stub setup, an unchecked PID from an injected `clone`, and an unchecked descriptor from an injected `seccomp`. Together they let the attacker substitute a descriptor that directfs then used as a mount's directory. The fourth was in directfs, which opened a file `O_RDWR` before checking that it was not a block device, so the attacker could map the host's root disk writable. The systrap fixes shipped in `release-20261130.0` and the directfs check in `release-20261116.0`, which Xint reports was incomplete. None was in a system call handler; all four were in the machinery that connects the Sentry to the host, which directfs had enlarged by trading seccomp restrictions for reliance on Linux's file-system isolation.
+
+## Kata Containers: one VM per pod
+
+Kata runs each pod in its own lightweight VM ([architecture](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md)). One `containerd-shim-kata-v2` per pod starts the hypervisor with a guest kernel and a minimal image and talks over vsock to **kata-agent**, a Rust process in the guest that creates the containers with the guest kernel's namespaces and cgroups. The OCI bundle reaches the guest through virtio-fs, except under Firecracker, which needs a block device as the backing store and is paired with containerd's devmapper snapshotter. The VMMs are QEMU (the only one with GPU, TDX and SEV-SNP support), Cloud Hypervisor, Firecracker, StratoVirt and Dragonball, which runs inside the Rust shim's own process ([hypervisors](https://github.com/kata-containers/kata-containers/blob/main/docs/hypervisors.md)).
+
+A Kata container's system calls go to the guest kernel and do not leave the VM; [[systems/operating-systems/virtualization/cpu|part 2 of the virtualization series]] measured `getpid` in a KVM guest at 81 ns, and the runc lanes above are themselves system calls inside a Firecracker guest. What leaves is whatever the VMM emulates, such as a virtqueue kick. Each exit cost about 5.7 µs on this machine type, and a 4 KiB virtio-blk read at queue depth 1 took 43 to 46 µs ([[systems/operating-systems/virtualization/io|part 4]]). The profile is the reverse of gVisor's: the system calls, page faults and loopback connections that gVisor makes 14 to 68 times slower run at native speed, and file and network I/O to the host pays virtio's exits and the VMM's processing. The fixed cost, a guest kernel, page cache and VMM per pod, is what the 130Mi to 320Mi defaults above cover.
+
+## Firecracker
+
+Firecracker is a VMM written for AWS Lambda ([Agache et al. 2020](https://www.usenix.org/conference/nsdi20/presentation/agache)). The paper describes about 50,000 lines of Rust with virtio network and block devices, a serial console and a partial i8042 controller, and no BIOS, PCI or legacy devices; a jailer that confines each VMM with a chroot, namespaces and a seccomp filter of 24 system calls and 30 ioctls; about 3 MB of overhead per microVM against 131 MB for QEMU; and boot to application code in under 125 ms. Lambda runs hundreds to thousands of microVMs per worker, oversubscribed up to tenfold, and the block device served requests serially without flushing to disk. Firecracker has since added an optional PCI transport (v1.13), PCI device hotplug (v1.16) and VFIO passthrough (v1.19) ([CHANGELOG](https://github.com/firecracker-microvm/firecracker/blob/main/CHANGELOG.md)). In Kubernetes it runs as a Kata hypervisor or through firecracker-containerd, which compiles a control plugin into containerd and runs an agent in each microVM that starts containers with runc ([architecture](https://github.com/firecracker-microvm/firecracker-containerd/blob/main/docs/architecture.md)). GKE Sandbox now offers a `microvm` RuntimeClass beside `gvisor`, documented with a fixed overhead of 250m and 130 MiB and a startup of one to two seconds, against under 100 ms for gVisor ([GKE Sandbox](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods)).
+
+## KubeVirt: a VM inside a pod
+
+KubeVirt adds a `VirtualMachineInstance` (VMI) resource for a running VM and a `VirtualMachine` that owns a VMI and stops and starts it ([components](https://github.com/kubevirt/kubevirt/blob/main/docs/components.md)). `virt-controller` creates a **virt-launcher** pod for each VMI, with a memory request of the guest's memory plus KubeVirt's own estimate of QEMU's and libvirt's overhead ([`renderresources.go`](https://github.com/kubevirt/kubevirt/blob/main/pkg/virt-controller/services/renderresources.go)), not RuntimeClass overhead. Once the pod is scheduled, the `virt-handler` DaemonSet on that node asks the libvirt daemon `virtqemud` in the pod to start the domain, and QEMU runs with KVM inside the pod's namespaces and cgroup. Networking is the pod's: the default `masquerade` binding NATs the guest behind the pod IP with nftables, `bridge` attaches the guest to the pod's interface, and `passt` (a core binding since v1.8) translates between the guest's frames and host sockets in user space ([interfaces](https://kubevirt.io/user-guide/network/interfaces_and_networks/)). The current release is v1.10.0 (November 2026).
+
+Because a VM is a pod, [[systems/operating-systems/virtualization/live-migration|live migration]] is a pod-to-pod operation: a `VirtualMachineInstanceMigration` makes KubeVirt create a second virt-launcher pod on another node, and libvirt runs QEMU's pre-copy migration between the two ([live migration](https://kubevirt.io/user-guide/compute/live_migration/)). Disks must be ReadWriteMany or migrated along, a `bridge` binding on the pod network cannot migrate, and the target pod gets a new IP unless the CNI preserves it. By default at most 5 migrations run per cluster and 2 leave each node, and a migration aborts after 150 s without progress or 150 s per GiB of memory, which bounds the non-convergence that the live-migration note measured: pre-copy over a link of 8,192 pages per second completed with the guest writing 8,000 random pages per second and failed in all three runs at 12,000.
+
+## Confidential containers
+
+A VM protects the host from the guest. Confidential containers (CoCo) also protect the guest from the host by running Kata VMs as AMD SEV-SNP or Intel TDX guests, whose memory the hypervisor cannot read ([architecture](https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md)). Since the node is untrusted, images are pulled, verified and decrypted inside the guest, and secrets are released only after attestation: an agent in the guest sends hardware-signed launch measurements to Trustee, whose attestation service checks them against reference values before its key broker releases keys. Peer pods use Kata's remote hypervisor interface (cloud-api-adaptor) to create the confidential VM through a cloud provider's API instead of on the worker, which works on worker nodes that are themselves VMs.
+
+> [!note]- How this was measured
+> Machine: the lab node of this series, a 4-vCPU Firecracker VM on an Intel Xeon (family 6, model 207) at 2.1 GHz with 15 GiB, Linux 6.18.44, no `/dev/kvm`. Kubernetes v1.38.0 (one node), containerd 2.4.2 with the cgroupfs driver on a cgroup v1 hybrid host, runc 1.5.3, gVisor `runsc` and shim built from commit 3658bf72ea64 (2026-12-20) with platform systrap and the defaults directfs on and `overlay2=root:self`. The RuntimeClass `gvisor` maps to handler `runsc` and `io.containerd.runsc.v1`. The node's containerd does not lower `oom_score_adj` (the VM withholds `CAP_SYS_RESOURCE`), which does not affect these numbers. Other agents shared the node; every timed step held an exclusive `flock` on a shared lock file, so no other measurement ran at the same time.
+>
+> System calls: `bench.c` (static, `gcc -O2 -static`) times each operation in a loop calibrated to 0.2 to 0.5 s and repeats the loop 5 times; the TCP connect loop closes the client with `SO_LINGER` 0 so no `TIME_WAIT` state accumulates. `syscalls.py` runs it in a fresh pod per runtime (image built with the lab's `mkimage.py`, an emptyDir at `/vol`), 3 runs with the runtime order alternating. `variants.py` runs the same binary on the node, with `--sigsys` (a seccomp filter that traps `getppid` and a `SIGSYS` handler that sets `RAX`), and under `runsc do --force-overlay=false --volume DIR:/vol` with `--platform=systrap`, `--platform=systrap --directfs=false` and `--platform=ptrace`, 3 runs; in that mode the sandbox's root is the host root without an overlay, so its rootfs rows are not reported. Tables give the median of the 3 per-run medians and the range of run medians.
+>
+> Startup: `startup.py` creates one pod at a time (image `lab.local/tools:v1`, `sleep`), opens a watch from the `POST`'s resourceVersion and records when the pod is first seen Ready, deletes it and waits until it is gone; 10 pods per runtime per run after one unrecorded warm-up pod, 3 runs, with and without `automountServiceAccountToken`; the burst mode creates 10 pods back to back. `parse_containerd.py` adds the start and return times of `RunPodSandbox`, `CreateContainer` and `StartContainer` from containerd's log. The watch is opened after the `POST` returns, so its first events are seen late; phases are therefore timed from containerd's log.
+>
+> Memory: `memory.py` starts 1 or 8 idle pods of one runtime, waits 5 s after all are Ready, finds the processes in each pod's memory cgroup, walks up to their containerd shim and reads `smaps_rollup` for the shim and all its descendants, together with the pod cgroup's `memory.usage_in_bytes`; 3 runs. RuntimeClass overhead: `overhead.sh` creates a class with `podFixed` of 250m and 120Mi, a namespace with a ResourceQuota and the pods shown, and prints what each component recorded.
+>
+> ```sh
+> cd vms-and-sandboxes-experiments
+> gcc -O2 -static -o bench bench.c
+> python3 /opt/k8s/cluster/mkimage.py p8-bench.tar lab.local/p8-bench:v1 /bin/bench bench=/bin/bench small.txt=/data/small.txt
+> ctr -a /run/containerd-k8s/containerd.sock -n k8s.io images import p8-bench.tar
+> python3 syscalls.py syscalls.jsonl --runs 3
+> python3 variants.py ./bench small.txt variants.jsonl --runs 3
+> python3 startup.py raw-seq.jsonl && python3 startup.py raw-notoken.jsonl --no-token && python3 startup.py raw-burst.jsonl --mode burst
+> python3 parse_containerd.py raw-seq.jsonl /var/log/k8s-node/containerd.log > startup-seq.jsonl   # likewise for the others
+> python3 memory.py memory.jsonl --k 1 8 --runs 3
+> bash overhead.sh > overhead.txt
+> python3 analyze.py                      # every table above
+> python3 gen_data.py > ../../../../quartz-site/plugins/mdx/src/components/syscall-paths/data.ts
+> ```
+>
+> Files: [bench.c](/systems/kubernetes/vms-and-sandboxes-experiments/bench.c), [kapi.py](/systems/kubernetes/vms-and-sandboxes-experiments/kapi.py), [syscalls.py](/systems/kubernetes/vms-and-sandboxes-experiments/syscalls.py), [variants.py](/systems/kubernetes/vms-and-sandboxes-experiments/variants.py), [startup.py](/systems/kubernetes/vms-and-sandboxes-experiments/startup.py), [parse_containerd.py](/systems/kubernetes/vms-and-sandboxes-experiments/parse_containerd.py), [memory.py](/systems/kubernetes/vms-and-sandboxes-experiments/memory.py), [overhead.sh](/systems/kubernetes/vms-and-sandboxes-experiments/overhead.sh), [analyze.py](/systems/kubernetes/vms-and-sandboxes-experiments/analyze.py), [gen_data.py](/systems/kubernetes/vms-and-sandboxes-experiments/gen_data.py), [small.txt](/systems/kubernetes/vms-and-sandboxes-experiments/small.txt), [syscalls.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/syscalls.jsonl), [variants.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/variants.jsonl), [startup-seq.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/startup-seq.jsonl), [startup-notoken.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/startup-notoken.jsonl), [startup-burst.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/startup-burst.jsonl), [memory.jsonl](/systems/kubernetes/vms-and-sandboxes-experiments/memory.jsonl), [overhead.txt](/systems/kubernetes/vms-and-sandboxes-experiments/overhead.txt), [gvisor-mounts.txt](/systems/kubernetes/vms-and-sandboxes-experiments/gvisor-mounts.txt), [missing-handler.txt](/systems/kubernetes/vms-and-sandboxes-experiments/missing-handler.txt).
+
+> [!note]- Potentially interesting ideas
+> - The systrap handoff costs about 2.4 µs more than an in-process `SIGSYS` handler, while a futex wakeup across vCPUs on this machine type took 19.5 µs ([[systems/operating-systems/virtualization/cpu|virtualization part 2]]), so the stub and the Sentry thread probably meet without a sleeping wakeup in the common case. Scheduler tracing of a `getpid` loop under systrap would show how often the handoff falls back to a futex sleep, and what that costs under CPU contention.
+> - The kubelet's 300 ms volume poll was the largest single term in pod startup under both runtimes, larger than everything gVisor adds. Whether an event-driven wait for the token volume would remove it, and what it would cost the volume manager, is not something these runs show.
+
