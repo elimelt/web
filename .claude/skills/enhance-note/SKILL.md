@@ -107,7 +107,9 @@ registering.
 
 - Follow `notes/.notes/style-guide.md`: a dry, precise, technical register
   with the field's vocabulary.
-- Open with the formal definition, then explain it plainly. No Purpose
+- Open with whatever gets a reader into the subject fastest: a definition
+  when the term is the subject, or a question, a number, history or a trace.
+  Choose sections for this subject, not from a template. No Purpose
   section, and no sentences about the note itself.
 - Keep it concrete. Cut generic filler, repetition, and phrasing that sounds
   machine-written.

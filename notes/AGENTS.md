@@ -109,9 +109,11 @@ backlog.
 
 ## Editing notes
 
-- Follow `.notes/style-guide.md`. Open with the formal definition, then explain
-  it plainly. Notes have no Purpose section.
-- Prefer dense sections over thin bullet piles.
+- Follow `.notes/style-guide.md`. Open with whatever gets a reader into the
+  subject fastest (a definition, a question, a number, history or a trace),
+  and let the subject choose the sections. Notes have no Purpose section.
+- Let paragraph length follow the content; avoid both thin bullet piles and
+  uniformly dense paragraphs.
 - Add inline links near nontrivial claims.
 - Add setup and reproduction details for benchmark notes.
 - Add assumptions and intermediate steps when a derivation skips too much.
