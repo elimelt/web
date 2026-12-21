@@ -18,7 +18,7 @@ export function mount(root: HTMLElement): () => void {
   });
   const on = () => {
     s.phase = Number(input.value);
-    out.textContent = `${num(s.phase, s.phase < 10 ? 1 : 0)} ms`;
+    out.textContent = `${num(s.phase, s.phase < 10 ? 1 : 0)} ms after a refill`;
     sched.schedule();
   };
   input.addEventListener("input", on);

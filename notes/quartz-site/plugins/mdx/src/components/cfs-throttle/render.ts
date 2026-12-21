@@ -20,7 +20,7 @@ export interface FigState {
 }
 
 const W = 640;
-const LEFT = 64;
+const LEFT = 82;
 const RIGHT = 14;
 const ROW = 20;
 
@@ -52,15 +52,15 @@ export function chartHtml(s: FigState): string {
   const x = (t: number) => LEFT + ((W - LEFT - RIGHT) * t) / axis;
   const T = p.config.threads;
   const top = 18;
-  const strip0 = top + T * ROW + 30;
-  const H = strip0 + 2 * 22 + 26;
+  const strip0 = top + T * ROW + 50;
+  const H = strip0 + 2 * 22 + 6;
   const parts: string[] = [];
   // grid and axis labels
   for (let t = 0; t <= axis + 1e-9; t += axis > 120 ? 40 : 20) {
     parts.push(`<line class="cft-grid" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${top - 4}" y2="${top + T * ROW}"/>`);
     parts.push(`<text class="cft-tick" x="${x(t).toFixed(1)}" y="${top + T * ROW + 13}">${num(t, 0)}</text>`);
   }
-  parts.push(`<text class="cft-unit" x="${W - RIGHT}" y="${top + T * ROW + 25}">ms since the burst started</text>`);
+  parts.push(`<text class="cft-unit" x="${W - RIGHT}" y="${top + T * ROW + 30}">ms since the burst started</text>`);
   // refills, including the period grid beyond the end of this burst
   for (let t = p.config.period - s.phase; t <= axis + 1e-9; t += p.config.period) {
     parts.push(`<line class="cft-refill" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${top - 10}" y2="${top + T * ROW}"/>`);
@@ -119,7 +119,7 @@ export function render(props: Props): string {
   return `<figure class="cft" data-state="${esc(JSON.stringify(s))}">
 <div class="cft-controls">
 <span class="cft-title">${esc(p.title)}</span>
-<label class="cft-slider">burst starts <input type="range" name="phase" min="0" max="${c.period - step}" step="${step}" value="${s.phase}" disabled/> <output name="phase">${ms(s.phase)}</output> after a refill</label>
+<label class="cft-slider">burst starts <input type="range" name="phase" min="0" max="${c.period - step}" step="${step}" value="${s.phase}" disabled/> <output name="phase">${ms(s.phase)} after a refill</output></label>
 </div>
 <div data-part="chart">${chartHtml(s)}</div>
 <p class="cft-readout" data-part="readout">${readoutHtml(s)}</p>
