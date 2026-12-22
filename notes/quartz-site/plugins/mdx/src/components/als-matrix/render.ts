@@ -87,15 +87,63 @@ export function plot(v: View): string {
   );
   const hu = v.hot?.[0];
   const hi = v.hot?.[1];
-  const point = (kind: "user" | "item", idx: number, vec: number[], old: number[] | undefined, label: string) => {
-    const hot = kind === "user" ? idx === hu : idx === hi;
+  // Place each label beside its point, trying several sides and keeping the one that
+  // overlaps the fewest labels and points already placed (hot points first).
+  type Pt = { kind: "user" | "item"; idx: number; vec: number[]; old: number[] | undefined; label: string; hot: boolean };
+  const pts: Pt[] = [
+    ...v.F.Y.map((vec, i) => ({ kind: "item" as const, idx: i, vec, old: v.prevF?.Y[i], label: LABELS[i], hot: i === hi })),
+    ...v.F.X.map((vec, u) => ({ kind: "user" as const, idx: u, vec, old: v.prevF?.X[u], label: USERS[u], hot: u === hu })),
+  ];
+  type Box = { x0: number; y0: number; x1: number; y1: number };
+  const boxes: Box[] = pts.map((p) => ({ x0: X(p.vec[0]) - 4, y0: Y(p.vec[1]) - 4, x1: X(p.vec[0]) + 4, y1: Y(p.vec[1]) + 4 }));
+  boxes.push({ x0: X(1) + 1, y0: Y(0) + 2, x1: X(1) + 9, y1: Y(0) + 13 }, { x0: X(0) + 2, y0: Y(1) - 5, x1: X(0) + 10, y1: Y(1) + 6 });
+  const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const place = new Map<Pt, { x: number; y: number; anchor: string }>();
+  const order = [...pts].sort((a, b) => Number(b.hot) - Number(a.hot));
+  for (const p of order) {
+    const cx = X(p.vec[0]);
+    const cy = Y(p.vec[1]);
+    const w = p.label.length * 6.2;
+    // A hot point draws its vector from the origin, so its label goes on the far side.
+    const pref = p.hot ? p.vec[0] >= 0 : p.vec[0] < lim * 0.55;
+    const sides: Array<[number, number, "start" | "end"]> = [
+      [6, 3.5, "start"],
+      [-6, 3.5, "end"],
+      [4, -6, "start"],
+      [4, 13, "start"],
+      [-4, -6, "end"],
+      [-4, 13, "end"],
+    ];
+    if (!pref) sides.unshift(sides.splice(1, 1)[0]);
+    let best: { x: number; y: number; anchor: string; box: Box } | null = null;
+    let bestCost = Infinity;
+    for (const [dx, dy, anchor] of sides) {
+      const x = cx + dx;
+      const y = cy + dy;
+      const box = anchor === "start" ? { x0: x, y0: y - 9, x1: x + w, y1: y + 2 } : { x0: x - w, y0: y - 9, x1: x, y1: y + 2 };
+      let cost = 0;
+      for (const b of boxes) cost += overlap(box, b);
+      cost += 4 * (Math.max(0, -box.x0) + Math.max(0, box.x1 - PW)) * 11 + 4 * (Math.max(0, -box.y0) + Math.max(0, box.y1 - PW)) * w;
+      if (cost < bestCost - 1e-6) {
+        bestCost = cost;
+        best = { x, y, anchor, box };
+      }
+      if (cost === 0) break;
+    }
+    if (best) {
+      boxes.push(best.box);
+      place.set(p, best);
+    }
+  }
+  for (const p of pts) {
+    const { kind, vec, old, label, hot } = p;
+    const at = place.get(p) as { x: number; y: number; anchor: string };
     const trail = old && Math.hypot(old[0] - vec[0], old[1] - vec[1]) * s > 1.5 ? `<line class="alm-trail" x1="${X(old[0])}" y1="${Y(old[1])}" x2="${X(vec[0])}" y2="${Y(vec[1])}"/>` : "";
     const arrow = hot ? `<line class="alm-vec" x1="${X(0)}" y1="${Y(0)}" x2="${X(vec[0])}" y2="${Y(vec[1])}"/>` : "";
-    const right = vec[0] < lim * 0.55;
-    return `<g class="alm-pt alm-${kind}${hot ? " alm-hot" : ""}">${trail}${arrow}<circle cx="${X(vec[0])}" cy="${Y(vec[1])}" r="${hot ? 5 : 3.5}"/><text x="${X(vec[0]) + (right ? 6 : -6)}" y="${Y(vec[1]) + 3.5}" text-anchor="${right ? "start" : "end"}">${esc(label)}</text></g>`;
-  };
-  v.F.Y.forEach((vec, i) => parts.push(point("item", i, vec, v.prevF?.Y[i], LABELS[i])));
-  v.F.X.forEach((vec, u) => parts.push(point("user", u, vec, v.prevF?.X[u], USERS[u])));
+    parts.push(
+      `<g class="alm-pt alm-${kind}${hot ? " alm-hot" : ""}">${trail}${arrow}<circle cx="${X(vec[0])}" cy="${Y(vec[1])}" r="${hot ? 5 : 3.5}"/><text x="${at.x.toFixed(1)}" y="${at.y.toFixed(1)}" text-anchor="${at.anchor}">${esc(label)}</text></g>`,
+    );
+  }
   return `<svg class="alm-svg" viewBox="0 0 ${PW} ${PW}" role="img" aria-label="User vectors (blue) and book vectors (orange) in the two latent dimensions">${parts.join("")}</svg>`;
 }
 

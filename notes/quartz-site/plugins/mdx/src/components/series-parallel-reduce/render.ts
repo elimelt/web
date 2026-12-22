@@ -64,7 +64,7 @@ function resistorSvg(net: Net, r: Res, selected: boolean): string {
   const nodeName = (id: string) => net.nodes.find((n) => n.id === id)?.label ?? id;
   const label = z.vertical
     ? `<text class="spr-name" x="${f(z.mid.x + 13)}" y="${f(z.mid.y - 3)}">${r.id}</text><text class="spr-val" x="${f(z.mid.x + 13)}" y="${f(z.mid.y + 13)}">${ohmsText(r.ohms)}</text>`
-    : `<text class="spr-name" x="${f(z.mid.x)}" y="${f(z.mid.y - 13)}" text-anchor="middle">${r.id}</text><text class="spr-val" x="${f(z.mid.x)}" y="${f(z.mid.y + 22)}" text-anchor="middle">${ohmsText(r.ohms)}</text>`;
+    : `<text class="spr-name" x="${f(z.mid.x)}" y="${f(z.mid.y - 13)}" text-anchor="middle">${r.id}</text><text class="spr-val" x="${f(z.mid.x)}" y="${f(z.mid.y + 24)}" text-anchor="middle">${ohmsText(r.ohms)}</text>`;
   return [
     `<g class="spr-res${selected ? " spr-sel" : ""}" data-id="${r.id}" tabindex="0" role="button" aria-pressed="${selected}" aria-label="${esc(`${r.id}, ${ohmsText(r.ohms)}, between ${nodeName(r.a)} and ${nodeName(r.b)}`)}">`,
     ...r.segs.map((s) => line("spr-hit", s)),
@@ -95,7 +95,7 @@ export function svg(state: State): string {
       );
     }
   }
-  return `<svg class="spr-svg" viewBox="-30 0 ${pre.width + 50} ${pre.height}" role="group" aria-label="Resistor network between terminals A and B with ${net.res.length} resistors">${parts.join("")}</svg>`;
+  return `<svg class="spr-svg" viewBox="0 0 ${pre.width + 70} ${pre.height}" role="group" aria-label="Resistor network between terminals A and B with ${net.res.length} resistors">${parts.join("")}</svg>`;
 }
 
 /** The pair line, the two reasons, and whether each button is live. */

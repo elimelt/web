@@ -164,7 +164,7 @@ interface ChartGeom {
 
 export const CHART: ChartGeom[] = [
   { key: "wide", w: 640, h: 260, m: { left: 58, right: 96, top: 12, bottom: 38 } },
-  { key: "narrow", w: 360, h: 260, m: { left: 46, right: 74, top: 12, bottom: 38 } },
+  { key: "narrow", w: 360, h: 260, m: { left: 46, right: 90, top: 12, bottom: 38 } },
 ];
 
 const S_RANGE: [number, number] = [10, 30]; // log2 bytes

@@ -137,7 +137,7 @@ export function layers(st: State, s: Solution, focus: string | null, live: boole
       const [x, y] = l[end];
       const id = `${i}${end}`;
       out.push(
-        `<g class="lpg-handle lpg-k${i}" data-h="${id}" role="button" ${tab(id)} aria-label="Constraint ${i + 1}, point ${e + 1} at (${x}, ${y}). Drag, or use the arrow keys, to move the line."><circle class="lpg-hit" cx="${f(sx(x))}" cy="${f(sy(y))}" r="13"/><circle class="lpg-dot" cx="${f(sx(x))}" cy="${f(sy(y))}" r="6"/>${e === 0 ? `<text x="${f(sx(x))}" y="${f(sy(y) + 3.6)}" text-anchor="middle">${i + 1}</text>` : ""}</g>`,
+        `<g class="lpg-handle lpg-k${i}" data-h="${id}" role="button" ${tab(id)} aria-label="Constraint ${i + 1}, point ${e + 1} at (${x}, ${y}). Drag, or use the arrow keys, to move the line."><circle class="lpg-hit" cx="${f(sx(x))}" cy="${f(sy(y))}" r="13"/><circle class="lpg-dot" cx="${f(sx(x))}" cy="${f(sy(y))}" r="${e === 0 ? 7.5 : 6}"/>${e === 0 ? `<text x="${f(sx(x))}" y="${f(sy(y) + 3.9)}" text-anchor="middle">${i + 1}</text>` : ""}</g>`,
       );
     });
   });

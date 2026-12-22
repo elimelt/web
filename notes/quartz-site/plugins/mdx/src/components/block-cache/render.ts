@@ -35,7 +35,7 @@ const CW = 11;
 const RH = 10;
 const TOP = 40;
 const PX = LX + TRACE.blocks * CW + 10;
-const PW = 27;
+const PW = 34;
 export const W = PX + 5 * PW + 4;
 export const H = TOP + TRACE.steps.length * RH + 8;
 

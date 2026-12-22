@@ -30,8 +30,12 @@ const s1 = (t: number): string => `${num(t, 1)} s`;
 /** The local clock readings that get a tick on P1's clock row. */
 export const CLOCK_TICKS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
 
+// A lane's label baseline: the narrow layout's larger type sits 4 units higher
+// so it clears the renewal markers on P1's lane.
+const labelY = (L: Layout, y: number): number => y - (L.name === "wide" ? 17 : 21);
+
 function laneLabel(L: Layout, y: number, wide: string, narrow: string): string {
-  return `<text class="lease-pause-fencing-label" x="${L.x0}" y="${y - 17}">${L.name === "wide" ? wide : narrow}</text>`;
+  return `<text class="lease-pause-fencing-label" x="${L.x0}" y="${labelY(L, y)}">${L.name === "wide" ? wide : narrow}</text>`;
 }
 
 const bar = (L: Layout, from: number, to: number, y: number, cls: string, h = 10): string =>
@@ -42,7 +46,7 @@ function switchEl(name: string, x: number, y: number, label: string, on: boolean
 }
 
 function kindSwitch(L: Layout, setup: Setup, tab: (on: boolean) => string): string {
-  const y = Y.p1 - 17;
+  const y = labelY(L, Y.p1);
   const xr = L.x1;
   const opt = (kind: "pause" | "partition", x: number, text: string) =>
     `<g class="lease-pause-fencing-kind" data-kind="${kind}" ${tab(setup.kind === kind)} role="radio" aria-checked="${setup.kind === kind}"><text x="${x}" y="${y}" text-anchor="end">${text}</text></g>`;
@@ -113,7 +117,7 @@ export function svg(L: Layout, run: Run, live = false): string {
 
   // Storage.
   p.push(laneLabel(L, Y.store, "Storage server: accepts or rejects each write", "Storage server"));
-  p.push(switchEl("sequencers", L.x1, Y.store - 17, "Sequencers", setup.sequencers, "end", tab(true)));
+  p.push(switchEl("sequencers", L.x1, labelY(L, Y.store), "Sequencers", setup.sequencers, "end", tab(true)));
   p.push(`<line class="lease-pause-fencing-store-line" x1="${L.x0}" x2="${L.x1}" y1="${Y.store}" y2="${Y.store}"/>`);
   for (const w of run.writes) {
     const x = xOf(L, w.t);

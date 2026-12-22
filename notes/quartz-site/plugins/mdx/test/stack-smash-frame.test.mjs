@@ -100,6 +100,23 @@ test("render returns the finished figure with its controls disabled", () => {
   const html = render({ caption: "x" });
   assert.match(html, /<figure class="stack-smash-frame">/);
   assert.ok(!/<(button|input|select|textarea)(?![^>]*disabled)[^>]*>/.test(html), "controls start disabled");
-  assert.equal((html.match(/<svg/g) || []).length, 1);
+  // One frame drawn twice: the desktop layout and the phone layout, which CSS
+  // toggles; only the desktop copy is announced.
+  assert.equal((html.match(/<svg/g) || []).length, 2);
+  assert.match(html, /<svg class="ssf-svg ssf-wide"[^>]*role="img"/);
+  assert.match(html, /<svg class="ssf-svg ssf-narrow"[^>]*aria-hidden="true"/);
   assert.match(html, /canary/i);
+});
+
+test("phone layout keeps every label inside its narrower viewBox", async () => {
+  const r = await load("components/stack-smash-frame/render.ts");
+  const html = r.render({});
+  const narrow = html.match(/<svg class="ssf-svg ssf-narrow" viewBox="0 0 (\d+) [\d.]+"[^>]*>([\s\S]*?)<\/svg>/);
+  assert.ok(narrow, "phone svg present");
+  const w = Number(narrow[1]);
+  assert.ok(w <= 320, "phone viewBox about as wide as a phone's column");
+  // Left labels end-anchored at colx - 8 need room for "return address" (about 76 units at 11px).
+  assert.ok(r.PHONE.colx - 8 >= 76);
+  // "wrote 48 bytes" (about 70 units at 10px) starts 6 units right of the grid.
+  assert.ok(r.PHONE.colx + r.PHONE.colw + 6 + 70 <= w + 2);
 });

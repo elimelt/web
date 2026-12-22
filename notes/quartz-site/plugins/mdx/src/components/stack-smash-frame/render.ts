@@ -22,12 +22,18 @@ import {
   type Verdict,
 } from "./model";
 
-export const W = 460;
+// Two layouts with the same rows: the desktop one, and a narrower one for
+// phones whose viewBox is about as wide as the phone's column, so its text is
+// drawn near its nominal size instead of shrinking with a 460-wide frame.
+export interface Geo {
+  w: number;
+  colx: number; // left edge of the byte grid
+  colw: number; // width of the 8-byte row
+}
+export const DESKTOP: Geo = { w: 460, colx: 150, colw: 232 };
+export const PHONE: Geo = { w: 302, colx: 84, colw: 144 };
 export const ROW = 15; // px per byte row
 export const TOP = 14;
-export const COLX = 150; // left edge of the byte grid
-export const COLW = 232; // width of the 8-byte row
-export const BYTEW = COLW / 8;
 
 export const rowY = (offset: number): number => TOP + (FRAME_BYTES - 8 - offset) / 8 * ROW;
 export const H = rowY(0) + ROW + 8;
@@ -68,7 +74,9 @@ const REGIONS: { region: Region; start: number; end: number }[] = [
 
 const hex = (b: number): string => b.toString(16).padStart(2, "0");
 
-function frameSvg(payload: Payload, mit: Mitigations, v: Verdict): string {
+function frameSvg(payload: Payload, mit: Mitigations, v: Verdict, g: Geo): string {
+  const { colx: COLX, colw: COLW } = g;
+  const BYTEW = COLW / 8;
   const bytes = bytesOf(payload);
   const out: string[] = [];
   out.push(`<text class="ssf-addr" x="${COLX + COLW}" y="${TOP - 3}" text-anchor="end">high addresses</text>`);
@@ -110,7 +118,12 @@ function frameSvg(payload: Payload, mit: Mitigations, v: Verdict): string {
 
 export function svg(payload: Payload, mit: Mitigations): string {
   const v = evaluate(payload, mit);
-  return `<svg class="ssf-svg" viewBox="0 0 ${W} ${H}" style="aspect-ratio:${W}/${H}" role="img" aria-label="${esc(describe(payload, mit, v))}">${frameSvg(payload, mit, v)}</svg>`;
+  const one = (g: Geo, cls: string, aria: string) =>
+    `<svg class="ssf-svg ${cls}" viewBox="0 0 ${g.w} ${H}" style="aspect-ratio:${g.w}/${H}" ${aria}>${frameSvg(payload, mit, v, g)}</svg>`;
+  // Both layouts are in the markup; CSS shows one. Only the desktop copy is
+  // announced, so a screen reader reads the frame once.
+  const label = `role="img" aria-label="${esc(describe(payload, mit, v))}"`;
+  return one(DESKTOP, "ssf-wide", label) + one(PHONE, "ssf-narrow", `aria-hidden="true"`);
 }
 
 function describe(payload: Payload, mit: Mitigations, v: Verdict): string {

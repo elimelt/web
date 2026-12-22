@@ -135,7 +135,7 @@ export function render(props: Props = {}): string {
   });
   return `<figure class="dff-sampler" aria-label="D flip-flop timing: draw D and see what Q samples at each rising clock edge">
 ${svgs.join("\n")}
-<div class="dff-sampler-legend" aria-hidden="true"><span><i class="dff-sampler-sw-su"></i>setup window, ${num(cfg.setup * cfg.step, 1)} ns</span><span><i class="dff-sampler-sw-ho"></i>hold window, ${num(cfg.hold * cfg.step, 1)} ns</span><span>t<sub>clk-to-Q</sub> ${num(cfg.clkToQ * cfg.step, 1)} ns, period ${num(PERIOD * cfg.step, 1)} ns</span><button type="button" name="reset" disabled>Reset D</button></div>
+<div class="dff-sampler-legend" aria-hidden="true"><span><i class="dff-sampler-sw-su"></i>setup window, ${num(cfg.setup * cfg.step, 1)} ns</span><span><i class="dff-sampler-sw-ho"></i>hold window, ${num(cfg.hold * cfg.step, 1)} ns</span><span class="dff-sampler-tcq">t<sub>clk-to-Q</sub> ${num(cfg.clkToQ * cfg.step, 1)} ns, period ${num(PERIOD * cfg.step, 1)} ns</span><button type="button" name="reset" disabled>Reset D</button></div>
 <ol class="dff-sampler-edges" data-part="edges" aria-live="polite">${edgeList(r, cfg)}</ol>
 <figcaption>Click or drag across the D row to draw the input, in ${num(cfg.step, 1)} ns cells; the D row also takes the arrow keys and space. Q is computed from the rising edges alone: a D change inside a shaded window (red dot) makes Q unknown until the next clean edge.</figcaption>
 </figure>`;

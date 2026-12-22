@@ -33,7 +33,9 @@ function cell(x: number, y: number, label: string, cls: string): string {
 
 export function diagram(p: Parsed, s: Schedule, lines: number): string {
   const cycles = Math.max(s.cycles, 1);
-  const width = Math.max(cycles + 2, 12) * CELL;
+  // room after the last cycle for a "+n" stall count, so the default listing
+  // fits the page's content width without a scrollbar
+  const width = Math.max(cycles * CELL + 24, 12 * CELL);
   const height = HEAD + lines * ROW + 4;
   const cx = (c: number) => (c - 1) * CELL;
   const y0 = (line: number) => HEAD + line * ROW;
