@@ -86,15 +86,20 @@ Each row is a typical Computer Architecture I/II course outcome.
 | ILP extraction, measured | [[systems/performance/microbenchmarks/mlp\|MLP benchmark]], [[systems/performance/microbenchmarks/reductions\|reductions benchmark]] | Real-hardware measurement |
 | Store-to-load forwarding | [[systems/performance/microbenchmarks/store_fwd\|store-forwarding benchmark]] | Real-hardware measurement |
 
-The table does not map coherence, interconnects, vector/accelerator ISAs, or an RTL implementation lab
-(a working RV32I core with a testbench).
+The table does not yet map the notes on [[hardware/computer-architecture/caches-virtual-memory|caches and virtual memory]],
+[[hardware/computer-architecture/multiprocessors-cache-coherence|coherence]],
+[[hardware/computer-architecture/interconnects-noc-dma|interconnects]] and
+[[hardware/computer-architecture/simd-vectors-gpus-accelerators|SIMD and accelerators]]. No note has an
+RTL implementation lab (a working RV32I core with a testbench).
 
 ## What's measured vs. simulated vs. inferred from source vs. conceptual
 
 - **Measured on real hardware**: the [[systems/performance/microbenchmarks/branch|branch]],
   [[systems/performance/microbenchmarks/mlp|MLP]], and [[systems/performance/microbenchmarks/store_fwd|store-forwarding]]
-  benchmarks. These are measurements of one specific CPU, whose model is unrecorded (hence
-  `needs-review`), and do not generalize to all out-of-order cores.
+  benchmarks. The branch results come from a CPU whose model was not recorded. The MLP note's
+  recorded run used an Emerald Rapids VM and the store-forwarding note's an i9-13900HK and a
+  Granite Rapids VM, and both notes also keep older numbers whose CPU was not recorded. None of
+  these results generalizes to all out-of-order cores.
 - **Inferred from source, not simulated or measured**: every RTL snippet pinned to a commit SHA (CVA6
   decoder/ALU/BTB/RAS, BOOM rename/ROB). These show *what a real implementation does*, not how fast it
   is; timing and area claims about them would require synthesis or simulation, which the notes do not
