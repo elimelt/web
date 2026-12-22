@@ -22,19 +22,19 @@ export const UNIT = 2 ** -53;
 /** log10 kappa from 0 to 16 in half-decade steps. */
 export const LOG_KAPPAS = Array.from({ length: 33 }, (_, k) => k / 2);
 /** Random problems per condition number. */
-export const SEEDS = 3;
-/** Slider position that stands for tan(theta) = 0 (b in col(A)). */
+export const SEEDS = 5;
+/** The log10 tan(theta) that stands for tan(theta) = 0 (b in col(A)). */
 export const TAN_ZERO = -13;
 
 export interface Preset {
   id: string;
-  /** log10 tan(theta), or TAN_ZERO for a consistent system. */
-  logTan: number;
+  /** log10 tan(theta) of each sweep drawn, TAN_ZERO for a consistent system. */
+  logTans: number[];
 }
 
 export const PRESETS: Preset[] = [
-  { id: "small-residual", logTan: TAN_ZERO },
-  { id: "large-residual", logTan: 0 },
+  { id: "small-residual", logTans: [TAN_ZERO] },
+  { id: "large-residual", logTans: [TAN_ZERO, -8, -4, 0] },
 ];
 
 export const presetById = (id: string | undefined): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0];

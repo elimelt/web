@@ -1,14 +1,16 @@
-// Markup for the least-squares accuracy figure. The build runs the same sweep
-// the browser runs, so the page shows the finished chart before any script
-// arrives; the client redraws it from these functions when the reader moves
-// the residual slider or draws new matrices.
+// Markup for the least-squares accuracy figure, a static figure: the build
+// runs every solver on every problem. The "small-residual" preset draws all
+// three solvers for b in col(A), each problem a dot and the medians joined.
+// The "large-residual" preset draws the median QR error at four residual
+// sizes, so the point where its slope turns from 1 to 2 can be read off as
+// tan(theta) grows, with the normal equations at tan(theta) = 1 for contrast.
 
 import { esc, num } from "../../shared/format";
-import { UNIT, LOG_KAPPAS, M, METHODS, N, SEEDS, TAN_ZERO, medians, presetById, sweep, tanOf, type Method, type Point } from "./model";
+import { UNIT, M, METHODS, N, SEEDS, TAN_ZERO, medians, presetById, sweep, type Method, type Point } from "./model";
 
 const W = 640;
 const H = 320;
-const P = { left: 52, right: 40, top: 30, bottom: 44 };
+const P = { left: 66, right: 40, top: 40, bottom: 44 };
 const X0 = 0;
 const X1 = 16;
 const Y0 = -17; // log10 of the smallest error drawn
@@ -47,7 +49,8 @@ export const LABEL: Record<Method, string> = {
 const x = (lk: number) => P.left + ((lk - X0) / (X1 - X0)) * (W - P.left - P.right);
 const y = (le: number) => P.top + ((Y1 - Math.min(Y1, Math.max(Y0, le))) / (Y1 - Y0)) * (H - P.top - P.bottom);
 
-export function chart(points: Point[], logTan: number): string {
+/** Grid, ticks, the failure strip and the κε and κ²ε guides. */
+function frame(): string[] {
   const parts: string[] = [];
   for (let e = 0; e >= -16; e -= 4) {
     parts.push(
@@ -59,12 +62,11 @@ export function chart(points: Point[], logTan: number): string {
     parts.push(`<text class="lq-tick" x="${x(k)}" y="${H - P.bottom + 18}" text-anchor="middle">${pow10(k)}</text>`);
   }
   parts.push(
-    `<text class="lq-tick lq-axis" x="${W - P.right}" y="${H - 4}" text-anchor="end">condition number κ(A) →</text>`,
+    `<text class="lq-tick lq-axis" x="${W - P.right}" y="${H - 6}" text-anchor="end">condition number κ(A) →</text>`,
     `<text class="lq-tick lq-axis" x="${P.left - 6}" y="${FAIL_Y + 4}" text-anchor="end">failed</text>`,
     `<line class="lq-grid lq-fail-rule" x1="${P.left}" x2="${W - P.right}" y1="${FAIL_Y}" y2="${FAIL_Y}"/>`,
   );
-  // Guide lines: kappa * eps and kappa^2 * eps, and for tan > 0 the
-  // first-order bound (kappa + kappa^2 tan) eps of Trefethen and Bau.
+  // Guide lines: kappa * eps and kappa^2 * eps.
   const log2eps = Math.log10(UNIT);
   const guide = (f: (lk: number) => number, cls: string, label: string) => {
     const pts: string[] = [];
@@ -79,6 +81,21 @@ export function chart(points: Point[], logTan: number): string {
   };
   guide((lk) => lk + log2eps, "lq-g1", "κε");
   guide((lk) => 2 * lk + log2eps, "lq-g2", "κ²ε");
+  return parts;
+}
+
+/** The median line of one method over one sweep. */
+function medianPath(points: Point[], meth: Method, cls: string): string {
+  const d = medians(points, meth)
+    .filter((q) => Number.isFinite(q.err))
+    .map((q, i) => `${i ? "L" : "M"}${x(q.logKappa).toFixed(1)} ${y(Math.log10(q.err)).toFixed(1)}`)
+    .join("");
+  return d ? `<path class="lq-line ${cls}" d="${d}"/>` : "";
+}
+
+/** All three solvers on one sweep: a dot per problem (× on the strip for a failed Cholesky) and the medians joined. */
+export function chart(points: Point[], logTan: number): string {
+  const parts = frame();
   const methodsDrawn: Method[] = ["normal", "svd", "qr"];
   for (const meth of methodsDrawn) {
     for (const p of points) {
@@ -87,20 +104,31 @@ export function chart(points: Point[], logTan: number): string {
       if (e === null) parts.push(`<text class="lq-x lq-${meth}" x="${cx}" y="${FAIL_Y + 4}" text-anchor="middle">×</text>`);
       else parts.push(`<circle class="lq-dot lq-${meth}" cx="${cx.toFixed(1)}" cy="${y(Math.log10(e)).toFixed(1)}" r="2.2"/>`);
     }
-    const med = medians(points, meth);
-    const d = med
-      .filter((q) => Number.isFinite(q.err))
-      .map((q, i) => `${i ? "L" : "M"}${x(q.logKappa).toFixed(1)} ${y(Math.log10(q.err)).toFixed(1)}`)
-      .join("");
-    if (d) parts.push(`<path class="lq-line lq-${meth}" d="${d}"/>`);
+    parts.push(medianPath(points, meth, `lq-${meth}`));
   }
-  const label = `Relative error of three least-squares solvers against condition number, both on log scales, with tan θ = ${tanLabel(logTan)}. ${readoutText(points, logTan).replace(/<[^>]+>/g, "")}`;
+  const label = `Relative error of three least-squares solvers against condition number, both on log scales, with tan θ = ${tanLabel(logTan)}. ${readoutText(points).replace(/<[^>]+>/g, "")}`;
+  return `<svg class="lq-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
+}
+
+/** Shades of the QR line, from tan θ = 0 (faint) to the largest residual (full). */
+export const SHADES = ["lq-s0", "lq-s1", "lq-s2", "lq-s3"];
+
+/** Median QR error at several residual sizes, and the normal equations at the largest. */
+export function residualChart(sweeps: { logTan: number; points: Point[] }[]): string {
+  const parts = frame();
+  const last = sweeps[sweeps.length - 1];
+  parts.push(medianPath(last.points, "normal", "lq-normal lq-dash"));
+  sweeps.forEach((s, i) => parts.push(medianPath(s.points, "qr", `lq-qr ${SHADES[i]}`)));
+  const at = (pts: Point[], meth: Method, lk: number) => sci(medians(pts, meth).find((q) => q.logKappa === lk)?.err ?? null);
+  const label = `Median relative error of Householder QR against condition number, both on log scales, for tan θ = ${sweeps.map((s) => tanLabel(s.logTan)).join(", ")}. At κ = 10⁶ the medians are ${sweeps
+    .map((s) => `${at(s.points, "qr", 6)} for tan θ = ${tanLabel(s.logTan)}`)
+    .join(", ")}; the normal equations at tan θ = ${tanLabel(last.logTan)} have ${at(last.points, "normal", 6)}.`;
   return `<svg class="lq-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${parts.join("")}</svg>`;
 }
 
 export const tanLabel = (logTan: number): string => (logTan <= TAN_ZERO ? "0" : pow10(logTan));
 
-export function readoutText(points: Point[], logTan: number): string {
+export function readoutText(points: Point[]): string {
   const at = (meth: Method, lk: number) => medians(points, meth).find((q) => q.logKappa === lk)?.err ?? null;
   const fails = points.filter((p) => p.err.normal === null);
   const firstFail = fails.length ? Math.min(...fails.map((p) => p.logKappa)) : null;
@@ -122,21 +150,29 @@ export interface Props {
   preset?: string;
 }
 
-export function render(props: Props): string {
+export function render(props: Props = {}): string {
   const preset = presetById(props.preset);
-  const points = sweep(preset.logTan, 0);
-  const keys = METHODS.map((meth) => `<span class="lq-key lq-key-${meth}">● ${LABEL[meth]}</span>`).join("");
+  const sweeps = preset.logTans.map((logTan) => ({ logTan, points: sweep(logTan) }));
+  const method = `${SEEDS} random ${M} × ${N} matrices per half-decade of condition number, solved in double precision at build time. Errors are measured against a reference solution of the same stored A and b computed with Householder QR in double-double arithmetic. tan θ = ‖r‖ / ‖Ax‖ sets how far b lies from the column space.`;
+  if (sweeps.length === 1) {
+    const { logTan, points } = sweeps[0];
+    const keys = METHODS.map((meth) => `<span class="lq-key lq-key-${meth}">● ${LABEL[meth]}</span>`).join("");
+    return [
+      `<figure class="lq" data-preset="${preset.id}">`,
+      `<div class="lq-legend" aria-hidden="true">${keys}<span class="lq-key lq-key-guide">··· κε, κ²ε</span></div>`,
+      chart(points, logTan),
+      `<p class="lq-readout">${readoutText(points)}</p>`,
+      `<figcaption>tan θ = ${tanLabel(logTan)}. Dots are single problems, lines join the medians. ${method} The SVD drops singular values below ε·max(m, n)·σ₁, as numpy.linalg.lstsq does by default.</figcaption>`,
+      `</figure>`,
+    ].join("");
+  }
+  const keys = sweeps.map((s, i) => `<span class="lq-key"><i class="lq-sw ${SHADES[i]}"></i>QR, tan θ = ${tanLabel(s.logTan)}</span>`).join("");
+  const last = sweeps[sweeps.length - 1];
   return [
     `<figure class="lq" data-preset="${preset.id}">`,
-    `<div class="lq-controls">`,
-    `<label class="lq-slider"><span>residual size tan θ = <output name="tan-out">${tanLabel(preset.logTan)}</output></span>`,
-    `<input type="range" name="tan" min="${TAN_ZERO}" max="0" step="1" value="${preset.logTan}" aria-label="log10 of tan theta, the ratio of the residual norm to the norm of A x" disabled></label>`,
-    `<button type="button" name="reseed" disabled>New matrices</button>`,
-    `</div>`,
-    `<div class="lq-legend" aria-hidden="true">${keys}<span class="lq-key lq-key-guide">··· κε, κ²ε</span></div>`,
-    `<div class="lq-plot" data-part="chart">${chart(points, preset.logTan)}</div>`,
-    `<p class="lq-readout" data-part="readout" aria-live="polite">${readoutText(points, preset.logTan)}</p>`,
-    `<figcaption>Least squares solved in your browser in double precision, ${SEEDS} random ${M} × ${N} matrices per condition number (dots; lines join the medians). Errors are measured against a reference solution of the same stored A and b computed with Householder QR in double-double arithmetic. tan θ = ‖r‖ / ‖Ax‖ sets how far b lies from the column space. The SVD drops singular values below ε·max(m, n)·σ₁, as numpy.linalg.lstsq does by default.</figcaption>`,
+    `<div class="lq-legend" aria-hidden="true">${keys}<span class="lq-key lq-key-normal">- - normal equations, tan θ = ${tanLabel(last.logTan)}</span><span class="lq-key lq-key-guide">··· κε, κ²ε</span></div>`,
+    residualChart(sweeps),
+    `<figcaption>Median relative error of Householder QR for four residual sizes; the darker the line, the larger tan θ. ${method}</figcaption>`,
     `</figure>`,
   ].join("");
 }

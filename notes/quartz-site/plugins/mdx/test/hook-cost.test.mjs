@@ -61,12 +61,31 @@ test("added cost and CPU share", () => {
   assert.equal(model.pos(model.HI), 1);
 });
 
-test("render produces disabled controls and every state renders", () => {
-  const html = view.render({ group: "output" });
-  assert.match(html, /<input type="range" name="rate"[^>]* disabled>/);
-  assert.equal((html.match(/<button[^>]* disabled>/g) ?? []).length, 6);
-  assert.doesNotMatch(html, /—|NaN|undefined/);
-  for (const group of model.GROUPS) for (const size of ["16", "128"]) for (let rate = 2; rate <= 7; rate += 0.25) {
-    assert.doesNotMatch(view.rowsHtml({ group, size, rate }), /NaN|undefined|Infinity/);
+test("render draws every configuration once, grouped, with no controls", () => {
+  const html = view.render({});
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+  assert.doesNotMatch(html, /—|NaN|undefined|Infinity/);
+  assert.equal((html.match(/class="hkc-group"/g) ?? []).length, model.GROUPS.length);
+  assert.equal((html.match(/class="hkc-label" role="rowheader"/g) ?? []).length, ROWS.length);
+  // A ring for the 128-byte median on every output row, and only there.
+  assert.equal((html.match(/hkc-ring/g) ?? []).length, ROWS.filter((r) => r.by_size).length);
+  for (const r of ROWS) {
+    const row = view.rowHtml(r);
+    const [med, lo, hi] = model.summaryOf(r, "16");
+    const width = Number(row.match(/hkc-bar[^"]*" style="width:([\d.]+)%"/)[1]);
+    assert.ok(Math.abs(width - model.pos(med) * 100) < 0.01, r.id);
+    assert.ok(row.includes(`>${view.fmtNs(med)}</div>`), r.id);
+    if (r.base) {
+      const add = med - model.summaryOf(model.byId(r.base), "16")[0];
+      assert.ok(row.includes(`>+${view.fmtNs(Math.max(0, add))}</div>`), r.id);
+      // The share column is the added time times 100,000 events per second.
+      assert.ok(row.includes(`>${view.pct((Math.max(0, add) * 1e5) / 1e9)}</div>`), r.id);
+    }
+    assert.ok(lo <= med && med <= hi);
   }
+  // The comparison the note draws: a 6 µs event at 100,000 per second takes 60% of a CPU.
+  assert.match(view.rowHtml(model.byId("rb_output")), />59%<|>60%</);
+  assert.equal(view.pct(0.3085e-2), "0.3%");
+  assert.equal(view.pct(2.47), "over 100%");
+  assert.match(view.render({ caption: "a < b" }), /<figcaption>a &lt; b<\/figcaption>/);
 });

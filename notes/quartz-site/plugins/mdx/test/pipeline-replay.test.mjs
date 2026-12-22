@@ -94,14 +94,38 @@ test("the equal-cost replay matches pp_sim.py and the closed forms", () => {
   }
 });
 
-test("the figure renders finished with disabled controls, and two copies share no ids", () => {
-  const html = view.render({ schedule: "zbv" });
+test("the static figure has every schedule's recorded step and equal-cost replay, one lane per rank", () => {
+  const html = view.render({ caption: "c" });
   assert.ok(!/ id=/.test(html), "no ids");
-  assert.equal((html.match(/<button/g) ?? []).length, 10);
-  assert.equal((html.match(/ disabled/g) ?? []).length, 10);
-  assert.match(html, /aria-pressed="true"[^>]*>ZB-V</);
-  assert.match(html, /Recorded<\/th><td>[\d.]+%/);
-  assert.equal(view.stateFrom({ schedule: "nope" }).id, "1f1b");
-  const sim = view.chartHtml({ id: "1f1b", view: "sim" });
-  assert.match(sim, /chunk forwards/);
+  assert.doesNotMatch(html, /<button|<input|<select|disabled|NaN|undefined|Infinity/);
+  const rows = html.split('<div class="pplr-row" role="img"').slice(1);
+  assert.equal(rows.length, IDS.length);
+  assert.equal((html.match(/<div class="pplr-cell">/g) ?? []).length, 2 * IDS.length);
+  assert.equal((html.match(/<div class="pplr-track">/g) ?? []).length, 2 * 4 * IDS.length);
+  m.SCHEDULES.forEach((s, i) => {
+    const row = rows[i];
+    const nev = s.lanes.reduce((a, l) => a + l.ev.length, 0);
+    // Every recorded action and every replayed action is drawn, and the waits only on the recorded side.
+    assert.equal((row.match(/<i class="pplr-[FIWB]2?" style=/g) ?? []).length, 2 * nev, s.id);
+    assert.equal((row.match(/<b style=/g) ?? []).length, s.lanes.reduce((a, l) => a + l.waits.length, 0), s.id);
+    // Second-stage actions are shaded apart only where a rank holds two stages.
+    if (s.v === 1) assert.doesNotMatch(row, /class="pplr-[FIWB]2"/, s.id);
+    else assert.match(row, /class="pplr-F2"/, s.id);
+    const idle = [...row.matchAll(/class="pplr-idle">idle ([\d.]+)%/g)].map((x) => Number(x[1]));
+    const want = results.runs[`${s.id}-m8`];
+    assert.ok(Math.abs(idle[0] - want.figure.idle_mean * 100) < 0.051, `${s.id} recorded idle`);
+    assert.ok(Math.abs(idle[1] - m.unitSim(s).metrics.idleMean * 100) < 0.051, `${s.id} replay idle`);
+  });
+  // 1F1B's replay idles 3/11 of the makespan, the closed form.
+  assert.match(rows[1], /pplr-idle">idle [\d.]+%[^]*pplr-idle">idle 27\.3%/);
+  assert.match(html, /<figcaption>c<\/figcaption>/);
+});
+
+test("each column shares one horizon that holds every row", () => {
+  const h = view.horizons();
+  for (const s of m.SCHEDULES) {
+    assert.ok(view.recordedCell(s).span <= h.recorded);
+    assert.ok(view.simCell(s).span <= h.sim);
+  }
+  assert.equal(h.sim, Math.max(...m.SCHEDULES.map((s) => m.unitSim(s).makespan)));
 });

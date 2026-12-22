@@ -67,14 +67,45 @@ test("seed spread brackets the mean, and full softmax ignores the batch setting"
         if (loss === "full") assert.deepEqual(c, m.configStats(d, { loss, batch: 64 }, k));
         assert.ok(m.recallTop(d, k) >= Math.max(...c.recall.max));
       }
+  assert.equal(m.CONFIGS.length, 7);
 });
 
-test("the build renders the figure with every part and disabled controls", () => {
-  const html = render({ base: "/x/" });
-  for (const p of ["status", "chart", "readout", "shares"]) assert.ok(html.includes(`data-part="${p}"`), p);
-  assert.ok(html.includes('data-base="/x/"'));
-  const buttons = html.match(/<button[^>]*>/g);
-  assert.equal(buttons.length, 9);
-  for (const b of buttons) assert.ok(b.includes("disabled"));
-  assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+// The static figure: one table row per configuration, each cell's value and
+// bar drawn from configStats at K = 50, and one share bar per configuration
+// plus the held-out books.
+const cells = (html) => [...html.matchAll(/<td title="[^"]*"><span class="twtw-v">([^<]*)<\/span><span class="twtw-track"[^>]*><span class="twtw-bar" style="width:([\d.]+)%"/g)];
+
+test("the static figure has one row per configuration with the model's recall@50", () => {
+  const html = render();
+  assert.doesNotMatch(html, /<button|<input|<select|disabled|NaN|undefined|Infinity/);
+  assert.equal((html.match(/<tr class="twtw-group">/g) ?? []).length, 3);
+  const k = d.ks.indexOf(50);
+  const top = m.recallTop(d, k);
+  const got = cells(html);
+  assert.equal(got.length, 7 * 4);
+  m.CONFIGS.forEach((c, i) => {
+    const s = m.configStats(d, c, k);
+    for (let j = 0; j < 4; j++) {
+      const [, text, width] = got[i * 4 + j];
+      assert.equal(text, `${(s.recall.mean[j] * 100).toFixed(1)}%`);
+      assert.ok(Math.abs(Number(width) - (s.recall.mean[j] / top) * 100) < 0.01);
+    }
+  });
+  // The prose's numbers at B = 256: all, head and tail recall@50.
+  const row = (loss) => got.slice(m.CONFIGS.findIndex((c) => c.loss === loss && (loss === "full" || c.batch === 256)) * 4).slice(0, 4).map((g) => g[1]);
+  assert.deepEqual(row("full"), ["31.4%", "15.9%", "7.0%", "14.7%"]);
+  assert.deepEqual(row("inbatch").filter((_, j) => j !== 1), ["0.6%", "12.9%", "8.4%"]);
+  assert.deepEqual(row("logq").filter((_, j) => j !== 1), ["31.9%", "7.0%", "15.2%"]);
+  // Only the six in-batch rows carry the full-softmax reference tick.
+  assert.equal((html.match(/class="twtw-ref"/g) ?? []).length, 6 * 4);
+});
+
+test("the share bars are the held-out books and the seven configurations' top-50 slots", () => {
+  const html = render();
+  const bars = [...html.matchAll(/<span class="twtw-sbar" role="img" aria-label="([^"]*)"/g)].map((x) => x[1]);
+  assert.equal(bars.length, 8);
+  assert.match(bars[0], /^Held-out books: head 20\.\d%/);
+  // In-batch at B = 256 gives head books 0.7% of the top-50 slots, the full softmax 42.9%.
+  assert.match(bars[1], /^Full softmax: head 42\.9%/);
+  assert.match(bars[3], /^In-batch, B = 256: head 0\.7%, torso [\d.]+%, tail 88\.6%/);
 });

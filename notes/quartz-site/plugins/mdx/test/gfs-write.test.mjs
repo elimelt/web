@@ -1,4 +1,4 @@
-// Checks the GFS write stepper against independent references: the closed
+// Checks the GFS write figure against independent references: the closed
 // forms for pipelined and star pushes; the medians measured with
 // content/systems/distributed-systems/case-studies/gfs-experiments/push.py
 // (real TCP between four processes, links paced to 100 Mbps); a brute-force
@@ -190,33 +190,81 @@ test("leases and versions: one primary, version raised once, start at step 0 wit
   }
 });
 
-test("render: two copies get distinct marker ids, and both widths draw every step", () => {
-  const a = r.render({ preset: "ok" });
-  const b = r.render({ preset: "fail" });
-  const uid = (h) => /data-uid="([^"]+)"/.exec(h)[1];
-  assert.notEqual(uid(a), uid(b));
-  assert.match(b, /data-preset="fail"/);
-  assert.match(r.render({ preset: "nonsense" }), /data-preset="ok"/);
-  for (const sc of m.SCENARIOS)
-    for (const s of m.steps(sc))
-      for (const w of [r.W, r.W_NARROW]) {
-        const svg = r.svg(s, w, "gw-t", sc);
-        assert.ok(!/NaN|undefined/.test(svg), `${sc} ${s.title} ${w}`);
-        for (const msg of s.msgs) assert.ok(svg.includes(`url(#gw-t-${msg.kind})`));
-      }
+test("render path: one sequence row per step that sends, every message drawn at both widths", () => {
+  const html = r.render({ preset: "path" });
+  const norm = (h) => h.replace(/gw-\d+([wn])-/g, "gw-$1-");
+  assert.equal(norm(r.render({ preset: "ok" })), norm(html), "the old preset name maps to path");
+  const rows = r.seqRows(m.steps("ok"));
+  assert.deepEqual(
+    rows.map((s) => s.title),
+    ["1. Ask the master", "Grant a lease", "2. Reply to the client", "3. Push the data", "4. Write request", "5. Forward the mutation", "6. Secondaries reply", "7. Reply to the client"],
+  );
+  const nmsg = rows.reduce((n, s) => n + s.msgs.length, 0);
+  for (const cls of ["gw-wide", "gw-narrow"]) {
+    const svg = html.match(new RegExp(`<svg class="gw-svg gw-seq ${cls}".*?</svg>`))[0];
+    assert.equal((svg.match(/<line class="gw-msg /g) ?? []).length, nmsg, cls);
+    assert.equal((svg.match(/class="gw-rowlabel"/g) ?? []).length, rows.length, cls);
+    assert.ok(!/NaN|undefined/.test(svg));
+    // every arrow lies on its row and points the right way
+    const lanes = [...svg.matchAll(/<line class="gw-life" x1="([\d.]+)"/g)].map((x) => +x[1]);
+    assert.equal(lanes.length, r.LANES.length);
+    const arrows = [...svg.matchAll(/<line class="gw-msg [^"]+" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)].map((x) => x.slice(1).map(Number));
+    const msgs = rows.flatMap((s) => s.msgs);
+    arrows.forEach(([x1, y1, x2, y2], i) => {
+      assert.equal(y1, y2);
+      const from = lanes[r.LANES.indexOf(msgs[i].from)];
+      const to = lanes[r.LANES.indexOf(msgs[i].to)];
+      assert.ok(Math.abs(x1 - from) < 5 && Math.abs(x2 - to) < 6, `${msgs[i].from} to ${msgs[i].to}`);
+      if (i > 0) assert.ok(y1 >= arrows[i - 1][1], "time runs downward");
+    });
+  }
+  // the push times printed are the model's
+  const p = m.steps("ok").find((s) => s.push).push;
+  assert.match(html, new RegExp(`<b>${Math.round(p.chain * 1000)} ms</b> with 64 KiB pieces`));
+  assert.match(html, new RegExp(`${Math.round(p.star * 1000)} ms if the client sends`));
+  // two copies on a page get distinct marker ids, and no controls
+  const ids = (h) => [...h.matchAll(/marker id="([^"]+)"/g)].map((x) => x[1]);
+  const again = r.render({ preset: "path" });
+  assert.equal(new Set([...ids(html), ...ids(again)]).size, ids(html).length * 2);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
 });
 
-test("render: records get their own colour classes, push bars appear only with a push, and the step box holds the longest text", () => {
-  const full = m.steps("full")[0];
-  const svg = r.svg(full, r.W, "gw-t", "full");
-  for (const n of [1, 2, 3, 4]) assert.match(svg, new RegExp(`gw-seg gw-r-${n}"`));
-  for (const sc of m.SCENARIOS)
-    for (const s of m.steps(sc)) {
-      const bars = (r.svg(s, r.W, "gw-t", sc).match(/class="gw-pbar"/g) ?? []).length;
-      assert.equal(bars, s.push ? 3 : 0, `${sc} ${s.title}`);
-    }
-  const html = r.render({ preset: "ok" });
-  const longest = m.SCENARIOS.flatMap((k) => m.steps(k).map(r.stepHtml)).sort((a, b) => b.length - a.length)[0];
-  assert.ok(html.includes(`<div class="gw-ghost" aria-hidden="true">${longest}</div>`));
-  assert.match(html, /records r1 to r4/);
+test("render append: four panels whose state rows are the model's regions", () => {
+  const html = r.render({ preset: "append" });
+  assert.equal(html, r.render({ preset: "fail" }));
+  const panels = html.match(/<div class="gw-panel">.*?<\/div>/g);
+  const ms = r.moments();
+  assert.equal(panels.length, 4);
+  assert.equal(ms.length, 4);
+  ms.forEach((mo, i) => {
+    const regs = m.regions(m.CHAIN.map((id) => mo.step.replicas[id]));
+    const drawn = [...panels[i].matchAll(/class="gw-seg gw-st-([a-z]+)"/g)].map((x) => x[1]);
+    assert.deepEqual(drawn, regs.map((g) => g.state), mo.title);
+    const segs = m.CHAIN.reduce((n, id) => n + mo.step.replicas[id].segs.length, 0);
+    assert.equal((panels[i].match(/class="gw-seg gw-(rec|pad|junk)"/g) ?? []).length, segs, mo.title);
+    assert.ok(!/NaN|undefined/.test(panels[i]));
+  });
+  assert.deepEqual(m.regions(m.CHAIN.map((id) => ms[1].step.replicas[id])).map((g) => g.state), ["defined", "inconsistent"]);
+  assert.match(ms[2].note, /A and P hold r2 twice\. A reader that drops duplicate record ids gets r1, r2 from any replica\./);
+  assert.match(ms[3].note, /Records fill 58 MiB; 10 MiB more for r5 would pass 64 MiB/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+});
+
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
+
+test("labels fit: row titles stop before the first lifeline, and nothing collides or leaves the viewBox", () => {
+  const rows = r.seqRows(m.steps("ok"));
+  for (const g of [r.SEQ_WIDE, r.SEQ_NARROW]) {
+    const svg = r.sequence(rows, g, "t");
+    const boxes = texts(svg, { "*": 11, "gw-name": 12 });
+    assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+    assert.deepEqual(overlaps(boxes, 2), []);
+    for (const b of texts(svg, { "gw-rowlabel": 11 })) assert.ok(b.x2 < g.x0 - 4, `${b.label} reaches the first lifeline`);
+  }
+  for (const mo of r.moments()) {
+    const svg = r.strips(mo.step.replicas, "t");
+    const boxes = texts(svg, { "*": 10.5, "gw-rowlabel": 11, "gw-tick": 11 });
+    assert.deepEqual(overflow(boxes, viewBox(svg)), [], mo.title);
+    assert.deepEqual(overlaps(boxes, 1), [], mo.title);
+  }
 });

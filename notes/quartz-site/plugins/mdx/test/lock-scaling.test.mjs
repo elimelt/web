@@ -51,21 +51,39 @@ test("every real lock kept the counter exact; only the racy counter lost updates
   }
 });
 
-test("each chart draws one point per lock and thread count, and whiskers only for throughput", () => {
+test("each chart draws one point per lock and thread count, whiskers only for throughput, and no controls", () => {
+  assert.deepEqual(Object.keys(m.PRESETS).sort(), ["fairness", "throughput"]);
   for (const [key, p] of Object.entries(m.PRESETS)) {
     const html = r.render({ preset: key });
     const pts = p.locks.length * p.threads.length;
     assert.equal((html.match(/<circle /g) || []).length, pts, key);
     assert.equal((html.match(/ls-whisker/g) || []).length, p.metric === "throughput" ? pts : 0, key);
     assert.equal(/ls-over/.test(html), p.threads.at(-1) > m.CORES, key);
+    // A legend entry per lock, and nothing to press.
     assert.equal((html.match(/<li>/g) || []).length, p.locks.length);
-    // Points sit inside the plot area.
+    assert.doesNotMatch(html, /<(button|input|select)\b|tabindex/);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity/);
+    // Points sit inside the plot area, evenly spaced across thread counts.
     for (const [, cx, cy] of html.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)) {
       assert.ok(+cx >= r.M.left && +cx <= r.W - r.M.right);
       assert.ok(+cy >= r.M.top - 0.5 && +cy <= r.H - r.M.bottom + 0.5);
     }
+    const { x, y } = r.scales(p);
+    const gaps = p.threads.slice(1).map((t, i) => x(t) - x(p.threads[i]));
+    for (const g of gaps) assert.ok(Math.abs(g - gaps[0]) < 1e-9, key);
+    // Each series' polyline passes through the recorded medians (or shares).
+    for (const lock of p.locks) {
+      const poly = html.match(new RegExp(`<g class="ls-series ls-${lock}">[\\s\\S]*?<polyline points="([^"]+)"`))[1];
+      const ys = poly.split(" ").map((xy) => +xy.split(",")[1]);
+      p.threads.forEach((t, i) => {
+        const q = m.point(lock, t);
+        assert.ok(Math.abs(ys[i] - y(p.metric === "share" ? q.share : q.median)) < 0.06, `${key} ${lock} ${t}`);
+      });
+    }
   }
-  assert.match(r.render({ preset: "nope" }), /data-preset="contention"/);
+  // Every lock the prose compares is in one throughput chart, the lock-free increment included.
+  for (const l of ["tas", "ttas", "ticket", "mcs", "mutex", "atomic"]) assert.ok(m.PRESETS.throughput.locks.includes(l), l);
+  assert.match(r.render({ preset: "nope" }), /data-preset="throughput"/);
 });
 
 test("the comparisons the note states", () => {
@@ -101,7 +119,7 @@ function assertFits(svg, sizes, hidden, what) {
 
 test("tick labels and axis titles fit and do not collide on desktop and on phones", () => {
   for (const key of Object.keys(m.PRESETS)) {
-    const svg = r.chart(key, r.startThreads(key));
+    const svg = r.chart(key);
     assertFits(svg, { "ls-tick": 12, "ls-axis": 12.5, "ls-note": 11.5 }, [], `${key} desktop`);
     assertFits(svg, { "ls-tick": 20, "ls-axis": 20, "ls-note": 20 }, [], `${key} phone`);
   }

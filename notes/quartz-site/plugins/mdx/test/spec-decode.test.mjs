@@ -1,7 +1,7 @@
-// Checks that the speculative decoding figures compute what they claim: the
-// recorded rounds obey the acceptance rule, the residual is the one the
-// replacement token was drawn from, and the charts plot the formulas and
-// measurements in results.json.
+// Checks that the speculative decoding replay computes what it claims: the
+// recorded rounds obey the acceptance rule and the residual is the one the
+// replacement token was drawn from. The model's formulas and cost ratios are
+// checked here too; spec-decode-speedup.test.mjs checks the speedup figure.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
@@ -9,7 +9,6 @@ import { load } from "./load.mjs";
 const model = await load("components/spec-decode/model.ts");
 const render = await load("components/spec-decode/render.ts");
 const replay = await load("components/spec-decode/component.ts");
-const speedup = await load("components/spec-decode-speedup/component.ts");
 
 test("expected tokens is the geometric sum 1 + α + ... + α^γ", () => {
   for (const a of [0, 0.3, 0.7, 0.95]) {
@@ -104,17 +103,9 @@ test("every figure state renders", () => {
         assert.ok(!p.dist.includes("NaN") && !p.table.includes("NaN") && !p.summary.includes("undefined"));
       }
     }
-    for (const temp of ["0", "1"]) {
-      for (const batch of ["1", "4", "16", "64"]) {
-        const p = render.speedParts({ domain: d, temp, batch });
-        assert.ok(p.speed.startsWith("<svg") && !p.speed.includes("NaN") && !p.tokens.includes("NaN"));
-      }
-    }
   }
   assert.ok(replay.render({}).startsWith('<figure class="sd sd-replay"'));
-  assert.ok(speedup.render({}).startsWith('<figure class="sd sd-speed"'));
   assert.equal(replay.tag, "SpecDecodeReplay");
-  assert.equal(speedup.tag, "SpecDecodeSpeedup");
 });
 
 test("token labels make whitespace visible and escape HTML", () => {

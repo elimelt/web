@@ -20,17 +20,6 @@ export const LABELS: Record<Key, string> = {
   "100": "100 MiB",
 };
 
-/** bucket_cap_mb as passed, and the size limits reducer.cpp applies when it rebuilds buckets. */
-export const CAP_TEXT: Record<Key, string> = {
-  default: "bucket_cap_mb=None: first bucket 1 MiB, then 25 MiB",
-  "default-last": "bucket_cap_mb=None with DDP_SET_LAST_BUCKET_CAP=1: the 1 MiB limit applies to the last bucket",
-  "0.25": "bucket_cap_mb=0.25",
-  "1": "bucket_cap_mb=1",
-  "5": "bucket_cap_mb=5",
-  "25": "bucket_cap_mb=25 (given explicitly, so the first bucket is 25 MiB too)",
-  "100": "bucket_cap_mb=100: one bucket",
-};
-
 export interface Stat {
   mean: number;
   min: number;
@@ -87,16 +76,6 @@ export interface Lanes {
   exposed: number;
   stepEnd: number;
   forward: number;
-}
-
-export function keyOf(x: unknown): Key {
-  return (KEYS as readonly string[]).includes(String(x)) ? (String(x) as Key) : "default";
-}
-
-/** The model's layer for a parameter name: "block 12" for blocks.11.*, "head" otherwise. */
-export function layerOf(name: string): string {
-  const m = /^blocks\.(\d+)\./.exec(name);
-  return m ? `block ${Number(m[1]) + 1}` : "head";
 }
 
 /** Greedy interval packing: each interval goes to the first row free at its start. */

@@ -68,29 +68,30 @@ test("energy is monotone in r, reaches 1 at full rank, and stable rank matches n
   }
 });
 
-test("every state draws the same structure, so the figure never changes height", () => {
-  const shape = (html) => [(html.match(/class="lr-tile"/g) ?? []).length, (html.match(/viewBox="[^"]+"/g) ?? []).join("|")];
-  let first = null;
-  for (const layer of [0, 1]) {
-    for (let k = 0; k < data.ranks.length; k++) {
-      const set = { layer, k };
-      const html = draw.readout(data, set) + draw.spectrumChart(data, set) + draw.accuracyChart(data, set);
-      const s = JSON.stringify(shape(html));
-      first ??= s;
-      assert.equal(s, first, `layer ${layer} rank ${data.ranks[k]}`);
-      assert.ok(!html.includes("NaN") && !html.includes("undefined"), "no NaN");
-      assert.equal((html.match(/class="lr-bar lr-top"/g) ?? []).length, data.ranks[k]);
-      const label = data.ranks[k] === 1 ? "the first is highlighted" : `the first ${data.ranks[k]} are highlighted`;
-      assert.ok(html.includes(label), `aria-label at rank ${data.ranks[k]}`);
-    }
-  }
+test("render draws both spectra, every rank's points and one table row per rank, with no controls", () => {
+  const html = render();
+  assert.equal((html.match(/<svg /g) ?? []).length, data.layers.length + 2, "one spectrum per layer plus the accuracy chart, drawn wide and narrow");
+  assert.equal((html.match(/class="lr-bar lr-top"/g) ?? []).length, draw.SPECTRUM_RANK * data.layers.length);
+  assert.equal((html.match(/class="lr-bar( lr-top)?"/g) ?? []).length, draw.NBARS * data.layers.length);
+  // a dot per rank for LoRA and for the cut update, plus head-only and full,
+  // in each of the accuracy chart's two drawings
+  assert.equal((html.match(/class="lr-dot /g) ?? []).length, 2 * (2 * data.ranks.length + 2));
+  assert.equal((html.match(/<tbody>.*<\/tbody>/s)?.[0].match(/<tr>/g) ?? []).length, data.ranks.length);
+  assert.ok(!/<(input|button|select)\b/.test(html), "a static figure has no controls");
+  assert.ok(!html.includes("NaN") && !html.includes("undefined"));
 });
 
-test("render starts at the requested rank with controls disabled", () => {
-  const html = render({ rank: 8 });
-  assert.match(html, /data-k="3"/);
-  assert.match(html, /<output name="r-out">8<\/output>/);
-  assert.match(html, /aria-valuetext="rank 8"/);
-  assert.ok((html.match(/ disabled/g) ?? []).length >= 3);
-  assert.match(render(), /<output name="r-out">4<\/output>/);
+test("the labelled values and shares are the ones the text cites, computed from the data", () => {
+  const html = render();
+  for (const [r, want] of [[4, "75.5%"], [8, "76.5%"]]) {
+    const label = html.match(new RegExp(`data-rank="${r}"[^>]*>([^<]+)<`))?.[1];
+    assert.equal(label, want, `LoRA r=${r} label`);
+  }
+  // top-8 shares of the full update, 56% and 67% in the text
+  assert.match(html, /Layer 1[^<]*<\/text><text class="lr-note"[^>]*>top 8: 56% of/);
+  assert.match(html, /Layer 2[^<]*<\/text><text class="lr-note"[^>]*>top 8: 67% of/);
+  // the r=4 row: 7,493 trainable parameters, 2.8% of 268,037
+  assert.match(html, /<th scope="row">4<\/th><td>7,493 <span class="lr-sub">\(2\.8%\)<\/span><\/td><td>75\.5%<\/td><td>58\.5%<\/td>/);
+  assert.match(html, /full 77\.7%/);
+  assert.match(html, /head only 68\.8%/);
 });

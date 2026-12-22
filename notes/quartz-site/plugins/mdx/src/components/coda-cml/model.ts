@@ -541,18 +541,110 @@ export function viewAt(sc: Scenario, step: number, opts: boolean): View {
   };
 }
 
-/** Largest number of log rows and server rows over all steps, both settings. */
-export function extent(sc: Scenario): { rows: number; server: number } {
-  let rows = 1;
-  let server = 1;
-  for (const opts of [true, false]) {
-    for (let k = 0; k <= sc.steps.length + 3; k++) {
-      const v = viewAt(sc, k, opts);
-      rows = Math.max(rows, v.rows.length);
-      server = Math.max(server, v.server.length);
+// ---------------------------------------------------------------------------
+// The whole run at once, for the static figure: every step with the records it
+// logged, what later cancelled each record, and how reintegration judged the
+// records that survived.
+
+export interface LedgerRec {
+  seq: number;
+  op: OpName;
+  label: string;
+  /** Step (1-based) whose operation cancelled this record, if one did. */
+  cancelledBy?: number;
+  /** For a record cancelled by cmlent::cancel's side rule: the step of the later record that now overrides it. */
+  overriddenBy?: number;
+  /** Reintegration's verdict on a surviving record. */
+  check?: "ok" | "conflict" | "unchecked";
+  why?: string;
+}
+
+export interface LedgerRow {
+  step: number; // 1-based
+  who: "A" | "B";
+  text: string;
+  recs: LedgerRec[];
+  /** Earlier steps whose records this operation cancelled. */
+  cancels: number[];
+  /** A remove or rmdir of an object created while disconnected, never logged. */
+  absorbed: boolean;
+  /** For client B's steps: the server objects it changed, with their new versions. */
+  server?: string;
+}
+
+export interface Ledger {
+  rows: LedgerRow[];
+  ops: number;
+  appended: number;
+  inLog: number;
+  cancelled: number;
+  /** Records the log would ship without optimizations. */
+  unoptimized: number;
+  outcome: View["outcome"];
+  text: string;
+}
+
+export function ledger(sc: Scenario): Ledger {
+  let c = emptyCml();
+  const rows: LedgerRow[] = [];
+  const bySeq = new Map<number, LedgerRec>();
+  const stepOf = new Map<number, number>();
+  sc.steps.forEach((s, i) => {
+    const step = i + 1;
+    if (s.who === "B") {
+      const before = serverAfter(sc, i);
+      const after = serverAfter(sc, step);
+      const changed = after
+        .filter((o) => o.fid !== 0)
+        .filter((o) => {
+          const b = before.find((x) => x.fid === o.fid);
+          return !b || b.version !== o.version;
+        })
+        .map((o) => `${pathOf(after, o.fid)} ${before.some((x) => x.fid === o.fid) ? `now v${o.version}` : "created"}`);
+      rows.push({ step, who: "B", text: s.text, recs: [], cancels: [], absorbed: false, server: changed.join(", ") });
+      return;
+    }
+    const names = namesAfter(sc, step);
+    const res = appendOp(c, s.op, true);
+    c = res.cml;
+    const recs = res.appended.map((r) => {
+      const lr: LedgerRec = { seq: r.seq, op: r.op, label: recLabel(r, names) };
+      bySeq.set(r.seq, lr);
+      stepOf.set(r.seq, step);
+      return lr;
+    });
+    const cancels = new Set<number>();
+    for (const r of res.cancelled) {
+      const lr = bySeq.get(r.seq);
+      if (lr) lr.cancelledBy = step;
+      const from = stepOf.get(r.seq);
+      if (from !== undefined && from !== step) cancels.add(from);
+    }
+    for (const k of res.knock) {
+      const lr = bySeq.get(k.earlier.seq);
+      if (lr) lr.overriddenBy = stepOf.get(k.later.seq);
+    }
+    rows.push({ step, who: "A", text: s.text, recs, cancels: [...cancels].sort((a, b) => a - b), absorbed: res.absorbed > 0 && res.appended.length === 0 });
+  });
+  const end = viewAt(sc, sc.steps.length + 3, true);
+  for (const r of end.rows) {
+    const lr = bySeq.get(r.seq);
+    if (lr && (r.state === "ok" || r.state === "conflict" || r.state === "unchecked")) {
+      lr.check = r.state;
+      if (r.why) lr.why = r.why;
     }
   }
-  return { rows, server };
+  const ops = sc.steps.filter((s): s is Extract<Step, { who: "A" }> => s.who === "A").map((s) => s.op);
+  return {
+    rows,
+    ops: end.ops,
+    appended: end.appended,
+    inLog: end.inLog,
+    cancelled: end.cancelled,
+    unoptimized: replay(ops, false).cml.recs.length,
+    outcome: end.outcome,
+    text: end.text,
+  };
 }
 
 // ---------------------------------------------------------------------------

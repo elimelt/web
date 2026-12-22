@@ -45,19 +45,12 @@ export interface Preset {
 }
 
 export const PRESETS: Record<string, Preset> = {
-  contention: {
-    locks: ["tas", "ttas", "ticket", "mcs", "mutex"],
-    threads: [1, 2, 3, 4],
-    metric: "throughput",
-    caption:
-      "Measured: total lock acquisitions per second, summed over all threads, when every thread wants the lock all the time. One thread per core, four cores. Points are medians of five one-second runs; whiskers span the fastest and slowest run. Log scale.",
-  },
-  oversubscribed: {
-    locks: ["ttas", "ticket", "mcs", "mutex"],
+  throughput: {
+    locks: ["tas", "ttas", "ticket", "mcs", "mutex", "atomic"],
     threads: [1, 2, 3, 4, 6, 8, 12, 16],
     metric: "throughput",
     caption:
-      "Measured: the same benchmark continued past the four cores. In the shaded region there are more threads than cores, so the scheduler preempts some of them. Log scale.",
+      "Measured: total acquisitions per second, summed over all threads, when every thread wants the lock all the time, on four cores. In the shaded region there are more threads than cores, so the scheduler preempts some of them. The dashed line increments the counter with one atomic fetch_add and no lock. Points are medians of five one-second runs; whiskers span the fastest and slowest run. Log scale.",
   },
   fairness: {
     locks: ["tas", "ttas", "ticket", "mcs", "mutex"],
@@ -66,16 +59,9 @@ export const PRESETS: Record<string, Preset> = {
     caption:
       "Measured: how much the unluckiest thread got, as a fraction of an even split. 1 means every thread acquired the lock equally often; 0.5 means the slowest thread got half its share. Medians of five runs, one thread per core.",
   },
-  lockfree: {
-    locks: ["atomic", "mutex", "ttas"],
-    threads: [1, 2, 3, 4, 6, 8, 12, 16],
-    metric: "throughput",
-    caption:
-      "Measured: incrementing the counter with one atomic fetch_add, against wrapping counter++ in a lock. Shaded: more threads than cores. Log scale.",
-  },
 };
 
-export const DEFAULT_PRESET = "contention";
+export const DEFAULT_PRESET = "throughput";
 export const presetKey = (v: unknown): string => (typeof v === "string" && v in PRESETS ? v : DEFAULT_PRESET);
 
 export function point(lock: Lock, threads: number): Point {

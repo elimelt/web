@@ -1,8 +1,9 @@
 // Checks the exit-cost figure against the recorded data. exit-cost.fixture.json
 // holds every line of exitbench.jsonl and pingpong.jsonl verbatim (measured in
 // a Firecracker/KVM guest); the medians here are computed from those raw lines
-// with a separate implementation and compared with the model's. The CPU share
-// is checked against its closed form, rate x cost / 1e9 capped at 1.
+// with a separate implementation and compared with the model's. The budget
+// rows' CPU share is checked against its closed form, rate x cost / 1e9 capped
+// at 1.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -92,14 +93,22 @@ test("CPU share equals rate x median cpuid leaf 0 cost, capped at one vCPU", () 
   assert.equal(m.exitCost(10_000, 5000).share, 0.05);
 });
 
-test("cost sentences give the numbers the closed form gives", () => {
-  assert.equal(m.costWords(m.exitCost(50_000)), "50,000 exits/s at 5.66 µs each = 28% of the vCPU, leaving 72% for the guest.");
-  assert.equal(m.costWords(m.exitCost(10_000)), "10,000 exits/s at 5.66 µs each = 5.7% of the vCPU, leaving 94% for the guest.");
-  assert.equal(m.costWords(m.exitCost(100)), "100 exits/s at 5.66 µs each = 0.057% of the vCPU, leaving 100% for the guest.");
-  assert.equal(
-    m.costWords(m.exitCost(1_000_000)),
-    "1,000,000 exits/s at 5.66 µs each would need 566% of the vCPU. It saturates at about 177,000 exits/s, with no time left for the guest.",
-  );
+test("budget rows give the closed form's share at each rate", () => {
+  const c = refMedian(bench.cpuid_0);
+  const html = r.budget();
+  const rows = [...html.matchAll(/<div class="ec-brow"[\s\S]*?<\/div>/g)].map((x) => x[0]);
+  assert.equal(rows.length, m.BUDGET_RATES.length);
+  m.BUDGET_RATES.forEach((rate, i) => {
+    const share = Math.min(1, (rate * c) / 1e9);
+    const width = Number(rows[i].match(/style="width: ([\d.]+)%"/)[1]);
+    assert.ok(Math.abs(width - share * 100) < 0.01, `bar at ${rate}`);
+    assert.ok(rows[i].includes(`<span class="ec-rate">${rate.toLocaleString("en-US")}</span>`));
+  });
+  // The shares the note quotes.
+  assert.match(html, /10,000<\/span>[\s\S]*?<span class="ec-share">5.7%<\/span>/);
+  assert.match(html, /50,000<\/span>[\s\S]*?<span class="ec-share">28%<\/span>/);
+  assert.match(html, /fill the vCPU at about 177,000 per second/);
+  assert.equal(m.formatPercent(m.exitCost(100).share), "0.057%");
 });
 
 test("duration labels use three significant figures", () => {
@@ -108,25 +117,6 @@ test("duration labels use three significant figures", () => {
   assert.equal(m.formatNs(5660.735), "5.66 µs");
   assert.equal(m.formatNs(19472.1), "19.5 µs");
   assert.equal(m.formatNs(999.9), "1.00 µs");
-});
-
-test("the slider is log-scaled from 100 to 1,000,000 and round-trips every preset", () => {
-  assert.equal(m.rateFromSlider(m.SLIDER_MIN), 100);
-  assert.equal(m.rateFromSlider(m.SLIDER_MAX), 1_000_000);
-  let last = 0;
-  for (let p = m.SLIDER_MIN; p <= m.SLIDER_MAX + 1e-9; p += m.SLIDER_STEP) {
-    const rate = m.rateFromSlider(p);
-    assert.ok(rate >= last, `monotone at ${p}`);
-    assert.ok(Math.abs(rate / 10 ** p - 1) < 0.06, `close to 10^${p}`);
-    last = rate;
-  }
-  for (const [key, { rate }] of Object.entries(m.PRESETS)) {
-    // The browser snaps the value attribute to the step grid; the rate must survive that.
-    const html = r.render({ preset: key });
-    const value = Number(html.match(/name="rate" min="[^"]*" max="[^"]*" step="([^"]*)" value="([^"]*)"/)[2]);
-    const snapped = Math.round(value / m.SLIDER_STEP) * m.SLIDER_STEP;
-    assert.equal(m.rateFromSlider(snapped), rate, key);
-  }
 });
 
 test("the dot plot puts every run on the log axis inside the strip", () => {
@@ -147,39 +137,19 @@ test("the dot plot puts every run on the log axis inside the strip", () => {
   }
 });
 
-test("render: disabled slider, preset, caption, median labels, deterministic", () => {
+test("render: a static figure with no controls, caption, median labels, deterministic", () => {
   const a = r.render({});
   assert.equal(a, r.render({}));
-  assert.equal(a, r.render({ preset: "nonsense" }));
-  assert.match(a, /<input type="range" name="rate"[^>]* disabled>/);
-  assert.equal((a.match(/<input /g) ?? []).length, (a.match(/ disabled>/g) ?? []).length);
-  assert.match(a, /data-preset="default"/);
-  assert.match(a, /<output name="rate">10,000<\/output>/);
-  assert.match(a, /data-part="words"[^>]*>10,000 exits\/s at 5.66 µs each = 5.7% of the vCPU/);
+  assert.ok(!/<(input|button|select)\b/.test(a), "no controls");
   assert.ok(a.includes("Stays in the guest") && a.includes("Exits to the hypervisor"));
   assert.ok(a.includes("may itself be nested"));
   for (const row of m.ROWS) assert.ok(a.includes(`<span class="ec-med">${m.formatNs(row.median)}</span>`), row.key);
+  assert.equal((a.match(/class="ec-brow"/g) ?? []).length, m.BUDGET_RATES.length);
   assert.ok(!a.includes("<figcaption>"));
   assert.ok(!/\sid="/.test(a), "no element ids, so two copies can share a page");
   assert.ok(!a.includes("—") && !a.includes("!"), "no em dashes or exclamation marks");
-
-  const h = r.render({ preset: "heavy", caption: "Exits <cost> & time" });
-  assert.match(h, /data-preset="heavy"/);
-  assert.match(h, /<output name="rate">50,000<\/output>/);
-  assert.ok(h.includes("= 28% of the vCPU"));
-  assert.match(h, /style="width: 28.3\d*%"/);
+  const h = r.render({ caption: "Exits <cost> & time" });
   assert.ok(h.includes("<figcaption>Exits &lt;cost&gt; &amp; time</figcaption>"));
-});
-
-test("the client redraws the same cost parts the build rendered", () => {
-  for (const { rate } of Object.values(m.PRESETS)) {
-    const html = r.render({ preset: Object.keys(m.PRESETS).find((k) => m.PRESETS[k].rate === rate) });
-    const value = Number(html.match(/name="rate" min="[^"]*" max="[^"]*" step="[^"]*" value="([^"]*)"/)[1]);
-    const parts = r.costParts(m.rateFromSlider(value));
-    assert.ok(html.includes(`<output name="rate">${parts.rate}</output>`));
-    assert.ok(html.includes(`style="width: ${parts.fill}%"`));
-    assert.ok(html.includes(`aria-live="polite">${parts.words}</p>`));
-  }
 });
 
 test("axis labels fit their strip and do not collide at desktop and phone sizes", () => {

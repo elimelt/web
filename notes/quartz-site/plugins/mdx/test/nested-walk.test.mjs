@@ -1,5 +1,5 @@
-// Checks the nested page-walk figure's model against the closed form for a
-// two-dimensional walk, g + (g + 1)h (Bhargava et al., ASPLOS 2008), and
+// Checks the nested page-walk figure (static) and its model against the
+// closed form for a two-dimensional walk, g + (g + 1)h (Bhargava et al., ASPLOS 2008), and
 // against a second walker written in this file from the description of the
 // hardware's order: for each guest level, translate that guest table's gPA
 // through the host table, then read the guest entry; finally translate the
@@ -123,63 +123,66 @@ test("idealized caching of guest table translations leaves g + h references", ()
   }
 });
 
-test("render: build-time markup is complete, deterministic and starts disabled", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const html = r.render({ preset: key });
-    assert.equal(html, r.render({ preset: key }));
-    assert.match(html, /<figure class="nw/);
-    assert.doesNotMatch(html, /undefined|NaN/);
-    for (const name of ["guest-levels", "guest-page", "host-levels", "host-page"]) assert.match(html, new RegExp(`<select name="${name}"[^>]*disabled`));
-    for (const name of ["mode-nested", "mode-shadow", "back", "step", "play", "reset"]) assert.match(html, new RegExp(`<button type="button" name="${name}"[^>]*disabled`));
-    assert.match(html, /<input type="checkbox" name="cached"[^>]*disabled/);
-    assert.equal((html.match(/ disabled/g) || []).length, 11);
-    // The whole walk is shown: every reference is numbered and lit.
-    const total = m.walk(m.PRESETS[key]).refs.length;
-    assert.equal((html.match(/nw-cell [^"]*nw-lit/g) || []).length, total);
-    assert.match(html, new RegExp(`${total} of ${total} references`));
-    // Two copies on one page: no ids, no radio groups.
-    assert.doesNotMatch(html, /\sid="/);
-    assert.doesNotMatch(html, /type="radio"/);
-  }
-  assert.equal(r.render({ preset: "nope" }), r.render({ preset: "full" }));
-  assert.equal(r.render({}), r.render({ preset: "full" }));
+test("render: one panel per configuration, every reference numbered, no controls", () => {
+  const html = r.render({});
+  assert.equal(html, r.render({}));
+  assert.match(html, /<figure class="nw"/);
+  assert.doesNotMatch(html, /undefined|NaN|—/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+  assert.doesNotMatch(html, /\sid="/);
+  assert.equal((html.match(/<section class="nw-panel /g) || []).length, r.PANELS.length);
+  // Each panel numbers exactly its walk's references, 1 to n, and marks the saved ones.
+  const panels = html.split('<section class="nw-panel ').slice(1);
+  r.PANELS.forEach((p, i) => {
+    const w = m.walk(m.PRESETS[p.key]);
+    const nums = [...panels[i].matchAll(/class="nw-cell nw-(?:host|guest|shadow)">(\d+)</g)].map((x) => Number(x[1]));
+    assert.deepEqual(nums.sort((a, b) => a - b), Array.from({ length: w.refs.length }, (_, k) => k + 1), p.key);
+    assert.equal((panels[i].match(/nw-saved/g) || []).length, w.saved.length, p.key);
+    assert.match(panels[i], new RegExp(`<b>${w.refs.length}</b> references`));
+  });
+  assert.deepEqual(
+    r.PANELS.map((p) => m.walk(m.PRESETS[p.key]).refs.length),
+    [24, 15, 8, 4],
+  );
   assert.match(r.render({ caption: "a <b> & c" }), /<figcaption>a &lt;b&gt; &amp; c<\/figcaption>/);
 });
 
-test("grid: stepping lights references in order and marks the latest", () => {
+test("grid: cells sit where the walk reads them", () => {
   const w = m.walk(m.PRESETS.full);
-  for (let pos = 0; pos <= w.refs.length; pos++) {
-    const html = r.grid(w, pos);
-    assert.equal((html.match(/nw-lit/g) || []).length, pos);
-    assert.equal((html.match(/nw-now/g) || []).length, pos > 0 ? 1 : 0);
-    if (pos > 0) assert.match(html, new RegExp(`nw-now">${pos}<`));
-  }
   // 5 columns by 4 host rows plus the guest row: 24 numbered cells and one empty corner.
-  const html = r.grid(w, 0);
+  const html = r.grid(w);
   assert.equal((html.match(/class="nw-cell nw-(host|guest)/g) || []).length, 24);
   assert.equal((html.match(/nw-none/g) || []).length, 1);
   assert.match(html, /--nw-cols: 5/);
-  const cached = r.grid(m.walk(m.PRESETS.cached), 8);
+  // Row-major order of the cells matches the reference order read column by column.
+  const cells = [...html.matchAll(/class="nw-cell nw-(host|guest)">(\d+)</g)].map((x) => Number(x[2]));
+  const cols = w.g + 1;
+  const rows = w.h + 1;
+  for (let c = 0; c < cols; c++) {
+    const column = [];
+    for (let k = 0; k < rows; k++) {
+      if (k === rows - 1 && c === cols - 1) continue; // the empty corner under the data column
+      column.push(cells[k * cols + c]);
+    }
+    for (let k = 1; k < column.length; k++) assert.equal(column[k], column[k - 1] + 1, `column ${c} reads top to bottom`);
+  }
+  const cached = r.grid(m.walk(m.PRESETS.cached));
   assert.equal((cached.match(/nw-saved/g) || []).length, 16);
-  const five = r.grid(m.walk(m.PRESETS.five), 0);
+  const five = r.grid(m.walk(m.PRESETS.five));
   assert.match(five, /--nw-cols: 6/);
   assert.equal((five.match(/nw-rh/g) || []).length, 6);
 });
 
-test("status and formula text", () => {
-  const w = m.walk(m.PRESETS.full);
-  assert.match(r.formula(w), /4 \+ 5 × 4 = 24/);
-  assert.match(r.status(w, 1), /^Reference 1: host L4 entry, translating the gPA of the guest L4 table, taken from gCR3\.$/);
-  assert.match(r.status(w, 5), /guest L4 \(PML4\) entry/);
-  assert.match(r.status(w, 24), /^Walk complete: 24 references, 20 of them/);
-  assert.match(r.formula(m.walk(m.PRESETS.cached)), /g \+ h = 4 \+ 4 = 8/);
+test("formula text", () => {
+  assert.match(r.formula(m.walk(m.PRESETS.full)), /4 \+ 5 × 4 = 24/);
+  assert.match(r.formula(m.walk(m.PRESETS.huge)), /3 \+ 4 × 3 = 15/);
+  assert.match(r.formula(m.walk(m.PRESETS.cached)), /g \+ h = 4 \+ 4 = 8, of 24/);
   assert.match(r.formula(m.walk(m.PRESETS.shadow)), /Nested paging at these settings: 24/);
   const mixed = m.walk({ ...m.PRESETS.shadow, guestPage: "2m", hostPage: "4k" });
-  assert.match(r.formula(mixed), /shadow leaf 4 KiB, the smaller/);
+  assert.match(r.formula(mixed), /4 KiB leaf, the smaller/);
   for (const s of all) {
     for (const mode of ["nested", "shadow"]) {
-      const text = r.formula(m.walk({ ...s, mode })) + r.status(m.walk({ ...s, mode }), 3);
-      assert.doesNotMatch(text, /—|!|undefined|NaN/);
+      for (const cached of [false, true]) assert.doesNotMatch(r.formula(m.walk({ ...s, mode, cached })), /—|!|undefined|NaN/);
     }
   }
 });

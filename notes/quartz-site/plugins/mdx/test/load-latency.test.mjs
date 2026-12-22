@@ -87,15 +87,34 @@ test("the figure's data agrees with results.json, and each run's utilization is 
   }
 });
 
-test("render produces a finished figure with disabled controls for every selection", () => {
-  for (const dist of ["const", "exp", "bimodal"]) {
-    for (const stat of ["p50", "p99", "p999", "mean"]) {
-      const html = r.render({ dist, stat });
-      assert.match(html, /<svg viewBox="0 0 640 \d+"/);
-      assert.ok(!/NaN|undefined|Infinity/.test(html), `${dist}/${stat} has no NaN`);
-      assert.equal((html.match(/class="ll-pt"/g) || []).length, 33, `${dist}/${stat} dots`);
-      assert.ok((html.match(/ disabled/g) || []).length >= 8);
-      assert.match(html, /M\/G\/1 predicts \d/);
-    }
-  }
+test("render draws one panel per distribution and statistic, each with every run and the model", () => {
+  const html = r.render({});
+  assert.equal((html.match(/<svg /g) || []).length, 6);
+  assert.equal((html.match(/class="ll-pt"/g) || []).length, 6 * 33);
+  assert.equal((html.match(/class="ll-model"/g) || []).length, 6);
+  assert.ok(!/NaN|undefined|Infinity/.test(html));
+  assert.doesNotMatch(html, /<button|<input|disabled/);
+  // panels appear row by row: constant, exponential, bimodal; p50 then p99
+  const labels = [...html.matchAll(/aria-label="(p\d+) response time against offered load for (\w+) service/g)].map((x) => `${x[2]}/${x[1]}`);
+  assert.deepEqual(labels, ["constant/p50", "constant/p99", "exponential/p50", "exponential/p99", "bimodal/p50", "bimodal/p99"]);
+  assert.match(html, /C<sub>s<\/sub><sup>2<\/sup> = 2\.25/);
+  assert.match(html, /C<sub>s<\/sub><sup>2<\/sup> = 0</);
+  // other selections through props
+  const one = r.render({ dists: "exp", stats: "mean,p999,bogus" });
+  assert.equal((one.match(/<svg /g) || []).length, 2);
+  assert.match(one, /--ll-cols: 2/);
+});
+
+test("each panel's dots sit where the recorded runs put them and the model curve follows predict()", () => {
+  const svc = m.serviceFor("exp");
+  const stat = m.statFor("p99");
+  const svg = r.panel(svc, stat);
+  const { top } = r.yTopFor(svc, stat);
+  const ys = [...svg.matchAll(/class="ll-pt" cx="[\d.]+" cy="([\d.]+)"/g)].map((x) => Number(x[1]));
+  const want = data.MEASURED.exp.flatMap((l) => l.runs.map((run) => 12 + (1 - run.p99 / top) * 158));
+  ys.forEach((y, i) => assert.ok(Math.abs(y - want[i]) < 0.06, `dot ${i}`));
+  // The curve's first point is the prediction at rho = 0.01.
+  const first = svg.match(/class="ll-model" d="M([\d.]+) ([\d.]+)/);
+  assert.ok(Math.abs(Number(first[2]) - (12 + (1 - r.predict(svc, stat, 0.01) / top) * 158)) < 0.06);
+  assert.ok(top >= Math.max(...data.MEASURED.exp.flatMap((l) => l.runs.map((x) => x.p99))));
 });

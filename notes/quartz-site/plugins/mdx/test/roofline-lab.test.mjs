@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/roofline-lab/model.ts");
 const r = await load("components/roofline-lab/render.ts");
@@ -93,15 +94,69 @@ test("the numbers the note quotes", () => {
   assert.equal(m.gemmPoint("openblas", 1024).median, 522.68);
 });
 
-test("every preset renders a finished figure with its controls disabled until the script runs", () => {
+test("every preset renders a finished static figure", () => {
   for (const preset of ["levels", "gemm", "h100", "bogus"]) {
     const html = r.render({ preset });
     assert.match(html, /<figure class="rflab"/);
     assert.match(html, /<svg[^>]*role="img"/);
-    assert.match(html, /disabled/);
-    assert.doesNotMatch(html, /NaN|undefined|Infinity/);
+    assert.doesNotMatch(html, /<button|<input|<select|disabled|NaN|undefined|Infinity/);
   }
-  for (const lv of m.LEVELS) assert.doesNotMatch(r.levelsChart(lv) + r.levelsText(lv), /NaN|undefined/);
-  for (const M of m.GEMM_M) assert.doesNotMatch(r.gemmChart(M) + r.gemmText(M), /NaN|undefined/);
-  for (const M of m.H100_M) assert.doesNotMatch(r.h100Chart(M) + r.h100Text(M), /NaN|undefined/);
+  assert.match(r.render({ preset: "bogus" }), /data-preset="levels"/);
+});
+
+test("the levels chart draws all four roofs and all 44 sweep points", () => {
+  const svg = r.levelsChart();
+  assert.equal((svg.match(/class="rl-roof rl-lvroof/g) ?? []).length, 4);
+  assert.equal((svg.match(/<circle /g) ?? []).length, 44);
+  for (const lv of m.LEVELS) {
+    const cls = r.LEVEL_CLASS[lv];
+    const g = svg.match(new RegExp(`<g class="rl-series ${cls}">([^]*?)</g>`))[1];
+    assert.equal((g.match(/<circle /g) ?? []).length, m.CPU.sweep[lv].length, lv);
+  }
+  // The legend states each level's bandwidth and ridge, as the prose does for DRAM (77.8 GB/s, 11.4).
+  const html = r.render({ preset: "levels" });
+  assert.match(html, /DRAM 77\.8 GB\/s, ridge 11\.4/);
+});
+
+test("the GEMM table gives each batch size's bound and attained share", () => {
+  const rows = r.gemmRows();
+  assert.deepEqual(rows.map((x) => x.M), m.GEMM_M);
+  for (const x of rows) {
+    assert.equal(x.bound, m.roof(x.intensity, m.CPU.peaks.avx512.median, m.CPU.read.DRAM));
+    assert.equal(x.intensity, m.gemmIntensity(x.M, m.GEMM_K, m.GEMM_K, 4));
+  }
+  const pct = (p, b) => Math.round((p.median / b) * 100);
+  const row = (M) => rows.find((x) => x.M === M);
+  // The prose: 82 to 88% at M = 1, skinny.c 79% at M = 2 and 46% at M = 16, OpenBLAS 13 to 16% for M = 2 to 16.
+  assert.deepEqual([pct(row(1).openblas, row(1).bound), pct(row(1).skinny, row(1).bound)].sort(), [82, 88]);
+  assert.equal(pct(row(2).skinny, row(2).bound), 79);
+  assert.equal(pct(row(16).skinny, row(16).bound), 46);
+  for (const M of [2, 4, 8, 16]) assert.ok(pct(row(M).openblas, row(M).bound) >= 13 && pct(row(M).openblas, row(M).bound) <= 16);
+  const table = r.gemmTable();
+  assert.equal((table.match(/<tr><th scope="row">/g) ?? []).length, m.GEMM_M.length);
+  // skinny.c was not run above M = 64, so those cells stay empty.
+  assert.match(table, /<th scope="row">1024<\/th>(<td>[^<]*(<span[^>]*>[^<]*<\/span>)?<\/td>){3}<td><\/td>/);
+});
+
+test("the H100 rows: the projection at M = 1 and 256 takes about 40 and 43 µs", () => {
+  const row = (M) => r.h100Row(M);
+  assert.equal(Math.round(row(1).us), 40);
+  assert.equal(Math.round(row(256).us), 43);
+  for (const M of m.H100_M) {
+    const x = row(M);
+    assert.ok(Math.abs(x.us - (2 * M * 8192 * 8192) / (x.bound * 1e9) * 1e6) < 1e-9);
+    assert.ok(x.bound <= m.H100.peak);
+  }
+  const svg = r.h100Chart();
+  assert.equal((svg.match(/<circle /g) ?? []).length, m.H100_M.length);
+  assert.equal((r.h100Table().match(/<tr><th scope="row">/g) ?? []).length, r.H100_ROWS.length);
+});
+
+test("chart labels stay inside the viewBox and apart at desktop and phone sizes", () => {
+  for (const svg of [r.levelsChart(), r.gemmChart(), r.h100Chart()])
+    for (const size of [{ tick: 12, axis: 12.5, label: 11.5 }, { tick: 19.5, axis: 17, label: 17 }]) {
+      const boxes = texts(svg, { "rl-tick": size.tick, "rl-axis": size.axis, "rl-label": size.label });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `overflow at ${size.tick}`);
+      assert.deepEqual(overlaps(boxes, 0), [], `collision at ${size.tick}`);
+    }
 });
