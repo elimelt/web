@@ -9,7 +9,7 @@ tags:
   - nlp
   - llm
 date: 2025-03-10
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -57,22 +57,20 @@ sources:
     type: paper
 ---
 
-Prompting is the specification of a task to a pretrained language model through its input text, without any update to the model's parameters. A prompt can contain instructions, demonstrations of the task, retrieved documents or a request for intermediate reasoning.
+Prompting is the specification of a task to a pretrained language model through its input text, without any update to the model's parameters. A prompt can contain instructions, demonstrations of the task, retrieved documents or a request for intermediate reasoning, and each of these patterns can be written as a small Python template that returns the prompt string. How a prompt behaves also depends on how its text is split into tokens ([[ml/nlp/reading/tokenization|tokenization]]).
 
-Each pattern has a small Python template that returns the prompt string. Prompt behavior depends on how text is split into tokens, so [[ml/nlp/reading/tokenization|tokenization]] is useful background.
+## Placement, format and demonstrations
 
-## Basic concepts
-
-When [Liu et al. (2023)](https://arxiv.org/abs/2307.03172) moved the document containing the answer through a list of retrieved documents, accuracy was highest with it at the start or end and lowest in the middle. The study varied where evidence sat, not instructions, but it supports placing documents first and the question after them, near where generation begins.
+[Liu et al. (2023)](https://arxiv.org/abs/2307.03172) moved the document containing the answer through a list of retrieved documents. Accuracy was highest with it at the start or end and lowest in the middle. Although the study varied only the position of evidence, it supports placing documents first and the question after them, near where generation begins.
 
 > [!note]- Lost in the middle, in numbers
 > On multi-document question answering with 20 documents, GPT-3.5-Turbo answered 56.1% of questions correctly with no documents (closed book). With the answer document in the middle of the 20, accuracy fell to 53.8%, so the added context lowered accuracy. Repeating the query both before and after the documents nearly removed the position effect on a synthetic key-value lookup task, but changed little on multi-document question answering.
 
-The response format can be specified by examples or by explicit instructions. A base model only continues text, so a pattern set up by examples steers it most directly. Instruction-tuned (chat) models are fine-tuned on demonstrations of instructions being followed and on human preference rankings ([Ouyang et al. 2022](https://arxiv.org/abs/2203.02155)), so they follow a stated format reliably.
+The response format can be specified by examples or by explicit instructions. A base model only continues text, and a pattern set up by examples steers it most directly. Instruction-tuned (chat) models, fine-tuned on demonstrations of instructions being followed and on human preference rankings ([Ouyang et al. 2022](https://arxiv.org/abs/2203.02155)), follow a stated format reliably.
 
 A persona instruction ("You are an expert radiologist") changes tone and vocabulary. Across four model families and 2,410 factual questions, adding one to the system prompt did not improve accuracy ([Zheng et al. 2023](https://arxiv.org/abs/2311.10054)).
 
-Few-shot prompting places demonstrations of the input-output mapping before the real query, from which large models can perform a task without gradient updates ([Brown et al. 2020](https://arxiv.org/abs/2005.14165)). Demonstrations work mainly by showing the label set, the kind of input and the format: on classification and multiple-choice tasks, randomizing their labels lowered accuracy only slightly ([Min et al. 2022](https://arxiv.org/abs/2202.12837)). Demonstrations should resemble real queries and cover every label.
+Few-shot prompting places demonstrations of the input-output mapping before the real query. From these, large models can perform a task without gradient updates ([Brown et al. 2020](https://arxiv.org/abs/2005.14165)). The demonstrations work mainly by showing the label set, the kind of input and the format. On classification and multiple-choice tasks, randomizing their labels lowered accuracy only slightly ([Min et al. 2022](https://arxiv.org/abs/2202.12837)). Demonstrations should resemble real queries and cover every label.
 
 ```python
 def few_shot_prompt(instruction, examples, query, persona=None):
@@ -114,7 +112,7 @@ Output:
 
 ## Retrieval augmented generation
 
-Retrieval-augmented generation retrieves documents relevant to the query and conditions generation on them, so the answer rests on supplied evidence instead of facts memorized in pretraining. [Lewis et al. (2020)](https://arxiv.org/abs/2005.11401) coined the term for a retriever and generator fine-tuned together. In the prompting form the model stays frozen and the passages go into its input, which gives large gains with off-the-shelf retrievers ([Ram et al. 2023](https://arxiv.org/abs/2302.00083)). Numbered passages let each claim cite its evidence.
+Retrieval-augmented generation retrieves documents relevant to the query and conditions generation on them. The answer then rests on supplied evidence instead of facts memorized in pretraining. [Lewis et al. (2020)](https://arxiv.org/abs/2005.11401) coined the term for a retriever and generator fine-tuned together. In the prompting form the model stays frozen and the passages go into its input. With off-the-shelf retrievers this gives large gains ([Ram et al. 2023](https://arxiv.org/abs/2302.00083)). Numbered passages let each claim cite its evidence.
 
 ```python
 def rag_prompt(query, passages,
@@ -135,9 +133,11 @@ A: Roger started with 5 balls. 2 cans of 3 tennis balls each is 6 tennis
 balls. 5 + 6 = 11. The answer is 11.
 ```
 
-With eight such exemplars, PaLM 540B solved 56.9% of GSM8K grade-school math problems, against 17.9% with answer-only exemplars. The gain appeared only from roughly 100B parameters; most models under 10B did worse with chain of thought, writing fluent but illogical chains.
+With eight such exemplars, PaLM 540B solved 56.9% of GSM8K grade-school math problems, against 17.9% with answer-only exemplars. The gain appeared only from roughly 100B parameters. Most models under 10B did worse with chain of thought, writing fluent but illogical chains.
 
-[Kojima et al. (2022)](https://arxiv.org/abs/2205.11916) dropped the exemplars: ending the prompt with "A: Let's think step by step." raised GSM8K accuracy for text-davinci-002 from 10.4% to 40.7%. A second call appends the generated reasoning and a trigger such as "Therefore, the answer (arabic numerals) is" to extract a parseable answer. Reasoning models, trained to reason before answering, do not need the instruction, which can lower their performance ([OpenAI](https://developers.openai.com/api/docs/guides/reasoning-best-practices)).
+[Kojima et al. (2022)](https://arxiv.org/abs/2205.11916) dropped the exemplars. Ending the prompt with "A: Let's think step by step." raised GSM8K accuracy for text-davinci-002 from 10.4% to 40.7%. A second call appends the generated reasoning and a trigger such as "Therefore, the answer (arabic numerals) is" to extract a parseable answer.
+
+Reasoning models are trained to reason before answering and do not need the instruction. For them it can lower performance ([OpenAI](https://developers.openai.com/api/docs/guides/reasoning-best-practices)).
 
 ```python
 def few_shot_cot_prompt(problem, exemplars):
@@ -154,7 +154,7 @@ def zero_shot_cot_prompt(problem, reasoning=None):
 
 ## Self-ask
 
-Self-ask prompting has the model split a compositional question into follow-up questions, answer each and combine the answers. [Press et al. (2022)](https://arxiv.org/abs/2210.03350) proposed it to narrow the compositionality gap, the fraction of compositional questions answered wrongly although every sub-question is answered correctly. For GPT-3 it stayed near 40% from 1B to 175B parameters. Few-shot demonstrations teach the format's fixed markers:
+Self-ask prompting has the model split a compositional question into follow-up questions, answer each and combine the answers. [Press et al. (2022)](https://arxiv.org/abs/2210.03350) proposed it to narrow the compositionality gap. The gap is the fraction of compositional questions answered wrongly although every sub-question is answered correctly, and for GPT-3 it stayed near 40% from 1B to 175B parameters. Few-shot demonstrations teach the format's fixed markers:
 
 ```python
 SELF_ASK_DEMO = """Question: Who lived longer, Muhammad Ali or Alan Turing?
@@ -187,7 +187,7 @@ def self_ask_with_search(question, generate, search, max_hops=4):
 
 ## Self improvement
 
-In prompt self-improvement, a model critiques a prompt using outputs that missed the goal and then writes a revised prompt. [Pryzant et al. (2023)](https://arxiv.org/abs/2305.03495) treat the critique of a minibatch of errors as a textual gradient, apply it as an edit, and keep the best-scoring candidates in a beam search; on four classification tasks this improved an initial prompt by up to 31%. Scoring candidates on a set of examples guards against a revision that fixes one output and breaks others. [Self-Refine](https://arxiv.org/abs/2303.17651) applies the same loop to the output instead of the prompt.
+In prompt self-improvement, a model critiques a prompt using outputs that missed the goal and then writes a revised prompt. [Pryzant et al. (2023)](https://arxiv.org/abs/2305.03495) treat the critique of a minibatch of errors as a textual gradient and apply it as an edit. A beam search keeps the best-scoring candidates. On four classification tasks this improved an initial prompt by up to 31%. Scoring candidates on a set of examples guards against a revision that fixes one output and breaks others. [Self-Refine](https://arxiv.org/abs/2303.17651) applies the same loop to the output instead of the prompt.
 
 ```python
 def prompt_critique(prompt, failures):

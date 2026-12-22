@@ -1,0 +1,142 @@
+---
+title: "Virtualization, Part 4: I/O, Emulated Devices, virtio and Device Assignment"
+category: Operating Systems
+tags:
+  - operating systems
+  - virtualization
+  - kvm
+  - virtio
+  - vfio
+  - sr-iov
+date: 2026-12-15
+updated: 2026-12-22
+status: evergreen
+description: "How a guest reaches devices through emulation, virtio or device assignment, from trapped register accesses and KVM's ioeventfd and irqfd to the split virtqueue and its notification suppression. A step-by-step simulation and a virtio disk measurement show completion interrupts per I/O falling from 1.0 at queue depth 1 to under 0.1 at 32; vhost, vhost-user, vDPA, VFIO, SR-IOV and the IOMMU are also described."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Russell (2008), virtio: Towards a De-Facto Standard for Virtual I/O Devices, ACM SIGOPS Operating Systems Review 42(5)"
+    url: https://doi.org/10.1145/1400097.1400108
+    type: paper
+  - title: "OASIS, Virtual I/O Device (VIRTIO) Version 1.2, section 2.7, Split Virtqueues"
+    url: https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html
+    type: documentation
+  - title: "Linux v6.12, include/uapi/linux/virtio_ring.h"
+    url: https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/virtio_ring.h
+    type: source
+  - title: "Linux kernel documentation, The Definitive KVM (Kernel-based Virtual Machine) API Documentation (KVM_EXIT_IO, KVM_EXIT_MMIO, KVM_IOEVENTFD, KVM_IRQFD)"
+    url: https://docs.kernel.org/virt/kvm/api.html
+    type: documentation
+  - title: "Linux v6.12, drivers/vhost/Kconfig"
+    url: https://github.com/torvalds/linux/blob/v6.12/drivers/vhost/Kconfig
+    type: source
+  - title: "Linux v6.12, drivers/vdpa/Kconfig"
+    url: https://github.com/torvalds/linux/blob/v6.12/drivers/vdpa/Kconfig
+    type: source
+  - title: "Linux kernel documentation, VFIO - Virtual Function I/O"
+    url: https://docs.kernel.org/driver-api/vfio.html
+    type: documentation
+  - title: "Linux kernel documentation, PCI Express I/O Virtualization Howto"
+    url: https://docs.kernel.org/PCI/pci-iov-howto.html
+    type: documentation
+  - title: "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 3C (posted-interrupt processing)"
+    url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
+    type: documentation
+---
+
+A network driver for a real card may read a status register, write a tail pointer and acknowledge an interrupt for every packet. Such drivers are written for hardware, where a register access costs tens or hundreds of nanoseconds. When a hypervisor emulates the card, each of those accesses is a VM exit. At the 5.6 µs per exit measured in [[systems/operating-systems/virtualization/cpu|part 2]], a handful of register accesses per packet limits a vCPU to tens of thousands of packets per second.
+
+That cost comes with **emulation**, in which the hypervisor presents a model of a real device, such as an Intel e1000 network card or an IDE controller, so that an unmodified guest driver works. Every register access the driver makes is trapped and carried out in software. **Paravirtual devices**, virtio on KVM, present an interface designed for a hypervisor instead. The guest and the hypervisor exchange requests through queues in shared memory and signal each other only when a queue needs attention. **Device assignment** gives the guest a real device, or a slice of one, and uses the IOMMU so that the device's DMA reaches only that guest's memory. It causes almost no exits, but it ties the guest to a physical device.
+
+[[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O systems and secondary storage]] describes how a driver uses registers, interrupts and DMA on real hardware, and it measures the same kind of virtio disk.
+
+## Emulated devices
+
+A device's registers appear to the guest as I/O ports or as memory-mapped I/O (MMIO). The hypervisor configures the VMCS so that `in` and `out` to the device's ports exit. It leaves the device's MMIO range unmapped in the EPT (or maps it with a deliberately invalid entry), so that loads and stores there exit with the guest-physical address.
+
+KVM decodes the access. For devices it does not emulate in the kernel, it returns from `KVM_RUN` to the VMM with exit reason `KVM_EXIT_IO` or `KVM_EXIT_MMIO`, the port or address, the size and the data ([KVM API](https://docs.kernel.org/virt/kvm/api.html)). The VMM updates its model of the device and calls `KVM_RUN` again. An interrupt from the model goes back through an ioctl that sets an interrupt line or sends an MSI. For a device emulated in user space, every register access thus costs an exit plus two transitions between KVM and the VMM.
+
+KVM removes the round trip to user space for guest writes that signal a device and for interrupts to the guest. **`KVM_IOEVENTFD`** binds a port or MMIO address (optionally with a value) to an eventfd. A guest write there exits, KVM signals the eventfd, and the guest resumes at once while another thread handles the event. **`KVM_IRQFD`** works in the other direction, injecting a chosen guest interrupt when an eventfd is written. With both, a device implemented in another thread, process or kernel module can be notified and can interrupt the guest without ever running in the vCPU thread.
+
+## virtio
+
+Rusty Russell's virtio ([2008](https://doi.org/10.1145/1400097.1400108)) replaced the per-hypervisor paravirtual drivers of the time with one family of devices and one transport-independent queue. The paper notes that "the Linux Kernel currently supports at least 8 distinct virtualization systems". OASIS now standardizes the design ([VIRTIO 1.2](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)). A virtio device is discovered on PCI, on MMIO or on a channel bus. It negotiates feature bits with the driver and exchanges data through one or more **virtqueues**.
+
+### The split virtqueue
+
+A split virtqueue lives in guest memory. Each of its parts is written by one side only.
+
+- The **descriptor table**: `size` entries, each a guest-physical address, a length, flags (device-writable, chained to the next descriptor) and a next index. A request is a chain of descriptors, for a block read typically a header, the data buffer and a status byte.
+- The **available ring**, written by the driver: an index `idx` and a ring of descriptor-chain heads that the driver has made available to the device.
+- The **used ring**, written by the device: an index `idx` and a ring of (head, bytes written) pairs for completed chains.
+
+The indexes are free-running 16-bit counters, and a slot is the index modulo the queue size. To submit, the driver fills descriptors, writes their heads into the available ring, issues a write barrier and advances `avail.idx`. It then decides whether to **notify** (kick) the device. On virtio-pci a kick is a write to a doorbell register, which exits, ideally into an ioeventfd.
+
+The device consumes heads past its last-seen index and does the I/O by reading and writing guest memory directly. It writes entries into the used ring, advances `used.idx` and decides whether to **interrupt** the driver.
+
+Compared with emulation, one queue entry carries a whole request, and the data moves without any trapped access. The kick and the interrupt remain, one exit each, and the protocol's notification suppression avoids both while the other side is already busy.
+
+### Notification suppression
+
+Each side can tell the other that it does not currently need to be notified. In the original scheme the device sets `VIRTQ_USED_F_NO_NOTIFY` in the used ring's flags while it is polling the available ring, and the driver sets `VIRTQ_AVAIL_F_NO_INTERRUPT` while it is processing completions. A flag is a single bit and carries no information about when notification should resume.
+
+The `VIRTIO_F_EVENT_IDX` feature (bit 29) replaces the flags with an index. The driver writes `used_event` at the end of the available ring: "interrupt me when you write the used entry at this index". The device writes `avail_event` at the end of the used ring: "kick me when you make available the entry at this index". After advancing an index from `old` to `new`, a side notifies if and only if the other side's event index lies in $[\text{old}, \text{new})$ modulo $2^{16}$. The spec's `virtq_need_event` (Linux's `vring_need_event`) tests this as
+
+```c
+return (uint16_t)(new_idx - event_idx - 1) < (uint16_t)(new_idx - old_idx);
+```
+
+Suppose a driver has just handled completions up to entry 40. It sets `used_event` to 40, and the device interrupts once, for the first new completion. The device does not interrupt again until the driver has processed that completion and moved `used_event` forward. Completions that arrive while the driver's handler runs are picked up by the handler's re-check instead of each raising an interrupt.
+
+Kicks work the same way. Once woken, the device keeps polling the available ring and moves `avail_event` only when it finds the ring empty and is about to sleep.
+
+<VirtqueueStepper preset="flags" caption="The split-ring protocol of VIRTIO 1.2 section 2.7, simulated in the page: an 8-entry queue, a device thread that serves one request per tick, and requests arriving on a seeded schedule at 0.7 per tick. The buttons switch between flag-based suppression and EVENT_IDX, the slider sets how many requests the driver submits per batch, and Step and Play advance the simulation one tick at a time, with the rings, the event indexes and the decision behind each kick and interrupt." />
+
+Over the simulation's 120 ticks, with one request per batch, the driver submits 83 requests. Under the flags the device raises 84 interrupts, one per completion, because the driver re-enables interrupts before each new completion lands. With EVENT_IDX the same requests raise 47 interrupts, and kicks fall from 28 to 18. Batching reduces kicks further, to 7 for eight-request batches, since the driver advances `avail.idx` once per batch and kicks at most once for it. Time in the simulation is counted in abstract ticks, so only the ratios between counts carry over to a real device.
+
+### Interrupts per I/O on a virtio disk
+
+The KVM guest of part 2 has a virtio-pci block device with EVENT_IDX negotiated and MSI-X interrupts. The benchmark issued 4 KiB random reads with `O_DIRECT` and `io_uring` at queue depths from 1 to 64 and counted the disk's request-queue interrupts.
+
+| Queue depth | IOPS | Mean latency | Interrupts per I/O | Interrupts per second |
+|---|---|---|---|---|
+| 1 | 21,200 to 23,000 | 43 to 46 µs | 1.00 | 21,200 to 23,000 |
+| 2 | 42,900 to 44,800 | 44 to 46 µs | 0.51 to 0.54 | 23,000 to 23,200 |
+| 4 | 64,800 to 71,200 | 56 to 61 µs | 0.29 to 0.30 | 19,300 to 21,600 |
+| 8 | 96,000 to 99,200 | 80 to 83 µs | 0.16 to 0.20 | 16,300 to 19,400 |
+| 16 | 127,200 to 129,900 | 123 to 125 µs | 0.10 to 0.12 | 12,900 to 15,600 |
+| 32 | 158,400 to 167,600 | 191 to 202 µs | 0.07 to 0.09 | 11,800 to 14,400 |
+| 64 | 159,900 to 188,100 | 340 to 400 µs | 0.04 to 0.08 | 7,300 to 12,800 |
+
+At depth 1 a second completion is never pending, so every completion interrupts. From depth 2 onward the interrupt rate stays between 7,000 and 23,000 per second while IOPS grow to about eight times the depth-1 rate. Each interrupt's handler finds several completions in the used ring, and the device suppresses further interrupts until the driver catches up.
+
+On an earlier date, with the `none` scheduler, the same disk ran 28,000 IOPS at depth 1 in the [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|storage note]]. That note's latency fit puts the fixed cost per request at about 29 µs, most of it outside the guest.
+
+> [!note]- How this was measured
+> [`run.sh`](io-experiments/run.sh) runs `fio --rw=randread --bs=4k --direct=1 --ioengine=io_uring --runtime=8 --time_based` on a 4 GiB file on `/dev/vda` at depths 1, 2, 4, 8, 16, 32 and 64, three times, and reads the `virtio1-req.0` row of `/proc/interrupts`, summed over the four vCPUs, before and after each run. Results in [`io.jsonl`](io-experiments/io.jsonl). The device's features, read from `/sys/bus/virtio/devices/virtio1/features`, include bit 29 (`VIRTIO_F_EVENT_IDX`); the I/O scheduler was `mq-deadline`. The guest is the 4-vCPU KVM guest of part 2 (Linux 6.18.44). The guest cannot see what serves the disk on the host, so the interrupt counts are the guest-visible half of the protocol: kicks are not counted.
+
+## Where the device runs
+
+A virtqueue can be served from several places. Each one further down the list moves the device closer to the hardware.
+
+- **In the VMM**, a thread of QEMU or Firecracker serves the queue, woken by an ioeventfd and interrupting through an irqfd.
+- **vhost** moves the data path of a virtio device into a host kernel thread. The VMM sets up the queues and hands their addresses and the eventfds to `/dev/vhost-net` or `/dev/vhost-vsock`. The kernel thread then reads the rings from guest memory and passes packets to a tap device or socket without returning to user space. The kernel's help text says vhost-net "can be loaded in host kernel to accelerate guest networking with virtio_net" ([Kconfig](https://github.com/torvalds/linux/blob/v6.12/drivers/vhost/Kconfig)).
+- **vhost-user** keeps the same split between control and data path, with the data path in another user-space process such as a DPDK switch or an SPDK storage target. That process maps guest memory through shared file descriptors and usually polls the queues on dedicated cores.
+- **vDPA** (virtio data path acceleration) puts the data path in hardware. A NIC or storage controller implements the virtio ring format itself, and the host kernel supplies only the vendor-specific control path ("a datapath which complies with virtio specifications with vendor specific control path", [Kconfig](https://github.com/torvalds/linux/blob/v6.12/drivers/vdpa/Kconfig)). The guest still runs its ordinary virtio driver.
+
+## Device assignment
+
+**VFIO** exposes a physical PCI device to a user-space process "in a secure, IOMMU protected environment" ([VFIO](https://docs.kernel.org/driver-api/vfio.html)). A VMM opens the device through VFIO. It maps the device's BARs into the guest's physical address space and presents its configuration space through emulation. It programs the IOMMU so that the device's DMA addresses are guest-physical addresses, translated to the guest's host pages. The guest runs the device's native driver, and its register accesses go straight to the device without exits. The IOMMU stops the device from reaching memory that belongs to anyone else.
+
+One whole device per guest does not scale to many guests. **SR-IOV** is "a PCI Express Extended capability which makes one physical device appear as multiple virtual devices" ([PCI IOV howto](https://docs.kernel.org/PCI/pci-iov-howto.html)). The host manages a physical function, and each of many virtual functions can be assigned to a guest through VFIO.
+
+Interrupts cause the remaining exits. Without posted interrupts, a device interrupt goes to the host, which must inject it into the guest. **Interrupt remapping** in the IOMMU lets the host control which interrupts an assigned device may raise. **Posted interrupts** for devices extend the mechanism of [[systems/operating-systems/virtualization/cpu|part 2]]. The IOMMU writes the vector into the target vCPU's posted-interrupt descriptor and notifies the physical CPU, which delivers the interrupt to the running guest with no exit (SDM, "Posted-Interrupt Processing"). If the vCPU is not running, the notification goes to the host, which wakes it.
+
+With assignment the hypervisor is off the data path. The VMM does not see requests, so it cannot copy the device's state, throttle it or rewrite its traffic. Moving the guest to another host requires the device and its driver to cooperate with the migration ([[systems/operating-systems/virtualization/live-migration|part 5]]). vDPA addresses this case. The guest keeps a virtio driver, whose state the hypervisor can interpret, while hardware runs the data path.
+
+## Related notes
+
+- [[systems/operating-systems/virtualization/live-migration|Part 5: Live migration]] moves a running guest between hosts.
+- [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O systems and secondary storage]]: registers, interrupts, DMA and queue depth on real hardware, and a fio study of a virtio disk.
+- [[systems/operating-systems/virtualization/cpu|Part 2]]: exit costs, APIC virtualization and posted interrupts.

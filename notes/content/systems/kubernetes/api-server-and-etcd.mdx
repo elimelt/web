@@ -1,0 +1,241 @@
+---
+title: "Kubernetes Internals, Part 2: The API Server and etcd"
+category: Systems
+tags:
+  - kubernetes
+  - etcd
+  - mvcc
+  - optimistic concurrency
+  - distributed systems
+date: 2026-12-19
+updated: 2026-12-21
+status: evergreen
+description: "What resourceVersion means and what the API server builds on it: conditional writes, watches, the watch cache, consistent and streaming lists, compaction and 410 Gone, and the etcd limits that bound a cluster, measured with etcd 3.7.3 and kube-apiserver v1.38.0 on one machine."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Kubernetes documentation, Kubernetes API Concepts"
+    url: https://kubernetes.io/docs/reference/using-api/api-concepts/
+    type: documentation
+  - title: "Kubernetes documentation, API Priority and Fairness"
+    url: https://kubernetes.io/docs/concepts/cluster-administration/flow-control/
+    type: documentation
+  - title: "Kubernetes documentation, Validating Admission Policy"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    type: documentation
+  - title: "Kubernetes documentation, Considerations for large clusters"
+    url: https://kubernetes.io/docs/setup/best-practices/cluster-large/
+    type: documentation
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/server/config.go (v1.38.0), DefaultBuildHandlerChain"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/server/config.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/storage/etcd3/store.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/store.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/storage/cacher (v1.38.0), cacher.go, delegator.go, watch_cache_history.go"
+    url: https://github.com/kubernetes/kubernetes/tree/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/features/kube_features.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go
+    type: source
+  - title: "KEP-2340, Consistent Reads from Cache"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache
+    type: documentation
+  - title: "KEP-3157, Allow informers for getting a stream of data instead of chunking"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list
+    type: documentation
+  - title: "KEP-4988, Snapshottable API server cache"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache
+    type: documentation
+  - title: "Kubernetes v1.38 release announcement"
+    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+    type: article
+  - title: "etcd documentation (v3.6), System limits"
+    url: https://etcd.io/docs/v3.6/dev-guide/limit/
+    type: documentation
+  - title: "etcd documentation (v3.6), Hardware recommendations"
+    url: https://etcd.io/docs/v3.6/op-guide/hardware/
+    type: documentation
+  - title: "etcd source, server/storage/mvcc (v3.7.3), kvstore_txn.go and watcher_group.go"
+    url: https://github.com/etcd-io/etcd/tree/v3.7.3/server/storage/mvcc
+    type: source
+  - title: "Ongaro and Ousterhout (2014), In Search of an Understandable Consensus Algorithm, USENIX ATC"
+    url: https://raft.github.io/raft.pdf
+    type: paper
+---
+
+Every Kubernetes object carries a `metadata.resourceVersion`, a string such as `"228"`. The API contract says to treat it as opaque and compare it only for equality, but the number has a precise meaning. It is the etcd revision at which the object was last written, and etcd keeps one revision counter for the entire keyspace. Each committed write takes the next value.
+
+An update can require that the object still be at the revision the client read, so two writers cannot silently overwrite each other. A **watch** asks for every change after a revision, and a list can ask for the state at a given revision as long as that part of history has not been discarded. A controller lists the objects it manages, watches from the list's resourceVersion and writes back with a precondition. [[systems/kubernetes/controllers|Part 3]] follows that loop into informers and work queues, after [[systems/kubernetes/overview|part 1]]'s introduction to objects and reconciliation.
+
+`kube-apiserver` is the only component that talks to etcd. Apart from a cache it holds no state. It authenticates, authorizes, admits and validates each request, stores the result, and serves most reads and every watch from memory. In a large cluster every write waits on etcd's disk, and large lists spend most of their time in the API server, serializing objects. The measurements are from etcd 3.7.3 and kube-apiserver v1.38.0 on one 4-vCPU machine.
+
+## Keys, values and revisions
+
+An object is stored under `/registry/<resource>/<namespace>/<name>`. All ConfigMaps of one namespace therefore form a contiguous key range, and one etcd range request reads them. The value is the object in Kubernetes protobuf, the default `--storage-media-type`, behind the four-byte magic prefix `k8s\x00` and a small envelope naming the type. The ConfigMap `demo` used below is 317 bytes on disk, beginning with `k8s\x00`, then `v1` and `ConfigMap`. With encryption at rest configured, etcd sees only ciphertext under the same key.
+
+etcd's MVCC store has two parts. An in-memory B-tree maps each key to the revisions at which it changed, and a bbolt database keyed by revision holds the values, so every past version stays readable until compaction. For each key etcd reports `create_revision` (the write that created it), `mod_revision` (its last write) and `version` (the number of writes since creation). The API server copies `mod_revision` into `metadata.resourceVersion`. As a result, resourceVersions are unique across all types, and a Lease renewal in some other namespace advances the number the next ConfigMap write receives.
+
+A SQL database's MVCC keeps versions per row ([[systems/databases/mvcc-snapshot-isolation|MVCC and snapshot isolation]]). etcd has one global history, so a read at revision r is a snapshot of the whole keyspace as of r. A write is durable once a majority of members have appended it to their write-ahead log and fsynced it; the leader then applies it to the MVCC store and replies ([[systems/distributed-systems/consensus-and-commit/raft|Raft]] covers the protocol).
+
+## Conditional writes
+
+An update that carries `metadata.resourceVersion` succeeds only if the stored object is still at that resourceVersion, and nothing is locked while the client holds its copy. The server checks twice. The registry compares the client's resourceVersion with the object it read and returns 409 Conflict on a mismatch. Then [`store.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/store.go) writes with an etcd transaction, `If mod_revision(key) == rv Then Put Else Get`, which catches a concurrent writer that slipped in between the read and the write.
+
+If the client sent no resourceVersion, the server retries a failed transaction itself. A failed client precondition goes back to the client, which must reread and reapply its change.
+
+On a fresh control plane, with etcd at revision 226, client A creates `demo` (227), updates it from 227 (228), creates `other` (229) and updates `demo` again from 228 (230). Client B read `demo` at 228 and now sends its own update. It receives `409 Conflict: Operation cannot be fulfilled on configmaps "demo": the object has been modified`. B's reread and retry were not part of the trace.
+
+<MvccWatch preset="occ" />
+
+Server-side apply (stable since v1.22) builds field-level merging on the same primitive. The server records in `metadata.managedFields` which field manager last set each field. An apply that sets a field owned by another manager fails with a conflict naming the field and its owner, unless the apply forces ownership. The cost is size, since managedFields is stored with every object: for `demo` it is 237 of the object's 528 bytes of compact JSON. v1.38 adds an alpha `ManagedFieldsOptOut` gate.
+
+Every update needs the current object. The API server used to read and decode it from etcd. In v1.38 the beta `ConsistentGetFromCache` gate, on by default and listed in the release announcement under "API server write throughput improvements", serves that read, and the reread after a conflict, from the watch cache once the cache has caught up to etcd's current revision ([`delegator.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator.go)). If the cached copy is stale, the compare on `mod_revision` fails and the server retries.
+
+## Watches and the watch cache
+
+A watch from resourceVersion r delivers every change with a revision greater than r, in revision order. Each event is ADDED, MODIFIED or DELETED and carries the full object. A client that remembers the resourceVersion of the last event it processed can reconnect from there and receive exactly what it missed. In the trace, a watch from 227 delivered `MODIFIED demo 228`, `ADDED other 229` and `MODIFIED demo 230`, and a reconnect from 229 delivered only the last of these.
+
+<MvccWatch preset="watch" />
+
+Clients do not watch etcd directly. For each resource type the API server's **cacher** holds one etcd watch, a copy of every object (the watch cache) and a ring buffer of recent events. It dispatches each event to every client watch whose selectors match. The buffer starts at 100 events and doubles while the events it would evict are younger than 75 seconds, up to 102,400 ([`watch_cache_history.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go)). A watch from a resourceVersion older than the oldest buffered event fails with `410 Gone` and the message `too old resource version`.
+
+A client whose selector matches few objects can fall out of this window although nothing it watches has changed, because other objects of the same type keep adding events. A client that sets `allowWatchBookmarks=true` also receives **BOOKMARK** events, which carry only a newer resourceVersion, about once a minute and before the watch times out.
+
+To time delivery, the benchmark updated one ConfigMap 200 times, 20 ms apart, with three runs per setting; each range is the spread of the three runs' medians. With one watcher, the event arrived 1.8 to 2.3 ms after the client sent the update, at about the same moment as the update's own response.
+
+With 100 watchers, the median delivery took 2.5 to 2.9 ms through the cache. Without a ConfigMap cache it took 4.5 to 5.1 ms, because the API server held 100 separate etcd watches and decoded each event once per watch. The last of the 100 watchers received the event 2.9 to 3.3 ms after the write with the cache, and 5.3 to 6.1 ms without it.
+
+With 500 watchers through the cache, the last one was served after 7.1 to 7.4 ms at the median and 10.5 to 12.2 ms at the 99th percentile. The client shared the four vCPUs, so these times include its own decoding.
+
+## Lists
+
+A LIST names the state it wants with `resourceVersion` and `resourceVersionMatch`. In v1.38 the watch cache serves almost every variant ([`delegator/interface.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator/interface.go)):
+
+| Request | Guarantee | Served from (v1.38 defaults) |
+| --- | --- | --- |
+| no resourceVersion | consistent: includes every write that completed before the request | cache, after it catches up to etcd's current revision |
+| `resourceVersion=0` | any state, possibly stale | cache, immediately |
+| `resourceVersionMatch=NotOlderThan` | at least the given revision | cache, after catching up to it |
+| `resourceVersionMatch=Exact` or a continue token | the state at exactly that revision | cache snapshot if still held, else etcd |
+
+The cache can lag behind etcd, so consistent reads used to bypass it. Consistent reads from cache ([KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), stable since v1.34) ask etcd for its current revision and wait until the cache's watch has delivered events up to it. etcd's progress notifications move the cache past revisions that touched only other resources. Exact reads and pagination use snapshots of the cache taken at each event ([KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache), beta since v1.34). The pages of a paginated list therefore come from memory while the cache holds the snapshot, instead of from a sequence of etcd range requests at a fixed revision.
+
+The list benchmark read 1,000, 10,000 and 50,000 ConfigMaps of 1 kB each. Two API servers shared one etcd. The second ran with the ConfigMap watch cache disabled (`--watch-cache-sizes=configmaps#0`), so its reads were etcd range requests.
+
+| 50,000 ConfigMaps (74.7 MB as JSON) | Served by | Time, median (min to max) | First byte | API server CPU | etcd CPU |
+| --- | --- | --- | --- | --- | --- |
+| `resourceVersion=0`, JSON | cache | 925 ms (798 to 1,181) | 25 ms | 0.87 s | 0.01 s |
+| consistent, JSON | cache | 961 ms (782 to 1,073) | 22 ms | 0.96 s | 0.01 s |
+| consistent, protobuf (64.9 MB) | cache | 673 ms (466 to 889) | 52 ms | 0.55 s | 0.00 s |
+| consistent, JSON | etcd | 1,312 ms (995 to 1,566) | 275 ms | 1.40 s | 0.28 s |
+| consistent, protobuf | etcd | 885 ms (649 to 1,096) | 266 ms | 0.87 s | 0.24 s |
+| 100 pages of 500, JSON | cache | 1,133 ms (955 to 1,267) | 9 ms | 1.23 s | 0.00 s |
+| 100 pages of 500, JSON | etcd | 1,535 ms (1,261 to 1,601) | 13 ms | 1.55 s | 0.62 s |
+| streaming list, JSON | cache | 1,124 ms (1,023 to 1,328) | 61 ms | 1.34 s | 0.01 s |
+
+Most of the cost of a large list is serialization. Through the cache, the 50,000-object JSON list took about a second and 0.87 to 0.96 CPU-seconds of API server time (medians). The consistent read cost the same as `resourceVersion=0`, since no writes were in flight. Reading the same objects from etcd added 0.24 to 0.28 CPU-seconds in etcd and about 0.45 CPU-seconds in the API server, which decodes every value before encoding it again. It also moved the first byte from 22 ms to 275 ms, the time to read and decode the range before any output.
+
+Protobuf cut the API server's CPU by about 40%, although it shrank this payload by only 13%; the payload is dominated by 1,000-character strings. Pagination brought the first byte forward and bounds what each request holds in memory, but it did not reduce the total work. From etcd, 100 pages cost 0.62 CPU-seconds in etcd, more than twice a single range, since each page is its own range request. At 10,000 objects the median list took 179 ms through the cache and 218 ms from etcd.
+
+**Streaming lists** ([KEP-3157](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list)) take the list out of informer start-up. They are stable in v1.38, with the `WatchList` and `WatchListClient` gates locked on. The informer opens a watch with `sendInitialEvents=true`. It receives every existing object as an ADDED event from the cache, then a BOOKMARK annotated `k8s.io/initial-events-end` at the resourceVersion of a consistent read, and the watch continues from there. The server encodes one object at a time instead of building the whole list in memory. The release announcement reports that in a 5,000-node test, the P99 latency of the streamed pod list dropped from the 60-second histogram ceiling to about 30 seconds.
+
+On this machine a streamed list of 50,000 ConfigMaps took 1.0 to 1.3 s and 4% more bytes than the JSON list. For 1,000 objects it was slower than a plain list, 99 ms against 19 ms at the median, because its first event arrived 42 to 82 ms after the request. A consistent list began within 2 ms, although it waits for the same thing, the cache reaching etcd's current revision.
+
+The two paths were not traced. If the watch path waits for a progress notification on a timer, that would explain the gap, and it would matter for informers that start often against small collections. Memory, the reason streaming lists exist, was not measured either; sampling the API server's heap during concurrent 50,000-object lists of each kind would show the difference.
+
+## When history runs out
+
+etcd keeps every version until it is compacted, and the API server decides when. It runs a **compactor** every `--etcd-compaction-interval`, `5m0s` by default according to the v1.38.0 flag help. Each run performs a compare-and-swap on the key `compact_rev_key`, so that only one of several API servers compacts per interval. It records the current revision and compacts etcd to the revision it recorded on the previous run ([`compact.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go)). Retained history is therefore one to two intervals long, 5 to 10 minutes by default, and the first compaction happens two intervals after start-up.
+
+After compaction to revision C, etcd answers a read below C with `mvcc: required revision has been compacted`. It also cancels any watch that would start below C ([`kvstore_txn.go`, `watcher_group.go`](https://github.com/etcd-io/etcd/tree/v3.7.3/server/storage/mvcc)). The API server turns both into `410 Gone` with reason `Expired`. A client that gets one must relist and watch from the list's resourceVersion, and for an informer that is a full resync.
+
+With the interval set to 20 seconds, the sequence is short enough to record. After the four writes at 227 to 230, the two API servers wrote 13 Lease updates. The compactor then wrote `compact_rev_key` at revision 244 and compacted to 231, the revision it had recorded on its previous run.
+
+On the API server without a ConfigMap cache, a watch from 227 now returned a single ERROR event, `410 Expired: The resourceVersion for the provided watch is too old`. An exact list at 228 returned 410 as well. A relist returned resourceVersion 250, and the next update arrived on the new watch as `MODIFIED demo 251`. A second run reproduced every outcome at revisions 457 to 486.
+
+<MvccWatch preset="compaction" />
+
+The API server with the watch cache answered differently, because the cache keeps its own window. Two seconds after etcd compacted through 231, it still served the watch from 227 with all three events, and served the exact list at 228 from a snapshot. It returned `410: too old resource version: 227 (250)` only after more than 75 seconds had passed and 151 events had been written to another ConfigMap, which made the event buffer evict the old entries. A watcher that reconnects through the cache can therefore be away for as long as its resourceVersion stays in the event buffer, which holds at least the last 75 seconds of events unless it has reached 102,400. Only requests that reach etcd are bound by compaction, 5 to 10 minutes of history by default.
+
+## How large etcd can get
+
+etcd keeps its database in a memory-mapped file and enforces two limits ([System limits](https://etcd.io/docs/v3.6/dev-guide/limit/)). A request may be at most 1.5 MiB (`--max-request-bytes`), which caps every Kubernetes object below the API server's own 3 MiB limit on request bodies. The database may grow to the backend quota, 2 GiB by default with 8 GiB suggested as the maximum (`--quota-backend-bytes`). Past the quota, etcd raises a NOSPACE alarm and accepts only reads and deletes.
+
+The size counts current objects, history not yet compacted, and free pages that compaction released but only defragmentation returns to the file system. The 61,000 test ConfigMaps, 1.3 kB each as protobuf, made a 126 MB database. kubeadm leaves the quota at etcd's 2 GiB default.
+
+The documented limits for v1.38 are 5,000 nodes, 150,000 pods and 300,000 containers ([Considerations for large clusters](https://kubernetes.io/docs/setup/best-practices/cluster-large/)). At that size every pod is an object of several kilobytes, rewritten on each status change, and every node renews a Lease every 10 seconds. Both the database and the write rate grow with the cluster. `--etcd-servers-overrides` moves chosen resources to a separate etcd cluster, and its help text gives Events as the example, since they are written often and read rarely.
+
+Every write waits for a majority of members to persist the Raft log with fsync, and etcd's hardware guide asks for at least 50 sequential IOPS and recommends 500 for heavily loaded clusters ([Hardware recommendations](https://etcd.io/docs/v3.6/op-guide/hardware/)). On the test machine fsync is cheaper than on most production disks. Its ext4 file system on a virtio disk is mounted with `nobarrier`, so fsync completes without flushing a device cache, and a 4 KiB write plus `fdatasync` took 0.12 to 0.17 ms at the median across three runs.
+
+Each run below put 1 KiB values into a single-member etcd: 2,000 puts in sequence, or 5 s of puts from C concurrent clients over 4 connections. Ranges span three runs.
+
+| Clients | Puts per second | Median latency | p99 latency | Puts per second, `--unsafe-no-fsync` |
+| --- | --- | --- | --- | --- |
+| 1 (sequential) | 1,624 to 1,746 | 0.55 to 0.58 ms | 1.2 to 1.5 ms | 2,643 to 3,078 |
+| 8 | 6,944 to 9,043 | 0.81 to 1.01 ms | 2.9 to 3.7 ms | 11,837 to 17,029 |
+| 32 | 18,378 to 20,588 | 1.34 to 1.51 ms | 5.3 to 5.8 ms | 17,427 to 21,677 |
+| 128 | 21,443 to 24,971 | 4.4 to 5.2 ms | 13.7 to 16.1 ms | 23,702 to 29,897 |
+| 512 | 17,428 to 21,385 | 21.5 to 26.5 ms | 62.4 to 69.1 ms | 16,646 to 27,683 |
+
+A single writer waits for one fsync per put, and turning fsync off halved its latency. Concurrent writers share fsyncs, because etcd batches the proposals that arrive while the previous batch is being persisted. From 32 clients on, throughput with and without fsync overlapped; the limit was the four vCPUs that etcd and the benchmark shared. Past 128 clients only latency grew.
+
+etcd was not the bottleneck for writes through Kubernetes. Creating 50,000 ConfigMaps through the API server with 32 concurrent clients took 21.4 s, about 2,300 per second, roughly a tenth of what etcd accepted directly. A multi-member etcd would add a network round trip to a majority of members on every commit.
+
+## Before a request reaches storage
+
+Every request first passes a fixed chain of HTTP filters ([`DefaultBuildHandlerChain`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/server/config.go)), and a write then passes the stages of the handler and registry ([`create.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go)):
+
+| Stage | Decides | Rejects with |
+| --- | --- | --- |
+| Authentication | who the caller is (client certificate, bearer token, OIDC, webhook) | 401 |
+| Audit, impersonation | records the request; lets an authorized user act as another | 403 for impersonation |
+| API Priority and Fairness | which priority level and queue the request waits in | 429 when its queue is full |
+| Authorization | whether the user may perform this verb on this resource (RBAC, Node, webhook) | 403 |
+| Decoding and defaulting | converts the body to the internal version and fills defaults | 400, 415 |
+| Mutating admission | plugins, MutatingAdmissionPolicy (CEL) and webhooks may change the object | 4xx from the plugin |
+| Validation | the type's own rules (`strategy.Validate`) and the OpenAPI schema of a CRD | 422 |
+| Validating admission | plugins, ValidatingAdmissionPolicy (CEL) and webhooks accept or reject the final object | 4xx from the plugin |
+| Storage | a transaction in etcd, conditional for updates | 409, 500, 504 |
+
+Priority and fairness sits after authentication, because it classifies requests by user, and before authorization. Validating admission comes last, so a validating policy sees exactly the object that will be stored, with every mutating webhook's changes applied.
+
+Before **ValidatingAdmissionPolicy** (stable since v1.30), a custom rule as simple as a cap on replicas needed an admission webhook. A policy moves such rules into the API server. It is a list of CEL expressions, such as `object.spec.replicas <= 5`, compiled once and evaluated in-process. There is no network round trip and no external server whose outage blocks writes. The mutating counterpart, MutatingAdmissionPolicy, became stable in v1.36.
+
+> [!note]- Deep dive: API Priority and Fairness
+> APF (stable since v1.29) replaced two fixed in-flight limits with fair queuing. The server's concurrency is `--max-requests-inflight` plus `--max-mutating-requests-inflight`, 400 + 200 = 600 seats by default, divided among **priority levels** in proportion to their nominal shares. A **FlowSchema** maps each request, by user, group, verb and resource, to a priority level and a flow identifier (usually the user or the namespace). Within a level, each flow is hashed to a few of the level's queues by shuffle sharding and joins the shortest. The level dispatches from its queues round-robin by virtual finish time. A flow that floods its queues therefore delays only the flows that share all of those queues, which shuffle sharding makes rare. Requests in the `exempt` level bypass queuing entirely; members of `system:masters` are exempt, and so were the measurements here.
+>
+> A request can occupy more than one seat. Since `SizeBasedListCostEstimate` (beta and on by default since v1.34), a LIST is charged one seat per 100 kB of objects it is expected to load into memory, up to 100 seats, and a list served from the watch cache at most 10 seats ([`list_work_estimator.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go)). A write with 10 or more watchers keeps extra seats, one per 10 watchers and at most 10, for another 5 ms after it finishes, to account for the fan-out of its watch events.
+
+> [!note]- How this was measured
+> Machine: a 4-vCPU Firecracker virtual machine (Intel Xeon at 2.1 GHz), 15 GB of memory, Linux 6.18.44, the root ext4 file system on a virtio block device mounted `nobarrier`. Software: etcd 3.7.3 (single member, `--quota-backend-bytes` 8 GiB) and the official kube-apiserver v1.38.0 binary, with RBAC, static token authentication and default feature gates, no controller manager, scheduler or nodes. The benchmark clients are Go 1.27.5 programs using plain HTTPS (no client-go) and the official etcd client; they authenticate as a member of `system:masters`, which APF exempts from queuing. Other work shared the machine, and every timed run held an exclusive lock that excluded the other benchmarks.
+>
+> etcd: `run_etcd.sh` starts a fresh etcd, then runs `etcdbench` sequentially (2,000 puts after 50 warm-up puts) and with 1 to 512 concurrent clients for 5 s each, three runs per setting, first with fsync and then with `--unsafe-no-fsync`. Raw data: `etcd.jsonl`.
+>
+> Lists: 1,000, 10,000 and 50,000 ConfigMaps, each with a 1,000-character value and two labels, in three namespaces of one control plane. A second API server on the same etcd ran with `--watch-cache-sizes=configmaps#0` (its reads go to etcd) and `--etcd-compaction-interval=0`. `run_list.sh` measures each request type in four rounds (8, 4 and 2 repetitions per round for the three sizes) and records the time until the last byte, the time to first byte, the bytes, and the CPU time of the API server and etcd processes from `/proc`. The client reads list bodies without decoding them; it scans pages only for the continue token and the streamed watch only for the end bookmark. In the first two rounds the client decoded paged and streamed responses, so those rows (marked `client_decoded`) are left out of the table. Raw data: `list.jsonl`.
+>
+> Watch latency: `k8sbench watchlat` opens W watches with a field selector on one ConfigMap, then updates it 200 times, 20 ms apart, and records when each watcher received each resourceVersion. Three runs per setting. Raw data: `watch.jsonl`.
+>
+> Trace: `k8sbench trace` against a third control plane with `--etcd-compaction-interval=20s` and its own second API server without the ConfigMap cache; it records every status code, resourceVersion, watch event and raw etcd read, waits for the compactor, then writes 151 events to another namespace after 100 s. Two runs (`trace1.jsonl`, `trace2.jsonl`) gave the same outcomes at different revisions. The figure's model reproduces every etcd-level step of both, which its test checks.
+>
+> ```sh
+> cd api-server-and-etcd-experiments
+> GOFLAGS=-mod=mod go build -o etcdbench ./cmd/etcdbench && GOFLAGS=-mod=mod go build -o k8sbench ./cmd/k8sbench
+> ./run_etcd.sh etcd.jsonl
+> ./k8sbench create -ns bench-50k -n 50000 -c 32     # and bench-1k, bench-10k
+> for r in 1 2 3 4; do ./run_list.sh list.jsonl $r; done && python3 summ_list.py list.jsonl
+> ./run_watch.sh watch.jsonl
+> ./k8sbench trace -server https://127.0.0.1:6445 -nocache https://127.0.0.1:16445 -etcd 127.0.0.1:2399 -ns trace
+> ```
+>
+> Files: [README.txt](/systems/kubernetes/api-server-and-etcd-experiments/README.txt), [etcdbench](/systems/kubernetes/api-server-and-etcd-experiments/cmd/etcdbench/main.go), [k8sbench](/systems/kubernetes/api-server-and-etcd-experiments/cmd/k8sbench/main.go), [trace.go](/systems/kubernetes/api-server-and-etcd-experiments/cmd/k8sbench/trace.go), [run_etcd.sh](/systems/kubernetes/api-server-and-etcd-experiments/run_etcd.sh), [run_list.sh](/systems/kubernetes/api-server-and-etcd-experiments/run_list.sh), [run_watch.sh](/systems/kubernetes/api-server-and-etcd-experiments/run_watch.sh), [etcd.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/etcd.jsonl), [list.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/list.jsonl), [watch.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/watch.jsonl), [trace1.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace1.jsonl), [trace2.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace2.jsonl).

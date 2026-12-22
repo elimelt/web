@@ -1,0 +1,136 @@
+---
+title: "Systems Security, Part 4: Seccomp"
+category: Systems
+tags:
+  - security
+  - linux
+  - seccomp
+  - bpf
+  - sandboxing
+  - containers
+date: 2026-12-15
+updated: 2026-12-21
+status: evergreen
+description: "Seccomp from its 2005 strict mode to classic BPF filters: what a filter sees, action precedence when filters stack, the architecture check, Docker's default profile run instruction by instruction, the action cache and measured per-call costs on Linux 6.18, user notification, and why a filter cannot check a path."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Linux kernel documentation, Seccomp BPF (SECure COMPuting with filters)"
+    url: https://docs.kernel.org/userspace-api/seccomp_filter.html
+    type: documentation
+  - title: "seccomp(2), Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/seccomp.2.html
+    type: documentation
+  - title: "seccomp_unotify(2), Linux manual page"
+    url: https://man7.org/linux/man-pages/man2/seccomp_unotify.2.html
+    type: documentation
+  - title: "Linux kernel source, kernel/seccomp.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/seccomp.c
+    type: source
+  - title: "Moby project, default seccomp profile (v28.0.0)"
+    url: https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json
+    type: source
+  - title: "Garfinkel (2003), Traps and Pitfalls: Practical Problems in System Call Interposition Based Security Tools, NDSS"
+    url: https://www.ndss-symposium.org/ndss2003/traps-and-pitfalls-practical-problems-system-call-interposition-based-security-tools/
+    type: paper
+  - title: "Corbet (2012), Yet another new approach to seccomp, LWN.net"
+    url: https://lwn.net/Articles/475043/
+    type: article
+  - title: "McCanne and Jacobson (1993), The BSD Packet Filter: A New Architecture for User-level Packet Capture, USENIX Winter"
+    url: https://www.usenix.org/conference/usenix-winter-1993-conference/bsd-packet-filter-new-architecture-user-level-packet
+    type: paper
+---
+
+**Seccomp**, secure computing mode, began in 2005 as a mode that Andrea Arcangeli added to Linux 2.6.12 for CPUShare, a project that planned to sell idle CPU time for running other people's computations. A process that entered the mode could make four system calls, `read`, `write`, `_exit` and `sigreturn`, on descriptors it had opened beforehand. Any other call killed it.
+
+The strict mode is still in the kernel, and it is enough for a pure computation that exchanges data through pipes. It is not enough for a program that allocates memory with `mmap` or starts a thread.
+
+Several designs for a configurable policy followed, among them a table of allowed syscalls and a filter language based on ftrace's event filters. The one merged was Will Drewry's, in Linux 3.5 (2012). It reused classic BPF, the packet-filter language from 1993 that the kernel already ran for sockets.
+
+A thread attaches a BPF program, and from then on the kernel runs it at every system call entry over a fixed record, `struct seccomp_data`, which holds the syscall number, the architecture, the instruction pointer and the six argument registers. The program's return value picks what happens to the call. Once attached, a filter cannot be removed. It applies to every thread created afterwards and survives `execve`.
+
+Credentials, file modes and LSM policy all check a subject against an object. A filter checks only the call and its register values. A browser's renderer process has no use for `mount`, `ptrace` or `bpf`, whatever its credentials allow, and refusing them takes the kernel code behind those calls out of the renderer's reach. The filter decides before the kernel has read any memory those registers point to, and that is its main limitation ([[#Why a filter cannot check a path]]).
+
+## Classic BPF as a policy language
+
+Classic BPF has no loops, since every jump goes forward. Its only memory is a 16-word scratch area and its input record, and its checker is a single linear pass. The kernel translates the program to eBPF and JIT-compiles it. A filter may have at most 4,096 instructions. All the filters attached to one thread may total at most 32,768, counting an overhead of 4 instructions per filter.
+
+To install a filter, a thread needs either `CAP_SYS_ADMIN` in its user namespace or the `no_new_privs` flag. Without that rule, a filter could make `setuid` return 0 without doing anything, and a caller could use it to convince a set-user-ID-root program that it had dropped privilege, while it still held root ([[systems/security/identity-and-capabilities|part 2]] covers the flag).
+
+## Actions and stacking
+
+A filter returns a 32-bit value. The high 16 bits select the action, and the low 16 bits carry data: an errno, or a value passed to a tracer.
+
+| Action | Effect |
+| --- | --- |
+| `KILL_PROCESS` | kill the whole process with `SIGSYS` (Linux 4.14) |
+| `KILL_THREAD` | kill only the calling thread (the original `KILL`) |
+| `TRAP` | deliver `SIGSYS` with the syscall details in `siginfo`; the handler can emulate the call |
+| `ERRNO` | skip the call and return `-data` |
+| `USER_NOTIF` | suspend the call and send it to a supervisor process (Linux 5.0) |
+| `TRACE` | stop for a `ptrace` tracer, which may change or skip the call |
+| `LOG` | allow the call and log it (Linux 4.14) |
+| `ALLOW` | allow the call |
+
+A thread can carry several filters, because a process installed more than one or inherited some from its parent. Every filter runs on every call, and the kernel takes the action with the highest precedence, in the order of the table. A later filter can tighten the policy but cannot relax an earlier filter's `KILL` or `ERRNO`. A container runtime can therefore install its profile and let the program inside add filters of its own, which cannot undo the runtime's.
+
+A correct filter checks `arch` before anything else. On x86-64 a process can make system calls through three ABIs: the native one, the 32-bit `int 0x80` ABI, and x32. The same number names different calls in each. Number 59 is `execve` natively and `olduname` under i386, so a filter that checks only `nr` can be bypassed by switching ABI. x32 shares the native architecture value and is marked instead by bit 30 of the syscall number (`__X32_SYSCALL_BIT`), which a filter has to test as well.
+
+## Docker's profile, instruction by instruction
+
+libseccomp compiles a list of rules (a syscall, an action, optional comparisons on arguments) into a program. Docker's default profile is such a list: 366 rules for x86-64 in Moby v28.0.0, with a default action of `ERRNO(EPERM)`. libseccomp can lay out the program as a linear sequence of comparisons, which is its default, or as a binary search tree over syscall numbers (`SCMP_FLTATR_CTL_OPTIMIZE` set to 2). The figure loads the two programs libseccomp generated for Docker's profile on the test machine, 331 and 409 instructions long, and runs them in an interpreter on the syscall and argument you choose.
+
+<SeccompFilter syscall="personality" arg="0xffffffff" layout="linear" caption="Docker's default seccomp profile compiled by libseccomp 2.5.5, executed by a classic BPF interpreter. Highlighted instructions are the ones executed for the chosen call. The cache line reports whether the kernel's action cache would skip the filter for this syscall number." />
+
+In the linear layout, the number of instructions a call executes depends on where its rule falls in the list. `read` takes 6 instructions and `openat` 219. The syscalls whose rules compare arguments sit near the end of the program, where `clone` takes 312. A syscall absent from the profile, such as `mount` or `bpf`, falls through every comparison and reaches `ERRNO(EPERM)` after 307. In the tree layout every native call takes between 12 and 22.
+
+The argument comparisons enforce part of the policy. `clone` with `CLONE_NEWUSER` set in its flags is refused, and that is how Docker keeps containers from creating user namespaces ([[systems/security/namespaces-and-containers|part 3]]).
+
+<SeccompFilter syscall="clone" arg="0x10000011" layout="tree" caption="clone with CLONE_NEWUSER (0x10000000) set in its flags: the tree layout reaches the argument comparison in a few instructions and returns ERRNO(EPERM)." />
+
+## What a filter costs
+
+Most syscalls in a typical profile are allowed unconditionally, yet in the linear layout reaching that verdict can take hundreds of instructions, 219 for `openat`. Linux 5.11 added an action cache that skips the filter for such calls.
+
+When a filter is attached, `seccomp_cache_prepare_bitmap` runs it once per syscall number for each supported architecture. It uses an abstract interpretation in which only `nr` and `arch` are known (`seccomp_is_const_allow`). If the program reaches `RET ALLOW` without loading anything else, that syscall's bit is set in a bitmap. Any load of an argument or of the instruction pointer leaves the bit clear.
+
+A new filter's bitmap is the intersection of its own and its predecessor's, so with stacked filters a syscall is cached only if every filter allows it unconditionally. At syscall entry a set bit skips all the filters.
+
+For Docker's profile the cached set is exactly the 298 syscalls whose rules are an unconditional `ALLOW`, and the figure shows the cache verdict for each call. Linux 6.18 also sets the bits for `uprobe` and `uretprobe` in every cache unconditionally (`seccomp_uprobe_exception`), so no filter ever runs for them. Only the kernel's own uprobe trampolines issue these calls, and a filter written before they existed would otherwise kill a process the moment a uprobe fired in it.
+
+The table gives the mean cost of one system call over 0.5 to 3 million calls on a thread pinned to one CPU, as the median of 5 interleaved runs. The timed call is `getpid`, or `personality(0xffffffff)` where the filter has to compare arguments.
+
+| Configuration | ns per call |
+| --- | --- |
+| no filter (`getpid`) | 94.4 |
+| one filter, cached, 0 to 1,024 extra comparisons | 106.2 to 117.0 |
+| 32 stacked filters, all cached | 103.6 |
+| one filter, uncached, 0 / 64 / 1,024 / 4,000 extra instructions | 115.0 / 139.4 / 336.7 / 1,177.7 |
+| 1 / 8 / 32 stacked filters, uncached | 109.1 / 176.9 / 424.4 |
+| Docker profile, `getpid` (cached), linear / tree | 108.6 / 112.7 |
+| Docker profile, `personality` (uncached), linear / tree | 168.1 / 106.8 |
+| user notification, supervisor on another CPU | 24,802 |
+| user notification, supervisor on the same CPU | 2,072 |
+| `PTRACE_SYSCALL` (two stops per call) | 44,110 |
+
+A cached call costs 10 to 20 ns more than an unfiltered one. Filter length and the number of stacked filters make no difference, because the cache check replaces running them. Fitting the uncached rows from 0 to 4,000 instructions gives about 0.27 ns per executed instruction, and each additional stacked filter adds about 10 ns. For Docker's profile the layout matters only for uncached calls. `personality` executes 311 instructions in the linear layout and 18 in the tree, and costs 61 ns more.
+
+## Handing a call to a supervisor
+
+`SECCOMP_RET_USER_NOTIF`, added in Linux 5.0, suspends the calling thread and passes the call to a supervisor process. The supervisor gets a file descriptor when the filter is installed. It reads a `seccomp_notif` holding the call's data from that descriptor, does whatever it decides, and replies either with a return value or with `SECCOMP_USER_NOTIF_FLAG_CONTINUE`, which lets the kernel execute the original call. Container runtimes use it to emulate operations the container is not privileged to perform, such as `mount` of one particular filesystem type or `mknod` of a few device nodes. Since Linux 5.9, `SECCOMP_IOCTL_NOTIF_ADDFD` lets the supervisor install a file descriptor into the target.
+
+Each notified call costs two context switches and a wakeup. With the supervisor on another CPU, waking an idle virtual CPU dominates: 24.8 µs at the median, with run medians from 20.7 to 26.6 µs. On the same CPU the round trip is 2.1 µs. `SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP` (Linux 6.6) asks the scheduler to switch directly to the woken task; with it set, the same-CPU round trip was also 2.09 µs.
+
+## Why a filter cannot check a path
+
+For `openat(dirfd, path, flags)` the filter receives the address of the path. It can compare that address with constants, which says nothing about the string. Seccomp's classic BPF has no instruction for reading user memory, and the omission is deliberate. If the filter read the path, the kernel would read it again afterwards in `getname`, and a second thread could change the string between the two reads. This is the time-of-check-to-time-of-use race that Garfinkel catalogued in 2003 for ptrace-based sandboxes such as Janus, and that [[systems/security/runtime-monitoring|part 8]] measures against a BPF sensor.
+
+A user-notification supervisor has the same problem. It can read the target's memory through `/proc/PID/mem` to see a path argument, but the manual page warns that this does not make pointer arguments safe to check. Another thread in the target can change the memory after the supervisor reads it, and `CONTINUE` makes the kernel read it again. A supervisor that decides on memory contents has to perform the operation itself and return the result.
+
+Ptrace-based monitors had the same race and were slow as well. A monitor that stops at both entry and exit with `PTRACE_SYSCALL` cost 44 µs per call here, 470 times the cost of the `getpid` it observed.
+
+Policies about paths are enforced by LSMs instead, which run after the kernel has copied and resolved the path ([[systems/security/lsm-and-landlock|part 5]]).
+
+> [!note]- How the costs were measured
+> `bench.c` in `seccomp-experiments/` pins itself to CPU 1, sets `no_new_privs`, installs the filter for the chosen mode, and times a loop of system calls with `CLOCK_MONOTONIC`. Synthetic filters are hand-written classic BPF: an architecture check, N comparisons that never match, and a final comparison for `getpid`; the uncached variants load `args[0]` first, which `seccomp_is_const_allow` cannot emulate. The Docker programs come from `gen_profile.py`, which translates Moby v28.0.0's `default.json` into libseccomp rules for x86-64 with Docker's default capability set and exports them with `seccomp_export_bpf` at optimize levels 1 and 2 (`docker-opt1.bpf`, `docker-opt2.bpf`). `cbpf.py` is the reference interpreter used to count executed instructions; for all 470 syscall numbers and both Docker programs, the figure's interpreter agrees with it on action and instruction count, and its verdicts agree with the profile's rules. The notification modes run a supervisor thread on CPU 3 (`notif`) or CPU 1 (`notif_same`, `notif_sync`) answering every `getpid` with `SECCOMP_IOCTL_NOTIF_SEND`. `sweep.sh` runs 5 interleaved rounds; all results are in `results.jsonl`. Machine: Linux 6.18.44, 4 vCPU Intel Xeon 2.1 GHz under Firecracker, libseccomp 2.5.5.

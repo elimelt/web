@@ -9,12 +9,12 @@ tags:
   - triton
   - cuda
 date: 2025-04-02
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: A vector addition kernel written in Triton and in CUDA, with the launch, timing and synchronization mechanics of each.
+description: One vector addition kernel written in Triton and in CUDA, with the launch, timing and synchronization mechanics of each and the parameters to tune first.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -32,13 +32,15 @@ sources:
     type: docs
 ---
 
-Triton and CUDA are two programming models for GPU kernels. In Triton, a Python-embedded language, each program instance operates on a block of data and the compiler maps the block onto threads. CUDA C++ exposes individual threads, explicit memory management and explicit launch configuration.
+A Triton kernel describes what one program instance does to one block of data, and the compiler decides how the block is spread over threads. The language is embedded in Python and exposes the kernel concepts from [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] at this block level. CUDA C++ exposes individual threads instead, along with explicit memory management and launch configuration.
 
-The same vector addition kernel is implemented in both. Triton exposes the kernel concepts from [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] at the block level and manages threads automatically, and [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] treats the tuning of the resulting programs. The code in the original lecture capture had several transcription errors, which are corrected in the versions given here.
+The same kernel, vector addition, is written in both. Tuning such programs is the subject of [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]. The code follows the lecture, with several transcription errors in the original capture corrected.
 
 ## Triton
 
-Triton programs are written per block. Each program instance computes the slice of the data assigned to it, loads that slice with a mask, operates on it, and stores the result. The compiler decides how the block is spread over the threads of the instance: by default one instance runs as 4 warps (128 threads), so a 1024-element block gives each thread 8 elements. Intermediate block values such as `a_seg` are held in registers.
+Each Triton program instance computes the slice of the data assigned to it. It loads that slice with a mask, operates on it and stores the result.
+
+By default one instance runs as 4 warps (128 threads), so a 1024-element block gives each thread 8 elements. Intermediate block values such as `a_seg` are held in registers.
 
 ```python
 import torch
@@ -87,38 +89,42 @@ print(f'bandwidth: {bandwidth_gbs:.1f} GB/s')
 print(f'total time: {time_total} s')
 ```
 
-`BLOCK_SIZE` is a `tl.constexpr`, a compile-time constant, because `tl.arange` needs a static shape. With $n = 10^8$ and a block of 1024 the grid has $\lceil 10^8 / 1024 \rceil = 97{,}657$ program instances. The first 97,656 cover 99,999,744 elements; the last instance computes offsets 99,999,744 to 100,000,767, of which only the first 256 are below `n_elements`. The mask disables the other 768 loads and stores, so `n_elements` need not be a multiple of `BLOCK_SIZE`.
+`BLOCK_SIZE` is a `tl.constexpr`, a compile-time constant, because `tl.arange` needs a static shape.
 
-Kernel launches are asynchronous: `add` returns once the launch is queued, before the GPU finishes. A host timer around the loop would measure mostly launch overhead, so the code records CUDA events on the stream and synchronizes before reading them ([PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html#asynchronous-execution)). The first call to a `@triton.jit` function compiles it, which is why the correctness check runs before the timed loop. `torch.empty_like` inside `add` does not call `cudaMalloc` each iteration, because PyTorch's caching allocator reuses freed device blocks.
+With $n = 10^8$ and a block of 1024, the grid has $\lceil 10^8 / 1024 \rceil = 97{,}657$ program instances. The first 97,656 cover 99,999,744 elements. The last instance computes offsets 99,999,744 to 100,000,767, and only the first 256 of them are below `n_elements`. The mask disables the other 768 loads and stores, so `n_elements` need not be a multiple of `BLOCK_SIZE`.
 
-The kernel performs one addition per 12 bytes of memory traffic, so it is memory-bound: each call moves $10^8 \times 12\ \text{B} = 1.2\ \text{GB}$, and the figure of merit is achieved bandwidth against the GPU's peak DRAM bandwidth ([[ml/serving-systems/roofline-reference|roofline]]).
+Kernel launches are asynchronous: `add` returns once the launch is queued, before the GPU finishes, and a host timer around the loop would measure mostly launch overhead. The code therefore records CUDA events on the stream and synchronizes before reading them ([PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html#asynchronous-execution)).
+
+The first call to a `@triton.jit` function compiles it, and the correctness check runs before the timed loop for that reason. `torch.empty_like` inside `add` does not call `cudaMalloc` each iteration, because PyTorch's caching allocator reuses freed device blocks.
+
+The kernel performs one addition per 12 bytes of memory traffic, so it is memory-bound. Each call moves $10^8 \times 12\ \text{B} = 1.2\ \text{GB}$. The figure of merit is achieved bandwidth compared with the GPU's peak DRAM bandwidth ([[ml/serving-systems/roofline-reference|roofline]]).
 
 ## CUDA
 
-The CUDA version of the program specifies thread mapping, memory management and launch configuration explicitly.
+The CUDA version specifies thread mapping, memory management and launch configuration in the source.
 
-Memory management is explicit: `cudaMalloc`, `cudaFree`, and `cudaMallocHost` for pinned host memory; `cudaMemcpy`/`cudaMemcpyAsync` to move data and `cudaMemset`/`cudaMemsetAsync` to set it.
+Device memory is allocated with `cudaMalloc` and released with `cudaFree`, and `cudaMallocHost` allocates pinned host memory. `cudaMemcpy` and `cudaMemcpyAsync` move data, and `cudaMemset` and `cudaMemsetAsync` set it.
 
-The basic kernel declarations are:
+Kernels and helpers are declared with qualifiers.
 
 - Declare a kernel: `__global__ void kernel_name(args...)`. It is called from the host and runs on the device.
 - Declare a device helper: `__device__ void helper_name(args...)`, callable only from device code.
 - Kernel arguments are passed by value from the host at launch. A device pointer is an ordinary value on the host that only the kernel dereferences.
 
-A launch is configured as follows:
+A launch takes a grid shape and a block shape.
 
 - Grid shape, the number of blocks: `dim3 grid(blocks_x, blocks_y, blocks_z)`
 - Block shape, the number of threads per block: `dim3 block(threads_x, threads_y, threads_z)`, at most 1024 threads in total on current GPUs
 - Launch: `kernel_name<<<grid, block>>>(args...)`
 
-Synchronization and error handling use the following:
+Synchronization and error handling have their own calls.
 
 - Thread synchronization within a block: `__syncthreads()` (device function)
 - Block-to-block synchronization: not available inside an ordinary kernel launch; a cooperative launch allows a grid-wide barrier
 - Device synchronization: `cudaDeviceSynchronize()` (host function)
 - Error handling: `cudaGetLastError()`, `cudaGetErrorString()`
 
-The full addition program is:
+The full addition program follows.
 
 ```cpp
 #include <cuda_runtime.h>
@@ -187,7 +193,9 @@ int main() {
 }
 ```
 
-Each thread handles one element, so the grid has $\lfloor (10^8 + 255) / 256 \rfloor = 390{,}625$ blocks of 256 threads. Since $10^8$ is a multiple of 256, every thread passes the `idx < num` test; for other sizes that test plays the role of the Triton mask. `size` is a `size_t` because `num * sizeof(int)` overflows a 32-bit `int` once `num` exceeds about $5.4 \times 10^8$.
+Each thread handles one element, so the grid has $\lfloor (10^8 + 255) / 256 \rfloor = 390{,}625$ blocks of 256 threads. Since $10^8$ is a multiple of 256, every thread passes the `idx < num` test. For other sizes that test plays the role of the Triton mask.
+
+`size` is a `size_t` because `num * sizeof(int)` overflows a 32-bit `int` once `num` exceeds about $5.4 \times 10^8$.
 
 Compile and run with `nvcc`:
 
@@ -208,11 +216,11 @@ nvcc addition.cu -o addition
 
 ## Tuning knobs
 
-When the naive version is slow, the first parameters to vary are the block size, the number of blocks, and the number of elements per thread. In Triton the last of these follows from `BLOCK_SIZE` and `num_warps`. The systematic treatment of these tradeoffs (coalescing, shared memory, bank conflicts, occupancy) is in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
+When the naive version is slow, the first parameters to vary are the block size, the number of blocks and the number of elements per thread. In Triton the number of elements per thread follows from `BLOCK_SIZE` and `num_warps`. Coalescing, shared memory, bank conflicts and occupancy are treated systematically in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
 
 ## Newer CUDA features
 
-CUDA features added by hardware generation include hardware page faulting and on-demand migration for Unified Memory, and NVLink (P100+), thread block clusters and the Tensor Memory Accelerator (TMA) (H100+), NVLink SHARP in-switch reductions (H100+), and FP4 and FP6 tensor core formats (B100+).
+Pascal (P100+) added hardware page faulting and on-demand migration for Unified Memory, and NVLink. Hopper (H100+) added thread block clusters, the Tensor Memory Accelerator (TMA) and NVLink SHARP in-switch reductions. Blackwell (B100+) added FP4 and FP6 tensor core formats.
 
 ## Related notes
 

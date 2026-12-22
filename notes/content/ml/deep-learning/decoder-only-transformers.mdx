@@ -16,12 +16,12 @@ tags:
   - numpy
   - pytorch
 date: 2026-07-31
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The decoder-only transformer from the modeling side, covering causal self-attention, the pre-norm block, positional information, KV-cache decoding and GPT-2's architecture; with an in-page trained character model that shows attention under the causal mask and cache reuse, NumPy training runs on tinyshakespeare with and without position embeddings, and decode-step timings.
+description: The decoder-only transformer from the modeling side, from causal self-attention and the pre-norm block to KV-cache decoding and GPT-2's architecture. A character model trained in NumPy on tinyshakespeare runs in the page to show attention under the causal mask, alongside runs without position embeddings and decode-step timings.
 sources:
   - title: Vaswani et al. (2017), Attention Is All You Need
     url: https://arxiv.org/abs/1706.03762
@@ -52,13 +52,9 @@ sources:
     type: docs
 ---
 
-A decoder-only transformer is an autoregressive sequence model built from a stack of residual blocks, each applying causal (masked) multi-head self-attention and a position-wise MLP, that predicts each token from the tokens before it.
+The [original transformer](https://arxiv.org/abs/1706.03762) of 2017 was an encoder-decoder model for translation. GPT and GPT-2 kept only the decoder's masked self-attention and next-token objective. They dropped the encoder together with the cross-attention sublayer that reads from it ([[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]).
 
-It is the architecture of GPT-style language models: information moves only from earlier to later positions, and every position outputs a distribution over the next token. [[ml/serving-systems/transformers|Transformer Architecture and Implementation]] treats the same model from a systems perspective.
-
-## From the Original Transformer to GPT-Style Models
-
-The [original transformer](https://arxiv.org/abs/1706.03762) is an encoder-decoder model for translation. Decoder-only models keep the decoder's masked self-attention and next-token objective, and drop the encoder together with the cross-attention sublayer that reads from it ([[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]).
+What remains is an autoregressive sequence model, a stack of residual blocks that each apply causal (masked) multi-head self-attention and a position-wise MLP. Information moves only from earlier to later positions, and every position outputs a distribution over the next token. [[ml/serving-systems/transformers|Transformer Architecture and Implementation]] treats the same model from a systems perspective.
 
 The model factorizes the probability of a sequence as
 
@@ -86,10 +82,10 @@ $$
 
 where $M$ is the causal mask: $M_{ts} = 0$ for $s \le t$ and $-\infty$ for $s > t$. Future positions get weight zero after the softmax, so position $t$ attends only to $1,\dots,t$.
 
-> [!warning] Causal masking is what makes teacher forcing valid
+> [!warning] Causal masking and teacher forcing
 > Without the mask, position $t$ could attend to position $t+1$ and copy the token it is trained to predict. With it, every position trains in parallel under the factorization used at generation time.
 
-The $1/\sqrt{d_k}$ scale is from Vaswani et al. If the components of $q$ and $k$ are independent with mean 0 and variance 1, then $q \cdot k$ has variance $d_k$. At $d_k = 64$ unscaled scores have standard deviation 8, which pushes the softmax toward a one-hot output whose gradients are near zero.
+The $1/\sqrt{d_k}$ scale is from Vaswani et al. If the components of $q$ and $k$ are independent with mean 0 and variance 1, then $q \cdot k$ has variance $d_k$. At $d_k = 64$ unscaled scores have standard deviation 8. Scores that large push the softmax toward a one-hot output whose gradients are near zero.
 
 ## Multi-Head Attention
 
@@ -132,7 +128,7 @@ with a hidden width of $4 d_{model}$ in the original transformer base model, GPT
 
 The original transformer used post-norm, $\operatorname{LN}(X + \operatorname{Sublayer}(X))$.
 
-The full model is this block, drawn boxed below, repeated $N$ times between an embedding and an unembedding:
+The full model repeats this block (boxed in the diagram) $N$ times between an embedding and an unembedding:
 
 ```mermaid
 flowchart TB
@@ -151,11 +147,13 @@ flowchart TB
     lnf --> head["Unembedding to vocabulary logits"]
 ```
 
-The dotted edges are the residual stream's identity paths: each sublayer reads a normalized copy and adds its output back, so the gradient reaching any block includes a term that passes through no later sublayer.
+The dotted edges are the residual stream's identity paths. Each sublayer reads a normalized copy of the stream and adds its output back. The gradient reaching any block therefore includes a term that passes through no later sublayer.
 
 ## Positional Information
 
-Without positional information and without a mask, self-attention is permutation-equivariant: permuting the input rows permutes the output rows, so word order is invisible. The causal mask breaks this symmetry, since position $t$ attends to exactly $t$ positions. [Haviv et al. (2022)](https://arxiv.org/abs/2203.16634) found causal language models without positional encoding (NoPos) competitive: at 125M parameters on the Pile, NoPos reached a perplexity of 22.15 against 22.04 with learned position embeddings, while a bidirectional masked language model failed without positions.
+Without positional information and without a mask, self-attention is permutation-equivariant. Permuting the input rows permutes the output rows, and word order has no effect on any token's output. The causal mask breaks this symmetry, since position $t$ attends to exactly $t$ positions.
+
+[Haviv et al. (2022)](https://arxiv.org/abs/2203.16634) found causal language models without positional encoding (NoPos) competitive. At 125M parameters on the Pile, NoPos reached a perplexity of 22.15, compared with 22.04 with learned position embeddings. A bidirectional masked language model failed without positions.
 
 The original transformer adds sinusoidal encodings to the token embeddings:
 
@@ -179,11 +177,11 @@ $$
 
 which is the same as minimizing next-token cross-entropy. Teacher forcing feeds the true prefix, so one forward pass over $T$ tokens yields all $T$ predictions.
 
-Generation samples a token from the last position's distribution, appends it and repeats. Because of the mask, appending a token changes no key, value or attention weight at an earlier position, so implementations keep each layer's keys and values in a KV cache. Prefill runs the prompt in one pass and fills the cache; each decode step processes only the previous step's choice, computing one new key and value row per layer and head. GPT-2's released code passes the cache between calls as `past` ([model.py](https://github.com/openai/gpt-2/blob/master/src/model.py)).
+Generation samples a token from the last position's distribution, appends it and repeats. Because of the mask, appending a token changes no key, value or attention weight at an earlier position. Implementations therefore keep each layer's keys and values in a KV cache. Prefill runs the prompt in one pass and fills the cache. Each decode step then processes only the previous step's choice, computing one new key and value row per layer and head. GPT-2's released code passes the cache between calls as `past` ([model.py](https://github.com/openai/gpt-2/blob/master/src/model.py)).
 
 <KvAttention />
 
-Over 256 validation windows, seven of this model's eight heads put 71% to 90% of their attention on the current and three preceding characters. Head 4 of layer 2, shown first, puts 30% there and 27% on newlines, which are about 4% of the keys.
+Over 256 validation windows, seven of the figure's eight heads put 71% to 90% of their attention on the current and three preceding characters. Head 4 of layer 2, shown first, puts 30% there and 27% on newlines, which are about 4% of the keys.
 
 The cache holds $2 N d_{model}$ values per token: for GPT-2 small, 36 KiB in 16-bit floats and 36 MiB for a 1,024-token context. Sizing and allocating it across requests is treated in [[ml/serving-systems/memory-management|Memory Management]].
 
@@ -197,7 +195,9 @@ A decoder with the GPT-2 block, 2 layers, 4 heads, $d_{model} = 64$ and a 64-cha
 | Decoder, no positions | 104,256 | 2.098 (2.083 to 2.107) |
 | GRU, from the RNN note | 104,701 | 1.753 (1.749 to 1.757) |
 
-The recurrent models carry their state through the whole validation text; the decoder scores every character after the first 32 with 32 to 63 characters of context. Scoring non-overlapping 64-character windows, with 0 to 63 characters of context, gives 1.723 to 1.728, still below the GRU. Without the position embedding the training loss stayed higher (1.95 to 1.96 over the last 100 updates, against 1.55 to 1.56), and non-overlapping windows scored better (2.065 to 2.084), so the NoPos model predicted worse late in a window than early.
+The two kinds of model see different amounts of context. The recurrent models carry their state through the whole validation text, while the decoder scores every character after the first 32 with 32 to 63 characters of context. Scoring non-overlapping 64-character windows, with 0 to 63 characters of context, gives 1.723 to 1.728, still below the GRU.
+
+Without the position embedding, the training loss over the last 100 updates stayed at 1.95 to 1.96, where the model with positions reached 1.55 to 1.56. Non-overlapping windows scored better for the NoPos model (2.065 to 2.084), which predicted worse late in a window than early.
 
 ## GPT-2 Architectural Details
 
@@ -210,7 +210,7 @@ Radford et al. train four decoder-only transformers with the following sizes:
 | 762M | 36 | 1280 |
 | 1542M | 48 | 1600 |
 
-The [GPT-2 repository](https://github.com/openai/gpt-2) later states that these counts were wrong. For $d = 768$, the token embedding has $50{,}257 \times 768 \approx 38.6\text{M}$ parameters and the position embedding $0.8\text{M}$. Each block has $4d^2$ attention and $8d^2$ MLP weights, $7.1\text{M}$ with biases and layer norms, so 12 blocks hold $85.1\text{M}$. With the unembedding tied to the token embedding the total is $124.4\text{M}$, and the same count gives $354.8\text{M}$, $774.0\text{M}$ and $1557.6\text{M}$ for the larger models, the repository's 124M, 355M, 774M and 1558M.
+The [GPT-2 repository](https://github.com/openai/gpt-2) later states that these counts were wrong. We can recount for $d = 768$. The token embedding has $50{,}257 \times 768 \approx 38.6\text{M}$ parameters and the position embedding $0.8\text{M}$. Each block has $4d^2$ attention and $8d^2$ MLP weights, $7.1\text{M}$ with biases and layer norms, and 12 blocks hold $85.1\text{M}$. With the unembedding tied to the token embedding the total is $124.4\text{M}$. The same count gives $354.8\text{M}$, $774.0\text{M}$ and $1557.6\text{M}$ for the larger models, matching the repository's 124M, 355M, 774M and 1558M.
 
 The paper lists several design changes relative to GPT:
 
@@ -321,11 +321,13 @@ An older PyTorch notebook trains a small decoder on 300,000 characters of WikiTe
 
 ## Complexity
 
-For sequence length $T$ and width $d$, one layer spends $O(T^2 d)$ on attention scores and value sums and $O(Td^2)$ on projections and the MLP. For a token attending over $T$ positions that is about $4Td$ against $24d^2$ FLOPs, a ratio of $T/6d$, which is 0.22 for GPT-2 small at $T = 1024$. A direct implementation also stores a $T \times T$ score matrix per head.
+For sequence length $T$ and width $d$, one layer spends $O(T^2 d)$ on attention scores and value sums and $O(Td^2)$ on projections and the MLP. For a token attending over $T$ positions, that is about $4Td$ against $24d^2$ FLOPs. The ratio $T/6d$ is 0.22 for GPT-2 small at $T = 1024$. A direct implementation also stores a $T \times T$ score matrix per head.
 
-Without a cache, generating a token at context length $t$ repeats the whole $O(t\,d^2 + t^2 d)$ forward pass over the prefix; with it, a decode step costs $O(d^2 + t\,d)$ per layer plus the unembedding. In a NumPy model of GPT-2 small's shape on one core, over two runs, the median cached decode step took 33 to 51 ms at every context from 16 to 1,024 tokens. Recomputing the prefix took 97 to 105 ms at 16 tokens, 489 to 520 ms at 256 and 3.1 s at 1,024, 63 to 78 times the cached step. The cached step's 124 million multiply-adds in weight matrices exceed the $2 \times 12 \times 1024 \times 768 \approx 19$ million of attention even at $t = 1024$.
+Without a cache, generating a token at context length $t$ repeats the whole $O(t\,d^2 + t^2 d)$ forward pass over the prefix. With a cache, a decode step costs $O(d^2 + t\,d)$ per layer plus the unembedding.
 
-> [!note]- How this was measured
+A NumPy model of GPT-2 small's shape, timed on one core over two runs, shows the difference. The median cached decode step took 33 to 51 ms at every context from 16 to 1,024 tokens. Recomputing the prefix took 97 to 105 ms at 16 tokens, 489 to 520 ms at 256 and 3.1 s at 1,024, 63 to 78 times the cached step. In the cached step, the 124 million multiply-adds in weight matrices exceed the $2 \times 12 \times 1024 \times 768 \approx 19$ million of attention even at $t = 1024$.
+
+> [!note]- How the models were trained and timed
 > The harness is [`decoder_lab.py`](decoder-only-transformers-experiments/decoder_lab.py); its docstring gives the commands, [`summarize.py`](decoder-only-transformers-experiments/summarize.py) produces [`summary.json`](decoder-only-transformers-experiments/summary.json), and the per-run records are in [`runs/`](decoder-only-transformers-experiments/runs/learned-s0.json).
 >
 > - **Data:** `data/tinyshakespeare/input.txt` from [karpathy/char-rnn](https://github.com/karpathy/char-rnn) (1,115,394 characters, 65 symbols); the first 1,003,854 characters for training and the last 111,540 for validation, as in the RNN note.

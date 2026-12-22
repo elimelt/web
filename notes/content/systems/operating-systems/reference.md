@@ -11,7 +11,7 @@ tags:
   - memory management
   - storage
 date: 2024-03-26
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -24,7 +24,7 @@ sources:
   - https://www.kea.nu/files/textbooks/ospp/osppv4.pdf
 ---
 
-*Operating Systems: Principles and Practice* (OSPP) is an operating systems textbook published in four volumes, on kernels and processes, concurrency, memory management and persistent storage. The other operating systems notes link to these volumes as a stable reference.
+*Operating Systems: Principles and Practice* (OSPP) is published in four volumes, on kernels and processes, concurrency, memory management and persistent storage. The operating systems notes cite it by volume and link to the stable copies listed under Textbook.
 
 ## Textbook
 

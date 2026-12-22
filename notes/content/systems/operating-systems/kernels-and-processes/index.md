@@ -9,14 +9,17 @@ tags:
   - processes
   - system calls
 date: 2026-12-06
-updated: 2026-12-11
+updated: 2026-12-22
 status: evergreen
 description: Index of the notes on what an operating system is, how the kernel isolates processes, the system call interface, and kernel objects and handles.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-The kernel is the part of the operating system that runs with full hardware privilege. Dual-mode operation lets it isolate processes from each other and from itself, and it exposes its services through system calls, which validate their arguments before acting on them. A process is the unit of isolation: an address space, CPU state, and the kernel resources it holds through handles.
+Dual-mode operation lets the kernel, the part of the operating system that runs with full hardware privilege, isolate processes from each other and from itself. The kernel exposes its services through system calls, which validate their arguments before acting on them. A process is the unit of isolation: an address space, CPU state, and the kernel resources it holds through handles.
 
-Three notes follow chapters 1 to 3 of *Operating Systems: Principles and Practice* (OSPP), and the others are lecture notes that cover the same ground in more mechanical detail, such as where x86 and MIPS store the current mode or what a handle table contains. The groups below pair each chapter note with the lecture notes on its topic; reading the chapter notes in order gives the main line.
+Chapters 1 to 3 of *Operating Systems: Principles and Practice* (OSPP), read in order, give the main line. Each section pairs a chapter with lecture notes on its topic, which go into more mechanical detail, such as where x86 and MIPS store the current mode or what a handle table contains.
 
 ## What an operating system is
 

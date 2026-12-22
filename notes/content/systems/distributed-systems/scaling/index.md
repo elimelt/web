@@ -7,14 +7,17 @@ tags:
   - load balancing
   - web services
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: "Index of the notes on spreading a service over many machines: load balancing, sharding, and the architectures used to scale web services."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A service scales horizontally when adding servers to a tier adds capacity. Two placement problems follow. Load balancing assigns each request to a server, and sharding assigns each key of the data to a server and determines which keys move when servers join or leave or when load shifts. [[systems/distributed-systems/scaling/scaling-web-services|Scaling web services]] places both in the sequence of architectures used for web services, from stateless frontends over a storage tier to look-aside caches, edge data centers and service-oriented designs.
+Once a service scales horizontally, by adding servers to a tier, every request needs a server and every key of the data needs a server that stores it. Load balancing assigns each request to a server. Sharding assigns each key to a server and determines which keys move when servers join or leave or when load shifts.
 
-The architecture note is descriptive and gives the context for the other two. Load balancing and sharding are measurement notes: one runs dispatch policies on a real HTTP balancer, and the other replays a Twitter cache trace.
+Both problems sit within the sequence of architectures used for web services, from stateless frontends over a storage tier to look-aside caches, edge data centers and service-oriented designs ([[systems/distributed-systems/scaling/scaling-web-services|scaling web services]]). Dispatch policies for load balancing were measured on a real HTTP balancer, and sharding schemes on a replayed Twitter cache trace.
 
 ## Architecture
 

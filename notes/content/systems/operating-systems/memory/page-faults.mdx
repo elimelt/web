@@ -15,12 +15,12 @@ tags:
   - beladys-anomaly
   - linux
 date: 2024-02-16
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The causes of a page fault and the kernel's handling of it, measured fault costs on Linux, a comparison of FIFO, CLOCK, LRU, ARC and OPT on real program traces with an interactive simulator, and the cost of page tables in memory references and in memory.
+description: "Why page faults happen and how Linux handles them, with measured fault costs. FIFO, CLOCK, LRU, ARC and OPT are compared on real program traces in an interactive simulator, and page tables are costed in memory references and in memory."
 sources:
   - title: Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 3A, chapter 4 (Paging)
     url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
@@ -71,15 +71,13 @@ sources:
     type: lecture
 ---
 
-A page fault is the exception that the memory management unit (MMU) raises when it cannot complete an access under the current page table, because the page table entry (PTE) for the address is not present or forbids the access. The kernel's fault handler then either installs a valid mapping and restarts the faulting instruction or sends the process a signal.
+Writing one byte to each page of a freshly allocated 64 MiB region raises 16,384 page faults, one per 4 KiB page. The kernel resolves each one by giving the process a frame, because a process receives memory on first touch. The same mechanism copies a page shared copy-on-write after `fork` when it is first written, and brings a file-mapped or swapped-out page back from disk.
 
-Most page faults are not errors. They are how a process receives memory on first touch, how pages shared copy-on-write after `fork` are copied on the first write, and how file-mapped or swapped-out pages come back from disk. When a fault needs a free frame and none is available, the kernel must also choose a page to evict.
-
-Virtual pages, physical frames and PTEs with a valid bit are defined in [[systems/operating-systems/memory/paging|paging]].
+In each case the memory management unit (MMU) could not complete an access under the current page table, because the page table entry (PTE) for the address was not present or forbade the access. The kernel's fault handler then either installs a valid mapping and restarts the faulting instruction or sends the process a signal. When the fault needs a free frame and none is available, the kernel must also choose a page to evict. Virtual pages, physical frames and PTEs with a valid bit are defined in [[systems/operating-systems/memory/paging|paging]].
 
 ## What raises a fault
 
-Besides a missing PTE, the MMU faults on a write to a read-only page, a user-mode access to a kernel page, and an instruction fetch from a no-execute page. On x86-64 the processor puts the faulting virtual address in the CR2 register and pushes an error code whose low bits encode the cause ([Intel SDM Vol. 3A, §4.7](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)):
+A missing PTE is one cause. The MMU also faults on a write to a read-only page, on a user-mode access to a kernel page, and on an instruction fetch from a no-execute page. On x86-64 the processor puts the faulting virtual address in the CR2 register and pushes an error code whose low bits encode the cause ([Intel SDM Vol. 3A, §4.7](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)):
 
 | Bit | Name | Set when |
 | --- | --- | --- |
@@ -89,19 +87,21 @@ Besides a missing PTE, the MMU faults on a write to a read-only page, a user-mod
 | 3 | RSVD | a reserved bit was set in some paging-structure entry |
 | 4 | I/D | the access was an instruction fetch |
 
-The processor does not identify the faulting process; the handler uses the memory map of the task that was running. A page fault is a *fault* in the x86 sense: the saved instruction pointer points at the faulting instruction, and no part of it has taken effect, so when the handler returns the instruction runs again and finds a usable PTE. A system call, by contrast, returns to the instruction after the trap.
+The processor does not identify the faulting process. The handler uses the memory map of the task that was running.
 
-The kernel sorts every fault into one of three outcomes:
+A page fault is a *fault* in the x86 sense. The saved instruction pointer points at the faulting instruction, and no part of that instruction has taken effect. When the handler returns, the instruction runs again and finds a usable PTE. A system call, by contrast, returns to the instruction after the trap.
+
+Faults are classified by what the handler has to do.
 
 - **Bad address.** No mapping covers the address, or the mapping forbids this access, such as a write to a read-only mapping. The process receives `SIGSEGV`.
-- **Minor fault.** The access is legitimate and the data is already in memory, or doesn't need to be read at all: a zeroed page on first touch, a file page already in the page cache, a private copy of a copy-on-write page.
+- **Minor fault.** The access is legitimate and the data is already in memory or does not need to be read at all. Examples are a zeroed page on first touch, a file page already in the page cache, and a private copy of a copy-on-write page.
 - **Major fault.** The data has to be read from a file or from swap first. The faulting thread sleeps while the I/O runs.
 
-Linux counts both kinds per process (`ru_minflt` and `ru_majflt` from `getrusage`). Windows calls the same two kinds soft and hard faults; [[systems/operating-systems/memory/windows-memory-management|Windows memory management]] describes the standby and modified lists behind many of its soft faults.
+Linux counts both kinds per process (`ru_minflt` and `ru_majflt` from `getrusage`). Windows calls them soft and hard faults, and [[systems/operating-systems/memory/windows-memory-management|Windows memory management]] describes the standby and modified lists behind many of its soft faults.
 
 ## What the handler does
 
-Linux's architecture-independent handler, `handle_mm_fault`, follows this procedure:
+The flowchart follows Linux's architecture-independent handler, `handle_mm_fault`.
 
 ```mermaid
 flowchart TD
@@ -122,18 +122,18 @@ flowchart TD
     COW --> R
 ```
 
-The first step looks up the address in the process's mappings, which Linux calls virtual memory areas (VMAs). Each VMA records a range, its permissions, and what backs it: nothing (anonymous memory), or a file and an offset. A fault outside every VMA, or one its permissions forbid, is the `SIGSEGV` case. Linux long did this lookup under `mmap_lock`, one lock for the whole address space; since 6.4 many faults lock only the VMA they hit ([LWN](https://lwn.net/Articles/937943/)).
+The first step looks up the address in the process's mappings, which Linux calls virtual memory areas (VMAs). Each VMA records a range, its permissions and what backs it: nothing (anonymous memory), or a file and an offset. A fault outside every VMA, or one that its VMA's permissions forbid, is the `SIGSEGV` case. Linux long did this lookup under `mmap_lock`, one lock for the whole address space. Since 6.4, many faults lock only the VMA they hit ([LWN](https://lwn.net/Articles/937943/)).
 
-The handler then walks the page table down to the PTE, allocating missing intermediate tables. The PTE's contents decide the rest:
+The handler then walks the page table down to the PTE and allocates any missing intermediate tables. What happens next depends on what the PTE holds.
 
-- **An empty PTE in an anonymous mapping** is a first touch. A read maps the kernel's shared zero page read-only, so memory that is only read never receives a private frame. A write allocates a frame, zeroes it, and maps it writable.
-- **An empty PTE in a file mapping** means a page cache lookup by file and page index. On a hit the fault is minor, and Linux also maps neighbouring cached pages ("fault-around"), so a sequential reader faults once per block of pages. On a miss the kernel starts the read, usually with readahead of the following pages, and the thread sleeps on the locked page until the data arrives.
-- **A non-present PTE holding a swap entry** is a swapped-out anonymous page. The hardware ignores the other bits of a PTE whose present bit is clear, so Linux stores the swap device and slot there ([kernel page table docs](https://docs.kernel.org/mm/page_tables.html)). File pages need no such entry; the VMA's file and offset locate the data.
-- **A write-protected PTE in a writable mapping** is copy-on-write. If another process still shares the frame, the kernel copies it and maps the copy writable. If this process is the last user, it makes the PTE writable without copying.
+- **An empty PTE in an anonymous mapping** is a first touch. A read maps the kernel's shared zero page read-only, so memory that is only read never receives a private frame. A write allocates a frame, zeroes it and maps it writable.
+- **An empty PTE in a file mapping** leads to a page cache lookup by file and page index. On a hit the fault is minor. Linux also maps neighbouring cached pages ("fault-around"), so a sequential reader faults once per block of pages. On a miss the kernel starts the read, usually with readahead of the following pages, and the thread sleeps on the locked page until the data arrives.
+- **A non-present PTE holding a swap entry** is a swapped-out anonymous page. The hardware ignores the other bits of a PTE whose present bit is clear, and Linux stores the swap device and slot in them ([kernel page table docs](https://docs.kernel.org/mm/page_tables.html)). File pages need no such entry, because the VMA's file and offset locate the data.
+- **A write-protected PTE in a writable mapping** is copy-on-write. If another process still shares the frame, the kernel copies it and maps the copy writable. If this process is the last user, the kernel makes the PTE writable without copying.
 
-## What a fault costs, measured
+## Minor and major fault costs
 
-[`fault_cost.c`](page-fault-experiments/fault_cost.c) touches one byte in each page of a 64 MiB region set up in eight ways, 15 times each, on a shared cloud VM (4 vCPUs, Linux 6.18), and divides the time by the number of 4 KiB pages:
+Eight variants of the opening experiment separate the parts of a fault's cost. [`fault_cost.c`](page-fault-experiments/fault_cost.c) touches one byte in each page of a 64 MiB region set up each way, 15 times on a shared cloud VM (4 vCPUs, Linux 6.18), and divides the time by the number of 4 KiB pages.
 
 | What the loop touches | Faults per page | Time per 4 KiB page, median (IQR) |
 | --- | ---: | ---: |
@@ -146,52 +146,58 @@ The handler then walks the page table down to the PTE, allocating missing interm
 | File pages on disk, readahead off | 1 | 37.3 µs (34.9 to 38.3) |
 | File pages on disk, default readahead | 1/32 | 1.48 µs (1.44 to 1.87) |
 
-- **A minor fault costs about a microsecond.** Trapping, finding the VMA and filling the PTE take about 0.7 µs when no frame is needed (the zero page). Zeroing a new frame brings it to 1.7 µs, copying one to 2.9 µs.
-- **A major fault costs about 20 times as much here.** 37 µs per random 4 KiB read from the VM's virtual disk is in the range of a fast SSD. A spinning disk takes several milliseconds, the cost of thousands of minor faults.
-- **Batching amortizes most of the cost.** With default readahead only the first fault was major. The other 515 found their pages already in the page cache or in flight, counted as minor, and each mapped about 32 pages: 1.5 µs per page instead of 37.
-- **Huge pages cut the time per byte by about half.** Each 2 MiB fault took about 420 µs, almost all of it zeroing.
+Trapping, finding the VMA and filling the PTE take about 0.7 µs when no frame is needed, as when a read maps the zero page. Zeroing a new frame brings a minor fault to 1.7 µs, and copying one brings it to 2.9 µs.
 
-Swap-ins (the VM has no swap) and the dirty-page writeback that a replacement can force are not measured.
+A major fault took about 20 times as long as a minor one. At 37 µs, a random 4 KiB read from the VM's virtual disk is in the range of a fast SSD. On a spinning disk the read takes several milliseconds, the cost of thousands of minor faults.
+
+Readahead amortizes most of that cost over neighbouring pages. With default readahead only the first fault was major. The other 515 found their pages already in the page cache or in flight and counted as minor, and each mapped about 32 pages, for 1.5 µs per page instead of 37.
+
+Huge pages cut the time per byte by about half. Each 2 MiB fault took about 420 µs, almost all of it spent zeroing.
 
 > [!note]- Measurement record: fault costs, TLB reach, page table size
 > - **Machine**: a shared cloud virtual machine, 4 vCPUs of an Intel Xeon at 2.10 GHz, 15 GiB of RAM, Linux 6.18.44, ext4 on a virtio block device, no swap, transparent huge pages set to `madvise`.
-> - **Fault costs**: [`fault_cost.c`](page-fault-experiments/fault_cost.c), built with `gcc -O2`, run as `./fault_cost 64 15 FILE`; raw results in [`fault_cost_results.jsonl`](page-fault-experiments/fault_cost_results.jsonl). Fault counts come from `getrusage` around each loop, time from `CLOCK_MONOTONIC`. The eight cases are interleaved over 15 repetitions; the table gives medians and interquartile ranges. Anonymous cases use `MADV_NOHUGEPAGE`, except the huge page case, which aligns the region to 2 MiB and uses `MADV_HUGEPAGE`. The fork case times the child writing every page the parent wrote. The uncached file cases first call `fdatasync` and `POSIX_FADV_DONTNEED` and drop caches as root; with readahead off (`MADV_RANDOM`) all 16,384 accesses were major faults, so the file was not in memory. The figure of about 32 pages per cached-file fault is what this kernel did; the fault-around and large-folio code behind it has changed across versions.
+> - **Fault costs**: [`fault_cost.c`](page-fault-experiments/fault_cost.c), built with `gcc -O2`, run as `./fault_cost 64 15 FILE`; raw results in [`fault_cost_results.jsonl`](page-fault-experiments/fault_cost_results.jsonl). Fault counts come from `getrusage` around each loop, time from `CLOCK_MONOTONIC`. The eight cases are interleaved over 15 repetitions; the table gives medians and interquartile ranges. Anonymous cases use `MADV_NOHUGEPAGE`, except the huge page case, which aligns the region to 2 MiB and uses `MADV_HUGEPAGE`. The fork case times the child writing every page the parent wrote. The uncached file cases first call `fdatasync` and `POSIX_FADV_DONTNEED` and drop caches as root; with readahead off (`MADV_RANDOM`) all 16,384 accesses were major faults, so the file was not in memory. Swap-ins (the VM has no swap) and the dirty-page writeback that a replacement can force are not covered. The figure of about 32 pages per cached-file fault is what this kernel did; the fault-around and large-folio code behind it has changed across versions.
 > - **TLB reach**: [`tlb_walk.c`](page-fault-experiments/tlb_walk.c), run as `./tlb_walk 1024 10`; results in [`tlb_walk_results.jsonl`](page-fault-experiments/tlb_walk_results.jsonl). Each run builds the same random cyclic permutation of 262,144 pages, walks it once to warm up, then times 4 million dependent loads. `AnonHugePages` in `/proc/self/smaps_rollup` was 1 GiB in every huge-page run and 0 in every small-page run.
 > - **Page table size**: [`pt_size.c`](page-fault-experiments/pt_size.c), results in [`pt_size_results.jsonl`](page-fault-experiments/pt_size_results.jsonl). Each layout runs in a fresh child process with `MADV_NOHUGEPAGE`; three runs gave identical numbers.
 
 ## Finding a free frame
 
-A fault that needs a new frame takes one from the free lists, and Linux tries to keep page replacement out of the fault path. Each memory zone has three watermarks, min, low and high. When free memory drops below low, the kernel wakes `kswapd`, a background thread that reclaims pages until free memory is back above high. Only when an allocation would take free memory below min does the allocating thread reclaim pages itself ("direct reclaim"), and then a page fault can take milliseconds ([sysctl/vm docs](https://docs.kernel.org/admin-guide/sysctl/vm.html)).
+A fault that needs a new frame takes one from the free lists, and Linux tries to keep page replacement out of the fault path. Each memory zone has three watermarks, min, low and high. When free memory drops below low, the kernel wakes `kswapd`, a background thread that reclaims pages until free memory is back above high.
 
-Freeing a victim's frame depends on what it holds:
+The allocating thread reclaims pages itself ("direct reclaim") only when an allocation would take free memory below min. A page fault can then take milliseconds ([sysctl/vm docs](https://docs.kernel.org/admin-guide/sysctl/vm.html)).
+
+What freeing a victim's frame involves depends on what the frame holds:
 
 - **A clean file page** can be dropped. Its data is still in the file, so the next access is a major fault that reads it back.
 - **A dirty file page** has to be written back to its file first.
-- **An anonymous page** can only go to swap: it is written to a swap slot and its PTE becomes a swap entry. With no swap, as on the VM above, anonymous memory can't be reclaimed, and the kernel can only drop file pages or, failing that, kill a process.
+- **An anonymous page** can only go to swap. It is written to a swap slot, and its PTE becomes a swap entry. With no swap, as on the VM above, anonymous memory cannot be reclaimed, and the kernel can only drop file pages or, failing that, kill a process.
 
-The victim may be mapped by several processes. The kernel finds every PTE that maps the frame through its reverse map, clears each one, and flushes the stale translations from every CPU's TLB, which on a multiprocessor means interrupting the other CPUs (a TLB shootdown; see [[systems/operating-systems/memory/tlb|translation lookaside buffers]]). Doing this ahead of time, in `kswapd` and in background writeback, keeps most faults minor.
+The victim may be mapped by several processes. The kernel finds every PTE that maps the frame through its reverse map, clears each one, and flushes the stale translations from every CPU's TLB. On a multiprocessor this means interrupting the other CPUs, a TLB shootdown (see [[systems/operating-systems/memory/tlb|translation lookaside buffers]]). Linux does this work ahead of time, in `kswapd` and in background writeback, and that keeps most faults minor.
 
 ## Choosing the victim
 
-The choice of victim determines how many faults follow. Textbooks treat four policies:
+The victim is chosen by a replacement policy, and the number of faults that follow depends on it. The textbook policies are OPT, FIFO, LRU and CLOCK.
 
-- **OPT** (Belady's MIN): evict the page whose next use is furthest in the future. No kernel can implement it, since it needs future references, but it gives the fewest faults possible for a given memory size ([Belady 1966](https://doi.org/10.1147/sj.52.0078)) and is the yardstick for the others.
-- **FIFO**: evict the page that was loaded earliest, however recently it was used.
-- **LRU**: evict the page whose last use is furthest in the past. Exact LRU requires a record of every access, which the hardware does not provide.
-- **CLOCK**: the frames sit in a circle with a reference bit each, which the hardware sets on every access. On each eviction a hand sweeps the circle, clearing set bits and evicting the first page whose bit is already clear. It approximates LRU with only the bit the hardware provides ([Corbató 1968](https://dspace.mit.edu/handle/1721.1/149379)).
+- **OPT** (Belady's MIN) evicts the page whose next use is furthest in the future. No kernel can implement it, since it needs future references. It gives the fewest faults possible for a given memory size ([Belady 1966](https://doi.org/10.1147/sj.52.0078)), and the other policies are measured against it.
+- **FIFO** evicts the page that was loaded earliest, however recently it was used.
+- **LRU** evicts the page whose last use is furthest in the past. Exact LRU requires a record of every access, which the hardware does not provide.
+- **CLOCK** keeps the frames in a circle with a reference bit each, which the hardware sets on every access. On each eviction a hand sweeps the circle, clearing set bits, and evicts the first page whose bit is already clear. It approximates LRU with only the bit the hardware provides ([Corbató 1968](https://dspace.mit.edu/handle/1721.1/149379)).
 
-The [[systems/operating-systems/memory/paging#page-replacement|paging note]] defines these in more detail. The simulator below runs them on traces of real programs: the sequence of 4 KiB pages each program touched on every instruction fetch, load and store, recorded with Valgrind's [Lackey](https://valgrind.org/docs/manual/lk-manual.html) tool, with back-to-back repeats of a page merged (a repeat is always a hit, so no fault count changes). It replays one million references from the middle of each run.
+The [[systems/operating-systems/memory/paging#page-replacement|paging note]] defines these in more detail.
 
-- **Drag the memory slider on sort between 8 and 12 frames.** LRU faults 53,195 times with 9 frames, 27,289 with 10 and 3,729 with 11. Sort's inner loop cycles through about 11 pages, and with fewer frames LRU keeps evicting the page the loop needs next. OPT faults about a third as often at 8 and 9 frames.
-- **Switch the map between policies.** Each mark is a fault. LRU and FIFO fault in dense bands while the program cycles through more pages than fit.
-- **Step through evictions.** Each row gives the victim and the rule that chose it.
-- **Try the textbook string with 3 and then 4 frames.** FIFO takes 9 faults, then 10: Belady's anomaly ([in real traces](#beladys-anomaly-in-real-traces)).
+The simulator below runs these policies on traces of real programs. Each trace is the sequence of 4 KiB pages that a program touched on every instruction fetch, load and store, recorded with Valgrind's [Lackey](https://valgrind.org/docs/manual/lk-manual.html) tool. Back-to-back repeats of a page are merged; a repeat is always a hit, so no fault count changes. Each trace in the simulator is one million references from the middle of a run.
+
+The memory slider sets the number of frames, the map marks each fault under the selected policy, and stepping through evictions lists each victim with the rule that chose it. A textbook reference string is included as well.
+
+On sort, the fault count changes sharply between 8 and 12 frames. LRU faults 53,195 times with 9 frames, 27,289 with 10 and 3,729 with 11. Sort's inner loop cycles through about 11 pages, and with fewer frames LRU keeps evicting the page the loop needs next. OPT faults about a third as often at 8 and 9 frames. In the map, LRU and FIFO fault in dense bands while the program cycles through more pages than fit.
+
+On the textbook string, FIFO takes 9 faults with 3 frames and 10 with 4. This is Belady's anomaly, which also appears [in real traces](#beladys-anomaly-in-real-traces).
 
 <PageReplacement trace="sort200k" base="/systems/operating-systems/memory/page-fault-experiments/traces/" />
 
 ### Results on the full runs
 
-The table uses the four complete runs, 6 to 36 million references each, and gives LRU's faults and the other policies' faults relative to LRU:
+On the four complete runs, 6 to 36 million references each, every policy's faults are given as a multiple of LRU's.
 
 | Program | Footprint | Frames | LRU faults | FIFO | CLOCK | ARC | Random (5 seeds) | OPT |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -204,15 +210,17 @@ The table uses the four complete runs, 6 to 36 million references each, and give
 | gcc (cc1) | 1,883 pages | 64 | 231,224 | 1.41× | 1.18× | 1.01× | 1.32× | 0.42× |
 | | (7.4 MiB) | 256 | 5,328 | 1.54× | 1.07× | 1.01× | 1.76× | 0.68× |
 
-- **LRU incurs 1.5 to 2.4 times OPT's faults**, and no online policy closes much of that gap. The best case is ARC on bzip2 with 16 frames, 4% below LRU.
-- **CLOCK stays within 18% of LRU** everywhere in the table.
-- **FIFO incurs the most faults of the deterministic policies.** It evicts heavily used pages that happened to load early, and on sort at 16 frames and gcc at 64 it does worse than random eviction.
-- **ARC behaves like LRU.** ARC ([Megiddo and Modha 2003](https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache)), designed for disk and database caches, splits the cache between pages seen once recently and pages seen more than once. In a memory reference string nearly every page recurs within a few instructions, so almost every page lands in the second group.
-- **Faults drop steeply once the working set fits.** gzip's LRU faults fall from 29,562 at 48 frames to 527 at 64, and only to 260 (one compulsory fault per page) at 256. Denning's [[systems/operating-systems/memory/paging#working-set-model|working set model]] is built on this shape.
+LRU takes 1.5 to 2.4 times as many faults as OPT, and no online policy closes much of that gap. The closest is ARC on bzip2 with 16 frames, 4% below LRU. CLOCK stays within 18% of LRU throughout.
+
+Of the deterministic policies, FIFO has the most faults, because it evicts heavily used pages that happened to load early. On sort at 16 frames and gcc at 64 it does worse than random eviction.
+
+ARC ([Megiddo and Modha 2003](https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache)) was designed for disk and database caches. It splits the cache between pages seen once recently and pages seen more than once. In a memory reference string nearly every page recurs within a few instructions, so almost every page lands in the second group and ARC behaves like LRU.
+
+gzip's LRU faults fall from 29,562 at 48 frames to 527 at 64, once its working set fits, and only to 260 (one compulsory fault per page) at 256. Denning's [[systems/operating-systems/memory/paging#working-set-model|working set model]] is built on this shape.
 
 ### Belady's anomaly in real traces
 
-Under FIFO, adding a frame can increase the number of faults. Belady, Nelson and Shedler constructed reference strings where it does ([1969](https://doi.org/10.1145/363011.363155)), and it also happens in real programs. Over every frame count from 1 to the footprint (to 600 for gcc), the table counts those where one more frame added faults:
+Under FIFO, adding a frame can increase the number of faults. Belady, Nelson and Shedler constructed reference strings where it does ([1969](https://doi.org/10.1145/363011.363155)), and it also happens in real programs. For each trace, every frame count from 1 to the footprint (to 600 for gcc) was checked for whether one more frame added faults.
 
 | Program | Frame counts where one more frame added faults | Largest case |
 | --- | --- | --- |
@@ -221,7 +229,9 @@ Under FIFO, adding a frame can increase the number of faults. Belady, Nelson and
 | bzip2 -9 | FIFO 20 of 507, CLOCK 38 of 507 | FIFO, 173 → 174 frames: 5,777 → 7,527 faults (+30%) |
 | gcc (cc1) | FIFO 15 of 599, CLOCK 101 of 599 | FIFO, 148 → 149 frames: 31,495 → 32,732 faults |
 
-LRU and OPT cannot exhibit the anomaly. Both are *stack algorithms* ([Mattson et al. 1970](https://doi.org/10.1147/sj.92.0078)): the set of pages they keep in $n$ frames is always a subset of what they would keep in $n + 1$, so anything that hits with less memory also hits with more. FIFO lacks this property because its load order depends on the memory size, and CLOCK because its hand position does. In these traces the anomaly is local, a few percent at scattered sizes with one 30% case. In theory it has no bound: [Fornai and Iványi](https://arxiv.org/abs/1003.1336) construct strings where the ratio of faults with more memory to faults with less is arbitrarily large.
+LRU and OPT cannot exhibit the anomaly. Both are *stack algorithms* ([Mattson et al. 1970](https://doi.org/10.1147/sj.92.0078)), meaning the set of pages they keep in $n$ frames is always a subset of what they would keep in $n + 1$. Anything that hits with less memory therefore also hits with more. FIFO's load order and CLOCK's hand position depend on the memory size, so the property fails for both.
+
+In these traces the anomaly stays local, a few percent at scattered sizes with one 30% case. [Fornai and Iványi](https://arxiv.org/abs/1003.1336) construct strings where the ratio of faults with more memory to faults with less is arbitrarily large.
 
 > [!note]- Measurement record: traces and simulator
 > - **Traces**: recorded with `valgrind --tool=lackey --trace-mem=yes` (Valgrind 3.22.0). [`lackey_pages.c`](page-fault-experiments/lackey_pages.c) turns each access into its 4 KiB page number (both pages for an access that crosses a boundary) and drops a reference to the same page as the one before it; [`to_u32.py`](page-fault-experiments/to_u32.py) renumbers pages in order of first touch. Instruction fetches are 71 to 78% of the accesses.
@@ -231,25 +241,27 @@ LRU and OPT cannot exhibit the anomaly. Both are *stack algorithms* ([Mattson et
 > - **Reproduction**: [`capture.sh`](page-fault-experiments/capture.sh) downloads the inputs, records the traces and regenerates every file here in about 20 minutes. Trace lengths vary slightly between runs because of address space randomization.
 
 > [!note]- What Linux runs
-> Linux doesn't run plain CLOCK. It keeps an *active* and an *inactive* list, one pair for anonymous pages and one for file pages. New pages enter the inactive list, a page referenced again there moves to the active list, and reclaim takes pages from the inactive tail, refilling it from the active tail. Like ARC, this keeps one large scan from flushing pages used repeatedly.
+> Linux does not run plain CLOCK. It keeps an *active* and an *inactive* list, one pair for anonymous pages and one for file pages. New pages enter the inactive list, and a page referenced again there moves to the active list. Reclaim takes pages from the inactive tail and refills it from the active tail. Like ARC, this keeps one large scan from flushing pages used repeatedly.
 >
-> Since Linux 3.15 an evicted file page leaves a "shadow" entry recording how many evictions had happened. When it faults back in, the evictions since then (the *refault distance*) estimate how much more memory would have kept it; a short distance sends it straight to the active list (`mm/workingset.c`).
+> Since Linux 3.15 an evicted file page leaves a "shadow" entry recording how many evictions had happened. When the page faults back in, the evictions since then (the *refault distance*) estimate how much more memory would have kept it. A short distance sends it straight to the active list (`mm/workingset.c`).
 >
-> Linux 6.1 added the multi-generational LRU ([MGLRU](https://docs.kernel.org/admin-guide/mm/multigen_lru.html)), which sorts pages into several generations by recency and can scan page tables to collect accessed bits in bulk. It is a build option; the VM above was built without it.
+> Linux 6.1 added the multi-generational LRU ([MGLRU](https://docs.kernel.org/admin-guide/mm/multigen_lru.html)). It sorts pages into several generations by recency and can scan page tables to collect accessed bits in bulk. It is a build option, and the VM above was built without it.
 
 ## Huge pages
 
-A 2 MiB huge page replaces 512 PTEs with one entry a level up. Linux backs anonymous memory with transparent huge pages (THP) when an aligned 2 MiB range is available, at fault time or later, when the `khugepaged` thread collapses runs of small pages ([THP docs](https://docs.kernel.org/admin-guide/mm/transhuge.html)). Besides cutting faults by 512, a huge page extends translation reach.
+A 2 MiB huge page replaces 512 PTEs with one entry a level up. Linux backs anonymous memory with transparent huge pages (THP) when an aligned 2 MiB range is available. It does so at fault time, or later, when the `khugepaged` thread collapses runs of small pages ([THP docs](https://docs.kernel.org/admin-guide/mm/transhuge.html)). Besides cutting faults by 512, a huge page extends translation reach.
 
-[`tlb_walk.c`](page-fault-experiments/tlb_walk.c) follows a random cycle of pointers, one per 4 KiB page, through 1 GiB, so every load lands on a different page. A load took 166 ns with 4 KiB pages (median of 10 runs, range 162 to 185) and 125 ns with 2 MiB pages touching the same cache lines (range 121 to 130). The 41 ns difference is TLB misses and page walks: 262,144 small pages far exceed the TLB, while 512 huge ones nearly fit.
+[`tlb_walk.c`](page-fault-experiments/tlb_walk.c) follows a random cycle of pointers, one per 4 KiB page, through 1 GiB, so every load lands on a different page. A load took 166 ns with 4 KiB pages (median of 10 runs, range 162 to 185). With 2 MiB pages touching the same cache lines it took 125 ns (range 121 to 130). The 41 ns difference is TLB misses and page walks. The 262,144 small pages far exceed the TLB, while 512 huge ones nearly fit.
 
-Huge pages have costs. Zeroing 2 MiB adds latency to one access, a process that touches one byte of a 2 MiB range gets all of it, and finding free aligned ranges can force the kernel to move pages (compaction). THP is therefore often set to `madvise`, as on the VM above, so only programs that ask get huge pages.
+Zeroing 2 MiB, on the other hand, adds latency to the one access that faults. A process that touches one byte of a 2 MiB range gets all of it, and finding free aligned ranges can force the kernel to move pages (compaction). THP is therefore often set to `madvise`, as on the VM above, so that only programs that ask get huge pages.
 
 ## Costs of paging
 
 ### Extra memory references
 
-A TLB hit adds no memory references. A miss makes the hardware walk the page table, one dependent read per level: four levels on x86-64 with 48-bit addresses, five with 57-bit addresses, though caches in the page walker shorten most walks. In a virtual machine both the guest's and the host's tables are walked, which with two 4-level tables can take up to 24 memory references ([Bhargava et al. 2008](https://doi.org/10.1145/1346281.1346286)). The measurement above ran in a VM, so its 41 ns includes that nesting.
+A TLB hit adds no memory references. On a miss the hardware walks the page table, one dependent read per level. That is four levels on x86-64 with 48-bit addresses and five with 57-bit addresses, though caches in the page walker shorten most walks.
+
+In a virtual machine the hardware walks both the guest's and the host's tables. With two 4-level tables that can take up to 24 memory references ([Bhargava et al. 2008](https://doi.org/10.1145/1346281.1346286)). The measurement above ran in a VM, so its 41 ns includes that nesting.
 
 ### Page table size
 
@@ -259,15 +271,15 @@ $$
 \frac{2^{32}}{2^{12}} = 2^{20} \text{ PTEs}, \qquad 2^{20} \times 4 \text{ B} = 4 \text{ MiB per process}
 $$
 
-x86-64 PTEs are 8 bytes, and a flat table for a 48-bit address space would need $2^{36}$ of them, 512 GiB per process. Address spaces are sparse, and the fixes below exploit that.
+x86-64 PTEs are 8 bytes. A flat table for a 48-bit address space would need $2^{36}$ of them, 512 GiB per process. Address spaces are sparse, and the alternatives to a flat table exploit that.
 
 #### Old fix: page the page table
 
-VAX/VMS placed each process's page tables in the system's virtual address space, so they were paged like anything else and a reference could fault on its page table before its data ([Levy and Lipman 1982](https://doi.org/10.1109/MC.1982.1653971)). Linux keeps page tables in unswappable kernel memory.
+VAX/VMS placed each process's page tables in the system's virtual address space. They were paged like anything else, and a reference could fault on its page table before its data ([Levy and Lipman 1982](https://doi.org/10.1109/MC.1982.1653971)). Linux keeps page tables in unswappable kernel memory.
 
 #### Current fix: multi-level page tables
 
-A multi-level page table adds indirection and creates only the tables that cover addresses in use. With two levels, the virtual address splits into a master page number, which indexes the master table to find a secondary table, a secondary page number, which indexes that table to find the frame, and an offset:
+A multi-level page table adds indirection and creates only the tables that cover addresses in use. With two levels, the virtual address splits into a master page number, a secondary page number and an offset. The master page number indexes the master table to find a secondary table, and the secondary page number indexes that table to find the frame.
 
 ```mermaid
 flowchart LR
@@ -282,9 +294,9 @@ flowchart LR
     O --> PA
 ```
 
-x86-64 uses four levels of 512 eight-byte entries: 9 bits of index per level and 12 bits of offset, 48 bits in all. One 4 KiB table at the bottom level covers 2 MiB, and one at the level above covers 1 GiB.
+x86-64 uses four levels of 512 eight-byte entries, with 9 bits of index per level and 12 bits of offset, 48 bits in all. One 4 KiB table at the bottom level covers 2 MiB, and one at the level above covers 1 GiB.
 
-This granularity sets the page table cost of a sparse layout. [`pt_size.c`](page-fault-experiments/pt_size.c) touches the same 16 MiB of data, 4,096 pages, in three layouts and reads the page table size the kernel reports (`VmPTE` in `/proc/self/status`):
+For a sparse layout, this granularity sets the page table cost. [`pt_size.c`](page-fault-experiments/pt_size.c) touches the same 16 MiB of data, 4,096 pages, in three layouts and reads the page table size the kernel reports (`VmPTE` in `/proc/self/status`).
 
 | Layout of 4,096 touched pages | Address range spanned | Page table memory |
 | --- | ---: | ---: |
@@ -292,12 +304,12 @@ This granularity sets the page table cost of a sparse layout. [`pt_size.c`](page
 | One page per 2 MiB | 8 GiB | 16,416 KiB (100%) |
 | One page per 1 GiB | 4 TiB | 32,800 KiB (200%) |
 
-Dense data costs 8 bytes of page table per 4 KiB page. With one page per 2 MiB every page needs its own 4 KiB bottom-level table, and with one page per 1 GiB a table at the next level too. The cost is bounded by the regions in use, not the whole address space, but a sparsely used 2 MiB region still costs a whole table.
+Dense data costs 8 bytes of page table per 4 KiB page. With one page per 2 MiB, every page needs its own 4 KiB bottom-level table. With one page per 1 GiB, it needs a table at the next level too. The cost is bounded by the regions in use rather than the whole address space, but a sparsely used 2 MiB region still costs a whole table.
 
 #### Other designs
 
-- **Hashed page tables.** Hash the virtual page number (VPN) into a table whose entries hold the VPN and the frame, chaining on collisions, so the size scales with physical memory rather than the address space. PowerPC and Itanium (optionally) used them.
-- **Inverted page tables.** One entry per physical frame, holding the process ID and VPN stored there. Translation becomes a search, done through a hash of (process ID, VPN), and sharing a frame is awkward because it has only one entry. IBM's RT PC used one.
+- **Hashed page tables** hash the virtual page number (VPN) into a table whose entries hold the VPN and the frame, chaining on collisions. Their size scales with physical memory rather than with the address space. PowerPC and Itanium (optionally) used them.
+- **Inverted page tables** have one entry per physical frame, holding the process ID and VPN stored there. Translation becomes a search, done through a hash of (process ID, VPN). Sharing a frame is awkward, because the frame has only one entry. IBM's RT PC used one.
 
 ## Related notes
 

@@ -11,7 +11,7 @@ tags:
   - tensor products
   - gaussian-elimination
 date: 2024-12-08
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -22,7 +22,7 @@ sources:
   - https://textbooks.math.gatech.edu/ila/
 ---
 
-Linear algebra is the study of vector spaces and the linear maps between them, which in finite dimensions are represented by matrices. The reference lists definitions and results on vectors, linear systems, matrices, vector spaces and the core matrix decompositions.
+Linear algebra is the study of vector spaces and the linear maps between them, which in finite dimensions are represented by matrices.
 
 [[math/linear-algebra/elementry-linear-algebra|Elementary Linear Algebra]] gives a shorter introduction to the computational basics, and the [[math/linear-algebra/python-cheatsheet|Python Linear Algebra Cheatsheet]] collects the corresponding NumPy operations.
 

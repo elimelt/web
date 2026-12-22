@@ -1,0 +1,133 @@
+---
+title: "Virtualization, Part 5: Live Migration, Pre-copy, Post-copy and Dirty Tracking"
+category: Operating Systems
+tags:
+  - operating systems
+  - virtualization
+  - live migration
+  - qemu
+  - kvm
+date: 2026-12-15
+updated: 2026-12-22
+status: evergreen
+description: "Pre-copy migration and the condition for it to converge, QEMU's stop check and auto-converge, post-copy, and how KVM finds dirty pages (a dirty bitmap, Intel page-modification logging and the dirty ring). In 27 measured QEMU migrations of a guest writing 256 MiB at controlled rates over a 32 MiB/s link, runs completed in 11 to 42 s with 3 to 28 ms of downtime up to 8,000 writes per second and mostly failed at 12,000; a simulation replays the same rounds."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Clark, Fraser, Hand, Hansen, Jul, Limpach, Pratt and Warfield (2005), Live Migration of Virtual Machines, NSDI"
+    url: https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark_html/index.html
+    type: paper
+  - title: "Hines and Gopalan (2009), Post-copy Based Live Virtual Machine Migration Using Adaptive Pre-paging and Dynamic Self-ballooning, VEE"
+    url: https://doi.org/10.1145/1508293.1508301
+    type: paper
+  - title: "QEMU v8.2.0, migration/options.c (default parameters)"
+    url: https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/options.c
+    type: source
+  - title: "QEMU v8.2.0, migration/migration.c (completion check)"
+    url: https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/migration.c
+    type: source
+  - title: "QEMU v8.2.0, migration/ram.c (auto-converge throttle)"
+    url: https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/ram.c
+    type: source
+  - title: "Linux kernel documentation, The Definitive KVM (Kernel-based Virtual Machine) API Documentation (KVM_GET_DIRTY_LOG, KVM_CAP_DIRTY_LOG_RING)"
+    url: https://docs.kernel.org/virt/kvm/api.html
+    type: documentation
+  - title: "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 3C (page-modification logging)"
+    url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
+    type: documentation
+---
+
+**Live migration** moves a running virtual machine to another host with a pause short enough that its network connections and clients do not notice. The vCPU registers, device models and timers fit in a few megabytes. Memory runs to gigabytes, and the guest keeps writing it while it is copied, so a migration algorithm is a way of copying a data set that is being written at the same time.
+
+Memory can move before execution or after it. **Pre-copy** sends memory first, repeatedly resending what the guest dirtied in the meantime, and moves execution once little is left. A complete copy stays on the source until the end, so a failure at any point leaves the VM running where it was. **Post-copy** moves execution first and fetches memory on demand. It sends each page once and finishes in bounded time, but between the switch and the last page the VM's state is split across two hosts.
+
+## Pre-copy
+
+Clark et al. ([2005](https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark_html/index.html)) described the algorithm that Xen, KVM and VMware use, "combining a bounded iterative push phase with a typically very short stop-and-copy phase":
+
+1. Turn on dirty-page tracking and send every page of guest memory.
+2. Read and clear the set of pages dirtied since the last read, and send those pages. Repeat.
+3. When the remaining dirty set is small enough, pause the guest, send the remaining pages and the vCPU and device state, and resume the guest on the destination. The time paused is the **downtime**.
+
+The guest's network identity moves with it. On a LAN the destination broadcasts an unsolicited ARP reply or RARP packet for the VM, and switches learn its new port.
+
+Step 2 ends only if the link sends pages faster than the guest dirties them. Suppose the link sends $B$ pages per second and a round lasts $t$ seconds. The next round must send the distinct pages dirtied in those $t$ seconds. A guest that writes $r$ pages per second at random among $W$ pages dirties
+
+$$D(t) = W\left(1 - e^{-rt/W}\right)$$
+
+distinct pages. This is about $rt$ while $rt \ll W$, and it approaches $W$ as repeated writes start landing on pages that are already dirty.
+
+A round of $D$ pages lasts $D/B$ seconds, so the next round is about $(r/B)\,D$ pages. The dirty set shrinks geometrically when $r < B$ and stops shrinking when $r \ge B$. The migration ends when a round fits within the allowed downtime, $D \le B \cdot t_{\text{down}}$.
+
+A workload that rewrites a small hot set converges more slowly than its raw write rate suggests, because the hot set is redirtied in every round, however short.
+
+### What QEMU does
+
+QEMU's defaults (v8.2, [`options.c`](https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/options.c)) are a downtime limit of 300 ms and a bandwidth cap of 128 MiB/s. QEMU does not run fixed rounds. Its migration thread sends dirty pages continuously. On each iteration it computes a threshold of `bandwidth × downtime limit` bytes from the bandwidth it has measured ([`migration.c`](https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/migration.c)).
+
+When its estimate of pending pages falls below the threshold, it synchronizes the dirty bitmap to get an exact count. If that count is still below the threshold, it stops the guest and completes. Otherwise it continues, and each full pass over the bitmap ends with another synchronization.
+
+When the dirty rate keeps a migration from converging, QEMU can slow the guest down. With the **auto-converge** capability enabled, QEMU compares the bytes dirtied with the bytes sent, at bitmap synchronizations at least a second apart. When the dirtied bytes exceed 50% of those sent in two such periods, it starts throttling the vCPUs. It takes 20% of their time at first and 10 percentage points more at each further step, up to 99% ([`ram.c`](https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/migration/ram.c)). A throttled vCPU sleeps for that share of each period, which slows any guest work that is limited by CPU time.
+
+### Migrating a guest that writes at known rates
+
+The experiment migrated a 1 GiB QEMU guest between two QEMU processes on one host. The bandwidth was capped at 32 MiB/s (8,192 pages per second), and the downtime limit was QEMU's default of 300 ms. Inside the guest, a program wrote one byte to a random page of a 256 MiB buffer (65,536 pages) at a fixed rate, from 0 to 12,000 writes per second. Each setting ran three times, with a 150 s limit.
+
+| Writes per second | Completed | Total time | Downtime | Bitmap syncs | Data sent |
+|---|---|---|---|---|---|
+| 0 | 3 of 3 | 10.7 to 11.1 s | 3 to 6 ms | 3 | 368 to 378 MB |
+| 2,000 | 3 of 3 | 13.4 to 13.6 s | 7 to 19 ms | 6 to 7 | 466 to 473 MB |
+| 4,000 | 3 of 3 | 17.0 to 17.2 s | 7 to 13 ms | 9 | 591 to 594 MB |
+| 6,000 | 3 of 3 | 23.1 to 23.7 s | 6 to 17 ms | 14 to 15 | 799 to 816 MB |
+| 8,000 | 3 of 3 | 41.0 to 41.6 s | 9 to 11 ms | 44 to 46 | 1.41 to 1.43 GB |
+| 8,000, auto-converge | 3 of 3 | 40.1 to 41.1 s | 9 to 28 ms | 37 to 41 | 1.38 to 1.41 GB |
+| 12,000 | 0 of 3 | | | | |
+| 12,000, auto-converge | 1 of 3 | 94.2 s | 23 ms | 25 | 3.13 GB |
+| 12,000, 90% of writes to 10% of pages | 0 of 3 | | | | |
+
+With no writes, the migration is one pass over memory. The 1 GiB of guest RAM goes out as 376 MB, because QEMU sends a zero page as a short marker, and the pass takes 11 s at the 32 MiB/s cap. Time and data grow steeply as the write rate approaches the link's 8,192 pages per second. At 8,000 writes per second the migration needs 44 to 46 passes and 1.4 GB to move 256 MiB of working set, and at 12,000, above the link rate, it did not converge on its own.
+
+Downtime stayed between 3 and 28 ms in every completed run, far below the 300 ms limit. QEMU stops as soon as an exact count falls under its threshold, and in these runs the count it stopped at was much smaller than the threshold.
+
+Auto-converge made little difference, for a reason specific to the writer. The throttle began 16 to 18 s into each run, a few seconds after the first full pass, and reached 90% at 8,000 writes per second and 99% at 12,000. The writer is paced by the wall clock. It writes until it has made `elapsed time × rate` writes, so after each throttled slice it catches up in a burst, and its long-run write rate does not fall.
+
+A guest limited by arrivals rather than by CPU time, such as a server receiving requests at a fixed rate, is likewise unaffected until the throttle is high enough that it cannot keep up at all. The one 12,000 run that completed did so at 99% throttle after 94 s.
+
+> [!note]- How the migrations were run
+> [`run_mig.py`](live-migration-experiments/run_mig.py) starts two `qemu-system-x86_64` processes (QEMU 8.2.2, `-accel tcg -cpu qemu64 -m 1024 -smp 1`, an Ubuntu 6.8 kernel and a busybox initramfs set up by [`guest-init.sh`](live-migration-experiments/guest-init.sh)), the second with `-incoming tcp:127.0.0.1:PORT`. The guest runs [`dirty.c`](live-migration-experiments/dirty.c), which fills a 256 MiB buffer and then writes one byte per page at random (or, for the hot pattern, 90% of the time to the first tenth of the buffer) at a rate paced by `CLOCK_MONOTONIC`. After the writer reports ready and a further 8 to 10 s, the script sets `max-bandwidth` and `downtime-limit` over QMP ([`qmp.py`](live-migration-experiments/qmp.py)), optionally enables `auto-converge`, starts the migration and polls `query-migrate` every 0.25 s until it completes or 150 s pass. Results, including the full trajectories, in [`sweep.jsonl`](live-migration-experiments/sweep.jsonl); the job list is [`jobs.txt`](live-migration-experiments/jobs.txt). QEMU reported a throughput of 266 to 278 Mbps in every completed run, the 32 MiB/s cap.
+>
+> The machine that ran this is itself a KVM guest with no nested `/dev/kvm`, so both QEMU processes use TCG, QEMU's binary translator, and QEMU tracks dirty pages in its own software MMU instead of asking KVM. The pre-copy loop, its stop check and auto-converge are the same code with KVM. The dirty rate QEMU measured was lower than the write rate (medians of 1,720, 2,950, 4,710, 6,780 and 8,290 pages per second at 2,000 to 12,000 writes), because a page written twice between synchronizations counts once and because the translated guest runs slower than the writer's target.
+
+### A simulation of the same rounds
+
+The figure runs the model above round by round, with the measured parameters: 65,536 written pages, a link of 8,192 pages per second, a 300 ms downtime limit and the auto-converge rules of QEMU 8.2. The dots are the remaining page counts of the matching measured migration, sampled each second.
+
+<PrecopySim preset="r8000" caption="A round-by-round simulation of pre-copy migration with expected dirty counts, computed in the page, over the measured migration at the same setting (dots). The slider sets the write rate; the buttons switch between uniform writes and a hot set taking 90% of writes on 10% of the pages, turn auto-converge on, and choose whether the throttle slows the writer (CPU-bound) or not (paced by the wall clock, like the measured writer). The dashed line is the stop threshold, the downtime limit times the link rate." />
+
+The preset write rates are calibrated from QEMU's measured dirty rates rather than the nominal write rates, because QEMU counts distinct pages per synchronization period. At 4,000 writes per second the simulation converges in 13.8 s and 5 rounds, where the measured runs took 17.0 s and 9 syncs. At the 8,000 setting, just below the link rate, it shows the same long tail, 33.0 s and 20 rounds compared with 41.1 s and 44 syncs. Above the link rate it does not converge.
+
+The simulated totals are shorter because the model's first round sends only the 256 MiB the program writes, where QEMU's first pass covers the whole 1 GiB. The simulated downtimes, 100 to 300 ms, are much longer than the measured ones. A round in the model ends with all of its dirty pages unsent, while QEMU stops at the first exact count below the threshold.
+
+For the hot-set pattern the simulation converges in about 13 s, and the measurement did not converge in any of three runs. QEMU's remaining count hovered between 1,960 and 2,130 pages, under the threshold of about 2,460, and the migration still did not complete. Under QEMU's stop logic, each exact synchronization may have counted the whole hot set, dirtied again during the full pass since the previous synchronization, while the model counts only the pages dirtied during the final round. QEMU was not instrumented to confirm it.
+
+## Post-copy
+
+Post-copy (Hines and Gopalan, [2009](https://doi.org/10.1145/1508293.1508301)) "defers the transfer of a VM's memory contents until after its processor state has been sent to the target host". The destination starts the VM with no memory. Each access to a page that has not arrived faults, and the destination fetches the page from the source while a background stream pushes the rest. Each page crosses the network once, and the total time is bounded by memory size over bandwidth whatever the write rate, which covers the case pre-copy cannot handle.
+
+Page faults on the destination wait for a network round trip, which pre-paging of pages near the faulting one mitigates. No host holds a complete copy until the last page arrives, so if either host or the network fails before then, the VM is lost. QEMU implements post-copy as the `postcopy-ram` capability, usually started after a few pre-copy passes so that the cold memory has already moved. It handles the destination's faults with `userfaultfd`.
+
+## Finding the dirty pages
+
+Every round needs the set of pages written since the last round. KVM can collect that set by several mechanisms.
+
+- **Write-protection and a bitmap.** KVM write-protects the guest's memory in its EPT tables. The first write to each page takes an EPT violation, and KVM sets the page's bit in a per-memslot bitmap and makes the page writable. `KVM_GET_DIRTY_LOG` returns "a bitmap containing any pages dirtied since the last call to this ioctl" and re-protects them ([KVM API](https://docs.kernel.org/virt/kvm/api.html)). Each newly dirtied page costs an exit, and reading the bitmap takes time proportional to guest memory however few pages are dirty.
+- **Page-modification logging (PML).** On Intel processors that support it, the processor records the guest-physical address of each page whose EPT dirty flag it sets, in a 4 KiB log of 512 entries, and exits only when the log is full (SDM, "Page-Modification Logging"). KVM uses PML to fill the same bitmap with one exit per 512 dirtied pages.
+- **The dirty ring.** With `KVM_CAP_DIRTY_LOG_RING`, KVM reports dirty pages in "ring buffers that are mmapped into userspace; there is one dirty ring per vcpu". The VMM harvests entries as they appear, so the cost of collecting them grows with the number of pages dirtied and does not depend on the size of memory.
+
+Writes by devices complicate all three. A virtio device writes guest memory directly, from a vhost thread or from hardware, outside the vCPU's EPT. vhost therefore keeps a log of its own writes, which QEMU merges into the bitmap. An assigned device ([[systems/operating-systems/virtualization/io|part 4]]) writes through the IOMMU, which needs its own dirty tracking or a device that can report its state. A VM with an assigned device can be live-migrated only if the device or its driver supports it.
+
+## Related notes
+
+- [[systems/operating-systems/virtualization/introspection|Part 6: Virtual machine introspection]] reads a guest's memory from outside.
+- [[systems/operating-systems/virtualization/memory|Part 3]]: EPT, write protection and the memory slots that dirty logging works on.

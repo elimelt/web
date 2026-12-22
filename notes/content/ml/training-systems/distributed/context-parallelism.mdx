@@ -1,0 +1,324 @@
+---
+title: Context Parallelism for Long Sequences
+category: Machine Learning Systems
+tags:
+  - context-parallelism
+  - ring-attention
+  - deepspeed-ulysses
+  - attention
+  - long-context
+  - distributed-training
+  - machine-learning
+date: 2026-12-15
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "Context parallelism shards every activation of a transformer along the sequence and exchanges keys and values inside attention, relying on the online-softmax merge. Ring attention, DeepSpeed-Ulysses and the all-gather variant used by Llama 3 differ in traffic, overlap, causal load balance (contiguous, zigzag, striped) and support for document masks, and all three are run on four gloo processes."
+sources:
+  - title: Online normalizer calculation for softmax (Milakov and Gimelshein, 2018)
+    url: https://arxiv.org/abs/1805.02867
+    type: paper
+  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
+    url: https://arxiv.org/abs/2205.14135
+    type: paper
+  - title: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"
+    url: https://arxiv.org/abs/2307.08691
+    type: paper
+  - title: Blockwise Parallel Transformer for Large Context Models
+    url: https://arxiv.org/abs/2305.19370
+    type: paper
+  - title: Ring Attention with Blockwise Transformers for Near-Infinite Context
+    url: https://arxiv.org/abs/2310.01889
+    type: paper
+  - title: "Striped Attention: Faster Ring Attention for Causal Transformers"
+    url: https://arxiv.org/abs/2311.09431
+    type: paper
+  - title: "DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models"
+    url: https://arxiv.org/abs/2309.14509
+    type: paper
+  - title: "USP: A Unified Sequence Parallelism Approach for Long Context Generative AI"
+    url: https://arxiv.org/abs/2405.07719
+    type: paper
+  - title: The Llama 3 Herd of Models
+    url: https://arxiv.org/abs/2407.21783
+    type: paper
+  - title: Reducing Activation Recomputation in Large Transformer Models
+    url: https://arxiv.org/abs/2205.05198
+    type: paper
+  - title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM"
+    url: https://arxiv.org/abs/2104.04473
+    type: paper
+  - title: Context parallel, Megatron Core developer guide
+    url: https://docs.nvidia.com/megatron-core/developer-guide/latest/api-guide/context_parallel.html
+    type: docs
+  - title: core.parallel_state, Megatron Core API documentation
+    url: https://docs.nvidia.com/megatron-core/developer-guide/0.20.0/apidocs/core/core.parallel_state.html
+    type: docs
+  - title: Hierarchical Context Parallel, Megatron Bridge documentation
+    url: https://docs.nvidia.com/nemo/megatron-bridge/latest/training/hierarchical-context-parallel.html
+    type: docs
+  - title: "JAX: Context-Parallel Attention with Transformer Engine"
+    url: https://docs.nvidia.com/deeplearning/transformer-engine/examples/jax/attention_context_parallel.html
+    type: docs
+  - title: PyTorch context parallel implementation, torch/distributed/tensor/experimental/_context_parallel/_attention.py
+    url: https://github.com/pytorch/pytorch/blob/main/torch/distributed/tensor/experimental/_context_parallel/_attention.py
+    type: code
+  - title: PyTorch context parallel load balancers, torch/distributed/tensor/experimental/_context_parallel/_load_balancer.py
+    url: https://github.com/pytorch/pytorch/blob/main/torch/distributed/tensor/experimental/_context_parallel/_load_balancer.py
+    type: code
+  - title: "Breaking Barriers: Training Long Context LLMs with 1M Sequence Length in PyTorch Using Context Parallel (torchtitan)"
+    url: https://discuss.pytorch.org/t/distributed-w-torchtitan-breaking-barriers-training-long-context-llms-with-1m-sequence-length-in-pytorch-using-context-parallel/215082
+    type: article
+  - title: ring-flash-attention (zhuzilin)
+    url: https://github.com/zhuzilin/ring-flash-attention
+    type: code
+  - title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model"
+    url: https://arxiv.org/abs/2405.04434
+    type: paper
+  - title: NVIDIA H100 Tensor Core GPU specifications
+    url: https://www.nvidia.com/en-us/data-center/h100/
+    type: docs
+---
+
+Every operation in a transformer layer except attention acts on each token independently. If the tokens of a training sequence are split across $N$ devices, those operations run on each device's shard unchanged. Attention couples every query to the keys and values of other tokens.
+
+Context parallelism (CP) splits the tokens of each training sequence of length $s$ across a group of $N$ devices, so that every activation tensor of the network, including the queries, keys and values of attention, is sharded along the sequence dimension. Each GPU runs the whole model on its piece. Inside each attention layer the GPUs exchange keys and values (or their gradients) and combine partial results exactly, so each query still sees every earlier token and the output equals attention on one device.
+
+Activation memory per GPU falls by $N$, and so do attention FLOPs per GPU. The parameters are replicated across the CP group as they are across a data-parallel group.
+
+## Why long sequences need their own axis
+
+For one GPT-style layer with hidden size $h$, a $4h$ MLP and a sequence of $s$ tokens, the forward pass costs $24sh^2$ FLOPs in the linear layers and $4s^2h$ in the two attention matrix products ([Narayanan et al. 2021](https://arxiv.org/abs/2104.04473), appendix on floating-point operations). A causal mask halves the attention term, so attention's share of forward FLOPs is
+
+$$\frac{2s^2h}{24sh^2 + 2s^2h} = \frac{s}{12h + s}.$$
+
+At $h = 8192$ this is 4.0% at $s = 4096$, 25% at $s = 32{,}768$, 57% at $s = 131{,}072$ and 91% at $s = 2^{20}$.
+
+Memory scales differently. With FlashAttention, which never stores the $s \times s$ score matrix, the activations a layer saves for its backward pass are $34sbh$ bytes in 16-bit precision ([Korthikanti et al. 2022](https://arxiv.org/abs/2205.05198); the score term of their formula is the part FlashAttention and selective recomputation remove, as derived in [[ml/training-systems/parallelism#activation-memory-and-how-to-shrink-it|Parallelism]]). At $s = 131{,}072$, $b = 1$, $h = 8192$ the linear term alone is 36.5 GB per layer. Tensor parallelism with sequence parallelism at $t = 8$ divides it to 4.56 GB per layer, or 365 GB for an 80-layer model. Under 1F1B the first pipeline stage holds that total whatever the pipeline depth.
+
+Raising $t$ past the 8 GPUs of a node moves tensor parallelism's per-layer collectives onto the network. Data parallelism and ZeRO do not shard activations at all. Full activation recomputation reduces the stored total to the layer inputs at the cost of one extra forward pass. A CP degree of 16 on top of $t = 8$ leaves 22.8 GB. Llama 3 405B, a wider model ($h = 16{,}384$), trains its 131,072-token stage with $t = 8$ and CP $= 16$ ([Llama 3](https://arxiv.org/abs/2407.21783), Table 4).
+
+Megatron's sequence parallelism, the subject of [[ml/training-systems/distributed/tensor-and-sequence-parallelism|Tensor and Sequence Parallelism]], also shards along the sequence, but only in the regions between tensor-parallel blocks (layer norms and dropouts). Before the QKV projection an all-gather restores all $s$ tokens on every tensor-parallel rank, and attention then runs on the full sequence for $a/t$ of the heads, so attention under TP is sharded by heads. That caps $t$ at the number of heads, and in practice at the 8 GPUs of an NVLink domain, because TP's four activation collectives per layer sit on the critical path.
+
+Context parallelism shards attention itself along the sequence. The Megatron Core documentation draws the same line: prior sequence parallelism "only splits the sequence of Dropout and LayerNorm activations", while CP "partitions the network inputs and all activations along sequence dimension" ([Megatron Core, context parallel](https://docs.nvidia.com/megatron-core/developer-guide/latest/api-guide/context_parallel.html)).
+
+Embeddings, layer norms, projections, MLPs, MoE routing and the loss each read one token's row, so they run on the local shard as written. Rotary position embeddings must still use each token's true position, which matters as soon as a rank holds non-contiguous tokens. Labels must be sharded with the same layout as inputs. Every rank computes weight gradients from its own tokens only, and the gradients must be summed over the CP group.
+
+Megatron does the summation by folding CP ranks into the data-parallel group for the gradient all-reduce, `get_data_parallel_group(with_context_parallel=True)`, with the justification that "we piggyback GPUs of context parallelism on data parallel group for weight gradient all-reduce" ([Megatron Core `parallel_state`](https://docs.nvidia.com/megatron-core/developer-guide/0.20.0/apidocs/core/core.parallel_state.html)). Parameters and optimizer state are replicated across CP ranks unless an FSDP or ZeRO dimension shards them ([[ml/training-systems/distributed/zero-and-fsdp|ZeRO and FSDP]]). [USP](https://arxiv.org/abs/2405.07719) (Tip 3 of its practical recommendations) recommends pairing CP with ZeRO for that reason.
+
+A CP group processes one sequence, so at a fixed number of GPUs it reduces the data-parallel degree. Llama 3 405B runs DP $= 64$ at 8,192 tokens on 8,192 GPUs and DP $= 8$ at 131,072 tokens on 16,384 GPUs, keeping 16M tokens per batch.
+
+## Online softmax and the merge rule
+
+Every CP scheme except Ulysses computes attention for a query row over keys that arrive in pieces, which requires softmax attention as a fold over key blocks. [Milakov and Gimelshein (2018)](https://arxiv.org/abs/1805.02867) computed the softmax normalizer in one pass by keeping a running maximum, and FlashAttention ([Dao et al. 2022](https://arxiv.org/abs/2205.14135), Algorithm 1) extends the fold to the output.
+
+Take one query row with scores $x_1, x_2, \ldots$ (already scaled by $1/\sqrt{d}$ and with masked entries absent) and value rows $v_j$. We process the keys in blocks $B_1, B_2, \ldots$ and keep three quantities after block $t$, the running maximum $m_t$, the normalizer $l_t$ and the unnormalized output $a_t$:
+
+$$
+\begin{aligned}
+m_t &= \max\left(m_{t-1},\ \max_{j \in B_t} x_j\right),\\
+l_t &= e^{m_{t-1} - m_t}\, l_{t-1} + \sum_{j \in B_t} e^{x_j - m_t},\\
+a_t &= e^{m_{t-1} - m_t}\, a_{t-1} + \sum_{j \in B_t} e^{x_j - m_t}\, v_j,
+\end{aligned}
+$$
+
+with $m_0 = -\infty$, $l_0 = 0$, $a_0 = 0$ and $e^{-\infty} = 0$. By induction, $l_t = \sum_{j \in U_t} e^{x_j - m_t}$ and $a_t = \sum_{j \in U_t} e^{x_j - m_t} v_j$, where $U_t = B_1 \cup \cdots \cup B_t$ is the set of keys seen so far. If both hold at $t-1$ with $m_{t-1}$, multiplying by $e^{m_{t-1}-m_t}$ re-references them to $m_t$, and the new block's terms are added with the same reference.
+
+The output is $o = a_T / l_T$, the exact softmax average. Every exponent is at most 0, so no term overflows. A row that has no allowed key in a block skips the block. An implementation must also keep $m = -\infty$ from producing $-\infty - (-\infty)$ on rows that have seen no key yet. [FlashAttention-2](https://arxiv.org/abs/2307.08691) (Section 3.1.1) divides by $l$ only once at the end and saves a single statistic per row for the backward pass, the log-sum-exp $L = m + \log l$.
+
+Two partial results over disjoint key sets $A$ and $B$, each normalized ($o_A$, $L_A$ and $o_B$, $L_B$), merge into the result over $A \cup B$:
+
+$$
+L = \log\left(e^{L_A} + e^{L_B}\right),\qquad
+o = e^{L_A - L}\, o_A + e^{L_B - L}\, o_B = \sigma(L_A - L_B)\, o_A + \sigma(L_B - L_A)\, o_B,
+$$
+
+because $o_A e^{L_A} = \sum_{j \in A} e^{x_j} v_j$ and $e^{L_A} = \sum_{j \in A} e^{x_j}$. The merge is associative and commutative, so the order in which key blocks reach a rank does not affect the result beyond floating-point rounding.
+
+PyTorch's CP implementation merges each block's FlashAttention output in exactly this form, after upcasting both to FP32 (`_SDPAMerger` in [`_context_parallel/_attention.py`](https://github.com/pytorch/pytorch/blob/main/torch/distributed/tensor/experimental/_context_parallel/_attention.py)). It writes the update as `out = out - F.sigmoid(block_lse - lse) * (out - block_out)` and `lse = lse - F.logsigmoid(lse - block_lse)`.
+
+The backward pass needs no global state beyond $L$. FlashAttention-2's backward (Section 3.1.2) recomputes $P = \exp(S - L)$ block by block. With $D = \operatorname{rowsum}(dO \circ O)$, computed once per query row, it forms $dS = P \circ (dP - D)$, from which $dQ \mathrel{+}= dS\,K$, $dK \mathrel{+}= dS^\top Q$ and $dV \mathrel{+}= P^\top dO$ (with the $1/\sqrt{d}$ scale).
+
+Each key block's contribution depends only on that block and on per-query quantities ($Q$, $dO$, $L$, $D$) that stay with the query's owner. A rank can therefore compute $dQ$ for its own queries and partial $dK$, $dV$ for any key block it is handed. The partial $dK$, $dV$ from all ranks must then be summed at the block's owner.
+
+## Ring attention
+
+Ring attention ([Liu, Zaharia and Abbeel 2023](https://arxiv.org/abs/2310.01889), building on the blockwise computation of the [Blockwise Parallel Transformer](https://arxiv.org/abs/2305.19370)) arranges the $N$ CP ranks in a ring. Each rank keeps its local queries and starts with its own keys and values. At step $i = 0, \ldots, N-1$, rank $r$ holds the K/V block of rank $(r - i) \bmod N$ and applies the online-softmax update to its queries. Meanwhile it sends that block to rank $r+1$ and receives the next one from rank $r-1$. After $N$ steps every query has seen every key, and only $N - 1$ transfers were needed.
+
+Let a rank hold $c = s/N$ tokens, with $h_q$ query heads and $h_{kv}$ key/value heads of dimension $d_h$ (grouped-query attention with group size $g = h_q / h_{kv}$), and $e$ bytes per element. One K/V block is $2 c\, h_{kv} d_h e$ bytes, so each rank receives
+
+$$(N-1) \cdot 2c\,h_{kv} d_h e = \frac{N-1}{N} \cdot 2 s\, h_{kv} d_h e$$
+
+bytes per layer in the forward pass, the same per-rank volume as an all-gather of K and V. Memory per rank is the local Q, K, V, the output and two K/V buffers (the block being used and the block arriving). Nothing grows with $s$ except through $c$. The forward pass saves only the local Q, K, V, O and $L$ for the backward pass.
+
+The ring hides communication when the compute on one block lasts at least as long as one block transfer. One unmasked (query block, K/V block) pair costs two matrix products of $2c^2 d_h$ FLOPs per query head, $4c^2 h_q d_h$ in total. At $F$ FLOP/s and a per-direction link bandwidth $B$ bytes/s, with 16-bit K and V ($e = 2$), overlap requires
+
+$$\frac{4c^2 h_q d_h}{F} \ge \frac{4c\,h_{kv} d_h}{B} \quad\Longleftrightarrow\quad c \ge \frac{F}{B}\cdot\frac{1}{g}.$$
+
+The head dimension and model width cancel.
+
+For multi-head attention ($g = 1$) this is Liu et al.'s condition $c \ge F/B$ (Section 3). They tabulate it in Table 2 as a minimum of about 1,000 tokens per device for A100 over NVLink (312 TFLOP/s, 300 GB/s) and 24,500 over InfiniBand at 12.5 GB/s. Under a causal mask with the balanced layouts of [Causal masking and load balance](#causal-masking-and-load-balance), each step after the first computes half a block, which doubles the threshold to $c \ge 2F/(gB)$.
+
+An H100 SXM has $F = 989$ TFLOP/s dense BF16, half the [1,979 TFLOP/s listed with sparsity](https://www.nvidia.com/en-us/data-center/h100/). $F/B$ is then 2,198 tokens over NVLink at 450 GB/s per direction and 19,780 over one 400 Gb/s (50 GB/s) network link per GPU, as in [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]]. The causal threshold is twice $F/B$ divided by $g$.
+
+| Attention | $g$ | Over NVLink | Over 50 GB/s network |
+| --- | --- | --- | --- |
+| Multi-head | 1 | 4,396 | 39,560 |
+| Llama 3 8B (32 query heads, 8 KV heads) | 4 | 1,099 | 9,890 |
+| Llama 3 70B (64, 8) | 8 | 550 | 4,945 |
+| Llama 3 405B (128, 8) | 16 | 275 | 2,473 |
+
+These are tokens per rank at peak throughput. A kernel that reaches a fraction $\eta$ of peak multiplies the threshold by $\eta$, since the compute side takes longer. Llama 3 405B with CP $= 16$ at 131,072 tokens places 8,192 tokens on each rank, 3.3 times the network threshold. With multi-head attention the same model would need 39,560 tokens per rank, or about 633,000 tokens per sequence at CP $= 16$, before a ring over the network stops exposing communication. Tensor parallelism inside the CP rank divides $h_q$ and $h_{kv}$ by the same $t$, and the GPU's $F$ and $B$ are unchanged, so $t$ drops out of the condition.
+
+The backward pass ([Liu et al. 2023](https://arxiv.org/abs/2310.01889), Appendix A, where `ppermute` rotates `(k, v, dk, dv)` together) sends K and V around the ring a second time, because the forward pass kept only the local block. The partial $dK$, $dV$ of each block travel along with it. At step $i$, rank $r$ receives the accumulator of block $(r-i) \bmod N$ from rank $r-1$, adds its own contribution and passes it on. After step $N-1$ the next rank is the block's owner, so the last hop returns the finished gradient. Per rank and layer this is $N - 1$ K/V transfers and $N$ gradient transfers.
+
+In PyTorch's `_templated_ring_attention_backward` the gradient accumulators are FP32 (`convert_to_f32` defaults to true), so a gradient block is twice the size of a BF16 K/V block. FlashAttention-2 counts the backward at 2.5 times the forward FLOPs (Section 4.1). With BF16 gradients the backward moves twice the forward bytes for 2.5 times the compute, and its overlap threshold is 0.8 of the forward one. With FP32 gradients it moves three times the bytes, and the threshold is 1.2 times the forward one.
+
+<RingAttention n={4} layout="contiguous" step={2} row={31} caption="Simulation in the browser: ring attention on four ranks over 32 tokens with seeded random Q, K and V (one head, dimension 4), contiguous chunks, causal mask, after two of four ring steps. Rows are queries and columns keys, both grouped by rank; outlined blocks are the pairs computed in the current step. Rank r0's block in this step is fully masked, while r3 computes a full block. Step through to the end to compare the result with direct softmax attention, or follow one row's running max m and normalizer l." />
+
+The forward and backward pass were run on four gloo processes with $s = 1024$, $h_q = 8$, $h_{kv} = 4$, $d_h = 16$ in FP64, and the outputs and the gradients of Q, K and V were compared with single-process attention under autograd. The largest absolute error over all ranks and all four tensors was $3.7 \times 10^{-15}$ for contiguous chunks under a causal mask and $1.9 \times 10^{-14}$ for the striped layout; in FP32 it was $4.9 \times 10^{-6}$. Every rank received 786,432 bytes of K/V in the forward pass, 786,432 in the backward pass and 1,048,576 bytes of gradient accumulators. These equal $3$, $3$ and $4$ local K/V blocks of 262,144 bytes, as the formulas give.
+
+## Causal masking and load balance
+
+A causal mask removes about half of the score matrix, and a contiguous split assigns the removed half unevenly. Ring attention runs in lockstep, since step $i+1$ on a rank needs the block its neighbor received in step $i$. Each step lasts as long as its busiest rank.
+
+With contiguous chunks of $c$ tokens, rank $r$ holds positions $rc, \ldots, rc + c - 1$. Its queries see all $c$ keys of each lower rank and a triangle of its own, so it computes
+
+$$W_r = r c^2 + \frac{c(c+1)}{2}$$
+
+score entries per head. As $c$ grows, the last rank does $2N - 1$ times the first rank's work and $\frac{2N-1}{N}$ times the mean. At step $i \ge 1$, rank $r$ holds the block of rank $r - i$, which is fully visible if $r \ge i$ and fully masked otherwise, so in every step after the first some rank computes a full block. The lockstep time is
+
+$$T_{\text{contiguous}} = \frac{c(c+1)}{2} + (N-1)c^2,$$
+
+compared with a mean per-rank work of about $Nc^2/2$. The slowdown approaches $\frac{2N-1}{N}$, which is 1.75 at $N = 4$ and 1.875 at $N = 8$. Ring attention on contiguous chunks therefore reaches about $\frac{N}{2N-1}$ of the throughput of perfectly balanced attention, 53.3% at $N = 8$.
+
+The [ring-flash-attention](https://github.com/zhuzilin/ring-flash-attention) benchmarks on 8 H800 GPUs (Llama 3.1 8B attention shapes, 8K tokens per GPU) measure its plain ring variant at 52.1% (forward) and 53.9% (forward and backward). The reference is a theoretical throughput defined as single-GPU FlashAttention throughput divided by 8.
+
+The zigzag layout (the head-tail or 2×CP layout) splits the sequence into $2N$ chunks of $k = c/2$ tokens and gives rank $r$ chunks $r$ and $2N - 1 - r$. Llama 3 uses it ("The i-th CP rank received both the i-th and the (2 × CP − 1 − i)-th chunks", Section 3.3.2). So does PyTorch's `_HeadTailLoadBalancer` ([`_load_balancer.py`](https://github.com/pytorch/pytorch/blob/main/torch/distributed/tensor/experimental/_context_parallel/_load_balancer.py)), which torchtitan uses as its round-robin sharder ([torchtitan CP post](https://discuss.pytorch.org/t/distributed-w-torchtitan-breaking-barriers-training-long-context-llms-with-1m-sequence-length-in-pytorch-using-context-parallel/215082)). Chunk $j$'s queries see $jk^2 + k(k+1)/2$ entries, so rank $r$ computes
+
+$$W_r = (r + 2N - 1 - r)k^2 + k(k+1) = 2Nk^2 + k$$
+
+for every $r$. The balance is exact at token granularity, and $N(2Nk^2 + k) = S(S+1)/2$ with $S = 2Nk$.
+
+The per-step work is balanced too. At step $i \ge 1$, rank $r$ holds chunks $s' = (r - i) \bmod N$ and $2N - 1 - s'$. If $s' < r$, both of its query chunks see all of chunk $s'$ and none of chunk $2N - 1 - s'$. If $s' > r$, only its second query chunk sees anything, and it sees both K/V chunks entirely. Either way the rank computes two unmasked $k \times k$ blocks, $c^2/2$ entries, and the lockstep time is $2k^2 + k + (N-1) \cdot 2k^2 = Nc^2/2 + c/2$.
+
+PyTorch encodes exactly this case split in `_templated_ring_attention`. At step $i \le r$ it attends the full local Q to the first half of the received K/V without a mask. At $i > r$ it attends the second half of Q to the full K/V and merges into only the second half of the output (`partial=True`). Every block after the first step is unmasked, so a tiled kernel wastes no tile on the mask boundary. ring-flash-attention's zigzag variant reaches 85.2% (forward) and 90.2% (forward and backward) of the same theoretical throughput.
+
+Striped attention ([Brandon et al. 2023](https://arxiv.org/abs/2311.09431), Section 2.2.1) assigns token $p$ to rank $p \bmod N$. Rank $r$ holds positions $xN + r$, and the received block holds $yN + s'$. An entry is allowed when $y < x$, or $y = x$ and $s' \le r$, so every step's mask is a lower triangle in local coordinates, with the diagonal included when $s' \le r$ and excluded otherwise. Rank $r$ computes $Nc(c-1)/2 + c(r+1)$ entries in total, a spread of $c(N-1)$ between ranks. The lockstep time is $N \cdot c(c+1)/2$, which exceeds zigzag's by $(N-1)c/2$ entries.
+
+The larger difference appears at tile granularity. A FlashAttention kernel skips only tiles that are entirely masked. On a triangular block it computes $\frac{n(n+1)}{2}$ of the $n^2$ tiles, $n = c/T$, including the $n$ partially masked diagonal tiles, in every step. Zigzag computes $2(n/2)^2$ full tiles per step after the first.
+
+Brandon et al. report end-to-end speedups of up to 1.45 over contiguous ring attention at 256K tokens on A100s, where the theoretical maximum is near 1.7. They attribute the gap mainly to the 2048 × 4096 tile size of their kernels (Section 3.2). In the ring-flash-attention benchmark, striped attention reaches 74.4% and 82.9% where zigzag reaches 85.2% and 90.2%. Both reorderings require the position ids and the labels to be permuted with the tokens (Brandon et al., Section 2.2.1).
+
+<RingAttention n={4} layout="zigzag" step={2} row={31} caption="The same simulation with the zigzag layout: rank r holds chunks r and 7 − r of eight. After the first step every rank computes exactly two unmasked 4 × 4 sub-blocks per step, which is why the bars and the per-step counts are equal. Switch to striped to see every step's block become a triangle." />
+
+The four-process run counts, for each rank and ring step, the score entries it computes and the 64 × 64 tiles (in local order) that contain at least one unmasked entry, with $s = 1024$ on four ranks.
+
+| Layout | Entries per rank (all heads) | Busiest / mean | Lockstep entries (one head) | Lockstep tiles | Mean tiles per rank |
+| --- | --- | --- | --- | --- | --- |
+| Contiguous | 263,168 to 1,836,032 | 1.749 | 229,504 | 58 | 34 |
+| Zigzag | 1,049,600 each | 1.000 | 131,200 | 34 | 34 |
+| Striped | 1,046,528 to 1,052,672 | 1.003 | 131,584 | 40 | 40 |
+
+The entry counts equal the closed forms for $W_r$ and the lockstep time. The closed forms were also checked against direct counts for every $N$ from 2 to 16 (270 cases) with `cp_work.py`, and the figure's tests compare them with a second implementation. Striped computes 18% more tiles than zigzag at this small chunk size. The excess per step is $n/2$ tiles out of about $n^2/2$, a fraction $T/c$ that shrinks as chunks grow.
+
+A tiled ring forward pass (256 × 256 tiles, $s = 8192$, 8 heads of dimension 64, FP32, one thread per rank) was also timed under the three layouts, seven repeats each. Median wall times were 0.840 s for contiguous, 0.734 s for zigzag and 0.875 s for striped. Contiguous over zigzag ranged from 1.11 to 1.39 across repeats, with median 1.19, while the tile-count ratio is 228/132 = 1.73. The busiest contiguous rank spent a median 3.6 ms per tile, and zigzag ranks 4.9 ms.
+
+The VM was shared with other jobs (load average about 9 on 4 vCPUs), and a rank that waits in a receive gives its CPU to the ranks still computing. On GPUs, where each rank owns its device, an idle rank cannot accelerate the busy one. On this VM the tile counts are the reliable measure, and the timing shows only the direction of the effect.
+
+## DeepSpeed-Ulysses
+
+[DeepSpeed-Ulysses](https://arxiv.org/abs/2309.14509) (Jacobs et al. 2023) converts sequence sharding into head sharding for the duration of attention. After the QKV projections each rank holds Q, K and V for its $c$ tokens and all heads. An all-to-all sends head group $j$ of every rank's tokens to rank $j$. Each rank then holds all $s$ tokens for $h_q/N$ query heads and $h_{kv}/N$ key/value heads, and runs ordinary attention (FlashAttention, any mask) on them. A second all-to-all returns the output to sequence sharding before the output projection.
+
+The all-to-all is the same transpose as expert-parallel dispatch ([[ml/serving-systems/mixture-of-experts#expert-parallelism-and-all-to-all|Mixture of Experts]]). The backward pass runs the inverse all-to-alls on $dO$ and on $dQ$, $dK$, $dV$. In an all-to-all each rank keeps $1/N$ of its data and sends the rest, so per layer and pass each rank sends and receives
+
+$$\frac{N-1}{N} \cdot c\,(h_q + 2h_{kv})\, d_h e \ \ (\text{Q, K, V}) \;+\; \frac{N-1}{N}\cdot c\,h_q d_h e \ \ (\text{O}) \;=\; \frac{N-1}{N^2}\cdot 2s\,(h_q + h_{kv})\, d_h e.$$
+
+For multi-head attention this is Jacobs et al.'s "aggregate communication volume per link of $4Nh/P$" (Section 3.2, in elements, with their $N$ the sequence length and $P$ the degree). That volume stays constant when sequence length and degree grow together, where Megatron's sequence parallelism has $4Nh$ per link. Compared with the ring's $\frac{N-1}{N} \cdot 2s\,h_{kv} d_h e$, Ulysses moves
+
+$$\frac{\text{Ulysses}}{\text{ring}} = \frac{h_q + h_{kv}}{N\,h_{kv}} = \frac{g + 1}{N}$$
+
+times as many bytes. For multi-head attention it sends less than the ring once $N > 2$. Grouped-query attention shrinks the ring's traffic by a factor $g$ and Ulysses' by only $2g/(g+1)$, less than 2, because Q and O keep their full size. For Llama 3 8B ($g = 4$), Ulysses sends less than the ring only when $N > 5$.
+
+In the four-process run ($g = 2$, $N = 4$) each rank received 589,824 bytes per pass under Ulysses and 786,432 in the ring's forward pass, a ratio of 0.75. Ulysses' outputs and gradients were bitwise identical to the single-process reference, because each rank runs the reference computation on a subset of heads.
+
+The Ulysses degree cannot exceed the number of key/value heads available on a rank. With tensor parallelism splitting heads first, that number is $h_{kv}/t$. Llama 3 405B has 8 KV heads and $t = 8$, so each GPU holds one KV head, and Ulysses cannot be applied at any degree above 1 without replicating KV heads. Megatron's `a2a` CP mode states the constraint as CP no larger than the number of KV heads ([Megatron Bridge, hierarchical CP](https://docs.nvidia.com/nemo/megatron-bridge/latest/training/hierarchical-context-parallel.html)). The four-process implementation raises an error when asked to split 2 KV heads four ways.
+
+The all-to-all also differs topologically from a ring. Every rank exchanges data with every other rank, so its time depends on bisection bandwidth. In the basic scheme attention cannot start until the all-to-all completes, and its time is exposed unless other work is scheduled beside it.
+
+Ulysses is also the only scheme in which each rank attends over the whole sequence with the unmodified mask. Any mask (causal, document, sliding window) is supported as on one GPU, and the work is balanced across ranks by construction because every head carries the same mask.
+
+[USP](https://arxiv.org/abs/2405.07719) (Fang and Zhao 2024) combines the two on a two-dimensional mesh, with Ulysses over an inner group of $u$ ranks and a ring over an outer group of $N/u$ ranks, $u \le h_{kv}/t$. For Llama 3 8B at 16-way sequence parallelism it suggests Ulysses degree 8 and ring degree 2 (Section 3). It argues that all-to-all suits high-bandwidth links and point-to-point suits lower-bandwidth ones, and reports 47% MFU for Llama 3 8B at 208K tokens on two 8×A800 nodes. Megatron's `a2a+p2p` mode is the same hierarchy, configured with `hierarchical_context_parallel_sizes`, for example `[8, 2]` for CP $= 16$.
+
+## All-gather K and V: Llama 3, torchtitan and Megatron
+
+Llama 3 ([Section 3.3.2](https://arxiv.org/abs/2407.21783)) uses neither a ring nor Ulysses. Each CP rank all-gathers K and V for the full sequence and then computes attention for its two zigzag chunks of queries locally. The paper's first reason is that "it is easier and more flexible to support different types of attention masks in all-gather based CP attention, such as the document mask". With all keys present, the mask is evaluated locally for the rank's query positions. The second is that "the exposed all-gather latency is small as the communicated K and V tensors are much smaller than Q tensor due to the use of GQA", and attention compute grows as $O(s^2)$ while the all-gather grows as $O(s)$.
+
+The per-rank bytes of an all-gather are $\frac{N-1}{N} \cdot 2s\,h_{kv} d_h e$, identical to the ring's forward traffic. In the backward pass a reduce-scatter of $dK$, $dV$ moves the same amount again. The differences lie in memory and overlap. Each rank holds the full K and V of the layer while it computes, and the all-gather completes before attention starts.
+
+For Llama 3 405B at $t = 8$, CP $= 16$, $s = 131{,}072$, a GPU holds one KV head of dimension 128. The gathered K and V are $131{,}072 \times 2 \times 128 \times 2$ bytes = 64 MiB per layer. That is twice the 32 MiB of its local Q (8,192 tokens × 16 heads × 128 × 2 bytes) and sixteen times its own K/V shard. The GPU receives 60 MiB per layer, 1.26 ms at 50 GB/s. The causal attention forward of that layer is $2s^2 h_q d_h = 5.63 \times 10^{14}$ FLOPs over 128 GPUs, 4.45 ms per GPU at 989 TFLOP/s.
+
+The exposed all-gather is then 28% of the forward attention time if attention runs at peak throughput, and a smaller fraction at realistic kernel efficiency. The ratio halves each time the sequence doubles at fixed CP degree. With multi-head attention the gathered K and V would be 16 times larger, and the all-gather would take 20.1 ms per layer at 50 GB/s, 4.5 times the forward attention time at peak.
+
+torchtitan reached the same conclusion through PyTorch's `context_parallel` API, whose `_cp_options.rotate_method` defaults to `_RotateMethod.ALL_GATHER`. Its `_AllGatherRotater` issues one `all_gather_single` and then hands the ring loop the slice of rank $r - i$ at each step. The computation still proceeds block by block with the [merge rule](#online-softmax-and-the-merge-rule), while the communication is a single collective. `_AllToAllRotater` instead sends each block to the next rank with `permute_tensor`.
+
+The torchtitan post reports that all-gather "performs better across multiple hosts", and that the ring rotation's collective (about 470 µs in its profile) was not fully overlapped with compute. It also reports that Llama 3 8B trained at 1M tokens on 32 H100s (CP $= 32$) at 66.62 GiB peak memory and 25.66% MFU. In the backward pass PyTorch still rotates the $dK$, $dV$ accumulators with `_AllToAllRotater` regardless of the forward method.
+
+Megatron Core describes its CP as an all-gather of K and V in the forward pass and a reduce-scatter of their gradients in the backward pass, which "are transformed to point-to-point communications in ring topology under the hood". Each GPU "only stores the KV of a sequence chunk in forward and gathers KV again in backward" ([Megatron Core, context parallel](https://docs.nvidia.com/megatron-core/developer-guide/latest/api-guide/context_parallel.html)).
+
+The Megatron Bridge guide lists four communication types (`cp_comm_type`): `p2p` (the ring, overlapped), `all_gather` (not overlapped), `a2a` (Ulysses, CP at most the KV head count) and `a2a+p2p` (the USP hierarchy). It recommends `a2a` when tensor parallelism can be adjusted so that CP fits within the KV-head limit, and `p2p` when there are very few KV heads ([Megatron Bridge](https://docs.nvidia.com/nemo/megatron-bridge/latest/training/hierarchical-context-parallel.html)).
+
+The four-process run implements the all-gather variant with an autograd function whose forward is `all_gather_into_tensor` and whose backward is `reduce_scatter_tensor` (both supported by gloo). Under the zigzag layout and a causal mask its largest error was $7.5 \times 10^{-15}$. Each rank received 786,432 bytes in the forward all-gathers and 786,432 in the backward reduce-scatters, and every rank computed 1,049,600 entries. The implementation saves the gathered K and V for the backward pass instead of gathering again, which uses more memory and one all-gather fewer.
+
+In multi-head latent attention ([DeepSeek-V2](https://arxiv.org/abs/2405.04434)), the keys and values of all heads are projections of one compressed vector per token. An all-gather CP could gather that vector and recompute per-head K and V locally, exchanging fewer bytes for extra FLOPs. How the balance compares with gathering K and V directly was not examined.
+
+## Document masks and packed sequences
+
+Pretraining packs several documents into one sequence. Llama 3 adds "an attention mask that prevents self-attention between different documents within the same sequence" (Section 3.2), which the paper describes as important for continued pretraining on very long sequences. The mask is block-diagonal with a causal triangle in each block, and its work per token depends on the token's offset within its document. A layout balanced for one causal triangle over the whole sequence is no longer balanced.
+
+Ulysses is unaffected, because every rank evaluates the full mask for its heads. The all-gather variant can evaluate any mask locally, but its work balance depends on which query positions it holds. Rings need the mask per block, can skip fully masked blocks, and stay balanced only if the layout follows the documents.
+
+The per-document zigzag layout splits every document into $2N$ chunks and gives rank $r$ chunks $r$ and $2N - 1 - r$ of each document. PyTorch implements it as `_PerDocumentHeadTailLoadBalancer`, which requires every document length to be a multiple of $2N$. Transformer Engine's JAX CP uses a striped layout for packed (THD) causal inputs ([TE JAX CP](https://docs.nvidia.com/deeplearning/transformer-engine/examples/jax/attention_context_parallel.html)). For variable-length inputs, ring-flash-attention recommends its `llama3_flash_attn_varlen_func`, which it describes as "technically not ring attention". It reports 58.1% of single-GPU throughput for that function and 75.9% for its zigzag ring on 8 H800s (forward and backward).
+
+In the four-process run with documents of 96, 352, 64 and 512 tokens, all layouts produced correct outputs and gradients (largest error $5.4 \times 10^{-15}$). The busiest rank computed 1.97 times the mean under contiguous chunks, 1.25 times under the global zigzag layout and 1.00 times under per-document zigzag and Ulysses.
+
+For real document lengths, the 318 Markdown files of this site at commit `dc2da9f` (4,634,617 bytes, one token per byte; median document 14,470 tokens, largest 46,829) were packed into sequences with `cp_work.py`, splitting documents at sequence boundaries, and exact work per rank was counted under the document mask.
+
+| $s$, $N$ | Contiguous | Global zigzag | Striped | Per-document zigzag | Ulysses |
+| --- | --- | --- | --- | --- | --- |
+| 16,384, 8 | 2.02 | 1.36 | 1.00 | 1.00 | 1.00 |
+| 65,536, 4 | 1.77 | 1.86 | 1.00 | 1.00 | 1.00 |
+| 65,536, 16 | 2.39 | 2.50 | 1.00 | 1.00 | 1.00 |
+
+Each entry is the ring's lockstep time divided by the mean per-rank work, summed over all sequences (282 at 16,384 tokens, 70 at 65,536). When a sequence holds several documents, the global zigzag layout is as unbalanced as contiguous chunks or worse. Its pairing of the first and last chunk balances one triangle spanning the whole sequence, and a document mask replaces that triangle with several smaller ones.
+
+Per-document zigzag needed 0.13% padding at $N = 16$ to make each document piece a multiple of 32 tokens. Striped balances entry counts for any document lengths, but in local coordinates the document boundaries fall inside tiles, which a tiled kernel computes in full.
+
+Under document masks the lockstep cost of a ring also depends on which rank pairs meet at each step. PyTorch's `_PTRRLoadBalancer` assigns flex-attention blocks to ranks by processing time. Whether a ring order chosen per batch (instead of $r - i$) could also shorten the lockstep path for document-masked batches is untested.
+
+## Choosing a scheme
+
+All four schemes store $1/N$ of the sequence's activations per rank and compute identically outside attention. Inside attention, per layer and forward pass, they differ as listed below.
+
+| Scheme | Bytes received per rank | Overlapped with attention | Constraint | Masks |
+| --- | --- | --- | --- | --- |
+| Ring (P2P) | $\frac{N-1}{N} 2s h_{kv} d_h e$ | yes, if $c \ge F/(gB)$ ($2F/(gB)$ causal) | balanced layout needed for causal masks | per block; per-document layout for document masks |
+| All-gather K, V | same as ring | no | full K and V of the layer in memory | any, evaluated locally |
+| Ulysses (all-to-all) | $\frac{N-1}{N^2} 2s (h_q + h_{kv}) d_h e$ | no | $N \le h_{kv}/t$ | any; balanced by construction |
+| Ulysses × ring (USP) | Ulysses within $u$, ring across $N/u$ | ring part | $u \le h_{kv}/t$ | as ring for the outer dimension |
+
+A ring over a 50 GB/s network with multi-head attention needs about 40,000 tokens per rank under a causal mask before its transfers hide, so short sequences at high CP degree expose communication. With GQA the threshold falls by $g$. With $g = 16$ an unoverlapped all-gather takes little enough time that Llama 3 chose it for mask flexibility.
+
+Ulysses sends less than a ring only while $N > g + 1$, and cannot exceed $h_{kv}/t$ ranks at all. Causal training on contiguous chunks loses a factor approaching $(2N-1)/N$ in throughput to imbalance. Document-masked training loses a comparable factor under a whole-sequence zigzag layout unless the layout follows the documents.
+
+How CP is placed in the device mesh alongside TP, PP and FSDP is the subject of [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]]. Llama 3's order is [TP, CP, PP, DP], innermost first.
+
+> [!note]- Code, hardware and commands
+> All code is in [`context-parallelism/`](context-parallelism/README.txt), and `run_all.sh` reproduces every number. Hardware: a 4-vCPU Intel Xeon VM at 2.10 GHz with no GPU, shared with other jobs. Software: Python 3.13.18, torch 2.15.0 (CPU build, gloo backend), NumPy 2.5.3. One process per rank, `OMP_NUM_THREADS=1`.
+>
+> - **Correctness and bytes** ([`cp_measure.py`](context-parallelism/cp_measure.py), [`cp_attention.py`](context-parallelism/cp_attention.py)), launched with `OMP_NUM_THREADS=1 python3 -m torch.distributed.run --nproc_per_node 4 cp_measure.py --out raw/measure.json`. One sequence of $s = 1024$ tokens, $h_q = 8$, $h_{kv} = 4$, $d_h = 16$, inputs drawn from a seeded generator identical on all ranks. The ring forward uses the $m$, $l$, $a$ recurrence with `isend`/`irecv` posted before each step's compute; its backward is the FlashAttention-2 backward with K/V and the $dK$, $dV$ accumulators on separate point-to-point tags. Ulysses uses `all_to_all_single` (gloo supports it, so no emulation was needed) inside autograd functions whose backward is the inverse all-to-all. The all-gather variant uses `all_gather_into_tensor` and `reduce_scatter_tensor`. The reference is single-process attention in FP64 with autograd, with loss $\sum O \circ G$ for a random $G$. Errors are the maximum absolute difference over all ranks for $O$, $dQ$, $dK$, $dV$. Byte counts are the payload each rank receives per operation (for an all-to-all, the $N-1$ blocks from other ranks), recorded by a wrapper around each call and compared with the closed forms; all matched on all ranks. Score entries count allowed (query, key) pairs per rank and ring step; tiles count 64 × 64 tiles in each rank's local order holding at least one allowed pair.
+> - **Work on real documents** ([`cp_work.py`](context-parallelism/cp_work.py)), `python3 cp_work.py --repo ../../../../../.. --commit dc2da9f --out raw/work.json`. Document lengths are the blob sizes of the `.md` and `.mdx` files under `notes/content` at commit `dc2da9f`, packed in git's path order. Counts are exact (prefix sums per rank pair), with no sampling. No timing.
+> - **Timing** ([`cp_timing.py`](context-parallelism/cp_timing.py)), `flock /tmp/dt-bench.lock env OMP_NUM_THREADS=1 python3 -m torch.distributed.run --nproc_per_node 4 cp_timing.py --out raw/timing.json`, about 75 s under the lock. A tiled ring forward ($s = 8192$, 8 heads, $d_h = 64$, FP32, 256 × 256 tiles, skipping tiles with no allowed entry), one warm-up round then seven repeats per layout, wall time between barriers. Load average during the run was about 9 from other jobs on the host.
+> - Raw outputs are in `raw/`, the summary in [`results.json`](context-parallelism/results.json). The figure's test compares the browser model with [`cp_figure_fixture.py`](context-parallelism/cp_figure_fixture.py), a NumPy implementation of the same ring on the same seeded inputs.

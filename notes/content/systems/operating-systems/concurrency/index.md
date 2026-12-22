@@ -9,14 +9,17 @@ tags:
   - threads
   - synchronization
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: Index of the notes on threads, their implementation, synchronizing access to shared objects with locks and condition variables, and memory ordering.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A thread is a single sequence of execution, with its own registers and stack, that the operating system schedules independently of other threads in the same process. Threads of one process share its address space, so concurrent access to shared data must be synchronized to prevent lost updates and inconsistent reads. The first two notes follow chapters 4 and 5 of *Operating Systems: Principles and Practice* (OSPP); the third covers the memory ordering that hardware and C11 atomics provide underneath locks.
+Threads of one process share its address space, so their concurrent access to shared data must be synchronized to prevent lost updates and inconsistent reads. Each thread is a single sequence of execution, with its own registers and stack, that the operating system schedules independently of other threads in the same process.
 
-[[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]] comes first: it defines the thread abstraction and explains how the kernel and user-level libraries implement it, including the context switch. [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]] builds locks and condition variables on that model, implements locks from atomic instructions up to the Linux futex, and measures their throughput and fairness. CPU scheduling policies are in [[systems/scheduling/index|scheduling]], and the cost of threads writing to one cache line is measured in the [[systems/performance/microbenchmarks/false_sharing|false sharing benchmarks]].
+[[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]] follows chapter 4 of *Operating Systems: Principles and Practice* (OSPP): the thread abstraction and how the kernel and user-level libraries implement it, including the context switch. [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]] follows chapter 5. It builds locks and condition variables on that model, implements locks from atomic instructions up to the Linux futex, and measures their throughput and fairness. Beneath the locks lies the [[systems/operating-systems/concurrency/memory-ordering|memory ordering]] that hardware and C11 atomics provide. CPU scheduling policies are in [[systems/scheduling/index|scheduling]], and the cost of threads writing to one cache line is measured in the [[systems/performance/microbenchmarks/false_sharing|false sharing benchmarks]].
 
 ## Threads
 

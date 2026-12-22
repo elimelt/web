@@ -10,12 +10,12 @@ tags:
   - pipeline design
   - knowledge base
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The stage architecture, retrieval and ranking algorithm, and usage of the missing-link discovery pipeline in the notes repository.
+description: How the notes repository's missing-link discovery pipeline proposes links between related but unlinked notes, from its stages, retrieval and ranking to its usage and the learned inline-link extension.
 sources:
   - title: "SPEC.md: Missing-Link Discovery Pipeline"
     url: https://github.com/elimelt/notes/blob/feb11ef355944ddfcac5848cb32c17b66623a57b/SPEC.md
@@ -49,25 +49,25 @@ sources:
     type: paper
 ---
 
-The missing-link discovery pipeline,
+Similarity between two notes is not, by itself, a reason to link them. The
+missing-link discovery pipeline,
 [`linkdiscovery/`](https://github.com/elimelt/notes/tree/feb11ef355944ddfcac5848cb32c17b66623a57b/linkdiscovery),
-is a batch system in the notes repository that identifies pairs of notes that
-are strongly related but not yet linked and proposes a link for each pair,
-with supporting evidence, for human review. Its criterion is stronger than
-similarity. A proposal asserts that a direct navigational link would benefit a
-reader and states where in the source note the link should be placed.
+a batch system in the notes repository, looks for pairs of notes that are
+strongly related but not yet linked. For each pair it proposes a link, with
+supporting evidence, for human review. A proposal asserts that a direct navigational link would benefit a reader and
+states where in the source note the link should be placed.
 
 The system does not edit notes. It emits ranked proposals (`proposals.jsonl` /
 `proposals.md`), and link insertion is a separate step that requires human
-approval. Its first full run produced
-[issue #54](https://github.com/elimelt/notes/issues/54); the accepted links were
+approval. Its first full run produced [issue
+#54](https://github.com/elimelt/notes/issues/54), and the accepted links were
 merged in [#59](https://github.com/elimelt/notes/pull/59). The later CPU
 baseline rerun and its experiment bundle are tracked in
 [issue #119](https://github.com/elimelt/notes/issues/119).
 
 ## Architecture
 
-The pipeline has six stages, with typed, serializable artifacts at every
+The pipeline is a chain of stages, with typed, serializable artifacts at every
 boundary:
 
 ```text
@@ -80,13 +80,11 @@ raw content
   -> reporter              (JSONL / Markdown review artifacts)
 ```
 
-Two design rules determine most of the structure.
-
-**1. Adapters define source semantics.** The core package has no dependency on
-Markdown, wikilinks, frontmatter or the repository's layout. These are handled
-by a separate `linkdiscovery_markdown` package that translates host concepts
-into generic contracts. Each stage is a `Protocol`, so any stage can be
-replaced without changes to the others:
+The core package has no dependency on Markdown, wikilinks, frontmatter or the
+repository's layout. Those source semantics are handled by an adapter, a
+separate `linkdiscovery_markdown` package that translates host concepts into
+generic contracts. Each stage is a `Protocol`, and any stage can be replaced
+without changes to the others:
 
 ```python
 class Embedder(Protocol):
@@ -107,8 +105,8 @@ class Embedder(Protocol):
 
 [interfaces.py#L76-L90](https://github.com/elimelt/notes/blob/feb11ef355944ddfcac5848cb32c17b66623a57b/linkdiscovery/src/linkdiscovery/interfaces.py#L76-L90)
 
-**2. All artifacts are content-addressed.** Artifacts are written atomically
-to a store keyed by fingerprints, and each stage's cache key is composed of
+All artifacts are content-addressed: they are written atomically to a store
+keyed by fingerprints. Each stage's cache key is composed of
 exactly the inputs that affect its output. In the embedding cache key, for
 example, a change to a ranking weight does not invalidate embeddings, but a
 change to the chunker, the model revision or the instruction text does:
@@ -135,7 +133,7 @@ As a result, a second run over an unchanged corpus reports 2,931/2,931 cache
 hits and re-ranks in seconds.
 
 The embedding runtime qualifies devices in preference order (`[mps, cpu]`) by
-encoding representative inputs on each; framework availability alone is not
+encoding representative inputs on each. Framework availability alone is not
 sufficient. On an out-of-memory error it halves the batch size and resumes
 from the last complete batch. Every fallback is recorded in the run manifest,
 and the model, precision and output dimension are never changed silently.
@@ -168,10 +166,10 @@ aligned arrays.
 | `unit_texts` | `(3184,)` | text used for token/vocabulary matching |
 | `unit_source_spans_json` | `(3184,)` | source offsets for inline placement |
 
-`matrix` holds the document-level embeddings; its row `i` is the document
+`matrix` holds the document-level embeddings, and its row `i` is the document
 whose ID is `document_ids[i]`. `unit_matrix` is the full matrix used by
-retrieval, so section-level reranking and vocabulary matching do not require
-reconstructing the pipeline. A minimal document reranker begins as follows.
+retrieval, and with it section-level reranking and vocabulary matching do not
+require reconstructing the pipeline. A minimal document reranker begins as follows.
 
 ```python
 import numpy as np
@@ -187,7 +185,7 @@ with np.load(".artifacts/experiments/run-...-embeddings.npz", allow_pickle=False
 Inline-link suggestions are obtained by filtering `unit_views` to `section`,
 comparing the corresponding `unit_texts` or vectors, and using the decoded
 source spans to locate each suggestion for review. The exporter includes
-evidence metadata; it does not edit Markdown or create a link without review.
+evidence metadata. It does not edit Markdown or create a link without review.
 
 ### Offline anchor analysis
 
@@ -205,20 +203,20 @@ its outputs are kept under `.artifacts/experiments/`.
 
 The analysis indicates that “bidirectional” should describe the relationship
 between two notes and should not require the same anchor text in both. A
-strict shared n-gram can produce unnatural link text, and it fails when the
-ranked pair is semantically related but uses different vocabulary. An
-unconstrained keyphrase scorer, conversely, selects plausible-looking but
-irrelevant anchors. The resulting policy generates source and target mention
+strict shared n-gram can produce unnatural link text. It fails when the ranked
+pair is semantically related but uses different vocabulary. An unconstrained
+keyphrase scorer, conversely, selects plausible-looking but irrelevant
+anchors. The resulting policy generates source and target mention
 candidates independently, reranks them with the pair evidence, and permits a
 no-link result.
 
 A production design would resemble mention detection with entity
 disambiguation more than unconstrained phrase matching. It would identify
-noun-phrase, named-entity and section-heading candidates; remove headings,
-`Related notes`, tables and code spans; and score each candidate using local
-grammatical context, IDF, target-title/description similarity,
-section-to-document similarity, source position and overlap with existing
-links. This design follows TextRank's graph-based salience model and
+noun-phrase, named-entity and section-heading candidates, and remove headings,
+`Related notes`, tables and code spans. It would score each remaining
+candidate using local grammatical context, IDF, target-title/description
+similarity, section-to-document similarity, source position and overlap with
+existing links. This design follows TextRank's graph-based salience model and
 PositionRank's position-biased PageRank for keyphrases, and the
 sentence-embedding approach of EmbedRank applies to ranking candidate phrases
 against the target note ([TextRank](https://aclanthology.org/W04-3252/),
@@ -228,38 +226,38 @@ against the target note ([TextRank](https://aclanthology.org/W04-3252/),
 ### Token-alignment preflight
 
 The next preflight used the cached, pinned Qwen3-Embedding-0.6B model on MPS,
-so it evaluated contextual token representations rather than the hashing
+and so evaluated contextual token representations instead of the hashing
 baseline used by the deterministic rerun. It encoded 64 unique evidence units
 from the top 50 ranked proposals.
 
 Unrestricted Smith-Waterman over the token similarity matrix over-aligned long
-stretches of headings, prose, and code-like material, so its raw score is not
-a suitable anchor selector. Markdown-aware prose candidates capped at 1–10
+stretches of headings, prose, and code-like material. Its raw score is not a
+suitable anchor selector. Markdown-aware prose candidates capped at 1–10
 words plus bounded, bidirectional MaxSim produced spans for 48/50 pairs, with
 a median span size of two words and median symmetric MaxSim of 0.4232.
 
 In a separate candidate-recall audit, the same span generator recovered 1,142
-of 1,451 existing explicit-link anchors (78.7%). This is a preflight recall
-measurement only, because existing links include boilerplate and `Related
-notes` locations that are not necessarily eligible for new inline links. The
-experiment validates the mechanics of span generation and does not measure the
-quality of automatically selected links. Salience, prose-region filtering,
-target-document relevance and a human precision measurement are required
-before the method is added to the main pipeline. Detailed output is kept in
+of 1,451 existing explicit-link anchors (78.7%). This preflight measures recall
+only, and the existing links include boilerplate and `Related notes` locations
+that are not necessarily eligible for new inline links. The experiment validates the mechanics of span
+generation and does not measure the quality of automatically selected links.
+The method needs salience, prose-region filtering, target-document relevance
+and a human precision measurement before it is added to the main pipeline. Detailed output is kept in
 `.artifacts/experiments/token-alignment-preflight.md` and its JSON companion.
 
 ## Algorithm
 
-**Views.** Each note is decomposed into three retrieval views: a bounded
-`document` view (title, description, headings, leading content), `section`
-chunks (grouped under their lowest heading, split at region boundaries,
-carrying their heading path as context), and a `title` view. Chunk sizes are
-measured in tokens of the model's tokenizer rather than in words.
+**Views.** Each note is decomposed into retrieval views. The bounded
+`document` view holds the title, description, headings and leading content.
+`section` chunks are grouped under their lowest heading, split at region
+boundaries, and carry their heading path as context. A `title` view completes
+the set. Chunk sizes are measured in tokens of the model's tokenizer rather
+than in words.
 
 **High-recall retrieval.** For every unit in every view, cosine top-k
 neighbors are retrieved (k = 50 per unit). Exact search runs as blocked matrix
-products so that memory stays bounded; an HNSW backend is used above 50k
-units:
+products so that memory stays bounded. Above 50k units an HNSW backend is
+used:
 
 ```python
 def exact_top_k(
@@ -280,12 +278,13 @@ pairs are removed at this stage, so later stages rank only pairs that are not
 yet linked.
 
 **Hubness correction.** Raw cosine similarity favors "hub" notes that are
-close to many others (surveys, index-like pages) and long notes, whose many
-units give more opportunities for a high maximum similarity by chance. Every
-pair similarity is therefore corrected by the local neighborhood density of
-both endpoints, using CSLS local scaling (Conneau et al. 2018), `csls = 2·sim
-− density(a) − density(b)`, where a document's density is its mean similarity
-to its 10 nearest neighbors. The same correction is applied at section level:
+close to many others (surveys, index-like pages). It also favors long notes,
+whose many units give more opportunities for a high maximum similarity by
+chance. To correct for both effects, every pair similarity is adjusted by the
+local neighborhood density of both endpoints, using CSLS local scaling (Conneau et al. 2018),
+`csls = 2·sim − density(a) − density(b)`. A document's density is its mean
+similarity to its 10 nearest neighbors. The same correction is applied at
+section level:
 
 ```python
 flat = np.sort(sims, axis=None)[::-1]
@@ -301,10 +300,10 @@ csls_best = (
 [generator.py#L347-L354](https://github.com/elimelt/notes/blob/feb11ef355944ddfcac5848cb32c17b66623a57b/linkdiscovery/src/linkdiscovery/candidates/generator.py#L347-L354)
 
 **Ranking.** The ranker is an interpretable weighted model over normalized
-features. Version 1 has no learned weights, so every score decomposes into
-inspectable terms. Pairs that bridge disconnected graph neighborhoods receive
-a bonus; hubs, near-duplicates and pairs already connected by a short graph
-path receive a penalty:
+features. Version 1 has no learned weights, so every score decomposes into inspectable
+terms. Pairs that bridge disconnected graph neighborhoods receive a bonus.
+Hubs, near-duplicates and pairs already connected by a short graph path
+receive a penalty:
 
 ```python
 score = clamp01(
@@ -321,10 +320,11 @@ score = clamp01(
 
 [ranker.py#L383-L392](https://github.com/elimelt/notes/blob/feb11ef355944ddfcac5848cb32c17b66623a57b/linkdiscovery/src/linkdiscovery/ranking/ranker.py#L383-L392)
 
-Each proposal also reports three separate estimates, *relatedness* (semantic
+Each proposal also reports separate estimates of *relatedness* (semantic
 strength), *usefulness* (whether a link would help a reader) and *missingness*
-(confidence that the relationship is truly absent), together with a confidence
-band that is recalibrated against accumulated accept and reject decisions.
+(confidence that the relationship is truly absent). A confidence band
+accompanies them and is recalibrated against accumulated accept and reject
+decisions.
 Link direction is determined by placement evidence. The note whose *section*
 best matches the other note's document view hosts the link, and symmetric
 evidence yields an undirected proposal. Per-note results are reordered by
@@ -364,11 +364,10 @@ review document, with a checklist per proposal. Review decisions are stored
 durably and are used for confidence calibration on the next run.
 
 `candidates.existing_relationship_policy` controls the opt-in existing-link
-behavior for token/lexical suggestion experiments. `exclude` is the default
-and preserves missing-link discovery semantics. `penalize` or `reward` keeps
-existing direct-link pairs in the candidate set and emits an
-`existing_link_adjustment` of `-1` or `+1`; `ranking.weights.w_existing_link`
-controls its score contribution. The policy is recorded in the resolved run
+behavior for token/lexical suggestion experiments. `exclude` is the default and preserves missing-link discovery semantics.
+`penalize` or `reward` keeps existing direct-link pairs in the candidate set
+and emits an `existing_link_adjustment` of `-1` or `+1`.
+`ranking.weights.w_existing_link` controls its score contribution. The policy is recorded in the resolved run
 configuration and changing it invalidates candidate artifacts.
 
 On the current corpus snapshot, the deterministic CPU baseline rerun processed
@@ -376,8 +375,8 @@ On the current corpus snapshot, the deterministic CPU baseline rerun processed
 proposals. The run is reproducible from
 [issue #119](https://github.com/elimelt/notes/issues/119). The earlier neural MPS run
 proposed 2,292 candidate links and recovered held-out existing links at
-recall@25 ≈ 0.20 with untuned default weights. These are qualification
-measurements; a larger number of proposals is not evidence of better links.
+recall@25 ≈ 0.20 with untuned default weights. These runs are qualification
+measurements, and a larger number of proposals is not evidence of better links.
 
 ## Learned inline links (v2)
 
@@ -387,17 +386,16 @@ specified in
 and implemented in
 [`linkdiscovery/inline/`](https://github.com/elimelt/notes/tree/6ae85f5a2b35d18beb83eaf7882f0e89e724b315/linkdiscovery/src/linkdiscovery/inline),
 determines *which exact phrase in a note should become a link, and to which
-target*. It is formulated as staged, closed-world mention detection followed
-by entity linking with an explicit no-link option (the BLINK / Wikimedia
-add-a-link pattern), and it is neither relation extraction nor a joint model.
+target*. It is formulated as staged, closed-world mention detection followed by entity
+linking with an explicit no-link option (the BLINK / Wikimedia add-a-link
+pattern), not as relation extraction or a joint model.
 
-**The audit precedes training.** Existing links are weak supervision rather
-than gold labels, so the first component built is an annotation workflow,
-consisting of a 150-link stratified sample, a terminal labeling tool, Cohen's
-κ / Krippendorff's α agreement, and a go/no-go gate (κ ≥ 0.6 and ≥ 150 clean
-positives). Each judged link is assigned a supervision tier. The central rule
-is that links in Related-notes sections, headings and tables are correct
-*edges* but poor *anchor* examples:
+Existing links are weak supervision rather than gold labels, so the first
+component built, ahead of any training, is an annotation workflow. It consists of a 150-link stratified sample, a terminal labeling
+tool, Cohen's κ / Krippendorff's α agreement, and a go/no-go gate (κ ≥ 0.6 and
+≥ 150 clean positives). Each judged link is assigned a supervision tier. The
+central rule is that links in Related-notes sections, headings and tables are
+correct *edges* but poor *anchor* examples:
 
 ```python
 def derive_tier(
@@ -419,24 +417,23 @@ def derive_tier(
 [audit/tiers.py#L50-L71](https://github.com/elimelt/notes/blob/6ae85f5a2b35d18beb83eaf7882f0e89e724b315/linkdiscovery/src/linkdiscovery/inline/audit/tiers.py#L50-L71)
 
 **Architecture A: frozen encoder, three small heads.** The encoder is not
-fine-tuned; only three small heads are trained, which takes minutes on MPS.
+fine-tuned. Only three small heads are trained, which takes minutes on MPS.
 They are a naturalness MLP over Lee/SpanBERT-style span representations
 (`[start | end | mean-interior | width | hand features]`), target retrieval as
 a full-catalog softmax (with about 258 targets the entire catalog fits in
 every step, so no in-batch-negative approximation is needed), and a reranker
-head. Unlinked spans are treated as positive-unlabeled data, because an
-unlinked "MapReduce" is usually a correct link that was never written and
-should not be used as a negative. The treatment uses class-prior weighting and
+head. Unlinked spans are treated as positive-unlabeled data. An unlinked "MapReduce"
+is usually a correct link that was never written, and it should not be used as
+a negative. The treatment uses class-prior weighting and
 negatives confirmed by a cross-encoder (the RocketQA hazard). Candidate
 anchors come from a self-corpus anchor dictionary with Milne–Witten
-keyphraseness (link-probability floor 6.5%), and hard rules are applied
-outside the learned scores: candidate spans may not overlap existing links,
-code, math or frontmatter.
+keyphraseness (link-probability floor 6.5%). Hard rules are applied outside
+the learned scores, and candidate spans may not overlap existing links, code,
+math or frontmatter.
 
-**The three scores remain separate until selection.** A single collapsed score
-cannot represent a correct target with an unnatural anchor, so naturalness,
-target correctness and placement validity are combined only at global
-selection. They are combined by a geometric mean, under which any near-zero
+A single collapsed score cannot represent a correct target with an unnatural
+anchor, so naturalness, target correctness and placement validity stay
+separate until global selection, where they are combined by a geometric mean. Under a geometric mean, any near-zero
 head score drives the combined score toward zero:
 
 ```python
@@ -476,13 +473,12 @@ uv run linkdiscovery inline propose --config configs/notes.yaml \
 ```
 
 On this corpus the span generator covers 93% of audited prose anchors (spec
-gate: ≥ 85%). The deterministic baseline engine, which is the fallback under
-the kill criterion if the learned heads cannot reach precision@1 ≥ 0.70,
-already proposes 485 anchored links (for example, "load balancing" in the HTTP
-note → the load-balancing note). Training of the learned heads depends on the
+gate: ≥ 85%). The deterministic baseline engine already proposes 485 anchored
+links (for example, "load balancing" in the HTTP note → the load-balancing
+note). It is the fallback under the kill criterion if the learned heads cannot
+reach precision@1 ≥ 0.70. Training of the learned heads depends on the
 outcome of the human audit. The v1 quality target is precision@1 ≈ 0.75–0.80
-at about 40% recall, matching the deployed Wikimedia add-a-link system. The
-subsystem does not edit notes; like v1, it emits proposals for review.
+at about 40% recall, matching the deployed Wikimedia add-a-link system. The subsystem does not edit notes. Like v1, it emits proposals for review.
 
 ## Edge cases or limits
 
@@ -494,10 +490,10 @@ subsystem does not edit notes; like v1, it emits proposals for review.
 - Notebook-generated notes should receive links in their sources; edits to the
   generated Markdown are lost on regeneration.
 - `exclude` remains the safe default for existing direct links. `reward` is
-  useful for learning from positive linking behavior, while `penalize` is
-  useful when the token-based phase should prefer novel suggestions. Either
-  opt-in mode can surface already-linked pairs and therefore cannot replace
-  the missing-link review queue.
+  useful for learning from positive linking behavior. `penalize` is useful
+  when the token-based phase should prefer novel suggestions. Either opt-in
+  mode can surface already-linked pairs, and neither can replace the
+  missing-link review queue.
 
 ## Sources
 

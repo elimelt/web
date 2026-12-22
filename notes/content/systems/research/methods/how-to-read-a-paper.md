@@ -10,25 +10,23 @@ tags:
   - paper
   - review
 date: 2025-01-06
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Keshav's three-pass method for reading research papers, covering what each pass reads, how long it takes and what it should leave the reader able to do, plus his procedure for a literature survey.
+description: "Keshav's method of reading a research paper in up to three passes, each deeper than the last and each ending in a decision about the next, and his procedure for a literature survey."
 sources:
   - title: How to Read a Paper (Keshav, ACM SIGCOMM CCR 37(3), 2007)
     url: https://web.stanford.edu/class/cs114/reading-keshav.pdf
     type: paper
 ---
 
-[Keshav's "How to Read a Paper"](https://web.stanford.edu/class/cs114/reading-keshav.pdf) (ACM SIGCOMM Computer Communication Review, July 2007) describes a three-pass method for reading research papers. Each pass reads the paper in more depth than the previous one and ends with a decision about whether the next pass is worth its cost.
+Keshav estimates that a typical researcher spends hundreds of hours a year reading papers, to review them, to keep current in a field, and to survey a new one. He calls efficient reading "a critical but rarely taught skill".
 
-A reader gets a paper's outline in minutes and spends hours only on the papers that need them. I use it as the method behind my paper reviews.
+[His "How to Read a Paper"](https://web.stanford.edu/class/cs114/reading-keshav.pdf) (ACM SIGCOMM Computer Communication Review, July 2007) proposes reading a paper in up to three passes. Each pass reads the paper in more depth than the previous one and ends with a decision about whether the next pass is worth its cost. A reader gets a paper's outline in minutes and spends hours only on the papers that need them.
 
-## Problem
-
-Keshav estimates that a typical researcher spends hundreds of hours a year reading papers: to review them, to keep current in a field, and to survey a new one. He calls efficient reading "a critical but rarely taught skill".
+I use it as the method behind my paper reviews.
 
 ## The three-pass approach
 
@@ -45,14 +43,14 @@ flowchart TD
 
 ### First pass
 
-The first pass gives a general idea of the paper. It takes 5 to 10 minutes and has four steps:
+The first pass gives a general idea of the paper and takes 5 to 10 minutes.
 
 1. Read the title, abstract and introduction carefully.
 2. Read the section and sub-section headings, and nothing else of the body.
 3. Read the conclusions.
 4. Glance over the references and note which ones have already been read.
 
-Afterwards the reader should be able to answer the five Cs:
+Afterwards the reader should be able to answer the five Cs.
 
 - *Category*: What type of paper is this? A measurement paper, an analysis of an existing system, a description of a research prototype?
 - *Context*: Which other papers is it related to? What theoretical bases were used to analyze the problem?
@@ -62,15 +60,17 @@ Afterwards the reader should be able to answer the five Cs:
 
 The reader stops here if the paper is not of interest, the background is lacking, or the assumptions look invalid. One pass is also adequate for a paper outside the reader's research area that may become relevant later.
 
-Most reviewers and readers make only one pass, which gives writers a corollary. A reviewer who cannot get the gist from that pass will likely reject the paper, so its section titles should be coherent and its abstract concise and complete.
+Since most reviewers and readers make only one pass, Keshav draws a corollary for writers. A reviewer who cannot get the gist from that pass will likely reject the paper, so its section titles should be coherent and its abstract concise and complete.
 
 ### Second pass
 
-The second pass grasps the content of the paper but not its details. It takes up to an hour. The reader reads the whole paper with more care, skips details such as proofs, and writes down key points and comments in the margins. Figures deserve close attention: are the axes labeled, and do results carry error bars, so that the conclusions are statistically significant? Relevant unread references are marked for later.
+The second pass grasps the content of the paper but not its details, and takes up to an hour. The reader reads the whole paper with more care, skips details such as proofs, and writes down key points and comments in the margins.
+
+In figures, the reader checks whether the axes are labeled and whether results carry error bars, so that the conclusions are statistically significant. Relevant unread references are marked for later.
 
 Afterwards the reader should be able to summarize the main thrust of the paper, with supporting evidence, to someone else. This depth suits a paper that interests the reader but lies outside their speciality.
 
-A second pass can still leave the reader lost. The cause may be unfamiliar terminology and acronyms, a proof or experimental technique the reader does not know, a poorly written paper with unsubstantiated assertions and many forward references, or fatigue. The reader then has three options:
+A second pass can still leave the reader lost. The cause may be unfamiliar terminology and acronyms, or a proof or experimental technique the reader does not know. It may be a poorly written paper with unsubstantiated assertions and many forward references, or fatigue. The reader can then do one of the following.
 
 - Set the paper aside, on the bet that its material will not be needed
 - Return to it after reading background material
@@ -78,13 +78,15 @@ A second pass can still leave the reader lost. The cause may be unfamiliar termi
 
 ### Third pass
 
-The third pass aims at full understanding, the depth a reviewer needs, and takes about four or five hours for a beginner and about an hour for an experienced reader. The reader *virtually re-implements* the paper: making the same assumptions as the authors, they re-create the work and compare the re-creation with the paper. The differences expose the paper's innovations along with its hidden failings and assumptions. Along the way the reader challenges every assumption in every statement, notes presentation techniques worth reusing, and writes down ideas for future work.
+The third pass aims at full understanding, the depth a reviewer needs. It takes about four or five hours for a beginner and about an hour for an experienced reader.
 
-Afterwards the reader should be able to reconstruct the structure of the paper from memory and identify its strong and weak points, in particular implicit assumptions, missing citations to relevant work, and potential problems with the experimental or analytical techniques.
+The reader *virtually re-implements* the paper. Making the same assumptions as the authors, they re-create the work and compare the re-creation with the paper. The differences expose the paper's innovations along with its hidden failings and assumptions. Along the way the reader challenges every assumption in every statement, notes presentation techniques worth reusing, and writes down ideas for future work.
+
+Afterwards the reader should be able to reconstruct the structure of the paper from memory and identify its strong and weak points. Keshav singles out implicit assumptions, missing citations to relevant work, and potential problems with the experimental or analytical techniques.
 
 ## Literature surveys
 
-A survey of a new field can mean reading tens of papers, and Keshav applies the passes to it in three steps.
+A survey of a new field can mean reading tens of papers. Keshav applies the passes to it step by step.
 
 1. Use an academic search engine with well-chosen keywords to find three to five recent papers in the area. Do one pass on each and read their related work sections. A recent survey paper, if one turns up, may be all that is needed.
 2. Otherwise, look for citations and author names shared across those bibliographies. These identify the key papers and researchers. Download the key papers and set them aside, then check where the key researchers have published recently to identify the top conferences.
@@ -92,7 +94,9 @@ A survey of a new field can mean reading tens of papers, and Keshav applies the 
 
 ## Applying it to paper reviews
 
-The [[systems/research/methods/paper-review-template|Paper Review Template]] lines up with the passes. A first pass fills in *What is the Problem?* and decides whether the paper merits a review. *Summary*, *Key Insights* and *Summary of Key Results* come from a second pass. *Limitations/Weaknesses* and *Open Questions* draw on what the third pass looks for: implicit assumptions, missing related work and weak methodology.
+The [[systems/research/methods/paper-review-template|Paper Review Template]] lines up with the passes. A first pass fills in *What is the Problem?* and decides whether the paper merits a review. *Summary*, *Key Insights* and *Summary of Key Results* come from a second pass.
+
+*Limitations/Weaknesses* and *Open Questions* draw on what the third pass looks for, such as implicit assumptions, missing related work and weak methodology.
 
 ## Sources
 

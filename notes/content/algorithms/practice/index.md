@@ -9,12 +9,15 @@ tags:
   - problem solving
   - patterns
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the problem-solving notes: reusable patterns such as BFS and sliding windows."
+description: Index of the reusable problem-solving patterns, breadth-first search and the sliding window.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A problem-solving pattern is an algorithm template together with the features of a problem statement that indicate it applies. Each pattern note gives the invariant behind the template, the template as code, and the shapes of problem that reduce to it. The patterns reuse algorithms whose correctness is proved elsewhere: the BFS pattern rests on the level structure proved in [[algorithms/graphs/BFS|breadth-first search]], and the sliding window maintains a summary of a contiguous range under two moving endpoints.
+A problem-solving pattern pairs an algorithm template with the features of a problem statement that indicate it applies. The BFS pattern relies on the level structure proved in [[algorithms/graphs/BFS|breadth-first search]]. The sliding window maintains a summary of a contiguous range under two moving endpoints. Each pattern is written up with the invariant behind its template, the template as code, and the shapes of problem that reduce to it.
 
 Two worked problem sets in the same folder are archived and not published.
 

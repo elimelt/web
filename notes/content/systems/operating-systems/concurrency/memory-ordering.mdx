@@ -11,11 +11,12 @@ tags:
   - c11
   - concurrency
 date: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
+  - claude-opus-5-5
 status: draft
-description: "Sequential consistency, the x86-TSO store-buffer model, and the SB, MP, LB, IRIW and 2+2W litmus tests under SC, x86-TSO, ARMv8 and POWER; C11/C++11 memory orders and how GCC 13 compiles them on x86; compiler reordering; and the tests, fence costs and Peterson's algorithm measured on a 4-vCPU x86 VM."
+description: "Sequential consistency and the x86-TSO store-buffer model, five litmus tests compared across x86, ARMv8 and POWER, the C11 memory orders with the x86 code GCC 13 emits for them, and compiler reordering. The litmus tests, fence costs and Peterson's algorithm are measured on a 4-vCPU x86 VM."
 sources:
   - title: "Lamport (1979), How to Make a Multiprocessor Computer That Correctly Executes Multiprocess Programs, IEEE Trans. Computers C-28(9)"
     url: https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/
@@ -51,21 +52,23 @@ sources:
     type: experiment
 ---
 
-A **memory consistency model** (memory model) is the part of a machine's or a language's specification that defines, for a multithreaded program, which value each load may return. It is usually stated as a set of allowed executions: an execution is allowed if some ordering of its memory operations, constrained by the model's rules, makes every load return the value of the store it reads.
+Two threads start with `x` and `y` both 0; thread 0 stores 1 to `x` and then loads `y`, and thread 1 stores 1 to `y` and then loads `x`. In any interleaving of the four instructions at least one load returns 1, yet on a 4-vCPU x86 virtual machine both loads returned 0 in 1,407,266 of 50 million runs (2.8%).
 
-The memory model matters whenever two threads communicate through shared variables without a lock. Each thread's own accesses appear to it in program order, but other threads may observe them in a different order, and the permitted orders differ between processor families and between languages. The [[hardware/computer-architecture/multiprocessors-cache-coherence|coherence and consistency note]] separates the two properties and works through RISC-V's RVWMO on paper. The account here covers what a program actually observes on x86 and through C and C++ atomics, with litmus tests run on real hardware.
+No interleaving explains that result. Which values a load may return is defined instead by a **memory consistency model** (memory model), part of a machine's or a language's specification. A model can be stated as a set of allowed executions: an execution is allowed if some ordering of its memory operations, constrained by the model's rules, makes every load return the value of the store it reads.
+
+A thread sees its own accesses in program order, but other threads may observe them in a different order, and the permitted orders differ between processor families and between languages. The model matters whenever two threads communicate through shared variables without a lock. [[hardware/computer-architecture/multiprocessors-cache-coherence|Multiprocessors, cache coherence, and memory consistency]] separates coherence from consistency and works through RISC-V's RVWMO on paper. On x86 and through C and C++ atomics, what a program observes can be tested directly with litmus tests run on real hardware.
 
 ## Sequential consistency
 
-[Lamport (1979)](https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/) defined a multiprocessor as **sequentially consistent** (SC) if "the result of any execution is the same as if the operations of all the processors were executed in some sequential order, and the operations of each individual processor appear in this sequence in the order specified by its program." An SC execution is therefore an interleaving of the threads' instructions, each acting on one shared memory. Lamport's paper also gave sufficient hardware conditions: each processor issues its memory requests in program order, and each memory module serves requests from a single FIFO queue.
+[Lamport (1979)](https://www.microsoft.com/en-us/research/publication/make-multiprocessor-computer-correctly-executes-multiprocess-programs/) defined a multiprocessor as **sequentially consistent** (SC) if "the result of any execution is the same as if the operations of all the processors were executed in some sequential order, and the operations of each individual processor appear in this sequence in the order specified by its program." An SC execution is an interleaving of the threads' instructions, each acting on one shared memory. Lamport's paper also gave sufficient hardware conditions: each processor issues its memory requests in program order, and each memory module serves requests from a single FIFO queue.
 
-x86, ARM, POWER and RISC-V all allow executions that SC forbids. A store that misses in the cache must first obtain ownership of its line, which took 69 to 126 ns between cores of the machine measured below, and SC would make every later load wait for it. These processors instead let later loads proceed and expose the reordering through the memory model.
+x86, ARM, POWER and RISC-V all allow executions that SC forbids. A store that misses in the cache must first obtain ownership of its line. On the machine measured here that took 69 to 126 ns between cores, and under SC every later load would wait for it. These processors let later loads proceed instead, and their memory models expose the reordering.
 
-A **litmus test** is the standard way to state what a model allows: a few threads of two or three instructions each, an initial state (all locations 0 below), and a condition on the final registers or memory. The question is whether any allowed execution satisfies the condition. For an axiomatic model it is answered by enumeration, as [Alglave, Maranget and Tautschnig's herd tool](https://arxiv.org/abs/1308.6810) does; on hardware, by running the test millions of times and counting outcomes.
+A **litmus test** poses one question about a model. It has a few threads of two or three instructions each, an initial state (all locations 0 in every test here), and a condition on the final registers or memory. The question is whether any allowed execution satisfies the condition. For an axiomatic model, enumeration answers it, as [Alglave, Maranget and Tautschnig's herd tool](https://arxiv.org/abs/1308.6810) does. On hardware, the test is run millions of times and the outcomes are counted.
 
 ## x86-TSO
 
-The Intel and AMD manuals describe x86 ordering informally, through principles and examples. Owens, Sarkar and Sewell showed that the 2007 Intel white paper and early revisions of the Intel SDM were ambiguous and, on one test, unsound with respect to hardware, and proposed [x86-TSO](https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf) (TPHOLs 2009; [CACM 2010](https://www.cl.cam.ac.uk/~mom22/cacm10.pdf)) as a precise model consistent with both the vendors' later intent and observed behavior. x86-TSO is stated as an abstract machine:
+The Intel and AMD manuals describe x86 ordering informally, through principles and examples. Owens, Sarkar and Sewell showed that the 2007 Intel white paper and early revisions of the Intel SDM were ambiguous, and on one test unsound with respect to hardware. They proposed [x86-TSO](https://www.cl.cam.ac.uk/~pes20/weakmemory/x86tso-paper.tphols.pdf) (TPHOLs 2009; [CACM 2010](https://www.cl.cam.ac.uk/~mom22/cacm10.pdf)) as a precise model consistent with the vendors' later intent and with observed behavior. It is stated as an abstract machine:
 
 - Each hardware thread has a FIFO **store buffer**. A store enters its thread's buffer, not memory.
 - A load returns the value of the newest store to the same address in its own thread's buffer if there is one (store forwarding), and otherwise the value in memory.
@@ -73,17 +76,17 @@ The Intel and AMD manuals describe x86 ordering informally, through principles a
 - `mfence` waits until its thread's buffer is empty.
 - A `lock`-prefixed instruction (and `xchg` with a memory operand, which is implicitly locked) takes a global lock, executes, drains its thread's buffer (its own write included) and releases the lock. While one thread holds the lock no other thread may read memory.
 
-The only reordering this machine can produce is a load overtaking an earlier store to a different address; Herding Cats states it as TSO's preserved program order being "po \ WR". Loads are not reordered with loads, stores are not reordered with stores, and since there is one memory, all threads that observe two stores observe them in the same order.
+The only reordering this machine can produce is a load overtaking an earlier store to a different address. Herding Cats states it as TSO's preserved program order being "po \ WR". Loads are not reordered with loads, and stores are not reordered with stores. Because there is one memory, all threads that observe two stores observe them in the same order.
 
-The figure runs that machine. Each thread's **step** button executes its next instruction, and each buffered store is a button that drains it. Every row of the table is a final outcome; the model columns come from an exhaustive search of the SC, x86-TSO and PSO machines, and clicking an outcome loads one execution that reaches it. With SB on x86-TSO, the four actions *T0 runs x = 1*, *T1 runs y = 1*, *T0 runs r0 = y*, *T1 runs r1 = x*, taken before any drain, end with both registers 0: each load read memory while the other thread's store sat in a buffer.
+The figure runs that machine: each thread's **step** button executes its next instruction, and each buffered store is a button that drains it. Its table lists every final outcome, with model columns from an exhaustive search of the SC, x86-TSO and PSO machines, and clicking an outcome loads one execution that reaches it. For SB on x86-TSO, take four actions before any drain: *T0 runs x = 1*, *T1 runs y = 1*, *T0 runs r0 = y*, *T1 runs r1 = x*. Both registers end at 0, because each load read memory while the other thread's store sat in a buffer.
 
 <TsoExplorer test="sb" model="tso" />
 
-PSO (SPARC partial store order) is included for contrast. Its buffers drain in FIFO order only per address, so stores to different locations can reach memory out of order, which breaks MP and 2+2W.
+PSO (SPARC partial store order) is there for contrast. Its buffers drain in FIFO order only per address, so stores to different locations can reach memory out of order. That permits the non-SC outcomes of MP and 2+2W.
 
 ## Five tests under four models
 
-The five tests below are the standard minimal shapes from the [ARM/POWER tutorial](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf) and Herding Cats. Each outcome in the third column is one that SC forbids.
+The tests are the minimal shapes used in the [ARM/POWER tutorial](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf) and Herding Cats. Each outcome in the third column is one that SC forbids.
 
 | Test | Threads (x = y = 0 initially) | SC forbids |
 |---|---|---|
@@ -103,13 +106,17 @@ Whether each architecture allows that outcome:
 | IRIW | no | allowed | allowed |
 | 2+2W | no | allowed | allowed |
 
-The x86-TSO column is what the machine above produces, and it matches the SDM's examples as x86-TSO formalizes them: FIFO buffers and in-order loads forbid MP and LB, and the single memory forbids IRIW and 2+2W. The 2007 Intel white paper allowed IRIW; revisions 29 to 34 of the Intel SDM forbid it (Example 8-7, as cited in the CACM paper).
+The x86-TSO column is what the machine in the figure produces, and it matches the SDM's examples as x86-TSO formalizes them. FIFO buffers and in-order loads forbid MP and LB. The single memory forbids IRIW and 2+2W. The 2007 Intel white paper allowed IRIW, and revisions 29 to 34 of the Intel SDM forbid it (Example 8-7, as cited in the CACM paper).
 
-The ARM and POWER columns are for the tests as written, with no barriers or dependencies, where neither architecture orders two accesses to different addresses. The tutorial ran each test on POWER G5, POWER6 and POWER7 machines and on ARMv7 chips, and observed every allowed outcome except LB on POWER, which the architecture permits and none of the three machines exhibited (0 in 7.4, 43 and 258 billion trials, against 1.5 million in 3.9 billion on an ARM Tegra2). ARMv8 keeps these relaxations. ARM revised it in 2017 to be **multicopy atomic** (a store becomes visible to all other threads at once), which [Pulte et al. (POPL 2018)](https://www.cl.cam.ac.uk/~pes20/armv8-mca/) formalize: "This makes tests such as IRIW+addrs and WRC+addrs forbidden." POWER is not multicopy atomic, so IRIW with address dependencies on the readers remains allowed there and was observed on POWER6 and POWER7. Barriers restore order selectively. SB needs a full barrier on each side (`dmb` on ARM, `sync` on POWER); with POWER's lighter `lwsync` the tutorial still observed SB on all three machines. On POWER, MP needs only `lwsync` on the writer and an address dependency on the reader ([Herding Cats](https://arxiv.org/abs/1308.6810), Fig. 8).
+The ARM and POWER columns are for the tests as written, with no barriers or dependencies. Without them, neither architecture orders two accesses to different addresses. The tutorial ran each test on POWER G5, POWER6 and POWER7 machines and on ARMv7 chips. It observed every allowed outcome except LB on POWER, which the architecture permits and none of the three machines exhibited (0 in 7.4, 43 and 258 billion trials, against 1.5 million in 3.9 billion on an ARM Tegra2).
 
-## Measured on an x86 VM
+ARMv8 keeps these relaxations. In 2017 ARM revised it to be **multicopy atomic**, so that a store becomes visible to all other threads at once. [Pulte et al. (POPL 2018)](https://www.cl.cam.ac.uk/~pes20/armv8-mca/) formalize the revision: "This makes tests such as IRIW+addrs and WRC+addrs forbidden." POWER is not multicopy atomic. IRIW with address dependencies on the readers remains allowed there, and it was observed on POWER6 and POWER7.
 
-[`litmus.c`](memory-ordering-experiments/litmus.c) runs each test in batches of 1,000 independent instances, each on its own pair of 64-byte lines. Before every instance the threads meet at a spin barrier, then execute the test's instructions, written in inline assembly so the compiler emits exactly one `mov` per access. Each test ran 5 times with 10 million instances per run, the two-thread tests on vCPUs 2 and 3 and IRIW on all four; the method is in the collapsed section at the end.
+Barriers restore order selectively. SB needs a full barrier on each side (`dmb` on ARM, `sync` on POWER). With POWER's lighter `lwsync`, the tutorial still observed SB on all three machines. On POWER, MP needs only `lwsync` on the writer and an address dependency on the reader ([Herding Cats](https://arxiv.org/abs/1308.6810), Fig. 8).
+
+## Litmus tests on an x86 VM
+
+[`litmus.c`](memory-ordering-experiments/litmus.c) runs each test in batches of 1,000 independent instances, each on its own pair of 64-byte lines. Before every instance the threads meet at a spin barrier. They then execute the test's instructions, written in inline assembly so that the compiler emits exactly one `mov` per access. Each test ran 5 times with 10 million instances per run, the two-thread tests on vCPUs 2 and 3 and IRIW on all four.
 
 | Test | Model | Observed in 5 × 10M | Range per run |
 |---|---|---|---|
@@ -124,9 +131,13 @@ The ARM and POWER columns are for the tests as written, with no barriers or depe
 | IRIW | forbidden | 0 | 0 |
 | 2+2W | forbidden | 0 | 0 |
 
-Every outcome the machine produced is one that x86-TSO allows, and SB's non-SC outcome appeared in every run. A count of zero is evidence only if the test exercised the interleavings near the forbidden one. In IRIW all 15 allowed outcomes occurred, the rarest (r0=1, r1=0, r2=0, r3=0) 124,835 times, and in MP the reader saw the data store but not yet the flag store (r0=0, r1=1) 1,535,442 times. The rate of SB's non-SC outcome varied ninefold between runs, because it depends on how closely the two threads leave the barrier, which the host's scheduling of the vCPUs also affects.
+Every outcome the machine produced is one that x86-TSO allows, and SB's non-SC outcome appeared in every run.
 
-The fenced variants shift the distribution as the model predicts. With `xchg` stores, both loads returned 1 in 27.7% of instances and with `mfence` in 7.5%, against 1.5% for plain SB: each load waits until its own store has reached memory, so it is more likely to find the other thread's store there too. The C11 rows are the GCC output shown below, a plain `mov` for every access except the `seq_cst` store, which is why release/acquire and relaxed behave as plain SB does.
+A count of zero is evidence only if the test exercised the interleavings near the forbidden one. In IRIW all 15 allowed outcomes occurred, the rarest (r0=1, r1=0, r2=0, r3=0) 124,835 times. In MP the reader saw the data store but not yet the flag store (r0=0, r1=1) 1,535,442 times.
+
+The rate of SB's non-SC outcome varied ninefold between runs. It depends on how closely the two threads leave the barrier, and the host's scheduling of the vCPUs affects that as well.
+
+With a fence, both loads returned 1 more often: in 27.7% of instances with `xchg` stores and in 7.5% with `mfence`, compared with 1.5% for plain SB. Each load waits until its own store has reached memory, and is then more likely to find the other thread's store there too. The C11 rows run the code GCC emits ([[#What GCC emits on x86]]), a plain `mov` for every access except the `seq_cst` store. Release/acquire and relaxed therefore behave as plain SB does.
 
 ## C and C++ atomics
 
@@ -137,13 +148,13 @@ C11 and C++11 define a memory model at the language level, so that one program h
 - `memory_order_seq_cst`, the default: release and acquire, and in addition "a single total order S on all memory_order::seq_cst operations, including fences."
 - `memory_order_consume` was meant to order only accesses that depend on the loaded value. Compilers implement it as acquire, and [P3475R2](https://open-std.org/JTC1/SC22/WG21/docs/papers/2025/p3475r2.pdf), adopted for C++26, deprecates it and defines it to mean acquire, because "Implementations have found it infeasible to provide performance better than that of memory_order::acquire."
 
-An evaluation **happens before** another if it is sequenced before it in one thread, synchronizes with it, or is related to it by a chain of those ([intro.races](https://eel.is/c++draft/intro.races)). Two conflicting accesses to the same location, at least one a write and at least one not atomic, that are not ordered by happens-before form a **data race**, and "any such data race results in undefined behavior." The converse guarantee is stated in a note to the same section: a program whose only synchronization is mutexes and `seq_cst` atomics, and which has no data races, behaves sequentially consistently.
+An evaluation **happens before** another if it is sequenced before it in one thread, synchronizes with it, or is related to it by a chain of those ([intro.races](https://eel.is/c++draft/intro.races)). Two conflicting accesses to the same location form a **data race** when at least one is a write, at least one is not atomic, and happens-before does not order them. The standard states that "any such data race results in undefined behavior." A note in the same section gives the converse guarantee. A program whose only synchronization is mutexes and `seq_cst` atomics, and which has no data races, behaves sequentially consistently.
 
-When an acquire load reads a release store, everything the writer did before the store happens before everything the reader does after the load, which is what MP needs. Release and acquire do not forbid SB: neither load reads the other thread's store, so no synchronizes-with edge exists, and r0 = r1 = 0 violates no rule. Making the stores and the loads `seq_cst`, or putting a `seq_cst` fence between each store and load, rules it out.
+When an acquire load reads a release store, everything the writer did before the store happens before everything the reader does after the load. MP needs exactly that ordering, and release and acquire supply it. They do not forbid SB, because neither load reads the other thread's store: no synchronizes-with edge exists, and r0 = r1 = 0 violates no rule. Making the stores and the loads `seq_cst` rules the outcome out, and so does a `seq_cst` fence between each store and load.
 
 ### What GCC emits on x86
 
-x86-TSO already provides acquire and release for plain loads and stores, so on x86 only a `seq_cst` store, a `seq_cst` fence and read-modify-writes need special instructions. `gcc -O2 -S` (GCC 13.3, default `-mtune=generic`) on [`mapping.c`](memory-ordering-experiments/mapping.c):
+Under x86-TSO, plain loads and stores already have acquire and release semantics. Only a `seq_cst` store, a `seq_cst` fence and read-modify-writes need special instructions. This is the output of `gcc -O2 -S` (GCC 13.3, default `-mtune=generic`) on [`mapping.c`](memory-ordering-experiments/mapping.c):
 
 ```text
 store_seq_cst:   xchgl x(%rip), %edi          load_seq_cst:   movl y(%rip), %eax
@@ -153,9 +164,11 @@ fence_seq_cst:   lock orq $0, (%rsp)          fence_acq_rel:  (no instruction)
 fetch_add_relaxed: lock xaddl %eax, x(%rip)
 ```
 
-Placing the full barrier on the store side lets every `seq_cst` load compile to a plain `mov`; the mapping needs only some barrier between each `seq_cst` store and a later `seq_cst` load. The choice between `xchg` and `mov` plus `mfence` for the store is a tuning decision. In GCC's [`sync.md`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/gcc/config/i386/sync.md) a `seq_cst` store becomes `xchg` when the target tuning sets `X86_TUNE_AVOID_MFENCE`, which [`x86-tune.def`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/gcc/config/i386/x86-tune.def) enables for generic, all Core and Zen tunings, among others; with `-mtune=intel` or `-mtune=k8` the same source compiles to `movl %edi, x(%rip); mfence`, and the fence to `mfence`. Clang 18 emits `xchg` for the store and `mfence` for the fence. The Linux kernel uses `lock addl $0,-4(%rsp)` for `smp_mb()` and `xchg` for `smp_store_mb()` ([`barrier.h`](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/barrier.h)).
+The mapping needs some barrier between each `seq_cst` store and a later `seq_cst` load. Placing it on the store side lets every `seq_cst` load compile to a plain `mov`.
 
-[`fence_cost.c`](memory-ordering-experiments/fence_cost.c) times a single-threaded loop whose body is one SB thread: a store of one of four forms, then a load of another location. Median and range of 5 runs of 50 million iterations on vCPU 2, in nanoseconds per iteration:
+Whether the store uses `xchg` or `mov` plus `mfence` is a tuning decision. In GCC's [`sync.md`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/gcc/config/i386/sync.md), a `seq_cst` store becomes `xchg` when the target tuning sets `X86_TUNE_AVOID_MFENCE`. [`x86-tune.def`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/gcc/config/i386/x86-tune.def) enables that flag for generic, all Core and Zen tunings, among others. With `-mtune=intel` or `-mtune=k8`, the same source compiles the store to `movl %edi, x(%rip); mfence` and the fence to `mfence`. Clang 18 emits `xchg` for the store and `mfence` for the fence. The Linux kernel uses `lock addl $0,-4(%rsp)` for `smp_mb()` and `xchg` for `smp_store_mb()` ([`barrier.h`](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/barrier.h)).
+
+[`fence_cost.c`](memory-ordering-experiments/fence_cost.c) times a single-threaded loop whose body is one SB thread: a store of one of four forms, then a load of another location. The table gives the median and range of 5 runs of 50 million iterations on vCPU 2, in nanoseconds per iteration.
 
 | Store form | Store, then load | 4 more buffered stores first |
 |---|---|---|
@@ -164,11 +177,13 @@ Placing the full barrier on the store side lets every `seq_cst` load compile to 
 | `mov` + `lock orq $0,(%rsp)` | 6.27 [6.22, 6.43] | 6.30 [6.20, 6.45] |
 | `mov` + `mfence` (`seq_cst`, `-mtune=intel`) | 11.70 [11.51, 12.94] | 13.16 [12.73, 13.60] |
 
-On this core `mov` plus `mfence` costs 2.7 times as much as `xchg`, and the locked `or` that GCC emits for a `seq_cst` fence 1.4 times as much, which is consistent with GCC's generic tuning. A plain store adds well under a nanosecond because the core continues while the store waits in the buffer. Every store in this loop hits a line already in the core's L1 in modified state. When the stored line is owned by another core, a fence waits for the ownership transfer as well, which took 69 to 126 ns between pairs of these vCPUs.
+On this core `xchg` is the cheapest of the three ordered forms, which fits GCC's choice of it under generic tuning. Adding `mfence` to a `mov` costs 2.7 times as much, and the locked `or` that GCC emits for a `seq_cst` fence costs 1.4 times as much. A plain store adds well under a nanosecond, because the core continues while the store waits in the buffer.
+
+Every store in this loop hits a line already in the core's L1 in modified state. When another core owns the stored line, a fence also waits for the ownership transfer, which took 69 to 126 ns between pairs of these vCPUs.
 
 ## Compiler reordering
 
-The hardware model applies to the instructions the compiler emits, and the compiler reorders independently of it. Under the language model a compiler may assume that a non-atomic variable is not changed by another thread between two accesses in one thread, since any such change would be a data race. GCC 13 at `-O2` compiles these functions over plain `int` globals ([`compiler.c`](memory-ordering-experiments/compiler.c)) as follows:
+The hardware model applies to the instructions the compiler emits, and the compiler reorders independently of it. Under the language model, a compiler may assume that no other thread changes a non-atomic variable between two accesses in one thread, since any such change would be a data race. GCC 13 at `-O2` compiles these functions over plain `int` globals ([`compiler.c`](memory-ordering-experiments/compiler.c)) as follows:
 
 ```c
 int flag, data;
@@ -184,7 +199,9 @@ wait_plain:  movl flag(%rip), %eax       reorder:  addl  $1, %edi
      .L1:    ret
 ```
 
-`wait_plain` loads `flag` once and, if it was 0, loops forever without loading it again. In `reorder` the first store is removed as dead and the load of `flag` moves ahead of the remaining store, a store-load reordering that happens before the processor sees the code. An empty `asm volatile("" ::: "memory")` in the loop body forces GCC to reload `flag` on every iteration, because the clobber says the statement may read or write any memory; it emits no instruction and does not stop the processor's own reordering. A relaxed atomic load also produces a reload on every iteration (`movl aflag(%rip), %eax` in the loop) and, unlike the empty `asm`, is defined behavior.
+`wait_plain` loads `flag` once. If the value was 0, the function enters an infinite loop that never loads it again. In `reorder`, the first store is removed as dead, and the load of `flag` moves ahead of the remaining store. That store-load reordering happens before the processor sees the code.
+
+An empty `asm volatile("" ::: "memory")` in the loop body forces GCC to reload `flag` on every iteration, because the clobber declares that the statement may read or write any memory. It emits no instruction and does not stop the processor's own reordering. A relaxed atomic load also produces a reload on every iteration (`movl aflag(%rip), %eax` in the loop), and unlike the empty `asm` it is defined behavior.
 
 ## Peterson's algorithm on x86
 
@@ -198,7 +215,11 @@ while (flag[other] && turn == other) { }
 flag[me] = 0;
 ```
 
-Its proof assumes SC. On x86-TSO each thread's two stores can wait in its store buffer while its loads of `flag[other]` read 0 from memory, the SB pattern, and then both threads enter. [`litmus.c`](memory-ordering-experiments/litmus.c) runs it with the accesses in inline assembly, so the compiler cannot reorder them, and a critical section that increments a shared counter with a plain load and store. In five runs of 10 million critical sections per thread on vCPUs 2 and 3, the counter ended between 85 and 173 short of 20,000,000; each lost increment requires the two critical sections to have overlapped at least once. With an `mfence` after `turn = other`, all five runs ended at exactly 20,000,000. Writing `turn` with `xchg` closes the same window in the model; in C the stores and loads must be `seq_cst` atomics, for the reason given above for SB.
+Its proof assumes SC. On x86-TSO, each thread's two stores can wait in its store buffer while its loads of `flag[other]` read 0 from memory. That is the SB pattern, and both threads then enter.
+
+[`litmus.c`](memory-ordering-experiments/litmus.c) runs the algorithm with its accesses in inline assembly, so that the compiler cannot reorder them. The critical section increments a shared counter with a plain load and store. In five runs of 10 million critical sections per thread on vCPUs 2 and 3, the counter ended between 85 and 173 short of 20,000,000. Each lost increment requires the two critical sections to have overlapped at least once. With an `mfence` after `turn = other`, all five runs ended at exactly 20,000,000.
+
+Writing `turn` with `xchg` closes the same window in the model. In C, the stores and loads must be `seq_cst` atomics, for the reason given for SB in [[#C and C++ atomics]].
 
 > [!note]- How this was measured
 > - Machine: KVM guest, 4 vCPUs reported as an Intel Xeon at 2.30 GHz, family 6 model 173 (Granite Rapids), one thread per core and one NUMA node as reported to the guest ([`lscpu-e.txt`](memory-ordering-experiments/lscpu-e.txt)). Linux 6.18.44, GCC 13.3.0 and Clang 18.1.3 (Ubuntu 24.04).

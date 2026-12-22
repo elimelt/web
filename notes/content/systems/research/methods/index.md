@@ -6,14 +6,17 @@ tags:
   - research method
   - reading
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: Index of the notes on how to read papers and structure research, plus the template used for paper notes.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-Research method concerns how to read the literature efficiently and how to design experiments whose outcomes discriminate between explanations. Keshav's three-pass method decides, after each pass over a paper, whether the next and more expensive pass is worth reading. Platt's strong inference structures a study around several competing hypotheses and experiments whose possible outcomes each exclude some of them.
+Keshav's three-pass method decides, after each pass over a paper, whether the next and more expensive pass is worth reading. Platt's strong inference structures a study around several competing hypotheses and experiments whose possible outcomes each exclude some of them.
 
-The two method notes are paper summaries and are independent of each other. The paper review template is a working tool: it gives the headings that the paper notes in [[systems/research/index|systems research]] start from.
+Neither paper depends on the other. The paper review template gives the headings that the paper notes in [[systems/research/index|systems research]] start from.
 
 ## Reading papers
 

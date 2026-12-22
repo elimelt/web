@@ -1,0 +1,157 @@
+---
+title: "Systems Security, Part 2: Identity, Permissions and Capabilities"
+category: Systems
+tags:
+  - security
+  - linux
+  - access control
+  - capabilities
+  - setuid
+date: 2026-12-15
+updated: 2026-12-22
+status: evergreen
+description: "The user IDs, permission bits and set-user-ID programs that Linux uses for discretionary access, and the 41 capabilities into which it splits root's privilege. The rules execve applies to the five capability sets, the securebits and no_new_privs are checked against 26 cases recorded on Linux 6.18."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "capabilities(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/capabilities.7.html
+    type: documentation
+  - title: "credentials(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/credentials.7.html
+    type: documentation
+  - title: "Linux kernel source, security/commoncap.c (v6.18)"
+    url: https://github.com/torvalds/linux/blob/v6.18/security/commoncap.c
+    type: source
+  - title: "Linux kernel documentation, No New Privileges Flag"
+    url: https://docs.kernel.org/userspace-api/no_new_privs.html
+    type: documentation
+  - title: "Chen, Wagner and Dean (2002), Setuid Demystified, USENIX Security"
+    url: https://www.usenix.org/conference/11th-usenix-security-symposium/setuid-demystified
+    type: paper
+  - title: "Hardy (1988), The Confused Deputy (or why capabilities might have been invented), ACM SIGOPS Operating Systems Review"
+    url: https://dl.acm.org/doi/10.1145/54289.871709
+    type: paper
+  - title: "Kerrisk (2012), CAP_SYS_ADMIN: the new root, LWN.net"
+    url: https://lwn.net/Articles/486306/
+    type: article
+  - title: "Lutomirski (2015), capabilities: ambient capabilities, Linux commit 58319057b784"
+    url: https://github.com/torvalds/linux/commit/58319057b7847667f0c9585b9de0e8932b0fdb08
+    type: source
+  - title: "Qualys (2021), PwnKit: Local Privilege Escalation Vulnerability Discovered in polkit's pkexec (CVE-2021-4034)"
+    url: https://blog.qualys.com/vulnerabilities-threat-research/2022/01/25/pwnkit-local-privilege-escalation-vulnerability-discovered-in-polkits-pkexec-cve-2021-4034
+    type: article
+---
+
+Every Linux process carries four user IDs: real, effective, saved set-user-ID and filesystem. It also carries the corresponding group IDs, a list of supplementary groups, five 64-bit capability sets, the securebits, and a reference to the user namespace that gives all of these their meaning. Together these are the process's credentials, the identities and privileges the kernel consults when the process requests an operation.
+
+Of the four user IDs, the real one records who started the process, and signals and resource limits are charged against it. The effective user ID is what permission checks use. The saved set-user-ID holds the previous effective ID after a set-user-ID program changes it, so that a program can drop privilege temporarily and take it back. The filesystem user ID follows the effective ID unless set separately. It exists so that an NFS server could act with a client's file identity without also becoming signalable by that client.
+
+The rules for moving between these IDs through `setuid`, `seteuid`, `setreuid` and `setresuid` differed between Unix systems and changed over time. Chen, Wagner and Dean modeled them as finite-state automata in 2002. They found the documentation of several systems inaccurate, and a bug in the Linux implementation.
+
+## Permission bits and ACLs
+
+Discretionary access control (DAC) compares the credentials with the owner, group and permission bits stored in an object's inode. It is discretionary because the owner of an object may change its permissions without involving any administrator.
+
+Each inode stores an owner, a group and twelve mode bits: read, write and execute for the owner, the group and everyone else, plus set-user-ID, set-group-ID and the sticky bit. `generic_permission` in `fs/namei.c` selects exactly one of the three classes. It takes the owner class if the effective (filesystem) user ID matches the owner, otherwise the group class if any of the process's groups matches, and otherwise the other class. Only that class's bits are consulted, so an owner with mode `0077` cannot read their own file although everyone else can.
+
+For directories the bits mean listing (read), creating and removing entries (write) and resolving names (execute, also called search).
+
+POSIX access control lists are stored in the `system.posix_acl_access` extended attribute. They add entries for further named users and groups, and a mask entry that caps the rights of every entry except the owner and others. When a file has an ACL, `generic_permission` consults it in place of the group bits.
+
+The sticky bit on a directory such as `/tmp` restricts deletion and renaming to the owner of the entry. Users then cannot replace one another's files in a shared directory. They can still create a file at a name another program is about to use, and that race is the subject of the protected-symlink and protected-regular sysctls (`fs.protected_symlinks`, `fs.protected_regular`).
+
+## Set-user-ID programs and the confused deputy
+
+DAC alone cannot express "users may change their own password but no one else's", because the password database is a single file. The Unix answer is a set-user-ID bit on the `passwd` executable, which root owns. The bit makes `execve` set the effective and saved user IDs to the file's owner. The program then holds every privilege of root and is responsible for enforcing the narrower policy itself.
+
+Every set-user-ID program is therefore a deputy in Hardy's sense. It holds authority its caller lacks and acts on inputs its caller controls. Those inputs include more than the command line. The caller also controls the environment (`LD_PRELOAD`, locale paths), the open file descriptors, resource limits, signal dispositions, the current directory and the timing of everything the program does.
+
+The kernel and the C library remove some of these at `execve` when the program gains privilege. `AT_SECURE`, for example, makes the dynamic linker ignore `LD_PRELOAD`. Everything else is the program's job.
+
+PwnKit (CVE-2021-4034) was a bug in polkit's `pkexec`, a set-user-ID-root program installed by default on most Linux distributions since 2009. When `argc` was 0, `pkexec` still read `argv[1]`, which made it read past the end of `argv` into the environment. It then wrote an attacker-chosen string back, reintroducing an environment variable that the loader had removed.
+
+## Capabilities
+
+POSIX 1003.1e, a draft standard withdrawn in 1997, proposed dividing root's privilege into separately grantable capabilities, and Linux 2.2 implemented the idea. Linux 6.18 defines 41 of them, numbered 0 to 40 in `include/uapi/linux/capability.h`.
+
+Each capability is an exemption from some check. `CAP_DAC_OVERRIDE` bypasses permission bits, `CAP_NET_BIND_SERVICE` allows binding ports below 1024, `CAP_NET_RAW` allows raw sockets, and `CAP_SYS_PTRACE` allows tracing processes of other users.
+
+`CAP_SYS_ADMIN` alone covers mounting filesystems, many `ioctl`s, namespace operations and a long list of unrelated administrative actions. Several capabilities are sufficient to gain all the others: `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_RAWIO`, `CAP_SYS_PTRACE` over root processes, and `CAP_DAC_OVERRIDE` together with write access to system files. For the purpose of a threat model, a process that holds one of them should be treated as root.
+
+| Set | Meaning |
+| --- | --- |
+| Effective (pE) | the capabilities checks actually consult |
+| Permitted (pP) | the capabilities the process may enable in pE; dropping one from pP is permanent |
+| Inheritable (pI) | capabilities that can pass through `execve`, but only to a file that also marks them inheritable |
+| Bounding (pB) | an upper limit on what any file can grant at `execve`; can only shrink |
+| Ambient (pA) | capabilities kept across `execve` of a program without file capabilities; added in Linux 4.3 |
+
+An executable can carry file capabilities in the `security.capability` extended attribute: a permitted set fP, an inheritable set fI and a single effective bit fE. `setcap cap_net_raw=ep ./ping` sets `CAP_NET_RAW` in fP and sets fE. Distributions used this to remove the set-user-ID bit from `ping`.
+
+### What execve does
+
+`cap_bprm_creds_from_file` in `security/commoncap.c` computes the new sets. For an ordinary (non-root) case:
+
+$$
+\begin{aligned}
+pA' &= \begin{cases} 0 & \text{if the file has capabilities or is set-user-ID/set-group-ID} \\ pA & \text{otherwise} \end{cases} \\
+pP' &= (pB \wedge fP) \vee (pI \wedge fI) \vee pA' \\
+pE' &= \begin{cases} pP' & \text{if } fE \\ pA' & \text{otherwise} \end{cases} \\
+pI' &= pI, \qquad pB' = pB
+\end{aligned}
+$$
+
+Root is a special case unless the `SECBIT_NOROOT` securebit is set. Suppose the new real or effective user ID is 0, as for a set-user-ID-root program or for root running anything. `handle_privileged_root` then treats the file as if fP and fI were all ones, so root's permitted set becomes the whole bounding set. If the effective user ID is 0, fE is treated as set. A process whose real user ID is 0 but whose effective user ID is not receives the full permitted set and an empty effective set.
+
+If fE is set and the computed pP' lacks any capability in fP, `execve` fails with `EPERM`. The kernel's comment gives the reason: a program that declares fE cannot detect that it received fewer capabilities than it expects, and would run incorrectly.
+
+An execution is unsafe if the process has `no_new_privs` set, is traced by a process lacking `CAP_SYS_PTRACE`, or shares its filesystem state. For an unsafe execution the kernel ignores the set-user-ID bit and limits the new permitted set to the old one.
+
+If the effective user ID changes or file capabilities are applied, the ambient set is cleared, since the new program did not ask to inherit anything.
+
+The figure computes these rules for a grid of six capabilities and for the hexadecimal masks of all 41. Its presets are the 26 cases recorded on Linux 6.18, and the model reproduces every one of them, including the two `execve` failures. Clicking a cell in the "before" or "file" rows toggles that capability and recomputes the result.
+
+<CapExec preset="user-suid-root" caption="The execve capability transform from security/commoncap.c, for the six capabilities shown and the full 64-bit masks. The presets are the 26 cases run on Linux 6.18; the machine's bounding set, 0x1fffeffffff, lacks CAP_SYS_RESOURCE." />
+
+The recorded cases, with their preset names in parentheses, include the following.
+
+- **A set-user-ID-root program run by uid 1000** (`user-suid-root`). Permitted and effective become `0x1fffeffffff`, the full bounding set of the test machine, and the effective user ID becomes 0. With `no_new_privs` set (`suid-root-nnp`), the set-user-ID bit is ignored and every set stays 0. With `SECBIT_NOROOT` (`suid-root-noroot`), the effective user ID still becomes 0 but no capability is granted. In that configuration uid 0 is an ordinary identity.
+- **`=ep` for every capability** (`user-all-ep`). `execve` fails with `EPERM`. The file asks for `CAP_SYS_RESOURCE` with fE set, and the bounding set of the VM lacks bit 24.
+- **The same request without fE** (`raw-p-no-bset`). With `cap_net_raw=p` and `CAP_NET_RAW` removed from the bounding set, `execve` succeeds and the program receives nothing.
+- **Ambient capabilities** (`ambient-plain`, `ambient-nnp`, `ambient-fcap`). Ambient `CAP_NET_RAW` survives the execution of a plain binary, including under `no_new_privs`, because nothing is gained. Executing a file with file capabilities clears it. The result is a permitted `CAP_NET_RAW` with an empty effective set.
+- **Set-user-ID root combined with file capabilities** (`suid-root-raw-ep`). The file has both, and the kernel applies only the file capabilities. The program runs with effective user ID 0 and only `CAP_NET_RAW` (`0x2000`), a combination that `warn_setuid_and_fcaps_mixed` reports in the kernel log.
+
+<CapExec preset="ambient-fcap" caption="Ambient CAP_NET_RAW is cleared when the executed file carries file capabilities; the file's cap_net_raw=p leaves the capability permitted but not effective." />
+
+### Why the inheritable set rarely works
+
+Before Linux 4.3, the only way to keep a capability across `execve` of an ordinary program was the inheritable set. That path requires the file to mark the capability in fI. A shell script cannot carry file capabilities that apply to its interpreter. An interpreter such as `/usr/bin/python3` marked with fI would grant the capability to every script any user runs with it.
+
+The recorded cases `inh-admin-i` and `no-inh-admin-i` show the requirement. With `CAP_NET_ADMIN` in pI and in the file's fI, the process ends with a permitted `CAP_NET_ADMIN`. Without pI, the same file yields nothing.
+
+Ambient capabilities, added by Andy Lutomirski in 2015, cover the remaining use case, a service manager starting a non-root daemon with one capability. The ambient set can only contain capabilities that are both permitted and inheritable, and it is cleared whenever a privileged program is executed.
+
+## Securebits and no_new_privs
+
+The securebits are per-thread flags that switch off the special handling of uid 0.
+
+- `SECBIT_NOROOT` stops root from receiving capabilities at `execve`.
+- `SECBIT_NO_SETUID_FIXUP` stops the kernel from adjusting capability sets when user IDs change.
+- `SECBIT_KEEP_CAPS` keeps the permitted set across a change from uid 0 to a non-zero uid.
+
+Each has a `_LOCKED` variant that makes it irreversible. A process tree with `SECBIT_NOROOT` and `SECBIT_NO_SETUID_FIXUP` locked can run as uid 0 with a deliberately chosen capability set.
+
+`no_new_privs`, added in Linux 3.5, is a one-way per-thread flag set with `prctl(PR_SET_NO_NEW_PRIVS)`. Once it is set, `execve` will not grant any privilege the caller did not have. Set-user-ID and set-group-ID bits are ignored, file capabilities are not added, and LSMs will not transition to a more privileged domain.
+
+The flag was introduced so that an unprivileged process could install a seccomp filter. Without it, a process could install a filter that makes `setuid()` return success without doing anything, and then execute a set-user-ID-root program. That program would believe it had dropped privileges while still running as root. Landlock imposes the same requirement for the same reason.
+
+## Where DAC is insufficient
+
+DAC and capabilities decide whether the identity running a process may perform an operation. Every program a user runs executes with all of that user's authority. A compromised browser renderer running as uid 1000 can therefore read `~/.ssh/id_ed25519`.
+
+DAC provides no way for a process to give up authority its user holds, and capabilities can only be removed by processes that had them. Namespaces give a process a different view of identities and names ([[systems/security/namespaces-and-containers|part 3]]). Seccomp ([[systems/security/seccomp|part 4]]) and Landlock ([[systems/security/lsm-and-landlock|part 5]]) are restrictions that a process imposes on itself and its descendants without privilege.
+
+> [!note]- How the execve matrix was recorded
+> `launch.c` in `identity-and-capabilities-experiments/` takes the starting credentials as arguments (real and effective uid, inheritable, permitted, effective, bounding and ambient masks, and flags for `no_new_privs` and `SECBIT_NOROOT`), establishes them as root using `PR_CAPBSET_DROP`, `PR_SET_SECUREBITS`, `setresuid`, `capset` and `PR_CAP_AMBIENT_RAISE`, then executes a target. The targets are copies of `report.c`, which prints the `Cap*` lines of `/proc/self/status` and its user IDs; they carry set-user-ID bits (owner root or nobody) or file capabilities set with `setcap` (`cap_net_raw=ep`, `cap_net_raw=p`, `cap_net_admin=i`, `cap_net_raw=ei`, `=ep`). `matrix.py` runs the 26 scenarios and writes `execve-matrix.json`. The VM's bounding set is `0x1fffeffffff`: every capability except `CAP_SYS_RESOURCE` (bit 24), which the Firecracker guest's init had removed, so every "full" mask in the results lacks that bit. Kernel: Linux 6.18.44.

@@ -15,12 +15,12 @@ tags:
   - warp scheduling
   - latency hiding
 date: 2025-05-25
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: The GPU hardware model and the PyTorch, Triton and CUDA interfaces, as background for LLM serving, covering the memory hierarchy, warp scheduling and latency hiding (with a cycle-level simulation of one H100 scheduler running real sm_90 SASS), execution units, numeric formats, Hopper and Blackwell differences, launch overhead and arithmetic intensity.
+description: The GPU hardware model and its PyTorch, Triton and CUDA interfaces, as background for LLM serving. Latency hiding is worked through with a cycle-level simulation of one H100 warp scheduler running real sm_90 SASS.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -71,19 +71,19 @@ sources:
     type: blog
 ---
 
-A GPU is a throughput-oriented processor built from many streaming multiprocessors (SMs), each of which executes groups of 32 threads (warps) in lockstep, backed by high-bandwidth memory and a partly software-managed on-chip memory hierarchy. NVIDIA GPUs are programmed directly in CUDA, through block-level compilers such as Triton, or through tensor libraries such as PyTorch that dispatch prebuilt kernels.
+A CPU core hides the latency of a memory load with deep caches and speculative, out-of-order execution. A GPU spends its transistors on many in-order lanes instead and hides the latency with parallelism. Each of its streaming multiprocessors (SMs) keeps dozens of warps resident, where a warp is a group of 32 threads executing in lockstep. The SM switches among them every cycle. While some warps wait hundreds of cycles for memory, others issue arithmetic, and Little's law gives the amount of independent work this requires. Behind the SMs sit high-bandwidth memory and an on-chip memory hierarchy that software partly manages.
 
-An SM keeps dozens of warps resident and switches among them every cycle, so that while some wait hundreds of cycles for memory, others issue arithmetic; Little's law gives the amount of independent work this requires. The hardware model and these interfaces underlie [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]], [[ml/gpu-programming/triton|Triton]], and the bottleneck analysis in [[ml/serving-systems/performance-modeling|Performance Modeling]].
+Each vendor ships its own software stack, CUDA for NVIDIA and ROCm for AMD. NVIDIA GPUs are programmed directly in CUDA, through block-level compilers such as Triton, or through tensor libraries such as PyTorch that dispatch prebuilt kernels. The hardware model and these interfaces underlie [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]], [[ml/gpu-programming/triton|Triton]], and the bottleneck analysis in [[ml/serving-systems/performance-modeling|Performance Modeling]].
 
-The material began as notes for CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. Figures labelled as lecture figures come from the slides. The latency-hiding results come from real sm_90 machine code run through a cycle-level model, not from a GPU ([harness and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-basics-experiments)).
+The latency-hiding results come from real sm_90 machine code run through a cycle-level model; no GPU was used ([harness and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-basics-experiments)). Figures labelled as lecture figures come from the slides of CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu.
 
 ## Why GPUs matter for serving
 
-Inference applies a trained model to new inputs; serving is the systems problem of running inference for many concurrent users at high throughput and low latency within service level objectives. Accelerator servers are expensive to buy and power, so serving systems raise utilization, mainly by batching requests, which turns many matrix-vector products into fewer matrix-matrix products ([[ml/serving-systems/batching|Batching]]).
+Inference applies a trained model to new inputs. Serving is the systems problem of running inference for many concurrent users, at high throughput and low latency, within service level objectives.
+
+Accelerator servers are expensive to buy and power, so serving systems raise their utilization. The main means is batching requests, which turns many matrix-vector products into fewer matrix-matrix products ([[ml/serving-systems/batching|Batching]]).
 
 ## CPU vs GPU
-
-A GPU ships with a vendor software stack (CUDA for NVIDIA, ROCm for AMD). A CPU spends its transistors on a few out-of-order cores with deep caches; a GPU spends them on many in-order lanes and hides latency with parallelism.
 
 | Aspect       | CPU                          | GPU                        |
 | ------------ | ---------------------------- | -------------------------- |
@@ -92,7 +92,7 @@ A GPU ships with a vendor software stack (CUDA for NVIDIA, ROCm for AMD). A CPU 
 | Latency hiding | Caches, speculation        | Thousands of resident threads |
 | Memory       | Large DRAM, cache hierarchy  | High-bandwidth memory      |
 
-Lecture figures for one CPU and one GPU, with the GPU latency replaced by a published measurement:
+The lecture's comparison of one CPU with one GPU follows, except for the GPU memory latency, which comes from a published measurement.
 
 | Specification    | AMD EPYC 9555 (CPU)    | NVIDIA H200 (GPU)  |
 | ---------------- | ---------------------- | ------------------ |
@@ -103,13 +103,15 @@ Lecture figures for one CPU and one GPU, with the GPU latency replaced by a publ
 | Memory bandwidth | 576 GB/s               | 4800 GB/s          |
 | Memory latency   | ~70 ns                 | ~370 ns            |
 
-The GPU latency is the 656-cycle global-memory latency [Luo et al. (2025)](https://arxiv.org/abs/2501.12084) measured by pointer chasing on an H800 PCIe (a Hopper part) at its 1,755 MHz maximum clock; [Jarmusch et al.](https://arxiv.org/abs/2507.10789) measured about 659 cycles on an H100 PCIe, the [2024 version](https://arxiv.org/abs/2402.13499) of the Luo et al. study 478.8 cycles, and the lecture gave ~110 ns. HBM thus provides about 8 times the bandwidth of the CPU's DRAM at about 5 times the latency, and reaches that bandwidth only with many requests in flight.
+The GPU's ~370 ns is the time a load from global memory takes to return its data on a Hopper GPU, about 656 cycles. [Luo et al. (2025)](https://arxiv.org/abs/2501.12084) measured it by pointer chasing on an H800 PCIe (a Hopper part) at its 1,755 MHz maximum clock. [Jarmusch et al.](https://arxiv.org/abs/2507.10789) measured about 659 cycles on an H100 PCIe. The [2024 version](https://arxiv.org/abs/2402.13499) of the Luo et al. study gave 478.8 cycles, and the lecture gave ~110 ns.
+
+HBM thus provides about 8 times the bandwidth of the CPU's DRAM at about 5 times the latency, and it reaches that bandwidth only with many requests in flight.
 
 ## Hardware architecture
 
-On H100, NVLink connects the GPUs of a node at 900 GB/s per GPU (bidirectional), while each GPU's link to the data center network runs at 200-400 Gb/s, or 25-50 GB/s. These gaps (HBM about 100 times the network bandwidth, NVLink 20 to 40 times) shape the parallelism strategies in [[ml/training-systems/parallelism|Parallelism]].
+On H100, NVLink connects the GPUs of a node at 900 GB/s per GPU (bidirectional). Each GPU's link to the data center network runs at 200-400 Gb/s, or 25-50 GB/s. HBM has about 100 times the network bandwidth and NVLink 20 to 40 times. These gaps shape the parallelism strategies in [[ml/training-systems/parallelism|Parallelism]].
 
-The on-device memory hierarchy, with H100-class lecture figures:
+Inside the device, the lecture gave these H100-class figures for the memory hierarchy.
 
 ```mermaid
 flowchart TD
@@ -118,11 +120,11 @@ flowchart TD
     SMEM --> REG["Registers<br/>64K x 32-bit per SM, ~600 TB/s"]
 ```
 
-Each level down has more bandwidth and less capacity, and the techniques in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] move data reuse toward the fast levels. Each SM is split into four sub-partitions, each with its own warp scheduler, register file slice, CUDA cores and tensor core, and the four share the SM's shared memory, a program-managed scratchpad.
+Toward the registers, each level is smaller and faster. The techniques in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] move data reuse toward the fast levels.
+
+Each SM is split into four sub-partitions. A sub-partition has its own warp scheduler, register file slice, CUDA cores and tensor core. The four share the SM's shared memory, a program-managed scratchpad.
 
 ## Programming model
-
-The execution hierarchy maps software concepts onto that hardware.
 
 | Concept       | Runs on        | Communicates via  | Limits                          |
 | ------------- | -------------- | ----------------- | ------------------------------- |
@@ -131,9 +133,9 @@ The execution hierarchy maps software concepts onto that hardware.
 | Thread block  | One SM         | Shared memory     | Up to 32 warps (1024 threads)   |
 | Kernel (grid) | Whole GPU      | L2/global memory  | Up to $2^{31}-1$ blocks along x |
 
-The threads of a warp execute the same instruction at the same pace on different data. Blocks are scheduled independently and in no guaranteed order, so they communicate only through L2 and global memory (or, within a thread block cluster on Hopper and later, through distributed shared memory), and an ordinary kernel launch provides no barrier across all blocks.
+The threads of a warp execute the same instruction at the same pace on different data. Blocks, by contrast, are scheduled independently and in no guaranteed order. They communicate only through L2 and global memory, or, within a thread block cluster on Hopper and later, through distributed shared memory. An ordinary kernel launch provides no barrier across all blocks.
 
-## Three ways to program a GPU
+## PyTorch, Triton and CUDA
 
 ### PyTorch
 
@@ -163,7 +165,7 @@ if __name__ == "__main__":
 
 ### Triton
 
-Triton is a compiler framework from OpenAI with a Python interface. Programs are written at the block level, and Triton manages threads within the block. It is used for fused or otherwise custom kernels that a composition of PyTorch ops cannot express efficiently. See [[ml/gpu-programming/triton|Triton]] for a longer treatment.
+Triton is a compiler framework from OpenAI with a Python interface. Programs are written at the block level, and Triton manages threads within the block. It is used for fused or otherwise custom kernels that a composition of PyTorch ops cannot express efficiently ([[ml/gpu-programming/triton|Triton]]).
 
 ```python
 @triton.jit
@@ -182,7 +184,7 @@ def add_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
 
 ### CUDA
 
-CUDA programs the hardware directly. Its concepts map one-to-one onto the hardware, and it has the highest performance ceiling and the largest implementation burden of the three interfaces.
+CUDA programs the hardware directly, and its concepts map one-to-one onto the hardware. Of the three interfaces it has the highest performance ceiling and the largest implementation burden.
 
 Memory management:
 
@@ -244,9 +246,11 @@ cudaGetErrorString()      // Get error description
 
 ## Timing and profiling
 
-PyTorch dispatches kernels asynchronously, so the CPU runs ahead of the GPU and wall-clock timing around a Python call measures dispatch, not execution; CUDA events time the GPU itself. torch.profiler records CPU operators and GPU kernels together, Nsight Systems (nsys) records system-level traces, and Nsight Compute (ncu) profiles individual kernels.
+PyTorch dispatches kernels asynchronously, so the CPU runs ahead of the GPU. Wall-clock timing around a Python call measures dispatch, not execution. CUDA events time the GPU itself.
 
-CUDA streams let independent kernels overlap when the scheduler allows. Events act as flags between kernels; `cudaStreamWaitEvent` synchronizes one stream on another's event.
+torch.profiler records CPU operators and GPU kernels together. Nsight Systems (nsys) records system-level traces, and Nsight Compute (ncu) profiles individual kernels.
+
+CUDA streams let independent kernels overlap when the scheduler allows. Events act as flags between kernels, and `cudaStreamWaitEvent` synchronizes one stream on another's event.
 
 ## From host to HBM: the full datapath
 
@@ -261,19 +265,29 @@ flowchart TD
     RF --> Exec["Execution units"]
 ```
 
-PCIe Gen5 x16 tops out around 64 GB/s per direction, about 50 to 75 times below the 3.35 to 4.8 TB/s of HBM bandwidth quoted above. Host-device transfers are therefore overlapped with compute (via `cudaMemcpyAsync` and streams; see [[ml/serving-systems/memory-management|Memory Management]] for KV-cache staging) rather than issued synchronously inside the hot path. [[hardware/gpu-architecture|GPU Architecture from First Principles]] derives the whole hierarchy from RTL primitives.
+PCIe Gen5 x16 tops out around 64 GB/s per direction. That is about 50 to 75 times below the 3.35 to 4.8 TB/s of HBM bandwidth quoted earlier. Host-device transfers are overlapped with compute through `cudaMemcpyAsync` and streams, rather than issued synchronously inside the hot path. KV-cache staging is one example ([[ml/serving-systems/memory-management|Memory Management]]). [[hardware/gpu-architecture|GPU Architecture from First Principles]] derives the whole hierarchy from RTL primitives.
 
 ## Warp scheduling and why occupancy isn't the goal
 
-Each SM sub-partition has one warp scheduler, which issues at most one instruction per cycle from a resident warp whose next instruction has its operands ready. A warp waiting on a load, on a preceding arithmetic result or at a `__syncthreads()` barrier is skipped; overlapping one warp's wait with other warps' instructions is latency hiding. A warp issues in program order, so independent instructions placed before the first use of a load's result (instruction-level parallelism) hide part of the latency too.
+Each SM sub-partition has one warp scheduler. In each cycle it issues at most one instruction, from a resident warp whose next instruction has its operands ready. A warp waiting on a load, on a preceding arithmetic result or at a `__syncthreads()` barrier is skipped. Overlapping one warp's wait with other warps' instructions is latency hiding.
 
-The number of warps required follows from Little's law: items in a system equal throughput times time in the system ([Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf)). Let one warp running alone repeat its loop every $T_1$ cycles, issuing $n$ instructions and moving $D$ bytes per iteration. $W$ warps issue at most $Wn/T_1$ instructions per cycle, so filling the issue slot takes $T_1/n$ warps. If the sub-partition's share of DRAM bandwidth is $\beta$ bytes per cycle, bandwidth caps the issue rate at $n\beta/D$. The fraction of cycles in which the scheduler issues is therefore
+A warp issues in program order. Independent instructions placed before the first use of a load's result (instruction-level parallelism) therefore hide part of the latency too.
+
+The number of warps needed follows from Little's law: the number of items in a system equals throughput times time in the system ([Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf)). Let one warp running alone repeat its loop every $T_1$ cycles, issuing $n$ instructions and moving $D$ bytes per iteration. $W$ warps issue at most $Wn/T_1$ instructions per cycle, so filling the issue slot takes $T_1/n$ warps. If the sub-partition's share of DRAM bandwidth is $\beta$ bytes per cycle, bandwidth caps the issue rate at $n\beta/D$. The fraction of cycles in which the scheduler issues is then
 
 $$
 U(W) \le \min\left(1,\ \frac{W n}{T_1},\ \frac{n \beta}{D}\right).
 $$
 
-On an H100 SXM, 3.35 TB/s over 132 SMs × 4 sub-partitions at 1.98 GHz gives $\beta \approx 3.2$ bytes per cycle; a global load takes about 656 cycles (Luo et al., above), and a dependent FP32 or INT32 instruction issues 4 cycles after its producer ([Jarmusch et al.](https://arxiv.org/abs/2507.10789), Table III). The figure runs these numbers against the sm_90 machine code nvcc 13.5 emits for three grid-stride loops: the vector add from the CUDA section (10 instructions and 384 bytes per warp per iteration), the same add with 16-byte `float4` accesses (13 instructions, 1,536 bytes), and a kernel applying 128 dependent fused multiply-adds to each loaded float (135 instructions, 256 bytes). The vector add's loop body:
+On an H100 SXM, 3.35 TB/s over 132 SMs × 4 sub-partitions at 1.98 GHz gives $\beta \approx 3.2$ bytes per cycle. A global load takes the 656 cycles measured by Luo et al., and a dependent FP32 or INT32 instruction issues 4 cycles after its producer ([Jarmusch et al.](https://arxiv.org/abs/2507.10789), Table III).
+
+The simulation below runs these numbers against the sm_90 machine code that nvcc 13.5 emits for these grid-stride loops:
+
+- the vector add from the CUDA section (10 instructions and 384 bytes per warp per iteration);
+- the same add with 16-byte `float4` accesses (13 instructions, 1,536 bytes);
+- a kernel applying 128 dependent fused multiply-adds to each loaded float (135 instructions, 256 bytes).
+
+This is the vector add's loop body:
 
 ```text
 // &a[i], &b[i]
@@ -296,30 +310,38 @@ STG.E desc[UR6][R6.64], R15
 
 <WarpIssue preset="poly" />
 
-The FMA kernel is issue bound. One warp repeats its loop every 1,174 cycles, waiting 656 on its load and most of the rest on the FMA chain, so filling the issue slot takes $1174/135 \approx 8.7$ warps. The simulated scheduler issues in 45% of cycles with 4 warps, 95% with 9 and 100% with 14. An H100 SM holds at most 64 warps, 16 per scheduler, so a loop with $T_1/n$ above 16 needs more independent instructions per warp (unrolling, several elements per thread, software-pipelined loads).
+In the FMA kernel the issue slot is the limit. One warp repeats its loop every 1,174 cycles, waiting for its load and then, for most of the remaining cycles, on the FMA chain. Filling the issue slot takes $1174/135 \approx 8.7$ warps. The simulated scheduler issues in 45% of cycles with 4 warps, 95% with 9 and 100% with 14.
 
-The vector add is memory bound. Its 10 instructions move 384 bytes, so $n\beta/D = 0.083$: the issue slot is at most 8.3% busy at any warp count, and the memory pipe saturates at $\beta T_1/D \approx 5.6$ warps (6 simulated warps keep it busy in every measured cycle). The `float4` version moves four times the bytes per instruction and saturates the pipe with 2 warps. Further warps add bytes in flight but no throughput, the memory-bound side of the [[ml/serving-systems/performance-modeling|roofline]]. [[hardware/gpu-architecture|GPU Architecture from First Principles]] computes the bytes each SM must keep in flight and which launch parameters limit resident warps.
+An H100 SM holds at most 64 warps, 16 per scheduler. A loop with $T_1/n$ above 16 needs more independent instructions per warp, from unrolling, several elements per thread or software-pipelined loads.
+
+The vector add is limited by memory bandwidth instead. Its 10 instructions move 384 bytes, giving $n\beta/D = 0.083$, and the issue slot is at most 8.3% busy at any warp count. The memory pipe saturates at $\beta T_1/D \approx 5.6$ warps; 6 simulated warps keep it busy in every measured cycle. The `float4` version moves four times the bytes per instruction and saturates the pipe with 2 warps. Further warps add bytes in flight but no throughput, which is the memory-bound side of the [[ml/serving-systems/performance-modeling|roofline]]. [[hardware/gpu-architecture|GPU Architecture from First Principles]] computes the bytes each SM must keep in flight and which launch parameters limit resident warps.
 
 <WarpIssue preset="convoy" />
 
-The bound is attained only when warps are out of phase. Under loose round robin, which offers each warp a turn in fixed order, identical warps advance in lockstep, reach their loads together and wait together: 9 warps of the FMA kernel fill 67% of issue cycles, against 95% under greedy-then-oldest, which "runs a single wavefront until it stalls then picks the oldest ready wavefront" ([Rogers et al.](https://people.ece.ubc.ca/~aamodt/papers/tgrogers.micro2012.pdf)) and so staggers warps. [Narasiman et al.](https://doi.org/10.1145/2155620.2155656) describe the effect and avoid it with two-level scheduling. Variable latency also breaks lockstep: drawing each load's latency from Luo et al.'s near- and far-partition L2-miss figures (556 or 744 cycles) raises round robin with 8 warps from 61% to between 81% and 84% over five seeds, against 86% to 88% for greedy-then-oldest. NVIDIA does not document Hopper's scheduling policy.
+The bound is attained only when warps are out of phase. Loose round robin offers each warp a turn in fixed order. Under it, identical warps advance in lockstep, reach their loads together and wait together. Nine warps of the FMA kernel then fill 67% of issue cycles.
 
-Occupancy, the ratio of resident warps to the SM's maximum of 64, counts the warps the scheduler can choose from; the number that suffices depends on latency and on instructions and bytes per iteration (about 9 per scheduler for the FMA loop, 6 for the vector add). Occupancy is fixed at launch by block size and by each block's registers and shared memory. A kernel with lower occupancy but larger per-thread tiles can outperform a high-occupancy kernel with little reuse, because each warp supplies more independent instructions and moves fewer bytes per FLOP.
+Greedy-then-oldest "runs a single wavefront until it stalls then picks the oldest ready wavefront" ([Rogers et al.](https://people.ece.ubc.ca/~aamodt/papers/tgrogers.micro2012.pdf)). It staggers the warps, and the same 9 warps fill 95%. [Narasiman et al.](https://doi.org/10.1145/2155620.2155656) describe the effect and avoid it with two-level scheduling.
+
+Variable latency also breaks lockstep. Each load's latency can be drawn from Luo et al.'s near- and far-partition L2-miss figures, 556 or 744 cycles. Round robin with 8 warps then rises from 61% to between 81% and 84% over five seeds; greedy-then-oldest reaches 86% to 88%. NVIDIA does not document Hopper's scheduling policy.
+
+Occupancy is the ratio of resident warps to the SM's maximum of 64, and it counts the warps the scheduler can choose from. The number that suffices depends on latency and on instructions and bytes per iteration: about 9 per scheduler for the FMA loop and 6 for the vector add. Occupancy is fixed at launch by block size and by each block's registers and shared memory.
+
+A kernel with lower occupancy but larger per-thread tiles can outperform a high-occupancy kernel with little reuse. Each of its warps supplies more independent instructions and moves fewer bytes per FLOP.
 
 ## CUDA cores, Tensor Cores, copy engines, and SFUs
 
-An SM contains several types of execution unit, and the GPU has DMA copy engines outside the SMs.
+Inside an SM, different instructions run on different execution units. The GPU also has DMA copy engines outside the SMs.
 
 - **CUDA cores**: the FP32 lanes (128 per SM on H100), each completing one operation such as a fused multiply-add per cycle, alongside separate INT32 and FP64 units. They run work other than dense matrix multiplies.
 - **Tensor Cores**: fixed-function units that compute small matrix-multiply-accumulate tiles (e.g., a warp operating on 16x8x16-shaped fragments) per instruction rather than per thread. In LLM serving, GEMMs and attention run on these; see [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] for the GEMM case study.
 - **Load/store units and copy engines**: the load/store units in each SM issue global and shared memory transactions; the copy engines execute `cudaMemcpyAsync` transfers concurrently with kernels.
-- **Special function units (SFUs)**: hardware approximations of transcendentals (`exp2`, `rsqrt`, `sin`) for softmax, normalization and activations. An SM produces 16 SFU results per cycle against 128 FP32 results (compute capability 9.0).
+- **Special function units (SFUs)**: hardware approximations of transcendentals (`exp2`, `rsqrt`, `sin`) for softmax, normalization and activations. An SM produces 16 SFU results per cycle compared with 128 FP32 results (compute capability 9.0).
 
-The unit a kernel occupies determines its bottleneck. "The H100 SXM5 GPU has 989 TFLOPS of FP16 matmul but only 3.9 TFLOPS of special functions" ([FlashAttention-3](https://arxiv.org/abs/2407.08608)), about 250 times less, so once the matmuls of attention run on Tensor Cores, the exponentials of softmax can limit throughput. A kernel bound on load/store units is bandwidth bound regardless of how idle the CUDA cores and Tensor Cores are.
+A kernel's bottleneck is the unit it keeps busiest. "The H100 SXM5 GPU has 989 TFLOPS of FP16 matmul but only 3.9 TFLOPS of special functions" ([FlashAttention-3](https://arxiv.org/abs/2407.08608)), about 250 times less. Once the matmuls of attention run on Tensor Cores, the exponentials of softmax can limit throughput. In the same way, a kernel bound on load/store units is bandwidth bound regardless of how idle the CUDA cores and Tensor Cores are.
 
 ## Numeric format throughput tradeoffs
 
-A data type determines storage size and also the Tensor Core path (or its configuration) that executes the arithmetic, and the paths differ in peak throughput. H100 SXM dense peaks from the NVIDIA datasheet:
+Besides its storage size, a data type selects the Tensor Core path, or the configuration of that path, that executes the arithmetic. The paths differ in peak throughput, and the NVIDIA datasheet gives these dense peaks for H100 SXM.
 
 | Format | Peak dense TFLOPS (H100 SXM) | Typical use |
 | --- | --- | --- |
@@ -329,11 +351,13 @@ A data type determines storage size and also the Tensor Core path (or its config
 | FP8 | ~1979 (tensor) | Inference, some training |
 | INT8 | ~1979 (tensor, TOPS) | Quantized inference |
 
-Halving the bit width roughly doubles peak Tensor Core throughput, since more low-precision MACs fit in the same silicon and power budget, so quantization from BF16 to FP8 or INT8 raises compute throughput as well as reducing memory footprint. The [[ml/serving-systems/performance-modeling|roofline model]] decides which gain a kernel sees: a decode-phase linear layer, memory bound at FP16, speeds up because it moves half as many bytes, and the doubled Tensor Core peak goes unused.
+Halving the bit width roughly doubles peak Tensor Core throughput, since more low-precision MACs fit in the same silicon and power budget. Quantization from BF16 to FP8 or INT8 raises compute throughput as well as reducing memory footprint.
+
+Which of the two gains a kernel sees depends on where it sits on the [[ml/serving-systems/performance-modeling|roofline model]]. A decode-phase linear layer is memory bound at FP16. It speeds up because it moves half as many bytes, and the doubled Tensor Core peak goes unused.
 
 ## Hopper vs. Blackwell: what changes for the programmer
 
-Both target the same CUDA programming model; the [Blackwell Tuning Guide](https://docs.nvidia.com/cuda/archive/12.8.1/blackwell-tuning-guide/index.html) states that "applications that follow the best practices for [Ampere and Hopper] should typically see speedups on the Blackwell GPUs without any code changes."
+Both target the same CUDA programming model. The [Blackwell Tuning Guide](https://docs.nvidia.com/cuda/archive/12.8.1/blackwell-tuning-guide/index.html) states that "applications that follow the best practices for [Ampere and Hopper] should typically see speedups on the Blackwell GPUs without any code changes."
 
 | Aspect | Hopper (compute capability 9.0) | Blackwell (compute capability 10.0 / 12.0) |
 | --- | --- | --- |
@@ -348,23 +372,29 @@ Both target the same CUDA programming model; the [Blackwell Tuning Guide](https:
 | Low-precision formats | FP8 | Adds FP6 and FP4 |
 | NVLink | 4th generation, 900 GB/s per GPU; SHARP in-network reduction in NVSwitch | 5th generation, 1.8 TB/s per GPU (130 TB/s across 72 GPUs) |
 
-A cubin compiled for compute capability X.y runs only on devices of capability X.z with z ≥ y, so an `sm_90` cubin does not run on Blackwell. PTX is JIT-compiled by the driver for newer architectures, so an application that embeds PTX runs on Blackwell without a rebuild; one that embeds only `sm_90` cubin must be recompiled for `sm_100` ([Blackwell Compatibility Guide](https://docs.nvidia.com/cuda/inline-ptx-assembly/blackwell-compatibility-guide/index.html)). Setting `CUDA_FORCE_PTX_JIT=1` tests which case applies. Architecture-specific targets such as `sm_90a`, which [`wgmma`](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html) requires, are not forward-compatible, so Hopper kernels built on `wgmma` are rewritten around `tcgen05` for datacenter Blackwell.
+A cubin compiled for compute capability X.y runs only on devices of capability X.z with z ≥ y. An `sm_90` cubin does not run on Blackwell.
+
+The driver JIT-compiles PTX for newer architectures. An application that embeds PTX runs on Blackwell without a rebuild, and one that embeds only `sm_90` cubin must be recompiled for `sm_100` ([Blackwell Compatibility Guide](https://docs.nvidia.com/cuda/inline-ptx-assembly/blackwell-compatibility-guide/index.html)). Setting `CUDA_FORCE_PTX_JIT=1` tests which case applies.
+
+Architecture-specific targets such as `sm_90a`, which [`wgmma`](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html) requires, are not forward-compatible. Hopper kernels built on `wgmma` are rewritten around `tcgen05` for datacenter Blackwell.
 
 ## Launch overhead
 
-Warps and blocks are scheduled by hardware, but each kernel launch costs microseconds of CPU-side dispatch and device-side setup regardless of grid size: on a V100, a kernel that executed in 2.9 µs took 3.8 µs per kernel when launched back to back and 3.4 µs when replayed as a CUDA graph ([NVIDIA](https://developer.nvidia.com/blog/cuda-graphs)). Creating a CUDA context is a one-time, much larger cost per process.
+Warps and blocks are scheduled by hardware, but each kernel launch costs microseconds of CPU-side dispatch and device-side setup regardless of grid size. On a V100, a kernel that executed in 2.9 µs took 3.8 µs per kernel when launched back to back and 3.4 µs when replayed as a CUDA graph ([NVIDIA](https://developer.nvidia.com/blog/cuda-graphs)). Creating a CUDA context is a one-time, much larger cost per process.
 
-Decode-phase kernels are short (small batches, memory bound), so launch overhead is a large fraction of their run time, while prefill-phase kernels amortize it. Kernel fusion therefore matters more for decode, and serving engines such as vLLM capture the decode step as a CUDA graph so its kernels launch as one unit ([[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]], [[ml/serving-systems/batching|Batching]]).
+Decode-phase kernels are short (small batches, memory bound), and launch overhead is a large fraction of their run time. Prefill-phase kernels run long enough to amortize it, which makes kernel fusion matter more for decode. Serving engines such as vLLM capture the decode step as a CUDA graph, so its kernels launch as one unit ([[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]], [[ml/serving-systems/batching|Batching]]).
 
 ## Peak FLOPs vs. bandwidth vs. arithmetic intensity
 
-Advertised peak FLOPs are an upper bound on achieved throughput, and a kernel falls short of it for three independent reasons.
+Advertised peak FLOPs are an upper bound on achieved throughput. The causes of a shortfall are independent of one another.
 
 1. **Arithmetic intensity below the ridge point**: the [[ml/serving-systems/performance-modeling|roofline model]] puts the H100 SXM FP16 ridge at 989 TFLOPS / 3.35 TB/s ≈ 295 FLOPs/byte; a kernel below it is memory bound.
 2. **Too little parallelism**: too few warps or too little ILP to hide latency ([warp scheduling](#warp-scheduling-and-why-occupancy-isnt-the-goal)), or a grid too small to fill all SMs.
 3. **Wasted instructions or transactions**: register spills, bank conflicts, uncoalesced accesses and warp divergence.
 
-A linear layer in decode multiplies $B$ token vectors by a $K \times N$ FP16 weight matrix, with $B$ much smaller than $K$ and $N$. It performs $2BKN$ FLOPs and reads $2KN$ bytes of weights, an intensity of about $B$ FLOPs/byte, so it reaches the ridge only at a batch of roughly 300 tokens. A square FP16 GEMM of side $n$ has intensity $2n^3 / 6n^2 = n/3$, about 1365 FLOPs/byte at $n = 4096$.
+A linear layer in decode multiplies $B$ token vectors by a $K \times N$ FP16 weight matrix, with $B$ much smaller than $K$ and $N$. It performs $2BKN$ FLOPs and reads $2KN$ bytes of weights, an intensity of about $B$ FLOPs/byte. It reaches the ridge only at a batch of roughly 300 tokens.
+
+A square FP16 GEMM of side $n$ has intensity $2n^3 / 6n^2 = n/3$, about 1365 FLOPs/byte at $n = 4096$.
 
 | Workload | Arithmetic intensity (FP16) | Roofline region on H100 |
 | --- | --- | --- |

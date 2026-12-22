@@ -10,12 +10,12 @@ tags:
   - memory-efficiency
   - machine-learning
 date: 2025-05-25
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Sparse mixture-of-experts layers (routing, load balancing, capacity and token dropping, upcycling) and the systems problems they create (all-to-all communication, grouped expert GEMMs, expert placement and offloading), with router load measured on Google's released Switch-Base checkpoints and a figure that batches those routing decisions under a capacity limit.
+description: A sparse mixture-of-experts layer routes each token to a few of many expert FFNs, so parameter count grows without growing per-token work. Load balancing, token dropping and the systems problems of all-to-all communication, grouped expert GEMMs and expert placement follow from that routing, and router load is measured on Google's released Switch-Base checkpoints.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -72,11 +72,11 @@ sources:
     type: code
 ---
 
-A mixture-of-experts (MoE) layer replaces the feed-forward network (FFN) of a transformer block with $N$ expert FFNs and a learned router. For each token the router computes a score per expert, the token is processed by the $k$ highest-scoring experts ($k \ll N$), and the layer's output is the score-weighted sum of those experts' outputs. Parameter count grows with $N$; the floating-point work per token grows with $k$.
+[DeepSeek-V3](https://arxiv.org/abs/2412.19437) has 671B parameters but performs the per-token arithmetic of a 37B-parameter dense model. Each of its mixture-of-experts (MoE) layers replaces the feed-forward network (FFN) of a transformer block with $N$ expert FFNs and a learned router. For each token the router computes a score per expert, and the token is processed by the $k$ highest-scoring experts ($k \ll N$). The layer's output is the score-weighted sum of those experts' outputs. Parameter count grows with $N$, and the floating-point work per token grows with $k$.
 
-In plain terms, the model holds many FFNs but runs only a few of them for any given token, and a small linear layer decides which. [DeepSeek-V3](https://arxiv.org/abs/2412.19437) has 671B parameters but performs the per-token arithmetic of a 37B-parameter dense model. Every parameter must still be stored somewhere, and the router's choices must be executed efficiently across devices. Those two consequences, memory that does not shrink with sparsity and data-dependent load, account for most of the systems work on MoE and connect it to [[ml/training-systems/parallelism|parallel execution]], [[ml/serving-systems/batching|batching]] and the cost model in [[ml/serving-systems/performance-modeling|Performance Modeling]].
+Every parameter must still be stored somewhere, and the router's choices must be executed efficiently across devices. Memory that does not shrink with sparsity, and load that depends on the data, account for most of the systems work on MoE.
 
-The material began as notes for CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. Speedups and quality comparisons are quoted from the cited papers. The measurements under [Router load in a released model](#router-load-in-a-released-model) are my own, on Google's released Switch Transformer checkpoints.
+The lecture material comes from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. Speedups and quality comparisons are quoted from the cited papers. The measurements under [Router load in a released model](#router-load-in-a-released-model) are new and use Google's released Switch Transformer checkpoints.
 
 ## Routing
 
@@ -110,7 +110,7 @@ flowchart LR
     SUM --> H["h_t"]
 ```
 
-The alternative to token choice is **expert choice** routing ([Zhou et al. 2022](https://arxiv.org/abs/2202.09368)). Each expert selects the $nc/N$ tokens with the highest scores for it, where $n$ is the number of tokens in the batch and $c$ a capacity factor. Every expert then receives the same number of tokens without an auxiliary loss, while a token may be processed by zero, one or several experts. Expert choice needs the whole batch before any token's experts are known, which conflicts with autoregressive decoding, where a step contains one token per sequence.
+In **expert choice** routing ([Zhou et al. 2022](https://arxiv.org/abs/2202.09368)), the alternative to token choice, each expert selects the $nc/N$ tokens with the highest scores for it, where $n$ is the number of tokens in the batch and $c$ a capacity factor. Every expert then receives the same number of tokens without an auxiliary loss, and a token may be processed by zero, one or several experts. Expert choice needs the whole batch before any token's experts are known. That conflicts with autoregressive decoding, where a step contains one token per sequence.
 
 ### Configurations of released models
 
@@ -146,17 +146,19 @@ GPT-4 is widely reported to be an MoE model; OpenAI has not published its archit
 
 ## Evidence for sparse models
 
-Three results are cited most often for the architecture.
+The results cited for sparse models compare them with dense models at equal active parameters or equal training FLOPs.
 
 - [Switch Transformers](https://arxiv.org/abs/2101.03961) reports "up to 7x increases in pre-training speed with the same computational resources" for models built from T5-Base and T5-Large.
 - [DeepSpeed-MoE](https://arxiv.org/abs/2201.05596) reports up to a 5x reduction in training cost for autoregressive language models relative to a dense model of equal quality.
 - [Mixtral 8x7B](https://arxiv.org/abs/2401.04088) "outperforms or matches Llama 2 70B and GPT-3.5 across all evaluated benchmarks" with 13B active parameters, about one fifth of the per-token parameters of Llama 2 70B.
 
-These comparisons hold active parameters or training FLOPs fixed. At a fixed memory footprint, which binds in many serving deployments, the comparison is less favorable: Mixtral's 47B parameters occupy as much memory as a 47B dense model.
+At a fixed memory footprint, which binds in many serving deployments, the comparison is less favorable. Mixtral's 47B parameters occupy as much memory as a 47B dense model.
 
 ## Training: load balancing
 
-The top-$k$ selection is discrete. Gradients reach the router only through the gate values $g_{i,t}$ of the selected experts, so an expert that is never selected receives no gradient, and its router column receives no signal to select it. An expert that receives more tokens is updated more, fits those tokens better and is selected more often. Without a counterweight, routing collapses onto a few experts, the others stay near initialization, and the devices hosting the popular experts set the duration of every step. [Shazeer et al. (2017)](https://arxiv.org/abs/1701.06538) observed this and added noise to the router logits plus two balancing losses. Later models use the losses below.
+The top-$k$ selection is discrete. Gradients reach the router only through the gate values $g_{i,t}$ of the selected experts. An expert that is never selected receives no gradient, and its router column receives no signal to select it. An expert that receives more tokens is updated more, fits those tokens better and is selected more often.
+
+Without a counterweight, routing collapses onto a few experts. The others stay near initialization, and the devices hosting the popular experts set the duration of every step. [Shazeer et al. (2017)](https://arxiv.org/abs/1701.06538) observed this and added noise to the router logits plus two balancing losses. Later models use the losses below.
 
 ### The Switch auxiliary loss
 
@@ -166,47 +168,53 @@ $$\mathcal{L}_{\text{aux}} = \alpha \cdot N \cdot \sum_{i=1}^{N} f_i P_i,$$
 
 $$f_i = \frac{1}{T}\sum_{x \in \mathcal{B}} \mathbf{1}\{\operatorname{argmax} p(x) = i\}, \qquad P_i = \frac{1}{T}\sum_{x \in \mathcal{B}} p_i(x),$$
 
-with $\alpha = 10^{-2}$. $f_i$ is the fraction of tokens dispatched to expert $i$ and is not differentiable; $P_i$ is the fraction of router probability assigned to expert $i$ and is. The gradient with respect to $P_i$ is $\alpha N f_i$, so the loss lowers router probability most for the experts that received the most tokens. Under uniform routing $f_i = P_i = 1/N$ and $N \sum_i f_i P_i = 1$.
+with $\alpha = 10^{-2}$. Here $f_i$ is the fraction of tokens dispatched to expert $i$, which is not differentiable, and $P_i$ is the fraction of router probability assigned to expert $i$, which is. The gradient with respect to $P_i$ is $\alpha N f_i$, so the loss lowers router probability most for the experts that received the most tokens. Under uniform routing $f_i = P_i = 1/N$ and $N \sum_i f_i P_i = 1$.
 
 A **router z-loss**, a penalty on the squared log-sum-exp of the router logits, was introduced in [ST-MoE](https://arxiv.org/abs/2202.08906) to keep the logits small for numerical stability. OLMoE uses the Switch loss with weight 0.01 and a z-loss with weight 0.001.
 
 ### DeepSeek's balancing losses
 
-The DeepSeek models changed this objective three times, moving balancing out of the loss and into the routing rule, and turning the communication constraint from a soft penalty into a hard limit.
+Across three DeepSeek models, balancing moved out of the loss and into the routing rule, and the communication constraint went from a soft penalty to a hard limit.
 
 - **DeepSeekMoE 16B** uses an expert-level loss of the Switch form with a small factor ($\alpha_1 = 0.001$), no device-level loss, and drops no tokens.
-- **DeepSeek-V2** (§2.2.3) adds a device-level loss and a communication balance loss to the expert-level one ($\alpha_1 = 0.003$, $\alpha_2 = 0.05$, $\alpha_3 = 0.02$). Its routed experts are spread over $D = 8$ devices, and **device-limited routing** first picks the $M = 3$ devices whose experts have the highest affinity, then the top-$k$ experts among them, which bounds each token's all-to-all fan-out. V2 drops tokens in training: each device processes at most its average share, the lowest-affinity tokens beyond that are dropped, and about 10% of training sequences are exempt. Nothing is dropped at evaluation.
-- **DeepSeek-V3** (§2.1.2) replaces most of the loss with a per-expert bias $b_i$ used only for selection. Token $t$ goes to the experts whose $s_{i,t} + b_i$ are among the top $k$, while the gate value uses the unbiased $s_{i,t}$. After each step, $b_i$ falls by $\gamma$ for overloaded experts and rises by $\gamma$ for underloaded ones ($\gamma = 0.001$ for the first 14.3T tokens, 0 for the last 500B). A sequence-wise balance loss with $\alpha = 10^{-4}$ remains, so V3 is not loss-free in the strict sense. Each token reaches at most $M = 4$ of the 8 nodes holding routed experts, and no tokens are dropped in training or inference.
+- **DeepSeek-V2** (§2.2.3) adds a device-level loss and a communication balance loss to the expert-level one ($\alpha_1 = 0.003$, $\alpha_2 = 0.05$, $\alpha_3 = 0.02$). Its routed experts are spread over $D = 8$ devices. **Device-limited routing** first picks the $M = 3$ devices whose experts have the highest affinity, then the top-$k$ experts among them, which bounds each token's all-to-all fan-out. V2 drops tokens in training. Each device processes at most its average share, the lowest-affinity tokens beyond that are dropped, and about 10% of training sequences are exempt. Nothing is dropped at evaluation.
+- **DeepSeek-V3** (§2.1.2) replaces most of the loss with a per-expert bias $b_i$ used only for selection. Token $t$ goes to the experts whose $s_{i,t} + b_i$ are among the top $k$, while the gate value uses the unbiased $s_{i,t}$. After each step, $b_i$ falls by $\gamma$ for overloaded experts and rises by $\gamma$ for underloaded ones ($\gamma = 0.001$ for the first 14.3T tokens, 0 for the last 500B). A sequence-wise balance loss with $\alpha = 10^{-4}$ remains, so V3 is not loss-free in the strict sense. Each token reaches at most $M = 4$ of the 8 nodes holding routed experts. No tokens are dropped in training or inference.
 
 [Qwen3](https://arxiv.org/abs/2505.09388) computes the balancing loss over the global batch rather than per micro-batch. A single sequence may then be routed unevenly as long as the global batch is balanced, and the report states that this encourages expert specialization.
 
 ### Capacity factor and token dropping
 
-A fixed-shape implementation allocates a buffer per expert before the routing is known. With $T$ tokens per group, $N$ experts and top-$k$ routing, the expected load per expert is $kT/N$, and the **capacity factor** $c$ sets the buffer size (Switch Eq. 3, which has $k = 1$):
+A fixed-shape implementation allocates a buffer per expert before the routing is known. With $T$ tokens per group, $N$ experts and top-$k$ routing, the expected load per expert is $kT/N$. The **capacity factor** $c$ sets the buffer size (Switch Eq. 3, which has $k = 1$):
 
 $$\text{capacity} = c \cdot \frac{kT}{N}.$$
 
 Tokens routed to an expert whose buffer is full are **dropped** from that expert. Their expert contribution is zero, and they continue through the residual connection (and any shared expert). [GShard](https://arxiv.org/abs/2006.16668) introduced the mechanism because its compiled program needed statically shaped tensors. Switch Transformers evaluated $c \in \{1.0, 1.25, 2.0\}$ and reports that dropped tokens are "typically < 1%" in its training runs. The released Switch-Base configuration ([flaxformer `switch_base.gin`](https://github.com/google/flaxformer/blob/main/flaxformer/t5x/configs/moe/models/switch_base.gin)) uses $c = 1.25$ in training, $c = 2.0$ in evaluation and groups of 8192 tokens.
 
-Raising $c$ lowers the drop rate and raises the padding, since every expert computes over its full buffer whether or not tokens fill it. **Dropless** execution removes the tradeoff. [MegaBlocks](https://arxiv.org/abs/2211.15841) expresses the expert computation as block-sparse matrix products whose shape follows the actual number of tokens per expert, and reports training speedups of up to 40% over MoEs trained with Tutel and 2.4x over dense models trained with Megatron-LM. Mixtral's vLLM integration uses MegaBlocks kernels, and OLMoE and DeepSeek-V3 train without dropping.
+Raising $c$ lowers the drop rate and raises the padding, since every expert computes over its full buffer whether or not tokens fill it. **Dropless** execution removes the tradeoff. [MegaBlocks](https://arxiv.org/abs/2211.15841) expresses the expert computation as block-sparse matrix products whose shape follows the actual number of tokens per expert. It reports training speedups of up to 40% over MoEs trained with Tutel and 2.4x over dense models trained with Megatron-LM. Mixtral's vLLM integration uses MegaBlocks kernels, and OLMoE and DeepSeek-V3 train without dropping.
 
 ## Router load in a released model
 
-Balance in training is enforced on the training distribution, in the training input format, averaged over large groups. A serving system sees other text in other batch sizes. I ran Google's released Switch-Base checkpoints with 8 and 64 experts (top-1 routing, a switch layer in every other encoder block) on 8,192 tokens each of four kinds of text: Go blog prose, Go source code, Shakespeare, and math-heavy Markdown from this site. I recorded the expert the router picks for every token, with no capacity limit. My reimplementation reproduces the released model: on span-corrupted Go blog text it predicts the masked tokens at 2.13 nats (8 experts) and 2.03 nats (64 experts), against 7.5 nats for a variant with the wrong attention scaling.
+Balance in training is enforced on the training distribution, in the training input format, averaged over large groups. A serving system sees other text in other batch sizes.
 
-The busiest expert's load divided by the fair share $1/N$ ("max/mean") summarizes imbalance. For the 8-expert model on all four texts combined (32,768 tokens), max/mean ranges from 1.19 to 2.09 across the six switch layers. Single kinds of text are more concentrated: in block 12, one expert receives 36.2% of Go code tokens, 2.89 times its share. The 64-expert model is more imbalanced, with max/mean 3.17 to 5.42 on the combined text and 10.3 on math Markdown in block 4.
+Google's released Switch-Base checkpoints with 8 and 64 experts (top-1 routing, a switch layer in every other encoder block) were run on 8,192 tokens each of four kinds of text: Go blog prose, Go source code, Shakespeare, and math-heavy Markdown from this site. The expert the router picks was recorded for every token, with no capacity limit. The reimplementation reproduces the released model. On span-corrupted Go blog text it predicts the masked tokens at 2.13 nats (8 experts) and 2.03 nats (64 experts), compared with 7.5 nats for a variant with the wrong attention scaling.
 
-Part of that comes from the input format. Switch-Base was pre-trained on span-corrupted C4, in which 15% of tokens are replaced by sentinels. The prose windows, span-corrupted the same way, give max/mean 1.09 to 1.33 in the 8-expert model against 1.18 to 2.80 as plain text, and 1.82 to 2.90 in the 64-expert model against 2.68 to 4.82.
+The busiest expert's load divided by the fair share $1/N$ ("max/mean") summarizes imbalance. For the 8-expert model on all four texts combined (32,768 tokens), max/mean ranges from 1.19 to 2.09 across the six switch layers. Single kinds of text are more concentrated. In block 12, one expert receives 36.2% of Go code tokens, 2.89 times its share. The 64-expert model is more imbalanced, with max/mean 3.17 to 5.42 on the combined text and 10.3 on math Markdown in block 4.
 
-Drops follow from imbalance and batch size. With $B = 4096$ independent tokens from the combined text, the 8-expert model at $c = 1.25$ drops 0% to 10.8% depending on the layer, against Switch's "typically < 1%". At $c = 2.0$, its evaluation setting, drops fall to at most 1.8% for $B \ge 256$. At the same batch size, the 64-expert model at $c = 2.0$ still drops 5.7% to 17.6%.
+Part of that comes from the input format. Switch-Base was pre-trained on span-corrupted C4, in which 15% of tokens are replaced by sentinels. Span-corrupted the same way, the prose windows give max/mean 1.09 to 1.33 in the 8-expert model and 1.82 to 2.90 in the 64-expert model. As plain text they give 1.18 to 2.80 and 2.68 to 4.82.
 
-Small batches overflow even under perfectly uniform routing. With 8 experts, 16 tokens and $c = 1.25$, each expert holds $\lceil 2.5 \rceil = 3$ tokens, and a uniform router drops 9.2% in expectation; the measured routing drops 9.8% to 14.8%. Batches of whole sequences, as in prefill, are more concentrated than batches of independent tokens, as in decode: in block 12 of the 8-expert model at $B = 256$, $c = 1.25$, independent tokens drop 9.7% and whole sequences 13.3%.
+Drops depend on both imbalance and batch size. With $B = 4096$ independent tokens from the combined text, the 8-expert model at $c = 1.25$ drops 0% to 10.8% depending on the layer, against Switch's "typically < 1%". At $c = 2.0$, its evaluation setting, drops fall to at most 1.8% for $B \ge 256$. At the same batch size, the 64-expert model at $c = 2.0$ still drops 5.7% to 17.6%.
+
+Small batches overflow even under perfectly uniform routing. With 8 experts, 16 tokens and $c = 1.25$, each expert holds $\lceil 2.5 \rceil = 3$ tokens, and a uniform router drops 9.2% in expectation. The measured routing drops 9.8% to 14.8%.
+
+Batches of whole sequences, as in prefill, are more concentrated than batches of independent tokens, as in decode. In block 12 of the 8-expert model at $B = 256$, $c = 1.25$, independent tokens drop 9.7% and whole sequences 13.3%.
 
 <RouterLoad base="/ml/serving-systems/mixture-of-experts/" />
 
-Three serving lessons follow. A capacity tuned on training data does not transfer to traffic in another format or domain. Decode batches are small relative to $N$, so per-step load is dominated by sampling variance and fixed per-expert buffers are mostly padding; inference systems use dropless grouped GEMMs instead (see [Batching expert computation](#batching-expert-computation)). And the busy experts differ by kind of text, so a deployment serving a narrow workload has different hot experts than the aggregate, which is the premise of the placement and replication methods under [Serving MoE models](#serving-moe-models).
+A capacity tuned on training data therefore does not transfer to traffic in another format or domain. Decode batches are small relative to $N$, so per-step load is dominated by sampling variance and fixed per-expert buffers are mostly padding. Inference systems use dropless grouped GEMMs instead ([Batching expert computation](#batching-expert-computation)).
 
-> [!note]- How this was measured
+The busy experts also differ by kind of text. A deployment serving a narrow workload has different hot experts than the aggregate, which is the premise of the placement and replication methods under [Serving MoE models](#serving-moe-models).
+
+> [!note]- Checkpoints, validation, text and statistics
 > **Model.** Google's released Switch Transformer checkpoints `gs://t5-data/pretrained_models/t5x/moe/switch_classic/base/e8/checkpoint_500100` and `.../e64/checkpoint_550000` (public GCS, T5X format), read with `tensorstore` (zarr). The architecture follows [flaxformer `switch_base.gin`](https://github.com/google/flaxformer/blob/main/flaxformer/t5x/configs/moe/models/switch_base.gin): 12 encoder blocks, $d = 768$, expert FFN width 3072 with ReLU, switch layers in blocks 2, 4, ..., 12 (indices 1, 3, ..., 11 in the checkpoint), relative position buckets shared across layers, no $1/\sqrt{d_h}$ attention scaling, and a tied output embedding scaled by $1/\sqrt{d}$. The implementation is [switch.py](/ml/serving-systems/mixture-of-experts/switch.py), in NumPy float32.
 >
 > **Validation.** [validate.py](/ml/serving-systems/mixture-of-experts/validate.py) takes 100-token windows from 40 Go blog posts, applies T5 span corruption (15% noise, mean span 3, [validate_lib.py](/ml/serving-systems/mixture-of-experts/validate_lib.py)) and runs the decoder with teacher forcing. Content-token NLL is 2.125 nats with top-1 accuracy 56.5% (8 experts) and 2.031 nats with 55.2% (64 experts, expert weights held in float16 to fit in memory). With $1/\sqrt{d_h}$ attention scaling added, NLL is 7.5 nats.
@@ -221,7 +229,9 @@ Three serving lessons follow. A capacity tuned on training data does not transfe
 
 ## Upcycling
 
-**Sparse upcycling** ([Komatsuzaki et al. 2022](https://arxiv.org/abs/2212.05055)) initializes an MoE from a dense checkpoint. Each expert in a new MoE layer starts as a copy of the dense MLP, the router is newly initialized, and training continues. Upcycled T5 and ViT models outperform their dense counterparts on SuperGLUE and ImageNet using about 50% of the original dense pre-training cost. [Qwen1.5-MoE-A2.7B](https://qwenlm.github.io/blog/qwen-moe/) was upcycled from Qwen-1.8B. Qwen reports that it matches 7B models such as Mistral 7B and Qwen1.5-7B at 75% lower training cost than Qwen1.5-7B, with 1.74x faster inference.
+**Sparse upcycling** ([Komatsuzaki et al. 2022](https://arxiv.org/abs/2212.05055)) initializes an MoE from a dense checkpoint. Each expert in a new MoE layer starts as a copy of the dense MLP, the router is newly initialized, and training continues. Upcycled T5 and ViT models outperform their dense counterparts on SuperGLUE and ImageNet using about 50% of the original dense pre-training cost.
+
+[Qwen1.5-MoE-A2.7B](https://qwenlm.github.io/blog/qwen-moe/) was upcycled from Qwen-1.8B. Qwen reports that it matches 7B models such as Mistral 7B and Qwen1.5-7B at 75% lower training cost than Qwen1.5-7B, with 1.74x faster inference.
 
 ## Expert parallelism and all-to-all
 
@@ -252,9 +262,11 @@ GPU2: [C0, C1, C2, C3]  ->  GPU2: [A2, B2, C2, D2]
 GPU3: [D0, D1, D2, D3]  ->  GPU3: [A3, B3, C3, D3]
 ```
 
-With $P$ devices and uniform routing, a fraction $(P-1)/P$ of routed token copies leave their device. The all-to-all is also a synchronization point: the device holding the most popular expert determines when every device can proceed. In the workloads [Lina](https://www.usenix.org/conference/atc23/presentation/li-jiamin) (USENIX ATC 2023) measured, all-to-all took 34.1% of step time on average, and running it concurrently with the data-parallel gradient AllReduce slowed it by more than 1.83x at the median and 4.14x at worst. Lina splits AllReduce tensors into chunks, gives all-to-all priority on the network and pipelines expert computation with communication, reporting training steps up to 1.73x shorter than DeepSpeed.
+With $P$ devices and uniform routing, a fraction $(P-1)/P$ of routed token copies leave their device. The all-to-all is also a synchronization point, at which the device holding the most popular expert determines when every device can proceed.
 
-The three parallelism axes shard different state. For an MoE layer with $N$ experts, model dimension $d$ and $T$ tokens per device with top-$k$ routing:
+In the workloads [Lina](https://www.usenix.org/conference/atc23/presentation/li-jiamin) (USENIX ATC 2023) measured, all-to-all took 34.1% of step time on average. Running it concurrently with the data-parallel gradient AllReduce slowed it by more than 1.83x at the median and 4.14x at worst. Lina splits AllReduce tensors into chunks, gives all-to-all priority on the network and pipelines expert computation with communication. It reports training steps up to 1.73x shorter than DeepSpeed.
+
+Expert, tensor and data parallelism shard different state. For an MoE layer with $N$ experts, model dimension $d$ and $T$ tokens per device with top-$k$ routing:
 
 | Strategy | What it shards | Communication per MoE layer, and what it grows with |
 | --- | --- | --- |
@@ -262,32 +274,36 @@ The three parallelism axes shard different state. For an MoE layer with $N$ expe
 | Tensor parallelism | each expert's weight matrices | an AllReduce of activations per expert GEMM pair, as for a dense FFN (see [[ml/training-systems/parallelism\|Parallelism]]); grows with tensor-parallel width |
 | Data parallelism | nothing; every replica holds all experts | an AllReduce of every expert's gradients each training step; grows with total parameters, so $N$ |
 
-Expert parallelism is the axis whose communication does not grow with the number of experts: adding experts raises the gradient volume of data parallelism and the weights each device must hold, while the all-to-all moves the same $kTd$ activations. Production systems combine the axes. DeepSeek-V3 trains with 16-way pipeline parallelism, 64-way expert parallelism across 8 nodes and ZeRO-1 data parallelism, and no tensor parallelism; its serving layout is below.
+Only expert parallelism has communication that does not grow with the number of experts. Adding experts raises the gradient volume of data parallelism and the weights each device must hold, while the all-to-all moves the same $kTd$ activations.
+
+Production systems combine the axes. DeepSeek-V3 trains with 16-way pipeline parallelism, 64-way expert parallelism across 8 nodes and ZeRO-1 data parallelism, and no tensor parallelism. Its serving layout is under [Serving MoE models](#serving-moe-models).
 
 ## Batching expert computation
 
 On one device, running each expert's tokens as a separate small GEMM leaves the hardware underused when each expert receives few tokens. The **grouped GEMM** pattern computes all experts in one kernel launch. The tokens are permuted so that each expert's tokens are contiguous, a single grouped GEMM processes all experts' variable-size blocks, and the outputs are permuted back and scaled by the gate values.
 
-The permutation comes from a prefix sum over the expert-selection mask: build the $T \times N$ binary mask, transpose and flatten it so that tokens are ordered by expert, and take a cumulative sum to assign each (token, expert) pair its row. A prefix sum parallelizes well on a GPU. Block sizes follow the actual routing, as in MegaBlocks, so no tokens are dropped and no buffer is padded.
+The permutation is computed from the expert-selection mask. The $T \times N$ binary mask is transposed and flattened so that tokens are ordered by expert, and a cumulative sum over it assigns each (token, expert) pair its row. A prefix sum parallelizes well on a GPU. Block sizes follow the actual routing, as in MegaBlocks, so no tokens are dropped and no buffer is padded.
 
-This matters most in decode. With 64 experts and 16 tokens per step, at most 16 experts receive any tokens, and most of those receive one, while a fixed-capacity layer computes 64 buffers. Expert computation in decode is therefore limited by reading expert weights from memory rather than by arithmetic, the regime analyzed in [[ml/serving-systems/performance-modeling|Performance Modeling]].
+In decode, with 64 experts and 16 tokens per step, at most 16 experts receive any tokens, and most of those receive one. A fixed-capacity layer computes 64 buffers. Expert computation in decode is then limited by reading expert weights from memory rather than by arithmetic, the regime analyzed in [[ml/serving-systems/performance-modeling|Performance Modeling]].
 
 ## Serving MoE models
 
-Parameters that add no per-token arithmetic still occupy memory. Mixtral 8x7B has 46.7B parameters. Each expert holds $3 \times 4096 \times 14336 \approx 176\text{M}$ parameters, so the 8 experts in each of 32 layers total 45.1B (90.2 GB in FP16), and everything else is 1.6B. One expert of one layer is 352 MB in FP16, while one token's activation at that layer is $4096 \times 2$ bytes, or 8 KB. The model exceeds a single 80 GB GPU, and the approaches below trade memory against transfer and compute.
+Parameters that add no per-token arithmetic still occupy memory. Mixtral 8x7B has 46.7B parameters. Each expert holds $3 \times 4096 \times 14336 \approx 176\text{M}$ parameters, so the 8 experts in each of 32 layers total 45.1B (90.2 GB in FP16), and everything else is 1.6B. One expert of one layer is 352 MB in FP16, while one token's activation at that layer is $4096 \times 2$ bytes, or 8 KB. The model exceeds a single 80 GB GPU, and serving systems fit it by trading memory against transfer and compute.
 
 1. **Weight offloading.** Some experts stay in CPU memory and are copied to the GPU when selected (Mixtral-Offloading, DeepSpeed-MII). [Fiddler](https://arxiv.org/abs/2402.07033) measured about 50 ms to copy one Mixtral expert from CPU to GPU memory, roughly 10 times the expert's GPU compute time.
 2. **CPU execution of cold experts.** Fiddler moves activations to the weights instead: an expert resident in CPU memory is computed on the CPU, and only the 8 KB activation crosses PCIe. Experts selected most often in a profiling run are placed on the GPU. The ICLR 2025 version reports speedups over existing systems of 1.26x for single-batch generation, 1.30x for long prefill and 11.57x for beam search.
 3. **Popularity-aware placement and replication.** Expert popularity at inference is not uniform, as the [Switch-Base measurements](#router-load-in-a-released-model) show. Placing popular experts on faster memory or replicating them across devices relieves the busiest device.
 
-DeepSeek-V3 does the third explicitly, and serves prefill and decode on separate deployments (§3.4).
+DeepSeek-V3 places and replicates experts by load explicitly, and it serves prefill and decode on separate deployments (§3.4).
 
 - **Prefill** runs on units of 4 nodes (32 GPUs). Attention uses 4-way tensor parallelism with sequence parallelism and 8-way data parallelism; the MoE layers use 32-way expert parallelism. Each GPU hosts 8 routed experts plus 1 of 32 **redundant experts**, duplicates of high-load experts chosen from online load statistics and re-chosen periodically ("e.g., every 10 minutes"). Two micro-batches run concurrently, so the computation of one overlaps the dispatch and combine of the other.
 - **Decode** runs on units of 40 nodes (320 GPUs). Attention uses TP4 with sequence parallelism and DP80, and the MoE layers use EP320, so each GPU hosts one expert, and 64 GPUs host the redundant and shared experts.
 
 ## Origins
 
-[Shazeer et al. (2017)](https://arxiv.org/abs/1701.06538) introduced the sparsely gated MoE layer between stacked LSTM layers, with models of up to 137B parameters, and already named the central systems problem: routing is data-dependent, so each device's work is known only at run time, and each expert's batch shrinks as experts are added. [GShard](https://arxiv.org/abs/2006.16668) (2020) brought MoE to the Transformer with top-2 gating, expert capacity and an auxiliary loss, and trained a 600B-parameter translation model on 2048 TPU v3 cores. [Switch Transformers](https://arxiv.org/abs/2101.03961) (2021) reduced routing to top-1, halving expert computation and dispatch volume, and scaled to 1.6T parameters. [MegaBlocks](https://arxiv.org/abs/2211.15841) (2022) removed the capacity constraint at the kernel level, and current open models run without dropping tokens.
+[Shazeer et al. (2017)](https://arxiv.org/abs/1701.06538) introduced the sparsely gated MoE layer between stacked LSTM layers, with models of up to 137B parameters. The paper already identified the central systems problem: routing is data-dependent, so each device's work is known only at run time, and each expert's batch shrinks as experts are added.
+
+[GShard](https://arxiv.org/abs/2006.16668) (2020) brought MoE to the Transformer with top-2 gating, expert capacity and an auxiliary loss, and trained a 600B-parameter translation model on 2048 TPU v3 cores. [Switch Transformers](https://arxiv.org/abs/2101.03961) (2021) reduced routing to top-1, halving expert computation and dispatch volume, and scaled to 1.6T parameters. [MegaBlocks](https://arxiv.org/abs/2211.15841) (2022) removed the capacity constraint at the kernel level, and current open models run without dropping tokens.
 
 ## Related notes
 

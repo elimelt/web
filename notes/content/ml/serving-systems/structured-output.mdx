@@ -1,0 +1,173 @@
+---
+title: Structured Output and Constrained Decoding
+category: Machine Learning Systems
+tags:
+  - constrained-decoding
+  - structured-output
+  - json-schema
+  - grammars
+  - tokenization
+  - inference
+date: 2026-12-15
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: How serving systems force a model's output into a regular expression, JSON schema or grammar by masking tokens, and how they keep mask computation off the critical path. Measurements on T5 v1.1 and two real vocabularies show the size of the mask indexes and how masking changes the distribution being sampled.
+sources:
+  - title: "Willard and Louf (2023), Efficient Guided Generation for Large Language Models"
+    url: https://arxiv.org/abs/2307.09702
+    type: paper
+  - title: "Dong et al. (2025), XGrammar: Flexible and Efficient Structured Generation Engine for Large Language Models"
+    url: https://arxiv.org/abs/2411.15100
+    type: paper
+  - title: "Park et al. (2024), Grammar-Aligned Decoding"
+    url: https://arxiv.org/abs/2405.21047
+    type: paper
+  - title: "Zheng et al. (2024), SGLang: Efficient Execution of Structured Language Model Programs"
+    url: https://arxiv.org/abs/2312.07104
+    type: paper
+  - title: LMSYS (2024), Fast JSON Decoding for Local LLMs with Compressed Finite State Machine
+    url: https://www.lmsys.org/blog/2024-02-05-compressed-fsm
+    type: article
+  - title: Guidance documentation, Prompt boundaries and token healing
+    url: https://guidance.readthedocs.io/en/latest/example_notebooks/art_of_prompt_design/prompt_boundaries_and_token_healing.html
+    type: docs
+  - title: XGrammar documentation, bitmask operations
+    url: https://xgrammar.mlc.ai/docs/latest/api/python/bitmask_ops.html
+    type: docs
+  - title: interegular, regular expressions to finite automata
+    url: https://pypi.org/project/interegular/
+    type: code
+  - title: gpt-tokenizer 4.1.2 (o200k_base vocabulary data)
+    url: https://www.npmjs.com/package/gpt-tokenizer
+    type: code
+  - title: T5 v1.1 LM-adapted checkpoints (gs://t5-data/pretrained_models/t5.1.1.lm100k.base)
+    url: https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md
+    type: dataset
+---
+
+One Go blog post continues "The less experienced demographic did not prefer written content" with the word "any". Constrained to Go type names, T5 v1.1 under per-step token masking outputs `int` 77% of the time at that point. Sampling from T5 conditioned exactly on the same constraint puts 99% on `any`. Across 1,269 such places in the blog, masked greedy decoding chose a different word than exact conditioning in 24% of cases.
+
+Constrained decoding requires the output of a language model to belong to a formal language $\mathcal{L}$, given as a regular expression, a JSON schema or a context-free grammar. Per-step masking enforces the requirement one token at a time. At each step the decoder computes the set of tokens $A_t \subseteq V$ that can extend the current output to a prefix of some string in $\mathcal{L}$, sets the logits of every other token to $-\infty$, and samples from what remains. The output is then guaranteed to parse, which is what an application calling a function or filling a form needs.
+
+The grammar is written over characters, and the model emits tokens that span grammar boundaries and differ between vocabularies. Computing $A_t$ therefore means checking tens or hundreds of thousands of strings against the grammar at every step of every request.
+
+## Token masks from a regular language
+
+A regular expression compiles to a deterministic finite automaton (DFA) over characters. A token $v$ is allowed in state $q$ when walking its characters from $q$ never reaches a dead state, and the walk's end is the next state. Computing $A_t$ by walking the whole vocabulary at each step costs $O(|V| \cdot \bar{\ell})$ character transitions for average token length $\bar{\ell}$.
+
+[Willard and Louf](https://arxiv.org/abs/2307.09702) observed that the allowed set depends only on the DFA state. It can be computed once per state, before decoding, as an index $\sigma: Q \to 2^V$. Each step then costs one lookup and one transition per generated token. This is the method of the Outlines library.
+
+To size such an index, the regular expression that a JSON-schema compiler would emit for an object with a string `name`, an integer `age` and an array of strings `tags`, with optional single spaces between items, was compiled with [interegular](https://pypi.org/project/interegular/), the automaton library Outlines uses. Two real vocabularies were indexed against the automaton: T5's 32,000-piece SentencePiece vocabulary and o200k_base, the BPE vocabulary of GPT-4o.
+
+| | T5 SentencePiece | o200k_base |
+| --- | ---: | ---: |
+| Text tokens indexed | 31,997 | 198,427 |
+| DFA states | 53 | 53 |
+| Tokens allowed per state, median | 2 | 4 |
+| States allowing fewer than 100 tokens | 45 | 39 |
+| States allowing more than half the vocabulary | 2 | 2 |
+| Tokens allowed in the start state | 0 | 2 |
+| Index as int32 lists of allowed tokens | 275 KB | 1.6 MB |
+| Index as one bitmask per state | 212 KB | 1.3 MB |
+| Index storing the shorter of the allowed and rejected lists | 19 KB | 96 KB |
+| Characters examined to build the index, token by token | 2.47 M | 14.2 M |
+| Characters examined walking a trie of the vocabulary | 7.3% of that | 7.1% of that |
+| Mask by scanning the vocabulary, median per step (Python) | 9.6 ms | 60 ms |
+| Mask by index lookup, median per step (Python) | 1.4 µs | 4.8 µs |
+
+The allowed sets are bimodal. Outside string literals the grammar admits one or a few characters, and the median state allows 2 to 4 tokens. Inside a string literal almost any character is legal, and those two states allow 98% of o200k. For o200k, an index that stores whichever of the allowed or rejected lists is shorter is 14 times smaller than a bitmask per state. [XGrammar](https://arxiv.org/abs/2411.15100) uses the same idea in its adaptive mask cache.
+
+Because tokens share prefixes, walking a character trie of the vocabulary from each state, and abandoning a subtree as soon as its prefix dies, examines 7% of the characters that walking every token separately does. XGrammar reports a similar saving (to 30% on Llama 3.1's vocabulary) from sorting tokens so that consecutive ones reuse a common prefix.
+
+T5's vocabulary has no piece containing `{` or `}`, and its tokenizer maps both to the unknown token. The start state therefore allows no T5 token, nor does the state whose only continuation is the closing brace, and T5 cannot produce a JSON object under any constraint. (In both vocabularies the accepting state allows no text token either; there only end of sequence is allowed.)
+
+A grammar engine must check that every terminal of the grammar can be spelled by the vocabulary, or the failure appears only at decode time as a step with an empty mask.
+
+## Context-free grammars
+
+JSON with nesting, and most programming languages, are not regular, because matching brackets needs a stack. A grammar compiles to a pushdown automaton (PDA). Whether a token is allowed can depend on the whole stack, because a token may close one rule and continue in whichever rule invoked it. An index keyed by the automaton's state no longer suffices. Computing the mask from scratch means running the parser on every token, which Dong et al. measure at 66 ms per token for a JSON grammar with Llama 3.1's 128K vocabulary (Table 3).
+
+XGrammar splits the vocabulary for each grammar position (the PDA node on top of the stack) into two classes. Context-independent tokens have their validity determined by that node alone. Context-dependent tokens reach the end of the current rule and must be checked against the rest of the stack. For JSON and Llama 3.1, 1,134 of the 128K tokens are context-dependent, under 1%. A compile-time analysis of what can follow the end of each rule (context expansion) settles most of those in advance, leaving 120.
+
+The context-independent part is precomputed per node, and only the remainder is checked at run time against the actual stack. The stack itself is stored as a tree shared by all the parallel parse states (a persistent stack). Branching on an ambiguous prefix and rolling back after a rejected token then take constant time. Per-token mask time falls from 66 ms to 18 µs, and it stays under 40 µs for JSON schemas and JSON grammars on a Ryzen 9 7950X.
+
+## Masks in a serving loop
+
+The mask for a step depends on the token sampled in the previous step, so it cannot be computed ahead of the forward pass that produces the logits. It does not depend on the forward pass either. XGrammar computes the mask on the CPU while the GPU runs the forward pass and synchronizes just before sampling (§3.5). The cost is hidden whenever mask generation is shorter than a decode step.
+
+In MLC-LLM on an RTX 4090 with Llama 3.1 8B, the per-token time at batch size 1 is 6.3 ms with the JSON grammar and 6.3 ms without it. At batch 16 it is 9.1 ms with the grammar and 9.0 ms without (Table 2). At larger batches the CPU work grows with the number of constrained requests while the GPU step grows more slowly, so engines compute the masks of a batch on a thread pool.
+
+Each request carries its own grammar state. XGrammar packs the batch's masks into one int32 tensor of $\lceil |V|/32 \rceil$ words per request, and a small kernel sets the masked logits to $-\infty$ on the GPU before sampling ([bitmask operations](https://xgrammar.mlc.ai/docs/latest/api/python/bitmask_ops.html)).
+
+A grammar also creates work that skips the model. When the automaton has a single path forward, as after `"na` in a fixed key `"name"`, the remaining characters are determined. SGLang's compressed FSM merges such chains into single edges. Jump-forward decoding then appends the whole forced string and runs it through the model as one prefill, instead of one decode step per token. [LMSYS](https://www.lmsys.org/blog/2024-02-05-compressed-fsm) reports up to 2x lower latency and 2.5x higher throughput for JSON on Llama 7B.
+
+Appending a forced string raises the [token boundary](#token-boundaries) problem in a new place. SGLang re-tokenizes the whole text after each jump, at about 4% extra cost. With [[ml/serving-systems/speculative-decoding|speculative decoding]], each draft token must also be checked against the automaton, and the grammar state must be rolled back past rejected tokens. XGrammar's persistent stack makes that rollback a constant-time operation.
+
+## Token boundaries
+
+A string of several characters can have many tokenizations. A tokenizer emits one of them, the canonical one, and it is the only one the model saw in training. A constraint written over characters allows all of them.
+
+At a boundary between fixed text and generated text, the canonical tokenization may merge characters across the boundary. A prompt ending in `http:` ends in the token `:`. In training the colon nearly always appears inside the token `://`, so the model rarely continues with `//` ([Guidance](https://guidance.readthedocs.io/en/latest/example_notebooks/art_of_prompt_design/prompt_boundaries_and_token_healing.html)). Token healing removes the last token of the prompt and constrains the first generated token to begin with its text.
+
+The same merge happens at the end of a constrained span. If the constraint ends at a closing quote, the model's preferred token may be `",`, which the mask forbids, and SGLang reports a model emitting characters indefinitely in this situation.
+
+Inside a constrained span, masking leads the model onto non-canonical paths. Suppose a word's canonical first token is disallowed, or merely less probable than a disallowed one. The mask can push the sampler into a sequence of tokens that spells an allowed string in a way the model has rarely seen, after which its predictions are less reliable. On T5, [masked sampling](#masking-changes-the-distribution) leaves the canonical paths for most of its probability.
+
+## Masking changes the distribution
+
+Let $P$ be the model's distribution over strings and $\mathcal{L}$ the allowed language. The distribution a constrained generator should sample from is the model conditioned on the constraint,
+
+$$Q(w) = \frac{P(w)\,\mathbb{1}[w \in \mathcal{L}]}{P(\mathcal{L})}.$$
+
+Factored over tokens, $Q(x_t \mid x_{<t}) \propto P(x_t \mid x_{<t})\, c(x_{\le t})$. Here $c(x_{\le t})$ is the probability that an unconstrained continuation of the prefix $x_{\le t}$ ends in $\mathcal{L}$, which [Park et al.](https://arxiv.org/abs/2405.21047) call the expected future grammaticality. Per-step masking samples instead from
+
+$$\tilde{Q}(x_t \mid x_{<t}) \propto P(x_t \mid x_{<t})\, \mathbb{1}[x_{\le t} \text{ is a prefix of some } w \in \mathcal{L}],$$
+
+which replaces $c$ by an indicator. It treats every prefix that can still be completed as if it were sure to be completed. The two agree when $c$ is close to 1 for every allowed prefix, as it is when the model already expects output in $\mathcal{L}$. They diverge when the model puts probability on a prefix that is allowed but that it would rarely complete into an allowed string. $c$ cannot be computed exactly in general, because it sums over all continuations. Park et al.'s ASAp estimates it from repeated samples and converges to $Q$.
+
+When $\mathcal{L}$ is finite and small, $c$ can be computed exactly by enumerating every token path. The experiment does this for T5 v1.1 on the Go blog. $\mathcal{L}$ is the set of 18 Go type names (`int`, `int8` through `uint64`, `float32`, `float64`, `string`, `bool`, `byte`, `rune`, `error`, `any`), each preceded by a space and followed by a word boundary. Every token path that spells a prefix of one of them forms a tree of 183 nodes, including non-canonical paths such as `▁` `any`. The blog has 1,269 places where the next word is one of the 18. At each, T5 received the preceding 127 tokens, the decoder ran on all 183 nodes, and $Q$ and $\tilde{Q}$ were computed exactly.
+
+<MaskTree prompt={0} caption="Computed in your browser from T5's recorded next-token probabilities at every node of the token tree, for four places in the Go blog (the underlined word is the one the author wrote). Orange is what per-step masking samples, blue is exact conditioning on the constraint. Click a token in the table to follow that path; ␣ is SentencePiece's word-start marker. The first three prompts are the most distorted of 200 sampled; the fourth is the least distorted." />
+
+The first prompt is the sentence from the opening, where the author's next word is "any". T5 gives the 18 type names only 0.008% of its probability, and its likely continuations are words like "in" and "by". The mask allows `▁in` because it can continue to `int`, and `▁by` because it can continue to `byte`. Renormalizing over the allowed tokens gives `▁in` 76% of the step. The probability that an unconstrained continuation of `▁in` becomes a type name is $3 \times 10^{-6}$, so exact conditioning gives it 0.2% and puts 99% on `any`.
+
+| Measured over 1,269 prompts | Exact $Q$ | Masked $\tilde{Q}$ | Masked greedy |
+| --- | ---: | ---: | ---: |
+| Most likely word is the one the author wrote | 75.5% | 66.9% | 63.4% |
+| Mean probability of the author's word | 0.71 | 0.59 | |
+| Chooses a different word than exact $Q$'s most likely | | 18.8% | 23.6% |
+
+The total variation distance between $Q$ and $\tilde{Q}$ has median 0.13, mean 0.23 and 90th percentile 0.60. It depends on how much the model expected an allowed word in the first place, $P(\mathcal{L})$. The median of $P(\mathcal{L})$ over these prompts is only 2.1%, because they are ordinary prose.
+
+| $P(\mathcal{L})$ | Prompts | Mean distance | Exact $Q$ correct | Masked greedy correct |
+| --- | ---: | ---: | ---: | ---: |
+| below 1% | 451 | 0.33 | 66.7% | 45.9% |
+| 1% to 10% | 534 | 0.22 | 76.2% | 66.1% |
+| 10% to 50% | 180 | 0.12 | 86.1% | 82.8% |
+| 50% and above | 104 | 0.015 | 91.3% | 91.3% |
+
+Masked decoding also leaves the canonical tokenization. Under exact conditioning, 99.8% of the probability of the allowed words lies on their canonical tokenizations, and restricting $Q$ to canonical paths changes it by a total variation distance of only 0.0015. Masked sampling puts on average 44% of its probability on canonical paths, and as little as 0.7% for some prompts. Most of its outputs are spelled by token sequences such as `▁by` `te` (canonically `▁` `byte`), which the model reached only because the mask removed everything else.
+
+A prompt that describes the format, or a few examples of it, raises $P(\mathcal{L})$ and moves the masked distribution toward the exact one, as the last row of the table shows. When the constraint and the model's expectation disagree, the masked output still parses, but the word in it is less often the one the author wrote. Below 1% of $P(\mathcal{L})$, masked greedy chooses it 45.9% of the time, compared with 66.7% under exact conditioning.
+
+A closed set of answers (a classifier, a choice among options) can be scored exactly by computing $P(w)$ for each option over all of its tokenizations, as in this experiment, at a cost of one forward pass per tree node.
+
+> [!note]- How this was measured
+> - **Code:** [`mask_cost.py`](structured-output/mask_cost.py) writes [`mask_cost.json`](structured-output/mask_cost.json); [`distortion.py`](structured-output/distortion.py) writes [`distortion.json`](structured-output/distortion.json) (aggregates), [`distortion-prompts.json`](structured-output/distortion-prompts.json) (one record per prompt) and [`figure.json`](structured-output/figure.json). From `notes/`: `python3 content/ml/serving-systems/structured-output/mask_cost.py SPM.model O200K_JS` (12 seconds) and `python3 content/ml/serving-systems/structured-output/distortion.py CKPT.npz SPM.model TEXT_DIR` (26 minutes on four cores).
+> - **Mask cost:** the regular expression is in `mask_cost.py`. interegular 0.3.3 builds and minimizes the DFA. o200k_base comes from the data file of the `gpt-tokenizer` 4.1.2 npm package, parsed as text; its 1,571 entries that are byte sequences rather than valid UTF-8 strings are left out of the character-level index. Both index constructions are checked to give identical sets, and the lookup mask is checked against the scanned mask in every state. Times are single-threaded pure Python on a shared cloud VM and serve only to compare the two methods.
+> - **Model and data:** T5 v1.1 LM-adapted base (`gs://t5-data/pretrained_models/t5.1.1.lm100k.base`) with the NumPy forward pass from the [[ml/serving-systems/quantization|quantization]] experiments, and the Go blog (`golang/website` at commit `01ab0ed`). A prompt is every occurrence of one of the 18 words preceded by a space and followed by a character other than a letter, digit or underscore; the encoder gets the preceding 127 SentencePiece tokens and EOS, and the decoder starts from the pad token, as in T5's prefix language-modeling objective.
+> - **Tree:** a node is a token sequence whose text is a prefix of " w" for some allowed word. A token completes the word $w$ if the text it produces starts with " w" followed by a non-word character; EOS completes it if the text so far equals " w". The decoder runs on the tree with a key-value cache shared along each path, and on the first prompt its probabilities are checked against full-sequence decoding (maximum absolute difference $7 \times 10^{-7}$). Masked greedy picks the single most probable allowed token at each node.
+> - **Canonical:** a path is canonical when its tokens before the boundary equal SentencePiece's encoding of the word and the boundary comes in a separate token or as EOS.
+> - **Figure:** the page recomputes $Q$, $\tilde{Q}$ and the per-node choices in float64 from `figure.json`, which stores T5's probabilities to six significant digits. Its test checks the result against the Python computation from the same rounded inputs, against brute-force path enumeration on 200 random trees, and that both rules give a distribution at every node.
+> - **Environment:** Python 3.13.18, NumPy 2.5.5, SentencePiece and interegular 0.3.3 on a shared 4-core x86-64 VM with no GPU.
+
+## Related notes
+
+- [[ml/serving-systems/speculative-decoding|Speculative Decoding]], whose draft tokens a grammar must also check
+- [[ml/serving-systems/batching|Batching]], for the decode step a mask must keep pace with
+- [[ml/serving-systems/transformers|Transformer Architecture]], for tokenization and the softmax
+- [[ml/serving-systems/attention-kernels|Attention Kernels]], the other per-step cost of decoding
+- [[ml/nlp/reading/tokenization|Tokenization, Segmentation, and Edit Distance]], for how subword vocabularies are built

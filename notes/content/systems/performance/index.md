@@ -7,15 +7,15 @@ tags:
   - throughput
   - bandwidth
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the performance engineering notes, with emphasis on bottleneck models and measurements.
+description: Index of the performance engineering notes, which center on bottleneck models and measurements.
 ---
 
-Performance engineering is the measurement and modeling of a system's latency, throughput and resource utilization, with the aim of identifying the resource that limits them. The notes cover the basic bottleneck model as well as case studies. [[systems/performance/latency-throughput-and-utilization|Latency, throughput, and utilization]] introduces the queueing and bottleneck vocabulary that the other notes assume.
+A system's throughput is bounded by the resource with the highest demand relative to its capacity, and its latency rises steeply as that resource approaches saturation. [[systems/performance/latency-throughput-and-utilization|Latency, throughput, and utilization]] derives both from the utilization law, Little's law and a queueing model. Its vocabulary recurs in the material on tail latency, scalability and profiling.
 
 [[systems/performance/streaming|Streaming data]] treats a concrete bandwidth-bound workload, and the [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|cache-line efficiency benchmark]] measures directly how the access pattern changes throughput.
 

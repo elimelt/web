@@ -10,20 +10,20 @@ tags:
   - bus
   - circuit timing behavior
 date: 2024-04-03
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Reading waveform diagrams and bus values over time, plus the Verilog syntax for buses, multi-bit constants, concatenation, and test benches.
+description: Reading signals and bus values over time in a waveform diagram, a glitch traced through a gate-level multiplexer, and the Verilog syntax for buses, multi-bit constants, concatenation and test benches.
 sources:
   - title: UW CSE 369 lecture notes
     type: lecture
 ---
 
-A waveform diagram plots the value of each signal in a circuit against time, so that the circuit's timing behavior, including propagation delays, can be read from it.
+A 2:1 multiplexer with both data inputs held at 1 should output 1 whatever its select signal does. Built from gates with 1 ns delays, it outputs 0 for 1 ns, starting 4 ns after the select falls. Plotting the value of each of its signals against time, in a waveform diagram, shows where that pulse comes from and how long each change takes to propagate.
 
-Each signal is a row, and all rows share one time axis running left to right. An undetermined value, such as a gate output before any input has reached it, is drawn as `X`.
+In the diagram each signal is a row, and all rows share one time axis running left to right. An undetermined value, such as a gate output before any input has reached it, is drawn as `X`.
 
 ## Buses and waveforms
 
@@ -31,9 +31,9 @@ Related wires interpreted together as a bit field form a **bus**, also called a 
 
 ## Circuit timing behavior
 
-The course's simple model gives every gate a fixed delay, 1 ns for hand analysis: its output responds 1 ns after an input changes. Real delays vary with load, voltage and temperature; for an FPGA the vendor's timing analyzer computes them ([[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]).
+The course's simple model gives every gate a fixed delay, 1 ns for hand analysis, and its output responds 1 ns after an input changes. Real delays vary with load, voltage and temperature. For an FPGA, the vendor's timing analyzer computes them ([[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]).
 
-Paths through a circuit have different delays, so after an input change the output can pass through wrong values (a **glitch**) before the slowest path settles. The 2:1 multiplexer below, built from two inverters and the AOI gate of [[#Verilog buses]], computes $V = I \cdot \mathit{SEL} + J \cdot \overline{\mathit{SEL}}$. Hold `I = J = 1`, so `V` should stay 1, and let `SEL` fall at $t = 0$:
+Paths through a circuit have different delays. After an input change, the output can pass through wrong values (a **glitch**) before the slowest path settles. The 2:1 multiplexer in the code, built from two inverters and the AOI gate of [[#Verilog buses]], computes $V = I \cdot \mathit{SEL} + J \cdot \overline{\mathit{SEL}}$. We hold `I = J = 1`, so `V` should stay 1, and let `SEL` fall at $t = 0$:
 
 ```verilog
 module MUX2 (V, SEL, I, J);
@@ -57,10 +57,14 @@ VN     ________________/‾‾‾\_______
 V      ‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾\___/‾‾‾
 ```
 
-`w[0] = I & SEL` falls at 1 ns, but `w[1] = SELN & J` rises only at 2 ns, because `SELN` lags by 1 ns. For 1 ns both OR inputs are 0, and that pulse reaches `V` two gates later, from 4 to 5 ns. The longest path is five gates, so `V` is valid 5 ns after `SEL` changes. When `SEL` rises instead, `w[0]` rises before `w[1]` falls, one OR input is always 1, and no glitch occurs. Registers keep such glitches out of downstream logic by sampling only at clock edges ([[hardware/digital-design/sequential-logic|Sequential Logic]]).
+`w[0] = I & SEL` falls at 1 ns, but `w[1] = SELN & J` rises only at 2 ns, because `SELN` lags by 1 ns. For 1 ns both OR inputs are 0, and that pulse reaches `V` two gates later, from 4 to 5 ns. The longest path is five gates, and `V` is valid 5 ns after `SEL` changes.
+
+When `SEL` rises instead, `w[0]` rises before `w[1]` falls. One OR input is always 1, and no glitch occurs.
+
+Registers keep such glitches out of downstream logic by sampling only at clock edges ([[hardware/digital-design/sequential-logic|Sequential Logic]]).
 
 > [!note]- Checking the trace in a simulator
-> Giving each `assign` in `AOI` and `MUX2` a `#1` delay under `` `timescale 1ns/1ns `` and simulating with Icarus Verilog 12 reproduces this trace, including the 1 ns pulse on `V` at 4 ns and no pulse when `SEL` rises. A continuous-assignment delay in Verilog is inertial: a pulse shorter than the delay is filtered out. The pulse here is exactly 1 ns wide, so it passes.
+> Giving each `assign` in `AOI` and `MUX2` a `#1` delay under `` `timescale 1ns/1ns `` and simulating with Icarus Verilog 12 reproduces this trace, including the 1 ns pulse on `V` at 4 ns and no pulse when `SEL` rises. A continuous-assignment delay in Verilog is inertial: a pulse shorter than the delay is filtered out. The pulse on `V` is exactly 1 ns wide, so it passes.
 
 ## Verilog buses
 

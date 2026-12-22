@@ -7,21 +7,23 @@ tags:
   - classification
   - neural networks
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Overview of the NLP notes, from tokenization and linear classifiers to neural models and prompting.
+description: Overview of the NLP notes, from tokenization and linear classifiers to neural models, prompting and decoding.
 sources:
   - title: Speech and Language Processing
     url: https://web.stanford.edu/~jurafsky/slp3/
     type: textbook
 ---
 
-Natural language processing (NLP) is the computational analysis and generation of human language. The notes cover the pipeline that converts text into inputs a model can use, beginning with [[ml/nlp/reading/tokenization|tokenization]] and continuing with [[ml/nlp/reading/classification|classification]] and [[ml/nlp/reading/multinomial-logistic-regression|multinomial logistic regression]]. [[ml/nlp/reading/neural-networks|Neural networks]] treats models with nonlinear decision boundaries, for tasks on which linear boundaries are insufficient.
+Before a model can use text, a pipeline has to convert the text into inputs, starting with [[ml/nlp/reading/tokenization|tokenization]]. [[ml/nlp/reading/classification|Classification]] and [[ml/nlp/reading/multinomial-logistic-regression|multinomial logistic regression]] build the first models on those inputs. [[ml/nlp/reading/neural-networks|Neural networks]] treats models with nonlinear decision boundaries, for tasks on which linear boundaries are insufficient.
 
-Two further notes concern current large language models more than textbook NLP. [[ml/nlp/prompting|Prompting]] connects the earlier modeling material to the use of pretrained models through their inputs, and [[ml/nlp/decoding-strategies|decoding strategies]] covers the conversion of a trained model's output distributions into text at inference time.
+[[ml/nlp/prompting|Prompting]] and [[ml/nlp/decoding-strategies|decoding strategies]] concern current large language models more than the textbook material. Prompting connects the earlier modeling material to the use of pretrained models through their inputs. Decoding converts a trained model's output distributions into text at inference time.
+
+The pages under `reading/` follow chapters of Jurafsky and Martin's *Speech and Language Processing* (SLP3), whose subject is natural language processing (NLP), the computational analysis and generation of human language.
 
 ## Suggested path
 

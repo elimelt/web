@@ -1,0 +1,20 @@
+Experiments for "Kubernetes Internals, Part 5: The Kubelet, CRI and Container Runtimes".
+
+Machine: 4-vCPU Firecracker VM, Linux 6.18.44, one-node Kubernetes v1.38.0 (cluster "cp0"),
+containerd 2.4.2 (overlayfs snapshotter, CRI socket /run/containerd-k8s/containerd.sock),
+runc 1.5.3, CNI plugins 1.10.0 (bridge), pause 3.10.1. cgroup v1 hybrid host, cgroupfs driver.
+
+bench/              Go harness (p5bench): `pod` creates pods through the API server and records
+                    watch events and CRI timestamps; `cri` calls the CRI directly (pod network and
+                    host network); `grace` deletes running pods with and without a SIGTERM handler.
+                    Build: cd bench && go build -o p5bench .   (Go 1.27, client-go v0.38.0)
+runall.sh           runs all three, one exclusive flock on /tmp/k8s-bench.lock per run
+extract_logs.py     copies the kubelet and containerd log lines for the benchmark pods into data/
+analyze.py          joins harness output and log lines; prints every number quoted in the note;
+                    --json writes pods.json (one row of phase timestamps per pod)
+gen_figure_data.py  writes the figure's data.ts and the test fixture from pods.json
+pods.json           per-pod phase timestamps (ms) replayed by the PodStartTimeline figure
+data/               raw results; see data/README.txt
+runc/               runc create/start/kill/delete timings taken before the cluster existed:
+                    run.py (harness), pause.c (the container's program), config.json (the bundle's
+                    OCI spec), runc.jsonl (3 seeds x 40 x 3 namespace sets)

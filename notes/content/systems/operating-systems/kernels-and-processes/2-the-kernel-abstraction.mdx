@@ -18,12 +18,12 @@ tags:
   - x86-64
   - linux
 date: 2023-12-31
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Chapter 2 of OSPP on dual-mode operation, mode transfer, system call validation, upcalls, booting and virtual machines, with the x86-64 Linux 6.18 system call and page fault paths stepped through from recorded registers and the measured cost of each kind of kernel entry.
+description: How a kernel runs untrusted code directly on the processor and keeps control of the machine, following chapter 2 of OSPP from dual-mode operation to virtual machines. The x86-64 Linux 6.18 system call and page fault paths are stepped through from recorded registers, and each kind of kernel entry is timed.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 2"
     url: https://ospp.cs.washington.edu/
@@ -57,19 +57,23 @@ sources:
     type: paper
 ---
 
-The kernel abstraction is the arrangement by which an operating system kernel runs untrusted application code directly on the processor, in a restricted processor mode, while retaining control of the machine: the hardware enforces the restrictions, and control passes to the kernel only through entry points the kernel defines. Chapter 2 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) builds the operating system's protection on this mechanism, which it calls dual-mode operation. Anderson and Dahlin state the motivation as follows:
+Classic Mac OS had no timer-driven preemption, so an application stuck in an infinite loop froze the machine. An operating system that runs application code directly on the processor has to be able to take the processor back. It also has to keep that code away from memory and instructions outside its rights.
+
+Chapter 2 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) calls the arrangement that does both the kernel abstraction. Untrusted code runs as a **process**, the execution of an application program with restricted rights, directly on the processor in a restricted mode. The hardware enforces the restrictions, and control passes to the **kernel** only through entry points the kernel defines. The kernel is the lowest level of software on the machine: the first program loaded at boot, resident until shutdown, and the only program that runs in privileged mode. A process asks it to perform any operation the process lacks the rights to perform itself.
+
+The book builds the operating system's protection on this mechanism, dual-mode operation, and Anderson and Dahlin state the motivation as follows:
 
 > "A central role of operating systems is protection - the isolation of potentially misbehaving applications and users so that they do not corrupt other applications or the operating system itself."
 
-The **kernel** is the lowest level of software on the machine: the first program loaded at boot, resident until shutdown, and the only program that runs in privileged mode. A **process** is the execution of an application program with restricted rights; it asks the kernel to perform any operation it lacks the rights to perform itself.
-
 ## The Process Abstraction
 
-A process is an instance of a program, as an object is an instance of a class, with its own data, heap and stack. The OS tracks each process in a **process control block** (PCB) holding its ID, state, program counter, stack pointer, and memory-management and accounting information. Linux calls its PCB `struct task_struct` and links all tasks into a list that starts at the initial task (pid 0); `/proc/<pid>` exposes one process's data.
+A process is an instance of a program, as an object is an instance of a class, and has its own data, heap and stack. The OS tracks each process in a **process control block** (PCB) that holds its ID, state, program counter, stack pointer, and memory-management and accounting information. Linux calls its PCB `struct task_struct`. It links all tasks into a list that starts at the initial task (pid 0), and `/proc/<pid>` exposes one process's data.
 
 ## Dual-Mode Operation
 
-OSPP models the processor as having a mode bit in a **processor status register** that application code cannot write. In user mode the hardware checks every instruction and blocks those that could harm the system; in kernel mode the checks are off. On x86 the mode is the current privilege level (CPL), the low two bits of the code-segment selector `cs`; of the four levels, Linux, Windows and macOS use ring 0 for the kernel and ring 3 for applications ([[systems/operating-systems/kernels-and-processes/kernel-abstraction|hardware modes]]). By the **principle of least privilege**, operating systems run some of their own code, such as the window manager, in user mode. Hardware support for user mode consists of three mechanisms:
+OSPP models the processor as having a mode bit in a **processor status register** that application code cannot write. In user mode the hardware checks every instruction and blocks those that could harm the system. In kernel mode the checks are off.
+
+On x86 the mode is the current privilege level (CPL), the low two bits of the code-segment selector `cs`. Of the four levels, Linux, Windows and macOS use ring 0 for the kernel and ring 3 for applications ([[systems/operating-systems/kernels-and-processes/kernel-abstraction|hardware modes]]). Following the **principle of least privilege**, operating systems also run some of their own code in user mode, such as the window manager. User mode rests on these hardware features:
 
 | Feature                 | Description                                                                              |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
@@ -79,11 +83,11 @@ OSPP models the processor as having a mode bit in a **processor status register*
 
 ### Memory Protection and Virtual Memory
 
-MS-DOS gave a program the whole physical memory, with no protection. **Virtual memory** gives each process its own address space, mapped to physical memory in fixed-size **pages** ([[systems/operating-systems/memory/paging|paging]]). The kernel is mapped into the upper part of every address space, so its code and data are present when a trap arrives, while page permissions keep user-mode code from touching them. On processors vulnerable to Meltdown, Linux instead unmaps most of the kernel while user code runs ([page-table isolation](https://docs.kernel.org/arch/x86/pti.html)), at the cost of a page-table switch on every entry and exit.
+MS-DOS gave a program the whole physical memory, with no protection. **Virtual memory** gives each process its own address space, mapped to physical memory in fixed-size **pages** ([[systems/operating-systems/memory/paging|paging]]). The kernel is mapped into the upper part of every address space, so its code and data are present when a trap arrives. Page permissions keep user-mode code from touching them. On processors vulnerable to Meltdown, Linux instead unmaps most of the kernel while user code runs ([page-table isolation](https://docs.kernel.org/arch/x86/pti.html)), which adds a page-table switch to every entry and exit.
 
 ### Timer Interrupts
 
-Each core has a **hardware timer** that interrupts the processor after an interval the kernel sets, so the kernel regains control whatever user code does. Classic Mac OS had no timer-driven preemption, so an application stuck in an infinite loop froze the machine.
+Each core has a **hardware timer** that interrupts the processor after an interval the kernel sets. The kernel regains control whatever user code does, including the infinite loop that froze Classic Mac OS.
 
 ## Types of Mode Transfer
 
@@ -103,9 +107,9 @@ flowchart TD
 
 ### User to Kernel
 
-Three events enter the kernel; OSPP calls the two synchronous ones, exceptions and system calls, _traps_.
+Interrupts, exceptions and system calls enter the kernel. OSPP calls the two synchronous ones, exceptions and system calls, _traps_.
 
-**Interrupts** signal an external event: a device needs attention, the timer fired, or another processor sent an inter-processor interrupt. The alternative is to **poll** devices, which spends cycles while no I/O is pending. Fast devices use **direct memory access** (DMA) from a circular queue of requests whose entries are **buffer descriptors**.
+**Interrupts** signal an external event: a device needs attention, the timer fired, or another processor sent an inter-processor interrupt. The alternative, **polling** devices, spends cycles while no I/O is pending. Fast devices use **direct memory access** (DMA) from a circular queue of requests whose entries are **buffer descriptors**.
 
 **Exceptions** are raised by the running instruction itself, such as a page fault, a divide by zero or a debugger's breakpoint instruction.
 
@@ -117,7 +121,7 @@ The kernel returns to user mode to start a process, to resume one after an inter
 
 ## Implementing Safe Mode Transfer
 
-Safe mode transfer requires three properties.
+OSPP requires a safe mode transfer to provide
 
 - **Limited entry.** User programs enter the kernel only at entry points the kernel defines.
 - **Atomic changes to processor state.** Mode, program counter, stack and memory protection change together, so no instruction runs with user state and kernel privilege.
@@ -125,25 +129,31 @@ Safe mode transfer requires three properties.
 
 ### Interrupt Vector Table
 
-The hardware finds the handler through the **interrupt vector table**, an array of handler addresses indexed by interrupt, exception or trap number, which the kernel fills at boot and user code cannot modify. On x86 it is the interrupt descriptor table (IDT). Vectors 0 to 31 are reserved for processor exceptions, such as divide error (0), breakpoint (3) and page fault (14); the OS assigns vectors 32 to 255 to device interrupts, inter-processor interrupts and software traps. 32-bit Linux makes system calls with `int $0x80`, vector 128.
+The hardware finds the handler through the **interrupt vector table**, an array of handler addresses indexed by interrupt, exception or trap number. The kernel fills it at boot, and user code cannot modify it. On x86 it is the interrupt descriptor table (IDT). Vectors 0 to 31 are reserved for processor exceptions, such as divide error (0), breakpoint (3) and page fault (14). The OS assigns vectors 32 to 255 to device interrupts, inter-processor interrupts and software traps. 32-bit Linux makes system calls with `int $0x80`, vector 128.
 
 ### Interrupt Stack
 
-The handler runs on a kernel stack, since the user stack pointer may be invalid and another user thread could overwrite the user stack. Most kernels give each thread its own kernel stack: empty while the thread runs in user mode, holding the saved user state while it is preempted, and holding that state plus the handler's and driver's frames while it waits inside a system call. On x86-64 Linux the per-thread stack is 16 KiB, and each CPU has further stacks for hardware interrupts and for NMI, double fault, machine check and debug exceptions ([kernel documentation](https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/x86/kernel-stacks.rst)).
+The handler runs on a kernel stack, since the user stack pointer may be invalid and another user thread could overwrite the user stack. Most kernels give each thread its own kernel stack. That stack is empty while the thread runs in user mode. It holds the saved user state while the thread is preempted, and that state plus the handler's and driver's frames while the thread waits inside a system call.
+
+On x86-64 Linux the per-thread stack is 16 KiB. Each CPU has further stacks for hardware interrupts and for NMI, double fault, machine check and debug exceptions ([kernel documentation](https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/x86/kernel-stacks.rst)).
 
 ### Interrupt Masking and Handlers
 
-On x86, `cli` defers interrupts on the current CPU during short critical sections and `sti` re-enables them. The hardware holds a limited number of pending interrupts, so devices keep their own queues of completed work. A **device driver**'s handler runs with interrupts masked, so it acknowledges the device, records what happened and defers the rest; Linux calls these the top half and the bottom half, which runs as a softirq, tasklet, workqueue item or kernel thread.
+On x86, `cli` defers interrupts on the current CPU during short critical sections and `sti` re-enables them. The hardware holds a limited number of pending interrupts, so devices keep their own queues of completed work. A **device driver**'s handler runs with interrupts masked. It acknowledges the device, records what happened and defers the rest. Linux calls the two parts the top half and the bottom half, and the bottom half runs as a softirq, tasklet, workqueue item or kernel thread.
 
 ## x86 Mode Transfer in OSPP
 
-OSPP describes 32-bit x86. On an interrupt, exception or trap from user mode, the hardware masks interrupts (for an interrupt gate), switches to the kernel stack whose address the kernel stored in the task state segment (TSS), pushes the user `ss`, `esp`, `eflags`, `cs` and `eip` in that order, pushes an error code if the exception has one, and jumps to the handler. The handler saves the other general-purpose registers (`pushad`); to return, it restores them (`popad`) and executes `iret`, which pops the rest. After a fault the saved instruction pointer names the faulting instruction, which re-executes once the kernel fixes the cause.
+OSPP describes 32-bit x86. On an interrupt, exception or trap from user mode, the hardware first masks interrupts (for an interrupt gate). It switches to the kernel stack whose address the kernel stored in the task state segment (TSS), and pushes the user `ss`, `esp`, `eflags`, `cs` and `eip` in that order. It pushes an error code if the exception has one, and jumps to the handler.
+
+The handler saves the other general-purpose registers (`pushad`). To return, it restores them (`popad`) and executes `iret`, which pops the rest. After a fault the saved instruction pointer names the faulting instruction, which re-executes once the kernel fixes the cause.
 
 ## System Calls and Exceptions on x86-64 Linux
 
 Interrupt delivery in 64-bit mode always pushes `ss`, `rsp`, `rflags`, `cs` and `rip`, plus an error code for some exceptions ([Intel SDM](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), Vol. 3A). System calls no longer go through the IDT. The `syscall` instruction saves the return address in `rcx` and `rflags` in `r11`, clears the flags named in the `MSR_SYSCALL_MASK` register (the interrupt flag among them), loads `cs` and `rip` from two other model-specific registers, and switches to ring 0. It writes nothing to memory and does not change `rsp`.
 
-Linux 6.18 points `MSR_LSTAR` at [`entry_SYSCALL_64`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/entry_64.S), which switches to the thread's kernel stack and pushes, in software, the five words interrupt delivery pushes. Pushing the syscall number and the 15 general-purpose registers below them completes a [`struct pt_regs`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/ptrace.h) of 168 bytes, the same structure an exception entry builds; `ptrace` and signal handlers read the interrupted registers from it. [`do_syscall_64`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscall_64.c) then dispatches on the number and, before returning, chooses the exit instruction. `sysretq` restores `rip` from `rcx` and `rflags` from `r11`; the kernel uses it only when the saved frame satisfies its preconditions, and otherwise returns with `iretq`, which pops the full frame.
+Linux 6.18 points `MSR_LSTAR` at [`entry_SYSCALL_64`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/entry_64.S). That code switches to the thread's kernel stack and pushes, in software, the five words that interrupt delivery pushes. Below them it pushes the syscall number and the 15 general-purpose registers. The result is a [`struct pt_regs`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/ptrace.h) of 168 bytes, the same structure an exception entry builds, and `ptrace` and signal handlers read the interrupted registers from it.
+
+[`do_syscall_64`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscall_64.c) then dispatches on the number and, before returning, chooses the exit instruction. `sysretq` restores `rip` from `rcx` and `rflags` from `r11`. The kernel uses it only when the saved frame satisfies its preconditions, and otherwise returns with `iretq`, which pops the full frame.
 
 <TrapFrame preset="syscall" />
 
@@ -151,7 +161,7 @@ After `syscall` returns, `rcx` and `r11` hold the return address and the old fla
 
 ## What a Mode Transfer Costs
 
-[`trapcost.c`](2-the-kernel-abstraction-experiments/trapcost.c) times each kind of kernel entry in a loop, 15 interleaved runs per case, on a 4-vCPU Granite Rapids KVM guest running Linux 6.18 (method and ranges at the end).
+[`trapcost.c`](2-the-kernel-abstraction-experiments/trapcost.c) times each kind of kernel entry in a loop, 15 interleaved runs per case, on a 4-vCPU Granite Rapids KVM guest running Linux 6.18.
 
 | Operation                                               | Kernel entry and exit         | Median  |
 | ------------------------------------------------------- | ----------------------------- | ------- |
@@ -167,15 +177,17 @@ After `syscall` returns, `rcx` and `r11` hold the return address and the old fla
 | `getpid` via `int $0x80`                                | IDT gate, `iretq`             | 7.44 µs |
 | `cpuid`                                                 | exit to the hypervisor        | 6.96 µs |
 
-A `getpid` round trip costs about as much as 60 empty function calls. The [vDSO](https://man7.org/linux/man-pages/man7/vdso.7.html), a small shared object the kernel maps into every process, avoids the transition: its `clock_gettime` reads the clock in user mode in a fifth of the time the system call takes. Delivering an exception to user code as a signal costs about 1 µs, since the kernel writes a signal frame and the handler's return is a second kernel entry; the fault-and-retry row exceeds its two `mprotect` calls by 1.34 µs (a difference of medians). [[systems/operating-systems/memory/page-faults|Page faults]] breaks down fault costs by kind.
+A `getpid` round trip costs about as much as 60 empty function calls. The [vDSO](https://man7.org/linux/man-pages/man7/vdso.7.html), a small shared object the kernel maps into every process, avoids the transition. Its `clock_gettime` reads the clock in user mode in a fifth of the time the system call takes.
 
-Linux 6.18 reads the local APIC's in-service register on every `int $0x80` ([`int80_is_external`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscall_32.c)), and panics if the vector was raised by faulty hardware or injected by a hypervisor rather than by the instruction. On this guest the call costs about as much as `cpuid`, which under Intel VT-x always causes a VM exit (SDM Vol. 3C), consistent with the hypervisor emulating the APIC read; that inference was not checked from inside the guest.
+Delivering an exception to user code as a signal costs about 1 µs. The kernel writes a signal frame, and the handler's return is a second kernel entry. The fault-and-retry row exceeds its two `mprotect` calls by 1.34 µs (a difference of medians). [[systems/operating-systems/memory/page-faults|Page faults]] breaks down fault costs by kind.
+
+Linux 6.18 reads the local APIC's in-service register on every `int $0x80` ([`int80_is_external`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscall_32.c)). It panics if the vector was raised by faulty hardware or injected by a hypervisor rather than by the instruction. On this guest the call costs about as much as `cpuid`, which under Intel VT-x always causes a VM exit (SDM Vol. 3C). The similarity is consistent with the hypervisor emulating the APIC read, an inference that was not checked from inside the guest.
 
 A tight loop keeps caches and branch predictors warm, so it measures only direct costs. Soares and Stumm ([FlexSC, OSDI 2010](https://www.usenix.org/conference/osdi10/flexsc-flexible-system-call-scheduling-exception-less-system-calls)) found that after a `pwrite`, the user-mode instructions per cycle of SPEC's Xalan took up to 14,000 cycles to recover from the kernel's displacement of cache, TLB and predictor state.
 
 ## Implementing Secure System Calls
 
-System calls look like ordinary function calls through a pair of **stubs**. The user program calls a library function (the user stub), which loads the syscall number into a register and traps; the hardware enters the kernel stub, which validates the arguments and calls the kernel routine; the result returns through both stubs.
+A pair of **stubs** makes a system call look like an ordinary function call. The user program calls a library function, the user stub, which loads the syscall number into a register and traps. The hardware enters the kernel stub, which validates the arguments and calls the kernel routine. The result returns through both stubs.
 
 ```mermaid
 sequenceDiagram
@@ -211,7 +223,7 @@ OSPP's user-level stub for `open` on 32-bit x86:
     ret
 ```
 
-On x86-64 the stub executes `syscall` with arguments in registers instead. Either way the kernel stub verifies that every pointer lies inside the user's address space, **copies the arguments into kernel memory before checking them**, validates them (for `open`, that the file exists and the user may open it), and copies results back. Checking data still in user memory would let another user thread rewrite it between the check and the use, a time of check to time of use (TOCTOU) attack.
+On x86-64 the stub executes `syscall` with arguments in registers instead. Either way, the kernel stub verifies that every pointer lies inside the user's address space. It **copies the arguments into kernel memory before checking them**, validates them (for `open`, that the file exists and the user may open it), and copies results back. If the kernel checked data still in user memory, another user thread could rewrite it between the check and the use, a time of check to time of use (TOCTOU) attack.
 
 ```c
 int KernelStub_Open() {
@@ -241,11 +253,11 @@ int KernelStub_Open() {
 }
 ```
 
-Linux's `do_syscall_64` treats the system call number the same way: it rejects a number at or above the table size and clamps the index with `array_index_nospec`, so a mispredicted bounds check cannot index past the table speculatively.
+Linux's `do_syscall_64` treats the system call number the same way. It rejects a number at or above the table size and clamps the index with `array_index_nospec`, so that a mispredicted bounds check cannot index past the table speculatively.
 
 ## Starting a New Process
 
-The kernel allocates a PCB, memory for the program, a user stack and a kernel stack, and copies the arguments to the base of the new user stack. It then enters user mode by the path of any return from an interrupt: it places initial user register values on the new kernel stack and "returns" into the program with `iret`. The entry point is not `main` but C runtime startup code (`crt0`, `_start`) that calls `main` and then `exit`:
+The kernel allocates a PCB, memory for the program, a user stack and a kernel stack, and copies the arguments to the base of the new user stack. It then enters user mode by the same path as any return from an interrupt. It places initial user register values on the new kernel stack and "returns" into the program with `iret`. The entry point is C runtime startup code (`crt0`, `_start`), which calls `main` and then `exit`:
 
 ```c
 start(int argc, char** argv) {
@@ -256,7 +268,7 @@ start(int argc, char** argv) {
 
 ## Implementing Upcalls
 
-**Upcalls** let the kernel notify a user program of an event; they are the user-level counterpart of interrupts. Unix calls them _signals_ and Windows calls them _asynchronous events_. Uses include:
+**Upcalls** let the kernel notify a user program of an event, and are the user-level counterpart of interrupts. Unix calls them _signals_, and Windows calls them _asynchronous events_. Uses include:
 
 | Purpose                        | Example                                                              |
 | ------------------------------ | -------------------------------------------------------------------- |
@@ -266,19 +278,23 @@ start(int argc, char** argv) {
 | User-level exception handling  | A language runtime handles processor exceptions itself.              |
 | User-level resource allocation | A garbage collector is told when its memory allocation changes.      |
 
-Unix signals mirror hardware interrupts: a fixed set of types, a handler per type or the default, an optional separate signal stack (`sigaltstack`), signals of the running handler's type blocked, and explicit masking by system call. The kernel saves the interrupted registers on the handler's stack and restores them when it returns. On x86-64 Linux they come from the trap frame. After a store to a read-only page, the fault handler queues `SIGSEGV`, and [`setup_rt_frame`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/signal_64.c) copies `pt_regs`, the trap number, the error code and the faulting address into a `ucontext` on the user stack. If the handler repairs the cause, `rt_sigreturn` restores the registers and the store runs again.
+Unix signals mirror hardware interrupts. There is a fixed set of types, with a handler or the default action for each, an optional separate signal stack (`sigaltstack`), blocking of the running handler's type, and explicit masking by system call. The kernel saves the interrupted registers on the handler's stack and restores them when it returns.
+
+On x86-64 Linux the saved registers come from the trap frame. After a store to a read-only page, the fault handler queues `SIGSEGV`. [`setup_rt_frame`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/signal_64.c) then copies `pt_regs`, the trap number, the error code and the faulting address into a `ucontext` on the user stack. If the handler repairs the cause, `rt_sigreturn` restores the registers and the store runs again.
 
 <TrapFrame preset="fault" />
 
 ## Booting an Operating System Kernel
 
-On power-on the processor runs firmware (BIOS on older PCs, UEFI on current ones), which does as little as possible because it is hard to update. It loads a **bootloader** (a BIOS reads the 512-byte first sector; UEFI reads a file from the EFI system partition, and with secure boot verifies its signature). The bootloader loads the kernel, which initializes the hardware and starts the first process.
+On power-on the processor runs firmware (BIOS on older PCs, UEFI on current ones), which is kept minimal because it is hard to update. It loads a **bootloader** (a BIOS reads the 512-byte first sector; UEFI reads a file from the EFI system partition, and with secure boot verifies its signature). The bootloader loads the kernel, which initializes the hardware and starts the first process.
 
 ## Virtual Machines
 
-The same machinery lets a host kernel run a guest OS, kernel included, in user mode. Popek and Goldberg ([1974](https://doi.org/10.1145/361011.361073)) showed that this trap-and-emulate scheme requires every sensitive instruction to trap when executed in user mode. The original x86 did not meet the condition: Robin and Irvine ([2000](https://www.usenix.org/legacy/events/sec2000/robin.html)) found seventeen Pentium instructions that violate it. `popf`, for example, silently leaves the interrupt flag unchanged in user mode, so the host never sees the guest kernel try to mask interrupts. Intel VT-x and AMD-V added a guest mode in which such instructions exit to the host; on the guest measured above, one exit and re-entry costs about 7 µs (the `cpuid` row).
+The same machinery lets a host kernel run a guest OS, kernel included, in user mode. Popek and Goldberg ([1974](https://doi.org/10.1145/361011.361073)) showed that this trap-and-emulate scheme requires every sensitive instruction to trap when executed in user mode. The original x86 did not meet the condition. Robin and Irvine ([2000](https://www.usenix.org/legacy/events/sec2000/robin.html)) found seventeen Pentium instructions that violate it. `popf`, for example, leaves the interrupt flag unchanged in user mode without trapping, so the host never sees the guest kernel's attempt to mask interrupts. Intel VT-x and AMD-V added a guest mode in which such instructions exit to the host. On the guest measured in [[#What a Mode Transfer Costs]], one exit and re-entry costs about 7 µs (the `cpuid` row).
 
-Under trap-and-emulate, every transfer the guest kernel attempts passes through the host. A guest process's system call or exception enters the host, which copies the user registers onto the guest kernel's interrupt stack and runs the guest kernel's handler, still in user mode; the guest kernel's `iret` traps back into the host, which resumes the guest process. Timer interrupts arrive the same way. Virtual devices need not resemble real ones: the host reads the descriptors the guest writes into a virtual disk's ring, performs the I/O by any means, and delivers a completion interrupt to the guest's handler.
+Under trap-and-emulate, every transfer the guest kernel attempts passes through the host. A guest process's system call or exception enters the host. The host copies the user registers onto the guest kernel's interrupt stack and runs the guest kernel's handler, still in user mode. The guest kernel's `iret` traps back into the host, which resumes the guest process. Timer interrupts arrive the same way.
+
+Virtual devices need not resemble real ones. The host reads the descriptors the guest writes into a virtual disk's ring, performs the I/O by any means, and delivers a completion interrupt to the guest's handler.
 
 > [!note]- Exercise notes (OSPP chapter 2)
 > 1. **Kernel stack on interrupt.** x86 switches to a kernel stack before saving process state, so user code cannot corrupt the saved state.
@@ -292,7 +308,7 @@ Under trap-and-emulate, every transfer the guest kernel attempts passes through 
 > 9. **x86 virtualization holes.** Some instructions behave differently in user mode instead of trapping, such as `popf` with the interrupt flag.
 > 10. **Initial program counter.** The kernel sets it as part of the saved state it "returns" into; at machine boot, the reset vector plays this role.
 > 11. **Virtualized I/O safety.** An I/O MMU, which limits the memory a device can reach by DMA, plus device emulation or hypervisor-mediated drivers.
-> 12. **Syscall vs. procedure call cost.** Measured above: 61 ns for `getpid` against 1.0 ns for an empty function call on the test VM.
+> 12. **Syscall vs. procedure call cost.** Measured above: 61 ns for `getpid` compared with 1.0 ns for an empty function call on the test VM.
 > 13. **No trap instruction.** A deliberately raised exception, such as an illegal instruction, can substitute.
 > 14. **No interrupts.** The kernel can regain control by polling plus exceptions and traps, at a cost in complexity and wasted cycles.
 > 15. **Interrupt handling steps.** Save state, identify the source, run the handler, restore state.

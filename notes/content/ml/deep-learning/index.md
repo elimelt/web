@@ -9,7 +9,7 @@ tags:
   - rnn
   - diffusion
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -30,14 +30,9 @@ sources:
     type: paper
 ---
 
-Deep learning is the fitting of neural networks with many layers to data by gradient-based minimization of a loss function. The notes treat it as a modeling discipline. They begin with neural networks derived from first principles, continue with the design choices made before the first training run, and then cover the architecture families that recur across language, vision, sequence modeling and generative modeling.
+Every model in the deep learning notes, from an MLP on MNIST to a diffusion model on 2D point clouds, is a neural network fitted to data by gradient-based minimization of a loss function. Deep learning is that fitting for networks with many layers, treated as a modeling discipline. The derivation of a network from first principles and the design choices made before the first training run apply to every architecture. The architecture families recur across language, vision, sequence modeling and generative modeling.
 
-Each note presents a model's mathematics and its implementation side by side. Most include
-
-- the forward equations
-- the backpropagation view or training objective
-- a small NumPy implementation that exposes the mechanics
-- a more idiomatic PyTorch implementation, often with `einops` for shape clarity
+A model's mathematics and its implementation appear side by side. The forward equations and the backpropagation view or training objective come with a small NumPy implementation that exposes the mechanics. A more idiomatic PyTorch implementation follows, often with `einops` for shape clarity.
 
 ## Reading Path
 

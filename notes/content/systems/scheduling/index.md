@@ -8,7 +8,7 @@ tags:
   - latency
   - throughput
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -26,7 +26,7 @@ sources:
     type: paper
 ---
 
-Scheduling is the allocation of a shared resource (a processor, a link, a cluster's machines, an accelerator) among competing jobs, flows or requests over time, according to a policy that determines which work is served next and where. Scheduling is treated here as a topic that spans domains, and the scheduling chapters of the operating systems textbook are filed in this section with the rest. The same questions arise for CPUs, routers, clusters, storage services and model-serving systems:
+A processor, a link, a cluster's machines and an accelerator are each shared among competing jobs, flows or requests. In each case a policy decides which work is served next and where. For CPUs, routers, clusters, storage services and model-serving systems alike, the questions are the same:
 
 - which job or flow is served next
 - which objective the policy optimizes
@@ -34,11 +34,11 @@ Scheduling is the allocation of a shared resource (a processor, a link, a cluste
 - how fairness trades against latency and throughput
 - what mechanism enforces the policy
 
-The notes are reference material, with derivations and code sketches for the main policies in enough detail to apply them in other domains.
+The operating systems textbook's scheduling chapters sit beside notes from those other domains. The main policies come with derivations and code sketches in enough detail to apply them elsewhere.
 
 ## Reading Path
 
-The suggested order begins with the queueing results, then the single-resource policies, then the multi-resource and domain-specific schedulers.
+Start with the queueing results, then the single-resource policies, then the multi-resource and domain-specific schedulers.
 
 1. [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
 2. [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]
@@ -90,15 +90,15 @@ The suggested order begins with the queueing results, then the single-resource p
 
 ## Planned Depth
 
-Planned coverage includes at least the following layers:
+Coverage is planned for at least these layers:
 
 - queueing laws, response-time distributions, and bottleneck analysis
-- single-resource policies like FIFO, SJF, SRTF, RR, MLFQ, EDF, and fair sharing
-- multiprocessor policies like affinity scheduling, work stealing, gang scheduling, and NUMA-aware placement
-- packet and flow schedulers like WFQ and DRR
+- single-resource policies such as FIFO, SJF, SRTF, RR, MLFQ, EDF, and fair sharing
+- multiprocessor policies such as affinity scheduling, work stealing, gang scheduling, and NUMA-aware placement
+- packet and flow schedulers such as WFQ and DRR
 - cluster schedulers, dominant-resource fairness, and straggler mitigation
 - request scheduling, admission control, and SLO-aware scheduling for modern model-serving systems
 
 ## Notes on Scope
 
-Some related notes reside in other branches and remain there because their surrounding context matters. The scheduling section links them together and is to add the missing cross-domain material without moving every note into one folder.
+Some related notes stay in other branches of the site, where their surrounding context matters, and are linked from the lists above. The notes in this folder add the cross-domain material those branches lack.

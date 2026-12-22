@@ -6,14 +6,17 @@ tags:
   - proofs
   - asymptotic analysis
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the introductory algorithms notes: proof by induction, asymptotic notation, stable matching, and hash tables."
+description: "Index of the introductory algorithms notes, on proof by induction, asymptotic notation, stable matching and hash tables."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-The analysis of an algorithm has two parts: a proof that it is correct, most often by induction on the input size or on the number of steps taken, and a bound on its running time, stated in asymptotic notation. Stable matching is the first complete example of both, an algorithm with proofs of termination, correctness and optimality and a bound on the number of iterations. Hash tables follow, the first data structure whose cost is an expectation over the hash function.
+Analyzing an algorithm means proving it correct and bounding its running time. The correctness proofs in the algorithms notes are most often inductions, on the input size or on the number of steps taken, and the bounds are stated in asymptotic notation. The proofs in [[algorithms/graphs/tree-intro|trees]] and [[algorithms/design-techniques/divide-and-conquer|divide and conquer]] are inductive, and every running time in [[algorithms/index|algorithms]] is stated with O, Ω or Θ.
 
-The induction and asymptotic notation notes come first. Later notes build on them directly; the proofs in [[algorithms/graphs/tree-intro|trees]] and [[algorithms/design-techniques/divide-and-conquer|divide and conquer]] are inductive, and every running time in [[algorithms/index|algorithms]] is stated with O, Ω or Θ.
+Stable matching is the first complete example of both, an algorithm with proofs of termination, correctness and optimality and a bound on the number of iterations. Hash tables follow, the first data structure whose cost is an expectation over the hash function.
 
 ## Proof and analysis
 

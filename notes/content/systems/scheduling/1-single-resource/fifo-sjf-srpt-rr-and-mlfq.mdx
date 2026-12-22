@@ -13,12 +13,12 @@ tags:
   - fairness
   - slowdown
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: FIFO, SJF, SRPT, round robin, processor sharing, FB and MLFQ on one server, the information each uses and the objective it optimizes, the exchange argument, and slowdown by job size on 1.98 million Azure Functions invocations.
+description: FIFO, SJF, SRPT, round robin, processor sharing, FB and MLFQ on one server, compared by the information each uses and the objective it optimizes, with the exchange argument and slowdown by job size on 1.98 million Azure Functions invocations.
 sources:
   - title: Schrage (1968), A proof of the optimality of the shortest remaining processing time discipline
     url: https://doi.org/10.1287/opre.16.3.687
@@ -85,15 +85,23 @@ sources:
     type: docs
 ---
 
-A single-server scheduling policy determines, whenever a job arrives or the server becomes free, which of the jobs present receives service. Formally, job $i$ arrives at time $a_i$ and requires $p_i$ units of service; a schedule specifies at each instant how the server's capacity is divided among the jobs present, and job $i$ completes at the time $C_i$ by which it has received $p_i$ units. A policy constructs the schedule online from the state of the system, and it is **preemptive** if it may interrupt a job in service and resume it later.
+Three jobs of sizes 8, 4 and 1 are present at time 0 on one server. Run in that order, they complete at 8, 12 and 13, a mean of 11. Run shortest first, they complete at 1, 5 and 13, a mean of 6.33.
 
-Policies differ in the information they use. FIFO uses only arrival order. SJF and SRPT use job sizes. Round robin and processor sharing use none. FB and MLFQ use the service each job has received so far as a predictor of its remaining service. Load and service-time variability set the overall level of queueing delay ([[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]]); the order of service changes both the mean delay and how it is divided among job sizes.
+That order is chosen by a single-server scheduling policy, which selects which of the jobs present receives service whenever a job arrives or the server becomes free.
+
+Formally, job $i$ arrives at time $a_i$ and requires $p_i$ units of service. A schedule specifies at each instant how the server's capacity is divided among the jobs present, and job $i$ completes at the time $C_i$ by which it has received $p_i$ units. A policy constructs the schedule online from the state of the system. It is **preemptive** if it may interrupt a job in service and resume it later.
+
+Policies differ in the information they use. FIFO looks only at arrival order, SJF and SRPT at job sizes, and round robin and processor sharing at nothing. FB and MLFQ look at the service each job has received so far, as a predictor of its remaining service.
+
+Load and service-time variability set the overall level of queueing delay ([[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]]). The order of service changes both the mean delay and how it is divided among job sizes.
 
 ## Response Time, Slowdown and Available Information
 
-The **response time** of job $i$ is $T_i = C_i - a_i$, and its **slowdown** is $T_i / p_i$, its response time relative to that on an otherwise empty server, which puts jobs whose sizes differ by orders of magnitude on one scale.
+The **response time** of job $i$ is $T_i = C_i - a_i$. Its **slowdown** is $T_i / p_i$, its response time relative to that on an otherwise empty server. Slowdown puts jobs whose sizes differ by orders of magnitude on one scale.
 
-Mean response time is the objective SRPT minimizes; when sizes are heavy-tailed, the largest jobs dominate it. Mean slowdown is dominated by the smallest jobs, which in heavy-tailed workloads are also the most numerous. [Wierman and Harchol-Balter (2003)](https://www.cs.cmu.edu/~harchol/Papers/unfairness.pdf) add a criterion per job size: a policy is **fair** to jobs of size $x$ if their expected slowdown is at most $1/(1-\rho)$, the slowdown every job receives under processor sharing at load $\rho$.
+SRPT minimizes mean response time, and when sizes are heavy-tailed the largest jobs dominate that mean. Mean slowdown is dominated by the smallest jobs, which in heavy-tailed workloads are also the most numerous.
+
+[Wierman and Harchol-Balter (2003)](https://www.cs.cmu.edu/~harchol/Papers/unfairness.pdf) add a criterion per job size. A policy is **fair** to jobs of size $x$ if their expected slowdown is at most $1/(1-\rho)$, the slowdown every job receives under processor sharing at load $\rho$.
 
 | Policy | Uses; preemption | Optimizes or guarantees |
 | --- | --- | --- |
@@ -114,35 +122,41 @@ job = ready_q.popleft()
 run_to_completion(job)
 ```
 
-Each decision takes constant time, and the order ignores job size. A short job that arrives just after a long one waits for the long job's entire service, as does every job behind it; this is the **convoy effect**. When service times are light-tailed, FIFO is asymptotically optimal for the tail of the waiting time, and it has the lowest 99th percentile of the policies [measured with exponential service](/systems/scheduling/0-foundations/queueing-models-and-tail-latency#order-within-a-queue). When sizes vary by orders of magnitude, its mean response time is the highest of the policies measured on the [Azure trace](#on-real-job-sizes): 467 s at load 0.9, against 10.6 s for SRPT.
+Each decision takes constant time, and the order ignores job size. A short job that arrives just after a long one waits for the long job's entire service, as does every job behind it (the **convoy effect**).
+
+When service times are light-tailed, FIFO is asymptotically optimal for the tail of the waiting time. It has the lowest 99th percentile of the policies [measured with exponential service](/systems/scheduling/0-foundations/queueing-models-and-tail-latency#order-within-a-queue). When sizes vary by orders of magnitude, its mean response time is the highest of the policies measured on the [Azure trace](#on-real-job-sizes), 467 s at load 0.9 compared with 10.6 s for SRPT.
 
 ## Shortest Job First and the Exchange Argument
 
-Suppose all jobs are present at time 0 and run back to back. Then $\sum_k C_{[k]} = \sum_k (n - k + 1)\, p_{[k]}$, where $p_{[k]}$ is the size of the job in position $k$: each size is counted once for its own job and once for every job after it, so the sum is smallest in order of increasing size. The **exchange argument** shows this one swap at a time. Take two adjacent jobs, $i$ then $j$, starting at time $t$. They complete at $t + p_i$ and $t + p_i + p_j$; swapped, at $t + p_j$ and $t + p_j + p_i$. No other job moves, because the pair occupies the same interval either way, so the total changes by
+Suppose all jobs are present at time 0 and run back to back, and let $p_{[k]}$ be the size of the job in position $k$. Then $\sum_k C_{[k]} = \sum_k (n - k + 1)\, p_{[k]}$, since each size is counted once for its own job and once for every job after it. The sum is smallest when the sizes are in increasing order.
+
+The **exchange argument** shows this one swap at a time. Take two adjacent jobs, $i$ then $j$, starting at time $t$. They complete at $t + p_i$ and $t + p_i + p_j$, and if we swap them, at $t + p_j$ and $t + p_j + p_i$. No other job moves, because the pair occupies the same interval either way. The total changes by
 
 $$
 (t + p_j) + (t + p_j + p_i) - (t + p_i) - (t + p_i + p_j) = p_j - p_i .
 $$
 
-If the longer job was first ($p_i > p_j$), the swap lowers the total, so any order with a long job directly ahead of a shorter one can be improved, and the sorted order minimizes the sum and the mean. Below, clicking a job swaps it with its successor.
+If the longer job was first ($p_i > p_j$), the swap lowers the total. Any order with a long job directly ahead of a shorter one can therefore be improved, and the sorted order minimizes the sum and the mean. In the figure, clicking a job swaps it with its successor.
 
 <ScheduleTimeline jobs="0:8, 0:4, 0:1" policies="order" control="swap" caption="Three jobs present at time 0, run back to back; ΣC is the sum of completion times. The convoy order 8, 4, 1 gives ΣC = 33 (mean 11) and the sorted order 19 (mean 6.33)." />
 
 With weights, the same swap gives **Smith's rule**: to minimize $\sum w_i C_i$, sort by $p_i / w_i$, smallest first ([Smith, 1956](https://doi.org/10.1002/nav.3800030106)). A swap changes the weighted sum by $w_i p_j - w_j p_i$, negative exactly when $p_j / w_j < p_i / w_i$.
 
-The argument needs every job present from the start. When jobs arrive over time and can't be preempted, choosing the best order (the problem $1 \mid r_j \mid \sum C_j$) is strongly NP-hard ([Lenstra, Rinnooy Kan and Brucker, 1977](https://doi.org/10.1016/S0167-5060(08)70743-X)). SJF, which starts the shortest job present whenever the server frees up, is only a heuristic there; a short job that arrives just after a long one has started still waits for all of it.
+The argument needs every job present from the start. When jobs arrive over time and cannot be preempted, choosing the best order (the problem $1 \mid r_j \mid \sum C_j$) is strongly NP-hard ([Lenstra, Rinnooy Kan and Brucker, 1977](https://doi.org/10.1016/S0167-5060(08)70743-X)). SJF starts the shortest job present whenever the server frees up, and in that setting it is only a heuristic. A short job that arrives just after a long one has started still waits for all of it.
 
 ## SRPT
 
-Shortest remaining processing time is the preemptive form of SJF: at every instant it serves the job with the least remaining work. Below, A requires 8 seconds, B requires 3, and the slider sets B's arrival time $t$. SJF cannot interrupt A; SRPT preempts it whenever $3 < 8 - t$.
+Shortest remaining processing time is the preemptive form of SJF. At every instant it serves the job with the least remaining work. In the figure, A requires 8 seconds, B requires 3, and the slider sets B's arrival time $t$. SJF cannot interrupt A, while SRPT preempts it whenever $3 < 8 - t$.
 
 <ScheduleTimeline jobs="0:8, 2:3" policies="sjf,srpt" control="arrival" job={1} min={0} max={8} step={1} caption="SRPT preempts A for any arrival before 5; at 5 the two are tied and A keeps the server. The mean column is mean response time." />
 
-[Schrage (1968)](https://doi.org/10.1287/opre.16.3.687) proved that on one server, for every sequence of arrivals and sizes, SRPT minimizes the number of jobs in the system at every instant, and therefore the mean response time, assuming sizes are known on arrival and preemption is free. The idea is the exchange argument applied to slices of time. [Smith (1978)](https://doi.org/10.1287/opre.26.1.197) gave another proof, and [Schrage and Miller (1966)](https://doi.org/10.1287/opre.14.4.670) derived the mean response time of each job size under SRPT in an M/G/1 queue. SRPT does not minimize mean slowdown, but it is 2-competitive for that objective on one machine ([Muthukrishnan et al., 2005](https://doi.org/10.1137/S0097539701387544)).
+[Schrage (1968)](https://doi.org/10.1287/opre.16.3.687) proved that on one server, for every sequence of arrivals and sizes, SRPT minimizes the number of jobs in the system at every instant. It therefore minimizes the mean response time, assuming sizes are known on arrival and preemption costs nothing. The idea is the exchange argument applied to slices of time. [Smith (1978)](https://doi.org/10.1287/opre.26.1.197) gave another proof, and [Schrage and Miller (1966)](https://doi.org/10.1287/opre.14.4.670) derived the mean response time of each job size under SRPT in an M/G/1 queue.
 
-SRPT can starve a long job, since every shorter arrival preempts it. In M/G/1, [Bansal and Harchol-Balter (2001)](https://www.cs.cmu.edu/~harchol/Papers/Sigmetrics01.pdf) found the effect small. At load $\rho \le 1/2$, every job size has an expected response time under SRPT no higher than under processor sharing, for any continuous size distribution with finite mean and variance (their Theorem 3). For a heavy-tailed bounded Pareto distribution, every size does better under SRPT up to load 0.96; at load 0.9 the largest job has slowdown 9.54 against PS's 10. Closer to saturation the largest jobs can do worse, so Wierman and Harchol-Balter classify SRPT as *sometimes unfair*.
+SRPT does not minimize mean slowdown, though it is 2-competitive for that objective on one machine ([Muthukrishnan et al., 2005](https://doi.org/10.1137/S0097539701387544)).
 
-Where sizes are known, SRPT has been deployed: [Harchol-Balter et al. (2003)](https://doi.org/10.1145/762483.762486) scheduled the outgoing link of a Linux web server by the remaining bytes of each static file response, which cut mean response time by a factor of 3 to 8 at uplink loads above 0.5; the largest file got about 1.2 times slower at load 0.8. With [estimated sizes](#when-sizes-are-only-estimates), SRPT can give small jobs higher slowdown than a size-oblivious policy does.
+SRPT can starve a long job, since every shorter arrival preempts it. In M/G/1, [Bansal and Harchol-Balter (2001)](https://www.cs.cmu.edu/~harchol/Papers/Sigmetrics01.pdf) found the effect small. At load $\rho \le 1/2$, every job size has an expected response time under SRPT no higher than under processor sharing, for any continuous size distribution with finite mean and variance (their Theorem 3). For a heavy-tailed bounded Pareto distribution, every size does better under SRPT up to load 0.96; at load 0.9 the largest job has slowdown 9.54, where PS gives 10. Closer to saturation the largest jobs can do worse, so Wierman and Harchol-Balter classify SRPT as *sometimes unfair*.
+
+SRPT has been deployed where sizes are known. [Harchol-Balter et al. (2003)](https://doi.org/10.1145/762483.762486) scheduled the outgoing link of a Linux web server by the remaining bytes of each static file response. Mean response time fell by a factor of 3 to 8 at uplink loads above 0.5, and the largest file got about 1.2 times slower at load 0.8. With [estimated sizes](#when-sizes-are-only-estimates), SRPT can give small jobs higher slowdown than a size-oblivious policy does.
 
 ## Round Robin and Processor Sharing
 
@@ -156,23 +170,29 @@ while ready_q:
         ready_q.append(job)
 ```
 
-As $q \to 0$ with free context switches, round robin becomes **processor sharing** (PS): every job present gets an equal share of the server at every instant. [Kleinrock (1967)](https://doi.org/10.1145/321386.321388) took that limit for time-shared systems. In M/G/1 under PS, a job of size $x$ has mean response time $x / (1-\rho)$ whatever the size distribution ([Harchol-Balter, 2013](https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html)), so every job has the same expected slowdown $1/(1-\rho)$, the reference in the fairness criterion above.
+As $q \to 0$, with context switches that cost nothing, round robin becomes **processor sharing** (PS), in which every job present gets an equal share of the server at every instant. [Kleinrock (1967)](https://doi.org/10.1145/321386.321388) took that limit for time-shared systems. In M/G/1 under PS, a job of size $x$ has mean response time $x / (1-\rho)$ whatever the size distribution ([Harchol-Balter, 2013](https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html)). Every job then has the same expected slowdown $1/(1-\rho)$, the reference in the fairness criterion.
 
-With exponential sizes, PS has the same mean response time as FIFO, but moves delay from short jobs to long ones, and no job waits for another job's entire service. On sizes 8, 4 and 1 present at time 0, PS completes them at 13, 9 and 3, a mean of 8.33: better than FIFO's 11, worse than SJF's 6.33, because the size-4 job shares the server with the size-8 job until time 9 instead of finishing at 5.
+With exponential sizes, PS has the same mean response time as FIFO. It moves delay from short jobs to long ones, and no job waits for another job's entire service. On sizes 8, 4 and 1 present at time 0, PS completes them at 13, 9 and 3, a mean of 8.33. That is better than FIFO's 11 and worse than SJF's 6.33, because the size-4 job shares the server with the size-8 job until time 9 instead of finishing at 5.
 
 With a positive quantum, the mean depends on the quantum relative to the job sizes, and not monotonically:
 
 <ScheduleTimeline jobs="0:8, 0:4, 0:1" policies="rr,ps" control="quantum" quantum={1} min={0.5} max={8} step={0.5} caption="Round robin on sizes 8, 4 and 1. A quantum of 1 or less matches PS here (mean 8.33), a quantum of 3 is worse than 4 (10.33 against 10), and 8 or more is FIFO (11)." />
 
-If a context switch takes $c$, a fraction $c/(q + c)$ of the server goes to switching, so a quantum short enough to approximate PS reduces throughput, and a quantum at least as long as every job reduces round robin to FIFO. Linux's current scheduler, [EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html) (since 6.6, replacing CFS, which dated from 2.6.23), is a weighted PS rather than an MLFQ: it divides the CPU by weight through virtual time, as in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|weighted fair queueing]].
+If a context switch takes $c$, a fraction $c/(q + c)$ of the server goes to switching. A quantum short enough to approximate PS thus reduces throughput. A quantum at least as long as every job reduces round robin to FIFO.
+
+Linux's current scheduler is [EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html), which replaced CFS in 6.6; CFS dated from 2.6.23. EEVDF is a weighted PS rather than an MLFQ. It divides the CPU by weight through virtual time, as in [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|weighted fair queueing]].
 
 ## Without Sizes: FB and MLFQ
 
-A size-oblivious policy can still observe the service each job has received, its **age**. Under a heavy-tailed size distribution, expected remaining service grows with age: [Harchol-Balter and Downey (1997)](https://doi.org/10.1145/263326.263344) found that a UNIX process that has used $T$ seconds of CPU, for $T$ above about a second, has roughly even odds of using $T$ more.
+A size-oblivious policy can still observe the service each job has received, its **age**. Under a heavy-tailed size distribution, expected remaining service grows with age. [Harchol-Balter and Downey (1997)](https://doi.org/10.1145/263326.263344) found that a UNIX process that has used $T$ seconds of CPU, for $T$ above about a second, has roughly even odds of using $T$ more.
 
-**Foreground-background** (FB, also called least attained service) serves the jobs with the least service so far, sharing the server among ties, so a new job preempts everything that has run. In general the optimal size-oblivious policy for mean response time is the Gittins index policy, which ranks each job by a function of its age computed from the size distribution; when the distribution has a decreasing hazard rate, that ranking is FB (Righter and Shanthikumar, 1989; [Aalto, Ayesta and Righter, 2009](https://doi.org/10.1007/s11134-009-9141-x)). FB is *always unfair* in Wierman and Harchol-Balter's sense, because the largest jobs reach the greatest ages and are served last. [Nuyens and Wierman (2008)](https://doi.org/10.1016/j.peva.2007.06.028) survey FB.
+**Foreground-background** (FB, also called least attained service) serves the jobs with the least service so far, sharing the server among ties. A new job preempts everything that has run.
 
-**The multi-level feedback queue** (MLFQ) is FB with a handful of queues instead of a continuum of ages. [CTSS](https://doi.org/10.1145/1460833.1460871) used it in 1962 with quanta that doubled at each level. The textbook version in [OSTEP chapter 8](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf) has five rules:
+For mean response time, the optimal size-oblivious policy is in general the Gittins index policy. It ranks each job by a function of its age computed from the size distribution. When the distribution has a decreasing hazard rate, that ranking is FB (Righter and Shanthikumar, 1989; [Aalto, Ayesta and Righter, 2009](https://doi.org/10.1007/s11134-009-9141-x)).
+
+FB is *always unfair* in Wierman and Harchol-Balter's sense, because the largest jobs reach the greatest ages and are served last. [Nuyens and Wierman (2008)](https://doi.org/10.1016/j.peva.2007.06.028) survey FB.
+
+**The multi-level feedback queue** (MLFQ) is FB with a handful of queues instead of a continuum of ages. [CTSS](https://doi.org/10.1145/1460833.1460871) used it in 1962 with quanta that doubled at each level. [OSTEP chapter 8](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf) gives the textbook version as numbered rules:
 
 1. If A's priority is higher than B's, A runs.
 2. Jobs of equal priority run round robin with their queue's quantum.
@@ -180,23 +200,23 @@ A size-oblivious policy can still observe the service each job has received, its
 4. Once a job uses up its allotment at a level, however many times it gave up the CPU along the way, it moves down a level.
 5. After some period $S$, move every job to the top queue.
 
-Rule 4 replaces an earlier rule that kept a job at its level whenever it gave up the CPU before its allotment ran out, under which a program could stay at top priority by issuing a short I/O just before each quantum ended. Rule 5 bounds starvation and returns a job that has become interactive to the top queue.
+Rule 4 replaces an earlier rule that kept a job at its level whenever it gave up the CPU before its allotment ran out. Under the earlier rule, a program could stay at top priority by issuing a short I/O just before each quantum ended. Rule 5 bounds starvation and returns a job that has become interactive to the top queue.
 
-A new job keeps the highest priority until it has used its top-level allotment, and under a heavy-tailed distribution most jobs finish before that. Below, a 6-second job A is joined by three short jobs; subscripts show the queue each MLFQ slice ran in.
+A new job keeps the highest priority until it has used its top-level allotment. Under a heavy-tailed distribution most jobs finish before that. In the figure, a 6-second job A is joined by three short jobs, and subscripts show the queue each MLFQ slice ran in.
 
 <ScheduleTimeline jobs="0:6, 1:1, 3:2, 5:1" policies="fifo,mlfq,srpt" q0={1} levels={3} caption="FIFO, MLFQ with quanta 1, 2 and 4, and SRPT. MLFQ uses no sizes and has mean response time 4, against SRPT's 3.5 and FIFO's 5.75. It demotes C after one quantum, so C finishes at 7 instead of 5." />
 
-Without rule 5, a steady stream of short jobs keeps a demoted job waiting indefinitely. Below, A requires 3 seconds, a 1-second job arrives every second, and the slider sets the boost period.
+Without rule 5, a steady stream of short jobs keeps a demoted job waiting indefinitely. In the next figure, A requires 3 seconds, a 1-second job arrives every second, and the slider sets the boost period.
 
 <ScheduleTimeline jobs="0:3, 1:1, 2:1, 3:1, 4:1, 5:1, 6:1, 7:1, 8:1" policies="mlfq" q0={1} levels={3} control="boost" boost={0} min={0} max={6} step={1} caption="MLFQ with quanta 1, 2 and 4. With no boost, A finishes at 11, after every short job. A boost every 2 seconds finishes it at 6, and the mean response over all jobs rises from 2.11 to 2.89." />
 
-The boost period has no generally correct value; OSTEP calls such parameters voodoo constants. Solaris's time-sharing class used 60 queues, quanta from 20 ms to a few hundred milliseconds, and a boost about once a second ([OSTEP §8.5](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf)); a one-second boost on the Azure trace is measured [below](#not-knowing-sizes).
+The boost period has no generally correct value, and OSTEP calls such parameters voodoo constants. Solaris's time-sharing class used 60 queues, quanta from 20 ms to a few hundred milliseconds, and a boost about once a second ([OSTEP §8.5](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf)). A one-second boost is [measured on the Azure trace](#not-knowing-sizes).
 
 ## On Real Job Sizes
 
-The [Azure Functions invocation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureFunctionsInvocationTrace2021.md), released with [Zhang et al. (2021)](https://www.csl.cornell.edu/~delimitrou/papers/2021.sosp.harvest.pdf), records the durations of 1,979,313 function invocations over two weeks in 2021. They are heavy-tailed: the median is 31 ms, the 99th percentile 72 s and the longest 579 s. The longest 1% of invocations carry 44% of the work, and the squared coefficient of variation is 30.5, against 1 for an exponential distribution.
+The [Azure Functions invocation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureFunctionsInvocationTrace2021.md), released with [Zhang et al. (2021)](https://www.csl.cornell.edu/~delimitrou/papers/2021.sosp.harvest.pdf), records the durations of 1,979,313 function invocations over two weeks in 2021. The durations are heavy-tailed. The median is 31 ms, the 99th percentile 72 s and the longest 579 s. The longest 1% of invocations carry 44% of the work, and the squared coefficient of variation is 30.5, where an exponential distribution has 1.
 
-Each policy ran on these sizes as an M/G/1 queue: one preemptive server, Poisson arrivals, and the trace's size distribution, with five seeds that each shuffle the sizes and draw new arrival times. Policies that need estimates get the true size multiplied by $e^{Z}$, $Z \sim N(0, 1)$, so about half of the estimates are off by more than a factor of 2. The simulators are exact and event-driven, and are checked against independent references (see *How this was measured*). At load 0.9:
+Each policy ran on these sizes as an M/G/1 queue, with one preemptive server, Poisson arrivals and the trace's size distribution. Each of five seeds shuffles the sizes and draws new arrival times. Policies that need estimates get the true size multiplied by $e^{Z}$, $Z \sim N(0, 1)$, so about half of the estimates are off by more than a factor of 2. The simulators are exact and event-driven, and are checked against independent references (see *How this was measured*). Results at load 0.9:
 
 | Policy | Mean response (s) | Median slowdown |
 | --- | ---: | ---: |
@@ -226,34 +246,39 @@ Each policy ran on these sizes as an M/G/1 queue: one preemptive server, Poisson
 
 Means are over five seeds, ± one standard deviation; slowdown percentiles are over all jobs, averaged over seeds. MLFQ uses a 10 ms top quantum that doubles at each level, so the bottom quantum is 1.28 s with 8 levels and 328 s with 16.
 
-In the charts below, each point is the mean slowdown of one size-percentile bucket, smallest jobs on the left; hovering shows the bucket's sizes, and the buttons switch between loads 0.5, 0.7 and 0.9. Points above PS's dashed line at $1/(1-\rho)$ are sizes that do worse than under PS.
+Each point in the slowdown charts is the mean slowdown of one size-percentile bucket, smallest jobs on the left, and points above PS's dashed line at $1/(1-\rho)$ are sizes that do worse than under PS. Hovering shows a bucket's sizes, and buttons switch between loads 0.5, 0.7 and 0.9.
 
 ### Knowing sizes
 
 <SlowdownBySize policies="fifo,sjf,ps,srpt" rho={0.9} caption="Simulation on the trace's job sizes, M/G/1, five seeds. Under FIFO the smallest jobs wait hundreds of thousands of times their size; SJF, which does not preempt, is worse than PS for the smallest 95% of jobs at load 0.9." />
 
-- **SRPT cuts mean response time to a third of PS's** at load 0.9 (10.6 s against 32.8 s) and to 1/44 of FIFO's.
-- **At this load the largest jobs also do better under SRPT than under PS.** Only 0.07% of jobs have slowdown above PS's 10, and the 0.1% longer than 254 s have mean slowdown 9.2 (8.9 to 9.5 across seeds) against 9.7, as Bansal and Harchol-Balter's analysis predicts for heavy-tailed sizes.
-- **On this trace, preemption reduces mean response time more than size information does.** SJF uses every size and still has a mean of 58.8 s, almost twice that of PS, because a short job that arrives during a 500 s job waits for all of it.
+At load 0.9, SRPT cuts mean response time to a third of PS's (10.6 s, from 32.8 s) and to 1/44 of FIFO's.
+
+The largest jobs also do better under SRPT than under PS at this load. Only 0.07% of jobs have slowdown above PS's 10. The 0.1% of jobs longer than 254 s have mean slowdown 9.2 (8.9 to 9.5 across seeds), below PS's 9.7, as Bansal and Harchol-Balter's analysis predicts for heavy-tailed sizes.
+
+On this trace, preemption reduces mean response time more than size information does. SJF uses every size and still has a mean of 58.8 s, almost twice that of PS, because a short job that arrives during a 500 s job waits for all of it.
 
 ### Not knowing sizes
 
 <SlowdownBySize policies="ps,fb,mlfq,mlfq16" rho={0.9} caption="Simulation on the trace's job sizes. FB gives almost every job slowdown near 1 and the largest 0.1% slowdown 18. MLFQ with 8 levels gives jobs longer than 1.27 s PS-like slowdown; with 16 levels it tracks FB." />
 
-- **FB attains most of SRPT's improvement over PS without size information**: mean response time 24.2 s, against SRPT's 10.6 s and PS's 32.8 s, and median slowdown 1. Age predicts remaining size well here because the sizes are heavy-tailed.
-- **The largest jobs have higher slowdown under FB**: 18.4 for the longest 0.1%, twice PS's 9.7.
-- **MLFQ's performance depends on its number of levels.** With 8 levels a job reaches the bottom queue, round robin with a 1.28 s quantum, after 1.27 s of service; more than a tenth of all jobs end up sharing it, and the mean (31.5 s) is barely below PS's. With 16 levels the mean matches FB's.
+Without size information, FB attains most of SRPT's improvement over PS. Its mean response time is 24.2 s, between SRPT's 10.6 s and PS's 32.8 s, and its median slowdown is 1. Age predicts remaining size well here because the sizes are heavy-tailed. The largest jobs have higher slowdown under FB, 18.4 for the longest 0.1%, twice PS's 9.7.
+
+With 8 levels, an MLFQ job reaches the bottom queue, round robin with a 1.28 s quantum, after 1.27 s of service. More than a tenth of all jobs end up sharing that queue, and the mean (31.5 s) is barely below PS's. With 16 levels the mean matches FB's, so MLFQ's performance on this trace depends on its number of levels.
 
 <SlowdownBySize policies="ps,mlfq,mlfq_boost1s" rho={0.9} caption="Simulation on the trace's job sizes. A boost every second returns all long jobs to the top queue; at load 0.9 the shortest jobs then do worse than under PS." />
 
-- **At load 0.9, a one-second boost removes MLFQ's advantage over PS for small jobs.** A job arriving just after a boost waits behind a 10 ms slice for every long job in the system, so the smallest 10% of jobs have slowdown 16, worse than PS's 9.9, and the 99th percentile slowdown rises from 21 to 122. At load 0.5 fewer long jobs are present at each boost, and the smallest 10% have slowdown 1.29, against 2 under PS.
+A job arriving just after a boost waits behind a 10 ms slice for every long job in the system. At load 0.9 the smallest 10% of jobs then have slowdown 16, worse than PS's 9.9, and the 99th percentile slowdown rises from 21 to 122. The one-second boost removes MLFQ's advantage over PS for small jobs at this load. At load 0.5 fewer long jobs are present at each boost, and the smallest 10% have slowdown 1.29, compared with 2 under PS.
 
 ### When sizes are only estimates
 
 <SlowdownBySize policies="ps,srpt,srpt_est1,srpt_bounce1" rho={0.9} caption="Simulation on the trace's job sizes, each estimate off by a log-normal factor (σ = 1). On raw estimates SRPT makes the smallest jobs wait thousands of times their size; SRPT-Bounce, with the same estimates, stays close to true SRPT." />
 
-- **For small jobs, naive SRPT on estimates is worse than PS, which uses no size information.** Ranking by estimate minus service received lets an underestimated long job reach a negative rank, after which it outranks every new arrival until it finishes. The mean (22.4 s) is below PS's, but the smallest 10% of jobs have mean slowdown 12,700. [Scully, Grosof and Mitzenmacher (2022)](https://doi.org/10.4230/LIPIcs.ITCS.2022.114) show that this policy's mean can be arbitrarily worse than SRPT's even when every estimate is within a constant factor of the true size; [Mitzenmacher (2020)](https://doi.org/10.4230/LIPIcs.ITCS.2020.14) analyzes the cost of prediction errors for shortest-first policies more generally.
-- **SRPT-Bounce, from the same paper, changes only the rank.** A job with estimate $z$ and age $a$ has rank $z - a$ until $a = z$, and after that $a - z$, capped at $z$, so a job that outlives its estimate falls back down the order. With the same estimates its mean is 15.7 s, 1.5 times true SRPT's, and only 0.52% of jobs have a slowdown above PS's. The paper's bound, a mean at most $3.5\,\alpha/\beta$ times SRPT's when every estimate lies in $[\beta x, \alpha x]$, does not cover log-normal errors, which are unbounded.
+For small jobs, naive SRPT on estimates is worse than PS, which uses no size information. Ranking by estimate minus service received lets an underestimated long job reach a negative rank. From then on it outranks every new arrival until it finishes. The mean (22.4 s) is below PS's, but the smallest 10% of jobs have mean slowdown 12,700.
+
+[Scully, Grosof and Mitzenmacher (2022)](https://doi.org/10.4230/LIPIcs.ITCS.2022.114) show that this policy's mean can be arbitrarily worse than SRPT's even when every estimate is within a constant factor of the true size. [Mitzenmacher (2020)](https://doi.org/10.4230/LIPIcs.ITCS.2020.14) analyzes the cost of prediction errors for shortest-first policies more generally.
+
+SRPT-Bounce, from Scully, Grosof and Mitzenmacher, changes only the rank. A job with estimate $z$ and age $a$ has rank $z - a$ until $a = z$, and after that $a - z$, capped at $z$. A job that outlives its estimate thus falls back down the order. With the same estimates its mean is 15.7 s, 1.5 times true SRPT's, and only 0.52% of jobs have a slowdown above PS's. The paper's bound, a mean at most $3.5\,\alpha/\beta$ times SRPT's when every estimate lies in $[\beta x, \alpha x]$, does not cover log-normal errors, which are unbounded.
 
 > [!note]- How this was measured
 > - **Data.** [AzureFunctionsInvocationTraceForTwoWeeksJan2021](https://github.com/Azure/AzurePublicDataset/blob/master/AzureFunctionsInvocationTrace2021.md), downloaded from the dataset repository. The archive ends about 250 KB short of its full length, so the 1,979,313 complete rows were used and the partial last row dropped. Durations are in milliseconds; the 171,104 zero durations (8.6%) were set to 0.5 ms so every job has a slowdown. A quarter of all invocations take exactly 1 ms.
@@ -272,13 +297,9 @@ In the charts below, each point is the mean slowdown of one size-percentile buck
 > python3 make_fixtures.py   # fixtures for the timeline figure's test
 > ```
 
-## Choosing
-
-When sizes are known and preemption is inexpensive, SRPT minimizes mean response time, and its unfairness to long jobs is small except near saturation. When sizes are estimated, a policy designed for estimation error, such as SRPT-Bounce, avoids the failure of plain SRPT on underestimated jobs. When sizes are unknown and heavy-tailed, FB, or an MLFQ with enough levels to span the size range, approaches SRPT. When service times are light-tailed and the tail of the response time is the objective, FIFO is asymptotically optimal. When every size must receive the same slowdown, PS provides it, as does round robin with a short enough quantum.
-
 > [!note]- Potentially interesting ideas
 > - **Gittins on the trace.** The Gittins index computed from the empirical duration distribution would show how much of the gap between FB (24.2 s) and SRPT (10.6 s) is reachable without sizes. The trace has spikes at particular durations (a quarter of invocations take exactly 1 ms), so its hazard rate is not decreasing and FB need not be optimal.
-> - **Per-job aging instead of a global boost.** The one-second boost hurt short jobs because it lifts every long job at once. Lifting only jobs that have waited longer than some multiple of their attained service might bound starvation without the burst. Untested.
+> - **Per-job aging instead of a global boost.** The one-second boost hurt short jobs because it lifts every long job at once. Lifting only jobs that have waited longer than some multiple of their attained service might bound starvation without the burst. This has not been tested.
 > - **Levels from the measured size range.** The trace spans 0.5 ms to 579 s, about 20 doublings, while 8 levels demote a job only seven times, the last at 1.27 s. Choosing the number of levels and the top quantum from observed sizes is a rule the experiment suggests but tested only at 8 and 16 levels.
 
 ## Related Notes

@@ -6,14 +6,29 @@ tags:
   - parallelism
   - fine-tuning
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the notes on training and adapting large models: distributed training, data, tensor and pipeline parallelism, ML runtimes, and parameter-efficient fine-tuning."
+description: "Notes on training large models across many devices and on adapting them afterwards, from data, tensor and pipeline parallelism and ML runtimes to parameter-efficient fine-tuning."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-For a large model, the parameters, gradients, optimizer state and activations of training exceed the memory of one GPU, so each training step is partitioned across many devices. Data parallelism replicates the model and splits the batch, tensor parallelism splits each layer's weight matrices, and pipeline parallelism splits the layers into stages. Sharded data parallelism, as in ZeRO and FSDP, partitions the replicated state across the data-parallel workers. Each strategy trades memory per device against communication volume.
+The parameters, gradients, optimizer state and activations of a large model's training step do not fit in one GPU's memory, so the step is partitioned across many devices. Data parallelism replicates the model and splits the batch, tensor parallelism splits each layer's weight matrices, and pipeline parallelism splits the layers into stages. Sharded data parallelism, as in ZeRO and FSDP, partitions the replicated state across the data-parallel workers. Each strategy trades memory per device against communication volume.
 
-[[ml/training-systems/distributed-training|Distributed training]] is the overview, from one synchronous step to the designs of GPipe, Megatron-LM, ZeRO and FSDP. [[ml/training-systems/parallelism|Parallelism]] treats the strategies quantitatively, with simulated pipeline schedules and sharding measured on four CPU processes. [[ml/training-systems/distributed-ml-runtimes|Distributed ML runtimes]] describes the runtime layer beneath the frameworks, and [[ml/training-systems/peft-and-preference-optimization|PEFT and preference optimization]] covers adapting a trained model. The collectives the strategies use are derived in [[ml/gpu-programming/gpu-interconnects|GPU interconnects]], and inference is in [[ml/serving-systems/index|serving systems]].
+[[ml/training-systems/distributed-training|Distributed training]] is the overview, from one synchronous step to the designs of GPipe, Megatron-LM, ZeRO and FSDP. The [[ml/training-systems/distributed/index|distributed training series]] follows each strategy into its implementation. [[ml/training-systems/parallelism|Parallelism]] treats the strategies quantitatively, with simulated pipeline schedules and sharding measured on four CPU processes. [[ml/training-systems/distributed-ml-runtimes|Distributed ML runtimes]] describes the runtime layer beneath the frameworks, and [[ml/training-systems/peft-and-preference-optimization|PEFT and preference optimization]] treats the adaptation of a trained model. The collectives the strategies use are derived in [[ml/gpu-programming/gpu-interconnects|GPU interconnects]]. Inference has its own notes, under [[ml/serving-systems/index|serving systems]].
+
+## Distributed training series
+
+The [[ml/training-systems/distributed/index|distributed training]] series starts from the memory of one training step. Each later part follows one axis of parallelism to its implementation, its costs and its limits, with measurements on four PyTorch processes.
+
+1. [[ml/training-systems/distributed/memory-of-a-training-step|Memory in a Training Step]]
+2. [[ml/training-systems/distributed/data-parallelism|Data Parallelism and DDP]]
+3. [[ml/training-systems/distributed/zero-and-fsdp|ZeRO and FSDP Internals]]
+4. [[ml/training-systems/distributed/tensor-and-sequence-parallelism|Tensor and Sequence Parallelism]]
+5. [[ml/training-systems/distributed/context-parallelism|Context Parallelism for Long Sequences]]
+6. [[ml/training-systems/distributed/pipeline-schedules|Pipeline Schedules Beyond 1F1B]]
+7. [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]]
 
 ## Training at scale
 

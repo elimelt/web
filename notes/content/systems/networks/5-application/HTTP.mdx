@@ -15,12 +15,12 @@ tags:
   - pipelining
   - http2
 date: 2024-03-04
-updated: 2026-12-07
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: HTTP's request-response model, message framing, methods and status codes; how HTTP/1.0, HTTP/1.1 and HTTP/2 use TCP connections, with page load times measured on Linux at 10 to 100 ms round trips and a packet-level model; and caching and proxies.
+description: "HTTP's messages, methods, status codes and caching rules, and how HTTP/1.0, HTTP/1.1 and HTTP/2 use TCP connections. Page load times measured on Linux at 10 to 100 ms round trips are compared with a packet-level model."
 sources:
   - title: "RFC 9110: HTTP Semantics"
     url: https://datatracker.ietf.org/doc/html/rfc9110
@@ -57,13 +57,34 @@ sources:
     type: textbook
 ---
 
-The Hypertext Transfer Protocol (HTTP) is "a family of stateless, application-level, request/response protocols that share a generic interface, extensible semantics, and self-descriptive messages" ([RFC 9110 §1.1](https://datatracker.ietf.org/doc/html/rfc9110#section-1.1)). A client sends a request naming a method and a target resource; the server returns a status code, header fields and optional content. No state is kept between exchanges, so a login session travels in the messages, as cookies or tokens.
+A request from the [page-load measurements](#measured-page-loads), with the server's response, looks like this on the TCP connection:
 
-The versions share these semantics and differ in how messages cross the network. HTTP/1.1 ([RFC 9112](https://datatracker.ietf.org/doc/html/rfc9112)) writes each message as text on a TCP connection; HTTP/2 ([RFC 9113](https://datatracker.ietf.org/doc/html/rfc9113)) interleaves many exchanges as binary frames on one TCP connection; HTTP/3 carries them on QUIC streams over UDP. `http` URLs default to TCP port 80 and `https` URLs to port 443, where TLS encrypts the connection ([RFC 9110 §4.2](https://datatracker.ietf.org/doc/html/rfc9110#section-4.2)). Much of HTTP's evolution has aimed to reduce the [page load time](#page-load-time) of a page made of many objects.
+```text
+GET /obj/7 HTTP/1.1
+Host: 10.20.0.2
+Connection: keep-alive
+
+HTTP/1.1 200 OK
+Content-Type: application/octet-stream
+Content-Length: 20480
+Date: Mon, 07 Dec 2026 17:18:54 GMT
+Connection: keep-alive
+Keep-Alive: timeout=60
+
+(20480 bytes of content)
+```
+
+An HTTP/1.1 message is a start line, header fields, a blank line and the content. Because one connection carries several messages, each must mark where its content ends. In order of precedence ([RFC 9112 §6.3](https://datatracker.ietf.org/doc/html/rfc9112#section-6.3)), a `chunked` transfer coding ends at a zero-length chunk, and `Content-Length` gives the length in bytes. Otherwise the response ends when the server closes the connection.
+
+That text format is HTTP/1.1's ([RFC 9112](https://datatracker.ietf.org/doc/html/rfc9112)). HTTP/2 ([RFC 9113](https://datatracker.ietf.org/doc/html/rfc9113)) interleaves many exchanges as binary frames on one TCP connection, and HTTP/3 carries them on QUIC streams over UDP.
+
+All versions of the Hypertext Transfer Protocol (HTTP) share the semantics of RFC 9110, which calls HTTP "a family of stateless, application-level, request/response protocols that share a generic interface, extensible semantics, and self-descriptive messages" ([RFC 9110 §1.1](https://datatracker.ietf.org/doc/html/rfc9110#section-1.1)). A client sends a request naming a method and a target resource, and the server returns a status code, header fields and optional content. No state is kept between exchanges, so a login session travels in the messages, as cookies or tokens.
+
+`http` URLs default to TCP port 80 and `https` URLs to port 443, where TLS encrypts the connection ([RFC 9110 §4.2](https://datatracker.ietf.org/doc/html/rfc9110#section-4.2)). Much of HTTP's evolution has aimed to reduce the [page load time](#page-load-time) of a page made of many objects.
 
 ## Fetching a web page
 
-URLs name the resource to fetch; the port defaults to the scheme's:
+A URL names the resource to fetch, and its port defaults to the scheme's:
 
 ```text
 scheme://host:port/path?query
@@ -92,28 +113,9 @@ sequenceDiagram
     Note over B: Parse, fetch objects, render
 ```
 
-An HTTP/1.1 message is a start line, header fields, a blank line and the content, as in this exchange from the [measurements](#measured-page-loads):
-
-```text
-GET /obj/7 HTTP/1.1
-Host: 10.20.0.2
-Connection: keep-alive
-
-HTTP/1.1 200 OK
-Content-Type: application/octet-stream
-Content-Length: 20480
-Date: Mon, 07 Dec 2026 17:18:54 GMT
-Connection: keep-alive
-Keep-Alive: timeout=60
-
-(20480 bytes of content)
-```
-
-A connection that carries several messages needs each one to mark where its content ends. In order of precedence ([RFC 9112 §6.3](https://datatracker.ietf.org/doc/html/rfc9112#section-6.3)), a `chunked` transfer coding ends at a zero-length chunk, `Content-Length` gives the length in bytes, and otherwise the response ends when the server closes the connection.
-
 ## Methods
 
-A method is **safe** if its semantics are read-only, and **idempotent** if repeating a request has the same intended effect as sending it once ([RFC 9110 §9.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2)). A client may resend an idempotent request automatically after a connection failure, but not a POST ([§9.2.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2)), which could place an order twice.
+A method is **safe** if its semantics are read-only. It is **idempotent** if repeating a request has the same intended effect as sending it once ([RFC 9110 §9.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2)). A client may resend an idempotent request automatically after a connection failure. It may not resend a POST ([§9.2.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2)), which could place an order twice.
 
 | Method | Description | Safe | Idempotent |
 | --- | --- | --- | --- |
@@ -141,26 +143,34 @@ A method is **safe** if its semantics are read-only, and **idempotent** if repea
 
 ### Page load time
 
-Page load time (PLT) is the time from the first request to the full page being displayed in the browser. In the HTTP Archive's 2024 crawl the median page made 71 requests on desktop and 66 on mobile ([Web Almanac, Page Weight](https://almanac.httparchive.org/en/2024/page-weight)), and 85% of all requests used HTTP/2 or HTTP/3 ([Web Almanac, HTTP](https://almanac.httparchive.org/en/2024/http)). PLT depends on the content, the path's RTT and bandwidth, and the round trips the protocol spends per object.
+Page load time (PLT) is the time from the first request to the full page being displayed in the browser. In the HTTP Archive's 2024 crawl, the median page made 71 requests on desktop and 66 on mobile ([Web Almanac, Page Weight](https://almanac.httparchive.org/en/2024/page-weight)). HTTP/2 or HTTP/3 carried 85% of all requests ([Web Almanac, HTTP](https://almanac.httparchive.org/en/2024/http)).
+
+PLT depends on the content, the path's RTT and bandwidth, and the round trips the protocol spends per object.
 
 ### Connections and round trips
 
-HTTP/1.0 used a new TCP connection for each request: "current practice requires that the connection be established by the client prior to each request and closed by the server after sending the response" ([RFC 1945 §1.3](https://datatracker.ietf.org/doc/html/rfc1945#section-1.3)). Each object then costs two RTTs, one for the handshake and one for the request. For a page of one HTML file and 10 images on one server, with a 50 ms RTT and ignoring DNS, TLS, transmission time and slow start:
+HTTP/1.0 used a new TCP connection for each request: "current practice requires that the connection be established by the client prior to each request and closed by the server after sending the response" ([RFC 1945 §1.3](https://datatracker.ietf.org/doc/html/rfc1945#section-1.3)). Each object then costs two RTTs, one for the handshake and one for the request.
+
+Take a page of one HTML file and 10 images on one server, with a 50 ms RTT, and ignore DNS, TLS, transmission time and slow start. The page then takes:
 
 - Sequential, one connection per object: $11 \times 2 = 22$ RTTs, or 1.1 s.
 - Up to 6 parallel connections, one per object: 2 RTTs for the HTML, then two waves of images (6, then 4) at 2 RTTs each, for 6 RTTs, or 300 ms.
 - One persistent connection, one request at a time: $1 + 11 = 12$ RTTs, or 600 ms.
 - One persistent connection with all image requests in flight at once (pipelining or HTTP/2 multiplexing): $1 + 1 + 1 = 3$ RTTs, or 150 ms.
 
-The counts assume that every response fits in TCP's initial window of 10 segments ([RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928)), about 14 KB. A larger response on a new connection waits further round trips while [[systems/networks/4-transport/TCP#Slow start and congestion avoidance|slow start]] doubles the window; a persistent connection keeps its grown window.
+The counts assume that every response fits in TCP's initial window of 10 segments ([RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928)), about 14 KB. A larger response on a new connection waits further round trips while [[systems/networks/4-transport/TCP#Slow start and congestion avoidance|slow start]] doubles the window. A persistent connection keeps its grown window.
 
-HTTP/1.1 made persistent connections the default ([RFC 9112 §9.3](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3)). It also allows pipelining, sending several requests without waiting for the responses, but the server "MUST send the corresponding responses in the same order that the requests were received" ([§9.3.2](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2)), so a slow or large response delays every response queued behind it on the connection. This is application-layer head-of-line blocking. Because of it, HTTP/1.x clients open several connections to a server instead ([RFC 9113 §1](https://datatracker.ietf.org/doc/html/rfc9113#section-1)). RFC 9112 sets no limit on their number and warns that their "aggregate and initially synchronized sending behavior can cause congestion" ([§9.4](https://datatracker.ietf.org/doc/html/rfc9112#section-9.4)); Chromium allows 6 per host ([`client_socket_pool_manager.cc`](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc)). HTTP/2 sends all requests at once on one connection and interleaves the responses' frames.
+HTTP/1.1 made persistent connections the default ([RFC 9112 §9.3](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3)). It also allows pipelining, in which a client sends several requests without waiting for the responses. The server, however, "MUST send the corresponding responses in the same order that the requests were received" ([§9.3.2](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2)). A slow or large response then delays every response queued behind it on the connection. This is application-layer head-of-line blocking.
+
+HTTP/1.x clients open several connections to a server instead ([RFC 9113 §1](https://datatracker.ietf.org/doc/html/rfc9113#section-1)). RFC 9112 sets no limit on their number. It warns that their "aggregate and initially synchronized sending behavior can cause congestion" ([§9.4](https://datatracker.ietf.org/doc/html/rfc9112#section-9.4)). Chromium allows 6 per host ([`client_socket_pool_manager.cc`](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc)). HTTP/2 sends all requests at once on one connection and interleaves the responses' frames.
 
 ### Measured page loads
 
-The test page is a 20 KiB HTML document and 30 objects of 20 KiB, requested from one server once the HTML has arrived. Each object is 15 TCP segments, more than the initial window. A Node.js server answered a Python client over Linux TCP, across an emulated link of 10 or 100 Mbit/s with a 10, 50 or 100 ms round trip and no loss; HTTP/1.x used at most $k = 1$ or $k = 6$ connections. Of five loads per configuration, none differed from its median by more than 5%.
+The test page is a 20 KiB HTML document and 30 objects of 20 KiB, requested from one server once the HTML has arrived. Each object is 15 TCP segments, more than the initial window. A Node.js server answered a Python client over Linux TCP. The emulated link ran at 10 or 100 Mbit/s with a 10, 50 or 100 ms round trip and no loss, and HTTP/1.x used at most $k = 1$ or $k = 6$ connections. Of five loads per configuration, none differed from its median by more than 5%.
 
 <HttpWaterfall rtt={100} rate={100} k={6} />
+
+At 100 Mbit/s, sending the whole page takes 51 ms, and round trips account for most of each median load time:
 
 | Protocol | 10 ms | 50 ms | 100 ms |
 | --- | --- | --- | --- |
@@ -170,18 +180,20 @@ The test page is a 20 KiB HTML document and 30 objects of 20 KiB, requested from
 | HTTP/1.1, $k = 6$ | 118 ms | 520 ms | 1.02 s |
 | HTTP/2 | 109 ms | 411 ms | 814 ms |
 
-The table gives median page load times at 100 Mbit/s, where sending the whole page takes 51 ms and round trips dominate. HTTP/1.0 with one connection spent about three RTTs per object (9.39 s for 31 responses at 100 ms) where the idealized count gives two: the handshake, the request with the first 10 segments, and one more RTT for the last 5 segments while slow start grows the window. Persistent connections removed both the handshake and the extra RTT, for 3.37 s. Six parallel connections divided either time by 3.3 to 5.2.
+HTTP/1.0 with one connection spent about three RTTs per object (9.39 s for 31 responses at 100 ms), one more than the idealized count. The three are the handshake, the request with the first 10 segments, and one more RTT for the last 5 segments while slow start grows the window. Persistent connections removed both the handshake and the extra RTT, for 3.37 s. Six parallel connections divided either time by 3.3 to 5.2.
 
-HTTP/2 had the lowest median in every configuration, yet at 50 and 100 ms it took about 8 RTTs where the idealized count is 3. In the model, the connection's window is 25 segments when the object requests arrive, and the 30 responses (about 430 segments) need five rounds of slow start. Six HTTP/1.1 connections have a larger combined window, but five of them first spend a round trip on the handshake and then two flights on each 15-segment object; they finished about two RTTs later (1.02 s against 814 ms at 100 ms).
+HTTP/2 had the lowest median in every configuration. At 50 and 100 ms it still took about 8 RTTs, where the idealized count is 3. In the model, the connection's window is 25 segments when the object requests arrive, and the 30 responses (about 430 segments) need five rounds of slow start.
 
-At 10 Mbit/s the page's bytes alone take 508 ms, and the link rate hides most of what round trips separate. At 10 ms, HTTP/2 and six HTTP/1.1 connections both took 563 to 565 ms; at 100 ms, 1.04 s and 1.14 s.
+Six HTTP/1.1 connections have a larger combined window. Five of them, though, first spend a round trip on the handshake and then two flights on each 15-segment object. They finished about two RTTs after HTTP/2 (1.02 s compared with 814 ms at 100 ms).
 
-The figure's model mode runs a packet-level simulation of the same page: a first-in, first-out link with a one-way delay of RTT/2, a 10-segment initial window that grows by one segment per acknowledged segment, and HTTP/2 responses interleaved round-robin in 16 KiB frames, the default maximum frame size ([RFC 9113 §6.5.2](https://datatracker.ietf.org/doc/html/rfc9113#section-6.5.2)). It ignores delayed acknowledgements, pacing and processing time, and comes within 5.5% of every measured median; its largest errors, all underestimates, are at the 10 ms round trip. Its object slider extends the page toward a median page's 66 to 71 requests.
+At 10 Mbit/s the page's bytes alone take 508 ms, and the transmission time hides most of the differences in round trips. At 10 ms, HTTP/2 and six HTTP/1.1 connections both took 563 to 565 ms. At 100 ms they took 1.04 s and 1.14 s.
 
-> [!tip] Where this leads
-> HTTP/2's one connection is one TCP byte stream, so a lost packet stalls every stream until its retransmission arrives; the measurements above have no loss. [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]] covers how QUIC removes that blocking.
+In model mode, the figure runs a packet-level simulation of the same page on a first-in, first-out link with a one-way delay of RTT/2. The initial window is 10 segments and grows by one segment per acknowledged segment. HTTP/2 responses are interleaved round-robin in 16 KiB frames, the default maximum frame size ([RFC 9113 §6.5.2](https://datatracker.ietf.org/doc/html/rfc9113#section-6.5.2)). Delayed acknowledgements, pacing and processing time are left out. The simulation comes within 5.5% of every measured median, and its largest errors, all underestimates, are at the 10 ms round trip. An object slider extends the page toward a median page's 66 to 71 requests.
 
-> [!note]- How this was measured
+> [!tip] Loss on an HTTP/2 connection
+> HTTP/2's one connection is one TCP byte stream, so a lost packet stalls every stream until its retransmission arrives. The measured loads had no loss. QUIC removes that blocking, as described in [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]].
+
+> [!note]- Machine, emulated path, TCP settings and programs
 > - **Machine**: 4 vCPU Intel Xeon (Granite Rapids) VM at 2.3 GHz, 15 GB, Linux 6.18.44. Timing runs held a shared benchmark lock on two dedicated cores (`taskset -c 2,3`).
 > - **Path**: the kernel has no `sch_netem`, so two network namespaces are joined by TUN devices and [`linkem.c`](http-experiments/linkem.c) moves every IP packet between them, holding it for its serialization time at the link rate plus a one-way delay of RTT/2. The queue holds two BDPs of data (at least 200 packets); at 10 ms and 10 Mbit/s that queue overflowed, so that path was rerun with a 2 MiB queue. In the reported runs linkem dropped no packet. MTU 1500.
 > - **TCP**: Reno in both namespaces (a namespace may select only an algorithm listed in the host's `tcp_allowed_congestion_control`, here `reno bbr`), initial window 10, `tcp_no_metrics_save=1` so that no load inherits path metrics from the previous one, `tcp_slow_start_after_idle` left at its default of 1. No TLS and no DNS lookup.
@@ -198,15 +210,15 @@ The figure's model mode runs a packet-level simulation of the same page: a first
 
 ## Caching and proxies
 
-Many fetches can be answered from a stored copy. [RFC 9111](https://datatracker.ietf.org/doc/html/rfc9111) defines when a cache may reuse one.
+Many fetches can be answered from a stored copy, and [RFC 9111](https://datatracker.ietf.org/doc/html/rfc9111) defines when a cache may reuse one.
 
 - **Explicit freshness.** `Cache-Control: max-age=N` marks the response fresh for $N$ seconds. The older `Expires` header gives an absolute date and is ignored when `max-age` is present ([§5.3](https://datatracker.ietf.org/doc/html/rfc9111#section-5.3)).
-- **Heuristic freshness.** Without either, a cache may estimate a lifetime from `Last-Modified`; RFC 9111 suggests "a typical setting of this fraction might be 10%" of the time since that date ([§4.2.2](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2)), so a page last changed 10 days ago stays fresh for one day.
+- **Heuristic freshness.** Without either header, a cache may estimate a lifetime from `Last-Modified`. RFC 9111 suggests that "a typical setting of this fraction might be 10%" of the time since that date ([§4.2.2](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2)). A page last changed 10 days ago then stays fresh for one day.
 - **Revalidation.** A stale copy is checked with a conditional request, `If-None-Match` with the stored `ETag` or `If-Modified-Since` with the stored `Last-Modified`. A 304 Not Modified confirms it without resending the body.
 
-A proxy cache serves a pool of clients: it answers from a fresh copy if it holds one, and otherwise fetches or revalidates the resource and stores the response if its headers allow.
+A proxy cache serves a pool of clients. It answers from a fresh copy if it holds one. Otherwise it fetches or revalidates the resource, and stores the response if the headers allow.
 
-Its benefit is limited by `https` traffic, which a forward proxy sees only as an encrypted CONNECT tunnel, by personalized responses marked `private` or `no-store`, and by the long tail of resources requested only once. [[systems/networks/5-application/CDNs|Content delivery networks]] apply the same caching at global scale.
+A forward proxy sees `https` traffic only as an encrypted CONNECT tunnel, which limits what it can cache. Personalized responses marked `private` or `no-store` limit it further, and so does the long tail of resources requested only once. [[systems/networks/5-application/CDNs|Content delivery networks]] apply the same caching at global scale.
 
 ## Related notes
 

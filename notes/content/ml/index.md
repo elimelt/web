@@ -8,12 +8,12 @@ tags:
   - recommender systems
   - inference systems
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Map of the machine learning notes, with separate paths for deep learning, language, recommendation, serving systems, training systems, and GPU programming.
+description: Map of the machine learning notes, from model architectures and language and recommendation models to the systems and GPUs that train and serve them.
 sources:
   - title: Attention Is All You Need
     url: https://arxiv.org/abs/1706.03762
@@ -23,9 +23,13 @@ sources:
     type: paper
 ---
 
-Machine learning is the study of algorithms that improve their performance on a task by fitting the parameters of a model to data. The notes are divided into six areas. [[ml/deep-learning/index|Deep learning]] covers neural networks from first principles and the main architecture families. [[ml/nlp/index|NLP]] covers language representations and textbook modeling ideas. [[ml/recommender-systems/reading-guide|Recommender systems]] covers retrieval, ranking, and feedback signals in personalization. [[ml/serving-systems/index|Serving systems]] covers the systems side of large-model inference: memory, batching, decoding and model compression. [[ml/training-systems/index|Training systems]] covers distributed training, parallelism and fine-tuning, and [[ml/gpu-programming/index|GPU programming]] covers the GPU hardware model and kernels that both depend on.
+Architecture choices in deep learning determine what the language and recommendation models built on them can express, and the constraints of serving a model in turn limit those choices. All of these models come from algorithms that improve at a task by fitting the parameters of a model to data.
 
-The areas are related. Architecture choices in deep learning determine what later NLP and recommender models can express, and serving constraints in turn limit those choices. Large-model serving relies on the same performance reasoning as [[systems/performance/index|performance engineering]] and is subject to the same hardware constraints as those in the [[hardware/index|hardware notes]].
+[[ml/deep-learning/index|Deep learning]] derives neural networks from first principles and covers the main architecture families. [[ml/nlp/index|NLP]] turns to language representations and textbook modeling ideas, and [[ml/recommender-systems/reading-guide|Recommender systems]] to retrieval, ranking, and feedback signals in personalization.
+
+[[ml/serving-systems/index|Serving systems]] treats the systems side of large-model inference, including memory, batching, decoding and model compression. [[ml/training-systems/index|Training systems]] covers distributed training, parallelism and fine-tuning. Both depend on the GPU hardware model and kernels described in [[ml/gpu-programming/index|GPU programming]].
+
+Large-model serving relies on the same performance reasoning as [[systems/performance/index|performance engineering]] and is subject to the same hardware constraints as those in the [[hardware/index|hardware notes]].
 
 ## Sections
 

@@ -7,14 +7,17 @@ tags:
   - locality
   - papers
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: "Index of the essays on general principles of system design: Lampson's hints and Denning's locality principle."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A system design principle is a rule that recurs across systems of different kinds, stated together with the conditions under which it holds. Both notes read papers by authors reflecting on systems they built or studied. Lampson's 1983 paper collects slogans drawn from systems such as the Alto and groups them by the goal they serve: functionality, speed and fault tolerance. Denning's 2005 retrospective traces locality of reference from an explanation of thrashing in paged virtual memory to a general principle for memory systems.
+Lampson's hints and Denning's locality retrospective are both written by authors reflecting on systems they built or studied. Each states a rule that recurs across systems of different kinds, together with the conditions under which it holds. Lampson's 1983 paper collects slogans drawn from systems such as the Alto and groups them by the goal they serve: functionality, speed and fault tolerance. Denning's 2005 retrospective traces locality of reference from an explanation of thrashing in paged virtual memory to a general principle for memory systems.
 
-The two can be read in either order. Caching is the point of contact: Lampson treats it as a general technique, and locality is the property of reference streams that makes a cache effective. The working set model that Denning describes is developed as an operating system mechanism in [[systems/operating-systems/memory/paging|virtual memory and paging]].
+Lampson treats caching as a general technique. Locality is the property of reference streams that makes a cache effective, and the two papers meet at that point, though either can be read first. The working set model that Denning describes is developed as an operating system mechanism in [[systems/operating-systems/memory/paging|virtual memory and paging]].
 
 ## Notes
 
