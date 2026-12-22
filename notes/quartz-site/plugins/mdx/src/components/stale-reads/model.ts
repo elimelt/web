@@ -229,28 +229,6 @@ export function simulate(c: Config): Result {
   return { times, stale, ok, writeFailed, trials: c.trials, writeP999: quantile(wl, 0.999), readP999: quantile(rl, 0.999) };
 }
 
-/** Wilson 95% interval for k successes in n trials. */
-export function wilson(k: number, n: number): [number, number] {
-  if (n === 0) return [0, 1];
-  const z = 1.96;
-  const ph = k / n;
-  const d = 1 + (z * z) / n;
-  const c = ph + (z * z) / (2 * n);
-  const h = z * Math.sqrt((ph * (1 - ph)) / n + (z * z) / (4 * n * n));
-  return [Math.max(0, (c - h) / d), Math.min(1, (c + h) / d)];
-}
-
-/** First evaluated time at which P(stale) falls below the target and stays there; -1 if never. */
-export function timeBelow(res: Result, target = 0.001): number {
-  let at = -1;
-  for (let k = res.times.length - 1; k >= 0; k--) {
-    const pk = res.ok[k] ? res.stale[k] / res.ok[k] : 1;
-    if (pk >= target) break;
-    at = res.times[k];
-  }
-  return at;
-}
-
 export interface Setting {
   profile: string;
   N: number;
@@ -259,31 +237,8 @@ export interface Setting {
   f: number;
 }
 
-export interface Preset {
-  main: Setting;
-  compare?: Setting;
-  t: number;
-}
-
-export const PRESETS: Record<string, Preset> = {
-  // Beside the PBS paragraph: the same weak quorum on SSD and on spinning disk.
-  disk: { main: { profile: "LNKD-DISK", N: 3, R: 1, W: 1, f: 0 }, compare: { profile: "LNKD-SSD", N: 3, R: 1, W: 1, f: 0 }, t: 10 },
-  // Beside the N, R, W paragraph: the paper's common (3, 2, 2) against (3, 1, 1).
-  quorum: { main: { profile: "LNKD-DISK", N: 3, R: 2, W: 2, f: 0 }, compare: { profile: "LNKD-DISK", N: 3, R: 1, W: 1, f: 0 }, t: 1 },
-  // Beside the sloppy quorum paragraph: (3, 2, 2) when nodes fail.
-  sloppy: { main: { profile: "LNKD-DISK", N: 3, R: 2, W: 2, f: 0.05 }, compare: { profile: "LNKD-DISK", N: 3, R: 1, W: 1, f: 0.05 }, t: 10000 },
-};
-export const DEFAULT_PRESET = "quorum";
-export const presetKey = (v: unknown): string => (typeof v === "string" && v in PRESETS ? v : DEFAULT_PRESET);
-
 export const TRIALS = 40000;
 export const SEED = 2007;
 
 export const run = (st: Setting, trials = TRIALS, seed = SEED): Result =>
   simulate({ profile: PROFILES[st.profile], N: st.N, R: st.R, W: st.W, f: st.f, trials, seed });
-
-/** Keeps R and W within 1..N. */
-export function clampSetting(st: Setting): Setting {
-  const N = Math.max(1, Math.min(7, Math.round(st.N)));
-  return { ...st, N, R: Math.max(1, Math.min(N, Math.round(st.R))), W: Math.max(1, Math.min(N, Math.round(st.W))) };
-}

@@ -1,72 +1,57 @@
-// Markup for the per-event cost figure: one group of measured
-// configurations at a time, each a bar to its median on a logarithmic axis
-// with a whisker from the fastest to the slowest run, the added cost over
-// its baseline, and the CPU share that cost would take at the chosen event
-// rate.
+// Markup for the per-event cost figure, a static figure: every measured
+// configuration in its group, each a bar to its median time per event on a
+// logarithmic axis with a whisker from the fastest to the slowest run, the
+// added cost over its baseline, and the share of one CPU that cost takes at a
+// fixed event rate. Output rows were measured with 16-byte and 128-byte
+// events; the bar is the 16-byte median and a ring marks the 128-byte one.
 
 import { esc, num } from "../../shared/format";
-import { GROUPS, added, cpuShare, pos, rowsOf, saturation, summaryOf, type Group, type Size } from "./model";
+import { GROUPS, RATE, added, cpuShare, pos, rowsOf, summaryOf, type Group } from "./model";
+import type { Row } from "./data";
 
 export interface Props {
-  /** syscall | other | output | user */
-  group?: string;
   caption?: string;
 }
 
-export interface State {
-  group: Group;
-  size: Size;
-  /** log10 of the event rate per second. */
-  rate: number;
-}
-
-const GROUP_LABEL: Record<Group, string> = {
+export const GROUP_LABEL: Record<Group, string> = {
   syscall: "Hooks on a system call",
   other: "Effect on other system calls",
-  output: "Sending each event to user space",
+  output: "Sending each event to user space (16-byte events; ring: 128-byte)",
   user: "Probing a user-space function",
 };
 
-export function stateFrom(props: Props): State {
-  const g = (GROUPS as readonly string[]).includes(props.group ?? "") ? (props.group as Group) : "syscall";
-  return { group: g, size: "16", rate: 5 };
-}
-
 export const fmtNs = (ns: number): string => (ns >= 1000 ? `${num(ns / 1000, ns >= 10000 ? 1 : 2)} µs` : ns >= 10 ? `${num(ns, 0)} ns` : `${num(ns, ns >= 1 ? 1 : 2)} ns`);
-export const fmtRate = (r: number): string => {
-  const v = 10 ** r;
-  return v >= 1e6 ? `${num(v / 1e6, v >= 1e7 ? 0 : 1)} million` : v >= 1e3 ? `${num(v / 1e3, 0)},000` : `${num(v, 0)}`;
-};
-const pct = (x: number): string => (x >= 1 ? "over one CPU" : x >= 0.1 ? `${num(x * 100, 0)}% of a CPU` : x >= 0.001 ? `${num(x * 100, 1)}% of a CPU` : "under 0.1% of a CPU");
 
-export function rowsHtml(s: State): string {
-  const rate = 10 ** s.rate;
-  const rows = rowsOf(s.group).map((r) => {
-    const [med, lo, hi, n] = summaryOf(r, s.size);
-    const add = added(r, s.size);
-    const bar = `<div class="hkc-track"><span class="hkc-bar${r.base ? "" : " hkc-basebar"}" style="width:${(pos(med) * 100).toFixed(2)}%"></span><span class="hkc-whisk" style="left:${(pos(lo) * 100).toFixed(2)}%;width:${Math.max(0.4, (pos(hi) - pos(lo)) * 100).toFixed(2)}%"></span></div>`;
-    let cost = "baseline";
-    if (add !== null) {
-      const share = cpuShare(Math.max(0, add), rate);
-      cost = `+${fmtNs(Math.max(0, add))}; ${pct(share)}${share >= 1 ? ` (limit ${fmtRate(Math.log10(saturation(add)))}/s)` : ""}`;
-    }
-    return `<div class="hkc-row${share1(add, rate) ? " hkc-over" : ""}"><div class="hkc-label">${esc(r.label)}</div>${bar}<div class="hkc-val" title="${esc(`${n} runs, ${fmtNs(lo)} to ${fmtNs(hi)}`)}">${fmtNs(med)}</div><div class="hkc-cost">${esc(cost)}</div></div>`;
-  });
-  const ticks = [1, 10, 100, 1000, 10000].map((t) => `<span style="left:${(pos(t) * 100).toFixed(2)}%">${fmtNs(t)}</span>`).join("");
-  return `<div class="hkc-rows">${rows.join("")}<div class="hkc-row hkc-axisrow"><div class="hkc-label"></div><div class="hkc-axis">${ticks}</div><div class="hkc-val"></div><div class="hkc-cost"></div></div></div>`;
+/** A share of one CPU as a percentage; "over 100%" when the added cost alone exceeds a CPU. */
+export const pct = (x: number): string => (x > 1 ? "over 100%" : x >= 0.1 ? `${num(x * 100, 0)}%` : x >= 0.001 ? `${num(x * 100, 1)}%` : "under 0.1%");
+
+const at = (v: number): string => `${(pos(v) * 100).toFixed(2)}%`;
+
+export function rowHtml(r: Row): string {
+  const [med, lo, hi, n] = summaryOf(r, "16");
+  const add = added(r, "16");
+  const ring = r.by_size ? `<span class="hkc-ring" style="left:${at(summaryOf(r, "128")[0])}"></span>` : "";
+  const bar = `<div class="hkc-track" aria-hidden="true"><span class="hkc-bar${r.base ? "" : " hkc-basebar"}" style="width:${at(med)}"></span><span class="hkc-whisk" style="left:${at(lo)};width:${Math.max(0.4, (pos(hi) - pos(lo)) * 100).toFixed(2)}%"></span>${ring}</div>`;
+  const plus = add === null ? "" : `+${fmtNs(Math.max(0, add))}`;
+  const share = add === null ? "" : pct(cpuShare(Math.max(0, add), RATE));
+  const label = `${r.label}: ${fmtNs(med)} per event, ${n} runs from ${fmtNs(lo)} to ${fmtNs(hi)}${add === null ? ", the baseline" : `, ${plus} over the baseline, ${share} of a CPU at 100,000 events per second`}`;
+  return `<div class="hkc-row${add !== null && cpuShare(add, RATE) > 1 ? " hkc-over" : ""}" role="row" aria-label="${esc(label)}"><div class="hkc-label" role="rowheader">${esc(r.label)}</div>${bar}<div class="hkc-val" role="cell">${fmtNs(med)}</div><div class="hkc-add" role="cell">${plus}</div><div class="hkc-share" role="cell">${share}</div></div>`;
 }
 
-const share1 = (add: number | null, rate: number): boolean => add !== null && cpuShare(add, rate) >= 1;
+export function groupHtml(g: Group): string {
+  return `<div class="hkc-group" role="rowgroup"><div class="hkc-ghead" role="row"><span role="columnheader">${esc(GROUP_LABEL[g])}</span></div>${rowsOf(g).map(rowHtml).join("")}</div>`;
+}
 
-export function render(props: Props): string {
-  const s = stateFrom(props);
-  const caption = props.caption ?? "Time per event on Linux 6.18 in a 4-vCPU virtual machine: bars to the median of 5 runs, whiskers from the fastest to the slowest run. The CPU share is the added cost times the event rate.";
-  const groups = GROUPS.map((g) => `<button type="button" class="hkc-group" data-group="${g}" aria-pressed="${g === s.group}" disabled>${esc(GROUP_LABEL[g])}</button>`).join("");
-  const sizes = (["16", "128"] as Size[]).map((z) => `<button type="button" class="hkc-size" data-size="${z}" aria-pressed="${z === s.size}" disabled>${z}-byte events</button>`).join("");
-  return `<figure class="hkc" data-state="${esc(JSON.stringify(s))}">
-<div class="hkc-controls"><div class="hkc-groups" role="group" aria-label="Configurations">${groups}</div>
-<div class="hkc-line"><label class="hkc-slider"><span>Event rate <output name="rate">${fmtRate(s.rate)}</output> per second</span><input type="range" name="rate" min="2" max="7" step="0.25" value="${s.rate}" disabled></label><div class="hkc-sizes" role="group" aria-label="Event size" data-part="sizes"${s.group === "output" ? "" : " hidden"}>${sizes}</div></div></div>
-<div data-part="rows">${rowsHtml(s)}</div>
+export function render(props: Props = {}): string {
+  const caption = props.caption ?? "Time per event on Linux 6.18 in a 4-vCPU virtual machine: bars to the median of 5 runs, whiskers from the fastest to the slowest run. The last column is the added time multiplied by 100,000 events per second.";
+  // Round decades read as "10 ns" and "1 µs", not the values' "10.0 ns".
+  const tickLabel = (t: number) => (t < 1000 ? `${t} ns` : `${t / 1000} µs`);
+  const ticks = [1, 10, 100, 1000, 10000].map((t) => `<span style="left:${at(t)}">${tickLabel(t)}</span>`).join("");
+  return `<figure class="hkc">
+<div class="hkc-rows" role="table" aria-label="Measured time per event by configuration">
+<div class="hkc-row hkc-colhead" role="row"><div class="hkc-label" role="columnheader">configuration</div><div class="hkc-axis" role="columnheader">${ticks}</div><div class="hkc-val" role="columnheader">median</div><div class="hkc-add" role="columnheader">added</div><div class="hkc-share" role="columnheader">CPU at 100k/s</div></div>
+${GROUPS.map(groupHtml).join("\n")}
+</div>
 <figcaption>${esc(caption)}</figcaption>
 </figure>`;
 }

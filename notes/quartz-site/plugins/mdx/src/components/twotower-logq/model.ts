@@ -45,16 +45,20 @@ export interface TwoTowerData {
 
 export type Loss = "full" | "inbatch" | "logq";
 
-export interface Settings {
+/** A training configuration; the full softmax ignores the batch (it trained with 512). */
+export interface Config {
   loss: Loss;
   batch: number;
-  /** index into ks */
-  k: number;
 }
 
 export const BATCHES = [64, 256, 1024];
 export const BUCKETS = ["Head", "Torso", "Tail"];
-export const DEFAULTS: Settings = { loss: "inbatch", batch: 256, k: 1 };
+/** The seven configurations in the figure's row order. */
+export const CONFIGS: Config[] = [
+  { loss: "full", batch: 512 },
+  ...BATCHES.map((batch) => ({ loss: "inbatch" as Loss, batch })),
+  ...BATCHES.map((batch) => ({ loss: "logq" as Loss, batch })),
+];
 
 function bytes(b64: string): Uint8Array {
   const s = atob(b64);
@@ -81,7 +85,7 @@ export function decode(raw: RawData): TwoTowerData {
 }
 
 /** The run name of a setting, without the seed. */
-export function configName(s: Pick<Settings, "loss" | "batch">): string {
+export function configName(s: Config): string {
   if (s.loss === "full") return "full";
   return `inb${s.batch}${s.loss === "logq" ? "-logq" : ""}`;
 }
@@ -131,7 +135,7 @@ function spread(rows: number[][]): Spread {
 }
 
 /** Mean, min and max over the seeds of one configuration. */
-export function configStats(d: TwoTowerData, s: Pick<Settings, "loss" | "batch">, k: number): ConfigStats {
+export function configStats(d: TwoTowerData, s: Config, k: number): ConfigStats {
   const name = configName(s);
   const per = d.seeds.map((seed) => runStats(d, `${name}-s${seed}`, k));
   return { recall: spread(per.map((p) => p.recall)), share: spread(per.map((p) => p.share)) };
@@ -142,10 +146,9 @@ export function heldShare(d: TwoTowerData): number[] {
   return d.heldCount.map((c) => c / d.users);
 }
 
-/** The recall axis top for cutoff index k: the largest recall of any run, rounded up. */
+/** The recall axis top at cutoff index k: the highest seed's recall in any bucket of any run, rounded up to 5 points. */
 export function recallTop(d: TwoTowerData, k: number): number {
   let m = 0;
   for (const key of d.runs.keys()) for (const v of runStats(d, key, k).recall) m = Math.max(m, v);
-  for (const t of [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) if (t >= m - 1e-12) return t;
-  return 1;
+  return Math.ceil(m * 20 - 1e-9) / 20;
 }

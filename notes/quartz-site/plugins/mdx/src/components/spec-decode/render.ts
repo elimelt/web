@@ -1,20 +1,16 @@
-// Markup for the two speculative decoding figures, the replay (this
-// directory) and the speedup charts (../spec-decode-speedup). The build renders each
-// figure in its default state, so the page shows real data before any script
-// runs; the client redraws the same parts with these functions.
+// Markup for the replay of recorded speculative decoding rounds. The build
+// renders the figure in its default state, so the page shows real data before
+// any script runs; the client redraws the same parts with these functions.
+// The speedup figure in ../spec-decode-speedup reads the same model.
 
 import { esc } from "../../shared/format";
 import {
   acceptProb,
   accepts,
-  decodingAlpha,
   domainLabel,
   domains,
-  expectedTokens,
-  measuredCosts,
   piece,
   residual,
-  results,
   tokensBefore,
   tokensPerPass,
   traces,
@@ -184,126 +180,6 @@ export function renderReplay(): string {
     `<div class="sd-scroll" data-part="table">${p.table}</div>`,
     `<div data-part="dist">${p.dist}</div>`,
     `<figcaption>Recorded rounds with draft length 4 at temperature 1, from the draft and target models trained for this note. Probabilities are the models' own; u is the uniform draw the run used. Bars are scaled to the largest value shown.</figcaption>`,
-    `</figure>`,
-  ].join("");
-}
-
-// ---------------------------------------------------------------------------
-// Speedup against draft length
-
-export interface SpeedState {
-  domain: Domain;
-  temp: "0" | "1";
-  batch: "1" | "4" | "16" | "64";
-}
-
-export const speedDefault = (): SpeedState => ({ domain: "code", temp: "1", batch: "1" });
-
-const W = 320;
-const H = 220;
-const M = { left: 38, right: 10, top: 26, bottom: 34 };
-
-interface Series {
-  points: { g: number; y: number; lo?: number; hi?: number }[];
-  cls: string;
-  line: boolean;
-}
-
-function chart(series: Series[], yMax: number, yLabel: string, gammas: number[], refY?: number): string {
-  const gMax = gammas[gammas.length - 1];
-  const x = (g: number) => M.left + ((g - 1) / (gMax - 1)) * (W - M.left - M.right);
-  const y = (v: number) => M.top + (1 - v / yMax) * (H - M.top - M.bottom);
-  const parts: string[] = [];
-  const step = yMax > 6 ? 2 : yMax > 2.5 ? 1 : 0.5;
-  for (let t = 0; t <= yMax + 1e-9; t += step) {
-    parts.push(`<line class="sd-grid" x1="${M.left}" x2="${W - M.right}" y1="${y(t)}" y2="${y(t)}"/>`, `<text class="sd-tick" x="${M.left - 5}" y="${y(t) + 4}" text-anchor="end">${+t.toFixed(1)}</text>`);
-  }
-  for (const g of gammas) parts.push(`<text class="sd-tick" x="${x(g)}" y="${H - M.bottom + 15}" text-anchor="middle">${g}</text>`);
-  parts.push(`<text class="sd-tick" x="${(M.left + W - M.right) / 2}" y="${H - 4}" text-anchor="middle">draft length γ</text>`);
-  parts.push(`<text class="sd-tick" x="${M.left - 30}" y="11">${yLabel}</text>`);
-  if (refY !== undefined) parts.push(`<line class="sd-ref" x1="${M.left}" x2="${W - M.right}" y1="${y(refY)}" y2="${y(refY)}"/>`);
-  for (const s of series) {
-    if (s.line) {
-      const d = s.points.map((p, i) => `${i ? "L" : "M"}${x(p.g).toFixed(1)},${y(Math.min(p.y, yMax)).toFixed(1)}`).join("");
-      parts.push(`<path class="${s.cls}" d="${d}"/>`);
-    } else {
-      for (const p of s.points) {
-        if (p.lo !== undefined && p.hi !== undefined) parts.push(`<line class="${s.cls}-err" x1="${x(p.g)}" x2="${x(p.g)}" y1="${y(p.lo)}" y2="${y(Math.min(p.hi, yMax))}"/>`);
-        parts.push(`<circle class="${s.cls}" cx="${x(p.g)}" cy="${y(Math.min(p.y, yMax))}" r="3.5"/>`);
-      }
-    }
-  }
-  return `<svg viewBox="0 0 ${W} ${H}" role="img">${parts.join("")}</svg>`;
-}
-
-export interface SpeedParts {
-  tokens: string;
-  speed: string;
-  note: string;
-}
-
-export function speedParts(s: SpeedState): SpeedParts {
-  const key = `${s.domain}_T${s.temp}`;
-  const run = results.runs[key];
-  const alpha = results.alpha[key].mean;
-  // With one draft per round, the share of drafts kept is the mean acceptance
-  // rate over the text the decoder actually produced.
-  const alphaRun = decodingAlpha(key);
-  const gammas = results.run_setup.gammas;
-  const fine = Array.from({ length: (gammas[gammas.length - 1] - 1) * 4 + 1 }, (_, i) => 1 + i / 4);
-  const b1 = measuredCosts("1");
-  const bb = measuredCosts(s.batch);
-
-  const tokPts = gammas.map((g) => {
-    const r = run.gamma[g];
-    return { g, y: r.tokens_per_round, lo: r.tokens_per_round - 2 * r.tokens_per_round_se, hi: r.tokens_per_round + 2 * r.tokens_per_round_se };
-  });
-  const tokMax = Math.ceil(Math.max(...tokPts.map((p) => p.hi), ...fine.map((g) => expectedTokens(Math.max(alpha, alphaRun), g)))) + 0.5;
-  const tokens = chart(
-    [
-      { points: fine.map((g) => ({ g, y: expectedTokens(alpha, g) })), cls: "sd-formula", line: true },
-      { points: fine.map((g) => ({ g, y: expectedTokens(alphaRun, g) })), cls: "sd-formula2", line: true },
-      { points: tokPts, cls: "sd-meas", line: false },
-    ],
-    tokMax,
-    "tokens per target pass",
-    gammas,
-  );
-
-  const measured = gammas.map((g) => ({ g, y: run.gamma[g].speedup, lo: run.gamma[g].speedup_q25, hi: run.gamma[g].speedup_q75 }));
-  // Prediction: measured tokens per pass divided by the measured cost of a round in target steps.
-  const predicted = (costs: typeof b1) => gammas.map((g) => ({ g, y: run.gamma[g].tokens_per_round / (g * costs.c + costs.v(g)) }));
-  const ideal = fine.map((g) => ({ g, y: expectedTokens(alphaRun, g) / (g * b1.c + 1) }));
-  const series: Series[] = [
-    { points: ideal, cls: "sd-formula2", line: true },
-    { points: predicted(bb), cls: "sd-pred", line: true },
-  ];
-  if (s.batch === "1") series.push({ points: measured, cls: "sd-meas", line: false });
-  const all = [...measured.map((p) => p.hi), ...ideal.map((p) => p.y), ...predicted(bb).map((p) => p.y)];
-  const speed = chart(series, Math.ceil(Math.max(...all) * 2) / 2, "speedup", gammas, 1);
-
-  const best = predicted(bb).reduce((a, b) => (b.y > a.y ? b : a));
-  const note =
-    `${domainLabel[s.domain]} at ${s.temp === "0" ? "greedy decoding" : "temperature 1"}: mean acceptance α = ${alpha.toFixed(2)} on held-out text and ${alphaRun.toFixed(2)} on the text the decoder wrote. ` +
-    `A draft step costs c = ${bb.c.toFixed(2)} target steps at batch ${s.batch}, and checking γ = 4 drafts costs ${bb.v(4).toFixed(2)} target steps. ` +
-    (s.batch === "1"
-      ? `Measured end to end, the best draft length is γ = ${measured.reduce((a, b) => (b.y > a.y ? b : a)).g}.`
-      : `At this batch size the prediction peaks at ${best.y.toFixed(2)}× with γ = ${best.g}${best.y < 1 ? ", so speculation is a slowdown at every length" : ""}.`);
-  return { tokens, speed, note };
-}
-
-export function renderSpeedup(): string {
-  const s = speedDefault();
-  const p = speedParts(s);
-  return [
-    `<figure class="sd sd-speed">`,
-    `<div class="sd-bar">${segmented("domain", domains.map((d) => [d, domainLabel[d]]), s.domain)}`,
-    segmented("temp", [["1", "T = 1"], ["0", "greedy"]], s.temp),
-    `<label class="sd-batch">batch <select name="batch" disabled>${["1", "4", "16", "64"].map((b) => `<option${b === s.batch ? " selected" : ""}>${b}</option>`).join("")}</select></label></div>`,
-    `<div class="sd-charts"><div data-part="tokens">${p.tokens}</div><div data-part="speed">${p.speed}</div></div>`,
-    `<div class="sd-legend" aria-hidden="true"><span class="sd-key sd-k-meas">measured (±2 SE; speedup: quartiles)</span><span class="sd-key sd-k-formula">formula, α from held-out text</span><span class="sd-key sd-k-formula2">formula, α seen while decoding</span><span class="sd-key sd-k-pred">predicted from measured pass costs</span></div>`,
-    `<p class="sd-summary" data-part="note">${p.note}</p>`,
-    `<figcaption>All points come from measure.py on a 4-core CPU: 16 held-out prompts × 3 repeats, 128 new tokens each. Only batch 1 was decoded end to end; other batch sizes rescale the batch-1 tokens per pass by forward-pass times measured at that batch size.</figcaption>`,
     `</figure>`,
   ].join("");
 }

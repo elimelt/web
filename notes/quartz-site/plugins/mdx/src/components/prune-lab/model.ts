@@ -7,7 +7,8 @@
 // 128 calibration windows (Wanda's activation norm, up to a constant) and,
 // for whole-layer comparison groups, the score threshold over the full
 // 2048 x 768 matrix. Everything below prunes those numbers and multiplies,
-// as prune.py does for the whole model.
+// as prune.py does for the whole model; the figure runs magnitude pruning and
+// Wanda side by side and draws where each one cuts.
 
 import { loadLayer as loadQuantLayer, type LayerData } from "../outlier-lab/model";
 
@@ -55,7 +56,15 @@ export interface Settings {
   level: number; // index into grid (unstructured sparsity)
 }
 
-export const DEFAULTS: Settings = { method: "magnitude", group: "output", pattern: "unstructured", level: 10 };
+/** The comparison groups the figure offers: unstructured within each output or the whole layer, or an n:m pattern. */
+export type Compete = "output" | "layer" | "4:8" | "2:4";
+export const COMPETE: Compete[] = ["output", "layer", "4:8", "2:4"];
+
+export function settingsFor(method: Method, compete: Compete, level: number): Settings {
+  return compete === "output" || compete === "layer"
+    ? { method, group: compete, pattern: "unstructured", level }
+    : { method, group: "output", pattern: compete, level };
+}
 
 export interface Result {
   keep: Uint8Array; // N x C, 1 = kept
@@ -81,10 +90,6 @@ export function loadLayer(q: LayerData, p: PruneData): Layer {
     grid: p.grid,
     thr: p.layer_threshold,
   };
-}
-
-export function sparsityOf(L: Layer, set: Settings): number {
-  return set.pattern === "unstructured" ? L.grid[set.level] : 0.5;
 }
 
 /** Importance of weight (j, c): |w| for magnitude, |w| * ||x_j|| for Wanda. */
@@ -187,31 +192,50 @@ export function prune(L: Layer, set: Settings): Result {
   };
 }
 
-/** Channels binned by log10 of their activation RMS. */
-export interface Bin {
-  lo: number; // log10 lower edge
-  hi: number;
-  count: number;
-  kept: number; // mean fraction of weights kept, NaN if empty
-}
-
-export function bins(L: Layer, r: Result, edges: number[]): Bin[] {
-  const out: Bin[] = [];
-  for (let b = 0; b + 1 < edges.length; b++) out.push({ lo: edges[b], hi: edges[b + 1], count: 0, kept: 0 });
-  for (let j = 0; j < L.N; j++) {
-    const l = Math.log10(Math.max(L.rms[j], 1e-12));
-    let b = out.findIndex((x) => l >= x.lo && l < x.hi);
-    if (b < 0) b = l < edges[0] ? 0 : out.length - 1;
-    out[b].count++;
-    out[b].kept += r.keptByChannel[j];
-  }
-  for (const x of out) x.kept = x.count ? x.kept / x.count : NaN;
-  return out;
-}
-
 /** The input channel with the largest activation RMS. */
 export function loudest(L: Layer): number {
   let best = 0;
   for (let j = 1; j < L.N; j++) if (L.rms[j] > L.rms[best]) best = j;
+  return best;
+}
+
+/**
+ * The score below which column c's weights are removed, for drawing the cut:
+ * between the largest removed and the smallest kept score (geometric mean)
+ * for a per-output group, the whole layer's threshold for a whole-layer
+ * group. Null when nothing is removed or the pattern has no single cut.
+ */
+export function cutScore(L: Layer, method: Method, compete: Compete, level: number, c: number): number | null {
+  if (compete === "4:8" || compete === "2:4") return null;
+  if (compete === "layer") {
+    const t = L.thr[method][level];
+    return t > 0 ? t : null;
+  }
+  const k = Math.floor(L.N * L.grid[level]);
+  if (k === 0) return null;
+  const S = scores(L, method);
+  const col = Float64Array.from({ length: L.N }, (_, j) => S[j * L.C + c]).sort();
+  return k >= L.N ? col[L.N - 1] : Math.sqrt(col[k - 1] * col[k]);
+}
+
+/** Fraction of each output column's weights that a mask removes. */
+export function removedByColumn(L: Layer, keep: Uint8Array): Float64Array {
+  const out = new Float64Array(L.C);
+  for (let j = 0; j < L.N; j++) for (let c = 0; c < L.C; c++) out[c] += 1 - keep[j * L.C + c];
+  return out.map((v) => v / L.N);
+}
+
+/** The level (index into grid) whose magnitude cut in column c lies nearest |w| = a: what dragging the cut to a selects. */
+export function levelAt(L: Layer, compete: Compete, c: number, a: number): number {
+  let best = 0;
+  let gap = Infinity;
+  for (let lv = 0; lv < L.grid.length; lv++) {
+    const t = cutScore(L, "magnitude", compete, lv, c) ?? 1e-6;
+    const d = Math.abs(Math.log(Math.max(t, 1e-6)) - Math.log(Math.max(a, 1e-6)));
+    if (d < gap) {
+      gap = d;
+      best = lv;
+    }
+  }
   return best;
 }

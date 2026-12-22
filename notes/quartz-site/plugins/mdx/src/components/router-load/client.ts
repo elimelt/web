@@ -1,100 +1,94 @@
-// Browser side of the router load figure. The build drew the default state
-// from the 8-expert, block-12 data; other model and layer choices fetch their
-// own file (about 44 KB each) the first time they are picked.
+// Browser side of the router load figure. The build drew both grids for every
+// text (in data-grids) and the strip for the default cell. When the figure
+// scrolls into view this fetches the recorded routing (about 44 KB) and
+// enables the text select and the grid cells; selecting a cell samples its
+// strip of batches from the routing.
 
-import { enableControls, frameScheduler, lookup, whenVisible } from "../../shared/dom";
-import { num } from "../../shared/format";
-import { chart, readout } from "./draw";
-import { DEFAULTS, loadRoutes, simulate, type Mode, type RouterData, type Routes, type Settings, type Traffic } from "./model";
+import { frameScheduler, lookup, whenVisible } from "../../shared/dom";
+import { DEFAULT_CELL, grids, readout, stripHtml, type Cell } from "./draw";
+import { BATCHES, CFS, MODES, loadRoutes, strip, type Grid, type Mode, type RouterData, type Routes, type Traffic } from "./model";
 
 export function mount(root: HTMLElement): () => void {
-  const fig = root.querySelector<HTMLElement>("figure.rl");
+  const fig = root.querySelector<HTMLElement>("figure.rlod");
   if (!fig) return () => {};
-  const { part, input, output } = lookup(fig);
-  const cf = input("cf");
-  const set: Settings = { ...DEFAULTS };
-  let model = "e8";
-  let layer = 11;
-  const cache = new Map<string, Promise<Routes>>();
-  let current: Routes | null = null;
+  const { part } = lookup(fig);
+  const select = fig.querySelector<HTMLSelectElement>('select[name="traffic"]')!;
+  const all = JSON.parse(fig.dataset.grids ?? "{}") as Record<Traffic, Record<Mode, Grid>>;
+  let traffic: Traffic = "mixed";
+  let sel: Cell = { ...DEFAULT_CELL };
+  let routes: Routes | null = null;
   let alive = true;
-
-  const load = (m: string, l: number): Promise<Routes> => {
-    const key = `${m}-layer${l}`;
-    let p = cache.get(key);
-    if (!p) {
-      const url = `${fig.dataset.base ?? ""}router-${key}.json`;
-      p = fetch(url).then((res) => {
-        if (!res.ok) throw new Error(`${url}: ${res.status}`);
-        return res.json() as Promise<RouterData>;
-      }).then(loadRoutes);
-      p.catch(() => cache.delete(key));
-      cache.set(key, p);
-    }
-    return p;
-  };
+  let focusCell = false;
 
   const draw = () => {
-    if (!current) return;
-    const res = simulate(current, set);
-    part("readout").innerHTML = readout(current, set, res);
-    part("chart").innerHTML = chart(current, set, res);
-    for (const b of fig.querySelectorAll<HTMLButtonElement>("button[name]")) {
-      const v = b.value;
-      const on =
-        b.name === "model" ? v === model :
-        b.name === "layer" ? v === String(layer) :
-        b.name === "traffic" ? v === set.traffic :
-        b.name === "batch" ? v === String(set.batch) :
-        b.name === "mode" ? v === set.mode : null;
-      if (on !== null) b.setAttribute("aria-pressed", String(on));
-    }
-    output("cf-out").textContent = num(set.cf, 2);
+    if (!routes) return;
+    const g = all[traffic];
+    const grid = part("grids");
+    const refocus = focusCell || (document.activeElement instanceof HTMLElement && grid.contains(document.activeElement));
+    focusCell = false;
+    grid.innerHTML = grids(g, sel, true);
+    if (refocus) grid.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    const batches = strip(routes, traffic, BATCHES[sel.b], sel.mode);
+    part("readout").innerHTML = readout(routes.N, sel, g, batches);
+    part("strip").innerHTML = stripHtml(batches, BATCHES[sel.b], CFS[sel.c]);
   };
   const frame = frameScheduler(draw);
 
-  const switchData = () => {
-    const m = model;
-    const l = layer;
-    load(m, l)
-      .then((r) => {
-        if (!alive || m !== model || l !== layer) return;
-        current = r;
-        frame.schedule();
-      })
-      .catch((err) => {
-        part("readout").textContent = `The figure's data didn't load (${err.message}).`;
-      });
-  };
+  const cellOf = (b: HTMLElement): Cell => ({ mode: b.dataset.mode as Mode, b: Number(b.dataset.b), c: Number(b.dataset.c) });
 
   const onClick = (e: Event) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[name]");
-    if (!b || !fig.contains(b) || b.disabled) return;
-    if (b.name === "model" || b.name === "layer") {
-      if (b.name === "model") model = b.value;
-      else layer = Number(b.value);
-      set.draw = 0;
-      switchData();
-      return;
-    }
-    if (b.name === "traffic") set.traffic = b.value as Traffic;
-    if (b.name === "batch") set.batch = Number(b.value);
-    if (b.name === "mode") set.mode = b.value as Mode;
-    if (b.name === "resample") set.draw++;
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button.rl-cell");
+    if (!b || !fig.contains(b)) return;
+    sel = cellOf(b);
+    focusCell = true;
     frame.schedule();
   };
-  const onInput = () => {
-    set.cf = Number(cf.value);
+  // The two grids read as one grid ten columns wide: left and right cross from one to the other.
+  const onKey = (e: KeyboardEvent) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button.rl-cell");
+    if (!b) return;
+    const at = cellOf(b);
+    let col = MODES.indexOf(at.mode) * BATCHES.length + at.b;
+    let row = at.c;
+    const cols = MODES.length * BATCHES.length;
+    if (e.key === "ArrowRight") col = Math.min(cols - 1, col + 1);
+    else if (e.key === "ArrowLeft") col = Math.max(0, col - 1);
+    else if (e.key === "ArrowDown") row = Math.min(CFS.length - 1, row + 1);
+    else if (e.key === "ArrowUp") row = Math.max(0, row - 1);
+    else if (e.key === "Home") col = 0;
+    else if (e.key === "End") col = cols - 1;
+    else return;
+    e.preventDefault();
+    sel = { mode: MODES[Math.floor(col / BATCHES.length)], b: col % BATCHES.length, c: row };
+    focusCell = true;
+    frame.schedule();
+  };
+  const onTraffic = () => {
+    traffic = select.value as Traffic;
     frame.schedule();
   };
 
   const stopWatching = whenVisible(fig, (visible) => {
-    if (!visible || current) return;
+    if (!visible || routes) return;
     stopWatching();
-    switchData();
-    enableControls(fig);
-    fig.addEventListener("click", onClick);
-    cf.addEventListener("input", onInput);
+    const url = `${fig.dataset.base ?? ""}router-e8-layer11.json`;
+    fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        return res.json() as Promise<RouterData>;
+      })
+      .then((d) => {
+        if (!alive) return;
+        routes = loadRoutes(d);
+        select.disabled = false;
+        fig.addEventListener("click", onClick);
+        fig.addEventListener("keydown", onKey);
+        select.addEventListener("change", onTraffic);
+        draw();
+      })
+      .catch((err) => {
+        part("readout").textContent = `The figure's data didn't load (${err.message}); the grids above are complete, and the batches below are the default cell's.`;
+      });
   });
 
   return () => {
@@ -102,6 +96,7 @@ export function mount(root: HTMLElement): () => void {
     stopWatching();
     frame.cancel();
     fig.removeEventListener("click", onClick);
-    cf.removeEventListener("input", onInput);
+    fig.removeEventListener("keydown", onKey);
+    select.removeEventListener("change", onTraffic);
   };
 }

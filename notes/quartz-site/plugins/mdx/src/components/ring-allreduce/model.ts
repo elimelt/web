@@ -1,8 +1,10 @@
 // Ring AllReduce and parameter-server AllReduce on N workers, step by step,
 // with the chunk indexing of allreduce_bench.py (the note's harness). Each
 // worker's buffer is N chunks; a cell holds one chunk's running sum and the
-// set of workers whose values it already contains. Nothing here touches the
-// DOM, so render.ts, client.ts and the tests share it.
+// set of workers whose values it already contains. `timed` charges each step
+// to the NICs it uses, with one bandwidth per worker, which is what the
+// figure draws. Nothing here touches the DOM, so render.ts, client.ts and the
+// tests share it.
 
 import summaryJson from "../../../../../../content/ml/training-systems/distributed-training-experiments/summary.json";
 
@@ -152,3 +154,59 @@ export const BIG = 64 * 1024 * 1024;
 export function measured(algo: Algo, n: number, bytes = BIG, rate = RATE): Measured | undefined {
   return MEASURED.find((m) => m.algo === algo && m.n === n && m.bytes === bytes && m.rate === rate);
 }
+
+/** NIC bandwidths the figure offers, as a fraction of B. */
+export const BW_MIN = 0.1;
+export const BW_STEP = 0.05;
+export const clampBw = (x: number): number => Math.min(1, Math.max(BW_MIN, Number((Math.round(x / BW_STEP) * BW_STEP).toFixed(2))));
+
+export interface TimedStep {
+  phase: Phase;
+  /** Duration in units of M/B. */
+  time: number;
+  /** The worker whose NIC needs longest in this step, so sets its duration (the lowest index on a tie). */
+  bound: number;
+}
+
+export interface Timed {
+  steps: TimedStep[];
+  total: number;
+  /** Chunks each worker's NIC sends and receives over the whole AllReduce. */
+  sent: number[];
+  recv: number[];
+}
+
+/**
+ * Times the schedule when worker w's NIC moves bw[w] B in each direction. A
+ * step lasts until its busiest NIC has moved its bytes: a NIC that sends k
+ * chunks of M/N needs k M/(N bw B), and transfers sharing a NIC share its rate.
+ */
+export function timed(algo: Algo, n: number, bw: readonly number[]): Timed {
+  const steps: TimedStep[] = [];
+  const sent = new Array<number>(n).fill(0);
+  const recv = new Array<number>(n).fill(0);
+  for (const { phase, transfers } of schedule(algo, n)) {
+    const out = new Array<number>(n).fill(0);
+    const inn = new Array<number>(n).fill(0);
+    for (const t of transfers) {
+      out[t.from] += t.chunks.length;
+      inn[t.to] += t.chunks.length;
+    }
+    let time = 0;
+    let bound = 0;
+    for (let w = 0; w < n; w++) {
+      const need = Math.max(out[w], inn[w]) / (n * bw[w]);
+      if (need > time + 1e-12) {
+        time = need;
+        bound = w;
+      }
+      sent[w] += out[w];
+      recv[w] += inn[w];
+    }
+    steps.push({ phase, time, bound });
+  }
+  return { steps, total: steps.reduce((a, st) => a + st.time, 0), sent, recv };
+}
+
+/** Seconds for one unit of M/B with the 64 MiB buffer and the paced runs' NIC rate. */
+export const SECONDS_PER_UNIT = BIG / RATE;

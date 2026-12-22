@@ -2,7 +2,9 @@
 // separate Python Edmonds-Karp and NetworkX's preflow-push max flow and
 // minimum cut (content/algorithms/graphs/network-flow-experiments/figure_fixtures.json,
 // written by figure_reference.py), plus the invariants the Edmonds-Karp
-// analysis relies on, on random networks generated here.
+// analysis relies on, on random networks generated here. Augmenting paths
+// built from random choices among the arcs the figure offers must reach the
+// same maximum flow and minimum cut as NetworkX.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -105,7 +107,7 @@ test("the presets show what the note says they show", () => {
   const match = m.run(m.preset("matching").net);
   assert.equal(match.value, 3);
   assert.ok(match.augments.some((a) => a.path.filter((x) => x.dir === -1).length === 2));
-  assert.match(r.narration(r.initialState({ preset: "matching" })), /\{x1, x2, y2\}/);
+  assert.match(r.status({ ...r.initialState({ preset: "matching" }), flow: match.flow }), /\{x1, x2, y2\}/);
   // the cover read off the cut touches every X-Y edge, and the matched edges share no endpoint
   const p = m.preset("matching");
   const cover = new Set([...p.sides.x.filter((v) => !match.reach[v]), ...p.sides.y.filter((v) => match.reach[v])]);
@@ -121,17 +123,104 @@ test("the presets show what the note says they show", () => {
   assert.equal(diamond.flow[2], 0);
 });
 
-test("every preset renders at every step and in both views without gaps", () => {
-  for (const p of m.PRESETS) {
-    assert.match(r.render({ preset: p.id }), /<figure class="ap"/);
-    const st = r.initialState({ preset: p.id });
-    for (const view of ["residual", "flow"]) {
-      st.view = view;
-      for (let k = 0; k <= st.run.augments.length; k++) {
-        st.step = k;
-        const html = r.chart(st) + r.narration(st) + r.tally(st);
-        assert.doesNotMatch(html, /NaN|undefined|Infinity/);
-      }
+/** Builds augmenting paths by random choices among the offered arcs, backing up from dead ends, until none is left. */
+function randomFordFulkerson(net, rand, check) {
+  let flow = net.edges.map(() => 0);
+  let pushes = 0;
+  for (let guard = 0; m.bfsPath(net, flow) && guard < 5000; guard++) {
+    let path = [];
+    for (let tries = 0; !m.isAugmenting(net, flow, path) && tries < 2000; tries++) {
+      const ext = m.extensions(net, flow, path);
+      const next = ext.length ? m.pick(net, flow, path, ext[Math.floor(rand() * ext.length)]) : m.pick(net, flow, path, path[Math.floor(rand() * path.length)]);
+      assert.ok(next, "an offered arc or an arc of the path is always accepted");
+      path = next;
+      const verts = m.pathVertices(net, path);
+      assert.equal(new Set(verts).size, verts.length, "the path never revisits a vertex");
     }
+    assert.ok(m.isAugmenting(net, flow, path), "random search finds the augmenting path BFS saw");
+    const delta = m.bottleneck(net, flow, path);
+    assert.ok(delta > 0);
+    const before = m.flowValue(net, flow);
+    flow = m.push(net, flow, path);
+    assert.equal(m.flowValue(net, flow), before + delta, "a push raises the value by the bottleneck");
+    check?.(flow);
+    pushes++;
+  }
+  return { flow, pushes };
+}
+
+test("paths chosen at random end at NetworkX's maximum flow and minimum cut", () => {
+  for (const [i, c] of fixtures.cases.entries()) {
+    const net = toNet(c);
+    const rand = rng(77 + i);
+    const { flow } = randomFordFulkerson(net, rand);
+    assert.equal(m.flowValue(net, flow), c.value, `case ${i} value`);
+    const cut = m.cutOf(net, flow);
+    assert.equal(cut.cutCapacity, c.cut_capacity, `case ${i} cut`);
+    // the source side of the cut found from any maximum flow is the same set
+    assert.deepEqual(cut.reach.flatMap((x, v) => (x ? [v] : [])), c.source_side, `case ${i} source side`);
+  }
+});
+
+test("every push keeps the flow feasible; pick rejects arcs that are not offered", () => {
+  for (let seed = 0; seed < 300; seed++) {
+    const net = randomNet(seed);
+    const n = net.names.length;
+    randomFordFulkerson(net, rng(seed + 9), (flow) => {
+      const excess = new Array(n).fill(0);
+      flow.forEach((f, e) => {
+        const [u, v, c] = net.edges[e];
+        assert.ok(Math.abs(f) <= c && (net.undirected[e] || f >= 0), `seed ${seed} capacity`);
+        excess[u] -= f;
+        excess[v] += f;
+      });
+      excess.forEach((x, v) => v !== net.s && v !== net.t && assert.equal(x, 0, `seed ${seed} conservation at ${v}`));
+    });
+    // arcs out of a vertex other than the path's end are refused
+    const zero = net.edges.map(() => 0);
+    net.edges.forEach(([u], e) => {
+      if (u !== net.s) assert.equal(m.pick(net, zero, [], { e, dir: 1 }), null, `seed ${seed}: arc ${e} does not leave s`);
+    });
+  }
+});
+
+test("on the diamond each path through the middle edge gains one unit, where BFS gains 1000", () => {
+  const p = m.preset("diamond");
+  const net = p.net;
+  let flow = net.edges.map(() => 0);
+  const zig = [{ e: 0, dir: 1 }, { e: 2, dir: 1 }, { e: 4, dir: 1 }];
+  const zag = [{ e: 1, dir: 1 }, { e: 2, dir: -1 }, { e: 3, dir: 1 }];
+  for (let k = 0; k < 20; k++) {
+    const path = k % 2 ? zag : zig;
+    assert.ok(m.isAugmenting(net, flow, path), `push ${k}`);
+    assert.equal(m.bottleneck(net, flow, path), 1);
+    flow = m.push(net, flow, path);
+  }
+  assert.equal(m.flowValue(net, flow), 20);
+  assert.equal(m.bottleneck(net, net.edges.map(() => 0), m.bfsPath(net, net.edges.map(() => 0))), 1000);
+});
+
+test("the build renders the starting residual graph with every control disabled", () => {
+  for (const p of m.PRESETS) {
+    const html = r.render({ preset: p.id });
+    assert.match(html, /<figure class="augp"/);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity/);
+    assert.doesNotMatch(html, /tabindex/, `${p.id}: no focusable arc before the script`);
+    assert.ok((html.match(/<button[^>]*>/g) ?? []).every((b) => / disabled/.test(b)), `${p.id}: buttons disabled`);
+    const offered = (html.match(/class="ap-arc[^"]*ap-avail/g) ?? []).length;
+    assert.equal(offered, p.net.edges.filter(([u, , c]) => u === p.net.s && c > 0).length, `${p.id}: arcs out of s are offered`);
+    // every state along an Edmonds-Karp run renders, with the path complete before each push
+    const st = { ...r.initialState({ preset: p.id }), live: true };
+    for (const a of m.run(p.net).augments) {
+      st.path = a.path;
+      assert.ok(r.pathComplete(st));
+      assert.doesNotMatch(r.chart(st) + r.status(st) + r.tally(st), /NaN|undefined|Infinity/);
+      st.flow = m.push(p.net, st.flow, st.path);
+      st.path = [];
+      st.count++;
+    }
+    assert.ok(r.isDone(st));
+    assert.match(r.status(st), /No augmenting path remains/);
+    assert.match(r.chart(st), /ap-reach/);
   }
 });

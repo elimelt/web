@@ -1,6 +1,6 @@
-// The build-time entry for the DDP overlap figure: a replay of recorded
+// The build-time entry for the DDP overlap figure, a static figure: recorded
 // DistributedDataParallel backward passes (gradient-ready times and bucket
-// AllReduces) for several bucket sizes.
+// AllReduces) for seven bucket sizes on one time axis.
 
 export const tag = "DdpOverlap";
 export { render } from "./render";

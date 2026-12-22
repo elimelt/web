@@ -94,13 +94,33 @@ test("measured points match the benchmark summary (2 MB pages)", () => {
   close(m.DEFAULTS.latency, summary["2m"].latency_ns, 0.5, "default latency is the measured single-chain median");
 });
 
-test("renders disabled controls and clamps attributes", () => {
-  const html = r.render({ chains: 99, latency: "x", buffers: 2 });
-  assert.match(html, /name="chains"[^>]*value="32" disabled/);
-  assert.match(html, /name="latency"[^>]*value="50" disabled/);
-  assert.match(html, /name="buffers"[^>]*value="4" disabled/);
-  assert.equal((html.match(/data-part="/g) ?? []).length, 3);
-  const def = r.render();
-  assert.match(def, /<output name="chains-out">8<\/output>/);
-  assert.ok(!def.includes("NaN"));
+test("renders one timeline per chain count, with queueing only above the buffer count, and no controls", () => {
+  const html = r.render();
+  assert.doesNotMatch(html, /<input|<button|disabled/);
+  assert.ok(!html.includes("NaN"));
+  assert.deepEqual([...html.matchAll(/<section class="mlpt-panel" data-chains="(\d+)"/g)].map((x) => Number(x[1])), [8, 24]);
+  const panels = html.split('<section class="mlpt-panel"').slice(1);
+  // k = 8 < C: no waits; k = 24 > C: waits drawn and reported, 16 in flight.
+  assert.doesNotMatch(panels[0], /class="mlpt-wait"/);
+  assert.match(panels[0], /no load waits for a buffer/);
+  assert.match(panels[1], /class="mlpt-wait"/);
+  assert.match(panels[1], /<b>16\.0<\/b> misses in flight/);
+  for (const [i, k] of [[0, 8], [1, 24]]) {
+    const sim = m.simulate(k, 16, 152);
+    assert.match(panels[i], new RegExp(`<b>${sim.timePerAccess.toFixed(1)} ns</b> per access`));
+    // one bar per miss that starts inside the window
+    const bars = sim.misses.filter((x) => x.start < r.WINDOW_NS && x.ready < r.WINDOW_NS).length;
+    assert.equal((panels[i].match(/class="mlpt-miss"/g) || []).length, bars);
+  }
+  // the chart marks both chain counts on the model and has every measured point
+  assert.equal((html.match(/class="mlpt-here"/g) || []).length, 2);
+  assert.equal((html.match(/<g class="mlpt-measured">(.*?)<\/g>/)[1].match(/<circle/g) || []).length, m.MEASURED.length);
+});
+
+test("clamps attributes", () => {
+  assert.deepEqual(r.chainList({ chains: "99, 4, x" }), [32, 4, 1]);
+  assert.deepEqual(r.chainList({ chains: 12 }), [12]);
+  const p = r.params({ latency: "x", buffers: 2 }, 5);
+  assert.deepEqual(p, { chains: 5, latency: 50, buffers: 4 });
+  assert.ok(!r.render({ chains: "99", latency: "x", buffers: 2 }).includes("NaN"));
 });

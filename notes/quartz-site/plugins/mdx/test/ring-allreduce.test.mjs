@@ -1,7 +1,8 @@
-// Checks the ring AllReduce stepper against ring_reference.py, a separate
-// Python replay of the chunk schedule in the note's harness
-// (allreduce_bench.py), against the closed forms of the bandwidth model, and
-// checks that the measured line replays the recorded runs.
+// Checks the AllReduce figure's chunk schedule against ring_reference.py, a
+// separate Python replay of the schedule in the note's harness
+// (allreduce_bench.py); its per-NIC timing against closed forms of the
+// bandwidth model, for equal and for random NIC rates; and that the measured
+// marks replay the recorded runs.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -78,17 +79,6 @@ test("NIC bytes and step times match the bandwidth model's closed forms", () => 
   }
 });
 
-test("the build renders step 0 with every control disabled", () => {
-  const html = r.render({ algo: "ring", n: 4 });
-  assert.equal((html.match(/class="ar-cell/g) || []).length, 16);
-  assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html), "a control is enabled at build time");
-  assert.match(html, /Step 0 of 6/);
-  const ps = r.render({ algo: "ps", n: 6 });
-  assert.equal((ps.match(/class="ar-cell/g) || []).length, 36);
-  assert.match(ps, /Step 0 of 2/);
-  assert.match(r.render({ n: 99, algo: "x" }), /data-algo="ring" data-n="4"/);
-});
-
 test("the summary matches medians recomputed from the raw runs", () => {
   const median = (xs) => {
     const s = [...xs].sort((a, b) => a - b);
@@ -110,17 +100,6 @@ test("the summary matches medians recomputed from the raw runs", () => {
   }
 });
 
-test("the measured line quotes the recorded medians for every worker count", () => {
-  for (const n of m.WORKERS) {
-    for (const algo of m.ALGOS) {
-      const got = m.measured(algo, n);
-      assert.ok(got, `no 64 MiB run for ${algo} n=${n}`);
-      assert.ok(got.runs >= 5);
-      assert.ok(r.measuredLine(algo, n).includes(`${got.median.toFixed(2)} s`));
-    }
-  }
-});
-
 test("the paced 64 MiB runs sit just above the bandwidth term, as the note states", () => {
   for (const n of m.WORKERS) {
     for (const algo of m.ALGOS) {
@@ -134,28 +113,87 @@ test("the paced 64 MiB runs sit just above the bandwidth term, as the note state
   }
 });
 
-test("the NIC line reports one NIC's own counts, and the ring's NICs all match", () => {
+// A small seeded generator, independent of the figure's code.
+function rng(seed) {
+  let x = seed >>> 0;
+  return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+}
+
+test("with unequal NICs the ring is set by its slowest NIC and the server by W0's, matching the closed forms", () => {
+  let cases = 0;
   for (const n of m.WORKERS) {
-    for (const st of m.run("ring", n)) {
-      assert.ok(st.sent.every((x) => x === st.sent[0]) && st.recv.every((x) => x === st.recv[0]));
+    const rand = rng(n * 97);
+    for (let k = 0; k < 200; k++) {
+      const bw = Array.from({ length: n }, () => m.clampBw(m.BW_MIN + rand() * (1 - m.BW_MIN)));
+      const ring = m.timed("ring", n, bw);
+      const ps = m.timed("ps", n, bw);
+      const lo = Math.min(...bw);
+      assert.ok(Math.abs(ring.total - (2 * (n - 1)) / n / lo) < 1e-12, `ring n=${n} ${bw}`);
+      // Reduce: W0 receives N - 1 buffers while each other worker sends one; broadcast mirrors it.
+      const psClosed = 2 * Math.max((n - 1) / bw[0], ...bw.slice(1).map((b) => 1 / b));
+      assert.ok(Math.abs(ps.total - psClosed) < 1e-12, `ps n=${n} ${bw}`);
+      const slowest = bw.indexOf(lo);
+      for (const st of ring.steps) assert.equal(st.bound, slowest);
+      assert.equal(ring.steps.length, 2 * (n - 1));
+      assert.equal(ps.steps.length, 2);
+      cases++;
     }
-    // After the reduce, the server has received N−1 buffers and sent nothing.
-    const ps1 = m.run("ps", n)[1];
-    const line = r.meters("ps", n, ps1);
-    assert.ok(line.startsWith("W0's NIC so far: sent <b>0 M</b>"), line);
-    assert.ok(line.includes(`received <b>${n - 1} M</b>`), line);
+    for (const algo of m.ALGOS) {
+      const equal = m.timed(algo, n, new Array(n).fill(1));
+      assert.ok(Math.abs(equal.total - m.modelTime(algo, n)) < 1e-12);
+      const last = m.run(algo, n).at(-1);
+      assert.deepEqual(equal.sent, last.sent);
+      assert.deepEqual(equal.recv, last.recv);
+    }
   }
+  assert.ok(cases >= 1000);
+  // A slower non-server worker leaves the server's time unchanged until its rate falls below B/(N - 1).
+  assert.equal(m.timed("ps", 4, [1, 1, 0.4, 1]).total, m.modelTime("ps", 4));
+  assert.ok(m.timed("ps", 4, [1, 1, 0.3, 1]).total > m.modelTime("ps", 4));
 });
 
-test("two workers read as both, not all 2", () => {
-  for (const algo of m.ALGOS) {
-    const steps = m.run(algo, 2);
-    steps.forEach((_, i) => {
-      const text = r.phase(algo, 2, steps, i);
-      assert.ok(!/all 2\b/.test(text), text);
-    });
+test("NIC rates snap to the figure's steps and stay in range", () => {
+  assert.equal(m.clampBw(0.149), 0.15);
+  assert.equal(m.clampBw(0.02), m.BW_MIN);
+  assert.equal(m.clampBw(1.4), 1);
+  assert.equal(m.clampBw(0.7000000001), 0.7);
+});
+
+test("the build renders the equal-NIC case with measured marks and nothing enabled", () => {
+  for (const n of m.WORKERS) {
+    const html = r.render({ n });
+    assert.equal((html.match(/role="slider"/g) || []).length, n);
+    assert.equal((html.match(/class="ar-spoke"/g) || []).length, n - 1);
+    assert.equal((html.match(/class="ar-link"/g) || []).length, n, "one ring link per worker, none marked slow");
+    assert.ok(!/tabindex=/.test(html));
+    assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html), "a control is enabled at build time");
+    assert.equal((html.match(/class="ar-seg"/g) || []).length, 2 * (n - 1) + 2);
+    assert.equal((html.match(/class="ar-mark"/g) || []).length, 2);
+    for (const algo of m.ALGOS) assert.ok(html.includes(`(measured ${m.measured(algo, n).median.toFixed(2)} s)`));
+    const ratio = html.match(/Parameter server ÷ ring: <b>([\d.]+)<\/b>/);
+    assert.equal(Number(ratio[1]), n);
+    assert.match(html, new RegExp(`${n} workers`));
   }
-  const ring = m.run("ring", 2);
-  assert.match(r.phase("ring", 2, ring, 1), /summed over both workers/);
-  assert.match(r.phase("ps", 2, m.run("ps", 2), 1), /W1 sends both chunks/);
+  assert.match(r.render({ n: 99 }), /data-n="4"/);
+});
+
+test("slowing one NIC redraws the ring link as slow and drops the measured marks", () => {
+  const s = { n: 5, bw: [1, 1, 0.5, 1, 1] };
+  const svg = r.diagram(s, true);
+  assert.equal((svg.match(/tabindex="0"/g) || []).length, 5);
+  assert.equal((svg.match(/class="ar-link ar-link-slow"/g) || []).length, 2, "W1 to W2 and W2 to W3");
+  assert.match(svg, /aria-valuenow="50" aria-valuetext="62.5 MB\/s"/);
+  const b = r.bars(s);
+  assert.ok(!/ar-mark/.test(b));
+  assert.match(b, /set by W2's NIC/);
+  // Ring 1.6/0.5 = 3.2 units, server 8 units: ratio 2.5.
+  assert.match(b, /Parameter server ÷ ring: <b>2\.50<\/b>/);
+  for (const v of svg.matchAll(/ (?:x|cx|x1|x2)="([-\d.]+)"/g)) assert.ok(Number(v[1]) >= 0 && Number(v[1]) <= r.VIEW);
+});
+
+test("adding and removing workers keeps the others' NICs", () => {
+  const s = { n: 3, bw: [0.5, 1, 0.25] };
+  assert.deepEqual(r.resize(s, 4), { n: 4, bw: [0.5, 1, 0.25, 1] });
+  assert.deepEqual(r.resize(s, 2), { n: 2, bw: [0.5, 1] });
+  assert.deepEqual(r.resize({ n: 6, bw: [1, 1, 1, 1, 1, 1] }, 7).n, 6);
 });

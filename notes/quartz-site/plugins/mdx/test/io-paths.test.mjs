@@ -1,8 +1,8 @@
 // Checks the I/O path explorer against the harness output beside the note:
 // every median, range and counter it shows is recomputed here from the raw
 // JSON lines (a second implementation of analyze.py), the counted system calls
-// match the closed form for each path, and the panel keeps the same number of
-// stage slots for every row so the figure does not change height.
+// match the closed form for each path, and the static figure draws one row per
+// recorded path with its copies, stages and counters.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -102,23 +102,16 @@ test("format scans match the raw runs and the files", () => {
   }
 });
 
-test("rows, bars and the stage panel", () => {
+test("rows and bars", () => {
   for (const g of m.GROUPS) {
     for (const what of g === "format" ? ["table", "column"] : ["table"]) {
-      const rows = m.rows(g, what);
-      const html = r.rowsHtml(g, what, rows[0].id);
-      assert.equal((html.match(/class="iop-row"/g) || []).length, rows.length);
-      for (const row of rows) {
+      for (const row of m.rows(g, what)) {
         const [med, lo, hi] = row.value;
         assert.ok(lo <= med && med <= hi, row.id);
         for (const v of row.value) {
           const f = m.frac(g, v);
           assert.ok(f > 0 && f <= 1, `${g} ${row.id} ${v}`);
         }
-        const panel = r.panelHtml(g, what, row.id);
-        // Every row fills the same number of stage slots, so the panel keeps its height.
-        assert.equal((panel.match(/class="iop-stage/g) || []).length, m.maxStages(g), `${g} ${row.id}`);
-        assert.ok(row.stages.every((st) => st.step.length + 3 <= 40 && st.how.length <= 34), `${row.id} stage text fits one line at 380px`);
       }
     }
   }
@@ -144,13 +137,32 @@ test("copies per GiB follow the system calls each path uses", () => {
   }
 });
 
-test("the build renders a finished, disabled figure for every group", () => {
+test("the static figure has one row per path, with its copies, stages and counters", () => {
+  const count = (html, re) => (html.match(re) || []).length;
+  for (const group of ["read", "socket"]) {
+    const html = r.render({ group });
+    const rows = m.rows(group);
+    assert.ok(html.includes(`data-group="${group}"`));
+    assert.equal(count(html, /class="iop-row"/g), rows.length);
+    // one bar and one range line per row, and every stage of every row as a chip
+    assert.equal(count(html, /class="iop-bar /g), rows.length);
+    assert.equal(count(html, /class="iop-range /g), rows.length);
+    assert.equal(count(html, /class="iop-chip /g), rows.reduce((a, x) => a + x.stages.length, 0));
+    const copies = [...html.matchAll(/<span class="iop-copies" aria-hidden="true">(\d+)<\/span>/g)].map((x) => Number(x[1]));
+    assert.deepEqual(copies, rows.map((x) => r.copies(x)));
+    for (const row of rows) for (const c of row.counters) assert.ok(html.includes(c), `${row.id}: ${c}`);
+  }
+  // The format group draws the whole table and one column on each format's row.
+  const fmt = r.render({ group: "format" });
+  assert.equal(count(fmt, /class="iop-row"/g), m.FORMATS.length);
+  assert.equal(count(fmt, /class="iop-bar iop-table"/g), m.FORMATS.length);
+  assert.equal(count(fmt, /class="iop-bar iop-column"/g), m.FORMATS.length);
+  assert.ok(fmt.includes("56.7 ms") && fmt.includes("31.9 ms"), "CSV medians the note quotes");
   for (const group of ["read", "socket", "format"]) {
     const html = r.render({ group });
-    assert.ok(html.includes(`data-group="${group}"`));
-    assert.ok(!/<button(?![^>]*disabled)/.test(html), "every button starts disabled");
+    assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
     assert.ok(!/\bid="/.test(html), "no page-global ids");
+    assert.ok(!/NaN|undefined/.test(html));
     assert.ok(html.includes("Measured, not simulated"));
   }
-  assert.ok(r.render({ group: "format", what: "column" }).includes('value="column" aria-pressed="true"'));
 });

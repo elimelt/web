@@ -1,27 +1,19 @@
-// Build-time markup for the LoRA rank figure: the whole figure at its default
-// rank, drawn from the same recorded data and code the browser uses, with the
-// controls disabled until the script arrives.
+// Build-time markup for the LoRA rank figure, a static figure drawn from the
+// recorded fine-tuning runs: the full update's spectrum in both hidden layers,
+// test accuracy at every rank, and the per-rank numbers as a table.
 
 import data from "../../../../../../content/ml/training-systems/peft-and-preference-optimization-experiments/lora-rank.json";
-import { accuracyChart, controls, DEFAULTS, readout, spectrumChart } from "./draw";
+import { accuracyChart, NBARS, rankTable, SPECTRUM_RANK, spectrumChart } from "./draw";
 import type { Data } from "./model";
 
-export interface Props {
-  rank?: number; // initial rank, one of data.ranks
-}
-
-export function render(props: Props = {}): string {
+export function render(): string {
   const d = data as unknown as Data;
-  const set = { ...DEFAULTS };
-  const k = props.rank === undefined ? -1 : d.ranks.indexOf(Number(props.rank));
-  if (k >= 0) set.k = k;
   return [
-    `<figure class="lr" data-k="${set.k}">`,
-    controls(d, set),
-    `<div class="lr-readout" data-part="readout" aria-live="polite">${readout(d, set)}</div>`,
-    `<div data-part="spectrum">${spectrumChart(d, set)}</div>`,
-    `<div data-part="acc">${accuracyChart(d, set)}</div>`,
-    `<figcaption>Recorded runs of the Fashion-MNIST adaptation described above, not a simulation; LoRA adapts both hidden layers at rank r. Top: singular values of the update ΔW = W − W₀ that full fine-tuning makes to the chosen layer, averaged over ${d.acc.full.length} seeds. Bottom: test accuracy on the 5,000 test images of the second task. "Cut to rank r" is the fully fine-tuned network with each layer's update replaced by its top r singular directions, keeping its own head and biases. Your browser computes the means, ranges, norm shares and parameter counts from the recorded values.</figcaption>`,
+    `<figure class="lr">`,
+    `<div class="lr-specs">${d.layers.map((_, l) => spectrumChart(d, l)).join("")}</div>`,
+    accuracyChart(d),
+    rankTable(d),
+    `<figcaption>Recorded runs of the Fashion-MNIST adaptation described above, not a simulation; LoRA adapts both hidden layers at rank r. Top: singular values σᵢ / σ₁ of the update ΔW = W − W₀ that full fine-tuning makes to each hidden layer (first ${NBARS}, averaged over ${d.acc.full.length} seeds), with the first ${SPECTRUM_RANK} highlighted. Middle: test accuracy on the 5,000 test images of the second task. "Cut to rank r" is the fully fine-tuned network with each layer's update replaced by its top r singular directions, keeping its own head and biases. Table: trainable parameters (the new head included, share of full fine-tuning's ${d.params.full.toLocaleString("en-US")}), mean accuracies, and the share of each layer's ‖ΔW‖²_F in its top r directions. Means, ranges, shares and counts are computed at build time from the recorded values.</figcaption>`,
     `</figure>`,
   ].join("");
 }

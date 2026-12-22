@@ -89,12 +89,127 @@ test("LeastAllocated and MostAllocated are complementary on one resource", () =>
   }
 });
 
-test("render produces a complete, disabled figure for every preset", () => {
-  for (const preset of Object.keys(view.PRESETS)) {
-    const html = view.render({ preset });
-    assert.match(html, /<figure class="spd"/);
-    assert.match(html, /disabled/);
-    for (const n of SCENARIO.nodes) assert.ok(html.includes(n.name), `${preset} ${n.name}`);
-    assert.ok(!/NaN|undefined/.test(html), preset);
+// ---- the editable pod -----------------------------------------------------------
+
+const { mulberry32 } = await load("shared/random.ts");
+const GI = 1024 ** 3, MI = 1024 ** 2;
+
+function randomSpec(rand) {
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  return {
+    cpu: rand() < 0.1 ? null : Math.round(rand() * 120) * 100,
+    mem: rand() < 0.1 ? null : Math.round(rand() * 80) * 256,
+    image: pick(["", "lab.local/ml:v1"]),
+    spot: rand() < 0.5,
+    gpu: rand() < 0.5,
+    zone: pick(["", "a", "b", "c"]),
+    weight: 1 + Math.floor(rand() * 100),
+    strategy: pick(STRATEGIES),
+  };
+}
+
+test("the editor's initial pod is web-1, and its decision is the logged one", () => {
+  for (const s of STRATEGIES) {
+    const spec = { ...view.DEFAULT_SPEC, strategy: s };
+    const pod = view.editPod(spec);
+    assert.deepEqual({ cpu: pod.cpuMilli, mem: pod.memMi }, { cpu: SCENARIO.sequence[0].cpuMilli, mem: SCENARIO.sequence[0].memMi });
+    const d = view.decide(spec);
+    for (const r of d.results.filter((x) => !x.rejected)) assert.equal(r.total, fixture.runs[s].totals["web-1"][r.node.name], `${s} ${r.node.name}`);
+    assert.deepEqual(d.winners, [fixture.runs[s].placed[0]]);
   }
+});
+
+test("random edited pods: winners hold the top total, totals are the sum of the parts, rows are sorted", () => {
+  const rand = mulberry32(42);
+  for (let i = 0; i < 400; i++) {
+    const spec = randomSpec(rand);
+    const d = view.decide(spec);
+    const rows = view.sorted(d);
+    assert.equal(rows.length, SCENARIO.nodes.length);
+    const scored = rows.filter((r) => r.total !== null);
+    for (let j = 1; j < scored.length; j++) assert.ok(scored[j - 1].total >= scored[j].total);
+    for (const r of scored) assert.equal(r.total, Object.values(r.scores).reduce((a, b) => a + b, 0));
+    if (scored.length > 1) for (const w of d.winners) assert.equal(d.results.find((r) => r.node.name === w).total, Math.max(...scored.map((r) => r.total)));
+    // a node is feasible only if its free capacity holds the pod's requests
+    for (const r of d.results.filter((x) => !x.rejected)) {
+      assert.ok((spec.cpu ?? 0) <= r.node.cpu * 1000 - r.use.requested.cpu);
+      assert.ok((spec.mem ?? 0) * MI <= r.node.memGi * GI - r.use.requested.mem);
+    }
+  }
+});
+
+test("NodeResourcesFit matches its closed forms, written out independently", () => {
+  // LeastAllocated: mean over CPU and memory of floor(100 (cap - req) / cap);
+  // MostAllocated: floor(100 req / cap); req counts unset requests as 100m and 200 MiB.
+  const rand = mulberry32(7);
+  for (let i = 0; i < 300; i++) {
+    const spec = randomSpec(rand);
+    const d = view.decide(spec);
+    for (const r of d.results.filter((x) => x.scores.NodeResourcesFit !== undefined)) {
+      const cpuCap = r.node.cpu * 1000, memCap = r.node.memGi * GI;
+      const cpuReq = r.use.nonZero.cpu + (spec.cpu ?? 100), memReq = r.use.nonZero.mem + (spec.mem === null ? 200 * MI : spec.mem * MI);
+      const one = (req, cap) => {
+        if (spec.strategy === "LeastAllocated") return req > cap ? 0 : Math.floor((100 * (cap - req)) / cap);
+        return Math.floor((100 * Math.min(req, cap)) / cap);
+      };
+      assert.equal(r.scores.NodeResourcesFit, Math.floor((one(cpuReq, cpuCap) + one(memReq, memCap)) / 2), JSON.stringify(spec));
+    }
+  }
+});
+
+test("relative normalization: a matching zone earns the full 200 and the spot taint costs the full 300", () => {
+  const base = { ...view.DEFAULT_SPEC };
+  for (const zone of ["a", "b", "c"]) {
+    for (const weight of [1, 80, 100]) {
+      const d = view.decide({ ...base, zone, weight });
+      for (const r of d.results.filter((x) => !x.rejected)) assert.equal(r.scores.NodeAffinity, r.node.zone === zone ? 200 : 0, `${zone} ${r.node.name}`);
+    }
+  }
+  const spot = (tol) => view.decide({ ...base, spot: tol }).results.find((r) => r.node.name === "spot-c").scores.TaintToleration;
+  assert.equal(spot(false), 0);
+  assert.equal(spot(true), 300);
+  // the gpu toleration is what lets gpu-a pass Filter
+  const gpu = (tol) => view.decide({ ...base, gpu: tol }).feasible.includes("gpu-a");
+  assert.deepEqual([gpu(false), gpu(true)], [false, true]);
+});
+
+// ---- markup ---------------------------------------------------------------------
+
+test("render: the editor is a finished figure with every control disabled", () => {
+  const html = view.render({});
+  assert.match(html, /<figure class="spd spd-edit"/);
+  assert.ok(!/<(input|select|button)(?![^>]*disabled)[^>]*>/.test(html), "every control disabled");
+  assert.equal((html.match(/class="spd-row[ "]/g) ?? []).length, SCENARIO.nodes.length);
+  assert.match(html, /bound to <b>small-a<\/b>/);
+  assert.match(view.render({ strategy: "MostAllocated" }), /bound to <b>highmem-c<\/b>/);
+  assert.ok(!/NaN|undefined/.test(html));
+});
+
+test("render: a static score table per recorded pod, one row per node, with the bound node marked", () => {
+  for (const [pod, strategy] of [["zonec-1", "MostAllocated"], ["ml-1", "LeastAllocated"], ["huge-1", "LeastAllocated"], ["web-1", "LeastAllocated"]]) {
+    const html = view.render({ pod, strategy });
+    assert.match(html, /<figure class="spd spd-static">/);
+    assert.ok(!/<(input|select|button)/.test(html), "no controls");
+    assert.equal((html.match(/<tbody>.*<\/tbody>/s)[0].match(/<tr/g) ?? []).length, SCENARIO.nodes.length, pod);
+    const k = SCENARIO.sequence.findIndex((p) => p.name === pod);
+    const bound = fixture.runs[strategy].placed[k];
+    assert.equal((html.match(/spd-mark">bound/g) ?? []).length, bound ? 1 : 0, pod);
+    if (bound) assert.match(html, new RegExp(`<b>${bound}</b> <span class="spd-mark">bound`));
+    assert.ok(!/NaN|undefined/.test(html), pod);
+  }
+  // the totals in zonec-1's table are the logged ones
+  const z = view.render({ pod: "zonec-1", strategy: "MostAllocated" });
+  for (const [node, total] of Object.entries(fixture.runs.MostAllocated.totals["zonec-1"])) assert.match(z, new RegExp(`<b>${node}</b>.*?<b>${total}</b>`));
+  assert.match(view.render({ pod: "huge-1" }), /NodeResourcesFit: insufficient/);
+});
+
+test("render: the placement table replays the recorded run and its counts", () => {
+  const html = view.render({ view: "sequence" });
+  assert.equal((html.match(/<tbody>.*<\/tbody>/s)[0].match(/<tr/g) ?? []).length, SCENARIO.sequence.length);
+  // the counts the note quotes: 13 pods on 7 nodes, and on 4 with 8 on highmem-c
+  assert.equal(fixture.runs.LeastAllocated.placed.filter(Boolean).length, 13);
+  assert.deepEqual(view.placementSummary("LeastAllocated").used, 7);
+  assert.deepEqual(view.placementSummary("MostAllocated"), { used: 4, top: "highmem-c", topCount: 8 });
+  assert.match(html, /8 on highmem-c/);
+  assert.match(html, /pending/);
 });

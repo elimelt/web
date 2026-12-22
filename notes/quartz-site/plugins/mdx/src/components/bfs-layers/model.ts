@@ -1,6 +1,6 @@
-// Breadth-first search over a small undirected graph, recorded so a figure can
-// replay it one step at a time. Free of the DOM, so the tests and render.ts run
-// it in Node.
+// Breadth-first search over a small undirected graph, recorded so the figures
+// can draw a finished search and its per-level costs. Free of the DOM, so the
+// tests and render.ts run it in Node.
 //
 // Two views of the same search:
 //  - `queueRun`: the queue-based procedure (CLRS colours: white undiscovered,
@@ -261,11 +261,57 @@ export function totalChecks(r: LevelRun, dirs: Dir[]): number {
   return r.levels.reduce((a, l, i) => a + (dirs[i] === "bu" ? l.bu : l.td), 0);
 }
 
+/** The direction with fewer edge checks at every level (top-down on a tie). */
+export function cheapestDirs(r: LevelRun): Dir[] {
+  return r.levels.map((l) => (l.bu < l.td ? "bu" : "td"));
+}
+
+/** The edges level l examines in direction dir: "hit" if some check along it discovered a vertex or met the frontier, else "miss". */
+export function examined(l: Level, dir: Dir): Map<number, "hit" | "miss"> {
+  const mark = new Map<number, "hit" | "miss">();
+  const put = (e: number, hit: boolean) => mark.set(e, hit || mark.get(e) === "hit" ? "hit" : "miss");
+  if (dir === "td") for (const c of l.tdChecks) put(c.e, c.found);
+  else for (const c of l.buChecks) c.scanned.forEach(([e], i) => put(e, c.hit && i === c.scanned.length - 1));
+  return mark;
+}
+
+// ---------------------------------------------------------------- trace
+
+export interface TraceRow {
+  /** The dequeued vertex and its layer. */
+  u: number;
+  layer: number;
+  /** Its list entries in scan order: the neighbour and whether this entry discovered it. */
+  scan: { v: number; found: boolean }[];
+  /** The queue after u's list is scanned, front first. */
+  queue: number[];
+}
+
+/** One row per dequeued vertex: what it scans, what it discovers, and the queue after it. */
+export function traceRows(r: QueueRun): TraceRow[] {
+  const rows: TraceRow[] = [];
+  const queue: number[] = [r.graph.source];
+  for (const ev of r.events) {
+    if (ev.dequeue) {
+      const u = queue.shift()!;
+      rows.push({ u, layer: r.dist[u], scan: [], queue: queue.slice() });
+    }
+    const row = rows[rows.length - 1];
+    if (ev.e < 0) continue;
+    const found = ev.cls === "tree" && r.parent[ev.v] === ev.u;
+    if (found) queue.push(ev.v);
+    row.scan.push({ v: ev.v, found });
+    row.queue = queue.slice();
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------- presets
 
 export interface Preset {
   graph: Graph;
-  view: "queue" | "level";
+  /** "trace": the finished queue search with its trace table; "parity": the finished search coloured by layer parity; "level": the direction chooser. */
+  view: "trace" | "parity" | "level";
 }
 
 const names = (s: string) => s.split(" ");
@@ -273,7 +319,7 @@ const names = (s: string) => s.split(" ");
 export const PRESETS: Record<string, Preset> = {
   // Levels: s | a b c | d e f g | h i
   layers: {
-    view: "queue",
+    view: "trace",
     graph: {
       names: names("s a b c d e f g h i"),
       source: 0,
@@ -285,7 +331,7 @@ export const PRESETS: Record<string, Preset> = {
   },
   // The 3-cube: vertices are bit strings, edges join strings at Hamming distance 1.
   bipartite: {
-    view: "queue",
+    view: "parity",
     graph: (() => {
       const nm = ["000", "001", "010", "011", "100", "101", "110", "111"];
       const edges: [number, number][] = [];
@@ -324,7 +370,9 @@ export function randomGraph(rand: () => number, n: number, p = 0.18): Graph {
   };
   for (let v = 1; v < n; v++) add(v, Math.floor(rand() * v));
   for (let u = 0; u < n; u++) for (let v = u + 1; v < n; v++) if (rand() < p) add(u, v);
-  const nm = Array.from({ length: n }, (_, i) => (i === 0 ? "s" : String.fromCharCode(96 + i)));
+  // the source is s, the rest take the other letters in order (up to 26 vertices)
+  const letters = "abcdefghijklmnopqrtuvwxyz";
+  const nm = Array.from({ length: n }, (_, i) => (i === 0 ? "s" : letters[i - 1] ?? `v${i}`));
   return { names: nm, source: 0, edges };
 }
 
@@ -340,7 +388,7 @@ export const LEFT = 52;
  * the order of the parents' positions, so tree edges cross as little as a
  * greedy pass allows. Unreachable vertices go in a last row.
  */
-export function layout(g: Graph): { xy: [number, number][]; rows: number; height: number } {
+export function layout(g: Graph): { xy: [number, number][]; rows: number; height: number; radius: number } {
   const r = queueRun(g);
   const n = g.names.length;
   const maxD = Math.max(0, ...r.dist);
@@ -357,5 +405,9 @@ export function layout(g: Graph): { xy: [number, number][]; rows: number; height
       xy[v] = [x, TOP + i * ROW_H];
     });
   });
-  return { xy, rows: rows.length, height: TOP + (rows.length - 1) * ROW_H + 40 };
+  // a vertex is as large as its row allows, up to 16 (21 for longer names)
+  const widest = Math.max(...rows.map((row) => row.length));
+  const base = g.names.some((x) => x.length > 1) ? 21 : 16;
+  const radius = Math.min(base, Math.floor(width / widest / 2 - 4));
+  return { xy, rows: rows.length, height: TOP + (rows.length - 1) * ROW_H + 40, radius };
 }

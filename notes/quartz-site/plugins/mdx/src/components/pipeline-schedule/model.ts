@@ -28,7 +28,7 @@ export interface Op {
 }
 
 export interface Result {
-  kind: Kind;
+  kind: Kind | "custom";
   p: number;
   m: number;
   v: number;
@@ -90,7 +90,29 @@ export function valid(kind: Kind, p: number, m: number): boolean {
 
 export function simulate(kind: Kind, p: number, m: number, vIn = 1): Result {
   const v = kind === "interleaved" ? vIn : 1;
-  const seqs = orders(kind, p, m, v);
+  const out = execute(kind, p, m, v, orders(kind, p, m, v));
+  if ("deadlock" in out) throw new Error(`deadlock on device ${out.deadlock[0].device}`);
+  return out;
+}
+
+type Order = Omit<Op, "device" | "start" | "end">;
+
+/** One device that cannot start its next operation, and the operation it waits for. */
+export interface Stuck {
+  device: number;
+  next: Order;
+  /** The dependency: its phase, microbatch and the device that runs it. */
+  waitsFor: { phase: "F" | "B"; mb: number; device: number };
+}
+
+export interface Deadlock {
+  deadlock: Stuck[];
+  /** The operations that ran before every device stopped. */
+  ops: Op[];
+}
+
+/** Runs the given per-device orders as an event-driven simulation; returns a deadlock if the orders admit none. */
+export function execute(kind: Kind | "custom", p: number, m: number, v: number, seqs: Order[][]): Result | Deadlock {
   const stages = p * v;
   const key = (phase: string, mb: number, stage: number) => `${phase}${mb}:${stage}`;
   const finished = new Map<string, number>();
@@ -100,17 +122,17 @@ export function simulate(kind: Kind, p: number, m: number, vIn = 1): Result {
   // Pending completions; at most p at once, so a sorted array is enough.
   const events: Op[] = [];
 
-  const dependency = (i: number, phase: "F" | "B", mb: number, chunk: number): string | null => {
+  const dependency = (i: number, phase: "F" | "B", mb: number, chunk: number): { key: string; phase: "F" | "B"; stage: number } | null => {
     const s = chunk * p + i;
-    if (phase === "F") return s === 0 ? null : key("F", mb, s - 1);
-    return s === stages - 1 ? key("F", mb, s) : key("B", mb, s + 1);
+    if (phase === "F") return s === 0 ? null : { key: key("F", mb, s - 1), phase: "F", stage: s - 1 };
+    return s === stages - 1 ? { key: key("F", mb, s), phase: "F", stage: s } : { key: key("B", mb, s + 1), phase: "B", stage: s + 1 };
   };
 
   const tryStart = (i: number, now: number) => {
     if (running[i] || next[i] >= seqs[i].length) return;
     const { phase, mb, chunk } = seqs[i][next[i]];
     const dep = dependency(i, phase, mb, chunk);
-    if (dep !== null && !finished.has(dep)) return;
+    if (dep !== null && !finished.has(dep.key)) return;
     const op: Op = { device: i, phase, mb, chunk, start: now, end: now + (phase === "F" ? TF : TB) };
     next[i]++;
     running[i] = op;
@@ -131,7 +153,14 @@ export function simulate(kind: Kind, p: number, m: number, vIn = 1): Result {
     }
     for (let i = 0; i < p; i++) tryStart(i, now);
   }
-  for (let i = 0; i < p; i++) if (next[i] < seqs[i].length) throw new Error(`deadlock on device ${i}`);
+  const stuck: Stuck[] = [];
+  for (let i = 0; i < p; i++) {
+    if (next[i] >= seqs[i].length) continue;
+    const o = seqs[i][next[i]];
+    const dep = dependency(i, o.phase, o.mb, o.chunk)!;
+    stuck.push({ device: i, next: o, waitsFor: { phase: dep.phase, mb: o.mb, device: dep.stage % p } });
+  }
+  if (stuck.length) return { deadlock: stuck, ops };
 
   const makespan = Math.max(...ops.map((o) => o.end));
   const ideal = m * v * (TF + TB);
@@ -157,6 +186,32 @@ export function simulate(kind: Kind, p: number, m: number, vIn = 1): Result {
   }
   return { kind, p, m, v, ops, makespan, ideal, bubble: makespan / ideal - 1, peak, inflight };
 }
+
+/**
+ * A one-chunk order in which a device runs k forwards before its first
+ * backward, then alternates one backward with one forward, then drains the
+ * backwards. k = m is GPipe's order and k = p - i is 1F1B's on device i.
+ */
+export function warmupOrder(m: number, k: number): Order[] {
+  const kk = Math.min(Math.max(1, Math.round(k)), m);
+  const seq: Order[] = [];
+  for (let j = 0; j < kk; j++) seq.push({ phase: "F", mb: j, chunk: 0 });
+  for (let j = 0; j < m - kk; j++) {
+    seq.push({ phase: "B", mb: j, chunk: 0 });
+    seq.push({ phase: "F", mb: kk + j, chunk: 0 });
+  }
+  for (let j = m - kk; j < m; j++) seq.push({ phase: "B", mb: j, chunk: 0 });
+  return seq;
+}
+
+/** Runs the order in which device i runs ks[i] forwards before its first backward. */
+export function simulateWarmups(p: number, m: number, ks: readonly number[]): Result | Deadlock {
+  return execute("custom", p, m, 1, ks.map((k) => warmupOrder(m, k)));
+}
+
+/** The warm-ups of the two published one-chunk schedules. */
+export const presetWarmups = (kind: "gpipe" | "1f1b", p: number, m: number): number[] =>
+  Array.from({ length: p }, (_, i) => (kind === "gpipe" ? m : Math.min(p - i, m)));
 
 /** Bubble time over ideal time from the papers: (p - 1) / m, divided by v when interleaved. */
 export function closedBubble(kind: Kind, p: number, m: number, v: number): number {

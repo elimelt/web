@@ -2,7 +2,8 @@
 // etcd 3.7.3 and kube-apiserver v1.38.0 (one API server with the watch cache,
 // one on the same etcd with the ConfigMap watch cache disabled), written by
 // content/systems/kubernetes/api-server-and-etcd-experiments/cmd/k8sbench
-// (`k8sbench trace`), and against an uncompacted shadow log on random scripts.
+// (`k8sbench trace`), against an uncompacted shadow log on random scripts, and
+// the figure's lab against an independent log of writes on random sessions.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -118,30 +119,94 @@ for (const [i, trace] of traces.entries()) {
   });
 }
 
-test("the presets' traced steps match trace 1", () => {
+test("the lab starts from trace 1's first writes and reproduces its outcomes", () => {
   const t = Object.fromEntries(traces[0].map((x) => [x.step, x]));
-  const frames = (k) => M.run(M.PRESETS[k]).slice(1);
-  const c = frames("compaction");
-  const want = [["S1", 0], ["S2", 1], ["S3", 2], ["S4", 3], ["S11", 8], ["S13n", 9], ["S14", 10], ["S15", 11], ["S14w", 12]];
-  for (const [step, k] of want) {
-    const r = c[k].result, x = t[step];
-    if (x.op === "watch") {
-      const err = x.events.find((e) => e.type === "ERROR");
-      if (err) assert.equal(r.code, err.code, step);
-      else assert.deepEqual(evs(r), traceEvs(x), step);
-    } else {
-      assert.equal(r.code, x.code, step);
-      if (x.rv) assert.equal(r.rv, Number(x.rv), step);
+  let lab = M.labInitial();
+  assert.equal(lab.store.rev, 230);
+  for (const step of ["S1", "S2", "S3", "S4"]) {
+    const x = t[step];
+    const rec = lab.store.recs.find((r) => r.rev === Number(x.rv));
+    assert.equal(rec.key, x.name, step);
+  }
+  // The watcher from 227 receives what the trace's watch received.
+  assert.equal(lab.watchFrom, 227);
+  assert.deepEqual(evs(M.watchResult(lab)), traceEvs(t.S6));
+  assert.deepEqual(evs(M.watchResult(M.labAct(lab, { type: "watch", from: 229 }))), traceEvs(t.S7));
+  // Client B's update from its copy at 228 is S5's 409.
+  const b = M.labAct(lab, { type: "bUpdate" });
+  assert.equal(b.last.result.code, 409);
+  assert.equal(b.last.result.message, t.S5.message);
+  assert.equal(b.store.rev, 230);
+  // Then the compaction sequence: 13 writes, the compactor's key, compaction to 231, 6 writes.
+  for (let i = 0; i < 14; i++) lab = M.labAct(lab, { type: "lease" });
+  assert.equal(lab.store.rev, t.S9.extra.compact_rev_key_mod_revision);
+  lab = M.labAct(lab, { type: "compact", rev: t.S9.extra.compact_rev });
+  assert.equal(lab.store.compactRev, 231);
+  for (let i = 0; i < 6; i++) lab = M.labAct(lab, { type: "lease" });
+  const err = t.S11.events.find((e) => e.type === "ERROR");
+  assert.equal(M.watchResult(lab).code, err.code);
+  assert.equal(M.watchResult(lab).message, err.message);
+  lab = M.labAct(lab, { type: "relist" });
+  assert.equal(lab.last.result.rv, Number(t.S14.rv));
+  assert.equal(lab.watchFrom, Number(t.S14.rv));
+  lab = M.labAct(lab, { type: "write", key: "demo" });
+  assert.equal(lab.last.result.rv, Number(t.S15.rv));
+  assert.deepEqual(evs(M.watchResult(lab)).map((e) => [e.type, e.key, e.rv]), traceEvs(t.S14w).map((e) => [e.type, e.key, e.rv]));
+});
+
+test("random lab sessions agree with an independent log of writes", () => {
+  const actions = ["write-demo", "write-other", "lease", "bUpdate", "bRead", "compact", "watch", "relist"];
+  for (let seed = 1; seed <= 300; seed++) {
+    const r = rng(seed);
+    let lab = M.labInitial();
+    // The independent record: every write as [rev, key], B's copy, compaction.
+    const log = [[227, "demo"], [228, "demo"], [229, "other"], [230, "demo"]];
+    let rev = 230, bRv = 228, compact = 0;
+    const latest = (key) => log.filter((w) => w[1] === key).at(-1)[0];
+    for (let i = 0; i < 60; i++) {
+      const a = actions[Math.floor(r() * actions.length)];
+      const before = lab;
+      if (a === "write-demo" || a === "write-other") {
+        const key = a.slice(6);
+        lab = M.labAct(lab, { type: "write", key });
+        if (rev < M.LAB_TOP) log.push([++rev, key]);
+      } else if (a === "lease") {
+        lab = M.labAct(lab, { type: "lease" });
+        if (rev < M.LAB_TOP) log.push([++rev, "bg"]);
+      } else if (a === "bUpdate") {
+        lab = M.labAct(lab, { type: "bUpdate" });
+        if (rev < M.LAB_TOP) {
+          const ok = bRv === latest("demo");
+          assert.equal(lab.last.result.code, ok ? 200 : 409, `seed ${seed} step ${i}`);
+          if (ok) {
+            log.push([++rev, "demo"]);
+            bRv = rev;
+          }
+        }
+      } else if (a === "bRead") {
+        lab = M.labAct(lab, { type: "bRead" });
+        bRv = latest("demo");
+      } else if (a === "compact") {
+        const want = 220 + Math.floor(r() * 50);
+        lab = M.labAct(lab, { type: "compact", rev: want });
+        const c = Math.min(rev, Math.max(227, compact, want));
+        if (c > compact) compact = c;
+      } else if (a === "watch") {
+        lab = M.labAct(lab, { type: "watch", from: 220 + Math.floor(r() * 50) });
+      } else {
+        lab = M.labAct(lab, { type: "relist" });
+      }
+      assert.equal(lab.store.rev, rev, `seed ${seed} step ${i} rev`);
+      assert.equal(lab.bRv, bRv, `seed ${seed} step ${i} B`);
+      assert.equal(lab.store.compactRev, compact, `seed ${seed} step ${i} compact`);
+      assert.ok(lab.store.compactRev >= before.store.compactRev);
+      assert.ok(lab.watchFrom >= M.LAB_BASE && lab.watchFrom <= rev);
+      // The watch: 410 below the compaction point, else every watched write after its resourceVersion.
+      const w = M.watchResult(lab);
+      if (lab.watchFrom + 1 < compact) assert.equal(w.code, 410);
+      else assert.deepEqual(w.events.map((e) => [e.rv, e.key]), log.filter(([v, k]) => v > lab.watchFrom && k !== "bg"), `seed ${seed} step ${i} watch`);
     }
   }
-  assert.equal(c[6].store.compactRev, t.S9.extra.compact_rev);
-  assert.equal(c[5].store.rev, t.S9.extra.compact_rev_key_mod_revision);
-  const o = frames("occ");
-  assert.equal(o[4].result.code, 409);
-  assert.equal(o[4].result.message, t.S5.message);
-  const w = frames("watch");
-  assert.deepEqual(evs(w[4].result), traceEvs(t.S6));
-  assert.deepEqual(evs(w[5].result), traceEvs(t.S7));
 });
 
 // Random scripts against a shadow log that never compacts.
@@ -185,18 +250,25 @@ test("random scripts: watch, exact list and compaction agree with an uncompacted
   }
 });
 
-test("render produces a complete, disabled figure for every preset", () => {
-  for (const preset of Object.keys(M.PRESETS)) {
-    const html = view.render({ preset });
-    assert.match(html, /<figure class="mw"/);
-    assert.match(html, /disabled/);
-    assert.ok(!/NaN|undefined/.test(html), preset);
-    const n = M.PRESETS[preset].steps.length;
-    assert.equal((html.match(/<li/g) || []).length, n);
-    const frames = M.run(M.PRESETS[preset]);
-    for (let k = 0; k < frames.length; k++) {
-      const s = view.stripHtml(M.PRESETS[preset], frames, k) + view.headlineHtml(frames, k) + view.keysHtml(frames[k]);
-      assert.ok(!/NaN|undefined/.test(s), `${preset} ${k}`);
-    }
-  }
+test("render builds the finished figure with two handles and every control disabled", () => {
+  const html = view.render({});
+  assert.match(html, /<figure class="mw"/);
+  assert.equal((html.match(/class="mw-handle /g) || []).length, 2);
+  assert.doesNotMatch(html, /tabindex/);
+  assert.doesNotMatch(html, /<button(?![^>]*disabled)[^>]*>/);
+  assert.equal((html.match(/<rect class="mw-cell /g) || []).length, M.LAB_SPAN);
+  assert.equal((html.match(/class="mw-hit"/g) || []).length, 3); // the watch from 227 delivers three events
+  assert.doesNotMatch(html, /NaN|undefined/);
+  // Live: two focusable sliders, enabled buttons, and a red handle after a 410.
+  let lab = M.labInitial();
+  assert.equal((view.stripInner(lab, true).match(/role="slider"/g) || []).length, 2);
+  assert.doesNotMatch(view.rowsHtml(lab, true), /disabled/);
+  lab = M.labAct(M.labAct(lab, { type: "compact", rev: 230 }), { type: "watch", from: 227 });
+  assert.match(view.stripInner(lab, true), /mw-h-watch mw-h-bad/);
+  assert.match(view.watchHtml(lab), /410 Gone/);
+  // At the end of the strip, writes stop.
+  for (let i = 0; i < 50; i++) lab = M.labAct(lab, { type: "lease" });
+  assert.equal(lab.store.rev, M.LAB_TOP);
+  assert.match(view.rowsHtml(lab, true), /name="write-demo" disabled/);
+  assert.doesNotMatch(view.stripInner(lab, true) + view.lastHtml(lab) + view.keysHtml(lab), /NaN|undefined/);
 });

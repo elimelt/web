@@ -1,9 +1,9 @@
 // Checks the syscall-paths figure against the raw results beside the note:
 // data.ts must hold exactly the repetitions recorded in syscalls.jsonl and
 // variants.jsonl (regrouped here independently of gen_data.py), the medians the
-// figure prints must match a separate median computation, every lane a preset
-// shows must have a path for every operation it offers, and the rendered figure
-// must be complete with its controls disabled.
+// figure prints must match a separate median computation, every lane the figure
+// draws must have a path for every operation it measured, and both static
+// forms must draw every measured value where the model puts it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -107,18 +107,12 @@ test("orderings the note states hold in the data", () => {
   assert.ok(5 * m("systrap", "creat_close_unlink_volume") < m("systrap-nodirectfs", "creat_close_unlink_volume"));
 });
 
-test("every lane of every preset has a path for every offered operation", () => {
-  for (const [key, p] of Object.entries(model.PRESETS)) {
-    const offered = model.OPS.filter((o) => p.lanes.some((l) => model.stats(l, o.id)));
-    assert.ok(offered.some((o) => o.id === p.op), `${key} opens on an offered operation`);
-    for (const o of offered) {
-      for (const l of p.lanes) {
-        const hops = model.path(l, o.id);
-        if (l === "sigsys" && o.id !== "getpid") assert.equal(hops.length, 0);
-        else assert.ok(hops.length >= 2, `${key} ${l} ${o.id}`);
-      }
-    }
-  }
+test("every lane drawn has a path for every operation it measured", () => {
+  for (const l of model.PATH_LANES) assert.ok(model.path(l, model.PATH_OP).length >= 2, l);
+  for (const b of model.BLOCKS)
+    for (const o of model.blockOps(b))
+      for (const l of b.lanes) if (model.stats(l, o.id)) assert.ok(model.path(l, o.id).length >= 2, `${b.id} ${l} ${o.id}`);
+  for (const o of model.OPS) if (o.id !== "getpid") assert.equal(model.path("sigsys", o.id).length, 0);
 });
 
 test("the log axis is monotonic and clamped", () => {
@@ -132,18 +126,46 @@ test("the log axis is monotonic and clamped", () => {
   assert.equal(model.axisFraction(1e9), 1);
 });
 
-test("render produces a complete, disabled figure for every preset and operation", () => {
-  for (const preset of Object.keys(model.PRESETS)) {
-    const html = view.render({ preset });
-    assert.match(html, /<figure class="sp"/);
-    assert.match(html, /disabled/);
-    assert.ok(!/NaN|undefined|Infinity/.test(html), preset);
-    assert.equal((html.match(/class="sp-lane /g) || []).length, model.PRESETS[preset].lanes.length);
-    for (const o of model.OPS) {
-      const st = { preset, op: o.id };
-      const lanes = view.lanesHtml(st) + view.readoutHtml(st);
-      assert.ok(!/NaN|undefined|Infinity/.test(lanes), `${preset} ${o.id}`);
-    }
+test("the path form: one lane per design, every repetition drawn, no controls", () => {
+  const html = view.render({ preset: "platforms" });
+  assert.match(html, /<figure class="sp sp-paths"/);
+  assert.doesNotMatch(html, /<(button|input|select)\b|NaN|undefined|Infinity/);
+  assert.equal((html.match(/class="sp-lane /g) || []).length, model.PATH_LANES.length);
+  assert.equal((html.match(/class="sp-dot"/g) || []).length, 15 * model.PATH_LANES.length);
+  for (const l of model.PATH_LANES) {
+    const lane = view.laneHtml(l, "getpid");
+    const s = model.stats(l, "getpid");
+    const tick = Number(lane.match(/class="sp-median" x1="([\d.]+)"/)[1]);
+    assert.ok(Math.abs(tick - view.xOf(s.median)) < 0.06, l);
+    assert.equal((lane.match(/<li>/g) || []).length, model.path(l, "getpid").length);
   }
-  assert.ok(view.render({ preset: "nope" }).includes("runc"));
+  // The ratios the note quotes: SIGSYS and systrap against the node's 68 ns.
+  assert.match(html, /SIGSYS in-process: 14×; gVisor, systrap: 49×; gVisor, ptrace: 7\d\d×/);
+});
+
+test("the operations form: one row per measured operation per block, a dot per measured lane", () => {
+  for (const p of ["operations", "runtimes", "directfs", undefined, "nope"]) {
+    const html = view.render({ preset: p });
+    assert.match(html, /<figure class="sp sp-ops"/, String(p));
+    assert.doesNotMatch(html, /<(button|input|select)\b|NaN|undefined|Infinity/);
+  }
+  const html = view.render({ preset: "operations" });
+  assert.equal((html.match(/<section class="sp-block /g) || []).length, model.BLOCKS.length);
+  for (const b of model.BLOCKS) {
+    const block = view.blockHtml(b);
+    const ops = model.blockOps(b);
+    assert.equal((block.match(/class="sp-op(?: sp-op-kata)?" role="listitem"/g) || []).length, ops.length, b.id);
+    let dots = 0;
+    for (const o of ops) for (const l of b.lanes) if (model.stats(l, o.id)) dots++;
+    assert.equal((block.match(/class="sp-mdot"/g) || []).length, dots, b.id);
+    // Each dot sits at its lane's median.
+    const cx = [...block.matchAll(/class="sp-mdot" cx="([\d.]+)"/g)].map((x) => +x[1]);
+    const want = ops.flatMap((o) => b.lanes.map((l) => model.stats(l, o.id)).filter(Boolean).map((s) => view.xOf(s.median)));
+    cx.forEach((x, i) => assert.ok(Math.abs(x - want[i]) < 0.06, `${b.id} dot ${i}`));
+    assert.equal((block.match(/class="sp-kata /g) || []).length, b.kata ? ops.length : 0);
+  }
+  // Pods measured all eleven operations; the bind-mount runs left out the root file system fsync.
+  assert.equal(model.blockOps(model.BLOCKS[0]).length, 11);
+  assert.ok(!model.blockOps(model.BLOCKS[1]).some((o) => o.id === "write4k_fsync_rootfs"));
+  assert.equal(view.sentryShort("tcp_rtt_1B"), "netstack (Go TCP/IP in the Sentry)");
 });

@@ -125,12 +125,34 @@ test("figure numbers agree with results-timing.json", () => {
   assert.deepEqual(replay.local_backward_ms, results.local.backward);
 });
 
-test("render gives a finished figure with disabled controls, and two copies do not clash", () => {
-  const html = view.render({ cap: "25" });
+test("the static figure has one panel per bucket size, each replaying its recorded step", () => {
+  const html = view.render({ caption: "c" });
   assert.match(html, /<figure class="ddpo"/);
-  assert.equal((html.match(/<button /g) || []).length, model.KEYS.length);
-  assert.equal((html.match(/ disabled>/g) || []).length, model.KEYS.length);
-  assert.match(html, /aria-pressed="true"[^>]*>25 MiB</);
+  assert.doesNotMatch(html, /<button|<input|<select|disabled|NaN|undefined|Infinity/);
   assert.ok(!/ id="/.test(html));
-  assert.equal(view.render({ cap: "nonsense" }).includes('data-key="default"'), true);
+  const panels = html.split('<div class="ddpo-cfg"').slice(1);
+  assert.equal(panels.length, model.KEYS.length);
+  model.KEYS.forEach((key, i) => {
+    const L = model.lanes(key);
+    const p = panels[i];
+    assert.match(p, new RegExp(`<strong>${model.LABELS[key]}</strong>`));
+    assert.equal((p.match(/class="ddpo-bar /g) ?? []).length, L.comm.length, key);
+    assert.equal((p.match(/class="ddpo-track ddpo-comm"/g) ?? []).length, L.rows, key);
+    assert.match(p, new RegExp(`${L.exposed.toFixed(1)} ms exposed`));
+  });
+  assert.match(html, /<figcaption>c<\/figcaption>/);
+});
+
+test("merged backward stretches cover the lane exactly, one bucket each", () => {
+  for (const key of model.KEYS) {
+    const L = model.lanes(key);
+    const rs = view.runs(L);
+    assert.equal(rs.reduce((a, r) => a + r.params, 0), L.compute.length);
+    assert.equal(rs[0].start, 0);
+    assert.equal(rs[rs.length - 1].end, L.lastReady);
+    for (let k = 1; k < rs.length; k++) {
+      assert.equal(rs[k].start, rs[k - 1].end);
+      assert.notEqual(rs[k].bucket, rs[k - 1].bucket);
+    }
+  }
 });

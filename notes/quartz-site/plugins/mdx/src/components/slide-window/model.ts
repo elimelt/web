@@ -1,11 +1,15 @@
-// Two-pointer sliding-window runs, recorded one pointer move at a time, for
-// the sliding-window stepper. No DOM here: render.ts, client.ts and the tests
-// all replay the same frames.
+// Two-pointer sliding-window runs, recorded one pointer move at a time. No
+// DOM here: render.ts, client.ts and the tests all use the same frames.
 //
-// Three problems, one per preset:
+// Three problems:
 //   window-max      fixed size k: the maximum of every window, monotonic deque
 //   longest-unique  variable size, longest: no character repeats in the window
 //   min-cover       variable size, shortest: the window contains the multiset t
+//
+// The figure draws a window-max run as each index's lifetime in the deque,
+// and a variable-size run as its path through the (r, l) grid of all
+// windows, shaded by validWindow, a direct check of each window that shares
+// no state with the two-pointer run.
 
 export type Kind = "window-max" | "longest-unique" | "min-cover";
 
@@ -200,26 +204,27 @@ function minCover(s: string[], t: string): Frame[] {
 }
 
 /**
- * Element visits of the brute force for the same problem, counted as in the
- * benchmark harness (sliding-window-experiments/algos.py):
- *   window-max      every window scanned in full: k (n - k + 1)
+ * The windows [l, r] whose last element the brute force reads, counted as in
+ * the benchmark harness (sliding-window-experiments/algos.py):
  *   longest-unique  from each start, scan until the first repeat
  *   min-cover       from each start, extend until the window covers t
+ * Each read is one element visit, so the list's length is the brute force's
+ * cost. window-max has no such list here: it scans every window in full.
  */
-export function bruteTouches(kind: Kind, items: (string | number)[], k: number, t: string): number {
+export function bruteCells(kind: Kind, items: (string | number)[], t: string): Window[] {
   const n = items.length;
-  if (kind === "window-max") return k * (n - k + 1);
-  let touches = 0;
+  const cells: Window[] = [];
+  if (kind === "window-max") return cells;
   if (kind === "longest-unique") {
     for (let i = 0; i < n; i++) {
       const seen = new Set<string | number>();
       for (let j = i; j < n; j++) {
-        touches += 1;
+        cells.push({ l: i, r: j });
         if (seen.has(items[j])) break;
         seen.add(items[j]);
       }
     }
-    return touches;
+    return cells;
   }
   const need = tally(t);
   for (let i = 0; i < n; i++) {
@@ -227,7 +232,7 @@ export function bruteTouches(kind: Kind, items: (string | number)[], k: number, 
     let missing = [...t].length;
     let covered = false;
     for (let j = i; j < n; j++) {
-      touches += 1;
+      cells.push({ l: i, r: j });
       const c = items[j] as string;
       if (need[c] !== undefined) {
         have[c] = (have[c] ?? 0) + 1;
@@ -240,7 +245,44 @@ export function bruteTouches(kind: Kind, items: (string | number)[], k: number, 
     }
     if (!covered) break;
   }
-  return touches;
+  return cells;
+}
+
+/** Element visits of the brute force: k (n - k + 1) for window-max, else one per brute cell. */
+export function bruteTouches(kind: Kind, items: (string | number)[], k: number, t: string): number {
+  if (kind === "window-max") return k * (items.length - k + 1);
+  return bruteCells(kind, items, t).length;
+}
+
+/** Is [l, r] valid, checked from the window's contents alone: no repeated character, or every character of t with multiplicity. */
+export function validWindow(kind: Kind, items: (string | number)[], t: string, l: number, r: number): boolean {
+  if (r < l) return kind === "longest-unique";
+  const counts: Record<string, number> = {};
+  for (let i = l; i <= r; i++) counts[items[i] as string] = (counts[items[i] as string] ?? 0) + 1;
+  if (kind === "longest-unique") return Object.values(counts).every((c) => c === 1);
+  const need = tally(t);
+  return Object.keys(need).every((c) => (counts[c] ?? 0) >= need[c]);
+}
+
+/** Index lifetimes in the deque of a window-max run: pushed at step `from`, last held at step `to`, and how it left. */
+export interface Life {
+  i: number;
+  from: number;
+  to: number;
+  left: "back" | "front" | "stayed";
+}
+
+export function lifetimes(run: Run): Life[] {
+  const n = run.items.length;
+  const lives: Life[] = [];
+  for (let i = 0; i < n; i++) lives.push({ i, from: i, to: n - 1, left: "stayed" });
+  // frames[s] is the state after step r = s - 1.
+  for (let s = 1; s < run.frames.length; s++) {
+    const f = run.frames[s];
+    for (const j of f.popped) Object.assign(lives[j], { to: f.r - 1, left: "back" });
+    if (f.expired >= 0) Object.assign(lives[f.expired], { to: f.r - 1, left: "front" });
+  }
+  return lives;
 }
 
 export function run(kind: Kind, items: (string | number)[], k: number, t: string): Run {
@@ -254,10 +296,4 @@ export function presetRun(id: string | undefined): { preset: Preset; run: Run } 
   const parsed = parse(preset.id, preset.seq, preset.param);
   if (!parsed.ok) throw new Error(parsed.error);
   return { preset, run: run(preset.id, parsed.items, parsed.k, parsed.t) };
-}
-
-/** The required characters of t, in first-appearance order, with how many the window has. */
-export function needRows(t: string, counts: Record<string, number>): { c: string; need: number; have: number }[] {
-  const need = tally(t);
-  return Object.keys(need).map((c) => ({ c, need: need[c], have: counts[c] ?? 0 }));
 }

@@ -78,17 +78,35 @@ test("schedules are well formed: iterations do not overlap, slots and budgets ho
     }
 });
 
-test("the figure renders each preset and shows the effects the note describes", () => {
+test("the static figure stacks one timeline per policy and shows the effects the note describes", () => {
   for (const preset of ["static", "chunked", "sjf"]) {
     const html = r.render({ preset });
+    const s = r.stateFrom({ preset });
     assert.match(html, /figure class="lbt"/);
-    assert.equal((html.match(/class="lbt-row"/g) || []).length, m.SLICE.length);
+    assert.equal((html.match(/class="lbt-policy"/g) || []).length, s.policies.length);
+    assert.equal((html.match(/class="lbt-row"/g) || []).length, m.SLICE.length * s.policies.length);
+    assert.equal((html.match(/<tr><th scope="row">/g) || []).length, s.policies.length);
+    assert.ok(!/<(button|input|select)\b/.test(html), `${preset}: a static figure has no controls`);
     assert.ok(!/NaN|undefined/.test(html), `${preset} renders a missing value`);
+    for (const p of s.policies) {
+      // the GPU row's blocks cover every iteration exactly once, in order
+      const res = r.run(s, p);
+      const blocks = r.gpuBlocks(res);
+      assert.equal(blocks.reduce((a, b) => a + b.count, 0), res.iterations.length);
+      assert.equal(blocks[0].start, res.iterations[0].start);
+      assert.equal(blocks.at(-1).end, res.iterations.at(-1).end);
+      for (let i = 1; i < blocks.length; i++) assert.ok(blocks[i].start >= blocks[i - 1].end - 1e-12);
+      // an iteration as long as the stall the note discusses is never merged away
+      for (const it of res.iterations) if (it.end - it.start >= r.SHORT) assert.ok(blocks.some((b) => b.start === it.start && b.end === it.end && b.count === 1));
+    }
   }
   const s = r.stateFrom({ preset: "chunked" });
   const st = r.stats(r.run(s, "chunked"));
   const sf = r.stats(r.run(s, "fcfs"));
   assert.ok(st.stall < sf.stall, "chunked prefill shortens the longest stall on the figure's slice");
+  assert.equal(Math.round(sf.stall * 1000), 584);
+  assert.equal(Math.round(st.stall * 1000), 66);
+  assert.match(r.render({ preset: "chunked" }), /longest stall 584 ms/);
   const j = r.stateFrom({ preset: "sjf" });
   assert.ok(r.stats(r.run(j, "sjf")).meanTtft < r.stats(r.run(j, "fcfs")).meanTtft, "SJF lowers mean TTFT with four slots");
 });

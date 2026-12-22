@@ -1,7 +1,9 @@
-// Edmonds-Karp on a small network: each step augments along the shortest path
-// that breadth-first search finds in the residual graph; at the end the
-// vertices still reachable from s give a minimum cut. No DOM here: render.ts
-// and the tests use it.
+// The Ford-Fulkerson method on a small network. The reader builds each
+// augmenting path arc by arc (extend, valid, push); Edmonds-Karp, which takes
+// the shortest path that breadth-first search finds in the residual graph,
+// supplies the comparison path and the count of augmentations it would need
+// from any flow. When no s-t path remains, the vertices still reachable from
+// s give a minimum cut. No DOM here: render.ts and the tests use it.
 
 /** Capacities at or above this are drawn as ∞. */
 export const INF = 1_000_000_000;
@@ -102,9 +104,10 @@ export function reachable(net: Net, flow: number[]): boolean[] {
   return seen;
 }
 
-export function run(net: Net, maxSteps = 10_000): Run {
+/** Edmonds-Karp from the given flow (zero by default). */
+export function run(net: Net, maxSteps = 10_000, start?: number[]): Run {
   const adj = adjacency(net);
-  const flow = net.edges.map(() => 0);
+  const flow = start ? [...start] : net.edges.map(() => 0);
   const augments: Augment[] = [];
   while (augments.length < maxSteps) {
     const { parent, seen } = search(net, flow, adj);
@@ -119,7 +122,17 @@ export function run(net: Net, maxSteps = 10_000): Run {
     augments.push({ path, bottleneck, before: [...flow] });
     for (const a of path) flow[a.e] += a.dir * bottleneck;
   }
-  const value = augments.reduce((sum, a) => sum + a.bottleneck, 0);
+  const value = flowValue(net, flow);
+  return { augments, flow, value, ...cutOf(net, flow) };
+}
+
+/** Net flow into t. */
+export function flowValue(net: Net, flow: number[]): number {
+  return net.edges.reduce((sum, [u, v], e) => sum + (v === net.t ? flow[e] : 0) - (u === net.t ? flow[e] : 0), 0);
+}
+
+/** The cut around the vertices reachable from s in the residual graph of `flow`. */
+export function cutOf(net: Net, flow: number[]): { reach: boolean[]; cut: number[]; cutCapacity: number } {
   const reach = reachable(net, flow);
   const cut: number[] = [];
   let cutCapacity = 0;
@@ -130,15 +143,63 @@ export function run(net: Net, maxSteps = 10_000): Run {
       cutCapacity += c;
     }
   });
-  return { augments, flow, value, reach, cut, cutCapacity };
+  return { reach, cut, cutCapacity };
 }
 
-/** Flow on each edge after k augmentations. */
-export function flowAt(r: Run, k: number): number[] {
-  return k < r.augments.length ? r.augments[k].before : r.flow;
+// ------------------------------------------------------------ paths the reader builds
+
+/** The vertices of a path from s: s, then the head of each arc. */
+export function pathVertices(net: Net, path: Arc[]): number[] {
+  return [net.s, ...path.map((a) => arcHead(net, a))];
 }
 
-export const valueAt = (r: Run, k: number) => r.augments.slice(0, k).reduce((sum, a) => sum + a.bottleneck, 0);
+/** The arcs that may extend `path`: out of its last vertex, with residual capacity, to a vertex not yet on it. */
+export function extensions(net: Net, flow: number[], path: Arc[]): Arc[] {
+  const on = pathVertices(net, path);
+  const end = on[on.length - 1];
+  if (end === net.t) return [];
+  return adjacency(net)[end].filter((a) => residual(net, flow, a) > 0 && !on.includes(arcHead(net, a)));
+}
+
+/** True when `path` is a simple s-t path of arcs with positive residual capacity. */
+export function isAugmenting(net: Net, flow: number[], path: Arc[]): boolean {
+  if (!path.length) return false;
+  for (let i = 0; i < path.length; i++) {
+    if (!extensions(net, flow, path.slice(0, i)).some((a) => a.e === path[i].e && a.dir === path[i].dir)) return false;
+  }
+  return arcHead(net, path[path.length - 1]) === net.t;
+}
+
+/** The path after the reader picks arc a: cut back to before a when a is on the path, extended by a when a is offered, otherwise null. */
+export function pick(net: Net, flow: number[], path: Arc[], a: Arc): Arc[] | null {
+  const at = path.findIndex((x) => x.e === a.e && x.dir === a.dir);
+  if (at >= 0) return path.slice(0, at);
+  return extensions(net, flow, path).some((x) => x.e === a.e && x.dir === a.dir) ? [...path, { e: a.e, dir: a.dir }] : null;
+}
+
+export const bottleneck = (net: Net, flow: number[], path: Arc[]) => Math.min(...path.map((a) => residual(net, flow, a)));
+
+/** The flow after pushing the bottleneck along an augmenting path. */
+export function push(net: Net, flow: number[], path: Arc[]): number[] {
+  if (!isAugmenting(net, flow, path)) throw new Error("not an augmenting path");
+  const delta = bottleneck(net, flow, path);
+  const out = [...flow];
+  for (const a of path) out[a.e] += a.dir * delta;
+  return out;
+}
+
+/** The path breadth-first search finds in the residual graph of `flow`, or null when t is unreachable. */
+export function bfsPath(net: Net, flow: number[]): Arc[] | null {
+  const { parent, seen } = search(net, flow);
+  if (!seen[net.t]) return null;
+  const path: Arc[] = [];
+  for (let v = net.t; v !== net.s; ) {
+    const a = parent[v] as Arc;
+    path.unshift(a);
+    v = arcTail(net, a);
+  }
+  return path;
+}
 
 // ------------------------------------------------------------------ presets
 

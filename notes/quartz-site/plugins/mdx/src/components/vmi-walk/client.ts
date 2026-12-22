@@ -1,97 +1,88 @@
-// Browser side of the VMI figure: reruns the introspection over the recorded
-// memory once, then Step, Play and Reset move through it. Play advances a
-// phase at a time, then one task per tick, and holds while the figure is off
-// screen.
+// Browser side of the VMI figure: the paging buttons and the candidate shift
+// (the slider, or a click on the strip of tried shifts) rerun the translation
+// over the recorded memory and redraw the probe and the result.
 
-import { enableControls, lookup, prefersReducedMotion, whenVisible } from "../../shared/dom";
-import { lastStep, PHASE_STEPS, run } from "./model";
-import { body, position, summary } from "./render";
+import { enableControls, frameScheduler, lookup, svgPoint } from "../../shared/dom";
+import { run, triesOf } from "./model";
+import { inputs, legend, memory, probeHtml, resultHtml, stripSvg, tryLabel, view, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.vw");
   if (!figure) return () => {};
-  const { part, button } = lookup(figure);
-  const pos = figure.querySelector<HTMLOutputElement>('output[name="pos"]');
-  const stepB = button("step");
-  const playB = button("play");
-  const resetB = button("reset");
+  const ui = lookup(figure);
   const r = run();
-  const last = lastStep(r);
-  let step = Math.max(0, Math.min(last, Number(figure.dataset.step) || 0));
-  let playing = false;
-  let visible = true;
-  let timer = 0;
+  const mem = memory();
+  const slider = ui.input("try");
+  const st: State = { la57: r.la57, attempt: Number(slider.value) || triesOf(r) };
 
   const draw = () => {
-    figure.dataset.step = String(step);
-    part("body").innerHTML = body(r, step);
-    const s = part("summary");
-    s.textContent = summary(r, step);
-    s.dataset.done = String(step >= last);
-    if (pos) pos.value = position(r, step);
-    stepB.disabled = step >= last;
-    resetB.disabled = step === 0 && !playing;
-    playB.textContent = playing ? "Pause" : step >= last ? "Replay" : "Play";
-    playB.setAttribute("aria-pressed", String(playing));
+    const v = view(r, mem, st);
+    ui.part("inputs").innerHTML = inputs(r, st);
+    ui.part("strip").innerHTML = stripSvg(v.probes, st.attempt);
+    ui.part("legend").innerHTML = legend(v.probes);
+    ui.part("probe").innerHTML = probeHtml(r, mem, st, v.p);
+    ui.part("result").innerHTML = resultHtml(r, mem, st, v.p);
+    const label = tryLabel(v.p);
+    ui.output("try-out").value = label;
+    slider.value = String(st.attempt);
+    slider.setAttribute("aria-valuetext", label);
   };
+  const frame = frameScheduler(draw);
 
-  const delay = () => (step < PHASE_STEPS ? 1600 : step === PHASE_STEPS ? 1200 : prefersReducedMotion() ? 700 : 260);
-  const clear = () => {
-    if (timer) window.clearTimeout(timer);
-    timer = 0;
+  const onInput = () => {
+    st.attempt = Number(slider.value);
+    frame.schedule();
   };
-  const arm = () => {
-    clear();
-    if (playing && visible) timer = window.setTimeout(tick, delay());
-  };
-  const tick = () => {
-    timer = 0;
-    if (!playing) return;
-    step = Math.min(last, step + 1);
-    if (step >= last) playing = false;
+  const onClick = (e: Event) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>("button");
+    if (!b || !figure.contains(b) || !b.name.startsWith("la57-")) return;
+    st.la57 = b.name === "la57-1";
+    const focus = b.name;
     draw();
-    arm();
+    ui.button(focus).focus();
   };
-
-  const onStep = () => {
-    playing = false;
-    clear();
-    step = Math.min(last, step + 1);
-    draw();
-  };
-  const onPlay = () => {
-    if (playing) {
-      playing = false;
-      clear();
-    } else {
-      if (step >= last) step = 0;
-      playing = true;
-      arm();
+  // A click on the strip picks the shift under the pointer.
+  let dragging = false;
+  const pick = (e: PointerEvent) => {
+    const svg = ui.part("strip").querySelector<SVGSVGElement>("svg");
+    const pt = svg && svgPoint(svg, e);
+    if (!pt) return;
+    const n = triesOf(r);
+    const a = Math.min(n, Math.max(1, Math.floor((pt.x / 600) * n) + 1));
+    if (a !== st.attempt) {
+      st.attempt = a;
+      frame.schedule();
     }
-    draw();
   };
-  const onReset = () => {
-    playing = false;
-    clear();
-    step = 0;
-    draw();
+  const onDown = (e: PointerEvent) => {
+    dragging = true;
+    ui.part("strip").setPointerCapture(e.pointerId);
+    pick(e);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (dragging) pick(e);
+  };
+  const onUp = () => {
+    dragging = false;
   };
 
-  stepB.addEventListener("click", onStep);
-  playB.addEventListener("click", onPlay);
-  resetB.addEventListener("click", onReset);
-  const unwatch = whenVisible(figure, (v) => {
-    visible = v;
-    if (v) arm();
-    else clear();
-  });
+  const strip = ui.part("strip");
+  slider.addEventListener("input", onInput);
+  figure.addEventListener("click", onClick);
+  strip.addEventListener("pointerdown", onDown);
+  strip.addEventListener("pointermove", onMove);
+  strip.addEventListener("pointerup", onUp);
+  strip.addEventListener("pointercancel", onUp);
   enableControls(figure);
-  draw();
+  // The browser may have restored the slider's position on reload.
+  if (st.attempt !== triesOf(r)) draw();
   return () => {
-    clear();
-    unwatch();
-    stepB.removeEventListener("click", onStep);
-    playB.removeEventListener("click", onPlay);
-    resetB.removeEventListener("click", onReset);
+    frame.cancel();
+    slider.removeEventListener("input", onInput);
+    figure.removeEventListener("click", onClick);
+    strip.removeEventListener("pointerdown", onDown);
+    strip.removeEventListener("pointermove", onMove);
+    strip.removeEventListener("pointerup", onUp);
+    strip.removeEventListener("pointercancel", onUp);
   };
 }

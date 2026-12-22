@@ -1,4 +1,4 @@
-// Tests for the AllReduce chooser. The GPU presets are checked against a
+// Tests for the AllReduce crossover figure. The GPU presets are checked against a
 // line-by-line port of the AllReduce branch of NCCL's tuner
 // (src/graph/tuning.cc at v2.28.9-1, ncclTopoTuneModel and
 // ncclTopoGetAlgoTime without the size corrections), the crossover against
@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const model = await load("components/allreduce-chooser/model.ts");
 const render = await load("components/allreduce-chooser/render.ts");
@@ -153,61 +154,56 @@ test("measured preset: the stored fit is the weighted least-squares fit of the s
   }
 });
 
-test("every preset and slider value renders finite markup", () => {
+test("the static figure draws one crossover line per system, a point per node count and the measured crossovers", () => {
+  const html = render.render();
+  assert.match(html, /<figure class="rcoll">/);
+  assert.ok(!/NaN|Infinity|undefined/.test(html));
+  assert.ok(!/<(input|button|select)\b/.test(html), "a static figure has no controls");
+  const svg = html.match(/<svg viewBox="0 0 640[\s\S]*?<\/svg>/)[0];
+  assert.equal((svg.match(/<polyline/g) ?? []).length, 3);
   for (const key of ["h100", "pernode", "loopback"]) {
-    const html = render.render({ preset: key });
-    assert.match(html, /<figure class="rcoll" data-preset="/);
-    assert.ok(!/NaN|Infinity|undefined/.test(html), key);
-    for (const c of model.PRESETS[key].counts) {
-      const svg = render.chart(key, c);
-      const out = render.readout(key, c);
-      assert.ok(!/NaN|Infinity|undefined/.test(svg + out), `${key} ${c}`);
-      assert.equal((svg.match(/<polyline/g) ?? []).length, 2);
-      if (key === "loopback") assert.equal((svg.match(/<circle/g) ?? []).length, 2 * model.measuredGroup(c).sizes.length);
-    }
+    const pts = model.crossovers(key).filter((p) => p.verdict.kind === "tree-below" || p.verdict.kind === "ring-below");
+    const cls = key === "loopback" ? "rcoll-fit" : "rcoll-pt";
+    const circles = [...svg.matchAll(new RegExp(`<circle class="${cls} rcoll-${render.COLOR[key]}" cx="([\\d.]+)" cy="([\\d.]+)"`, "g"))];
+    assert.equal(circles.length, pts.length, key);
+    // each point sits at its crossover: S* against ranks, both log scale
+    pts.forEach((p, i) => {
+      assert.ok(Math.abs(Number(circles[i][1]) - render.x(p.ranks)) < 0.06, `${key} x`);
+      assert.ok(Math.abs(Number(circles[i][2]) - render.y(p.verdict.bytes)) < 0.06, `${key} y`);
+      // every crossover lies inside the plotted range
+      assert.ok(p.verdict.bytes >= 2 ** render.Y_RANGE[0] && p.verdict.bytes <= 2 ** render.Y_RANGE[1], `${key} ${p.count}`);
+    });
   }
+  assert.equal((svg.match(/class="rcoll-meas /g) ?? []).length, MEASURED.filter((g) => g.measuredCrossover !== null).length);
+  // the point the note quotes, and the systems with no crossover
+  assert.match(svg, />1\.99 GiB at 128 GPUs</);
+  assert.match(html, /No point for 1 H100 node \(8 GPUs\) or 2 single-GPU nodes \(2 GPUs\)/);
+});
+
+test("on every system the crossover grows with the number of ranks", () => {
+  for (const key of ["h100", "pernode", "loopback"]) {
+    const s = model.crossovers(key).filter((p) => p.verdict.kind === "tree-below").map((p) => p.verdict.bytes);
+    for (let i = 1; i < s.length; i++) assert.ok(s[i] > s[i - 1], `${key} ${i}`);
+  }
+  assert.equal(model.ranksOf("h100", 16), 128);
   assert.equal(model.presetKey("bogus"), "h100");
 });
 
-test("labels: plural nodes, GPU counts, binary sizes", () => {
-  assert.equal(render.countLabel("h100", 1), "1 node (8 GPUs)");
-  assert.equal(render.countLabel("h100", 128), "128 nodes (1,024 GPUs)");
-  assert.equal(render.countLabel("pernode", 2), "2 nodes");
-  assert.equal(render.countLabel("loopback", 8), "8 processes");
-  assert.equal(render.fmtBytes(1024), "1 KiB");
-  assert.equal(render.fmtBytes(52456727), "50 MiB");
-  assert.equal(render.fmtTime(1190), "1.19 ms");
-  assert.equal(render.countLabel("h100", 1024), "1,024 nodes (8,192 GPUs)");
-  assert.equal(render.fmtBytes(52456727, true), "50.0 MiB");
-  assert.equal(render.fmtTime(56, true), "56.0 µs");
-  assert.equal(render.fmtBw(23), "23.0 GB/s");
-  assert.equal(render.fmtBw(0.091047), "91.0 MB/s");
+test("labels stay inside the chart and apart at desktop and phone font sizes", () => {
+  const svg = render.chart();
+  for (const sizes of [
+    { "rcoll-tick": 12, "rcoll-axis": 12.5, "rcoll-note": 12.5 },
+    { "rcoll-tick": 21, "rcoll-axis": 21, "rcoll-note": 21 },
+  ]) {
+    const boxes = texts(svg, sizes);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+    assert.deepEqual(overlaps(boxes), []);
+  }
 });
 
-test("the crossover is always named: a dashed line with a label beside it, or an edge note", () => {
-  for (const key of ["h100", "pernode", "loopback"]) {
-    const [s0, s1] = model.PRESETS[key].sizeRange;
-    for (const c of model.PRESETS[key].counts) {
-      const v = model.verdict(model.pairFor(key, c));
-      const svg = render.chart(key, c);
-      if (v.kind !== "tree-below" && v.kind !== "ring-below") {
-        assert.ok(!svg.includes("rcoll-crosslabel"), `${key} ${c}`);
-        continue;
-      }
-      const label = svg.match(/<text class="rcoll-crosslabel" x="([\d.]+)" y="[\d.]+" text-anchor="(\w+)">([^<]*)</);
-      assert.ok(label, `${key} ${c} has a crossover label`);
-      const [, x, anchor, text] = label;
-      assert.ok(text.includes(render.fmtBytes(v.bytes, true)), text);
-      const line = svg.match(/<line class="rcoll-cross" x1="([\d.]+)"/);
-      if (v.bytes > s1) assert.ok(!line && text.endsWith("→"), `${key} ${c}: ${text}`);
-      else if (v.bytes < s0) assert.ok(!line && text.startsWith("←"), `${key} ${c}: ${text}`);
-      else {
-        // the label lies wholly on one side of the line and inside the plot
-        const lx = Number(line[1]);
-        const tx = Number(x);
-        if (anchor === "start") assert.ok(tx > lx && tx + 200 <= render.W - render.M.right, `${key} ${c}`);
-        else assert.ok(tx < lx && tx - 200 >= render.M.left, `${key} ${c}`);
-      }
-    }
-  }
+test("labels: binary sizes", () => {
+  assert.equal(render.fmtBytes(1024), "1 KiB");
+  assert.equal(render.fmtBytes(52456727), "50 MiB");
+  assert.equal(render.fmtBytes(52456727, true), "50.0 MiB");
+  assert.equal(render.fmtBytes(2 ** 40), "1 TiB");
 });

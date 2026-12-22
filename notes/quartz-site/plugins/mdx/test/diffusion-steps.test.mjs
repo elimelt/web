@@ -90,15 +90,80 @@ test("the closed form matches simulating the forward chain", () => {
   }
 });
 
-test("render: one circle per point, controls disabled, presets honoured", () => {
-  const fwd = r.render({ mode: "forward", data: "eight", t: 250, schedule: "cosine" });
-  assert.equal((fwd.match(/<circle class="dfs-pt"/g) ?? []).length, 600);
-  assert.match(fwd, /name="t" min="0" max="1000" step="1" value="250" disabled/);
-  assert.match(fwd, /data-schedule="cosine"/);
-  const rev = r.render({ mode: "reverse", data: "spiral", sampler: "ddim", steps: 10, show: "x0", n: 200, src: "/x.json" });
-  assert.equal((rev.match(/<circle class="dfs-pt"/g) ?? []).length, 200);
-  assert.equal((rev.match(/<circle class="dfs-x0"/g) ?? []).length, 200);
-  assert.match(rev, /max="10"/);
-  assert.match(rev, /button type="button" name="play" disabled/);
-  assert.doesNotMatch(rev, /\sid="/, "no page-global ids, so two copies can share a page");
+const rd = await load("components/diffusion-steps/render.ts");
+const count = (html, re) => (html.match(re) ?? []).length;
+const dotsIn = (d) => count(d, /h0/g);
+
+test("forward figure: static, two schedules by six timesteps, each panel the closed form", () => {
+  const html = r.render({ mode: "forward", data: "moons" });
+  assert.match(html, /<figure class="dfst dfs-fwd" data-mode="forward">/);
+  assert.doesNotMatch(html, /<(button|input)/, "no controls");
+  const panels = [...html.matchAll(/<div class="dfs-panel"><svg[^>]*>.*?<path class="dfs-dots dfs-pt" d="([^"]+)"/g)].map((x) => x[1]);
+  assert.equal(panels.length, 12);
+  const points = json("points-moons.json").points.slice(0, rd.N_FORWARD);
+  const eps = m.gaussians(2 * points.length, 1);
+  const schedules = [m.linearAlphaBars(), m.cosineAlphaBars()];
+  panels.forEach((d, i) => {
+    assert.equal(dotsIn(d), rd.N_FORWARD);
+    const ab = schedules[Math.floor(i / 6)];
+    const t = rd.FORWARD_TS[i % 6];
+    // Recompute x_t = sqrt(ab) x0 + sqrt(1 - ab) eps for the first point and compare with the drawn dot.
+    const a = t === 0 ? 1 : ab[t - 1];
+    const x = Math.sqrt(a) * points[0][0] + Math.sqrt(1 - a) * eps[0];
+    const y = Math.sqrt(a) * points[0][1] + Math.sqrt(1 - a) * eps[1];
+    const [, px, py] = d.match(/^M(-?[\d.]+) (-?[\d.]+)h0/);
+    const clamp = (v) => Math.max(-2, Math.min(102, v));
+    assert.ok(Math.abs(Number(px) - clamp(((x + rd.LIM) / (2 * rd.LIM)) * 100)) <= 0.51, `panel ${i} x`);
+    assert.ok(Math.abs(Number(py) - clamp(((rd.LIM - y) / (2 * rd.LIM)) * 100)) <= 0.51, `panel ${i} y`);
+  });
+  assert.match(html, /t = 300<br>ᾱ = 0\.396/);
+  assert.match(html, /t = 300<br>ᾱ = 0\.787/);
+  assert.equal(count(html, /<path class="dfs-curve/g), 2);
+});
+
+test("reverse figure: a cell per sampler and step count, finished at build up to 100 steps", () => {
+  const props = { mode: "reverse", data: "eight", sampler: "ddim", steps: 3, src: "/w.json" };
+  const html = r.render(props);
+  assert.match(html, /<figure class="dfst dfs-rev"[^>]*data-open="ddim-3"/);
+  const cells = [...html.matchAll(/<button type="button" class="dfs-cell" name="run" value="([^"]+)" aria-pressed="(true|false)"[^>]*disabled>(.*?)<\/button>/g)];
+  assert.equal(cells.length, rd.SAMPLERS.length * rd.STEPS.length);
+  assert.deepEqual(cells.filter((c) => c[2] === "true").map((c) => c[1]), ["ddim-3"]);
+  const net = m.loadNet(json("weights-eight.json"));
+  const thumbs = Object.fromEntries(cells.map((c) => [c[1], c[3]]));
+  for (const s of rd.SAMPLERS) {
+    assert.match(thumbs[`${s}-1000`], /runs when/, "1,000-step cells run in the browser");
+    for (const k of [10]) {
+      const final = rd.runCell(net, { sampler: s, steps: k }, 1).states[k];
+      assert.ok(thumbs[`${s}-${k}`].includes(`d="${rd.dotPath(final, 100, 0)}"`), `${s}-${k} thumbnail is that run's result`);
+    }
+  }
+  // One step from pure noise: every sampler returns x0-hat at t = 1000, so the column is identical.
+  const one = rd.SAMPLERS.map((s) => thumbs[`${s}-1`]);
+  assert.equal(one[0], one[1]);
+  assert.equal(one[0], one[2]);
+  // The large plot opens on the finished DDIM run, and the timeline reports it.
+  const ddim3 = rd.runCell(net, { sampler: "ddim", steps: 3 }, 1).states[3];
+  assert.ok(html.includes(`data-part="xt" d="${rd.dotPath(ddim3, rd.BIG, 1)}"`));
+  assert.match(html, /role="slider"[^>]*aria-valuemax="3" aria-valuenow="3"/);
+  assert.match(html, /<input type="checkbox" name="x0" disabled>/);
+  assert.doesNotMatch(html, /\sid="/, "no page-global ids, so two copies can share a page");
+});
+
+test("reverse figure opened on a 1,000-step run shows the starting noise until the browser runs it", () => {
+  const html = r.render({ mode: "reverse", data: "spiral", sampler: "ddpm", steps: 1000, show: "x0", src: "/w.json" });
+  const start = m.gaussians(2 * rd.N_REVERSE, 1);
+  assert.ok(html.includes(`data-part="xt" d="${rd.dotPath(start, rd.BIG, 1)}"`));
+  assert.match(html, /aria-valuenow="0"/);
+  assert.match(html, /<input type="checkbox" name="x0" checked disabled>/);
+});
+
+test("timeline: states sit at their timesteps, from t = 1000 down to 0", () => {
+  for (const k of [1, 3, 10, 100, 1000]) {
+    const ts = m.timesteps(k);
+    assert.equal(rd.stateT(k, 0, ts), 1000);
+    assert.equal(rd.stateT(k, k, ts), 0);
+    for (let j = 1; j <= k; j++) assert.ok(rd.stateT(k, j, ts) < rd.stateT(k, j - 1, ts));
+  }
+  assert.deepEqual([0, 1, 2, 3].map((j) => rd.stateT(3, j)), [1000, 501, 1, 0]);
+  assert.equal(count(rd.timelineInner(10, 4), /class="dfs-step"/g), 11);
 });

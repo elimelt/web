@@ -1,214 +1,171 @@
-// Markup for the inode map figure. Two presets share the model:
-//   blockmap: pick a byte offset and see the path from the inode's 15 slots
-//             through indirect blocks to the data block;
-//   extents:  pick a file size and how fragmented it is, and compare the
-//             pointer metadata of the block map with that of an extent tree.
-// The build renders the starting state with the controls disabled; the client
-// redraws the same parts from these functions.
+// Markup for the inode map figure. A strip of disk blocks holds one file; the
+// reader places its blocks, and the two indexes ext4 supports are built from
+// that layout: the ext2/ext3 block map (12 direct pointers, then a single
+// indirect block) and the ext4 extent list (four entries in the inode, then a
+// leaf block). The build renders a starting layout with the controls disabled;
+// the client redraws the same parts from these functions.
 
 import {
-  blockMapCapacity,
+  blockMapFrom,
   blockMapMetaBlocks,
-  blockPath,
   bytes,
   DIRECT,
-  EXTENT_MAX_LEN,
+  EXTENTS_IN_INODE,
+  extentsFrom,
+  extentsPerBlock,
   extentTree,
   int,
-  levelStarts,
-  minExtents,
   pointersPerBlock,
+  scaledExtents,
+  type Extent,
 } from "./model";
 
-export type Mode = "blockmap" | "extents";
-export const BLOCK_SIZES = [1024, 4096] as const;
+/** Blocks in the strip, and the physical number of the first one. */
+export const DISK = 48;
+export const BASE = 100;
+export const BS = 4096;
+/** The comparison at scale: a 1 GiB file of 4 KiB blocks. */
+export const SCALE_BLOCKS = 262144;
+/** The starting layout: three runs, 22 blocks. */
+export const START = [2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 26, 27, 28, 29, 30];
 
-export interface State {
-  mode: Mode;
-  /** blockmap: slider position; moving the slider sets off to 2^(v/4) bytes. */
-  v: number;
-  /** blockmap: the byte offset shown (exact when it comes from the note). */
-  off: number;
-  bs: number;
-  /** extents: file size is 2^(s/4) bytes. */
-  s: number;
-  /** extents: 0 = as few extents as possible, 100 = one extent per block. */
-  frag: number;
-}
+/** The file's physical blocks in logical order (disk order), from the strip's on/off cells. */
+export const layout = (on: readonly boolean[]): number[] => on.flatMap((v, i) => (v ? [BASE + i] : []));
 
-const LEVEL_NAME = ["direct", "single indirect", "double indirect", "triple indirect"];
-const SLOT_NAME = (slot: number): string => (slot < DIRECT ? String(slot) : ["IND", "DIND", "TIND"][slot - DIRECT]);
+const plural = (n: number, word: string): string => `${int(n)} ${word}${n === 1 ? "" : "s"}`;
 
-export const V_MIN = 40; // 1 KiB
-export const offsetOf = (v: number): number => Math.floor(2 ** (v / 4));
-export const vOf = (off: number): number => (off <= 1 ? 0 : 4 * Math.log2(off));
-/** Largest slider position whose offset the block map can still reach. */
-export const maxV = (bs: number): number => {
-  const cap = blockMapCapacity(bs) * bs;
-  let v = Math.floor(4 * Math.log2(cap));
-  while (offsetOf(v) >= cap) v--;
-  return v;
-};
-export const S_MIN = 48; // 4 KiB
-export const S_MAX = 176; // 16 TiB, the largest ext4 file with 4 KiB blocks
-export const EXT_BS = 4096;
-export const sizeOf = (s: number): number => 2 ** (s / 4);
-export const fileBlocks = (s: number): number => Math.max(1, Math.ceil(sizeOf(s) / EXT_BS));
-export function extentsOf(s: number, frag: number): number {
-  const lo = minExtents(fileBlocks(s));
-  const hi = fileBlocks(s);
-  return Math.max(lo, Math.min(hi, Math.round(lo * (hi / lo) ** (frag / 100))));
-}
-
-// ---- block map preset ---------------------------------------------------
-
-// A strip across the offset axis (log scale, like the slider) coloured by the
-// slot kind that covers each range, with a marker at the chosen offset.
-export function stripSvg(st: State): string {
-  const W = 600;
-  const H = 34;
-  const top = maxV(st.bs);
-  const x = (v: number) => 4 + ((Math.min(top, Math.max(V_MIN, v)) - V_MIN) / (top - V_MIN)) * (W - 8);
-  const vAt = vOf;
-  const starts = levelStarts(st.bs).map((b) => b * st.bs);
-  const ends = [...starts.slice(1), blockMapCapacity(st.bs) * st.bs];
-  const out = [`<svg viewBox="0 0 ${W} ${H}" class="im-strip" style="aspect-ratio: ${W} / ${H}" role="img" aria-label="Offset ranges served by direct, single, double and triple indirect pointers">`];
-  starts.forEach((a, i) => {
-    const x0 = x(vAt(a));
-    const x1 = x(vAt(ends[i]));
-    out.push(`<rect class="im-l${i}" x="${x0.toFixed(1)}" y="4" width="${Math.max(1, x1 - x0).toFixed(1)}" height="16" rx="2"/>`);
-    if (x1 - x0 > 44) out.push(`<text x="${((x0 + x1) / 2).toFixed(1)}" y="16" text-anchor="middle" class="im-strip-t">${i === 0 ? "direct" : ["single", "double", "triple"][i - 1]}</text>`);
+/** Run number (0-based) of each physical block in the file, for colouring runs alternately. */
+function runOf(extents: Extent[]): Map<number, number> {
+  const m = new Map<number, number>();
+  extents.forEach((e, r) => {
+    for (let i = 0; i < e.len; i++) m.set(e.phys + i, r);
   });
-  const mx = x(vOf(st.off));
-  out.push(`<path class="im-marker" d="M${mx.toFixed(1)} 1 V23 M${(mx - 4).toFixed(1)} 30 L${mx.toFixed(1)} 23 L${(mx + 4).toFixed(1)} 30 Z"/>`);
-  out.push(`</svg>`);
-  return out.join("");
+  return m;
 }
 
-export function slotsHtml(st: State): string {
-  const p = blockPath(st.off, st.bs);
-  const cells = Array.from({ length: 15 }, (_, i) => {
-    const kind = i < DIRECT ? 0 : i - DIRECT + 1;
-    const on = i === p.slot;
-    return `<span class="im-slot im-l${kind}${on ? " im-on" : ""}" title="i_block[${i}]">${SLOT_NAME(i)}</span>`;
-  }).join("");
-  return `<div class="im-slots" aria-label="The inode's 15 block pointers">${cells}</div>`;
-}
-
-export function chainHtml(st: State): string {
-  const p = blockPath(st.off, st.bs);
-  const per = pointersPerBlock(st.bs);
-  const steps: string[] = [`<span class="im-step im-inode"><b>inode</b><small>slot ${SLOT_NAME(p.slot)}</small></span>`];
-  p.entries.forEach((e, k) => {
-    const lvl = p.level - k; // pointers in this block lead `lvl - 1` more levels down
-    const name = ["indirect", "double-indirect", "triple-indirect"][lvl - 1];
-    steps.push(`<span class="im-step im-l${p.level}"><b>${name} block</b><small>entry ${int(e)} of ${int(per)}</small></span>`);
-  });
-  steps.push(`<span class="im-step im-data"><b>data block</b><small>byte ${int(p.within)}</small></span>`);
-  const linked = steps.map((h, i) => (i === 0 ? h : `<span class="im-link"><span class="im-arrow" aria-hidden="true">→</span>${h}</span>`));
-  return `<div class="im-chain">${linked.join("")}</div>`;
-}
-
-export function pathSummary(st: State): string {
-  const off = st.off;
-  const p = blockPath(off, st.bs);
-  const reads = p.level;
-  const what =
-    reads === 0
-      ? "The inode points straight at the data block, so no pointer block is read."
-      : `Reaching it reads <b>${reads}</b> pointer block${reads > 1 ? "s" : ""} before the data block (each one a disk read unless it is cached).`;
-  return `Byte <b>${int(off)}</b> (${bytes(off)}) is in logical block <b>${int(p.logical)}</b>, reached through the <b>${LEVEL_NAME[p.level]}</b> ${p.level === 0 ? `pointer in slot ${p.slot}` : "pointer"}. ${what}`;
-}
-
-export function rangesHtml(st: State): string {
-  const s = levelStarts(st.bs);
-  const cap = blockMapCapacity(st.bs);
-  const ends = [...s.slice(1), cap];
-  const rows = s
-    .map((a, i) => `<tr class="${i === blockPath(st.off, st.bs).level ? "im-row-on" : ""}"><td><i class="im-key im-l${i}"></i>${LEVEL_NAME[i]}</td><td>${int(a)} to ${int(ends[i] - 1)}</td><td>${bytes(ends[i] * st.bs)}</td></tr>`)
+export function diskHtml(on: readonly boolean[], disabled = false): string {
+  const phys = layout(on);
+  const runs = runOf(extentsFrom(phys));
+  const logical = new Map(phys.map((b, k) => [b, k]));
+  const cells = on
+    .map((v, i) => {
+      const b = BASE + i;
+      const k = logical.get(b);
+      const label = v ? `Disk block ${b}, logical block ${k} of the file` : `Disk block ${b}, free`;
+      const run = v ? ` im-r${runs.get(b)! % 2}` : "";
+      return `<button type="button" class="im-blk${run}" data-i="${i}" data-phys="${b}" aria-pressed="${v}" aria-label="${label}"${disabled ? " disabled" : ""}>${v ? k : ""}</button>`;
+    })
     .join("");
-  return `<table class="im-table"><thead><tr><th>Pointer</th><th>Logical blocks</th><th>Reach</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return cells;
 }
 
-function blockmapFigure(st: State): string {
-  const sizes = BLOCK_SIZES.map(
-    (b) => `<button type="button" name="bs-${b}" aria-pressed="${b === st.bs}" disabled>${b / 1024} KiB blocks</button>`,
-  ).join("");
-  return `<figure class="im" data-mode="blockmap" data-off="${st.off}">
-<div class="im-controls">
-<label class="im-slider"><span>Byte offset in the file <output name="off-out">${bytes(st.off)}</output></span><input type="range" name="v" min="${V_MIN}" max="${maxV(st.bs)}" step="1" value="${st.v}" disabled></label>
-<div class="im-sizes" role="group" aria-label="Block size">${sizes}</div>
-</div>
-<div class="im-plot" data-part="strip">${stripSvg(st)}</div>
-<div data-part="slots">${slotsHtml(st)}</div>
-<div data-part="chain">${chainHtml(st)}</div>
-<p class="im-summary" data-part="summary" aria-live="polite">${pathSummary(st)}</p>
-<div data-part="ranges">${rangesHtml(st)}</div>
-<figcaption>The ext2/ext3 block map, computed for the chosen offset. The inode holds 15 four-byte block numbers: 12 direct pointers, then one single, one double and one triple indirect pointer. A pointer block holds block size ÷ 4 entries. The slider is logarithmic; the strip above it shows which pointer serves each range of offsets.</figcaption>
-</figure>`;
-}
+const slot = (cls: string, text: string, phys: number | null, title: string): string =>
+  `<span class="im-cell ${cls}"${phys === null ? "" : ` data-phys="${phys}"`} title="${title}">${text}</span>`;
 
-// ---- extents preset -------------------------------------------------------
-
-export function compareHtml(st: State): string {
-  const blocks = fileBlocks(st.s);
-  const n = extentsOf(st.s, st.frag);
-  const tree = extentTree(n, EXT_BS);
-  const cap = blockMapCapacity(EXT_BS);
-  const bmOk = blocks <= cap;
-  const bm = bmOk ? blockMapMetaBlocks(blocks, EXT_BS) : NaN;
-  const bmReads = bmOk ? blockPath((blocks - 1) * EXT_BS, EXT_BS).level : NaN;
-  const avg = bytes((blocks / n) * EXT_BS);
-  const rows = [
-    `<tr><td><i class="im-key im-bm"></i>Block map</td><td>${bmOk ? int(bm) : "—"}</td><td>${bmOk ? bytes(bm * EXT_BS) : "file too large"}</td><td>${bmOk ? `up to ${bmReads}` : "—"}</td></tr>`,
-    `<tr><td><i class="im-key im-ex"></i>Extents</td><td>${int(tree.blocks)}</td><td>${bytes(tree.blocks * EXT_BS)}</td><td>${tree.depth}</td></tr>`,
+export function blockMapHtml(on: readonly boolean[]): string {
+  const phys = layout(on);
+  const runs = runOf(extentsFrom(phys));
+  const bm = blockMapFrom(phys, BS);
+  const rc = (b: number) => `im-r${runs.get(b)! % 2}`;
+  const inode = [
+    ...bm.direct.map((b, i) => (b === null ? slot("im-empty", "", null, `i_block[${i}], unused`) : slot(rc(b), String(b), b, `i_block[${i}]: logical block ${i}`))),
+    bm.single.length ? slot("im-ptr", "IND", null, "i_block[12]: the single indirect block") : slot("im-empty", "", null, "i_block[12], unused"),
+    slot("im-empty", "", null, "i_block[13], double indirect, unused"),
+    slot("im-empty", "", null, "i_block[14], triple indirect, unused"),
   ].join("");
-  const bar = (v: number, cls: string, label: string) => {
-    const top = Math.log2(1 + Math.max(bm || 0, tree.blocks, 1));
-    const w = v > 0 ? Math.max(1.5, (Math.log2(1 + v) / Math.max(top, 1)) * 100) : 0;
-    return `<div class="im-bar"><span class="im-bar-name">${label}</span><span class="im-bar-track"><span class="${cls}" style="width:${w.toFixed(1)}%"></span></span><span class="im-bar-v">${Number.isNaN(v) ? "—" : int(v)}</span></div>`;
-  };
-  const where =
-    tree.depth === 0
-      ? `All ${int(n)} fit in the inode itself (it holds four), so no tree block is needed.`
-      : `They no longer fit in the inode's four slots, so they move to ${int(tree.leaves)} leaf block${tree.leaves > 1 ? "s" : ""} of up to 340 entries${tree.blocks > tree.leaves ? `, plus ${int(tree.blocks - tree.leaves)} index block${tree.blocks - tree.leaves > 1 ? "s" : ""}` : ""}; a lookup reads ${tree.depth} tree block${tree.depth > 1 ? "s" : ""}.`;
-  return `<p class="im-summary">A ${bytes(sizeOf(st.s))} file is ${int(blocks)} blocks of 4 KiB, stored as <b>${int(n)}</b> extent${n > 1 ? "s" : ""} (runs of contiguous blocks; average run ${avg}). ${where}</p>
-<div class="im-bars" aria-hidden="true">${bar(bm, "im-bm", "Block map")}${bar(tree.blocks, "im-ex", "Extents")}</div>
-<table class="im-table"><thead><tr><th>Scheme</th><th>Pointer blocks</th><th>Size</th><th>Reads per lookup</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const per = pointersPerBlock(BS);
+  const ind = bm.single.length
+    ? `<div class="im-blockbox"><div class="im-boxhead">Single indirect block <small>4 KiB, ${int(bm.single.length)} of ${int(per)} entries used</small></div><div class="im-cells">${bm.single
+        .map((b, j) => slot(rc(b), String(b), b, `entry ${j}: logical block ${DIRECT + j}`))
+        .join("")}</div></div>`
+    : "";
+  return `<div class="im-blockbox im-inode"><div class="im-boxhead">Inode, <code>i_block</code> <small>15 pointers of 4 bytes</small></div><div class="im-cells im-slots">${inode}</div></div>${ind}`;
 }
 
-function extentsFigure(st: State): string {
-  const n = extentsOf(st.s, st.frag);
-  return `<figure class="im" data-mode="extents">
-<div class="im-controls im-two">
-<label class="im-slider"><span>File size <output name="size-out">${bytes(sizeOf(st.s))}</output></span><input type="range" name="s" min="${S_MIN}" max="${S_MAX}" step="1" value="${st.s}" disabled></label>
-<label class="im-slider"><span>Extents (fragmentation) <output name="ext-out">${int(n)}</output></span><input type="range" name="frag" min="0" max="100" step="1" value="${st.frag}" disabled></label>
+export function extentsHtml(on: readonly boolean[]): string {
+  const ex = extentsFrom(layout(on));
+  const entry = (e: Extent, r: number) => {
+    const span = e.len === 1 ? `${e.logical}` : `${e.logical}–${e.logical + e.len - 1}`;
+    return `<span class="im-cell im-ext im-r${r % 2}" data-p0="${e.phys}" data-p1="${e.phys + e.len - 1}" title="logical ${span}, ${plural(e.len, "block")} starting at disk block ${e.phys}">${span} <span class="im-to">→</span> ${e.phys}</span>`;
+  };
+  const head = `<span class="im-cell im-hdr" title="12-byte extent header">hdr</span>`;
+  if (ex.length <= EXTENTS_IN_INODE) {
+    const empty = Array.from({ length: EXTENTS_IN_INODE - ex.length }, () => `<span class="im-cell im-ext im-empty"></span>`).join("");
+    return `<div class="im-blockbox im-inode"><div class="im-boxhead">Inode, <code>i_block</code> <small>header and 4 entries of 12 bytes</small></div><div class="im-cells im-exts">${head}${ex.map(entry).join("")}${empty}</div></div>`;
+  }
+  const idx = `<span class="im-cell im-ext im-ptr" title="index entry: points at the leaf block">index → leaf</span>`;
+  const empty = Array.from({ length: EXTENTS_IN_INODE - 1 }, () => `<span class="im-cell im-ext im-empty"></span>`).join("");
+  return `<div class="im-blockbox im-inode"><div class="im-boxhead">Inode, <code>i_block</code> <small>${plural(ex.length, "run")} do not fit in 4 entries</small></div><div class="im-cells im-exts">${head}${idx}${empty}</div></div>
+<div class="im-blockbox"><div class="im-boxhead">Extent leaf block <small>4 KiB, ${int(ex.length)} of ${int(extentsPerBlock(BS))} entries used</small></div><div class="im-cells im-exts">${head}${ex.map(entry).join("")}</div></div>`;
+}
+
+export interface Costs {
+  blocks: number;
+  runs: number;
+  bmBytes: number;
+  bmBlocks: number;
+  exBytes: number;
+  exBlocks: number;
+}
+
+export function costs(on: readonly boolean[]): Costs {
+  const phys = layout(on);
+  const runs = extentsFrom(phys).length;
+  return {
+    blocks: phys.length,
+    runs,
+    bmBytes: 4 * phys.length,
+    bmBlocks: blockMapMetaBlocks(phys.length, BS),
+    exBytes: 12 * runs,
+    exBlocks: extentTree(runs, BS).blocks,
+  };
+}
+
+const mark = (a: number, b: number) => (a < b ? ' class="im-less"' : "");
+
+export function tableHtml(on: readonly boolean[]): string {
+  const c = costs(on);
+  return `<table class="im-table"><thead><tr><th>Index</th><th>Entries</th><th>Entry bytes</th><th>Blocks outside the inode</th></tr></thead><tbody>
+<tr><td><i class="im-key im-kbm"></i>Block map</td><td>${plural(c.blocks, "pointer")}</td><td${mark(c.bmBytes, c.exBytes)}>${int(c.bmBytes)} B</td><td${mark(c.bmBlocks, c.exBlocks)}>${c.bmBlocks}</td></tr>
+<tr><td><i class="im-key im-kex"></i>Extents</td><td>${plural(c.runs, "extent")}</td><td${mark(c.exBytes, c.bmBytes)}>${int(c.exBytes)} B</td><td${mark(c.exBlocks, c.bmBlocks)}>${c.exBlocks}</td></tr>
+</tbody></table>`;
+}
+
+export function summary(on: readonly boolean[]): string {
+  const c = costs(on);
+  if (c.blocks === 0) return "The file is empty. Place blocks on the disk strip to build it.";
+  return `The file is ${plural(c.blocks, "block")} (${bytes(c.blocks * BS)}) in ${plural(c.runs, "run")} of contiguous blocks. Its logical blocks are numbered in disk order.`;
+}
+
+export function scaleHtml(on: readonly boolean[]): string {
+  const c = costs(on);
+  if (c.blocks === 0) return "";
+  const n = scaledExtents(c.blocks, c.runs, SCALE_BLOCKS);
+  const bm = blockMapMetaBlocks(SCALE_BLOCKS, BS);
+  const ex = extentTree(n, BS).blocks;
+  const breaks = c.blocks > 1 ? `${c.runs - 1} of ${c.blocks - 1} block boundaries start a new run` : "a one-block file has no boundaries; taken as contiguous";
+  const verdict = ex < bm ? "the extents are smaller" : ex > bm ? "the block map is smaller" : "they are equal";
+  return `At 1 GiB (${int(SCALE_BLOCKS)} blocks) with the same break rate (${breaks}): the block map needs <b>${int(bm)}</b> pointer blocks, and about ${plural(n, "extent")} need <b>${int(ex)}</b> tree blocks, so ${verdict}.`;
+}
+
+export function initialOn(): boolean[] {
+  const on = new Array<boolean>(DISK).fill(false);
+  for (const i of START) on[i] = true;
+  return on;
+}
+
+export function render(_props: Record<string, unknown> = {}): string {
+  const on = initialOn();
+  return `<figure class="im" aria-label="One file's blocks on disk and the block map and extent tree that index them">
+<div class="im-diskhead"><span>Disk blocks ${BASE} to ${BASE + DISK - 1}: click or drag to place the file's blocks</span><button type="button" name="clear" disabled>Clear</button></div>
+<div class="im-disk" data-part="disk" role="group" aria-label="Disk blocks">${diskHtml(on, true)}</div>
+<p class="im-summary" data-part="summary" aria-live="polite">${summary(on)}</p>
+<div class="im-two">
+<section class="im-col"><h4><i class="im-key im-kbm"></i>Block map (ext2, ext3)</h4><div data-part="bm">${blockMapHtml(on)}</div></section>
+<section class="im-col"><h4><i class="im-key im-kex"></i>Extents (ext4)</h4><div data-part="ex">${extentsHtml(on)}</div></section>
 </div>
-<div data-part="compare" aria-live="polite">${compareHtml(st)}</div>
-<figcaption>Pointer metadata for one file with 4 KiB blocks, computed. The block map needs one pointer per block whatever the layout, so its cost grows with file size. An extent needs 12 bytes per run of up to ${int(EXTENT_MAX_LEN)} blocks (128 MiB), so its cost grows with the number of runs. At the left end of the second slider the file is as contiguous as extents allow; at the right end every block is its own extent. Bars use a log scale.</figcaption>
+<div data-part="table">${tableHtml(on)}</div>
+<p class="im-scale" data-part="scale">${scaleHtml(on)}</p>
+<figcaption>Both indexes computed from the layout above, with 4 KiB blocks. Cell colours alternate between runs; numbers in the indexes are disk blocks. The block map stores one 4-byte pointer per block, the first 12 in the inode and the rest in a single indirect block of 1,024 entries. ext4 stores one 12-byte entry per run, four in the inode and the rest in a leaf block of 340. The last line applies the layout's rate of run breaks to a 1 GiB file.</figcaption>
 </figure>`;
 }
-
-// ---- entry ----------------------------------------------------------------
-
-export interface Props {
-  preset?: unknown;
-  offset?: unknown;
-  size?: unknown;
-}
-
-export function initial(props: Props): State {
-  const mode: Mode = props.preset === "extents" ? "extents" : "blockmap";
-  const raw = Number(props.offset ?? 5_000_000);
-  const off = Number.isFinite(raw) && raw >= 1024 && raw < blockMapCapacity(4096) * 4096 ? Math.floor(raw) : 5_000_000;
-  const v = Math.round(vOf(off));
-  const size = Number(props.size ?? 2 ** 30);
-  const s = Number.isFinite(size) && size > 0 ? Math.round(4 * Math.log2(size)) : 120;
-  return { mode, v: Math.min(maxV(4096), Math.max(V_MIN, v)), off, bs: 4096, s: Math.min(S_MAX, Math.max(S_MIN, s)), frag: 0 };
-}
-
-export function render(props: Props = {}): string {
-  const st = initial(props);
-  return st.mode === "extents" ? extentsFigure(st) : blockmapFigure(st);
-}
-

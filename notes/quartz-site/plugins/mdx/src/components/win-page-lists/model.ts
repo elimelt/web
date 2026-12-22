@@ -50,12 +50,36 @@ export interface Config {
 }
 
 // Page states.
-const UNTOUCHED = 0;
-const WS = 1;
-const STANDBY = 2;
-const MODIFIED = 3;
-const DISK = 4;
-const GONE = 5;
+export const UNTOUCHED = 0;
+export const WS = 1;
+export const STANDBY = 2;
+export const MODIFIED = 3;
+/** The frame was repurposed; the page's only copy is on disk. */
+export const DISK = 4;
+export const GONE = 5;
+
+// What happened to a watched page during a pass (bit flags; several can happen in one pass).
+export const EV_FIRST = 1;
+export const EV_SOFT = 2;
+export const EV_HARD = 4;
+/** Trimmed from the working set to the standby or modified list. */
+export const EV_TRIM = 8;
+/** Written by the modified page writer, moving it from modified to standby. */
+export const EV_WRITE = 16;
+/** Its standby frame was taken for another page. */
+export const EV_REPURPOSE = 32;
+/** Read back into standby by prefetch. */
+export const EV_PREFETCH = 64;
+
+/** The life of every page of one process: state at the end of each pass, and what happened during it. */
+export interface Life {
+  pages: number;
+  passes: number;
+  /** state[pass * pages + page], one of the page states above. */
+  state: Uint8Array;
+  /** events[pass * pages + page], EV_* flags. */
+  events: Uint8Array;
+}
 
 export interface Counts {
   soft: number;
@@ -87,6 +111,8 @@ export interface Result {
   prefetched: number;
   /** Standby pages repurposed. */
   repurposed: number;
+  /** Present when simulate() was asked to watch a process. */
+  life?: Life;
 }
 
 /** Thresholds of the simulated working set manager and modified page writer, in frames. */
@@ -127,8 +153,21 @@ class Fifo {
   }
 }
 
-export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result {
+export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config, watch = -1): Result {
   const N = cfg.frames;
+  const life: Life | undefined =
+    watch >= 0
+      ? {
+          pages: procs[watch].trace.pages,
+          passes: passes.length,
+          state: new Uint8Array(procs[watch].trace.pages * passes.length),
+          events: new Uint8Array(procs[watch].trace.pages * passes.length),
+        }
+      : undefined;
+  let passNo = 0;
+  const note = (pi: number, page: number, ev: number) => {
+    if (life && pi === watch) life.events[passNo * life.pages + page] |= ev;
+  };
   const T = thresholds(N);
   const ps: P[] = procs.map((spec) => {
     const n = spec.trace.pages;
@@ -186,6 +225,7 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
     const p = ps[pi];
     p.ws--;
     p.accessed[page] = 0;
+    note(pi, page, EV_TRIM);
     if (p.dirty[page]) toModified(pi, page);
     else toStandby(pi, page);
   };
@@ -202,6 +242,7 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
       ps[pi].dirty[page] = 0;
       total--;
       writes++;
+      note(pi, page, EV_WRITE);
       toStandby(pi, page);
     }
     modQ.compact();
@@ -219,6 +260,7 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
         p.standby--;
         p.evicted[page] = clock++;
         repurposed++;
+        note(q.q[i], page, EV_REPURPOSE);
         q.compact();
         return true;
       }
@@ -318,19 +360,23 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
         } else if (s === STANDBY) {
           p.standby--;
           soft[pi]++;
+          note(pi, page, EV_SOFT);
           addToWs(pi, page, write);
         } else if (s === MODIFIED) {
           p.modified--;
           soft[pi]++;
+          note(pi, page, EV_SOFT);
           addToWs(pi, page, true);
         } else if (s === UNTOUCHED) {
           first[pi]++;
+          note(pi, page, EV_FIRST);
           const image = tr.code[page] === 1;
           frame(pi, page, !image);
           // A demand-zero page has no copy on disk until the modified page writer makes one.
           addToWs(pi, page, image ? write : true);
         } else if (s === DISK) {
           hard[pi]++;
+          note(pi, page, EV_HARD);
           frame(pi, page, false);
           addToWs(pi, page, write);
         }
@@ -389,6 +435,7 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
         ps[pi].dirty[page] = 0;
         toStandby(pi, page);
         prefetched++;
+        note(pi, page, EV_PREFETCH);
       }
     }
     // The zero page thread.
@@ -403,6 +450,8 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
       totals[pi].hard += hard[pi];
       totals[pi].first += first[pi];
     }
+    if (life) life.state.set(ps[watch].state, passNo * life.pages);
+    passNo++;
     snaps.push({
       ws: ps.map((p) => p.ws),
       standby: ps.map((p) => p.standby),
@@ -413,7 +462,7 @@ export function simulate(procs: ProcSpec[], passes: Pass[], cfg: Config): Result
       first,
     });
   }
-  return { snaps, phases, totals, writes, prefetched, repurposed };
+  return { snaps, phases, totals, writes, prefetched, repurposed, life };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,10 @@
-// A look-aside cache in front of a database, with one key x, stepped one
-// client operation at a time. Readers run the look-aside read path (get; on a
-// miss, SELECT and then set); the writer runs UPDATE and then DELETE. Three
-// cache protocols, matching the Lua scripts in the note's Redis harness:
+// A look-aside cache in front of a database, with one key x. Three readers and
+// one writer run in a loop; the reader of the page is the scheduler and picks
+// which client takes its next operation. Readers run the look-aside read path
+// (get; on a miss, SELECT and then set) and then start again; the writer runs
+// UPDATE and then DELETE and then starts again. The same schedule runs under
+// three cache protocols at once, matching the Lua scripts in the note's Redis
+// harness:
 //
 //   plain  get, SELECT, set: any fill is stored.
 //   token  a miss returns a lease token; DELETE invalidates every outstanding
@@ -11,6 +14,11 @@
 //          misses while a token is out is told to wait and retries later
 //          (the rate limit of Nishtala et al., NSDI 2013, section 3.2.1).
 //
+// Staleness follows the note's measurement: a value is stale when it is older
+// than a version whose cache delete has completed. A hit between the writer's
+// commit and its delete returns an older version than the database holds, but
+// no protocol here prevents it; it is reported apart, as the window.
+//
 // Nothing here touches the DOM, so the tests and the build run it in Node.
 
 export type Mode = "plain" | "token" | "lease";
@@ -18,7 +26,25 @@ export const MODES: Mode[] = ["plain", "token", "lease"];
 export const MODE_LABELS: Record<Mode, string> = { plain: "Plain", token: "Tokens", lease: "Tokens + wait" };
 
 export type Role = "reader" | "writer";
-export type Phase = "get" | "retry" | "db" | "set" | "update" | "delete" | "done";
+export type Phase = "get" | "retry" | "db" | "set" | "update" | "delete";
+
+export interface ClientSpec {
+  id: string;
+  role: Role;
+}
+
+export const CLIENTS: ClientSpec[] = [
+  { id: "R1", role: "reader" },
+  { id: "R2", role: "reader" },
+  { id: "R3", role: "reader" },
+  { id: "W", role: "writer" },
+];
+
+/** x starts cached, at the version the database holds. */
+export const START = { cache: 1, db: 1 };
+
+/** The most moves one schedule may hold; the log scrolls, and this keeps it bounded. */
+export const MAX_MOVES = 40;
 
 export interface Client {
   id: string;
@@ -26,143 +52,130 @@ export interface Client {
   phase: Phase;
   token: number | null;
   val: number | null; // the version this reader read from the database
-  got: number | null; // the version this reader returned to its caller
 }
 
 export interface World {
   cache: number | null; // cached version of x, or null when absent
   db: number; // version of x in the database
+  deleted: number; // newest version whose cache delete has completed
   tokens: number[]; // outstanding lease tokens for x
   nextToken: number;
   dbReads: number;
   rejected: number;
+  waits: number;
+  staleSets: number; // fills that stored a version older than `deleted`
+  staleReads: number; // hits that returned a version older than `deleted`
 }
 
-export type Tone = "plain" | "good" | "bad" | "wait";
+/** bad: a stale set or stale read; good: a fresh hit or a rejected stale fill; wait: told to retry; window: a hit inside the commit-to-delete window. */
+export type Tone = "plain" | "good" | "bad" | "wait" | "window";
 
 export interface Step {
   actor: string;
-  role: Role;
-  action: string; // what the client does, known before it runs
-  result: string; // what came back
+  action: string; // what the client did
+  result: string; // what came back, or "" when nothing does
   tone: Tone;
   note: string; // one sentence explaining the step
 }
 
-export interface Snapshot {
+export interface Lane {
   world: World;
   clients: Client[];
 }
 
-export interface Scenario {
-  label: string;
-  cache: number | null;
-  db: number;
-  clients: { id: string; role: Role }[];
-  /** Client ids that take the first steps, in order; after it, unfinished clients take turns. */
-  prefix: string[];
-  intro: string;
+export interface Move {
+  actor: string;
+  steps: Record<Mode, Step>;
 }
 
-export const SCENARIOS: Record<string, Scenario> = {
-  "stale-set": {
-    label: "Stale set",
-    cache: null,
-    db: 1,
-    clients: [
-      { id: "R1", role: "reader" },
-      { id: "W", role: "writer" },
-      { id: "R2", role: "reader" },
-    ],
-    prefix: ["R1", "R1", "W", "W", "R1"],
-    intro: "x is not cached. R1 misses and reads v1; before R1 fills the cache, W writes v2 and deletes x.",
-  },
-  herd: {
-    label: "Thundering herd",
-    cache: 1,
-    db: 1,
-    clients: [
-      { id: "W", role: "writer" },
-      { id: "R1", role: "reader" },
-      { id: "R2", role: "reader" },
-      { id: "R3", role: "reader" },
-    ],
-    prefix: ["W", "W"],
-    intro: "x is cached as v1 and read by three readers. W writes v2 and deletes x; then the readers take turns.",
-  },
-};
-
-export const SCENARIO_KEYS = Object.keys(SCENARIOS);
-export const DEFAULT_SCENARIO = "stale-set";
-
-export const scenarioKey = (v: unknown): string => (typeof v === "string" && v in SCENARIOS ? v : DEFAULT_SCENARIO);
-export const modeKey = (v: unknown): Mode => (typeof v === "string" && (MODES as string[]).includes(v) ? (v as Mode) : "plain");
-
-export function initial(s: Scenario): Snapshot {
-  return {
-    world: { cache: s.cache, db: s.db, tokens: [], nextToken: 1, dbReads: 0, rejected: 0 },
-    clients: s.clients.map((c) => ({
-      id: c.id,
-      role: c.role,
-      phase: c.role === "writer" ? "update" : "get",
-      token: null,
-      val: null,
-      got: null,
-    })),
-  };
+export interface Run {
+  lanes: Record<Mode, Lane>;
+  moves: Move[];
 }
 
 const v = (n: number) => `v${n}`;
 
+export function lane(): Lane {
+  return {
+    world: { cache: START.cache, db: START.db, deleted: START.db, tokens: [], nextToken: 1, dbReads: 0, rejected: 0, waits: 0, staleSets: 0, staleReads: 0 },
+    clients: CLIENTS.map((c) => ({ id: c.id, role: c.role, phase: c.role === "writer" ? "update" : "get", token: null, val: null })),
+  };
+}
+
+/** The next action of a client, as shown before it runs. */
+export function nextAction(c: Client, w: World, mode: Mode): string {
+  switch (c.phase) {
+    case "update":
+      return `UPDATE ${v(w.db + 1)}`;
+    case "delete":
+      return "DELETE x";
+    case "get":
+      return "get x";
+    case "retry":
+      return "retry get";
+    case "db":
+      return "SELECT x";
+    case "set":
+      return mode === "plain" ? `set ${v(c.val as number)}` : `set ${v(c.val as number)} (t${c.token})`;
+  }
+}
+
 /** Advances one client by one operation, mutating world and client, and describes it. */
 export function stepClient(w: World, c: Client, mode: Mode): Step {
-  const base = { actor: c.id, role: c.role };
+  const action = nextAction(c, w, mode);
+  const base = { actor: c.id, action };
   switch (c.phase) {
     case "update": {
       w.db += 1;
       c.phase = "delete";
-      return { ...base, action: `UPDATE x = ${v(w.db)}`, result: "", tone: "plain", note: `W commits ${v(w.db)} to the database.` };
+      return { ...base, result: "", tone: "plain", note: `${c.id} commits ${v(w.db)} to the database; x is still cached until the delete.` };
     }
     case "delete": {
       const voided = w.tokens.slice();
       w.cache = null;
       w.tokens = [];
-      c.phase = "done";
-      const res = mode !== "plain" && voided.length ? `voids token ${voided.join(", ")}` : "";
+      w.deleted = w.db;
+      c.phase = "update";
+      const res = mode !== "plain" && voided.length ? `voids t${voided.join(", t")}` : "";
       const note =
-        voided.length && mode !== "plain"
+        mode !== "plain" && voided.length
           ? `The delete removes x and invalidates token ${voided.join(" and ")}, so a fill that carries it will be rejected.`
-          : mode === "plain"
-            ? "W deletes x from the cache."
-            : "W deletes x from the cache; no lease token is out, so none is invalidated.";
-      return { ...base, action: "DELETE x", result: res, tone: "plain", note };
+          : `${c.id} deletes x from the cache.`;
+      return { ...base, result: res, tone: "plain", note };
     }
     case "get":
     case "retry": {
-      const action = c.phase === "retry" ? "retry get x" : "get x";
       if (w.cache !== null) {
-        c.got = w.cache;
-        c.phase = "done";
-        const stale = w.cache < w.db;
-        return {
-          ...base,
-          action,
-          result: `hit ${v(w.cache)}`,
-          tone: stale ? "bad" : "good",
-          note: stale
-            ? `${c.id} is served ${v(w.cache)} from the cache, although the database has held ${v(w.db)} since before this read began.`
-            : `${c.id} is served the current value ${v(w.cache)} from the cache.`,
-        };
+        const got = w.cache;
+        c.phase = "get";
+        if (got < w.deleted) {
+          w.staleReads += 1;
+          return {
+            ...base,
+            result: `hit ${v(got)}`,
+            tone: "bad",
+            note: `${c.id} is served ${v(got)} from the cache, although the delete that followed the write of ${v(w.deleted)} has completed: a stale read.`,
+          };
+        }
+        if (got < w.db) {
+          return {
+            ...base,
+            result: `hit ${v(got)}`,
+            tone: "window",
+            note: `${c.id} is served ${v(got)} while the database holds ${v(w.db)}; the writer has committed but not yet deleted x, a window no protocol here closes.`,
+          };
+        }
+        return { ...base, result: `hit ${v(got)}`, tone: "good", note: `${c.id} is served the current value ${v(got)} from the cache.` };
       }
       if (mode === "plain") {
         c.phase = "db";
-        return { ...base, action, result: "miss", tone: "plain", note: `${c.id} misses and will read the database.` };
+        return { ...base, result: "miss", tone: "plain", note: `${c.id} misses and will read the database.` };
       }
       if (mode === "lease" && w.tokens.length > 0) {
         c.phase = "retry";
+        w.waits += 1;
         return {
           ...base,
-          action,
           result: "wait",
           tone: "wait",
           note: `Token ${w.tokens[0]} is still out, so the cache tells ${c.id} to wait briefly and retry instead of reading the database.`,
@@ -172,140 +185,97 @@ export function stepClient(w: World, c: Client, mode: Mode): Step {
       w.tokens.push(t);
       c.token = t;
       c.phase = "db";
-      return { ...base, action, result: `miss, token ${t}`, tone: "plain", note: `${c.id} misses and receives lease token ${t} with the miss.` };
+      return { ...base, result: `miss, t${t}`, tone: "plain", note: `${c.id} misses and receives lease token ${t} with the miss.` };
     }
     case "db": {
       c.val = w.db;
       w.dbReads += 1;
       c.phase = "set";
-      return { ...base, action: "SELECT x", result: v(w.db), tone: "plain", note: `${c.id} reads ${v(w.db)} from the database.` };
+      return { ...base, result: v(w.db), tone: "plain", note: `${c.id} reads ${v(w.db)} from the database.` };
     }
     case "set": {
       const val = c.val as number;
-      c.phase = "done";
-      c.got = val;
-      const action = mode === "plain" ? `set x = ${v(val)}` : `set x = ${v(val)}, token ${c.token}`;
+      c.phase = "get";
       const ok = mode === "plain" || (c.token !== null && w.tokens.includes(c.token));
+      c.token = null;
       if (ok) {
         w.cache = val;
         if (mode !== "plain") w.tokens = [];
-        const stale = val < w.db;
+        if (val < w.deleted) {
+          w.staleSets += 1;
+          return {
+            ...base,
+            result: "stored",
+            tone: "bad",
+            note: `The cache stores ${v(val)} after the delete that followed the write of ${v(w.deleted)}: a stale set, which stays until the next delete of x.`,
+          };
+        }
         return {
           ...base,
-          action,
           result: "stored",
-          tone: stale ? "bad" : "plain",
-          note: stale
-            ? `The cache stores ${v(val)} after the delete of x, while the database holds ${v(w.db)}: a stale set.`
-            : `The cache stores ${v(val)}.`,
+          tone: "plain",
+          note: val < w.db ? `The cache stores ${v(val)}; the writer's pending delete will remove it.` : `The cache stores ${v(val)}.`,
         };
       }
       w.rejected += 1;
       return {
         ...base,
-        action,
         result: "rejected",
         tone: "good",
         note:
           val < w.db
-            ? `Token ${c.token} was invalidated by the delete, so the cache rejects the old value ${v(val)}.`
+            ? `The token was invalidated by a delete, so the cache rejects the old value ${v(val)}.`
             : `Another reader's fill already consumed the key's tokens, so this fill is rejected.`,
       };
     }
-    default:
-      throw new Error(`client ${c.id} has finished`);
   }
 }
 
-/** The next action of a client, as shown before it runs. */
-export function nextAction(c: Client, w: World, mode: Mode): string {
-  switch (c.phase) {
-    case "update":
-      return `UPDATE x = ${v(w.db + 1)}`;
-    case "delete":
-      return "DELETE x";
-    case "get":
-      return "get x";
-    case "retry":
-      return "retry get x";
-    case "db":
-      return "SELECT x";
-    case "set":
-      return mode === "plain" ? `set x = ${v(c.val as number)}` : `set x = ${v(c.val as number)}, token ${c.token}`;
-    default:
-      return "";
+export function start(): Run {
+  return { lanes: { plain: lane(), token: lane(), lease: lane() }, moves: [] };
+}
+
+export const isClient = (id: unknown): id is string => typeof id === "string" && CLIENTS.some((c) => c.id === id);
+
+/** Runs one client's next operation under every protocol. */
+export function move(run: Run, id: string): void {
+  if (!isClient(id) || run.moves.length >= MAX_MOVES) return;
+  const steps = {} as Record<Mode, Step>;
+  for (const mode of MODES) {
+    const l = run.lanes[mode];
+    steps[mode] = stepClient(l.world, l.clients.find((c) => c.id === id) as Client, mode);
   }
+  run.moves.push({ actor: id, steps });
 }
 
-const clone = (s: Snapshot): Snapshot => ({
-  world: { ...s.world, tokens: s.world.tokens.slice() },
-  clients: s.clients.map((c) => ({ ...c })),
-});
-
-export interface Trace {
-  scenario: string;
-  mode: Mode;
-  steps: Step[];
-  /** states[i] is the state after i steps; states.length = steps.length + 1. */
-  states: Snapshot[];
+/** Replays a schedule of client ids from the start. */
+export function play(schedule: readonly string[]): Run {
+  const run = start();
+  for (const id of schedule) move(run, id);
+  return run;
 }
 
-/** Runs a scenario to completion: the prefix first, then unfinished clients in turn. */
-export function trace(key: string, mode: Mode): Trace {
-  const s = SCENARIOS[key];
-  let cur = initial(s);
-  const states = [clone(cur)];
-  const steps: Step[] = [];
-  const byId = (id: string) => cur.clients.find((c) => c.id === id) as Client;
-  for (const id of s.prefix) {
-    steps.push(stepClient(cur.world, byId(id), mode));
-    states.push(clone(cur));
-  }
-  let turn = 0;
-  for (let guard = 0; guard < 200; guard++) {
-    const live = cur.clients.filter((c) => c.phase !== "done");
-    if (live.length === 0) break;
-    const c = live[turn % live.length];
-    const before = live.length;
-    steps.push(stepClient(cur.world, c, mode));
-    states.push(clone(cur));
-    // A client that finished leaves the rotation; the next one keeps its slot.
-    if (cur.clients.filter((x) => x.phase !== "done").length === before) turn += 1;
-  }
-  cur = states[states.length - 1];
-  return { scenario: key, mode, steps, states };
+export interface Example {
+  label: string;
+  schedule: string[];
 }
 
-/** The largest number of steps over every scenario and mode, for reserving rows. */
-export function maxSteps(): number {
-  let n = 0;
-  for (const k of SCENARIO_KEYS) for (const m of MODES) n = Math.max(n, trace(k, m).steps.length);
-  return n;
-}
+/** Two schedules that produce the races the note describes. */
+export const EXAMPLES: Record<string, Example> = {
+  "stale-set": {
+    label: "Stale set",
+    // W writes v2 and deletes; R1 misses and reads v2; W writes v3 and deletes; R1 fills v2; R2 reads.
+    schedule: ["W", "W", "R1", "R1", "W", "W", "R1", "R2"],
+  },
+  herd: {
+    label: "Herd",
+    // W writes and deletes; every reader misses before any of them fills.
+    schedule: ["W", "W", "R1", "R2", "R3", "R1", "R2", "R3", "R1", "R2", "R3"],
+  },
+};
+export const EXAMPLE_KEYS = Object.keys(EXAMPLES);
+export const exampleKey = (v: unknown): string => (typeof v === "string" && v in EXAMPLES ? v : "stale-set");
 
-export interface Outcome {
-  text: string;
-  tone: "good" | "bad";
-}
-
-/** One sentence on how the scenario ended under this protocol. */
-export function outcome(t: Trace): Outcome {
-  const last = t.states[t.states.length - 1];
-  const w = last.world;
-  const readers = last.clients.filter((c) => c.role === "reader");
-  if (t.scenario === "herd") {
-    const n = readers.length;
-    const tone = w.dbReads > 1 ? "bad" : "good";
-    return {
-      text: `${n} readers, 1 write: ${w.dbReads} database ${w.dbReads === 1 ? "read" : "reads"} to refill x.${
-        w.rejected ? ` ${w.rejected} redundant ${w.rejected === 1 ? "fill was" : "fills were"} rejected.` : ""
-      }`,
-      tone,
-    };
-  }
-  if (w.cache !== null && w.cache < w.db) {
-    return { text: `The cache keeps v${w.cache} while the database holds v${w.db}, until the next write to x deletes it.`, tone: "bad" };
-  }
-  const last2 = readers[readers.length - 1];
-  return { text: `The rejected fill left x uncached, so ${last2.id} missed and loaded v${last2.got}; cache and database agree.`, tone: "good" };
-}
+/** Parses a schedule from a data attribute, keeping only known client ids. */
+export const parseSchedule = (s: unknown): string[] =>
+  typeof s === "string" ? s.split(/[\s,]+/).filter(isClient).slice(0, MAX_MOVES) : [];

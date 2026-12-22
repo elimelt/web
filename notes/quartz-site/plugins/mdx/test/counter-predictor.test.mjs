@@ -15,7 +15,7 @@ const lab = path.join(here, "../../../../content/hardware/computer-architecture/
 const windows = JSON.parse(readFileSync(path.join(lab, "figure-windows.json"), "utf8"));
 
 const model = await load("components/counter-predictor/model.ts");
-const { render } = await load("components/counter-predictor/render.ts");
+const { render, readout } = await load("components/counter-predictor/render.ts");
 const { mulberry32 } = await load("shared/random.ts");
 
 // Next state of a 2-bit counter, written out as a table: [not taken, taken].
@@ -85,22 +85,75 @@ test("the counters match the independent references on the presets and on random
   }
 });
 
-test("the build renders the finished replay with its controls disabled", () => {
-  for (const preset of Object.keys(model.presets)) {
-    for (const bits of [1, 2]) {
-      const html = render({ preset, bits });
-      assert.equal((html.match(/<li class="cp-cell/g) ?? []).length, 64);
-      assert.equal((html.match(/cp-future/g) ?? []).length, 0);
-      assert.equal((html.match(/class="cp-state cp-/g) ?? []).length, bits === 1 ? 2 : 4);
-      assert.equal((html.match(/ disabled>/g) ?? []).length, 2);
-      const p = model.presets[preset];
-      const m = misses(bits, p.start[bits], p.outcomes);
-      assert.match(html, new RegExp(`${m} misses in 64 outcomes`));
+const count = (html, re) => (html.match(re) ?? []).length;
+
+test("the build renders every group finished: one column per execution, one shaded cell per miss", () => {
+  const html = render();
+  assert.equal(count(html, /<section class="cp-group/g), 4);
+  const groups = html.split('<section class="cp-group').slice(1);
+  const runs = [...model.ORDER.map((k) => model.presets[k]), { outcomes: model.parsePattern("TTTN").outcomes, start: model.FRESH }];
+  groups.forEach((group, n) => {
+    const { outcomes, start } = runs[n];
+    const [wide, narrow] = group.split("<svg").slice(1);
+    assert.match(wide, /class="cp-svg cp-wide" data-per="64"/);
+    assert.match(narrow, /class="cp-svg cp-narrow" data-per="32"/);
+    for (const g of [wide, narrow]) {
+    assert.equal(count(g, /<rect class="cp-[tn]"/g), 64);
+    assert.equal(count(g, /<rect class="cp-t"/g), [...outcomes].filter((c) => c === "T").length);
+    const m1 = misses(1, start[1], outcomes);
+    const m2 = misses(2, start[2], outcomes);
+    assert.equal(count(g, /<rect class="cp-miss"/g), m1 + m2);
+    const counts = [...g.matchAll(/<text class="cp-count"[^>]*>(\d+)</g)].map((x) => Number(x[1]));
+    assert.deepEqual(counts, [m1, m2]);
+    assert.match(g, /data-part="cursor"[^>]*visibility="hidden"/);
     }
+    assert.equal(count(narrow, /<path class="cp-line"/g), 4, "two bands of two counters");
+  });
+  assert.match(html, /<input type="text" name="pattern" value="TTTN"[^>]*disabled/);
+  assert.doesNotMatch(html, /<button/, "no replay controls");
+  assert.doesNotMatch(html, /\sid="/, "no page-global ids");
+});
+
+test("the loop branch's misses: the exit costs the 1-bit counter two, the 2-bit counter one", () => {
+  const p = model.presets.loop;
+  const one = model.replay(1, p.start[1], p.outcomes);
+  const two = model.replay(2, p.start[2], p.outcomes);
+  p.outcomes.split("").forEach((c, i) => {
+    assert.equal(two[i].hit, c === "T", "2-bit misses exactly the not-taken exits");
+    const prev = i === 0 ? (p.start[1] === 1 ? "T" : "N") : p.outcomes[i - 1];
+    assert.equal(one[i].hit, c === "T" && prev === "T", "1-bit misses each exit and the execution after it");
+  });
+});
+
+test("the state line passes through each counter's state before every execution", () => {
+  const p = model.presets.correlated;
+  const html = render();
+  const g = html.split('<section class="cp-group').slice(1)[2].split("<svg")[1];
+  const [line1, line2] = [...g.matchAll(/<path class="cp-line" d="([^"]+)"/g)].map((x) => x[1]);
+  const ys = (d) => [...d.matchAll(/[MV](?:[\d.]+ )?([\d.]+)/g)].map((x) => Number(x[1]));
+  for (const [bits, d] of [[1, line1], [2, line2]]) {
+    const before = model.replay(bits, p.start[bits], p.outcomes).map((s) => s.before);
+    const levels = [...new Set(ys(d))].sort((a, b) => b - a); // bottom (state 0) first
+    assert.equal(ys(d).length, 64);
+    ys(d).forEach((y, i) => assert.equal(levels.indexOf(y), [...new Set(before)].sort().indexOf(before[i]), `${bits}-bit, execution ${i}`));
   }
 });
 
-test("unknown attributes fall back to a valid figure", () => {
-  const html = render({ preset: "nope", bits: 9 });
-  assert.match(html, /data-preset="loop" data-bits="2"/);
+test("patterns: parsed, repeated to 64, rejected with a message", () => {
+  assert.equal(model.parsePattern("tn").outcomes, "TN".repeat(32));
+  assert.equal(model.parsePattern("T T N").outcomes.length, 64);
+  assert.equal(model.parsePattern("TTTTTTN").outcomes.slice(0, 14), "TTTTTTNTTTTTTN");
+  for (const bad of ["", "TX", "T".repeat(65)]) assert.equal(model.parsePattern(bad).ok, false);
+  // The note: a strict alternation makes both fresh counters miss every execution.
+  const tn = model.parsePattern("TN").outcomes;
+  assert.equal(misses(1, model.FRESH[1], tn), 64);
+  assert.equal(misses(2, model.FRESH[2], tn), 64);
+});
+
+test("readout names both counters' states at an execution", () => {
+  const p = model.presets.loop;
+  const text = readout(p.outcomes, p.start, 7);
+  assert.match(text, /^Execution 8: went not taken\./);
+  assert.match(text, /1-bit: in 1 \(last went taken\), predicted taken, missed, now 0\./);
+  assert.match(text, /2-bit: in 11 \(strongly taken\), predicted taken, missed, now 10\./);
 });

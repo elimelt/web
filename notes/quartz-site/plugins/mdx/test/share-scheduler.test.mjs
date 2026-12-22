@@ -104,25 +104,31 @@ test("errors sum to zero and running maxima are consistent", () => {
   }
 });
 
-test("render shows every preset with finite numbers and disabled controls", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const html = r.render({ preset: key, caption: "c" });
-    assert.ok(!/NaN|undefined|Infinity/.test(html), key);
-    assert.match(html, /<figure class="shs"/);
-    assert.equal((html.match(/<option /g) || []).length, Object.keys(m.PRESETS).length);
-    assert.ok((html.match(/disabled/g) || []).length >= 5);
-    assert.match(html, /<figcaption>c<\/figcaption>/);
-  }
-  assert.match(r.render({ preset: "nope" }), /data-preset="3-2-1"/);
-  // Six tasks: A drawn heavier, the five light tasks lighter; three tasks: plain lines.
-  const six = r.chart(m.run("5-1", 1), m.N, "x");
-  assert.equal((six.match(/shs-err-lead/g) || []).length, 2);
-  assert.equal((six.match(/shs-err-minor/g) || []).length, 10);
-  assert.ok(!/shs-err-(lead|minor)/.test(r.chart(m.run("3-2-1", 1), m.N, "x")));
-  const run = m.run("3-2-1", 1);
-  for (const k of [0, 1, 57, m.N]) {
-    const s = r.stats(run, k);
-    assert.ok(!/NaN|undefined/.test(s));
-    assert.ok(!/-\d/.test(r.chart(run, k, "x").replace(/[a-z-]+="[^"]*"/g, "").replace(/points="[^"]*"/g, "")), "true minus in labels");
-  }
+test("the static figure draws the three panels from the model", () => {
+  const html = r.render({ caption: "c" });
+  const count = (re, h = html) => (h.match(re) || []).length;
+  assert.ok(!/NaN|undefined|Infinity/.test(html));
+  assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
+  assert.match(html, /<figcaption>c<\/figcaption>/);
+  assert.equal(count(/class="shs-panel"/g), 3);
+  // panel 1: one line of task A per lottery draw
+  assert.equal(count(/shs-draw/g), r.DRAWS);
+  // panel 2: one line per task of 3 : 2 : 1 and a strip cell per quantum;
+  // panel 3: A heavier, the five light tasks lighter, over the first ZOOM quanta
+  const p2 = r.stridePanel("3-2-1", m.N, 20, [0]);
+  assert.equal(count(/class="shs-err"/g, p2), 3);
+  assert.equal(count(/<rect x=/g, p2), m.N);
+  const p3 = r.stridePanel("5-1", r.ZOOM, 3, [0]);
+  assert.equal(count(/shs-err-lead/g, p3), 1);
+  assert.equal(count(/shs-err-minor/g, p3), 5);
+  assert.equal(count(/<rect x=/g, p3), r.ZOOM);
+  // the statistics the panels print are the model's
+  assert.match(p2, /largest pairwise error 0\.75, bound [^=]*= 0\.75/);
+  assert.match(p3, /Largest absolute error 2\.50 quanta \(A\); largest pairwise error 0\.83/);
+  const runs = r.lotteryRuns();
+  assert.deepEqual(runs.map((x) => x.seed), Array.from({ length: r.DRAWS }, (_, i) => i + 1));
+  const worst = Math.max(...runs.map((x) => x.lottery.maxPair[m.N]));
+  assert.ok(html.includes(`to ${worst.toFixed(2)}.`), "lottery pairwise range");
+  // true minus signs in the tick labels
+  assert.ok(!/>-\d/.test(html));
 });

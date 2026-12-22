@@ -29,16 +29,11 @@ export interface Params {
 }
 
 export interface Preset {
-  id: string;
-  rho: number;
-  bias: number;
-  cells: Cell[];
+  /** "vanilla": the norm against k at several rho; "gated": the norm at one k against the carry-gate bias. */
+  id: "vanilla" | "gated";
 }
 
-export const PRESETS: Preset[] = [
-  { id: "vanilla", rho: 0.9, bias: 1, cells: ["vanilla"] },
-  { id: "gated", rho: 0.9, bias: 2, cells: ["vanilla", "lstm", "gru"] },
-];
+export const PRESETS: Preset[] = [{ id: "vanilla" }, { id: "gated" }];
 
 export const DRIVE = 0.5;
 

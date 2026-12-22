@@ -15,22 +15,19 @@ export interface Preset {
   algo: Algo;
   /** Name of the operation the run counts. */
   op: string;
-  /** Largest log2 n the slider offers. */
-  maxLog: number;
-  /** What n counts, for the size readout. */
-  unit: string;
 }
 
 export const PRESETS: Preset[] = [
-  { key: "binary-search", label: "Binary search", a: 1, k: 0, algo: "binary-search", op: "comparisons", maxLog: 10, unit: "elements" },
-  { key: "merge-sort", label: "Merge sort", a: 2, k: 1, algo: "merge-sort", op: "comparisons", maxLog: 10, unit: "elements" },
-  { key: "karatsuba", label: "Karatsuba", a: 3, k: 1, algo: "karatsuba", op: "digit operations", maxLog: 10, unit: "digits" },
-  { key: "four-products", label: "Four products", a: 4, k: 1, algo: "four-products", op: "digit operations", maxLog: 8, unit: "digits" },
-  { key: "strassen", label: "Strassen", a: 7, k: 2, algo: "strassen", op: "scalar operations", maxLog: 6, unit: "" },
-  { key: "quadratic", label: "2T(n/2) + n²", a: 2, k: 2, algo: "none", op: "", maxLog: 10, unit: "" },
+  { key: "binary-search", label: "Binary search", a: 1, k: 0, algo: "binary-search", op: "comparisons" },
+  { key: "merge-sort", label: "Merge sort", a: 2, k: 1, algo: "merge-sort", op: "comparisons" },
+  { key: "karatsuba", label: "Karatsuba", a: 3, k: 1, algo: "karatsuba", op: "digit operations" },
+  { key: "four-products", label: "Four products", a: 4, k: 1, algo: "four-products", op: "digit operations" },
+  { key: "strassen", label: "Strassen", a: 7, k: 2, algo: "strassen", op: "scalar operations" },
+  { key: "quadratic", label: "2T(n/2) + n²", a: 2, k: 2, algo: "none", op: "" },
 ];
 
-export const DEFAULT_LOG = 6;
+/** The figure runs every algorithm at n = 2^LOG. */
+export const LOG = 6;
 
 export function presetFor(key: unknown): Preset {
   return PRESETS.find((p) => p.key === key) ?? PRESETS[1];

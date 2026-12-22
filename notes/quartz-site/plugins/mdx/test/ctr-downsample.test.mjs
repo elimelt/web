@@ -9,13 +9,15 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, "../../../../content/ml/recommender-systems/predicting-clicks-on-ads-at-facebook-experiments/results");
 const raw = JSON.parse(readFileSync(path.join(dir, "figure-hist.json"), "utf8"));
 const exact = JSON.parse(readFileSync(path.join(dir, "sample.json"), "utf8"));
 const m = await load("components/ctr-downsample/model.ts");
-const { render } = await load("components/ctr-downsample/render.ts");
+const r = await load("components/ctr-downsample/render.ts");
+const { render } = r;
 const d = m.decode(raw);
 
 test("every run covers all 60,000 impressions and 287 clicks", () => {
@@ -72,18 +74,57 @@ test("reliability groups partition the run and share observed CTR between raw an
   }
 });
 
-test("renders the default state at w = 0.025 with every part, twice on a page", () => {
-  const html = render({ base: "/x/" });
-  for (const part of ['data-part="readout"', 'data-part="rel"', 'data-part="strip"', 'name="w-out">0.025<', "figcaption"]) assert.ok(html.includes(part), part);
+test("the static figure draws three rates' groups, raw and recalibrated, and a table row per rate", () => {
+  const html = render();
+  const n = d.rates.length;
+  assert.ok(!/<(input|button|select|form)\b/.test(html), "a static figure has no controls");
   assert.ok(!html.includes(" id="), "no page-global ids");
   assert.ok(!/NaN|undefined|Infinity/.test(html));
+  const sets = r.shown(d);
+  const raw = (html.match(/<circle class="ctrds-raw /g) ?? []).length;
+  const rec = (html.match(/<circle class="ctrds-rec"/g) ?? []).length;
+  const groups = sets.reduce((s, x) => s + x.raw.length, 0);
+  assert.equal(raw, groups);
+  assert.equal(rec, groups);
+  assert.equal((html.match(/<tr><th scope="row">/g) ?? []).length, n);
+  // q / p = w / (1 - p (1 - w)) lies in [w, 1] for every bin, so the group means do too
+  for (const s of sets) {
+    s.raw.forEach((g, i) => {
+      const ratio = s.rec[i].predicted / g.predicted;
+      assert.ok(ratio >= s.w - 1e-12 && ratio <= 1, `w ${s.w} group ${i}: ${ratio}`);
+      assert.equal(s.rec[i].observed, g.observed);
+    });
+  }
 });
 
-test("labels: seeds read as random_state values, percentages drop trailing zeros", async () => {
-  const draw = await load("components/ctr-downsample/draw.ts");
-  const html = render({});
-  assert.ok(html.includes('value="0" aria-pressed="true" disabled>0</button>'), "first seed button reads 0");
-  assert.equal(draw.valueText(0.01), "w = 0.01, keeps 1% of non-clicks");
-  assert.equal(draw.valueText(0.025), "w = 0.025, keeps 2.5% of non-clicks");
-  assert.equal(draw.valueText(0.5), "w = 0.5, keeps 50% of non-clicks");
+test("the table's means over seeds are the values the note quotes", () => {
+  const rows = r.rateRows(d);
+  const at = (w) => rows.find((x) => x.w === w);
+  // raw NE 5.78 and calibration 31.6 at w = 0.025, 1,435 rows; recalibrated calibration 0.994
+  assert.equal(Math.round(at(0.025).rows), 1435);
+  assert.equal(r.big(at(0.025).rawNe), "5.78");
+  assert.equal(r.big(at(0.025).rawCal), "31.6");
+  assert.equal(r.big(at(0.025).recCal), "0.994");
+  assert.equal(Math.round(at(0.01).rows), 710);
+  assert.equal(at(1).auc.toFixed(3), "0.592");
+  assert.equal(at(0.025).auc.toFixed(3), "0.603");
+  // means of the exact metrics agree with the binned means to the binning tolerance
+  for (const row of rows) {
+    const ex = exact.rows.filter((e) => e.w === row.w);
+    if (!ex.length) continue;
+    const m0 = ex.reduce((s, e) => s + e.recal.ne, 0) / ex.length;
+    assert.ok(Math.abs(row.recNe / m0 - 1) < 4e-4, `w ${row.w}`);
+  }
+});
+
+test("labels under the three clusters stay apart and inside the chart at desktop and phone sizes", () => {
+  const svg = r.reliabilityChart(r.shown(d));
+  for (const sizes of [
+    { "ctrds-tick": 11, "ctrds-axis": 11.5, "ctrds-label": 12 },
+    { "ctrds-tick": 21, "ctrds-axis": 17, "ctrds-label": 21 },
+  ]) {
+    const boxes = texts(svg, sizes);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+    assert.deepEqual(overlaps(boxes), []);
+  }
 });

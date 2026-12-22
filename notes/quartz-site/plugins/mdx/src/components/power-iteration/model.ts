@@ -1,8 +1,8 @@
-// Power iteration on a symmetric matrix whose spectrum the reader sets through
-// one number, the ratio r = |lambda_2 / lambda_1|. The figure runs the real
-// algorithm, x <- A x / |A x|, on a dense N x N matrix A = Q diag(lambda) Q^T,
-// and measures the angle between x and the true top eigenvector q_1 at every
-// step. Nothing here touches the DOM, so the tests and the build share it.
+// Power iteration on a symmetric matrix whose spectrum is set by one number,
+// the ratio r = |lambda_2 / lambda_1|. The figure runs the real algorithm,
+// x <- A x / |A x|, at build time for a few values of r on a dense N x N
+// matrix A = Q diag(lambda) Q^T, and measures the angle between x and the
+// true top eigenvector q_1 at every step. Nothing here touches the DOM, so the tests and the build share it.
 
 import { mulberry32 } from "../../shared/random";
 
@@ -15,16 +15,16 @@ export const FLOOR = 1e-16;
 
 export interface Preset {
   id: string;
-  ratio: number;
+  /** The ratios drawn, one run each. */
+  ratios: number[];
   steps: number;
   /** Also plot the eigenvalue error of the Rayleigh quotient. */
   rayleigh: boolean;
 }
 
 export const PRESETS: Preset[] = [
-  { id: "gap", ratio: 0.5, steps: 60, rayleigh: false },
-  { id: "narrow", ratio: 0.95, steps: 500, rayleigh: false },
-  { id: "rayleigh", ratio: 0.8, steps: 120, rayleigh: true },
+  { id: "ratios", ratios: [0.5, 0.8, 0.95, 0.99, 1], steps: 400, rayleigh: false },
+  { id: "rayleigh", ratios: [0.8], steps: 120, rayleigh: true },
 ];
 
 export const presetById = (id: string | undefined): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
