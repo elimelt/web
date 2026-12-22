@@ -10,10 +10,12 @@ tags:
   - portability
   - abi
 date: 2026-12-14
+updated: 2026-12-22
 status: evergreen
-description: "The BPF Type Format: why it replaced DWARF for BPF, its record layout, deduplication and split BTF for modules; how CO-RE relocations are emitted by clang and resolved by libbpf, with the nine relocations of one program against Linux 6.18 and Ubuntu's 6.8; and the stability policies of helpers and kfuncs."
+description: "Why the BPF Type Format replaced DWARF for BPF, its record layout, deduplication and split BTF for modules, and how clang emits and libbpf resolves CO-RE relocations, shown with the nine relocations of one program against Linux 6.18 and Ubuntu's 6.8. It ends with the stability policies of helpers and kfuncs."
 authors:
   - elimelt
+  - claude-opus-5-5
 sources:
   - title: "Linux kernel documentation, BPF Type Format (BTF)"
     url: https://docs.kernel.org/bpf/btf.html
@@ -47,34 +49,50 @@ sources:
     type: source
 ---
 
-The **BPF Type Format** (BTF) is a compact encoding of C type information (integers, pointers, arrays, structures, unions, enumerations, typedefs, function prototypes and global variables) that the kernel and BPF objects carry alongside their code. **CO-RE** (compile once, run everywhere) uses it to make compiled BPF programs portable: the compiler records each access to a kernel structure as a relocation named by type and member, and the loader resolves the relocation against the running kernel's BTF and rewrites the instruction before loading it.
+Before CO-RE, tools such as BCC compiled each tracing program on the machine where it would run, against that machine's kernel headers. Every host needed a compiler and the headers, and every program start included a compilation.
 
-A tracing program reads kernel structures, and their layout is not part of the kernel's ABI. The offset of `tgid` in `struct task_struct` changes with the kernel version and with the configuration, since many members exist only under some `CONFIG_` options. Before CO-RE, tools such as BCC compiled each program on the target machine against that machine's kernel headers, which required a compiler and the headers on every host and a compilation at every program start. With CO-RE the program is compiled once, and the loader rewrites a few instruction immediates at load time.
+BCC worked this way because a tracing program reads kernel structures, whose layout is not part of the kernel's ABI. The offset of `tgid` in `struct task_struct` changes with the kernel version and with the configuration, since many members exist only under some `CONFIG_` options.
+
+**CO-RE** (compile once, run everywhere) makes compiled BPF programs portable instead. The compiler records each access to a kernel structure as a relocation named by type and member. The loader resolves the relocation against the running kernel's type information and rewrites the instruction before loading it, so only a few instruction immediates change at load time.
+
+That type information is the **BPF Type Format** (BTF), a compact encoding of C type information that the kernel and BPF objects carry alongside their code. It describes integers, pointers, arrays, structures, unions, enumerations, typedefs, function prototypes and global variables.
 
 ## Why BPF needed its own type format
 
-DWARF already describes every kernel type, but in a form unsuited to being loaded into a running kernel. Each compilation unit carries its own copy of every type it uses, so a type such as `struct task_struct` is described hundreds of times, and DWARF also holds line tables and variable locations that BPF never reads. [Nakryiko (2018)](https://facebookmicrosites.github.io/bpf/blog/2018/11/14/btf-enhancement.html) measured Linux 4.11: its DWARF type data (`.debug_info`) was 121.31 MB, and a direct per-unit conversion to BTF was still 101.7 MB of types plus 3.03 MB of strings. Deduplication reduced the BTF types to 0.97 MB, about 1.5 MB with strings.
+DWARF already describes every kernel type, but in a form unsuited to being loaded into a running kernel. Each compilation unit carries its own copy of every type it uses, so a type such as `struct task_struct` is described hundreds of times. DWARF also holds line tables and variable locations that BPF never reads.
 
-The deduplication, in [`btf.c`](https://github.com/torvalds/linux/blob/v6.18/tools/lib/bpf/btf.c), runs in seven passes: strings, primitive types, structures and unions, forward declarations, reference types (pointers, typedefs, arrays, function prototypes, modifiers), compaction and remapping. Structures are the difficult case. Type graphs contain cycles, and one compilation unit may see `struct A` in full and `struct B` only as a forward declaration while another sees the reverse. The algorithm checks two candidate structures for equivalence by walking both type graphs in parallel under a hypothetical mapping of IDs, and it resolves a forward declaration to the full definition when that resolution is unambiguous. The output describes each distinct type once, as if the whole kernel were one compilation unit. A kernel built with `CONFIG_DEBUG_INFO_BTF` runs `pahole` at build time to convert its DWARF and deduplicate the result, and exposes it at `/sys/kernel/btf/vmlinux`.
+[Nakryiko (2018)](https://facebookmicrosites.github.io/bpf/blog/2018/11/14/btf-enhancement.html) measured Linux 4.11. Its DWARF type data (`.debug_info`) was 121.31 MB, and a direct per-unit conversion to BTF was still 101.7 MB of types plus 3.03 MB of strings. Deduplication reduced the BTF types to 0.97 MB, about 1.5 MB with strings.
+
+The deduplication in [`btf.c`](https://github.com/torvalds/linux/blob/v6.18/tools/lib/bpf/btf.c) handles strings first, then primitive types, structures and unions, forward declarations, and reference types (pointers, typedefs, arrays, function prototypes, modifiers), and finishes by compacting and remapping the type IDs.
+
+Structures are harder to deduplicate than the other kinds, because type graphs contain cycles and one compilation unit may see `struct A` in full and `struct B` only as a forward declaration while another sees the reverse. The algorithm checks two candidate structures for equivalence by walking both type graphs in parallel under a hypothetical mapping of IDs. It resolves a forward declaration to the full definition when that resolution is unambiguous. The output describes each distinct type once, as if the whole kernel were one compilation unit.
+
+A kernel built with `CONFIG_DEBUG_INFO_BTF` runs `pahole` at build time to convert its DWARF and deduplicate the result. It exposes the BTF at `/sys/kernel/btf/vmlinux`.
 
 ## The format
 
-A BTF blob has a header, a type section and a string section. Each type is a 12-byte record holding a name (an offset into the strings), a kind, a count, and a size or a referenced type ID. Kind-specific data follows, such as one 12-byte entry per structure member giving its name, type ID and bit offset. Types refer to each other by ID, which is the record's index, so a pointer to `struct task_struct` is a `PTR` record whose type field holds that structure's ID. There are 19 kinds: `INT`, `PTR`, `ARRAY`, `STRUCT`, `UNION`, `ENUM`, `FWD`, `TYPEDEF`, `VOLATILE`, `CONST`, `RESTRICT`, `FUNC`, `FUNC_PROTO`, `VAR`, `DATASEC`, `FLOAT`, `DECL_TAG`, `TYPE_TAG` and `ENUM64`.
+A BTF blob has a header, a type section and a string section. Each type is a 12-byte record holding a name (an offset into the strings), a kind, a count, and a size or a referenced type ID. Kind-specific data follows, such as one 12-byte entry per structure member giving its name, type ID and bit offset.
+
+Types refer to each other by ID, which is the record's index. A pointer to `struct task_struct` is a `PTR` record whose type field holds that structure's ID. The other kinds besides `PTR` are `INT`, `ARRAY`, `STRUCT`, `UNION`, `ENUM`, `FWD`, `TYPEDEF`, `VOLATILE`, `CONST`, `RESTRICT`, `FUNC`, `FUNC_PROTO`, `VAR`, `DATASEC`, `FLOAT`, `DECL_TAG`, `TYPE_TAG` and `ENUM64`.
 
 | Kernel | BTF size | Types | `struct task_struct` | `FUNC` records |
 | --- | ---: | ---: | ---: | ---: |
 | Linux 6.18.44, Firecracker guest configuration | 5,470,234 B | 125,570 | 3,328 B | 55,649 |
 | Ubuntu 6.8.0-155-generic | 6,119,440 B | 140,749 | 13,760 B | 64,004 |
 
-The two kernels' `task_struct` sizes differ by a factor of four. Most of the difference comes from configuration: the Firecracker build disables many options that add members to the structure.
+The two kernels' `task_struct` sizes differ by a factor of four. Most of the difference comes from configuration, since the Firecracker build disables many options that add members to the structure.
 
-BTF serves more than CO-RE. The verifier types the arguments of `tp_btf`, fentry and LSM programs from it, which lets those programs dereference kernel pointers directly. Kfuncs are declared and checked through it. `bpftool` uses it to print map contents with their types. `bpftool btf dump file /sys/kernel/btf/vmlinux format c` turns it back into a C header, `vmlinux.h`, which BPF programs include in place of kernel headers. The generated header wraps its definitions in `#pragma clang attribute push (__attribute__((preserve_access_index)), apply_to = record)`, so every member access through those types becomes relocatable without further annotation.
+Outside CO-RE, the verifier types the arguments of `tp_btf`, fentry and LSM programs from BTF, which lets those programs dereference kernel pointers directly. Kfuncs are declared and checked through it, and `bpftool` uses it to print map contents with their types.
 
-Kernel modules carry **split BTF**: only the types the module adds, with IDs that continue after the last ID of the base `vmlinux` BTF and references into the base by base ID ([kernel BTF documentation](https://docs.kernel.org/bpf/btf.html)). This keeps module BTF small, but a module built against one kernel's BTF has wrong base IDs on another. A `.BTF.base` section, which records minimal descriptions of the base types the module refers to (names and sizes, structures with no members), lets the kernel relocate the split BTF against a different base when the module loads. libbpf looks for CO-RE candidates in `vmlinux` first and searches the modules' BTF under `/sys/kernel/btf/` only when `vmlinux` has none.
+`bpftool btf dump file /sys/kernel/btf/vmlinux format c` turns BTF back into a C header, `vmlinux.h`, which BPF programs include in place of kernel headers. The generated header wraps its definitions in `#pragma clang attribute push (__attribute__((preserve_access_index)), apply_to = record)`. Every member access through those types then becomes relocatable without further annotation.
+
+Kernel modules carry **split BTF**. It holds only the types the module adds, with IDs that continue after the last ID of the base `vmlinux` BTF and references into the base by base ID ([kernel BTF documentation](https://docs.kernel.org/bpf/btf.html)). Split BTF stays small, but a module built against one kernel's BTF has wrong base IDs on another.
+
+A `.BTF.base` section records minimal descriptions of the base types the module refers to: names and sizes, and structures with no members. With it, the kernel can relocate the split BTF against a different base when the module loads. libbpf looks for CO-RE candidates in `vmlinux` first, and searches the modules' BTF under `/sys/kernel/btf/` only when `vmlinux` has none.
 
 ## How clang records a relocation
 
-The experiment's program reads six things from the current task on every `exec()`: its `tgid`, its parent's `tgid`, its `comm`, its address space's `total_vm`, the inode number of its executable, and whether `struct inode` has a member named `i_atime_sec`:
+On every `exec()`, the example program reads the current task's `tgid`, its parent's `tgid`, its `comm`, its address space's `total_vm` and the inode number of its executable. It also checks whether `struct inode` has a member named `i_atime_sec`.
 
 ```c
 o.tgid = BPF_CORE_READ(t, tgid);
@@ -85,21 +103,23 @@ o.ino = BPF_CORE_READ(t, mm, exe_file, f_inode, i_ino);
 o.has_atime_sec = bpf_core_field_exists(struct inode, i_atime_sec);
 ```
 
-`BPF_CORE_READ(t, mm, exe_file, f_inode, i_ino)` expands into one `bpf_probe_read_kernel()` per pointer hop, with each hop's address computed inside clang's `__builtin_preserve_access_index`. For each access clang emits the instruction with the offset from the `vmlinux.h` it compiled against. It also emits a record in the object's `.BTF.ext` section giving the instruction, the local type ID of the root structure, an access string and a relocation kind. The access string is a path of indices: `0:93` is element 0 of the `task_struct` pointer, then member 93.
+`BPF_CORE_READ(t, mm, exe_file, f_inode, i_ino)` expands into one `bpf_probe_read_kernel()` per pointer hop. Each hop's address is computed inside clang's `__builtin_preserve_access_index`. For each access, clang emits the instruction with the offset from the `vmlinux.h` it compiled against.
 
-[`enum bpf_core_relo_kind`](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/bpf.h) has 13 kinds in three groups. Field relocations give a member's byte offset, byte size, existence or signedness, plus two bit shifts used to extract bitfields. Type relocations give a type's local or target ID, its existence, its size, or whether it matches a local definition. Enumerator relocations give a value's existence or its integer value. `bpf_core_read.h` exposes them as `bpf_core_field_offset()`, `bpf_core_field_size()`, `bpf_core_field_exists()`, `bpf_core_type_exists()`, `bpf_core_type_matches()`, `bpf_core_enum_value()` and `BPF_CORE_READ_BITFIELD()`.
+Clang also emits a record in the object's `.BTF.ext` section. The record gives the instruction, the local type ID of the root structure, an access string and a relocation kind. The access string is a path of indices, so `0:93` is element 0 of the `task_struct` pointer, then member 93.
+
+The relocation kinds, listed in [`enum bpf_core_relo_kind`](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/bpf.h), concern fields, types and enumerators. Field relocations give a member's byte offset, byte size, existence or signedness, plus two bit shifts used to extract bitfields. Type relocations give a type's local or target ID, its existence, its size, or whether it matches a local definition. Enumerator relocations give a value's existence or its integer value. `bpf_core_read.h` exposes them as `bpf_core_field_offset()`, `bpf_core_field_size()`, `bpf_core_field_exists()`, `bpf_core_type_exists()`, `bpf_core_type_matches()`, `bpf_core_enum_value()` and `BPF_CORE_READ_BITFIELD()`.
 
 ## How libbpf resolves it
 
-libbpf resolves each relocation in [`relo_core.c`](https://github.com/libbpf/libbpf/blob/master/src/relo_core.c) in three steps.
+libbpf resolves each relocation in [`relo_core.c`](https://github.com/libbpf/libbpf/blob/master/src/relo_core.c).
 
-1. **Candidates.** It collects every type in the target BTF whose name equals the local type's name, ignoring any suffix after a final `___`. A program can therefore declare `struct inode___old` and `struct inode___new` with different members, and both match the kernel's `struct inode`. `bpftool` uses the same convention for distinct kernel types that share a name, emitting `___2` and `___3`.
-2. **Matching.** For each candidate it follows the access string by **member name**, not by index, descending into anonymous structures and unions. Each member's type must be compatible with the local one: any two pointers match, any two structures match, and integers match regardless of size and signedness. A program that depends on an integer's width therefore asks for it with `bpf_core_field_size()`.
-3. **Result.** Several candidates may match, which happens when deduplication leaves two structurally identical copies of a type; the relocation succeeds if they all give the same value and fails if they disagree. If no candidate matches, a field-exists relocation becomes 0. Any other relocation replaces its instruction with a call to the invalid helper ID `0xbad2310`. The verifier removes that call if the instruction is unreachable, for example behind a `bpf_core_field_exists()` test, and rejects the program at that instruction otherwise.
+1. It collects every type in the target BTF whose name equals the local type's name, ignoring any suffix after a final `___`. A program can therefore declare `struct inode___old` and `struct inode___new` with different members, and both match the kernel's `struct inode`. `bpftool` uses the same convention for distinct kernel types that share a name, emitting `___2` and `___3`.
+2. For each candidate it follows the access string by **member name**, not by index, descending into anonymous structures and unions. Each member's type must be compatible with the local one. Any two pointers match, any two structures match, and integers match regardless of size and signedness. A program that depends on an integer's width therefore asks for it with `bpf_core_field_size()`.
+3. Several candidates may match, which happens when deduplication leaves two structurally identical copies of a type. The relocation succeeds if they all give the same value and fails if they disagree. If no candidate matches, a field-exists relocation becomes 0, and any other relocation replaces its instruction with a call to the invalid helper ID `0xbad2310`. The verifier removes that call if the instruction is unreachable, for example behind a `bpf_core_field_exists()` test, and rejects the program at that instruction otherwise.
 
 The kernel builds the same `relo_core.c` and can apply relocations itself. `BPF_PROG_LOAD` accepts an array of `bpf_core_relo` records, which the verifier applies in `check_core_relo()`. libbpf's light skeleton, whose loader is itself a BPF program, passes its relocations this way.
 
-The figure shows the nine relocations of the program against Linux 6.18, where libbpf loaded it, and against Ubuntu's 6.8 BTF, with the members compared along each path.
+For the example program, the figure follows each relocation against Linux 6.18, where libbpf loaded it, and against Ubuntu's 6.8 BTF, with the members compared along each path.
 
 <CoreReloc access="ppid" caption="CO-RE relocations of one compiled program against two kernels' BTF, from libbpf's relocation log (libbpf 1.3). The member lists are read from each kernel's BTF; the offsets and patched immediates are libbpf's." />
 
@@ -115,27 +135,33 @@ The figure shows the nine relocations of the program against Linux 6.18, where l
 | `inode.i_ino` | byte offset | 64 | 80 |
 | `inode.i_atime_sec` | field exists | 1 | 0 |
 
-All eight offsets differ between the two kernels, and they move in both directions. The `task_struct` members are 1,160 bytes later on 6.8, while the two `mm_struct` members are 104 and 144 bytes earlier. Member indices change too: `total_vm` is member 32 of the anonymous structure that opens `mm_struct` in 6.18 and member 22 in 6.8, which is why matching uses names. A program compiled against either kernel and run unrelocated on the other reads wrong fields and, through the pointers among them, wrong memory, with no error: `bpf_probe_read_kernel()` returns whatever lies at the computed address. The last row reflects a change in representation. The 6.8 inode stores the access time as a `struct timespec64`, while 6.18 splits it into `i_atime_sec` and `i_atime_nsec`, so a program that needs the access time tests for the member and reads whichever form exists.
+Every offset differs between the two kernels, in both directions. The `task_struct` members are 1,160 bytes later on 6.8, while the two `mm_struct` members are 104 and 144 bytes earlier. Member indices change too. `total_vm` is member 32 of the anonymous structure that opens `mm_struct` in 6.18 and member 22 in 6.8, which is why matching uses names.
+
+A program compiled against either kernel and run unrelocated on the other reads wrong fields and, through the pointers among them, wrong memory. It gets no error, because `bpf_probe_read_kernel()` returns whatever lies at the computed address.
+
+The member in the last row exists only in 6.18, which splits the inode's access time into `i_atime_sec` and `i_atime_nsec`; the 6.8 inode stores it as a `struct timespec64`. A program that needs the access time tests for the member and reads whichever form exists.
 
 > [!note]- Deep dive: what CO-RE does not handle
 > CO-RE relocates layout. It cannot correct a change in meaning: a member that keeps its name but changes units, a traced function that is renamed or inlined, or a tracepoint whose arguments change all pass relocation and then produce wrong results or failed attaches. Programs handle these with `___` flavors selected by `bpf_core_type_exists()` or `bpf_core_type_matches()`, and with `__kconfig` externs (such as `LINUX_KERNEL_VERSION` or a `CONFIG_` value) that libbpf fills from the running kernel. For fentry and `tp_btf` programs, which read typed arguments directly, the verifier checks the program against the kernel's BTF prototype at load time, so a changed prototype fails the load instead of returning wrong data.
 
 ## Helpers and kfuncs
 
-The two ways a BPF program calls into the kernel carry different stability promises, and the difference is visible in the call instruction. A **helper** call has `src_reg = 0` and an immediate that indexes a fixed table (`call 14` is `bpf_get_current_pid_tgid()`). A **kfunc** call has `src_reg = BPF_PSEUDO_KFUNC_CALL` and an immediate holding the BTF ID of a `FUNC` record in the running kernel. Helpers are ABI: the [BPF Design Q&A](https://docs.kernel.org/bpf/bpf_design_QA.html) lists the "set of helper functions and their arguments" among what BPF keeps stable. A kfunc is an ordinary kernel function marked with `__bpf_kfunc` and registered with flags such as `KF_ACQUIRE`, `KF_RELEASE` or `KF_SLEEPABLE`. The verifier checks its arguments against its BTF prototype and uses the flags to track the references it returns.
+A BPF program calls into the kernel through helpers or kfuncs, and the two carry different stability promises. The call instruction shows which one a program uses. A **helper** call has `src_reg = 0` and an immediate that indexes a fixed table (`call 14` is `bpf_get_current_pid_tgid()`). A **kfunc** call has `src_reg = BPF_PSEUDO_KFUNC_CALL` and an immediate holding the BTF ID of a `FUNC` record in the running kernel.
 
-The [kfunc documentation](https://docs.kernel.org/bpf/kfuncs.html) places kfuncs with kernel-internal APIs such as `EXPORT_SYMBOL_GPL`: "A kfunc will never have any hard stability guarantees." It describes a deprecation process in which a kfunc is marked `KF_DEPRECATED`, documented, and kept for a period chosen case by case before removal; `include/linux/btf.h` in 6.18 does not yet define a `KF_DEPRECATED` flag. The Q&A adds that "New BPF functionality is generally added through the use of kfuncs instead of new helpers".
+Helpers belong to the ABI that the [BPF Design Q&A](https://docs.kernel.org/bpf/bpf_design_QA.html) keeps stable, whose definition [[systems/operating-systems/ebpf/hooks#which-attach-points-are-stable|part 5]] quotes. A kfunc is an ordinary kernel function marked with `__bpf_kfunc` and registered with flags such as `KF_ACQUIRE`, `KF_RELEASE` or `KF_SLEEPABLE`. The verifier checks its arguments against its BTF prototype and uses the flags to track the references it returns.
 
-The two kernels' BTF show the policy in effect. `enum bpf_func_id`, which numbers the helpers, lists the same 211 helpers in Linux 6.8 and 6.18, so no helper was added in ten releases. In 6.18, 203 functions in the kernel's BTF carry the `bpf_kfunc` declaration tag, including the numeric iterators described in the [[systems/operating-systems/ebpf/verifier|verifier note]]. The 6.8 BTF carries no such tags because the `pahole` that built it did not emit them, so the two counts cannot be compared. A program that calls kfuncs gains newer kernel functionality and gives up the guarantee that it loads on the next kernel. It can declare a kfunc `__weak` and test at run time with `bpf_ksym_exists()` whether the running kernel provides it.
+The [kfunc documentation](https://docs.kernel.org/bpf/kfuncs.html) places kfuncs with kernel-internal APIs such as `EXPORT_SYMBOL_GPL`: "A kfunc will never have any hard stability guarantees." It describes a deprecation process in which a kfunc is marked `KF_DEPRECATED`, documented, and kept for a period chosen case by case before removal. `include/linux/btf.h` in 6.18 does not yet define a `KF_DEPRECATED` flag. The Q&A adds that "New BPF functionality is generally added through the use of kfuncs instead of new helpers".
 
-> [!note]- How this was measured
+In the two kernels' BTF, `enum bpf_func_id` (the numbering of the helpers) lists the same 211 helpers in Linux 6.8 and 6.18. No helper was added in those ten releases. In 6.18, 203 functions in the kernel's BTF carry the `bpf_kfunc` declaration tag, including the numeric iterators described in [[systems/operating-systems/ebpf/verifier|part 3]]. The 6.8 BTF carries no such tags because the `pahole` that built it did not emit them, so the two counts cannot be compared.
+
+Calling a kfunc gives a program newer kernel functionality without a guarantee that the program loads on the next kernel. A program can declare a kfunc `__weak` and test at run time with `bpf_ksym_exists()` whether the running kernel provides it.
+
+> [!note]- Where the BTF and the relocations came from
 > - **Kernels.** The test machine's own Linux 6.18.44 (`/sys/kernel/btf/vmlinux`), and Ubuntu's `linux-image-unsigned-6.8.0-155-generic` package, from whose compressed kernel image [`extract.py`](btf-and-core-experiments/extract.py) recovered the raw BTF (a zstd frame at offset 21,196; the BTF at offset 33,859,920 of the decompressed image, 6,119,440 bytes). Rerunning the extraction produced a byte-identical file.
 > - **Counts.** [`btfparse.py`](btf-and-core-experiments/btfparse.py) is a minimal reader for raw BTF that counts types and kinds, reads structure members and sizes, and counts `bpf_kfunc` declaration tags and the members of `enum bpf_func_id` (213, of which the first and last are not helpers).
 > - **Relocations.** [`core.bpf.c`](btf-and-core-experiments/core.bpf.c) was compiled once with clang 18.1.3 against the 6.18 `vmlinux.h`. [`corerelo.c`](btf-and-core-experiments/corerelo.c) opens it with libbpf 1.3 and loads it twice, once against the running kernel and once with `btf_custom_path` pointing at the 6.8 BTF, capturing libbpf's debug log ([`relo618.txt`](btf-and-core-experiments/relo618.txt), [`relo68.txt`](btf-and-core-experiments/relo68.txt)). The second load succeeds on 6.18 with offsets for 6.8, so only its relocation log is used.
 > - **Figure.** [`gen_data.py`](btf-and-core-experiments/gen_data.py) builds the figure's data from the two BTF blobs and the logs. The tests check the access strings, candidates, offsets and patched immediates of all nine relocations on both kernels against the logs, and the figure's member-by-member matching against the paths libbpf reported.
-
-> [!note]- What could not be measured here
-> The program was loaded and run only on 6.18; the 6.8 column is what libbpf computed against that kernel's BTF, not the result of running on a 6.8 kernel. fentry and fexit programs, which the verifier checks against the traced function's BTF prototype, could not be loaded on the test machine, so that check is described from the documentation. The DWARF and deduplication sizes are Nakryiko's measurements of Linux 4.11, not measurements of either kernel here.
+> - **Limits.** The program was loaded and run only on 6.18; the 6.8 column is what libbpf computed against that kernel's BTF, not the result of running on a 6.8 kernel. fentry and fexit programs, which the verifier checks against the traced function's BTF prototype, could not be loaded on the test machine, so that check is described from the documentation. The DWARF and deduplication sizes are Nakryiko's measurements of Linux 4.11, not measurements of either kernel here.
 
 ## Related notes
 

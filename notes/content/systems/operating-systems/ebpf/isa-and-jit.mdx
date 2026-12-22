@@ -9,10 +9,12 @@ tags:
   - jit compilation
   - x86-64
 date: 2026-12-14
+updated: 2026-12-22
 status: evergreen
-description: "The eBPF instruction set and the Linux x86-64 JIT compiler: why the register file and calling convention match 64-bit hardware, 32-bit subregisters and verifier-inserted zero extension, the instruction encoding and its LLVM versions, BPF-to-BPF calls and tail calls, the rewrites applied after verification, how the JIT converges and hardens its output, and measured code size, run time and load time on Linux 6.18 for programs of up to 100,000 instructions."
+description: "The eBPF instruction set and the Linux x86-64 JIT compiler, from why the register file and calling convention match 64-bit hardware to 32-bit subregisters, the encoding and its LLVM versions, BPF-to-BPF calls and tail calls. It also covers the rewrites applied after verification, how the JIT converges and hardens its output, and measured code size, run time and load time on Linux 6.18 for programs of up to 100,000 instructions."
 authors:
   - elimelt
+  - claude-opus-5-5
 sources:
   - title: "Thaler and Iyengar (2024), RFC 9669: BPF Instruction Set Architecture (ISA)"
     url: https://www.rfc-editor.org/rfc/rfc9669
@@ -43,9 +45,11 @@ sources:
     type: article
 ---
 
-The eBPF instruction set is a load-store architecture with eleven 64-bit registers, a 512-byte stack and 64-bit instructions, standardized as [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669). Linux compiles each program to native code at load time, after verification, with a JIT compiler that maps every eBPF register to a fixed hardware register.
+When an eBPF program calls a kernel helper on x86-64, the native code the kernel generates for the call is a single `call` instruction. The arguments are already in place. eBPF's argument registers `r1` to `r5` live in `rdi`, `rsi`, `rdx`, `rcx` and `r8`, the registers in which the System V ABI passes the first five integer arguments.
 
-The instruction set was designed backward from the hardware that would run it. Its registers, its calling convention and its 32-bit arithmetic copy what x86-64 and arm64 already do, so the JIT translates most instructions one for one, with no register allocation and no argument marshalling at calls. The JIT compiles a version of the program that the verifier has already rewritten, using what it proved about each operand.
+That match is deliberate. The eBPF instruction set, a load-store architecture standardized as [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669), was designed backward from the hardware that would run it. Its eleven 64-bit registers, its calling convention and its 32-bit arithmetic copy what x86-64 and arm64 already do.
+
+Linux compiles each program to native code at load time, mapping every eBPF register to a fixed hardware register. Most instructions translate one for one, with no register allocation and no argument marshalling at calls. The input to the JIT is the program after verification, already rewritten using what the verifier proved about each operand.
 
 ## Registers and the calling convention
 
@@ -56,21 +60,23 @@ The instruction set was designed backward from the hardware that would run it. I
 | `r6` to `r9` | preserved across calls | `rbx`, `r13`, `r14`, `r15` |
 | `r10` | read-only frame pointer; the stack is `r10 - 512` to `r10` | `rbp` |
 
-The register count follows from the calling conventions of 64-bit processors. The [kernel's design notes](https://docs.kernel.org/bpf/classic_vs_extended.html) give the constraint: x86-64 passes six arguments in registers and has six callee-saved registers, while aarch64, sparcv9 and mips64 have seven or eight argument registers and eleven or more callee-saved ones. Five argument registers, four callee-saved registers, a return register and a frame pointer fit within all of them. On x86-64 the System V ABI passes the first five integer arguments in exactly the registers the table assigns to `r1` to `r5`, so a call to a kernel helper compiles to a single `call` instruction. Calls are therefore limited to five arguments.
+The register count follows from the calling conventions of 64-bit processors, as the [kernel's design notes](https://docs.kernel.org/bpf/classic_vs_extended.html) explain. x86-64 passes six arguments in registers and has six callee-saved registers. aarch64, sparcv9 and mips64 have seven or eight argument registers and eleven or more callee-saved ones. Five argument registers, four callee-saved registers, a return register and a frame pointer fit within all of them, and calls are limited to five arguments.
 
-The x86-64 JIT leaves `r12` unused. A comment in [`bpf_jit_comp.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/net/bpf_jit_comp.c) explains that `r12` as a base register "always needs an extra byte of encoding". The JIT keeps `r10` and `r11` for itself: `r10` holds a hidden twelfth register, `BPF_REG_AX`, which the kernel's own rewrites use and which no program can name.
+The x86-64 JIT leaves `r12` unused. A comment in [`bpf_jit_comp.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/net/bpf_jit_comp.c) explains that `r12` as a base register "always needs an extra byte of encoding". The JIT keeps `r10` and `r11` for itself. `r10` holds a hidden twelfth register, `BPF_REG_AX`. The kernel's own rewrites use it, and no program can name it.
 
-Registers are 64 bits wide because kernel pointers are. The design notes reject 32-bit registers because passing a 64-bit pointer would then need register pairs, and the JIT "would need to do combine/split/move operations for every register in and out of the function". 32-bit arithmetic remains as a separate class whose results zero-extend into the upper half, written `w0` to `w10` in the kernel's disassembly.
+Registers are 64 bits wide because kernel pointers are. The design notes reject 32-bit registers because passing a 64-bit pointer would then need register pairs, and the JIT "would need to do combine/split/move operations for every register in and out of the function". 32-bit arithmetic remains as a separate class whose results zero-extend into the upper half. The kernel's disassembly writes those registers as `w0` to `w10`.
 
 ## 32-bit subregisters on other architectures
 
-Zero extension costs nothing on x86-64 and arm64, where a 32-bit operation clears the upper half of the register in hardware. Elsewhere the JIT would have to emit an explicit clear after every 32-bit instruction, unless it asks the verifier for help through `bpf_jit_needs_zext()`. In v6.18 the RISC-V, PowerPC, s390, 32-bit ARM, MIPS, sparc64 and 32-bit x86 JITs do so; the x86-64 and arm64 JITs keep the default of false.
+On x86-64 and arm64 a 32-bit operation clears the upper half of the register in hardware, so zero extension costs nothing. Elsewhere the JIT would have to emit an explicit clear after every 32-bit instruction. A JIT can avoid that by returning true from `bpf_jit_needs_zext()`, which makes the verifier insert the clears. In v6.18 the RISC-V, PowerPC, s390, 32-bit ARM, MIPS, sparc64 and 32-bit x86 JITs do so. The x86-64 and arm64 JITs keep the default of false.
 
-For those JITs the verifier tracks, for every 32-bit definition, whether any later instruction reads the upper 32 bits of the result. Only where one does, `opt_subreg_zext_lo32_rnd_hi32()` in [`verifier.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c) inserts an explicit zero-extension instruction. Because x86-64 and arm64 never use the analysis, the kernel provides a test flag, `BPF_F_TEST_RND_HI32`, so that test suites on those machines can still exercise it: the verifier fills the upper half with a random value wherever it decided no extension was needed, and a test whose result changes exposes a wrong decision.
+For those JITs the verifier tracks, for every 32-bit definition, whether any later instruction reads the upper 32 bits of the result. Only where one does, `opt_subreg_zext_lo32_rnd_hi32()` in [`verifier.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c) inserts an explicit zero-extension instruction.
+
+x86-64 and arm64 never use the analysis. The kernel therefore provides a test flag, `BPF_F_TEST_RND_HI32`, so that test suites on those machines can still exercise it. With the flag set, the verifier fills the upper half with a random value wherever it decided no extension was needed. A test whose result changes exposes a wrong decision.
 
 ## Instruction encoding and versions
 
-Every instruction is 64 bits:
+Every instruction is 64 bits wide.
 
 | Field | Bits | Contents |
 | --- | ---: | --- |
@@ -80,37 +86,47 @@ Every instruction is 64 bits:
 | `offset` | 16 | signed offset for memory accesses and jumps |
 | `imm` | 32 | signed immediate |
 
-The eight classes are `LD`, `LDX`, `ST` and `STX` for memory, `ALU` and `ALU64` for 32-bit and 64-bit arithmetic, and `JMP` and `JMP32` for 64-bit and 32-bit comparisons. The only double-width instruction is the 64-bit immediate load `lddw`, which carries its upper 32 bits in a second slot. The loader sets that instruction's `src_reg` to mark the immediate as a map file descriptor or a global variable, and the kernel replaces it with the object's kernel address before the JIT runs.
+The eight classes are `LD`, `LDX`, `ST` and `STX` for memory, `ALU` and `ALU64` for 32-bit and 64-bit arithmetic, and `JMP` and `JMP32` for 64-bit and 32-bit comparisons. The only double-width instruction is the 64-bit immediate load `lddw`, which carries its upper 32 bits in a second slot. The loader sets that instruction's `src_reg` to mark the immediate as a map file descriptor or a global variable. Before the JIT runs, the kernel replaces it with the object's kernel address.
 
-The instruction set has grown in steps that LLVM exposes as `-mcpu` versions. Version 1 has only the greater-than family of conditional jumps, so the compiler swaps operands to express less-than; version 2 adds the less-than jumps; version 3 adds `JMP32` and 32-bit arithmetic ([`BPFSubtarget.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/BPF/BPFSubtarget.cpp)). Version 4, posted for the kernel in July 2023 ([Song, 2023](https://lore.kernel.org/all/20230728011219.3714605-1-yonghong.song@linux.dev/T/)), adds sign-extending loads and moves, an unconditional byte swap, signed division and modulo, and `gotol`, an unconditional jump with a 32-bit offset in `imm` for programs too long for the 16-bit `offset`. LLVM 20 made version 3 the default. Clang 18, which compiled the programs here, still defaults to version 1, which is why the figure contains no 32-bit instructions.
+The instruction set has grown in steps that LLVM exposes as `-mcpu` versions. Version 1 has only the greater-than family of conditional jumps, so the compiler swaps operands to express less-than. Version 2 adds the less-than jumps, and version 3 adds `JMP32` and 32-bit arithmetic ([`BPFSubtarget.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/BPF/BPFSubtarget.cpp)).
+
+Version 4 was posted for the kernel in July 2023 ([Song, 2023](https://lore.kernel.org/all/20230728011219.3714605-1-yonghong.song@linux.dev/T/)). It adds sign-extending loads and moves, an unconditional byte swap, signed division and modulo, and `gotol`. `gotol` is an unconditional jump with a 32-bit offset in `imm`, for programs too long for the 16-bit `offset`.
+
+LLVM 20 made version 3 the default. Clang 18 compiled the programs in the figure. It still defaults to version 1, and that is why the figure contains no 32-bit instructions.
 
 RFC 9669 does not number versions. It defines conformance groups instead (`base32`, `base64`, `atomic32`, `atomic64`, `divmul32`, `divmul64` and the deprecated `packet`), so that a runtime outside Linux can state which subset it implements. The `packet` group holds the absolute and indirect packet loads carried over from classic BPF.
 
 ## Calls, subprograms and tail calls
 
-A `call` instruction uses `imm` for one of three targets: a helper by number, a kfunc by its BTF type ID, or another function of the same program by relative offset. The last form, a BPF-to-BPF call, gives programs real functions. The verifier allows up to 256 functions per program (`BPF_MAX_SUBPROGS`) and a call depth of 8 frames (`MAX_CALL_FRAMES`), and it checks that the stack frames along any call chain sum to at most 512 bytes, the same limit a single function has. The exception is a function that the JIT has given a private stack, which x86-64 can do for some tracing program types.
+The `imm` field of a `call` instruction names a helper by number, a kfunc by its BTF type ID, or another function of the same program by relative offset. The last form, a BPF-to-BPF call, gives programs real functions.
 
-A tail call, `bpf_tail_call(ctx, prog_array, index)`, is a jump rather than a call. It replaces the running program with the one stored at `index` in a program-array map, reusing the current stack frame, and does not return. A chain of tail calls could otherwise loop forever, so each one increments a counter, and once a chain has made 33 (`MAX_TAIL_CALL_CNT`) a further tail call fails and execution falls through to the next instruction. Tail calls predate BPF-to-BPF calls and were long forbidden in programs that also had subprograms. Where a JIT now allows both, the verifier limits the caller's stack to 256 bytes at any function that tail-calls: a tail call discards only the current frame, so the frames of its callers accumulate across the chain, and the comment beside the check in `verifier.c` puts the worst case at about 8 KiB of kernel stack.
+The verifier allows up to 256 functions per program (`BPF_MAX_SUBPROGS`) and a call depth of 8 frames (`MAX_CALL_FRAMES`). It also checks that the stack frames along any call chain sum to at most 512 bytes, the same limit a single function has. The exception is a function that the JIT has given a private stack, which x86-64 can do for some tracing program types.
+
+A tail call, `bpf_tail_call(ctx, prog_array, index)`, is a jump rather than a call. It replaces the running program with the one stored at `index` in a program-array map, reuses the current stack frame, and does not return. A chain of tail calls could otherwise loop forever. Each tail call increments a counter, and once a chain has made 33 (`MAX_TAIL_CALL_CNT`), a further tail call fails and execution falls through to the next instruction.
+
+Tail calls predate BPF-to-BPF calls and were long forbidden in programs that also had subprograms. Where a JIT now allows both, the verifier limits the caller's stack to 256 bytes at any function that tail-calls. A tail call discards only the current frame, so the frames of its callers accumulate across the chain. The comment beside the check in `verifier.c` puts the worst case at about 8 KiB of kernel stack.
 
 ## The rewritten program
 
-After verification, `do_misc_fixups()` and related passes in `verifier.c` rewrite the program using what the verifier learned about each operand. Three rewrites appear in the figure below.
+After verification, `do_misc_fixups()` and related passes in `verifier.c` rewrite the program using what the verifier learned about each operand. The programs in the figure contain these rewrites.
 
-- **Context accesses.** An XDP program reads `ctx->data` and `ctx->data_end` as 32-bit fields of `struct xdp_md` at offsets 0 and 4. The kernel's real context is `struct xdp_buff`, whose `data` and `data_end` are 64-bit pointers at offsets 0 and 8, and each load is rewritten to match. The `xdp_md` layout is the stable user-visible ABI; the structure behind it is free to change between kernel versions.
-- **Array map lookups.** A `bpf_map_lookup_elem()` call on an array map becomes six inline instructions from `array_map_gen_lookup()` in [`arraymap.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c): load the index, compare it with `max_entries` (512 in `count_syscalls`), shift it by the log of the value size, and add the address of the value area, which starts 312 bytes into `struct bpf_array` in this build. The lookup involves no call.
-- **Hash map operations.** A hash lookup becomes a direct call to `__htab_map_lookup_elem()` followed by an add of the value's offset within the element, 56 bytes here. `bpf_map_update_elem()` becomes a direct call to `htab_map_update_elem()`. Both skip the generic helper's dispatch through the map's operations table.
+- **Context accesses.** An XDP program reads `ctx->data` and `ctx->data_end` as 32-bit fields of `struct xdp_md` at offsets 0 and 4. The kernel's real context is `struct xdp_buff`, whose `data` and `data_end` are 64-bit pointers at offsets 0 and 8, and each load is rewritten to match. The `xdp_md` layout is the stable user-visible ABI, and the structure behind it can change between kernel versions.
+- **Array map lookups.** A `bpf_map_lookup_elem()` call on an array map becomes six inline instructions from `array_map_gen_lookup()` in [`arraymap.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c). They load the index, compare it with `max_entries` (512 in `count_syscalls`), shift it by the log of the value size, and add the address of the value area (312 bytes into `struct bpf_array` in this build), leaving no call.
+- **Hash map operations.** A hash lookup becomes a direct call to `__htab_map_lookup_elem()`, followed by an add of the value's offset within the element, 56 bytes in this build. `bpf_map_update_elem()` becomes a direct call to `htab_map_update_elem()`. Both skip the generic helper's dispatch through the map's operations table.
 
-These rewrites depend on the verifier having resolved each map argument to one specific map. Map, variable and call-target addresses then become 64-bit constants in the native code; the figure masks them, since they differ on every load.
+These rewrites depend on the verifier having resolved each map argument to one specific map. Map, variable and call-target addresses then become 64-bit constants in the native code. The figure masks them, since they differ on every load.
 
 ## The x86-64 code
 
-Each row of the figure is one source line, as recorded in the program's line information, with the eBPF instructions after rewriting and the x86-64 instructions the JIT emitted for them. Choosing a register highlights it in both columns.
+Each row of the figure is one source line, as recorded in the program's line information. It shows the eBPF instructions after rewriting and the x86-64 instructions the JIT emitted for them. Choosing a register highlights it in both columns.
 
 <JitExplorer program="0" caption="Three programs loaded on Linux 6.18, from C source to x86-64. The middle column is the program after verification and rewriting, as bpftool prints it (bpf_prog_info.xlated_prog_insns); the right column is objdump's disassembly of the JIT image (jited_prog_insns), joined through the kernel's line info. Map addresses and call targets are masked." />
 
-Every program opens with the same prologue. A 5-byte `nop` is reserved for a BPF trampoline to patch into a `call`, which is how fentry and fexit programs attach to another BPF program. A 3-byte slot becomes `xor rax, rax` when the program makes tail calls, to initialize the tail-call counter, and is a `nop` otherwise. Then come `push rbp`, `mov rbp, rsp` and, if the program uses its stack, a `sub rsp`. Callee-saved registers are pushed only if the program uses `r6` to `r9`, which none of these three does. The epilogue is `leave` and `ret`.
+Every program opens with the same prologue. A 5-byte `nop` is reserved for a BPF trampoline to patch into a `call`, which is how fentry and fexit programs attach to another BPF program. A 3-byte slot becomes `xor rax, rax` when the program makes tail calls, to initialize the tail-call counter, and is a `nop` otherwise. Then come `push rbp`, `mov rbp, rsp` and, if the program uses its stack, a `sub rsp`. Callee-saved registers are pushed only if the program uses `r6` to `r9`, and none of these three programs does. The epilogue is `leave` and `ret`.
 
-The body is close to a transcription: `r1 += 14` becomes `add rdi, 0xe`, a 16-bit packet load becomes `movzx rcx, WORD PTR [rdx+0xc]`, and the atomic add generated from `__sync_fetch_and_add()` becomes `lock add QWORD PTR [rax], rdi`. Instructions multiply in two places. An eBPF conditional jump compares and branches in one instruction, so it becomes a `cmp` and a `jcc`. A 64-bit immediate that does not fit in 32 bits becomes a 10-byte `movabs`.
+Between prologue and epilogue the code is close to a transcription. `r1 += 14` becomes `add rdi, 0xe`, and a 16-bit packet load becomes `movzx rcx, WORD PTR [rdx+0xc]`. The atomic add generated from `__sync_fetch_and_add()` becomes `lock add QWORD PTR [rax], rdi`.
+
+An eBPF conditional jump compares and branches in one instruction, so it becomes a `cmp` and a `jcc`. A 64-bit immediate that does not fit in 32 bits becomes a 10-byte `movabs`.
 
 | Program | eBPF instructions (after rewriting) | x86-64 instructions | Bytes |
 | --- | ---: | ---: | ---: |
@@ -120,13 +136,17 @@ The body is close to a transcription: `r1 += 14` becomes `add rdi, 0xe`, a 16-bi
 
 ## How the JIT converges
 
-x86-64 jumps have a 2-byte form with an 8-bit displacement and a 5- or 6-byte form with a 32-bit one, and which form fits depends on the size of the code in between. The x86-64 JIT resolves this circular dependency by iteration in `bpf_int_jit_compile()`. It first assumes 64 bytes per eBPF instruction, then emits the whole program repeatedly, each pass using the instruction offsets of the previous one. Offsets only shrink between passes, so jumps move to their short forms until the image size stops changing. If the image has not converged after 15 passes, the JIT switches to padding: a jump that would shrink further is padded with `nop` bytes to its previous length instead, which forces convergence within the limit of 20 passes. A final pass writes the image to executable memory.
+x86-64 jumps have a 2-byte form with an 8-bit displacement and a 5- or 6-byte form with a 32-bit one. Which form fits depends on the size of the code in between, and that size depends on the forms chosen for the other jumps.
 
-The executable memory is shared between programs. `bpf_prog_pack` allocates executable regions of 2 MiB per NUMA node and places programs in 64-byte chunks within them, so that many small programs do not each consume a page and a TLB entry. Unused space in a pack is filled with `int3`.
+The x86-64 JIT resolves this circular dependency by iteration in `bpf_int_jit_compile()`. It first assumes 64 bytes per eBPF instruction. It then emits the whole program repeatedly, each pass using the instruction offsets of the previous one. Offsets only shrink between passes, so jumps move to their short forms until the image size stops changing.
 
-## Measured: size, speed and load time
+If the image has not converged after 15 passes, the JIT switches to padding. A jump that would shrink further is padded with `nop` bytes to its previous length instead, which forces convergence within the limit of 20 passes. A final pass writes the image to executable memory.
 
-To measure the translation itself, without calls or memory accesses, I generated straight-line programs of N random 64-bit and 32-bit additions, subtractions, multiplications, shifts, XORs and ORs on `r1` to `r5`. Each was loaded 5 times and run 1,000 times per load with `BPF_PROG_TEST_RUN`:
+Programs share that executable memory. `bpf_prog_pack` allocates executable regions of 2 MiB per NUMA node and places programs in 64-byte chunks within them, so that many small programs do not each consume a page and a TLB entry. Unused space in a pack is filled with `int3`.
+
+## Size, speed and load time of straight-line code
+
+A sweep of generated programs measures the translation itself, without calls or memory accesses. Each program is straight-line code of N random 64-bit and 32-bit additions, subtractions, multiplications, shifts, XORs and ORs on `r1` to `r5`. Each was loaded 5 times and run 1,000 times per load with `BPF_PROG_TEST_RUN`.
 
 | Random ALU instructions | Instructions after rewriting | JIT image | Time per run | Load time |
 | ---: | ---: | ---: | ---: | ---: |
@@ -137,22 +157,22 @@ To measure the translation itself, without calls or memory accesses, I generated
 | 10,000 | 10,007 | 33,380 B | 1,377 ns | 3.0 ms |
 | 100,000 | 100,007 | 333,785 B | 13,815 ns | 35 ms |
 
-The seven fixed instructions set `r1` to `r5`, set the return value and exit. The native image grows by 3.34 bytes per eBPF instruction, against 8 bytes in eBPF's own encoding. Run time grows by 0.138 ns per instruction, or 7.2 instructions per nanosecond, which at the nominal 2.3 GHz is about three instructions per cycle. That rate is only possible if each eBPF instruction became a native instruction with nothing executed between them; the virtual machine does not report whether the processor ran above its nominal frequency.
+The seven fixed instructions set `r1` to `r5`, set the return value and exit.
 
-Loading, which covers verification, rewriting and compilation, costs about 0.35 µs per instruction at the larger sizes. In straight-line code the verifier visits each instruction once. Branches and loops change that, as the [[systems/operating-systems/ebpf/verifier|verifier's]] measurements show.
+The native image grows by 3.34 bytes per eBPF instruction, compared with 8 bytes in eBPF's own encoding. Run time grows by 0.138 ns per instruction, or 7.2 instructions per nanosecond. At the nominal 2.3 GHz that is about three instructions per cycle. That rate is only possible if each eBPF instruction became a native instruction with nothing executed between them.
+
+Loading covers verification, rewriting and compilation, and at the larger sizes it costs about 0.35 µs per instruction. In straight-line code the verifier visits each instruction once. Branches and loops change that, as the [[systems/operating-systems/ebpf/verifier|verifier's]] measurements show.
 
 > [!note]- Deep dive: hardening the JIT output
 > **Constant blinding.** Whoever loads a program chooses its immediates, and after compilation every immediate sits verbatim in executable kernel memory. A run of chosen 32-bit constants can encode useful x86 instructions if execution is diverted into the middle of them, an attack called JIT spraying. With `net.core.bpf_jit_harden` set to 1, the kernel blinds programs loaded without `CAP_BPF`; set to 2, it blinds all programs. Blinding, in `bpf_jit_blind_constants()` in [`core.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/core.c), rewrites each instruction with an immediate into three: a move of the immediate XORed with a fresh random value into the hidden `BPF_REG_AX`, an XOR of `BPF_REG_AX` with the same random value, and the original operation with `BPF_REG_AX` as its source register. The test machine used the default of 0, so the figure's code is unblinded.
 >
-> **Speculative execution.** The verifier adds instructions against Spectre variants 1 and 4 unless the loader holds `CAP_PERFMON` or mitigations are off. For variant 1 (bounds-check bypass), `sanitize_ptr_alu()` masks pointer arithmetic with a scalar so that a mispredicted branch cannot form an out-of-bounds address. For variant 4 (speculative store bypass), it inserts a `BPF_ST | BPF_NOSPEC` barrier after a stack write that spills a pointer or overwrites a slot that held one, so that a later load cannot speculatively read the old contents; the x86-64 JIT emits the barrier as `lfence`. Indirect tail calls jump through a retpoline when the kernel's retpoline mitigation is enabled. The programs here were loaded as root and contain none of these instructions.
+> **Speculative execution.** Unless the loader holds `CAP_PERFMON` or mitigations are off, the verifier adds the masking and barrier instructions against Spectre variants 1 and 4 described in [[systems/operating-systems/ebpf/verifier#speculative-execution|part 3]]. Indirect tail calls jump through a retpoline when the kernel's retpoline mitigation is enabled. The programs in the figure were loaded as root and contain none of these instructions.
 
-> [!note]- How this was measured
+> [!note]- How the figure's data and the sweep were collected
 > - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44 with `CONFIG_BPF_JIT_ALWAYS_ON` and `net.core.bpf_jit_harden=0`, Ubuntu 24.04, clang 18.1.3 with `-O2 -g`, libbpf 1.3, GNU objdump 2.42.
 > - **Figure data.** [`jitdump.c`](isa-and-jit-experiments/jitdump.c) loads each program from [`jitprogs.bpf.c`](isa-and-jit-experiments/jitprogs.bpf.c) and reads back its rewritten instructions, its JIT image and its line info with `BPF_OBJ_GET_INFO_BY_FD`; [`build_jit_data.py`](isa-and-jit-experiments/build_jit_data.py) disassembles the image with objdump and joins the three through the line info's instruction and JIT offsets, writing [`jit-explorer.json`](isa-and-jit-experiments/jit-explorer.json). The figure's tests check that the x86 offsets are contiguous and sum to the image size, that the prologue and epilogue match the JIT source, and that the register table above predicts the x86 register in every move, add, load and immediate that has a one-to-one eBPF counterpart.
 > - **ALU sweep.** [`alu_gen.py`](isa-and-jit-experiments/alu_gen.py) writes each program as inline assembly in an XDP program; [`testrun.c`](isa-and-jit-experiments/testrun.c) measures the time of `bpf_object__load()` and runs the program with `BPF_PROG_TEST_RUN`, `repeat` = 1,000, on a 64-byte packet; the kernel reports the mean time per run. Medians of 5 loads are in the table; all runs are in [`alu_results.jsonl`](isa-and-jit-experiments/alu_results.jsonl). The time per run includes the test harness's own overhead, which the row with no random instructions bounds at about 6 ns.
-
-> [!note]- What could not be measured here
-> The test kernel is built with `CONFIG_BPF_JIT_ALWAYS_ON`, which removes the eBPF interpreter, so the speed of interpreted against compiled code could not be compared on this machine. Only the x86-64 JIT was available; the arm64 and RISC-V JITs make different register assignments.
+> - **Limits.** The test kernel is built with `CONFIG_BPF_JIT_ALWAYS_ON`, which removes the eBPF interpreter, so the speed of interpreted against compiled code could not be compared on this machine. Only the x86-64 JIT was available; the arm64 and RISC-V JITs make different register assignments. The virtual machine does not report whether the processor ran above its nominal frequency.
 
 ## Related notes
 
