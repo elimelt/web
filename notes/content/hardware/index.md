@@ -8,12 +8,12 @@ tags:
   - signals
   - computer-architecture
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the hardware notes on digital design, signal conditioning (lecture notes), computer architecture and GPU architecture.
+description: The hardware notes, from logic gates and analog signal conditioning through processor microarchitecture to a GPU's streaming multiprocessor.
 sources:
   - title: The RISC-V Instruction Set Manual
     url: https://riscv.github.io/riscv-isa-manual/snapshot/spec/
@@ -23,9 +23,9 @@ sources:
     type: docs
 ---
 
-The hardware section concerns the design of digital and analog circuits and of the processors built from them. It has four tracks. [[hardware/digital-design/index|Digital design]] covers logic, state, timing, and HDL workflow. [[hardware/signal-conditioning/lecture-notes/lecture-1|Signal conditioning]] covers the analog side. [[hardware/computer-architecture/index|Computer architecture]] covers the stack from ISA through microarchitecture to RTL that is built on digital design. [[hardware/gpu-architecture|GPU architecture]] applies the same digital design primitives to a large-scale parallel processor.
+Logic gates and clocked flip-flops are the parts that every processor is built from, a pipelined RISC-V core and a GPU's streaming multiprocessor alike. [[hardware/digital-design/index|Digital design]] treats discrete state, timing closure and the HDL workflow that turns a design into an implementation. [[hardware/computer-architecture/index|Computer architecture]] builds on it. It defines the abstractions (ISA, pipeline, out-of-order execution) through which a digital design becomes a target for compilers, and follows them from the ISA through microarchitecture to RTL. A GPU replicates and specializes the same logic at large scale to exploit data parallelism, and [[hardware/gpu-architecture|GPU architecture]] builds SIMT execution up from clocked RTL primitives.
 
-The tracks are separated because their constraints differ. Digital design concerns discrete state, timing closure, and implementation. Signal conditioning concerns the shaping of physical signals before a digital system can use them reliably. Computer architecture concerns the abstractions (ISA, pipeline, out-of-order execution) through which digital design produces a target for compilers. GPU architecture concerns the replication and specialization of the same digital logic at large scale to exploit data parallelism.
+[[hardware/signal-conditioning/lecture-notes/lecture-1|Signal conditioning]] covers the analog circuits that shape physical signals before a digital system can use them reliably, under constraints of their own.
 
 ## Sections
 

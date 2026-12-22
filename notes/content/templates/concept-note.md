@@ -14,8 +14,9 @@ sources:
     type: paper
 ---
 
-Open with the formal definition of the concept, before any heading. Then
-explain the definition in plain terms. Do not outline the note or refer to it
+Open before any heading with whatever gets a reader into the concept
+fastest: its formal definition, a question it answers or an example. The
+sections below are suggestions; keep only the ones this concept needs. Do not outline the note or refer to it
 as "this note"; see `notes/.notes/style-guide.md`.
 
 ## Core idea

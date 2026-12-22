@@ -15,12 +15,12 @@ tags:
   - ads
   - ctr prediction
 date: 2026-07-31
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Training labels from implicit feedback, confidence-weighted matrix factorization, pointwise, pairwise and listwise ranking losses, the list metrics DCG, NDCG, precision@k and reciprocal rank, and RankNet and LambdaRank gradients, with a cross-validated comparison of five losses and two LightGBM baselines on a 251-query learning-to-rank set.
+description: How implicit feedback becomes training labels, and how pointwise, pairwise and listwise losses relate to NDCG and other list metrics through the RankNet and LambdaRank gradients. Five losses and two LightGBM baselines are compared by cross-validation on a 251-query learning-to-rank set.
 sources:
   - title: Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets
     url: https://yifanhu.net/PUB/cf.pdf
@@ -45,16 +45,16 @@ sources:
     type: documentation
 ---
 
-A ranking objective is the loss function with which a recommender or search model is trained to order items for a user or query. In most recommender datasets the labels come from implicit feedback, records of behavior in which users click some items, ignore most, and assign no explicit label to the rest. An observed interaction is then weak evidence of preference, and a missing one is ambiguous.
+Suppose a user clicked item $a$ and left items $b$ and $c$ unclicked. Scores $(0.5, 0.6, 0.05)$ rank $a$ second and have a cross-entropy of 1.66. Scores $(0.6, 0.55, 0.55)$ rank $a$ first but cost 2.11, mostly because $c$ is scored far above 0, which does not affect the order.
 
-Ranking losses differ in the unit they score. Pointwise losses score each user-item pair, pairwise losses score a preference between two items, and listwise losses score an entire ranked list. The list metrics by which rankers are judged, such as NDCG, depend on the scores only through the order they induce, so they cannot be optimized directly by gradient descent, and each loss is a differentiable substitute.
+Cross-entropy charges for the score of $c$ because it treats each user-item pair as a separate prediction. It is a pointwise ranking objective, one of the losses with which recommender and search models are trained to order items. Pairwise losses instead score a preference between two items, and listwise losses score an entire ranked list. The list metrics by which rankers are judged, such as NDCG, depend on the scores only through the order they induce. Gradient descent cannot optimize them directly, and each of these losses is a differentiable substitute.
 
 ## Implicit Feedback Is Not Missing Ratings
 
-In explicit-feedback datasets a rating of 4 stars is a noisy but direct statement of preference. In implicit-feedback datasets the log records behavior (clicks, purchases, watches, dwell time, skips). A missing interaction may mean that the user disliked the item, never saw it, or saw it at an inopportune moment, or that the system never exposed it. A zero in the interaction matrix therefore has a different meaning from a one-star rating.
+In explicit-feedback datasets a rating of 4 stars is a noisy but direct statement of preference. Most recommender datasets instead hold implicit feedback, a log of behavior (clicks, purchases, watches, dwell time, skips) in which users act on some items, ignore most, and label none. An interaction is weak evidence of preference. A missing interaction may mean that the user disliked the item, never saw it, or saw it at an inopportune moment, or that the system never exposed it. A zero in the interaction matrix has a different meaning from a one-star rating.
 
 > [!warning] A zero is not a negative label
-> Treating every missing interaction as a true negative encodes the previous exposure policy in the model, which then learns to assign low scores to the items the system never showed.
+> Treating every missing interaction as a true negative encodes the previous exposure policy in the model, which then learns to assign low scores to the items the system never showed. The choice of objective function alone does not correct for this dependence on past exposure; [[ml/recommender-systems/bias-and-marketplace-effects|bias, marketplace effects, and counterfactual evaluation]] treats it.
 
 ## Confidence-Weighted Matrix Factorization
 
@@ -74,7 +74,7 @@ $$
 c_{ui} = 1 + \alpha r_{ui}
 $$
 
-where $r_{ui}$ is the raw amount of interaction (in the paper's TV data, how many times user $u$ fully watched show $i$) and $\alpha$ scales how much repeated behavior raises confidence. The paper reports good results with $\alpha = 40$ for this linear form; its TV experiments use the logarithmic alternative $c_{ui} = 1 + \alpha \log(1 + r_{ui}/\epsilon)$ with $\epsilon = 10^{-8}$.
+where $r_{ui}$ is the raw amount of interaction (in the paper's TV data, how many times user $u$ fully watched show $i$) and $\alpha$ scales how much repeated behavior raises confidence. The paper reports good results with $\alpha = 40$ for this linear form. Its TV experiments use the logarithmic alternative $c_{ui} = 1 + \alpha \log(1 + r_{ui}/\epsilon)$ with $\epsilon = 10^{-8}$.
 
 The latent factors minimize
 
@@ -82,9 +82,9 @@ $$
 \min_{x_*, y_*} \sum_{u,i} c_{ui} (p_{ui} - x_u^\top y_i)^2 + \lambda \left( \sum_u \lVert x_u \rVert^2 + \sum_i \lVert y_i \rVert^2 \right)
 $$
 
-With $\alpha = 40$, a show watched 3 times gets $c_{ui} = 121$ and pulls $x_u^\top y_i$ toward 1 with the weight of 121 unwatched shows, each of which pulls its own score toward 0 with weight 1. Unobserved pairs are thus treated as low-confidence non-positives instead of as negatives with the certainty of a watch.
+With $\alpha = 40$, a show watched 3 times gets $c_{ui} = 121$. It pulls $x_u^\top y_i$ toward 1 with the weight of 121 unwatched shows, each of which pulls its own score toward 0 with weight 1. Unobserved pairs are thus treated as low-confidence non-positives instead of as negatives with the certainty of a watch.
 
-The sum runs over all $mn$ user-item pairs, observed or not, and the paper fits it by alternating least squares. Because $c_{ui} = 1$ on every unobserved pair, the $f \times f$ matrix $Y^\top Y$ is computed once per sweep and corrected only on the items each user touched, so a sweep over the $m$ users costs $O(f^2 N + f^3 m)$, where $N$ is the number of nonzero $r_{ui}$.
+The sum runs over all $mn$ user-item pairs, observed or not, and the paper fits it by alternating least squares. Because $c_{ui} = 1$ on every unobserved pair, the $f \times f$ matrix $Y^\top Y$ is computed once per sweep and corrected only on the items each user touched. A sweep over the $m$ users then costs $O(f^2 N + f^3 m)$, where $N$ is the number of nonzero $r_{ui}$.
 
 ## Pointwise Objectives
 
@@ -94,9 +94,7 @@ $$
 \mathcal{L}_{\text{point}} = - \sum_{(u,i)} \left[ y_{ui}\log \hat{y}_{ui} + (1-y_{ui})\log(1-\hat{y}_{ui}) \right]
 $$
 
-Pointwise training is appropriate when the serving system consumes calibrated probabilities, as the auction in an [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|ads CTR system]] does.
-
-A pointwise loss optimizes ranking quality only indirectly, because it also penalizes errors in absolute scores that do not change the order. For one user with a clicked item $a$ and unclicked items $b$ and $c$, scores $(0.5, 0.6, 0.05)$ rank $a$ second with a cross-entropy of 1.66. Scores $(0.6, 0.55, 0.55)$ rank $a$ first but cost 2.11, mostly because $c$ is scored far above 0, which does not affect the order.
+A pointwise loss optimizes ranking quality only indirectly, because it also penalizes errors in absolute scores that do not change the order. Use pointwise training when the serving system consumes calibrated probabilities, as the auction in an [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|ads CTR system]] does.
 
 ## Pairwise Objectives
 
@@ -108,9 +106,9 @@ $$
 \max_\Theta \sum_{(u,i,j)} \log \sigma(\hat{x}_{uij}) - \lambda_\Theta \lVert \Theta \rVert^2
 $$
 
-where $\hat{x}_{uij} = \hat{x}_{ui} - \hat{x}_{uj}$ and $\sigma$ is the logistic function. The objective is a smoothed per-user AUC: AUC counts the fraction of pairs with $\hat{x}_{uij} > 0$ through a step function, and BPR replaces the step with the differentiable $\log \sigma$.
+where $\hat{x}_{uij} = \hat{x}_{ui} - \hat{x}_{uj}$ and $\sigma$ is the logistic function. The objective is a smoothed per-user AUC. AUC counts the fraction of pairs with $\hat{x}_{uij} > 0$ through a step function, and BPR replaces the step with the differentiable $\log \sigma$.
 
-BPR draws triples uniformly, with replacement. The gradient of $\log \sigma(\hat{x}_{uij})$ is $\sigma(-\hat{x}_{uij})$ times the gradient of $\hat{x}_{uij}$, so a negative already scored 3 below the positive contributes a factor of only 0.047. When item popularity is long-tailed, most uniform draws are such easy negatives, and [Rendle and Freudenthaler (2014)](https://doi.org/10.1145/2556195.2556248) show that SGD convergence slows considerably; their sampler oversamples high-scoring negatives. A highly scored unobserved item is also more likely to be one the user would have liked but never saw, so aggressive hard-negative mining can train against true positives.
+BPR draws triples uniformly, with replacement. The gradient of $\log \sigma(\hat{x}_{uij})$ is $\sigma(-\hat{x}_{uij})$ times the gradient of $\hat{x}_{uij}$, so a negative already scored 3 below the positive contributes a factor of only 0.047. When item popularity is long-tailed, most uniform draws are such easy negatives. [Rendle and Freudenthaler (2014)](https://doi.org/10.1145/2556195.2556248) show that SGD convergence then slows considerably, and their sampler oversamples high-scoring negatives. A highly scored unobserved item is also more likely to be one the user would have liked but never saw, so aggressive hard-negative mining can train against true positives.
 
 RankNet ([Burges 2010](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf), Section 2) applies the same logistic pairwise loss to graded labels. For documents $i$ and $j$ of one query with $i$ more relevant, the cost is $C_{ij} = \log(1 + e^{-\sigma(s_i - s_j)})$, with gradient
 
@@ -118,7 +116,7 @@ $$
 \lambda_{ij} = \frac{\partial C_{ij}}{\partial s_i} = \frac{-\sigma}{1 + e^{\sigma (s_i - s_j)}} .
 $$
 
-A misordered pair receives a gradient of similar size wherever it sits in the list, so a model can lower RankNet's cost by repairing pairs near the bottom while the top positions stay wrong.
+A misordered pair receives a gradient of similar size wherever it sits in the list. A model can therefore lower RankNet's cost by repairing pairs near the bottom while the top positions stay wrong.
 
 ## List Metrics
 
@@ -132,7 +130,9 @@ $$
 \text{NDCG@}k = \frac{\text{DCG@}k}{\text{IDCG@}k}
 $$
 
-where IDCG@$k$ is the DCG@$k$ of the ideal order. The exponential gain is the one Burges uses (Eq. 5) and LightGBM's default [`label_gain`](https://lightgbm.readthedocs.io/en/latest/Parameters.html); scikit-learn's [`ndcg_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html) uses the grade itself as the gain, so its values differ unless the caller passes $2^{\ell} - 1$. Precision@$k$ and reciprocal rank (averaged over queries, MRR) use binary relevance and ignore grades; the [[ml/nlp/reading/information-retrieval#nDCG and MRR|information retrieval note]] covers their use in evaluation. All of them change only when two documents swap places, so their gradient with respect to the scores is zero almost everywhere.
+where IDCG@$k$ is the DCG@$k$ of the ideal order. The exponential gain is the one Burges uses (Eq. 5) and LightGBM's default [`label_gain`](https://lightgbm.readthedocs.io/en/latest/Parameters.html). scikit-learn's [`ndcg_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html) uses the grade itself as the gain, so its values differ unless the caller passes $2^{\ell} - 1$. An NDCG value is comparable with one from another library only when both state the gain function and the cutoff.
+
+Precision@$k$ and reciprocal rank (averaged over queries, MRR) use binary relevance and ignore grades. Their use in evaluation is discussed with [[ml/nlp/reading/information-retrieval#nDCG and MRR|nDCG and MRR]] in the information retrieval notes. All of these metrics change only when two documents swap places, so their gradient with respect to the scores is zero almost everywhere.
 
 ## Lambda Gradients and Listwise Objectives
 
@@ -142,17 +142,19 @@ $$
 \lambda_{ij} = \frac{-\sigma \, \lvert \Delta \text{NDCG}_{ij} \rvert}{1 + e^{\sigma (s_i - s_j)}}
 $$
 
-The force on a document is the sum of the $\lambda_{ij}$ over its pairs. No loss is written down; Burges reports that models trained this way optimize NDCG empirically and gives a Monte Carlo test of local optimality, not a proof.
+The force on a document is the sum of the $\lambda_{ij}$ over its pairs. No loss is written down. Burges reports that models trained this way optimize NDCG empirically and gives a Monte Carlo test of local optimality, not a proof.
 
 <RankingLambdas preset="mixed" k={5} />
 
-In the mixed order, RankNet's largest push is on the grade-2 document at rank 8, while LambdaRank's largest are on the grade-1 document at rank 1 (down) and the grade-3 document at rank 3 (up). At a trained linear RankNet model in the [experiment below](#measured-losses-on-a-small-learning-to-rank-set), pairs ranked entirely below position 10 are 15.9% of the test pairs and carry 16.9% of RankNet's gradient weight but 1.4% of LambdaRank's; pairs touching the top 3 are 35.3% of pairs and carry 32.8% and 79.4%.
+In the mixed order, RankNet's largest push is on the grade-2 document at rank 8. LambdaRank's largest are on the grade-1 document at rank 1 (down) and the grade-3 document at rank 3 (up).
 
-**LambdaMART** uses the lambda gradients as the targets of gradient-boosted regression trees (MART). An ensemble of LambdaMART rankers won Track 1 of the 2010 Yahoo! Learning to Rank Challenge (Burges 2010, abstract), and LightGBM implements the method as its `lambdarank` objective. A ListNet-style softmax cross-entropy, which fits a softmax over the list's scores to the normalized gains, is a listwise loss written down explicitly.
+Gradients were also measured at a trained linear RankNet model from the [learning-to-rank experiment](#losses-on-a-small-learning-to-rank-set). There, pairs ranked entirely below position 10 are 15.9% of the test pairs and carry 16.9% of RankNet's gradient weight but 1.4% of LambdaRank's. Pairs touching the top 3 are 35.3% of pairs and carry 32.8% and 79.4%.
 
-## Measured: Losses on a Small Learning-to-Rank Set
+**LambdaMART** uses the lambda gradients as the targets of gradient-boosted regression trees (MART). An ensemble of LambdaMART rankers won Track 1 of the 2010 Yahoo! Learning to Rank Challenge (Burges 2010, abstract), and LightGBM implements the method as its `lambdarank` objective. A ListNet-style softmax cross-entropy fits a softmax over the list's scores to the normalized gains, and it is a listwise loss written down explicitly.
 
-Five losses trained the same linear and one-hidden-layer (32 tanh units) scoring functions on the [LightGBM LambdaRank example data](https://github.com/microsoft/LightGBM/tree/11f15cac26d2a03fe6730626f704bb25309437e0/examples/lambdarank): 251 queries, 3,773 documents with grades 0 to 4, 300 features, and a median of 15 documents per query. Entries are mean NDCG@10 on held-out queries over 15 splits (5-fold cross-validation by query, 3 seeds) ± the standard deviation across splits; the last column is the linear model's NDCG@1.
+## Losses on a Small Learning-to-Rank Set
+
+Five losses trained the same linear and one-hidden-layer (32 tanh units) scoring functions on the [LightGBM LambdaRank example data](https://github.com/microsoft/LightGBM/tree/11f15cac26d2a03fe6730626f704bb25309437e0/examples/lambdarank). The data has 251 queries, 3,773 documents with grades 0 to 4, 300 features, and a median of 15 documents per query. Entries are mean NDCG@10 on held-out queries over 15 splits (5-fold cross-validation by query, 3 seeds) ± the standard deviation across splits; the last column is the linear model's NDCG@1. Random scores reach 0.605 ± 0.033.
 
 | Loss | Linear | MLP | Linear @1 |
 | --- | --- | --- | --- |
@@ -162,9 +164,11 @@ Five losses trained the same linear and one-hidden-layer (32 tanh units) scoring
 | LambdaRank, NDCG@10 | 0.745 ± 0.030 | 0.742 ± 0.032 | 0.603 |
 | Softmax (ListNet) | 0.743 ± 0.030 | 0.735 ± 0.031 | 0.598 |
 
-Random scores reach 0.605 ± 0.033. Paired over the same splits, the linear LambdaRank model exceeds RankNet by 0.014 ± 0.022 NDCG@10 (in 11 of 15 splits) and by 0.080 ± 0.094 NDCG@1 (12 of 15); for the MLP the NDCG@10 difference is 0.006 ± 0.025 (9 of 15). At this data size every NDCG@10 difference between losses is smaller than the spread across splits. The model class moves the result more than the loss does; LightGBM trees reach 0.773 ± 0.025 with the `lambdarank` objective and 0.783 ± 0.033 with L2 regression on the grade, which is ahead in 12 of 15 splits.
+Paired over the same splits, the linear LambdaRank model exceeds RankNet by 0.014 ± 0.022 NDCG@10 (in 11 of 15 splits) and by 0.080 ± 0.094 NDCG@1 (12 of 15). For the MLP the NDCG@10 difference is 0.006 ± 0.025 (9 of 15). At this data size every NDCG@10 difference between losses is smaller than the spread across splits.
 
-> [!note]- How this was measured
+The model class moves the result more than the loss does. LightGBM trees reach 0.773 ± 0.025 with the `lambdarank` objective and 0.783 ± 0.033 with L2 regression on the grade, which is ahead in 12 of 15 splits.
+
+> [!note]- Harness, data and checks
 > The harness and outputs are in [ranking-objectives-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/ranking-objectives-experiments). Hardware: a 4-vCPU KVM guest (Intel Xeon @ 2.30 GHz, family 6 model 173), 15 GB RAM, no GPU, shared with other jobs and pinned to two cores; no timing is reported. Python 3.13.18, NumPy 2.5.5, scikit-learn 1.9.1, LightGBM 4.7.0.
 >
 > - **Data:** `ltr_bench.py` downloads `rank.train`, `rank.test` and their `.query` files from LightGBM commit `11f15ca` and checks their SHA-256. The repository does not document the origin of the example data. Train and test files are pooled and re-split by query; the 3 queries with no relevant document are left out of the means.
@@ -174,7 +178,7 @@ Random scores reach 0.605 ± 0.033. Paired over the same splits, the linear Lamb
 
 ## Which Objective Matches Which Problem
 
-The appropriate choice depends on what the serving layer consumes.
+A starting loss follows from what the serving layer consumes.
 
 | Situation | Starting point | Reason |
 | --- | --- | --- |
@@ -184,15 +188,6 @@ The appropriate choice depends on what the serving layer consumes.
 | Mixed business constraints | Pointwise score plus reranking | One loss rarely captures the whole slate objective. |
 
 Sampled softmax treats retrieval as classification over the catalog, normalizing over the positive and a sample of negatives, as in [[ml/recommender-systems/two-tower-retrieval|two-tower retrieval]] and the [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|YouTube candidate generator]].
-
-## Common Errors
-
-- Treating every missing interaction as a true negative.
-- Reporting NDCG without its gain function and cutoff, so that values from different libraries are not comparable.
-- Sampling negatives that are too easy, so most gradient steps carry almost no signal.
-- Forgetting that the logged negatives depend on past exposure policy.
-
-The last of these is treated in [[ml/recommender-systems/bias-and-marketplace-effects|bias, marketplace effects, and counterfactual evaluation]]; the choice of objective function alone does not correct for it.
 
 ## Related Notes
 

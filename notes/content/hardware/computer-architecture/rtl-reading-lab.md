@@ -12,12 +12,12 @@ tags:
   - rocket
   - vexriscv
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: A repository map and annotated RTL walkthrough of six open-source RISC-V cores (Ibex, CVA6, Rocket, BOOM, XiangShan, VexRiscv), comparing how each implements the integer ALU, branch resolution and register renaming, with commit-pinned source excerpts.
+description: How six open-source RISC-V cores (Ibex, CVA6, Rocket, BOOM, XiangShan and VexRiscv) implement the integer ALU, branch resolution and register renaming, read from source excerpts pinned to commits.
 sources:
   - title: lowRISC Ibex
     url: https://github.com/lowRISC/ibex
@@ -45,9 +45,9 @@ sources:
     type: paper
 ---
 
-Register-transfer-level (RTL) source describes a processor as registers and the combinational logic between them. An ISA specification defines what each instruction must do, and the RTL records how one implementation does it; implementations of the same ISA differ in these choices.
+BOOM, the Berkeley Out-of-Order Machine, has no integer ALU of its own and instead instantiates the ALU of Rocket, an in-order core, unmodified. The ISA specification defines what each instruction must do and leaves such choices to the implementation. A core's register-transfer-level (RTL) source records the choices it made, as registers and the combinational logic between them.
 
-The repository map and annotated excerpts cover six open-source RISC-V cores, pinned to commit SHAs, and three functions each core implements: integer ALU operations, branch resolution, and, in the out-of-order cores, register renaming. They serve as an entry point for reading the full sources.
+The excerpts come from six open-source RISC-V cores pinned to commit SHAs. They follow integer ALU operations and branch resolution through all six, and register renaming through the two out-of-order ones, as an entry point for reading the full sources.
 
 ## Repository map
 
@@ -69,13 +69,15 @@ The repository map and annotated excerpts cover six open-source RISC-V cores, pi
 | XiangShan | [OpenXiangShan/XiangShan](https://github.com/OpenXiangShan/XiangShan) at `4ce2f88a` |
 | VexRiscv | [SpinalHDL/VexRiscv](https://github.com/SpinalHDL/VexRiscv) at `68075606` |
 
-Ibex is a 32-bit microcontroller-class core; Rocket is a 5-stage core with virtual memory that runs Linux. BOOM, the Berkeley Out-of-Order Machine, was built as an out-of-order sibling to Rocket and instantiates Rocket's ALU. XiangShan has the largest out-of-order window of the six: a 352-entry reorder buffer (ROB) by default, against 130 entries in BOOM's largest preset. VexRiscv's pipeline depth and stage composition are not fixed in the source; they are assembled at elaboration time from a list of plugins (`BranchPlugin`, `IntAluPlugin`, and so on), so its branch logic reads more like a builder pattern than fixed RTL.
+Ibex is a 32-bit microcontroller-class core. Rocket is a 5-stage core with virtual memory that runs Linux, and BOOM was built as its out-of-order sibling. XiangShan has the largest out-of-order window of the six, a 352-entry reorder buffer (ROB) by default, compared with 130 entries in BOOM's largest preset.
+
+VexRiscv's pipeline depth and stage composition are not fixed in the source. They are assembled at elaboration time from a list of plugins (`BranchPlugin`, `IntAluPlugin`, and so on), and its branch logic reads more like a builder pattern than fixed RTL.
 
 ## Same idea, different implementation
 
 ### Integer ALU
 
-Each core implements `add`, `sub`, shifts and comparisons. The ALUs excerpted here, Ibex's and Rocket's (which BOOM reuses), implement subtraction and comparison by inverting an operand and adding, so one adder performs both.
+Each core implements `add`, `sub`, shifts and comparisons. In the two ALUs excerpted, Ibex's and Rocket's, subtraction and comparison invert an operand and add, and one adder serves both.
 
 Ibex (`rtl/ibex_alu.sv`, commit `3250d994`) prepares the adder operands explicitly and reuses the same 33-bit adder for `SLT`/`SLTU`:
 
@@ -93,7 +95,7 @@ end
 assign adder_result_ext_o = $unsigned(adder_in_a) + $unsigned(adder_in_b);
 ```
 
-The extra low bit supplies the carry-in for two's-complement subtraction, $a - b = a + \bar{b} + 1$. Operand A (not shown) gets a 1 appended, and `operand_b_neg` appends a 1 to $\bar{b}$. For $a = 5$, $b = 3$, bit 0 of the sum is $1 + 1$, which carries 1 into bit 1, so bits 32:1 hold $5 + \bar{3} + 1 = 2$. For addition, B gets a 0 appended and no carry occurs. The module keeps bits 32:1 as `adder_result`.
+The extra low bit supplies the carry-in for two's-complement subtraction, $a - b = a + \bar{b} + 1$. Operand A (not shown) gets a 1 appended, and `operand_b_neg` appends a 1 to $\bar{b}$. Take $a = 5$ and $b = 3$. Bit 0 of the sum is $1 + 1$, which carries 1 into bit 1, and bits 32:1 hold $5 + \bar{3} + 1 = 2$. For addition, B gets a 0 appended and no carry occurs. The module keeps bits 32:1 as `adder_result`.
 
 Rocket's `ALU.scala` (commit `55bcad0f`, instantiated unmodified by BOOM) adds the carry-in explicitly as `+ isSub(io.fn)`, then derives `SLT` from the adder's sign bit and the two operand signs:
 
@@ -107,13 +109,15 @@ val slt =
   Mux(cmpUnsigned(io.fn), io.in2(xLen-1), io.in1(xLen-1)))
 ```
 
-When the operands have the same sign bit, $a - b$ cannot overflow, so the sign of the difference is the answer. When the sign bits differ, a signed compare returns the sign bit of $a$ (the negative operand is smaller) and an unsigned compare returns the top bit of $b$ (the operand with the top bit set is larger). With 32-bit $a = \texttt{0xFFFFFFFF}$ and $b = 1$, `slt` returns 1 (signed, $-1 < 1$) and `sltu` returns 0 ($2^{32}-1 > 1$). Ibex's `is_greater_equal` logic and VexRiscv's `SrcPlugin` implement the same rule.
+Operands with the same sign bit cannot overflow $a - b$, and the sign of the difference is the answer. If the sign bits differ, a signed compare returns the sign bit of $a$ (the negative operand is smaller) and an unsigned compare returns the top bit of $b$ (the operand with the top bit set is larger). With 32-bit $a = \texttt{0xFFFFFFFF}$ and $b = 1$, `slt` returns 1 (signed, $-1 < 1$) and `sltu` returns 0 ($2^{32}-1 > 1$). Ibex's `is_greater_equal` logic and VexRiscv's `SrcPlugin` implement the same rule.
 
-The two ALUs differ in bit-manipulation support. Most of the roughly 1,400 lines of `ibex_alu.sv` implement optional bit-manipulation instructions selected by the `RV32B` parameter: CLZ/CTZ/CPOP through a parallel-prefix bit counter that its comments describe as Brent-Kung structured, carry-less multiply (also used for CRC-32), and a butterfly network for bit compress/decompress. With the default `RV32B = RV32BNone`, this logic is not generated. Rocket's `ALU.scala` folds a smaller Zbb subset (`FN_UNARY` for clz/ctz/cpop/orc.b/rev8 and sign/zero extension, `FN_MAX`/`FN_MIN`, `FN_ROL`/`FN_ROR`) into the same `MuxLookup` as the base operations, included only `if (coreParams.useZbb)`.
+Bit manipulation takes up most of the roughly 1,400 lines of `ibex_alu.sv`. The optional instructions, selected by the `RV32B` parameter, include CLZ/CTZ/CPOP through a parallel-prefix bit counter that the file's comments describe as Brent-Kung structured, carry-less multiply (also used for CRC-32), and a butterfly network for bit compress/decompress. With the default `RV32B = RV32BNone`, this logic is not generated.
+
+Rocket's `ALU.scala` folds a smaller Zbb subset into the same `MuxLookup` as the base operations: `FN_UNARY` for clz/ctz/cpop/orc.b/rev8 and sign/zero extension, `FN_MAX`/`FN_MIN` and `FN_ROL`/`FN_ROR`. The subset is included only `if (coreParams.useZbb)`.
 
 ### Branch resolution
 
-CVA6 predicts branch direction in its frontend branch history table (BHT) (`core/frontend/bht.sv`, commit `e4184b66`), a direct-mapped, untagged table of 2-bit saturating counters indexed by PC bits (1024 entries by default):
+CVA6 predicts branch direction in its frontend, with a branch history table (BHT) in `core/frontend/bht.sv` (commit `e4184b66`). The BHT is a direct-mapped, untagged table of 2-bit saturating counters indexed by PC bits, with 1024 entries by default:
 
 ```systemverilog
 if (saturation_counter == 2'b11) begin
@@ -129,7 +133,7 @@ end else begin
 end
 ```
 
-The prediction is the counter's high bit, and counters are reset to `2'b10` (weakly taken). From a strongly biased state, two consecutive mispredictions are required to change the prediction, so a single anomalous outcome leaves it unchanged. Because entries carry no tag, two branches whose PCs share the index bits share a counter. [[hardware/computer-architecture/pipelining-hazards-branch-prediction#Dynamic prediction with counters|Dynamic prediction with counters]] covers this predictor and its limits.
+The prediction is the counter's high bit, and counters reset to `2'b10` (weakly taken). From a strongly biased state the prediction changes only after two consecutive mispredictions, and a single anomalous outcome leaves it as it was. Entries carry no tag, and two branches whose PCs share the index bits share a counter. The limits of this predictor are discussed under [[hardware/computer-architecture/pipelining-hazards-branch-prediction#Dynamic prediction with counters|dynamic prediction with counters]].
 
 BOOM's `ALUUnit` (`functional-unit.scala`, commit `97bf5363`) evaluates the branch condition with its own comparators beside the Rocket ALU and checks the outcome against the prediction (cases elided):
 
@@ -150,9 +154,9 @@ when (is_br || is_jalr) {
 }
 ```
 
-`br_lt` is the same sign rule as Rocket's `slt`, built on an unsigned comparator `br_ltu`. `uop.taken` is the prediction stored with the instruction at fetch, and `pc_sel` is the outcome computed in execute. A mismatch asserts `brinfo.mispredict`, and the core kills every micro-op whose branch mask includes the mispredicted branch. [[systems/performance/microbenchmarks/branch|A C benchmark]] measures the resulting flush at about 11 cycles per miss on an x86 core.
+`br_lt` is the same sign rule as Rocket's `slt`, built on an unsigned comparator `br_ltu`. `uop.taken` is the prediction stored with the instruction at fetch, and `pc_sel` is the outcome computed in execute. A mismatch asserts `brinfo.mispredict`. The core then kills every micro-op whose branch mask includes the mispredicted branch. On an x86 core, [[systems/performance/microbenchmarks/branch|a C benchmark]] measures such a flush at about 11 cycles per miss.
 
-VexRiscv's `BranchPlugin.scala` (commit `68075606`) implements the same structure, early prediction and late correction, as a plugin with three build methods (`buildWithoutPrediction`, `buildFetchPrediction`, `buildDecodePrediction`). `build` picks one at elaboration according to which prediction interface, if any, the instruction-fetch plugin requested, and the `earlyBranch` parameter places resolution in the execute stage or one stage later in memory. All three methods contain the same `funct3`-indexed mux, shown here from the no-prediction build:
+VexRiscv's `BranchPlugin.scala` (commit `68075606`) has the same structure, early prediction and late correction, and resolves branches with the same comparators and mux as BOOM. It differs in where the prediction is made and in which stage the outcome is checked. The plugin has three build methods (`buildWithoutPrediction`, `buildFetchPrediction`, `buildDecodePrediction`), and `build` picks one at elaboration according to which prediction interface, if any, the instruction-fetch plugin requested. The `earlyBranch` parameter places resolution in the execute stage or one stage later, in memory. All three methods contain the same `funct3`-indexed mux, shown from the no-prediction build:
 
 ```scala
 insert(BRANCH_DO) := input(BRANCH_CTRL).mux(
@@ -169,26 +173,26 @@ insert(BRANCH_DO) := input(BRANCH_CTRL).mux(
 )
 ```
 
-The less-than branches, `blt` (100) and `bltu` (110), fall to `default`. One `less` signal serves both because `SrcPlugin` computes it with the signedness the decoder selected. In the decode-prediction build the same mux produces `BRANCH_COND_RESULT`, which is compared with the prediction.
-
-BOOM and VexRiscv resolve branches with the same comparators and mux; the cores differ in where prediction is made and in which stage the outcome is checked.
+The less-than branches, `blt` (100) and `bltu` (110), fall to `default`. One `less` signal serves both because `SrcPlugin` computes it with the signedness the decoder selected. In the decode-prediction build the same mux produces `BRANCH_COND_RESULT`, and the plugin compares it with the prediction.
 
 ### Register renaming
 
-Ibex, CVA6, Rocket and VexRiscv are in-order and have no rename stage. BOOM and XiangShan are out-of-order and rename architectural registers to physical ones to remove false (WAW and WAR) dependencies before instructions enter the out-of-order window ([[hardware/computer-architecture/out-of-order-execution#Renaming removes the false ones|renaming]] covers the mechanism). Both keep a map table, a free list of unallocated physical registers, and a busy table of physical registers whose producers have not written back. They differ in how they recover the map after a misprediction:
+Ibex, CVA6, Rocket and VexRiscv are in-order and have no rename stage. BOOM and XiangShan rename architectural registers to physical ones before instructions enter the out-of-order window, which removes false (WAW and WAR) dependencies ([[hardware/computer-architecture/out-of-order-execution#Renaming removes the false ones|renaming]]). Both keep a map table, a free list of unallocated physical registers, and a busy table of physical registers whose producers have not written back. They differ in how they recover the map after a misprediction.
 
-- BOOM (`src/main/scala/v3/exu/rename/`) instantiates one `RenameStage` for integer and one for floating-point registers. Its physical register file holds both committed and speculative values, with no separate architectural register file. `RenameMapTable` saves a full copy of the map for every unresolved branch (`br_snapshots`, up to `maxBrCount` = 8 to 20 in the preset configurations), so recovery restores the map in one cycle. Within one rename group, a `scanLeft` over the slots lets each instruction see mappings written by older instructions in the same group.
-- XiangShan (`src/main/scala/xiangshan/backend/rename/`, commit `4ce2f88a`) keeps separate rename tables for integer, floating-point, vector, `v0` and `vl` registers (`RenameTable.scala`), each with a speculative and an architectural copy. `Snapshot.scala` holds only four snapshots (`RenameSnapshotNum`), taken at jump instructions at least 32 ROB entries apart. On a misprediction the table is restored from the nearest older snapshot, or from the architectural copy, and the renames between that point and the branch are replayed from the rename buffer (a walk). This stores less state than one copy per branch, at the cost of a multi-cycle recovery.
+- BOOM (`src/main/scala/v3/exu/rename/`) instantiates one `RenameStage` for integer and one for floating-point registers. Its physical register file holds both committed and speculative values, with no separate architectural register file. `RenameMapTable` saves a full copy of the map for every unresolved branch (`br_snapshots`, up to `maxBrCount` = 8 to 20 in the preset configurations), and recovery restores the map in one cycle. Within one rename group, a `scanLeft` over the slots lets each instruction see mappings written by older instructions in the same group.
+- XiangShan (`src/main/scala/xiangshan/backend/rename/`, commit `4ce2f88a`) keeps separate rename tables for integer, floating-point, vector, `v0` and `vl` registers (`RenameTable.scala`), each with a speculative and an architectural copy. `Snapshot.scala` holds only four snapshots (`RenameSnapshotNum`), taken at jump instructions at least 32 ROB entries apart. On a misprediction the table is restored from the nearest older snapshot, or from the architectural copy. The renames between that point and the branch are then replayed from the rename buffer (a walk). The scheme stores less state than one copy per branch, and recovery takes several cycles.
 
 `CompressUnit.scala` in the same directory decides which consecutive instructions in a rename group can share one ROB entry, a technique from Latorre et al.'s CROB paper that its header cites. In the default configuration general compression is disabled (`robCompressEn = false`), and it applies only to fused instruction pairs.
 
 ## How to read further
 
-Clone each repository at the pinned commit rather than `HEAD`, or use GitHub's blob view with the commit SHA in the URL, since all six repositories are under active development and line numbers change between commits. The ALU or functional-unit file is a convenient starting point; module instantiations lead upward to the pipeline stage that contains it. The `FUConstants` object in BOOM's `functional-unit.scala` enumerates the functional unit types of the core as one-hot codes: ALU, jump, memory, integer multiply, integer divide, CSR, FPU, FP divide, int-to-FP and FP-to-int.
+All six repositories are under active development, and line numbers change between commits. Clone each one at the pinned commit rather than `HEAD`, or open GitHub's blob view with the commit SHA in the URL. The ALU or functional-unit file is a convenient starting point, and module instantiations lead upward to the pipeline stage that contains it. In BOOM, the `FUConstants` object in `functional-unit.scala` enumerates the core's functional unit types as one-hot codes: ALU, jump, memory, integer multiply, integer divide, CSR, FPU, FP divide, int-to-FP and FP-to-int.
 
 ## Edge cases and limits
 
-Commit SHAs pin exact source text, but the projects change frequently, and each excerpt reflects its file at the pinned commit, which may differ from the current version. CVA6's BHT file has an FPGA-target branch (`gen_fpga_bht`) that the excerpt omits in favor of the ASIC-target branch (`gen_asic_bht`); the FPGA path adapts the same update to synchronous block-RAM timing. A VexRiscv plugin read in isolation shows only part of the design, because the pipeline it extends is assembled from the plugin list of a given configuration.
+Each excerpt reflects its file at the pinned commit, which may differ from the current version. CVA6's BHT file has an FPGA-target branch (`gen_fpga_bht`) that the excerpt omits in favor of the ASIC-target branch (`gen_asic_bht`). The FPGA path adapts the same update to synchronous block-RAM timing.
+
+A VexRiscv plugin read in isolation shows only part of the design. The pipeline it extends is assembled from the plugin list of a given configuration.
 
 ## Sources
 

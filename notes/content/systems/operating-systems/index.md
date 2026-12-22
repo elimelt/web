@@ -10,7 +10,7 @@ tags:
   - virtual-memory
   - file systems
 date: 2026-07-31
-updated: 2026-12-14
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -24,9 +24,9 @@ sources:
     type: textbook
 ---
 
-An operating system is the software that manages a computer's hardware resources and provides programs with abstractions over them, among them processes, threads, virtual memory and files. The notes are grouped by subject: kernels and processes, concurrency, memory management, storage, and virtualization. Textbook chapter notes and lecture notes on the same subject sit together, and CPU scheduling and the hardware microbenchmarks have their own sections under [[systems/scheduling/index|scheduling]] and [[systems/performance/microbenchmarks/index|performance engineering]].
+Processes, threads, virtual memory and files are abstractions that an operating system provides to programs over the hardware resources it manages. In conceptual order, the subject begins with [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|the kernel abstraction]] and [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|the programming interface]], continues with [[systems/operating-systems/concurrency/4-concurrency-and-threads|concurrency and threads]] and [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization]], and reaches storage in [[systems/operating-systems/storage-and-file-systems/11-file-systems-overview|file systems overview]].
 
-The conceptual sequence begins with [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|the kernel abstraction]] and [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|the programming interface]], continues with the concurrency notes [[systems/operating-systems/concurrency/4-concurrency-and-threads|concurrency and threads]] and [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization]], and reaches storage in [[systems/operating-systems/storage-and-file-systems/11-file-systems-overview|file systems overview]].
+Textbook chapters and lecture notes on one subject share a section. CPU scheduling and the hardware microbenchmarks are under [[systems/scheduling/index|scheduling]] and [[systems/performance/microbenchmarks/index|performance engineering]].
 
 ## Sections
 

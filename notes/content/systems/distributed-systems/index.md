@@ -7,7 +7,7 @@ tags:
   - consensus
   - sharding
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -19,9 +19,11 @@ sources:
     type: paper
 ---
 
-A distributed system is a set of machines that communicate over a network and coordinate to provide a service, with no machine able to observe the whole system at once. The central question in its design is how to maintain useful global behavior under that limitation. A suggested reading order begins with [[systems/distributed-systems/foundations/clocks|clocks]], then [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|event ordering]], then [[systems/distributed-systems/replication-and-consistency/consistency|consistency]], which together supply the vocabulary of the replication and consensus notes.
+No machine in a distributed system can observe the whole system at once. The machines communicate over a network and coordinate to provide a service, and the central question in their design is how to maintain useful global behavior under that limitation.
 
-Later topics include system-building patterns such as [[systems/distributed-systems/replication-and-consistency/primary-backup|primary backup]], [[systems/distributed-systems/scaling/sharding|sharding]], and [[systems/distributed-systems/scaling/load-balancing|load balancing]], plus consensus notes such as [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] and [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]].
+A suggested reading order begins with [[systems/distributed-systems/foundations/clocks|clocks]], then [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|event ordering]], then [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]. Together they supply the vocabulary of the replication and consensus notes.
+
+System-building patterns such as [[systems/distributed-systems/replication-and-consistency/primary-backup|primary backup]], [[systems/distributed-systems/scaling/sharding|sharding]], and [[systems/distributed-systems/scaling/load-balancing|load balancing]] build on that vocabulary, as does consensus, in [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] and [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]].
 
 ## Sections
 

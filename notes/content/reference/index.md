@@ -6,7 +6,7 @@ tags:
   - cheatsheets
   - slides
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -14,7 +14,7 @@ status: evergreen
 description: Short reference material, including cheatsheets and slide decks.
 ---
 
-The reference section collects short material intended for lookup, such as cheatsheets, slide decks and recipes, which is not developed into full notes.
+A cheatsheet condenses one topic, such as graph algorithms or circuit components, into facts for quick lookup. The slide decks and the recipe are similarly short, and none of this material is developed into a full note.
 
 ## Notes
 

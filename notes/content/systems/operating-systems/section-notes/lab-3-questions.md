@@ -12,7 +12,7 @@ tags:
   - paging
   - shell
 date: 2024-02-25
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -30,7 +30,7 @@ Lab 3 of an xv6-based operating systems course (the `xk` kernel) treats user-lev
 
 *Q:* Why might an application prefer using `malloc` and `free` instead of using `sbrk` directly?
 
-*A:* `malloc` and `free` provide a higher-level interface that hides the details of the heap. The allocator tracks the current top of the heap and the contiguous layout of the requested memory, so the program manages neither. Programs thereby benefit from more complex allocation strategies, such as first fit and best fit, and from coalescing of free blocks to reduce fragmentation, without managing the added complexity themselves.
+*A:* `malloc` and `free` provide a higher-level interface that hides the details of the heap. The allocator tracks the current top of the heap and the contiguous layout of the requested memory, so the program manages neither. Programs also get allocation strategies such as first fit and best fit, and coalescing of free blocks to reduce fragmentation, without implementing them.
 
 ## Question #2
 
@@ -54,7 +54,7 @@ Lab 3 of an xv6-based operating systems course (the `xk` kernel) treats user-lev
 
 > Hint: once again look at `case PIPE` in `user/sh.c:runcmd`.
 
-*A:* The shell's process (ie the parent) closes both ends of the pipe. However, the child process created for ls closes its own stdout and then immediately duplicates the write end of the pipe, replacing its stdout with the write end of the pipe. The child process created for `wc` similarly closes its own stdin and then duplicates the read end of the pipe, replacing its stdin with the read end of the pipe. Both child processes then close both file descriptors of the pipe, and execute their commands using the newly duplicated file descriptors for the pipe (which are stdin/out from their perspectives).
+*A:* The shell's process (the parent) closes both ends of the pipe. The child process created for `ls` closes its own stdout and then immediately duplicates the write end of the pipe, which replaces its stdout with the write end. The child process created for `wc` closes its own stdin and duplicates the read end in the same way. Both children then close both of the pipe's original file descriptors and execute their commands, which read and write the pipe through stdin and stdout.
 
 ## Question #5:
 

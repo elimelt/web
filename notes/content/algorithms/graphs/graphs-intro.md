@@ -11,12 +11,12 @@ tags:
   - data structures
   - acyclic graphs
 date: 2024-04-03
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Definitions and basic facts about undirected graphs, with proofs of the degree sum formula, the parity of odd-degree vertices and the edge count bounds, plus a comparison of adjacency matrix and adjacency list storage.
+description: Definitions and basic facts about undirected graphs, with proofs of the degree sum formula, the parity of odd-degree vertices and the bounds on edge counts. Adjacency matrix and adjacency list storage are compared.
 sources:
   - title: Kleinberg and Tardos, Algorithm Design
     url: https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
@@ -29,9 +29,9 @@ sources:
     type: notes
 ---
 
-An **undirected graph** $G = (V, E)$ consists of a set $V$ of vertices and a set $E$ of edges, each of which is an unordered pair of distinct vertices, its endpoints.
+An **undirected graph** $G = (V, E)$ consists of a set $V$ of vertices and a set $E$ of edges. Each edge is an unordered pair of distinct vertices, its endpoints.
 
-Edges model a symmetric relation between pairs of objects, such as friendship. Since an edge joins two distinct vertices and $E$ is a set, the definition excludes self-loops and parallel edges; such graphs are called **simple**.
+Edges model a symmetric relation between pairs of objects, such as friendship. An edge joins two distinct vertices and $E$ is a set, so the definition excludes self-loops and parallel edges. Graphs without them are called **simple**.
 
 ## Undirected Graphs
 
@@ -54,7 +54,7 @@ The graph below has $V = \{0, 1, 2, 3, 4\}$ and $E = \{\{0,1\}, \{0,2\}, \{1,2\}
 <svg viewBox="0 0 340 140" width="340" style="max-width:100%;height:auto" role="img" aria-label="Undirected graph: edges 0-1, 0-2, 1-2, 2-3; vertex 4 isolated"><g stroke="currentColor" stroke-width="2"><line x1="40" y1="30" x2="40" y2="110"/><line x1="40" y1="30" x2="130" y2="70"/><line x1="40" y1="110" x2="130" y2="70"/><line x1="130" y1="70" x2="220" y2="70"/></g><g fill="var(--light)" stroke="currentColor" stroke-width="2" font-size="14" text-anchor="middle" dominant-baseline="central"><circle cx="40" cy="30" r="15"/><text fill="currentColor" stroke="none" x="40" y="30">0</text><circle cx="40" cy="110" r="15"/><text fill="currentColor" stroke="none" x="40" y="110">1</text><circle cx="130" cy="70" r="15"/><text fill="currentColor" stroke="none" x="130" y="70">2</text><circle cx="220" cy="70" r="15"/><text fill="currentColor" stroke="none" x="220" y="70">3</text><circle cx="300" cy="70" r="15"/><text fill="currentColor" stroke="none" x="300" y="70">4</text></g></svg>
 </figure>
 
-The degrees are $2, 2, 3, 1, 0$. Vertex 4 is isolated, so the graph is not connected; its components are $\{0, 1, 2, 3\}$ and $\{4\}$. The sequence $0, 2, 3$ is a path of length 2, and $0, 1, 2$ is a cycle.
+The degrees are $2, 2, 3, 1, 0$. Vertex 4 is isolated, so the graph is not connected. Its components are $\{0, 1, 2, 3\}$ and $\{4\}$. The sequence $0, 2, 3$ is a path of length 2, and $0, 1, 2$ is a cycle.
 
 ### Degree Sum
 
@@ -72,7 +72,7 @@ In the example, $2 + 2 + 3 + 1 + 0 = 8 = 2 \cdot 4$.
 
 **Claim**: in any undirected graph, the number of odd-degree vertices is even.
 
-**Proof**: the sum of all degrees is $2|E|$, which is even. The even-degree vertices contribute an even amount, so the odd-degree vertices must too, and a sum of odd numbers is even only when there is an even number of them. $\blacksquare$
+**Proof**: the sum of all degrees is $2|E|$, which is even. The even-degree vertices contribute an even amount, so the odd-degree vertices must too. A sum of odd numbers is even only when there is an even number of them. $\blacksquare$
 
 In the example, the odd-degree vertices are 2 and 3.
 
@@ -80,7 +80,7 @@ In the example, the odd-degree vertices are 2 and 3.
 
 **Claim**: if $G$ is acyclic and has at least one vertex, then $G$ has a vertex of degree at most 1.
 
-**Proof**: by contradiction. Assume every vertex has degree at least 2. Walk $v_0, v_1, \ldots$ from any vertex, never leaving along the edge just used. $V$ is finite, so a vertex repeats; let $v_j$ be the first vertex equal to an earlier $v_i$. Then $v_i, \ldots, v_{j-1}$ are distinct, and $j - i \ge 3$ since there are no self-loops and the walk never reverses, so they form a cycle, a contradiction. $\blacksquare$
+**Proof**: by contradiction. Assume every vertex has degree at least 2. Walk $v_0, v_1, \ldots$ from any vertex, never leaving along the edge just used. $V$ is finite, so a vertex repeats; let $v_j$ be the first vertex equal to an earlier $v_i$. Then $v_i, \ldots, v_{j-1}$ are distinct. There are no self-loops and the walk never reverses, so $j - i \ge 3$, and these vertices form a cycle, a contradiction. $\blacksquare$
 
 The claim supplies the inductive step of the proof that a [[algorithms/graphs/tree-intro|tree]] on $n$ vertices has $n - 1$ edges.
 
@@ -104,7 +104,7 @@ $$
 \sum_{i=1}^{k}(n_i - 1) = n - k \le n - 1.
 $$
 
-So an acyclic graph has at most $n - 1$ edges, and a graph with at least $n$ edges contains a cycle. $\blacksquare$
+An acyclic graph therefore has at most $n - 1$ edges, and a graph with at least $n$ edges contains a cycle. $\blacksquare$
 
 The converse does not hold: the example has $4 < 5$ edges and contains the cycle $0, 1, 2$.
 
@@ -112,7 +112,7 @@ The converse does not hold: the example has $4 < 5$ edges and contains the cycle
 
 A graph is called sparse if $|E| \ll |V|^2$, often $m = O(n)$, and dense if $m = \Theta(n^2)$. A simple planar graph on $n \ge 3$ vertices has at most $3n - 6$ edges, so planar graphs are sparse. The 2011 Facebook friendship graph had about 721 million vertices and 68.7 billion edges (Ugander et al.), so $m \approx 95n$.
 
-When $m = O(n)$, as in planar graphs, an $O(n + m)$ algorithm runs in $O(n)$ time, although $O(n + m) = O(n^2)$ in the worst case.
+When $m = O(n)$, as in planar graphs, an $O(n + m)$ algorithm runs in $O(n)$ time. In the worst case, $O(n + m) = O(n^2)$.
 
 ## Storing Graphs
 
@@ -124,7 +124,7 @@ The adjacency matrix of $G$ is the $n \times n$ matrix $A$ with $A_{ij} = 1$ if 
 - The matrix occupies $\Theta(n^2)$ space regardless of the number of edges.
 - Enumerating the neighbors of a vertex takes $\Theta(n)$ time.
 
-The adjacency matrix suits dense graphs, in which $m = \Theta(n^2)$ and its space is within a constant factor of that of an adjacency list.
+The adjacency matrix suits dense graphs. When $m = \Theta(n^2)$, its space is within a constant factor of that of an adjacency list.
 
 ### Adjacency List
 
@@ -134,7 +134,7 @@ The adjacency list of $G$ stores, for each vertex, a list of its neighbors. In t
 - The lists occupy $O(n + m)$ space.
 - Checking whether edge $(u, v)$ exists takes $O(deg(u))$ time, or $O(1)$ expected time if each neighbor list is stored as a hash set.
 
-The adjacency list suits sparse graphs, for which $O(n + m)$ space is much smaller than $O(n^2)$. For the 2011 Facebook graph, a matrix of $n^2$ bits would occupy about 65 PB, and adjacency lists of 4-byte vertex ids about 550 GB.
+The adjacency list suits sparse graphs, for which $O(n + m)$ space is much smaller than $O(n^2)$. For the 2011 Facebook graph, a matrix of $n^2$ bits would occupy about 65 PB. Adjacency lists of 4-byte vertex ids would occupy about 550 GB.
 
 ```python
 from typing import List, Tuple

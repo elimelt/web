@@ -12,12 +12,12 @@ tags:
   - fsm
   - test benches
 date: 2025-04-03
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: SystemVerilog review for EE271/CSE371 Spring 2025, covering basic concepts for combinational and sequential logic, FSMs, and test benches.
+description: The SystemVerilog assumed in EE 271/CSE 371 (Spring 2025), from combinational and sequential logic to FSMs and test benches.
 sources:
   - title: UW CSE/EE 371 review material, Spring 2025
     type: lecture
@@ -29,7 +29,7 @@ sources:
     type: documentation
 ---
 
-The SystemVerilog assumed as background for EE 271/CSE 371 (Spring 2025) comprises integer representation, constants and operators, modules, procedural blocks, FSMs and test benches. [[hardware/digital-design/system-verilog|SystemVerilog]] gives fuller explanations of the basics.
+The Spring 2025 offering of EE 271/CSE 371 assumed SystemVerilog as background, and its review material runs from integer representation to FSMs and test benches. [[hardware/digital-design/system-verilog|SystemVerilog]] explains the basics more fully.
 
 ## Integer representation
 
@@ -93,8 +93,8 @@ The SystemVerilog assumed as background for EE 271/CSE 371 (Spring 2025) compris
   - `always_comb`: For combinational logic (auto sensitivity list)
   - `always_latch`: For latch-based logic (auto sensitivity list)
   - `always_ff`: For sequential/clocked logic (must specify sensitivity, e.g. `@(posedge clk)`)
-- **Assignments**: blocking `=` in `always_comb`, nonblocking `<=` in `always_ff`. Nonblocking assignments evaluate every right-hand side before updating any left-hand side, so `a <= b; b <= a;` swaps two registers, as two flip-flops would; with `=`, the second statement reads the new `a`.
-- **Initial blocks**: Run once at time zero, mainly in test benches. Quartus uses them as register and memory power-up values, but some synthesis tools ignore them, so they do not replace a reset.
+- **Assignments**: blocking `=` in `always_comb`, nonblocking `<=` in `always_ff`. Nonblocking assignments evaluate every right-hand side before updating any left-hand side. `a <= b; b <= a;` therefore swaps two registers, as two flip-flops would. With `=`, the second statement reads the new `a`.
+- **Initial blocks**: Run once at time zero, mainly in test benches. Quartus uses them as register and memory power-up values, but some synthesis tools ignore them, and they do not replace a reset.
 
 ## Latches vs. flip-flops
 

@@ -12,14 +12,14 @@ tags:
   - speculation
   - cpu
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - gpt-5.6-sol
   - gpt-6
   - claude-opus-5-5
 status: draft
-description: Register renaming, Tomasulo's algorithm, the reorder buffer and precise exceptions, wakeup/select and memory disambiguation, with a cycle-level stepper of a small out-of-order core and window sizes measured on a Granite Rapids cloud VM.
+description: How an out-of-order core renames registers, schedules ready instructions, keeps exceptions precise with a reorder buffer and orders memory accesses, from Tomasulo's 1967 design to current cores. A cycle-level stepper runs a small core, and window sizes are measured on a Granite Rapids cloud VM.
 sources:
   - title: An Efficient Algorithm for Exploiting Multiple Arithmetic Units (R. M. Tomasulo, IBM J. R&D, 1967)
     url: https://www.cs.virginia.edu/evans/greatworks/tomasulo.pdf
@@ -47,11 +47,13 @@ sources:
     type: source
 ---
 
-Out-of-order execution is a microarchitectural technique in which a processor starts each instruction once its source operands are available, regardless of its position in program order, and commits results to architectural state in program order. A superscalar processor fetches, starts and commits more than one instruction per cycle. Current high-performance cores do both.
+An in-order pipeline stops at the first instruction that cannot proceed. Every instruction behind it stops too, including ones that do not depend on it.
 
-An in-order pipeline stops at the first instruction that cannot proceed, and every instruction behind it stops too, including ones that do not depend on it. An out-of-order core lets those independent instructions proceed. Committing in order hides the reordering from software: the registers and memory a program can observe always match a one-at-a-time execution, which is what makes exceptions and branch mispredictions recoverable.
+An **out-of-order** processor lets those independent instructions proceed. It starts each instruction once its source operands are available, regardless of its position in program order, and commits results to architectural state in program order. A **superscalar** processor fetches, starts and commits more than one instruction per cycle. Current high-performance cores do both.
 
-The mechanism has four parts. Renaming removes false dependences, a scheduler starts instructions when their inputs are ready, a reorder buffer (ROB) puts results back in program order, and a load/store queue keeps memory accesses correct. The in-order pipeline and branch prediction are covered in [[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipelining, hazards, and branch prediction]].
+Committing in order hides the reordering from software. The registers and memory a program can observe always match a one-at-a-time execution, and that is what makes exceptions and branch mispredictions recoverable.
+
+The in-order pipeline and branch prediction that out-of-order execution extends are in [[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipelining, hazards, and branch prediction]].
 
 ## One stall blocks everything behind it
 
@@ -72,7 +74,7 @@ The figure runs a longer version of this program on a small simulated core that 
 
 With out-of-order issue, the independent instructions finish during the miss and then wait only to commit, and the program finishes 6 cycles sooner.
 
-The figure uses four terms for an instruction's life:
+Each instruction in the figure moves through four named stages.
 
 - **Dispatch** (in order): rename the instruction and give it the entries it needs in the ROB, the scheduler and the load/store queue.
 - **Issue** (out of order): send an instruction whose operands are ready to a functional unit.
@@ -83,7 +85,7 @@ The instructions between dispatch and commit form the **window**. Its size bound
 
 ## Dependences: true and false
 
-Two instructions conflict when they use the same register, in one of three ways.
+Two instructions that use the same register can conflict in any of these ways.
 
 - **RAW (read after write), a true dependence.** `add x3, x1, x1` reads the `x1` that the load writes. The add cannot run before that value exists.
 - **WAR (write after read).** `mul x4, x5, x5` reads `x5`, and the later `addi x5, x4, 1` writes it. The write must not destroy the old value before the read.
@@ -107,7 +109,7 @@ The WAR on `x5` is gone, because the `mul` reads `p5` and the first `addi` write
 
 ### Freeing physical registers
 
-A physical register can be reused only when no instruction can still read it. The rule used since the MIPS R10000: when an instruction that writes `x4` commits, free the physical register that `x4` mapped to before it ([Yeager, 1996](https://www.csa.iisc.ac.in/~arkapravab/courses/paper_reading/p4_mips_r10k.pdf)). By then every older reader of the old `x4` has committed.
+A physical register can be reused only when no instruction can still read it. When an instruction that writes `x4` commits, the core frees the physical register that `x4` mapped to before it. This rule has been in use since the MIPS R10000 ([Yeager, 1996](https://www.csa.iisc.ac.in/~arkapravab/courses/paper_reading/p4_mips_r10k.pdf)). By the time it applies, every older reader of the old `x4` has committed.
 
 The physical register file therefore holds the committed state plus one register for each in-flight instruction that writes one. When the free list is empty, dispatch stops even if the ROB has room. The R10000 had 64 integer and 64 floating-point physical registers for 33 and 32 architectural ones, and up to 32 instructions in flight.
 
@@ -155,29 +157,29 @@ In the figure, a load faults after several younger instructions have finished. N
 
 <OooStepper preset="fault" />
 
-A mispredicted branch takes the same path, except that it is handled when the branch resolves rather than at the head. The core squashes only the younger instructions and restores a map-table snapshot saved at the branch. Compared with the in-order flush in [[hardware/computer-architecture/pipelining-hazards-branch-prediction#Misprediction recovery|misprediction recovery]], the difference is scale: a 512-entry window can hold hundreds of wrong-path instructions instead of two or three.
+A mispredicted branch takes the same path, except that it is handled when the branch resolves rather than at the head. The core squashes only the younger instructions and restores a map-table snapshot saved at the branch. The in-order flush in [[hardware/computer-architecture/pipelining-hazards-branch-prediction#Misprediction recovery|misprediction recovery]] discards two or three instructions, while a 512-entry window can hold hundreds of wrong-path instructions.
 
 ## Issue: wakeup, select and width
 
-Waiting instructions sit in a **scheduler**, also called an issue queue or reservation stations. Each cycle it performs two steps.
+Waiting instructions sit in a **scheduler**, also called an issue queue or reservation stations. Each cycle it performs a wakeup and a select.
 
 - **Wakeup.** Instructions about to produce results broadcast their destination tags. Every waiting entry compares them with its source tags and marks the matching sources ready.
 - **Select.** Among the entries whose sources are all ready, pick up to the issue width, usually oldest first, subject to which functional units are free.
 
-Wakeup compares every broadcast tag with every waiting entry. Palacharla, Jouppi and Smith found its delay grows at least linearly in both scheduler size and issue width, and bypass delay roughly with the square of the width, which makes these the critical timing paths of a wide core ([ISCA 1997](https://ftp1.cs.wisc.edu/sohi/talks/1997/isca.complexity.pdf)).
+Wakeup compares every broadcast tag with every waiting entry. Palacharla, Jouppi and Smith found that its delay grows at least linearly in both scheduler size and issue width, and bypass delay roughly with the square of the width. These become the critical timing paths of a wide core ([ISCA 1997](https://ftp1.cs.wisc.edu/sohi/talks/1997/isca.complexity.pdf)).
 
-Latency times throughput says how much work must be in flight. On the cloud VM measured below, a dependent chain of `vfmadd231pd` runs one instruction per 4 cycles, but the core starts 2 per cycle when they are independent, so 8 must be in flight to keep both FMA units busy. Independent `nop`s, which need no functional unit, reach 6 per cycle: the allocation width, and the ceiling for any instruction mix on this core.
+To keep a unit busy, the number of instructions in flight must be at least its latency times its throughput. On the cloud VM measured below, a dependent chain of `vfmadd231pd` runs one instruction per 4 cycles, but the core starts 2 per cycle when they are independent, so 8 must be in flight to keep both FMA units busy. Independent `nop`s, which need no functional unit, reach 6 per cycle. That is the allocation width, and the ceiling for any instruction mix on this core.
 
 ## Memory: the load/store queue
 
 Loads and stores need more than register renaming, because their addresses are known only after they execute. A load may read an address that an older store writes while that store's address is still unknown. If the load executes first, it reads a stale value.
 
-The **load/store queue** (LSQ) keeps loads and stores in program order and answers two questions for each load.
+The **load/store queue** (LSQ) keeps loads and stores in program order and checks each load against the older stores.
 
 1. **Does an older store write the same bytes?** If the store's address and data are known, the load takes the value from the store queue instead of the cache. This is **store-to-load forwarding**.
 2. **Could an older store with an unknown address alias it?** The core can wait for the address, or it can speculate that there is no alias.
 
-Waiting for every older store address would serialize much of the memory traffic, so current cores speculate. When a store's address resolves, the core searches the load queue for younger loads to the same address that have already executed. A match is a **memory-ordering violation**: the load and everything after it are squashed and re-executed, with the same recovery as a mispredicted branch.
+Waiting for every older store address would serialize much of the memory traffic, so current cores speculate. When a store's address resolves, the core searches the load queue for younger loads to the same address that have already executed. A match is a **memory-ordering violation**. The load and everything after it are squashed and re-executed, with the same recovery as a mispredicted branch.
 
 To avoid repeated violations, cores predict which loads depend on which stores. Store sets, for example, record the stores each load has conflicted with and make the load wait only for those ([Chrysos and Emer, 1998](https://acg.cis.upenn.edu/milom/cis501-Fall10/papers/store-sets.pdf)).
 
@@ -189,27 +191,25 @@ While a long miss sits at the ROB head, nothing commits, so dispatch continues o
 
 On a Granite Rapids cloud VM (Redwood Cove cores), the steps came at:
 
-- **ROB:** 496 `nop`s, 16 short of Intel's stated 512 on both runs. The cause was not found.
+- **ROB:** 496 `nop`s on both runs, 16 short of Intel's stated 512, for a reason that was not found.
 - **Integer registers:** 250 `add`s, below the 288-entry total, partly because the committed state holds some.
 - **Scheduler:** about 100 instructions waiting on the miss.
 - **Load and store queues:** about 190 loads and 112 stores.
 
-Memory-heavy code fills a queue at under half the ROB size. One surprise: a `lea 1(%rbx), %rK` filler stepped at 496, like a `nop`, so it held a ROB entry but no register. That fits [Anton Ertl's measurements](https://www.complang.tuwien.ac.at/anton/additions) on Raptor Cove, where the renamer handles small constant additions itself, as it handles register moves.
+A `lea 1(%rbx), %rK` filler also stepped at 496, like a `nop`, so it held a ROB entry but no register. [Anton Ertl's measurements](https://www.complang.tuwien.ac.at/anton/additions) show the same on Raptor Cove, where the renamer handles small constant additions itself, as it handles register moves.
 
-Windows have grown from 32 instructions in the R10000 to 512 in Golden Cove and 576 in Lion Cove ([Intel, 2024](https://cdrdv2-public.intel.com/824430/2024_Intel_Tech%20Tour%20TW_Next%20Gen%20P-core%20The%20Lion%20Cove%20Architecture-4.pdf)). In most code, another structure fills before the ROB.
+Windows have grown from 32 instructions in the R10000 to 512 in Golden Cove and 576 in Lion Cove ([Intel, 2024](https://cdrdv2-public.intel.com/824430/2024_Intel_Tech%20Tour%20TW_Next%20Gen%20P-core%20The%20Lion%20Cove%20Architecture-4.pdf)). Code that mixes loads, stores and register writes fills one of the other structures before the ROB, and memory-heavy code fills a queue at under half the ROB size.
 
 > [!note]- How this was measured
 > A shared 4-vCPU KVM cloud VM, not the author's machine: family 6, model 0xAD, which Linux's [`intel-family.h`](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/intel-family.h) maps to Granite Rapids. It exposes no performance counters, so cycles are counted at the rate of a dependent `add` chain (3.70 to 3.74 GHz), good to about 3%. [`gen_kernels.py`](ooo-lab/gen_kernels.py) generates each loop as x86-64 assembly and [`ooo_bench.c`](ooo-lab/ooo_bench.c) times it, pinned to one CPU under a lock shared with other jobs. Each point is the median of 7 interleaved runs, in two passes. The miss chains walk a random cycle through a 1 GiB buffer in 4 KiB pages, so every load misses the cache and usually the TLB. [`analyze.py`](ooo-lab/analyze.py) finds the steps, `ooo-lab/run.sh` reruns everything, and [summary.json](ooo-lab/summary.json) holds both passes.
 
 ## What the window can and cannot hide
 
-A larger window helps only when independent work is within its reach.
+A larger window helps only when independent work is within its reach. The [[systems/performance/microbenchmarks/mlp|memory-level parallelism]] benchmark runs $k$ independent pointer chains, whose misses can overlap. The time per access falls almost in proportion to $k$ up to 8 chains and stops near 16, with about 15 misses in flight. The limit there is the 16 L1D fill buffers, which track outstanding misses, while the ROB is far from full.
 
-- **Independent cache misses.** The [[systems/performance/microbenchmarks/mlp|memory-level parallelism]] benchmark runs $k$ independent pointer chains. The time per access falls almost in proportion to $k$ up to 8 chains and stops near 16, with about 15 misses in flight. The limit there is the 16 L1D fill buffers, which track outstanding misses; the ROB is far from full.
-- **A reduction's dependency chain.** In the [[systems/performance/microbenchmarks/reductions|reductions]] benchmark, one scalar accumulator sums 0.91 elements per cycle in L1 and eight accumulators reach 2.61. With the array in DRAM the two differ by under 10% (6.7 and 7.2 GB/s), because the number of cache lines in flight limits both.
-- **Dependent misses.** A single pointer chase gains nothing from any window size, since each load needs the previous one's result.
+In the [[systems/performance/microbenchmarks/reductions|reductions]] benchmark, the dependency chain of a single accumulator is the limit while the data is in L1. One scalar accumulator sums 0.91 elements per cycle there, and eight accumulators reach 2.61. With the array in DRAM the two differ by under 10% (6.7 and 7.2 GB/s), because the number of cache lines in flight limits both.
 
-The miss itself sets a bound. One dependent load took about 190 ns on the VM above, about 700 cycles at 3.7 GHz. At 6 instructions per cycle a 512-entry ROB fills in under 90 cycles, so for most of such a miss the core stalls whatever the window size. Larger windows pay off most for misses that hit in L2 or L3, and for code with several independent misses to overlap.
+A single pointer chase gains nothing from any window size, since each load needs the previous one's result. One such dependent load took about 190 ns on the VM above, about 700 cycles at 3.7 GHz. At 6 instructions per cycle a 512-entry ROB fills in under 90 cycles, so for most of such a miss the core stalls whatever the window size. Larger windows help most with misses that hit in L2 or L3, and with code that has several independent misses to overlap.
 
 ## Sources
 

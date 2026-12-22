@@ -9,7 +9,7 @@ tags:
   - networks
   - databases
 date: 2026-07-31
-updated: 2026-12-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -24,9 +24,7 @@ sources:
     type: book
 ---
 
-Computer systems is the study of the software infrastructure on which programs run, including operating systems, networks, storage and distributed services, and the policies that allocate their resources. The section groups this material by subject rather than by source. The main branches are [[systems/operating-systems/index|operating systems]], [[systems/scheduling/index|scheduling]], [[systems/networks/index|networks]], [[systems/distributed-systems/index|distributed systems]], [[systems/databases/index|databases and data-intensive systems]], [[systems/performance/index|performance engineering]], and [[systems/research/index|systems research]].
-
-The branches overlap by design. Scheduling is a separate branch because the same policy questions arise in CPU runtimes, packet handling, load balancing, and model serving. Networking and operating systems intersect in queues, interrupts, and resource scheduling. Distributed systems reuse ideas from networking and storage. Performance engineering concerns every branch.
+Computer systems studies the software infrastructure that programs run on, including operating systems, networks, storage and distributed services, and the policies that allocate their resources. Its branches overlap. Scheduling is treated as a branch of its own because the same policy questions arise in CPU runtimes, packet handling, load balancing and model serving. Networking and operating systems meet in queues, interrupts and resource scheduling, distributed systems reuse ideas from networking and storage, and performance engineering applies to every branch.
 
 ## Sections
 
@@ -35,6 +33,7 @@ The branches overlap by design. Scheduling is a separate branch because the same
 - [[systems/networks/index|Networks]]: from the physical layer through transport to applications
 - [[systems/distributed-systems/index|Distributed systems]]: [[systems/distributed-systems/foundations/index|foundations]], [[systems/distributed-systems/consensus-and-commit/index|consensus and commit]], [[systems/distributed-systems/replication-and-consistency/index|replication and consistency]], [[systems/distributed-systems/scaling/index|scaling]], [[systems/distributed-systems/case-studies/index|case studies]]
 - [[systems/databases/index|Databases and data-intensive systems]]
+- [[systems/kubernetes/index|Kubernetes internals]]: the API server and etcd, controllers, the scheduler, the kubelet and container runtimes, cgroups, Services and kube-proxy, sandboxed runtimes and virtual machines
 - [[systems/security/index|Security]]: reference monitors, identity and capabilities, namespaces, seccomp, Linux Security Modules and Landlock, memory-corruption mitigations, speculative execution, runtime monitoring
 - [[systems/performance/index|Performance engineering]]: bottleneck models, profiling, and [[systems/performance/microbenchmarks/index|hardware microbenchmarks]]
 - [[systems/research/index|Systems research]]: [[systems/research/os-and-virtualization/index|OS and virtualization]], [[systems/research/networking/index|networking]], [[systems/research/design-principles/index|design principles]], [[systems/research/methods/index|research methods]]

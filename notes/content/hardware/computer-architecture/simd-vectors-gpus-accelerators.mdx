@@ -11,12 +11,12 @@ tags:
   - systolic-arrays
   - microarchitecture
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The application of one arithmetic operation to many data elements in three hardware realizations (fixed-width SIMD, vector-length-agnostic RISC-V V and SIMT GPUs) and in systolic-array accelerators, with SystemVerilog for a masked vector lane, a reduction tree and a systolic multiply-accumulate cell, and an interactive simulation of an output-stationary systolic matrix multiply.
+description: How fixed-width SIMD, the vector-length-agnostic RISC-V V extension, SIMT GPUs and systolic arrays apply one operation to many data elements. SystemVerilog for a masked vector lane, a reduction tree and a systolic multiply-accumulate cell accompanies an interactive simulation of an output-stationary systolic matrix multiply.
 sources:
   - title: "RISC-V V Vector Extension, Version 1.0"
     url: https://github.com/riscvarchive/riscv-v-spec
@@ -29,15 +29,15 @@ sources:
     type: paper
 ---
 
-Data-level parallelism applies one operation to many data elements under a single instruction stream, so that the cost of fetching and decoding an instruction is amortized over many elements. Each element is processed in a lane, one slice of a replicated datapath. Fixed-width SIMD, the RISC-V vector extension (RVV) and GPU SIMT are three hardware contracts for this. They differ in what determines the number of elements an instruction processes and in how individual elements are excluded from an operation.
+An AVX2 `vpaddq` adds four 64-bit elements of `c[i] = a[i] + b[i]` per instruction, a number fixed when the ISA was designed. A RISC-V vector add processes `vl` elements, a number the hardware grants at run time. An NVIDIA GPU runs the same loop as scalar threads, one element per thread, and issues each instruction for a warp of 32 of them.
 
-Elementwise vector add, `c[i] = a[i] + b[i]`, serves as the common example. Systolic-array accelerators extend the same principle, one instruction driving many ALUs, to a grid of cells that pass operands to one another. GPU hardware is described in [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] and built up from RTL in [[hardware/gpu-architecture|GPU Architecture from First Principles]]; the treatment here concerns the instruction set and the datapath.
+In all three, one instruction applies one operation to many data elements, and the cost of fetching and decoding it is amortized over them. Each element is processed in a lane, one slice of a replicated datapath. This is data-level parallelism, and systolic-array accelerators take it further by replacing one instruction driving many ALUs with a grid of cells that pass operands to one another. GPU hardware itself is described in [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] and built up from RTL in [[hardware/gpu-architecture|GPU Architecture from First Principles]].
 
 ## SIMD: fixed lanes, fixed width
 
-Fixed-width SIMD (SSE, AVX2, AVX-512, NEON) fixes the lane count when the ISA is designed and encodes it in the instruction. An AVX2 `vpaddq` adds four 64-bit lanes packed into a 256-bit register. In the [[systems/performance/microbenchmarks/reductions|parallel reductions benchmark]], `gcc -O3 -march=native` compiles a scalar summation loop directly into `vpaddq (%rax), %ymm0, %ymm0`, four adds per instruction, with no source-level vector syntax.
+Fixed-width SIMD (SSE, AVX2, AVX-512, NEON) fixes the lane count when the ISA is designed and encodes it in the instruction. AVX2 packs its four 64-bit lanes into a 256-bit register. In the [[systems/performance/microbenchmarks/reductions|parallel reductions benchmark]], `gcc -O3 -march=native` compiles a scalar summation loop directly into `vpaddq (%rax), %ymm0, %ymm0`, four adds per instruction, with no source-level vector syntax.
 
-The fixed width limits portability. Code compiled for AVX2 cannot use AVX-512's eight 64-bit lanes without recompiling, and a loop whose trip count is not a multiple of the lane width needs a scalar remainder loop or a masked tail. GCC's output for that summation loop ends with up to three scalar `add` instructions for the last `n mod 4` elements. Each wider generation has added new registers and encodings, and older binaries keep running at the older width.
+Because the width is fixed, code compiled for AVX2 cannot use AVX-512's eight 64-bit lanes without recompiling, and a loop whose trip count is not a multiple of the lane width needs a scalar remainder loop or a masked tail. GCC's output for that summation loop ends with up to three scalar `add` instructions for the last `n mod 4` elements. Each wider generation has added new registers and encodings, and older binaries keep running at the older width.
 
 ## RISC-V V: vector-length-agnostic
 
@@ -59,7 +59,9 @@ loop:
     bnez    a0, loop
 ```
 
-`e32` sets the selected element width (SEW) to 32 bits, and `m1` sets the register grouping (LMUL) to 1; with `m2`, `m4` or `m8` one instruction operates on a group of 2, 4 or 8 registers. The register length VLEN is a property of the implementation, between 128 bits (the minimum for the full V extension) and 65,536 bits, and the most elements one instruction can process is VLMAX = LMUL × VLEN / SEW. `vsetvli` returns `vl = n` when `n ≤ VLMAX` and `vl = VLMAX` when `n ≥ 2 × VLMAX`; in between, the spec allows any `vl` from `ceil(n/2)` to VLMAX, so an implementation can split the last two iterations evenly.
+`e32` sets the selected element width (SEW) to 32 bits, and `m1` sets the register grouping (LMUL) to 1. With `m2`, `m4` or `m8`, one instruction operates on a group of 2, 4 or 8 registers. The register length VLEN is a property of the implementation, between 128 bits (the minimum for the full V extension) and 65,536 bits. One instruction processes at most VLMAX = LMUL × VLEN / SEW elements.
+
+`vsetvli` returns `vl = n` when `n ≤ VLMAX` and `vl = VLMAX` when `n ≥ 2 × VLMAX`. In between, the spec allows any `vl` from `ceil(n/2)` to VLMAX, and an implementation can split the last two iterations evenly.
 
 For `n = 10` on a machine with VLEN = 128, VLMAX = 4, and the loop runs three times with `vl` = 4, 4, 2 (or 4, 3, 3). The same binary on a machine with VLEN = 512 has VLMAX = 16 and finishes in one iteration with `vl = 10`. No remainder loop exists, because the last `vsetvli` grants a smaller `vl`.
 
@@ -75,7 +77,7 @@ vadd.vv  v3, v1, v2, v0.t         # only where v0[i] == 1
 
 ## SIMT: scalar threads in lockstep
 
-SIMT (single instruction, multiple threads) programs are written as scalar threads, and the hardware groups the threads into warps, 32 threads on NVIDIA GPUs, that execute together. NVIDIA's [PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/) states the model in section 3.1: "A warp executes one common instruction at a time," and when threads take different branches, "the warp serially executes each branch path taken, disabling threads that are not on that path."
+A SIMT (single instruction, multiple threads) program is written as scalar threads. The hardware groups them into warps that execute together, 32 threads to a warp on NVIDIA GPUs. NVIDIA's [PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/) states the model in section 3.1: "A warp executes one common instruction at a time," and when threads take different branches, "the warp serially executes each branch path taken, disabling threads that are not on that path."
 
 The set of enabled threads is an active mask, the counterpart of RVV's `v0`, generated implicitly by control flow instead of by an explicit compare:
 
@@ -87,7 +89,9 @@ if (threadIdx.x < 16) {
 }
 ```
 
-The true path runs with threads 16-31 disabled and then the false path runs with threads 0-15 disabled. Both paths take time although each thread executes only one of them, and this serialization is the cost of divergence. Before Volta, the threads of a warp shared one program counter. Since Volta, "the GPU maintains execution state per thread, including a program counter and call stack" (PTX section 3.2), so divergent threads can interleave and reconverge at finer granularity, but each issued instruction still runs only on the threads at that program counter.
+The true path runs with threads 16-31 disabled, and then the false path runs with threads 0-15 disabled. Because the warp diverges, it spends time on both paths although each thread executes only one of them.
+
+Before Volta, the threads of a warp shared one program counter. Since Volta, "the GPU maintains execution state per thread, including a program counter and call stack" (PTX section 3.2). Divergent threads can then interleave and reconverge at finer granularity, but each issued instruction still runs only on the threads at that program counter.
 
 ## Same operation, three contracts
 
@@ -99,7 +103,7 @@ For `c[i] = a[i] + b[i]` with 64-bit elements:
 | RISC-V V | `vl` ≤ VLMAX, granted by `vsetvli` at run time | Last `vsetvli` grants a smaller `vl` | Explicit mask in `v0`, `v0.t` operand |
 | GPU SIMT | 32 threads per warp, one element per thread | An `if (i < n)` guard masks the extra threads | Implicit mask from control flow; divergent paths run one after another |
 
-In all three, an element excluded by a condition still occupies its lane for that instruction; the models differ in who computes the mask. RVV shares explicit vector instructions and an explicit mask with fixed SIMD, and shares with SIMT a binary that does not encode the hardware width.
+In every model, an element excluded by a condition still occupies its lane for that instruction, and the models differ in who computes the mask. RVV sits between the other two. Like fixed SIMD it has explicit vector instructions and an explicit mask, and like SIMT its binaries do not encode the hardware width.
 
 ```mermaid
 flowchart TB
@@ -119,7 +123,7 @@ flowchart TB
 
 ## RTL: a masked vector ALU lane
 
-The following module is a single lane of a vector ALU in which a mask bit determines whether the lane's result is written. It implements RVV's mask-undisturbed policy, which AVX-512 calls merge-masking.
+In one lane of a vector ALU, a mask bit determines whether the lane's result is written. The module below implements RVV's mask-undisturbed policy, which AVX-512 calls merge-masking.
 
 ```systemverilog
 // A single masked ALU lane: computes op(a, b) and writes it to `result`
@@ -158,11 +162,11 @@ module masked_alu_lane #(
 endmodule
 ```
 
-A vector unit with $L$ lanes is $L$ copies of this module sharing `op`, each fed one bit of the mask register, all clocked together. The lane count need not equal VLEN / SEW: an implementation with fewer lanes streams a vector register through them over several cycles, so VLEN sets the register size and $L$ the elements processed per cycle (Hennessy and Patterson, section 4.2).
+A vector unit with $L$ lanes is $L$ copies of this module sharing `op`, each fed one bit of the mask register, all clocked together. The lane count need not equal VLEN / SEW. An implementation with fewer lanes streams a vector register through them over several cycles; VLEN then sets the register size and $L$ the elements processed per cycle (Hennessy and Patterson, section 4.2).
 
 ## RTL: a reduction tree
 
-Horizontal reduction sums all lanes of a vector into one scalar. After its vector loop, `red_naive` in [[systems/performance/microbenchmarks/reductions|parallel reductions]] folds its four 64-bit lanes with `vextracti64x2` (`vextracti128` on a machine without AVX-512), `vpaddq`, `vpsrldq` and `vpaddq`: two levels of a log-depth adder tree, with shuffles moving lanes into position for each add. An accelerator can build the tree directly from wires and adders:
+Horizontal reduction sums all lanes of a vector into one scalar. After its vector loop, `red_naive` in [[systems/performance/microbenchmarks/reductions|parallel reductions]] folds its four 64-bit lanes with `vextracti64x2` (`vextracti128` on a machine without AVX-512), `vpaddq`, `vpsrldq` and `vpaddq`. These are two levels of a log-depth adder tree, with shuffles moving lanes into position for each add. An accelerator can build the tree directly from wires and adders:
 
 ```systemverilog
 // Combinational log-depth reduction tree: sums N (power-of-two)
@@ -194,11 +198,13 @@ module reduction_tree #(
 endmodule
 ```
 
-Ibex contains the same structure. The population-count logic in [`ibex_alu.sv`](https://github.com/lowRISC/ibex/blob/master/rtl/ibex_alu.sv) is a parallel-prefix counter "of the structure of a Brent-Kung Adder" whose first $\log_2(\text{width})$ stages are this pairwise tree; an inverse tree then fills in the partial counts that `clz` and `ctz` need, for $2\log_2(\text{width}) - 2$ stages in total. Any associative reduction (sum, max, AND) can use the same tree, and with two-input operators its depth $\log_2 N$ is a lower bound, since each level at most halves the number of partial results.
+The population-count logic in Ibex's [`ibex_alu.sv`](https://github.com/lowRISC/ibex/blob/master/rtl/ibex_alu.sv) has the same structure. It is a parallel-prefix counter "of the structure of a Brent-Kung Adder", and its first $\log_2(\text{width})$ stages are this pairwise tree. An inverse tree then fills in the partial counts that `clz` and `ctz` need, for $2\log_2(\text{width}) - 2$ stages in total.
+
+Any associative reduction (sum, max, AND) can use the same tree. With two-input operators its depth $\log_2 N$ is a lower bound, since each level at most halves the number of partial results.
 
 ## RTL: a systolic multiply-accumulate cell
 
-A systolic array arranges multiply-accumulate (MAC) cells in a grid in which each cell passes its operands to its neighbors, so an operand read from memory once is used by every cell along its row or column. The first TPU's matrix unit is a 256 × 256 array of 8-bit MACs of this kind, in which preloaded weights stay in place while activations flow in from the left ([Jouppi et al., 2017](https://arxiv.org/abs/1704.04760)). The cell below is output-stationary instead: each cell owns one element of the product, and both operands move.
+A systolic array arranges multiply-accumulate (MAC) cells in a grid, and each cell passes its operands to its neighbors. An operand read from memory once is then used by every cell along its row or column. The first TPU's matrix unit is a 256 × 256 array of 8-bit MACs of this kind, in which preloaded weights stay in place while activations flow in from the left ([Jouppi et al., 2017](https://arxiv.org/abs/1704.04760)). The following cell is output-stationary instead. Each cell owns one element of the product, and both operands move.
 
 ```systemverilog
 // One cell of an output-stationary systolic array. `a` flows rightward,
@@ -240,11 +246,13 @@ module systolic_mac_cell #(
 endmodule
 ```
 
-An $M \times N$ grid of these cells computes $C = AB$ for an $M \times K$ matrix $A$ and a $K \times N$ matrix $B$. Row $i$ of $A$ enters the left edge $i$ cycles late and column $j$ of $B$ enters the top $j$ cycles late. Each register stage adds one cycle, so $a_{ik}$ and $b_{kj}$ meet in cell $(i, j)$ at cycle $i + j + k$, and that cell performs its $K$ multiply-accumulates in cycles $i + j$ through $i + j + K - 1$. The last cell finishes at cycle $M + N + K - 3$, so the product takes $M + N + K - 2$ cycles, against $MNK$ multiply-accumulate instructions on a scalar core. The cells are busy for a fraction $K / (M + N + K - 2)$ of that time, because the wavefront has to fill and drain the grid; for $M = N = K = 4$ that is 4 of 10 cycles, and the fraction approaches 1 only when the streamed dimension $K$ is long compared with the array.
+An $M \times N$ grid of these cells computes $C = AB$ for an $M \times K$ matrix $A$ and a $K \times N$ matrix $B$. Row $i$ of $A$ enters the left edge $i$ cycles late, and column $j$ of $B$ enters the top $j$ cycles late. Each register stage adds one cycle. The operands $a_{ik}$ and $b_{kj}$ therefore meet in cell $(i, j)$ at cycle $i + j + k$, and that cell performs its $K$ multiply-accumulates in cycles $i + j$ through $i + j + K - 1$.
+
+The last cell finishes at cycle $M + N + K - 3$, and the product takes $M + N + K - 2$ cycles, compared with $MNK$ multiply-accumulate instructions on a scalar core. The cells are busy for a fraction $K / (M + N + K - 2)$ of that time, because the wavefront has to fill and drain the grid. For $M = N = K = 4$ that is 4 of 10 cycles. The fraction approaches 1 only when the streamed dimension $K$ is long compared with the array.
 
 <SystolicWavefront />
 
-Each element of $A$ is read from memory once and used in $N$ cells, and each element of $B$ in $M$ cells, so the array raises the FLOPs performed per byte moved from memory. This is the [[ml/serving-systems/roofline-reference|arithmetic-intensity]] argument in physical form, and the reason large matrix multiplies fall in the compute-bound region of the roofline. NVIDIA tensor cores also execute a small matrix multiply-accumulate per instruction, but their internal organization is undocumented.
+Each element of $A$ is read from memory once and used in $N$ cells, and each element of $B$ in $M$ cells. The array thereby raises the FLOPs performed per byte moved from memory, the [[ml/serving-systems/roofline-reference|arithmetic-intensity]] argument in physical form, and this is why large matrix multiplies fall in the compute-bound region of the roofline. NVIDIA tensor cores also execute a small matrix multiply-accumulate per instruction, but their internal organization is undocumented.
 
 ## Edge cases and limits
 
@@ -252,7 +260,7 @@ RVV's vector-length agnosticism provides portability only when the compiler or p
 
 SIMT divergence cost is incurred per warp. An `if` inside a tight loop that most threads resolve the same way still serializes the warp in every iteration in which any of its threads takes the other path. Data-dependent branches inside GPU kernels are therefore sometimes rewritten as arithmetic or table lookups, the GPU analogue of the branchless techniques in [[systems/performance/microbenchmarks/branch|branch prediction benchmarks]].
 
-Systolic arrays trade flexibility for reuse. The grid above is wired for one dataflow, output-stationary matrix multiply. Convolution must first be lowered to matrix multiply, and sparse operands leave cells idle.
+A systolic array is wired for one dataflow, and the grid above performs only output-stationary matrix multiply. Convolution must first be lowered to matrix multiply, and sparse operands leave cells idle.
 
 ## Sources
 

@@ -12,12 +12,12 @@ tags:
   - current source
   - kirchhoff's laws
 date: 2024-01-17
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Lecture 5 of the signal conditioning course, on the reduction of a linear two-terminal circuit to a Thevenin equivalent (voltage source plus series resistor) or a Norton equivalent (current source plus parallel resistor), the relation between the two, and a worked loaded-divider example.
+description: How to reduce a linear two-terminal circuit to a Thevenin equivalent (voltage source and series resistor) or a Norton equivalent (current source and parallel resistor), how the two relate, and a worked loaded-divider example. From lecture 5 of a signal conditioning course.
 sources:
   - title: Signal conditioning course, lecture 5
     type: lecture
@@ -29,13 +29,13 @@ sources:
     type: tutorial
 ---
 
-Thevenin's and Norton's theorems state that any linear two-terminal circuit is equivalent, at its terminals, to a single source and a single resistor: a voltage source in series with a resistor (Thevenin) or a current source in parallel with a resistor (Norton). "Equivalent" means that any load connected to the terminals sees the same voltage and draws the same current as it would from the original circuit. Lecture 5 of the signal conditioning course gives the procedure for computing each equivalent.
+Thevenin's and Norton's theorems state that any linear two-terminal circuit is equivalent, at its terminals, to a single source and a single resistor: a voltage source in series with a resistor (Thevenin) or a current source in parallel with a resistor (Norton). "Equivalent" means that any load connected to the terminals sees the same voltage and draws the same current as it would from the original circuit.
 
 A circuit of resistors and sources has a straight-line current-voltage relation at its terminals. Two points fix that line: the open-circuit voltage and the short-circuit current. Their ratio is the equivalent resistance. With capacitors and inductors in sinusoidal steady state, the same statements hold with resistances replaced by impedances.
 
 ## Thevenin's theorem
 
-A two-terminal circuit of resistors and sources can be replaced by a voltage source $V_{th}$ in series with a resistor $R_{th}$. To find the equivalent between terminals A and B:
+The Thevenin source $V_{th}$ and series resistor $R_{th}$ between terminals A and B are found in two steps.
 
 1. Find $V_{th}$, the open-circuit voltage from A to B, using KCL and KVL.
 2. Find $R_{th}$, the resistance between A and B with every *independent* source set to zero: voltage sources become short circuits and current sources become open circuits.
@@ -44,7 +44,7 @@ A dependent source (one controlled by a voltage or current elsewhere in the circ
 
 ## Norton's theorem
 
-The same circuit can instead be replaced by a current source $I_{no}$ in parallel with a resistor $R_{no}$.
+The Norton source $I_{no}$ and parallel resistor $R_{no}$ are found the same way.
 
 1. Find $I_{no}$, the short-circuit current from A to B, using KCL and KVL.
 2. Find $R_{no}$, the shunt (parallel with the source) resistance between A and B, by the same procedure as for $R_{th}$.
@@ -55,7 +55,7 @@ Both procedures compute the same resistance, so $R_{no} = R_{th}$. Shorting the 
 
 $$V_{th} = I_{no} R_{th}, \qquad R_{th} = \frac{V_{oc}}{I_{sc}}$$
 
-Converting between the two forms is called a source transformation. It is undefined at two extremes: an ideal voltage source ($R_{th} = 0$) has no Norton equivalent, and an ideal current source (infinite $R_{no}$) has no Thevenin equivalent.
+Converting between the two forms is called a source transformation, and it is undefined for ideal sources. An ideal voltage source ($R_{th} = 0$) has no Norton equivalent, and an ideal current source (infinite $R_{no}$) has no Thevenin equivalent.
 
 ## Worked example: a loaded divider
 
@@ -85,7 +85,7 @@ The load now forms a divider with $R_{th}$:
 
 $$V_L = V_{th} \cdot \frac{R_L}{R_{th} + R_L} = 9 \cdot \frac{6}{3 + 6} = 6\,\text{V}$$
 
-Solving the original circuit agrees: $R_2 \parallel R_L = 4\,\text{k}\Omega$ and $12 \cdot 4/(4 + 4) = 6\,\text{V}$. Once $V_{th}$ and $R_{th}$ are known, each new load needs only the last line. The same line quantifies loading in a measurement chain. A sensor with output resistance $R_{th}$ feeding an amplifier with input resistance $R_L$ delivers the fraction $R_L/(R_{th} + R_L)$ of its open-circuit voltage, so $R_L = 10\,R_{th}$ loses 9% and $R_L = 1000\,R_{th}$ loses 0.1%.
+Solving the original circuit directly gives the same 6 V, since $R_2 \parallel R_L = 4\,\text{k}\Omega$ and $12 \cdot 4/(4 + 4) = 6\,\text{V}$. Once $V_{th}$ and $R_{th}$ are known, each new load needs only the last line. The same line quantifies loading in a measurement chain. A sensor with output resistance $R_{th}$ feeding an amplifier with input resistance $R_L$ delivers the fraction $R_L/(R_{th} + R_L)$ of its open-circuit voltage, so $R_L = 10\,R_{th}$ loses 9% and $R_L = 1000\,R_{th}$ loses 0.1%.
 
 ## Related
 

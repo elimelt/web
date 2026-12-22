@@ -7,17 +7,17 @@ tags:
   - replication
   - data models
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the notes on database and data-intensive systems, covering storage, data models, transactions, query processing, replication, and batch processing.
+description: Index of the notes on databases and data-intensive systems, from storage engines and data models through transactions and query processing to replication and batch processing.
 ---
 
-Database systems store, retrieve and maintain data under concurrent access and failure, and data-intensive systems compose them with caches, indexes, logs and batch or stream processors. Much of the material here follows *Designing Data-Intensive Applications* (DDIA), and the section is organized by subject so that notes on storage engines, query processing and transactions sit beside the chapter notes.
+Much of the material on databases follows *Designing Data-Intensive Applications* (DDIA), a book about data-intensive systems. Such systems compose databases, which store, retrieve and maintain data under concurrent access and failure, with caches, indexes, logs and batch or stream processors.
 
-A reading order for the DDIA material is [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|reliable, scalable, maintainable applications]], then [[systems/databases/foundations/ch2-data-models-and-query-languages|data models and query languages]], then [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]. The material on distributed data continues with [[systems/databases/distributed-data/ch5-replication|replication]], and the dataflow material resumes in [[systems/databases/derived-data/ch10-batch-processing|batch processing]].
+The DDIA chapters can be read in order: [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|reliable, scalable, maintainable applications]], then [[systems/databases/foundations/ch2-data-models-and-query-languages|data models and query languages]], then [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]. The material on distributed data continues with [[systems/databases/distributed-data/ch5-replication|replication]], and the dataflow material resumes in [[systems/databases/derived-data/ch10-batch-processing|batch processing]].
 
 ## Notes
 

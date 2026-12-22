@@ -7,14 +7,19 @@ tags:
   - divide and conquer
   - dynamic programming
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the notes on the main algorithm design techniques: greedy algorithms, divide and conquer, and dynamic programming."
+description: "Index of the notes on greedy algorithms, divide and conquer, and dynamic programming."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A greedy algorithm builds a solution by a sequence of irrevocable, locally optimal choices. Divide and conquer reduces a problem to smaller instances of itself and combines their solutions. Dynamic programming expresses a solution through a recurrence over subproblems and solves each distinct subproblem once, which is efficient when there are polynomially many of them. A greedy rule needs a proof specific to the problem, such as the stays-ahead argument for interval scheduling, while divide and conquer and dynamic programming are proved correct by induction over the recurrence.
+Greedy algorithms, divide and conquer and dynamic programming differ in how they assemble a solution. A greedy algorithm builds a solution by a sequence of irrevocable, locally optimal choices. Each greedy rule needs a proof specific to the problem, such as the stays-ahead argument for interval scheduling. Divide and conquer reduces a problem to smaller instances of itself and combines their solutions. Dynamic programming expresses a solution through a recurrence over subproblems and solves each distinct subproblem once, which is efficient when there are polynomially many of them. Divide and conquer and dynamic programming are both proved correct by induction over the recurrence.
 
-The notes can be read in any order after [[algorithms/foundations/index|foundations]]. Weighted interval scheduling connects the first and third: [[algorithms/design-techniques/greedy-algorithms|greedy algorithms]] shows why no greedy rule solves it, and [[algorithms/design-techniques/dynamic-programming|dynamic programming]] solves it with a recurrence. All three notes include interactive figures and measurements.
+Interval scheduling appears under two of these techniques. Without weights, keeping the interval that finishes first is optimal ([[algorithms/design-techniques/greedy-algorithms|greedy algorithms]]). With weights no greedy rule works, and a recurrence over prefixes solves the problem ([[algorithms/design-techniques/dynamic-programming|dynamic programming]]).
+
+The three techniques can be studied in any order once the induction proofs and asymptotic notation of [[algorithms/foundations/index|foundations]] are familiar.
 
 ## Notes
 

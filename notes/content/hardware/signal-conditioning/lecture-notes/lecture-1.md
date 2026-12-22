@@ -11,12 +11,12 @@ tags:
   - energy constraints
   - heat dissipation
 date: 2024-01-03
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Lecture 1 of the signal conditioning course on the C-SWAP constraints (cost, size, weight, power) of embedded hardware, with estimates of battery mass and temperature rise.
+description: The cost, size, weight and power (C-SWAP) constraints on embedded hardware, from lecture 1 of a signal conditioning course, with estimates of battery mass and of temperature rise.
 sources:
   - title: Signal conditioning course, lecture 1
     type: lecture
@@ -25,7 +25,7 @@ sources:
     url: https://files.batteryjunction.com/frontend/files/Panasonic-NCR18650B.pdf
 ---
 
-C-SWAP denotes the four constraints of cost, size, weight, and power that shape the design of embedded hardware.
+C-SWAP stands for cost, size, weight and power, the constraints that shape the design of embedded hardware.
 
 ## Cost
 
@@ -37,7 +37,7 @@ Size and weight are in many cases driven by power, because batteries tie stored 
 
 $$E = 0.010\,\text{W} \times 8766\,\text{h} \approx 88\,\text{Wh},$$
 
-which is 360 g and 130 cm³ of such cells. At 1 mW it is 36 g. Battery mass scales linearly with average power.
+which is 360 g and 130 cm³ of such cells. At 1 mW it is 36 g, since battery mass scales linearly with average power.
 
 ## Power
 
@@ -49,9 +49,11 @@ $$\Delta T = \frac{P}{hA}$$
 
 above ambient, for surface area $A$ and heat transfer coefficient $h$. In still air $h$ is roughly 10 W/(m²·K), from free convection (2 to 25 for gases, per Incropera Table 1.1) plus radiation (about 5.5 near 300 K). A 1 cm cube dissipating 10 mW through 6 cm² rises $0.010 / (10 \times 6 \times 10^{-4}) \approx 1.7$ K, matching the rule.
 
-The rule holds only near that size. At fixed power density, dissipated power grows with the cube of linear size and surface area with its square, so $\Delta T$ grows in proportion to size: a 10 cm cube at 10 mW/cm³ rises about 17 K.
+The rule holds only near that size, because at fixed power density the dissipated power grows with the cube of linear size and the surface area with its square. $\Delta T$ therefore grows in proportion to size, and a 10 cm cube at 10 mW/cm³ rises about 17 K.
 
-Power draw comes from three principal sources: sensing, computing, and communication. The dominant source, by average power, determines where optimization has the most effect. Average power is active power times duty cycle (the fraction of time active), so a radio drawing 15 mW for 1% of the time averages 0.15 mW, less than an always-on 0.5 mW sensor.
+A device's power draw divides among sensing, computing and communication. The largest of these by average power determines where optimization has the most effect.
+
+Average power is active power times duty cycle, the fraction of time the part is active. A radio drawing 15 mW for 1% of the time averages 0.15 mW, less than an always-on 0.5 mW sensor.
 
 ## Related
 

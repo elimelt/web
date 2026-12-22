@@ -7,11 +7,12 @@ tags:
   - pytorch
   - machine-learning
 date: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-22
 authors:
   - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: "A series on training one model across many GPUs: where memory goes in a step, then data parallelism, ZeRO and FSDP, tensor and sequence parallelism, context parallelism, pipeline schedules, and how Llama 3 and DeepSeek-V3 compose them, each part derived from source code and papers and measured on four PyTorch processes."
+description: "A series on training one model across many GPUs, from where memory goes in a single step through data parallelism, ZeRO and FSDP, and tensor, sequence, context and pipeline parallelism to how Llama 3 and DeepSeek-V3 combine them. Each part is derived from source code and papers and measured on four PyTorch processes."
 sources:
   - title: "The Ultra-Scale Playbook: Training LLMs on GPU Clusters"
     url: https://huggingface.co/spaces/nanotron/ultrascale-playbook
@@ -36,19 +37,19 @@ sources:
     type: paper
 ---
 
-Distributed training executes the synchronous gradient-descent step of one model on many accelerators at once, by partitioning the step's state (parameters, gradients, optimizer state, activations) and its computation along one or more axes: the batch (data parallelism), the training state of a data-parallel group (ZeRO and FSDP), the matrices inside a layer (tensor parallelism), the tokens of a sequence (sequence and context parallelism), the layer stack (pipeline parallelism), and the experts of a mixture-of-experts layer (expert parallelism). Each axis removes one obstacle to scaling and adds a pattern of communication with its own cost and its own place in the network.
+Distributed training runs the synchronous gradient-descent step of one model on many accelerators at once. It partitions the step's state (parameters, gradients, optimizer state, activations) and its computation along one or more axes. Data parallelism splits the batch, and ZeRO and FSDP split the training state of a data-parallel group. Tensor parallelism splits the matrices inside a layer, sequence and context parallelism split the tokens of a sequence, pipeline parallelism splits the layer stack, and expert parallelism splits the experts of a mixture-of-experts layer. Each axis removes one obstacle to scaling and adds a pattern of communication with its own cost and its own place in the network.
 
-The series begins with the single-device problem and moves one axis at a time, each part following its mechanism down to the implementation in PyTorch, Megatron-LM or DeepSpeed and to measured numbers. The shorter [[ml/training-systems/distributed-training|Distributed training]] overview and the [[ml/training-systems/parallelism|parallelism]] note cover the first layer of each topic (the four collectives, ring AllReduce, GPipe and 1F1B bubbles, the ZeRO stage table, the activation formula of Korthikanti et al.), and the parts below link to them instead of repeating them. Link bandwidths and the α–β model of collectives are in [[ml/gpu-programming/gpu-interconnects|GPU interconnects]].
+The first layer of each topic (the four collectives, ring AllReduce, GPipe and 1F1B bubbles, the ZeRO stage table, the activation formula of Korthikanti et al.) is in the shorter [[ml/training-systems/distributed-training|Distributed training]] overview and the [[ml/training-systems/parallelism|parallelism]] note, and the parts link to them instead of repeating it. Link bandwidths and the α–β model of collectives are in [[ml/gpu-programming/gpu-interconnects|GPU interconnects]].
 
 ## The obstacles, one axis each
 
-A training step on one GPU fails for one of three reasons, and each axis of parallelism addresses one of them.
+Each axis of parallelism answers one way in which a training step on a single GPU fails.
 
-The model state does not fit. Mixed-precision Adam keeps about 16 bytes per parameter before any activation is stored, so an 8B-parameter model needs 128 GB and a 405B model 6.5 TB, against 80 GB on an H100. Data parallelism alone cannot help, because every replica holds all of it. ZeRO and FSDP shard the state across the data-parallel group and gather each layer's parameters only while that layer computes; tensor parallelism splits each weight matrix; pipeline parallelism splits the layer stack.
+Mixed-precision Adam keeps about 16 bytes of model state per parameter before any activation is stored, so an 8B-parameter model needs 128 GB and a 405B model 6.5 TB, compared with 80 GB on an H100. Data parallelism alone cannot help, because every replica holds all of it. ZeRO and FSDP shard the state across the data-parallel group and gather each layer's parameters only while that layer computes. Tensor parallelism splits each weight matrix, and pipeline parallelism splits the layer stack.
 
-The activations do not fit. Activation memory grows with the tokens in a microbatch, and at 8,192 tokens one layer of Llama 3 8B saves 1.38 GB, so 32 layers need 44 GB before the optimizer is counted. Recomputation trades it for extra forward work; sequence parallelism shards the parts of each layer that tensor parallelism leaves replicated; context parallelism shards the sequence itself, and it is the axis that keeps dividing activation memory per GPU once tensor parallelism has filled the NVLink domain, which Llama 3 needed for 131,072-token sequences.
+Activation memory, which grows with the tokens in a microbatch, may not fit either. At 8,192 tokens one layer of Llama 3 8B saves 1.38 GB, so 32 layers need 44 GB before the optimizer is counted. Recomputation reduces that memory at the cost of extra forward work. Sequence parallelism shards the parts of each layer that tensor parallelism leaves replicated, and context parallelism shards the sequence itself. Once tensor parallelism has filled the NVLink domain, context parallelism is the axis that keeps dividing activation memory per GPU, and Llama 3 needed it for 131,072-token sequences.
 
-The step is too slow. Once a configuration fits, data parallelism multiplies throughput by replicating it, until the global batch passes the critical batch size, beyond which a larger batch reduces the number of steps to a given loss by much less than proportionally, or until the gradient AllReduce can no longer hide behind the backward pass.
+A configuration that fits may still be too slow, and data parallelism multiplies its throughput by replicating it. This holds until the global batch passes the critical batch size, beyond which a larger batch reduces the number of steps to a given loss by much less than proportionally. It also ends when the gradient AllReduce can no longer hide behind the backward pass.
 
 | Axis | Shards | Communicates | Volume per GPU per step | Placed on |
 | --- | --- | --- | --- | --- |
@@ -59,11 +60,13 @@ The step is too slow. Once a configuration fits, data parallelism multiplies thr
 | Pipeline | the layer stack | activations at stage boundaries, point to point | one $bsh$ tensor per microbatch per boundary | across nodes |
 | Expert | the experts of MoE layers | two all-to-alls per MoE layer | the routed tokens | across nodes, limited by routing |
 
-The volume column separates two families. Data parallelism and ZeRO move a volume set by the parameter count $\Psi$, so their cost per GPU stays constant as the cluster grows while compute per GPU shrinks at a fixed global batch. Tensor, sequence, context, pipeline and expert parallelism move activations or tokens, so their volume grows with the tokens per step and the hidden size and is independent of $\Psi$.
+Data parallelism and ZeRO move a volume set by the parameter count $\Psi$. Their cost per GPU stays constant as the cluster grows, while compute per GPU shrinks at a fixed global batch. Tensor, sequence, context, pipeline and expert parallelism move activations or tokens instead. Their volume grows with the tokens per step and the hidden size and does not depend on $\Psi$.
 
 ## Reading order
 
-1. [[ml/training-systems/distributed/memory-of-a-training-step|Memory in a training step]]. Every tensor alive during forward, backward and the optimizer update, and when it is freed. Derives the token count at which the peak moves from the optimizer update to the start of the backward pass (5,191 tokens per microbatch for Llama 3 8B with FP32 gradients), bytes per parameter under each precision scheme, the saved activations of GPT and Llama blocks operation by operation (74.016 $sbh$ bytes measured for an eager GPT block against Korthikanti's 74), and the cost of full and selective recomputation.
+Each part follows a mechanism down to its implementation in PyTorch, Megatron-LM or DeepSpeed and to measured numbers.
+
+1. [[ml/training-systems/distributed/memory-of-a-training-step|Memory in a training step]]. Every tensor alive during forward, backward and the optimizer update, and when it is freed. Derives the token count at which the peak moves from the optimizer update to the start of the backward pass (5,191 tokens per microbatch for Llama 3 8B with FP32 gradients), bytes per parameter under each precision scheme, the saved activations of GPT and Llama blocks operation by operation (74.016 $sbh$ bytes measured for an eager GPT block, compared with Korthikanti's 74), and the cost of full and selective recomputation.
 2. [[ml/training-systems/distributed/data-parallelism|Data parallelism and DDP]]. When the averaged gradient equals the large-batch gradient and when it does not (token-count normalization, BatchNorm, dropout seeds), how DDP's reducer assigns gradients to buckets and launches AllReduces during the backward pass, the bucket size that minimizes the exposed communication, gradient compression with PowerSGD, and the critical batch size that bounds the useful data-parallel degree.
 3. [[ml/training-systems/distributed/zero-and-fsdp|ZeRO and FSDP internals]]. FSDP2's per-parameter `Shard(0)` DTensors, the copy-in, AllGather and copy-out path, the ReduceScatter path, streams, prefetching and the peak memory of each resharding policy (recorded byte for byte on four processes), HSDP, ZeRO-Offload, ZeRO++, and the tokens per GPU below which sharded communication cannot hide (about 19,800 for ZeRO-3 over 50 GB/s per GPU).
 4. [[ml/training-systems/distributed/tensor-and-sequence-parallelism|Tensor and sequence parallelism]]. Why the MLP is split column then row, Megatron's conjugate operators, attention with grouped-query heads, the vocabulary-parallel cross entropy, the RNG streams that dropout needs, sequence parallelism's extra backward AllGather, overlapping the collectives with the GEMMs, and the TP degree at which communication exceeds compute (about 15 for Llama 3 70B on H100s).
@@ -73,4 +76,8 @@ The volume column separates two families. Data parallelism and ZeRO move a volum
 
 ## How the measurements were made
 
-None of the parts uses a GPU. Each runs real PyTorch 2.15 code on four CPU processes connected by the gloo backend over loopback TCP, and measures what that setup reproduces faithfully: the bytes each rank sends per collective, the order of collectives and computation, the storage bytes of every tensor, and the numerical agreement of a parallel run with a single-process run. Timings on the shared four-core VM are reported with their spread and compared only within a part. Numbers for H100 clusters come from the cited papers, datasheets and source code, never from extrapolating a CPU run. Each part ends with a collapsed section giving its method, commands and environment, and its scripts and raw outputs sit in a folder beside the note.
+None of the parts uses a GPU. Each runs real PyTorch 2.15 code on four CPU processes connected by the gloo backend over loopback TCP. It measures what that setup reproduces faithfully: the bytes each rank sends per collective, the order of collectives and computation, the storage bytes of every tensor, and the numerical agreement of a parallel run with a single-process run.
+
+Timings on the shared four-core VM are reported with their spread and compared only within a part. Numbers for H100 clusters come from the cited papers, datasheets and source code, never from extrapolating a CPU run.
+
+Each part ends with a collapsed section giving its method, commands and environment. Its scripts and raw outputs sit in a folder beside the note.

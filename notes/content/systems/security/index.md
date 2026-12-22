@@ -7,10 +7,12 @@ tags:
   - linux
   - kernel
 date: 2026-12-15
+updated: 2026-12-22
 status: evergreen
-description: An eight-part series on the security mechanisms of a Linux system, from the reference monitor and threat models to identity and capabilities, namespaces, seccomp, Linux Security Modules and Landlock, memory-corruption mitigations, speculative-execution side channels, and the blind spots of runtime monitoring, with experiments on Linux 6.18.
+description: An eight-part series on how a Linux system enforces security policy and where that enforcement fails, from the reference monitor down to memory corruption, speculative execution and the blind spots of runtime monitoring, with experiments on Linux 6.18.
 authors:
   - elimelt
+  - claude-opus-5-5
 sources:
   - title: "Anderson (1972), Computer Security Technology Planning Study, ESD-TR-73-51"
     url: https://csrc.nist.gov/files/pubs/conference/1998/10/08/proceedings-of-the-21st-nissc-1998/final/docs/early-cs-papers/ande72.pdf
@@ -20,9 +22,11 @@ sources:
     type: paper
 ---
 
-Systems security studies how an operating system and the hardware beneath it enforce a policy about which principals may perform which operations on which objects, and how that enforcement fails. On Linux the enforcement is split across several mechanisms that run at different points of a system call: a seccomp filter at syscall entry, discretionary access control and capabilities during path resolution and permission checks, namespaces that change what names and capabilities refer to, and Linux Security Modules at roughly 270 hooks inside the kernel. Below the kernel's checks sit properties of the machine itself: whether memory errors in a program can be turned into control of it, and whether the processor's speculative execution leaks data across those checks.
+Linux splits the enforcement of a security policy across several mechanisms, each running at a different point of a system call. A seccomp filter runs at syscall entry. Discretionary access control and capabilities run during path resolution and permission checks. Namespaces change what names and capabilities refer to, and Linux Security Modules run at roughly 270 hooks inside the kernel. Below the kernel's checks sit properties of the machine itself: whether memory errors in a program can be turned into control of it, and whether the processor's speculative execution leaks data across those checks.
 
-Each mechanism exists because an earlier one could not express some policy or could be bypassed, and each has a cost in latency, in what it can observe, and in what it leaves outside its reach. The parts follow that chain from the abstract model down to the hardware. Every part has an interactive figure that either runs the real mechanism (a classic BPF interpreter over Docker's seccomp filter, the kernel's capability and Landlock rules) or replays measurements, and every figure is tested against results recorded on Linux 6.18.44 in a 4-vCPU Firecracker virtual machine on an Intel Xeon (family 6, model 207) at 2.1 GHz. That machine had no `/dev/kvm`, no kprobes and no BPF trampolines, so BPF LSM programs and sleepable tracepoints could not be loaded; the parts say where this limits a measurement.
+Together, the kernel and the hardware beneath it enforce a policy about which principals may perform which operations on which objects. Each mechanism exists because an earlier one could not express some policy or could be bypassed, and each has a cost in latency, in what it can observe and in what it leaves outside its reach. The eight parts follow that chain, and the ways enforcement fails, from the abstract model down to the hardware.
+
+Every part has an interactive figure that either runs the real mechanism (a classic BPF interpreter over Docker's seccomp filter, the kernel's capability and Landlock rules) or replays measurements. Every figure is tested against results recorded on Linux 6.18.44 in a 4-vCPU Firecracker virtual machine on an Intel Xeon (family 6, model 207) at 2.1 GHz. That machine had no `/dev/kvm`, no kprobes and no BPF trampolines, so BPF LSM programs and sleepable tracepoints could not be loaded. The parts say where this limits a measurement.
 
 ## Series
 
@@ -35,4 +39,4 @@ Each mechanism exists because an earlier one could not express some policy or co
 7. [[systems/security/speculative-execution|Speculative execution and side channels]]: cache timing with Flush+Reload, Spectre variant 1 reproduced on the test machine, LFENCE and index masking as fixes, Meltdown and page-table isolation, Spectre variant 2 and its mitigations, and what the kernel reports.
 8. [[systems/security/runtime-monitoring|Runtime monitoring and its blind spots]]: audit, ptrace, tracepoints, kprobes and LSM hooks as observation points, the time-of-check-to-time-of-use race on system call arguments measured against a BPF sensor, reads that fail on non-present pages, event loss, and the semantic gap in virtual machine introspection.
 
-The [[systems/operating-systems/ebpf/index|eBPF series]] covers the BPF machinery that seccomp, the BPF LSM and most runtime sensors are built on, including who may load BPF programs and how the verifier was hardened against speculative execution.
+Seccomp, the BPF LSM and most runtime sensors are built on BPF. The [[systems/operating-systems/ebpf/index|eBPF series]] describes that machinery, including who may load BPF programs and how the verifier was hardened against speculative execution.

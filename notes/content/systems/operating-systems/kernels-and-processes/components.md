@@ -15,12 +15,12 @@ tags:
   - file systems
   - kernel-structure
 date: 2024-01-13
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The services an OS provides (process operations, memory management, I/O, file systems) and a comparison of monolithic, layered, and microkernel structures.
+description: The services an operating system provides to programs, and how monolithic, layered and microkernel structures arrange those services and what each arrangement costs.
 sources:
   - title: E. W. Dijkstra, "The Structure of the 'THE'-Multiprogramming System" (CACM, 1968)
     url: https://dl.acm.org/doi/10.1145/363095.363143
@@ -38,7 +38,7 @@ sources:
     type: lecture
 ---
 
-An operating system consists of the services its kernel provides to programs, for processes, memory, I/O, and files, and of a structure that determines how those services are arranged and how they communicate. Kernel structures range from a single monolithic kernel through layered designs to microkernels that move most services into user space.
+The services an operating system provides to programs cover processes, memory, I/O and files. They can share one kernel address space, sit in layers that each use only the layers below, or run as user-space servers around a small kernel. The structure decides how the services communicate and how far a fault in one of them spreads.
 
 ## Process operations
 
@@ -91,7 +91,7 @@ The file system is an abstraction on top of the physical storage drivers. It pro
 +----------------------+
 ```
 
-All services reside in one kernel address space, so a call from one module to another costs only a procedure call, which is the structure's main advantage. Linux and the BSDs are monolithic. Because every module can access every other module's data, the codebase is difficult to change, and a fault in any module, a driver included, can crash the system.
+All services reside in one kernel address space. A call from one module to another costs only a procedure call, which is the structure's main advantage. Linux and the BSDs are monolithic. Because every module can access every other module's data, the codebase is difficult to change, and a fault in any module, a driver included, can crash the system.
 
 ### Layering
 
@@ -104,7 +104,9 @@ Dijkstra's ["THE" multiprogramming system](https://www.cs.utexas.edu/users/EWD/t
 - Level 1: segment controller; maps segments to pages of core and the drum backing store (virtual memory)
 - Level 0: processor allocation; handles the clock interrupt and multiplexes the processor among processes
 
-Dijkstra's group tested bottom-up, adding each level only after testing the one below. Strict layering has two costs: modules that depend on each other in both directions (a pager needs the disk driver, which needs memory for buffers) are hard to order, and a request incurs a crossing at each layer it passes through.
+Dijkstra's group tested bottom-up, adding each level only after testing the one below.
+
+Under strict layering, modules that depend on each other in both directions (a pager needs the disk driver, which needs memory for buffers) are hard to order, and a request incurs a crossing at each layer it passes through.
 
 ### Hardware abstraction layer
 
@@ -112,11 +114,11 @@ A HAL separates hardware-specific routines (interrupt controllers, timers, bus a
 
 ### Microkernels
 
-A microkernel reduces the kernel to a minimum and moves everything else into user space. [Liedtke (1995)](https://dl.acm.org/doi/10.1145/224056.224075) states the test for what stays: a concept is tolerated inside the kernel only if moving it outside would prevent the implementation of the system's required functionality. Liedtke's L4 kernel provides address spaces, threads, and interprocess communication (IPC); drivers, file systems, and networking run as user-space servers, and a driver receives its interrupts as IPC messages. Mach (CMU, mid-1980s) brought the design into wide use.
+A microkernel reduces the kernel to a minimum and moves everything else into user space. [Liedtke (1995)](https://dl.acm.org/doi/10.1145/224056.224075) states the test for what stays: a concept is tolerated inside the kernel only if moving it outside would prevent the implementation of the system's required functionality. Liedtke's L4 kernel provides address spaces, threads, and interprocess communication (IPC). Drivers, file systems, and networking run as user-space servers, and a driver receives its interrupts as IPC messages. Mach (CMU, mid-1980s) brought the design into wide use.
 
-Isolation improves reliability: a failed driver or file server is a process that can be restarted without rebooting. A smaller kernel is less code to port, and the system is extended by adding a server rather than by patching the kernel.
+Isolation improves reliability, because a failed driver or file server is a process that can be restarted without rebooting. A smaller kernel is less code to port, and the system is extended by adding a server rather than by patching the kernel.
 
-The cost is communication. In a monolithic kernel, a `read` is one trap followed by procedure calls from the file system into the disk driver. In a microkernel it is a message from the program to the file server, one from the file server to the disk driver, and a reply to each: four messages and at least four address-space switches. [Härtig et al. (1997)](https://os.inf.tu-dresden.de/pubs/sosp97) found Linux running as a user-level server on L4 within 5% of native Linux in AIM benchmark throughput; Linux on Mach (MkLinux) lost 5 to 7 times as much.
+Communication between the servers costs more than a procedure call. In a monolithic kernel, a `read` is one trap followed by procedure calls from the file system into the disk driver. In a microkernel it is a message from the program to the file server, one from the file server to the disk driver, and a reply to each: four messages and at least four address-space switches. [Härtig et al. (1997)](https://os.inf.tu-dresden.de/pubs/sosp97) found Linux running as a user-level server on L4 within 5% of native Linux in AIM benchmark throughput. Linux on Mach (MkLinux) lost 5 to 7 times as much.
 
 ```mermaid
 flowchart TD

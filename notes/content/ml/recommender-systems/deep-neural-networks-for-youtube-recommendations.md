@@ -10,9 +10,9 @@ tags:
   - candidate generation
   - ann
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-22
 status: evergreen
-description: How the 2016 YouTube recommender paper uses sampled-softmax candidate generation, approximate nearest-neighbor retrieval, and watch-time ranking.
+description: How YouTube's 2016 recommender narrowed millions of videos to hundreds with a sampled-softmax model served by approximate nearest-neighbor search, then ranked them with a watch-time-weighted objective.
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -23,23 +23,16 @@ sources:
     type: paper
 ---
 
-[Covington, Adams, and Sargin (2016)](https://research.google.com/pubs/archive/45530.pdf) describe the two-stage deep neural network system that YouTube used to generate homepage recommendations. Candidate generation reduces millions of videos to hundreds through a sampled-softmax model served with approximate nearest-neighbor search. A separate neural ranker then orders those candidates using hundreds of features and a watch-time-weighted objective.
-
-The paper is a case study of the production system as of 2016, and YouTube's current architecture may differ from it.
+YouTube's homepage recommender, as [Covington, Adams, and Sargin (2016)](https://research.google.com/pubs/archive/45530.pdf) describe it, narrows a corpus of millions of videos to a few hundred candidates and then to a few dozen recommendations. A sampled-softmax model served with approximate nearest-neighbor search makes the first reduction. A separate neural ranker makes the second, using hundreds of features and a watch-time-weighted objective. The paper is a case study of the production system as of 2016, and YouTube's current architecture may differ from it.
 
 | Stage | Input scale | Model and objective | Serving output |
 | --- | ---: | --- | --- |
 | Candidate generation | Millions of videos | Feed-forward network trained to predict the next watch with sampled softmax | Hundreds of candidates retrieved by approximate nearest-neighbor search |
 | Ranking | Hundreds of candidates | Feed-forward network with rich user-video features and watch-time-weighted logistic loss | A few dozen ordered recommendations |
 
-## The Setup
+## Two Stages
 
-YouTube's corpus contains millions of videos, and recommendations must be produced within a tight latency budget. The paper frames recommendation as two distinct problems:
-
-1. **Candidate generation** reduces the corpus from millions of videos to a few hundred.
-2. **Ranking** scores those candidates with a richer feature set and orders them for display.
-
-Scoring the full catalog with the most accurate model would exceed the latency budget, so a model of lower computational cost selects the candidates to which the more expensive model is applied. The split also lets the ranker blend in candidates from other sources, which the paper's system diagram shows. [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]] covers the same division in general.
+Scoring millions of videos with the most accurate model would exceed the latency budget of a homepage request. A model of lower computational cost therefore selects the candidates, and the more expensive ranker scores only those, a division that [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]] treats in general. The split also lets the ranker blend in candidates from other sources, as the paper's system diagram shows.
 
 ```mermaid
 flowchart TD
@@ -66,7 +59,9 @@ $$
 
 where $u$ is an embedding of the user and context produced by the network, and $v_j$ is a learned output embedding for video $j$.
 
-Training normalizes over the positive and several thousand sampled negatives instead of the full catalog, and corrects for the sampling with importance weighting. The authors report a speedup of more than 100 times over a full softmax; hierarchical softmax did not reach comparable accuracy. At serving time calibrated probabilities are not needed, only the ranking of $v_j \cdot u$, so the scoring problem reduces to nearest-neighbor search in dot-product space. The paper reports that A/B results were not particularly sensitive to which approximate search algorithm was used. The model is therefore trained as a classifier and deployed as an embedding retriever, the same arrangement as [[ml/recommender-systems/two-tower-retrieval|two-tower retrieval]].
+Training normalizes over the positive and several thousand sampled negatives instead of the full catalog, and it corrects for the sampling with importance weighting. The authors report a speedup of more than 100 times over a full softmax. Hierarchical softmax did not reach comparable accuracy.
+
+Serving needs only the ranking of $v_j \cdot u$, not calibrated probabilities, so scoring reduces to nearest-neighbor search in dot-product space. The paper reports that A/B results were not particularly sensitive to which approximate search algorithm was used. The model is trained as a classifier and deployed as an embedding retriever, the same arrangement as [[ml/recommender-systems/two-tower-retrieval|two-tower retrieval]].
 
 ### Candidate Model Architecture
 
@@ -86,18 +81,16 @@ The paper's main experiment uses a vocabulary of **1M videos** and **1M search t
 - depth 3: `1024 ReLU -> 512 ReLU -> 256 ReLU`
 - depth 4: `2048 ReLU -> 1024 ReLU -> 512 ReLU -> 256 ReLU`
 
-Averaging makes the input an unordered bag, so the model receives no information about the order of a user's watches or searches. For search tokens the authors discard order deliberately, as described in the next section. [[ml/recommender-systems/sequential-recommendation|Sequential recommendation]] models the order that this design leaves out.
+Averaging makes the input an unordered bag, so the model receives no information about the order of a user's watches or searches. For search tokens the authors discard order deliberately ([[#Choosing the Surrogate Task]]). [[ml/recommender-systems/sequential-recommendation|Sequential recommendation]] models the order that this design leaves out.
 
 ## Choosing the Surrogate Task
 
-Homepage recommendation has no natural labels, since the only observations are what users watched after seeing a page that an earlier policy generated. The authors therefore train on a surrogate task, predicting a future watch, and make several choices about how examples are built.
+Homepage recommendation has no natural labels. The only observations are what users watched after seeing a page that an earlier policy generated. The authors therefore train on a surrogate task, predicting a future watch, and make several choices about how examples are built.
 
-- **All watches.** Examples come from every YouTube watch, including videos embedded on other sites, not only watches of recommended videos. Training only on the recommender's own output would bias it toward exploitation and make it hard for new content to surface.
+- **All watches.** Examples come from every YouTube watch, including videos embedded on other sites, not only watches of recommended videos. A model trained only on the recommender's own output would be biased toward exploitation, and new content would have difficulty surfacing.
 - **Equal weight per user.** Each user contributes a fixed number of examples, so a small set of highly active users does not dominate the loss.
-- **Predict the next watch.** Video consumption is asymmetric: episodes of a series are watched in order, and users often move from popular videos in a genre to niche ones. The model is given only actions before the label watch and predicts that watch. This outperformed the common practice of holding out a random watch and predicting it from history on both sides, which leaks future information.
+- **Predict the next watch.** Video consumption is asymmetric. Episodes of a series are watched in order, and users often move from popular videos in a genre to niche ones. The model is given only actions before the label watch and predicts that watch. This outperformed the common practice of holding out a random watch and predicting it from history on both sides, which leaks future information.
 - **Withhold information.** If a user has just searched for a query, a classifier given the latest search can predict the next watch by reproducing that search results page. This improves the surrogate metric, but the authors found that reproducing the last search page as homepage recommendations performs very poorly. Representing searches as an unordered bag of tokens hides which query produced the label.
-
-The target that is easiest to fit offline is therefore not necessarily the one that transfers to online performance.
 
 ## Freshness and Example Age
 
@@ -113,7 +106,7 @@ where $t_{\max}$ is the latest time observed in the training data and $t_N$ is t
 
 ## Ranking for Watch Time
 
-The ranker scores each candidate impression separately with a richer feature set. The paper reports **hundreds of features**, split roughly evenly between categorical and continuous. Examples include the impression video ID, the IDs of recently watched videos, the time since the user last watched a video on the same topic, and how many times the video has already been shown to the user, which lets the model demote videos the user has repeatedly passed over.
+The ranker scores each candidate impression separately. The paper reports **hundreds of features**, split roughly evenly between categorical and continuous. They include the impression video ID, the IDs of recently watched videos and the time since the user last watched a video on the same topic. Another counts how many times the video has already been shown to the user, which lets the model demote videos the user has repeatedly passed over.
 
 ### Ranking Model Architecture
 
@@ -121,9 +114,9 @@ The ranker follows the same design as the candidate generator.
 
 - Categorical features are **univalent**, such as the impression video ID, or **multivalent**, such as the bag of recently watched video IDs; multivalent features are averaged.
 - Each ID space has its own embedding table, with dimension growing roughly with the **logarithm of vocabulary size**. Very large ID spaces are truncated to the top $N$ values by frequency in clicked impressions, and out-of-vocabulary values map to the zero embedding.
-- Features in the same ID space **share embeddings**. A single video-ID table serves the impression video, the last watched video and the video that seeded the recommendation, but each feature enters the network separately so the upper layers can learn a different use for each.
+- Features in the same ID space **share embeddings**. A single video-ID table serves the impression video, the last watched video and the video that seeded the recommendation. Each feature still enters the network separately, so the upper layers can learn a different use for each.
 
-Each continuous feature $x$ is normalized to $\tilde{x} \in [0,1)$ by its empirical cumulative distribution, approximated by interpolating between quantiles of its values, so that $\tilde{x}$ is roughly uniform. The network also receives $\tilde{x}^2$ and $\sqrt{\tilde{x}}$; removing those powers from the best model increases the loss by **0.2%**. The best hidden-layer configuration in the paper's Table 1 is `1024 ReLU -> 512 ReLU -> 256 ReLU`.
+Each continuous feature $x$ is normalized to $\tilde{x} \in [0,1)$ by its empirical cumulative distribution, so that $\tilde{x}$ is roughly uniform. The distribution is approximated by interpolating between quantiles of the feature's values. The network also receives $\tilde{x}^2$ and $\sqrt{\tilde{x}}$, and removing those powers from the best model increases the loss by **0.2%**. The best hidden-layer configuration in the paper's Table 1 is `1024 ReLU -> 512 ReLU -> 256 ReLU`.
 
 ### Weighted Logistic Regression
 
@@ -135,7 +128,7 @@ $$
 
 where $E[T] = \sum_i T_i / N$ is the expected watch time per impression and $P = k/N$ is the click-through rate. Because $P$ is small, the odds are close to $E[T]$. At serving time the output layer uses $e^{Wx + b}$, the odds, as the score.
 
-For example, take 1,000 impressions with 50 clicks and 200 seconds of watch time per click. Then $E[T] = 10{,}000 / 1{,}000 = 10$ s and the learned odds are $10{,}000 / 950 \approx 10.5$ s, which is $E[T]$ multiplied by $1/(1-P) \approx 1.05$ for this example. A video with the same click-through rate but 20 seconds of watch time per click would score one tenth as high, while a click-probability model would score the two equally.
+Take 1,000 impressions with 50 clicks and 200 seconds of watch time per click. Then $E[T] = 10{,}000 / 1{,}000 = 10$ s, and the learned odds are $10{,}000 / 950 \approx 10.5$ s, which is $E[T]$ multiplied by $1/(1-P) \approx 1.05$. A video with the same click-through rate but 20 seconds of watch time per click would score one tenth as high. A click-probability model would score the two equally.
 
 > [!quote] The paper's argument against CTR
 > "Ranking by click-through rate often promotes deceptive videos that the user does not complete ("clickbait") whereas watch time better captures engagement."
@@ -143,18 +136,11 @@ For example, take 1,000 impressions with 50 clicks and 200 seconds of watch time
 
 ## Experimental Results
 
-Ranking models are compared by **weighted, per-user loss** on next-day holdout data. For each user, every pair of a clicked and an unclicked impression from the same page is scored; when the unclicked one scores higher, the clicked impression's watch time counts as mispredicted. The metric is mispredicted watch time as a fraction of total watch time.
+Ranking models are compared by **weighted, per-user loss** on next-day holdout data. For each user, every pair of a clicked and an unclicked impression from the same page is scored. When the unclicked one scores higher, the clicked impression's watch time counts as mispredicted. The metric is mispredicted watch time as a fraction of total watch time.
 
 The model with no hidden layers has a loss of **41.6%**, and the best configuration, `1024 -> 512 -> 256`, reaches **34.6%**. Training with positive and negative examples weighted equally increases the loss by **4.1%**.
 
 In candidate generation, the depth-0 model behaves as a linear factorization and performs very similarly to YouTube's predecessor matrix-factorization system. Adding search history, example age and the other features raises holdout mean average precision (MAP), and deeper towers raise it further. The authors attribute the gain from depth to the network modeling interactions between the added features.
-
-## Design Lessons
-
-- Retrieval and ranking have different cost constraints, so they use different models and features.
-- The choice of training label and the information withheld from the model affect online quality as much as the architecture.
-- Freshness is modeled with an explicit time feature when popularity changes within the training window.
-- When clicks are a poor proxy for value, weighting the ranker's loss by a value signal such as watch time changes what it learns to promote.
 
 ## Related Notes
 

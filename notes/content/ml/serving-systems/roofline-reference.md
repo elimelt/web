@@ -14,12 +14,12 @@ tags:
   - gqa
   - kv-cache
 date: 2025-05-10
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Arithmetic intensity, the roofline bound, and the NanoFlow execution-time model for memory, compute and network, in compact form for estimating LLM serving throughput.
+description: A compact reference for arithmetic intensity, the roofline bound and the NanoFlow model of memory, compute and network time, for estimating LLM serving throughput.
 sources:
   - title: How to Scale Your Model, All About Rooflines
     url: https://jax-ml.github.io/scaling-book/roofline/
@@ -32,7 +32,7 @@ sources:
     type: paper
 ---
 
-The roofline model bounds the execution time of a computation by the hardware's arithmetic throughput, its data-movement bandwidth and its memory capacity: a computation takes at least its FLOPs divided by peak FLOP/s and at least its bytes moved divided by bandwidth. The analysis is developed in [[ml/serving-systems/performance-modeling|Performance Modeling]] and applied in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
+A computation takes at least its FLOPs divided by the hardware's peak FLOP/s, and at least its bytes moved divided by the bandwidth they move over. The roofline model is built on these bounds, together with the hardware's memory capacity. The analysis is developed in [[ml/serving-systems/performance-modeling|Performance Modeling]] and applied in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
 
 > "When we run algorithms on hardware, we're bounded by three things: how fast it can do math (OPs/second), the bandwidth available for moving data around (bytes/second), and the total memory available to store data (bytes). These "roofline" constraints let us upper and lower bound the time of a given computation." - [How to Scale Your Model - All About Rooflines](https://jax-ml.github.io/scaling-book/roofline/)
 
@@ -60,7 +60,7 @@ $$
 \text{Intensity (dot product)} = \frac{2n - 1}{4n + 2} \to \frac{1}{2} \text{ as } n \to \infty
 $$
 
-That is about 600 times below the H100's critical intensity, so the GPU mostly waits on loads.
+That is about 600 times below the H100's critical intensity, so the time of the loads sets its running time.
 
 ## Roofline plot
 
@@ -74,9 +74,9 @@ $$
 P(I) = \min(\pi,\ \beta I).
 $$
 
-On log-log axes the bandwidth limit $\beta I$ is a diagonal of slope 1 and the compute limit $\pi$ a horizontal line; they meet at the critical intensity $\pi / \beta$. Raising bandwidth from BW1 to BW2 lifts the diagonal and moves the critical intensity left, so Algo 1 runs faster, while Algo 2 is compute bound at both.
+On log-log axes the bandwidth limit $\beta I$ is a diagonal of slope 1 and the compute limit $\pi$ a horizontal line. They meet at the critical intensity $\pi / \beta$. In the figure, raising bandwidth from BW1 to BW2 lifts the diagonal and moves the critical intensity left. Algo 1 runs faster as a result, while Algo 2 is compute bound at both.
 
-A memory-bound computation speeds up by moving bytes faster (coalesced access, prefetching, NUMA-local placement), which raises the diagonal, or by moving fewer bytes for the same FLOPs (tiling, kernel fusion, lower-precision storage), which moves it right. A compute-bound one needs faster arithmetic (tensor cores, lower precision) or fewer FLOPs.
+A memory-bound computation speeds up by moving bytes faster (coalesced access, prefetching, NUMA-local placement), which raises the diagonal. It also speeds up by moving fewer bytes for the same FLOPs (tiling, kernel fusion, lower-precision storage), which moves the computation right. A compute-bound one needs faster arithmetic (tensor cores, lower precision) or fewer FLOPs.
 
 ## Matrix multiplication with FP16
 

@@ -1,0 +1,250 @@
+---
+title: "Kubernetes Internals, Part 1: Architecture and the Reconciliation Model"
+category: Systems
+tags:
+  - kubernetes
+  - distributed systems
+  - control loops
+  - containers
+  - orchestration
+date: 2026-12-19
+updated: 2026-12-22
+status: evergreen
+description: "How Kubernetes works as a declarative API over independent control loops, from objects with spec, status and generation to level-triggered reconciliation. Every write of a Deployment's creation and rolling update was recorded on a v1.38.0 cluster and attributed to the component that made it, and pod startup latency is broken down by stage."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Burns, Grant, Oppenheimer, Brewer and Wilkes (2016), Borg, Omega, and Kubernetes, ACM Queue 14(1)"
+    url: https://queue.acm.org/detail.cfm?id=2898444
+    type: paper
+  - title: "Kubernetes API Conventions (kubernetes/community)"
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md
+    type: documentation
+  - title: "Writing Controllers (kubernetes/community)"
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md
+    type: documentation
+  - title: "Kubernetes Design and Architecture (design-proposals-archive)"
+    url: https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/architecture.md
+    type: documentation
+  - title: "Kubernetes Design Principles (design-proposals-archive)"
+    url: https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md
+    type: documentation
+  - title: "Kubernetes documentation, Deployments"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    type: documentation
+  - title: "Kubernetes documentation, Custom Resources"
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/
+    type: documentation
+  - title: "Kubernetes source, pkg/controller/deployment/util/deployment_util.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go
+    type: source
+  - title: "Kubernetes source, pkg/controller/controller_utils.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go
+    type: source
+  - title: "Kubernetes source, pkg/registry/core/pod/storage/storage.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go
+    type: source
+  - title: "Kubernetes source, pkg/registry/apps/deployment/strategy.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/apps/deployment/strategy.go
+    type: source
+  - title: "Kubernetes source, staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go
+    type: source
+  - title: "KEP-5067, Pod Generation"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/5067-pod-generation
+    type: documentation
+  - title: "KEP-3973, Consider Terminating Pods in Deployments"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-apps/3973-consider-terminating-pods-deployment
+    type: documentation
+---
+
+Creating a three-replica Deployment with one `kubectl apply` produced 27 or 28 writes to API objects and 16 Event objects on a v1.38.0 cluster. Five components made those writes. None of them called another; each watched for objects to change and wrote other objects in response.
+
+Kubernetes is organized around such objects. They form a declarative API for the state of the cluster, stored in etcd by the API server. Each object has a desired state (`spec`), written by users, and an observed state (`status`), written by the system. Every component other than the API server is a client of it that watches some object types and writes others.
+
+A user does not tell Kubernetes to start three containers. The user stores a record saying that three replicas should exist, and a chain of programs, each implementing one small rule, reacts as records change. One creates a lower-level record, the next creates three more, another picks a machine for each, and an agent on that machine starts the processes and reports back.
+
+A **controller** is a link of this kind: a loop that reads the current state of the objects it is responsible for, compares it with their desired state, and issues the writes that reduce the difference. It repeats this without memory of how the difference arose.
+
+The design descends from Borg and Omega at Google ([Burns et al. 2016](https://queue.acm.org/detail.cfm?id=2898444)). Omega replaced Borg's monolithic master with a shared store of cluster state that independent components read and write. Kubernetes put that store behind an API server that validates every access.
+
+## One store, many loops
+
+The control plane is a set of processes around one database. According to the [design principles](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md), only the API server communicates with etcd, and other components "write through to the apiserver, and they should watch for updates made by other clients." That makes the API server the only place where requests are authenticated, authorized, validated, defaulted and versioned. If it fails, all writes stop.
+
+| Component | Runs | Watches | Writes |
+| --- | --- | --- | --- |
+| kube-apiserver | control plane, replicated | etcd (its own watch cache) | etcd |
+| etcd | control plane, a Raft group (typically 3 or 5 members) | nothing | its key space |
+| kube-controller-manager | control plane, one leader | almost every built-in type | Deployments' status, ReplicaSets, Pods, EndpointSlices, Nodes' taints and the rest of its 52 controllers |
+| kube-scheduler | control plane, one leader | unscheduled Pods, Nodes, volumes | the `pods/binding` subresource |
+| kubelet | every node | Pods bound to its node | Pod status, its Node and its Lease |
+| kube-proxy (optional) | every node | Services, EndpointSlices | nothing in the API; packet-filter rules on the node |
+
+Every interaction between two components passes through the API server. A component can restart, be replaced or run a different version without any change to the others, and a third party can add a loop without changing an existing one. The cost is latency and load. Each hop is a write, a commit in etcd and a watch notification, and the API server and etcd carry every component's traffic.
+
+[[systems/kubernetes/api-server-and-etcd|Part 2]] follows a request through the API server and into etcd. etcd replicates its data with [[systems/distributed-systems/consensus-and-commit/raft|Raft]]. The controller manager and the scheduler each run one active replica by holding a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]].
+
+## Objects: metadata, spec and status
+
+Every persistent object has `apiVersion`, `kind` and `metadata` (name, namespace, `uid`, labels, annotations, owner references, finalizers). Most also have a `spec` and a `status`, and the [API conventions](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md) assign them to different writers. The spec is the desired state and is available as soon as the write commits. The status is "the current state of the object, supplied and updated by the Kubernetes system and its components."
+
+**Subresources** enforce the split. An update to `/apis/apps/v1/namespaces/n/deployments/web` ignores changes to `status`, and an update to `.../web/status` ignores changes to `spec`. A user's `kubectl apply` and a controller's status write cannot overwrite each other's halves.
+
+A status write can still change more than `status`. The Deployment status strategy resets only `spec` and labels ([`strategy.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/apps/deployment/strategy.go)). The Deployment controller writes its `deployment.kubernetes.io/revision` annotation through `/status`, as the writes recorded in [[#One Deployment, end to end]] show.
+
+Counters in the metadata and status are each set by a different writer.
+
+| Field | Set by | Changes when | Used for |
+| --- | --- | --- | --- |
+| `metadata.resourceVersion` | API server (the etcd revision of the last write) | every write | optimistic concurrency and resuming a watch |
+| `metadata.generation` | API server | the spec changes (for Deployments also annotations; for Pods also graceful deletion) | identifying a version of the desired state |
+| `status.observedGeneration` | the object's controller | the controller has acted on a generation | telling clients whether the status is current |
+
+A client that updates the spec can wait for `status.observedGeneration` to equal the new `metadata.generation`. Once they are equal, the controller has seen the change. Before that, the status describes an older spec.
+
+Pods gained `generation` and `status.observedGeneration` only recently (KEP-5067: alpha in v1.33, stable in v1.35). In v1.38 the API server sets `generation: 1` on create and increments it on any spec change ([`pod/strategy.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/strategy.go)). In the recorded runs, a pod's graceful deletion also moved it from 1 to 2 before the kubelet acknowledged it.
+
+The resourceVersion comes from etcd's single revision counter, so it orders all writes to all objects stored in one etcd cluster. [[systems/kubernetes/api-server-and-etcd|Part 2]] explains its mechanics and why clients must treat it as opaque.
+
+> [!note]- Deep dive: groups, versions and custom resources
+> Objects are organized into **API groups**: the core group `""` with Pods and Services, `apps` with Deployments and ReplicaSets, `batch`, `networking.k8s.io`. The test cluster serves 21 groups besides the core group. Each group is served in one or more **versions** (`v1`, `v1beta1`). A kind in a group is identified by its group, version and kind (`apps/v1, Kind=Deployment`), while the URL path names the resource (`/apis/apps/v1/.../deployments`).
+>
+> The API server converts between versions through an internal representation and stores each resource in etcd in one storage version. A client may read a Deployment as `apps/v1` regardless of the version it was written in. Versions express API stability rather than software releases, and a `v1` field cannot be removed without a new version.
+>
+> A **CustomResourceDefinition** (`apiextensions.k8s.io/v1`, stable since v1.16) adds a new resource to the same API server at run time. The `apiextensions-apiserver` runs inside `kube-apiserver` and gives the new resource the same machinery as built-in types: storage in etcd under its own prefix, watch, the `/status` and `/scale` subresources, OpenAPI validation, admission, RBAC and server-side apply.
+>
+> An operator is a controller that watches a custom resource and writes built-in ones. The Deployment controller does the same with Deployments and ReplicaSets. The built-in controllers have no privileged access, only compiled-in types and the permissions bound to their service accounts.
+>
+> API aggregation is the other extension mechanism. The API server proxies a group to a separate server, for resources that should not live in etcd; metrics-server serves `metrics.k8s.io` this way.
+
+## Level-triggered reconciliation
+
+An **edge-triggered** system acts on events. When a replica count changes from 2 to 5, it starts three processes. A **level-triggered** system acts on state. Whenever it runs, it compares the current count with the desired count and closes the difference.
+
+Kubernetes requires level triggering, and the API conventions give the example that if a value "is changed from 2 to 5 in one PUT and then back down to 3 in another PUT the system is not required to 'touch base' at 5." The [principles](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) require that the system "operate correctly given the desired state and the current/observed state, regardless of how many intermediate state updates may have been missed. Edge-triggered behavior must be just an optimization."
+
+Controllers lose events. A controller restarts, loses its watch connection, or falls behind and has its watch closed by the server when etcd has compacted the history it needs. A level-triggered controller recovers by listing current state, where an edge-triggered one would have to replay a history that no longer exists.
+
+Events that do arrive may be coalesced. Watches on different resources are delivered independently and without ordering between them ([Writing Controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md)). A controller's work queue also collapses repeated notifications for one object into one pending key, so the controller sees only that something about the object changed and then reads its present state.
+
+Other actors write to the same objects as well. A user deletes a pod by hand, a node fails, another controller scales a ReplicaSet. A loop that compares desired and actual state handles all of these the same way, because the comparison does not depend on which writer caused the difference.
+
+Watches still deliver events, but a controller uses them only to decide when to reconcile. [[systems/kubernetes/controllers|Part 3]] describes the machinery behind this. Informers keep a local cache of every watched object, so a reconcile reads memory, and a periodic resync re-queues every object.
+
+A cache can be stale when the controller writes. Writes carry the resourceVersion the controller read, and the API server rejects an update whose resourceVersion is no longer current with `409 Conflict`. The controller then drops the attempt and reconciles again from fresher state. In the audited runs described under [How this was measured](#how-this-was-measured), the Deployment controller received three 409 responses to its status writes during one create and rollout. Each was followed by a successful write within 5 ms.
+
+## One Deployment, end to end
+
+A Deployment manages ReplicaSets, and a ReplicaSet manages Pods. On a one-node v1.38.0 cluster, a recorder captured every write to the three object types, ordered by resourceVersion (etcd's commit order). Each write was attributed to its writer from the objects' `managedFields` and cross-checked against an audit log, as the deep dive after the table explains. The figure replays one of three runs. Each dot is one committed write, in the lane of the component that made it.
+
+<RolloutReplay preset="create" />
+
+The sequence for the create was the same in all three runs:
+
+1. `kubectl` creates the Deployment. The API server defaults it (25% surge and unavailability, 10 retained revisions, a 600 s progress deadline) and sets `generation: 1`.
+2. The Deployment controller sees a Deployment with no matching ReplicaSet and creates `web-<hash>` with `spec.replicas: 3`, then records revision 1 and a `Progressing` condition in the Deployment's status. The ReplicaSet was committed 3 to 11 ms after the Deployment.
+3. The ReplicaSet controller sees a ReplicaSet with three missing pods and creates them in batches of 1, 2, 4 and so on (`slowStartBatch`, [`replica_set.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/replicaset/replica_set.go)). A ReplicaSet whose pods are all rejected thus fails after one request rather than many. The controller records each pending creation as an expectation and creates no more until its informer has seen them.
+4. The scheduler binds each pod by creating a `Binding`, a subresource that sets `spec.nodeName` and the `PodScheduled` condition. Binding took 3 to 16 ms after pod creation across the nine pods of the three creates.
+5. The kubelet on that node sees a pod bound to it and writes status three times per pod (`ContainerCreating`; sandbox ready with a pod IP; `Running` and `Ready`). The ReplicaSet and Deployment controllers fold each pod's readiness into their own status.
+
+| Writer | Writes during create (3 runs) | Writes during rolling update (3 runs) |
+| --- | --- | --- |
+| kubectl | 1 | 1 |
+| Deployment controller | 6 to 7 | 18 to 20 |
+| ReplicaSet controller | 8 | 24 |
+| scheduler | 3 | 3 |
+| kubelet | 9 | 21 |
+| total object writes | 27 to 28 | 67 to 69 |
+| Event objects | 16 | 27 |
+
+The 16 Event objects are writes to etcd as well. From the Deployment's creation to its status reporting three available replicas took 1,153, 692 and 706 ms in the three runs; the first run was the first pod start of the session for this image. Per pod, the kubelet's first status write followed binding by 15 to 109 ms. The sandbox became ready 356 to 818 ms after that, and `Ready` followed in another 8 to 209 ms.
+
+> [!note]- Deep dive: attributing writes without an audit log
+> `managedFields` names a field manager. The API server takes it from the request's `fieldManager` parameter or, when that is empty, from the User-Agent up to the first `/` ([`managerOrUserAgent`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go)). Every controller in kube-controller-manager therefore appears as `kube-controller-manager`, and the Deployment and ReplicaSet controllers have to be told apart by which object and subresource they wrote.
+>
+> The scheduler leaves no trace at all. The `pods/binding` handler updates the pod with a direct `GuaranteedUpdate` on storage that bypasses the field manager ([`setPodNodeAndMetadata`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go)), so a bound pod's managedFields list only its creator and the kubelet. Final deletion is also invisible: the kubelet's `DELETE` with grace period 0 produces a `MODIFIED` event that sets `deletionGracePeriodSeconds: 0` and then a `DELETED` event.
+>
+> The attribution rules were checked on a private control plane with an audit policy at `RequestResponse` level, where each audit record carries the authenticated user and the resourceVersion of the object it wrote. The rules are: binding when `spec.nodeName` appears; otherwise the manager whose field set covers the changed fields; the controller split by kind and subresource. A Node object with no kubelet stood in for the node, and a script played the kubelet's API calls as the admin user.
+>
+> Of 74 watch events, 71 joined an audit record and all 71 matched the attributed writer; the other three were the first halves of grace-0 deletions. The users were `system:serviceaccount:kube-system:deployment-controller` and `...:replicaset-controller` (the controller manager runs with `--use-service-account-credentials`, one identity per controller) and `system:kube-scheduler`.
+
+## What a rolling update does
+
+Changing the pod template (an environment variable in the recorded runs) changes the hash of the template. The Deployment controller computes the hash as FNV-32a over the serialized template plus a collision counter, encoded with a 27-character alphabet ([`ComputeHash`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go)). The hash becomes the `pod-template-hash` label on the new ReplicaSet and on its pods, and it is added to the ReplicaSet's selector. Two ReplicaSets of one Deployment therefore never select each other's pods. A spec change also increments the Deployment's `generation`, and the ReplicaSet for the new template receives the next revision number.
+
+The rolling update then alternates between the two ReplicaSets. `maxSurge` limits the total pods to `replicas + maxSurge`, and `maxUnavailable` requires at least `replicas − maxUnavailable` available pods. Percentages are converted with the surge rounded up and the unavailability rounded down ([`ResolveFenceposts`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go)). The defaults of 25% on 3 replicas give a surge of 1 and an unavailability of 0. If both round to zero, the controller sets unavailability to 1 so that the rollout can proceed.
+
+<RolloutReplay preset="rollout" />
+
+With a surge of 1 and no unavailability, the recorded sequence had the same shape in all three runs. The new ReplicaSet went to 1. When its pod was Ready, the old ReplicaSet went from 3 to 2 and the new one from 1 to 2. Then the old went from 2 to 1 and the new from 2 to 3, and finally the old went from 1 to 0.
+
+Each scale-down of the old ReplicaSet followed a new pod becoming Ready. At every recorded write of all three runs, at least three pods were Ready and not terminating; the figure's tests assert this invariant. The Deployment's status reported three updated and available replicas 1,673, 1,678 and 1,764 ms after `kubectl` patched it, and each new pod took 482 to 549 ms from creation to `Ready`.
+
+In two of the six recorded phases, the Deployment controller's first status write that counted the new pods came within 3.1 ms of the ReplicaSet's status reporting them, as most of its reactions did. In the other four it came 69 to 81 ms after. The audited runs show 409 Conflicts on Deployment status writes near the same point, but the recordings do not establish the cause.
+
+The rollout continued for another 2.3 to 2.5 s after that. The ReplicaSet controller deletes an old pod gracefully, which sets `deletionTimestamp` and increments the pod's generation. The kubelet sends SIGTERM, waits the grace period (1 s in these runs, 30 s by default), sends SIGKILL, and only then deletes the object with grace period 0. The test container ignores SIGTERM as PID 1, so every old pod ended in phase `Failed` with exit code 137 before its final deletion.
+
+Since v1.35 (KEP-3973, beta) the Deployment and ReplicaSet status count these pods in `status.terminatingReplicas`, and that accounts for the controller status writes after convergence. Because the rollout does not wait for terminating pods, the cluster can hold more than `replicas + maxSurge` pods' worth of running processes while it runs. A field that would make the controller wait was split into a separate proposal (KEP-5882) and is not in v1.38.
+
+The old ReplicaSet stays at zero replicas as revision history (`revisionHistoryLimit`, default 10). `kubectl rollout undo` copies its template back into the Deployment, which yields the same hash and reuses it.
+
+## Where the time goes when starting pods
+
+A Deployment of 30 pods was created three times on the test node, a single virtual machine with 4 vCPUs. Three clocks on that machine were joined: the receipt time of each watch event, the kubelet's log, and containerd's log of its CRI calls. Percentiles are over all 90 pods, and the last column is the range of the three runs' medians.
+
+| Stage | p10 | median | p90 | per-run medians |
+| --- | --- | --- | --- | --- |
+| created → bound (scheduler) | 7 ms | 18 ms | 27 ms | 13 to 20 ms |
+| bound → kubelet `SyncLoop ADD` | 0 ms | 7 ms | 46 ms | 1 to 16 ms |
+| `SyncLoop ADD` → token volume mounted | 233 ms | 288 ms | 365 ms | 272 to 315 ms |
+| volume mounted → `RunPodSandbox` called | 21 ms | 85 ms | 299 ms | 46 to 162 ms |
+| `RunPodSandbox` (shim, pause container, CNI) | 649 ms | 1,108 ms | 1,621 ms | 969 to 1,511 ms |
+| `CreateContainer` + `StartContainer` | 271 ms | 470 ms | 670 ms | 345 to 559 ms |
+| container started → `Ready` in the API | 119 ms | 435 ms | 877 ms | 425 to 480 ms |
+| pod end to end | 1,813 ms | 2,629 ms | 3,136 ms | 2,367 to 2,800 ms |
+
+In the control plane, the ReplicaSet controller created all 30 pods within 198 to 300 ms, and the scheduler bound each within a median of 18 ms. The whole Deployment was Ready 3.52, 3.17 and 3.09 s after its first pod was created. Most of each pod's start was spent on the node, in stages that grow with the number of pods started together. With three pods, in the earlier recordings, a pod took 482 to 1,030 ms from creation to `Ready`.
+
+The bound-to-kubelet stage has a negative tenth percentile because the kubelet's watch sometimes delivered the binding before the recorder's watch did.
+
+Both volume stages include kubelet polling intervals, since the volume manager's populator and reconciler loops each sleep 100 ms. Every pod mounts a projected service-account token, which requires a `TokenRequest` to the API server. The pod worker then polls for the mount every 300 ms (`podAttachAndMountRetryInterval` in [`volume_manager.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go)), which bounds the next stage's 90th percentile at 299 ms.
+
+In `RunPodSandbox`, the longest stage, containerd starts a shim process for each pod, runs the pause container with runc and calls the CNI bridge plugin. Thirty of these ran concurrently on four CPUs. [[systems/kubernetes/kubelet-and-runtimes|Part 5]] describes the sandbox, the shim and PLEG.
+
+After `StartContainer` returned, the kubelet's PLEG reported the start within a median of 24 ms, and the `Ready` status reached the API a median of 391 ms after that. The kubelet's API client defaults to 50 requests per second with a burst of 100 ([kubelet config defaults](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/apis/config/v1beta1/defaults.go)), and starting 30 pods issues several status writes, three Events and a token request per pod. Whether that client-side rate limit accounts for the 391 ms was not tested.
+
+## What is outside the core loop
+
+The recorded cascade used no DNS, Service or storage, and the test cluster has no DNS server and no kube-proxy. Much of what a cluster needs comes from plug-ins that follow the same pattern or sit behind a narrow interface.
+
+- **CRI** (Container Runtime Interface) is the gRPC API between the kubelet and a runtime such as containerd or CRI-O. The kubelet never starts a process itself. [[systems/kubernetes/kubelet-and-runtimes|Part 5]] follows `RunPodSandbox` and `CreateContainer` down to runc and the pause container. A `RuntimeClass` can route a pod to a different runtime handler, including ones that run each pod in a virtual machine ([[systems/kubernetes/vms-and-sandboxes|part 8]]; the virtualization mechanisms are covered in [[systems/operating-systems/virtualization/overview|the virtualization series]]).
+- **CNI** (Container Network Interface) plug-ins are executables that the runtime calls during `RunPodSandbox` to give the pod's network namespace an interface and an address. Kubernetes requires only that every pod can reach every other pod without NAT. [[systems/kubernetes/networking|Part 7]] describes CNI, Services and kube-proxy.
+- **CSI** (Container Storage Interface) drivers are split into a controller deployment that watches PersistentVolumeClaims and VolumeAttachments and a per-node plugin that the kubelet calls to mount volumes.
+- **DNS** is an ordinary Deployment (CoreDNS) that watches Services and EndpointSlices; the kubelet only writes its address into each pod's `resolv.conf`.
+
+Placement and resource enforcement are part of the core loop. [[systems/kubernetes/scheduler|Part 4]] describes the scheduler, and [[systems/kubernetes/resources-and-cgroups|part 6]] the cgroup settings the kubelet derives from requests and limits.
+
+> [!note]- How this was measured
+> Machine: one virtual machine (Firecracker) with 4 vCPUs of an Intel Xeon at 2.3 GHz and 15 GB of memory, Linux 6.18.44, running a one-node Kubernetes v1.38.0 cluster from the release binaries: etcd 3.7.3, kube-apiserver, kube-controller-manager (with `--use-service-account-credentials`) and kube-scheduler on the same machine as the kubelet, containerd 2.4.2 with runc 1.5.3, and the CNI bridge plugin v1.10.0. No kube-proxy and no DNS. The host uses a cgroup v1 hybrid hierarchy with the `cgroupfs` driver. The images were preloaded (`imagePullPolicy: Never`), so no stage includes an image pull. Other users' processes shared the machine; every measurement ran under an exclusive lock that excluded their benchmarks but not their idle processes.
+>
+> Write sequence: `run_cascade.py` opens watches on Deployments, ReplicaSets, Pods and Events in an empty namespace (`kwatch.py`, Python standard library only, starting each watch at a fresh list's resourceVersion), runs `kubectl apply` of a 3-replica Deployment (`/bin/tools sleep 3600`, `terminationGracePeriodSeconds: 1`, requests 10m CPU and 16Mi), waits until the status reports three updated and available replicas, waits 3 s, applies the same Deployment with an environment variable changed, waits for completion and 4 s more, and deletes it. Three runs. `analyze_cascade.py` orders the events by resourceVersion and attributes each with `attribute.py`; receipt times are relative to the first write of each phase and include the recorder's watch latency. Across the three runs, 2 to 4 consecutive pairs of writes arrived in an order different from their resourceVersions, which is expected from independent watch connections. Derived data: `cascade-1.json` to `cascade-3.json`; the figure replays run 3.
+>
+> Attribution check: `fake_node.py` on a private control plane (the same binaries, an audit policy at `RequestResponse` level for Pods, Deployments, ReplicaSets and Events), a Node object with no kubelet, and a loop that marks bound pods Ready and completes their deletion as the admin user. `check_audit.py` joins watch events to audit records by resourceVersion (and bindings by pod name): 71 of 74 events matched, with 0 mismatches. The trimmed audit log, with three 409 responses to the Deployment controller's status writes, is `audit-cp9.jsonl`.
+>
+> Startup latency: `run_startup.py` creates a 30-replica Deployment, waits until all pods are Ready, and copies the kubelet log lines for the namespace (kubelet at `--v 2`) and containerd's lines for the run's sandboxes and containers; three runs, with the namespace emptied between them. `analyze_startup.py` joins them per pod by name, UID, sandbox ID and container ID. All timestamps come from the same clock. Derived data: `startup.json`. Repeating the startup runs with a higher `kubeAPIQPS` would show whether client-side rate limiting accounts for the 391 ms between `StartContainer` and `Ready`; that run was not made.
+>
+> ```sh
+> cd overview-experiments
+> flock /tmp/k8s-bench.lock python3 run_cascade.py raw 3
+> for i in 1 2 3; do python3 analyze_cascade.py raw/cascade-$i.jsonl cascade-$i.json; done
+> flock /tmp/k8s-bench.lock python3 run_startup.py raw 3 30
+> python3 analyze_startup.py raw startup.json
+> APISERVER_EXTRA="--audit-policy-file=$PWD/audit-policy.yaml --audit-log-path=$PWD/audit.log" start-cp.sh 9 full
+> python3 fake_node.py 6452 audit && python3 check_audit.py audit/cp9-watch.jsonl audit.log
+> python3 figure_data.py cascade-3.json ../../../../quartz-site/plugins/mdx/src/components/rollout-replay/data.ts
+> ```
+>
+> Files: [kwatch.py](/systems/kubernetes/overview-experiments/kwatch.py), [run_cascade.py](/systems/kubernetes/overview-experiments/run_cascade.py), [attribute.py](/systems/kubernetes/overview-experiments/attribute.py), [analyze_cascade.py](/systems/kubernetes/overview-experiments/analyze_cascade.py), [run_startup.py](/systems/kubernetes/overview-experiments/run_startup.py), [analyze_startup.py](/systems/kubernetes/overview-experiments/analyze_startup.py), [fake_node.py](/systems/kubernetes/overview-experiments/fake_node.py), [check_audit.py](/systems/kubernetes/overview-experiments/check_audit.py), [trim_audit.py](/systems/kubernetes/overview-experiments/trim_audit.py), [figure_data.py](/systems/kubernetes/overview-experiments/figure_data.py), [cascade-1.json](/systems/kubernetes/overview-experiments/cascade-1.json), [cascade-2.json](/systems/kubernetes/overview-experiments/cascade-2.json), [cascade-3.json](/systems/kubernetes/overview-experiments/cascade-3.json), [startup.json](/systems/kubernetes/overview-experiments/startup.json), [audit-cp9.jsonl](/systems/kubernetes/overview-experiments/audit-cp9.jsonl), [audit-check.txt](/systems/kubernetes/overview-experiments/audit-check.txt).
+

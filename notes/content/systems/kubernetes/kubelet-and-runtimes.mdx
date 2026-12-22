@@ -1,0 +1,228 @@
+---
+title: "Kubernetes Internals, Part 5: The Kubelet, CRI and Container Runtimes"
+category: Systems
+tags:
+  - kubernetes
+  - kubelet
+  - containers
+  - containerd
+  - runc
+  - linux
+date: 2026-12-19
+updated: 2026-12-22
+status: evergreen
+description: "How the kubelet turns the pods bound to its node into running containers through the CRI, containerd and runc, from the sync loop, pod workers and the polling PLEG to shims, the pause container and graceful termination, with each phase of a pod's start and exit measured on a Kubernetes v1.38 node."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Kubernetes source, pkg/kubelet/kubelet.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/pod_workers.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pod_workers.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/pleg/generic.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pleg/generic.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/pleg/evented.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pleg/evented.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/kuberuntime/kuberuntime_container.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container.go
+    type: source
+  - title: "Kubernetes source, pkg/kubelet/volumemanager/volume_manager.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go
+    type: source
+  - title: "Kubernetes source, CRI API, staging/src/k8s.io/cri-api/pkg/apis/runtime/v1/api.proto (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cri-api/pkg/apis/runtime/v1/api.proto
+    type: source
+  - title: "Kubernetes source, build/pause/linux/pause.c (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/build/pause/linux/pause.c
+    type: source
+  - title: "KEP-3386, Kubelet Evented PLEG for Better Performance"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/3386-kubelet-evented-pleg
+    type: documentation
+  - title: "KEP-4960, Container Stop Signals"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/4960-container-stop-signals
+    type: documentation
+  - title: "Kubernetes v1.38 release announcement"
+    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+    type: article
+  - title: "containerd documentation, Runtime v2 (shim API)"
+    url: https://github.com/containerd/containerd/blob/v2.4.2/docs/runtime-v2.md
+    type: documentation
+  - title: "containerd source, internal/cri/server/sandbox_run.go (v2.4.2)"
+    url: https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/server/sandbox_run.go
+    type: source
+  - title: "Open Container Initiative, Runtime Specification"
+    url: https://github.com/opencontainers/runtime-spec/blob/main/runtime.md
+    type: documentation
+  - title: "runc source, libcontainer/standard_init_linux.go (v1.5.3)"
+    url: https://github.com/opencontainers/runc/blob/v1.5.3/libcontainer/standard_init_linux.go
+    type: source
+  - title: "CRI-O documentation, crio.conf(5)"
+    url: https://github.com/cri-o/cri-o/blob/main/docs/crio.conf.5.md
+    type: documentation
+  - title: "pid_namespaces(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
+    type: documentation
+  - title: "Kubernetes documentation, Pod Lifecycle"
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    type: documentation
+---
+
+The **kubelet**, one of the control loops of [[systems/kubernetes/overview|part 1]], is the agent on each Kubernetes node that makes the containers running on the node match the pods bound to it. It reads the pods whose `spec.nodeName` names its node, compares each pod's spec with what the container runtime reports, and issues calls through the **Container Runtime Interface (CRI)** to close the gap. It writes each pod's observed state back to the API server as `status`.
+
+The CRI is a gRPC API served by a container runtime such as containerd or CRI-O. containerd turns the calls into snapshots, tasks and shim processes, and it hands the creation of each container's processes to an **OCI runtime** such as runc. runc builds one container from a directory and a JSON file according to the Open Container Initiative's runtime specification. It sets up namespaces, cgroups, mounts and privileges (the kernel mechanisms of [[systems/security/namespaces-and-containers|namespaces and containers]]), executes the container's entry point and exits.
+
+The kubelet learns that a process died on its own only by asking the runtime, and how often it asks sets much of the latency a user sees in pod status. Polling shapes a pod's start as well. With the image already present, the median from the create request to a client seeing the container running was 485 ms, of which the runtime's own work took 165 ms and the kubelet's wait on a volume poll that runs every 300 ms took 306 ms ([[#Anatomy of a pod start]]).
+
+## Pod sources and the sync loop
+
+The kubelet merges pods from three **sources**:
+
+- a watch on the API server restricted by the field selector `spec.nodeName=<node>` ([`config/apiserver.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/config/apiserver.go));
+- a directory of manifest files for **static pods**, watched with inotify and rescanned every `fileCheckFrequency` (20 s by default);
+- an optional HTTP URL.
+
+Static pods let a node run the control plane before an API server exists. The kubelet publishes a read-only **mirror pod** for each.
+
+The merged updates feed `syncLoopIteration` in [`kubelet.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go). It is a `select` over the configuration channel, the PLEG channel, a 1 s ticker that resyncs pods whose workers asked for it, a 2 s housekeeping ticker that cleans up orphaned pods and volumes, and the result channels of the liveness, readiness and startup probe managers.
+
+The loop hands each pod to a **pod worker**, one goroutine per pod UID ([`pod_workers.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pod_workers.go)). A worker keeps only the most recent pending update, so a burst of changes to one pod collapses into one sync, and a slow pod does not block the others.
+
+Each worker runs a three-state machine. While the pod should run, the worker calls `SyncPod`. That function creates the pod's cgroup, waits for its volumes, fetches pull secrets and calls the runtime manager's own `SyncPod`, which computes the difference between spec and runtime state. It acts on the difference in a fixed order: kill a sandbox that must be replaced, kill containers that should not run, create the sandbox, then start ephemeral, init and regular containers.
+
+When the pod is deleted, evicted or reaches a terminal phase, the worker moves to `SyncTerminatingPod`, which stops every container within the grace period. It then moves to `SyncTerminatedPod`, which tears down volumes and the pod cgroup. Every sync ends by generating a new `PodStatus`. The **status manager** sends it to the API server as a patch, immediately when it changed and in a full resync every 10 s.
+
+## The PLEG: polling the runtime
+
+A container that exits by itself, is OOM-killed or crashes changes state without any call from the kubelet. For most of the CRI's history it had no way to report such a change, and the **pod lifecycle event generator (PLEG)** closes the loop by polling.
+
+The generic PLEG ([`pleg/generic.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pleg/generic.go)) lists every sandbox and container from the runtime once per second. It compares each container's state with the previous list and emits a `ContainerStarted`, `ContainerDied`, `ContainerRemoved` or `ContainerChanged` event for each change. It also stores each changed pod's full status in the kubelet's pod cache, stamped with the relist's time, and the woken pod worker reads the cache instead of querying the runtime. When no relist has completed for 3 minutes, the kubelet reports itself unhealthy and the node `NotReady`, the "PLEG is not healthy" condition.
+
+With polling, detection latency depends on where an exit falls in the relist period. When 120 pods each ran a single container that slept for a random 1.5 to 2.5 s and exited, the kubelet logged `ContainerDied` a median 521 ms after containerd recorded the exit (p10 145 ms, p90 878 ms, maximum 1034 ms). The Kolmogorov-Smirnov distance between those delays and a uniform distribution over [0, 1000 ms] was 0.074, below the 5% critical value of 0.124. The sync and status patch that followed took a further 6.6 ms to reach a watching client. Sorted, the bars in the figure form the straight ramp that a uniform wait produces.
+
+<PodStartTimeline preset="exit" />
+
+Two mechanisms shorten the wait, and in v1.38 only one of them is on by default. **On-demand relist** (`PLEGOnDemandRelist`, beta in v1.36 and stable in v1.37) relists a single pod right after a sync that changed it, so a container the kubelet itself started is reported without waiting for the global relist. The API showed the container running a median 8.7 ms after `StartContainer` returned (p90 14.8 ms).
+
+**Evented PLEG** ([KEP-3386](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/3386-kubelet-evented-pleg)) subscribes to the runtime's `GetContainerEvents` stream. After a redesign, a `CONTAINER_STOPPED_EVENT` only requests an on-demand relist of that pod, and the generic PLEG remains the only writer of the cache. The KEP targeted beta for v1.38, but the v1.38.0 feature-gate table still lists `EventedPLEG` as alpha and off ([`kube_features.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go)). The measured exit delays are those of a default node. With the gate enabled, exit detection should drop from the uniform 0 to 1 s wait to the stream's delivery latency.
+
+The relist period also paces termination. When a pod becomes terminal, the worker's next sync waits for a cache entry newer than its previous sync (`GetNewerThan`), that is, for the next global relist. The source marks this with a TODO noting that it "adds ~1s of latency on all transitions from sync to terminating to terminated".
+
+The pod's phase changed to `Succeeded` a median 1151 ms after the container showed as terminated. Deleting a pod whose container had already exited took 2012 ms (range 2002 to 2035 ms). The range is narrow because the harness issued each delete right after a relist. Two relist waits followed, one to stop the sandbox and one to observe that it had stopped, and each lasted almost exactly one period.
+
+## The CRI
+
+The CRI ([`api.proto`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cri-api/pkg/apis/runtime/v1/api.proto)) is a gRPC API on a Unix socket with two services, `RuntimeService` and `ImageService`. Its unit is the **pod sandbox**, which holds the pod's shared namespaces and network. Containers are created inside the sandbox and start and stop independently.
+
+The kubelet calls `RunPodSandbox`, then `CreateContainer` and `StartContainer` for each container. `StopContainer` carries a timeout after which the runtime kills the container. Exec, attach and port forwarding do not stream through gRPC. `Exec` returns a URL on the runtime's streaming server, and the kubelet proxies the client's connection to it.
+
+Each call's cost in containerd was timed from a Go client that called the CRI directly, without the kubelet (83 and 86 sandboxes with pod and host networking over 3 runs). The kubelet's housekeeping stops any sandbox it did not create as an orphan, so the 11 of 180 trials it interrupted are excluded.
+
+| Call | Pod network (median, p10 to p90) | Host network (median) | What containerd does |
+| --- | --- | --- | --- |
+| `RunPodSandbox` | 119 ms (91 to 187) | 50 ms | creates and pins a network namespace, runs CNI `ADD`, starts the pause container through a new shim |
+| `CreateContainer` | 6.2 ms (4.2 to 10.1) | 4.0 ms | prepares an overlayfs snapshot and writes the container's metadata and OCI spec |
+| `StartContainer` | 52 ms (26 to 69) | 26 ms | asks the pod's shim to create and start a task, which runs `runc create` and `runc start` |
+| `StopContainer` (timeout 0) | 54 ms (37 to 78) | 36 ms | sends `SIGKILL` and waits for the exit |
+| `StopPodSandbox` | 164 ms (135 to 202) | 28 ms | stops the pause container, runs CNI `DEL`, unmounts the network namespace |
+
+The two network modes differ by a new namespace with CNI `ADD` and `DEL` (bridge plugin), which added 70 ms to `RunPodSandbox` and 136 ms to `StopPodSandbox` at the median. [[systems/security/namespaces-and-containers#measured-cost|Creating the network namespace itself]] costs 163 to 208 µs, and [[systems/kubernetes/networking|part 7]] describes what the plugin does with the rest of the time.
+
+Run-to-run spread was larger than for the kubelet-driven pods: the per-run medians of `RunPodSandbox` with pod networking were 113, 97 and 172 ms.
+
+List calls return all results in one message, and the kubelet's client caps a message at 16 MiB. For nodes with very many containers, the streaming variants `StreamContainers` and `StreamPodSandboxes` send one item per message ([KEP-5825](https://www.kubernetes.dev/resources/keps/5825/), `CRIListStreaming`, beta and on by default in v1.38).
+
+The container's stop signal used to come only from the image's `STOPSIGNAL`. With `ContainerStopSignals` ([KEP-4960](https://github.com/kubernetes/enhancements/tree/master/keps/sig-node/4960-container-stop-signals), alpha in v1.33, beta in v1.38) a pod can set `lifecycle.stopSignal`, which reaches the runtime in `ContainerConfig.stop_signal`.
+
+## containerd: images, snapshots and shims
+
+containerd keeps images in a content store of blobs addressed by digest, with metadata in a bolt database. A **snapshotter** turns an image's layers into a root filesystem. The overlayfs snapshotter keeps each unpacked layer as a directory and gives each container an active snapshot. That snapshot is an overlay mount whose lower directories are the image's layers and whose upper directory holds the container's writes. No file is copied, which is why creating a container took 6.2 ms in the CRI table.
+
+Processes are owned by **shims**. containerd starts one shim process per pod sandbox; the runc shim groups containers by the `io.kubernetes.cri.sandbox-id` label, per the [runtime v2 documentation](https://github.com/containerd/containerd/blob/v2.4.2/docs/runtime-v2.md). The shim invokes runc and becomes the parent of the container processes. It holds their standard streams and reports their exit status to containerd over ttrpc. Because the shim is the parent, containerd can restart without killing containers.
+
+`StartContainer` took a median of 26 ms with host networking and 52 ms with pod networking (43 ms in the kubelet-driven pods measured later), where `runc create` and `runc start` alone took about 24 ms. These measurements do not separate the shim's task setup, I/O pipes and RPCs, and they do not explain why the pod-network case is slower.
+
+A `RuntimeClass` handler selects another shim, such as `containerd-shim-runsc-v1` for gVisor, the subject of [[systems/kubernetes/vms-and-sandboxes|part 8]].
+
+## runc and the OCI runtime
+
+An OCI runtime operates on a **bundle**, a root filesystem plus a `config.json` that lists the namespaces, mounts, capabilities, resource limits, seccomp filter and process to run ([runtime specification](https://github.com/opencontainers/runtime-spec/blob/main/runtime.md)). The specification splits a container's birth into `create`, which builds the environment, and `start`, which runs the user's program, so that a caller can act in between.
+
+`runc create` forks `runc init`. Its C prelude (`nsexec`) runs before the Go runtime starts and clones the new namespaces. The parent writes the user namespace ID maps, places the child in its cgroups and waits.
+
+The Go part of the init ([`standard_init_linux.go`](https://github.com/opencontainers/runc/blob/v1.5.3/libcontainer/standard_init_linux.go)) performs the spec's mounts and calls `pivot_root` into the bundle's root filesystem. It sets the hostname, applies the AppArmor profile, makes the read-only and masked paths, sets `no_new_privs`, and drops to the configured capabilities and user. It installs the [[systems/security/seccomp|seccomp]] filter as late as possible, so that the filter need not allow the setup's own system calls.
+
+The init then blocks writing to an exec FIFO. `runc start` opens the FIFO's other end, and the init calls `execve` on the entry point. All of the setup cost therefore lands in `create`:
+
+| Namespaces in `config.json` | `create` median (p10 to p90) | `start` | `kill` to stopped | `delete` |
+| --- | --- | --- | --- | --- |
+| pid, net, ipc, uts, mnt | 19.0 ms (12.4 to 33.1) | 4.6 ms | 8.9 ms | 4.6 ms |
+| + cgroup | 18.5 ms (12.3 to 30.8) | 4.5 ms | 8.8 ms | 4.5 ms |
+| + cgroup, user | 15.2 ms (11.4 to 31.8) | 4.4 ms | 8.4 ms | 4.4 ms |
+
+Adding a user namespace did not make `create` slower. The median fell, but the spread between seeds was larger than the difference: per-seed medians were 14.7 to 23.0 ms without a user namespace and 14.3 to 17.8 ms with it. [[systems/kubernetes/resources-and-cgroups|Part 6]] is about the values runc writes into the cgroup files.
+
+## The sandbox and the pause container
+
+Containers in a pod share network, IPC and UTS namespaces and restart independently, so the shared namespaces need an owner that outlives any one application container. In containerd the sandbox is a **pause container** running [`pause.c`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/build/pause/linux/pause.c). The program installs handlers for `SIGINT` and `SIGTERM` (exit) and `SIGCHLD` (reap any child) and calls `pause()` in a loop. When the pod sets `shareProcessNamespace`, the pause process is PID 1 of the shared PID namespace and reaps orphaned zombies. Otherwise the PID 1 of each container has that job.
+
+The pause process is often described as holding the network namespace open. That describes Docker's design and not containerd's. containerd's CRI plugin creates the network namespace itself, bind-mounts it under `/var/run/netns` and runs CNI on it, and only then starts the pause container inside it ([`sandbox_run.go`](https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/server/sandbox_run.go)). The mount keeps the namespace alive.
+
+On the test node the namespace was an `nsfs` mount at `/run/netns/cni-…` whose inode matched the pause process's network namespace. One shim was the parent of the pause process and of both application processes of a two-container pod (`sandbox_check.sh`).
+
+CRI-O goes further. With `drop_infra_ctr`, true by default, it pins namespaces with a helper and creates no infra container unless the pod needs a pod-wide PID namespace or uses a VM-based runtime ([crio.conf(5)](https://github.com/cri-o/cri-o/blob/main/docs/crio.conf.5.md)).
+
+## Anatomy of a pod start
+
+The same 120 pods, each a single container whose image was already on the node, give the breakdown of the time from the create request to a running container:
+
+<PodStartTimeline preset="start" />
+
+The runtime's work (sandbox with CNI, create, start) took a median of 165 ms. Every pod spent 306 ms (range 304 to 319 ms) inside the kubelet, between the kubelet receiving it and calling `RunPodSandbox`, because `SyncPod` blocks in the volume manager's `WaitForAttachAndMount`, which polls every 300 ms ([`volume_manager.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go)).
+
+The only volume was the projected service-account token that every pod receives by default. The volume manager's populator and reconciler loops run every 100 ms, and they mounted it 180 to 262 ms after the pod arrived (p10 to p90). In all 120 pods the first poll, made immediately, found the volume unmounted, and the second, one poll period later, found it ready.
+
+v1.38 adds, behind the alpha `DynamicNodeLocalEphemeralVolumes` gate, a channel (`volumeSyncCh`) through which a change in the volume manager's actuated state requests a pod sync. Waking the worker when the last volume mounts would have started the sandbox a median 87 ms earlier in these pods, 18% of the measured start latency.
+
+The end-to-end median from the create request to a client seeing the container running was 485 ms (per-run medians 487, 484 and 485 ms). The `PodReadyToStartContainers` condition (stable since v1.37) appeared at 430 ms.
+
+Some steps of a pod start did not occur in these pods. The images were present, so the kubelet only checked the image store. A pull goes through the image manager, which by default serializes pulls node-wide (`serializeImagePulls` is true unless `maxParallelImagePulls` is set).
+
+The token volume also needed no attach. A CSI volume adds an attach (`ControllerPublishVolume`, requested by the attach-detach controller through a `VolumeAttachment` object). The kubelet then calls `NodeStageVolume` (one mount per volume per node) and `NodePublishVolume` (a bind mount into the pod's directory). Each of these completes before the poll can succeed.
+
+## Probes and graceful termination
+
+Each probe of each container has a worker goroutine with its own ticker (`periodSeconds`, default 10 s). Exec probes use `ExecSync`, and HTTP, TCP and gRPC probes go from the kubelet to the pod's IP. A liveness failure makes the next sync restart the container, a readiness result changes only the `Ready` condition, and a startup probe holds off the other two.
+
+Deleting a pod sets its deletion timestamp and grace period (`terminationGracePeriodSeconds`, 30 s by default). The kubelet's `killContainer` runs the `preStop` hook, whose time counts against the grace period. It then calls `StopContainer` with the remainder, never less than 2 s ([`kuberuntime_container.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container.go)). The runtime sends the stop signal, waits that long and sends `SIGKILL`.
+
+The kernel delivers a signal to the init process of a PID namespace only if that process has installed a handler for it. `SIGKILL` and `SIGSTOP` sent from an ancestor namespace are the exception ([pid_namespaces(7)](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)). A container whose entry point installs no `SIGTERM` handler therefore ignores the stop signal and is killed when the grace period ends.
+
+With a 3 s grace period, a running pod whose PID 1 was `sleep` reached the `Failed` phase (`SIGKILL`) a median 3200 ms after the delete request. It was gone from the API after 3591 ms (range 3378 to 4284 ms, 18 pods). With `pause`, which exits on `SIGTERM`, the pod reached `Succeeded` after 207 ms and was gone after 574 ms (range 359 to 1234 ms, 18 pods).
+
+The terminal phase follows the kill closely because `SyncTerminatingPod` reads the stopped state from the runtime directly. The removal then took a further 17 to 955 ms, about one relist period. The terminated state again waits for a fresh relist before the kubelet unmounts the volumes and removes the pod cgroup. Only then does the status manager delete the object with a grace period of zero.
+
+> [!note]- How this was measured
+> Machine: a 4-vCPU Firecracker virtual machine (Intel Xeon, 2.1 GHz), 15 GB, Linux 6.18.44, shared with other experiments that did not run during timing (every timed run held an exclusive lock). Kubernetes v1.38.0 release binaries, one node; containerd 2.4.2 with the overlayfs snapshotter; runc 1.5.3; CNI plugins 1.10.0 (bridge, host-local, loopback); pause image `registry.k8s.io/pause:3.10.1`. Deviations from a production node: the host uses a cgroup v1 hybrid hierarchy with the `cgroupfs` driver (the kubelet runs with `failCgroupV1: false`), no kube-proxy or cluster DNS, and the node and control plane share the 4 vCPUs.
+>
+> Pods (`p5bench pod`): 3 runs of 40 pods, one at a time, each with `spec.nodeName` set (no scheduler), `imagePullPolicy: Never`, `restartPolicy: Never` and a container running `/bin/tools sleep S` with S uniform in [1.5, 2.5] s. The harness timestamps the create request, every watch event for the pod, and the delete request with `time.Now()`; after each pod's container exits it reads `created_at`, `started_at` and `finished_at` from the CRI. `analyze.py` joins these with the kubelet's log (klog, microsecond timestamps: `SyncLoop ADD`, `MountVolume.SetUp succeeded`, PLEG events) and containerd's log (nanosecond timestamps: start and return of `RunPodSandbox`, `CreateContainer`, `StartContainer`); all clocks are the node's.
+>
+> CRI (`p5bench cri`): 3 runs of 30 sandboxes per network mode, each with one container, created, started, stopped and removed through a Go client on containerd's socket with no kubelet involvement. The kubelet's 2 s housekeeping treats such sandboxes as orphaned pods and stops them (`Clean up containers for orphaned pod we had not seen before` in its log); `analyze.py` excludes the 11 trials it hit, and the second run, which one of them aborted, was repeated (its partial output is `data/aborted-cri-run2.jsonl`). Termination (`p5bench grace`): 3 runs of 6 pods per kind, deleted 0.5 to 1 s after the API showed them running. Sandbox structure: `sandbox_check.sh`, output in `data/sandbox-check.txt`. Not tested: `EventedPLEG`, which could not be turned on because the kubelet was shared (the experiment would be the same harness with the gate set), and what else the 300 ms volume poll protects against. runc: `run.py` times `runc create`, `start`, `kill` (until `runc state` reports stopped) and `delete` for a static pause binary, 3 seeds of 40 per namespace set, measured on the same VM before the cluster was built.
+>
+> ```sh
+> cd kubelet-and-runtimes-experiments
+> (cd bench && go build -o p5bench .)
+> ./runall.sh                                    # pods, then CRI, then termination; one lock per run
+> python3 extract_logs.py /var/log/k8s-node/kubelet.log /var/log/k8s-node/containerd.log data/kubelet-p5.txt data/containerd-p5.txt
+> python3 analyze.py data --json pods.json       # every number quoted above
+> M=../../../../quartz-site/plugins/mdx
+> python3 gen_figure_data.py pods.json $M/src/components/pod-start-timeline/data.ts $M/test/pod-start-timeline.fixture.json
+> ./sandbox_check.sh two-containers.yaml > data/sandbox-check.txt
+> (cd runc && sudo python3 run.py runc.jsonl)
+> ```
+>
+> Files: [bench/main.go](/systems/kubernetes/kubelet-and-runtimes-experiments/bench/main.go), [runall.sh](/systems/kubernetes/kubelet-and-runtimes-experiments/runall.sh), [extract_logs.py](/systems/kubernetes/kubelet-and-runtimes-experiments/extract_logs.py), [analyze.py](/systems/kubernetes/kubelet-and-runtimes-experiments/analyze.py), [gen_figure_data.py](/systems/kubernetes/kubelet-and-runtimes-experiments/gen_figure_data.py), [pods.json](/systems/kubernetes/kubelet-and-runtimes-experiments/pods.json), [sandbox_check.sh](/systems/kubernetes/kubelet-and-runtimes-experiments/sandbox_check.sh), raw data in [data/](/systems/kubernetes/kubelet-and-runtimes-experiments/data/README.txt), runc harness and results in [runc/](/systems/kubernetes/kubelet-and-runtimes-experiments/runc/run.py).

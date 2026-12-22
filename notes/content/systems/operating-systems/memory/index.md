@@ -7,14 +7,17 @@ tags:
   - paging
   - tlb
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: "Index of the notes on virtual memory: paging, the TLB, page faults and page replacement, and Windows memory management."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-Virtual memory gives each process a private address space. Page tables, walked by the hardware and cached in the TLB, translate its virtual addresses to physical ones, and the kernel chooses which pages occupy physical memory at any time. The translation mechanism and the replacement policy are separate concerns, and the notes treat them separately.
+Virtual memory gives each process a private address space. Page tables, walked by the hardware and cached in the TLB, translate its virtual addresses to physical ones, and the kernel chooses which pages occupy physical memory at any time. The translation mechanism and the replacement policy are separate concerns.
 
-[[systems/operating-systems/memory/paging|Virtual memory and paging]] introduces page tables, demand paging, replacement and the working set model, and [[systems/operating-systems/memory/tlb|the TLB]] covers the translation cache and the mechanisms page tables support. [[systems/operating-systems/memory/page-faults|Page faults]] is the measured counterpart to both, with fault costs on Linux and replacement policies compared on real program traces. The two Windows notes describe one system in detail. Measurements of TLB reach and page walk cost are in the [[systems/performance/microbenchmarks/tlb|TLB benchmarks]], and [[systems/research/design-principles/locality-principle|the locality principle]] recounts how the working set model arose.
+[[systems/operating-systems/memory/paging|Virtual memory and paging]] introduces page tables, demand paging, replacement and the working set model. [[systems/operating-systems/memory/tlb|The TLB]] describes the translation cache and the mechanisms page tables support. [[systems/operating-systems/memory/page-faults|Page faults]] is the measured counterpart to both, with fault costs on Linux and replacement policies compared on real program traces. Measurements of TLB reach and page walk cost are in the [[systems/performance/microbenchmarks/tlb|TLB benchmarks]], and [[systems/research/design-principles/locality-principle|the locality principle]] recounts how the working set model arose.
 
 ## Translation and policy
 

@@ -13,35 +13,31 @@ tags:
   - packet-switching
   - datagrams
 date: 2025-01-14
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Review notes on Clark's 1988 paper ranking the goals behind the DARPA internet protocols, and the datagram, TCP/IP split, fate sharing and weaknesses that follow from them.
+description: "Notes on Clark's 1988 paper, which ranks the goals behind the DARPA internet protocols and traces the datagram, the TCP/IP split, fate sharing and the known weaknesses back to that ranking."
 sources:
   - title: The Design Philosophy of the DARPA Internet Protocols (SIGCOMM 1988)
     url: http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf
     type: paper
 ---
 
-[The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf) (David D. Clark, SIGCOMM 1988) is a retrospective that states, in priority order, the goals against which the internet protocols were designed, and relates the principal design decisions to them: packet switching, the datagram, the separation of TCP from IP, and fate sharing.
+Among the goals of the DARPA internet protocols, survivability ranked first and accountability last, because the network was built for military use. A network built for commercial operation would have made different tradeoffs from the same catalog of goals.
 
-## Citation
+David D. Clark gives that ranking in [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf) (SIGCOMM 1988), a retrospective that relates packet switching, the datagram, the separation of TCP from IP, and fate sharing to it. In his account the structure of TCP/IP appears arbitrary without the goals, and their order matters as much as the list.
 
-- D. D. Clark, [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf), *Proc. SIGCOMM ’88*, Computer Communication Review 18(4):106–114, August 1988.
-
-## Problem
-
-The structure of TCP/IP appears arbitrary without knowledge of the goals it was designed to meet, and the ordering of those goals matters as much as the list. The network was built for military use, so survivability ranked first and accountability last; a network built for commercial operation would have made different tradeoffs from the same catalog.
-
-## Main idea
+## The fundamental goal
 
 The fundamental goal was "an effective technique for multiplexed utilization of existing interconnected networks."
 
-Multiplexing means many communicating parties share a channel. Circuit switching reserves a fixed share of every link on the path for the duration of a call, which gives predictable performance but holds the capacity while the parties are idle. Packet switching lets packets from many parties share each link as they arrive. Utilization improves, but packets can be lost, delayed or reordered. Clark chose it because the networks being joined, including the ARPANET, were already packet switched, and the target applications, such as remote login, fit the packet model. It also exploits redundant paths: a transport-layer connection survives as long as some path between the hosts exists.
+Multiplexing means many communicating parties share a channel. Circuit switching reserves a fixed share of every link on the path for the duration of a call. Performance is predictable, but the capacity stays reserved while the parties are idle. Packet switching lets packets from many parties share each link as they arrive. Utilization improves, but packets can be lost, delayed or reordered.
 
-Interconnection means joining heterogeneous networks, each with its own protocols and addressing, into one internet, using gateways (now called routers) that forward packets between them.
+Clark chose packet switching because the networks being joined, including the ARPANET, were already packet switched, and the target applications, such as remote login, fit the packet model. Packet switching also exploits redundant paths, since a transport-layer connection survives as long as some path between the hosts exists.
+
+Interconnection means joining heterogeneous networks, each with its own protocols and addressing, into one internet. Gateways (now called routers) forward packets between them.
 
 The secondary goals, in the paper's order of importance:
 
@@ -55,28 +51,36 @@ The secondary goals, in the paper's order of importance:
 
 ## Datagrams
 
-The [[systems/networks/3-network/networking-services|datagram]] is the key building block. It is connectionless: no state is set up ahead of time, and each packet is forwarded independently. Clark ties it to three goals. Gateways hold no per-connection state, so a gateway failure loses nothing a connection needs. A datagram is the least a network can be asked to provide, so almost any network can carry IP. And other services can be built on top of it.
+The [[systems/networks/3-network/networking-services|datagram]], the key building block, is connectionless. No state is set up ahead of time, and each packet is forwarded independently.
 
-The last point is why TCP and IP are separate. They began as one protocol providing a reliable byte stream, but real-time packet voice, where a late packet is worse than a lost one, and the XNET debugger, which had to work while the network was failing, needed something else. The protocol was split so that [[systems/networks/4-transport/TCP|TCP]] provides the reliable stream and IP the datagram, and [[systems/networks/4-transport/UDP|UDP]] was added as the application-level interface to the bare datagram service. TCP runs directly on IP, beside UDP.
+Clark ties it to several goals. Gateways hold no per-connection state, so a gateway failure loses nothing a connection needs. A datagram is the least a network can be asked to provide, so almost any network can carry IP. Other services can be built on top of it.
+
+TCP and IP began as one protocol providing a reliable byte stream, and that last property is what allowed them to be separated. Real-time packet voice, where a late packet is worse than a lost one, needed something else. So did the XNET debugger, which had to work while the network was failing. The protocol was split so that [[systems/networks/4-transport/TCP|TCP]] provides the reliable stream and IP the datagram. [[systems/networks/4-transport/UDP|UDP]] was added as the application-level interface to the bare datagram service, and TCP runs directly on IP beside it.
 
 ## Supporting a variety of networks
 
-IP assumes only that a network can carry a packet of reasonable size, with reasonable but not perfect reliability, and can address hosts. Reliability and ordering are left to the endpoints. Later accounts call IP the thin waist of an hourglass: many link technologies below it, many transports and applications above, one common interface between them. Lower layers can change without any effect visible to applications.
+IP assumes only that a network can carry a packet of reasonable size, with reasonable but not perfect reliability, and can address hosts. Reliability and ordering are left to the endpoints.
 
-The same hiding has costs. Endpoints cannot see link conditions such as a filling queue unless IP itself carries the signal, as Explicit Congestion Notification ([RFC 3168](https://www.rfc-editor.org/rfc/rfc3168)) later added. And since every host and router depends on the IP interface, changing it is slow.
+Later accounts call IP the thin waist of an hourglass. Many link technologies sit below it and many transports and applications above, with one common interface between them. Lower layers can change without any effect visible to applications.
+
+The same hiding means that endpoints cannot see link conditions such as a filling queue unless IP itself carries the signal, as Explicit Congestion Notification ([RFC 3168](https://www.rfc-editor.org/rfc/rfc3168)) later added. Every host and router also depends on the IP interface, so changing it is slow.
 
 ## Fate sharing
 
-Clark defines fate sharing as the principle that "it is acceptable to lose the state information associated with an entity if, at the same time, the entity itself is lost." Connection state such as sequence numbers therefore lives in the hosts. Unlike replicating state inside the network, this tolerates any number of intermediate failures and is easier to engineer. The cost is more trust in the host, whose faulty sequencing code breaks only its own connections. This is the [[systems/research/networking/end-to-end-arguments-in-sys-design|end-to-end argument]] applied to network resilience.
+Clark defines fate sharing as the principle that "it is acceptable to lose the state information associated with an entity if, at the same time, the entity itself is lost." Connection state such as sequence numbers therefore lives in the hosts that depend on it, and a failure can destroy only state belonging to the party that failed. The principle is the [[systems/research/networking/end-to-end-arguments-in-sys-design|end-to-end argument]] applied to network resilience.
 
-> [!tip] Fate sharing
-> Connection state is kept at the endpoint that depends on it, so a failure can destroy only state belonging to the party that failed.
+Compared with replicating that state inside the network, fate sharing tolerates any number of intermediate failures and is easier to engineer. Its cost is more trust in the host, whose faulty sequencing code breaks only its own connections.
 
-## Strengths and weaknesses
+## Weaknesses Clark lists
 
-The strongest evidence for the design is its operation at internet scale. Clark lists the weaknesses himself, each tied to a goal low in the ranking. The architecture has few tools for accounting or for distributed management of routing. Attaching a host costs more than in architectures where the network does more. Header overhead is high for small packets: a TCP/IP header is 40 bytes, so a remote-login keystroke with 1 byte of data travels in a 41-byte packet that is under 3% payload. And the architecture gives no way to specify throughput or delay.
+The strongest evidence for the design is its operation at internet scale. Clark lists the weaknesses himself, each tied to a goal low in the ranking.
 
-The paper ends by proposing the flow, a sequence of packets between endpoints, as a better building block for resource management. Gateways would keep per-flow soft state that hosts refresh periodically, so a gateway crash loses nothing the next refresh does not restore.
+- The architecture has few tools for accounting or for distributed management of routing.
+- Attaching a host costs more than in architectures where the network does more.
+- Header overhead is high for small packets. A TCP/IP header is 40 bytes, so a remote-login keystroke with 1 byte of data travels in a 41-byte packet that is under 3% payload.
+- The architecture gives no way to specify throughput or delay.
+
+The paper ends by proposing the flow, a sequence of packets between endpoints, as a better building block for resource management. Gateways would keep per-flow soft state that hosts refresh periodically. A gateway crash would then lose nothing the next refresh does not restore.
 
 ## Further reading
 
@@ -84,7 +88,7 @@ The paper ends by proposing the flow, a sequence of packets between endpoints, a
 
 ## Sources
 
-- [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf)
+- D. D. Clark, [The Design Philosophy of the DARPA Internet Protocols](http://ccr.sigcomm.org/archive/1995/jan95/ccr-9501-clark.pdf), *Proc. SIGCOMM ’88*, Computer Communication Review 18(4):106–114, August 1988.
 
 ## Related notes
 

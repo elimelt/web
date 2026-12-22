@@ -7,14 +7,19 @@ tags:
   - triton
   - kernels
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the notes on GPU hardware and kernel programming for machine learning: the GPU model, Triton and CUDA, kernel optimization and interconnects."
+description: "Notes on GPU hardware and kernel programming for machine learning, from the GPU execution model and its programming interfaces to kernel optimization and the interconnects between GPUs."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-On a GPU, the forward and backward passes of a neural network run as a sequence of kernels, and a job spread across several GPUs also exchanges tensors through collective operations over the interconnect. A kernel's running time depends largely on how its memory accesses map onto the GPU memory hierarchy, and a collective's on how its traffic maps onto the topology of links between GPUs.
+The forward and backward passes of a neural network reach a GPU as a sequence of kernels. A job spread across several GPUs also exchanges tensors through collective operations over the interconnect. The running time of a kernel depends largely on how its memory accesses map onto the GPU memory hierarchy, and that of a collective on how its traffic maps onto the topology of links between GPUs.
 
-[[ml/gpu-programming/gpu-basics|GPU architecture and programming]] is the prerequisite for the rest. [[ml/gpu-programming/triton|Triton and CUDA]] introduces the two programming models on one small kernel, [[ml/gpu-programming/how-to-write-a-fast-kernel|how to write a fast kernel]] takes one kernel through successive optimizations, and [[ml/gpu-programming/optimizing-gpu-kernels|optimizing GPU kernels]] applies the same optimizations to reduction and matrix multiplication. [[ml/gpu-programming/gpu-interconnects|GPU interconnects]] moves from one GPU to many. Four of the notes follow lectures from a course on LLM serving systems, and the transpose timings come from a course demo whose GPU was not recorded. The hardware view of SIMT execution is in [[hardware/gpu-architecture|GPU architecture]].
+[[ml/gpu-programming/gpu-basics|GPU architecture and programming]] is the prerequisite for the rest. [[ml/gpu-programming/triton|Triton and CUDA]] introduces the two programming models on one small kernel. [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]] takes one kernel through successive optimizations, and [[ml/gpu-programming/optimizing-gpu-kernels|optimizing GPU kernels]] applies the same optimizations to reduction and matrix multiplication. [[ml/gpu-programming/gpu-interconnects|GPU interconnects]] moves from one GPU to many.
+
+All of these except the interconnects page follow lectures from a course on LLM serving systems, and the transpose timings come from a course demo whose GPU was not recorded. [[hardware/gpu-architecture|GPU architecture]] gives the hardware view of SIMT execution.
 
 ## Model and programming
 

@@ -5,15 +5,15 @@ tags:
   - mathematics
   - linear algebra
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the mathematics notes on linear algebra, optimization, matrix calculus and probability.
+description: The notes on linear algebra, optimization, matrix calculus and probability that the machine learning, algorithms and systems notes build on.
 ---
 
-The mathematics section contains notes and reference material on linear algebra, optimization, matrix calculus and probability. The section exists because other sections depend on it: linear algebra and optimization underlie the machine learning notes, and probability underlies the randomized algorithms and the queueing results in the systems notes.
+Linear algebra and optimization underlie the machine learning notes, and probability underlies the randomized algorithms and the queueing results in the systems notes. Matrix calculus and two linear algebra reference sheets complete that background.
 
 ## Sections
 

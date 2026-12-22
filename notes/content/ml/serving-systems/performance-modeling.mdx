@@ -12,12 +12,12 @@ tags:
   - kv-cache
   - machine-learning
 date: 2025-05-10
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The roofline model, measured on a four-core AVX-512 CPU and applied to the H100, and the NanoFlow execution-time model for memory, compute and network that predicts when LLM serving is compute bound.
+description: Roofline bounds measured on a four-core AVX-512 CPU and applied to the H100, and the NanoFlow model of memory, compute and network time that predicts when an LLM serving iteration is compute bound.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -38,15 +38,17 @@ sources:
     type: book
 ---
 
-A performance model estimates how long a kernel, or one iteration of a serving system, must take from the work it performs and the hardware's peak rates for arithmetic, memory traffic and communication. The estimate is a lower bound on time: an implementation can match it but not beat it. For LLM serving, two models do most of the work. The roofline model bounds a single kernel by its operational intensity, and a whole-iteration model compares the time an iteration needs for memory, compute and network to find which resource limits throughput.
+Williams, Waterman and Patterson's [roofline model](https://dl.acm.org/doi/10.1145/1498765.1498785) (CACM 2009) bounds how fast a kernel can run from two numbers per machine, its peak arithmetic rate and its memory bandwidth. [NanoFlow](https://www.usenix.org/conference/osdi25/presentation/zhu-kan) (Zhu et al., OSDI 2025) applies the same reasoning to a whole serving iteration. It compares the time the iteration needs for memory, compute and network, and the largest of the three identifies the resource that limits throughput.
 
-Both models need only a handful of numbers per machine, so they apply before any code exists. The bound can also sit far above what an implementation achieves, as the measurements below on a four-core CPU show.
+Both estimate how long a computation must take from the work it performs and the hardware's peak rates for arithmetic, memory traffic and communication. The estimate is a lower bound on time, which an implementation can match but not improve on. It needs only a handful of numbers per machine and can be made before any code exists.
 
-A compact version of the formulas is in the [[ml/serving-systems/roofline-reference|Roofline reference]]. The material began as notes for CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu; the whole-iteration model is from [NanoFlow](https://www.usenix.org/conference/osdi25/presentation/zhu-kan) (Zhu et al., OSDI 2025).
+On an H100, for example, the bound for one 8192 × 8192 projection of Llama 2 70B is about 40 µs for a single token and 43 µs for 256. Both times are close to the time needed to read the matrix's 134 MB of weights.
+
+The [[ml/serving-systems/roofline-reference|Roofline reference]] collects the formulas in compact form. The lecture material follows CSE 599K "LLM Serving Systems" (University of Washington, Spring 2025), taught by Baris Kasikci with TA Kan Zhu.
 
 ## The roofline model
 
-The [roofline model](https://dl.acm.org/doi/10.1145/1498765.1498785) of Williams, Waterman and Patterson characterizes a kernel by its operational intensity $I$, the FLOPs it performs per byte it moves to or from memory:
+The [roofline model](https://dl.acm.org/doi/10.1145/1498765.1498785) characterizes a kernel by its operational intensity $I$, the FLOPs it performs per byte it moves to or from memory:
 
 $$I = \frac{\text{FLOPs performed}}{\text{bytes moved}}$$
 
@@ -58,32 +60,30 @@ On log-log axes, $P(I)$ is a diagonal line of slope 1 (the bandwidth limit) that
 
 $$I^{*} = \frac{\pi}{\beta}.$$
 
-A kernel with $I$ below $I^{*}$ is memory bound: it speeds up only by moving fewer bytes or moving them faster (tiling, coalescing, prefetching). Above $I^{*}$ it is compute bound and speeds up only through fewer FLOPs or faster arithmetic (wider SIMD, tensor cores, lower precision).
+A kernel with $I$ below $I^{*}$ is memory bound. It speeds up only by moving fewer bytes or moving them faster (tiling, coalescing, prefetching). Above $I^{*}$ it is compute bound, and it speeds up only through fewer FLOPs or faster arithmetic (wider SIMD, tensor cores, lower precision).
 
-Three refinements make the model useful on real hardware.
+Each level of the memory hierarchy has its own bandwidth, and so its own diagonal. The [cache-aware roofline](https://doi.org/10.1109/L-CA.2013.6) of Ilic, Pratas and Sousa draws them on one plot. The original paper adds lower ceilings for code that does not use the widest instructions, such as scalar code on a SIMD machine or code without fused multiply-adds (FMAs).
 
-- Each level of the memory hierarchy has its own bandwidth, and so its own diagonal; the [cache-aware roofline](https://doi.org/10.1109/L-CA.2013.6) of Ilic, Pratas and Sousa draws them on one plot.
-- The original paper adds lower ceilings for code that does not use the widest instructions, such as scalar code on a SIMD machine or code without fused multiply-adds (FMAs).
-- $\pi$ and $\beta$ should be measured, not read from a datasheet. The [Empirical Roofline Toolkit](https://www.osti.gov/biblio/1407288) of Lo et al. does this with a kernel whose intensity is a parameter, the method used below.
+The rates $\pi$ and $\beta$ should be measured rather than read from a datasheet. The [Empirical Roofline Toolkit](https://www.osti.gov/biblio/1407288) of Lo et al. measures them with a kernel whose intensity is a parameter, and the next section uses the same method.
 
 ## A measured roofline
 
-The measurements come from a KVM guest with four cores of an Intel Xeon with AVX-512, 48 KiB of L1 data cache and 2 MiB of L2 per core; sources and method are under [How this was measured](#how-this-was-measured).
+The measurements come from a KVM guest with four cores of an Intel Xeon with AVX-512, 48 KiB of L1 data cache and 2 MiB of L2 per core. Sources and method are under [How this was measured](#how-this-was-measured).
 
-The compute ceiling comes from sixteen independent FMA chains per core. With four threads the median of seven runs was **888 GFLOP/s** in FP32 with 512-bit FMAs, 512 GFLOP/s with 256-bit FMAs and 64.1 GFLOP/s with scalar FMAs. One core reached 237 GFLOP/s, which matches two 512-bit FMA units (64 FLOPs per cycle) at an inferred 3.7 GHz.
+The compute ceiling comes from sixteen independent FMA chains per core. With four threads, the median of seven runs was **888 GFLOP/s** in FP32 with 512-bit FMAs. With 256-bit FMAs it was 512 GFLOP/s, and with scalar FMAs 64.1 GFLOP/s. One core reached 237 GFLOP/s, which matches two 512-bit FMA units (64 FLOPs per cycle) at an inferred 3.7 GHz.
 
-The bandwidth ceilings come from a kernel that loads each float of a buffer, applies $K$ dependent FMAs to it, and stores it back. Each float costs 8 bytes of traffic and $2K$ FLOPs, so the intensity is $K/4$ FLOP/byte, and sweeping $K$ from 1 to 1024 moves the kernel across the ridge. The buffer size selects the level: 32 KiB per core stays in L1, 1 MiB per core in L2, 64 MiB in L3, and 2 GiB in DRAM.
+The bandwidth ceilings come from a kernel that loads each float of a buffer, applies $K$ dependent FMAs to it, and stores it back. Each float costs 8 bytes of traffic and $2K$ FLOPs, so the intensity is $K/4$ FLOP/byte. Sweeping $K$ from 1 to 1024 moves the kernel across the ridge. The buffer size selects the level: 32 KiB per core stays in L1, 1 MiB per core in L2, 64 MiB in L3, and 2 GiB in DRAM.
 
 <RooflineLab preset="levels" />
 
-The highest rate the kernel reached at each level sets that level's diagonal: 526 GB/s in L1, 436 GB/s in L2, 149 GB/s in L3 and **77.8 GB/s** from DRAM. The DRAM ridge is therefore at $888 / 77.8 \approx 11.4$ FLOP/byte. A kernel resident in L2 is compute bound above about 2 FLOP/byte; the same kernel streaming from DRAM needs more than five times that intensity.
+The highest rate the kernel reached at each level sets that level's diagonal. It was 526 GB/s in L1, 436 GB/s in L2, 149 GB/s in L3 and **77.8 GB/s** from DRAM. The DRAM ridge is therefore at $888 / 77.8 \approx 11.4$ FLOP/byte. A kernel resident in L2 is compute bound above about 2 FLOP/byte, while the same kernel streaming from DRAM needs more than five times that intensity.
 
-Near the ridge the measured points fall below the roof. At 16 FLOP/byte from DRAM the kernel ran at 614 GFLOP/s, 69% of the 888 GFLOP/s bound. The model assumes that memory traffic and arithmetic overlap perfectly; near the ridge both are close to saturation, so a stall in either one costs time. Far from the ridge one resource has slack, and the points meet the line.
+At 16 FLOP/byte from DRAM, close to the ridge, the kernel ran at 614 GFLOP/s, 69% of the 888 GFLOP/s bound. The model assumes that memory traffic and arithmetic overlap perfectly. Near the ridge both are close to saturation, and a stall in either one costs time. Far from the ridge one resource has slack, and the points meet the line.
 
 > [!note]- Deep dive: the bandwidth ceiling depends on the access pattern and the core count
-> **Reads and writes.** A pure read stream (a sum over the buffer) reached 50.8 GB/s from DRAM with four cores, against 77.8 GB/s for the read-modify-write kernel above, whose reads alone ran at 38.9 GB/s. The higher total comes from writes added to reads, not from faster reads, so a kernel that mostly reads, such as a matrix multiplication streaming its weights, should be compared against the read ceiling. In L1 the order reverses (1,303 GB/s for the read stream, 526 GB/s for the sweep kernel), because there the limit is the rate at which a core issues stores.
+> **Reads and writes.** A pure read stream (a sum over the buffer) reached 50.8 GB/s from DRAM with four cores. The read-modify-write kernel above reached 77.8 GB/s, and its reads alone ran at 38.9 GB/s. Its higher total comes from writes added to reads, not from faster reads. A kernel that mostly reads, such as a matrix multiplication streaming its weights, should be compared with the read ceiling. In L1 the order reverses (1,303 GB/s for the read stream, 526 GB/s for the sweep kernel), because there the limit is the rate at which a core issues stores.
 >
-> **Cores.** One core read 12.2 GB/s from DRAM and four cores read 50.8 GB/s. A core can have only a bounded number of cache-line misses outstanding, so by [Little's law](https://en.wikipedia.org/wiki/Little%27s_law) its bandwidth is at most that number times 64 bytes divided by the memory latency. A few cores of a large server CPU cannot saturate its memory channels, so the ceiling of a four-core VM is a property of the VM rather than of the socket.
+> **Cores.** One core read 12.2 GB/s from DRAM and four cores read 50.8 GB/s. A core can have only a bounded number of cache-line misses outstanding. By [Little's law](https://en.wikipedia.org/wiki/Little%27s_law) its bandwidth is at most that number times 64 bytes divided by the memory latency. A few cores of a large server CPU cannot saturate its memory channels, so the ceiling of a four-core VM is a property of the VM rather than of the socket.
 
 ## Intensity of the kernels in serving
 
@@ -97,52 +97,49 @@ That is 45 times below the DRAM ridge of the CPU above and more than 1,000 times
 
 ### Matrix multiplication and the batch dimension
 
-For $C = AB$ with $A$ of shape $[M, K]$, $B$ of shape $[K, N]$ and $S$-byte elements, the multiplication performs $2MKN$ FLOPs and, if each operand crosses the memory boundary once, moves $S(MK + KN + MN)$ bytes:
+Take $C = AB$ with $A$ of shape $[M, K]$, $B$ of shape $[K, N]$ and $S$-byte elements. The multiplication performs $2MKN$ FLOPs. If each operand crosses the memory boundary once, it moves $S(MK + KN + MN)$ bytes:
 
 $$I = \frac{2MKN}{S\,(MK + KN + MN)} \approx \frac{2M}{S} \quad \text{when } K, N \gg M.$$
 
-In a serving iteration, $B$ is a weight matrix and $M$ is the number of tokens in the batch. The weights dominate the traffic and are read once per batch, so intensity grows in proportion to the batch: $M/2$ FLOP/byte in FP32 and $M$ in BF16. A decode step for one request ($M = 1$) is a matrix-vector product with the intensity of a dot product.
+In a serving iteration, $B$ is a weight matrix and $M$ is the number of tokens in the batch. The weights dominate the traffic and are read once per batch, so intensity grows in proportion to the batch, to $M/2$ FLOP/byte in FP32 and $M$ in BF16. A decode step for one request ($M = 1$) is a matrix-vector product with the intensity of a dot product.
 
-The measurement below multiplies a 16384 × 16384 FP32 weight matrix (1 GiB, so it streams from DRAM) by $M$ rows, for $M$ from 1 to 1024. It compares OpenBLAS 0.3.34, called through NumPy, with [`skinny.c`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/skinny.c), a kernel written for $M \le 64$ that stores the weights transposed, so each weight byte is read from DRAM once, and keeps a 4 × 4 block of dot products in registers.
+The benchmark multiplies a 16384 × 16384 FP32 weight matrix (1 GiB, so it streams from DRAM) by $M$ rows, for $M$ from 1 to 1024. It compares OpenBLAS 0.3.34, called through NumPy, with [`skinny.c`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/skinny.c), a kernel written for $M \le 64$. `skinny.c` stores the weights transposed, so each weight byte is read from DRAM once, and it keeps a 4 × 4 block of dot products in registers.
 
 <RooflineLab preset="gemm" />
 
-The roof uses the read ceiling, 50.8 GB/s, since almost all the traffic is reads of the weights. The ridge is at $888 / 50.8 \approx 17.5$ FLOP/byte, which this shape crosses at $M \approx 35$.
+The roof uses the read ceiling of 50.8 GB/s, since almost all the traffic is reads of the weights. The ridge is at $888 / 50.8 \approx 17.5$ FLOP/byte, and this shape crosses it at $M \approx 35$.
 
-- At $M = 1$ both reach 82 to 88% of the bound.
-- For $M$ from 2 to 16, OpenBLAS stays at 13 to 16% of the bound, taking 136 to 157 ms per call whatever $M$ is, so some cost independent of $M$ (not identified here) dominates. `skinny.c` reaches 79% of the bound at $M = 2$ and 46% at $M = 16$.
-- With `skinny.c`, 16 rows took 46 ms and one row 24 ms: sixteen tokens cost 1.9 times as much as one, which is the effect batching exploits on any memory-bound machine.
-- `skinny.c` slows at $M = 32$, where its 2 MiB block of inputs no longer fits in L2 beside the weights. OpenBLAS reaches 523 GFLOP/s at $M = 1024$, 59% of the compute ceiling.
+At $M = 1$ both implementations reach 82 to 88% of the bound. For $M$ from 2 to 16, OpenBLAS stays at 13 to 16% of the bound and takes 136 to 157 ms per call whatever $M$ is. Some cost independent of $M$ dominates, and it was not identified. `skinny.c` reaches 79% of the bound at $M = 2$ and 46% at $M = 16$. With it, 16 rows took 46 ms and one row 24 ms. Sixteen tokens cost 1.9 times as much as one, and batching exploits that effect on any memory-bound machine.
 
-How close an implementation comes to the roof depends on whether its code was written for the shape, which is why serving systems ship separate kernels for small-batch decode and large-batch prefill.
+`skinny.c` slows at $M = 32$, where its 2 MiB block of inputs no longer fits in L2 beside the weights. OpenBLAS reaches 523 GFLOP/s at $M = 1024$, 59% of the compute ceiling. How close an implementation comes to the roof depends on whether its code was written for the shape, and serving systems ship separate kernels for small-batch decode and large-batch prefill for this reason.
 
 ## The H100
 
-On an [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/), peak dense BF16 tensor throughput is 989 TFLOP/s (NVIDIA lists 1,979 with 2:4 structured sparsity) and HBM3 bandwidth is 3.35 TB/s, so the ridge is at
+On an [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/), peak dense BF16 tensor throughput is 989 TFLOP/s (NVIDIA lists 1,979 with 2:4 structured sparsity) and HBM3 bandwidth is 3.35 TB/s. The ridge is at
 
 $$I^{*} = \frac{989 \times 10^{12}}{3.35 \times 10^{12}} \approx 295 \text{ FLOP/byte},$$
 
-17 to 26 times the CPU's DRAM ridge. A BF16 multiplication against a weight matrix has intensity close to $M$, so the H100 runs weight-streaming matrix multiplications memory bound until the batch holds a few hundred tokens. For one 8192 × 8192 projection of Llama 2 70B, the exact intensity $8192M / (2M + 8192)$ reaches 295 at $M \approx 318$.
+17 to 26 times the CPU's DRAM ridge. A BF16 multiplication against a weight matrix has intensity close to $M$. The H100 therefore runs weight-streaming matrix multiplications memory bound until the batch holds a few hundred tokens. For one 8192 × 8192 projection of Llama 2 70B, the exact intensity $8192M / (2M + 8192)$ reaches 295 at $M \approx 318$.
 
 <RooflineLab preset="h100" />
 
-Below the ridge, the projection takes about as long as reading its 134 MB of weights: 40 µs for one token and 43 µs for 256. The first few hundred tokens of a batch add almost no time, which motivates the large batches in [[ml/serving-systems/batching|Batching]].
+Below the ridge, the projection takes about as long as reading its 134 MB of weights, which gives the 40 µs for one token and 43 µs for 256. The first few hundred tokens of a batch add almost no time, and this motivates the large batches in [[ml/serving-systems/batching|Batching]].
 
-Attention during decode does not gain intensity from batching. For one query token over a context of $c$ tokens, a layer with $h_q$ query heads, $h_{kv}$ key-value heads and head dimension $d_h$ performs $4 c\, d_h h_q$ FLOPs (the scores and the weighted sum of values) and reads $2 c\, d_h h_{kv} S$ bytes of cached keys and values, so
+Batching does not raise the intensity of attention during decode. Consider one query token over a context of $c$ tokens, in a layer with $h_q$ query heads, $h_{kv}$ key-value heads and head dimension $d_h$. The layer performs $4 c\, d_h h_q$ FLOPs (the scores and the weighted sum of values) and reads $2 c\, d_h h_{kv} S$ bytes of cached keys and values, so
 
 $$I_{\text{attn}} = \frac{2 h_q}{h_{kv} S} = \frac{2 R_{GQA}}{S},$$
 
-where $R_{GQA} = h_q / h_{kv}$ is the [grouped-query attention](https://arxiv.org/abs/2305.13245) (GQA) group size. Each request reads its own cache, so the batch size does not appear. Llama 2 70B has $R_{GQA} = 8$, which gives 8 FLOP/byte in BF16, a bound of 2.7% of the H100's compute ceiling. GQA also shrinks the cache by the group size, which leaves memory for a larger batch.
+where $R_{GQA} = h_q / h_{kv}$ is the [grouped-query attention](https://arxiv.org/abs/2305.13245) (GQA) group size. The batch size does not appear, because each request reads its own cache. Llama 2 70B has $R_{GQA} = 8$, which gives 8 FLOP/byte in BF16, a bound of 2.7% of the H100's compute ceiling. GQA also shrinks the cache by the group size, which leaves memory for a larger batch.
 
 ## A whole-iteration model
 
-NanoFlow bounds a serving iteration by the time it would take if limited only by memory, only by compute, or only by the network; the largest of the three is the bottleneck. Hardware quantities are totals over all $N_{GPU}$ GPUs.
+NanoFlow bounds a serving iteration by the time it would take if limited only by memory, only by compute, or only by the network. Hardware quantities are totals over all $N_{GPU}$ GPUs.
 
 - Hardware: memory capacity $\text{MemSize}$, memory bandwidth $\text{MemBW}$, compute $\text{Compute}$, interconnect bandwidth $\text{NetBW}$.
 - Model: hidden size $D_{model}$, layers $L$, parameters $P_{model}$, element size $S_{type}$ (2 bytes for BF16).
 - Workload: $B_{dense}$, the number of tokens (prefill and decode together) in the batch for the dense, weight-multiplying operations.
 
-The paper assumes the largest batch whose weights and KV caches fit in memory, so each iteration reads nearly all of GPU memory once:
+The paper assumes the largest batch whose weights and KV caches fit in memory. Each iteration then reads nearly all of GPU memory once:
 
 $$T_{mem} = \frac{\text{MemSize}}{\text{MemBW}}.$$
 
@@ -150,7 +147,7 @@ Dense operations perform 2 FLOPs per parameter per token:
 
 $$T_{compute} = \frac{2 B_{dense} P_{model}}{\text{Compute}}.$$
 
-With tensor parallelism, each layer performs two all-gathers and one all-reduce, and an all-reduce moves the activations twice, so a layer moves an activation of shape $B_{dense} \times D_{model}$ four times. In a ring all-gather the GPUs together send $N_{GPU} - 1$ copies of the gathered tensor:
+With tensor parallelism, each layer performs two all-gathers and one all-reduce. An all-reduce moves the activations twice, so a layer moves an activation of shape $B_{dense} \times D_{model}$ four times. In a ring all-gather the GPUs together send $N_{GPU} - 1$ copies of the gathered tensor:
 
 $$T_{net} \approx \frac{4 (N_{GPU} - 1) B_{dense} D_{model} S_{type} L}{\text{NetBW}}.$$
 
@@ -160,9 +157,11 @@ Dividing,
 
 $$\frac{T_{net}}{T_{compute}} = \frac{2 D_{model} L}{P_{model}} \cdot \frac{(N_{GPU} - 1)\, S_{type}\, \text{Compute}}{\text{NetBW}}.$$
 
-The batch size cancels. A transformer has $P_{model} \approx 12 D_{model}^2 L$ parameters, so the ratio falls as $1/D_{model}$: larger models spend relatively less time communicating. With per-GPU compute $c$ and one-way link bandwidth $b$, the ratio is about $(N_{GPU} - 1) S_{type}\, c / (6 D_{model}\, b)$. For Llama 2 70B on eight A100s (312 TFLOP/s each, and 300 GB/s each way of the 600 GB/s NVLink total), this is $7 \cdot 2 \cdot 312 \times 10^{12} / (6 \cdot 8192 \cdot 300 \times 10^9) \approx 0.30$: network time is about 30% of compute time before any overlap of the two.
+The batch size cancels out of the ratio. Since a transformer has $P_{model} \approx 12 D_{model}^2 L$ parameters, the ratio falls as $1/D_{model}$, and larger models spend relatively less time communicating. With per-GPU compute $c$ and one-way link bandwidth $b$, the ratio is about $(N_{GPU} - 1) S_{type}\, c / (6 D_{model}\, b)$.
 
-Across nodes the link is slower: a 200 Gb/s NIC moves 25 GB/s. Replacing 300 GB/s of NVLink with 25 GB/s of network multiplies the ratio by 12 and makes the network the bottleneck, which is why tensor parallelism is kept inside a node ([[ml/training-systems/parallelism|Parallelism]], [[ml/gpu-programming/gpu-interconnects|GPU interconnects]]).
+For Llama 2 70B on eight A100s, each with 312 TFLOP/s and 300 GB/s each way of the 600 GB/s NVLink total, this is $7 \cdot 2 \cdot 312 \times 10^{12} / (6 \cdot 8192 \cdot 300 \times 10^9) \approx 0.30$. Network time is about 30% of compute time before any overlap of the two.
+
+Across nodes, a 200 Gb/s NIC moves 25 GB/s. Replacing 300 GB/s of NVLink with 25 GB/s of network multiplies the ratio by 12 and makes the network the bottleneck. Tensor parallelism is kept inside a node for this reason ([[ml/training-systems/parallelism|Parallelism]], [[ml/gpu-programming/gpu-interconnects|GPU interconnects]]).
 
 ### Memory against compute
 
@@ -170,9 +169,9 @@ $$\frac{T_{mem}}{T_{compute}} = \frac{\text{Compute}}{\text{MemBW}} \cdot \frac{
 
 The factors are the hardware's ridge point, the memory per parameter in bytes, and a term that shrinks as the batch grows. For eight A100s (80 GB, 2 TB/s and 312 TFLOP/s each) and a 70B-parameter model, the ratio is $156 \cdot (640 / 70) / (2 B_{dense}) \approx 713 / B_{dense}$.
 
-NanoFlow reports that GQA lets the batch for Llama 2 70B on eight A100s reach $B_{dense} = 2048$, against 256 for a model of the same size without GQA, because the smaller KV cache leaves room for more requests. The two batch sizes give ratios of about 0.35 and 2.8: the GQA model is compute bound and the other memory bound. A batch dominated by long decodes moves toward the memory-bound side, since decode attention reads the whole KV cache at the low, batch-independent intensity derived above.
+NanoFlow reports that GQA lets the batch for Llama 2 70B on eight A100s reach $B_{dense} = 2048$. A model of the same size without GQA reaches 256, because its larger KV cache leaves room for fewer requests. The two batch sizes give ratios of about 0.35 and 2.8, so the GQA model is compute bound and the other memory bound. A batch dominated by long decodes moves toward the memory-bound side, since decode attention reads the whole KV cache at the low, batch-independent intensity derived earlier.
 
-The model leaves attention FLOPs out of $T_{compute}$ and assumes the three resources can be busy at once; kernels that each saturate one resource while the others idle cannot reach the bound. NanoFlow's contribution is to split a batch into nano-batches so that memory-bound, compute-bound and network-bound operations from different nano-batches run concurrently on one GPU.
+The model leaves attention FLOPs out of $T_{compute}$. It also assumes the three resources can be busy at once, and kernels that each saturate one resource while the others idle cannot reach the bound. NanoFlow's contribution is to split a batch into nano-batches, so that memory-bound, compute-bound and network-bound operations from different nano-batches run concurrently on one GPU.
 
 ## Optimal throughput and the gap in practice
 
@@ -182,16 +181,16 @@ $$\text{Throughput}_{\text{optimal}} = \frac{B_{dense}}{T_{compute}} = \frac{\te
 
 which depends only on arithmetic throughput and model size. For Llama 2 70B on eight A100 80 GB GPUs, NanoFlow uses a profiled peak of 280 TFLOP/s per GPU and reports 1,857 tokens/s per GPU. The stated inputs give $280 \times 10^{12} / (2 \cdot 70 \times 10^9) = 2{,}000$ tokens/s, and the paper does not explain the difference.
 
-Against that bound, the paper measured vLLM, DeepSpeed-FastGen and TensorRT-LLM at 22.0%, 22.9% and 37.8% of optimal throughput on offline workloads, and NanoFlow at 68.5% in its best case.
+Measured against that bound on offline workloads, vLLM, DeepSpeed-FastGen and TensorRT-LLM reached 22.0%, 22.9% and 37.8% of optimal throughput in the paper. NanoFlow reached 68.5% in its best case.
 
 ## How this was measured
 
 > [!note]- Machine, method and reproduction
-> **Machine.** A KVM guest on a shared cloud host with 4 vCPUs of an Intel Xeon (CPUID family 6, model 173; AVX-512 and AMX), one thread per core, 48 KiB L1d and 2 MiB L2 per core, a 504 MiB L3 shared with other tenants, and 15 GiB of memory. Linux 6.18, GCC 13.3.0 with `-O3 -march=native -fopenmp`, NumPy 2.5.3 with OpenBLAS 0.3.34, threads pinned with `OMP_PROC_BIND=close`. Other tenants cause some run-to-run spread; the whiskers in the figures show it (the AVX-512 peak ranged from 566 to 900 GFLOP/s).
+> **Machine.** A KVM guest on a shared cloud host with 4 vCPUs of an Intel Xeon (CPUID family 6, model 173; AVX-512 and AMX), one thread per core, 48 KiB L1d and 2 MiB L2 per core, a 504 MiB L3 shared with other tenants, and 15 GiB of memory. Linux 6.18, GCC 13.3.0 with `-O3 -march=native -fopenmp`, NumPy 2.5.3 with OpenBLAS 0.3.34, threads pinned with `OMP_PROC_BIND=close`. Other tenants cause some run-to-run spread, which the whiskers in the figures show (the AVX-512 peak ranged from 566 to 900 GFLOP/s).
 >
-> **Peaks.** [`roofline.c`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/roofline.c) `peak` runs 16 independent 512-bit FMA chains per thread (12 for the 256-bit and scalar variants); seven timed runs after a warm-up.
+> **Peaks.** [`roofline.c`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/roofline.c) `peak` runs 16 independent 512-bit FMA chains per thread (12 for the 256-bit and scalar variants), with seven timed runs after a warm-up.
 >
-> **Sweep.** `roofline.c sweep BYTES` splits a buffer over the threads with first-touch placement and, for $K$ in 1, 2, 4, ..., 1024, repeats the load, $K$ FMAs, store kernel with 16 FMA chains in flight. Each sample lasts at least 0.15 s; each point is the median of seven. `roofline.c read BYTES` sums the buffer with 16 vector accumulators per thread.
+> **Sweep.** `roofline.c sweep BYTES` splits a buffer over the threads with first-touch placement. For $K$ in 1, 2, 4, ..., 1024, it repeats the load, $K$ FMAs, store kernel with 16 FMA chains in flight. Each sample lasts at least 0.15 s, and each point is the median of seven. `roofline.c read BYTES` sums the buffer with 16 vector accumulators per thread.
 >
 > **Matrix multiplication.** [`gemm_batch.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/gemm_batch.py) times `np.matmul(X, W, out=Y)`. `skinny.c` checks itself against a naive double-precision loop (`./skinny check`; maximum absolute error below 10⁻⁶).
 >

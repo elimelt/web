@@ -8,12 +8,12 @@ tags:
   - multinomial logistic regression
   - machine-learning
 date: 2025-01-05
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Softmax over linear class scores, its relation to binary logistic regression and Naive Bayes, a worked example, and training with cross-entropy.
+description: Multinomial logistic regression as a softmax over linear class scores, how it relates to binary logistic regression and Naive Bayes, and how cross-entropy training works, with a three-class example.
 sources:
   - title: Jurafsky & Martin, SLP3 draft, chapter 4
     url: https://web.stanford.edu/~jurafsky/slp3/4.pdf
@@ -23,9 +23,9 @@ sources:
     type: paper
 ---
 
-Multinomial logistic regression is a discriminative classifier that models the conditional distribution of a class label given an input as the softmax of class-specific linear functions of the input's features. The treatment follows chapter 4 of Jurafsky and Martin's [SLP3](https://web.stanford.edu/~jurafsky/slp3/4.pdf).
+Binary logistic regression gives an input one linear score and passes it through a sigmoid to get the probability of the positive class. Multinomial logistic regression extends this to any finite set of classes. Each class has its own weight vector and so gives the input its own score, and softmax turns the scores into probabilities that sum to one.
 
-Each class has a weight vector, each weight vector gives the input a score, and softmax turns the scores into probabilities that sum to one. It is the discriminative counterpart of [[ml/nlp/reading/classification|multinomial Naive Bayes]], and [[ml/nlp/reading/neural-networks|feedforward neural networks]] generalize it by inserting nonlinear layers before the softmax.
+The model describes the conditional distribution of the class label given the input's features, and [[ml/nlp/reading/classification|multinomial Naive Bayes]] is its generative counterpart ([[#Discriminative and generative classifiers]]). [[ml/nlp/reading/neural-networks|Feedforward neural networks]] generalize it by inserting nonlinear layers before the softmax. The treatment follows chapter 4 of Jurafsky and Martin's [SLP3](https://web.stanford.edu/~jurafsky/slp3/4.pdf).
 
 ## Classification setup
 
@@ -39,15 +39,15 @@ $\mathcal{V}^*$ is the set of all finite word sequences. Random variables $X$ ov
 
 ## The model
 
-A feature function maps the input to a vector $\phi(x) \in \mathbb{R}^d$ such as word counts. Each class $y$ has a weight vector $w_y \in \mathbb{R}^d$. The model scores each class with $w_y \cdot \phi(x)$ and normalizes the scores with softmax:
+A feature function maps the input to a vector $\phi(x) \in \mathbb{R}^d$, such as a vector of word counts. Each class $y$ has a weight vector $w_y \in \mathbb{R}^d$. The model scores each class with $w_y \cdot \phi(x)$ and normalizes the scores with softmax:
 
 $$
 p(Y = y \mid X = x) = \frac{\exp(w_y \cdot \phi(x))}{\sum_{y' \in \mathcal{L}} \exp(w_{y'} \cdot \phi(x))}
 $$
 
-A constant feature equal to $1$ supplies a per-class bias, matching the $\text{softmax}(W\phi(x) + b)$ form in SLP3. Softmax preserves order, so prediction picks the class with the highest score.
+A constant feature equal to $1$ supplies a per-class bias, matching the $\text{softmax}(W\phi(x) + b)$ form in SLP3. Softmax preserves order, and prediction picks the class with the highest score.
 
-Adding one vector to every $w_y$ leaves the probabilities unchanged, so only differences between weight vectors matter. With two classes the model is binary logistic regression:
+Adding one vector to every $w_y$ leaves the probabilities unchanged, since only the differences between weight vectors matter. With two classes the model reduces to binary logistic regression:
 
 $$
 p(Y = 1 \mid x) = \sigma\big((w_1 - w_0) \cdot \phi(x)\big)
@@ -59,7 +59,9 @@ Take three sentiment classes and features $\phi(x) = (n_+, n_-, 1)$: counts of p
 
 ### Discriminative and generative classifiers
 
-The model is discriminative: it estimates $p(Y \mid X)$ directly. Naive Bayes is generative, modeling $p(X, Y) = p(X \mid Y)\,p(Y)$ with features conditionally independent given the class, so a duplicated feature counts its evidence twice. Logistic regression fits all weights jointly, so identical features split one weight. [Ng & Jordan (2001)](https://papers.nips.cc/paper/2001/hash/7b7a53e239400a13bd6be6c91c4f6c4e-Abstract.html) found that Naive Bayes, despite its higher asymptotic error, often approaches it with fewer examples, so it can be more accurate on small training sets.
+Logistic regression estimates $p(Y \mid X)$ directly. Naive Bayes models the joint distribution $p(X, Y) = p(X \mid Y)\,p(Y)$ instead, with the features conditionally independent given the class. Under that assumption a duplicated feature counts its evidence twice. Logistic regression fits all weights jointly, and two identical features split one weight between them.
+
+On small training sets Naive Bayes can be the more accurate of the two, although its asymptotic error is higher ([Ng & Jordan 2001](https://papers.nips.cc/paper/2001/hash/7b7a53e239400a13bd6be6c91c4f6c4e-Abstract.html)). A learning curve on movie reviews is in [[ml/nlp/reading/classification#Measurements on movie reviews|Naive Bayes classification]].
 
 ## Training
 
@@ -75,9 +77,11 @@ $$
 \nabla_{w_k} L = \sum_{i=1}^{N} \big(p(k \mid x_i) - \mathbb{1}[y_i = k]\big)\, \phi(x_i)
 $$
 
-A gradient step lowers each wrong class's score in proportion to its probability and raises the correct class's score. In the example, if the gold label is neutral, the loss is $-\log 0.178 = 1.73$, and one step of size $0.1$ raises $p(\text{neu} \mid x)$ to $0.360$.
+A gradient step lowers each wrong class's score in proportion to its probability and raises the correct class's score. In the example, suppose the gold label is neutral. The loss is $-\log 0.178 = 1.73$, and one step of size $0.1$ raises $p(\text{neu} \mid x)$ to $0.360$.
 
-The loss is convex in $W$, so every local minimum is global. A minimum need not exist. If some weights classify every training example correctly, scaling them up drives the loss toward zero and the weights diverge. An L2 penalty $\lambda \sum_y \lVert w_y \rVert_2^2$ prevents this by making the loss strictly convex with a unique minimizer; an L1 penalty $\lambda \sum_y \lVert w_y \rVert_1$ favors many weights exactly zero.
+The loss is convex in $W$, so every local minimum is global, but a minimum need not exist. If some weights classify every training example correctly, scaling them up drives the loss toward zero and the weights diverge.
+
+An L2 penalty $\lambda \sum_y \lVert w_y \rVert_2^2$ prevents this by making the loss strictly convex, with a unique minimizer. An L1 penalty $\lambda \sum_y \lVert w_y \rVert_1$ favors solutions with many weights exactly zero.
 
 ## Sources
 

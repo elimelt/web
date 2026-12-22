@@ -11,18 +11,18 @@ tags:
   - series resistors
   - parallel resistors
 date: 2024-01-08
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Lecture 3 of the signal conditioning course, on resistance and resistivity, Ohm's law, power dissipation, and the combination of resistance, voltage and current in series and parallel circuits, with a worked parallel example.
+description: Resistance, resistivity and Ohm's law, the power a resistor dissipates, and how resistances, voltages and currents combine in series and in parallel, with a worked parallel example. From lecture 3 of a signal conditioning course.
 sources:
   - title: Signal conditioning course, lecture 3
     type: lecture
 ---
 
-The resistance of a circuit element is the ratio of the voltage across it to the current through it, $R = V/I$, measured in Ohms ($\Omega$); one Ohm is one volt per amp. A larger resistance means a smaller current for the same applied voltage. Lecture 3 of the signal conditioning course defines resistance and Ohm's law, relates resistance to power dissipation, and derives the total resistance, voltage and current of resistors connected in series and in parallel.
+For a resistor at a fixed temperature, doubling the voltage across it doubles the current through it. The ratio of the voltage across a circuit element to the current through it, $R = V/I$, is its resistance, measured in Ohms ($\Omega$). One Ohm is one volt per amp, and a larger resistance passes a smaller current for the same applied voltage.
 
 ## Resistance
 
@@ -40,7 +40,7 @@ Resistivity also depends on temperature. For copper it rises by about 0.39% per 
 
 $$V = IR$$
 
-Ohm's law states that $R$ is a constant: the current through the element is proportional to the voltage across it. It is an empirical relationship, not a law of nature. Resistors and metals at a fixed temperature obey it and are called ohmic. A diode does not: its current-voltage curve is not a straight line and it conducts in only one direction. For a nonohmic element $V/I$ still gives a resistance at each operating point, but that value changes with the voltage.
+Ohm's law states that $R$ is a constant, so the current through the element is proportional to the voltage across it. It is an empirical relationship, not a law of nature. Resistors and metals at a fixed temperature obey it and are called ohmic. A diode does not, since its current-voltage curve is not a straight line and it conducts in only one direction. For a nonohmic element $V/I$ still gives a resistance at each operating point, but that value changes with the voltage.
 
 ## Power
 
@@ -48,7 +48,7 @@ Power is the rate at which energy is transferred, measured in Joules per second,
 
 $$P = IV = I^2R = V^2/R$$
 
-Which form shows the dependence on $R$ depends on what the circuit holds fixed. At a fixed current, power grows in proportion to $R$. At a fixed voltage, power falls as $1/R$, because a larger resistance passes less current. A 1 k$\Omega$ resistor across 5 V dissipates $5^2/1000 = 25$ mW.
+The dependence on $R$ differs between a circuit that holds the current fixed and one that holds the voltage fixed. At a fixed current, power grows in proportion to $R$. At a fixed voltage, power falls as $1/R$, because a larger resistance passes less current. A 1 k$\Omega$ resistor across 5 V dissipates $5^2/1000 = 25$ mW.
 
 ## Resistors in series and parallel
 

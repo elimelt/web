@@ -10,9 +10,9 @@ tags:
   - language modeling
   - machine translation
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 status: evergreen
-description: Greedy decoding, beam search and its stopping rules, the length bias behind the beam search curse and its corrections measured on newstest2021, and temperature, top-k, top-p and repetition penalties for open-ended generation.
+description: Search and sampling decoders for language models. Greedy decoding, beam search's stopping rules and the length bias behind the beam search curse are measured on newstest2021 with their corrections, alongside temperature, top-k, top-p and repetition penalties for open-ended generation.
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -48,34 +48,38 @@ sources:
     type: docs
 ---
 
-Decoding is the procedure that turns an autoregressive model, which defines only the conditional distributions $p(y_t \mid y_{1:t-1}, x)$ over the next token given a prefix and an input $x$, into an output sequence. A decoder either searches for a sequence with high model probability $p(y \mid x) = \prod_t p(y_t \mid y_{1:t-1}, x)$, as greedy decoding and beam search do, or draws a sample from a reshaped version of the model's distribution, as temperature, top-k and top-p sampling do.
+An autoregressive model defines only the conditional distributions $p(y_t \mid y_{1:t-1}, x)$ over the next token, given a prefix and an input $x$. It does not say which sequence to output. Decoding is the procedure that produces one.
 
-The two families serve different tasks. When the output is largely determined by the input, as in translation or speech recognition, a high-probability output is a reasonable target and search is the conventional choice. When the task is open-ended, as in story continuation or dialogue, the highest-probability sequences are repetitive and generic, and sampling is used instead. The model side is treated in [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]; the measurements here use an encoder-decoder translation model, which the same algorithms decode.
+A decoder either searches for a sequence with high model probability $p(y \mid x) = \prod_t p(y_t \mid y_{1:t-1}, x)$, as greedy decoding and beam search do, or draws a sample from a reshaped version of the model's distribution, as temperature, top-k and top-p sampling do. Search is the conventional choice when the output is largely determined by the input, as in translation or speech recognition, because a high-probability output is then a reasonable target. When the task is open-ended, as in story continuation or dialogue, the highest-probability sequences are repetitive and generic, and sampling is used instead.
+
+The model side is in [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]. The same algorithms decode encoder-decoder models, and the measured examples use an encoder-decoder translation model.
 
 ## Decoding as search
 
-Exact maximization of $\log p(y \mid x)$ is a search over a tree that branches by the vocabulary size $\lvert V\rvert$ at every step, so every practical decoder is a heuristic. An output error is then either a search error (the decoder missed a higher-scoring sequence) or a model error (the highest-scoring sequence is itself a poor output).
+Exact maximization of $\log p(y \mid x)$ is a search over a tree that branches by the vocabulary size $\lvert V\rvert$ at every step. Every practical decoder is therefore a heuristic. An output error is either a search error (the decoder missed a higher-scoring sequence) or a model error (the highest-scoring sequence is itself a poor output).
 
-**Greedy decoding** takes $\arg\max_w p(w \mid y_{1:t-1}, x)$ at each step and stops at the end-of-sentence token `</s>`. It can commit to a locally probable token that leads to a low-probability continuation, since maximizing each factor does not maximize the product.
+**Greedy decoding** takes $\arg\max_w p(w \mid y_{1:t-1}, x)$ at each step and stops at the end-of-sentence token `</s>`. Maximizing each factor does not maximize the product. Greedy decoding can commit to a locally probable token that leads to a low-probability continuation.
 
-**Beam search** with width $k$ keeps the $k$ highest-scoring prefixes. At each step it scores all $k \lvert V\rvert$ one-token extensions of the beam by the summed log-probability $s(y) = \sum_t \log p(y_t \mid y_{1:t-1}, x)$ and keeps the $k$ best. Greedy decoding is the case $k = 1$. Implementations differ in how they handle candidates that end with `</s>`, which changes the output:
+**Beam search** with width $k$ keeps the $k$ highest-scoring prefixes. At each step it scores all $k \lvert V\rvert$ one-token extensions of the beam by the summed log-probability $s(y) = \sum_t \log p(y_t \mid y_{1:t-1}, x)$ and keeps the $k$ best. Greedy decoding is the case $k = 1$. Implementations differ in how they handle candidates that end with `</s>`, and the difference changes the output.
 
-- [fairseq](https://github.com/facebookresearch/fairseq/blob/main/fairseq/sequence_generator.py)'s sequence generator, which the experiments below follow, ranks the $2k$ best candidates at each step ("2 x beam size in case half are EOS"). An `</s>` candidate among the top $k$ moves its hypothesis to a finished set, and the best $k$ of the others form the next beam. It stops once $k$ hypotheses have finished and returns the best under the final score, by default the log-probability divided by the length including `</s>`.
+- [fairseq](https://github.com/facebookresearch/fairseq/blob/main/fairseq/sequence_generator.py)'s sequence generator, which the [[#Beam width on newstest2021|newstest2021 sweep]] follows, ranks the $2k$ best candidates at each step ("2 x beam size in case half are EOS"). An `</s>` candidate among the top $k$ moves its hypothesis to a finished set, and the best $k$ of the others form the next beam. It stops once $k$ hypotheses have finished and returns the best under the final score, by default the log-probability divided by the length including `</s>`.
 - Hugging Face Transformers exposes the stopping rule as `early_stopping`: `True` stops once `num_beams` candidates have finished, `False` stops when a heuristic judges better candidates unlikely, and `"never"` stops only when no better candidate is possible, which its documentation calls the canonical algorithm.
 
-Under the raw log-probability, a finished hypothesis that outscores every live prefix cannot be overtaken, since each extension adds a term $\log p \le 0$. A length-normalized score has no such bound, so under it every stopping rule is a heuristic.
+Under the raw log-probability, a finished hypothesis that outscores every live prefix cannot be overtaken, since each extension adds a term $\log p \le 0$. A length-normalized score has no such bound. Under it, every stopping rule is a heuristic.
 
-A wider beam also need not return a higher-scoring output, because it can push the greedy path out at a later step and the first-$k$-finished rule can stop before that path ends. Below, width 2 returned a lower raw score than greedy decoding on 75 of 300 sentences, and width 100 on 29.
+A wider beam need not return a higher-scoring output either. It can push the greedy path out at a later step, and the first-$k$-finished rule can stop before that path ends. In the newstest2021 sweep, width 2 returned a lower raw score than greedy decoding on 75 of 300 sentences, and width 100 on 29.
 
 ## Length bias and the beam search curse
 
 The **beam search curse** is the observation that translation quality falls as the beam widens past a small width. [Koehn and Knowles (2017)](https://arxiv.org/abs/1706.03872) tested widths from 1 to 1,000 on eight language pairs and found that "in almost all cases, worse translations are found beyond an optimal beam size setting." The optimal width ranged from 4 to about 30. Normalizing scores by output length moved it to 30 to 50 and improved the best result on 5 of the 8 pairs, but "quality still drops with larger beams". They attribute the drop mainly to shorter translations under wider beams.
 
-The cause is a length bias in the score. Every token, including `</s>`, adds a term $\log p(y_t \mid y_{1:t-1}, x) \le 0$, so a short hypothesis accumulates fewer negative terms than a long one. [Murray and Chiang (2018)](https://aclanthology.org/W18-6322/) describe the mechanism through `</s>`: "at each time step, the score of `</s>` puts a limit on the total remaining score a translation can have", and a model that overestimates the probability of `</s>` "may proceed to ignore the rest of the input and generate a truncated translation." A short hypothesis must survive pruning at every step before it ends, so a narrow beam rarely reaches it and a wide beam does. On Russian to English, their baseline fell from 24.9 BLEU at width 10 to 3.7 at width 1,000, where the output had 0.31 times the reference length and 37.3% of the outputs were empty.
+The cause is a length bias in the score. Every token, including `</s>`, adds a term $\log p(y_t \mid y_{1:t-1}, x) \le 0$, and a short hypothesis accumulates fewer negative terms than a long one. [Murray and Chiang (2018)](https://aclanthology.org/W18-6322/) describe the mechanism through `</s>`: "at each time step, the score of `</s>` puts a limit on the total remaining score a translation can have". A model that overestimates the probability of `</s>` "may proceed to ignore the rest of the input and generate a truncated translation."
 
-Exact search shows that the bias belongs to the model and that beam search conceals it. On English-German news-test2015, [Stahlberg and Byrne (2019)](https://aclanthology.org/D19-1331/) found that "for 51.8% of the sentences, NMT assigns the global best model score to the empty translation", and exact search scored 2.1 BLEU against 30.3 for beam width 10. The search errors of beam search "paradoxically, often prevent the decoder from suffering from a frequent but very serious model error."
+A short hypothesis must survive pruning at every step before it ends. A narrow beam rarely reaches it, and a wide beam does. On Russian to English, Murray and Chiang's baseline fell from 24.9 BLEU at width 10 to 3.7 at width 1,000. At that width the output had 0.31 times the reference length, and 37.3% of the outputs were empty.
 
-Three corrections change the score by which finished hypotheses are compared:
+Exact search shows that the bias belongs to the model and that beam search conceals it. On English-German news-test2015, [Stahlberg and Byrne (2019)](https://aclanthology.org/D19-1331/) found that "for 51.8% of the sentences, NMT assigns the global best model score to the empty translation". Exact search scored 2.1 BLEU, and beam width 10 scored 30.3. The search errors of beam search "paradoxically, often prevent the decoder from suffering from a frequent but very serious model error."
+
+Length corrections change the score by which finished hypotheses are compared:
 
 | Beam score | Formula | Effect |
 | --- | --- | --- |
@@ -84,11 +88,15 @@ Three corrections change the score by which finished hypotheses are compared:
 | GNMT length penalty | $s(y) / \mathrm{lp}(y)$, $\mathrm{lp}(y) = \left(\frac{5 + \lvert y\rvert}{6}\right)^{\alpha}$ | $\alpha = 0$ is the raw score; larger $\alpha$ moves toward per-token comparison |
 | Word reward | $s(y) + \gamma \lvert y\rvert$ | Adds a tuned reward per token; also applies to partial hypotheses |
 
-The length penalty is from [Wu et al. (2016)](https://arxiv.org/abs/1609.08144), who use $\alpha = 0.2$ with a coverage penalty and report up to 1.1 BLEU over pure probability scoring on WMT'14 English-French development data. Hugging Face's `length_penalty` divides the score by $\lvert y\rvert^{\alpha}$ and defaults to 1.0, which is length normalization. Murray and Chiang tune $\gamma$ on development data with a perceptron-style update; with the tuned reward, Russian to English at width 1,000 scored 25.7 BLEU at a length ratio of 1.02, and they conclude that correcting the length bias "almost eliminates the beam problem".
+The length penalty is from [Wu et al. (2016)](https://arxiv.org/abs/1609.08144). They use $\alpha = 0.2$ with a coverage penalty and report up to 1.1 BLEU over pure probability scoring on WMT'14 English-French development data. Hugging Face's `length_penalty` divides the score by $\lvert y\rvert^{\alpha}$ and defaults to 1.0, which is length normalization.
 
-### Measured: beam width on newstest2021
+Murray and Chiang tune $\gamma$ on development data with a perceptron-style update. With the tuned reward, Russian to English at width 1,000 scored 25.7 BLEU at a length ratio of 1.02, and they conclude that correcting the length bias "almost eliminates the beam problem".
 
-The sweep below reproduces the curse on CPU with [OpenNMT-py's pretrained English-German Transformer-base](https://opennmt.net/Models-py/) (26.89 BLEU on newstest2014 according to its model page), run in a NumPy reimplementation checked against CTranslate2. The test data are 300 random sentences from WMT newstest2021 English to German, decoded at widths 1 to 100 with the fairseq-style search above. That search does not depend on the final score, so each width's finished set is rescored four ways: raw log-probability, per-token normalization, and the GNMT penalty at $\alpha = 0.2$ and $0.6$, with $\lvert y\rvert$ counting `</s>`. BLEU (sacreBLEU, reference A) and the length ratio of output to reference are computed in sacreBLEU's tokens. Decoding is deterministic, so the brackets are 95% bootstrap intervals over test sentences.
+### Beam width on newstest2021
+
+A sweep on CPU reproduces the curse with [OpenNMT-py's pretrained English-German Transformer-base](https://opennmt.net/Models-py/), which scores 26.89 BLEU on newstest2014 according to its model page. The model runs in a NumPy reimplementation checked against CTranslate2. The test data are 300 random sentences from WMT newstest2021 English to German, decoded at widths 1 to 100 with the fairseq-style search.
+
+Because that search does not depend on the final score, each width's finished set is rescored with the raw log-probability, with per-token normalization, and with the GNMT penalty at $\alpha = 0.2$ and $0.6$, where $\lvert y\rvert$ counts `</s>`. BLEU (sacreBLEU, reference A) and the length ratio of output to reference are computed in sacreBLEU's tokens. Decoding is deterministic, and the brackets are 95% bootstrap intervals over test sentences.
 
 | Width | Raw BLEU | Raw length ratio | Raw short outputs | GNMT $\alpha = 0.6$ BLEU |
 | ---: | --- | ---: | ---: | ---: |
@@ -114,11 +122,13 @@ The sweep below reproduces the curse on CPU with [OpenNMT-py's pretrained Englis
 
 "Short outputs" counts the outputs, out of 300, shorter than half their reference. The [summary file](https://github.com/elimelt/web/blob/main/notes/content/ml/nlp/decoding-strategies-experiments/summary.json) has the remaining rows, intervals and paired differences.
 
-With the raw score, BLEU peaked at width 2 and fell to 19.96 at width 100, a paired difference of −2.58 BLEU (95% interval −3.63 to −1.55). The length ratio fell from 0.974 to 0.887, and short outputs rose from 3 to 20. Meanwhile the mean log-probability of the returned output rose at every width, from −18.12 to −14.89, so the search improved at its own objective and the drop in BLEU is model error that better search exposed. Single-system intervals are about ±2 BLEU wide at 300 sentences, so only the paired differences separate the widths.
+With the raw score, BLEU peaked at width 2 and fell to 19.96 at width 100, a paired difference of −2.58 BLEU (95% interval −3.63 to −1.55). Over the same widths the length ratio fell from 0.974 to 0.887, and short outputs rose from 3 to 20.
 
-Per-token normalization held the length ratio between 0.973 and 0.982 at every width above 1 and kept BLEU between 22.35 and 22.67 from width 2 to 50. At width 100 it scored 1.59 BLEU above the raw score (interval 0.65 to 2.52) but 1.11 below its own width-5 result (interval 0.20 to 2.00), so normalization removed most of the decline but not all of it, as Koehn and Knowles also found. The GNMT penalty fell between the two (20.42 at width 100 for $\alpha = 0.2$, 20.80 for $\alpha = 0.6$).
+The mean log-probability of the returned output rose at every width, from −18.12 to −14.89. The search improved at its own objective, and the drop in BLEU is model error that better search exposed. Single-system intervals are about ±2 BLEU wide at 300 sentences, and only the paired differences separate the widths.
 
-No width returned an empty translation, because `</s>` was never among the $k$ best first tokens. The empty translation's score, the log-probability of `</s>` as the first token, had a median of −10.44 and exceeded the raw score of the greedy output on 239 of the 300 sentences and of the width-100 output on 208. On those sentences beam search did not return the model's most probable translation, which is either empty or scores higher still. This is the condition [Stahlberg and Byrne](https://aclanthology.org/D19-1331/) found with exact search, observed here without it.
+Per-token normalization held the length ratio between 0.973 and 0.982 at every width above 1. It kept BLEU between 22.35 and 22.67 from width 2 to 50. At width 100 it scored 1.59 BLEU above the raw score (interval 0.65 to 2.52) but 1.11 below its own width-5 result (interval 0.20 to 2.00). Normalization removed most of the decline but not all of it, as Koehn and Knowles also found. The GNMT penalty fell between the two (20.42 at width 100 for $\alpha = 0.2$, 20.80 for $\alpha = 0.6$).
+
+No width returned an empty translation, because `</s>` was never among the $k$ best first tokens. Yet the empty translation's score, the log-probability of `</s>` as the first token, had a median of −10.44. It exceeded the raw score of the greedy output on 239 of the 300 sentences and of the width-100 output on 208. On those sentences beam search did not return the model's most probable translation, since that translation is either empty or scores higher still. [Stahlberg and Byrne](https://aclanthology.org/D19-1331/) found the same condition using exact search.
 
 ## Stepping through one sentence
 
@@ -126,11 +136,17 @@ The figure replays beam search at widths 1 to 8 over next-token log-probabilitie
 
 <BeamSearch k={3} scoring="raw" src="/ml/nlp/decoding-strategies-experiments/beam-figure.json" />
 
-The source is "The bridge was designed by English Royal Navy officer Capt Samuel Brown." At width 1 the decisive step is the fifth: after "Die Brücke wurde von", the piece "Cap" scores −3.10 and "dem", which begins "von dem englischen Royal Navy Officer", scores −4.00, so greedy decoding drops the officer's description and returns "Die Brücke wurde von Capt Samuel Brown entworfen." (12 tokens, log p −5.11). At width 2 the longer prefix survives that step, but the search stops after two hypotheses have finished, and the second repeats "entworfen" (log p −12.10). From width 3 the finished set contains the full translation, "Die Brücke wurde von dem englischen Royal Navy Officer Capt Samuel Brown entworfen." It has a lower log-probability (−6.70 over 18 tokens) but a higher average (−0.372 per token against −0.425), so the raw score returns the truncated output at every width and the per-token average returns the full one from width 3. The beam width decides whether the long hypothesis is found, and the final score decides whether it is returned.
+The source is "The bridge was designed by English Royal Navy officer Capt Samuel Brown." At width 1 the decisive step is the fifth. After "Die Brücke wurde von", the piece "Cap" scores −3.10, and "dem", which begins "von dem englischen Royal Navy Officer", scores −4.00. Greedy decoding takes "Cap", drops the officer's description and returns "Die Brücke wurde von Capt Samuel Brown entworfen." (12 tokens, log p −5.11).
+
+At width 2 the longer prefix survives that step. The search stops after two hypotheses have finished, though, and the second repeats "entworfen" (log p −12.10).
+
+From width 3 the finished set contains the full translation, "Die Brücke wurde von dem englischen Royal Navy Officer Capt Samuel Brown entworfen." It has a lower log-probability (−6.70 over 18 tokens) but a higher average, −0.372 per token compared with −0.425. The raw score returns the truncated output at every width, and the per-token average returns the full one from width 3.
 
 ## Decoding as distribution shaping
 
-For open-ended generation, decoding for high probability produces degenerate text. With GPT-2 Large (762M parameters), [Holtzman et al. (2020)](https://arxiv.org/abs/1904.09751) found that 73.66% of greedy continuations and 28.94% of width-16 beam search continuations ended in a repetition loop (a phrase of at least two tokens repeated at least three times at the end), against 0.28% of human text; they note that "the probability of a repeated phrase increases with each repetition, creating a positive feedback loop." Sampling decoders instead draw from the model's distribution after reshaping it; each method below acts on the logits $z_i$ or the probabilities at one step.
+For open-ended generation, decoding for high probability produces degenerate text. With GPT-2 Large (762M parameters), [Holtzman et al. (2020)](https://arxiv.org/abs/1904.09751) found that 73.66% of greedy continuations and 28.94% of width-16 beam search continuations ended in a repetition loop, against 0.28% of human text. A loop here is a phrase of at least two tokens repeated at least three times at the end. They note that "the probability of a repeated phrase increases with each repetition, creating a positive feedback loop."
+
+Sampling decoders draw from the model's distribution after reshaping it. Each method acts on the logits $z_i$ or the probabilities at one step.
 
 **Temperature** rescales logits before the softmax:
 
@@ -140,7 +156,7 @@ $$
 
 $T < 1$ sharpens the distribution toward the argmax, $T > 1$ flattens it, and $T \to 0$ recovers greedy decoding. Temperature reweights the tail of the distribution but does not remove it.
 
-**Top-k** keeps the $k$ most probable tokens, renormalizes and samples. [Fan, Lewis and Dauphin (2018)](https://arxiv.org/abs/1805.04833) used $k = 10$ for story generation and found it "substantially more effective than beam search", whose sentences "tend to be short and generic." Because $k$ is fixed, a flat distribution loses plausible tokens and a peaked one keeps implausible ones.
+**Top-k** keeps the $k$ most probable tokens, renormalizes and samples. [Fan, Lewis and Dauphin (2018)](https://arxiv.org/abs/1805.04833) used $k = 10$ for story generation and found it "substantially more effective than beam search", whose sentences "tend to be short and generic." With $k$ fixed, truncation removes plausible tokens from a flat distribution and keeps implausible ones in a peaked distribution.
 
 **Top-p (nucleus) sampling** truncates adaptively. Holtzman et al. define the nucleus $V^{(p)}$ as the smallest set of tokens whose probability reaches $p$,
 
@@ -148,11 +164,15 @@ $$
 \sum_{w \in V^{(p)}} p(w \mid y_{1:t-1}) \ge p,
 $$
 
-and sample from the renormalized distribution over $V^{(p)}$. The tail they cut consists of tokens that are individually improbable but jointly hold substantial probability mass, and sampling from it is what makes pure sampling incoherent. For GPT-2 Large the nucleus "tends to range between one and a thousand candidates". In their Table 1, $p = 0.95$ had the highest HUSE score (a combined human and statistical judgment) among the sampling methods, 0.97 against 0.94 for top-k with $k = 640$, and a perplexity of 13.13, close to the 12.38 of human text.
+and sample from the renormalized distribution over $V^{(p)}$. The tail they cut consists of tokens that are individually improbable but jointly hold substantial probability mass. Sampling from that tail is what makes pure sampling incoherent.
 
-For the translation model above, nucleus size depends strongly on $p$. Over 1,946 greedy decoding steps (50 newstest2021 sentences), the most likely token had a median probability of 0.79. The $p = 0.9$ nucleus was a single token at 27% of the steps, with a median of 8 tokens; the $p = 0.95$ nucleus had a median of 5,074 tokens and a maximum of 16,703, over half of the 31,538-token vocabulary. The model was trained with label smoothing of 0.1, which moves 10% of each target's probability from the reference token to the rest of the vocabulary; nuclei this large are consistent with a learned long, flat tail of that kind, though the tail mass was not measured.
+For GPT-2 Large the nucleus "tends to range between one and a thousand candidates". In their Table 1, $p = 0.95$ had the highest HUSE score (a combined human and statistical judgment) among the sampling methods, 0.97 against 0.94 for top-k with $k = 640$. Its perplexity of 13.13 was close to the 12.38 of human text.
 
-**Repetition penalty** discounts tokens that already appeared. [CTRL](https://arxiv.org/abs/1909.05858) divides the logit of every previously generated token by $\theta$ before the softmax and reports that greedy decoding with $\theta \approx 1.2$ balances fidelity to the model against repetition. Since dividing a negative logit by $\theta > 1$ would raise it, Hugging Face's `repetition_penalty` [multiplies negative logits by $\theta$ and divides positive ones](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py). The hard variant, `no_repeat_ngram_size`, forbids any repeated n-gram of the given size, which also blocks legitimate repetition such as a name that occurs several times.
+For the newstest2021 translation model, nucleus size depends strongly on $p$. Over 1,946 greedy decoding steps (50 newstest2021 sentences), the most likely token had a median probability of 0.79. The $p = 0.9$ nucleus was a single token at 27% of the steps, with a median of 8 tokens. The $p = 0.95$ nucleus had a median of 5,074 tokens and a maximum of 16,703, over half of the 31,538-token vocabulary.
+
+The model was trained with label smoothing of 0.1. Label smoothing moves 10% of each target's probability from the reference token to the rest of the vocabulary. Nuclei this large are consistent with a learned long, flat tail of that kind, though the tail mass was not measured.
+
+**Repetition penalty** discounts tokens that already appeared. [CTRL](https://arxiv.org/abs/1909.05858) divides the logit of every previously generated token by $\theta$ before the softmax. It reports that greedy decoding with $\theta \approx 1.2$ balances fidelity to the model against repetition. Dividing a negative logit by $\theta > 1$ would raise it, so Hugging Face's `repetition_penalty` [multiplies negative logits by $\theta$ and divides positive ones](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py). The hard variant, `no_repeat_ngram_size`, forbids any repeated n-gram of the given size. It also blocks legitimate repetition, such as a name that occurs several times.
 
 These operations compose, commonly in the order repetition penalty, temperature, top-k or top-p truncation, then renormalization and sampling.
 
@@ -177,7 +197,11 @@ The [Hugging Face guide](https://huggingface.co/docs/transformers/main/en/genera
 
 ## Serving constraints
 
-Beam search keeps $k$ hypotheses per request, each with its own key-value cache for the tokens it generated, which consumes the memory budget described in [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]. Shared prefixes need not be copied: vLLM's PagedAttention shares cache blocks among beam candidates through reference counts and copy-on-write, and [Kwon et al. (2023)](https://arxiv.org/abs/2309.06180) report up to 55% memory saving for beam search. Sampling parameters vary per request, so a batched server applies them per row of the logit matrix at every decode step of the loop described in [[ml/serving-systems/batching|Batching]]. In [[ml/serving-systems/speculative-decoding|Speculative Decoding]], the rejection rule preserves the target model's distribution under sampling; under greedy decoding, verification reduces to checking that each draft token is the target model's argmax.
+Beam search keeps $k$ hypotheses per request, each with its own key-value cache for the tokens it generated. Those caches consume the memory budget described in [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]. Shared prefixes need not be copied. vLLM's PagedAttention shares cache blocks among beam candidates through reference counts and copy-on-write, and [Kwon et al. (2023)](https://arxiv.org/abs/2309.06180) report up to 55% memory saving for beam search.
+
+Sampling parameters vary per request. A batched server applies them per row of the logit matrix at every decode step of the loop described in [[ml/serving-systems/batching|Batching]].
+
+In [[ml/serving-systems/speculative-decoding|Speculative Decoding]], the rejection rule preserves the target model's distribution under sampling. Under greedy decoding, verification reduces to checking that each draft token is the target model's argmax.
 
 > [!note]- How this was measured
 > The code and data are in [decoding-strategies-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/nlp/decoding-strategies-experiments). Everything ran on a shared cloud VM (4-vCPU Intel Xeon at 2.10 GHz, no GPU, other jobs running concurrently) limited to 2 BLAS threads, so no timings are reported. Versions: Python 3.13.18, NumPy 2.5.3, sentencepiece 0.2.3, sacreBLEU 2.6.0, CTranslate2 4.9.0.
