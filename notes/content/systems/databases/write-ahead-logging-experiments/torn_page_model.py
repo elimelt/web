@@ -195,7 +195,7 @@ def main():
     for r in recs[1:]:
         if page_lsn(page) < r["lsn"]:
             apply(page, r)
-    fpw_diff = diff_sectors(page, new, m_new)
+    full_page_image_diff = diff_sectors(page, new, m_new)
 
     ow = np.frombuffer(bytes(old), dtype="<u4").copy()
     nw = np.frombuffer(bytes(new), dtype="<u4").copy()
@@ -225,7 +225,7 @@ def main():
                 apply(t, r)
         d = diff_sectors(t, new, m_new)
         redo_bad += d != 0
-        h.update(f"{mask} {int(computed[mask])} {d} {fpw_diff}\n".encode())
+        h.update(f"{mask} {int(computed[mask])} {d} {full_page_image_diff}\n".encode())
 
     out = {
         "source": "content/systems/databases/write-ahead-logging-experiments/torn_page_model.py",
@@ -233,7 +233,7 @@ def main():
         "newChecksum": checksum(new),
         "changed": changed,
         "fpiBytes": fpi_bytes,
-        "fpwDiff": fpw_diff,
+        "fullPageImageDiff": full_page_image_diff,
         "checksumFailures": fails,
         "mixed": mixed,
         "collisions": collisions,
