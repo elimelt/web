@@ -168,11 +168,9 @@ Let $T_1$ and $T_2$ be edge disjoint spanning trees over $G$. Consider an arbitr
 
 Let $T_1' = T_1 - e$. Since $T_1$ was a tree, this splits $T_1'$ into two connected components $C_1, C_2$, both of which are also trees by (2). We have $u \in C_1$ and $v \in C_2$.
 
-$T_2$ is also a tree and is connected. By (3), there must exist an edge $f = (x, y) \in T_2$ such that $x \in C_1$ and $y \in C_2$.
+For any two vertices in a tree, there is exactly one path between them, since otherwise there would either be a non-connected vertex (no path) or a cycle (more than one path). We know $(u, v) \notin T_2$, since $T_1$ and $T_2$ are edge-disjoint. Let $P$ be the path between $u$ and $v$ in $T_2$. $P$ is itself a tree, and its vertices are split between $C_1$ and $C_2$, with $u \in C_1$ and $v \in C_2$. By (3), $P$ has an edge $f = (x, y)$ with $x \in C_1$ and $y \in C_2$. Choose this edge as $f$.
 
-For any two vertices in a tree, there is exactly one path between them, since otherwise there would either be a non-connected vertex (no path) or a cycle (more than one path). We know $(u, v) \notin T_2$, since $T_1$ and $T_2$ are edge-disjoint. Let $u, p_1, p_2, \ldots, v$ be the path between $u$ and $v$ in $T_2$, and choose $f = (u, p_1)$ (where $p_1$ may or may not be $v$).
-
-Cutting $T_2$ on $f$ gives $T_2'$ with two connected components $K_1$ and $K_2$, both of which are trees. Adding $e$ to $T_2'$ gives a tree by (1), since $K_1$ and $K_2$ are both trees, with $u \in K_1$ and $v \in K_2$.
+Cutting $T_2$ on $f$ gives $T_2'$ with two connected components $K_1$ and $K_2$, both of which are trees. Since $f$ lies on the only path from $u$ to $v$ in $T_2$, $u$ and $v$ fall in different components, say $u \in K_1$ and $v \in K_2$. Adding $e$ to $T_2'$ then gives a tree by (1).
 
 Similarly, adding $f = (x, y)$ to $T_1'$, we also get a tree by (1), since $C_1$ is a tree with $x \in C_1$, and $C_2$ is a tree with $y \in C_2$.
 

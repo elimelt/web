@@ -92,7 +92,7 @@ $$
 C = 3000 \log_2 (1 + 1000) \approx 29.9 \text{ kbit/s}
 $$
 
-Setting $2B \log_2 V = C$ gives $V = \sqrt{1 + S/N} \approx 32$ usable levels. Dial-up modems peaked at 33.6 kbit/s (V.34), since real lines are slightly wider than 3 kHz.
+Setting $2B \log_2 V = C$ gives $V = \sqrt{1 + S/N} \approx 32$ usable levels. Dial-up modems with an analog line at both ends peaked at 33.6 kbit/s (V.34), since real lines are slightly wider than 3 kHz. The 56 kbit/s of V.90 is downstream only and requires the provider's end to connect digitally to the telephone network.
 
 DSL uses the same copper pair without the voice filter. ADSL uses frequencies up to about 1.1 MHz in narrow subchannels, and loads each with as many bits as its measured SNR supports ([UBC lecture notes](https://people.ece.ubc.ca/edc/4550.fall2017/lec5.pdf)). Attenuation grows with length and frequency. On a long loop the upper subchannels fall into the noise, and DSL rates drop with distance from the exchange.
 
