@@ -11,7 +11,7 @@ tags:
   - extern
   - debugging
 date: 2024-01-04
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -22,7 +22,7 @@ sources:
   - https://en.cppreference.com/w/c/language/storage_duration
 ---
 
-The first section meeting of the operating systems course reviewed C linkage through the `static` and `extern` keywords, pointers passed by address, and basic debugging with GDB. The summary is brief and omits most of the language.
+The first section meeting of the operating systems course reviewed C linkage through the `static` and `extern` keywords, pointers passed by address, and basic debugging with GDB.
 
 
 ## C Review
@@ -50,14 +50,14 @@ int main() {
 }
 ```
 
-An uninitialized pointer holds an indeterminate value, and dereferencing it interprets that value as an address, which is likely to cause an error.
+An uninitialized pointer holds an indeterminate value. Dereferencing it interprets that value as an address and is likely to cause an error.
 
 
 ## GDB Review
 
 `printf` debugging is of limited use when program state changes rapidly or when multiple threads are involved.
 
-The GNU debugger, `gdb`, inspects a running program directly. Its basic commands are the following.
+The GNU debugger, `gdb`, inspects a running program directly, with commands such as these.
 
 `run <...args>`: start execution
 

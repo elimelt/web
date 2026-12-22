@@ -8,14 +8,17 @@ tags:
   - failure detection
   - rpc
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the foundational distributed systems notes: remote procedure call, clocks and event ordering, global snapshots, mutual exclusion, and failure detection."
+description: "Index of the foundational distributed systems notes, on remote procedure call, clocks and event ordering, global snapshots, mutual exclusion, and failure detection."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A distributed system is a set of processes that share no memory or clock, communicate only by messages that may be delayed or lost, and run on machines that may crash. The foundations cover what follows from those conditions: the semantics of a remote call, how events are ordered without a common clock, how to record a consistent global state, how processes take turns without shared memory, and how a process decides that a peer has failed.
+Processes in a distributed system share no memory or clock. They communicate only by messages that may be delayed or lost, and they run on machines that may crash.
 
-[[systems/distributed-systems/foundations/RPC|Remote procedure call]] comes first. [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Lamport's 1978 paper]] defines happened-before and logical clocks, and [[systems/distributed-systems/foundations/clocks|clocks]] extends them to vector, hybrid logical and TrueTime clocks; the two are best read together. Global snapshots and mutual exclusion build on that ordering. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] supplies the leases and leader election that [[systems/distributed-systems/consensus-and-commit/index|consensus]] and [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup]] depend on. The RPC, snapshot and failure-detector notes include measurements.
+A [[systems/distributed-systems/foundations/RPC|remote procedure call]] can lose its request or its reply, or reach a server that then crashes, and its call semantics state what the caller can still rely on. [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Lamport's 1978 paper]] defines happened-before and logical clocks, and [[systems/distributed-systems/foundations/clocks|clocks]] extends them to vector, hybrid logical and TrueTime clocks; the two are best read together. Global snapshots and mutual exclusion build on that ordering. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] supplies the leases and leader election that [[systems/distributed-systems/consensus-and-commit/index|consensus]] and [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup]] depend on. Each of these notes includes measurements.
 
 ## Communication
 

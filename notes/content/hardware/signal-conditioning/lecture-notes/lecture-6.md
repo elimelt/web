@@ -11,12 +11,12 @@ tags:
   - phasors
   - energy storage
 date: 2024-01-17
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Lecture 6 of the signal conditioning course, on capacitors and inductors as energy storage elements, the complex representation of AC signals, phasors and impedance, with a worked RC low-pass example.
+description: Capacitors and inductors as energy storage elements, phasors as the complex representation of AC signals, and impedance, with a worked RC low-pass filter. From lecture 6 of a signal conditioning course.
 sources:
   - title: Signal conditioning course, lecture 6
     type: lecture
@@ -46,7 +46,9 @@ $$
 E = \frac{1}{2}CV^2
 $$
 
-Two consequences follow from $I_C = C\,dV/dt$. With a constant voltage the current is zero, so in DC steady state a capacitor is an open circuit. And a step change in voltage would require infinite current, so the voltage across a capacitor changes continuously. A capacitor passes changing signals and blocks DC; in series with the signal, followed by a resistor to ground, it forms a high-pass filter.
+With a constant voltage, $I_C = C\,dV/dt$ is zero, so in DC steady state a capacitor is an open circuit. A step change in voltage would require infinite current, so the voltage across a capacitor changes continuously.
+
+Placed in series with the signal and followed by a resistor to ground, a capacitor blocks DC while passing changing signals, which makes a high-pass filter.
 
 ## Inductors
 
@@ -62,7 +64,7 @@ $$
 E = \frac{1}{2}LI^2
 $$
 
-With a constant current the voltage is zero, so in DC steady state an inductor is a short circuit, and the current through it changes continuously. An inductor passes DC and impedes changing signals; in series with the signal, followed by a resistor to ground, it forms a low-pass filter.
+With a constant current the voltage is zero, so in DC steady state an inductor is a short circuit. The current through an inductor changes continuously. An inductor passes DC and impedes changing signals, and in series with the signal, followed by a resistor to ground, it forms a low-pass filter.
 
 ## Complex numbers for AC signals
 

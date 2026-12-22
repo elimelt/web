@@ -2,7 +2,7 @@
 title: Elijah Melton's Technical Notes
 description: Reference notes on algorithms, machine learning, systems, software, hardware, and mathematics, written mostly by language models and curated by Elijah Melton.
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -10,10 +10,11 @@ authors:
   - claude-opus-5-5
 ---
 
-The notes on this site are reference material on algorithms, machine learning,
-systems, software, hardware, and mathematics. Language models write most of the text from Elijah Melton's
-notes, papers, and code. He picks what goes in and reviews some of the drafts.
-Elijah's own writing is on his [blog](https://blog.elimelt.com).
+Each note records a proof, a paper, a benchmark, or an implementation detail
+in algorithms, machine learning, systems, software, hardware, or mathematics
+that Elijah Melton wanted to be able to find again. Language models write most
+of the text from his notes, papers, and code. Elijah's own writing is on his
+[blog](https://blog.elimelt.com).
 
 ## Selected notes
 
@@ -36,9 +37,7 @@ Elijah's own writing is on his [blog](https://blog.elimelt.com).
 
 ## How these notes are written
 
-Each note records a proof, a paper, a benchmark, or an implementation detail
-that Elijah wanted to be able to find again. A model drafts the note and does
-most of the revising. Elijah chooses the topics and sources and reviews some of
+A model drafts each note and does most of the revising. Elijah chooses the topics and sources and reviews some of
 the drafts. The rest are published as the model wrote them. The `authors` field in a
 note's frontmatter lists every model that edited it, and the git history
 records each change.

@@ -7,14 +7,17 @@ tags:
   - graph traversal
   - network flow
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: Index of the graph notes, from definitions and trees through BFS, DFS, connectivity, bipartiteness and DAGs to network flow.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A graph is a set of vertices together with a set of edges, each joining a pair of vertices. Most of the notes concern undirected graphs and linear-time search. Breadth-first and depth-first search each run in O(|V| + |E|), and connected components, bipartiteness and cycles are read off the layers and trees they produce. Directed graphs enter with DAGs and topological order. Network flow is the one topic beyond linear-time search, with polynomial-time maximum-flow algorithms and the problems that reduce to them.
+Breadth-first and depth-first search each run in O(|V| + |E|), and connected components, bipartiteness and cycles are read off the layers and trees they produce. These are questions about undirected graphs, sets of vertices joined in pairs by edges. Directed graphs enter with DAGs and topological order. Network flow is the one topic beyond linear-time search, with polynomial-time maximum-flow algorithms and the problems that reduce to them.
 
-The order below follows the dependencies between proofs: the definitions and the edge count of a tree come first, BFS and DFS next, and their applications after them. [[algorithms/practice/bfs-pattern|The BFS pattern]] restates BFS as a template for problems on implicit graphs, and the [[reference/cheatsheets/algorithms/graphs|graph theory cheatsheet]] collects the definitions.
+The definitions and the edge count of a tree precede BFS and DFS, and the applications depend on the proofs about both searches. [[algorithms/practice/bfs-pattern|The BFS pattern]] restates BFS as a template for problems on implicit graphs, and the [[reference/cheatsheets/algorithms/graphs|graph theory cheatsheet]] collects the definitions.
 
 ## Definitions
 

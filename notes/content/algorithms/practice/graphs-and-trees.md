@@ -10,20 +10,20 @@ tags:
   - contradiction
   - cycle detection
 date: 2024-04-14
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
 archive: true
-description: Two graph theory proof exercises, an inductive proof that a tree has at least as many leaves as vertices of degree at least 3 (with the exact count that the handshake lemma gives), and a proof by contradiction that a graph with n vertices and at least n edges has a cycle.
+description: An inductive proof that a tree has at least as many leaves as vertices of degree at least 3, with the exact count that the handshake lemma gives, and a proof by contradiction that a graph with n vertices and at least n edges has a cycle.
 sources:
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
 ---
 
-A [[algorithms/graphs/tree-intro|tree]] is a connected graph with no cycles, and a leaf is a vertex of degree $1$. The first exercise is an [[algorithms/foundations/induction|inductive proof]] that a tree has at least as many leaves as vertices of degree at least $3$. The second is a proof by contradiction that a graph with $n \ge 1$ vertices and at least $n$ edges contains a cycle.
+A tree with at least two vertices has at least two more leaves than vertices of degree at least $3$, and the handshake lemma gives the exact count. Problem 1 asks only for the weaker statement that no tree has fewer leaves than vertices of degree at least $3$, proved by [[algorithms/foundations/induction|induction]]. A [[algorithms/graphs/tree-intro|tree]] is a connected graph with no cycles, and a leaf is a vertex of degree $1$.
 
-Both proofs remove leaves and rely on two facts. A tree with at least two vertices has a leaf: an endpoint of a longest path has no neighbor besides the next vertex on the path, since another neighbor would either extend the path or close a cycle. Removing a leaf from a tree leaves a tree, since no path between two other vertices passes through a vertex of degree $1$, and deleting an edge cannot create a cycle.
+That proof removes a leaf, and so does the proof by contradiction in Problem 2 that a graph with $n \ge 1$ vertices and at least $n$ edges contains a cycle. A tree with at least two vertices has a leaf, because an endpoint of a longest path has no neighbor besides the next vertex on the path. Another neighbor would either extend the path or close a cycle. Removing a leaf from a tree leaves a tree, since no path between two other vertices passes through a vertex of degree $1$, and deleting an edge cannot create a cycle.
 
 ## Problem 1
 Let $G$ be a tree. Use induction to prove that the number of leaves of $G$ is at least the number of vertices of degree at least $3$ in $G$.
@@ -36,7 +36,7 @@ $P(n)$: every tree $G$ with $n$ vertices satisfies $L(G) \ge B(G)$.
 
 **Base case, $P(1)$.** A tree with one vertex has no leaves and no vertices of degree at least $3$, so $0 \ge 0$.
 
-**Inductive step.** Assume $P(k)$ holds for some $k \ge 1$, and let $G = (V, E)$ be a tree with $|V| = k + 1 \ge 2$. Choose a leaf $l$ of $G$ and let $p$ be its only neighbor. Removing $l$ and the edge $(l, p)$ gives a tree $G'$ with $k$ vertices, and by the IH, $L(G') \ge B(G')$. Only the degree of $p$ changes, so the cases depend on the degree of $p$ in $G'$.
+**Inductive step.** Assume $P(k)$ holds for some $k \ge 1$, and let $G = (V, E)$ be a tree with $|V| = k + 1 \ge 2$. Choose a leaf $l$ of $G$ and let $p$ be its only neighbor. Removing $l$ and the edge $(l, p)$ gives a tree $G'$ with $k$ vertices, and by the IH, $L(G') \ge B(G')$. Only the degree of $p$ changes, and the cases follow the degree of $p$ in $G'$.
 
 **Case 0**: $p$ has degree $0$ in $G'$. Then $G$ is a single edge, and $L(G) = 2$, $B(G) = 0$. This case occurs only when $k = 1$.
 
@@ -50,7 +50,7 @@ In every case $L(G) - B(G) \ge L(G') - B(G') \ge 0$, so $P(k + 1)$ holds.
 
 #### An exact count
 
-The bound is not tight. Each edge contributes $1$ to the degree of each of its two endpoints, so the degrees of any graph sum to twice the number of edges (the handshake lemma). A tree with $n \ge 2$ vertices has $n - 1$ edges and no vertex of degree $0$, so
+The bound is not tight. Each edge contributes $1$ to the degree of each of its two endpoints, and the degrees of any graph therefore sum to twice the number of edges (the handshake lemma). A tree with $n \ge 2$ vertices has $n - 1$ edges and no vertex of degree $0$, so
 
 $$
 \sum_{v \in V} (\deg v - 2) = 2(n - 1) - 2n = -2.
@@ -80,7 +80,7 @@ $$
 
 But $G$ has at least $n$ edges, which contradicts this bound. Therefore $G$ contains a cycle.
 
-[[algorithms/graphs/DFS|Depth-first search]] finds such a cycle: in an undirected graph, an edge from the current vertex to a visited vertex other than its DFS parent leads to an ancestor, and it closes a cycle with the tree path between them.
+[[algorithms/graphs/DFS|Depth-first search]] finds such a cycle. In an undirected graph, an edge from the current vertex to a visited vertex other than its DFS parent leads to an ancestor, and it closes a cycle with the tree path between them.
 
 ## Related notes
 

@@ -13,12 +13,12 @@ tags:
   - slow-start
   - cubic
 date: 2024-02-25
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: TCP connection setup and release, the RFC 6298 retransmission timer, and congestion control from AIMD and slow start through Reno, SACK and CUBIC, with an interactive Reno and CUBIC simulation.
+description: How TCP opens and closes connections, sets its retransmission timer under RFC 6298, and controls congestion, from AIMD and slow start through Reno, SACK and CUBIC, with an interactive Reno and CUBIC simulation.
 sources:
   - title: "RFC 9293: Transmission Control Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc9293
@@ -61,9 +61,9 @@ sources:
     type: textbook
 ---
 
-The Transmission Control Protocol (TCP), specified in [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293), provides a reliable, ordered byte stream over IP. It sets up and releases connections explicitly, retransmits lost data under an adaptive timeout, and limits each sender's rate through congestion control. [[systems/networks/4-transport/flow-control|Flow control]], which protects the receiver, has its own note.
+The Transmission Control Protocol (TCP), specified in [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293), provides a reliable, ordered byte stream over IP. It sets up and releases connections explicitly, retransmits lost data under an adaptive timeout, and limits each sender's rate through congestion control. Flow control, which protects the receiver, is described separately in [[systems/networks/4-transport/flow-control|flow control]].
 
-Windows below are counted in segments (packets), as Linux counts them; the RFCs count bytes.
+Linux counts windows in segments (packets), and so do the examples that follow; the RFCs count bytes.
 
 ## Connection establishment
 
@@ -112,16 +112,13 @@ If the passive side closes promptly, its ACK and FIN share one segment. Lost FIN
 
 ### TIME_WAIT
 
-The side that closed first then waits in the TIME_WAIT state, for two reasons:
-
-- **The last ACK may be lost.** The peer then retransmits its FIN, and the active closer must still exist to acknowledge it.
-- **Old segments may still be in the network.** A new connection on the same ports could otherwise accept one as new data.
+The side that closed first then waits in the TIME_WAIT state. Its last ACK may be lost, and the peer then retransmits its FIN, which the active closer must still exist to acknowledge. Old segments of the connection may also still be in the network, and a new connection on the same ports could otherwise accept one as new data.
 
 [RFC 9293](https://datatracker.ietf.org/doc/html/rfc9293) sets the wait to twice the maximum segment lifetime (MSL): with its MSL of 2 minutes, 4 minutes. Linux uses a fixed 60 seconds instead (`TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h)). A host that closes many short connections accumulates these entries.
 
 ## Retransmission timeout
 
-The retransmission timeout (RTO) is how long a sender waits for an ACK before resending. Too short, and it resends segments that were only delayed; too long, and the connection idles after a real loss. RTTs vary with path and queueing, so TCP measures them and adapts.
+The retransmission timeout (RTO) is how long a sender waits for an ACK before resending. An RTO that is too short resends segments that were only delayed, and one that is too long leaves the connection idle after a real loss. RTTs vary with path and queueing, so TCP measures them and adapts.
 
 ### The RFC 6298 estimator
 
@@ -139,26 +136,26 @@ $G$ is the clock granularity. The first sample sets SRTT $= R$ and RTTVAR $= R/2
 
 **Worked example.** A first sample of 100 ms gives SRTT = 100, RTTVAR = 50 and an RTO of 300 ms. A second of 120 ms gives RTTVAR = 0.75 × 50 + 0.25 × 20 = 42.5, then SRTT = 102.5, and an RTO of 272.5 ms.
 
-Three rules surround the estimator:
+Further rules bound and qualify the estimate.
 
 - **Minimum.** RFC 6298 says the RTO should be at least 1 second. Linux uses 200 ms (`TCP_RTO_MIN`).
 - **Backoff.** Each timeout doubles the RTO until a new RTT sample arrives.
 - **Karn's algorithm.** The ACK of a retransmitted segment is ambiguous about which copy it acknowledges, so it yields no RTT sample (unless timestamps, [RFC 7323](https://datatracker.ietf.org/doc/html/rfc7323), tell them apart).
 
-On fast paths the floor dominates: over Linux loopback the measured SRTT was 2 to 3 µs, yet the RTO was 204 ms. With every packet dropped, two quick retransmissions came first, then gaps of 0.44, 0.83, 1.66, 3.52 and 6.66 s.
+On fast paths the floor sets the RTO. Over Linux loopback the measured SRTT was 2 to 3 µs, yet the RTO was 204 ms. With every packet dropped, two quick retransmissions came first, then gaps of 0.44, 0.83, 1.66, 3.52 and 6.66 s.
 
 ## Congestion
 
 Congestion is the condition in which the traffic offered to part of a network exceeds the capacity available to carry it. Routers queue packets per output port to absorb bursts; when packets arrive faster than the port can send them for long enough, the queue fills and packets are dropped.
 
-Without congestion control, throughput can then collapse: dropped packets time out, senders retransmit, the retransmissions add load, and more packets drop. In 1986 this cut throughput between LBL and UC Berkeley from 32 kbit/s to 40 bit/s; [Jacobson and Karels (1988)](https://ee.lbl.gov/papers/congavoid.pdf) answered with slow start, congestion avoidance and the RTT variation estimate.
+Without congestion control, throughput can then collapse. Dropped packets time out, senders retransmit, the retransmissions add load, and more packets drop. In 1986 this cut throughput between LBL and UC Berkeley from 32 kbit/s to 40 bit/s. [Jacobson and Karels (1988)](https://ee.lbl.gov/papers/congavoid.pdf) answered with slow start, congestion avoidance and the RTT variation estimate.
 
 ### TCP's approach
 
-No one observes the whole network, so every sender probes for capacity and backs off when it sees congestion. The scheme is closed loop, host-driven and window-based, and relies on hosts cooperating. Algorithms differ in their signal:
+No one observes the whole network, so every sender probes for capacity and backs off when it sees congestion. The scheme is closed loop, host-driven and window-based, and relies on hosts cooperating. Algorithms differ in the signal they take as congestion.
 
-- **Packet loss**: Reno, CUBIC. Needs nothing from routers, but arrives only once a queue overflows.
-- **Rising delay**: TCP Vegas. Reacts earlier, but yields to loss-based flows.
+- **Packet loss**: Reno, CUBIC. Loss needs nothing from routers, but it appears only once a queue overflows.
+- **Rising delay**: TCP Vegas. A delay-based sender reacts earlier than a loss-based one, but it yields to loss-based flows.
 - **A model of the path**: BBR ([Cardwell et al., 2016](https://queue.acm.org/detail.cfm?id=3022184)) paces to estimates of bottleneck bandwidth and minimum RTT; the original BBR in mainline Linux "does not react directly to packet losses or delays" ([`tcp_bbr.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_bbr.c)).
 - **Router marks**: ECN, below.
 
@@ -166,7 +163,7 @@ No one observes the whole network, so every sender probes for capacity and backs
 
 Additive increase, multiplicative decrease (AIMD) is the control law of loss-based TCP: add a constant to the window every RTT, and on congestion multiply it by a factor below one. [Chiu and Jain (1989)](https://doi.org/10.1016/0169-7552(89)90019-6) showed that among linear controls, this is the one that converges to an allocation both efficient and fair.
 
-A phase plot shows why. Two hosts share a link of capacity 1, with $x$ the rate of H1 and $y$ the rate of H2. Fair points lie on $x = y$, efficient ones on $x + y = 1$. Additive increase moves the point at 45°, parallel to the fair line; multiplicative decrease moves it toward the origin, shrinking the gap between $x$ and $y$. Each cycle ends closer to where the lines meet.
+Take two hosts sharing a link of capacity 1, with $x$ the rate of H1 and $y$ the rate of H2. In a phase plot of the two rates, fair points lie on $x = y$ and efficient ones on $x + y = 1$. Additive increase moves the point at 45°, parallel to the fair line; multiplicative decrease moves it toward the origin, shrinking the gap between $x$ and $y$. Each cycle ends closer to where the lines meet.
 
 ![AIMD phase plot of two hosts converging to the fair and efficient allocation](./AIMD.png)
 
@@ -180,7 +177,7 @@ To keep a path busy, cwnd must cover the **bandwidth-delay product** (BDP), the 
 
 ### Slow start and congestion avoidance
 
-A new connection does not know the BDP. Slow start finds it in a few RTTs: cwnd grows by one segment per segment acknowledged, so each ACK releases two new segments and cwnd doubles every RTT. It starts from the initial window: three or four segments under [RFC 5681](https://datatracker.ietf.org/doc/html/rfc5681), or 10 under the experimental [RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928), which Linux uses. From 10, cwnd reaches 20, 40, 80 and 160 after four RTTs, close to the 167-packet BDP above.
+The BDP is unknown when a connection starts. Slow start finds it in a few RTTs. cwnd grows by one segment per segment acknowledged, so each ACK releases two new segments and cwnd doubles every RTT. It starts from the initial window, three or four segments under [RFC 5681](https://datatracker.ietf.org/doc/html/rfc5681), or 10 under the experimental [RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928), which Linux uses. From 10, cwnd reaches 20, 40, 80 and 160 after four RTTs, close to the 167-packet BDP above.
 
 Once cwnd reaches the slow-start threshold, ssthresh, the sender switches to congestion avoidance: additive increase of about one segment per RTT.
 
@@ -240,7 +237,7 @@ An induced loss on Linux loopback shows the decrease factors. In a slow-start ro
 
 ## Throughput under random loss
 
-How fast can Reno send on a path that loses a fraction $p$ of its packets? [Mathis et al. (1997)](https://doi.org/10.1145/263932.264023) derived it from the sawtooth, where one loss ends each climb from $W/2$ to $W$:
+On a path that loses a fraction $p$ of its packets, Reno's throughput follows from the sawtooth, where one loss ends each climb from $W/2$ to $W$. [Mathis et al. (1997)](https://doi.org/10.1145/263932.264023) derived it as
 
 $$\text{throughput} \approx \frac{\text{MSS}}{\text{RTT}} \sqrt{\frac{3}{2p}}$$
 

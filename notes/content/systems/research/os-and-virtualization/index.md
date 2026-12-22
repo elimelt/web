@@ -7,14 +7,17 @@ tags:
   - virtualization
   - papers
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: "Index of the paper notes on operating system structure and virtualization: Unix, the exokernel, Xen and the multikernel."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
 Each paper proposes a structure for the operating system and evaluates it on the hardware of its time. Unix (1974) built a small kernel around a hierarchical file system in which devices are files, and a process model of fork, exec and pipes. The exokernel (1995) limits the kernel to multiplexing hardware securely and moves abstractions such as virtual memory and file systems into library operating systems. Xen (2003) modifies guest kernels so that many can share one x86 machine under a hypervisor. The multikernel (2009) runs a kernel per core, with no shared state and communication only by messages.
 
-The papers are listed in publication order, which is a workable reading order. The course treatment of kernel structure, dual-mode operation and virtual machines is in [[systems/operating-systems/kernels-and-processes/index|kernels and processes]].
+Publication order is a workable reading order. The course treatment of kernel structure, dual-mode operation and virtual machines is in [[systems/operating-systems/kernels-and-processes/index|kernels and processes]].
 
 ## Kernel structure
 

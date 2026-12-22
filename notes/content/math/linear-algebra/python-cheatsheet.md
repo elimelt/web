@@ -10,7 +10,7 @@ tags:
   - matrices
   - vectors
 date: 2024-12-08
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -21,9 +21,9 @@ sources:
   - https://matplotlib.org/stable/users/explain/quick_start.html
 ---
 
-NumPy represents vectors and matrices as arrays, and its `numpy.linalg` module computes norms, determinants, inverses, ranks, eigendecompositions, singular value decompositions and solutions of linear systems. Matplotlib draws the vectors in two and three dimensions.
+In NumPy a vector or a matrix is an array. The `numpy.linalg` module computes norms, determinants, inverses, ranks, eigendecompositions, singular value decompositions and solutions of linear systems, and Matplotlib draws vectors in two and three dimensions.
 
-The mathematical definitions behind these operations are in [[math/linear-algebra/elementry-linear-algebra|Elementary Linear Algebra]] and the more comprehensive [[math/linear-algebra/cheatsheet|Matrix Theory reference]].
+The definitions behind these operations are in [[math/linear-algebra/elementry-linear-algebra|Elementary Linear Algebra]] and the more comprehensive [[math/linear-algebra/cheatsheet|Matrix Theory reference]].
 
 ## Working with Vectors in NumPy
 

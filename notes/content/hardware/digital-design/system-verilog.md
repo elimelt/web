@@ -10,12 +10,12 @@ tags:
   - digital electronics
   - hardware description languages
 date: 2024-04-02
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: SystemVerilog basics from CSE 369, covering nets and variables, four-state signal values, modules, the hardware execution model, and one AOI circuit written three ways and composed into a 2:1 mux.
+description: The SystemVerilog basics used in CSE 369, from nets, variables and four-state values to modules and the hardware execution model. One AND-OR-INVERT circuit is written three ways and composed into a 2:1 mux.
 sources:
   - title: UW CSE 369 lecture notes
     type: lecture
@@ -27,17 +27,13 @@ sources:
     type: article
 ---
 
-SystemVerilog is a hardware description language (HDL). A SystemVerilog program describes a digital circuit, as an interconnection of components or as behavior, for simulation and synthesis.
+SystemVerilog is a hardware description language (HDL). A SystemVerilog program describes a digital circuit, as an interconnection of components or as behavior. The description can be tested in simulation before it is synthesized and implemented in hardware. The syntax resembles C, but the [[#Execution model|execution model]] is different.
 
-The primitives and coding style are those used in CSE 369. The examples implement one AND-OR-INVERT circuit in three styles and compose it into a 2:1 multiplexer.
-
-## What Verilog is
-
-Verilog is a language for describing hardware. A design is described programmatically, so it can be tested in simulation before it is implemented in hardware. The syntax resembles C, but the execution model is different. SystemVerilog extends the older Verilog (IEEE 1364), and since 2009 the two have been a single standard, IEEE 1800. The name Verilog is often used for both.
+SystemVerilog extends the older Verilog (IEEE 1364), and since 2009 the two have been a single standard, IEEE 1800. The name Verilog is often used for both. The primitives and coding style follow CSE 369.
 
 ## Nets and variables
 
-A net (`wire`) transmits the value of whatever drives it. It behaves as a branching wire, since it can connect to many places. A net may have several drivers; when two drive different values, the result is contention, and the simulator resolves the net to `X`.
+A net (`wire`) transmits the value of whatever drives it. It behaves as a branching wire, since it can connect to many places. A net may have several drivers. When two drive different values, the result is contention, and the simulator resolves the net to `X`.
 
 A variable (`reg`) acts as a voltage source to which arbitrary values can be assigned, and it holds its value until the next assignment. A variable may have at most one continuous driver, so a signal with more than one driver must be a net.
 
@@ -56,11 +52,11 @@ Each bit of a `wire` or `logic` signal takes one of four values:
 
 ## Modules
 
-Modules are the unit of design in Verilog, comparable to classes in software. They define blocks with a boundary. Inputs are signals passed from outside the block to inside, and outputs are signals passed from inside to outside. Using a module inside another creates an instance, a separate copy of its hardware. Unlike objects, instances are fixed before simulation or synthesis begins; none are created at run time.
+Modules are the unit of design in Verilog, comparable to classes in software. They define blocks with a boundary. Inputs are signals passed from outside the block to inside, and outputs are signals passed from inside to outside. Using a module inside another creates an instance, a separate copy of its hardware. Unlike objects, instances are fixed before simulation or synthesis begins, and none are created at run time.
 
 ## Execution model
 
-A wire cannot be turned off. Wires transmit voltages almost instantly, and every gate and module computes continuously, unlike the sequential execution of a software program. The order of `assign` statements and instances in a module therefore does not matter: each describes a piece of hardware, and all of them operate at once.
+Wires transmit voltages almost instantly and cannot be turned off, and every gate and module computes continuously, unlike the sequential execution of a software program. The order of `assign` statements and instances in a module does not matter, because each describes a piece of hardware and all of them operate at once.
 
 Hardware also has no inherent notion of initialization. A physical wire that nothing drives can pick up voltage from its environment. In simulation, an undriven net reads `Z` and a `logic` variable reads `X` until it is first assigned.
 
@@ -137,7 +133,7 @@ Substituting the port connections into the AOI equation gives
 
 $$V = \overline{\mathit{VN}} = I \cdot \mathit{SEL} + J \cdot \overline{\mathit{SEL}},$$
 
-so `SEL = 1` selects `I` and `SEL = 0` selects `J`. With `SEL = 1`, `I = 1` and `J = 0`, the AND terms are `1` and `0`, so `VN = ~(1 | 0) = 0` and `V = 1`. The AOI output is inverted, so `VN` is low when the selected input is high, and the final `not` restores the intended mux output.
+so `SEL = 1` selects `I` and `SEL = 0` selects `J`. With `SEL = 1`, `I = 1` and `J = 0`, the AND terms are `1` and `0`, so `VN = ~(1 | 0) = 0` and `V = 1`. The AOI output is inverted, and `VN` is low when the selected input is high. The final `not` restores the mux output.
 
 ## Related
 

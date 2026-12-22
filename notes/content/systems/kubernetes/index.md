@@ -8,10 +8,12 @@ tags:
   - linux
   - virtualization
 date: 2026-12-19
+updated: 2026-12-22
 status: evergreen
-description: "An eight-part series on how Kubernetes v1.38 works inside, from the declarative API and its control loops to the API server and etcd, informers and the workqueue, the scheduler, the kubelet and container runtimes, cgroups and CPU throttling, Services and kube-proxy, and sandboxed runtimes and virtual machines, with each part measured on a real single-node cluster."
+description: "An eight-part series on how Kubernetes v1.38 works inside, from the declarative API and its control loops through the API server and etcd, controllers, the scheduler and the kubelet down to cgroups, Services and sandboxed runtimes, with each part measured on a real single-node cluster."
 authors:
   - elimelt
+  - claude-opus-5-5
 sources:
   - title: "Burns, Grant, Oppenheimer, Brewer and Wilkes (2016), Borg, Omega, and Kubernetes, ACM Queue 14(1)"
     url: https://doi.org/10.1145/2898442.2898444
@@ -27,11 +29,13 @@ sources:
     type: article
 ---
 
-Kubernetes is a system for running containerized workloads on a cluster of machines, built as a declarative API stored in etcd and a set of independent control loops, each of which reads the desired state of some objects from the API server and acts to make the observed state match it. Nothing in the system calls anything else directly: the scheduler, the controllers, the kubelet on every node and any extension coordinate only by reading and writing objects through the API server and watching for changes.
+Kubernetes, which runs containerized workloads on a cluster of machines, takes its design from Google's Borg and Omega ([Burns et al. 2016](https://doi.org/10.1145/2898442.2898444)). It is built as a declarative API stored in etcd and a set of independent control loops. Each loop reads the desired state of some objects from the API server and acts to make the observed state match it.
 
-That design comes from Google's Borg and Omega ([Burns et al. 2016](https://doi.org/10.1145/2898442.2898444)), and most of the system's behavior follows from it. A `kubectl apply` of a three-replica Deployment produced 27 or 28 object writes from five different components on the test cluster, and the resulting pods reached Ready in 0.7 to 1.2 s. Each part below takes one of those components or one of the kernel mechanisms underneath them, explains the problem it solves and what it costs, and measures it.
+The scheduler, the controllers, the kubelet on every node and any extension coordinate only by reading and writing objects through the API server and watching for changes. None of them calls another directly. On the test cluster, a `kubectl apply` of a three-replica Deployment produced 27 or 28 object writes from five different components, and the resulting pods reached Ready in 0.7 to 1.2 s.
 
-The measurements come from one 4-vCPU virtual machine running the official Kubernetes v1.38.0 binaries, etcd 3.7.3, containerd 2.4.2 with runc 1.5.3, and gVisor, with a single node and private control planes for the experiments that needed thousands of objects or fake nodes. The machine had no `/dev/kvm`, so Kata Containers, Firecracker and KubeVirt are described rather than run; its CPU and memory controllers were mounted as cgroup v1, and it withheld the capability to lower OOM scores. Each part's collapsed "How this was measured" section states where these limits affect a number.
+Each component, and each kernel mechanism underneath them, was measured on one 4-vCPU virtual machine running the official Kubernetes v1.38.0 binaries, etcd 3.7.3, containerd 2.4.2 with runc 1.5.3, and gVisor. It had a single node, plus private control planes for the experiments that needed thousands of objects or fake nodes.
+
+The machine had no `/dev/kvm`, so Kata Containers, Firecracker and KubeVirt are described rather than run. Its CPU and memory controllers were mounted as cgroup v1, and it withheld the capability to lower OOM scores. Each part's collapsed "How this was measured" section states where these limits affect a number.
 
 ## Series
 
@@ -44,4 +48,4 @@ The measurements come from one 4-vCPU virtual machine running the official Kuber
 7. [[systems/kubernetes/networking|Networking: CNI, Services and kube-proxy]]: the pod network model, CNI, Services and EndpointSlices, kube-proxy's iptables and nftables modes measured at up to 10,000 Services, conntrack, eBPF dataplanes and DNS search paths.
 8. [[systems/kubernetes/vms-and-sandboxes|Sandboxed runtimes and virtual machines]]: RuntimeClass and pod overhead, gVisor's platforms and their measured system-call costs, Kata Containers, Firecracker, KubeVirt and confidential containers.
 
-The series assumes the mechanisms covered elsewhere on the site: [[systems/security/namespaces-and-containers|namespaces and containers]] and [[systems/security/seccomp|seccomp]] for what a container is to the kernel, the [[systems/operating-systems/virtualization/index|virtualization series]] for what a VM-based runtime costs, [[systems/distributed-systems/consensus-and-commit/raft|Raft]] for how etcd replicates, and [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|cluster scheduling and DRF]] for the allocation problem the scheduler approximates.
+The series assumes the mechanisms described elsewhere on the site. [[systems/security/namespaces-and-containers|Namespaces and containers]] and [[systems/security/seccomp|seccomp]] explain what a container is to the kernel, and the [[systems/operating-systems/virtualization/index|virtualization series]] what a VM-based runtime costs. etcd replicates with [[systems/distributed-systems/consensus-and-commit/raft|Raft]], and [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|cluster scheduling and DRF]] describe the allocation problem the scheduler approximates.

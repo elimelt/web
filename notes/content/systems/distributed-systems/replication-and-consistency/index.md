@@ -7,14 +7,19 @@ tags:
   - consistency
   - crdts
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the notes on replicating state and the consistency models that say what replicas may return: primary-backup, consistency models, CRDTs, disconnected operation and cache coherence."
+description: "Index of the notes on replicating state and on the consistency models that say what replicas may return, covering primary-backup, consistency models, CRDTs, disconnected operation and cache coherence."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-Replication keeps copies of state on several machines for availability and lower latency, and a consistency model specifies which values a read may return while those copies are being updated. Strong models such as linearizability make the copies behave as a single copy, which requires coordination on writes and limits availability during a partition. Weak models let replicas diverge for a time and specify how they converge afterward.
+Copies of the same state on several machines give availability and lower latency. While the copies are being updated, which value may a read return? A consistency model answers that.
 
-[[systems/distributed-systems/replication-and-consistency/consistency|Consistency models]] defines the models that the other notes refer to. [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup]] and [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|distributed cache coherence]] provide strong consistency, through a single primary or through leases. [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]] and [[systems/distributed-systems/replication-and-consistency/disconnected-operation|disconnected operation]] accept writes without coordination and merge divergent copies. The consistency and CRDT notes include measurements; the other three are explanations.
+Strong models such as linearizability make the copies behave as a single copy. That requires coordination on writes and limits availability during a partition. Weak models let replicas diverge for a time and specify how they converge afterward.
+
+The models themselves are defined in [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]]. [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup]] and [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|distributed cache coherence]] provide strong consistency, through a single primary or through leases. [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]] and [[systems/distributed-systems/replication-and-consistency/disconnected-operation|disconnected operation]] accept writes without coordination and merge divergent copies. Each of them reports measurements.
 
 ## Models
 

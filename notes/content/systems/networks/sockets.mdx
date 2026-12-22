@@ -10,12 +10,12 @@ tags:
   - tcp
   - linux
 date: 2024-01-11
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The BSD sockets API in C and Python (socket, bind, listen, accept, connect, send, recv, close), the TCP states each call drives on Linux, the accept queue and what a full one does to connect latency, with loopback traces and measurements on Linux 6.18.
+description: The BSD sockets calls in C and Python, the TCP states each call drives on Linux, and how a full accept queue delays connect, with loopback traces and measurements on Linux 6.18.
 sources:
   - title: "socket(2) - Linux manual page"
     url: https://man7.org/linux/man-pages/man2/socket.2.html
@@ -46,11 +46,13 @@ sources:
     type: textbook
 ---
 
-The BSD sockets API is the system call interface through which a program creates communication endpoints, binds or connects them to network addresses, and sends and receives data over them. A socket is a file descriptor, so `close`, `read` and `write` also work on it. Each call below is given as its C prototype, following the [Linux man pages](https://man7.org/linux/man-pages/man2/socket.2.html), and its Python equivalent. The client and server at the end are adapted from [Computer Networks: A Systems Approach](https://book.systemsapproach.org/foundation/software.html). [[systems/networks/4-transport/TCP|TCP]] and [[systems/networks/4-transport/UDP|UDP]] describe the protocols beneath these calls.
+A blocking `connect` on a TCP socket returns when the handshake completes, even if the server has not yet called `accept`. The kernel runs that handshake against the listening socket and queues the finished connection, and `accept` blocks until a connection is queued. The kernel also moves bytes between per-socket buffers and the network, and it finishes the connection release after `close` has returned.
 
-For a TCP socket the kernel performs the protocol work: it runs the handshake that `connect` waits for and `accept` collects, moves bytes between per-socket buffers and the network, and finishes the connection release after `close` returns. The connection's state, one of the eleven in [RFC 9293 §3.3.2](https://datatracker.ietf.org/doc/html/rfc9293#section-3.3.2), is visible in `ss -t` and `/proc/net/tcp` but not to the program, which sees only return values and errors. [Kernel state beneath the calls](#kernel-state-beneath-the-calls) replays a recorded connection with those states.
+`connect`, `accept` and `close` belong to the BSD sockets API, the system call interface through which a program creates communication endpoints, binds or connects them to network addresses, and sends and receives data over them. A socket is a file descriptor, so `close`, `read` and `write` also work on it. The protocols beneath the calls are [[systems/networks/4-transport/TCP|TCP]] and [[systems/networks/4-transport/UDP|UDP]]. Each call is given as its C prototype, following the [Linux man pages](https://man7.org/linux/man-pages/man2/socket.2.html), with its Python equivalent. The [[#Simple Client|simple client]] and [[#Simple Server|server]] are adapted from [Computer Networks: A Systems Approach](https://book.systemsapproach.org/foundation/software.html).
 
-The diagram shows the lifecycle these calls implement, with the client's active open on the left and the server's passive open on the right. The dashed arrow is the [[systems/networks/4-transport/TCP#Three-way handshake|three-way handshake]], which the kernel completes against the listening socket before it queues the finished connection; `connect` returns at that point, even if the server has not yet called `accept`. `accept` blocks until a connection is queued.
+The connection's state is one of the eleven in [RFC 9293 §3.3.2](https://datatracker.ietf.org/doc/html/rfc9293#section-3.3.2). It is visible in `ss -t` and `/proc/net/tcp`, but the program sees only return values and errors. [Kernel state beneath the calls](#kernel-state-beneath-the-calls) replays a recorded connection with those states.
+
+In the lifecycle the calls implement, the client opens actively (left) and the server passively (right), and the dashed arrow is the [[systems/networks/4-transport/TCP#Three-way handshake|three-way handshake]].
 
 ```mermaid
 flowchart TD
@@ -134,9 +136,15 @@ serversock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # bind beside 
 serversock.bind(('', port))  # every local interface
 ```
 
-In Python the empty host string means `INADDR_ANY`, every local interface. Binding to `socket.gethostname()` instead binds only the one address the host name resolves to, which on many Linux systems is a loopback address that remote clients cannot reach. On Linux a port below `net.ipv4.ip_unprivileged_port_start` (1024 by default) requires `CAP_NET_BIND_SERVICE`; `bind` to port 80 as an unprivileged user failed with `EACCES`.
+In Python the empty host string means `INADDR_ANY`, every local interface. Binding to `socket.gethostname()` instead binds only the one address the host name resolves to. On many Linux systems that is a loopback address, which remote clients cannot reach.
 
-`bind` fails with `EADDRINUSE` while another socket holds the address. A connection that the server closed first leaves a [[systems/networks/4-transport/TCP#TIME_WAIT|TIME_WAIT]] socket on the server's port, for 60 seconds on Linux (`TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h)), so a restarted server finds its port taken. `SO_REUSEADDR` permits the new `bind` only if the old socket also had it: with the option on the old listener (and so on its connections) and on the new socket, `bind` succeeded beside the TIME_WAIT socket; with it on the new socket alone, `bind` failed. When the client closed first, the TIME_WAIT socket was on the client's port and the server's port was free at once. Beside a live listener `bind` failed even with `SO_REUSEADDR` on both sockets; several listeners share a port only with `SO_REUSEPORT` ([socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)).
+On Linux a port below `net.ipv4.ip_unprivileged_port_start` (1024 by default) requires `CAP_NET_BIND_SERVICE`. A `bind` to port 80 as an unprivileged user failed with `EACCES`.
+
+`bind` fails with `EADDRINUSE` while another socket holds the address. A connection that the server closed first leaves a [[systems/networks/4-transport/TCP#TIME_WAIT|TIME_WAIT]] socket on the server's port, for 60 seconds on Linux (`TCP_TIMEWAIT_LEN` in [`include/net/tcp.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h)). A restarted server then finds its port taken.
+
+`SO_REUSEADDR` permits the new `bind` only if the old socket also had it. With the option on the old listener (and so on its connections) and on the new socket, `bind` succeeded beside the TIME_WAIT socket. With it on the new socket alone, `bind` failed. When the client closed first, the TIME_WAIT socket was on the client's port, and the server's port was free at once.
+
+Beside a live listener, `bind` failed even with `SO_REUSEADDR` on both sockets. Several listeners can share a port only with `SO_REUSEPORT` ([socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)).
 
 ### Listening on a Socket
 
@@ -170,15 +178,25 @@ serversock.listen(backlog)
 
 #### The accept queue
 
-A listening socket holds connections in two stages. A SYN creates a request socket in state SYN_RECV, bounded in number by `net.ipv4.tcp_max_syn_backlog` unless SYN cookies are in use. When the client's ACK completes the handshake, the kernel creates the connected socket and appends it to the listener's accept queue, and `accept` removes the oldest entry. Since Linux 2.2 the `backlog` argument bounds only the accept queue ([listen(2)](https://man7.org/linux/man-pages/man2/listen.2.html)). Linux caps it at `net.core.somaxconn` and refuses a new connection while the queue holds more than `backlog` entries (`sk_acceptq_is_full` in [`include/net/sock.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/sock.h)), so `backlog + 1` connections fit. With no process calling `accept`, twelve non-blocking `connect` calls completed 1, 2, 3, 5 and 9 handshakes for backlogs 0, 1, 2, 4 and 8, and `listen(1000)` under `somaxconn = 8` admitted 9. For a listening socket `ss -lnt` reports the queue length as `Recv-Q` and the limit as `Send-Q` ([`tcp_diag.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_diag.c)).
+A SYN that reaches a listening socket creates a request socket in state SYN_RECV. The number of these is bounded by `net.ipv4.tcp_max_syn_backlog` unless SYN cookies are in use. When the client's ACK completes the handshake, the kernel creates the connected socket and appends it to the listener's accept queue. `accept` removes the oldest entry.
+
+Since Linux 2.2 the `backlog` argument bounds only the accept queue ([listen(2)](https://man7.org/linux/man-pages/man2/listen.2.html)). Linux caps it at `net.core.somaxconn`. It refuses a new connection while the queue holds more than `backlog` entries (`sk_acceptq_is_full` in [`include/net/sock.h`](https://github.com/torvalds/linux/blob/v6.18/include/net/sock.h)), so `backlog + 1` connections fit.
+
+With no process calling `accept`, twelve non-blocking `connect` calls completed 1, 2, 3, 5 and 9 handshakes for backlogs 0, 1, 2, 4 and 8. `listen(1000)` under `somaxconn = 8` admitted 9. For a listening socket, `ss -lnt` reports the queue length as `Recv-Q` and the limit as `Send-Q` ([`tcp_diag.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_diag.c)).
 
 #### A full accept queue
 
-While the accept queue is full, `tcp_conn_request` in [`net/ipv4/tcp_input.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c) discards each arriving SYN without a reply and counts it in `ListenOverflows` and `ListenDrops` (`nstat -az`). To the client this is a lost SYN: its socket stays in SYN_SENT, `connect` keeps blocking, and the SYN is retransmitted after the initial retransmission timeout of 1 s ([RFC 6298 §2.1](https://datatracker.ietf.org/doc/html/rfc6298#section-2.1)). Since Linux 6.5 the first `net.ipv4.tcp_syn_linear_timeouts` retransmissions (4 by default) keep that 1 s spacing before exponential backoff starts ([ip-sysctl](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst)); earlier kernels doubled the interval after each one.
+While the accept queue is full, `tcp_conn_request` in [`net/ipv4/tcp_input.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c) discards each arriving SYN without a reply. It counts the SYN in `ListenOverflows` and `ListenDrops` (`nstat -az`).
+
+The client sees a lost SYN. Its socket stays in SYN_SENT, `connect` keeps blocking, and the SYN is retransmitted after the initial retransmission timeout of 1 s ([RFC 6298 §2.1](https://datatracker.ietf.org/doc/html/rfc6298#section-2.1)). Since Linux 6.5, the first `net.ipv4.tcp_syn_linear_timeouts` retransmissions (4 by default) keep that 1 s spacing before exponential backoff starts ([ip-sysctl](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst)). Earlier kernels doubled the interval after each one.
 
 <SocketTimeline preset="overflow" backlog={2} />
 
-In these runs the server slept for 2.5 s after `listen`, and eight clients connected 20 ms apart. In 5 runs at each of backlogs 1, 2 and 4, exactly `backlog + 1` clients connected at once. Each of the others had three SYNs dropped, 1.004 to 1.036 s apart, and its `connect` returned 3.05 to 3.08 s after the call, at the first retransmission after the server began accepting. `ListenOverflows` grew by 3 per waiting client: 18, 15 and 9 for backlogs 1, 2 and 4. A burst larger than the accept queue thus adds whole seconds to `connect`, and on the server only the drop counters record it. With backlog 0 the SYN-queue limit is also 0 (`inet_csk_reqsk_queue_is_full`), and the listener answered some SYNs with SYN cookies; in each such run as many clients (one or two) saw `connect` succeed while the server discarded their final ACK, and `accept` returned those connections only when the client sent its next segment, its FIN 0.70 to 0.78 s later.
+In the recorded runs the server slept for 2.5 s after `listen`, and eight clients connected 20 ms apart. In 5 runs at each of backlogs 1, 2 and 4, exactly `backlog + 1` clients connected at once.
+
+Each of the other clients had three SYNs dropped, 1.004 to 1.036 s apart. Its `connect` returned 3.05 to 3.08 s after the call, at the first retransmission after the server began accepting. The server recorded those seconds only in its drop counters, where `ListenOverflows` grew by 3 per waiting client, to 18, 15 and 9 for backlogs 1, 2 and 4.
+
+With backlog 0 the SYN-queue limit is also 0 (`inet_csk_reqsk_queue_is_full`), and the listener answered some SYNs with SYN cookies. In each such run, one or two clients saw `connect` succeed while the server discarded their final ACK. `accept` returned those connections only when the client sent its next segment, its FIN, 0.70 to 0.78 s later.
 
 ### Accepting a Connection
 
@@ -208,7 +226,7 @@ int accept(int socket, struct sockaddr *address, socklen_t *addr_len);
 clientsock, addr = serversock.accept()
 ```
 
-The listening socket is unchanged and keeps accepting; all data for this client goes through the returned socket. In the recorded runs `accept` returned connections in the order their handshakes completed, which can differ from the order of the clients' first SYNs.
+The listening socket is unchanged and keeps accepting. All data for this client goes through the returned socket. In the recorded runs, `accept` returned connections in the order their handshakes completed, which can differ from the order of the clients' first SYNs.
 
 ## Client Side
 
@@ -242,7 +260,7 @@ clientsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 clientsock.connect(('elimelt.com', port))  # a host name, not a URL
 ```
 
-The client does not call `bind`; the kernel assigns it an unused ephemeral port from `net.ipv4.ip_local_port_range` (32768 to 60999 by default) during `connect`. Linux tries even ports first for `connect` and leaves odd ones for `bind` to port 0 ([`inet_connection_sock.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inet_connection_sock.c)); all 25,000 ports assigned in the latency runs below were even. A blocking `connect` returns when the handshake completes, whether or not the server has called `accept`.
+The client does not call `bind`. During `connect` the kernel assigns it an unused ephemeral port from `net.ipv4.ip_local_port_range` (32768 to 60999 by default). Linux tries even ports first for `connect` and leaves odd ones for `bind` to port 0 ([`inet_connection_sock.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inet_connection_sock.c)). All 25,000 ports assigned in the [[#Kernel state beneath the calls|latency runs]] were even.
 
 ## Sending and Receiving Data
 
@@ -286,7 +304,13 @@ clientsock.sendall(b'Hello, world!')  # bytes, not str
 data = clientsock.recv(1024)  # b'' means the peer closed
 ```
 
-A TCP socket carries a byte stream, so the boundaries between `send` calls are not preserved. If the client sends `hello\n` and then `world\n`, 6 bytes each, the server's `recv(1024)` may return all 12 bytes at once, or `hel` followed by the remaining 9 bytes in a second call. Over loopback, with the receiver reading 10 ms after both writes, `recv(1024)` returned all 12 bytes in each of 5 trials; in the trace below the two writes crossed as two segments and one `recv` returned both. A receiver therefore loops until it has a complete message by its own framing (a newline, a length prefix) and treats a return of 0 as end of file. On the sending side, `send` returns the number of bytes it queued, which can be fewer than requested on a non-blocking socket or after a signal; Python's `sendall` retries until every byte is sent. [[systems/networks/4-transport/UDP|UDP]] sockets keep datagram boundaries instead: each `recv` returns one datagram.
+A TCP socket carries a byte stream, so the boundaries between `send` calls are not preserved. Suppose the client sends `hello\n` and then `world\n`, 6 bytes each. The server's `recv(1024)` may return all 12 bytes at once, or `hel` followed by the remaining 9 bytes in a second call.
+
+Over loopback, with the receiver reading 10 ms after both writes, `recv(1024)` returned all 12 bytes in each of 5 trials. In the [recorded trace](#kernel-state-beneath-the-calls), the two writes crossed as two segments and one `recv` returned both. A receiver therefore loops until it has a complete message by its own framing (a newline, a length prefix), and it treats a return of 0 as end of file.
+
+On the sending side, `send` returns the number of bytes it queued. That can be fewer than requested on a non-blocking socket or after a signal. Python's `sendall` retries until every byte is sent.
+
+[[systems/networks/4-transport/UDP|UDP]] sockets keep datagram boundaries instead, and each `recv` returns one datagram.
 
 ## Closing a Socket
 
@@ -309,17 +333,23 @@ int close(int socket);
 clientsock.close()
 ```
 
-`close` releases the descriptor and, for TCP, starts the [[systems/networks/4-transport/TCP#Connection release|connection release]], which the kernel completes after `close` has returned. If another descriptor still refers to the socket (after `dup` or `fork`), `close` releases only that descriptor and the connection stays open ([close(2)](https://man7.org/linux/man-pages/man2/close.2.html)). If received data is still unread, Linux sends RST instead of FIN and discards the connection (`__tcp_close` in [`net/ipv4/tcp.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c)); the peer's next `recv` then failed with `ECONNRESET`, where after the server had read the data it returned 0. To send end of file while still reading the peer's reply, call `shutdown(socket, SHUT_WR)` first.
+`close` releases the descriptor. For TCP it also starts the [[systems/networks/4-transport/TCP#Connection release|connection release]], which the kernel completes after `close` has returned. If another descriptor still refers to the socket (after `dup` or `fork`), `close` releases only that descriptor and the connection stays open ([close(2)](https://man7.org/linux/man-pages/man2/close.2.html)).
+
+If received data is still unread, Linux sends RST instead of FIN and discards the connection (`__tcp_close` in [`net/ipv4/tcp.c`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c)). The peer's next `recv` then failed with `ECONNRESET`. When the server had read the data first, the peer's `recv` returned 0.
+
+To send end of file while still reading the peer's reply, call `shutdown(socket, SHUT_WR)` first.
 
 ## Kernel state beneath the calls
 
-The figure replays one connection recorded over loopback. The server calls `listen(4)` at 0 ms and `accept` at 20 ms; the client calls `connect` at 10 ms, writes `hello\n` and `world\n` with two `send` calls at 30 ms and closes at 60 ms; the server reads at 40 ms and closes at 70 ms.
+The figure replays one connection recorded over loopback. The server calls `listen(4)` at 0 ms and `accept` at 20 ms. The client calls `connect` at 10 ms, writes `hello\n` and `world\n` with two `send` calls at 30 ms, and closes at 60 ms. The server reads at 40 ms and closes at 70 ms.
 
 <SocketTimeline preset="lifecycle" />
 
-Three properties of the trace held in all 5 recorded runs. `connect` returned 10.0 to 10.1 ms before `accept` returned, the gap the script left between them, because the connection waited in the accept queue. The first `recv` returned 12 bytes. The server's kernel did not acknowledge the client's FIN at once: `tcp_fin` moves the socket to CLOSE_WAIT and schedules a delayed acknowledgment, the server's FIN 8.5 to 10.1 ms later carried it, and the client went from FIN_WAIT1 to TIME_WAIT without entering FIN_WAIT2.
+In all 5 recorded runs, `connect` returned 10.0 to 10.1 ms before `accept` returned. That is the gap the script left between the two calls, and the connection spent it in the accept queue. The first `recv` returned 12 bytes in every run.
 
-With the server already blocked in `accept`, a blocking `connect` from a C client over loopback took a median of 16.1 to 19.1 µs per run, and the server's `accept` returned a median of 10.5 to 16.4 µs after `connect` returned (5 runs of 5,000 connections, client and server on separate cores).
+The server's kernel did not acknowledge the client's FIN at once. `tcp_fin` moves the socket to CLOSE_WAIT and schedules a delayed acknowledgment. The server's FIN, 8.5 to 10.1 ms later, carried the acknowledgment, and the client went from FIN_WAIT1 to TIME_WAIT without entering FIN_WAIT2.
+
+With the server already blocked in `accept`, a blocking `connect` from a C client over loopback took a median of 16.1 to 19.1 µs per run. The server's `accept` returned a median of 10.5 to 16.4 µs after `connect` returned (5 runs of 5,000 connections, client and server on separate cores).
 
 ## Simple Client
 
@@ -481,7 +511,7 @@ while True:
 > [!note]- Changes from the book's version
 > The book's server passes `accept` an uninitialized `addr_len`, loops forever if `recv` returns -1, and prints each buffer with `fputs`, which reads past the received bytes whenever a `recv` does not end on the client's terminating NUL byte. The server above initializes `addr_len`, stops on 0 or -1, and writes exactly `buf_len` bytes with `fwrite`, so the client no longer sends the NUL. The client resolves the host with `getaddrinfo` instead of the obsolete `gethostbyname`, checks `send`, and closes its socket. The four programs were compiled and run against each other over loopback on a Linux 6.18 VM (gcc, Python 3).
 
-> [!note]- How this was measured
+> [!note]- Namespaces, programs and machine
 > **Isolation.** Every run executes in a fresh network namespace (`unshare -n`) with its own loopback interface, port space, sysctls and counters, so no other process on the machine shares the listener or the `TcpExt` counters. [`nsutil.py`](sockets-experiments/nsutil.py) brings `lo` up with an ioctl (iproute2 is not installed), reads `/proc/net/tcp`, `TCP_INFO` and `/proc/net/netstat`, and captures every segment on `lo` with an `AF_PACKET` socket and kernel timestamps.
 >
 > **Traces.** [`lifecycle.py`](sockets-experiments/lifecycle.py) forks a server, a client and a sampler that reads `/proc/net/tcp` every 0.5 ms (each read takes about 0.6 ms, because the file walks the host's whole connection table). [`overflow.py`](sockets-experiments/overflow.py) runs the eight-client experiment; each client binds port 18630 + i so its port names it. [`semantics.py`](sockets-experiments/semantics.py) holds the `bind`, RST, coalescing, queue-capacity and port-80 checks. [`latency.c`](sockets-experiments/latency.c) pins the client to CPU 2 and the server to CPU 3, and pauses 200 µs between connections. Per run, `connect` p99 was 40 to 74 µs and `accept`-after-`connect` p99 was 0.12 to 2.2 ms; the spread in that tail comes from the shared machine.

@@ -7,12 +7,12 @@ tags:
   - gpu
   - batching
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the model-serving notes, on inference bottlenecks, GPU behavior and the optimization of large models.
+description: Index of the notes on serving trained models, large language models in particular, on GPUs, from bottleneck analysis to batching, memory management and model compression.
 sources:
   - title: "LoRA: Low-Rank Adaptation of Large Language Models"
     url: https://arxiv.org/abs/2106.09685
@@ -25,9 +25,9 @@ sources:
     type: docs
 ---
 
-Model serving systems execute trained models, large language models in particular, on GPU hardware under latency and throughput objectives. Their analysis concerns where execution time and memory are spent and which optimization changes the binding bottleneck. [[ml/gpu-programming/gpu-basics|GPU basics]] and [[ml/serving-systems/performance-modeling|performance modeling]] supply the hardware model and the bottleneck analysis on which the later optimization notes rely.
+Serving a trained model, a large language model in particular, means running fixed weights on GPU hardware under latency and throughput objectives. Each optimization moves execution time or memory from one place to another and can change which bottleneck binds. [[ml/gpu-programming/gpu-basics|GPU basics]] and [[ml/serving-systems/performance-modeling|performance modeling]] supply the hardware model and the bottleneck analysis that the later notes rely on.
 
-The remaining notes fall into several groups. [[ml/serving-systems/batching|Batching]] and [[ml/serving-systems/memory-management|memory management]] concern system design. [[ml/serving-systems/transformers|Transformers]], [[ml/serving-systems/speculative-decoding|speculative decoding]] and [[ml/serving-systems/mixture-of-experts|mixture of experts]] relate the systems work to model structure, and [[ml/serving-systems/quantization|quantization]] and [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]] shrink the model itself. GPU kernels and interconnects are in [[ml/gpu-programming/index|GPU programming]], and parallelism, distributed training and fine-tuning are in [[ml/training-systems/index|training systems]].
+[[ml/serving-systems/batching|Batching]] and [[ml/serving-systems/memory-management|memory management]] concern system design. [[ml/serving-systems/transformers|Transformers]], [[ml/serving-systems/speculative-decoding|speculative decoding]] and [[ml/serving-systems/mixture-of-experts|mixture of experts]] relate the systems work to model structure. [[ml/serving-systems/quantization|Quantization]] and [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]] shrink the model itself. GPU kernels and interconnects are in [[ml/gpu-programming/index|GPU programming]], and parallelism, distributed training and fine-tuning are in [[ml/training-systems/index|training systems]].
 
 ## Entry points
 

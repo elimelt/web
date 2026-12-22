@@ -9,14 +9,19 @@ tags:
   - memory hierarchy
   - microarchitecture
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: Index of the C microbenchmarks that measure memory latency and bandwidth, memory-level parallelism, prefetching, TLB misses, branch mispredictions, store forwarding, false sharing and reductions.
+description: Index of the C microbenchmarks, grouped into the memory hierarchy, the core pipeline and effects between cores.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-A microbenchmark isolates one hardware effect in a small loop and measures its cost. Each note states what the loop measures, reports the results and ties them to the microarchitectural mechanism; the C harnesses, run scripts and raw results for most of them sit in the same folder. Most runs are on an Emerald Rapids cloud VM. The DRAM latency and store-forwarding results come from an Intel Core i9-13900HK, the branch note's CPU was not recorded, and part of the memory-level parallelism data comes from an unrecorded machine.
+Queueing and scaling models take the service time of a resource as given. For memory, address translation, branches and cache coherence, that time is set by the microarchitecture, and each of these benchmarks times a small C loop that isolates one such effect and ties the result to its mechanism. The C harnesses, run scripts and raw results for most of them sit beside the notes.
 
-The memory notes form a sequence. [[systems/performance/microbenchmarks/README|DRAM latency]] measures the latency of one miss with a pointer chase, [[systems/performance/microbenchmarks/mlp|memory-level parallelism]] measures how many misses overlap, [[systems/performance/microbenchmarks/bandwidth|bandwidth]] relates one core's bandwidth to that overlap by Little's law, and [[systems/performance/microbenchmarks/prefetch|prefetching]] compares software prefetches with the hardware prefetchers. The mechanisms are explained in [[hardware/computer-architecture/index|computer architecture]], and [[hardware/computer-architecture/experiments-and-benchmarking|experiments and benchmarking]] describes how runs are recorded.
+Most runs are on an Emerald Rapids cloud VM. The DRAM latency and store-forwarding results come from an Intel Core i9-13900HK. The branch note's CPU was not recorded, and part of the memory-level parallelism data comes from an unrecorded machine.
+
+The memory notes form a sequence. [[systems/performance/microbenchmarks/README|DRAM latency]] measures the latency of one miss with a pointer chase. [[systems/performance/microbenchmarks/mlp|Memory-level parallelism]] measures how many misses overlap. [[systems/performance/microbenchmarks/bandwidth|Bandwidth]] relates one core's bandwidth to that overlap by Little's law, and [[systems/performance/microbenchmarks/prefetch|prefetching]] compares software prefetches with the hardware prefetchers. The mechanisms are explained in [[hardware/computer-architecture/index|computer architecture]], and [[hardware/computer-architecture/experiments-and-benchmarking|experiments and benchmarking]] describes how runs are recorded.
 
 ## Memory hierarchy
 

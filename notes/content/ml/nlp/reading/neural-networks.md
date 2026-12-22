@@ -11,21 +11,21 @@ tags:
   - feedforward
   - backpropagation
 date: 2025-01-14
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Feedforward neural networks for NLP, covering activation functions, the XOR problem, layer notation and dimensionality, cross-entropy loss, and backpropagation.
+description: Feedforward neural networks as NLP classifiers, following SLP3 chapter 7, from activation functions and the XOR problem to layer notation and dimensionality, cross-entropy loss and backpropagation.
 sources:
   - title: Jurafsky & Martin, Speech and Language Processing (3rd ed. draft, January 2025), Chapter 7, Neural Networks
     url: https://web.stanford.edu/~jurafsky/slp3/7.pdf
     type: textbook
 ---
 
-A feedforward neural network is a multilayer network of computational units in which the output of each layer is the input to the next and the connections form no cycles. Each unit applies a nonlinear activation function to a weighted sum of its inputs plus a bias. Chapter 7 of [SLP3](https://web.stanford.edu/~jurafsky/slp3/7.pdf) (January 2025 draft) treats these networks as classifiers for NLP.
+A single perceptron cannot compute XOR, but a network with one hidden layer of two ReLU units can ([[#The XOR Problem]]). That network is a small feedforward neural network. Its computational units are arranged in layers, the output of each layer is the input to the next, and the connections form no cycles. Each unit applies a nonlinear activation function to a weighted sum of its inputs plus a bias.
 
-Applied to the same [[ml/nlp/reading/classification|classification]] problems as [[ml/nlp/reading/multinomial-logistic-regression|multinomial logistic regression]], a network with nonlinear hidden layers can represent decision boundaries that are not linear in the input, and it learns a representation of the input from data in place of hand-crafted features.
+On the same [[ml/nlp/reading/classification|classification]] problems as [[ml/nlp/reading/multinomial-logistic-regression|multinomial logistic regression]], a network with nonlinear hidden layers can represent decision boundaries that are not linear in the input. It also learns a representation of the input from data, in place of hand-crafted features. Chapter 7 of [SLP3](https://web.stanford.edu/~jurafsky/slp3/7.pdf) (January 2025 draft) treats these networks as classifiers for NLP.
 
 ## Activation Functions
 
@@ -35,7 +35,7 @@ $$
 y = \sigma(z) = \frac{1}{1 + e^{-z}}
 $$
 
-SLP3 notes that $\sigma$ is rarely used as an activation in practice, and that $\tanh$, which is similar but almost always works better, is preferred. $\tanh$ is a rescaled sigmoid, $\tanh(z) = 2\sigma(2z) - 1$, with range $(-1, 1)$ instead of $(0, 1)$.
+SLP3 notes that $\sigma$ is rarely used as an activation in practice. It prefers $\tanh$, which is similar but almost always works better. $\tanh$ is a rescaled sigmoid, $\tanh(z) = 2\sigma(2z) - 1$, with range $(-1, 1)$ instead of $(0, 1)$.
 
 $$
 y = \tanh(z) = \frac{e^{z} - e^{-z}}{e^{z} + e^{-z}}
@@ -47,7 +47,9 @@ $$
 y = \text{ReLU}(z) = \max(0, z)
 $$
 
-For large $|z|$, $\sigma$ and $\tanh$ saturate: the output is close to its limit and the derivative is close to $0$. Backpropagation multiplies such derivatives layer by layer, so the gradient reaching early layers shrinks toward $0$ and their weights barely change. This is the vanishing gradient problem. The derivative of ReLU is $1$ for every positive $z$, so ReLU does not saturate on that side, and it is also cheap to compute.
+For large $|z|$, $\sigma$ and $\tanh$ saturate: the output is close to its limit and the derivative is close to $0$. Backpropagation multiplies such derivatives layer by layer, and the gradient that reaches the early layers shrinks toward $0$, leaving their weights almost unchanged. This is the vanishing gradient problem.
+
+The derivative of ReLU is $1$ for every positive $z$, so ReLU does not saturate on that side, and it is simple to compute.
 
 ## The XOR Problem
 
@@ -79,13 +81,15 @@ $$
 | $(1, 0)$ | $(1, 0)$ | $1$ |
 | $(1, 1)$ | $(2, 1)$ | $0$ |
 
-The hidden layer maps both positive inputs to the same point $h = (1, 0)$, and in $h$ space the classes are linearly separable. Here the weights are given; in practice they are learned by backpropagation, so the hidden layer learns its own representation of the input.
+The hidden layer maps both positive inputs to the same point $h = (1, 0)$, and in $h$ space the classes are linearly separable.
+
+Here the weights are given. In practice backpropagation learns them, and training produces the hidden layer's representation of the input.
 
 ## Feedforward Neural Networks
 
-Feedforward networks are sometimes called multilayer perceptrons (MLPs). SLP3 calls the name a misnomer, since a perceptron uses a step function and the units of modern networks use nonlinearities such as ReLU and $\tanh$.
+Feedforward networks are sometimes called multilayer perceptrons (MLPs). SLP3 calls the name a misnomer, because a perceptron uses a step function and the units of modern networks use nonlinearities such as ReLU and $\tanh$.
 
-The network has three types of nodes.
+A network's nodes are its input units, hidden units and output units.
 
 ### Input units
 
@@ -93,7 +97,7 @@ The vector of input units is $x$, with one node for each feature of the input.
 
 ### Hidden layers
 
-A network has one or more layers of hidden units, each with a nonlinear activation function. In a fully connected layer, each unit is connected to every unit in the previous layer, so each hidden unit sums over all input values.
+A network has one or more layers of hidden units, each with a nonlinear activation function. In a fully connected layer, each unit is connected to every unit in the previous layer and sums over all of its values.
 
 The weights and biases of the units in a layer are combined into a weight matrix $W$ and a bias vector $b$. Element $W_{ji}$ is the weight from the $i$th input unit $x_i$ to the $j$th hidden unit $h_j$. The output of a hidden layer with activation function $f$ is
 
@@ -113,7 +117,7 @@ $$
 
 ### Output units
 
-The output layer is the final layer of the network. For $K$ classes its output $\hat{y} \in \mathbb{R}^K$ is an estimate of the probability distribution over classes. The output weight matrix $U$ maps the last hidden layer to scores $z = U h$, and the softmax function normalizes the scores into a distribution:
+The output layer is the final layer of the network. For $K$ classes its output $\hat{y} \in \mathbb{R}^K$ estimates the probability distribution over classes. The output weight matrix $U$ maps the last hidden layer to scores $z = U h$, and softmax normalizes the scores into a distribution:
 
 $$
 \hat{y} = \text{softmax}(z)
@@ -125,9 +129,7 @@ $$
 
 ### Comparison with MLR
 
-A feedforward network differs from MLR in three respects:
-
-- It has many layers, and a deep network resembles a stack of MLR classifiers.
+- A feedforward network has many layers, and a deep network resembles a stack of MLR classifiers.
 - Its intermediate layers have nonlinear activation functions. Without them the network would be a linear classifier, since a composition of linear functions is linear.
 - In place of selected features, its earlier layers build a representation of the input that is useful to the final layer.
 
@@ -169,9 +171,9 @@ $$
 
 ## FF networks for NLP: Classification
 
-In place of manually designed features, the input can be represented with [[ml/nlp/word-embeddings|word embeddings]] such as word2vec or GloVe. Using embeddings learned in advance by another algorithm is called pretraining. A text of $n$ words can be pooled into a single input vector $x$ by summing their embeddings or by taking the mean, $x = \frac{1}{n}\sum_{i=1}^n e(w_i)$.
+The input can be represented with [[ml/nlp/word-embeddings|word embeddings]] such as word2vec or GloVe instead of manually designed features. Using embeddings learned in advance by another algorithm is called pretraining. A text of $n$ words is pooled into a single input vector $x$ by summing their embeddings or by taking their mean, $x = \frac{1}{n}\sum_{i=1}^n e(w_i)$.
 
-To classify many examples at once, the inputs are packed into a matrix $X \in \mathbb{R}^{m \times d}$ whose row $i$ is the input $x^{(i)}$, where $m$ is the number of examples and $d$ the input dimension. With hidden weights $W \in \mathbb{R}^{d_h \times d}$, bias $b \in \mathbb{R}^{d_h}$ added to every row, and output weights $U \in \mathbb{R}^{K \times d_h}$:
+To classify $m$ examples at once, the inputs are packed into a matrix $X \in \mathbb{R}^{m \times d}$, where $d$ is the input dimension and row $i$ is the input $x^{(i)}$. With hidden weights $W \in \mathbb{R}^{d_h \times d}$, bias $b \in \mathbb{R}^{d_h}$ added to every row, and output weights $U \in \mathbb{R}^{K \times d_h}$:
 
 $$
 \begin{aligned}
@@ -181,7 +183,7 @@ Z &= H U^\top\\
 \end{aligned}
 $$
 
-Softmax is applied to each row, so $\hat{Y} \in \mathbb{R}^{m \times K}$ holds one predicted distribution per example. The weights are transposed because examples are rows here, while the single-example equations treat $x$ as a column.
+Softmax is applied to each row, and $\hat{Y} \in \mathbb{R}^{m \times K}$ holds one predicted distribution per example. The weights are transposed because examples are rows here, while the single-example equations treat $x$ as a column.
 
 ## Training Neural Nets
 
@@ -211,7 +213,7 @@ $$
 
 ### Backpropagation
 
-Backpropagation computes the gradient of the loss with respect to every weight by applying the chain rule backward through the network's computation graph. Each node receives an **upstream** gradient (of the loss with respect to its output), computes its **local** gradient (of its output with respect to each input), and multiplies the two to get the **downstream** gradient passed to each input.
+Backpropagation computes the gradient of the loss with respect to every weight by applying the chain rule backward through the network's computation graph. Each node receives an **upstream** gradient, the gradient of the loss with respect to its output. It computes its **local** gradient, the gradient of its output with respect to each input. The product of the two is the **downstream** gradient it passes to each input.
 
 #### Example
 
@@ -226,7 +228,7 @@ flowchart LR
     c((c)) --> L
 ```
 
-The backward pass starts at $L$ with $\partial L / \partial L = 1$. The node $L = ce$ has local gradients $\partial L / \partial e = c$ and $\partial L / \partial c = e$; the node $e = a + d$ passes its upstream gradient unchanged to $a$ and $d$; and $d = 2b$ multiplies it by $2$:
+The backward pass starts at $L$ with $\partial L / \partial L = 1$. The node $L = ce$ has local gradients $\partial L / \partial e = c$ and $\partial L / \partial c = e$. The node $e = a + d$ passes its upstream gradient unchanged to $a$ and $d$, and $d = 2b$ multiplies it by $2$:
 
 $$
 \begin{aligned}
@@ -238,13 +240,13 @@ $$
 
 With SLP3's values $a = 3$, $b = 1$, $c = -2$, the forward pass gives $d = 2$, $e = 5$, $L = -10$, and the backward pass gives $\partial L / \partial a = -2$, $\partial L / \partial b = -4$ and $\partial L / \partial c = 5$.
 
-In a classifier the same procedure starts at the loss. For a softmax output with cross-entropy loss, the gradient with respect to the output scores is $\partial L / \partial z = \hat{y} - y$ (for a sigmoid output, $\hat{y} - y$ as a scalar), and each layer below multiplies by its local gradients. [[ml/deep-learning/neural-networks-from-scratch#Backpropagation Derivation|Neural Networks from Scratch]] carries the derivation through a hidden layer.
+In a classifier the same procedure starts at the loss. For a softmax output with cross-entropy loss, the gradient with respect to the output scores is $\partial L / \partial z = \hat{y} - y$ (for a sigmoid output, $\hat{y} - y$ as a scalar). Each layer below multiplies by its local gradients. [[ml/deep-learning/neural-networks-from-scratch#Backpropagation Derivation|Neural Networks from Scratch]] carries the derivation through a hidden layer.
 
 ### Learning details
 
-The loss of a neural network is non-convex in its parameters, and SLP3 lists several practices for training:
+The loss of a neural network is non-convex in its parameters. SLP3 lists these practices for training it:
 
-- Initialize the weights to small random values. Logistic regression can start from all zeros, but in a network, hidden units with identical weights compute identical outputs and receive identical gradients, so they never become different.
+- Initialize the weights to small random values. Logistic regression can start from all zeros. In a network, hidden units with identical weights compute identical outputs and receive identical gradients, and they stay identical through training.
 - Normalize each input feature to mean $0$ and variance $1$.
 - Regularize with dropout: during training, replace each unit's output with $0$ with probability $p$ and rescale the remaining outputs of the layer. All units are used at test time.
 - Tune hyperparameters on a development set: learning rate, mini-batch size, number of layers and hidden units, choice of activation function, and regularization.

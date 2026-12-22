@@ -166,8 +166,12 @@ def validate_file(path: Path) -> list[str]:
         errors.append(f"{rel}: unbalanced fenced code blocks")
 
     if not special_case:
+        in_fence = False
         for idx, line in enumerate(body_lines, start=1):
-            if line.startswith("# "):
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if not in_fence and line.startswith("# "):
                 errors.append(f"{rel}:{idx}: do not use in-body H1 headings")
                 break
 

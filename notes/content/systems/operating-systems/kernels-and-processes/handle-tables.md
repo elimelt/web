@@ -14,12 +14,12 @@ tags:
   - scheduling
   - fork-exec
 date: 2024-01-17
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The process control block, state queues, context switches, per-process handle tables and the open-file table behind them, and fork, exec, vfork, and copy-on-write.
+description: How the kernel keeps a process's state in its process control block and names its open files through a per-process handle table, in xv6, Linux and Windows, and what fork, exec, vfork and copy-on-write do to both.
 sources:
   - title: xv6 struct proc (proc.h) and file table (file.c)
     url: https://github.com/mit-pdos/xv6-public/blob/master/proc.h
@@ -34,9 +34,11 @@ sources:
     type: lecture
 ---
 
-A process control block (PCB) is the per-process kernel data structure that holds a process's state while the process is not running. A handle is a process-local identifier through which user code names a kernel object, and the process's handle table maps each handle to its object. In UNIX the handles are file descriptors, small integers that index the process's table of open files.
+Why does the first `open` in a program started from a shell return 3? The program starts with descriptors 0, 1 and 2 (stdin, stdout, stderr) already open, and `open` returns the lowest free slot in the process's table of open files.
 
-The scheduler keeps PCBs on state queues, a context switch saves and restores process state through them, and each PCB leads to its process's handle table.
+That table is a handle table. A **handle** is a process-local identifier through which user code names a kernel object, and the process's handle table maps each handle to its object. In UNIX the handles are file descriptors, small integers that index the table.
+
+The rest of a process's state, while the process is not running, is kept in its **process control block** (PCB), and each PCB leads to its process's handle table.
 
 ## Process control block
 
@@ -46,7 +48,7 @@ The kernel keeps one PCB per process and finds it by PID. The lecture calls the 
 
 A **context switch** saves the running process's CPU state (general-purpose registers, instruction pointer, stack pointer) into its PCB, then loads the next process's saved state and switches to its page table, on x86 by loading its address into CR3. Choosing which process runs next is called **scheduling**.
 
-In the lecture's model the kernel has no process of its own; it is a block of code. The CPU always executes in the context of some process, in user or kernel mode, and a system call runs kernel code in the caller's context ([[systems/operating-systems/kernels-and-processes/kernel-abstraction|kernel abstraction]]). Linux also runs kernel threads, such as `kthreadd`, which are scheduled like processes but have no user address space.
+In the lecture's model the kernel has no process of its own and is only a block of code. The CPU always executes in the context of some process, in user or kernel mode, and a system call runs kernel code in the caller's context ([[systems/operating-systems/kernels-and-processes/kernel-abstraction|kernel abstraction]]). Linux also runs kernel threads, such as `kthreadd`, which are scheduled like processes but have no user address space.
 
 ### State queues
 
@@ -65,15 +67,15 @@ stateDiagram-v2
     ZOMBIE --> [*]: parent calls wait
 ```
 
-An exited process keeps its PCB, with the exit status, until the parent collects it with `wait` ([[systems/operating-systems/kernels-and-processes/3-the-programming-interface|the programming interface]]). procs are plain data structures, dynamically allocated in OS memory. Existing processes create new ones. The creator is the parent, and the created process is the child.
+An exited process keeps its PCB, with the exit status, until the parent collects it with `wait` ([[systems/operating-systems/kernels-and-processes/3-the-programming-interface|the programming interface]]). A `proc` is a plain data structure, dynamically allocated in OS memory. Existing processes create new ones; the creator is the parent and the created process the child.
 
 ## Handle tables
 
-The kernel translates a handle through the calling process's own table on every system call, so a process can reach only objects in its own table, and an unused index fails (`EBADF` for a file descriptor).
+The kernel translates a handle through the calling process's own table on every system call. A process can therefore reach only objects in its own table, and an unused index fails (`EBADF` for a file descriptor).
 
-In xv6, each `proc` has a local table, `ofile[16]`, of pointers into one global table, `ftable`, of 100 `struct file` entries. A global entry holds a reference count, the access mode, the file offset, and a pointer to the inode or pipe. `open` claims a free global entry, stores its address in the lowest free local slot, and returns that slot's index. A program started from a shell has descriptors 0, 1 and 2 (stdin, stdout, stderr) open, so its first `open` returns 3.
+In xv6, each `proc` has a local table, `ofile[16]`, of pointers into one global table, `ftable`, of 100 `struct file` entries. A global entry holds a reference count, the access mode, the file offset, and a pointer to the inode or pipe. `open` claims a free global entry, stores its address in the lowest free local slot, and returns that slot's index.
 
-The offset lives in the global entry, so descriptors that point to the same entry share one offset, while two separate `open` calls on a file create two entries with independent offsets. Linux has the same layout with dynamically allocated entries, which [open(2)](https://man7.org/linux/man-pages/man2/open.2.html) calls *open file descriptions*.
+The offset lives in the global entry, so descriptors that point to the same entry share one offset. Two separate `open` calls on a file create two entries with independent offsets. Linux has the same layout with dynamically allocated entries, which [open(2)](https://man7.org/linux/man-pages/man2/open.2.html) calls *open file descriptions*.
 
 Windows uses one per-process handle table for every object type. Each entry points to an object managed by the [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|object manager]] and records the access rights granted when the handle was opened. Handles that kernel code creates with `OBJ_KERNEL_HANDLE` go into a separate kernel handle table and [cannot be used from user mode](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/object-handles).
 
@@ -85,9 +87,9 @@ Windows uses one per-process handle table for every object type. Each entry poin
 
 ### Making creation faster
 
-`fork` copies the whole address space, which is unnecessary work when the child immediately calls `exec`. Two optimizations address this.
+`fork` copies the whole address space, which is unnecessary work when the child immediately calls `exec`. `vfork` and copy-on-write each avoid most of that copying.
 
-[`vfork`](https://man7.org/linux/man-pages/man2/vfork.2.html) is the older approach. The child runs on the parent's page table, and the parent is suspended until the child calls `exec` or `_exit`. The child must not modify memory or return from the calling function; nothing enforces this. POSIX.1-2008 removed `vfork`, but glibc's `posix_spawn` on Linux still creates its child with `clone(CLONE_VM | CLONE_VFORK)`.
+[`vfork`](https://man7.org/linux/man-pages/man2/vfork.2.html) is the older approach. The child runs on the parent's page table, and the parent is suspended until the child calls `exec` or `_exit`. The child must not modify memory or return from the calling function, and nothing enforces this. POSIX.1-2008 removed `vfork`, but glibc's `posix_spawn` on Linux still creates its child with `clone(CLONE_VM | CLONE_VFORK)`.
 
 Copy-on-write is the modern approach. The child gets its own page table, but every entry for a private page maps the parent's frame, and both mappings are marked read-only. The first write to such a page [[systems/operating-systems/memory/page-faults|faults]], and the OS copies only that page and makes it writable. Pages that neither process writes are never copied, though their page-table entries still are.
 

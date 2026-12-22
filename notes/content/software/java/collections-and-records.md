@@ -9,12 +9,12 @@ tags:
   - immutability
   - java records
 date: 2024-12-08
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Fixed-size lists with Arrays.asList, unmodifiable collections with the Java 9 factory methods and the rules they enforce, and data types defined as records with validation and ordering.
+description: How Arrays.asList differs from the unmodifiable collections of the Java 9 factory methods, and how a record replaces a hand-written data class, including validation and ordering in a playing-card example.
 sources:
   - title: "JEP 269: Convenience Factory Methods for Collections"
     url: https://openjdk.org/jeps/269
@@ -27,13 +27,13 @@ sources:
     type: docs
 ---
 
-Java provides concise constructs for creating a collection whose elements are fixed at construction (`Arrays.asList` and the factory methods `List.of`, `Set.of` and `Map.of`) and for defining a data type that holds structured data (the `record` keyword).
+A conventional Java class for structured data needs a constructor, accessors and hand-written `toString`, `equals` and `hashCode` methods. The `record` keyword generates all of them from a list of components. Tests and implementations of algorithms also need collections whose elements are fixed at construction, and `Arrays.asList` and the factory methods `List.of`, `Set.of` and `Map.of` create one in a single expression.
 
-Collections of fixed elements are frequently needed in tests and in implementations of algorithms. A conventional class for structured data requires a constructor, accessors and hand-written `toString`, `equals` and `hashCode` methods, which a record generates automatically. To my knowledge, the UW introductory series does not cover these features.
+To my knowledge, the UW introductory series does not cover these features.
 
 ## Arrays.asList
 
-`Arrays.asList` takes a variable number of arguments and returns a fixed-size list backed by an array. `add` and `remove` throw `UnsupportedOperationException`, but `set` is supported and writes through to the array. When an existing array is passed, the list and the array share storage, so a change to either is visible in the other. The list accepts `null` elements.
+`Arrays.asList` takes a variable number of arguments and returns a fixed-size list backed by an array. `add` and `remove` throw `UnsupportedOperationException`. `set` is supported and writes through to the array. When an existing array is passed, the list and the array share storage, and a change to either is visible in the other. The list accepts `null` elements.
 
 ```java
 List<Integer> list = Arrays.asList(1, 2, 3, 4, 5);
@@ -58,18 +58,22 @@ Map<Integer, String> map = Map.of(
 );
 ```
 
-These collections are stricter than the list from `Arrays.asList`. The [Javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#unmodifiable) specifies the following rules.
+These collections are stricter than the list from `Arrays.asList`, under rules that the [Javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#unmodifiable) specifies.
 
 - Every mutator, `set` included, throws `UnsupportedOperationException`. The restriction is shallow: if the elements are themselves mutable, their state can still change.
 - `null` elements, keys and values are rejected with `NullPointerException`. On a `List.of` list, even `contains(null)` throws.
 - `Set.of` and `Map.of` reject duplicate elements or keys with `IllegalArgumentException`, so `Set.of(1, 1)` fails at construction.
-- The iteration order of `Set.of` and `Map.of` is unspecified. On OpenJDK 21, printing `Map.of(1, "one", 2, "two", 3, "three")` in two separate runs gave `{1=one, 2=two, 3=three}` and `{3=three, 1=one, 2=two}`, so a test should not depend on that order.
+- The iteration order of `Set.of` and `Map.of` is unspecified. On OpenJDK 21, printing `Map.of(1, "one", 2, "two", 3, "three")` in two separate runs gave `{1=one, 2=two, 3=three}` and `{3=three, 1=one, 2=two}`. A test should not depend on that order.
 
 `Map.of` has overloads for up to 10 key-value pairs; `Map.ofEntries(Map.entry(k, v), ...)` accepts any number.
 
 ## Records
 
-A record is a class whose state is a fixed list of components. Records shipped as a preview in Java 14 and became standard in Java 16 ([JEP 395](https://openjdk.org/jeps/395)). For each component the compiler generates a `private final` field and a public accessor of the same name (`x()`, not `getX()`). It also generates a canonical constructor taking every component, and `equals`, `hashCode` and `toString` defined in terms of the components. A record is implicitly final, cannot extend another class, and cannot declare instance fields beyond its components. The two declarations below are equivalent apart from the format of `toString`, which for the record prints `Point[x=1, y=2]`.
+A record is a class whose state is a fixed list of components. Records shipped as a preview in Java 14 and became standard in Java 16 ([JEP 395](https://openjdk.org/jeps/395)).
+
+For each component the compiler generates a `private final` field and a public accessor of the same name (`x()`, not `getX()`). It also generates a canonical constructor taking every component, and `equals`, `hashCode` and `toString` defined in terms of the components. A record is implicitly final. It cannot extend another class or declare instance fields beyond its components.
+
+The two declarations below are equivalent apart from the format of `toString`. For the record it prints `Point[x=1, y=2]`.
 
 ```java
 // With classes
@@ -107,7 +111,7 @@ record Point(int x, int y) {}
 
 ## Example: a playing card
 
-Consider the representation of a card in a poker game. Written with the features of introductory Java, the class is as follows.
+A poker game needs a type for a card. Written with the features of introductory Java, the class is as follows.
 
 ```java
 enum Suit {
@@ -154,7 +158,7 @@ A record defines the same type more concisely. Callers use `suit()` and `rank()`
 record Card(Suit suit, int rank) {}
 ```
 
-A record can also declare methods, static fields and a compact constructor, and implement interfaces. A compact constructor omits the parameter list and the field assignments, which the compiler adds after its body, so the body is the place to validate the components. The version below rejects ranks outside 1 to 13 and orders cards by rank, then by suit.
+A record can also declare methods, static fields and a compact constructor, and implement interfaces. A compact constructor omits the parameter list and the field assignments. The compiler adds the assignments after its body, which makes the body the place to validate the components. The version below rejects ranks outside 1 to 13 and orders cards by rank, then by suit.
 
 ```java
 record Card(Suit suit, int rank) implements Comparable<Card> {
@@ -200,7 +204,9 @@ public static void main(String[] args) {
 }
 ```
 
-The stream produces a new sorted list; `Collections.sort(cards)` would throw `UnsupportedOperationException`, since `List.of` returns an unmodifiable list. The sort works because `Card` implements `Comparable`, and the equality check works because records generate `equals`. Run the program with `java -ea` so that the assertion is checked.
+The stream produces a new sorted list. `Collections.sort(cards)` would throw `UnsupportedOperationException`, since `List.of` returns an unmodifiable list. The sort relies on `Card` implementing `Comparable`, and the equality check on the `equals` that the record generates.
+
+Run the program with `java -ea` so that the assertion is checked.
 
 ## Related
 

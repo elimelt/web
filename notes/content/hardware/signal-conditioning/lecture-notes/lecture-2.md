@@ -12,18 +12,18 @@ tags:
   - direct current
   - coulomb
 date: 2024-01-05
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Lecture 2 of the signal conditioning course, on current, charge, energy and power, unit prefixes, the distinction between direct and alternating current, and worked problems on battery energy and average power.
+description: Charge, current, voltage and power, unit prefixes, and direct against alternating current, with worked problems that turn a battery's voltage and mAh rating into stored energy and average power. From lecture 2 of a signal conditioning course.
 sources:
   - title: Signal conditioning course, lecture 2
     type: lecture
 ---
 
-Electric current is the rate at which charge flows past a point in a circuit, $I = dQ/dt$, and voltage is the energy per unit charge between two points. Their product is power, the rate at which a circuit delivers energy. Lecture 2 of the signal conditioning course defines these quantities and uses them to compute the energy stored in a battery from its rated voltage and capacity, and the average power drawn over a stated battery life.
+An iPhone 7 Plus battery is rated at 3.8 V and 2900 mAh, and neither number is the energy it stores. The voltage is energy per unit charge, and the capacity is a quantity of charge. Their product, 11.02 Wh, is the energy ([[#Worked problems]]).
 
 ## The water analogy
 
@@ -35,7 +35,9 @@ In the hydraulic analogy, a battery driving a light bulb corresponds to a pump d
      +-----( light bulb )----+
 ```
 
-Charge corresponds to a volume of water, current to the volume flow rate, and voltage to the pressure difference the pump maintains between its outlet and inlet. With no pressure difference there is no flow, and with no voltage across the bulb there is no current. The pump does not create water, and the battery does not create charge. It converts chemical potential energy into electrical potential energy, raising each coulomb that passes through it by 1.5 J, and the bulb converts that energy into light and heat. A narrow pipe, which limits the flow for a given pressure, corresponds to a [[hardware/signal-conditioning/lecture-notes/lecture-3|resistance]].
+The water stands for charge, so its volume flow rate corresponds to current. Voltage corresponds to the pressure difference that the pump maintains between its outlet and inlet, and current flows through the bulb only while there is a voltage across it, as water flows only while the pressure difference exists.
+
+The battery moves charge around the loop without creating any. The battery converts chemical potential energy into electrical potential energy, raising each coulomb that passes through it by 1.5 J, and the bulb converts that energy into light and heat. A narrow pipe, which limits the flow for a given pressure, corresponds to a [[hardware/signal-conditioning/lecture-notes/lecture-3|resistance]].
 
 ## Definitions
 
@@ -87,7 +89,7 @@ $$v(t) \approx 170\cos(2\pi \cdot 60\,\text{Hz} \cdot t)\ \text{V}$$
 
 ## Nodal analysis
 
-Nodal analysis assigns a voltage to each node (a point where components connect), measured from a chosen reference node, and applies [[hardware/signal-conditioning/lecture-notes/lecture-4|Kirchhoff's current law]] at each node, which yields a system of linear equations in the node voltages. A subcircuit can then be treated as a black box described only by the relation between voltage and current at its terminals, the idea behind the [[hardware/signal-conditioning/lecture-notes/lecture-5|Thevenin and Norton equivalents]].
+Nodal analysis assigns a voltage to each node (a point where components connect), measured from a chosen reference node. Applying [[hardware/signal-conditioning/lecture-notes/lecture-4|Kirchhoff's current law]] at each node then gives a system of linear equations in the node voltages. A subcircuit can be treated as a black box described only by the relation between voltage and current at its terminals, the idea behind the [[hardware/signal-conditioning/lecture-notes/lecture-5|Thevenin and Norton equivalents]].
 
 ## Worked problems
 
