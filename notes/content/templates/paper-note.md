@@ -14,9 +14,11 @@ sources:
     type: paper
 ---
 
-Open with the paper's problem and contribution stated precisely, before any
-heading. Then explain them in plain terms. Do not outline the note or refer to
-it as "this note"; see `notes/.notes/style-guide.md`.
+Before any heading, open with whatever leads into the paper fastest: the
+problem it addresses, its main result, the earlier work it responds to or its
+central mechanism. Keep only the sections below that this paper needs, in the
+order that suits it. Do not outline the note or refer to it as "this note";
+see `notes/.notes/style-guide.md`.
 
 ## Citation
 
@@ -29,7 +31,8 @@ needs to parse the result.
 
 ## Main idea
 
-State the paper's actual move, not the sales pitch around it.
+State the paper's central technical contribution, separate from how the paper
+frames it.
 
 ## Mechanism
 

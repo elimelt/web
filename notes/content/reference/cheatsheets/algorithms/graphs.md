@@ -14,9 +14,12 @@ tags:
   - disjoint-sets
   - acyclic graphs
 date: 2024-04-27
-updated: 2026-12-01
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: Reference facts and proof sketches for undirected graphs, trees, BFS, DFS, DAGs, cuts, Kruskal's MST algorithm, and union-find.
+description: Facts and proof sketches about undirected graphs, trees, BFS, DFS, DAGs, cuts, Kruskal's MST algorithm and union-find.
 sources:
   - title: Kleinberg and Tardos, Algorithm Design, chapter 3 slides
     url: https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/03Graphs.pdf
@@ -29,7 +32,7 @@ sources:
     type: paper
 ---
 
-Reference facts and proof sketches for finite simple graphs $G = (V, E)$ with $n = |V|$ and $m = |E|$. Graphs are undirected except in the DAG section. The BFS pattern gets a fuller treatment in [[algorithms/practice/bfs-pattern|Breadth First Search Pattern]].
+Throughout, $G = (V, E)$ is a finite simple graph with $n = |V|$ vertices and $m = |E|$ edges. It is undirected except in [[#Directed Acyclic Graphs]]. [[algorithms/practice/bfs-pattern|Breadth First Search Pattern]] treats BFS at more length.
 
 ## Undirected Graphs
 
@@ -39,7 +42,7 @@ Reference facts and proof sketches for finite simple graphs $G = (V, E)$ with $n
 
 ## Trees
 
-For any graph $G$ with $n \ge 1$, if two of the following are true, then all three are and $G$ is a tree
+For any graph $G$ with $n \ge 1$, if two of the following are true, then all three are and $G$ is a tree.
 
 - $|E| = |V| - 1$
 - $G$ is connected
@@ -75,7 +78,7 @@ For any graph $G$ with $n \ge 1$, if two of the following are true, then all thr
 
 ### Topological Order
 
-An ordering of nodes $v_1, v_2, \ldots, v_n$ so that for every edge $(v_i, v_j)$, $i < j$. Kahn's algorithm finds one in $O(n + m)$:
+A topological order lists the vertices as $v_1, v_2, \ldots, v_n$ so that $i < j$ for every edge $(v_i, v_j)$. Kahn's algorithm finds one in $O(n + m)$:
 
 - Compute in-degrees and queue every vertex of in-degree 0.
 - While the queue isn't empty, remove a vertex $u$, append it to the ordering, and decrement the in-degree of each out-neighbor of $u$, queueing any that reach 0.

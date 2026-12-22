@@ -12,12 +12,16 @@ tags:
   - caching
   - replication
 date: 2025-03-05
-description: Presentation covering basic techniques and architectures for solving common scalability and reliability problems in systems.
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+description: Slides on load balancing, caching, sharding, queueing and replication, with rough capacity limits for databases, networks and single hosts.
 sources:
   - original slide deck
 ---
 
-This note condenses a slide deck on common system-design patterns for scaling and reliability into a scrollable Quartz-friendly reference.
+The patterns start from a client, one server and one database. Load balancing, caching, sharding and queueing each relieve one capacity limit of that setup. Replication, circuit breakers and graceful degradation keep it available when parts of it fail.
 
 ## Agenda
 
@@ -44,9 +48,9 @@ This note condenses a slide deck on common system-design patterns for scaling an
 
 ### 1. Load Balancing
 
-Problem: I have too many requests! My single server can't take it anymore 😭
+Problem: A single server cannot handle the volume of requests.
 
-Solution: Horizontal scaling with a [[systems/distributed-systems/scaling/scaling-web-services|load balancer]] -- distribute requests across multiple servers
+Solution: Scale horizontally, with a [[systems/distributed-systems/scaling/scaling-web-services|load balancer]] distributing requests across multiple servers.
 
 ![w:900px](./assets/load-balancer.png)
 
@@ -56,9 +60,9 @@ Solution: Horizontal scaling with a [[systems/distributed-systems/scaling/scalin
 
 ### 2. Caching
 
-Problem: My database is slow and can't handle all these reads 😩
+Problem: The database is slow and cannot keep up with the reads.
 
-Solution: Cache frequently/recently accessed data to reduce database load
+Solution: Cache frequently or recently accessed data to reduce database load.
 
 ![w:900px](./assets/cache.png)
 
@@ -68,9 +72,9 @@ Solution: Cache frequently/recently accessed data to reduce database load
 
 ### 3. Database Sharding/Partitioning
 
-Problem: My database is massive and can't handle all these writes 😭
+Problem: The database is very large and cannot keep up with the writes.
 
-Solution: Split the database into smaller, more manageable pieces. Designate a *partition key* to determine which shard to write to.
+Solution: Split the database into smaller, more manageable pieces. A designated *partition key* determines which shard a write goes to.
 
 ![w:900p](./assets/sharding.png)
 
@@ -78,11 +82,11 @@ Solution: Split the database into smaller, more manageable pieces. Designate a *
 
 ## Scalability Patterns
 
-### 3. Queueing
+### 4. Queueing
 
-Problem: My system is overwhelmed by bursty traffic and can't process requests fast enough 😩
+Problem: Bursts of traffic arrive faster than the system can process requests.
 
-Solution: Use a message queue to manage requests and process them asynchronously
+Solution: Put requests on a message queue and process them asynchronously.
 
 ![w: auto h: 400px](./assets/message-queue.png)
 
@@ -92,12 +96,12 @@ Solution: Use a message queue to manage requests and process them asynchronously
 
 ### SQL Databases
 
-Problem: SQL databases have limitations on scalability due to ACID properties 😞
+Problem: The ACID properties of SQL databases limit how far they scale.
 
 - 1,000 writes/sec - Use more than one instance (sharding)
 - 10,000 reads/sec - Use read replicas
 - 1 TB (1000 GB) - Use partitioning
-- 100 million records - Standard B-tree indexing not as effective
+- 100 million records - B-tree indexing becomes less effective
 
 Solution: Add replicas, shard, or use a different database
 
@@ -107,8 +111,8 @@ Solution: Add replicas, shard, or use a different database
 
 #### NoSQL Databases
 
-- Many NoSQL databases scale horizontally and efficiently by default 🥳
-- Tradeoff ACID and indexing capabilities for effectively unlimited scalability with the right schema design
+- Many NoSQL databases scale horizontally and efficiently by default
+- They give up ACID guarantees and some indexing capabilities in exchange for effectively unlimited scalability, given the right schema design
 - E.g. Cassandra, MongoDB, DynamoDB
 
 ---
@@ -117,11 +121,11 @@ Solution: Add replicas, shard, or use a different database
 
 ### Networks
 
-Problem: At scale, network latency and throughput can become a bottleneck 😱
+Problem: At scale, network latency and throughput can become a bottleneck.
 
 - 50 ms - Good latency over the internet
 - 10 ms - Good latency within a data center
-- 1 Gbps - Start thinking about multiple servers (or just network interfaces)
+- 1 Gbps - Start thinking about multiple servers (or multiple network interfaces)
 
 Solution: Add more servers and route network traffic, use CDNs/edge caching
 
@@ -131,21 +135,21 @@ Solution: Add more servers and route network traffic, use CDNs/edge caching
 
 ### Single Hosts
 
-Problem: Single hosts have limitations on CPU, memory, and disk I/O 😡
+Problem: A single host has limited CPU, memory and disk I/O.
 
 - 100 GB working set of data in memory - Consider sharding or partitioning
 - 1 GB data to cache - Consider using a distributed cache
 - 10,000 requests/sec - Consider adding more servers
 
-Solution: Partition for write-heavy workloads, cache data upstream for read-heavy workloads to decrease requests
+Solution: Partition write-heavy workloads, and cache data upstream of read-heavy workloads to reduce the number of requests.
 
 ---
 
 ### Service-Oriented Architecture (SOA)
 
-Problem: My monolithic architecture is hard to maintain and scale 😖
+Problem: A monolithic architecture is hard to maintain and scale.
 
-Solution: Break down the monolith into smaller, more manageable services. Each service is responsible for a specific task and can be scaled independently.
+Solution: Break the monolith into smaller, more manageable services. Each service is responsible for a specific task and can be scaled independently.
 
 ![w:900px](./assets/soa.png)
 
@@ -155,9 +159,9 @@ Solution: Break down the monolith into smaller, more manageable services. Each s
 
 ### API Gateway
 
-Problem: I have multiple services which are non-uniform, and clients need to access them all 😩
+Problem: Clients need to reach several services whose interfaces differ.
 
-Solution: Use an API Gateway to route requests to the appropriate service
+Solution: An API Gateway routes each request to the appropriate service.
 
 ![](./assets/api-gateway.png)
 
@@ -165,17 +169,17 @@ Solution: Use an API Gateway to route requests to the appropriate service
 
 ## Availability/Reliability Background
 
-- Availability: System is operational and accessible
-- Reliability: System performs as expected under normal conditions
+- Availability: the system is operational and accessible
+- Reliability: the system performs as expected under normal conditions
 
 Why do we need a [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|reliable]] system?
 
 - 99.999% uptime = 5.26 minutes of downtime per year
 - With 100 services, each with 99.999% uptime, the system *could* be down for 8.76 hours per year (assuming everything is a single point of failure)
 
-To put it into perspective, AWS EC2's *Service Level Agreement* is 99.99% uptime, which allows for 52.56 minutes of downtime per year
+For comparison, AWS EC2's *Service Level Agreement* is 99.99% uptime, which allows 52.56 minutes of downtime per year.
 
-So building on top of cloud services still requires going the extra mile to ensure reliability
+A system built on cloud services therefore still needs reliability measures of its own.
 
 ---
 
@@ -183,7 +187,7 @@ So building on top of cloud services still requires going the extra mile to ensu
 
 ### 1. Replication
 
-Problem: I have a stateful, purpose-built service that needs to be highly available 😅
+Problem: A stateful, purpose-built service needs to be highly available.
 
 Solution: [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary]] forwards writes to [[systems/databases/distributed-data/ch5-replication|replicas]], which can take over if the primary fails
 
@@ -206,11 +210,12 @@ Solution: [[systems/distributed-systems/replication-and-consistency/primary-back
 
 ### 3. Graceful Degradation
 
-Design systems to maintain (at least) partial functionality during failures
-- If a service is down, show cached data
-- If a service is overloaded, timeout gracefully and retry later
+Design systems to keep at least partial functionality during failures.
 
-Limit hard dependencies and keep services decoupled
+- If a service is down, show cached data.
+- If a service is overloaded, time out and retry later.
+
+Limit hard dependencies and keep services decoupled.
 
 ---
 

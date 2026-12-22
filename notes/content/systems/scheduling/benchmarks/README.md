@@ -8,7 +8,7 @@ tags:
   - queueing
   - fairness
 date: 2026-07-31
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -20,15 +20,9 @@ sources:
     type: textbook
 ---
 
-The scheduling simulators are small Python programs that model queues and scheduling policies, used to check analytical results against simulation. They are not microbenchmarks of kernel schedulers. They measure:
+Each simulator is a small Python program that models a queue or a set of scheduling policies, so that an analytical result can be checked against simulation. None of them is a microbenchmark of a kernel scheduler, and none attempts to reproduce the behavior of a production system.
 
-- queue growth versus utilization
-- mean and tail latency under different scheduling policies
-- per-flow fairness under packet schedulers
-- load balance and steal counts under task schedulers
-- TTFT/throughput tradeoffs under simple LLM-serving schedulers
-
-The scripts illustrate and check the models; they do not reproduce the behavior of production systems.
+For queues and CPU scheduling, the simulators measure how a queue grows with utilization and the mean and tail latency of each policy. For packet and task schedulers they measure per-flow fairness, load balance and steal counts. For simple LLM-serving schedulers they measure the tradeoff between time to first token (TTFT) and throughput.
 
 ## Files
 
