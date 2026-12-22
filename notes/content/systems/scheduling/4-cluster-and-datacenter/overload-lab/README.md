@@ -6,7 +6,7 @@ tags:
   - overload
   - benchmarks
 date: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -21,23 +21,25 @@ sources:
     type: code
 ---
 
-The experiment behind
-[[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload Management]]:
-a small Go HTTP/2 server under open-loop load, with six admission policies.
+The measurements in
+[[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload Management]]
+come from a small Go HTTP/2 server with six admission policies, driven by an
+open-loop load generator.
 
 - `server/main.go`: the server. `/work?n=N` performs N rounds of SHA-256
   (about 90 ns each on the test machine) after the policy admits it, yielding
   the processor every 1000 rounds. The handler does not check whether the
-  client is still waiting. Policies: `none`, `fixed` (16 in progress),
+  client is still waiting. The policies are `none`, `fixed` (16 in progress),
   `queue` (4 in progress, FIFO queue of 1000), `codel` (4 in progress, FIFO
   queue with the controlled-delay rule of Maurer's "Fail at Scale", 5 ms /
   100 ms), `gradient` (Netflix Gradient2) and `gradient-v1` (the minimum-RTT
   gradient of Netflix's 2018 post). The Gradient2 port uses a minimum limit of
   2 and an initial limit of 16, where the library defaults to 20 for both, and
   updates once per window of at least 50 ms and 10 samples.
-- `loadgen/main.go`: Poisson arrivals, exponentially distributed work (mean
-  11,000 rounds, about 1 ms), a 100 ms deadline per attempt, 16 HTTP/2
-  connections. Optional load spike and immediate retries.
+- `loadgen/main.go`: the load generator, with Poisson arrivals, exponentially
+  distributed work (mean 11,000 rounds, about 1 ms), a 100 ms deadline per
+  attempt and 16 HTTP/2 connections. A load spike and immediate retries are
+  optional.
 - `run.py`: runs each (policy, rate, seed) against a fresh server and appends
   a line to `results.jsonl` (or `--out`).
 - `summarize.py`: prints the tables used in the note and, with `--write`,
@@ -61,10 +63,12 @@ python3 run.py --rates 1400 --policies none --seeds 1,2,3 \
 python3 summarize.py --write
 ```
 
-Each run offers load for 12 s and summarizes seconds 2 to 12 (the spike runs:
-16 s, all of it). The sweep took about 100 minutes on the machine below. `bin/` is not committed.
+Each run offers load for 12 s and summarizes seconds 2 to 12. The spike runs
+offer load for 16 s and summarize all of it. The sweep took about 100 minutes
+on the machine described below, and `bin/` is not committed.
 
 ## Environment of the recorded results
 
-4-vCPU cloud VM (Intel Xeon @ 2.10 GHz), Linux 6.18, Go 1.24.7, Python 3.
-Other tenants share the host, so the three seeds also absorb run-to-run noise.
+The results were recorded on a 4-vCPU cloud VM (Intel Xeon @ 2.10 GHz) with
+Linux 6.18, Go 1.24.7 and Python 3. Other tenants share the host, and the
+three seeds also average over the resulting run-to-run noise.

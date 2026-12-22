@@ -11,8 +11,14 @@ tags:
   - paper
   - review
 date: 2025-01-06
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: A blank template for reviewing research papers. Copy it to start a new paper note.
+description: Blank headings for reviewing a research paper, to copy when starting a new paper note.
+sources:
+  - original template
 ---
 
 ###### [Paper Title](https://example.com)

@@ -14,14 +14,17 @@ sources:
     type: paper
 ---
 
-Open before any heading with whatever gets a reader into the concept
-fastest: its formal definition, a question it answers or an example. The
-sections below are suggestions; keep only the ones this concept needs. Do not outline the note or refer to it
-as "this note"; see `notes/.notes/style-guide.md`.
+Before any heading, open with whatever gets a reader into the concept
+fastest: its formal definition when the term itself is the subject, or else a
+question it answers, an example, a piece of history or a failure. The sections
+below are suggestions; keep only the ones this concept needs, in the order
+that suits it. Do not outline the note or refer to it as "this note"; see
+`notes/.notes/style-guide.md`.
 
 ## Core idea
 
-Give the shortest accurate version of the idea.
+Give the shortest accurate version of the idea, if the opening has not
+already done so.
 
 ## Intuition
 
@@ -36,7 +39,7 @@ when the expression carries real weight.
 
 ## Worked example
 
-Walk through one example that forces the main idea to do real work.
+Walk through one example whose outcome depends on the main idea.
 
 ```text
 Use a fenced block for pseudocode if needed.

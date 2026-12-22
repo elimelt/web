@@ -9,16 +9,19 @@ tags:
   - root-finding
   - selection
 date: 2024-04-28
-updated: 2026-12-01
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: Quick reference for the master theorem, bisection root finding, and median-of-medians selection, with proof sketches and small worked examples.
+description: The master theorem, bisection root finding and median-of-medians selection, with proof sketches and small worked examples.
 sources:
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
   - https://people.eecs.berkeley.edu/~vazirani/algorithms/chap2.pdf
   - https://doi.org/10.1016/S0022-0000(73)80033-9
 ---
 
-Quick reference for three divide and conquer staples, with proof sketches. The longer treatment, with Python implementations and a full induction proof for bisection, is in [[algorithms/design-techniques/divide-and-conquer|Divide and Conquer Examples and Analysis]].
+The running time of a divide and conquer algorithm satisfies a recurrence, such as $T(n) = 2T(\frac{n}{2}) + cn$ for merge sort. [[algorithms/design-techniques/divide-and-conquer|Divide and Conquer Examples and Analysis]] has Python implementations and a full induction proof for bisection.
 
 ## Master Theorem
 
@@ -43,7 +46,7 @@ The theorem requires every subproblem to have the same size $n/b$. Recurrences w
 
 ## Root Finding
 
-Given a continuous function $f$ and two points $a < b$ such that $f(a) \cdot f(b) < 0$, there exists a root of $f$ in the interval $\lbrack a, b \rbrack$ by the **intermediate value theorem**. Since said root may be irrational, we aim to approximate it with an arbitrary precision $\epsilon$, returning a point within $\epsilon$ of some root.
+Given a continuous function $f$ and two points $a < b$ such that $f(a) \cdot f(b) < 0$, there exists a root of $f$ in the interval $\lbrack a, b \rbrack$ by the **intermediate value theorem**. The root may be irrational, so we approximate it to an arbitrary precision $\epsilon$ and return a point within $\epsilon$ of some root.
 
 - **Algorithm**: $Bisect(a, b, \epsilon)$, assuming the orientation $f(a) \le 0 \le f(b)$ (flip the comparison otherwise)
   - If $b - a < \epsilon$, $a$ is a suitable approximation
@@ -51,7 +54,7 @@ Given a continuous function $f$ and two points $a < b$ such that $f(a) \cdot f(b
   - If $f(m) \le 0$ then return $Bisect(m, b, \epsilon)$
   - else return $Bisect(a, m, \epsilon)$
 - **Proof sketch**: each call preserves the invariant $f(a) \le 0 \le f(b)$, so $\lbrack a, b \rbrack$ always contains a root. When the algorithm stops, $b - a < \epsilon$, so $a$ lies within $\epsilon$ of that root.
-- **Time**: after $i$ calls the interval has length $(b - a)/2^i$, so the algorithm evaluates $f$ exactly $\lfloor \log_2 \frac{b - a}{\epsilon} \rfloor + 1$ times, which is $O(\log \frac{b - a}{\epsilon})$, against $O(\frac{b - a}{\epsilon})$ for scanning every width-$\epsilon$ subinterval.
+- **Time**: after $i$ calls the interval has length $(b - a)/2^i$, so the algorithm evaluates $f$ exactly $\lfloor \log_2 \frac{b - a}{\epsilon} \rfloor + 1$ times, which is $O(\log \frac{b - a}{\epsilon})$. Scanning every width-$\epsilon$ subinterval takes $O(\frac{b - a}{\epsilon})$.
 - **Example**: $f(x) = x^2 - 2$ on $\lbrack 1, 2 \rbrack$ with $\epsilon = 0.01$. Since $\log_2 100 \approx 6.64$, bisection evaluates $f$ 7 times and returns $1.4140625$, which is $1.5 \times 10^{-4}$ below $\sqrt{2}$.
 
 ## kth Smallest Element

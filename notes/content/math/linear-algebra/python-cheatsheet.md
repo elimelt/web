@@ -67,6 +67,8 @@ cross_product = np.cross(v1, v2)
 ### Vector Norms
 
 ```python
+v = np.array([3, 4])
+
   # L1 norm
 l1_norm = np.linalg.norm(v, ord=1)
 
@@ -211,7 +213,7 @@ import numpy as np
 
 ```python
   # 2D array
-A = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+A = np.array([[2, 1, 0], [1, 3, 1], [0, 1, 4]])
 
   # Identity matrix
 I = np.eye(3)
@@ -262,7 +264,7 @@ rank_A = np.linalg.matrix_rank(A)
 eigenvalues, eigenvectors = np.linalg.eig(A)
 
   # Singular value decomposition
-U, S, V = np.linalg.svd(A)
+U, S, Vh = np.linalg.svd(A)  # A == U @ np.diag(S) @ Vh
 
   # Matrix norms
 l1_norm = np.linalg.norm(A, ord=1)
@@ -303,13 +305,13 @@ print(x)
 ```python
 
   # check if set of vectors is linearly independent
-is_linearly_independent = lambda *vectors: np.linalg.matrix_rank(np.array(vectors)) == len(vectors[0])
+is_linearly_independent = lambda *vectors: np.linalg.matrix_rank(np.array(vectors)) == len(vectors)
 
   # check if vector is in span of other vectors
 is_in_span = lambda v, *S: np.linalg.matrix_rank(np.array([*S, v])) == np.linalg.matrix_rank(S)
 
   # find basis of a set of vectors
-basis = lambda *vectors: np.array(vectors).T[:, np.linalg.matrix_rank(np.array(vectors)):]
+basis = lambda *vectors: np.array([v for i, v in enumerate(vectors) if np.linalg.matrix_rank(np.array(vectors[:i + 1])) > np.linalg.matrix_rank(np.array(vectors[:i]))])
 ```
 ## Matrix Properties (cont. 1)
 
@@ -360,20 +362,22 @@ perspective = lambda d: np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1/d]])
 ## Orthogonality
 
 ```python
+import itertools
+
   # check if two vectors are orthogonal
-is_orthogonal = lambda u, v: np.dot(u, v) == 0
+is_orthogonal = lambda u, v: np.isclose(np.dot(u, v), 0)
 
   # check if set of vectors is orthogonal
-is_orthogonal_set = lambda *vectors: all(np.dot(v1, v2) == 0 for v1, v2 in itertools.combinations(vectors, 2))
+is_orthogonal_set = lambda *vectors: all(np.isclose(np.dot(v1, v2), 0) for v1, v2 in itertools.combinations(vectors, 2))
 
   # check if set of vectors is orthonormal
-is_orthonormal_set = lambda *vectors: is_orthogonal_set(*vectors) and all(np.linalg.norm(v) == 1 for v in vectors)
+is_orthonormal_set = lambda *vectors: is_orthogonal_set(*vectors) and all(np.isclose(np.linalg.norm(v), 1) for v in vectors)
 
   # check if matrix is orthogonal
 is_orthogonal_matrix = lambda A: np.allclose(np.dot(A, A.T), np.eye(A.shape[0]))
 
-  # check if matrix is orthonormal
-is_orthonormal_matrix = lambda A: is_orthogonal_matrix(A) and np.allclose(np.linalg.det(A), 1)
+  # check if matrix is a rotation (orthogonal with determinant 1)
+is_rotation_matrix = lambda A: is_orthogonal_matrix(A) and np.allclose(np.linalg.det(A), 1)
 ```
 
 ## Change of Basis

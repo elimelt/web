@@ -10,15 +10,18 @@ tags:
   - passive-components
   - amplifiers
 date: 2024-03-11
-updated: 2026-12-01
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: Reference for common circuit components, covering sources, resistors, capacitors, inductors, diodes, transistors, and op-amps with their governing equations.
+description: Governing equations and operating regions of sources, resistors, capacitors, inductors, diodes, BJTs, MOSFETs and op-amps.
 sources:
   - title: Horowitz and Hill, The Art of Electronics, 3rd ed.
     type: book
 ---
 
-Reference for the components that show up in basic circuits, with the equations and mental models I use for each. The analysis techniques live in [[reference/cheatsheets/circuits/electricity|Electric Circuit Analysis]].
+A resistor, a capacitor and an inductor are each defined by one relation between voltage and current: $V = IR$, $I = C\,dV/dt$ and $V = L\,dI/dt$. Diodes and transistors follow different equations in each region of operation, and op-amp circuits are analyzed with idealized rules. The laws for combining components into circuits are in [[reference/cheatsheets/circuits/electricity|Electric Circuit Analysis]].
 
 ## DC Sources
 
@@ -68,7 +71,7 @@ $$
 I = C\frac{dV}{dt}
 $$
 
-So a capacitor is an open circuit at DC, and its voltage cannot jump. Charged through a resistor $R$, it approaches the source voltage with time constant $\tau = RC$, reaching 63% after one $\tau$ and 99% after $5\tau$. In AC circuits its behavior comes down to impedance, which falls as frequency rises ([[hardware/signal-conditioning/lecture-notes/lecture-6|derivation]]):
+A capacitor is therefore an open circuit at DC, and its voltage cannot jump. Charged through a resistor $R$, it approaches the source voltage with time constant $\tau = RC$, reaching 63% after one $\tau$ and 99% after $5\tau$. In AC circuits it is described by its impedance, which falls as frequency rises ([[hardware/signal-conditioning/lecture-notes/lecture-6|derivation]]):
 
 $$
 Z_C = \frac{1}{j\omega C} = \frac{-j}{\omega C}
@@ -96,7 +99,7 @@ $$
 V = L\frac{dI}{dt}
 $$
 
-So an inductor is a short circuit at DC, and its current cannot jump. Like capacitors, their behavior in AC circuits comes down to impedance, which rises with frequency:
+An inductor is therefore a short circuit at DC, and its current cannot jump. In AC circuits it is described by its impedance, which rises with frequency:
 
 $$
 Z_L = j\omega L
@@ -114,7 +117,7 @@ $$
 \frac{1}{L_{eq}} = \sum_{i=1}^{n} \frac{1}{L_i} = \frac{1}{L_1} + \frac{1}{L_2} + \ldots + \frac{1}{L_n}
 $$
 
-*Note: just like resistors, provided the coils are not magnetically coupled.*
+*Note: inductors combine like resistors, provided the coils are not magnetically coupled.*
 
 ## Diodes
 
@@ -124,7 +127,7 @@ $$
 I = I_S\left(e^{V/(nV_T)} - 1\right)
 $$
 
-Here $I_S$ is a tiny saturation current, $V_T = kT/q \approx 26$ mV at room temperature, and $n$ is between 1 and 2. With $n = 1$, every 60 mV of extra voltage multiplies the current by ten, so a silicon diode passes negligible current below about 0.5 V and stays near 0.6 to 0.7 V over the currents circuits typically use. Diodes are often used to **rectify** AC signals, removing the negative half of the signal and keeping the positive half. A diode has three regions of operation:
+Here $I_S$ is a tiny saturation current, $V_T = kT/q \approx 26$ mV at room temperature, and $n$ is between 1 and 2. With $n = 1$, every 60 mV of extra voltage multiplies the current by ten, so a silicon diode passes negligible current below about 0.5 V and stays near 0.6 to 0.7 V over the currents circuits typically use. Diodes are often used to **rectify** AC signals, removing the negative half of the signal and keeping the positive half. A diode operates in one of these regions:
 
 1. **Forward Bias**: The anode is more positive than the cathode, and the diode conducts in the direction of the arrow on its symbol. The constant-voltage-drop model treats it as a voltage source of roughly $0.7$ V.
 2. **Reverse Bias**: The voltage points the other way. Only the leakage current $I_S$ flows, so the diode is modeled as an open circuit.
@@ -132,7 +135,7 @@ Here $I_S$ is a tiny saturation current, $V_T = kT/q \approx 26$ mV at room temp
 
 ## Bipolar Junction Transistors (BJTs)
 
-BJTs let a small base current control a much larger collector current. They have 3 terminals: the base, collector, and emitter. They come in two flavors: NPN and PNP.
+BJTs let a small base current control a much larger collector current. Their terminals are the base, collector and emitter, and they come in NPN and PNP types.
 
 ### Terminals
 
@@ -146,7 +149,7 @@ $$
 I_E = I_C + I_B = \beta I_B + I_B = (\beta + 1)I_B
 $$
 
-Where $\beta$ is the current gain of the transistor, commonly around 100, in the active region below. It varies widely between parts, so check the datasheet.
+Here $\beta$ is the transistor's current gain in the active region. It is commonly around 100 but varies widely between parts, so check the datasheet.
 
 ### Regions of Operation
 
@@ -174,7 +177,7 @@ B ----|
 
 ### PNP
 
-The opposite of NPN. Current flows into the emitter, and out of the collector. It conducts when current flows out of the base, with the base about 0.7 V below the emitter. The emitter arrow points inward.
+The polarities are reversed from NPN. Current flows into the emitter, and out of the collector. It conducts when current flows out of the base, with the base about 0.7 V below the emitter. The emitter arrow points inward.
 
 ```plaintext
         E
@@ -188,13 +191,13 @@ B ----|
 
 ## Metal Oxide Semiconductor Field Effect Transistors (MOSFETs)
 
-MOSFETs have 3 terminals: the gate, drain, and source. They are voltage controlled devices; an oxide layer insulates the gate, so it draws no DC current. They come in two flavors: N-channel and P-channel, or NMOS and PMOS, and digital logic pairs them as CMOS. The high level function matches a BJT, though the physics underneath differs.
+A MOSFET's terminals are the gate, drain and source. It is voltage controlled: an oxide layer insulates the gate, so the gate draws no DC current. MOSFETs come in N-channel (NMOS) and P-channel (PMOS) types, and CMOS digital logic pairs the two. At a high level a MOSFET does the same job as a BJT, though the physics differs.
 
 $$
 I_D = k (V_{GS} - V_{th})^2
 $$
 
-Where $k = \tfrac{1}{2}\mu_n C_{ox} W/L$ is a constant set by the geometry and material, $V_{GS}$ is the voltage between the gate and source, and $V_{th}$ is the threshold voltage required to turn the MOSFET on. This square law holds for long-channel devices in the saturation region, $V_{DS} \ge V_{GS} - V_{th}$, where the drain current barely depends on $V_{DS}$. It is the amplifying region, the counterpart of the BJT active region despite the name. At smaller $V_{DS}$ (the triode region) the channel acts as a resistor, listed on switching datasheets as $R_{DS(on)}$.
+Here $k = \tfrac{1}{2}\mu_n C_{ox} W/L$ is a constant set by the geometry and material, $V_{GS}$ is the voltage between the gate and source, and $V_{th}$ is the threshold voltage required to turn the MOSFET on. This square law holds for long-channel devices in the saturation region, $V_{DS} \ge V_{GS} - V_{th}$, where the drain current barely depends on $V_{DS}$. It is the amplifying region, the counterpart of the BJT active region despite the name. At smaller $V_{DS}$ (the triode region) the channel acts as a resistor, listed on switching datasheets as $R_{DS(on)}$.
 
 ### Terminals
 
@@ -216,11 +219,11 @@ PMOS are often drawn with a circle on the gate terminal to indicate that the gat
 
 ## Operational Amplifiers (Op-Amps)
 
-Op-Amps are voltage amplifiers with 2 input pins and 1 output pin. They amplify the difference between the inputs, $V_{out} = A(V_+ - V_-)$, with an open-loop gain $A$ around $10^5$ to $10^6$. Negative feedback trades it for a smaller, precise gain set by external resistors. Op-amps show up in filters, amplifiers, and comparators, and can also perform mathematical operations on signals like addition, integration, and differentiation.
+Op-Amps are voltage amplifiers with 2 input pins and 1 output pin. They amplify the difference between the inputs, $V_{out} = A(V_+ - V_-)$, with an open-loop gain $A$ around $10^5$ to $10^6$. Negative feedback reduces it to a smaller, precise gain set by external resistors. Op-amps show up in filters, amplifiers, and comparators, and can also perform mathematical operations on signals like addition, integration, and differentiation.
 
 ### Rules (ideal negative feedback networks)
 
-Ideal Op-Amps have 3 terminals: the inverting input (-), the non-inverting input (+), and the output. Negative feedback means part of the output is fed back to the inverting input. While the output stays within its range, the circuit follows Horowitz and Hill's two "golden rules":
+An ideal op-amp has an inverting input (-), a non-inverting input (+) and an output. Negative feedback means part of the output is fed back to the inverting input. While the output stays within its range, the circuit follows Horowitz and Hill's two "golden rules":
 
 1. The output does whatever is needed to make the voltage difference between the two input terminals zero, so the two terminals act as if shorted together (*virtual short*).
 2. No current flows into either of the inputs.

@@ -8,15 +8,20 @@ tags:
   - systems-approach
   - textbook
 date: 2024-03-26
-updated: 2026-07-30
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
-description: Pointer to the Computer Networks, A Systems Approach textbook, the primary reference for the notes in this section.
+description: Pointer to the textbook Computer Networks, A Systems Approach, the primary reference for the networking notes.
 sources:
   - title: "Computer Networks: A Systems Approach"
     url: https://book.systemsapproach.org/
     type: textbook
 ---
 
+Larry Peterson and Bruce Davie's *Computer Networks: A Systems Approach* is the primary reference for the networking notes.
+
 ## Textbook
 
-- [computer networks, a systems approach](https://book.systemsapproach.org/index.html)
+- [Computer Networks: A Systems Approach](https://book.systemsapproach.org/index.html)

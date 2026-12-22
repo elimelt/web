@@ -9,7 +9,10 @@ tags:
   - gradle
   - spring-web
 date: 2023-12-21
-updated: 2026-07-30
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
 description: Steps to generate, run, build, and deploy a Spring Boot application with Gradle.
 sources:
@@ -18,11 +21,11 @@ sources:
     type: docs
 ---
 
-Minimal steps to get a Spring Boot project running with Gradle.
+Spring Initializr generates a Gradle project with the chosen dependencies, and the Gradle wrapper (`./gradlew`) in that project runs, builds and packages it.
 
 ## Create the project
 
-Generate a zip at [start.spring.io](https://start.spring.io/) including the following dependencies:
+Generate a project zip at [start.spring.io](https://start.spring.io/) with these dependencies:
 
 - Spring Web
 - Rest Repositories

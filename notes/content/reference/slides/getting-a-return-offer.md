@@ -9,15 +9,17 @@ tags:
   - return offer
   - professional development
 date: 2025-03-05
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 archive: true
-description: A non-exhaustive guide to making the most of your internship and securing a return offer.
+description: A checklist for making the most of an internship and earning a return offer, from preparation before the first day to the final handoff.
 sources:
   - https://wiki.swecc.org/member-resources/succeeding-at-your-internship/0-overview/
 ---
 
-[wiki entry](https://wiki.swecc.org/member-resources/succeeding-at-your-internship/0-overview/)
-
-This is a condensed checklist for making the most of an internship and maximizing your chances of getting a return offer.
+Making the most of an internship, and improving the chance of a return offer, starts before the first day and ends with the handoff. The checklist is condensed from SWECC's [wiki entry on succeeding at an internship](https://wiki.swecc.org/member-resources/succeeding-at-your-internship/0-overview/).
 
 ## Overview
 
@@ -34,7 +36,7 @@ This is a condensed checklist for making the most of an internship and maximizin
 
 - List the technologies, tools, and domains you expect to encounter.
 - Research the company's tech stack and the product area you will be working in.
-- Reach out to your manager or mentor early if there are useful docs or setup steps to review beforehand.
+- Ask your manager or mentor early whether there are docs or setup steps to review beforehand.
 
 ### Identify Gaps
 
@@ -70,7 +72,7 @@ This is a condensed checklist for making the most of an internship and maximizin
 
 - Keep a regular check-in cadence with your mentor.
 - Do not disappear for days while blocked.
-- Ask questions while they are still cheap.
+- Ask questions early, while asking them costs little.
 
 ### Align on Success
 
@@ -88,21 +90,21 @@ This is a condensed checklist for making the most of an internship and maximizin
 
 - Write down decisions, tradeoffs, and open questions.
 - Be realistic about timelines.
-- Favor small and complete over large and unfinished.
+- Prefer a small, complete project to a large, unfinished one.
 
 ## Getting Feedback
 
 ### Be Proactive
 
 - State your goals clearly.
-- Ask for feedback by week two, not week ten.
-- Create a rhythm for feedback rather than waiting for surprises.
+- Ask for feedback by week two rather than week ten.
+- Set a regular rhythm for feedback so that criticism does not arrive as a surprise.
 
 ### Ask Better Questions
 
 - Be specific when you request feedback.
 - Ask about concrete artifacts such as a design review, a PR, or a debugging approach.
-- Use criticism to refine your process, not just the current task.
+- Use criticism to refine your process as well as the current task.
 
 ### Apply Feedback Visibly
 

@@ -8,14 +8,17 @@ tags:
   - interval-scheduling
   - interval-partitioning
 date: 2024-04-28
-updated: 2026-12-01
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
 status: evergreen
 description: Greedy algorithms, running times and proof sketches for interval scheduling and interval partitioning.
 sources:
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf
 ---
 
-Greedy algorithms for the two classic interval problems, with proof sketches. Interval $j$ is the half-open range $[s(j), f(j))$. Two intervals are **compatible** if they do not overlap, so an interval may start exactly when another finishes. [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]] has full proofs and an interactive figure.
+Interval scheduling picks as many pairwise compatible intervals as possible from a set, and interval partitioning splits the whole set into as few groups of compatible intervals as possible. Each has a greedy algorithm with a short optimality proof. Interval $j$ is the half-open range $[s(j), f(j))$, and two intervals are **compatible** if they do not overlap, so an interval may start exactly when another finishes. [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]] has full proofs and an interactive figure.
 
 ## Scheduling the max number of intervals
 

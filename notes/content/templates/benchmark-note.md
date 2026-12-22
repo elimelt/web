@@ -14,9 +14,11 @@ sources:
     type: docs
 ---
 
-Open with the question the benchmark answers, stated precisely, before any
-heading. Do not outline the note or refer to it as "this note"; see
-`notes/.notes/style-guide.md`.
+Before any heading, open with whatever gets a reader into the result fastest:
+the effect being measured, the mechanism behind it, a number or the question
+the benchmark answers. Keep only the sections below that this benchmark needs,
+in the order that suits it. Do not outline the note or refer to it as "this
+note"; see `notes/.notes/style-guide.md`.
 
 ## Setup
 
@@ -37,7 +39,8 @@ Spell out how the measurement was taken.
 
 ## Results
 
-Put the measured result here. Use a table, figure, or both.
+Put the measured result here. Use a table, figure, or both, and state the
+findings that matter rather than re-reading the table cell by cell.
 
 ## Interpretation
 
