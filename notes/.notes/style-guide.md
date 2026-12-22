@@ -27,7 +27,10 @@ Most rules below give a line that appeared in the notes and a rewrite.
    subject, not from a template. A figure, a table, a "How this was
    measured" callout or a "Potentially interesting ideas" callout appears
    only when the note has something for it, and an idea already discussed
-   in the body is not repeated in a callout.
+   in the body is not repeated in a callout. A figure is interactive only
+   when acting on it teaches something a static figure would not; its
+   controls and layout follow the subject, and it does not repeat the form
+   of the figures in neighbouring notes.
 
 3. **No self-reference.** The text does not discuss itself: no "this note",
    "this section" or "the experiments below show". To point at another

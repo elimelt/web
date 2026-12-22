@@ -7,7 +7,9 @@
 // Each directory under src/components/ is one component, found by name:
 //   component.ts  `export const tag = "QueueLab";` (the name notes use) and
 //                 `render(props)`, which returns the build-time markup;
-//   client.ts     `mount(root)`, bundled to static/mdx/<directory>.js;
+//   client.ts     optional, `mount(root)`, bundled to static/mdx/<directory>.js;
+//                 a component without one is a static figure: its build-time
+//                 markup is the whole figure and the page loads no script;
 //   style.scss    optional, the figure's styles.
 // Outputs:
 //   dist/index.js          the Quartz plugin, with a generated registry;
@@ -32,19 +34,19 @@ for (const entry of readdirSync(componentsDir, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
   const name = entry.name;
   const dir = path.join(componentsDir, name);
-  for (const file of ["component.ts", "client.ts"]) {
-    if (!existsSync(path.join(dir, file))) throw new Error(`src/components/${name}/ has no ${file}`);
-  }
+  if (!existsSync(path.join(dir, "component.ts"))) throw new Error(`src/components/${name}/ has no component.ts`);
+  const interactive = existsSync(path.join(dir, "client.ts"));
   const tag = TAG.exec(readFileSync(path.join(dir, "component.ts"), "utf8"))?.[1];
   if (!tag) throw new Error(`src/components/${name}/component.ts needs a line like: export const tag = "MyFigure";`);
   const clash = components.find((c) => c.tag === tag);
   if (clash) throw new Error(`<${tag}> is claimed by both ${clash.name} and ${name}`);
-  components.push({ name, tag });
+  components.push({ name, tag, interactive });
 }
 components.sort((a, b) => (a.name < b.name ? -1 : 1));
 
 const versions = {};
-for (const { name } of components) {
+for (const { name, interactive } of components) {
+  if (!interactive) continue;
   const outfile = path.join(staticDir, `${name}.js`);
   await esbuild.build({
     entryPoints: [path.join(componentsDir, name, "client.ts")],
@@ -71,7 +73,9 @@ const registry = {
       contents: [
         ...components.map(({ name }, i) => `import { render as r${i} } from "./${name}/component";`),
         "export const components = {",
-        ...components.map(({ name, tag }, i) => `  ${tag}: { render: r${i}, module: ${JSON.stringify(name)} },`),
+        ...components.map(
+          ({ name, tag, interactive }, i) => `  ${tag}: { render: r${i}, module: ${interactive ? JSON.stringify(name) : "null"} },`,
+        ),
         "};",
       ].join("\n"),
     }));
@@ -105,4 +109,4 @@ writeFileSync(
     styles.map(([label, file]) => `\n// ---- ${label}\n\n${readFileSync(file, "utf8")}`).join(""),
 );
 
-console.log(`Built dist/index.js, dist/components.scss and ${components.length} browser module(s):`, versions);
+console.log(`Built dist/index.js, dist/components.scss and ${Object.keys(versions).length} browser module(s) for ${components.length} component(s):`, versions);

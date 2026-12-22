@@ -1,6 +1,6 @@
 ---
 name: enhance-note
-description: Improve one note on notes.elimelt.com by fact-checking it, running real experiments, adding one interactive figure that computes what it shows, rewriting the prose, and shipping it as a pull request with a preview.
+description: Improve one note on notes.elimelt.com by fact-checking it, running real experiments, adding a figure where one teaches something, interactive only when acting on it does, rewriting the prose, and shipping it as a pull request with a preview.
 ---
 
 # Enhance a note on notes.elimelt.com
@@ -38,10 +38,17 @@ Write a short plan covering:
   separate linked note;
 - which claims need an experiment, and a runtime budget for each, so nothing
   stalls the work at the end;
-- one figure, the one idea it teaches that prose can't, and the paragraphs it
-  will sit beside. Prefer stepping through a real algorithm or data structure,
-  or simulating a real system the reader can poke at. No toy data and no
-  decorative charts.
+- whether the note needs a figure, and if so, the idea it teaches that prose
+  can't, the paragraphs it will sit beside, and the form the subject calls
+  for. Make it interactive only when the reader learns something by acting on
+  it: dragging, editing or reordering the thing the note is about, choosing
+  the inputs a proof or protocol must survive, or scrubbing recorded data
+  whose timing is the point. A stepper over a fixed sequence, a slider that
+  moves a marker along a curve the text already gives, or buttons that switch
+  between a few precomputed results teach no more than a static figure; build
+  those as a static figure (a component with no `client.ts`) or a table. Look
+  at the figures already in the note's section first, and do not repeat their
+  form. No toy data and no decorative charts.
 
 ## 3. Run experiments, slowest first
 
@@ -59,18 +66,21 @@ Write a short plan covering:
 Rename the note to `.mdx` if it isn't one, and add a component under
 `notes/quartz-site/plugins/mdx/src/components/<name>/`. The plugin README
 describes the files. In short: `component.ts` declares the tag, `render.ts`
-returns the whole figure at build time, `client.ts` makes it interactive,
+returns the whole figure at build time, `client.ts` (left out for a static figure) makes it interactive,
 `model.ts` holds the logic, `style.scss` holds the styles. Nothing else needs
 registering.
 
 - **One idea per figure, simple to digest.** Give it only the controls that
   idea needs. A reader should see what it shows at a glance and need no
-  instructions to use it. When the note makes several points with the same
-  mechanism, place several small copies of the figure, each beside the
-  paragraph it illustrates and opened on a preset scenario that matches that
-  paragraph (pass the preset as an attribute, such as
-  `<MyFigure preset="heavy-tail" />`), rather than one panel with every
-  control and mode.
+  instructions to use it. When a later paragraph needs the same mechanism in
+  another state, add a second copy opened on a preset (pass it as an
+  attribute, such as `<MyFigure preset="heavy-tail" />`) only if that copy
+  shows something the first cannot; otherwise refer back to the first, or
+  draw the states side by side as one static figure.
+- **Let the subject set the controls and the layout.** Put a control where
+  the thing it changes is: on the diagram, in the table row, on the timeline.
+  A row of Back, Step, Play and Reset buttons above a chart is one layout
+  among many, not the default.
 - **It computes what it shows.** Run the real algorithm or model in the
   browser, or replay recorded real data. Label simulations as simulations.
   Never fake behavior.
@@ -78,9 +88,10 @@ registering.
   separate implementation (a Python script works well), the source model's
   outputs, or randomized property checks. Tests go in
   `notes/quartz-site/plugins/mdx/test/<name>.test.mjs`.
-- **Reuse the shared toolkit** instead of writing your own frame, buttons,
-  sliders, colors, scheduler, escaping or random generator. It is listed in the
-  plugin README.
+- **Reuse the shared toolkit** for colors, the theme, the frame scheduler,
+  escaping and the random generator, and its button and slider mixins for
+  consistent focus and hover states. It is listed in the plugin README. The
+  mixins style a control; they do not decide where the controls go.
 - **Design at two widths from the start:** the on-page width (about 630px) and
   phone width (360 to 400px). Use `@include fig-phone { ... }` for the phone
   layout. Text in a scaled SVG shrinks on a phone, so set its size again

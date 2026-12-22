@@ -35,7 +35,10 @@ function remarkMdxComponents() {
         type: "mdxComponent",
         data: {
           hName: "div",
-          hProperties: { className: ["mdx-component"], dataMdxModule: moduleUrl(component.module) },
+          // A static figure (no client.ts) has no module, so the loader skips it.
+          hProperties: component.module
+            ? { className: ["mdx-component"], dataMdxModule: moduleUrl(component.module) }
+            : { className: ["mdx-component"] },
           // A raw node: the rehype-raw pass that Obsidian-flavored Markdown runs
           // parses it into elements before the page is rendered.
           hChildren: [{ type: "raw", value: component.render(props) }],
