@@ -1,0 +1,212 @@
+---
+title: "eBPF, Part 5: Program Types and Hooks"
+category: Operating Systems
+tags:
+  - operating systems
+  - linux
+  - ebpf
+  - tracing
+  - uprobes
+  - observability
+  - performance
+date: 2026-12-14
+updated: 2026-12-22
+status: evergreen
+description: "What an eBPF program type fixes, how BPF links and multi-program attachment govern who owns a hook, how tracepoints, kprobes, BPF trampolines and uprobes transfer control to a program, and which attach points the kernel treats as stable. Measurements on Linux 6.18 give the cost per event of tracepoints, statistics collection, uprobes on different first instructions, and output to user space."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Linux kernel documentation, BPF Design Q&A"
+    url: https://docs.kernel.org/bpf/bpf_design_QA.html
+    type: documentation
+  - title: "eBPF Docs, Program types (Linux)"
+    url: https://docs.ebpf.io/linux/program-type/
+    type: documentation
+  - title: "Linux v6.18, kernel/tracepoint.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/tracepoint.c
+    type: source
+  - title: "Linux v6.18, arch/x86/kernel/uprobes.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/uprobes.c
+    type: source
+  - title: "Olsa (2025), uprobes/x86: Add support to optimize uprobes, linux-trace-kernel"
+    url: https://www.mail-archive.com/linux-trace-kernel@vger.kernel.org/msg10387.html
+    type: article
+  - title: "Heo (2024), [GIT PULL] sched_ext: Initial pull request for v6.12, LKML"
+    url: https://lkml.iu.edu/hypermail/linux/kernel/2409.1/07472.html
+    type: article
+  - title: "Linux kernel documentation, Extensible Scheduler Class (v6.12)"
+    url: https://docs.kernel.org/6.12/scheduler/sched-ext.html
+    type: documentation
+  - title: "Linux v6.18, include/linux/tracepoint.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/include/linux/tracepoint.h
+    type: source
+  - title: "Linux v6.18, kernel/trace/trace_syscalls.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/trace/trace_syscalls.c
+    type: source
+  - title: "Linux v6.18, kernel/trace/bpf_trace.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/trace/bpf_trace.c
+    type: source
+  - title: "Linux v6.18, include/linux/filter.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/include/linux/filter.h
+    type: source
+  - title: "Linux v6.18, kernel/bpf/trampoline.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/trampoline.c
+    type: source
+  - title: "Linux v6.18, kernel/events/uprobes.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/events/uprobes.c
+    type: source
+  - title: "Linux v6.18, include/linux/bpf_mprog.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/include/linux/bpf_mprog.h
+    type: source
+  - title: "Linux v6.18, net/core/dev.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c
+    type: source
+  - title: "Linux v6.18, kernel/kprobes.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/kprobes.c
+    type: source
+  - title: "Linux v6.18, include/linux/bpf.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/include/linux/bpf.h
+    type: source
+  - title: "Linux kernel documentation, Kernel Probes (Kprobes)"
+    url: https://docs.kernel.org/trace/kprobes.html
+    type: documentation
+  - title: "Borkmann (2023), [PATCH bpf-next v6 0/8] BPF link support for tc BPF programs, netdev"
+    url: https://lists.openwall.net/netdev/2023/07/19/318
+    type: article
+  - title: "Kernel Newbies, Linux 6.6"
+    url: https://kernelnewbies.org/Linux_6.6
+    type: article
+---
+
+An eBPF program runs only when a point in the kernel calls it, such as a network driver that has received a packet, a tracepoint on the system call path or a breakpoint written over an instruction in a user process. That calling point is the program's **hook**, selected by an attach type and a target such as a network device, a tracepoint or a function.
+
+When the program is loaded it declares a **program type**, such as `BPF_PROG_TYPE_XDP`, `BPF_PROG_TYPE_TRACEPOINT` or `BPF_PROG_TYPE_LSM`. The type fixes the type of the context pointer in `r1`, the helpers and kfuncs the program may call, and the meaning of its return value. The verifier checks the program against it, so a packet filter cannot read arbitrary kernel memory and a tracing program cannot redirect a packet.
+
+The hook determines what the program observes. It also sets what each event costs, through the mechanism that transfers control from the hook to the program. On Linux 6.18 in a 4-vCPU virtual machine, a program on a raw tracepoint added 14 ns to each event, and a uprobe that needed a single-step trap added 24.7 µs.
+
+## What a program type fixes
+
+| Program type | Added in | Hook | Context | Return value |
+| --- | --- | --- | --- | --- |
+| `SOCKET_FILTER` | 3.19 | a socket's receive path | `__sk_buff` | bytes to keep, 0 drops |
+| `KPROBE` | 4.1 | kprobes and uprobes: almost any kernel instruction or user-space address | saved registers | ignored |
+| `SCHED_CLS` | 4.1 | traffic control (tc) ingress and egress | `__sk_buff` | pass, drop, redirect |
+| `TRACEPOINT` | 4.7 | a static tracepoint, through the perf event layer | the event's record | ignored |
+| `XDP` | 4.8 | a network driver's receive path, before a socket buffer exists | `xdp_md` | pass, drop, transmit back, redirect |
+| `PERF_EVENT` | 4.9 | a perf counter overflow, for sampling profilers | sample data and registers | ignored |
+| `CGROUP_SKB` | 4.10 | packets entering or leaving a cgroup | `__sk_buff` | allow or deny |
+| `RAW_TRACEPOINT` | 4.17 | a tracepoint, called directly with its raw arguments | array of 64-bit arguments | ignored |
+| `TRACING` | 5.5 | fentry, fexit and `tp_btf`: function entry and exit through a BPF trampoline, and BTF-typed tracepoints | typed arguments | ignored, or the new return value for `fmod_ret` |
+| `STRUCT_OPS` | 5.6 | implementations of a kernel operations table such as `tcp_congestion_ops` or `sched_ext_ops` | the operation's arguments | the operation's result |
+| `LSM` | 5.7 | Linux Security Module hooks | the hook's arguments | 0 allows, a negative error denies |
+
+Versions are from [eBPF Docs](https://docs.ebpf.io/linux/program-type/).
+
+The kernel acts on the return value of a networking or security program as a verdict and ignores the return value of a tracing program. The exception is `fmod_ret`, a tracing program that may replace a function's return value, but only for functions marked for error injection.
+
+`STRUCT_OPS` programs do not attach to an event at all. A set of them implements every function of a kernel operations table. `sched_ext`, merged for Linux 6.12, uses this to let BPF programs implement a scheduling class ([Heo, 2024](https://lkml.iu.edu/hypermail/linux/kernel/2409.1/07472.html)). Its dispatch queues, and the return of every task to the fair class when a BPF scheduler is unloaded or aborted, are described in [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals#sched_ext|Linux scheduler internals]].
+
+## Who owns a hook: links and multi-program attachment
+
+An XDP program attached through netlink, or a tc program attached through the qdisc layer, belongs to the network device rather than to the process that attached it. It stays attached after that process exits, and nothing records which application depends on it.
+
+A **BPF link**, created with `bpf(BPF_LINK_CREATE)`, makes the attachment a kernel object with its own file descriptor, reference-counted like programs and maps ([[systems/operating-systems/ebpf/overview#lifecycle-descriptors-links-and-pins|part 1]]). The program detaches when the last descriptor or pin is dropped, so an attachment cannot outlive a loader that crashed without pinning it. `BPF_LINK_UPDATE` replaces the program behind a link in one step.
+
+While a device has an XDP link, an attempt to install an XDP program on it through netlink fails with "Can't replace active BPF XDP link" ([`dev.c`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c)).
+
+When several programs share one hook, their order matters. **tcx**, merged for Linux 6.6 ([Kernel Newbies](https://kernelnewbies.org/Linux_6.6); [Borkmann, 2023](https://lists.openwall.net/netdev/2023/07/19/318)), replaced the qdisc-based tc attachment with a link-based one built on **bpf_mprog** ([`bpf_mprog.h`](https://github.com/torvalds/linux/blob/v6.18/include/linux/bpf_mprog.h)). A program or link is inserted relative to another with `BPF_F_BEFORE` or `BPF_F_AFTER`.
+
+An attach request can also carry the revision number of the array it expects. Two management agents racing to change the same hook then fail instead of overwriting each other. The kernel builds a new program array, publishes it, and waits for an RCU grace period before freeing the old one, so packets in flight finish on the array they started with.
+
+## How a hook transfers control
+
+In Linux 6.18 each family of hooks reaches its program by a different mechanism.
+
+**Tracepoints.** A tracepoint is a call site written into kernel source. Its fast path is a `static_branch_unlikely()` test ([`tracepoint.h`](https://github.com/torvalds/linux/blob/v6.18/include/linux/tracepoint.h)), compiled to a `nop` that the kernel patches into a jump when the first probe is registered. The probe itself is invoked through a static call. A disabled tracepoint therefore costs one `nop`, and what runs after the jump differs between the two tracepoint program types.
+
+- A `RAW_TRACEPOINT` program is registered directly as the tracepoint's probe. The generated stub casts the tracepoint's arguments to an array of 64-bit values and calls `__bpf_trace_run()` ([`bpf_trace.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/trace/bpf_trace.c)). That function checks a per-program recursion counter, takes the RCU read lock and runs the program. A `tp_btf` program attaches the same way. The difference is in verification, where BTF gives the arguments their kernel types so that the program can dereference them as typed pointers.
+- A `TRACEPOINT` program is attached through the perf event layer and receives the event's formatted record. For a system call tracepoint such as `sys_enter_getpid`, the perf layer registers `perf_syscall_enter()` as a probe on the generic `sys_enter` tracepoint ([`trace_syscalls.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/trace/trace_syscalls.c)). That probe runs on every system call and returns early unless the call's number is set in a bitmap of enabled calls. Otherwise it allocates a record in the perf buffer, copies the arguments into it, copies them again into the program's context, and calls `trace_call_bpf()`.
+
+**Kprobes.** A kprobe saves the probed instruction and replaces its first byte with a breakpoint (`int3` on x86). The trap handler runs the attached handlers, then single-steps a copy of the original instruction and resumes ([Kprobes documentation](https://docs.kernel.org/trace/kprobes.html)). Where the surrounding instructions pass its safety checks, the kprobe optimizer replaces the probed region with a jump to a detour buffer, which removes both traps. On kernels built with `CONFIG_KPROBES_ON_FTRACE`, a kprobe placed on a function's ftrace call site is run from an ftrace handler instead of a breakpoint ([`kprobes.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/kprobes.c)).
+
+**fentry and fexit.** These use a **BPF trampoline** ([`trampoline.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/trampoline.c)), one generated function per traced kernel function. The kernel patches the target's entry `nop` into a call to the trampoline. It goes through ftrace's direct-call interface when ftrace manages that site, and uses direct text patching otherwise.
+
+The trampoline saves the arguments and calls each attached fentry program. If fexit or `fmod_ret` programs are attached, it calls the original function, and then it calls each fexit program with the arguments and the return value. Each program call is wrapped in `__bpf_prog_enter()` and `__bpf_prog_exit()`, which take the RCU read lock, disable migration and check the program's recursion counter. Attaching or detaching any program regenerates the whole trampoline. On x86 one trampoline holds at most 38 links (`BPF_MAX_TRAMP_LINKS` in [`bpf.h`](https://github.com/torvalds/linux/blob/v6.18/include/linux/bpf.h)). Compared with a kprobe, there is no trap, and the arguments arrive typed through BTF.
+
+**Uprobes.** A uprobe writes `int3` over an instruction in a process's executable mapping. On a hit, `handle_swbp()` in [`uprobes.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/events/uprobes.c) finds the uprobe for the faulting address, runs its consumers, and then has to execute the instruction it overwrote.
+
+The x86 code in [`arch/x86/kernel/uprobes.c`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/uprobes.c) can emulate some instructions, such as `nop` instructions, relative jumps and calls. For those the kernel adjusts the registers and returns. Any other instruction is copied into a slot in an execute-out-of-line page mapped into the process. The kernel points the instruction pointer at the slot with single-stepping enabled and returns to user space. The step completes with a second trap, after which the kernel fixes up the instruction pointer.
+
+A uretprobe replaces the return address on the stack. For 64-bit processes the return lands on a trampoline that enters the kernel with the `uretprobe` system call; 32-bit processes take a breakpoint there instead.
+
+## Which attach points are stable
+
+The kernel's [BPF Design Q&A](https://docs.kernel.org/bpf/bpf_design_QA.html) defines the ABI as "BPF instructions, arguments to BPF programs, set of helper functions and their arguments, recognized return codes". Networking hooks, whose contexts are fixed structures such as `__sk_buff` and `xdp_md`, are inside it. Tracing hooks are not.
+
+On tracepoints the Q&A answers: "Tracepoints are tied to internal implementation details hence they are subject to change and can break with newer kernels." It gives the same answer for kprobe attach points, and for functions attached through trampolines: "The kernel function prototypes will change, and BPF programs attaching to them will need to change."
+
+Changes to structure layouts are absorbed by CO-RE, whose limits are described in [[systems/operating-systems/ebpf/btf-and-core|BTF and CO-RE]].
+
+## Cost per event at system call tracepoints
+
+Only tracepoints and uprobes could be attached on the test kernel. In each configuration one program increments a counter, and a loop on one CPU calls the traced function for 2 s. The added cost is the time per call minus the time with nothing attached, as a median of 5 runs, and the figure converts it into the share of one CPU spent in the hook at a chosen event rate.
+
+<HookCost group="syscall" caption="Time added per event by each hook on Linux 6.18 in a 4-vCPU VM, measured; the share of one CPU at a chosen event rate is the added time multiplied by the rate. Ranges are the minimum and maximum of 5 runs." />
+
+| Configuration | Time per call | Added |
+| --- | ---: | ---: |
+| `getpid()`, nothing attached | 67.2 ns | |
+| `TRACEPOINT` on `syscalls/sys_enter_getpid` | 98.0 ns | 30.9 ns |
+| `RAW_TRACEPOINT` on `sys_enter`, filtering on the syscall number | 81.2 ns | 14.0 ns |
+| `tp_btf` on `sys_enter`, filtering on the syscall number | 81.2 ns | 14.1 ns |
+| `TRACEPOINT`, with `kernel.bpf_stats_enabled=1` | 144.1 ns | 77.0 ns |
+| `getppid()`, nothing attached | 69.0 ns | |
+| `getppid()`, with the `TRACEPOINT` on `getpid` attached | 79.0 ns | 10.0 ns |
+| `getppid()`, with the `RAW_TRACEPOINT` on `sys_enter` attached | 82.9 ns | 13.9 ns |
+
+The perf-based tracepoint adds 30.9 ns, about twice the 14 ns of the raw and BTF tracepoints; its path adds the bitmap test, the perf buffer allocation and two copies of the arguments. The raw and BTF tracepoints cost the same because they share a run path and differ only in verification. Both attach to `sys_enter`. That tracepoint fires for every system call, so their programs test the syscall number, and a call to `getppid()` is slowed by the same 14 ns.
+
+`getppid()` also slowed by 10 ns while the perf-based tracepoint on `sys_enter_getpid` was attached, although no BPF program ran for it. Registering any system call tracepoint calls `syscall_regfunc()` in [`tracepoint.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/tracepoint.c), which sets the `SYSCALL_TRACEPOINT` work flag on every thread in the system. Every system call of every process then takes the entry path that checks for tracing. On that path, `perf_syscall_enter()` runs for `getppid()` and returns at the bitmap test.
+
+Setting `kernel.bpf_stats_enabled` added 43 to 46 ns per event to every configuration. It flips a static key in `__bpf_prog_run()` ([`filter.h`](https://github.com/torvalds/linux/blob/v6.18/include/linux/filter.h)). With the key set, each run reads `sched_clock()` before and after the program and updates a per-CPU counter with interrupts disabled. The statistics reported 23.4 ns per run for each of the three tracepoint programs, less than the cost of collecting the statistics.
+
+## Uprobes and the probed instruction
+
+The uprobe group in the figure probes a user-space function called in a loop. Its cost depends on what the kernel must do with the overwritten first instruction.
+
+| First instruction | What the kernel does after the breakpoint | Time per call |
+| --- | --- | ---: |
+| (no probe) | | 1.06 ns |
+| `endbr64` | executes it out of line with a single-step trap | 24,743 ns (24,027 to 25,330) |
+| 1-byte `nop` | emulates it | 260 ns (259 to 263) |
+| 5-byte `nop` | after the first hit, rewrites it into a call to a trampoline that enters the kernel with the `uprobe` system call | 165 ns (161 to 170) |
+
+`endbr64` marks a valid target of an indirect branch for Intel's indirect branch tracking. GCC as configured by Ubuntu emits it at the start of every function. A uprobe on a function's entry in such a binary lands on `endbr64`, which the x86 uprobe code does not emulate. Each hit takes the breakpoint trap, the single-step trap and two returns to user space.
+
+On the test machine that path cost 95 times as much as a probe on a 1-byte `nop`. A uretprobe on the same function cost 24,771 ns, nearly all of it the entry probe on `endbr64`.
+
+The 5-byte `nop` path is new in Linux 6.18. Jiri Olsa's [patch series](https://www.mail-archive.com/linux-trace-kernel@vger.kernel.org/msg10387.html) rewrites a probed 5-byte `nop` into a call to a trampoline page near the probe, and the trampoline issues the `uprobe` system call. A hit then costs a system call entry instead of a trap. The kernel applies the rewrite only in 64-bit processes and only where the 5 bytes do not cross a page boundary, since it cannot yet rewrite them atomically across two pages.
+
+The series reports results on an unnamed Intel machine: 3.148 million hits per second on a 1-byte `nop` (318 ns each) and 7.038 million per second on an optimized 5-byte `nop` (142 ns each), compared with 1.121 million before the change. The ratio between the two cases is 1.6 on the test machine and 2.2 in the series. Ordinary function entries do not start with a 5-byte `nop`, so the optimization applies only where a binary places one at the probed address.
+
+## Sending each event to user space
+
+The output group in the figure adds the cost of sending each event to a consumer thread through the ring buffer or the perf buffer. With the default wakeup policy each event costs 6 to 15 µs, and without per-event wakeups 0.4 to 0.5 µs. [[systems/operating-systems/ebpf/maps|Maps and the ring buffer]] explains the protocol and the measurement.
+
+For a tracing tool that sends every event to user space, the output costs far more than the hook. A hook that adds 14 ns becomes a 6 µs event if every hit wakes a reader, and at 100,000 events per second that is 60% of a CPU. A tool that aggregates in the kernel, counting into a map or building a histogram, sends one summary for many events, and most events then add only the hook's cost.
+
+> [!note]- How the hooks were timed
+> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44 with `PREEMPT_DYNAMIC` running as `none` and `HZ=250`, Ubuntu 24.04, clang 18.1.3, libbpf 1.3.
+> - **System call hooks.** [`hookbench.c`](hooks-experiments/hookbench.c) loads one program from [`hooks.bpf.c`](hooks-experiments/hooks.bpf.c), attaches it, pins itself to CPU 1 and calls `getpid()` (or `getppid()`) through `syscall()` for 2 s; it checks that the program's counter equals the number of calls. Results in [`results.jsonl`](hooks-experiments/results.jsonl) and, with statistics enabled, [`results_stats.jsonl`](hooks-experiments/results_stats.jsonl).
+> - **Uprobes.** [`upbench.c`](hooks-experiments/upbench.c) defines three functions in assembly that differ only in their first instruction and attaches a uprobe to that instruction ([`upbench.jsonl`](hooks-experiments/upbench.jsonl)). The uretprobe figure is from `hookbench`, on a C function compiled with `endbr64`.
+> - **Figure.** [`summarize.py`](hooks-experiments/summarize.py) computes the medians and ranges; the figure's tests recompute them from the run files and check the arithmetic of the CPU share.
+> - **Limits.** The test kernel is built without `CONFIG_KPROBES`, and loading fentry, fexit, `fmod_ret`, `freplace` and LSM programs failed with `EPERM` before verification, because the BPF trampoline these use is not permitted on this machine. The cost of kprobes and of trampoline-based hooks, the comparison that matters most for tracing kernel functions, is therefore not measured, and their mechanisms are described from the Linux 6.18 source only. No bare-metal measurement of the uprobe single-step path was available, so the share of the 24.7 µs that the virtual machine adds is unknown. `sched_ext` is not built into this kernel. XDP and tc programs ran only through `BPF_PROG_TEST_RUN` in the other parts of the series, not on a network device, so tcx attachment was not exercised.
+
+## Related notes
+
+- [[systems/operating-systems/ebpf/maps|Part 4: Maps and the ring buffer]]: the output mechanisms whose cost is in the output group of the figure.
+- [[systems/operating-systems/ebpf/btf-and-core|Part 6: BTF, CO-RE, helpers and kfuncs]]: the type information behind `tp_btf`, fentry and the stability of what a tracing program reads.
+- [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing and flame graphs]]: the tools built on these hooks, and the observer effect they measure.
+- [[systems/operating-systems/kernels-and-processes/kernel-preemption|Kernel preemption]]: the scheduler mechanics that `sched_ext` programs plug into.
+- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]]: system call entry, the path the tracepoint work flag slows down.

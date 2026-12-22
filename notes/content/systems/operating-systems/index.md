@@ -34,6 +34,7 @@ Textbook chapters and lecture notes on one subject share a section. CPU scheduli
 - [[systems/operating-systems/concurrency/index|Concurrency]]: threads and synchronization
 - [[systems/operating-systems/memory/index|Memory management]]: paging, the TLB, page faults, and Windows memory management
 - [[systems/operating-systems/storage-and-file-systems/index|Storage and file systems]]: I/O devices, disks and SSDs, and file system design
+- [[systems/operating-systems/ebpf/index|eBPF]]: a six-part series from classic BPF to the instruction set, JIT, verifier, maps, hooks and BTF, with measurements on Linux 6.18
 - [[systems/operating-systems/virtualization/index|Virtualization and hypervisors]]: a six-part series on KVM and QEMU, from trap-and-emulate to VM exits, nested paging, virtio, live migration and introspection
 - [[systems/operating-systems/section-notes/section-1|Section notes]]: C and GDB review and lab questions
 - Related sections: [[systems/scheduling/index|CPU scheduling]], [[systems/performance/microbenchmarks/index|memory and CPU microbenchmarks]]

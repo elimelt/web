@@ -1,0 +1,207 @@
+---
+title: "eBPF, Part 4: Maps and the Ring Buffer"
+category: Operating Systems
+tags:
+  - operating systems
+  - linux
+  - ebpf
+  - hash tables
+  - ring buffers
+  - concurrency
+date: 2026-12-14
+updated: 2026-12-22
+status: evergreen
+description: "How eBPF maps are built for code that may run in any kernel context, through preallocation, the any-context allocator, deadlock-detecting bucket locks and per-CPU storage, with lookup and update costs measured inside the kernel on Linux 6.18 at 1,024 to 1,048,576 keys. The BPF ring buffer's reserve, commit and wakeup protocol is measured too, and wakeups, not copying, set the cost of sending an event to user space."
+authors:
+  - elimelt
+  - claude-opus-5-5
+sources:
+  - title: "Linux kernel documentation, BPF maps"
+    url: https://docs.kernel.org/bpf/maps.html
+    type: documentation
+  - title: "Linux kernel documentation, BPF_MAP_TYPE_HASH, with PERCPU and LRU variants"
+    url: https://docs.kernel.org/bpf/map_hash.html
+    type: documentation
+  - title: "Linux kernel documentation, BPF ring buffer"
+    url: https://docs.kernel.org/bpf/ringbuf.html
+    type: documentation
+  - title: "Nakryiko (2020), BPF ring buffer"
+    url: https://nakryiko.com/posts/bpf-ringbuf/
+    type: article
+  - title: "Starovoitov (2025), [GIT PULL] BPF resilient spin_lock for 6.15, LKML"
+    url: https://lkml.iu.edu/hypermail/linux/kernel/2503.3/05531.html
+    type: article
+  - title: "Linux v6.18, kernel/bpf/ringbuf.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/ringbuf.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/hashtab.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/hashtab.c
+    type: source
+  - title: "Linux v6.14, kernel/bpf/hashtab.c"
+    url: https://github.com/torvalds/linux/blob/v6.14/kernel/bpf/hashtab.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/arraymap.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/bpf_lru_list.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/bpf_lru_list.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/memalloc.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/memalloc.c
+    type: source
+  - title: "Linux v6.18, kernel/bpf/arena.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arena.c
+    type: source
+  - title: "Linux v6.0, kernel/bpf/verifier.c"
+    url: https://github.com/torvalds/linux/blob/v6.0/kernel/bpf/verifier.c
+    type: source
+---
+
+Where does an eBPF program keep a counter between two of its runs, and how does user space read it? Both live in a **map**, a kernel data structure created with `bpf(BPF_MAP_CREATE)` and named by a file descriptor. Programs access a map through helper calls, and user space through `bpf(2)` or a memory mapping. The map's type fixes the data structure, and its key size, value size and maximum number of entries are fixed at creation.
+
+Maps are the only state an eBPF program keeps between runs, and the main channel between a program, other programs and user space. Their implementation is shaped by where the programs run. A tracing program can run inside an interrupt handler, inside an NMI, or while the kernel holds an arbitrary lock. A map operation there can neither sleep nor assume that the ordinary allocator or an ordinary spin lock is safe to use. Most of what distinguishes `hashtab.c` from a textbook hash table exists to meet that constraint.
+
+## Semantics of a lookup
+
+`bpf_map_lookup_elem()` returns a pointer into the map's storage, not a copy, and a program updates a value by writing through the pointer. The [[systems/operating-systems/ebpf/verifier|verifier]] types the result as `map_value_or_null` until the program tests it against NULL. After the test it allows access to exactly `value_size` bytes.
+
+Nothing serializes two CPUs writing the same value. A program that needs a consistent update uses atomic instructions, a `bpf_spin_lock` embedded in the value, or a per-CPU map in which each CPU has its own copy.
+
+C global variables are stored the same way. libbpf places `.data`, `.bss` and `.rodata` in single-element `ARRAY` maps, which user space can map into memory. A global variable access thus appears in the [[systems/operating-systems/ebpf/isa-and-jit|JIT output]] as a 64-bit map address.
+
+## Map types
+
+Linux 6.18 defines more than thirty map types. A key selects storage by index, by hash or by prefix match, and some types duplicate storage per CPU or allocate memory only on insertion instead of at creation.
+
+| Type | Structure | Notes |
+| --- | --- | --- |
+| `ARRAY` | contiguous array indexed by a 32-bit key | preallocated; elements cannot be deleted; lookups are inlined by the verifier |
+| `PERCPU_ARRAY` | one value per possible CPU for each index | no sharing between CPUs; user space reads every CPU's copy |
+| `HASH` | hash table with per-bucket locks | elements preallocated unless `BPF_F_NO_PREALLOC` |
+| `PERCPU_HASH` | hash table whose values are per CPU | |
+| `LRU_HASH` | hash table that evicts the least recently used element when full | approximate LRU; `BPF_F_NO_COMMON_LRU` keeps one LRU list per CPU |
+| `LPM_TRIE` | binary trie keyed by prefix length and data | longest-prefix match for routes and address allow lists |
+| `BLOOM_FILTER` | bit array with `k` hash functions | no keys; `push` adds a value, `peek` tests membership with false positives |
+| `RINGBUF` | one ring shared by all CPUs | variable-size records to user space, described below |
+| `PERF_EVENT_ARRAY` | per-CPU perf ring buffers | the older channel for events to user space |
+| `PROG_ARRAY` | array of program file descriptors | the target of tail calls |
+| `ARRAY_OF_MAPS`, `HASH_OF_MAPS` | maps whose values are other maps | replacing an inner map swaps a whole table atomically |
+| `ARENA` (Linux 6.9) | sparse memory region shared with user space | pages allocated on demand; programs follow pointers within it |
+
+`ARENA` departs from the fixed key and value model. The comment at the top of [`arena.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arena.c) describes the scheme. User space sees the region at ordinary 8-byte addresses, and a program reaches the same pages by adding the low 32 bits of such an address to a kernel base. A pointer stored in the arena by one side can then be followed by the other.
+
+## Allocation: why hash maps preallocate
+
+By default a hash map allocates all `max_entries` elements at creation and keeps the unused ones on a per-CPU free list ([kernel docs](https://docs.kernel.org/bpf/map_hash.html)). The reason is the calling context. `kmalloc()` is not safe in every context a tracing program can run in, such as an NMI.
+
+Until Linux 6.0 the verifier refused to load a `perf_event` program that used a hash map created with `BPF_F_NO_PREALLOC`. It warned that other tracing programs doing so were unsafe ([`verifier.c`, v6.0](https://github.com/torvalds/linux/blob/v6.0/kernel/bpf/verifier.c)).
+
+Linux 6.1 added the BPF memory allocator, which its source describes as an "any context (including NMI) BPF specific memory allocator" ([`memalloc.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/memalloc.c)). It keeps per-CPU caches of free objects in size classes from 16 to 4,096 bytes. It allocates from and frees into the current CPU's cache with interrupts disabled, and refills or trims the caches later from an `irq_work`. The verifier's restriction is absent from 6.1 onward. A map without preallocation draws its elements from these caches, which costs more per insertion but uses memory only for elements that exist.
+
+Preallocation also determines how an update replaces an existing element. `htab_map_update_elem()` in [`hashtab.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/hashtab.c) does not overwrite a value in place, since a program on another CPU may be reading it. It fills a fresh element, links it at the head of the bucket under the bucket lock and unlinks the old one. A concurrent lookup finds either the old element or the new one.
+
+In a preallocated map the fresh element is a spare kept per CPU (`extra_elems`), and the old element becomes that CPU's spare. That avoids a free-list operation on every update. Nothing waits for readers before the spare is reused by the CPU's next update, so a pointer obtained from an earlier lookup can observe a later value. In a map without preallocation the old element is returned to the BPF allocator instead.
+
+## Locking: tolerating re-entry
+
+A map operation can be re-entered on the same CPU while it holds a bucket lock. An NMI program can interrupt an update, or a program attached to a function that runs under the lock can update the same map. The second acquisition then spins on a lock its own CPU holds.
+
+Through Linux 6.14, `htab_lock_bucket()` prevented this with per-CPU counters, `map_locked`, one for each of 8 groups of buckets. It returned `-EBUSY` when the CPU was already inside an operation on the same group ([`hashtab.c`, v6.14](https://github.com/torvalds/linux/blob/v6.14/kernel/bpf/hashtab.c)).
+
+Linux 6.15 replaced the bucket locks with a **resilient queued spin lock** (rqspinlock). It is a variant of the kernel's queued spin lock that detects AA and ABBA deadlocks and gives up after a timeout, returning `-EDEADLK` or `-ETIMEDOUT` ([Starovoitov, 2025](https://lkml.iu.edu/hypermail/linux/kernel/2503.3/05531.html)). The pull request gives the motivation. Programs attached at arbitrary points add control flow that the kernel's lock ordering never anticipated, and syzbot had reported deadlocks from it. The ring buffer's lock is an rqspinlock from the same release.
+
+In both designs a map update can fail for reasons unrelated to the map's contents, and the program must check the return value.
+
+## Lookup and update cost by map type
+
+Each benchmark is an XDP program that performs 10,000 lookups or updates inside `bpf_loop()`, run 50 times with `BPF_PROG_TEST_RUN`. The cost per operation is the time per iteration minus that of the same loop with no map call (2.6 ns). Keys are 32-bit integers and values 64-bit. User space filled each map with `n` keys, and the `i`th operation used key `(i × 2654435761) mod n`, which scatters consecutive operations across the table. Every map was created with `max_entries` = 2^20. Costs are medians of 5 runs, in ns per operation.
+
+| Operation | n = 1,024 | 65,536 | 1,048,576 |
+| --- | ---: | ---: | ---: |
+| `ARRAY` lookup | 0.0 | 0.2 | 0.5 |
+| `PERCPU_ARRAY` lookup | 0.0 | 0.7 | 5.6 |
+| `HASH` lookup | 6.4 | 31.8 | 112 |
+| `HASH` lookup, `BPF_F_NO_PREALLOC` | 7.3 | 30.4 | 97 |
+| `PERCPU_HASH` lookup | 7.0 | 43.5 | 152 |
+| `LRU_HASH` lookup | 6.4 | 56.9 | 103 |
+| `LPM_TRIE` lookup (/32 keys) | 71 | 338 | 1,178 |
+| `BLOOM_FILTER` membership test (3 hashes) | 12.3 | 13.8 | 12.5 |
+| `ARRAY` update | 5.8 | 6.2 | 16.7 |
+| `HASH` update of an existing key | 31.4 | 155 | 170 |
+| `HASH` update, `BPF_F_NO_PREALLOC` | 49.0 | 191 | 225 |
+| `LRU_HASH` update | 86.6 | 271 | 327 |
+
+An array lookup leaves no call in the program. The verifier replaces it with inline instructions (`array_map_gen_lookup()` in [`arraymap.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/arraymap.c), shown in [[systems/operating-systems/ebpf/isa-and-jit#the-rewritten-program|part 2]]) that perform a bounds check, an `AND` with a power-of-two mask and an address computation. The mask keeps a mispredicted bounds check from reading out of range under speculation, and it is omitted when the loader may bypass Spectre v1 mitigations.
+
+The value's address depends only on the key, so the processor can issue the loads of successive iterations without waiting for earlier ones to complete. That would explain why an array lookup stayed under 1 ns even when the values occupied 8 MiB. On x86-64 a per-CPU array lookup is also inlined. The map stores one per-CPU pointer per index, though, so each lookup loads a pointer and then the value through it. At a million entries those two dependent loads cost 5.6 ns.
+
+In the hash maps, the hash computation and the number of buckets were the same at every `n`, since every map had buckets for 2^20 entries. What grows with `n` is the memory touched. A lookup loads the bucket head, then the element it points to, then compares the key, and each load depends on the previous one. With 1,024 keys these cache lines stay resident. With a million keys the elements span tens of megabytes, and the chain of dependent misses costs 112 ns.
+
+`PERCPU_HASH` adds a third dependent load, from the element to its per-CPU value. Lookups with and without preallocation cost the same within run-to-run variation, since no allocation takes place on a lookup.
+
+A hash update takes the bucket lock, searches the chain, fills the spare element, relinks and unlocks. At 1,024 keys it costs about five times a lookup. Without preallocation the fresh element comes from the BPF allocator and the old one returns to it, which added 18 to 55 ns per update.
+
+An `LRU_HASH` update takes its fresh element from the LRU lists before taking the bucket lock, since freeing space can require evicting an element from another bucket. It pushes the old element back afterward. In [`bpf_lru_list.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/bpf_lru_list.c), each CPU holds a local batch of free nodes, refilled from the shared lists in batches of up to 128 to limit contention on their lock. The shared lists approximate LRU order with an active list, an inactive list, and a reference bit that a lookup sets and a rotation clears. These list operations account for the 55 to 157 ns by which an LRU update exceeds a plain hash update.
+
+The LPM trie visits one node per distinguishing prefix bit, so a million /32 entries cost more than a microsecond per lookup. The structure suits route tables of thousands of prefixes rather than per-flow state. The Bloom filter's cost is constant because its bit array was sized by `max_entries`, which was the same in every run.
+
+## The ring buffer
+
+Event reporting needs a channel that carries variable-size records from any CPU to one consumer, in order, without the producer blocking. Before Linux 5.8 that channel was the perf buffer, a `PERF_EVENT_ARRAY` with one ring per CPU. User space must poll every ring and merge their records to recover order, and memory sized for the busiest CPU is reserved on every CPU.
+
+`BPF_MAP_TYPE_RINGBUF`, added in Linux 5.8, is one ring shared by all CPUs. It guarantees that "if event A was submitted before event B, then it will be also consumed before event B" ([Nakryiko, 2020](https://nakryiko.com/posts/bpf-ringbuf/)).
+
+The protocol in [`ringbuf.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/ringbuf.c) serializes only the reservation of space.
+
+1. **Reserve.** `bpf_ringbuf_reserve(rb, size, 0)` rounds `size` plus an 8-byte header up to a multiple of 8 and takes the ring's lock. It checks that the new `producer_pos` would stay less than one ring size ahead of `consumer_pos`. It then writes the header with the length and a **busy** bit, advances `producer_pos` and returns a pointer to the payload.
+2. **Write.** The program fills the record in place. The verifier tracks the pointer as a reference that every path must pass to submit or discard, so a record cannot be left reserved.
+3. **Commit.** `bpf_ringbuf_submit()` clears the busy bit with an atomic exchange; `bpf_ringbuf_discard()` sets a discard bit instead. Records may be committed in any order.
+4. **Consume.** User space reads from `consumer_pos` up to `producer_pos`, stops at the first record still marked busy, and writes back the new `consumer_pos`. Records are therefore consumed in reservation order, whatever order they were committed in.
+5. **Wake up.** After a commit the producer queues a wakeup only if `consumer_pos` equals the committed record's position, meaning the consumer has read everything before it and may be asleep. The wakeup runs later from an `irq_work`. `BPF_RB_NO_WAKEUP` suppresses it and `BPF_RB_FORCE_WAKEUP` sends one unconditionally.
+
+The data pages are mapped twice in succession, in the kernel and in user space. A record that wraps past the end of the ring is thus contiguous in virtual memory, and neither side handles it in two pieces. `bpf_ringbuf_output()` combines a reservation, a copy from the program's stack and a commit, for programs that build an event before deciding to send it.
+
+The figure runs the protocol on a 128-byte ring of 8-byte cells. Its scenarios show an out-of-order commit, a full ring and the wakeup rule, and its controls run any sequence of reserves, commits and consumes.
+
+<RingbufStepper scenario="out-of-order" caption="The BPF ring buffer's reserve, commit and consume protocol on a 128-byte data area, implemented from kernel/bpf/ringbuf.c (Linux 6.17) and libbpf's consumer loop. Simulation; the tests compare it with an independent Python model on 400 random operation sequences." />
+
+The "Full ring" scenario exercises a check added in 2024 ("bpf: Fix overrunning reservations in ringbuf"). `consumer_pos` lives in a page that user space can write, so a faulty or malicious consumer can advance it past a record that is still busy. If free space were measured only from `consumer_pos`, the next reservation could wrap onto the busy record while a program is still writing it. The kernel now also tracks `pending_pos`, the oldest uncommitted record. It refuses a reservation that would place `producer_pos` a full ring ahead of it.
+
+## Event delivery and wakeups
+
+A tracepoint program on `getpid()` sends one event per call while a consumer thread on another CPU reads them. The producer calls `getpid()` in a loop on its own CPU. The time per call, minus the 67 ns of `getpid()` with nothing attached, is the cost of producing and delivering one event, reported as the median of 5 runs of 2 s each.
+
+| Configuration | 16-byte events | 128-byte events |
+| --- | ---: | ---: |
+| Program attached, counting only | 98 ns | 98 ns |
+| `bpf_ringbuf_output()` | 5,964 ns (4,429 to 8,919) | 6,196 ns |
+| `bpf_ringbuf_reserve()` and `submit()` | 7,150 ns (6,330 to 9,192) | 5,949 ns |
+| `bpf_perf_event_output()`, wakeup per event | 14,535 ns | 14,675 ns |
+| Ring buffer with `BPF_RB_NO_WAKEUP`, consumer polling | 516 ns | 448 ns |
+| Perf buffer, wakeup every 64 events | 397 ns | 388 ns |
+
+No run lost an event. The cost followed the wakeups, and it did not depend on the event size or on whether the record was copied (`output`) or written in place (`reserve`).
+
+The consumer drains each record as soon as it arrives and is waiting again before the next. Every commit therefore finds `consumer_pos` at its own record and queues a wakeup. The wakeup runs through the `irq_work` and wakes a thread on another CPU, so a consumer that keeps up with the producer is woken once for every event.
+
+Removing the wakeups, by polling or by waking the consumer once per 64 events, reduced the cost per event by a factor of 12 to 37. Wakeups were not counted directly; the two rows without them are the evidence.
+
+The [[systems/operating-systems/ebpf/hooks|hook cost figure]] plots these rows against the event rate, as a fraction of one CPU.
+
+> [!note]- Deep dive: choosing between the ring buffer and the perf buffer
+> The ring buffer needs one allocation for all CPUs, sized by the burst the consumer must absorb, where a perf buffer needs that size on every CPU. It preserves order across CPUs, and it lets a program reserve space before computing an event, which avoids copying a large event through the 512-byte stack. [Nakryiko (2020)](https://nakryiko.com/posts/bpf-ringbuf/) concludes that "BPF ringbuf performance beats BPF perfbuf for all practical purposes". He grants that per-CPU buffers can sustain more throughput in principle, places the difference at "millions of events per second", and suggests one ring buffer per CPU in that case. The exception he names is a program in NMI context, such as one attached to a hardware cycle counter: reservation in NMI context could then only try the lock, so an event could be dropped under contention while the ring still had space. Since Linux 6.15 the lock is an rqspinlock, which fails a reservation on a detected deadlock or a timeout instead, so a reservation can still fail for a reason other than a full ring. In both mechanisms the wakeup policy matters more than the choice between them: a consumer that polls, or a producer that passes `BPF_RB_NO_WAKEUP` and forces a wakeup every N records, costs an order of magnitude less per event.
+
+> [!note]- How the maps and the event channels were benchmarked
+> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44, Ubuntu 24.04, clang 18.1.3, libbpf 1.3, bpftool 7.4.
+> - **Map costs.** [`mapbench.bpf.c`](maps-experiments/mapbench.bpf.c) and [`mapbench.c`](maps-experiments/mapbench.c), pinned to CPU 2. `BPF_PROG_TEST_RUN` with `repeat` = 50 reports the mean time per run of 10,000 operations; each configuration ran 5 times ([`results.jsonl`](maps-experiments/results.jsonl)). The baseline loop cost 2.59 to 2.71 ns per iteration in every run.
+> - **Event delivery.** [`rb.bpf.c`](maps-experiments/rb.bpf.c) and [`rb.c`](maps-experiments/rb.c): the producer loop on CPU 1, the consumer on CPU 3, using libbpf's `ring_buffer__poll()` or `perf_buffer__poll()`, except in the polling mode, which calls `ring_buffer__consume()` in a loop. The ring buffer was 4 MiB and the perf buffer 256 pages per CPU. Results in [`rb_results.jsonl`](maps-experiments/rb_results.jsonl); commands in [`README.txt`](maps-experiments/README.txt).
+> - **Figure.** The model implements the producer side of `kernel/bpf/ringbuf.c` and libbpf's consumer loop on a byte array. [`ringbuf_ref.py`](maps-experiments/ringbuf_ref.py) is a second implementation, written separately in Python; the tests compare every header, position and wakeup of the two on 400 random operation sequences and on the three scenarios.
+> - **Limits.** In a virtual machine an interprocessor wakeup also passes through the hypervisor, so the per-wakeup cost here is likely higher than on bare metal. The machine has 4 vCPUs, too few to measure contention on the ring buffer's lock or on the LRU's shared lists with many producers. The explanations of lookup cost by dependent loads are inferred from the code and the timings; cache misses were not counted. The figure simulates the protocol; it does not run the kernel's code.
+
+## Related notes
+
+- [[systems/operating-systems/ebpf/verifier|Part 3: The verifier]]: the `map_value_or_null` type and the reference tracking that forces every reservation to be submitted or discarded.
+- [[systems/operating-systems/ebpf/hooks|Part 5: Program types and hooks]]: the cost of the events these maps carry, against the event rate.
+- [[algorithms/foundations/hash-tables|Hash tables]]: the data structure behind `HASH` maps and its measured cache behavior.
+- [[systems/operating-systems/concurrency/memory-ordering|Memory ordering]]: the acquire and release operations the ring buffer's positions rely on.
+- [[algorithms/probabilistic/index|Probabilistic data structures]]: the Bloom filter and other sketches.
