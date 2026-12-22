@@ -1,85 +1,74 @@
-// Browser side of the breadth-first search layer stepper: step through the
-// search, toggle the odd cycle or the direction of each level, and draw random
-// graphs.
+// Browser side of the BFS direction chooser: pressing a level's top-down or
+// bottom-up button sets that level's direction, shows its checks on the graph
+// and updates the totals. The static presets have no script work to do.
 
 import { enableControls, lookup } from "../../shared/dom";
 import { mulberry32 } from "../../shared/random";
-import { presetKey, PRESETS, qSnapshot, randomGraph } from "./model";
-import { arraysHtml, graphSvg, initialState, levelTable, narration, queueHtml, stateFor, stepLabel, tally, total, type State, type Strategy } from "./render";
+import { presetKey, randomGraph, type Dir } from "./model";
+import { focusNote, initialState, ledgerHtml, levelSvg, stateFor, totalsHtml, type State } from "./render";
+
+const RANDOM_N = 20;
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.bfsl");
+  const figure = root.querySelector<HTMLElement>("figure.bfsl-chooser");
   if (!figure) return () => {};
-  const { part, button, output } = lookup(figure);
+  const { part, button } = lookup(figure);
   const preset = presetKey(figure.dataset.preset);
   let state: State = initialState(preset);
-  const level = state.view === "level";
 
-  const draw = () => {
-    const n = total(state);
-    part("graph").innerHTML = graphSvg(state);
-    part("queue").innerHTML = queueHtml(state);
-    part("narration").innerHTML = narration(state);
-    part("tally").innerHTML = tally(state);
-    output("step").value = stepLabel(state);
-    button("first").disabled = button("prev").disabled = state.step === 0;
-    button("next").disabled = button("last").disabled = state.step === n;
-    if (level) {
-      part("table").innerHTML = levelTable(state);
-      for (const s of ["td", "bu", "rule"]) button(s).setAttribute("aria-pressed", String(state.strategy === s));
-    } else {
-      part("arrays").innerHTML = arraysHtml(state);
-      const s = qSnapshot(state.q, state.step);
-      const cycle = button("cycle");
-      cycle.disabled = s.lastSame < 0;
-      cycle.setAttribute("aria-pressed", String(state.showCycle && s.lastSame >= 0));
-      button("preset").disabled = state.seed === 0;
+  const drawFocus = () => {
+    part("graph").innerHTML = levelSvg(state);
+    part("note").innerHTML = focusNote(state);
+    part("totals").innerHTML = totalsHtml(state);
+    for (const row of figure.querySelectorAll<HTMLElement>(".bfsl-row")) row.classList.toggle("bfsl-row-focus", Number(row.dataset.row) === state.focus);
+    for (const b of figure.querySelectorAll<HTMLButtonElement>(".bfsl-opt")) {
+      b.setAttribute("aria-pressed", String(state.dirs[Number(b.dataset.level)] === b.dataset.dir));
     }
+  };
+
+  const drawAll = () => {
+    part("ledger").innerHTML = ledgerHtml(state);
+    enableControls(part("ledger"));
+    button("preset").disabled = state.seed === 0;
+    drawFocus();
   };
 
   const onClick = (e: Event) => {
     const b = (e.target as Element).closest<HTMLButtonElement>("button");
     if (!b || b.disabled || !figure.contains(b)) return;
-    const n = total(state);
-    switch (b.name) {
-      case "first":
-        state.step = 0;
-        break;
-      case "prev":
-        state.step = Math.max(0, state.step - 1);
-        break;
-      case "next":
-        state.step = Math.min(n, state.step + 1);
-        break;
-      case "last":
-        state.step = n;
-        break;
-      case "cycle":
-        state.showCycle = !state.showCycle;
-        break;
-      case "td":
-      case "bu":
-      case "rule":
-        state.strategy = b.name as Strategy;
-        break;
-      case "random": {
-        const seed = state.seed + 1;
-        const size = PRESETS[preset].graph.names.length;
-        state = stateFor(preset, randomGraph(mulberry32(seed * 7919 + size), size), seed);
-        state.step = 0;
-        break;
-      }
-      case "preset":
-        state = initialState(preset);
-        break;
-      default:
-        return;
+    if (b.classList.contains("bfsl-opt")) {
+      const i = Number(b.dataset.level);
+      state.dirs[i] = b.dataset.dir as Dir;
+      state.focus = i;
+      drawFocus();
+      return;
     }
-    draw();
+    if (b.name === "random") {
+      const seed = state.seed + 1;
+      state = stateFor(preset, randomGraph(mulberry32(seed * 7919 + RANDOM_N), RANDOM_N, 0.15), seed);
+    } else if (b.name === "preset") {
+      state = initialState(preset);
+    } else return;
+    drawAll();
+  };
+
+  // Focusing a level's button shows that level's checks without changing its direction.
+  const onFocus = (e: FocusEvent) => {
+    const b = (e.target as Element).closest?.<HTMLButtonElement>(".bfsl-opt");
+    if (!b) return;
+    const i = Number(b.dataset.level);
+    if (i !== state.focus) {
+      state.focus = i;
+      drawFocus();
+    }
   };
 
   figure.addEventListener("click", onClick);
+  figure.addEventListener("focusin", onFocus);
   enableControls(figure);
-  draw();
-  return () => figure.removeEventListener("click", onClick);
+  drawAll();
+  return () => {
+    figure.removeEventListener("click", onClick);
+    figure.removeEventListener("focusin", onFocus);
+  };
 }

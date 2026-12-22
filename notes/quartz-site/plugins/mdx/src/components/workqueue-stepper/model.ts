@@ -5,8 +5,10 @@
 // (default_rate_limiters.go): the larger of a per-item exponential backoff
 // from 5 ms to 1000 s and an overall token bucket of 10 per second with a burst
 // of 100 (golang.org/x/time/rate). Time is virtual and advances only on
-// "advance" operations. test/workqueue-stepper.test.mjs replays the presets
-// against a trace recorded from the real client-go queue.
+// "advance" operations. run() replays a script of calls, and
+// test/workqueue-stepper.test.mjs checks it against scripts recorded from the
+// real client-go queue. Lab is the figure: the reader is the informer and two
+// workers, and each button is one or two of these calls.
 
 export type OpName = "add" | "get" | "done" | "addRateLimited" | "addAfter" | "forget" | "advance";
 
@@ -212,6 +214,40 @@ function snap(q: WorkQueue, step: number, op: Op | null, items: string[], handed
   };
 }
 
+// The explanation of each call, shared by run() and the figure.
+export function addText(it: string, r: ReturnType<WorkQueue["add"]>): string {
+  return r === "queued"
+    ? `Add(${it}): ${it} is new, so it joins the dirty set and the tail of the queue.`
+    : r === "dirty-processing"
+      ? `Add(${it}): ${it} is being processed, so it is marked dirty but kept off the queue; Done(${it}) will put it back.`
+      : `Add(${it}): ${it} is already dirty, so the call changes nothing. Any number of further events for ${it} collapse into the one pending entry.`;
+}
+
+export function getText(g: string): string {
+  return g
+    ? `Get() returns ${g}, the head of the queue, and moves it from the dirty set to the processing set. No other worker can receive ${g} until Done(${g}).`
+    : "Get() finds the queue empty and blocks. Dirty items that are still being processed are not on the queue, so a second worker cannot pick them up.";
+}
+
+export function doneText(it: string, back: boolean): string {
+  return back
+    ? `Done(${it}): ${it} was marked dirty while it was processed, so it goes back to the tail of the queue for one more reconcile.`
+    : `Done(${it}): ${it} leaves the processing set. It was not re-added, so nothing more happens.`;
+}
+
+export function failText(it: string, r: ReturnType<WorkQueue["addRateLimited"]>, n: number): string {
+  return `AddRateLimited(${it}) after a failed reconcile: failure ${n} of ${it} gives a backoff of ${fmtMs(r.backoff)} ms (5 ms × 2^${n - 1}); the token bucket adds ${fmtMs(r.bucket)} ms. ${it} waits ${fmtMs(r.delay)} ms in the delaying queue${
+    r.how === "kept-earlier" ? ", but an earlier timer for it is already pending and is kept" : r.how === "moved-earlier" ? "; its pending timer moves earlier" : ""
+  }.`;
+}
+
+export const forgetText = (it: string): string =>
+  `Forget(${it}) after a successful reconcile resets its failure count, so its next failure starts again at 5 ms. A timer that is already pending in the delaying queue is not cancelled.`;
+
+export function advanceText(ms: number, now: number, fired: string[]): string {
+  return `${fmtMs(ms)} ms pass (t = ${fmtMs(now)} ms). ` + (fired.length ? `The delaying queue's timer fires and calls Add(${fired.join("), Add(")}).` : "No timer is due.");
+}
+
 /** Runs a script and returns the state before the first operation and after each one. */
 export function run(ops: Op[]): Snapshot[] {
   const q = new WorkQueue();
@@ -224,43 +260,25 @@ export function run(ops: Op[]): Snapshot[] {
     let text = "";
     const extra: Partial<Snapshot> = {};
     switch (o.op) {
-      case "add": {
-        const r = q.add(it);
-        text =
-          r === "queued"
-            ? `Add(${it}): ${it} is new, so it joins the dirty set and the tail of the queue.`
-            : r === "dirty-processing"
-              ? `Add(${it}): ${it} is being processed, so it is marked dirty but kept off the queue; Done(${it}) will put it back.`
-              : `Add(${it}): ${it} is already dirty, so the call changes nothing. Any number of further events for ${it} collapse into the one pending entry.`;
+      case "add":
+        text = addText(it, q.add(it));
         break;
-      }
       case "get": {
         const g = q.get();
         extra.got = g;
-        if (g) {
-          handedOut[g] += 1;
-          text = `Get() returns ${g}, the head of the queue, and moves it from the dirty set to the processing set. No other worker can receive ${g} until Done(${g}).`;
-        } else {
-          text = "Get() finds the queue empty and blocks. Dirty items that are still being processed are not on the queue, so a second worker cannot pick them up.";
-        }
+        if (g) handedOut[g] += 1;
+        text = getText(g);
         break;
       }
-      case "done": {
-        const back = q.done(it);
-        text = back
-          ? `Done(${it}): ${it} was marked dirty while it was processed, so it goes back to the tail of the queue for one more reconcile.`
-          : `Done(${it}): ${it} leaves the processing set. It was not re-added, so nothing more happens.`;
+      case "done":
+        text = doneText(it, q.done(it));
         break;
-      }
       case "addRateLimited": {
         const r = q.addRateLimited(it);
         extra.delayMs = r.delay;
         extra.backoffMs = r.backoff;
         extra.bucketMs = r.bucket;
-        const n = q.numRequeues(it);
-        text = `AddRateLimited(${it}) after a failed reconcile: failure ${n} of ${it} gives a backoff of ${fmtMs(r.backoff)} ms (5 ms × 2^${n - 1}); the token bucket adds ${fmtMs(r.bucket)} ms. ${it} waits ${fmtMs(r.delay)} ms in the delaying queue${
-          r.how === "kept-earlier" ? ", but an earlier timer for it is already pending and is kept" : r.how === "moved-earlier" ? "; its pending timer moves earlier" : ""
-        }.`;
+        text = failText(it, r, q.numRequeues(it));
         break;
       }
       case "addAfter": {
@@ -268,64 +286,129 @@ export function run(ops: Op[]): Snapshot[] {
         text = `AddAfter(${it}, ${o.ms} ms): ${r === "added" ? "no delay, so this is an Add" : r === "waiting" ? `${it} waits until t = ${q.now + (o.ms ?? 0)} ms` : "an earlier timer for it is kept"}.`;
         break;
       }
-      case "forget": {
+      case "forget":
         q.forget(it);
-        text = `Forget(${it}) after a successful reconcile resets its failure count, so its next failure starts again at 5 ms. A timer that is already pending in the delaying queue is not cancelled.`;
+        text = forgetText(it);
         break;
-      }
-      case "advance": {
-        const fired = q.advance(o.ms ?? 0);
-        text =
-          `${o.ms} ms pass (t = ${q.now} ms). ` +
-          (fired.length ? `The delaying queue's timer fires and calls Add(${fired.join("), Add(")}).` : "No timer is due.");
+      case "advance":
+        text = advanceText(o.ms ?? 0, q.now + (o.ms ?? 0), q.advance(o.ms ?? 0));
         break;
-      }
     }
     out.push({ ...snap(q, i + 1, o, items, handedOut, text), ...extra });
   });
   return out;
 }
 
-export interface Preset {
-  title: string;
-  ops: Op[];
-  /** The step the build renders. */
-  buildStep: number;
+// ---- The figure: the reader as informer and workers ---------------------
+
+export const KEYS = ["a", "b"];
+export const WORKERS = 2;
+
+export interface Worker {
+  /** The key it holds between Get and Done, or null. */
+  item: string | null;
+  /** Blocked in Get on an empty queue. */
+  blocked: boolean;
 }
 
-const add = (item: string): Op => ({ op: "add", item });
-const get: Op = { op: "get" };
-const done = (item: string): Op => ({ op: "done", item });
-const fail = (item: string): Op => ({ op: "addRateLimited", item });
-const forget = (item: string): Op => ({ op: "forget", item });
-const adv = (ms: number): Op => ({ op: "advance", ms });
+/**
+ * The queue with two workers. A worker that calls Get on an empty queue
+ * blocks, and the next Add wakes the worker that has waited longest (Go's
+ * sync.Cond.Signal), which then receives the item. Counters track what the
+ * informer delivered and what the workers ran.
+ */
+export class Lab {
+  q = new WorkQueue();
+  workers: Worker[] = Array.from({ length: WORKERS }, () => ({ item: null, blocked: false }));
+  private waiters: number[] = [];
+  events: Record<string, number> = { a: 0, b: 0 };
+  reconciles: Record<string, number> = { a: 0, b: 0 };
+  timerAdds = 0;
+  text = "";
 
-export const PRESETS: Record<string, Preset> = {
-  dedup: {
-    title: "Duplicate adds",
-    ops: [add("a"), add("b"), add("a"), get, get, done("a"), done("b")],
-    buildStep: 3,
-  },
-  readd: {
-    title: "Add while processing",
-    ops: [add("a"), get, add("a"), get, done("a"), get, done("a")],
-    buildStep: 4,
-  },
-  coalesce: {
-    title: "Events during a reconcile",
-    ops: [add("a"), get, add("a"), add("b"), add("a"), add("a"), get, done("a"), get, done("b"), done("a")],
-    buildStep: 6,
-  },
-  backoff: {
-    title: "A failing reconcile",
-    ops: [add("a"), add("b"), get, fail("a"), done("a"), get, done("b"), adv(5), get, fail("a"), done("a"), adv(10), get, fail("a"), done("a"), adv(20), get, forget("a"), done("a")],
-    buildStep: 14,
-  },
-  stale: {
-    title: "An event during backoff",
-    ops: [add("a"), get, fail("a"), done("a"), adv(5), get, fail("a"), done("a"), adv(3), add("a"), get, forget("a"), done("a"), adv(7), get, done("a")],
-    buildStep: 14,
-  },
-};
+  /** The informer delivers an event for key: its handler calls Add. */
+  event(key: string): this {
+    this.events[key] += 1;
+    this.text = addText(key, this.q.add(key)) + this.wake();
+    return this;
+  }
 
-export const presetKey = (p: unknown): string => (typeof p === "string" && p in PRESETS ? p : "coalesce");
+  /** Worker w calls Get. */
+  get(w: number): this {
+    const wk = this.workers[w];
+    if (wk.item || wk.blocked) return this;
+    const g = this.q.get();
+    if (g) {
+      wk.item = g;
+      this.reconciles[g] += 1;
+      this.text = `Worker ${w + 1}: ${getText(g)}`;
+    } else {
+      wk.blocked = true;
+      this.waiters.push(w);
+      this.text = `Worker ${w + 1}: ${getText("")}`;
+    }
+    return this;
+  }
+
+  /** Worker w's reconcile succeeded: Forget, then Done. */
+  succeed(w: number): this {
+    const it = this.workers[w].item;
+    if (!it) return this;
+    this.q.forget(it);
+    this.workers[w].item = null;
+    this.text = `Worker ${w + 1} reconciled ${it}. Forget(${it}) resets its failure count. ${doneText(it, this.q.done(it))}` + this.wake();
+    return this;
+  }
+
+  /** Worker w's reconcile failed: AddRateLimited, then Done. */
+  fail(w: number): this {
+    const it = this.workers[w].item;
+    if (!it) return this;
+    const r = this.q.addRateLimited(it);
+    this.workers[w].item = null;
+    const back = this.q.done(it);
+    const done = back ? doneText(it, true) : `Done(${it}): ${it} leaves the processing set, and its retry waits in the delaying queue.`;
+    this.text = `Worker ${w + 1}: ${failText(it, r, this.q.numRequeues(it))} ${done}` + this.wake();
+    return this;
+  }
+
+  /** Time passes; due timers call Add. */
+  advance(ms: number): this {
+    const fired = this.q.advance(ms);
+    this.timerAdds += fired.length;
+    this.text = advanceText(ms, this.q.now, fired) + this.wake();
+    return this;
+  }
+
+  /** Milliseconds until the earliest pending timer, or null when none is pending. */
+  nextTimer(): number | null {
+    let t = Infinity;
+    for (const w of this.q.waiting.values()) t = Math.min(t, w.readyAt);
+    return t === Infinity ? null : Math.max(0, t - this.q.now);
+  }
+
+  /** Hands queued items to blocked workers, longest-waiting first. */
+  private wake(): string {
+    const out: string[] = [];
+    while (this.waiters.length && this.q.queue.length) {
+      const w = this.waiters.shift() as number;
+      const g = this.q.get();
+      this.workers[w] = { item: g, blocked: false };
+      this.reconciles[g] += 1;
+      out.push(` Worker ${w + 1} was blocked in Get and now receives ${g}.`);
+    }
+    return out.join("");
+  }
+
+  /** The per-key backoff the key's next failure would get, in ms. */
+  nextBackoff(key: string): number {
+    return Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** this.q.numRequeues(key));
+  }
+}
+
+/** The figure's opening state: worker 1 reconciles a, an event for a arrived meanwhile, and b is queued. */
+export function labInitial(): Lab {
+  const lab = new Lab().event("a").get(0).event("a").event("b");
+  lab.text = "Worker 1 holds a. An event for a arrived during its reconcile, so a is dirty but kept off the queue; b is queued. Worker 2 is idle.";
+  return lab;
+}

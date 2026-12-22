@@ -1,4 +1,4 @@
-// Checks the sliding-window stepper against independent references: the
+// Checks the sliding-window figure against independent references: the
 // Python brute force and sliding window in
 // content/algorithms/practice/sliding-window-experiments/algos.py (answers and
 // element touches, through figure_fixtures.json written by
@@ -169,52 +169,121 @@ test("parse rejects bad input with a message", () => {
   assert.equal(m.parse("min-cover", "abc", "abcdefg").ok, false);
 });
 
-const strip = (html) => html.replace(/<[^>]+>/g, "");
-
-test("text fits its reserved height: narration and state stay short on every frame", () => {
-  let longest = 0;
-  let longestState = 0;
-  const check = (run) => {
-    for (let s = 0; s < run.frames.length; s++) {
-      const text = strip(r.narration(run, s));
-      longest = Math.max(longest, text.length);
-      for (const html of [r.track(run, s), r.state(run, s), r.narration(run, s), r.stats(run, s)]) {
-        assert.ok(!/NaN|undefined|null|Infinity/.test(strip(html)), html);
-      }
-      for (const line of r.state(run, s).split('<div class="swin-line">').slice(1)) longestState = Math.max(longestState, strip(line).length);
-    }
-  };
-  for (const p of m.PRESETS) check(m.presetRun(p.id).run);
-  for (let seed = 1; seed <= 400; seed++) {
+test("validWindow matches a direct check, and the path follows the edge of the valid region", () => {
+  for (let seed = 1; seed <= 600; seed++) {
     const c = randomCase(seed);
-    check(m.run(c.kind, c.items, c.k, c.t));
+    if (c.kind === "window-max") continue;
+    const { items, t, kind } = c;
+    const n = items.length;
+    const valid = (l, rr) => (kind === "longest-unique" ? new Set(items.slice(l, rr + 1)).size === rr - l + 1 : covers(items, l, rr, t));
+    for (let rr = 0; rr < n; rr++) for (let l = 0; l <= rr; l++) assert.equal(m.validWindow(kind, items, t, l, rr), valid(l, rr), `seed ${seed} [${l}, ${rr}]`);
+    const run = m.run(kind, items, c.k, t);
+    const steps = r.path(run);
+    assert.equal(steps.length, run.frames.length - 1);
+    assert.deepEqual(steps[0], { l: 0, r: 0 });
+    for (let s = 1; s < steps.length; s++) {
+      const dr = steps[s].r - steps[s - 1].r;
+      const dl = steps[s].l - steps[s - 1].l;
+      assert.ok((dr === 1 && dl === 0) || (dr === 0 && dl === 1), "each move goes one cell right or one cell up");
+    }
+    assert.ok(steps.length <= 2 * n);
+    // Where the path leaves each column: the edge of the valid region.
+    for (let rr = 0; rr < n; rr++) {
+      const lastL = steps.filter((w) => w.r === rr).at(-1).l;
+      if (kind === "longest-unique") {
+        let lo = 0;
+        while (!valid(lo, rr)) lo++;
+        assert.equal(lastL, lo, `longest: column ${rr} ends at the lowest valid row`);
+      } else {
+        let hi = -1;
+        for (let l = 0; l <= rr; l++) if (valid(l, rr)) hi = l;
+        if (hi >= 0) assert.equal(lastL, hi + 1, `shortest: column ${rr} ends just above the highest valid row`);
+        else assert.ok(lastL === 0 || !valid(lastL - 1, rr));
+      }
+    }
   }
-  // Worst cases: a strictly decreasing run (every index stays in the deque),
-  // then one large value that pops them all.
-  check(m.run("window-max", [-99, -98, -97, -96, -95, -94, -93, -92, -91, -90, -89, 99], 12, ""));
-  check(m.run("window-max", [99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 89, 99], 11, ""));
-  // At about 48 characters a line on a 380px phone, 6 reserved lines hold 288 characters.
-  assert.ok(longest <= 288, `longest narration ${longest}`);
-  assert.ok(longestState <= 96, `longest state line ${longestState}`);
 });
 
-test("render: build-time markup is complete and its controls disabled", () => {
-  for (const p of m.PRESETS) {
-    const html = r.render({ preset: p.id });
-    assert.match(html, /<figure class="swin" data-preset="/);
-    for (const name of ["first", "prev", "play", "next", "last", "reset"]) assert.match(html, new RegExp(`<button type="button" name="${name}"[^>]*disabled`));
-    assert.match(html, /<input type="text" name="seq"[^>]*disabled/);
-    assert.match(html, /<output name="step">0 \//);
-    for (const part of ["track", "state", "narration", "stats", "error"]) assert.match(html, new RegExp(`data-part="${part}"`));
+test("deque lifetimes: one unbroken bar per index, matching the deque at every step", () => {
+  for (let seed = 1; seed <= 600; seed++) {
+    const c = randomCase(seed);
+    if (c.kind !== "window-max") continue;
+    const run = m.run(c.kind, c.items, c.k, c.t);
+    const lives = m.lifetimes(run);
+    const n = c.items.length;
+    assert.equal(lives.length, n);
+    for (let rr = 0; rr < n; rr++) {
+      const held = lives.filter((life) => life.from <= rr && rr <= life.to).map((life) => life.i);
+      assert.deepEqual(held, run.frames[rr + 1].deque, `seed ${seed} step ${rr}`);
+    }
+    for (const life of lives) {
+      assert.ok(life.from <= life.to);
+      if (life.left === "front") assert.equal(life.to, life.i + c.k - 1, "an index expires the step after its last window");
+      if (life.left === "stayed") assert.equal(life.to, n - 1);
+    }
   }
-  assert.ok(!r.render({ preset: "longest-unique" }).includes('name="param"'));
 });
 
-test("stats: brute-force visits and the 2n bound", () => {
-  const { run } = m.presetRun("min-cover");
+test("brute-force cells: one per element visit, as counted by the Python harness", () => {
+  for (const fx of fixtures) {
+    if (fx.kind === "window-max") continue;
+    const parsed = m.parse(fx.kind, fx.seq, fx.param);
+    assert.equal(m.bruteCells(fx.kind, parsed.items, parsed.t).length, fx.brute);
+  }
+});
+
+const count = (html, re) => (html.match(re) ?? []).length;
+
+test("render window-max: one bar and one front dot per step, one maximum per window, inputs disabled", () => {
+  const html = r.render({ preset: "window-max" });
+  const { run } = m.presetRun("window-max");
   const n = run.items.length;
-  const last = run.frames.length - 1;
-  assert.match(r.stats(run, last), new RegExp(`at most 2n = ${2 * n}`));
-  const wm = m.presetRun("window-max").run;
-  assert.equal(wm.brute, 3 * (10 - 3 + 1));
+  assert.match(html, /<figure class="swin swin-dq" data-preset="window-max">/);
+  assert.equal(count(html, /<rect class="swin-life"/g), n);
+  assert.equal(count(html, /<circle class="swin-front"/g), n);
+  assert.equal(count(html, /<text class="swin-out"/g), n - run.k + 1);
+  assert.equal(count(html, /<rect class="swin-win"/g), n);
+  assert.match(html, /<input type="text" name="seq"[^>]*disabled/);
+  assert.match(html, /<input type="text" name="param"[^>]*disabled/);
+  assert.doesNotMatch(html, /<button/, "no step controls");
+  const outs = [...html.matchAll(/<text class="swin-out"[^>]*>([^<]+)</g)].map((x) => Number(x[1].replace("−", "-")));
+  assert.deepEqual(outs, [12, 12, 12, 8, 8, 9, 9, 9]);
+  assert.match(r.dequeStats(run), /10 pushes and 7 pops/);
+});
+
+test("render variable: two panels, every window drawn once, the path and the answers", () => {
+  const html = r.render({ preset: "variable" });
+  assert.match(html, /<figure class="swin swin-var" data-preset="variable">/);
+  assert.equal(count(html, /<section class="swin-panel"/g), 2);
+  for (const kind of ["longest-unique", "min-cover"]) {
+    const { run } = m.presetRun(kind);
+    const n = run.items.length;
+    const section = html.slice(html.indexOf(`data-kind="${kind}"`));
+    const panel = section.slice(0, section.indexOf("</section>"));
+    assert.equal(count(panel, /<rect class="swin-cell/g), (n * (n + 1)) / 2);
+    assert.equal(count(panel, /<circle class="swin-bf"/g), run.brute);
+    assert.equal(count(panel, /<path class="swin-path" d="M/g), 1);
+    const pts = panel.match(/<path class="swin-path" d="M([^"]+)"/)[1].split("L");
+    assert.equal(pts.length, run.frames.length - 1);
+    assert.match(panel, /<input type="text" name="seq"[^>]*disabled/);
+    assert.match(panel, /data-part="cursor"[^>]*visibility="hidden"/);
+  }
+  assert.match(html, /“cbda”, \[2, 5\], length 4/);
+  assert.match(html, /“BANC”, \[9, 12\], length 4/);
+  assert.equal(count(html, /name="param"/g), 1, "only min-cover has t");
+  assert.doesNotMatch(html, /<button/);
+});
+
+test("text: no NaN or undefined in any readout or stats line", () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const c = randomCase(seed);
+    const run = m.run(c.kind, c.items, c.k, c.t);
+    if (c.kind === "window-max") {
+      assert.ok(!/NaN|undefined|Infinity/.test(r.dequeChart(run) + r.dequeStats(run)));
+      continue;
+    }
+    const n = c.items.length;
+    const text = [r.windowGrid(run), r.gridStats(run), r.readout(run, null), r.readout(run, { l: 0, r: n - 1 }), r.readout(run, { l: n - 1, r: n - 1 })].join("");
+    assert.ok(!/NaN|undefined|Infinity/.test(text), text);
+  }
 });

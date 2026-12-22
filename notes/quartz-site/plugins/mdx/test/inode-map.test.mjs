@@ -70,24 +70,105 @@ test("block-map pointer blocks equal the distinct pointer blocks on all paths (b
   }
 });
 
-test("extents slider spans contiguous to one extent per block", () => {
-  const s = 120; // 1 GiB
-  assert.equal(r.fileBlocks(s), 262144);
-  assert.equal(r.extentsOf(s, 0), 8);
-  assert.equal(r.extentsOf(s, 100), 262144);
-  // a fully fragmented 1 GiB file needs more extent blocks than block-map blocks
-  const t = m.extentTree(262144, 4096);
-  assert.equal(m.blockMapMetaBlocks(262144, 4096), 257);
-  assert.ok(t.blocks > 257);
+// ---- the layout figure ------------------------------------------------------
+
+/** Reference run splitter, written independently: a run breaks where two neighbours are not adjacent on disk. */
+function refRuns(phys) {
+  if (!phys.length) return [];
+  const runs = [[phys[0]]];
+  for (let k = 1; k < phys.length; k++) {
+    if (phys[k] === phys[k - 1] + 1) runs.at(-1).push(phys[k]);
+    else runs.push([phys[k]]);
+  }
+  return runs;
+}
+
+function randomLayout(rand, n) {
+  const on = Array.from({ length: n }, () => rand() < 0.5);
+  return on;
+}
+
+function mulberry(seed) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("extents from a layout: maximal runs, and both indexes map every logical block to the same disk block", () => {
+  const rand = mulberry(7);
+  for (let trial = 0; trial < 400; trial++) {
+    const on = randomLayout(rand, r.DISK);
+    const phys = r.layout(on);
+    const ex = m.extentsFrom(phys);
+    const ref = refRuns(phys);
+    assert.equal(ex.length, ref.length);
+    ex.forEach((e, i) => {
+      assert.equal(e.len, ref[i].length);
+      assert.equal(e.phys, ref[i][0]);
+      assert.equal(e.logical, ref.slice(0, i).reduce((s, x) => s + x.length, 0));
+    });
+    const bm = m.blockMapFrom(phys, 4096);
+    phys.forEach((b, k) => {
+      assert.equal(m.extentLookup(ex, k), b, `extent lookup of logical ${k}`);
+      // the block map, read through the slot and entry blockPath names
+      const p = m.blockPath(k * 4096, 4096);
+      const viaMap = p.level === 0 ? bm.direct[p.slot] : bm.single[p.entries[0]];
+      assert.equal(viaMap, b, `block map lookup of logical ${k}`);
+    });
+    assert.equal(m.extentLookup(ex, phys.length), null);
+    assert.equal(bm.pointerBlocks, phys.length > 12 ? 1 : 0);
+  }
 });
 
-test("renders both presets and every slider position without throwing", () => {
-  for (const preset of ["blockmap", "extents"]) assert.match(r.render({ preset }), /<figure class="im"/);
-  for (const bs of [1024, 4096]) for (let v = r.V_MIN; v <= r.maxV(bs); v++) {
-    const st = { mode: "blockmap", v, off: r.offsetOf(v), bs, s: 120, frag: 0 };
-    r.chainHtml(st); r.pathSummary(st); r.stripSvg(st); r.rangesHtml(st);
+test("an extent never exceeds 32,768 blocks", () => {
+  const phys = Array.from({ length: 70000 }, (_, i) => 5000 + i);
+  assert.deepEqual(m.extentsFrom(phys).map((e) => e.len), [32768, 32768, 4464]);
+});
+
+test("scaled to 1 GiB: the note's numbers (8 contiguous extents, 257 pointer blocks, 775 extent blocks fully fragmented)", () => {
+  assert.equal(m.blockMapMetaBlocks(262144, 4096), 257);
+  assert.equal(m.scaledExtents(22, 1, 262144), 8);
+  assert.equal(m.extentTree(m.scaledExtents(22, 1, 262144), 4096).blocks, 1);
+  assert.equal(m.scaledExtents(24, 24, 262144), 262144);
+  assert.equal(m.extentTree(262144, 4096).blocks, 775);
+  // the break rate at which extents stop being smaller: about a third of boundaries
+  const at = (f) => m.extentTree(m.scaledExtents(1001, 1 + Math.round(f * 1000), 262144), 4096).blocks;
+  assert.ok(at(0.3) < 257 && at(0.36) > 257);
+});
+
+test("costs: entry bytes are 4 per block and 12 per run", () => {
+  const rand = mulberry(11);
+  for (let trial = 0; trial < 200; trial++) {
+    const on = randomLayout(rand, r.DISK);
+    const c = r.costs(on);
+    const runs = refRuns(r.layout(on)).length;
+    assert.equal(c.bmBytes, 4 * c.blocks);
+    assert.equal(c.exBytes, 12 * runs);
+    assert.equal(c.exBlocks, runs > 4 ? 1 : 0);
   }
-  for (let s = r.S_MIN; s <= r.S_MAX; s += 4) for (const frag of [0, 50, 100]) r.compareHtml({ mode: "extents", v: 0, off: 0, bs: 4096, s, frag });
+});
+
+test("render: 48 disabled disk blocks, the starting layout and both indexes", () => {
+  const html = r.render({});
+  assert.equal((html.match(/class="im-blk/g) ?? []).length, r.DISK);
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, r.START.length);
+  assert.equal((html.match(/<button [^>]*disabled/g) ?? []).length, r.DISK + 1);
+  // 22 blocks in 3 runs: 12 direct pointers plus 10 in the indirect block; 3 extents in the inode
+  assert.match(html, /22 blocks \(88 KiB\) in 3 runs/);
+  assert.match(html, /10 of 1,024 entries used/);
+  assert.equal((html.match(/class="im-cell im-ext im-r/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /Extent leaf block/);
+  assert.doesNotMatch(html, /NaN|undefined/);
+  // five runs no longer fit in the inode
+  const on = new Array(r.DISK).fill(false);
+  for (const i of [0, 2, 4, 6, 8]) on[i] = true;
+  assert.match(r.extentsHtml(on), /Extent leaf block/);
+  assert.match(r.tableHtml(on), /<td class="im-less">0<\/td>/); // the block map needs no block here
+  assert.equal(r.scaleHtml(new Array(r.DISK).fill(false)), "");
 });
 
 test("byte formatter", () => {
@@ -101,5 +182,4 @@ test("the note's worked example: byte 5,000,000 is block 1,220, double indirect 
   assert.equal(p.logical, 1220);
   assert.equal(p.within, 2880);
   assert.deepEqual([p.slot, ...p.entries], [13, 0, 184]);
-  assert.match(r.render({ preset: "blockmap", offset: 5000000 }), /Byte <b>5,000,000<\/b>/);
 });

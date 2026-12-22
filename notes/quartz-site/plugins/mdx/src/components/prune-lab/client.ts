@@ -1,55 +1,89 @@
 // Browser side of the pruning figure. The build already drew the default
-// state. When the figure first scrolls into view this fetches the layer's
+// view. When the figure first scrolls into view this fetches the layer's
 // recorded inputs and weights (about 230 KB, shared with the quantization
-// figure), then every control re-prunes the 2048 x 16 weights and redoes the
-// multiply.
+// figure); then dragging across the plot moves both cuts to a new sparsity,
+// and the buttons change the comparison group and the column drawn. Each
+// change prunes the 2048 x 16 weights by both scores and redoes the multiply.
 
-import { enableControls, frameScheduler, lookup, whenVisible } from "../../shared/dom";
-import { num } from "../../shared/format";
+import { enableControls, frameScheduler, instancePrefix, lookup, svgPoint, whenVisible } from "../../shared/dom";
 import pruneData from "../../../../../../content/ml/serving-systems/sparsity-and-pruning/prune-layer.json";
-import { chips, keptChart, readout, sweepChart } from "./draw";
-import { DEFAULTS, loadLayer, loudest, prune, type Layer, type LayerData, type PruneData, type Settings } from "./model";
+import { DEFAULT_VIEW, M, W, absAt, isNM, parts, type View } from "./draw";
+import { levelAt, loadLayer, loudest, type Compete, type Layer, type LayerData, type PruneData } from "./model";
 
 export function mount(root: HTMLElement): () => void {
   const fig = root.querySelector<HTMLElement>("figure.pl");
   if (!fig) return () => {};
-  const { part, input, output } = lookup(fig);
-  const level = input("level");
+  const { part } = lookup(fig);
+  const plot = part("plot");
   const P = pruneData as unknown as PruneData;
-  const set: Settings = { ...DEFAULTS };
+  const uid = instancePrefix("pl");
+  const v: View = { ...DEFAULT_VIEW };
   let L: Layer | null = null;
   let loud = 0;
   let alive = true;
+  let dragging = false;
 
   const draw = () => {
     if (!L) return;
-    const r = prune(L, set);
-    part("readout").innerHTML = readout(L, r, set, loud);
-    part("kept").innerHTML = keptChart(L, r);
-    part("chips").innerHTML = chips(L, r);
-    part("sweep").innerHTML = sweepChart(P.sweep, L, set);
-    for (const b of fig.querySelectorAll<HTMLButtonElement>("button[name]")) {
-      const v = set[b.name as "method" | "group" | "pattern"];
-      b.setAttribute("aria-pressed", String(b.value === v));
-      // n:m patterns fix the sparsity at 50% and compare within groups of m inputs
-      if (b.name === "group") b.disabled = set.pattern !== "unstructured";
-    }
-    level.disabled = set.pattern !== "unstructured";
-    output("level-out").textContent = set.pattern === "unstructured" ? `${num(L.grid[set.level] * 100, 0)}%` : "50%";
+    const handleFocused = document.activeElement?.classList.contains("pl-handle") ?? false;
+    const p = parts(L, v, loud, true, uid);
+    plot.innerHTML = p.plot;
+    part("cols").innerHTML = p.cols;
+    part("readout").innerHTML = p.readout;
+    part("chips").innerHTML = p.chips;
+    if (handleFocused || dragging) plot.querySelector<SVGElement>(".pl-handle")?.focus();
+    for (const b of fig.querySelectorAll<HTMLButtonElement>('button[name="compete"]')) b.setAttribute("aria-pressed", String(b.value === v.compete));
   };
   const frame = frameScheduler(draw);
+
+  const setLevel = (lv: number) => {
+    if (!L) return;
+    const next = Math.max(0, Math.min(L.grid.length - 1, lv));
+    if (next !== v.level) {
+      v.level = next;
+      frame.schedule();
+    }
+  };
+  const levelFromPointer = (e: PointerEvent) => {
+    const svg = plot.querySelector<SVGSVGElement>("svg");
+    const p = svg && svgPoint(svg, e);
+    if (!p || !L) return;
+    setLevel(levelAt(L, v.compete, v.col, absAt(Math.max(M.left, Math.min(W - M.right, p.x)))));
+  };
 
   const onClick = (e: Event) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[name]");
     if (!b || !fig.contains(b) || b.disabled) return;
-    if (b.name === "method") set.method = b.value as Settings["method"];
-    if (b.name === "group") set.group = b.value as Settings["group"];
-    if (b.name === "pattern") set.pattern = b.value as Settings["pattern"];
+    if (b.name === "compete") v.compete = b.value as Compete;
+    else if (b.name === "col") v.col = Number(b.value);
+    else return;
     frame.schedule();
+    // the column buttons are redrawn; keep focus on the one pressed
+    if (b.name === "col") requestAnimationFrame(() => fig.querySelector<HTMLButtonElement>(`button[name="col"][value="${v.col}"]`)?.focus());
   };
-  const onInput = () => {
-    set.level = Number(level.value);
-    frame.schedule();
+  const onDown = (e: PointerEvent) => {
+    if (!L || isNM(v.compete) || !(e.target as Element).closest("svg")) return;
+    dragging = true;
+    plot.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    levelFromPointer(e);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (dragging) levelFromPointer(e);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    if (plot.hasPointerCapture(e.pointerId)) plot.releasePointerCapture(e.pointerId);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (!L || !(e.target as Element).closest(".pl-handle")) return;
+    const step: Record<string, number> = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 2, PageDown: -2 };
+    if (e.key in step) setLevel(v.level + step[e.key]);
+    else if (e.key === "Home") setLevel(0);
+    else if (e.key === "End") setLevel(L.grid.length - 1);
+    else return;
+    e.preventDefault();
   };
 
   const stopWatching = whenVisible(fig, (visible) => {
@@ -67,11 +101,16 @@ export function mount(root: HTMLElement): () => void {
         loud = loudest(L);
         enableControls(fig);
         fig.addEventListener("click", onClick);
-        level.addEventListener("input", onInput);
+        plot.addEventListener("pointerdown", onDown);
+        plot.addEventListener("pointermove", onMove);
+        plot.addEventListener("pointerup", onUp);
+        plot.addEventListener("pointercancel", onUp);
+        plot.addEventListener("keydown", onKey);
+        fig.classList.add("pl-live");
         draw();
       })
       .catch((err) => {
-        part("readout").textContent = `The figure's data didn't load (${err.message}); the picture below is the default setting.`;
+        part("readout").textContent = `The figure's data didn't load (${err.message}); the picture above is the default setting.`;
       });
   });
 
@@ -80,6 +119,10 @@ export function mount(root: HTMLElement): () => void {
     stopWatching();
     frame.cancel();
     fig.removeEventListener("click", onClick);
-    level.removeEventListener("input", onInput);
+    plot.removeEventListener("pointerdown", onDown);
+    plot.removeEventListener("pointermove", onMove);
+    plot.removeEventListener("pointerup", onUp);
+    plot.removeEventListener("pointercancel", onUp);
+    plot.removeEventListener("keydown", onKey);
   };
 }

@@ -1,4 +1,4 @@
-// Checks the greedy set cover figure against the note's Python experiment
+// Checks the static greedy set cover figure against the note's Python experiment
 // (approximation-experiments/results.json: greedy order, greedy and optimal
 // sizes on the two-row family, weighted greedy cost), a separate exact solver,
 // and the charging identities the H_d proof uses.
@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/set-cover-greedy/model.ts");
 const r = await load("components/set-cover-greedy/render.ts");
@@ -86,14 +87,37 @@ test("on random instances: exact optimum agrees, greedy covers, charges add up, 
   }
 });
 
-test("every preset renders at every step without gaps", () => {
+test("the static figure draws the finished run: one table row per pick, every element labelled", () => {
   for (const p of m.PRESETS) {
-    assert.match(r.render({ preset: p.id }), /<figure class="sg"/);
+    const html = r.render({ preset: p.id });
+    assert.match(html, /<figure class="sg"/);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity|<button/);
     const st = r.initialState({ preset: p.id });
-    for (let k = 0; k <= st.picks.length; k++) {
-      st.step = k;
-      const html = r.chart(st) + r.narration(st) + r.tally(st) + r.table(st);
-      assert.doesNotMatch(html, /NaN|undefined|Infinity/);
+    assert.equal((html.match(/<tr><td>/g) ?? []).length, st.picks.length, `${p.id}: one row per pick`);
+    const n = st.inst.rows * st.inst.cols;
+    assert.equal((html.match(/class="sg-cell sg-pick\d"/g) ?? []).length, n, `${p.id}: every element covered`);
+    // the runner-up never beats the pick (greedy's rule)
+    for (const pick of st.picks) {
+      const alt = m.runnerUp(st.inst, pick);
+      if (alt >= 0) assert.ok(st.inst.sets[alt].cost / pick.fresh[alt] >= pick.price - 1e-12);
+    }
+  }
+  // the numbers the note quotes
+  const prices = r.initialState({ preset: "prices" });
+  assert.equal(prices.picks.length, 3);
+  assert.match(r.summary(prices), /Top row 1\.50 and Bottom row 1\.50, each at most H<sub>7<\/sub> = 2\.59/);
+  assert.match(r.render({ preset: "prices" }), />1\. Block 3</);
+  assert.match(r.summary(r.initialState({ preset: "weighted" })), /2\.45<\/b> = H<sub>6<\/sub>/);
+});
+
+test("labels stay inside the drawing and clear of each other at desktop and phone sizes", () => {
+  for (const p of m.PRESETS) {
+    const svg = r.chart(r.initialState({ preset: p.id }));
+    for (const [k, what] of [[0, "desktop"], [1, "phone"]]) {
+      const F = r.FONT;
+      const boxes = texts(svg, { "*": F.bracket[k], "sg-big": F.cell[k], "sg-small": F.small[k], "sg-rowname": F.row[k], "sg-cost": F.cost[k] });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${p.id} ${what}`);
+      assert.deepEqual(overlaps(boxes, 1), [], `${p.id} ${what}`);
     }
   }
 });

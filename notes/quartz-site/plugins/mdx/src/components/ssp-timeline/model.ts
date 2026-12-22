@@ -15,7 +15,7 @@ export const SCENARIOS = ["jitter", "transient", "persistent"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** Staleness bounds the figure offers; 0 is BSP and Infinity is asynchronous. */
-export const BOUNDS = [0, 1, 3, Infinity] as const;
+export const BOUNDS = [0, 1, 2, 3, 4, Infinity] as const;
 
 /** The device-time model of the measured runs (ps_bench.py). */
 export const BASE_MS = 20;
@@ -25,7 +25,6 @@ export const TRANSIENT_X = 4;
 export const PERSISTENT_X = 2;
 
 export const WORKERS = 4;
-export const TOTAL = 600;
 
 export interface Span {
   worker: number;
@@ -155,32 +154,92 @@ export function durations(scenario: Scenario, seed: number, n: number, iters: nu
   return { ms, slowed };
 }
 
-export interface Summary {
-  bound: number;
-  result: Result;
-  pushesPerS: number;
-  idleFrac: number;
-  meanDelay: number;
-  maxDelay: number;
-}
-
 /** Ho et al.'s rule caps a gradient's delay at (2s + 1)(n - 1) applied gradients. */
 export const delayCap = (s: number, n: number): number => (2 * s + 1) * (n - 1);
 
-/** Runs every bound on one scenario's device times, so the figure can compare them. */
-export function runAll(table: Durations, n: number = WORKERS, total: number = TOTAL): Summary[] {
-  const dur = (w: number, c: number) => table.ms[w][c];
-  return BOUNDS.map((bound) => {
-    const result = simulate(n, bound, bound === 0, total, dur);
-    const idle = result.idleMs.reduce((a, b) => a + b, 0);
-    const meanDelay = result.delays.reduce((a, b) => a + b, 0) / result.delays.length;
-    return {
-      bound,
-      result,
-      pushesPerS: (total / result.wallMs) * 1000,
-      idleFrac: idle / (n * result.wallMs),
-      meanDelay,
-      maxDelay: Math.max(...result.delays),
-    };
-  });
+/** The figure shows this many ms from the start of the run. */
+export const WINDOW_MS = 500;
+/** Device times drawn per worker; iterations past these take BASE_MS (none of them starts in the window). */
+export const ITERS = 60;
+
+/**
+ * Device times after the reader's edits: `slow` holds "w:c" keys of
+ * iterations made TRANSIENT_X slower, and a worker marked in `straggler` is
+ * PERSISTENT_X slower on every iteration.
+ */
+export function applySlowdowns(base: number[][], slow: ReadonlySet<string>, straggler: readonly boolean[]): number[][] {
+  return base.map((row, w) => row.map((t, c) => t * (slow.has(`${w}:${c}`) ? TRANSIENT_X : 1) * (straggler[w] ? PERSISTENT_X : 1)));
+}
+
+export interface Wait {
+  worker: number;
+  from: number;
+  to: number;
+}
+
+export interface WindowRun {
+  bound: number;
+  /** Iterations that start inside the window, in completion order. */
+  spans: Span[];
+  /** Intervals in the window during which a worker had finished an iteration and could not start the next. */
+  waits: Wait[];
+  /** The clock gap (largest worker clock minus smallest) as a step function: [time, gap] from 0. */
+  gap: [number, number][];
+  /** Gradients pushed by the end of the window, and their delays. */
+  applied: number;
+  meanDelay: number;
+  maxDelay: number;
+  /** Waiting time over n times the window. */
+  idleFrac: number;
+}
+
+/**
+ * Runs the protocol on the given device times long enough that every
+ * iteration starting in the window has finished, and reports what happened
+ * inside the window. Bound 0 is BSP (gradients averaged per clock).
+ */
+export function windowRun(ms: number[][], bound: number, window: number = WINDOW_MS): WindowRun {
+  const n = ms.length;
+  const dur = (w: number, c: number): number => ms[w][c] ?? BASE_MS;
+  const longest = Math.max(BASE_MS, ...ms.flat());
+  let total = n * 16;
+  let res = simulate(n, bound, bound === 0, total, dur);
+  while (res.wallMs < window + longest) {
+    total *= 2;
+    res = simulate(n, bound, bound === 0, total, dur);
+  }
+  const spans = res.spans.filter((sp) => sp.start < window);
+  const waits: Wait[] = [];
+  for (let w = 0; w < n; w++) {
+    const mine = res.spans.filter((sp) => sp.worker === w).sort((a, b) => a.start - b.start);
+    let prev = 0;
+    for (const sp of mine) {
+      if (prev >= window) break;
+      if (sp.start - prev > 1e-9) waits.push({ worker: w, from: prev, to: Math.min(sp.start, window) });
+      prev = sp.end;
+    }
+    // No later iteration was granted before the run stopped: the worker waited to the window's end.
+    if (prev < window) waits.push({ worker: w, from: prev, to: window });
+  }
+  const done = spans.filter((sp) => sp.end <= window).sort((a, b) => a.end - b.end);
+  const clocks = new Array<number>(n).fill(0);
+  const gap: [number, number][] = [[0, 0]];
+  for (const sp of done) {
+    clocks[sp.worker] += 1;
+    const g = Math.max(...clocks) - Math.min(...clocks);
+    if (gap[gap.length - 1][0] === sp.end) gap[gap.length - 1][1] = g;
+    else gap.push([sp.end, g]);
+  }
+  const delays = done.map((sp) => sp.delay);
+  const idle = waits.reduce((a, x) => a + (x.to - x.from), 0);
+  return {
+    bound,
+    spans,
+    waits,
+    gap,
+    applied: done.length,
+    meanDelay: delays.length ? delays.reduce((a, b) => a + b, 0) / delays.length : 0,
+    maxDelay: delays.length ? Math.max(...delays) : 0,
+    idleFrac: idle / (n * window),
+  };
 }

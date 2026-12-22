@@ -1,113 +1,186 @@
-// Browser side of the backpropagation stepper. The page already holds step 0;
-// this enables the controls and recomputes the forward and backward pass after
-// every step, flower change or edit.
+// Browser side of the backpropagation figure. The page already holds the
+// first flower's network with the steepest edge selected; this makes the
+// edges selectable (pointer, or the arrow keys once one has focus) and the
+// input tracks draggable, and recomputes the forward and backward pass after
+// every change.
 
-import { frameScheduler, lookup } from "../../shared/dom";
-import { num } from "../../shared/format";
-import { LAST, compute, getParam, isParam, setParam, shownAt, trained, type ParamId, type Params } from "./model";
-import { check, diagram, headline, progress, sizer, startFlower, startParam } from "./render";
+import { frameScheduler, lookup, svgPoint } from "../../shared/dom";
+import { RANGE_CM, compute, edgeIds, toCm, trained, withInput, type ParamId, type Params } from "./model";
+import { check, cmAt, diagram, startEdge, startFlower, summary } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.bk");
   if (!figure) return () => {};
-  const { part, button, input, output } = lookup(figure);
+  const { part, button } = lookup(figure);
+  const svg = part("svg") as unknown as SVGSVGElement;
   const flowerSel = figure.querySelector<HTMLSelectElement>('select[name="flower"]')!;
-  const paramSel = figure.querySelector<HTMLSelectElement>('select[name="param"]')!;
-  const slider = input("pval");
-  const shown = output("pval");
+  const restore = button("restore");
+  const ids = edgeIds();
 
   let flower = startFlower(figure.dataset.flower);
-  let sel: ParamId = startParam(figure.dataset.param);
   let P: Params = trained(flower);
-  let k = 0;
-  let sized: Params | null = null;
-
-  const syncSlider = () => {
-    const v = getParam(P, sel);
-    slider.value = v.toFixed(2);
-    shown.textContent = num(v, 2);
-    slider.setAttribute("aria-valuetext", num(v, 2));
-  };
+  let sel: ParamId = startEdge(figure.dataset.param, compute(P));
+  let hover: ParamId | null = null;
+  let dragging = -1;
+  /** Where keyboard focus goes after the next redraw, when it should not stay where it was. */
+  let focusNext: string | null = null;
 
   const draw = () => {
     const pass = compute(P);
-    const sh = shownAt(k);
-    if (sized !== P) {
-      part("sizer").innerHTML = sizer(P, pass);
-      sized = P;
-    }
-    part("svg").innerHTML = diagram(P, pass, sh, sel);
-    part("headline").textContent = headline(P, pass, sh);
-    part("progress").textContent = progress(sh);
-    part("check").innerHTML = check(P, pass, sh, sel);
+    const shown = hover ?? sel;
+    // the redraw replaces the focused element; give focus back to its successor
     const active = document.activeElement;
-    button("reset").disabled = k === 0;
-    button("back").disabled = k === 0;
-    button("step").disabled = k === LAST;
-    button("end").disabled = k === LAST;
-    if (active instanceof HTMLButtonElement && active.disabled) (k === 0 ? button("step") : button("reset")).focus();
+    let key: string | null = null;
+    if (active && svg.contains(active)) {
+      const id = active.getAttribute("data-param");
+      const input = active.getAttribute("data-input");
+      key = id ? `[data-param="${id}"]` : input ? `[data-input="${input}"]` : null;
+    }
+    if (focusNext) key = focusNext;
+    focusNext = null;
+    svg.innerHTML = diagram(P, pass, shown, true);
+    // keyboard focus stays on the selected edge even while the pointer previews another
+    for (const hit of svg.querySelectorAll<SVGElement>(".bk-hit")) hit.setAttribute("tabindex", hit.dataset.param === sel ? "0" : "-1");
+    if (key) svg.querySelector<SVGElement>(key)?.focus();
+    part("summary").textContent = summary(P, pass);
+    part("check").innerHTML = check(P, pass, shown);
+    const fresh = trained(flower).x;
+    restore.disabled = P.x.every((v, i) => v === fresh[i]);
   };
   const sched = frameScheduler(draw);
 
   const select = (id: ParamId) => {
     sel = id;
-    paramSel.value = id;
+    hover = null;
     figure.dataset.param = id;
-    syncSlider();
     sched.schedule();
   };
 
-  const onClick = (event: Event) => {
+  const setInput = (i: number, cm: number) => {
+    const [lo, hi] = RANGE_CM[i];
+    P = withInput(P, i, Math.min(hi, Math.max(lo, cm)));
+    sched.schedule();
+  };
+
+  const dragTo = (event: PointerEvent) => {
+    const p = svgPoint(svg, event);
+    if (p && dragging >= 0) setInput(dragging, cmAt(dragging, p.x));
+  };
+
+  const onDown = (event: PointerEvent) => {
     const target = event.target as Element;
-    const b = target.closest<HTMLButtonElement>("button");
-    if (b && figure.contains(b)) {
-      if (b.disabled) return;
-      if (b.name === "step") k = Math.min(LAST, k + 1);
-      else if (b.name === "back") k = Math.max(0, k - 1);
-      else if (b.name === "reset") k = 0;
-      else if (b.name === "end") k = LAST;
-      else if (b.name === "restore") {
-        P = trained(flower);
-        syncSlider();
-      } else return;
-      sched.schedule();
+    const slider = target.closest<SVGElement>(".bk-in");
+    if (slider) {
+      dragging = Number(slider.getAttribute("data-input"));
+      svg.setPointerCapture(event.pointerId);
+      (slider as SVGElement).focus();
+      event.preventDefault();
+      dragTo(event);
       return;
     }
-    const hit = target.closest<SVGElement>("[data-param]");
-    const id = hit?.getAttribute("data-param");
-    if (hit && figure.contains(hit) && id && isParam(id)) select(id);
+    const id = target.closest<SVGElement>(".bk-hit")?.getAttribute("data-param");
+    if (id) select(id);
   };
+  const onMove = (event: PointerEvent) => {
+    if (dragging >= 0) {
+      dragTo(event);
+      return;
+    }
+    if (event.pointerType !== "mouse") return;
+    const id = (event.target as Element).closest<SVGElement>(".bk-hit")?.getAttribute("data-param") ?? null;
+    if (id !== hover) {
+      hover = id === sel ? null : id;
+      sched.schedule();
+    }
+  };
+  const onUp = (event: PointerEvent) => {
+    if (dragging < 0) return;
+    dragging = -1;
+    if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+  };
+  const onLeave = () => {
+    if (hover !== null) {
+      hover = null;
+      sched.schedule();
+    }
+  };
+
+  const onKey = (event: KeyboardEvent) => {
+    const target = event.target as Element;
+    const slider = target.closest<SVGElement>(".bk-in");
+    if (slider) {
+      const i = Number(slider.getAttribute("data-input"));
+      const cm = toCm(P, i);
+      const [lo, hi] = RANGE_CM[i];
+      const to: Record<string, number> = {
+        ArrowRight: cm + 0.1,
+        ArrowUp: cm + 0.1,
+        ArrowLeft: cm - 0.1,
+        ArrowDown: cm - 0.1,
+        PageUp: cm + 0.5,
+        PageDown: cm - 0.5,
+        Home: lo,
+        End: hi,
+      };
+      if (event.key in to) {
+        event.preventDefault();
+        setInput(i, to[event.key]);
+      }
+      return;
+    }
+    const id = target.getAttribute("data-param");
+    if (!id) return;
+    const at = ids.indexOf(id);
+    const next: Record<string, number> = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: ids.length - 1 };
+    if (event.key in next) {
+      event.preventDefault();
+      const to = ids[(next[event.key] + ids.length) % ids.length];
+      focusNext = `[data-param="${to}"]`;
+      select(to);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      select(id);
+    }
+  };
+  const onFocus = (event: FocusEvent) => {
+    const id = (event.target as Element).getAttribute?.("data-param");
+    if (id && id !== sel) select(id);
+  };
+
   const onFlower = () => {
     flower = startFlower(flowerSel.value);
-    const fresh = trained(flower);
-    P = { ...P, x: fresh.x, y: fresh.y };
+    P = trained(flower);
     figure.dataset.flower = String(flower);
-    syncSlider();
     sched.schedule();
   };
-  const onParam = () => {
-    if (isParam(paramSel.value)) select(paramSel.value);
-  };
-  const onSlide = () => {
-    const v = Number(slider.value);
-    P = setParam(P, sel, v);
-    shown.textContent = num(v, 2);
-    slider.setAttribute("aria-valuetext", num(v, 2));
+  const onRestore = () => {
+    P = trained(flower);
     sched.schedule();
   };
 
-  figure.addEventListener("click", onClick);
+  svg.addEventListener("pointerdown", onDown);
+  svg.addEventListener("pointermove", onMove);
+  svg.addEventListener("pointerup", onUp);
+  svg.addEventListener("pointercancel", onUp);
+  svg.addEventListener("pointerleave", onLeave);
+  svg.addEventListener("keydown", onKey);
+  svg.addEventListener("focusin", onFocus);
   flowerSel.addEventListener("change", onFlower);
-  paramSel.addEventListener("change", onParam);
-  slider.addEventListener("input", onSlide);
-  for (const c of figure.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>("input, button, select")) c.disabled = false;
+  restore.addEventListener("click", onRestore);
+  flowerSel.disabled = false;
+  figure.classList.add("bk-live");
   draw();
 
   return () => {
-    figure.removeEventListener("click", onClick);
+    svg.removeEventListener("pointerdown", onDown);
+    svg.removeEventListener("pointermove", onMove);
+    svg.removeEventListener("pointerup", onUp);
+    svg.removeEventListener("pointercancel", onUp);
+    svg.removeEventListener("pointerleave", onLeave);
+    svg.removeEventListener("keydown", onKey);
+    svg.removeEventListener("focusin", onFocus);
     flowerSel.removeEventListener("change", onFlower);
-    paramSel.removeEventListener("change", onParam);
-    slider.removeEventListener("input", onSlide);
+    restore.removeEventListener("click", onRestore);
     sched.cancel();
   };
 }

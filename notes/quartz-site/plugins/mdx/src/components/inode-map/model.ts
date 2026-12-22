@@ -139,5 +139,75 @@ export function bytes(n: number): string {
   return `${s.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")} ${UNITS[i]}`;
 }
 
-/** Integer with thin grouping commas: 1049612 -> "1,049,612". */
+/** Integer with grouping commas: 1049612 -> "1,049,612". */
 export const int = (n: number): string => Math.round(n).toLocaleString("en-US");
+
+// ---- A file laid out on disk ------------------------------------------------
+// The figure's file is a list of physical block numbers in logical order:
+// phys[k] is where logical block k lives. Both indexes are built from it.
+
+export interface Extent {
+  /** First logical block of the run. */
+  logical: number;
+  /** Blocks in the run, at most EXTENT_MAX_LEN. */
+  len: number;
+  /** Physical block of the run's first block. */
+  phys: number;
+}
+
+/** Splits a layout into maximal runs of physically contiguous blocks (ext4's leaf entries). */
+export function extentsFrom(phys: readonly number[]): Extent[] {
+  const out: Extent[] = [];
+  phys.forEach((b, k) => {
+    const last = out[out.length - 1];
+    if (last && b === last.phys + last.len && last.len < EXTENT_MAX_LEN) last.len++;
+    else out.push({ logical: k, len: 1, phys: b });
+  });
+  return out;
+}
+
+/** The physical block an extent list maps logical block k to, or null in a hole. */
+export function extentLookup(extents: readonly Extent[], k: number): number | null {
+  let lo = 0;
+  let hi = extents.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const e = extents[mid];
+    if (k < e.logical) hi = mid - 1;
+    else if (k >= e.logical + e.len) lo = mid + 1;
+    else return e.phys + (k - e.logical);
+  }
+  return null;
+}
+
+export interface BlockMapLayout {
+  /** i_block[0..11]: physical block numbers, null where the file is shorter. */
+  direct: (number | null)[];
+  /** Entries of the single indirect block, in order; empty when slot 12 is unused. */
+  single: number[];
+  /** Pointer blocks outside the inode. */
+  pointerBlocks: number;
+}
+
+/** The block map of a file, from its layout. Covers files up to 12 + B/4 blocks (direct and single indirect). */
+export function blockMapFrom(phys: readonly number[], blockSize = 4096): BlockMapLayout {
+  if (phys.length > DIRECT + pointersPerBlock(blockSize)) throw new RangeError("file needs a double indirect block");
+  const direct = Array.from({ length: DIRECT }, (_, i) => (i < phys.length ? phys[i] : null));
+  const single: number[] = [];
+  for (let k = DIRECT; k < phys.length; k++) {
+    const p = blockPath(k * blockSize, blockSize);
+    single[p.entries[0]] = phys[k];
+  }
+  return { direct, single, pointerBlocks: blockMapMetaBlocks(phys.length, blockSize) };
+}
+
+/**
+ * Extents a `target`-block file would have if its blocks broke into runs at
+ * the same rate as a `blocks`-block file with `runs` runs: the share of
+ * block-to-block boundaries that start a new run is kept. Never fewer than
+ * one extent per 32,768 blocks.
+ */
+export function scaledExtents(blocks: number, runs: number, target: number): number {
+  const f = blocks > 1 ? (runs - 1) / (blocks - 1) : 0;
+  return Math.max(minExtents(target), 1 + Math.round(f * (target - 1)));
+}

@@ -1,47 +1,49 @@
-// Browser side of the lease race stepper: the scenario and protocol buttons
-// pick a precomputed trace of the model, and Back/Step/Reset move through it.
+// Browser side of the lease race: a client's button runs its next operation
+// under all three protocols, Undo drops the last move, Clear empties the
+// schedule, and the example buttons load a schedule that produces a race.
 
 import { enableControls, lookup } from "../../shared/dom";
-import { modeKey, scenarioKey, trace, type Trace } from "./model";
-import { ariaLabel, count, log, note, state } from "./render";
+import { EXAMPLES, exampleKey, isClient, MAX_MOVES, parseSchedule, play } from "./model";
+import { ariaLabel, clients, count, log, note, state } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.lsrc");
   if (!figure) return () => {};
   const { part, button } = lookup(figure);
-  let scenario = scenarioKey(figure.dataset.scenario);
-  let mode = modeKey(figure.dataset.mode);
-  let t: Trace = trace(scenario, mode);
-  let pos = 0;
+  let schedule = parseSchedule(figure.dataset.schedule);
 
-  const draw = () => {
-    part("state").innerHTML = state(t, pos);
-    part("log").innerHTML = log(t, pos);
-    const n = note(t, pos);
+  const draw = (focusId?: string) => {
+    const run = play(schedule);
+    part("state").innerHTML = state(run);
+    part("clients").innerHTML = clients(run, false);
+    part("log").innerHTML = log(run);
+    part("logwrap").scrollTop = 0;
+    const n = note(run);
     part("note").textContent = n.text;
     part("note").dataset.tone = n.tone;
-    part("count").textContent = count(t, pos);
-    figure.setAttribute("aria-label", ariaLabel(t));
-    for (const b of figure.querySelectorAll<HTMLButtonElement>("button[name=scenario]")) b.setAttribute("aria-pressed", String(b.value === scenario));
-    for (const b of figure.querySelectorAll<HTMLButtonElement>("button[name=mode]")) b.setAttribute("aria-pressed", String(b.value === mode));
-    button("back").disabled = pos === 0;
-    button("reset").disabled = pos === 0;
-    button("step").disabled = pos >= t.steps.length;
+    part("count").textContent = count(run);
+    figure.setAttribute("aria-label", ariaLabel(run));
+    button("undo").disabled = schedule.length === 0;
+    button("clear").disabled = schedule.length === 0;
+    // The client rows are redrawn, so give focus back to the button that was pressed.
+    if (focusId) figure.querySelector<HTMLButtonElement>(`button[name="client"][value="${focusId}"]`)?.focus();
   };
 
   const onClick = (event: Event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button");
-    if (!b || !figure.contains(b)) return;
-    if (b.name === "scenario" || b.name === "mode") {
-      if (b.name === "scenario") scenario = scenarioKey(b.value);
-      else mode = modeKey(b.value);
-      t = trace(scenario, mode);
-      pos = 0;
-    } else if (b.name === "step") pos = Math.min(pos + 1, t.steps.length);
-    else if (b.name === "back") pos = Math.max(pos - 1, 0);
-    else if (b.name === "reset") pos = 0;
+    if (!b || !figure.contains(b) || b.disabled) return;
+    if (b.name === "client" && isClient(b.value)) {
+      if (schedule.length >= MAX_MOVES) return;
+      schedule = [...schedule, b.value];
+      draw(b.value);
+      return;
+    }
+    if (b.name === "undo") schedule = schedule.slice(0, -1);
+    else if (b.name === "clear") schedule = [];
+    else if (b.name === "example") schedule = EXAMPLES[exampleKey(b.value)].schedule.slice();
     else return;
     draw();
+    if (b.disabled) button("example").focus();
   };
 
   figure.addEventListener("click", onClick);

@@ -1,4 +1,4 @@
-// Checks the breadth-first search layer stepper against independent
+// Checks the breadth-first search figures against independent
 // references: the Python harness of the BFS note (dist, parent, per-level
 // top-down and bottom-up edge checks and the Beamer et al. direction rule, with
 // distances checked against NetworkX and bipartiteness from NetworkX; see
@@ -109,41 +109,135 @@ test("BFS theorems hold on random graphs, connected or not", () => {
   }
 });
 
-test("presets render the finished search, and the queue view replays it", () => {
+/**
+ * An independent hybrid search: expands level by level in the given
+ * directions, discovering vertices as it goes, and counts every adjacency
+ * entry it reads. Top-down reads each frontier vertex's whole list; bottom-up
+ * has each unvisited vertex read its list up to its first frontier neighbour.
+ */
+function hybrid(n, edges, source, dirs) {
+  const adj = Array.from({ length: n }, () => []);
+  for (const [u, v] of edges) {
+    adj[u].push(v);
+    adj[v].push(u);
+  }
+  for (const a of adj) a.sort((x, y) => x - y);
+  const dist = new Array(n).fill(-1);
+  dist[source] = 0;
+  let frontier = [source];
+  let checks = 0;
+  for (let i = 0; frontier.length; i++) {
+    const next = [];
+    if ((dirs[i] ?? "td") === "td") {
+      for (const u of frontier)
+        for (const v of adj[u]) {
+          checks++;
+          if (dist[v] < 0) {
+            dist[v] = i + 1;
+            next.push(v);
+          }
+        }
+    } else {
+      for (let v = 0; v < n; v++) {
+        if (dist[v] >= 0) continue;
+        for (const w of adj[v]) {
+          checks++;
+          if (dist[w] === i) {
+            next.push(v);
+            break;
+          }
+        }
+      }
+      for (const v of next) dist[v] = i + 1;
+    }
+    frontier = next;
+  }
+  return { dist, checks };
+}
+
+test("any choice of directions costs what a separate hybrid search counts", () => {
+  for (let seed = 1; seed <= 150; seed++) {
+    const rand = rng(1000 + seed);
+    const n = 2 + Math.floor(rand() * 18);
+    const g = m.randomGraph(rand, n, [0.1, 0.2, 0.4][seed % 3]);
+    const lv = m.levelRun(g);
+    const L = lv.levels.length;
+    // every assignment for short searches, 40 random ones otherwise
+    const assignments = [];
+    if (L <= 6) for (let mask = 0; mask < 1 << L; mask++) assignments.push(lv.levels.map((_, i) => (mask >> i) & 1 ? "bu" : "td"));
+    else for (let k = 0; k < 40; k++) assignments.push(lv.levels.map(() => (rand() < 0.5 ? "bu" : "td")));
+    let best = Infinity;
+    for (const dirs of assignments) {
+      const h = hybrid(n, g.edges, g.source, dirs);
+      assert.deepEqual(h.dist, lv.dist, `seed ${seed}: distances do not depend on direction`);
+      assert.equal(m.totalChecks(lv, dirs), h.checks, `seed ${seed} ${dirs.join(",")}: total checks`);
+      best = Math.min(best, h.checks);
+    }
+    if (L <= 6) assert.equal(m.totalChecks(lv, m.cheapestDirs(lv)), best, `seed ${seed}: cheapest per level is the minimum`);
+  }
+});
+
+test("the trace table replays the queue: every vertex dequeued once, queue spans at most two layers", () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const rand = rng(5000 + seed);
+    const g = m.randomGraph(rand, 2 + Math.floor(rand() * 14), 0.2);
+    const q = m.queueRun(g);
+    const rows = m.traceRows(q);
+    assert.deepEqual(rows.map((x) => x.u), q.order, `seed ${seed}: dequeue order`);
+    const found = rows.flatMap((x) => x.scan.filter((y) => y.found).map((y) => y.v));
+    assert.deepEqual(found.sort((a, b) => a - b), q.dist.map((_, v) => v).filter((v) => v !== g.source).sort((a, b) => a - b), `seed ${seed}: each vertex discovered once`);
+    for (const x of rows) {
+      const ls = x.queue.map((v) => q.dist[v]);
+      if (ls.length) assert.ok(ls[ls.length - 1] - ls[0] <= 1 && ls.every((l, i) => !i || l >= ls[i - 1]), `seed ${seed}: queue after ${x.u}`);
+      assert.equal(x.scan.length, m.adjacency(g)[x.u].length, `seed ${seed}: ${x.u} scans its whole list`);
+    }
+  }
+});
+
+test("static presets draw the finished search; the chooser has one row of two buttons per level", () => {
   for (const preset of ["layers", "bipartite", "bottom-up"]) {
     const html = r.render({ preset });
     assert.match(html, new RegExp(`data-preset="${preset}"`));
-    const s = r.initialState(preset);
-    assert.equal(s.step, r.total(s));
     assert.ok(!/NaN|undefined/.test(html), `${preset}: no NaN or undefined in markup`);
   }
+  const layers = r.render({ preset: "layers" });
   const s = r.initialState("layers");
-  const c = r.counts(s);
-  assert.deepEqual(c, { tree: 9, same: 4, adjacent: 2 });
-  const b = r.initialState("bipartite");
-  assert.equal(r.counts(b).same, 0);
-  // the bottom-up preset: the rule beats top-down throughout
-  const lv = r.initialState("bottom-up").lv;
-  assert.ok(m.totalChecks(lv, lv.levels.map((l) => l.rule)) < m.totalChecks(lv, lv.levels.map(() => "td")));
+  assert.deepEqual(r.counts(s), { tree: 9, same: 4, adjacent: 2 });
+  assert.equal((layers.match(/<tr><td>/g) ?? []).length, s.graph.names.length, "one trace row per vertex");
+  assert.equal((layers.match(/class="bfsl-halo"/g) ?? []).length > 2, true, "an odd cycle is drawn");
+  assert.ok(!/<button/.test(layers), "the static figure has no controls");
+  const cube = r.render({ preset: "bipartite" });
+  assert.equal(r.counts(r.initialState("bipartite")).same, 0);
+  assert.match(cube, /\{000, 011, 101, 110\} and \{001, 010, 100, 111\} is a bipartition/);
+  assert.ok(!/<button/.test(cube));
+  // the chooser: the note's numbers, and every control disabled until the script runs
+  const st = r.initialState("bottom-up");
+  assert.deepEqual(r.totals(st), { chosen: 62, td: 62, bu: 67, rule: 26, cheapest: 24 });
+  const html = r.render({ preset: "bottom-up" });
+  const buttons = html.match(/<button[^>]*>/g) ?? [];
+  assert.equal(buttons.filter((b) => /bfsl-opt/.test(b)).length, 2 * st.lv.levels.length);
+  assert.ok(buttons.every((b) => / disabled/.test(b)), "controls disabled at build time");
+  assert.equal((html.match(/class="bfsl-rule"/g) ?? []).length, st.lv.levels.length, "one rule mark per level");
 });
 
 test("labels stay inside the drawing and clear of each other at desktop and phone sizes", () => {
   const states = [];
   for (const preset of ["layers", "bipartite", "bottom-up"]) states.push(r.initialState(preset));
   for (let seed = 1; seed <= 30; seed++) states.push(r.stateFor("layers", m.randomGraph(rng(seed), 10), seed));
+  for (let seed = 1; seed <= 30; seed++) states.push(r.stateFor("bottom-up", m.randomGraph(rng(100 + seed), 20, 0.15), seed));
   for (const st of states) {
-    const svg = r.graphSvg(st);
-    for (const [k, what] of [[0, "desktop"], [1, "phone"]]) {
-      const boxes = texts(svg, { "bfsl-name": r.FONT.name[k], "bfsl-long": r.FONT.long[k], "bfsl-band-label": r.FONT.band[k] });
-      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${st.preset}/${st.seed} ${what}: label outside`);
-      assert.deepEqual(overlaps(boxes, 1), [], `${st.preset}/${st.seed} ${what}: labels collide`);
-      // a vertex name fits inside its circle
-      const R = r.radius(st.graph);
-      for (const b of boxes.filter((x) => !/^L\d+$|^∞$/.test(x.label))) assert.ok(b.x2 - b.x1 <= 2 * R - 2, `${st.preset} ${what}: "${b.label}" wider than its vertex`);
-    }
-    // vertices in one row do not touch
-    const R = r.radius(st.graph);
+    const svgs = st.view === "level" ? st.lv.levels.map((_, k) => r.levelSvg({ ...st, focus: k })) : [r.finishedSvg(st)];
+    assert.equal(new Set(st.graph.names).size, st.graph.names.length, "vertex names are distinct");
+    for (const svg of svgs)
+      for (const [k, what] of [[0, "desktop"], [1, "phone"]]) {
+        const boxes = texts(svg, { "bfsl-name": r.FONT.name[k], "bfsl-long": r.FONT.long[k], "bfsl-small": r.FONT.small[k], "bfsl-band-label": r.FONT.band[k] });
+        assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${st.preset}/${st.seed} ${what}: label outside`);
+        assert.deepEqual(overlaps(boxes, 1), [], `${st.preset}/${st.seed} ${what}: labels collide`);
+        // a vertex name fits inside its circle
+        for (const b of boxes.filter((x) => !/^L\d+$|^∞$/.test(x.label))) assert.ok(b.x2 - b.x1 <= 2 * st.R - 2, `${st.preset} ${what}: "${b.label}" wider than its vertex`);
+      }
+    // vertices do not touch
     for (let a = 0; a < st.xy.length; a++)
-      for (let b = a + 1; b < st.xy.length; b++) assert.ok(Math.hypot(st.xy[a][0] - st.xy[b][0], st.xy[a][1] - st.xy[b][1]) > 2 * R + 6, `${st.preset}/${st.seed}: vertices ${a} and ${b} overlap`);
+      for (let b = a + 1; b < st.xy.length; b++) assert.ok(Math.hypot(st.xy[a][0] - st.xy[b][0], st.xy[a][1] - st.xy[b][1]) > 2 * st.R + 6, `${st.preset}/${st.seed}: vertices ${a} and ${b} overlap`);
   }
 });

@@ -1,10 +1,32 @@
-// Markup for the Windows page-list simulation. The build runs the simulation
-// for the preset's starting settings and draws the result; the client redraws
-// the same chart and readout when a control changes.
+// Markup for the Windows page-list figure. The simulation runs once per row
+// (a memory size and working set maximum, or a standby-list policy), watching
+// every one of gcc's pages. The reader picks a page on the map of gcc's
+// pages, and each row draws that page's life under its setting: in the
+// working set, on the standby or modified list, repurposed (on disk only),
+// and the faults that bring it back. The build renders the starting page with
+// the controls disabled; the client reruns the same rows and redraws.
 
 import { esc } from "../../shared/format";
 import { TRACES } from "./data";
-import { afterLunch, sideBySide, simulate, unpack, type Pass, type ProcSpec, type Result, type Trace } from "./model";
+import {
+  afterLunch,
+  DISK,
+  EV_HARD,
+  EV_PREFETCH,
+  EV_SOFT,
+  EV_WRITE,
+  MODIFIED,
+  sideBySide,
+  simulate,
+  STANDBY,
+  unpack,
+  WS,
+  type Life,
+  type Pass,
+  type ProcSpec,
+  type Result,
+  type Trace,
+} from "./model";
 
 export interface Props {
   preset?: unknown;
@@ -29,23 +51,22 @@ export const mib = (frames: number): string => {
   return `${Number.isInteger(m) ? m : m.toFixed(1)} MiB`;
 };
 
-// --- Side-by-side preset: gcc and bzip2 share memory. ---------------------
+// --- The two scenarios -------------------------------------------------------
 
+/** gcc and bzip2 share memory, one epoch each per pass. */
 export const SIDE = {
   a: "cc1",
   b: "bzip2",
   names: ["gcc", "bzip2"],
-  frames: { min: 1024, max: 4096, step: 256, start: 2048 },
-  /** Hard working set maxima offered, in pages; 0 = no hard maximum. */
-  caps: [0, 1024, 768, 512, 384, 256],
-  capStart: 0,
-};
+  rows: [
+    { key: "m4", frames: 1024, cap: 0, label: "4 MiB" },
+    { key: "m8", frames: 2048, cap: 0, label: "8 MiB" },
+    { key: "m8cap", frames: 2048, cap: 512, label: "8 MiB, hard maximum 512 pages" },
+    { key: "m16", frames: 4096, cap: 0, label: "16 MiB" },
+  ],
+} as const;
 
-export const capLabel = (cap: number): string => (cap === 0 ? "none" : `${nf(cap)} pages`);
-/** The slider's spoken value: the maximum, not its position (the positions run from no maximum to the tightest). */
-export const capText = (cap: number): string => (cap === 0 ? "no hard maximum" : `hard maximum ${nf(cap)} pages per program`);
-
-export function runSide(frames: number, cap: number): Result {
+export function runSide(frames: number, cap: number, watch = -1): Result {
   const a = trace(SIDE.a);
   const b = trace(SIDE.b);
   const wsMax = cap === 0 ? Infinity : cap;
@@ -53,11 +74,10 @@ export function runSide(frames: number, cap: number): Result {
     { trace: a, priority: 5, wsMax },
     { trace: b, priority: 5, wsMax },
   ];
-  return simulate(procs, sideBySide(a, b), { frames, priorityLists: true, superfetch: false });
+  return simulate(procs, sideBySide(a, b), { frames, priorityLists: true, superfetch: false }, watch);
 }
 
-// --- After-lunch preset: gcc, then an xz job, then gcc again. -------------
-
+/** gcc runs, sits idle while an xz job runs and exits, then runs again. */
 export const LUNCH = {
   user: "cc1",
   job: "xz",
@@ -65,258 +85,317 @@ export const LUNCH = {
   frames: 4096,
   gap: 4,
   configs: [
-    { key: "fifo", label: "One standby list", short: "one FIFO standby list and every page at priority 5 (before Vista)", priorityLists: false, jobPriority: 5, superfetch: false },
-    { key: "prio1", label: "Job at priority 1", short: "eight standby lists and the job's pages at priority 1", priorityLists: true, jobPriority: 1, superfetch: false },
-    { key: "fetch", label: "SuperFetch", short: "eight standby lists, every page at priority 5, and SuperFetch prefetch after the job exits", priorityLists: true, jobPriority: 5, superfetch: true },
+    { key: "fifo", label: "One standby list", priorityLists: false, jobPriority: 5, superfetch: false },
+    { key: "prio1", label: "Job's pages at priority 1", priorityLists: true, jobPriority: 1, superfetch: false },
+    { key: "fetch", label: "SuperFetch", priorityLists: true, jobPriority: 5, superfetch: true },
   ],
 } as const;
 
-export type LunchKey = (typeof LUNCH.configs)[number]["key"];
 export const lunchConfig = (k: unknown) => LUNCH.configs.find((c) => c.key === k) ?? LUNCH.configs[0];
 
 export function lunchPasses(): Pass[] {
   return afterLunch(trace(LUNCH.user), trace(LUNCH.job), LUNCH.gap);
 }
 
-export function runLunch(key: unknown): Result {
+export function runLunch(key: unknown, watch = -1): Result {
   const c = lunchConfig(key);
   const procs: ProcSpec[] = [
     { trace: trace(LUNCH.user), priority: 5, wsMax: Infinity },
     { trace: trace(LUNCH.job), priority: c.jobPriority, wsMax: Infinity },
   ];
-  return simulate(procs, lunchPasses(), { frames: LUNCH.frames, priorityLists: c.priorityLists, superfetch: c.superfetch });
+  return simulate(procs, lunchPasses(), { frames: LUNCH.frames, priorityLists: c.priorityLists, superfetch: c.superfetch }, watch);
 }
 
-// --- Chart -----------------------------------------------------------------
-
-const W = 640;
-const AREA_TOP = 22;
-const AREA_H = 170;
-const GAP = 34;
-const STRIP_H = 80;
-const H = AREA_TOP + AREA_H + GAP + STRIP_H + 30;
-const L = 54;
-const R = 10;
-const PW = W - L - R;
-/**
- * The fault strip's fixed top (faults per pass) for both presets, on a log
- * scale so that a pass with a few faults still shows: the largest count any
- * setting reaches is 972 (side by side) and 460 (after lunch).
- */
-export const STRIP_MAX = { side: 1000, lunch: 1000 } as const;
-/** Height of a count on the strip's log scale: log10(1 + v), 0 at the axis. */
-export const stripHeight = (v: number, max: number): number => (Math.log10(1 + Math.min(v, max)) / Math.log10(1 + max)) * STRIP_H;
-const STRIP_TICKS = [0, 10, 100, 1000];
-
-interface Band {
-  cls: string;
-  values: number[];
+export interface Row {
+  key: string;
+  label: string;
+  run: () => Result;
+  /** The row's totals for gcc, shown beside it. */
+  totals: (res: Result) => string;
 }
 
-function bands(res: Result, owners: number): Band[] {
-  const out: Band[] = [];
-  for (let p = 0; p < owners; p++) {
-    out.push({ cls: `winmm-ws${p}`, values: res.snaps.map((s) => s.ws[p]) });
-    out.push({ cls: `winmm-sb${p}`, values: res.snaps.map((s) => s.standby[p] + s.modified[p]) });
+export function rowsFor(preset: Preset): Row[] {
+  if (preset === "lunch") {
+    return LUNCH.configs.map((c) => ({
+      key: c.key,
+      label: c.label,
+      run: () => runLunch(c.key, 0),
+      totals: (res) => {
+        const back = res.phases[3][0];
+        return `gcc's second run: ${nf(back.soft)} soft, ${nf(back.hard)} hard${c.superfetch ? `; ${nf(res.prefetched)} pages prefetched` : ""}`;
+      },
+    }));
   }
-  out.push({ cls: "winmm-zero", values: res.snaps.map((s) => s.avail0) });
-  return out;
+  return SIDE.rows.map((c) => ({
+    key: c.key,
+    label: c.label,
+    run: () => runSide(c.frames, c.cap, 0),
+    totals: (res) => `gcc: ${nf(res.totals[0].soft)} soft, ${nf(res.totals[0].hard)} hard`,
+  }));
 }
 
-function areaPaths(bs: Band[], frames: number): string {
-  const n = bs[0].values.length;
-  const x = (i: number) => L + (i / n) * PW;
-  const y = (v: number) => AREA_TOP + AREA_H * (1 - v / frames);
-  const base = new Array<number>(n).fill(0);
-  const out: string[] = [];
-  for (const b of bs) {
-    const top = base.map((v, i) => v + b.values[i]);
-    // Step shape: each pass is a column of width PW / n.
-    const up: string[] = [];
-    for (let i = 0; i < n; i++) up.push(`${x(i).toFixed(1)} ${y(top[i]).toFixed(1)}`, `${x(i + 1).toFixed(1)} ${y(top[i]).toFixed(1)}`);
-    const down: string[] = [];
-    for (let i = n - 1; i >= 0; i--) down.push(`${x(i + 1).toFixed(1)} ${y(base[i]).toFixed(1)}`, `${x(i).toFixed(1)} ${y(base[i]).toFixed(1)}`);
-    out.push(`<path class="${b.cls}" d="M${up.join("L")}L${down.join("L")}Z"/>`);
-    for (let i = 0; i < n; i++) base[i] = top[i];
-  }
-  return out.join("");
-}
-
-function strip(res: Result, procs: number[], max: number): string {
-  const n = res.snaps.length;
-  const bw = PW / n;
-  const y0 = AREA_TOP + AREA_H + GAP + STRIP_H;
-  const out: string[] = [];
-  res.snaps.forEach((s, i) => {
-    const hard = procs.reduce((t, p) => t + s.hard[p], 0);
-    const soft = procs.reduce((t, p) => t + s.soft[p], 0);
-    const x = (L + i * bw).toFixed(2);
-    const w = Math.max(bw - 0.3, 0.6).toFixed(2);
-    // stacked on the log scale: the hard bar ends at log(hard), the soft bar at log(hard + soft)
-    const hh = stripHeight(hard, max);
-    const hs = stripHeight(hard + soft, max) - hh;
-    if (hh > 0) out.push(`<rect class="winmm-hard" x="${x}" y="${(y0 - hh).toFixed(1)}" width="${w}" height="${hh.toFixed(1)}"/>`);
-    if (hs > 0) out.push(`<rect class="winmm-soft" x="${x}" y="${(y0 - hh - hs).toFixed(1)}" width="${w}" height="${hs.toFixed(1)}"/>`);
-  });
-  return out.join("");
-}
-
+/** Where each phase of the scenario starts and ends, in passes. */
 export interface PhaseMark {
   start: number;
   end: number;
   label: string;
 }
 
-export function chart(res: Result, frames: number, owners: number, faultProcs: number[], phases: PhaseMark[], stripMax: number, label: string): string {
-  const n = res.snaps.length;
-  const x = (i: number) => L + (i / n) * PW;
-  const out: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="winmm-chart" role="img" aria-label="${esc(label)}">`];
-  out.push(areaPaths(bands(res, owners), frames));
-  const yb = AREA_TOP + AREA_H;
-  out.push(`<line class="winmm-axis-line" x1="${L}" x2="${W - R}" y1="${yb}" y2="${yb}"/>`);
-  out.push(`<text class="winmm-tick" x="${L - 6}" y="${AREA_TOP + 4}" text-anchor="end">${(frames * 4) / 1024}</text>`);
-  out.push(`<text class="winmm-axis" transform="translate(14 ${AREA_TOP + AREA_H / 2}) rotate(-90)" text-anchor="middle">memory, MiB</text>`);
-  out.push(`<text class="winmm-tick" x="${L - 6}" y="${yb}" text-anchor="end">0</text>`);
-  for (const ph of phases) {
-    const x0 = x(ph.start);
-    const x1 = x(ph.end);
-    if (ph.start > 0) out.push(`<line class="winmm-phase" x1="${x0.toFixed(1)}" x2="${x0.toFixed(1)}" y1="${AREA_TOP - 18}" y2="${AREA_TOP + AREA_H + GAP + STRIP_H}"/>`);
-    if (ph.label) out.push(`<text class="winmm-phase-label" x="${((x0 + x1) / 2).toFixed(1)}" y="${AREA_TOP - 7}" text-anchor="middle">${esc(ph.label)}</text>`);
+export function phasesFor(preset: Preset): PhaseMark[] {
+  if (preset === "side") {
+    const nb = trace(SIDE.b).epochs.length;
+    const na = trace(SIDE.a).epochs.length;
+    return [
+      { start: 0, end: nb, label: "gcc and bzip2" },
+      { start: nb, end: na, label: "gcc alone" },
+    ];
   }
-  const ys = AREA_TOP + AREA_H + GAP;
-  out.push(`<line class="winmm-axis-line" x1="${L}" x2="${W - R}" y1="${ys + STRIP_H}" y2="${ys + STRIP_H}"/>`);
-  out.push(strip(res, faultProcs, stripMax));
-  for (const t of STRIP_TICKS.filter((v) => v <= stripMax)) {
-    const ty = ys + STRIP_H - stripHeight(t, stripMax);
-    if (t > 0) out.push(`<line class="winmm-sgrid" x1="${L}" x2="${W - R}" y1="${ty.toFixed(1)}" y2="${ty.toFixed(1)}"/>`);
-    out.push(`<text class="winmm-tick" x="${L - 6}" y="${(ty + (t === 0 ? 0 : 5)).toFixed(1)}" text-anchor="end">${t}</text>`);
-  }
-  out.push(`<text class="winmm-axis" x="${L + 4}" y="${ys - 12}">faults per pass (log scale)</text>`);
-  out.push(`<text class="winmm-axis" x="${L + PW / 2}" y="${H - 6}" text-anchor="middle">time (passes of the working set manager)</text>`);
-  out.push(`</svg>`);
-  return out.join("");
-}
-
-// --- Readouts --------------------------------------------------------------
-
-function grid(head: string[], rows: string[][]): string {
-  const cells = [...head.map((h) => `<span class="winmm-th">${h}</span>`), ...rows.flat().map((c, i) => `<span class="${i % head.length === 0 ? "winmm-rowhead" : "winmm-num"}">${c}</span>`)];
-  return `<div class="winmm-grid" role="table">${cells.join("")}</div>`;
-}
-
-export function sideChart(frames: number, cap: number, res: Result): string {
-  const t = res.totals;
-  return chart(
-    res,
-    frames,
-    2,
-    [0, 1],
-    [],
-    STRIP_MAX.side,
-    `Simulated frames over time for gcc and bzip2 sharing ${mib(frames)}, working set maximum ${capLabel(cap)}: gcc ${nf(t[0].soft)} soft and ${nf(t[0].hard)} hard faults, bzip2 ${nf(t[1].soft)} soft and ${nf(t[1].hard)} hard faults.`,
-  );
-}
-
-export function sideReadout(res: Result): string {
-  const rows = SIDE.names.map((name, p) => [name, nf(res.totals[p].soft), nf(res.totals[p].hard), nf(res.totals[p].first)]);
-  return (
-    grid(["Process", "Soft", "Hard", "First touch"], rows) +
-    `<p class="winmm-note">The modified page writer wrote ${nf(res.writes)} pages; ${nf(res.repurposed)} standby pages were repurposed.</p>`
-  );
-}
-
-export function lunchPhases(): PhaseMark[] {
   const passes = lunchPasses();
-  const marks: PhaseMark[] = [];
+  // The idle gap is 4 passes of 287, too narrow for a label; the caption gives it.
   const labels = ["gcc", "xz job", "", "gcc again"];
+  const marks: PhaseMark[] = [];
   passes.forEach((p, i) => {
     const last = marks[marks.length - 1];
-    if (last && labels[p.phase] === last.label && passes[i - 1].phase === p.phase) last.end = i + 1;
+    if (last && last.label === labels[p.phase]) last.end = i + 1;
     else marks.push({ start: i, end: i + 1, label: labels[p.phase] });
   });
   return marks;
 }
 
-export function lunchChart(key: unknown, res: Result): string {
-  const c = lunchConfig(key);
-  const back = res.phases[3][0];
-  return chart(
-    res,
-    LUNCH.frames,
-    2,
-    [0],
-    lunchPhases(),
-    STRIP_MAX.lunch,
-    `Simulated frames over time with ${c.short}: when gcc runs again it takes ${nf(back.soft)} soft and ${nf(back.hard)} hard faults.`,
-  );
+// --- Per-page summaries --------------------------------------------------------
+
+export interface PageCounts {
+  soft: number;
+  hard: number;
+  prefetch: number;
+  write: number;
 }
 
-export function lunchReadout(res: Result): string {
-  const first = res.phases[0][0];
-  const back = res.phases[3][0];
-  const job = res.phases[1][1];
-  const rows = [
-    ["gcc, first run", nf(first.soft), nf(first.hard), nf(first.first)],
-    ["xz job", nf(job.soft), nf(job.hard), nf(job.first)],
-    ["gcc, after the job", nf(back.soft), nf(back.hard), nf(back.first)],
-  ];
-  return (
-    grid(["Run", "Soft", "Hard", "First touch"], rows) +
-    `<p class="winmm-note">SuperFetch read ${nf(res.prefetched)} pages back; the modified page writer wrote ${nf(res.writes)} pages.</p>`
-  );
-}
-
-// --- Whole figure ----------------------------------------------------------
-
-const LEGEND_SIDE = [
-  ["winmm-ws0", "gcc working set"],
-  ["winmm-sb0", "gcc, trimmed (standby or modified)"],
-  ["winmm-ws1", "bzip2 working set"],
-  ["winmm-sb1", "bzip2, trimmed"],
-  ["winmm-zero", "zeroed or free"],
-  ["winmm-soft", "soft faults"],
-  ["winmm-hard", "hard faults"],
-];
-
-const LEGEND_LUNCH = [
-  ["winmm-ws0", "gcc working set"],
-  ["winmm-sb0", "gcc, trimmed (standby or modified)"],
-  ["winmm-ws1", "xz working set"],
-  ["winmm-sb1", "xz, trimmed"],
-  ["winmm-zero", "zeroed or free"],
-  ["winmm-soft", "gcc soft faults"],
-  ["winmm-hard", "gcc hard faults"],
-];
-
-const legend = (items: string[][]): string =>
-  `<div class="winmm-legend">${items.map(([cls, text]) => `<span class="winmm-key"><span class="winmm-sw ${cls}"></span><span>${esc(text)}</span></span>`).join("")}</div>`;
-
-export function render(props: Props): string {
-  const preset = presetFor(props.preset);
-  if (preset === "lunch") {
-    const c = LUNCH.configs[0];
-    const res = runLunch(c.key);
-    return `<figure class="winmm" data-preset="lunch" data-config="${c.key}">
-<div class="winmm-choices" role="group" aria-label="Standby list policy">${LUNCH.configs
-      .map((o) => `<button type="button" name="config-${o.key}" data-config="${o.key}" aria-pressed="${o.key === c.key}" disabled>${esc(o.label)}</button>`)
-      .join("")}</div>
-${legend(LEGEND_LUNCH)}
-<div data-part="chart">${lunchChart(c.key, res)}</div>
-<div class="winmm-readout" data-part="readout" aria-live="polite">${lunchReadout(res)}</div>
-<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and xz, recorded with Valgrind on Linux, in ${mib(LUNCH.frames)} of simulated memory. gcc runs, sits idle while xz runs and exits, and runs again after ${LUNCH.gap} idle passes. Each pass replays 1,000,000 memory accesses of the running program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed. The fault strip shows gcc only; the table counts first touches separately from soft faults. SuperFetch here prefetches at once, where Windows reads a few pages per second.</figcaption>
-</figure>`;
+export function pageCounts(life: Life, page: number): PageCounts {
+  const c = { soft: 0, hard: 0, prefetch: 0, write: 0 };
+  for (let t = 0; t < life.passes; t++) {
+    const e = life.events[t * life.pages + page];
+    if (e & EV_SOFT) c.soft++;
+    if (e & EV_HARD) c.hard++;
+    if (e & EV_PREFETCH) c.prefetch++;
+    if (e & EV_WRITE) c.write++;
   }
-  const frames = SIDE.frames.start;
-  const cap = SIDE.caps[SIDE.capStart];
-  const res = runSide(frames, cap);
-  return `<figure class="winmm" data-preset="side">
-<form class="winmm-controls" autocomplete="off" onsubmit="return false">
-<label class="winmm-slider"><span><span>Physical memory</span> <output name="frames-out">${esc(mib(frames))}</output></span><input type="range" name="frames" min="${SIDE.frames.min}" max="${SIDE.frames.max}" step="${SIDE.frames.step}" value="${frames}" aria-valuetext="${esc(mib(frames))}" disabled></label>
-<label class="winmm-slider"><span><span>Hard working set maximum</span> <output name="cap-out">${esc(capLabel(cap))}</output></span><input type="range" name="cap" min="0" max="${SIDE.caps.length - 1}" step="1" value="${SIDE.capStart}" aria-valuetext="${esc(capText(cap))}" disabled><span class="winmm-hint" aria-hidden="true"><span>none</span><span>tighter →</span></span></label>
+  return c;
+}
+
+/** Map colour class per page: 0 no fault after its first touch, 1 soft faults only, 2 one hard fault, 3 two or more. */
+export function pageClasses(life: Life): Uint8Array {
+  const soft = new Uint8Array(life.pages);
+  const hard = new Uint16Array(life.pages);
+  for (let t = 0; t < life.passes; t++) {
+    const base = t * life.pages;
+    for (let p = 0; p < life.pages; p++) {
+      const e = life.events[base + p];
+      if (e & EV_SOFT) soft[p] = 1;
+      if (e & EV_HARD) hard[p]++;
+    }
+  }
+  const out = new Uint8Array(life.pages);
+  for (let p = 0; p < life.pages; p++) out[p] = hard[p] >= 2 ? 3 : hard[p] === 1 ? 2 : soft[p] ? 1 : 0;
+  return out;
+}
+
+/** True if gcc's trace ever writes the page. */
+export function written(t: Trace, page: number): boolean {
+  for (let e = 0; e < t.epochs.length; e++) {
+    const ids = t.epochs[e];
+    let lo = 0;
+    let hi = ids.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ids[mid] < page) lo = mid + 1;
+      else if (ids[mid] > page) hi = mid - 1;
+      else {
+        if (t.writes[e][mid]) return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * The page the figure opens on: the lowest-numbered page whose life differs
+ * the way the scenario's paragraph describes, so the rows disagree at once.
+ */
+export function startPage(preset: Preset, lives: Life[]): number {
+  const n = lives[0].pages;
+  const c = (row: number, p: number) => pageCounts(lives[row], p);
+  const ok =
+    preset === "lunch"
+      ? (p: number) => c(0, p).hard > 0 && c(0, p).write > 0 && c(1, p).hard === 0 && c(2, p).prefetch > 0 && c(2, p).hard === 0
+      : (p: number) => c(0, p).hard >= 2 && c(1, p).hard >= 1 && c(2, p).soft >= 3 && c(3, p).soft + c(3, p).hard === 0;
+  for (let p = 0; p < n; p++) if (ok(p)) return p;
+  return 0;
+}
+
+// --- The map of gcc's pages --------------------------------------------------
+
+export const COLS = 104;
+const CLASS_NAMES = ["no fault after its first touch", "soft faults only", "one hard fault", "two or more hard faults"];
+
+/** The map's paths, one per colour class, and the box around the chosen page. */
+export function gridInner(classes: Uint8Array, page: number): string {
+  const rows = Math.ceil(classes.length / COLS);
+  const d = ["", "", "", ""];
+  for (let r = 0; r < rows; r++) {
+    let c = 0;
+    while (c < COLS && r * COLS + c < classes.length) {
+      const k = classes[r * COLS + c];
+      let e = c + 1;
+      while (e < COLS && r * COLS + e < classes.length && classes[r * COLS + e] === k) e++;
+      d[k] += `M${c} ${r}h${e - c}v1h${c - e}z`;
+      c = e;
+    }
+  }
+  const x = page % COLS;
+  const y = Math.floor(page / COLS);
+  return `${d.map((path, k) => (path ? `<path class="wpl-c${k}" d="${path}"/>` : "")).join("")}<rect class="wpl-cur" x="${x - 0.5}" y="${y - 0.5}" width="2" height="2"/>`;
+}
+
+export const gridValueText = (classes: Uint8Array, page: number): string => `page ${nf(page)}, ${CLASS_NAMES[classes[page]]} in the checked row`;
+
+export function gridSvg(classes: Uint8Array, page: number, disabled = false): string {
+  const rows = Math.ceil(classes.length / COLS);
+  return `<svg class="wpl-grid" viewBox="0 0 ${COLS} ${rows}" style="aspect-ratio: ${COLS} / ${rows}" tabindex="${disabled ? -1 : 0}" role="slider" aria-label="gcc's pages, ${COLS} to a row, in order of first touch; arrow keys pick a page" aria-valuemin="0" aria-valuemax="${classes.length - 1}" aria-valuenow="${page}" aria-valuetext="${gridValueText(classes, page)}">${gridInner(classes, page)}</svg>`;
+}
+
+export function gridLegend(): string {
+  return CLASS_NAMES.map((t, k) => `<span class="wpl-key"><i class="wpl-c${k}"></i>${t}</span>`).join("");
+}
+
+// --- One page's life, one row per setting -----------------------------------
+
+const TW = 600;
+const TH = 24;
+const STATE_CLASS: Record<number, string> = { [WS]: "wpl-s-ws", [STANDBY]: "wpl-s-sb", [MODIFIED]: "wpl-s-mod", [DISK]: "wpl-s-disk" };
+
+export function trackSvg(life: Life, page: number, phases: PhaseMark[]): string {
+  const w = TW / life.passes;
+  const out: string[] = [];
+  for (const ph of phases) if (ph.start > 0) out.push(`<line class="wpl-phase" x1="${(ph.start * w).toFixed(1)}" x2="${(ph.start * w).toFixed(1)}" y1="0" y2="${TH}"/>`);
+  let start = 0;
+  for (let t = 1; t <= life.passes; t++) {
+    const s = life.state[start * life.pages + page];
+    if (t === life.passes || life.state[t * life.pages + page] !== s) {
+      const cls = STATE_CLASS[s];
+      if (cls) {
+        const y = s === DISK ? TH / 2 - 1.5 : 5;
+        const h = s === DISK ? 3 : TH - 10;
+        out.push(`<rect class="${cls}" x="${(start * w).toFixed(2)}" y="${y}" width="${((t - start) * w).toFixed(2)}" height="${h}"/>`);
+      }
+      start = t;
+    }
+  }
+  const mw = Math.max(1.4, w * 0.8).toFixed(2);
+  for (let t = 0; t < life.passes; t++) {
+    const e = life.events[t * life.pages + page];
+    const x = (t * w + w / 2 - Number(mw) / 2).toFixed(2);
+    if (e & EV_HARD) out.push(`<rect class="wpl-hard" x="${x}" y="0" width="${mw}" height="${TH}"/>`);
+    else if (e & EV_SOFT) out.push(`<rect class="wpl-soft" x="${x}" y="0" width="${mw}" height="5"/>`);
+    if (e & EV_PREFETCH) out.push(`<rect class="wpl-pre" x="${x}" y="${TH - 5}" width="${mw}" height="5"/>`);
+  }
+  return `<svg class="wpl-track" viewBox="0 0 ${TW} ${TH}" preserveAspectRatio="none" aria-hidden="true">${out.join("")}</svg>`;
+}
+
+/** Phase names over the tracks, placed by percentage so they keep their size on any width. */
+export function axisHtml(phases: PhaseMark[], passes: number): string {
+  const spans = phases.filter((ph) => ph.label).map((ph) => {
+    const left = (ph.start / passes) * 100;
+    const width = ((ph.end - ph.start) / passes) * 100;
+    return `<span class="wpl-ph${ph.start > 0 ? " wpl-ph-cut" : ""}" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%">${esc(ph.label)}</span>`;
+  });
+  return `<div class="wpl-axis" aria-hidden="true">${spans.join("")}</div>`;
+}
+
+/** The words for one page under one row, for the row's last cell and for screen readers. */
+export function pageLine(life: Life, page: number): string {
+  const c = pageCounts(life, page);
+  const parts: string[] = [];
+  if (c.hard) parts.push(`${c.hard} hard`);
+  if (c.soft) parts.push(`${c.soft} soft`);
+  if (c.prefetch) parts.push(`prefetched`);
+  return parts.length ? parts.join(", ") : "no faults back";
+}
+
+export function pageTitle(page: number): string {
+  const t = trace(SIDE.a);
+  const kind = t.code[page] ? "code page, read from the program image" : written(t, page) ? "data page, written" : "data page, only read";
+  return `gcc page ${nf(page)} of ${nf(t.pages)}: ${kind}`;
+}
+
+export interface Model {
+  preset: Preset;
+  rows: Row[];
+  results: Result[];
+  phases: PhaseMark[];
+}
+
+export function model(preset: Preset): Model {
+  const rows = rowsFor(preset);
+  return { preset, rows, results: rows.map((r) => r.run()), phases: phasesFor(preset) };
+}
+
+export function rowsHtml(m: Model, page: number, colorRow: number, disabled = false): string {
+  const passes = m.results[0].life!.passes;
+  const axis = `<div class="wpl-row wpl-axisrow"><span></span>${axisHtml(m.phases, passes)}<span></span></div>`;
+  return (
+    axis +
+    m.rows
+      .map((row, i) => {
+        const life = m.results[i].life!;
+        return `<div class="wpl-row" data-row="${i}">
+<label class="wpl-rowlabel"><input type="radio" name="color" value="${i}"${i === colorRow ? " checked" : ""}${disabled ? " disabled" : ""}><span><b>${esc(row.label)}</b><small>${esc(row.totals(m.results[i]))}</small></span></label>
+${trackSvg(life, page, m.phases)}
+<span class="wpl-pageline">this page: <span class="wpl-pl">${esc(pageLine(life, page))}</span></span>
+</div>`;
+      })
+      .join("")
+  );
+}
+
+const TRACK_LEGEND = [
+  ["wpl-s-ws", "in the working set"],
+  ["wpl-s-sb", "standby list"],
+  ["wpl-s-mod", "modified list"],
+  ["wpl-s-disk", "frame repurposed, page on disk"],
+  ["wpl-soft", "soft fault"],
+  ["wpl-hard", "hard fault"],
+];
+
+export function render(props: Props = {}): string {
+  const preset = presetFor(props.preset);
+  const m = model(preset);
+  const lives = m.results.map((r) => r.life!);
+  const page = startPage(preset, lives);
+  const colorRow = 0;
+  const legend = [...TRACK_LEGEND, ...(preset === "lunch" ? [["wpl-pre", "prefetched by SuperFetch"]] : [])]
+    .map(([cls, t]) => `<span class="wpl-key"><i class="${cls}"></i>${t}</span>`)
+    .join("");
+  const scenario =
+    preset === "lunch"
+      ? `gcc runs in ${mib(LUNCH.frames)}, sits idle while xz runs and exits, then runs again.`
+      : `gcc and bzip2 share memory and run side by side; bzip2 exits first.`;
+  const caption =
+    preset === "lunch"
+      ? `Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and xz, recorded with Valgrind on Linux, in ${mib(LUNCH.frames)} of simulated memory, with ${LUNCH.gap} idle passes between the job and gcc's return. Each pass replays 1,000,000 memory accesses of the running program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed. SuperFetch here prefetches at once, where Windows reads a few pages per second.`
+      : `Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and bzip2, recorded with Valgrind on Linux. Each pass replays 1,000,000 memory accesses of each program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed. Soft faults find the page on the standby or modified list; hard faults read it from disk.`;
+  return `<figure class="wpl" data-preset="${preset}" data-page="${page}">
+<form class="wpl-form" autocomplete="off" onsubmit="return false">
+<p class="wpl-scenario">${esc(scenario)} Each row reruns the scenario with one setting; pick a page on the map to follow it through the lists.</p>
+<div class="wpl-pick">
+<div class="wpl-pagehead"><button type="button" name="prev" aria-label="Previous page" disabled>‹</button><output name="page" aria-live="polite">${esc(pageTitle(page))}</output><button type="button" name="next" aria-label="Next page" disabled>›</button></div>
+<div data-part="grid">${gridSvg(pageClasses(lives[colorRow]), page, true)}</div>
+<div class="wpl-legend wpl-gridlegend">Map coloured by the checked row: ${gridLegend()}</div>
+</div>
+<div class="wpl-rows" data-part="rows">${rowsHtml(m, page, colorRow, true)}</div>
+<div class="wpl-legend">${legend}</div>
 </form>
-${legend(LEGEND_SIDE)}
-<div data-part="chart">${sideChart(frames, cap, res)}</div>
-<div class="winmm-readout" data-part="readout" aria-live="polite">${sideReadout(res)}</div>
-<figcaption>Simulation, not Windows: a model of the page lists replaying page reference traces of gcc and bzip2, recorded with Valgrind on Linux. Each pass replays 1,000,000 memory accesses of each program, then the working set manager ages and trims, the modified page writer runs and free pages are zeroed; each program exits when its trace ends. Soft faults find the page on the standby or modified list, hard faults read it from disk, and first touches (demand-zero or image faults) are counted separately.</figcaption>
+<figcaption>${esc(caption)}</figcaption>
 </figure>`;
 }

@@ -2,9 +2,11 @@
 //
 // The data are the expert each token chose (argmax of the router softmax) in
 // one switch layer of a released Switch-Base encoder, for four kinds of real
-// text, in 256-token windows. The figure forms batches from those choices,
-// gives every expert a buffer of ceil(c * B / N) tokens, and counts the tokens
-// that overflow: the tokens a fixed-capacity switch layer drops.
+// text, in 256-token windows. The figure gives every expert a buffer of
+// ceil(c * B / N) tokens and counts the tokens that overflow, the tokens a
+// fixed-capacity switch layer drops: exactly in expectation for batches of
+// independent tokens, by sampling whole windows for batches of sequences, and
+// in 20 sampled batches for the setting the reader picks.
 
 import { mulberry32 } from "../../shared/random";
 
@@ -29,17 +31,7 @@ export interface Routes {
   choices: Record<Domain, Uint8Array>;
 }
 
-export interface Settings {
-  traffic: Traffic;
-  batch: number;
-  mode: Mode;
-  cf: number;
-  draw: number; // which sampled batch is drawn; Resample increments it
-}
-
-export const DEFAULTS: Settings = { traffic: "mixed", batch: 256, mode: "tokens", cf: 1.25, draw: 0 };
 export const BATCHES = [16, 64, 256, 1024, 4096];
-export const AVG_BATCHES = 400;
 
 function fromBase64(s: string): Uint8Array {
   if (typeof atob === "function") {
@@ -137,40 +129,68 @@ export function dropped(n: Int32Array, C: number): number {
   return d;
 }
 
-export interface Result {
-  C: number;
-  batch: Int32Array; // tokens per expert in the drawn batch
-  batchDropped: number;
-  meanDrop: number; // fraction of tokens dropped, averaged over AVG_BATCHES batches
-  p95Drop: number;
-  meanMaxOverMean: number; // busiest expert / mean, averaged over the same batches
-  poolMaxOverMean: number; // over the whole pool
-  pool: Float64Array;
+// ---------- the drop-rate grid ----------
+
+/** Capacity factors down the grid; tokens per batch (BATCHES) across it. */
+export const CFS = [1, 1.25, 1.5, 2, 3];
+export const MODES: Mode[] = ["tokens", "sequences"];
+/** Batches sampled per batch size for a whole-sequence cell's mean. */
+export const SEQ_BATCHES = 2000;
+/** Batches drawn for the strip under the grid. */
+export const STRIP = 20;
+
+/**
+ * Expected fraction of B independent tokens dropped: E Σᵢ (nᵢ − C)⁺ / B with
+ * nᵢ ~ Binomial(B, fᵢ), summed exactly in log space so (1 − f)^B cannot
+ * underflow.
+ */
+export function exactTokenDrop(f: ArrayLike<number>, B: number, cf: number): number {
+  const C = capacity(cf, B, f.length);
+  let total = 0;
+  for (let i = 0; i < f.length; i++) {
+    const p = f[i];
+    if (p <= 0 || C >= B) continue;
+    if (p >= 1) {
+      total += B - C;
+      continue;
+    }
+    const lr = Math.log(p) - Math.log1p(-p);
+    let lp = B * Math.log1p(-p); // log P(n = 0)
+    for (let n = 0; n < B; n++) {
+      if (n > C) total += Math.exp(lp) * (n - C);
+      lp += Math.log(B - n) - Math.log(n + 1) + lr;
+    }
+    total += Math.exp(lp) * (B - C); // n = B
+  }
+  return total / B;
 }
 
-export function simulate(r: Routes, s: Settings, R = AVG_BATCHES): Result {
-  const windows = pool(r, s.traffic);
-  const C = capacity(s.cf, s.batch, r.N);
-  // the averaged batches never depend on the draw counter, so resampling only changes the bars
-  const rand = mulberry32(1000 + s.batch + (s.mode === "tokens" ? 0 : 7) + 31 * DOMAINS.indexOf(s.traffic as Domain));
-  const drops: number[] = [];
-  let mm = 0;
-  for (let i = 0; i < R; i++) {
-    const n = counts(sampleBatch(windows, s.batch, s.mode, rand), r.N);
-    drops.push(dropped(n, C) / s.batch);
-    mm += Math.max(...n) / (s.batch / r.N);
-  }
-  drops.sort((a, b) => a - b);
-  const one = counts(sampleBatch(windows, s.batch, s.mode, mulberry32(77 + s.draw)), r.N);
-  const f = poolLoad(r, s.traffic);
-  return {
-    C,
-    batch: one,
-    batchDropped: dropped(one, C),
-    meanDrop: drops.reduce((a, b) => a + b, 0) / R,
-    p95Drop: drops[Math.min(R - 1, Math.floor(0.95 * R))],
-    meanMaxOverMean: mm / R,
-    poolMaxOverMean: Math.max(...f) * r.N,
-    pool: f,
-  };
+/** Drop rate of each cell, [capacity factor][batch size], for one kind of batch. */
+export type Grid = number[][];
+
+/**
+ * The grid for one text: exact expectations for independent tokens, and for
+ * whole sequences the mean over SEQ_BATCHES sampled batches per batch size
+ * (the same batches for every capacity factor).
+ */
+export function grids(r: Routes, t: Traffic, R = SEQ_BATCHES): Record<Mode, Grid> {
+  const f = poolLoad(r, t);
+  const tokens = CFS.map((c) => BATCHES.map((B) => exactTokenDrop(f, B, c)));
+  const windows = pool(r, t);
+  const sums = CFS.map(() => BATCHES.map(() => 0));
+  BATCHES.forEach((B, j) => {
+    const rand = mulberry32(5000 + B + 31 * (DOMAINS.indexOf(t as Domain) + 1));
+    for (let k = 0; k < R; k++) {
+      const n = counts(sampleBatch(windows, B, "sequences", rand), r.N);
+      CFS.forEach((c, i) => (sums[i][j] += dropped(n, capacity(c, B, r.N)) / B));
+    }
+  });
+  return { tokens, sequences: sums.map((row) => row.map((v) => v / R)) };
+}
+
+/** STRIP sampled batches for one setting: tokens per expert in each. Seeded by the setting, so the build and the browser draw the same ones. */
+export function strip(r: Routes, t: Traffic, B: number, mode: Mode): Int32Array[] {
+  const windows = pool(r, t);
+  const rand = mulberry32(77 + B + (mode === "tokens" ? 0 : 7919) + 131 * (DOMAINS.indexOf(t as Domain) + 1));
+  return Array.from({ length: STRIP }, () => counts(sampleBatch(windows, B, mode, rand), r.N));
 }

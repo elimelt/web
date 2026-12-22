@@ -1,37 +1,69 @@
-// Browser side of the CO-RE relocation figure: the buttons choose the field
-// read and the target kernel, and the body is recomputed from the model.
+// Browser side of the CO-RE relocation figure. A field name in the code, a
+// member in the select, or a click on the compiled layout chooses the member;
+// the layouts, the link between them and the readout are redrawn from the
+// model.
 
-import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { bodyHtml, type State } from "./render";
+import { enableControls, frameScheduler, lookup, svgPoint } from "../../shared/dom";
+import { flatten, leafAt, structIn } from "./model";
+import { codeHtml, layoutSvg, optionsHtml, readoutHtml, scale, W, type State } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.cor");
   if (!figure) return () => {};
   const s: State = JSON.parse(figure.dataset.state ?? "{}");
-  const body = lookup(figure).part("body");
+  const { part } = lookup(figure);
+  const code = part("code"), plot = part("plot"), readout = part("readout"), structName = part("struct");
+  const select = figure.querySelector<HTMLSelectElement>('select[name="member"]')!;
+  let shownStruct = s.struct;
+
   const sched = frameScheduler(() => {
-    body.innerHTML = bodyHtml(s);
-  });
-  const access = [...figure.querySelectorAll<HTMLButtonElement>("button.cor-access")];
-  const kernel = [...figure.querySelectorAll<HTMLButtonElement>("button.cor-kernel")];
-  const offs: (() => void)[] = [() => sched.cancel()];
-  const wire = (buttons: HTMLButtonElement[], apply: (b: HTMLButtonElement) => void) => {
-    for (const b of buttons) {
-      const on = () => {
-        apply(b);
-        for (const o of buttons) o.setAttribute("aria-pressed", String(o === b));
-        sched.schedule();
-      };
-      b.addEventListener("click", on);
-      offs.push(() => b.removeEventListener("click", on));
+    const focused = (document.activeElement as HTMLElement | null)?.closest?.("button.cor-tok") as HTMLButtonElement | null;
+    const key = focused && code.contains(focused) ? [...code.querySelectorAll("button.cor-tok")].indexOf(focused) : -1;
+    code.innerHTML = codeHtml(s);
+    for (const b of code.querySelectorAll<HTMLButtonElement>("button.cor-tok")) b.disabled = false;
+    if (key >= 0) code.querySelectorAll<HTMLButtonElement>("button.cor-tok")[key]?.focus();
+    plot.innerHTML = layoutSvg(s);
+    readout.innerHTML = readoutHtml(s);
+    if (shownStruct !== s.struct) {
+      select.innerHTML = optionsHtml(s);
+      structName.textContent = `struct ${s.struct}`;
+      shownStruct = s.struct;
     }
+    select.value = s.field;
+  });
+
+  const onCode = (event: Event) => {
+    const b = (event.target as Element).closest<HTMLButtonElement>("button.cor-tok");
+    if (!b) return;
+    s.struct = b.dataset.struct ?? s.struct;
+    s.field = b.dataset.field ?? s.field;
+    sched.schedule();
   };
-  wire(access, (b) => {
-    s.access = b.dataset.access ?? s.access;
-  });
-  wire(kernel, (b) => {
-    s.kernel = (b.dataset.kernel as State["kernel"]) ?? s.kernel;
-  });
+  const onSelect = () => {
+    s.field = select.value;
+    sched.schedule();
+  };
+  // A click on the compiled bar picks the member under the pointer.
+  const onPlot = (event: MouseEvent) => {
+    const svg = plot.querySelector<SVGSVGElement>("svg");
+    if (!svg || !(event.target as Element).closest('[data-part="pick"]')) return;
+    const p = svgPoint(svg, event);
+    if (!p || p.x < 0 || p.x > W) return;
+    const x = scale(s.struct);
+    const perByte = x(1) - x(0);
+    const byte = (p.x - x(0)) / perByte;
+    s.field = leafAt(flatten(structIn("6.18", s.struct).members), byte).name;
+    sched.schedule();
+  };
+
+  code.addEventListener("click", onCode);
+  select.addEventListener("change", onSelect);
+  plot.addEventListener("click", onPlot);
   enableControls(figure);
-  return () => offs.forEach((f) => f());
+  return () => {
+    sched.cancel();
+    code.removeEventListener("click", onCode);
+    select.removeEventListener("change", onSelect);
+    plot.removeEventListener("click", onPlot);
+  };
 }

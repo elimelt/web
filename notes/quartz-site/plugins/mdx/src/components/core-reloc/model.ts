@@ -48,24 +48,20 @@ export const RELOS: Relo[] = [
   { n: 8, insn: 79, kind: "field_exists", reg: "r1", struct: "inode", field: "i_atime_sec" },
 ];
 
-export interface Access {
-  id: string;
-  /** The source expression in core.bpf.c. */
-  code: string;
-  /** Relocations in the order the reads happen. real_parent->tgid reuses relocation 0's register. */
-  relos: number[];
-}
+/** One line of on_exec() in core.bpf.c: text, with each relocated field given by its relocation number. */
+export type CodeLine = (string | number)[];
 
-export const ACCESSES: Access[] = [
-  { id: "tgid", code: "BPF_CORE_READ(t, tgid)", relos: [0] },
-  { id: "ppid", code: "BPF_CORE_READ(t, real_parent, tgid)", relos: [1, 0] },
-  { id: "comm", code: "BPF_CORE_READ_STR_INTO(&o.comm, t, comm)", relos: [2] },
-  { id: "total_vm", code: "BPF_CORE_READ(t, mm, total_vm)", relos: [3, 4] },
-  { id: "ino", code: "BPF_CORE_READ(t, mm, exe_file, f_inode, i_ino)", relos: [3, 5, 6, 7] },
-  { id: "exists", code: "bpf_core_field_exists(struct inode, i_atime_sec)", relos: [8] },
+export const CODE: CodeLine[] = [
+  ["o.tgid = BPF_CORE_READ(t, ", 0, ");"],
+  ["o.ppid = BPF_CORE_READ(t, ", 1, ", ", 0, ");"],
+  ["BPF_CORE_READ_STR_INTO(&o.comm, t, ", 2, ");"],
+  ["o.total_vm = BPF_CORE_READ(t, ", 3, ", ", 4, ");"],
+  ["o.ino = BPF_CORE_READ(t, ", 3, ", ", 5, ", ", 6, ", ", 7, ");"],
+  ["o.has_atime_sec = bpf_core_field_exists(struct inode, ", 8, ");"],
 ];
 
-export const accessById = (id: string): Access => ACCESSES.find((a) => a.id === id) ?? ACCESSES[1];
+/** A line as plain source text. */
+export const codeText = (line: CodeLine): string => line.map((p) => (typeof p === "number" ? RELOS[p].field : p)).join("");
 
 /** One member on a matched path. */
 export interface Hop {
@@ -167,3 +163,51 @@ export function relocate(relo: Relo, kernel: Kernel): Result {
 }
 
 export const hex = (n: number): string => `0x${n.toString(16)}`;
+
+/** The structs the program reads, in the order its reads reach them. */
+export const STRUCTS = ["task_struct", "mm_struct", "file", "inode"];
+
+/** A named member with its byte offset from the start of the outer struct, after descending into anonymous members. */
+export interface Leaf {
+  name: string;
+  offset: number;
+  size: number;
+  type: string;
+  /** How many anonymous structs or unions enclose it. */
+  depth: number;
+}
+
+/** Every named member of a struct in declaration order, anonymous members opened in place. */
+export function flatten(members: Member[], base = 0, depth = 0): Leaf[] {
+  const out: Leaf[] = [];
+  for (const [name, bit, , type, size, kids] of members) {
+    if (!name) {
+      if (kids) out.push(...flatten(kids, base + bit, depth + 1));
+      continue;
+    }
+    out.push({ name, offset: (base + bit) / 8, size, type, depth });
+  }
+  return out;
+}
+
+export const structIn = (kernel: Kernel, name: string): StructData => DATA.kernels[kernel].structs[name];
+
+/** The program's relocation for this member, if it has one. */
+export const reloFor = (struct: string, field: string): Relo | undefined => RELOS.find((r) => r.struct === struct && r.field === field);
+
+/**
+ * Relocates a read of any member of a struct the program uses: the program's
+ * own relocation when it has one, otherwise the byte_off relocation clang
+ * would record for a read of that member.
+ */
+export function relocateField(struct: string, field: string, kernel: Kernel): Result {
+  const relo = reloFor(struct, field) ?? { n: -1, insn: -1, kind: "byte_off", reg: "rX", struct, field };
+  return relocate(relo, kernel);
+}
+
+/** The named member that covers a byte of the struct (the first one, inside a union), or the nearest member start. */
+export function leafAt(leaves: Leaf[], byte: number): Leaf {
+  const inside = leaves.find((l) => byte >= l.offset && byte < l.offset + Math.max(l.size, 1));
+  if (inside) return inside;
+  return leaves.reduce((a, b) => (Math.abs(b.offset - byte) < Math.abs(a.offset - byte) ? b : a));
+}

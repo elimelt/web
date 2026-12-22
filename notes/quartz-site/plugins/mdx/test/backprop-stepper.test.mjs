@@ -1,4 +1,4 @@
-// Checks the backpropagation stepper against independent references: the
+// Checks the backpropagation figure against independent references: the
 // note's NumPy MLP class (loss, softmax and every gradient for each flower,
 // written by notes/content/ml/deep-learning/neural-networks-from-scratch-
 // experiments/export_figure.py), and central finite differences of a forward
@@ -130,68 +130,122 @@ test("setParam changes one value and leaves the original untouched", () => {
   for (const bad of ["W1:4:0", "W2:0:4", "x:4", "b2:3", "W1:0", "b1:0:1", "y:0", "W1:-1:0"]) assert.equal(m.isParam(bad), false, bad);
 });
 
-test("the stepper reveals the forward pass, then the backward pass, one unit at a time", () => {
-  const s0 = m.shownAt(0);
-  assert.equal(s0.step.kind, "start");
-  assert.ok(!s0.hid.some(Boolean) && !s0.out.some(Boolean) && !s0.loss && !s0.dout.some(Boolean) && !s0.dhid.some(Boolean) && !s0.dx);
-  const end = m.shownAt(m.LAST);
-  assert.ok(end.hid.every(Boolean) && end.out.every(Boolean) && end.loss && end.dout.every(Boolean) && end.dhid.every(Boolean) && end.dx);
-  let prevCount = -1;
-  for (let k = 0; k <= m.LAST; k++) {
-    const s = m.shownAt(k);
-    const count = [...s.hid, ...s.out, s.loss, ...s.dout, ...s.dhid, s.dx].filter(Boolean).length;
-    assert.equal(count, prevCount + 1, `step ${k} reveals one thing`);
-    prevCount = count;
-    // backward values only after the loss, and a hidden δ only after every output δ
-    if (s.dout.some(Boolean)) assert.ok(s.loss);
-    if (s.dhid.some(Boolean)) assert.ok(s.dout.every(Boolean));
-    if (s.loss) assert.ok(s.out.every(Boolean) && s.hid.every(Boolean));
+test("dragging an input moves it in 0.1 cm steps within the iris range and leaves the weights alone", () => {
+  const P = m.trained(0);
+  for (let i = 0; i < 4; i++) {
+    const [lo, hi] = m.RANGE_CM[i];
+    for (const f of m.FLOWERS) assert.ok(f.cm[i] >= lo && f.cm[i] <= hi, "every test flower is inside the range");
+    const Q = m.withInput(P, i, 5.04);
+    const want = Math.min(hi, Math.max(lo, 5.0));
+    assert.ok(Math.abs(m.toCm(Q, i) - want) < 1e-12, `input ${i}`);
+    assert.deepEqual(Q.W1, P.W1);
+    Q.x.forEach((v, k) => k !== i && assert.equal(v, P.x[k]));
+    assert.ok(Math.abs(m.toCm(m.withInput(P, i, -100), i) - lo) < 1e-12);
+    assert.ok(Math.abs(m.toCm(m.withInput(P, i, 100), i) - hi) < 1e-12);
+    // the slider's geometry inverts
+    for (const cm of [lo, (lo + hi) / 2, hi]) assert.ok(Math.abs(r.cmAt(i, r.thumbX(i, cm)) - cm) < 1e-12);
   }
-  for (const id of m.paramIds()) {
-    const k = m.stepFor(id);
-    assert.ok(k > 8 && k <= m.LAST, id);
-    assert.equal(m.gradKnown(m.shownAt(k - 1), id), false);
-    assert.equal(m.gradKnown(m.shownAt(k), id), true);
-  }
-  assert.deepEqual(m.shownAt(-3), m.shownAt(0));
-  assert.deepEqual(m.shownAt(99), m.shownAt(m.LAST));
+  assert.equal(m.edgeIds().length, 28);
+  assert.equal(new Set(m.edgeIds()).size, 28);
 });
 
-test("the build renders step 0 with disabled controls and every edge selectable", () => {
+test("each edge's derivative is the product of the value at its tail and the δ at its head, on random inputs", () => {
+  const rand = mulberry(7);
+  for (let c = 0; c < 200; c++) {
+    let P = m.trained(c % 6);
+    for (let i = 0; i < 4; i++) {
+      const [lo, hi] = m.RANGE_CM[i];
+      P = m.withInput(P, i, lo + rand() * (hi - lo));
+    }
+    const pass = m.compute(P);
+    // independent forward pass for the cached values
+    const h = P.W1.map((row, j) => row.reduce((s, w, i) => s + w * P.x[i], P.b1[j]));
+    for (const id of m.edgeIds()) {
+      const [kind, a, b] = id.split(":").map((v, i) => (i ? Number(v) : v));
+      const tail = kind === "W1" ? P.x[b] : Math.max(0, h[b]);
+      const head = kind === "W1" ? pass.d1[a] : pass.d2[a];
+      assert.ok(Math.abs(m.analytic(pass, id) - tail * head) < 1e-12, id);
+      // === treats −0 as 0, which is what the figure draws
+      if (kind === "W1" && h[a] <= 0) assert.ok(m.analytic(pass, id) === 0);
+      if (kind === "W2" && h[b] <= 0) assert.ok(m.analytic(pass, id) === 0);
+      if (Math.abs(h[kind === "W1" ? a : b]) > 1e-4) {
+        const n = fdRef(P, id);
+        assert.ok(Math.abs(m.analytic(pass, id) - n) <= 1e-6 * Math.max(1, Math.abs(n)), `${id}: ${m.analytic(pass, id)} vs ${n}`);
+      }
+    }
+  }
+});
+
+function mulberry(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("the build draws every edge by the sign of its derivative, with no script needed", () => {
   const html = r.render({});
-  assert.ok(html.startsWith('<figure class="bk"'));
-  assert.equal((html.match(/class="bk-hit"/g) ?? []).length, 28);
-  assert.equal((html.match(/class="bk-node/g) ?? []).length, 11);
-  assert.equal((html.match(/<option /g) ?? []).length, ref.flowers.length + 39);
-  for (const tag of html.match(/<(button|select|input)\b[^>]*>/g)) assert.ok(tag.includes(" disabled"), tag);
-  assert.ok(html.includes("Step 0 of 16"));
-  assert.ok(!html.includes("bk-gpos") || html.indexOf("bk-gpos") > html.indexOf("bk-legend"), "no gradient colours on the graph at step 0");
-  assert.ok(!/[^\w]-\d/.test(html.replace(/<[^>]*>/g, "")), "minus signs are true minus signs");
-  // props fall back to defaults
-  assert.equal(r.render({ flower: 99, param: "nope" }), html);
-  assert.ok(r.render({ flower: 3, param: "x:1" }).includes('data-flower="3" data-param="x:1"'));
-});
-
-test("the step text and check panel agree with the computed values", () => {
+  assert.ok(html.startsWith('<figure class="bk" data-flower="0" data-param="W1:0:2"'), "starts on the steepest edge");
   const P = m.trained(0);
   const pass = m.compute(P);
-  const loss = r.headline(P, pass, m.shownAt(8));
-  assert.ok(loss.includes(`= ${pass.L.toFixed(3)}`), loss);
-  const off = pass.z1.findIndex((z) => z <= 0);
-  const dh = r.headline(P, pass, m.shownAt(m.stepFor(`b1:${off}`)));
-  assert.ok(dh.includes("inactive") && dh.includes("δ(h"), dh);
-  const id = "W1:0:2";
-  const before = r.check(P, pass, m.shownAt(0), id);
-  const after = r.check(P, pass, m.shownAt(m.LAST), id);
-  assert.ok(before.split("bk-cghost")[0].includes("reaches"));
-  assert.ok(after.split("bk-cghost")[0].includes("relative error"));
-  // both variants are always present, so the panel's height does not change
-  for (const html of [before, after]) assert.ok(html.includes("reaches") && html.includes("relative error"));
-  assert.equal(r.sci(2.7e-11), "2.7 × 10⁻¹¹");
-  assert.equal(r.g3(-0.000338), "−0.000338");
+  const lines = [...html.matchAll(/<line class="bk-e (bk-g\w+)" data-edge="([^"]+)"[^>]*stroke-width="([\d.]+)"/g)];
+  assert.equal(lines.length, 28);
+  const gmax = Math.max(...m.edgeIds().map((id) => Math.abs(m.analytic(pass, id))));
+  for (const [, cls, id, w] of lines) {
+    const g = m.analytic(pass, id);
+    assert.equal(cls, g > 0 ? "bk-gpos" : g < 0 ? "bk-gneg" : "bk-gzero", id);
+    if (g !== 0) assert.ok(Math.abs(Number(w) - (1.4 + (5.6 * Math.abs(g)) / gmax)) < 0.06, `${id} width`);
+  }
+  // h₄ is inactive on the first flower: its four weights in and three out are drawn as zero
+  const zero = lines.filter(([, cls]) => cls === "bk-gzero").map(([, , id]) => id).sort();
+  assert.deepEqual(zero, ["W1:3:0", "W1:3:1", "W1:3:2", "W1:3:3", "W2:0:3", "W2:1:3", "W2:2:3"]);
+  assert.equal((html.match(/class="bk-hit"/g) ?? []).length, 28);
+  assert.equal((html.match(/class="bk-node/g) ?? []).length, 11);
+  assert.equal((html.match(/class="bk-in"/g) ?? []).length, 4);
+  assert.equal((html.match(/class="bk-dl/g) ?? []).length, 7, "a δ under every hidden and output unit");
+  // nothing is operable before the script: the select and button are disabled, no SVG element takes focus
+  for (const tag of html.match(/<(button|select|input)\b[^>]*>/g)) assert.ok(tag.includes(" disabled"), tag);
+  assert.ok(!html.includes("tabindex"));
+  assert.equal((html.match(/aria-disabled="true"/g) ?? []).length, 4);
+  // no stepper controls remain
+  assert.ok(!/name="(step|back|reset|end)"/.test(html));
+  assert.ok(!/[^\w]-\d/.test(html.replace(/<[^>]*>/g, "")), "minus signs are true minus signs");
+  assert.equal(r.render({ flower: 99, param: "nope" }), html);
+  assert.ok(r.render({ flower: 3, param: "W2:1:0" }).includes('data-flower="3" data-param="W2:1:0"'));
 });
 
-const unminus = (t) => Number(t.replace("−", "-"));
+test("the selected edge rings its two factors, and the live diagram has one keyboard stop for the edges", () => {
+  const P = m.trained(0);
+  const pass = m.compute(P);
+  for (const id of m.edgeIds()) {
+    const svg = r.diagram(P, pass, id, true);
+    const [kind, a, b] = id.split(":").map((v, i) => (i ? Number(v) : v));
+    // exactly one unit ringed (the tail) and one δ marked (the head)
+    const rings = [...svg.matchAll(/<g class="bk-node[^"]*bk-factor[^"]*"><circle class="bk-ring" cx="([\d.]+)" cy="([\d.]+)"/g)];
+    assert.equal(rings.length, 1, id);
+    assert.equal(Number(rings[0][1]), kind === "W1" ? r.COL.in : r.COL.hid);
+    assert.equal(Number(rings[0][2]), r.rowY(b));
+    const heads = [...svg.matchAll(/<g class="bk-dl bk-factor" transform="translate\(([\d.]+) ([\d.]+)\)"/g)];
+    assert.equal(heads.length, 1, id);
+    assert.equal(Number(heads[0][1]), kind === "W1" ? r.COL.hid : r.COL.out);
+    assert.equal((svg.match(/tabindex="0"/g) ?? []).length, 1 + 4, "the selected edge and the four inputs");
+    assert.ok(svg.includes(`data-param="${id}" role="button" tabindex="0" aria-pressed="true"`));
+    // the readout multiplies the same two numbers
+    const html = r.check(P, pass, id).split("bk-cghost")[0];
+    const mm = html.match(/<span class="bk-k-head">([^<]*)<\/span> × <span class="bk-k-tail">([^<]*)<\/span> = ([^<]*)<\/p>/);
+    assert.ok(mm, html);
+    const head = kind === "W1" ? pass.d1[a] : pass.d2[a];
+    const tail = kind === "W1" ? P.x[b] : pass.a1[b];
+    assert.equal(mm[1], r.g3(head));
+    assert.ok(Math.abs(unminus(mm[2]) - tail) <= 5e-4, `${id}: tail ${mm[2]} vs ${tail}`);
+  }
+});
+
+function unminus(t) {
+  return Number(t.replace("−", "-"));
+}
 const fromSci = (t) => {
   const m = t.match(/^(−?[\d.]+) × 10([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/);
   if (!m) return unminus(t);
@@ -204,30 +258,35 @@ test("readouts show enough digits that the shown operands give the shown result"
   ref.flowers.forEach((_, f) => {
     const P = m.trained(f);
     const pass = m.compute(P);
-    for (let k = 0; k < 3; k++) {
-      const text = r.headline(P, pass, m.shownAt(m.stepFor(`b2:${k}`)));
-      const mm = text.match(new RegExp(`ŷ − y = ${NUM} − ([01]) = ${NUM}\\.`));
-      assert.ok(mm, text);
-      const d = fromSci(mm[3]);
-      const diff = fromSci(mm[1]) - Number(mm[2]);
-      assert.ok(Math.abs(diff - d) <= 0.051 * Math.abs(d) + 1e-12, `flower ${f}: ${mm[0]}`);
-    }
-    for (const id of m.paramIds().filter((id) => /^W[12]:/.test(id))) {
-      const html = r.check(P, pass, m.shownAt(m.LAST), id).split("bk-cghost")[0];
+    for (const id of m.edgeIds()) {
+      const html = r.check(P, pass, id).split("bk-cghost")[0].replace(/<\/?span[^>]*>/g, "");
       const mm = html.match(new RegExp(`= ${NUM} × ${NUM} = ${NUM}</p>`));
       assert.ok(mm, html);
       const want = fromSci(mm[3]);
       const got = fromSci(mm[1]) * unminus(mm[2]);
-      // operands are rounded to 2–3 significant figures and 3 decimals
       assert.ok(Math.abs(got - want) <= 0.03 * Math.abs(want) + 1e-3 * Math.abs(fromSci(mm[1])) + 1e-12, `flower ${f} ${id}: ${mm[0]}`);
+      if (id.startsWith("W2:")) {
+        const d = html.match(new RegExp(`ŷ − y = ${NUM} − ([01]) = ${NUM}</p>`));
+        assert.ok(d, html);
+        assert.ok(Math.abs(fromSci(d[1]) - Number(d[2]) - fromSci(d[3])) <= 0.051 * Math.abs(fromSci(d[3])) + 1e-12, `flower ${f}: ${d[0]}`);
+      }
     }
   });
-  // the first virginica, as in the prose: δ(h₁) −1.485 × petal length 1.024 = −1.521
-  const P = m.trained(0);
-  assert.ok(r.check(P, m.compute(P), m.shownAt(m.LAST), "W1:0:2").includes("−1.485 × 1.024 = −1.521"));
 });
 
-test("δ labels under the units are short and drawn above every edge and unit", () => {
+test("the numbers the note quotes for the first flower", () => {
+  const P = m.trained(0);
+  const pass = m.compute(P);
+  const strip = (h) => h.split("bk-cghost")[0].replace(/<[^>]*>/g, "");
+  assert.ok(r.summary(P, pass).includes("ŷ = 0.606"));
+  assert.ok(r.summary(P, pass).includes("h₄ is inactive (z = −2.64)"));
+  assert.ok(strip(r.check(P, pass, "W1:0:2")).includes("−1.485 × 1.024 = −1.521"));
+  assert.equal(m.steepest(pass), "W1:0:2", "the largest weight derivative");
+  const dead = strip(r.check(P, pass, "W1:3:2"));
+  assert.ok(dead.includes("(W₂ᵀδ₂)₄ × ReLU′(z) = 0.120 × 0 = 0"), dead);
+});
+
+test("δ labels are short and drawn above every edge and unit, on plates wide enough for their glyphs", () => {
   assert.equal(r.dLabel(0.000257), "2.6×10⁻⁴");
   assert.equal(r.dLabel(-5.7e-5), "−5.7×10⁻⁵");
   assert.equal(r.dLabel(-1.4853), "−1.485");
@@ -235,72 +294,32 @@ test("δ labels under the units are short and drawn above every edge and unit", 
   assert.equal(r.pShown(0.999921), "0.9999210");
   assert.equal(r.g3(-7.864e-5), "−7.86 × 10⁻⁵");
   assert.equal(r.sci(9.996e-5, 2), "1.00 × 10⁻⁴");
-  assert.equal(r.pShown(0.606), "0.606");
+  assert.equal(r.sci(2.7e-11), "2.7 × 10⁻¹¹");
+  assert.equal(r.g3(-0.000338), "−0.000338");
   ref.flowers.forEach((_, f) => {
     const P = m.trained(f);
     const pass = m.compute(P);
-    const svg = r.diagram(P, pass, m.shownAt(m.LAST), "W1:0:2");
-    const labels = svg.match(/class="bk-delta"[^>]*>δ ([^<]*)</g).map((t) => t.split("δ ")[1].slice(0, -1));
-    assert.equal(labels.length, 11);
-    for (const l of labels) assert.ok(l.length <= 9, l);
+    const svg = r.diagram(P, pass, "W1:0:2");
     assert.ok(svg.indexOf('class="bk-delta"') > svg.lastIndexOf('class="bk-node'), "δ labels are the top layer");
-    // each label sits on an opaque plate drawn just before it, wide enough for its glyphs
-    const plates = [...svg.matchAll(/<g class="bk-dl"[^>]*><rect class="bk-plate" x="([-\d.]+)em" y="([-\d.]+)em" width="([\d.]+)em" height="([\d.]+)em"[^>]*><\/rect><text class="bk-delta"[^>]*>([^<]*)<\/text><\/g>/g)];
-    assert.equal(plates.length, 11);
+    const plates = [...svg.matchAll(/<g class="bk-dl[^"]*"[^>]*><rect class="bk-plate" x="([-\d.]+)em" y="([-\d.]+)em" width="([\d.]+)em" height="([\d.]+)em"[^>]*><\/rect><text class="bk-delta"[^>]*>([^<]*)<\/text><\/g>/g)];
+    assert.equal(plates.length, 7);
     for (const [, x, y, w, h, text] of plates) {
+      assert.ok(text.length <= 11, text);
       assert.equal(Number(x), -Number(w) / 2, "plate centred under the label");
       assert.equal(Number(w), r.plateEm(text));
-      // at least 0.55 em per glyph (0.4 em per superscript, 0.28 em per space or point) plus padding
       const floor = [...text].reduce((a, c) => a + (/[⁻⁰-⁹¹²³]/.test(c) ? 0.4 : /[ .]/.test(c) ? 0.28 : 0.55), 0);
       assert.ok(Number(w) >= floor + 0.4, `${text}: ${w}em`);
       assert.ok(Number(y) <= -0.78 && Number(y) + Number(h) >= 0.1, "plate spans cap height and baseline");
     }
+    // the plate under a unit (14px on phones) clears the unit's ring above and the next row's below
+    const outer = 25 + 5 + 3;
+    assert.ok(r.DELTA_DY - 0.8 * 14 >= outer - 0.5);
+    assert.ok(r.DELTA_DY + 0.12 * 14 <= 79 - outer);
   });
 });
 
-test("side labels and δ plates stay clear of a selected unit's ring", () => {
-  const P = m.trained(0);
-  const pass = m.compute(P);
-  for (const sel of ["x:3", "b2:1", "b1:2"]) {
-    const svg = r.diagram(P, pass, m.shownAt(m.LAST), sel);
-    const ring = svg.match(/<circle class="bk-ring" cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/);
-    const [cx, cy, rr] = ring.slice(1).map(Number);
-    const outer = rr + 3; // half the 6px ring stroke
-    if (sel.startsWith("x:")) {
-      const lab = svg.match(/class="bk-lab bk-lab-in" x="([\d.]+)" y="([\d.]+)"/g).map((t) => Number(t.match(/x="([\d.]+)"/)[1]));
-      for (const x of lab) assert.ok(cx - outer - x >= 4, `input label at ${x}, ring edge at ${cx - outer}`);
-    }
-    if (sel.startsWith("b2:")) {
-      const x = Number(svg.match(/class="bk-lab bk-lab-out[^"]*" x="([\d.]+)"/)[1]);
-      assert.ok(x - (cx + outer) >= 4, `species label at ${x}, ring edge at ${cx + outer}`);
-    }
-    // the plate under this unit (14px on phones, 0.8 em above the baseline) starts below the ring
-    const dy = r.DELTA_DY;
-    assert.ok(cy + dy - 0.8 * 14 >= cy + outer - 0.5, "own ring clear of the plate");
-    // and ends above the ring of the unit in the next row (79 apart)
-    assert.ok(cy + dy + 0.12 * 14 <= cy + 79 - outer, "next row's ring clear of the plate");
-  }
-});
-
-test("the check panel and step text reserve the height of their longest variants", () => {
-  const P = m.trained(0);
-  const pass = m.compute(P);
-  const longest = r.check(P, pass, m.shownAt(0), "x:0").split("bk-cghost").at(-1);
-  ref.flowers.forEach((_, f) => {
-    const Q = m.trained(f);
-    const qp = m.compute(Q);
-    for (const id of m.paramIds()) {
-      const shown = r.check(Q, qp, m.shownAt(m.LAST), id).split('<div class="bk-cghost"')[0];
-      const lines = shown.match(/<p>.*?<\/p>/g);
-      const ghost = longest.match(/<p>.*?<\/p>/g);
-      lines.forEach((l, i) => assert.ok(l.replace(/<[^>]*>/g, "").length <= ghost[i].replace(/<[^>]*>/g, "").length, `${f} ${id}: ${l}`));
-    }
-  });
-  // the sizer holds, for every step, text at least as long as any flower's
-  const sz = r.sizer(P, pass).match(/<p>.*?<\/p>/g);
-  ref.flowers.forEach((_, f) => {
-    const Q = m.trained(f);
-    const qp = m.compute(Q);
-    for (let k = 0; k <= m.LAST; k++) assert.ok(sz[k].length - 7 >= r.headline(Q, qp, m.shownAt(k)).replace(/&/g, "&amp;").length - 0, `step ${k}`);
-  });
+test("the input tracks end left of the input units", () => {
+  assert.ok(r.TRACK.x1 + 8 < r.COL.in - 25, "thumb at the maximum clears the unit");
+  const svg = r.diagram(m.trained(0), m.compute(m.trained(0)), "W1:0:2");
+  for (const [, x] of svg.matchAll(/<circle class="bk-thumb" cx="([\d.]+)"/g)) assert.ok(Number(x) >= r.TRACK.x0 && Number(x) <= r.TRACK.x1);
 });

@@ -67,6 +67,8 @@ export interface Pos {
 
 export interface Entry {
   id: number;
+  /** Index of the operation in the scenario's ops that made this write. */
+  op: number;
   part: string;
   term: number;
   lsn: number;
@@ -141,7 +143,7 @@ export const PRESETS: Record<string, Scenario> = {
   ryw: {
     partitions: ONE(6, 45),
     labels: LABELS1,
-    horizon: 60,
+    horizon: 100,
     intro: "All three replicas hold x = 0. Follower 1 applies the leader's log 6 ms behind it, follower 2 45 ms behind.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "x", value: 1 },
@@ -152,7 +154,7 @@ export const PRESETS: Record<string, Scenario> = {
   monotonic: {
     partitions: ONE(6, 45),
     labels: LABELS1,
-    horizon: 60,
+    horizon: 100,
     intro: "All three replicas hold x = 0. Follower 1 applies the leader's log 6 ms behind it, follower 2 45 ms behind.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "x", value: 1 },
@@ -166,7 +168,7 @@ export const PRESETS: Record<string, Scenario> = {
       { id: "2", keys: ["a"], nodes: ["L2", "F2"], lag: { F2: 8 } },
     ],
     labels: { L1: "P1 leader", F1: "P1 follower", L2: "P2 leader", F2: "P2 follower" },
-    horizon: 80,
+    horizon: 100,
     intro: "Key q (a question) lives in partition P1, whose follower is 60 ms behind; key a (its answer) lives in P2, whose follower is 8 ms behind. Both start at 0.",
     ops: [
       { t: 10, client: "A", kind: "w", key: "q", value: 1 },
@@ -482,6 +484,7 @@ export function simulate(sc: Scenario, g: Guarantees): Outcome {
         }
         const e: Entry = {
           id: out.entries.length,
+          op: idx,
           part,
           term: term[part],
           lsn: n.log.length + 1,
@@ -546,14 +549,25 @@ export function simulate(sc: Scenario, g: Guarantees): Outcome {
   }
   for (const r of out.reads) {
     if (r.end === null || r.failed || out.anomalies.some((a) => a.read === r.idx)) continue;
-    const ls = out.leaders.filter((l) => l.part === r.part && l.from <= r.end!);
-    const lead = ls[ls.length - 1];
-    const committed = out.entries.filter((e) => e.part === r.part && e.term === lead.term && e.commit <= r.end! && e.node === lead.node);
-    const fresh = committed.every((e) => r.observed.includes(e.id));
-    if (!fresh) out.steps[r.endStep].text += ` The value is stale, which no session guarantee forbids here: ${r.client} has not written ${r.key} or read a newer value.`;
+    const miss = missingWrites(out, r);
+    if (miss.length) {
+      const desc = miss.map((e) => `${e.key} = ${e.value}`).join(", ");
+      const who = [...new Set(miss.map((e) => e.client))].join(" and ");
+      out.steps[r.endStep].text += ` The value is stale (it lacks ${desc}), which no session guarantee forbids here: ${who} wrote it, and ${r.client} has not read it.`;
+    }
   }
   return out;
 }
+
+/** The writes the partition's leader had committed by the time a served read answered, and the read did not observe. */
+export function missingWrites(o: Outcome, r: Read): Entry[] {
+  const ls = o.leaders.filter((l) => l.part === r.part && l.from <= r.end!);
+  const lead = ls[ls.length - 1];
+  return o.entries.filter((e) => e.part === r.part && e.term === lead.term && e.commit <= r.end! && e.node === lead.node && !r.observed.includes(e.id));
+}
+
+/** Whether a served read observed every write the partition's leader had committed by the time it answered. */
+export const isFresh = (o: Outcome, r: Read): boolean => missingWrites(o, r).length === 0;
 
 /**
  * The anomalies, from the definitions. Every served read observed a set of
@@ -624,11 +638,148 @@ export const NAMES: Record<Kind | "lost", string> = {
   lost: "lost write",
 };
 
-/** The step index current after a change of guarantees, keeping the same moment in time. */
-export function sameMoment(prev: Outcome, prevStep: number, next: Outcome): number {
-  if (prevStep >= prev.steps.length - 1) return next.steps.length - 1;
-  const t = prev.steps[prevStep].t;
-  let k = 0;
-  for (let i = 0; i < next.steps.length; i++) if (next.steps[i].t <= t) k = i;
-  return prevStep === 0 ? 0 : k;
+// ------------------------------------------------------------------ the figure
+//
+// Three figures share this model. Each opens on a preset and lets the reader
+// edit its operations: place a read by a chosen client on any replica's lane
+// at a chosen time, place a write (which goes to the partition's leader),
+// remove either, and in the failover figure move the leader's crash.
+
+export type Action = "r" | "w" | "crash";
+
+export interface FigureSpec {
+  /** The preset the figure opens on, which sets the replicas and their lags. */
+  base: string;
+  /** Presets with the same replicas whose operations the figure can load. */
+  examples: string[];
+  clients: string[];
+  actions: Action[];
+}
+
+export const FIGURES: Record<string, FigureSpec> = {
+  sessions: { base: "ryw", examples: ["ryw", "monotonic"], clients: ["A", "B"], actions: ["r", "w"] },
+  prefix: { base: "prefix", examples: ["prefix"], clients: ["A", "B", "C"], actions: ["r", "w"] },
+  failover: { base: "failover", examples: ["failover"], clients: ["A", "B"], actions: ["r", "w", "crash"] },
+};
+
+/** A figure and the example it opens on, from the tag's preset attribute. */
+export function figureOf(preset: unknown): { figure: string; example: string } {
+  switch (preset) {
+    case "monotonic":
+      return { figure: "sessions", example: "monotonic" };
+    case "prefix":
+      return { figure: "prefix", example: "prefix" };
+    case "failover":
+      return { figure: "failover", example: "failover" };
+    default:
+      return { figure: "sessions", example: "ryw" };
+  }
+}
+
+export const MAX_OPS = 10;
+/** Operations start no later than this before the end of the axis, so most can finish on it. */
+export const END_MARGIN = 10;
+/** The crash comes early enough that failover and the followers' catch-up fit on the axis. */
+export function crashRange(sc: Scenario): [number, number] {
+  const lag = Math.max(...sc.partitions.flatMap((p) => Object.values(p.lag)));
+  return [5, sc.horizon - (sc.crash?.timeout ?? 0) - lag - 5];
+}
+
+export const clampT = (sc: Scenario, t: number): number => Math.min(sc.horizon - END_MARGIN, Math.max(1, Math.round(t)));
+
+const partOfNode = (sc: Scenario, node: string): PartitionSpec | undefined => sc.partitions.find((p) => p.nodes.includes(node));
+
+/**
+ * Adds an operation at a lane and time: a read served by that node, or a write
+ * to the key of that node's partition, with the next value of the key. Returns
+ * the new scenario and the new operation's index, or null if nothing changed.
+ */
+export function addOp(sc: Scenario, client: string, kind: "r" | "w", node: string, t: number): { sc: Scenario; idx: number } | null {
+  const p = partOfNode(sc, node);
+  if (!p || sc.ops.length >= MAX_OPS) return null;
+  const key = p.keys[0];
+  const at = clampT(sc, t);
+  const op: OpSpec =
+    kind === "w"
+      ? { t: at, client, kind, key, value: Math.max(0, ...sc.ops.filter((o) => o.kind === "w" && o.key === key).map((o) => o.value ?? 0)) + 1 }
+      : { t: at, client, kind, key, node };
+  // Operations stay in time order; a new one goes after any at the same time.
+  let idx = sc.ops.findIndex((o) => o.t > at);
+  if (idx < 0) idx = sc.ops.length;
+  const ops = [...sc.ops.slice(0, idx), op, ...sc.ops.slice(idx)];
+  return { sc: { ...sc, ops }, idx };
+}
+
+export function removeOp(sc: Scenario, idx: number): Scenario {
+  if (idx < 0 || idx >= sc.ops.length) return sc;
+  return { ...sc, ops: sc.ops.filter((_, i) => i !== idx) };
+}
+
+export function moveCrash(sc: Scenario, t: number): Scenario {
+  if (!sc.crash) return sc;
+  const [lo, hi] = crashRange(sc);
+  return { ...sc, crash: { ...sc.crash, t: Math.min(hi, Math.max(lo, Math.round(t))) } };
+}
+
+/** Loads an example's operations (and crash) into a figure. */
+export const example = (key: string): Scenario => {
+  const p = PRESETS[key];
+  return { ...p, ops: p.ops.map((o) => ({ ...o })), crash: p.crash ? { ...p.crash } : undefined };
+};
+
+/** Operations and crash as text, for a data attribute: "10 A w x 1;20 B r x F2|40". */
+export function encodeOps(sc: Scenario): string {
+  const ops = sc.ops.map((o) => [o.t, o.client, o.kind, o.key, o.kind === "w" ? o.value : o.node].join(" ")).join(";");
+  return sc.crash ? `${ops}|${sc.crash.t}` : ops;
+}
+
+export function decodeOps(base: Scenario, text: unknown): Scenario {
+  if (typeof text !== "string") return base;
+  const [opsText, crashText] = text.split("|");
+  const nodes = new Set(base.partitions.flatMap((p) => p.nodes));
+  const keys = new Set(base.partitions.flatMap((p) => p.keys));
+  const ops: OpSpec[] = [];
+  for (const part of opsText.split(";")) {
+    const [t, client, kind, key, last] = part.trim().split(" ");
+    if (!keys.has(key) || !client || !Number.isFinite(Number(t))) continue;
+    if (kind === "w" && Number.isFinite(Number(last))) ops.push({ t: Number(t), client, kind, key, value: Number(last) });
+    else if (kind === "r" && nodes.has(last) && partOfNode(base, last)!.keys.includes(key)) ops.push({ t: Number(t), client, kind, key, node: last });
+  }
+  ops.sort((a, b) => a.t - b.t);
+  const sc = { ...base, ops: ops.slice(0, MAX_OPS) };
+  return crashText !== undefined && base.crash ? moveCrash(sc, Number(crashText)) : sc;
+}
+
+export type Verdict = "anomaly" | "failed" | "stale" | "fresh" | "pending";
+
+/** How each read ended: an anomaly, a failure, a stale but allowed value, a current value, or no answer on the axis. */
+export function verdict(o: Outcome, r: Read): { kind: Verdict; text: string } {
+  if (r.end === null) return { kind: "pending", text: `no answer by ${o.scenario.horizon} ms` };
+  if (r.failed) return { kind: "failed", text: "fails" };
+  const as = o.anomalies.filter((a) => a.read === r.idx);
+  if (as.length) return { kind: "anomaly", text: `violates ${as.map((a) => NAMES[a.kind]).join(" and ")}` };
+  return isFresh(o, r) ? { kind: "fresh", text: "current" } : { kind: "stale", text: "stale, allowed" };
+}
+
+/** The explanation of one operation, from the steps it produced. */
+export function explainOp(o: Outcome, idx: number): string {
+  const r = o.reads.find((x) => x.idx === idx);
+  if (r) {
+    const parts = [o.steps[r.startStep].text];
+    if (r.end !== null && r.endStep !== r.startStep) parts.push(o.steps[r.endStep].text);
+    else if (r.end === null) parts.push(`No answer by ${o.scenario.horizon} ms.`);
+    return parts.join(" ");
+  }
+  const e = o.entries.find((x) => x.op === idx);
+  if (e) return o.steps[e.step].text;
+  const op = o.scenario.ops[idx];
+  return op ? `${op.client}'s ${op.kind === "w" ? "write" : "read"} at ${op.t} ms has not run by the end of the axis.` : o.scenario.intro;
+}
+
+/** The operation to explain when a figure opens: the first read with an anomaly, else the last read. */
+export function focusOp(o: Outcome): number | null {
+  const bad = o.reads.find((r) => verdict(o, r).kind === "anomaly");
+  if (bad) return bad.idx;
+  const last = o.reads[o.reads.length - 1];
+  return last ? last.idx : null;
 }

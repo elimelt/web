@@ -1,36 +1,31 @@
-// Markup for the backpropagation stepper. The build renders step 0 for the
-// first flower with the trained weights, so the page shows the finished
-// layout before any script runs; the client redraws the same parts with these
-// functions after every step or edit.
+// Markup for the backpropagation figure: the trained 4-4-3 network with every
+// weight's derivative drawn at once for one input. The build renders the first
+// test flower with the steepest edge selected, so the page shows the finished
+// figure before any script runs; the client redraws the same parts with these
+// functions when an input is dragged or another edge is selected.
 
 import { esc, num } from "../../shared/format";
 import {
   CLASSES,
-  FEATURES,
   FLOWERS,
-  LAST,
-  MU,
   N_HID,
   N_IN,
   N_OUT,
-  SD,
+  RANGE_CM,
   SHORT,
   analytic,
   central,
   compute,
+  edgeIds,
   getParam,
-  gradKnown,
-  isParam,
-  paramIds,
   parse,
   relErr,
-  shownAt,
-  stepFor,
+  steepest,
+  toCm,
   trained,
   type Params,
   type ParamId,
   type Pass,
-  type Shown,
 } from "./model";
 
 export interface Props {
@@ -38,7 +33,6 @@ export interface Props {
   param?: unknown;
 }
 
-export const DEFAULT_PARAM = "W1:0:2";
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
 const sub = (n: number) => String(n).replace(/\d/g, (d) => SUB[Number(d)]);
 const SUP: Record<string, string> = { "−": "⁻", "-": "⁻", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
@@ -73,15 +67,14 @@ export function pShown(p: number): string {
   const gap = Math.min(p, 1 - p);
   if (!(gap > 0)) return num(p, 3);
   const e = Math.floor(Math.log10(gap));
-  // g3 shows the gap to three significant figures
   const d = Math.max(3, 2 - e);
   return num(p, Math.min(d, 12));
 }
 
 /** Three decimals for an activation or input that multiplies a δ in a readout. */
 const f3 = (v: number) => num(v, 3);
-
 const f2 = (v: number) => num(Math.abs(v) < 0.005 ? 0 : v, 2);
+
 /**
  * Three decimals from 0.1 up, three significant figures below (scientific
  * form under 10⁻⁴), so a product of two shown values agrees with the shown
@@ -98,27 +91,39 @@ export function g3(v: number): string {
 export const hName = (j: number) => `h${sub(j + 1)}`;
 export const xName = (i: number) => `x${sub(i + 1)}`;
 
-export function paramName(id: ParamId): string {
+/** "W₁[1,3]: petal L → h₁" */
+export function edgeName(id: ParamId): string {
   const { kind, a, b } = parse(id);
-  if (kind === "x") return `${xName(a)} (${FEATURES[a]})`;
   if (kind === "W1") return `W₁[${a + 1},${b + 1}]: ${SHORT[b]} → ${hName(a)}`;
-  if (kind === "b1") return `b₁[${a + 1}]: bias of ${hName(a)}`;
   if (kind === "W2") return `W₂[${a + 1},${b + 1}]: ${hName(b)} → ${CLASSES[a]}`;
-  return `b₂[${a + 1}]: bias of ${CLASSES[a]}`;
+  throw new Error(`${id} is not a weight`);
 }
 
-const shortName = (id: ParamId): string => paramName(id).split(/[: (]/)[0];
-const toCm = (P: Params, i: number) => P.x[i] * SD[i] + MU[i];
+const isEdge = (v: unknown): v is ParamId => typeof v === "string" && edgeIds().includes(v);
 
 // ---------- the diagram ----------
 
-export const VIEW = { w: 500, h: 362 };
+export const VIEW = { w: 540, h: 368 };
 const R = 25;
-const COL = { in: 104, hid: 250, out: 378 };
-/** Side labels start this far from a unit's centre: past the selection ring (r = R + 5, 6 wide) with a gap. */
-const LAB_GAP = R + 14;
-const rowY = (i: number) => 72 + 79 * i;
-const outY = (k: number) => 111.5 + 79 * k;
+export const COL = { in: 150, hid: 286, out: 410 };
+/** The input sliders' tracks, left of the input units. */
+export const TRACK = { x0: 14, x1: 100 };
+/** Side labels start this far from a unit's centre. */
+const LAB_GAP = R + 12;
+export const rowY = (i: number) => 76 + 79 * i;
+const outY = (k: number) => 115.5 + 79 * k;
+const trackY = (i: number) => rowY(i) + 12;
+
+/** Thumb position on input i's track for a value in cm. */
+export const thumbX = (i: number, cm: number): number => {
+  const [lo, hi] = RANGE_CM[i];
+  return TRACK.x0 + ((cm - lo) / (hi - lo)) * (TRACK.x1 - TRACK.x0);
+};
+/** The value in cm at a point on input i's track. */
+export const cmAt = (i: number, x: number): number => {
+  const [lo, hi] = RANGE_CM[i];
+  return lo + ((x - TRACK.x0) / (TRACK.x1 - TRACK.x0)) * (hi - lo);
+};
 
 function edgeLine(x1: number, y1: number, x2: number, y2: number): [number, number, number, number] {
   const dx = x2 - x1;
@@ -127,44 +132,18 @@ function edgeLine(x1: number, y1: number, x2: number, y2: number): [number, numb
   return [x1 + (dx * R) / d, y1 + (dy * R) / d, x2 - (dx * R) / d, y2 - (dy * R) / d];
 }
 
-interface Edge {
-  id: ParamId;
-  pts: [number, number, number, number];
-  /** forward step that reads it, backward step that writes its gradient */
-  fwd: boolean;
-  known: boolean;
-  g: number;
-}
-
-function edges(pass: Pass, sh: Shown): Edge[] {
-  const out: Edge[] = [];
-  const s = sh.step;
-  for (let j = 0; j < N_HID; j++) {
-    for (let i = 0; i < N_IN; i++) {
-      out.push({
-        id: `W1:${j}:${i}`,
-        pts: edgeLine(COL.in, rowY(i), COL.hid, rowY(j)),
-        fwd: s.kind === "hid" && s.j === j,
-        known: sh.dhid[j],
-        g: pass.gW1[j][i],
-      });
-    }
-  }
-  for (let k = 0; k < N_OUT; k++) {
-    for (let j = 0; j < N_HID; j++) {
-      out.push({
-        id: `W2:${k}:${j}`,
-        pts: edgeLine(COL.hid, rowY(j), COL.out, outY(k)),
-        fwd: s.kind === "out" && s.k === k,
-        known: sh.dout[k],
-        g: pass.gW2[k][j],
-      });
-    }
-  }
-  return out;
-}
-
 const pt = (v: number) => Math.round(v * 10) / 10;
+
+function edgePts(id: ParamId): [number, number, number, number] {
+  const { kind, a, b } = parse(id);
+  return kind === "W1" ? edgeLine(COL.in, rowY(b), COL.hid, rowY(a)) : edgeLine(COL.hid, rowY(b), COL.out, outY(a));
+}
+
+/** Edge class and stroke width: sign of ∂L/∂w, width proportional to |∂L/∂w| over the largest on this input. */
+export function edgeStyle(g: number, gmax: number): { cls: string; w: number } {
+  if (g === 0) return { cls: "bk-gzero", w: 1.2 };
+  return { cls: g > 0 ? "bk-gpos" : "bk-gneg", w: pt(1.4 + (gmax > 0 ? (5.6 * Math.abs(g)) / gmax : 0)) };
+}
 
 /**
  * Advance widths in em, a little above those of common sans-serif faces at
@@ -183,29 +162,24 @@ export function plateEm(text: string): number {
   return Math.round((w + 2 * PLATE_PAD) * 100) / 100;
 }
 
-/** Baseline of a δ label below its unit's centre: clear of the unit's own selection ring above and the next row's below. */
+/** Baseline of a δ label below its unit's centre, clear of the unit's own ring above and the next row's below. */
 export const DELTA_DY = R + 19;
 
-/**
- * δ labels go in one layer drawn after every edge and unit. Each sits on a
- * rounded plate in the page colour, sized in em so it follows the label's
- * font size at every width, so no edge shows between or inside the glyphs.
- */
-function deltaSvg(cx: number, cy: number, delta: string | null, param: string): string {
-  if (delta === null) return "";
-  const text = `δ ${delta}`;
+/** A δ label on a plate in the page colour, so no edge shows through it. */
+function deltaSvg(cx: number, cy: number, value: number, on: boolean): string {
+  const text = `δ ${dLabel(value)}`;
   const w = plateEm(text);
   return (
-    `<g class="bk-dl" data-param="${param}" transform="translate(${cx} ${cy + DELTA_DY})">` +
+    `<g class="bk-dl${on ? " bk-factor" : ""}" transform="translate(${cx} ${cy + DELTA_DY})">` +
     `<rect class="bk-plate" x="${-w / 2}em" y="-0.8em" width="${w}em" height="0.92em" rx="0.25em"></rect>` +
     `<text class="bk-delta" x="0" y="0">${esc(text)}</text></g>`
   );
 }
 
-function nodeSvg(cx: number, cy: number, name: string, value: string, cls: string, param: string): string {
+function nodeSvg(cx: number, cy: number, name: string, value: string, cls: string): string {
   return (
-    `<g class="bk-node${cls}" data-param="${param}">` +
-    (cls.includes("bk-sel") ? `<circle class="bk-ring" cx="${cx}" cy="${cy}" r="${R + 5}"></circle>` : "") +
+    `<g class="bk-node${cls}">` +
+    (cls.includes("bk-factor") ? `<circle class="bk-ring" cx="${cx}" cy="${cy}" r="${R + 5}"></circle>` : "") +
     `<circle class="bk-disc" cx="${cx}" cy="${cy}" r="${R}"></circle>` +
     `<text class="bk-nname" x="${cx}" y="${cy - 8}">${esc(name)}</text>` +
     `<text class="bk-nval" x="${cx}" y="${cy + 11}">${esc(value)}</text>` +
@@ -213,206 +187,139 @@ function nodeSvg(cx: number, cy: number, name: string, value: string, cls: strin
   );
 }
 
-export function diagram(P: Params, pass: Pass, sh: Shown, sel: ParamId): string {
-  const es = edges(pass, sh);
-  const gmax = Math.max(0, ...es.map((e) => Math.abs(e.g)));
-  const parts: string[] = [];
-  parts.push(
-    `<text class="bk-head" x="${COL.in}" y="22">input x</text>`,
+/** Input i's slider: its name and value in cm, a track over the iris range, and a thumb. */
+function sliderSvg(P: Params, i: number, live: boolean): string {
+  const cm = toCm(P, i);
+  const [lo, hi] = RANGE_CM[i];
+  const x = pt(thumbX(i, cm));
+  const y = trackY(i);
+  const focus = live ? ` tabindex="0"` : ` aria-disabled="true"`;
+  return (
+    `<g class="bk-in" data-input="${i}" role="slider"${focus} aria-label="${esc(SHORT[i])}, cm" aria-valuemin="${lo}" aria-valuemax="${hi}" aria-valuenow="${cm.toFixed(1)}" aria-valuetext="${num(cm, 1)} cm">` +
+    `<text class="bk-lab bk-lab-track" x="${TRACK.x0}" y="${y - 12}">${esc(SHORT[i])} <tspan class="bk-cm">${num(cm, 1)} cm</tspan></text>` +
+    `<rect class="bk-track-hit" x="${TRACK.x0 - 8}" y="${y - 12}" width="${TRACK.x1 - TRACK.x0 + 16}" height="24"></rect>` +
+    `<line class="bk-track" x1="${TRACK.x0}" y1="${y}" x2="${TRACK.x1}" y2="${y}"></line>` +
+    `<circle class="bk-thumb" cx="${x}" cy="${y}" r="7"></circle>` +
+    `</g>`
+  );
+}
+
+/**
+ * The whole network for one input. `sel` is the selected weight: its edge is
+ * haloed, and the two numbers its derivative multiplies (the value cached at
+ * its tail and the δ at its head) are ringed. `live` adds the keyboard stops
+ * the script drives; the build leaves them out.
+ */
+export function diagram(P: Params, pass: Pass, sel: ParamId, live = false): string {
+  const ids = edgeIds();
+  const gmax = Math.max(0, ...ids.map((id) => Math.abs(analytic(pass, id))));
+  const s = parse(sel);
+  const parts: string[] = [
+    `<text class="bk-head" x="${(TRACK.x0 + COL.in) / 2 + 4}" y="22">input x</text>`,
     `<text class="bk-head" x="${COL.hid}" y="22">hidden, ReLU</text>`,
     `<text class="bk-head" x="${COL.out}" y="22">softmax</text>`,
-  );
-  const selEdge = es.find((e) => e.id === sel);
-  if (selEdge) {
-    const [a, b, c, d] = selEdge.pts.map(pt);
+  ];
+  {
+    const [a, b, c, d] = edgePts(sel).map(pt);
     parts.push(`<line class="bk-halo" x1="${a}" y1="${b}" x2="${c}" y2="${d}"></line>`);
   }
-  for (const e of es) {
-    const [a, b, c, d] = e.pts.map(pt);
-    let cls = "bk-idle";
-    let w = 1.2;
-    if (e.known) {
-      if (e.g === 0) cls = "bk-gzero";
-      else {
-        cls = e.g > 0 ? "bk-gpos" : "bk-gneg";
-        w = 1.4 + (gmax > 0 ? (5.6 * Math.abs(e.g)) / gmax : 0);
-      }
-    }
-    if (e.fwd) cls += " bk-fwd";
-    parts.push(`<line class="bk-e ${cls}" x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke-width="${pt(e.fwd && !e.known ? 2.6 : w)}"></line>`);
+  for (const id of ids) {
+    const [a, b, c, d] = edgePts(id).map(pt);
+    const { cls, w } = edgeStyle(analytic(pass, id), gmax);
+    parts.push(`<line class="bk-e ${cls}" data-edge="${id}" x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke-width="${w}"></line>`);
   }
   // wide transparent strokes, drawn last among the lines, so an edge is easy to tap
-  for (const e of es) {
-    const [a, b, c, d] = e.pts.map(pt);
-    parts.push(`<line class="bk-hit" data-param="${e.id}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"><title>${esc(paramName(e.id))}</title></line>`);
+  for (const id of ids) {
+    const [a, b, c, d] = edgePts(id).map(pt);
+    const g = analytic(pass, id);
+    const focus = live ? ` tabindex="${id === sel ? 0 : -1}"` : "";
+    parts.push(
+      `<line class="bk-hit" data-param="${id}" role="button"${focus} aria-pressed="${id === sel}" aria-label="${esc(`${edgeName(id)}, ∂L/∂w ${g3(g)}`)}" x1="${a}" y1="${b}" x2="${c}" y2="${d}"><title>${esc(edgeName(id))}</title></line>`,
+    );
   }
-  const s = sh.step;
   const deltas: string[] = [];
-  const selKind = parse(sel).kind;
-  const selA = parse(sel).a;
   for (let i = 0; i < N_IN; i++) {
-    const cls = (s.kind === "dx" ? " bk-active" : "") + (selKind === "x" && selA === i ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.in, rowY(i), xName(i), f2(P.x[i]), cls, `x:${i}`));
-    deltas.push(deltaSvg(COL.in, rowY(i), sh.dx ? dLabel(pass.gx[i]) : null, `x:${i}`));
-    parts.push(`<text class="bk-lab bk-lab-in" x="${COL.in - LAB_GAP}" y="${rowY(i) + 5}">${esc(SHORT[i])}</text>`);
+    parts.push(sliderSvg(P, i, live));
+    const tail = s.kind === "W1" && s.b === i;
+    parts.push(nodeSvg(COL.in, rowY(i), xName(i), f2(P.x[i]), tail ? " bk-factor" : ""));
   }
   for (let j = 0; j < N_HID; j++) {
-    const known = sh.hid[j];
-    const off = known && pass.z1[j] <= 0;
-    const active = (s.kind === "hid" || s.kind === "dhid") && s.j === j;
-    const cls = (off ? " bk-off" : "") + (active ? " bk-active" : "") + (selKind === "b1" && selA === j ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.hid, rowY(j), hName(j), known ? f2(pass.a1[j]) : "", cls, `b1:${j}`));
-    deltas.push(deltaSvg(COL.hid, rowY(j), sh.dhid[j] ? dLabel(pass.d1[j]) : null, `b1:${j}`));
+    const off = pass.z1[j] <= 0;
+    const tail = s.kind === "W2" && s.b === j;
+    parts.push(nodeSvg(COL.hid, rowY(j), hName(j), f2(pass.a1[j]), (off ? " bk-off" : "") + (tail ? " bk-factor" : "")));
+    deltas.push(deltaSvg(COL.hid, rowY(j), pass.d1[j], s.kind === "W1" && s.a === j));
   }
   for (let k = 0; k < N_OUT; k++) {
-    const active = (s.kind === "out" || s.kind === "dout") && s.k === k;
-    const cls = (active ? " bk-active" : "") + (selKind === "b2" && selA === k ? " bk-sel" : "");
-    parts.push(nodeSvg(COL.out, outY(k), "logit", sh.out[k] ? f2(pass.z2[k]) : "", cls, `b2:${k}`));
-    deltas.push(deltaSvg(COL.out, outY(k), sh.dout[k] ? dLabel(pass.d2[k]) : null, `b2:${k}`));
+    parts.push(nodeSvg(COL.out, outY(k), "logit", f2(pass.z2[k]), ""));
+    deltas.push(deltaSvg(COL.out, outY(k), pass.d2[k], s.kind === "W2" && s.a === k));
     const target = k === P.y ? " bk-target" : "";
     parts.push(`<text class="bk-lab bk-lab-out${target}" x="${COL.out + LAB_GAP}" y="${outY(k) - 3}">${esc(CLASSES[k])}</text>`);
-    if (sh.loss) parts.push(`<text class="bk-lab bk-lab-p" x="${COL.out + LAB_GAP}" y="${outY(k) + 15}">ŷ ${f2(pass.p[k])}</text>`);
+    parts.push(`<text class="bk-lab bk-lab-p" x="${COL.out + LAB_GAP}" y="${outY(k) + 15}">ŷ ${f2(pass.p[k])}</text>`);
   }
   return parts.join("") + deltas.join("");
 }
 
-// ---------- the step text ----------
+// ---------- the text ----------
 
-const dot = (row: number[], v: number[]) => row.reduce((s, w, i) => s + w * v[i], 0);
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
-export function headline(P: Params, pass: Pass, sh: Shown): string {
-  const s = sh.step;
-  const sp = CLASSES[P.y];
-  switch (s.kind) {
-    case "start":
-      return `The input is a ${sp} flower, its four measurements standardized with the training split's mean and standard deviation. The forward pass computes each unit from the values on its incoming edges and caches them for the backward pass.`;
-    case "hid": {
-      const z = pass.z1[s.j];
-      const h = hName(s.j);
-      return z > 0
-        ? `${h}: z = W₁[${s.j + 1},:]·x + b₁[${s.j + 1}] = ${f2(z)} > 0, so ReLU passes it through and a = ${f2(z)}.`
-        : `${h}: z = W₁[${s.j + 1},:]·x + b₁[${s.j + 1}] = ${f2(z)} ≤ 0, so ReLU outputs a = 0 and ${h} is inactive for this input.`;
-    }
-    case "out":
-      return `Logit for ${CLASSES[s.k]}: z = W₂[${s.k + 1},:]·a + b₂[${s.k + 1}] = ${f2(pass.z2[s.k])}, a weighted sum of the cached hidden activations.`;
-    case "loss":
-      return `Softmax turns the logits into ŷ = (${pass.p.map(f2).join(", ")}). The target is ${sp}, so L = −log ŷ = −log ${pShown(pass.p[P.y])} = ${g3(pass.L)}. The forward pass is complete.`;
-    case "dout": {
-      const y = s.k === P.y ? 1 : 0;
-      return `δ(${CLASSES[s.k]}) = ŷ − y = ${y ? pShown(pass.p[s.k]) : g3(pass.p[s.k])} − ${y} = ${g3(pass.d2[s.k])}. Each weight into this unit gets ∂L/∂W₂[${s.k + 1},j] = δ · aⱼ, the upstream gradient times the activation cached on the forward pass.`;
-    }
-    case "dhid": {
-      const h = hName(s.j);
-      const z = pass.z1[s.j];
-      return z > 0
-        ? `δ(${h}) = Σₖ W₂[k,${s.j + 1}] δₖ × ReLU′(z) = ${g3(pass.da1[s.j])} × 1 = ${g3(pass.d1[s.j])}. Each weight into ${h} gets δ · xᵢ.`
-        : `${h} was inactive (z = ${f2(z)}), so ReLU′(z) = 0 and δ(${h}) = 0, although Σₖ W₂[k,${s.j + 1}] δₖ = ${g3(pass.da1[s.j])}. No gradient reaches the weights into ${h}.`;
-    }
-    case "dx":
-      return `∂L/∂x = W₁ᵀδ₁ = (${pass.gx.map(g3).join(", ")}). A training step does not use it; a layer below x would receive it as its upstream gradient. One backward pass has produced all 35 parameter derivatives.`;
-  }
+/** One sentence on the loss, and one on the inactive units, whose weights in and out get no gradient. */
+export function summary(P: Params, pass: Pass): string {
+  const off = pass.z1.map((z, j) => (z <= 0 ? j : -1)).filter((j) => j >= 0);
+  const first = `Target ${CLASSES[P.y]}, ŷ = ${pShown(pass.p[P.y])}, loss −log ŷ = ${g3(pass.L)}.`;
+  if (off.length === 0) return `${first} Every hidden unit is active.`;
+  const names = list(off.map(hName));
+  const zs = list(off.map((j) => f2(pass.z1[j])));
+  return off.length === 1
+    ? `${first} ${names} is inactive (z = ${zs}): δ = 0 for the weights into it and a = 0 for those out of it, so none of them gets a gradient.`
+    : `${first} ${names} are inactive (z = ${zs}): δ = 0 for the weights into them and a = 0 for those out of them, so none of them gets a gradient.`;
 }
 
-let trainedText: string[][] | null = null;
+const span = (cls: string, text: string) => `<span class="${cls}">${esc(text)}</span>`;
 
-/**
- * Every step's text, stacked invisibly in one grid cell, so the box keeps the
- * height of the longest. For each step it holds the longest of that step's
- * text for the current values and for every flower with the trained weights,
- * so the box also keeps its height when the flower changes.
- */
-export function sizer(P: Params, pass: Pass): string {
-  trainedText ??= FLOWERS.map((_, f) => {
-    const Q = trained(f);
-    const qp = compute(Q);
-    return Array.from({ length: LAST + 1 }, (_, k) => headline(Q, qp, shownAt(k)));
-  });
-  const all = trainedText;
-  return Array.from({ length: LAST + 1 }, (_, k) => {
-    let text = headline(P, pass, shownAt(k));
-    for (const t of all) if (t[k].length > text.length) text = t[k];
-    return `<p>${esc(text)}</p>`;
-  }).join("");
-}
-
-export const progress = (sh: Shown): string =>
-  sh.k === 0 ? `Step 0 of ${LAST}` : `Step ${sh.k} of ${LAST}, ${sh.k <= 8 ? "forward" : "backward"}`;
-
-// ---------- the check panel ----------
-
-function formula(P: Params, pass: Pass, id: ParamId): string {
+/** The selected weight's derivative as the product of its two factors, how the head's δ arose, and a central difference. */
+function checkLines(P: Params, pass: Pass, id: ParamId): string[] {
   const { kind, a, b } = parse(id);
   const g = analytic(pass, id);
-  if (kind === "W1") return `δ(${hName(a)}) · ${xName(b)} = ${g3(pass.d1[a])} × ${f3(P.x[b])} = ${g3(g)}`;
-  if (kind === "b1") return `δ(${hName(a)}) = ${g3(g)}`;
-  if (kind === "W2") return `δ(${CLASSES[a]}) · a(${hName(b)}) = ${g3(pass.d2[a])} × ${f3(pass.a1[b])} = ${g3(g)}`;
-  if (kind === "b2") return `δ(${CLASSES[a]}) = ${g3(g)}`;
-  return `Σⱼ W₁[j,${a + 1}] δ(hⱼ) = ${g3(g)}`;
-}
-
-function checkLines(P: Params, pass: Pass, id: ParamId, known: boolean, n: number): string {
-  const name = esc(shortName(id));
-  const cm = parse(id).kind === "x" ? ` (${num(toCm(P, parse(id).a), 2)} cm)` : "";
-  return [
-    `<p><strong>${name}</strong> = ${num(getParam(P, id), 3)}${cm}</p>`,
-    known
-      ? `<p>Backpropagation: ∂L/∂${name} = ${esc(formula(P, pass, id))}</p>`
-      : `<p>Backpropagation reaches ∂L/∂${name} at step ${stepFor(id)}.</p>`,
-    `<p>Central difference (two more forward passes, h = 10⁻⁵): ${g3(n)}${known ? `, relative error ${sci(relErr(analytic(pass, id), n))}` : ""}</p>`,
-  ].join("");
-}
-
-/**
- * The selected parameter, its backpropagated derivative once the stepper has
- * reached it, and a central difference. The other variant sits invisibly in
- * the same grid cell, so the panel does not change height as the stepper
- * reaches the parameter.
- */
-export function check(P: Params, pass: Pass, sh: Shown, id: ParamId): string {
   const n = central(P, id);
-  const known = gradKnown(sh, id);
-  return (
-    `<div class="bk-cshow">${checkLines(P, pass, id, known, n)}</div>` +
-    `<div class="bk-cghost" aria-hidden="true">${checkLines(P, pass, id, !known, n)}</div>` +
-    `<div class="bk-cghost" aria-hidden="true">${CHECK_LONGEST}</div>`
-  );
+  const lines = [`<strong>${esc(edgeName(id))}</strong>, w = ${num(getParam(P, id), 3)}`];
+  if (kind === "W1") {
+    lines.push(
+      `∂L/∂w = δ(${hName(a)}) × ${xName(b)} = ${span("bk-k-head", g3(pass.d1[a]))} × ${span("bk-k-tail", f3(P.x[b]))} = ${g3(g)}`,
+      pass.z1[a] > 0
+        ? `δ(${hName(a)}) = (W₂ᵀδ₂)${sub(a + 1)} × ReLU′(z) = ${g3(pass.da1[a])} × 1, since z = ${f2(pass.z1[a])} &gt; 0`
+        : `δ(${hName(a)}) = (W₂ᵀδ₂)${sub(a + 1)} × ReLU′(z) = ${g3(pass.da1[a])} × 0 = 0, since z = ${f2(pass.z1[a])} ≤ 0`,
+    );
+  } else {
+    const y = a === P.y ? 1 : 0;
+    lines.push(
+      `∂L/∂w = δ(${CLASSES[a]}) × a(${hName(b)}) = ${span("bk-k-head", g3(pass.d2[a]))} × ${span("bk-k-tail", f3(pass.a1[b]))} = ${g3(g)}`,
+      `δ(${CLASSES[a]}) = ŷ − y = ${y ? pShown(pass.p[a]) : g3(pass.p[a])} − ${y} = ${g3(pass.d2[a])}`,
+    );
+  }
+  lines.push(`Central difference (two more forward passes, h = 10⁻⁵): ${g3(n)}, relative error ${sci(relErr(g, n))}`);
+  return lines;
 }
 
 /**
- * The longest each line of the panel can get: the longest names, every number
- * in its widest format (scientific, or three decimals of a value near the
- * slider's ends). Stacked invisibly with the real lines, it keeps the panel at
- * one height for every parameter, flower and edit, also when a line wraps at
+ * The widest each line can get, stacked invisibly with the real lines so the
+ * panel keeps one height for every edge and input, also when a line wraps at
  * phone width.
  */
 const WIDE = "−8.88 × 10⁻⁵";
 const CHECK_LONGEST = [
-  `<p><strong>W₂[3,4]</strong> = −2.888 (10.88 cm)</p>`,
-  `<p>Backpropagation: ∂L/∂W₂[3,4] = δ(${CLASSES[1]}) · a(h₄) = ${WIDE} × 38.888 = ${WIDE}</p>`,
-  `<p>Central difference (two more forward passes, h = 10⁻⁵): ${WIDE}, relative error 8.8 × 10⁻¹⁰</p>`,
-].join("");
+  `<strong>W₂[3,4]: h₄ → versicolor</strong>, w = −2.888`,
+  `∂L/∂w = δ(versicolor) × a(h₄) = ${WIDE} × 18.888 = ${WIDE}`,
+  `δ(h₄) = (W₂ᵀδ₂)₄ × ReLU′(z) = ${WIDE} × 0 = 0, since z = −18.88 ≤ 0`,
+  `Central difference (two more forward passes, h = 10⁻⁵): ${WIDE}, relative error 8.8 × 10⁻¹⁰`,
+];
 
-// ---------- controls ----------
-
-/** Every parameter and standardized input moves within ±3, which holds all the trained values. */
-export const RANGE = { min: -3, max: 3 };
-
-function options(sel: ParamId): string {
-  const groups: [string, (id: string) => boolean][] = [
-    ["Inputs (standardized)", (id) => id.startsWith("x:")],
-    ["Layer 1", (id) => id.startsWith("W1:") || id.startsWith("b1:")],
-    ["Layer 2", (id) => id.startsWith("W2:") || id.startsWith("b2:")],
-  ];
-  return groups
-    .map(
-      ([label, f]) =>
-        `<optgroup label="${label}">${paramIds()
-          .filter(f)
-          .map((id) => `<option value="${id}"${id === sel ? " selected" : ""}>${esc(paramName(id))}</option>`)
-          .join("")}</optgroup>`,
-    )
-    .join("");
+export function check(P: Params, pass: Pass, id: ParamId): string {
+  const p = (xs: string[]) => xs.map((l) => `<p>${l}</p>`).join("");
+  return `<div class="bk-cshow">${p(checkLines(P, pass, id))}</div><div class="bk-cghost" aria-hidden="true">${p(CHECK_LONGEST)}</div>`;
 }
+
+// ---------- the figure ----------
 
 export const flowerLabel = (f: number): string => {
   const fl = FLOWERS[f];
@@ -423,42 +330,36 @@ export const startFlower = (v: unknown): number => {
   const n = Number(v);
   return Number.isInteger(n) && n >= 0 && n < FLOWERS.length ? n : 0;
 };
-export const startParam = (v: unknown): ParamId => (typeof v === "string" && isParam(v) ? v : DEFAULT_PARAM);
+/** A weight named by the note, or else the edge with the largest |∂L/∂w| for the starting flower. */
+export const startEdge = (v: unknown, pass: Pass): ParamId => (isEdge(v) ? v : steepest(pass));
+
+const LEGEND = [
+  `<div class="bk-legend" aria-hidden="true">`,
+  `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gpos" x1="1" y1="5" x2="25" y2="5" stroke-width="4"></line></svg>∂L/∂w &gt; 0</span>`,
+  `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gneg" x1="1" y1="5" x2="25" y2="5" stroke-width="4"></line></svg>∂L/∂w &lt; 0</span>`,
+  `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gzero" x1="1" y1="5" x2="25" y2="5" stroke-width="1.2"></line></svg>∂L/∂w = 0</span>`,
+  `<span><svg viewBox="0 0 16 16"><circle class="bk-swatch-off" cx="8" cy="8" r="6.5"></circle></svg>inactive ReLU</span>`,
+  `<span><svg viewBox="0 0 26 10"><line class="bk-halo" x1="4" y1="5" x2="22" y2="5"></line></svg>selected weight</span>`,
+  `<span><svg viewBox="0 0 16 16"><circle class="bk-ring" cx="8" cy="8" r="5"></circle></svg>its two factors</span>`,
+  `</div>`,
+].join("");
 
 export function render(props: Props): string {
   const f = startFlower(props.flower);
-  const sel = startParam(props.param);
   const P = trained(f);
   const pass = compute(P);
-  const sh = shownAt(0);
-  const v = getParam(P, sel);
-  const { min, max } = RANGE;
+  const sel = startEdge(props.param, pass);
   return [
     `<figure class="bk" data-flower="${f}" data-param="${sel}">`,
     `<div class="bk-bar">`,
-    `<label class="bk-pick"><span>Flower</span><select name="flower" disabled>${FLOWERS.map((_, i) => `<option value="${i}"${i === f ? " selected" : ""}>${esc(flowerLabel(i))}</option>`).join("")}</select></label>`,
-    `<div class="bk-steps" role="group" aria-label="Step through the forward and backward pass">`,
-    `<button type="button" name="reset" disabled>Reset</button><button type="button" name="back" disabled>Back</button><button type="button" name="step" class="bk-primary" disabled>Step</button><button type="button" name="end" disabled>To end</button>`,
+    `<label class="bk-pick"><span>Test flower</span><select name="flower" disabled>${FLOWERS.map((_, i) => `<option value="${i}"${i === f ? " selected" : ""}>${esc(flowerLabel(i))}</option>`).join("")}</select></label>`,
+    `<button type="button" name="restore" disabled>Restore its measurements</button>`,
     `</div>`,
-    `<span class="bk-progress" data-part="progress">${esc(progress(sh))}</span>`,
-    `</div>`,
-    `<div class="bk-headline"><p data-part="headline" aria-live="polite">${esc(headline(P, pass, sh))}</p><div class="bk-sizer" data-part="sizer" aria-hidden="true">${sizer(P, pass)}</div></div>`,
-    `<svg class="bk-svg" viewBox="0 0 ${VIEW.w} ${VIEW.h}" role="img" aria-label="A network with ${N_IN} inputs, ${N_HID} ReLU hidden units and ${N_OUT} softmax outputs. Each unit shows its name and value; δ below a unit is ∂L/∂z for that unit, or ∂L/∂x for an input." data-part="svg">${diagram(P, pass, sh, sel)}</svg>`,
-    `<div class="bk-legend" aria-hidden="true">`,
-    `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-idle bk-fwd" x1="1" y1="5" x2="25" y2="5" stroke-width="2.6"></line></svg>read by this step</span>`,
-    `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gpos" x1="1" y1="5" x2="25" y2="5" stroke-width="4"></line></svg>∂L/∂w &gt; 0</span>`,
-    `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gneg" x1="1" y1="5" x2="25" y2="5" stroke-width="4"></line></svg>∂L/∂w &lt; 0</span>`,
-    `<span><svg viewBox="0 0 26 10"><line class="bk-e bk-gzero" x1="1" y1="5" x2="25" y2="5" stroke-width="1.2"></line></svg>∂L/∂w = 0</span>`,
-    `<span><svg viewBox="0 0 16 16"><circle class="bk-swatch-off" cx="8" cy="8" r="6.5"></circle></svg>inactive ReLU</span>`,
-    `<span><svg viewBox="0 0 26 10"><line class="bk-halo" x1="4" y1="5" x2="22" y2="5"></line></svg>selected</span>`,
-    `</div>`,
-    `<div class="bk-edit">`,
-    `<label class="bk-pick bk-param"><span>Parameter</span><select name="param" disabled>${options(sel)}</select></label>`,
-    `<label class="bk-slider"><span>Value <output name="pval">${num(v, 2)}</output></span><input type="range" name="pval" min="${min}" max="${max}" step="0.01" value="${v.toFixed(2)}" aria-valuetext="${num(v, 2)}" disabled></label>`,
-    `<button type="button" name="restore" disabled>Restore trained values</button>`,
-    `</div>`,
-    `<div class="bk-check" data-part="check" aria-live="polite">${check(P, pass, sh, sel)}</div>`,
-    `<figcaption>Computed in your browser in float64. The weights are those of a 4-4-3 ReLU network trained with the note's NumPy code on 112 iris flowers (seed 0, 38 of 38 test flowers correct); the six flowers are from its test split, and the target species is in bold. Edge width grows with |∂L/∂w|, scaled to the largest on the current input. Tap an edge or a unit, or use the list, to select a weight, bias or input; the slider changes it and every value is recomputed.</figcaption>`,
+    `<p class="bk-summary" data-part="summary">${esc(summary(P, pass))}</p>`,
+    `<svg class="bk-svg" viewBox="0 0 ${VIEW.w} ${VIEW.h}" role="group" aria-label="A network with ${N_IN} inputs, ${N_HID} ReLU hidden units and ${N_OUT} softmax outputs. Each edge is a weight, drawn by the sign and size of ∂L/∂w; δ under a unit is ∂L/∂z for that unit." data-part="svg">${diagram(P, pass, sel)}</svg>`,
+    LEGEND,
+    `<div class="bk-check" data-part="check" aria-live="polite">${check(P, pass, sel)}</div>`,
+    `<figcaption>Computed in your browser in float64 with the weights of a 4-4-3 ReLU network trained with the note's NumPy code on 112 iris flowers (seed 0, 38 of 38 test flowers correct); the six flowers are from its test split, and the target species is in bold. Edge width grows with |∂L/∂w|, scaled to the largest on the current input. Select an edge to see the two numbers its derivative multiplies; drag an input's measurement within the range of the iris data and every derivative is recomputed.</figcaption>`,
     `</figure>`,
   ].join("");
 }
