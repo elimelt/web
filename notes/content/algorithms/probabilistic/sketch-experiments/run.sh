@@ -20,3 +20,6 @@ python3 "$SRC/analyze_cu.py"
 # The Count-Min figure's data: views per page for English Wikipedia (desktop),
 # hour ending 13:00 UTC, as (views, number of pages with that many views).
 zcat pageviews-20260304-130000.gz | awk '$1=="en"{c[$3]++} END{for(k in c) print k, c[k]}' | sort -k1,1nr > en13_counts.txt
+# The HllSets figure's key list: the 20,000 most viewed English Wikipedia
+# (desktop) pages of the same hour, with the high 32 bits of their key hashes.
+python3 "$SRC/hll_sets_keys.py" pageviews-20260304-130000.gz > hll_sets_keys.json
