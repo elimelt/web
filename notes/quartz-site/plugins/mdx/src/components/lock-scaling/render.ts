@@ -1,16 +1,16 @@
-// Markup for the lock throughput charts. Every point comes from the recorded
-// benchmark summary; the build draws the whole chart, and the client only
-// moves the highlighted thread count and rewrites the readout.
+// Markup for the lock throughput charts, static figures. Every point comes
+// from the recorded benchmark summary, and the build draws the whole chart
+// with a legend; no script loads.
 
 import { esc } from "../../shared/format";
-import { CORES, LABELS, PRESETS, presetKey, point, value, type Lock, type Preset } from "./model";
+import { CORES, LABELS, PRESETS, presetKey, point, value, type Preset } from "./model";
 
 export interface Props {
   preset?: unknown;
 }
 
 export const W = 640;
-export const H = 260;
+export const H = 280;
 // Room for "100M" and the rotated axis title side by side, and for the tick
 // labels above the axis title, at the phone font size (20 units).
 export const M = { left: 82, right: 16, top: 12, bottom: 44 };
@@ -35,10 +35,14 @@ export interface Scales {
 }
 
 export function scales(p: Preset): Scales {
-  const tmin = p.threads[0];
-  const tmax = p.threads[p.threads.length - 1];
-  const span = Math.max(1, tmax - tmin);
-  const x = (t: number) => M.left + 10 + ((t - tmin) / span) * (W - M.left - M.right - 20);
+  // Thread counts are evenly spaced, so the counts up to the cores get half
+  // the width rather than a fifth of it.
+  const span = Math.max(1, p.threads.length - 1);
+  const x = (t: number) => {
+    const i = p.threads.indexOf(t);
+    if (i < 0) throw new Error(`no thread count ${t} in this chart`);
+    return M.left + 10 + (i / span) * (W - M.left - M.right - 20);
+  };
   const plotH = H - M.top - M.bottom;
   if (p.metric === "share") {
     // From a tenth or more below the lowest share up to 1 (perfectly fair).
@@ -57,7 +61,7 @@ export function scales(p: Preset): Scales {
   return { x, y, yTicks };
 }
 
-export function chart(key: string, selected: number): string {
+export function chart(key: string): string {
   const p = PRESETS[key];
   const { x, y, yTicks } = scales(p);
   const out: string[] = [
@@ -82,8 +86,6 @@ export function chart(key: string, selected: number): string {
   const yLabel = p.metric === "share" ? "slowest thread's share" : "acquisitions per second";
   const ym = (M.top + H - M.bottom) / 2;
   out.push(`<text class="ls-axis" x="${Y_TITLE_X}" y="${ym}" text-anchor="middle" transform="rotate(-90 ${Y_TITLE_X} ${ym})">${yLabel}</text>`);
-  const sx = x(selected).toFixed(1);
-  out.push(`<line class="ls-cursor" data-part="cursor" x1="${sx}" x2="${sx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
   for (const lock of p.locks) {
     const pts = p.threads.map((t) => `${x(t).toFixed(1)},${y(value(point(lock, t), p.metric)).toFixed(1)}`).join(" ");
     out.push(`<g class="ls-series ls-${lock}">`);
@@ -103,32 +105,28 @@ export function chart(key: string, selected: number): string {
   return out.join("");
 }
 
-/** The values at one thread count, one row per lock, best first. */
-export function readout(key: string, threads: number): string {
-  const p = PRESETS[key];
-  const rows = [...p.locks]
-    .sort((a, b) => value(point(b, threads), p.metric) - value(point(a, threads), p.metric))
-    .map((lock) => {
-      const q = point(lock, threads);
-      const v = p.metric === "share" ? q.share.toFixed(2) : `${short(q.median)}/s`;
-      return `<li><span class="ls-swatch ls-${lock}"></span><span class="ls-name">${esc(LABELS[lock])}</span><b>${v}</b></li>`;
-    })
+/** One legend entry per lock, in the order the preset lists them. */
+export function legend(key: string): string {
+  const rows = PRESETS[key].locks
+    .map((lock) => `<li><span class="ls-swatch ls-${lock}"></span><span class="ls-name">${esc(LABELS[lock])}</span></li>`)
     .join("");
-  return `<div class="ls-at">At <b>${threads}</b> thread${threads === 1 ? "" : "s"}</div><ul class="ls-rows">${rows}</ul>`;
+  return `<ul class="ls-legend">${rows}</ul>`;
 }
 
-export const startThreads = (key: string): number => {
-  const t = PRESETS[key].threads;
-  return t[t.length - 1];
-};
+/** The chart's text equivalent: each lock's median at every thread count. */
+function summary(key: string): string {
+  const p = PRESETS[key];
+  return p.locks
+    .map((lock) => `${LABELS[lock]}: ${p.threads.map((t) => `${t} → ${p.metric === "share" ? point(lock, t).share.toFixed(2) : short(point(lock, t).median)}`).join(", ")}`)
+    .join(". ");
+}
 
 export function render(props: Props = {}): string {
   const key = presetKey(props.preset);
   const p = PRESETS[key];
-  const t = startThreads(key);
   return `<figure class="ls" data-preset="${key}">
-<div class="ls-plot" data-part="plot" tabindex="0" aria-label="Chart. Use the left and right arrow keys, or point at the chart, to read a thread count.">${chart(key, t)}</div>
-<div class="ls-readout" data-part="readout" aria-live="polite">${readout(key, t)}</div>
+<div class="ls-plot" role="group" aria-label="${esc(summary(key))}">${chart(key)}</div>
+${legend(key)}
 <figcaption>${esc(p.caption)}</figcaption>
 </figure>`;
 }

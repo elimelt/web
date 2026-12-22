@@ -80,16 +80,22 @@ test("quantile and the uniform helpers agree with closed forms", () => {
   close(model.uniformOrderStat(0, 1, 1000), 500, 1e-9, "median of one draw");
 });
 
-test("the build renders the whole figure with disabled controls", () => {
+test("the build renders the whole static figure: every pod, sorted by total, with the quantile table", () => {
   for (const preset of ["start", "exit"]) {
     const html = view.render({ preset });
+    const P = model.PRESETS[preset];
     const bars = (html.match(/<rect class="pst-/g) ?? []).length;
-    assert.equal(bars, PODS.length * model.PRESETS[preset].phases.length);
-    const buttons = html.match(/<button[^>]*>/g) ?? [];
-    assert.equal(buttons.length, fx.runs.length + 1 + 2, "a button per run, all runs, and two orders");
-    for (const b of buttons) assert.match(b, /disabled/);
+    assert.equal(bars, PODS.length * P.phases.length);
+    assert.doesNotMatch(html, /<(button|input|select)\b/, "no controls");
     assert.doesNotMatch(html, /\sid="/, "no page-global ids");
     assert.match(html, /<table class="pst-table">/);
+    assert.equal((html.match(/<tbody>.*<\/tbody>/s)[0].match(/<tr/g) ?? []).length, P.phases.length + 1, "a row per phase and the total");
+    // rows appear in order of total time: the last phase's right edge never moves left going down
+    const last = P.phases[P.phases.length - 1].key;
+    const ends = [...html.matchAll(new RegExp(`<rect class="pst-${last}" x="([\\d.]+)" y="[\\d.]+" width="([\\d.]+)"`, "g"))].map((m) => +m[1] + +m[2]);
+    assert.equal(ends.length, PODS.length);
+    for (let k = 1; k < ends.length; k++) assert.ok(ends[k] >= ends[k - 1] - 0.02, `row ${k}`);
+    assert.match(html, new RegExp(`${PODS.length} pods, sorted by total`));
   }
   assert.match(view.render({ preset: "exit" }), /<polyline class="pst-uniform"/);
   assert.doesNotMatch(view.render({ preset: "start" }), /pst-uniform/);

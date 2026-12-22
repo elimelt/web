@@ -87,13 +87,32 @@ export function plateau(k: Kernel, t: number, lv: Level, bus = false): number {
   return median(vals);
 }
 
+/**
+ * The L2 cliff: the pair of adjacent measured sizes, between a quarter of the
+ * team's L2 and half the L3, across which bandwidth falls by the largest factor.
+ */
+export function l2Cliff(k: Kernel, t: number): { from: number; to: number; before: number; after: number } {
+  const pts = series(k, t);
+  let best = { from: 0, to: 0, before: 0, after: 0 };
+  let ratio = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, va] = pts[i];
+    const [b, vb] = pts[i + 1];
+    if (a < (t * L2) / 4 || b > L3 / 2) continue;
+    if (va / vb > ratio) {
+      ratio = va / vb;
+      best = { from: a, to: b, before: va, after: vb };
+    }
+  }
+  return best;
+}
+
 export interface Preset {
   kernels: Kernel[];
   threads: number;
-  bus: boolean;
 }
 
-export function preset(props: { kernels?: unknown; threads?: unknown; bus?: unknown }): Preset {
+export function preset(props: { kernels?: unknown; threads?: unknown }): Preset {
   const kernels = String(props.kernels ?? "read")
     .split(",")
     .map((s) => s.trim())
@@ -102,11 +121,10 @@ export function preset(props: { kernels?: unknown; threads?: unknown; bus?: unkn
   return {
     kernels: kernels.length ? kernels : ["read"],
     threads: (THREADS as readonly number[]).includes(t) ? t : 1,
-    bus: String(props.bus) === "true",
   };
 }
 
-/** One kernel: one series per thread count. Several: one per kernel at the chosen count. */
+/** One kernel: one series per thread count. Several: one per kernel at the given count. */
 export const byThreads = (p: Preset): boolean => p.kernels.length === 1;
 
 /** Bytes per cache line. */

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/lsq-accuracy/model.ts");
 const r = await load("components/lsq-accuracy/render.ts");
@@ -124,13 +125,54 @@ test("the sweep is deterministic and covers every kappa", () => {
   assert.equal(med.length, m.LOG_KAPPAS.length);
 });
 
-test("the figure renders twice with distinct markup roots and no unescaped input", () => {
-  const html1 = r.render({ preset: "small-residual" });
-  const html2 = r.render({ preset: "large-residual" });
-  for (const html of [html1, html2]) {
+test("each preset renders a finished static figure with one chart and no controls", () => {
+  const small = r.render({ preset: "small-residual" });
+  const large = r.render({ preset: "large-residual" });
+  for (const html of [small, large]) {
     assert.match(html, /<figure class="lq"/);
-    assert.match(html, /disabled/);
+    assert.equal((html.match(/<svg /g) ?? []).length, 1);
+    assert.ok(!/<(input|button|select)\b/.test(html));
     assert.doesNotMatch(html, /NaN|undefined/);
   }
-  assert.notEqual(html1, html2);
+  // small residual: a dot or a failure mark for every problem and solver, and three median lines
+  const pts = m.sweep(m.TAN_ZERO);
+  const marks = (small.match(/class="lq-dot /g) ?? []).length + (small.match(/class="lq-x /g) ?? []).length;
+  assert.equal(marks, pts.length * m.METHODS.length);
+  assert.equal((small.match(/class="lq-line /g) ?? []).length, 3);
+  // large residual: one QR median per residual size, plus the normal equations
+  const p = m.presetById("large-residual");
+  assert.equal((large.match(/class="lq-line lq-qr /g) ?? []).length, p.logTans.length);
+  assert.equal((large.match(/class="lq-line lq-normal /g) ?? []).length, 1);
+});
+
+test("the QR curves steepen as the residual grows: slope near 1 for tan θ = 0, near 2 for tan θ = 1", () => {
+  const slope = (logTan, lo, hi) => {
+    const med = m.medians(m.sweep(logTan), "qr").filter((q) => q.logKappa >= lo && q.logKappa <= hi);
+    const xs = med.map((q) => q.logKappa);
+    const ys = med.map((q) => Math.log10(q.err));
+    const mx = xs.reduce((a, v) => a + v, 0) / xs.length;
+    const my = ys.reduce((a, v) => a + v, 0) / ys.length;
+    let num = 0;
+    let den = 0;
+    xs.forEach((x, i) => {
+      num += (x - mx) * (ys[i] - my);
+      den += (x - mx) ** 2;
+    });
+    return num / den;
+  };
+  const s0 = slope(m.TAN_ZERO, 2, 7);
+  const s1 = slope(0, 2, 7);
+  assert.ok(s0 > 0.6 && s0 < 1.3, `tan 0: ${s0}`);
+  assert.ok(s1 > 1.6 && s1 < 2.4, `tan 1: ${s1}`);
+});
+
+test("axis labels stay inside the chart and apart at desktop and phone font sizes", () => {
+  for (const preset of "small-residual,large-residual".split(",")) {
+    const svg = r.render({ preset }).match(/<svg[\s\S]*?<\/svg>/)[0];
+    for (const size of [12, 19]) {
+      const boxes = texts(svg, { "lq-tick": size });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${preset} ${size}px`);
+      assert.deepEqual(overlaps(boxes), [], `${preset} ${size}px`);
+    }
+  }
 });

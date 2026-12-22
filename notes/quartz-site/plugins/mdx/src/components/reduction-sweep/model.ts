@@ -40,12 +40,12 @@ export const LEVELS = [
   { name: "L3", bytes: 260 * MiB },
 ] as const;
 
-export type PresetId = "chain" | "compilers" | "threads" | "all";
+export type PresetId = "chain" | "compilers" | "threads";
+/** The figure's panels: which variants each draws, and whether it adds the dispatch model. */
 export const PRESETS: Record<PresetId, { label: string; shown: readonly string[]; model: boolean }> = {
-  chain: { label: "Dependency chains", shown: ["naive_scalar", "ilp_scalar", "naive", "ilp_simd", "ilp_avx512"], model: false },
-  compilers: { label: "Compilers", shown: ["naive", "ilp", "simd", "ilp_simd", "opt"], model: false },
-  threads: { label: "Thread start-up", shown: ["ilp_avx512", "all_spawn", "all_pool"], model: true },
-  all: { label: "All variants", shown: VARIANTS.map((v) => v.id), model: false },
+  chain: { label: "Dependency chains and vector width", shown: ["naive_scalar", "ilp_scalar", "naive", "ilp_simd", "ilp_avx512"], model: false },
+  compilers: { label: "The same loop from GCC, by hand and from clang", shown: ["naive", "ilp", "simd", "ilp_simd", "opt"], model: false },
+  threads: { label: "Four threads against the fastest single thread", shown: ["ilp_avx512", "all_spawn", "all_pool"], model: true },
 };
 export const PRESET_IDS = Object.keys(PRESETS) as PresetId[];
 
@@ -126,14 +126,6 @@ export function breakEven(
   }
   return null;
 }
-
-/** Slider position (0..SLIDER_MAX) to dispatch cost in microseconds, log scale. */
-export const SLIDER_MAX = 200;
-export const D_LO = DISPATCH_US.poolHot;
-export const D_HI = 1000;
-export const sliderToUs = (p: number): number => D_LO * (D_HI / D_LO) ** (p / SLIDER_MAX);
-export const usToSlider = (us: number): number =>
-  Math.round((Math.log(Math.min(Math.max(us, D_LO), D_HI) / D_LO) / Math.log(D_HI / D_LO)) * SLIDER_MAX);
 
 export function sizeLabel(bytes: number): string {
   const fmt = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(0) : +v.toFixed(1) + "");

@@ -2,7 +2,7 @@
 // level sums against the geometric-series closed form written out here, the
 // multiplication runs against BigInt, Strassen against the triple loop, merge
 // sort against Array.prototype.sort and the bounds on merge comparisons, and
-// the call counts per depth against a^i. The last tests check the markup.
+// the call counts per depth against a^i. The last tests check the static markup.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
@@ -106,49 +106,51 @@ test("binary search for an absent key makes floor(log2 n) or floor(log2 n) + 1 c
   }
 });
 
-test("every preset renders its rows and a reading that names the case", () => {
-  for (const p of m.PRESETS) {
-    for (const L of [1, 4, p.maxLog]) {
-      const html = r.render({ preset: p.key, log: L });
-      assert.equal((html.match(/class="rtree-row"/g) ?? []).length, L + 1);
-      assert.match(html, new RegExp(`data-key="${p.key}" aria-pressed="true"`));
-      assert.match(html, /Θ\(/);
-      assert.ok(!/NaN|undefined|Infinity/.test(html), `${p.key} ${L}`);
-      assert.equal(html.includes("rtree-meas"), p.algo !== "none");
-    }
-  }
-  assert.match(r.render({ preset: "karatsuba" }), /n<sup>1\.585<\/sup>/);
-  assert.match(r.render({ preset: "strassen" }), /n<sup>2\.807<\/sup>/);
-  assert.match(r.render({ preset: "quadratic" }), /the root dominates/);
-  assert.match(r.render({ preset: "merge-sort" }), /Θ\(n log n\)/);
-  // unknown presets and out-of-range sizes fall back instead of failing
-  assert.match(r.render({ preset: "nope", log: 99 }), /data-preset="merge-sort" data-log="10"/);
-});
-
-test("the build markup starts with disabled controls and no ids that could clash", () => {
-  const html = r.render({ preset: "karatsuba" });
-  for (const tag of html.match(/<(button|input)[^>]*>/g)) assert.match(tag, /disabled/);
+test("the static figure has one panel per recurrence, one row per depth, and no controls", () => {
+  const html = r.render();
+  const panels = html.split('<div class="rtree-panel"').slice(1);
+  assert.equal(panels.length, m.PRESETS.length);
+  assert.deepEqual(r.ORDER.map((p) => p.key).sort(), m.PRESETS.map((p) => p.key).sort());
+  // ordered by the level ratio, so the bars go from shrinking to growing
+  for (let i = 1; i < r.ORDER.length; i++) assert.ok(r.ratio(r.ORDER[i]) >= r.ratio(r.ORDER[i - 1]));
+  r.ORDER.forEach((p, i) => {
+    const body = panels[i];
+    assert.ok(body.includes(`aria-label="${p.label}"`), p.key);
+    assert.equal((body.match(/class="rtree-row"/g) ?? []).length, m.LOG + 1, p.key);
+    assert.equal(body.includes("rtree-meas"), p.algo !== "none", p.key);
+    assert.match(body, /Θ\(/);
+  });
+  assert.ok(!/NaN|undefined|Infinity/.test(html));
+  assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
   assert.ok(!/\sid="/.test(html));
+  assert.match(html, /n<sup>1\.585<\/sup>/);
+  assert.match(html, /n<sup>2\.807<\/sup>/);
+  assert.match(html, /root dominates: Θ\(n<sup>2<\/sup>\)/);
+  assert.match(html, /Θ\(n log n\)/);
+  assert.match(html, /1 comparison per level/);
 });
 
-test("row labels and values fit their columns at desktop and phone font sizes", () => {
-  // columns: label 6.2rem at 0.78rem text (phone 5.4rem at 0.72rem), values 4.6rem at 0.75rem (phone 3.9rem at 0.7rem)
+test("each row shows the operations counted at that depth, or the recurrence when there is no run", () => {
+  for (const p of m.PRESETS) {
+    const counts = m.measure(p, m.LOG);
+    const vals = [...r.rows(p, counts).matchAll(/<span class="rtree-v[mx]">([^<]*)<\/span>/g)].map((x) => x[1]);
+    const want = m.treeLevels(p.a, p.k, m.LOG).map((l, i) => (counts ? (counts.ops[i] === undefined ? "–" : r.fmt(counts.ops[i])) : r.fmt(l.work)));
+    assert.deepEqual(vals, want, p.key);
+  }
+  // Karatsuba's line reads the ratio off the internal levels
+  assert.equal(r.runLine(m.presetFor("karatsuba"), m.measure(m.presetFor("karatsuba"), m.LOG)), "1.54× per level to level 5, then 729 at the leaves");
+});
+
+test("row values fit their column at desktop and phone font sizes", () => {
+  // value column 3.4rem at 0.72rem text (phone 3rem at 0.66rem)
   const rem = 16;
   for (const p of m.PRESETS) {
-    for (let L = 1; L <= p.maxLog; L++) {
-      const counts = m.measure(p, L);
-      const levels = m.treeLevels(p.a, p.k, L);
-      levels.forEach((l, i) => {
-        const shape = `${r.fmt(counts?.calls[i] ?? l.nodes)} × ${r.fmt(l.size)}`;
-        // level number (1.2rem / 1rem box) + gap + text
-        assert.ok(1.2 * rem + 0.45 * rem + width(shape, 0.78 * rem) <= 6.2 * rem, `${p.key} ${L} ${shape}`);
-        assert.ok(1.0 * rem + 0.3 * rem + width(shape, 0.72 * rem) <= 5.4 * rem, `phone ${p.key} ${L} ${shape}`);
-        for (const v of [l.work, counts?.ops[i] ?? 0]) {
-          assert.ok(width(r.fmt(v), 0.75 * rem) <= 4.6 * rem);
-          assert.ok(width(r.fmt(v), 0.7 * rem) <= 3.9 * rem);
-        }
-      });
-    }
+    const counts = m.measure(p, m.LOG);
+    m.treeLevels(p.a, p.k, m.LOG).forEach((l, i) => {
+      const v = r.fmt(counts ? counts.ops[i] ?? 0 : l.work);
+      assert.ok(width(v, 0.72 * rem) <= 3.4 * rem, `${p.key} ${v}`);
+      assert.ok(width(v, 0.66 * rem) <= 3 * rem, `phone ${p.key} ${v}`);
+    });
   }
 });
 

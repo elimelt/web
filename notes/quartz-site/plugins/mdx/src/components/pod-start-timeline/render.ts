@@ -1,8 +1,9 @@
-// Markup for the pod lifecycle timeline. One horizontal bar per measured pod,
-// split into the phases of the chosen preset and drawn from the recorded
-// timestamps (kubelet and containerd logs, CRI timestamps, API watch events on
-// the same clock). Buttons pick a run and the row order; the table below the
-// chart recomputes each phase's quantiles for the rows shown.
+// Markup for the pod lifecycle timeline, a static figure. One horizontal bar
+// per measured pod (all three runs, sorted by total), split into the phases of
+// the chosen preset and drawn from the recorded timestamps (kubelet and
+// containerd logs, CRI timestamps, API watch events on the same clock), with
+// each phase's quantiles in a table below. chartHtml and readoutHtml also take
+// a single run or trial order, which the tests use.
 
 import { esc, num } from "../../shared/format";
 import { PODS } from "./data";
@@ -43,14 +44,14 @@ export function chartHtml(s: FigState): string {
   const n = pods.length;
   const rowH = PLOT_H / Math.max(n, 1);
   const x = (t: number) => LEFT + ((W - LEFT - RIGHT) * Math.min(Math.max(t, 0), preset.axisMax)) / preset.axisMax;
-  const H = TOP + PLOT_H + 34;
+  const H = TOP + PLOT_H + 42;
   const parts: string[] = [];
   for (let t = 0; t <= preset.axisMax + 1e-9; t += preset.gridStep) {
     parts.push(`<line class="pst-grid" x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${TOP}" y2="${TOP + PLOT_H}"/>`);
-    parts.push(`<text class="pst-tick" x="${x(t).toFixed(1)}" y="${TOP + PLOT_H + 13}">${num(t, 0)}</text>`);
+    parts.push(`<text class="pst-tick" x="${x(t).toFixed(1)}" y="${TOP + PLOT_H + 15}">${num(t, 0)}</text>`);
   }
   const origin = s.preset === "start" ? "ms since the create request" : "ms since the container's process exited";
-  parts.push(`<text class="pst-unit" x="${W - RIGHT}" y="${TOP + PLOT_H + 27}">${esc(origin)}</text>`);
+  parts.push(`<text class="pst-unit" x="${W - RIGHT}" y="${TOP + PLOT_H + 37}">${esc(origin)}</text>`);
   parts.push(`<text class="pst-ylabel" transform="translate(12 ${TOP + PLOT_H / 2}) rotate(-90)">${n} pods, ${s.order === "total" ? "sorted by total" : "in trial order"}</text>`);
   if (s.preset === "exit") {
     parts.push(`<line class="pst-period" x1="${x(RELIST_MS).toFixed(1)}" x2="${x(RELIST_MS).toFixed(1)}" y1="${TOP}" y2="${TOP + PLOT_H}"/>`);
@@ -97,13 +98,6 @@ export function readoutHtml(s: FigState): string {
   return `<table class="pst-table"><thead><tr><th>phase</th><th>median</th><th>p10 to p90</th></tr></thead><tbody>${rows}<tr class="pst-total"><td>total</td><td>${ms(tot.p50)}</td><td>${ms(tot.p10)} to ${ms(tot.p90)}</td></tr></tbody></table><p class="pst-note">${esc(note)}</p>`;
 }
 
-function buttons(s: FigState): string {
-  const runs = [0, ...Array.from(new Set(PODS.map((p) => p.run))).sort()];
-  const r = runs.map((v) => `<button type="button" data-run="${v}" aria-pressed="${v === s.run}" disabled>${v === 0 ? "all runs" : `run ${v}`}</button>`).join("");
-  const o = (["total", "trial"] as const).map((v) => `<button type="button" data-order="${v}" aria-pressed="${v === s.order}" disabled>${v === "total" ? "sorted" : "trial order"}</button>`).join("");
-  return `<div class="pst-controls"><span class="pst-group" role="group" aria-label="run">${r}</span><span class="pst-group" role="group" aria-label="row order">${o}</span></div>`;
-}
-
 export function legendHtml(s: FigState): string {
   const preset = PRESETS[s.preset];
   const keys = preset.phases.map((ph) => `<span><i class="pst-key pst-key-${ph.key}"></i>${esc(ph.label)}</span>`);
@@ -121,13 +115,13 @@ export function render(props: Props): string {
   const caption =
     props.caption ??
     (s.preset === "start"
-      ? `Measured: ${PODS.length} pods (3 runs of 40) created through the API server on a one-node Kubernetes v1.38.0 cluster with containerd 2.4.2 and runc 1.5.3. Each bar is one pod, split at timestamps from the kubelet and containerd logs and the API watch.`
-      : `Measured: the same ${PODS.length} pods, from the container process's exit (containerd's finished_at) to the kubelet's PLEG event and to the API watch event that shows the container terminated.`);
-  return `<figure class="pst" data-state="${esc(JSON.stringify(s))}">
-<div class="pst-head"><span class="pst-title">${esc(preset.title)}</span>${buttons(s)}</div>
-<div data-part="chart">${chartHtml(s)}</div>
-<div class="pst-legend" data-part="legend">${legendHtml(s)}</div>
-<div class="pst-readout" data-part="readout">${readoutHtml(s)}</div>
+      ? `Measured: ${PODS.length} pods (3 runs of 40) created through the API server on a one-node Kubernetes v1.38.0 cluster with containerd 2.4.2 and runc 1.5.3. Each bar is one pod, split at timestamps from the kubelet and containerd logs and the API watch; rows are sorted by total time.`
+      : `Measured: the same ${PODS.length} pods, from the container process's exit (containerd's finished_at) to the kubelet's PLEG event and to the API watch event that shows the container terminated; rows are sorted by total time.`);
+  return `<figure class="pst" data-preset="${s.preset}">
+<div class="pst-head"><span class="pst-title">${esc(preset.title)}</span></div>
+${chartHtml(s)}
+<div class="pst-legend">${legendHtml(s)}</div>
+<div class="pst-readout">${readoutHtml(s)}</div>
 <figcaption>${esc(caption)}</figcaption>
 </figure>`;
 }

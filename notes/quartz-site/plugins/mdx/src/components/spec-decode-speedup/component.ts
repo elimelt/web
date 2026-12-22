@@ -1,5 +1,5 @@
-// The build-time entry for the measured speedup charts. They share their model
-// and markup with the replay figure in ../spec-decode.
+// The build-time entry for the measured speedup figure, a static figure. It
+// reads the model and recorded results of the replay figure in ../spec-decode.
 
 export const tag = "SpecDecodeSpeedup";
-export { renderSpeedup as render } from "../spec-decode/render";
+export { render } from "./render";

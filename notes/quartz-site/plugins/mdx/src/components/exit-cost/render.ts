@@ -1,30 +1,25 @@
-// Markup for the exit-cost figure. The dot plot of recorded timings is
-// static; the exit-rate panel under it is drawn by costParts(), which the
-// client calls again whenever the slider moves.
+// Markup for the exit-cost figure, a static figure: a dot plot of the recorded
+// timings, then what a few exit rates cost one vCPU at the measured median
+// cpuid cost. Everything is computed here at build time from data.ts.
 
 import { esc } from "../../shared/format";
 import {
   AXIS_DECADES,
   AXIS_MAX_NS,
+  BUDGET_RATES,
   EXIT_COST_NS,
   GROUPS,
-  PRESETS,
   ROWS,
-  SLIDER_MAX,
-  SLIDER_MIN,
-  SLIDER_STEP,
   axisFraction,
-  costWords,
   exitCost,
   formatNs,
+  formatPercent,
   formatRate,
-  presetKey,
-  sliderFromRate,
+  roundSig,
   type Row,
 } from "./model";
 
 export interface Props {
-  preset?: unknown;
   caption?: unknown;
 }
 
@@ -78,42 +73,34 @@ export function plot(): string {
   return `<div class="ec-rows"><div class="ec-body">${grid()}${body}</div><div class="ec-row ec-axis-row"><span class="ec-label"></span>${axis()}<span class="ec-med"></span></div></div>`;
 }
 
-export interface CostParts {
-  rate: string;
-  words: string;
-  /** Width of the meter's fill, in percent of the bar. */
-  fill: string;
+/** One budget row: an exit rate, a bar for the share of the vCPU, and the share. */
+function budgetRow(rate: number): string {
+  const c = exitCost(rate);
+  const label = `${formatRate(rate)} exits per second: ${formatPercent(c.share)} of the vCPU`;
+  return `<div class="ec-brow" role="listitem" aria-label="${esc(label)}"><span class="ec-rate">${esc(formatRate(rate))}</span><span class="ec-meter" aria-hidden="true"><span class="ec-meter-fill" style="width: ${f2(c.share * 100)}%"></span></span><span class="ec-share">${esc(formatPercent(c.share))}</span></div>`;
 }
 
-/** The exit-rate panel's changing parts for a rate in exits per second. */
-export function costParts(rate: number): CostParts {
-  const cost = exitCost(rate, EXIT_COST_NS);
-  return {
-    rate: formatRate(rate),
-    words: esc(costWords(cost)),
-    fill: f2(cost.share * 100),
-  };
+/** The exit-rate budget: the share of one vCPU that exits take at a few rates. */
+export function budget(): string {
+  const sat = formatRate(roundSig(exitCost(1).saturationRate, 3));
+  return [
+    `<div class="ec-cost">`,
+    `<div class="ec-bhead"><span>Exits per second per vCPU</span><span>share of the vCPU spent in exits</span></div>`,
+    `<div class="ec-budget" role="list">${BUDGET_RATES.map(budgetRow).join("")}</div>`,
+    `<p class="ec-note">Each exit is charged the median cpuid leaf 0 cost above, ${esc(formatNs(EXIT_COST_NS))}, so exits alone fill the vCPU at about ${esc(sat)} per second. Other exit reasons cost more or less.</p>`,
+    `</div>`,
+  ].join("");
 }
 
-/** The whole figure, rendered at build time with every control disabled. */
+/** The whole figure, rendered at build time; it has no controls. */
 export function render(props: Props): string {
-  const key = presetKey(props.preset);
-  const rate = PRESETS[key].rate;
-  const c = costParts(rate);
   const caption = typeof props.caption === "string" ? props.caption : "";
   return [
-    `<figure class="ec" data-preset="${key}">`,
+    `<figure class="ec">`,
     `<p class="ec-setup">Measured in a Firecracker/KVM guest: 4 vCPUs, Intel Xeon (Emerald Rapids) at 2.10 GHz, Linux 6.18. Each dot is one run of a timed loop; the tick and the number are the median. Log scale.</p>`,
     plot(),
     `<p class="ec-caveat">The guest ran inside a cloud VM that may itself be nested, so these exit costs are higher than on bare-metal KVM.</p>`,
-    `<div class="ec-cost">`,
-    `<label class="ec-slider"><span>Exits per second per vCPU <output name="rate">${c.rate}</output></span>`,
-    `<input type="range" name="rate" min="${SLIDER_MIN}" max="${SLIDER_MAX}" step="${SLIDER_STEP}" value="${f2(sliderFromRate(rate))}" aria-label="Exits per second per vCPU, log scale from 100 to 1,000,000" disabled></label>`,
-    `<div class="ec-scale" aria-hidden="true"><span>100</span><span>1,000,000</span></div>`,
-    `<div class="ec-meter" aria-hidden="true"><div class="ec-meter-fill" data-part="fill" style="width: ${c.fill}%"></div></div>`,
-    `<p class="ec-words" data-part="words" aria-live="polite">${c.words}</p>`,
-    `<p class="ec-note">Each exit is charged the median cpuid leaf 0 cost above, ${esc(formatNs(EXIT_COST_NS))}. Other exit reasons cost more or less.</p>`,
-    `</div>`,
+    budget(),
     caption ? `<figcaption>${esc(caption)}</figcaption>` : "",
     `</figure>`,
   ].join("");

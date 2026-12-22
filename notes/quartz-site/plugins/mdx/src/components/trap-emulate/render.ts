@@ -1,6 +1,8 @@
-// Markup for the trap-and-emulate figure. The build renders the chosen
-// strategy after the last instruction with every control disabled; the
-// client redraws the same parts from these functions after each step.
+// Markup for the trap-and-emulate figure, a static grid. model.ts runs the
+// guest's interrupt-masking sequence under each of the four strategies; one
+// row per strategy gives the VMM's record of the guest's interrupt flag after
+// each instruction, beside the flag the same code leaves on bare metal. A cell
+// where the two differ is marked, as is every instruction that traps.
 
 import { esc } from "../../shared/format";
 import {
@@ -11,24 +13,15 @@ import {
   SEQUENCE,
   STRATEGIES,
   STRATEGY_INFO,
-  strategyKey,
   type StepState,
   type Strategy,
 } from "./model";
 
 export interface Props {
-  preset?: unknown;
   caption?: unknown;
 }
 
-export const SETUP: Record<Strategy, string> = {
-  trap: "The guest kernel is deprivileged to ring 1 with IOPL 0, so CPL > IOPL. The VMM keeps the real IF at 1 so its own timer interrupts arrive.",
-  bt: "The VMM translates each basic block before it first runs. Sensitive instructions become code on the virtual IF in VMM memory; innocuous ones are copied unchanged. The real IF stays 1.",
-  pv: "The guest kernel's source is changed to read and write upcall_mask, a byte in the vcpu_info page it shares with Xen (1 means interrupts off). The real IF stays 1.",
-  vtx: "The unmodified guest kernel runs in ring 0 in VMX non-root mode, on its own RFLAGS held by the CPU. Host interrupts cause a VM exit whatever the guest's IF (external-interrupt exiting).",
-};
-
-/** One sentence on what the latest step did under this strategy. */
+/** One sentence on what the step did under its strategy, keyed by StepState.key. */
 export function say(s: StepState): string {
   const p = s.popped === undefined ? 0 : (s.popped >> 9) & 1;
   const pre = s.translatedNow ? "The VMM translated this block on first entry; later runs reuse the cached copy. " : "";
@@ -75,57 +68,95 @@ export function say(s: StepState): string {
   return table[s.key] ?? "";
 }
 
-/** The status line is marked when the VMM's record or a pushed value disagrees with the guest's intent. */
+/** A step where the VMM's record, or a value pushed to the guest, disagrees with the guest's intent. */
 export const isHole = (s: StepState): boolean => s.vIF !== s.intent || s.key === "trap:pushf:leak";
 
-export function rows(strategy: Strategy, states: StepState[], at: number): string {
-  const head = `<li class="te-row te-head" aria-hidden="true"><span class="te-n">#</span><span>Guest kernel code</span><span>${esc(COLUMN_HEAD[strategy])}</span><span></span></li>`;
-  const body = SEQUENCE.map((x, i) => {
-    const k = i + 1;
-    const r = runsAs(strategy, x.op);
-    const state = k < at ? "te-done" : k === at ? "te-cur" : "te-todo";
-    const trapped = k <= at && states[k].trapped;
-    const lines = r.lines.map((l) => (r.code ? `<code>${esc(l)}</code>` : `<span>${esc(l)}</span>`)).join("");
-    return `<li class="te-row ${state}"${k === at ? ' aria-current="step"' : ""}><span class="te-n">${k}</span><code class="te-orig">${esc(x.text)}</code><span class="te-as${r.code ? "" : " te-note"}">${lines}</span><span class="te-trap">${trapped ? "trap" : ""}</span></li>`;
+const ROW_NOTE: Record<Strategy, string> = {
+  trap: "VMM's virtual IF",
+  bt: "VMM's virtual IF",
+  pv: "not upcall_mask",
+  vtx: "guest RFLAGS.IF",
+};
+
+const SHORT: Record<Strategy, string> = { trap: "Trap", bt: "BT", pv: "PV", vtx: "VT-x" };
+
+/** Every strategy's states after each instruction of the figure's sequence. */
+export function runs(): Record<Strategy, StepState[]> {
+  return Object.fromEntries(STRATEGIES.map((s) => [s, run(s)])) as Record<Strategy, StepState[]>;
+}
+
+export function grid(all: Record<Strategy, StepState[]>): string {
+  const intent = all.trap.map((s) => s.intent);
+  const head =
+    `<tr><th scope="col" class="te-corner">IF after</th><th scope="col">start</th>` +
+    SEQUENCE.map((x) => `<th scope="col"><code>${esc(x.text)}</code></th>`).join("") +
+    `<th scope="col" class="te-count">traps</th></tr>`;
+  const intentRow =
+    `<tr class="te-intent"><th scope="row">Bare metal<span>guest's intent</span></th>` +
+    intent.map((v) => `<td>${v}</td>`).join("") +
+    `<td class="te-count"></td></tr>`;
+  const rows = STRATEGIES.map((k) => {
+    const states = all[k];
+    const cells = states
+      .map((s) => {
+        const cls = [isHole(s) ? "te-bad" : "", s.trapped ? "te-trapped" : ""].filter(Boolean).join(" ");
+        const mark = s.trapped ? `<small>${k === "vtx" ? "exit" : "trap"}</small>` : "";
+        const title = isHole(s) ? ` title="differs from the guest's intent"` : "";
+        return `<td${cls ? ` class="${cls}"` : ""}${title}>${s.vIF}${mark}</td>`;
+      })
+      .join("");
+    const last = states[states.length - 1];
+    return (
+      `<tr data-strategy="${k}"><th scope="row"><span class="te-long">${esc(STRATEGY_INFO[k].short)}</span>` +
+      `<span class="te-short">${SHORT[k]}</span><span>${esc(ROW_NOTE[k])}</span></th>${cells}` +
+      `<td class="te-count">${last.traps}</td></tr>`
+    );
   }).join("");
-  return head + body;
+  return `<div class="te-scroll"><table class="te-grid"><thead>${head}</thead><tbody>${intentRow}${rows}</tbody></table></div>`;
 }
 
-const bit = (v: number) => `<b>${v}</b>`;
-
-export function panel(strategy: Strategy, s: StepState): string {
-  const vLabel = strategy === "pv" ? "VMM's virtual IF (not upcall_mask)" : strategy === "vtx" ? "VMM's view (guest RFLAGS.IF)" : "VMM's virtual IF";
-  const hLabel = strategy === "vtx" ? "Hardware IF (guest RFLAGS.IF, non-root)" : "Hardware IF";
-  const tLabel = strategy === "vtx" ? "VM exits" : "Traps to VMM";
-  const cells = [
-    `<div class="te-cell"><span>Guest kernel intends IF</span>${bit(s.intent)}</div>`,
-    `<div class="te-cell${s.vIF !== s.intent ? " te-bad" : ""}"><span>${esc(vLabel)}</span>${bit(s.vIF)}</div>`,
-    `<div class="te-cell"><span>${esc(hLabel)}</span>${bit(s.hwIF)}</div>`,
-    `<div class="te-cell"><span>${tLabel}</span>${bit(s.traps)}</div>`,
-  ];
-  if (strategy === "bt") cells.push(`<div class="te-cell"><span>Blocks translated</span>${bit(s.blocks)}</div>`);
-  return cells.join("");
+/** What the last instruction, popf, did under each strategy. */
+export function outcomes(all: Record<Strategy, StepState[]>): string {
+  return STRATEGIES.map((k) => {
+    const s = all[k][all[k].length - 1];
+    return `<li data-hole="${isHole(s)}"><b>${esc(STRATEGY_INFO[k].short)}.</b> ${esc(say(s))}</li>`;
+  }).join("");
 }
 
-export function strategyButtons(active: Strategy): string {
-  return STRATEGIES.map(
-    (k) => `<button type="button" data-strategy="${k}" aria-pressed="${k === active}" title="${esc(STRATEGY_INFO[k].label)}" disabled>${esc(STRATEGY_INFO[k].short)}</button>`,
-  ).join("");
+/** A sentence on the physical IF, computed from the runs. */
+export function realIf(all: Record<Strategy, StepState[]>): string {
+  const held = STRATEGIES.filter((k) => all[k].every((s) => s.hwIF === 1));
+  const follows = STRATEGIES.filter((k) => all[k].every((s) => s.hwIF === s.vIF) && !held.includes(k));
+  const names = (ks: Strategy[]) => ks.map((k) => STRATEGY_INFO[k].short.toLowerCase().replace("vt-x", "VT-x"));
+  const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const parts = [`The real IF stays 1 throughout under ${list(names(held))}, so the VMM keeps its own timer interrupts.`];
+  if (follows.length) parts.push(`Under ${list(names(follows))} the CPU holds the guest's own IF in non-root mode, so the real flag is the guest's.`);
+  return parts.join(" ");
+}
+
+/** What each instruction becomes, or what the CPU does with it, under each strategy. */
+export function translations(): string {
+  const head = `<tr><th scope="col">Guest code</th>${STRATEGIES.map((k) => `<th scope="col">${esc(STRATEGY_INFO[k].short)}<span>${esc(COLUMN_HEAD[k])}</span></th>`).join("")}</tr>`;
+  const body = SEQUENCE.map((x) => {
+    const cells = STRATEGIES.map((k) => {
+      const r = runsAs(k, x.op);
+      return `<td>${r.lines.map((l) => (r.code ? `<code>${esc(l)}</code>` : `<span>${esc(l)}</span>`)).join("")}</td>`;
+    }).join("");
+    return `<tr><th scope="row"><code>${esc(x.text)}</code></th>${cells}</tr>`;
+  }).join("");
+  return `<div class="te-scroll"><table class="te-code"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 }
 
 export function render(props: Props = {}): string {
-  const strategy = strategyKey(props.preset);
-  const states = run(strategy);
-  const at = states.length - 1;
-  const s = states[at];
+  const all = runs();
   const caption = typeof props.caption === "string" ? props.caption : "";
-  return `<figure class="te" data-preset="${strategy}" aria-label="Interrupt-flag code of a guest kernel under four virtualization strategies">
-<div class="te-strats" role="group" aria-label="Strategy" data-part="strats">${strategyButtons(strategy)}</div>
-<p class="te-setup"><b data-part="title">${esc(STRATEGY_INFO[strategy].label)}.</b> <span data-part="setup">${esc(SETUP[strategy])}</span></p>
-<ol class="te-rows" data-part="rows">${rows(strategy, states, at)}</ol>
-<div class="te-panel" data-part="panel">${panel(strategy, s)}</div>
-<p class="te-say" data-part="say" data-hole="${isHole(s)}" aria-live="polite">${esc(say(s))}</p>
-<div class="te-controls"><button type="button" name="reset" disabled>Reset</button><button type="button" name="back" disabled>Back</button><button type="button" name="step" disabled>Step</button><span class="te-sim">Simulation of the instruction semantics; not a running VMM.</span></div>
+  return `<figure class="te" aria-label="Interrupt-flag code of a guest kernel under four virtualization strategies">
+${grid(all)}
+<p class="te-key"><span class="te-key-bad">differs from the guest's intent</span><span class="te-key-trap">instruction trapped to the VMM</span><span>Simulation of the instruction semantics, not a running VMM.</span></p>
+<p class="te-note">${esc(realIf(all))}</p>
+<p class="te-label">The final popf under each strategy</p>
+<ul class="te-outcomes">${outcomes(all)}</ul>
+<details class="te-details"><summary>What each instruction becomes under each strategy</summary>${translations()}</details>
 ${caption ? `<figcaption>${esc(caption)}</figcaption>` : ""}
 </figure>`;
 }

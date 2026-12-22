@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/transfer-time/model.ts");
 const r = await load("components/transfer-time/render.ts");
@@ -75,15 +76,51 @@ test("the figure's points are the medians of the raw runs", () => {
   for (const c of raw.configs) for (const t of c.trials) if (t.mode === "udp") assert.equal(t.received, t.expected);
 });
 
-test("renders a finished figure with disabled controls for every path", () => {
+test("renders one panel per path, every measured point, and no controls", () => {
+  for (const cc of ["bbr", "cubic"]) {
+    const html = r.render({ cc });
+    assert.equal(html, r.render({ cc }));
+    assert.doesNotMatch(html, /<(button|input|select)\b/);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity/);
+    assert.equal((html.match(/<svg /g) || []).length, m.RATES.length * m.RTTS.length);
+    // Every measured median for this sender, and every UDP burst, is drawn once.
+    const want = m.DATA.points.filter((p) => p.mode === "udp" || p.cc === cc).length;
+    assert.equal((html.match(/<circle /g) || []).length, want, cc);
+    // Panels run rate by rate, round trip by round trip.
+    const titles = [...html.matchAll(/<div class="xfer-ptitle"><b>([^<]+)<\/b>, (\d+) ms/g)].map((x) => `${x[1]} ${x[2]}`);
+    assert.deepEqual(titles, ["10 Mbit/s 2", "10 Mbit/s 20", "10 Mbit/s 100", "100 Mbit/s 2", "100 Mbit/s 20", "100 Mbit/s 100", "1 Gbit/s 2", "1 Gbit/s 20", "1 Gbit/s 100"]);
+  }
+  assert.match(r.render({}), /data-cc="cubic"/);
+  // Each dot sits at its measured median on the shared log axes.
   for (const rate of m.RATES)
-    for (const rtt of m.RTTS)
-      for (const cc of ["bbr", "cubic"]) {
-        const html = r.render({ rate, rtt, cc });
-        assert.match(html, /<svg/);
-        assert.ok(!html.includes("NaN"), `${rate} ${rtt} ${cc}`);
-        for (const tag of html.match(/<(button|input)[^>]*>/g)) assert.match(tag, /disabled/);
+    for (const rtt of m.RTTS) {
+      const svg = r.chart(rate, rtt, "cubic");
+      const fresh = m.measured({ rateMbit: rate, rttMs: rtt }, "fresh", "cubic");
+      const g = svg.match(/<g class="xfer-series xfer-blue">([\s\S]*?)<\/g>/)[1];
+      const cy = [...g.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((x) => [+x[1], +x[2]]);
+      assert.equal(cy.length, fresh.length);
+      fresh.forEach((q, i) => {
+        assert.ok(Math.abs(cy[i][0] - r.sx(q.n)) < 0.06 && Math.abs(cy[i][1] - r.sy(q.med)) < 0.06, `${rate} ${rtt} ${q.n}`);
+      });
+      // The BDP marker sits at R x RTT.
+      const bx = +svg.match(/class="xfer-bdp" x1="([\d.]+)"/)[1];
+      assert.ok(Math.abs(bx - r.sx((rate * 1e6 * rtt * 1e-3) / 8)) < 0.06);
+    }
+});
+
+test("tick labels fit each panel and do not collide, on desktop and on phones", () => {
+  for (const rate of m.RATES)
+    for (const rtt of m.RTTS) {
+      const svg = r.chart(rate, rtt, "cubic");
+      for (const [tick, label] of [[12.5, 12], [10.5, 10.5]]) {
+        const boxes = texts(svg, { "xfer-tick": tick, "xfer-label": label });
+        assert.equal(boxes.length, r.X_TICKS.length + r.Y_TICKS.length + 1);
+        assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${rate} ${rtt}`);
+        // The BDP label lies inside the plot, among the lines; only the tick labels must stay apart.
+        const ticks = texts(svg, { "xfer-tick": tick });
+        assert.deepEqual(overlaps(ticks, 2), [], `${rate} ${rtt}`);
       }
+    }
 });
 
 test("the idle restart window follows tcp_cwnd_restart", () => {

@@ -1,4 +1,4 @@
-// The alpha-beta cost model behind the AllReduce chooser, free of the DOM.
+// The alpha-beta cost model behind the AllReduce figure, free of the DOM.
 //
 // Every curve is T(S) = lat + S / algbw: a size-independent latency term (µs)
 // and an algorithm bandwidth (GB/s). For the two GPU presets the terms follow
@@ -36,39 +36,14 @@ export type PresetKey = "h100" | "pernode" | "loopback";
 export interface Preset {
   key: PresetKey;
   label: string;
-  /** Slider values: nodes for the GPU presets, processes for the measured one. */
+  /** Nodes for the GPU systems, processes for the measured one. */
   counts: number[];
-  start: number;
-  /** Plotted message sizes, bytes (powers of two). */
-  sizeRange: [number, number];
-  note: string;
 }
 
 export const PRESETS: Record<PresetKey, Preset> = {
-  h100: {
-    key: "h100",
-    label: "8-GPU H100 nodes",
-    counts: [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
-    start: 16,
-    sizeRange: [2 ** 10, 2 ** 32],
-    note: "NCCL 2.28.9 tuner, Simple protocol. Peak rates: NVLink 4 at 450 GB/s per direction, one 400 Gb/s NIC (50 GB/s) per GPU.",
-  },
-  pernode: {
-    key: "pernode",
-    label: "1 GPU per node",
-    counts: [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
-    start: 64,
-    sizeRange: [2 ** 10, 2 ** 32],
-    note: "NCCL 2.28.9 tuner, Simple protocol. Every step crosses the network: one 400 Gb/s NIC (50 GB/s) per GPU.",
-  },
-  loopback: {
-    key: "loopback",
-    label: "Measured here",
-    counts: [2, 4, 8],
-    start: 8,
-    sizeRange: [2 ** 8, 2 ** 22],
-    note: "Measured on a 4-vCPU VM: processes on loopback TCP, each sending at most 100 MB/s. Lines are the fitted model; dots are medians of 15 runs, whiskers min to max.",
-  },
+  h100: { key: "h100", label: "8-GPU H100 nodes", counts: [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024] },
+  pernode: { key: "pernode", label: "1 GPU per node", counts: [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024] },
+  loopback: { key: "loopback", label: "Loopback processes, measured here", counts: [2, 4, 8] },
 };
 
 export const GPUS_PER_NODE: Record<"h100" | "pernode", number> = { h100: 8, pernode: 1 };
@@ -153,24 +128,16 @@ export function verdict(p: Pair): Verdict {
   return db < 0 ? { kind: "tree-below", bytes: s } : { kind: "ring-below", bytes: s };
 }
 
-/** Log-scale plot bounds for a preset: whole decades covering every slider value. */
-export function yBounds(key: PresetKey): [number, number] {
-  const p = PRESETS[key];
-  let lo = Infinity;
-  let hi = 0;
-  for (const c of p.counts) {
-    const pair = pairFor(key, c);
-    for (const curve of [pair.ring, pair.tree]) {
-      lo = Math.min(lo, timeUs(curve, p.sizeRange[0]));
-      hi = Math.max(hi, timeUs(curve, p.sizeRange[1]));
-    }
-    if (key === "loopback") {
-      const g = measuredGroup(c);
-      for (const a of [g.ring, g.tree]) {
-        lo = Math.min(lo, ...a.min.map((t) => t * 1e6));
-        hi = Math.max(hi, ...a.max.map((t) => t * 1e6));
-      }
-    }
-  }
-  return [10 ** Math.floor(Math.log10(lo)), 10 ** Math.ceil(Math.log10(hi))];
+/** Ranks (GPUs or processes) for `count` nodes or processes of a system. */
+export const ranksOf = (key: PresetKey, count: number): number => (key === "loopback" ? count : count * GPUS_PER_NODE[key]);
+
+export interface CrossPoint {
+  count: number;
+  ranks: number;
+  verdict: Verdict;
+}
+
+/** The model's verdict at every node or process count of a system. */
+export function crossovers(key: PresetKey): CrossPoint[] {
+  return PRESETS[key].counts.map((count) => ({ count, ranks: ranksOf(key, count), verdict: verdict(pairFor(key, count)) }));
 }

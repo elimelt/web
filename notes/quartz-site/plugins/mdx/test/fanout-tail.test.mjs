@@ -92,15 +92,22 @@ test("the loaded basis is used only at measured fan-outs", () => {
   assert.equal(m.summarize(10, "alone").meas, null);
 });
 
-test("the figure renders every curve and a readout", () => {
-  const html = r.render({ k: 16 });
-  assert.match(html, /class="ft-pred"/);
-  assert.match(html, /class="ft-meas"/);
-  assert.match(html, /disabled/);
-  assert.doesNotMatch(r.chart(10, "alone"), /ft-meas/);
-  assert.match(r.chart(64, "loaded"), /ft-leaf-loaded/);
-  assert.doesNotMatch(r.render({ k: 16 }), /NaN|undefined/);
-  for (let k = 1; k <= 64; k++) for (const b of ["alone", "loaded"]) assert.doesNotMatch(r.chart(k, b) + r.readout(k, b), /NaN|Infinity|undefined/);
+test("the static figure draws one panel per measured fan-out with its four curves", () => {
+  const html = r.render({});
+  const count = (re) => (html.match(re) || []).length;
+  assert.equal(count(/class="ft-panel"/g), m.MEASURED.length);
+  for (const cls of ["ft-leaf", "ft-pred", "ft-meas"]) assert.equal(count(new RegExp(`class="${cls}"`, "g")), m.MEASURED.length, cls);
+  // the prediction from the leaf at load is drawn where it differs from the leaf alone (k > 1)
+  assert.equal(count(/class="ft-loaded"/g), m.MEASURED.filter((k) => k > 1).length);
+  // each panel's heading gives the measured and predicted share slower than one leaf's p99
+  for (const k of m.MEASURED) {
+    const s = m.summarize(k, "alone");
+    assert.match(html, new RegExp(`<b>k = ${k}</b>`));
+    assert.ok(Math.abs(s.pred.slow - (1 - 0.99 ** k)) < 1e-9);
+  }
+  assert.match(html, /99\.9% measured, 15% independent/);
+  assert.doesNotMatch(html, /NaN|Infinity|undefined/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
 });
 
 test("numbers the note quotes", () => {

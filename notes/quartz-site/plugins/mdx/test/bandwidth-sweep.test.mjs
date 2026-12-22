@@ -2,7 +2,7 @@
 // point it draws must match bandwidth_bench-summary.json, the per-level
 // plateaus it reports must match the ones analyze_bandwidth_bench.py computes
 // (a separate implementation of the same level rule), and the write-allocate
-// and Little's law numbers in the readout are recomputed here from the JSON.
+// and Little's law numbers in the tables are recomputed here from the JSON.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -102,30 +102,66 @@ test("latency is the median of the pointer-chase runs on the same VM", () => {
   close(m.LATENCY_NS, latency, 0.05, "latency");
 });
 
-test("readout recomputes Little's law and the write-allocate total", () => {
-  const p = m.preset({ kernels: "read", threads: 1 });
-  const d1 = summary.plateaus["read/1/DRAM"].median_gbs;
-  const html = r.readoutHtml(p, 1, false);
-  const inflight = Math.round((d1 * m.LATENCY_NS) / 64);
-  close((d1 * latency) / 64, inflight, 0.6, "lines in flight from the raw latency");
-  assert.match(html, new RegExp(`<b>${inflight}</b> lines in flight`));
-  const q = m.preset({ kernels: "copy,copy-nt", threads: 1 });
-  const copy = summary.plateaus["copy/1/DRAM"].median_gbs;
-  assert.match(r.readoutHtml(q, 1, true), new RegExp(`<b>${(copy * 1.5).toFixed(1)} GB/s</b>`));
-  assert.match(r.readoutHtml(q, 1, false), new RegExp(`<b>${copy.toFixed(1)} GB/s</b>`));
+test("the tables recompute Little's law, the write-allocate totals and the L2 cliffs from the JSON", () => {
+  const read = r.threadsTable("read");
+  const rows = [...read.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map((x) => x[0]);
+  assert.equal(rows.length, 4);
+  for (const t of [1, 2, 3, 4]) {
+    const dt = summary.plateaus[`read/${t}/DRAM`].median_gbs;
+    const inflight = Math.round((dt / t) * m.LATENCY_NS / 64);
+    if (t === 1) close((dt * latency) / 64, inflight, 0.6, "lines in flight from the raw latency");
+    assert.match(rows[t - 1], new RegExp(`<td>≥ ${inflight}</td></tr>$`));
+    for (const lv of m.LEVELS) assert.match(rows[t - 1], new RegExp(`<td>${r.gbs(summary.plateaus[`read/${t}/${lv}`].median_gbs).replace(".", "\\.")}</td>`));
+  }
+  // The cliffs the prose names: 2 to 3 MiB, 4 to 6, 6 to 8, 8 to 12.
+  const cliffs = [1, 2, 3, 4].map((t) => m.l2Cliff("read", t)).map((c) => [c.from / m.MiB, c.to / m.MiB]);
+  assert.deepEqual(cliffs, [[2, 3], [4, 6], [6, 8], [8, 12]]);
+  // Each cliff is the largest drop between adjacent sizes in the summary in that span.
+  for (const t of [1, 2, 3, 4]) {
+    const cells = summary.cells.filter((c) => c.kernel === "read" && c.threads === t).sort((a, b) => a.nominal_bytes - b.nominal_bytes);
+    let best = 0, at = 0;
+    for (let i = 0; i + 1 < cells.length; i++) {
+      if (cells[i].nominal_bytes < (t * m.L2) / 4 || cells[i + 1].nominal_bytes > m.L3 / 2) continue;
+      const q = cells[i].median_gbs / cells[i + 1].median_gbs;
+      if (q > best) { best = q; at = cells[i].nominal_bytes; }
+    }
+    assert.equal(m.l2Cliff("read", t).from, at);
+  }
+  const k = r.kernelsTable(["copy", "copy-nt"]);
+  for (const t of [1, 2, 3, 4]) {
+    const copy = summary.plateaus[`copy/${t}/DRAM`].median_gbs;
+    const nt = summary.plateaus[`copy-nt/${t}/DRAM`].median_gbs;
+    assert.match(k, new RegExp(`<tr><th scope="row">${t}</th><td>${r.gbs(copy)}</td><td>${r.gbs(copy * 1.5)}</td><td>${r.gbs(nt)}</td></tr>`));
+  }
 });
 
-test("build-time markup is complete, disabled, and safe to place twice", () => {
-  const a = r.render({ kernels: "read" });
-  const b = r.render({ kernels: "copy,copy-nt", bus: "false" });
+test("build-time markup is the whole figure, with no controls and no page-global ids", () => {
+  const a = r.render({ kernels: "read", threads: "1" });
+  const b = r.render({ kernels: "copy,copy-nt", threads: "1" });
   for (const html of [a, b]) {
     assert.ok(!/\sid="/.test(html), "no page-global ids");
-    for (const tag of html.match(/<(button|input)\b[^>]*>/g) ?? []) assert.match(tag, /disabled/);
+    assert.doesNotMatch(html, /<button|<input|disabled/);
     assert.match(html, /<svg[^>]*class="bw-chart"/);
     assert.ok(!html.includes("NaN"));
   }
-  assert.ok(!a.includes('name="bus"'), "no write-allocate box for read");
-  assert.ok(b.includes('name="bus"'));
+  // read: one line per thread count and two capacity ticks per count; copy: counted, with write-allocate, nt.
+  assert.equal((a.match(/<polyline/g) || []).length, 4);
+  assert.equal((a.match(/class="bw-tcap/g) || []).length, 8);
+  assert.equal((b.match(/<polyline/g) || []).length, 3);
+  assert.equal((b.match(/bw-dashed/g) || []).length, 1);
+  assert.equal((b.match(/class="bw-range"/g) || []).length, 2 * 37);
+  assert.match(b, /dashed copy line multiplies it by 3\/2/);
   assert.deepEqual(m.preset({ kernels: "bogus" }).kernels, ["read"]);
   assert.equal(m.preset({ threads: 9 }).threads, 1);
+});
+
+test("the dashed write-allocate line is the counted series times 3/2", () => {
+  const b = r.chartSvg(m.preset({ kernels: "copy,copy-nt", threads: 1 }));
+  const polys = [...b.matchAll(/<g class="bw-series ([^"]+)">(?:<line[^>]*>)*<polyline points="([^"]+)"/g)];
+  const solid = polys.find((x) => x[1] === "bw-k-copy")[2].split(" ").map((p) => Number(p.split(",")[1]));
+  const dashed = polys.find((x) => x[1] === "bw-k-copy bw-dashed")[2].split(" ").map((p) => Number(p.split(",")[1]));
+  // On a log axis a constant factor is a constant vertical offset.
+  const off = solid.map((v, i) => v - dashed[i]);
+  for (const o of off) close(o, off[0], 0.11, "constant offset");
+  assert.ok(off[0] > 0);
 });

@@ -1,7 +1,8 @@
 // Arithmetic for the per-event cost figure. A row's added cost is its median
 // time per event minus the median of its baseline row (the same operation
 // with nothing attached), and the CPU share at a rate of r events per second
-// is r times the added cost, as a fraction of one CPU-second. The share
+// (the figure uses r = 100,000) is r times the added cost, as a fraction of
+// one CPU-second. The share
 // assumes the added cost per event stays the same at that rate, which holds
 // only while the CPU is not saturated. No DOM access.
 
@@ -27,6 +28,9 @@ export function added(row: Row, size: Size): number | null {
 
 /** Fraction of one CPU spent on the added cost at `rate` events per second. */
 export const cpuShare = (addedNs: number, rate: number): number => (addedNs * rate) / 1e9;
+
+/** The event rate the figure prices: 100,000 events per second. */
+export const RATE = 1e5;
 
 /** Events per second at which the added cost alone would fill one CPU. */
 export const saturation = (addedNs: number): number => 1e9 / addedNs;

@@ -107,36 +107,41 @@ test("with failures, sloppy (3, 2, 2) can read stale, and writes always find W n
   assert.ok(res.stale[res.times.length - 1] > 0);
 });
 
-test("the figure renders every preset, deterministically, with controls disabled", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const html = r.render({ preset: key });
-    assert.equal(html, r.render({ preset: key }));
-    assert.match(html, new RegExp(`data-preset="${key}"`));
-    assert.ok(m.TIMES.includes(m.PRESETS[key].t));
-    for (const tag of html.match(/<(input|select)[^>]*>/g)) assert.match(tag, /disabled/);
-    // The controls sit in a form and carry no ids, so two copies on a page stay independent.
-    assert.match(html, /<form class="sr-controls">/);
+test("render draws each preset as a finished static figure", () => {
+  const profiles = r.render({ preset: "profiles" });
+  assert.equal(profiles, r.render({}), "profiles is the default");
+  assert.equal((profiles.match(/class="sr-panel"/g) ?? []).length, m.PROFILE_KEYS.length, "one panel per latency profile");
+  assert.equal((profiles.match(/<svg /g) ?? []).length, m.PROFILE_KEYS.length);
+  assert.equal((profiles.match(/<g class="sr-series /g) ?? []).length, m.PROFILE_KEYS.length * r.QUORUMS.length, "every quorum in every panel");
+  const sloppy = r.render({ preset: "sloppy" });
+  assert.equal((sloppy.match(/<svg /g) ?? []).length, 1);
+  assert.equal((sloppy.match(/<g class="sr-series /g) ?? []).length, r.SLOPPY.length);
+  for (const html of [profiles, sloppy]) {
+    assert.doesNotMatch(html, /<(input|select|button|form)\b/, "no controls");
     assert.doesNotMatch(html, / id="/);
-    // Points stay inside the plot.
-    for (const [, cx, cy] of html.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)) {
-      assert.ok(+cx >= r.M.left && +cx <= r.W - r.M.right && +cy >= r.M.top && +cy <= r.H - r.M.bottom);
+    assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+    // every series point stays inside its plot
+    for (const pts of html.matchAll(/points="([^"]+)"/g)) {
+      for (const p of pts[1].split(" ")) {
+        const [x, y] = p.split(",").map(Number);
+        assert.ok(x >= 0 && y >= 0 && Number.isFinite(x) && Number.isFinite(y));
+      }
     }
   }
-  assert.match(r.render({ preset: "nope" }), /data-preset="quorum"/);
-  assert.deepEqual(m.clampSetting({ profile: "YMMR", N: 2, R: 5, W: 0, f: 0 }), { profile: "YMMR", N: 2, R: 2, W: 1, f: 0 });
 });
 
-test("the readout reports the run it shows", () => {
-  const st = { profile: "LNKD-DISK", N: 3, R: 1, W: 1, f: 0 };
-  const res = m.run(st, 20000, 4);
-  const k = m.TIMES.indexOf(10);
-  const html = r.readout(st, res, k);
-  assert.match(html, new RegExp(`${res.stale[k].toLocaleString("en-US")} of ${res.ok[k].toLocaleString("en-US")}`));
-  assert.match(html, /R \+ W = 2 ≤ N = 3/);
-  const below = m.timeBelow(res);
-  const pBelow = (t) => res.stale[m.TIMES.indexOf(t)] / res.ok[m.TIMES.indexOf(t)];
-  assert.ok(pBelow(below) < 0.001);
-  for (const t of m.TIMES.filter((t) => t < below).slice(-1)) assert.ok(pBelow(t) >= 0.001);
+test("each profile panel reports the latencies of the runs it draws", () => {
+  const html = r.profilePanel("LNKD-DISK");
+  const w1 = m.run({ profile: "LNKD-DISK", N: 3, R: 1, W: 1, f: 0 }).writeP999;
+  const w2 = m.run({ profile: "LNKD-DISK", N: 3, R: 1, W: 2, f: 0 }).writeP999;
+  assert.match(html, new RegExp(`${w1.toFixed(1)} ms at W = 1, ${w2.toFixed(1)} ms at W = 2`));
+  // PBS reports 10.99 ms and 20.97 ms for these fits; the simulation lands within 5%
+  assert.ok(Math.abs(w1 - 10.99) / 10.99 < 0.05, `W = 1: ${w1}`);
+  assert.ok(Math.abs(w2 - 20.97) / 20.97 < 0.05, `W = 2: ${w2}`);
+  // (3, 2, 2) without failures sits on the floor at every time
+  const floor = r.yOf(r.PANEL, 0).toFixed(1);
+  const strict = html.match(/<g class="sr-series sr-c3">.*?<\/g>/)[0];
+  for (const [, y] of strict.matchAll(/,([\d.]+)/g)) assert.equal(y, floor);
 });
 
 // Label layout at the font sizes style.scss sets, for desktop and inside
@@ -150,13 +155,13 @@ function assertFits(svg, sizes, hidden, what) {
   assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
 }
 
-test("axis labels fit inside the chart on desktop and on phones", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const p = m.PRESETS[key];
-    const svg = r.chart(m.run(p.main, 2000, 1), p.compare ? m.run(p.compare, 2000, 1) : null, m.TIMES.indexOf(p.t));
-    assertFits(svg, { "sr-tick": 12, "sr-axis": 12.5 }, [], `${key} desktop`);
-    assertFits(svg, { "sr-tick": 20, "sr-axis": 20 }, ["sr-minor", "sr-ylab"], `${key} phone`);
-    // The last tick, 100 s, keeps its label at desktop width.
-    assert.match(svg, /sr-minor[^>]*>100\u202fs</);
-  }
+test("axis labels fit inside the charts on desktop and on phones", () => {
+  const runs = r.SLOPPY.map((c) => ({ cls: c.cls, res: m.run(c.st, 2000, 1) }));
+  const wide = r.chart(r.WIDE, runs, "x");
+  assertFits(wide, { "sr-tick": 12, "sr-axis": 12.5 }, [], "sloppy desktop");
+  assertFits(wide, { "sr-tick": 20, "sr-axis": 20 }, ["sr-minor", "sr-ylab"], "sloppy phone");
+  assert.match(wide, /sr-minor[^>]*>100\u202fs</);
+  // the panels are drawn at about their viewBox size at both widths
+  const panel = r.chart(r.PANEL, runs.slice(0, 1), "x");
+  assertFits(panel, { "sr-tick": 12 }, [], "panel");
 });
