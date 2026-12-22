@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/quorum-timeline/model.ts");
 const r = await load("components/quorum-timeline/render.ts");
@@ -70,33 +71,75 @@ test("the model predicts every etcd measurement within 1 ms or 12%", () => {
   assert.ok(rows.length >= 30);
 });
 
-test("every preset renders, with a measurement for its starting setting", () => {
-  for (const key of Object.keys(m.PRESETS)) {
+test("every preset renders with a measurement for each setting it draws", () => {
+  for (const key of m.PRESETS) {
     const html = r.render({ preset: key });
     assert.match(html, /<svg/);
-    assert.match(html, /etcd 3\.6, same setting/);
-    assert.doesNotMatch(html, /NaN|undefined/);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity|<button|<input/);
+  }
+  assert.match(r.render({ preset: "five" }), /etcd 3\.6, same setting/);
+  for (const [key, settings] of [["reads", m.READS], ["via", m.VIA]]) {
+    const html = r.render({ preset: key });
+    assert.equal((html.match(/class="qt-panel"/g) || []).length, 3);
+    // a wide and a narrow drawing per panel
+    assert.equal((html.match(/<svg /g) || []).length, 6);
+    for (const s of settings) {
+      const meas = m.measured(s);
+      assert.ok(meas, m.settingKey(s));
+      assert.ok(html.includes(r.fmtMs(meas.p50)), m.settingKey(s));
+      assert.ok(html.includes(r.fmtMs(m.simulate(s).done)), m.settingKey(s));
+    }
+    // One time axis: every panel's ticks are the same.
+    const end = Math.max(...settings.map((s) => r.lastTime(m.simulate(s))));
+    const ticks = settings.map((s) => [...r.chart(s, r.W, { end }).matchAll(/class="qt-tick"[^>]*>([^<]*)</g)].map((x) => x[1]).join(","));
+    assert.ok(ticks.every((t) => t === ticks[0]), key);
   }
   assert.match(r.render({ preset: "nope" }), /data-preset="five"/);
 });
 
-test("every control state of each preset renders without errors", () => {
-  const five = m.PRESETS.five.setting;
+test("the follower switches render disabled at build time and live in the script, for every stop pattern", () => {
+  const build = r.render({ preset: "five" });
+  assert.equal((build.match(/role="switch"/g) || []).length, 4);
+  assert.equal((build.match(/aria-disabled="true"/g) || []).length, 4);
+  assert.doesNotMatch(build, /tabindex/);
   for (let mask = 0; mask < 16; mask++) {
-    const s = { ...five, down: five.down.map((_, i) => Boolean(mask & (1 << i))) };
-    const out = r.chart(s) + r.readout(s) + r.legend(s);
-    assert.doesNotMatch(out, /NaN|undefined|Infinity/);
-  }
-  for (const rtt of m.RTT_CHOICES)
-    for (const op of m.OPS) {
-      const s = { rtts: [rtt, rtt], down: [false, false], op, via: 0 };
-      assert.match(r.readout(s), /etcd 3\.6, same setting/, `${rtt} ${op}`);
-      assert.doesNotMatch(r.chart(s), /NaN|undefined|Infinity/);
+    const s = { ...m.FIVE, down: m.FIVE.down.map((_, i) => Boolean(mask & (1 << i))) };
+    for (const width of [r.W, r.W_NARROW]) {
+      const html = r.fiveBody(s, true, width);
+      assert.doesNotMatch(html, /NaN|undefined|Infinity|aria-disabled/);
+      assert.equal((html.match(/tabindex="0"/g) || []).length, 4);
+      for (let i = 0; i < 4; i++) {
+        const g = html.match(new RegExp(`<g class="qt-toggle[^"]*" data-member="${i + 1}" role="switch" aria-checked="(true|false)"`));
+        assert.equal(g[1], String(!s.down[i]));
+      }
+      // Arrival numbers: one per live follower, the first floor(N/2) in the quorum when there is one.
+      const o = m.simulate(s);
+      const order = r.arrivalOrder(o);
+      const live = s.down.filter((d) => !d).length;
+      assert.equal(order.length, live);
+      assert.equal((html.match(/class="qt-order/g) || []).length, live);
+      const inQ = order.filter((a) => a.inQuorum).length;
+      assert.equal(inQ, o.decided === null ? 0 : o.need);
+      if (o.decided !== null) assert.ok(Math.abs(order[o.need - 1].t - o.decided) < 1e-9 || o.decided === o.start + m.CAL.fsync);
     }
-  for (let via = 0; via < 3; via++) {
-    const s = { ...m.PRESETS.via.setting, via };
-    assert.match(r.readout(s), /etcd 3\.6, same setting/);
   }
+});
+
+test("svg text fits the viewBox and does not collide at either width", () => {
+  const sizes = { "qt-tick": 12, "qt-axis": 12, "qt-label": 12.5, "qt-order": 11 };
+  const cases = [];
+  for (let mask = 0; mask < 16; mask++) cases.push([{ ...m.FIVE, down: m.FIVE.down.map((_, i) => Boolean(mask & (1 << i))) }, { toggles: true, live: true, order: true }]);
+  for (const s of [...m.READS, ...m.VIA]) cases.push([s, {}]);
+  for (const [s, opts] of cases)
+    for (const width of [r.W, r.W_NARROW]) {
+      const svg = r.chart(s, width, opts);
+      const boxes = texts(svg, sizes);
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${m.settingKey(s)} ${width}`);
+      assert.deepEqual(overlaps(boxes), [], `${m.settingKey(s)} ${width}`);
+      // Switch labels fit inside their pills.
+      if (opts.toggles)
+        for (const b of boxes.filter((x) => /^m\d/.test(x.label) && !x.label.startsWith("m0"))) assert.ok(b.x1 >= 5 && b.x2 <= r.labelWidth(width) - 9, `${b.label} ${width}`);
+    }
 });
 
 test("axis ends are round and cover the data", () => {

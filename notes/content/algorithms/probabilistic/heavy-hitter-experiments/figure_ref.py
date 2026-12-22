@@ -4,7 +4,8 @@ Reads stream.u16.gz (the records of the pageview benchmark whose key hash
 falls in the lowest 1/4096 of the hash range, in file order: T uint16 key
 numbers, then T uint16 view counts) and writes figure-check.json, which the
 figure's tests compare against the TypeScript model, and initial.json, the
-default view that the page renders before its script loads.
+default view that the page renders before its script loads, with the history
+of one page through the day.
 
 Every rule a tie could make ambiguous follows the figure: the smallest counter
 with the lowest slot index is replaced, new keys take the next free slot, and
@@ -182,6 +183,127 @@ def outcome(alg, budget, records):
     }
 
 
+HISTORY_STEP = 100
+
+
+def history(alg, budget, records, key, step=HISTORY_STEP):
+    """One key's truth, estimate and interval every `step` records, and each
+    change in whether it holds a counter or candidate place (see the model's
+    Change type for the kinds)."""
+    rows, w, cap = ROWS[alg], width(alg, budget), capacity(alg, budget)
+    g = seq(1)
+    seeds = [next(g) for _ in range(rows)]
+    cells = [[0] * w for _ in range(rows)]
+    slots = []  # [key, value, err]
+    where = {}
+    truth = {}
+    sumsq = 0
+    n = 0
+    out = {"key": key, "t": [], "truth": [], "est": [], "lo": [], "hi": [], "changes": []}
+
+    def query(k):
+        v = []
+        for j in range(rows):
+            h = fmix32(((k + 1) ^ seeds[j]) & M32)
+            cell = cells[j][(h * w) >> 32]
+            v.append((cell if h & 1 else -cell) if alg == "cs" else cell)
+        if alg == "cms":
+            return min(v)
+        v.sort()
+        return v[len(v) // 2]
+
+    def sample(t):
+        held = key in where
+        c = slots[where[key]][1] if held else 0
+        if alg == "mg":
+            counted = sum(x[1] for x in slots)
+            e = (c, c, c + (n - counted) / (budget + 1))
+        elif alg == "ss":
+            if held:
+                e = (c, c - slots[where[key]][2], c)
+            else:
+                e = (0, 0, min(x[1] for x in slots) if len(slots) == cap else 0)
+        else:
+            q = query(key)
+            if alg == "cms":
+                e = (q, max(0, q - math.e * n / w), q)
+            else:
+                r = math.sqrt(3 / w) * math.sqrt(sumsq)
+                e = (q, max(0, q - r), q + r)
+        out["t"].append(t)
+        out["truth"].append(truth.get(key, 0))
+        out["est"].append(e[0])
+        out["lo"].append(e[1])
+        out["hi"].append(e[2])
+
+    def change(t, kind, other, amount):
+        out["changes"].append({"t": t, "kind": kind, "other": other, "amount": amount})
+
+    sample(0)
+    T = len(records)
+    for t, (k, c) in enumerate(records):
+        n += c
+        old = truth.get(k, 0)
+        truth[k] = old + c
+        sumsq += (old + c) ** 2 - old ** 2
+        if alg in ("mg", "ss"):
+            if k in where:
+                slots[where[k]][1] += c
+            elif len(slots) < cap:
+                where[k] = len(slots)
+                slots.append([k, c, 0])
+                if k == key:
+                    change(t, "enter", -1, 0)
+            elif alg == "ss":
+                q = min(range(len(slots)), key=lambda i: (slots[i][1], i))
+                mn, gone = slots[q][1], slots[q][0]
+                del where[gone]
+                slots[q] = [k, mn + c, mn]
+                where[k] = q
+                if k == key:
+                    change(t, "takeover", gone, mn)
+                elif gone == key:
+                    change(t, "lose", k, mn)
+            else:
+                mn = min(x[1] for x in slots)
+                d = min(c, mn)
+                if key in where and slots[where[key]][1] - d <= 0:
+                    change(t, "drop", k, slots[where[key]][1])
+                slots = [[kk, v - d, 0] for kk, v, _ in slots if v - d > 0]
+                where = {x[0]: i for i, x in enumerate(slots)}
+                if c > d:
+                    where[k] = len(slots)
+                    slots.append([k, c - d, 0])
+                if k == key:
+                    change(t, "enter", -1, d) if c > d else change(t, "discard", -1, c)
+        else:
+            for j in range(rows):
+                h = fmix32(((k + 1) ^ seeds[j]) & M32)
+                cells[j][(h * w) >> 32] += (c if h & 1 else -c) if alg == "cs" else c
+            e = query(k)
+            if k in where:
+                slots[where[k]][1] = e
+            elif len(slots) < cap:
+                where[k] = len(slots)
+                slots.append([k, e, 0])
+                if k == key:
+                    change(t, "enter", -1, 0)
+            else:
+                q = min(range(len(slots)), key=lambda i: (slots[i][1], i))
+                if e > slots[q][1]:
+                    gone, val = slots[q][0], slots[q][1]
+                    del where[gone]
+                    slots[q] = [k, e, 0]
+                    where[k] = q
+                    if k == key:
+                        change(t, "takeover", gone, val)
+                    elif gone == key:
+                        change(t, "lose", k, val)
+        if (t + 1) % step == 0 or t + 1 == T:
+            sample(t + 1)
+    return out
+
+
 def main():
     keys, counts = load()
     T = len(keys)
@@ -213,6 +335,13 @@ def main():
             mn = min(s[1] for s in ss)
             ss_minus = {s[0]: s[1] - mn for s in ss if s[1] - mn > 0}
             equiv.append({"k": k, "equal": mg == ss_minus, "min": mn})
+    histories = []
+    for alg, b, order, key in [("ss", 64, "file", 4), ("mg", 64, "file", 4), ("ss", 16, "shuffled", 10),
+                               ("cms", 128, "shuffled", 2), ("cs", 256, "file", 6), ("mg", 512, "shuffled", 19)]:
+        perm = file_order if order == "file" else shuffled
+        h = history(alg, b, [(keys[r], counts[r]) for r in perm], key)
+        h.update({"alg": alg, "budget": b, "order": order})
+        histories.append(h)
     out = {
         "T": T,
         "views": sum(counts),
@@ -221,10 +350,13 @@ def main():
         "mix": [{"x": x, "fmix32": fmix32(x)} for x in (0, 1, 2, 12345, 0xDEADBEEF, M32)],
         "cases": cases,
         "equivalence": equiv,
+        "histories": histories,
     }
     json.dump(out, open(os.path.join(HERE, "figure-check.json"), "w"), separators=(",", ":"))
     init = next(c for c in cases if c["alg"] == "ss" and c["budget"] == 64 and c["order"] == "file" and c["upto"] == T)
     keep = {k: init[k] for k in ("top", "truth", "est", "lo", "hi", "reported", "hits", "maxErr", "bound", "n")}
+    # The page whose history the figure draws before its script loads.
+    keep["history"] = {k: v for k, v in histories[0].items() if k not in ("alg", "budget", "order")}
     json.dump(keep, open(os.path.join(HERE, "initial.json"), "w"), separators=(",", ":"))
     for e in equiv:
         print("equivalence", e)

@@ -120,7 +120,67 @@ test("the build-time view is the model's default view", () => {
   assert.match(html, /data-base="\/x\/"/);
   assert.match(html, new RegExp(`<strong>${initial.hits} of the 20</strong>`));
   assert.equal((html.match(/class="hh-true"/g) || []).length, 20);
+  assert.equal((html.match(/class="hh-rowg/g) || []).length, 20, "every row of the top 20 can be picked");
+  assert.equal((html.match(/class="hh-rowg hh-sel"/g) || []).length, 1, "the default page is marked");
+  for (const name of ["alg", "budget", "order"]) assert.match(html, new RegExp(`<select name="${name}"[^>]*disabled`));
+  assert.doesNotMatch(html, /<button|type="range"/);
+  const h = r.initialHistory();
+  assert.equal(h.key, r.DEFAULT_KEY);
+  assert.equal((html.match(/class="hh-ch-(in|out|off)"/g) || []).length, h.changes.length, "one mark per change");
   assert.equal((r.chart(r.initialView(), true).match(/viewBox="0 0 360 /g) || []).length, 1);
+  assert.equal((r.timeline(h, 0, true).match(/viewBox="0 0 360 /g) || []).length, 1);
+});
+
+test(`${ref.histories.length} page histories match the reference sample by sample and change by change`, () => {
+  const perm = m.permutation(ref.T, 1);
+  for (const c of ref.histories) {
+    const what = `${c.alg} budget ${c.budget} ${c.order} key ${c.key}`;
+    const h = m.history(c.alg, c.budget, stream, c.order === "file" ? null : perm, 1, c.key);
+    assert.deepEqual(h.t, c.t, `${what}: sample positions`);
+    assert.deepEqual(h.truth, c.truth, `${what}: truth`);
+    for (const f of ["est", "lo", "hi"]) h[f].forEach((x, i) => assert.ok(close(x, c[f][i]), `${what}: ${f} at ${h.t[i]}: ${x} vs ${c[f][i]}`));
+    assert.deepEqual(h.changes, c.changes, `${what}: changes`);
+  }
+  const d = ref.histories[0];
+  assert.deepEqual(initial.history.changes, d.changes, "the build-time history is the reference's default");
+  assert.deepEqual(initial.history.est, d.est);
+});
+
+test("a history sample equals a fresh run up to that record, and its changes match the run's events", () => {
+  const perm = m.permutation(ref.T, 1);
+  for (const [alg, budget, ord, key] of [["ss", 64, null, 4], ["mg", 32, perm, 7], ["cms", 128, null, 3], ["cs", 128, perm, 6]]) {
+    const h = m.history(alg, budget, stream, ord, 1, key);
+    for (const i of [1, 57, 200, h.t.length - 1]) {
+      const t = h.t[i];
+      const s = m.run(alg, budget, stream, ord, t, 1);
+      const a = m.truth(stream, ord, t);
+      const e = m.estimate(s, key, alg === "cs" ? m.l2(a) : 0);
+      assert.equal(h.truth[i], a[key]);
+      assert.ok(close(h.est[i], e.est) && close(h.lo[i], e.lo) && close(h.hi[i], e.hi), `${alg} key ${key} at ${t}`);
+    }
+    for (const ch of h.changes.slice(0, 6)) {
+      const before = m.run(alg, budget, stream, ord, ch.t, 1);
+      const after = m.run(alg, budget, stream, ord, ch.t + 1, 1);
+      const has = (s) => Array.from(s.slotKey.slice(0, s.used)).includes(key);
+      const ev = after.last;
+      if (ch.kind === "enter" || ch.kind === "takeover") assert.ok(!has(before) && has(after) && ev.key === key, `${alg} ${ch.kind} at ${ch.t}`);
+      else if (ch.kind === "discard") assert.ok(!has(before) && !has(after) && ev.key === key && ev.kind === "decrement");
+      else assert.ok(has(before) && !has(after) && ev.key === ch.other, `${alg} ${ch.kind} at ${ch.t}`);
+      if (ch.kind === "takeover" && alg === "ss") assert.equal(ev.amount, ch.amount);
+    }
+  }
+});
+
+test("the history's time axis maps back to record positions", () => {
+  for (const narrow of [false, true]) {
+    const { L, pw } = r.timelineBox(narrow);
+    assert.equal(r.timelineAt(L.left, narrow), 0);
+    assert.equal(r.timelineAt(L.left + pw, narrow), meta.records);
+    assert.equal(r.timelineAt(L.left + pw / 2, narrow), Math.round(meta.records / 2));
+  }
+  const h = r.initialHistory();
+  assert.match(r.changeText("ss", h, meta.records), new RegExp(`^${h.changes.length} changes in its counter`));
+  assert.match(r.changeText("ss", h, 0), /^0 changes/);
 });
 
 test("labels name the day's top pages and rank the rest", () => {

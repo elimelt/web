@@ -22,6 +22,9 @@ type MdNode = { type: string; value?: string; data?: Record<string, unknown>; ch
 
 const moduleUrl = (name: string): string => `/static/mdx/${name}.js?v=${__MDX_MODULE_VERSIONS__[name]}`;
 
+// The marker on the first element of the markup that makes one use static.
+const STATIC_USE = /^\s*<[a-z][^>]*\sdata-mdx-static[\s=>]/;
+
 function remarkMdxComponents() {
   return (tree: MdNode) => {
     visit(tree as never, "html", (node: MdNode, index: number | undefined, parent: MdNode | undefined) => {
@@ -31,17 +34,19 @@ function remarkMdxComponents() {
       const component = components[name];
       if (!component) throw new Error(`MDX: unknown component <${name}>`);
       const props = decodeProps(encoded);
+      const html = component.render(props);
+      // A static figure (no client.ts) has no module, so the loader skips it.
+      // So does one use of an interactive component that renders a copy with
+      // nothing to act on: its root element carries data-mdx-static.
+      const mod = component.module && !STATIC_USE.test(html) ? component.module : null;
       parent.children![index] = {
         type: "mdxComponent",
         data: {
           hName: "div",
-          // A static figure (no client.ts) has no module, so the loader skips it.
-          hProperties: component.module
-            ? { className: ["mdx-component"], dataMdxModule: moduleUrl(component.module) }
-            : { className: ["mdx-component"] },
+          hProperties: mod ? { className: ["mdx-component"], dataMdxModule: moduleUrl(mod) } : { className: ["mdx-component"] },
           // A raw node: the rehype-raw pass that Obsidian-flavored Markdown runs
           // parses it into elements before the page is rendered.
-          hChildren: [{ type: "raw", value: component.render(props) }],
+          hChildren: [{ type: "raw", value: html }],
         },
       };
     });

@@ -214,27 +214,41 @@ test("the simulation agrees with the measured runs on which ones converge (unifo
   }
 });
 
-test("the figure renders every preset deterministically with disabled controls", () => {
-  for (const preset of r.PRESETS) {
-    const html = r.render({ preset });
-    assert.equal(html, r.render({ preset }));
-    assert.match(html, /^<figure class="ps" data-preset="/);
-    assert.match(html, /<input type="range" name="rate" min="0" max="12000" step="1" value="\d+" disabled>/);
-    for (const b of ["uniform", "hot", "ac", "cpu", "wall"]) assert.match(html, new RegExp(`<button type="button" name="${b}" aria-pressed="(true|false)" disabled>`));
-    assert.ok(!/NaN|undefined|Infinity/.test(html), preset);
-    assert.match(html, /calibrated from QEMU&#39;s measured dirty rate|calibrated from QEMU's measured dirty rate/);
-    assert.match(html, /Simulation/);
-    const writerHidden = /data-part="writer" hidden>/.test(html);
-    assert.equal(writerHidden, !MEASURED[preset].autoConverge, preset);
+test("the static figure draws one panel per setting with the simulated and measured results", () => {
+  const html = r.render({});
+  assert.equal(html, r.render({}));
+  assert.match(html, /^<figure class="pcs"/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+  assert.ok(!/NaN|undefined|Infinity/.test(html));
+  // One panel and one chart per setting, five of them over a measured run.
+  assert.equal(r.PANELS.length, 6);
+  assert.equal((html.match(/class="pcs-panel"/g) ?? []).length, 6);
+  assert.equal((html.match(/<svg /g) ?? []).length, 6);
+  assert.equal((html.match(/class="pcs-meas"/g) ?? []).length, 5);
+  for (const name of r.PRESETS) {
+    const dots = MEASURED[name].traj.filter(([t]) => t <= LIMIT_S).length;
+    const panel = html.match(new RegExp(`data-panel="${name}"[\\s\\S]*?</svg>`))[0];
+    assert.equal((panel.match(/<circle /g) ?? []).length, dots, name);
   }
-  assert.equal(r.render({}), r.render({ preset: "r4000" }));
-  assert.equal(r.render({ preset: "nope" }), r.render({ preset: "r4000" }));
-  const cap = r.render({ preset: "r8000", caption: "A <b> & c" });
+  // The table rows carry the numbers the prose cites.
+  const res = Object.fromEntries(r.PANELS.map((p) => [p.key, r.run(p.state)]));
+  assert.equal(r.simText(res.r4000), "13.8 s, 5 rounds, 171 ms down");
+  assert.match(r.simText(res.r8000), /^33\.0 s, 20 rounds/);
+  assert.match(r.simText(res.r12000), /^no convergence in 150 s/);
+  assert.match(r.simText(res.hot12000), /^12\.9 s/);
+  assert.match(html, /17\.0 s, 9 syncs/);
+  assert.match(html, /41\.\d s, 44 syncs/);
+  // Auto-converge: the wall-clock writer reaches 99% and still does not converge; a CPU-bound writer converges.
+  assert.equal(res.r12000ac.converged, false);
+  assert.equal(res.r12000ac.maxThrottle, 99);
+  assert.equal(res["r12000ac-cpu"].converged, true);
+  const steps = r.throttleSteps(res["r12000ac-cpu"]).map((s) => s.pct);
+  assert.deepEqual(steps, [20, 30, 40, 50, 60]);
+  assert.match(html, /throttle steps to 99%/);
+  const cap = r.render({ caption: "A <b> & c" });
   assert.match(cap, /<figcaption>A &lt;b&gt; &amp; c<\/figcaption>/);
-  assert.match(r.render({ preset: "r12000" }), /does not converge in 150 s/);
-  // The chart's stepped line starts at W pages and the stop-and-copy ends on the bottom edge.
-  const s = r.presetState("r4000");
-  const path = r.simPath(r.run(s));
-  assert.match(path, /^M60\.0 12\.0H/);
-  assert.match(path, /V242\.0$/);
+  // The stepped line starts at W pages and the stop-and-copy ends on the bottom edge.
+  const path = r.simPath(res.r4000);
+  assert.match(path, /^M44\.0 10\.0H/);
+  assert.match(path, /V170\.0$/);
 });

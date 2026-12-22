@@ -74,11 +74,24 @@ test("the 2007 algorithm's spread widens just below 5m/2 and the improved one's 
   assert.ok(Math.abs(far - 1) < 0.1, `far ratio ${far}`);
 });
 
-test("renders a complete, disabled figure", () => {
+test("renders a static figure: one panel per precision and a table row each", () => {
   const html = r.render({});
   assert.match(html, /<figure class="hle"/);
-  assert.match(html, /<svg class="hle-chart"/);
-  assert.match(html, /name="p"[^>]*disabled/);
+  assert.equal((html.match(/<svg class="hle-chart"/g) || []).length, r.PANEL_PS.length);
+  assert.equal((html.match(/<tr><td>/g) || []).length, r.PANEL_PS.length);
+  assert.doesNotMatch(html, /<(input|button|select)\b/);
+  for (const p of r.PANEL_PS) assert.match(html, new RegExp(`p = ${p}, m = ${(2 ** p).toLocaleString("en-US")} registers`));
   assert.equal(r.yMax(16), 1.5);
   assert.equal(r.yMax(1024), 0.15);
+});
+
+test("the table reads the simulated curves at m/2, 5m/2 and the largest n", () => {
+  const c = m.simulate(6, 300, 1);
+  const row = r.rowOf(c);
+  assert.equal(row.half.n, 32);
+  assert.ok(Math.abs(row.switch.n / 160 - 1) < 0.08, `5m/2 checkpoint ${row.switch.n}`);
+  assert.equal(row.far.n, c.n[c.n.length - 1]);
+  // The raw estimate is biased upward at n = m/2 (its small-range bias).
+  assert.ok(row.half.raw > 0.1, `raw median ${row.half.raw}`);
+  assert.ok(Math.abs(row.far.sd / row.theory - 1) < 0.2, `sd ${row.far.sd}`);
 });

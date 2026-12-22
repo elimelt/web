@@ -91,66 +91,120 @@ test("presets: the chord gives a 7-cycle certificate though a triangle exists; m
   assert.deepEqual(m.randomBGraph(mulberry32(3181), 7, 7), m.MATCH_GRAPH);
 });
 
-const SIZE = { desktop: { "bpc-name": 15, "bpc-colhead": 13, "bpc-rowhead": 13, "bpc-dist": 13 }, phone: { "bpc-name": 22, "bpc-colhead": 20, "bpc-rowhead": 20, "bpc-dist": 20 } };
+const SIZE = { desktop: { "bpc-name": 15, "bpc-colhead": 13 }, phone: { "bpc-name": 22, "bpc-colhead": 20 } };
 
-function states() {
-  const out = [];
-  for (const preset of ["colour", "matching"]) {
-    const s = r.initialState(preset);
-    for (let k = 0; k <= r.total(s); k++) out.push({ ...s, step: k });
-    const rand = mulberry32(5);
-    for (let t = 0; t < 30; t++) {
-      const g = { ...s, seed: t + 1 };
-      if (preset === "colour") {
-        g.graph = m.randomColourGraph(rand, rand() < 0.5);
-        g.colourRun = m.colour(g.graph);
-        g.step = g.colourRun.events.length;
-      } else {
-        g.bgraph = m.randomBGraph(rand, 7, 7);
-        g.matchRun = m.hopcroftKarp(g.bgraph);
-      }
-      for (let k = 0; k <= r.total(g); k++) out.push({ ...g, step: k });
+/** The original graph, without its chord, random graphs, and random edits of the original. */
+function colourStates() {
+  const out = [r.initialColour(), { graph: r.withoutChord(m.COLOUR_GRAPH), selected: 3 }];
+  const rand = mulberry32(5);
+  for (let t = 0; t < 30; t++) out.push({ graph: m.randomColourGraph(rand, rand() < 0.5), selected: -1 });
+  for (let t = 0; t < 120; t++) {
+    let g = m.COLOUR_GRAPH;
+    const edits = 1 + Math.floor(rand() * 8);
+    for (let k = 0; k < edits; k++) {
+      const u = Math.floor(rand() * 10);
+      const v = (u + 1 + Math.floor(rand() * 9)) % 10;
+      g = r.toggleEdge(g, u, v).graph;
     }
+    out.push({ graph: g, selected: -1 });
   }
   return out;
 }
 
-test("labels stay inside the viewBox and apart, on desktop and phone", () => {
-  for (const st of states()) {
-    const svg = r.graphSvg(st);
-    for (const [, sizes] of Object.entries(SIZE)) {
-      const boxes = texts(svg, sizes);
-      assert.deepEqual(overflow(boxes, viewBox(svg)), []);
-      // vertex names sit in circles; only labels outside the circles must not collide
-      assert.deepEqual(overlaps(boxes.filter((b) => !/^[a-z]$|^[xy]\d+$/.test(b.label))), []);
+test("toggleEdge adds a missing edge and removes a present one, in either direction", () => {
+  const h = 7;
+  const i = 8;
+  const a = r.toggleEdge(m.COLOUR_GRAPH, i, h);
+  assert.equal(a.added, false);
+  assert.deepEqual(a.graph, r.withoutChord(m.COLOUR_GRAPH));
+  const b = r.toggleEdge(a.graph, h, i);
+  assert.equal(b.added, true);
+  assert.ok(r.isOriginal(b.graph));
+  assert.equal(r.isOriginal(a.graph), false);
+});
+
+test("edited graphs: the verdict agrees with the run, and an odd cycle is a real cycle of the graph", () => {
+  for (const st of colourStates()) {
+    const run = m.colour(st.graph);
+    const text = r.colourVerdict(run);
+    if (run.bipartite) {
+      assert.match(text, /is bipartite/);
+      for (const [u, v] of st.graph.edges) assert.notEqual(run.layer[u] % 2, run.layer[v] % 2);
+    } else {
+      assert.match(text, new RegExp(`of length ${run.cycle.length}\\.`));
+      assert.equal(run.cycle.length % 2, 1);
+      const has = (u, v) => st.graph.edges.some(([a, b]) => (a === u && b === v) || (a === v && b === u));
+      run.cycle.forEach((u, k) => assert.ok(has(u, run.cycle[(k + 1) % run.cycle.length])));
     }
   }
 });
 
-test("vertices in the layer drawing do not overlap and stay inside", () => {
-  const rand = mulberry32(17);
-  for (let t = 0; t < 300; t++) {
-    const g = m.randomColourGraph(rand, rand() < 0.5);
-    const { xy } = r.layout(g);
-    for (const [x, y] of xy) assert.ok(x >= 17 && x <= r.VIEW_W - 17 && y >= 36 && y <= r.VIEW_H - 17);
-    for (let i = 0; i < xy.length; i++) for (let j = i + 1; j < xy.length; j++) assert.ok(Math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]) >= 40);
+test("colour drawing: labels stay inside the viewBox and apart, on desktop and phone, after any edit", () => {
+  for (const st of colourStates()) {
+    for (const live of [false, true]) {
+      const svg = r.colourSvg(st, live);
+      for (const [, sizes] of Object.entries(SIZE)) {
+        const boxes = texts(svg, sizes);
+        assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+        assert.deepEqual(overlaps(boxes.filter((b) => !/^[a-z]$/.test(b.label))), []);
+      }
+    }
   }
 });
 
-test("render is a complete, disabled figure", () => {
-  for (const preset of ["colour", "matching"]) {
-    const html = r.render({ preset });
-    assert.match(html, /<figure class="bpc" data-preset="/);
-    assert.ok((html.match(/disabled/g) ?? []).length >= 6);
-    assert.ok(!html.includes("undefined") && !html.includes("NaN"));
+test("vertices in the layer drawing do not overlap and stay inside, after any edit", () => {
+  const rand = mulberry32(17);
+  const graphs = colourStates().map((s) => s.graph);
+  for (let t = 0; t < 300; t++) graphs.push(m.randomColourGraph(rand, rand() < 0.5));
+  // a star from a puts nine vertices in one column
+  graphs.push({ names: m.COLOUR_GRAPH.names, edges: Array.from({ length: 9 }, (_, i) => [0, i + 1]) });
+  // no edges: ten components side by side
+  graphs.push({ names: m.COLOUR_GRAPH.names, edges: [] });
+  for (const g of graphs) {
+    const { xy, colLayer, col } = r.layout(g);
+    for (const [x, y] of xy) assert.ok(x >= 17 && x <= r.VIEW_W - 17 && y >= 36 && y <= r.VIEW_H - 17, `${x},${y}`);
+    for (let i = 0; i < xy.length; i++) for (let j = i + 1; j < xy.length; j++) assert.ok(Math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]) >= 36, JSON.stringify(g.edges));
+    // column headers give the BFS layer within the component
+    const { parent } = m.columns(g);
+    const depth = (v) => (parent[v] < 0 ? 0 : depth(parent[v]) + 1);
+    g.names.forEach((_, v) => assert.equal(colLayer[col[v]], depth(v)));
   }
-  // Both steppers open on step 0; the last step carries the certificate.
-  for (const preset of ["colour", "matching"]) assert.equal(r.initialState(preset).step, 0);
-  const atEnd = (preset) => {
-    const s = r.initialState(preset);
-    return r.narration({ ...s, step: r.total(s) });
-  };
-  assert.match(atEnd("colour"), /odd cycle h – e – b – a – c – f – i – h of length 7/);
-  assert.match(atEnd("matching"), /Let Z be the vertices it reached, filled orange\..*Kőnig/);
-  assert.match(r.render({ preset: "matching" }), /matched vertex/);
+});
+
+test("live drawing: every vertex is a focusable button, and only the selected one is pressed", () => {
+  const svg = r.colourSvg({ graph: m.COLOUR_GRAPH, selected: 4 }, true);
+  assert.equal((svg.match(/tabindex="0" role="button"/g) || []).length, 10);
+  assert.equal((svg.match(/aria-pressed="true"/g) || []).length, 1);
+  assert.doesNotMatch(r.colourSvg(r.initialColour()), /tabindex/);
+});
+
+test("matching panels: one per phase, titles and paths from the run, cover in the last", () => {
+  const run = m.hopcroftKarp(m.MATCH_GRAPH);
+  const ph = r.phases(run);
+  assert.deepEqual(ph.map((p) => p.kind), ["augment", "augment", "augment", "cover"]);
+  const svgs = ph.map((p) => r.phaseSvg(run, p));
+  assert.match(svgs[0], /Phase 1: 4 paths of length 1, \|M\| 0 → 4/);
+  assert.match(svgs[1], /Phase 2: 1 path of length 3, \|M\| 4 → 5/);
+  assert.match(svgs[2], /Phase 3: 1 path of length 5, \|M\| 5 → 6/);
+  assert.match(svgs[3], /Phase 4: no path; cover of 6 = \|M\|/);
+  // haloed segments: the edges of the phase's paths
+  const halos = (svg) => (svg.match(/bpc-halo-aug/g) || []).length;
+  assert.deepEqual(svgs.map(halos), [4, 3, 5, 0]);
+  assert.equal((svgs[3].match(/bpc-cover/g) || []).length, 6);
+  for (const svg of svgs) {
+    const boxes = texts(svg, r.PANEL_SIZES);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+    assert.deepEqual(overlaps(boxes.filter((b) => !/^[xy]\d+$/.test(b.label))), []);
+  }
+});
+
+test("render: the colour preset is a complete, disabled figure; the matching preset is static", () => {
+  const c = r.render({ preset: "colour" });
+  assert.match(c, /<figure class="bpc" data-preset="colour"/);
+  assert.match(c, /<button type="button" name="reset" disabled>/);
+  assert.match(c, /odd cycle h – e – b – a – c – f – i – h of length 7/);
+  const k = r.render({ preset: "matching" });
+  assert.doesNotMatch(k, /<button|tabindex|disabled/);
+  assert.equal((k.match(/<svg class="bpc-panel"/g) || []).length, 4);
+  for (const html of [c, k]) assert.ok(!html.includes("undefined") && !html.includes("NaN"));
 });

@@ -113,17 +113,28 @@ test("measured points match the benchmark summary", () => {
   }
 });
 
-test("markup renders every part and survives bad props", () => {
-  for (const props of [{}, { region: 8, page: "2M" }, { region: "x", page: "nope" }, { region: 1e9 }]) {
-    const html = r.render(props);
-    for (const part of ["chart", "readout", "addr", "walk", "table"]) assert.ok(html.includes(`data-part="${part}"`), part);
-    assert.ok(!html.includes("NaN") && !html.includes("undefined"), JSON.stringify(props));
-  }
-  for (let i = 0; i < m.SIZES.length; i++) {
-    for (const page of ["4K", "2M", "1G"]) {
-      const s = { index: i, page, load: m.SIZES[i] / 4096 - 1 };
-      const html = r.chartSvg(s) + r.chartSvg(s, true) + r.readoutHtml(s) + r.addressSvg(s) + r.addressSvg(s, true) + r.walkHtml(s) + r.tableHtml(s);
-      assert.ok(!html.includes("NaN") && !html.includes("undefined"), `${i} ${page}`);
-    }
-  }
+test("the static figure draws every measured point, one address row per page size and the footprint table", () => {
+  const html = r.render({ region: 64 });
+  assert.equal(r.render({}), html);
+  assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+  // A static figure: no controls at all.
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+  // A wide and a narrow chart, each with one polyline per page size and one dot per measured point.
+  assert.equal((html.match(/<svg /g) ?? []).length, 2);
+  assert.equal((html.match(/<polyline /g) ?? []).length, 6);
+  assert.equal((html.match(/<circle /g) ?? []).length, 2 * m.MEASURED.length);
+  // One address row per page size, with one field per walk level plus the offset.
+  const rows = html.match(/<div class="tr-walkrow"[\s\S]*?<\/div><\/div>/g);
+  assert.equal(rows.length, 3);
+  rows.forEach((row, i) => {
+    const page = m.PAGE_SIZES[i];
+    assert.equal((row.match(/class="tr-field /g) ?? []).length, m.WALK_LEVELS[page] + 1, page);
+    assert.match(row, new RegExp(`${m.WALK_LEVELS[page]} entries per miss, up to ${m.walkRefs(m.WALK_LEVELS[page], 4)} in a VM`));
+  });
+  // The footprint table: one row per listed region, matching the brute-force-checked model.
+  assert.equal((html.match(/<tr>/g) ?? []).length, 1 + r.TABLE_REGIONS.length);
+  assert.equal(r.footprintBytes(2 ** 30, "4K"), (262144 + 512 + 1 + 1) * 8);
+  assert.equal(r.leafEntries(2 ** 30, "2M"), 512);
+  // Shaded cells are exactly those over 2 MiB: 4 KiB pages at 1 GiB and at 8 GiB.
+  assert.equal((html.match(/class="tr-big"/g) ?? []).length, 2);
 });

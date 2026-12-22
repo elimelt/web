@@ -19,6 +19,9 @@ export const P = 10;
 export const M = 1 << P;
 export const Q = 32 - P;
 export const TRIALS = 32;
+/** The figure's number of keys and seed (data.ts holds its runs). */
+export const FIGURE_N = 1 << 16;
+export const FIGURE_SEED = 1;
 export const P31 = 2147483647;
 
 export type Family = "ms" | "mslo" | "mas" | "cw" | "poly4" | "tab" | "fmix";

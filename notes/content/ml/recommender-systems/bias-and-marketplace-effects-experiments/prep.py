@@ -10,7 +10,7 @@ the policies:
   candidate model:  16 PCA features  -> the target policy (greedy)
 
 The reward model used by DM and DR sees the first D_REWARD PCA features,
-quantized to 1/40 so that the browser figure and this harness read identical
+quantized to 1/40 so that the figure and this harness read identical
 numbers.
 
   python prep.py               # writes ope-digits.json (split 0)

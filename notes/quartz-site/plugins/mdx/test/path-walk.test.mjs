@@ -100,10 +100,46 @@ test("the tree listing has one row per dentry and marks the current directory", 
   }
 });
 
-test("render shows step 0 of the preset with disabled controls", () => {
+test("render shows the whole walk as a trace, the last step chosen, with disabled controls", () => {
   const html = r.render({ preset: "mount" });
-  assert.match(html, /Step 0 of \d+/);
+  const w = m.walk(tree, "/mnt/back/b/f.txt", "root");
   assert.match(html, /value="\/mnt\/back\/b\/f\.txt"/);
   assert.ok(!/<(button|input|select)(?![^>]*disabled)[^>]*>/.test(html));
+  assert.doesNotMatch(html, /name="(first|prev|next|last)"/);
+  // One trace row per step, the last one pressed.
+  assert.equal((html.match(/data-step="/g) || []).length, w.steps.length);
+  assert.match(html, new RegExp(`data-step="${w.steps.length - 1}" aria-pressed="true"`));
+  assert.equal((html.match(/aria-pressed="true"/g) || []).length, 2); // the chosen row and the user button
+  assert.match(html, /Walk: the same\./);
   assert.equal(r.render({ preset: "nonsense" }), r.render({ preset: "dotdot" }));
+});
+
+test("the trace has one row per step for every preset, and a gap only in the symlink loop", () => {
+  for (const p of m.PRESETS) {
+    for (const u of ["root", "nobody"]) {
+      const w = m.walk(tree, p.path, u);
+      const html = r.trace(w, w.steps.length - 1);
+      const rows = (html.match(/data-step="/g) || []).length;
+      const gap = html.match(/(\d+) more steps/);
+      if (w.steps.length > r.TRACE_HEAD + r.TRACE_TAIL + 2) {
+        assert.equal(p.key, "loop");
+        assert.equal(rows, r.TRACE_HEAD + r.TRACE_TAIL);
+        assert.equal(Number(gap[1]) + rows, w.steps.length);
+      } else {
+        assert.equal(rows, w.steps.length, `${p.key} ${u}`);
+        assert.equal(gap, null);
+      }
+      // Every step has a short result, and an error step names its errno.
+      for (let i = 0; i < w.steps.length; i++) {
+        const a = r.action(w, i);
+        assert.ok(a.length > 0 && a.length <= 70, `${p.key} step ${i}: ${a}`);
+        if (w.steps[i].error) assert.match(a, new RegExp(w.steps[i].error));
+      }
+    }
+  }
+  // The symlink splice is visible in the remaining column: /x becomes a/b in front of the rest.
+  const w = m.walk(tree, "/x/../c/g.txt", "root");
+  const link = w.steps.findIndex((s) => s.kind === "link");
+  assert.equal(w.steps[link].rest, "a/b/../c/g.txt");
+  assert.match(r.action(w, link), /^follow to a\/b \(link 1\), from \/$/);
 });

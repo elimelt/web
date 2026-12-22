@@ -1,4 +1,4 @@
-// Checks the ASMD stepper against two independent references:
+// Checks the ASMD chart figure against two independent references:
 // - asm-stepper.fixture.json holds cycle-by-cycle traces of the Yosys
 //   gate-level netlists synthesized from the note's SystemVerilog (gcd.sv and
 //   gcd_bin.sv, W = 8), simulated by verify.py in the note's experiments
@@ -205,13 +205,46 @@ for (const design of m.DESIGNS) {
 test("render: build-time markup is a finished figure with disabled controls", () => {
   for (const design of m.DESIGNS) {
     const html = r.render({ design, x: 12, y: 18 });
-    for (const p of ["chart", "panel", "explain"]) assert.match(html, new RegExp(`data-part="${p}"`));
-    for (const b of ["reset", "back", "step", "end"]) assert.match(html, new RegExp(`name="${b}" disabled`));
-    assert.match(html, /aria-valuetext="x = 12"/);
+    const t = m.trace(design, 12, 18);
+    for (const p of ["chart", "controls", "trace", "summary", "explain"]) assert.match(html, new RegExp(`data-part="${p}"`));
+    assert.match(html, /name="x" min="1" max="255" step="1" value="12" inputmode="numeric" disabled/);
     assert.doesNotMatch(html, /\bid="/);
-    assert.match(html, /Cycle <b>0<\/b> of (4|7)/);
+    // One trace row per cycle, its cycle number a disabled button; the first S_calc cycle is selected.
+    assert.equal((html.match(/<button type="button" name="cycle"/g) ?? []).length, t.length);
+    assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1);
+    assert.match(html, /<tr class="sel"><td><button type="button" name="cycle" value="1" aria-pressed="true" aria-label="Cycle 1" disabled>/);
+    assert.equal(t[r.FIRST].state, "S_calc");
+    assert.doesNotMatch(html, /undefined|NaN/);
   }
   assert.match(r.render({ design: "subtractive", x: 999, y: -3 }), /data-x="12" data-y="18"/);
+});
+
+test("the trace table and the signal counts agree with the trace, and the summary compares the designs", () => {
+  for (const design of m.DESIGNS) {
+    const spec = m.SPECS[design];
+    for (const [x, y] of [[12, 18], [1, 255], [128, 129], [200, 200]]) {
+      const t = m.trace(design, x, y);
+      const table = r.traceTable(spec, t, 0);
+      assert.equal((table.match(/<tr( class="sel")?><td>/g) ?? []).length, t.length);
+      // Each row shows the register values held during its cycle.
+      t.forEach((c) => {
+        if (!c.regs) return;
+        const cells = spec.regs.map((reg) => `<td>${c.regs[reg]}</td>`).join("");
+        assert.ok(table.includes(`<td><code>${c.state}</code></td>${cells}`), `${design} (${x}, ${y}) cycle ${c.index}`);
+      });
+      // Counts: S_idle asserts ready twice; the subtractive circuit asserts sub_a and sub_b once per subtraction.
+      const n = r.counts(spec, t);
+      assert.equal(n.ready, 2);
+      assert.equal(n.load, 1);
+      // The latency counts one more S_calc cycle (the final a = b test) and S_idle at the start.
+      if (design === "subtractive") assert.equal(n.sub_a + n.sub_b, quotientLatency(x, y) - 2, `(${x}, ${y})`);
+      const other = design === "binary" ? "subtractive" : "binary";
+      assert.equal(
+        r.summary(spec, t, x, y),
+        `gcd(${x}, ${y}) = ${gcd(x, y)} after ${t.length - 1} cycles from start to ready. The ${other} circuit takes ${m.trace(other, x, y).length - 1} on the same inputs.`,
+      );
+    }
+  }
 });
 
 test("explanations: one per cycle, with the final result", () => {

@@ -1,7 +1,7 @@
-// Discrete-event model of c FCFS servers fed by Poisson arrivals. The same
-// Simulator produces the statistics in the charts and the jobs drawn in the
-// animation, so the picture and the numbers come from one run of one model.
-// Time is measured in mean service times (E[S] = 1).
+// Discrete-event model of c FCFS servers fed by Poisson arrivals. The figure
+// runs it at build time for one server; the tests also check its multi-server
+// dispatch policies against closed forms and queue_experiments.py. Time is
+// measured in mean service times (E[S] = 1).
 
 export type Dist = "exp" | "det" | "bimodal";
 export type Policy = "shared" | "random" | "rr" | "jsq2" | "jsq" | "lwl";

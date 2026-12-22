@@ -20,7 +20,7 @@ export interface Scenario {
 // fq-experiments/parse_pcap.py's numbering).
 export const PRESETS: Record<string, Scenario> = {
   abc: {
-    label: "Deficit round robin on three flows, quantum 500 bytes",
+    label: "Deficit round robin on three flows",
     quantum: 500,
     flows: [
       { name: "A", sizes: [1000, 1000, 1000] },
@@ -156,40 +156,6 @@ export function simulate(flows: number[][], quantum: number): Sim {
   }
   const lmax = Math.max(1, ...packets.map((p) => p.size));
   return { quantum: q, packets, byFlow, visits, total: clock, lmax };
-}
-
-/** State after the first `steps` visits. */
-export interface View {
-  steps: number;
-  now: number; // byte-time at which the last sent packet finished
-  deficit: number[]; // per flow, after its latest visit
-  sentCount: number;
-  maxLag: number; // max over sent packets of drr - gps
-  lagPacket: number; // id of that packet, or -1
-  last: Visit | null;
-}
-
-export function view(sim: Sim, steps: number): View {
-  const s = Math.max(0, Math.min(steps, sim.visits.length));
-  const deficit = sim.byFlow.map(() => 0);
-  let now = 0;
-  let sentCount = 0;
-  let maxLag = -Infinity;
-  let lagPacket = -1;
-  for (let i = 0; i < s; i++) {
-    const v = sim.visits[i];
-    deficit[v.flow] = v.after;
-    for (const id of v.sent) {
-      const p = sim.packets[id];
-      now = p.drr;
-      sentCount += 1;
-      if (p.drr - p.gps > maxLag) {
-        maxLag = p.drr - p.gps;
-        lagPacket = id;
-      }
-    }
-  }
-  return { steps: s, now, deficit, sentCount, maxLag: lagPacket < 0 ? 0 : maxLag, lagPacket, last: s > 0 ? sim.visits[s - 1] : null };
 }
 
 export function maxLag(sim: Sim, key: "drr" | "wfq"): number {

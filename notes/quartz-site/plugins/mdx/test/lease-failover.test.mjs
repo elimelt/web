@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/lease-failover/model.ts");
 const r = await load("components/lease-failover/render.ts");
@@ -216,19 +217,54 @@ test("client B is served again only after S2 is primary", () => {
   }
 });
 
-test("render gives each preset its controls, disabled, and a narrow chart", () => {
+test("render puts each preset's controls on the timeline, disabled until the script runs", () => {
   const crash = r.render({ preset: "crash" });
   const part = r.render({ preset: "partition" });
-  assert.match(crash, /name="sync"/);
-  assert.doesNotMatch(crash, /name="lease"/);
-  assert.match(part, /name="lease"/);
+  assert.match(crash, /data-switch="sync"/);
+  assert.doesNotMatch(crash, /data-switch="lease"/);
+  assert.match(part, /data-switch="lease"/);
+  assert.match(part, /data-switch="sync"/);
   for (const html of [crash, part]) {
-    assert.doesNotMatch(html.replace(/<input[^>]*disabled>|<button[^>]*disabled>/g, ""), /<(input|button)[^>]*>/);
+    assert.doesNotMatch(html, /<input|<button|tabindex/);
+    assert.match(html, /role="slider"[^>]*aria-valuenow="370"/);
+    assert.equal((html.match(/role="(slider|switch)"/g) || []).length, (html.match(/aria-disabled="true"/g) || []).length);
     assert.match(html, /Simulation, not a trace/);
   }
   const o = m.simulate(m.PRESETS.partition.setting);
-  assert.match(r.chart(o, r.W_NARROW), /viewBox="0 0 400 /);
+  const live = r.chart(o, r.W_NARROW, { rows: ["lease", "sync"], live: true });
+  assert.match(live, /viewBox="0 0 400 /);
+  assert.equal((live.match(/tabindex="0"/g) || []).length, 3);
+  assert.match(live, /data-switch="lease" role="switch" aria-checked="false"/);
+  assert.match(live, /data-switch="sync" role="switch" aria-checked="true"/);
   assert.equal(m.presetKey("nope"), "crash");
+});
+
+test("the failure handle sits at the failure time, and a point on the timeline maps back to it", () => {
+  for (const width of [r.W, r.W_NARROW])
+    for (const at of ATS) {
+      const o = m.simulate({ failure: "crash", at, lease: false, sync: true });
+      const svg = r.chart(o, width, { rows: ["sync"], live: true });
+      const hx = Number(svg.match(/<line class="lf-hit" x1="([0-9.]+)"/)[1]);
+      assert.equal(r.atFromX(width, hx), at, `${width} ${at}`);
+      assert.match(svg, new RegExp(`aria-valuenow="${at}"`));
+    }
+  assert.equal(r.atFromX(r.W, 0), m.AT_MIN);
+  assert.equal(r.atFromX(r.W, r.W), m.AT_MAX);
+});
+
+test("svg text stays inside the viewBox and clear of other text, for every setting at both widths", () => {
+  const desk = { "*": 11, "lf-tick": 11, "lf-axis": 11, "lf-note": 11, "lf-fault-label": 11, "lf-label": 12, "lf-state": 9.5 };
+  const phone = { "*": 12, "lf-tick": 12, "lf-axis": 12, "lf-note": 12, "lf-fault-label": 12, "lf-label": 13, "lf-state": 9.5 };
+  for (const s of all) {
+    const o = m.simulate(s);
+    const rows = s.failure === "crash" ? ["sync"] : ["lease", "sync"];
+    for (const [width, sizes] of [[r.W, desk], [r.W_NARROW, phone]]) {
+      const svg = r.chart(o, width, { rows, live: true });
+      const boxes = texts(svg, sizes);
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${JSON.stringify(s)} ${width}`);
+      assert.deepEqual(overlaps(boxes), [], `${JSON.stringify(s)} ${width}`);
+    }
+  }
 });
 
 test("a tap on a client lane picks the nearest operation, and each preset has its own caption", () => {
@@ -256,5 +292,6 @@ test("a tap on a client lane picks the nearest operation, and each preset has it
   assert.doesNotMatch(crash, /partition separates/);
   assert.match(part, /partition separates S1 and client A/);
   assert.match(crash, /Tap or hover/);
+  assert.match(crash, /Drag the dashed line/);
   assert.match(crash, /aria-valuetext="370 ms"/);
 });

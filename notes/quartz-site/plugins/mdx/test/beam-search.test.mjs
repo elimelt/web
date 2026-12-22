@@ -1,5 +1,6 @@
-// Checks the in-browser beam search against figure_replay.py, an independent
-// Python replay of the same recorded log-probabilities, which itself checks
+// Checks the beam search the static figure replays at build time against
+// figure_replay.py, an independent Python replay of the same recorded
+// log-probabilities, which itself checks
 // that its finished hypotheses match the live translation model's search.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,7 +15,7 @@ const data = JSON.parse(readFileSync(path.join(dir, "beam-figure.json"), "utf8")
 const expected = JSON.parse(readFileSync(path.join(dir, "beam-figure-expected.json"), "utf8"));
 
 const model = await load("components/beam-search/model.ts");
-const view = await load("components/beam-search/view.ts");
+const render = await load("components/beam-search/render.ts");
 const p = model.prepare(data);
 const plain = (hs) => hs.map((h) => [h.tokens, h.score]);
 const close = (a, b, msg) => {
@@ -82,11 +83,25 @@ test("raw score prefers the short translation that normalization rejects", () =>
   }
 });
 
-test("renders a finished default figure with disabled controls", () => {
-  const s = view.makeState(p, 3, "raw");
-  const html = view.figureHtml(p, s, "/x.json");
-  assert.match(html, /<figure class="bs"/);
-  assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html), "every button starts disabled");
-  assert.match(html, /bs-best/);
-  assert.match(html, new RegExp(`step ${s.run.steps.length} / ${s.run.steps.length}`));
+test("the static figure draws every distinct finished hypothesis once, with each width's picks", () => {
+  const s = render.summarize(p);
+  // independent count: distinct token sequences over the Python replay's finished sets
+  const keys = new Set();
+  for (let k = 1; k <= data.kmax; k++) for (const [t] of expected[String(k)].finished) keys.add(t.join(","));
+  assert.equal(s.hyps.length, keys.size);
+  for (let k = 1; k <= data.kmax; k++) {
+    const exp = expected[String(k)];
+    const text = (i) => model.detok(data.vocab, exp.finished[i][0]);
+    assert.equal(s.hyps[s.raw[k - 1]].text, text(exp.raw), `width ${k} raw pick`);
+    assert.equal(s.hyps[s.norm[k - 1]].text, text(exp.norm), `width ${k} normalized pick`);
+    const inRun = s.hyps.filter((h) => h.widths.includes(k)).length;
+    assert.equal(inRun, exp.finished.length, `width ${k}: hypotheses listed for it`);
+  }
+  assert.deepEqual([[1, 2, 3], [3, 4, 5, 7], [2], [4, 5, 6, 7, 8]].map(render.ranges), ["1–3", "3–5, 7", "2", "4–8"]);
+  const html = render.render({});
+  assert.match(html, /<figure class="bs">/);
+  assert.equal((html.match(/<circle class="bs-pt/g) || []).length, keys.size);
+  assert.equal((html.match(/<td class="bs-text">/g) || []).length, keys.size);
+  assert.equal((html.match(/<td class="bs-(raw|norm)">/g) || []).length, 2 * data.kmax);
+  assert.doesNotMatch(html, /<button|<input|NaN|undefined/);
 });

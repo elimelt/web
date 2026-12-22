@@ -82,12 +82,59 @@ test("the note's tiny trace: FIFO 11, SJF 19/3, RR q=1 and PS 25/3", () => {
   assert.deepEqual(model.simulate("rr", jobs, { quantum: 8 }).done, model.simulate("fifo", jobs).done);
 });
 
-test("renders every control with its parts, disabled until the script runs", () => {
-  for (const control of ["none", "swap", "arrival", "quantum", "boost"]) {
-    const html = view.render({ jobs: "0:8, 3:2", policies: "sjf,srpt,rr,ps,mlfq", control, caption: "c" });
-    assert.ok(html.includes('data-part="chart"'));
-    assert.ok(!/NaN|undefined|Infinity/.test(html), control);
-    if (control !== "none") assert.ok(/ disabled/.test(html));
-    if (["arrival", "quantum", "boost"].includes(control)) assert.ok(html.includes('name="value"'));
+// The copies the note places, with the props it passes.
+const NOTE = [
+  { jobs: "0:8, 0:4, 0:1", policies: "order", control: "swap", caption: "c" },
+  { jobs: "0:8, 2:3", policies: "sjf,srpt", control: "arrival", job: 1, min: 0, max: 8, step: 1, caption: "c" },
+  { jobs: "0:8, 0:4, 0:1", policies: "rr,ps", vary: "quantum", values: "1, 2, 3, 4, 8", caption: "c" },
+  { jobs: "0:6, 1:1, 3:2, 5:1", policies: "fifo,mlfq,srpt", q0: 1, levels: 3, caption: "c" },
+  { jobs: "0:3, 1:1, 2:1, 3:1, 4:1, 5:1, 6:1, 7:1, 8:1", policies: "mlfq", q0: 1, levels: 3, vary: "boost", values: "0, 4, 2, 1", caption: "c" },
+];
+
+test("each copy in the note renders whole, with controls only where the reader acts", () => {
+  const [swap, arrival, quantum, mlfq, boost] = NOTE.map((p) => view.render(p));
+  for (const html of [swap, arrival, quantum, mlfq, boost]) assert.ok(!/NaN|undefined|Infinity/.test(html));
+  // Swap: every job but the last is a disabled button until the script runs, and the reset sits under the rows.
+  assert.equal((swap.match(/<button type="button" class="st-seg[^>]*disabled/g) ?? []).length, 3);
+  assert.ok(swap.indexOf('name="reset"') > swap.indexOf('data-part="rows"'));
+  // Arrival: B's arrival mark is the slider, inert at build time; no range input.
+  assert.match(arrival, /role="slider" tabindex="-1" aria-disabled="true"[^>]*aria-valuenow="2"/);
+  assert.ok(!/type="range"/.test(arrival));
+  // Static copies carry no control at all.
+  for (const html of [quantum, mlfq, boost]) assert.ok(!/<button|<input|role="slider"/.test(html));
+});
+
+test("a varied parameter gives one row per value, each the model's own schedule", () => {
+  const q = view.stateFrom(NOTE[2]);
+  assert.deepEqual(q.rows.map((r) => r.label), ["RR, q = 1", "RR, q = 2", "RR, q = 3", "RR, q = 4", "RR, q = 8", "PS"]);
+  const html = view.rowsHtml(q, false);
+  const means = [...html.matchAll(/mean ([\d.]+)/g)].map((m) => Number(m[1]));
+  // 25/3, 9, 31/3, 10, 11 and PS 25/3: not monotone in the quantum, and q = 8 is FIFO.
+  assert.deepEqual(means, [8.33, 9, 10.33, 10, 11, 8.33]);
+  const b = view.stateFrom(NOTE[4]);
+  assert.deepEqual(b.rows.map((r) => [r.label, r.params.boost]), [["no boost", 0], ["S = 4", 4], ["S = 2", 2], ["S = 1", 1]]);
+  const jobs = b.jobs;
+  const aDone = b.rows.map((r) => model.simulate("mlfq", jobs, r.params).done[0]);
+  assert.deepEqual(aDone, [11, 10, 6, 4]);
+  assert.ok(Math.abs(model.meanResponse(jobs, model.simulate("mlfq", jobs, b.rows[2].params)) - 26 / 9) < 1e-12);
+});
+
+test("the arrival readout states SRPT's rule, and agrees with the schedule it draws", () => {
+  const s = view.stateFrom(NOTE[1]);
+  for (let t = 0; t <= 8; t++) {
+    s.jobs[1].arrival = t;
+    const text = view.readoutText(s);
+    const srpt = model.simulate("srpt", s.jobs);
+    // B starts the moment it arrives exactly when SRPT preempts A (or starts B first, or the server is idle).
+    const startsAtOnce = srpt.pieces.some((p) => p.job === 1 && Math.abs(p.start - t) < 1e-9);
+    const claims = /preempts|starts B first|idle server/.test(text);
+    assert.equal(claims, startsAtOnce, `t = ${t}: ${text}`);
+    // The rule in the note: SRPT preempts A whenever 3 < 8 - t.
+    if (t > 0 && t < 8) assert.equal(/preempts/.test(text), 3 < 8 - t, `t = ${t}`);
   }
+  assert.equal(view.snapArrival(s, 4.4), 4);
+  assert.equal(view.snapArrival(s, -3), 0);
+  assert.equal(view.snapArrival(s, 99), 8);
+  // The axis covers every arrival the reader can pick.
+  assert.ok(s.horizon >= Math.max(...view.arrivalValues(0, 8, 1).map((t) => t + 3)));
 });

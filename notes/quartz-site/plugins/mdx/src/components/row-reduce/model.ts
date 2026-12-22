@@ -182,11 +182,33 @@ export type Solution =
   | { kind: "infinite"; particular: Q[]; free: number[]; dirs: Q[][] }
   | { kind: "none"; row: number };
 
+/** One pivot of the forward phase: the matrix it was chosen in, the rows that could hold it, and the steps it took. */
+export interface Choice {
+  /** Row and column the pivot ends up in. */
+  r: number;
+  c: number;
+  /** The matrix before this pivot's swap and eliminations. */
+  M: Q[][];
+  /** Rows at or below r with a nonzero entry in column c, in that matrix. */
+  cand: number[];
+  /** The candidate of largest magnitude, the one partial pivoting takes (the first on a tie). */
+  largest: number;
+  /** The row chosen, or null while the reader has not chosen one. */
+  chosen: number | null;
+  /** Indices into steps of this pivot's operations (first..last, empty if from > to). */
+  from: number;
+  to: number;
+}
+
 export interface Run {
   steps: Step[];
   arith: Arith;
   rule: Rule;
-  solution: Solution;
+  /** Every pivot of the forward phase, in order; the last has chosen = null if the run waits for a choice. */
+  choices: Choice[];
+  /** False when the forward phase stopped at a pivot with no choice made; then there is no backward phase. */
+  complete: boolean;
+  solution: Solution | null;
 }
 
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
@@ -220,7 +242,15 @@ export function opLabel(op: Op | null, arith: Arith): string {
 
 const clone = (M: Q[][]): Q[][] => M.map((r) => r.slice());
 
-export function reduce(input: Q[][], rule: Rule, arith: Arith): Run {
+/**
+ * Row reduces [A | b]. The pivot of each column is the first nonzero entry
+ * at or below the current row, or under "partial" the one of largest
+ * magnitude. With `picks`, picks[k] names the row (in the matrix of that
+ * moment) that holds the k-th pivot instead: a column with one candidate
+ * needs no pick, and the forward phase stops at the first pivot whose pick
+ * is missing or not a candidate, leaving the run incomplete.
+ */
+export function reduce(input: Q[][], rule: Rule, arith: Arith, picks?: readonly number[]): Run {
   const R = arith === "exact" ? (a: Q) => a : (a: Q) => roundSig(a, DIGITS);
   const m = input.length;
   const N = input[0].length;
@@ -236,13 +266,22 @@ export function reduce(input: Q[][], rule: Rule, arith: Arith): Run {
   const colWord = (c: number): string => (c === N - 1 ? "the last column" : `column ${c + 1}`);
 
   // forward phase
+  const choices: Choice[] = [];
   let r = 0;
   for (let c = 0; c < N && r < m; c++) {
     const cand: number[] = [];
     for (let i = r; i < m; i++) if (!isZero(M[i][c])) cand.push(i);
     if (cand.length === 0) continue;
-    let p = cand[0];
-    if (rule === "partial") for (const i of cand) if (cmp(abs(M[i][c]), abs(M[p][c])) > 0) p = i;
+    let largest = cand[0];
+    for (const i of cand) if (cmp(abs(M[i][c]), abs(M[largest][c])) > 0) largest = i;
+    let p: number | null = rule === "partial" ? largest : cand[0];
+    if (picks) {
+      const k = choices.length;
+      p = cand.length === 1 ? cand[0] : picks[k] !== undefined && cand.includes(picks[k]) ? picks[k] : null;
+    }
+    const choice: Choice = { r, c, M: clone(M), cand, largest, chosen: p, from: steps.length, to: steps.length - 1 };
+    choices.push(choice);
+    if (p === null) break;
     pivots.push([r, c]);
     if (p !== r) {
       [M[r], M[p]] = [M[p], M[r]];
@@ -263,8 +302,11 @@ export function reduce(input: Q[][], rule: Rule, arith: Arith): Run {
         `Clear the entry below the pivot ${fmt(M[r][c], arith)}: ${combine(f, r, i, arith)}.`,
       );
     }
+    choice.to = steps.length - 1;
     r++;
   }
+  const complete = choices.every((ch) => ch.chosen !== null);
+  if (!complete) return { steps, arith, rule, choices, complete, solution: null };
   // The last forward step (or the start, if nothing happened) is in echelon form.
   steps[steps.length - 1].echelon = true;
   if (steps.length === 1) steps[0].pivots = pivots.map((p) => [p[0], p[1]] as [number, number]);
@@ -289,7 +331,22 @@ export function reduce(input: Q[][], rule: Rule, arith: Arith): Run {
       );
     }
   }
-  return { steps, arith, rule, solution: solve(M, pivots) };
+  return { steps, arith, rule, choices, complete, solution: solve(M, pivots) };
+}
+
+/**
+ * The growth factor of the forward phase: the largest magnitude of any
+ * coefficient entry (the augmented column left out) in any matrix up to row
+ * echelon form, over the largest magnitude in A.
+ */
+export function growth(run: Run): number {
+  const n = run.steps[0].M[0].length - 1;
+  const maxAbs = (M: Q[][]) => Math.max(...M.flatMap((row) => row.slice(0, n).map((a) => Math.abs(toNumber(a)))));
+  const end = run.steps.findIndex((s) => s.echelon);
+  const upto = end < 0 ? run.steps.length - 1 : end;
+  let top = 0;
+  for (let k = 0; k <= upto; k++) top = Math.max(top, maxAbs(run.steps[k].M));
+  return top / maxAbs(run.steps[0].M);
 }
 
 /** "subtract 2 times row 1 from row 3", "add row 2 to row 1". */

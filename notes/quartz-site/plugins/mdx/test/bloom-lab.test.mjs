@@ -9,11 +9,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ref = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/probabilistic/bloom-experiments/figure-check.json"), "utf8"));
 const m = await load("components/bloom-lab/model.ts");
 const r = await load("components/bloom-lab/render.ts");
+const d = await load("components/bloom-lab/data.ts");
 
 test("fmix32 and the seed stream match the reference", () => {
   for (const x of ref.mix) assert.equal(m.fmix32(x.x >>> 0), x.fmix32);
@@ -95,24 +97,60 @@ test("the third LevelDB probe takes few values", () => {
   assert.ok(seen.size > 100000, `${seen.size}`);
 });
 
-test("the readout reports the counts it drew", () => {
-  const pts = m.sweep("standard", 10, 1, 1 << 16, 1 << 14);
-  assert.equal(pts.length, m.KMAX);
-  const text = r.readout("standard", 10, 7, pts[6]);
-  assert.ok(text.includes(pts[6].fp.toLocaleString("en-US")));
-  assert.ok(text.includes("16,384"));
-  const s = r.smallFilter("blocked512", 10, 7, 1, 0);
-  assert.equal(new Set(s.probes.map((p) => p.pos >>> 9)).size, 1);
-  const s64 = r.smallFilter("blocked64", 10, 7, 1, 0);
-  assert.equal(new Set(s64.probes.map((p) => p.pos >>> 6)).size, 1);
-  const checked = s.probes.filter((p) => p.checked);
-  assert.ok(checked.every((p, i) => p.set || i === checked.length - 1));
-  assert.equal(s.hit, s.probes.every((p) => p.set));
+test("data.ts holds sweep() at the figure's bits per key and seed for every layout", () => {
+  assert.deepEqual(Object.keys(d.SWEEPS), m.LAYOUTS.map((l) => l.id));
+  for (const { id } of m.LAYOUTS) assert.deepEqual(d.SWEEPS[id], m.sweep(id, m.FIGURE_B, m.FIGURE_SEED), id);
 });
 
-test("render produces one figure with its controls disabled until mounted", () => {
-  const html = r.render({ seed: 1 });
+test("the recorded sweeps show the effects the note reads off the figure", () => {
+  const rate = (l, k) => d.SWEEPS[l][k - 1].fp / d.SWEEPS[l][k - 1].q;
+  const std7 = m.fprStandard(10, 7);
+  assert.ok(Math.abs(rate("blocked512", 7) / std7 - 1.18) < 0.03, `${rate("blocked512", 7) / std7}`);
+  assert.ok(Math.abs(rate("blocked64", 7) / std7 - 2.6) < 0.05, `${rate("blocked64", 7) / std7}`);
+  const argmin = (l) => d.SWEEPS[l].reduce((a, p) => (p.fp < a.fp ? p : a)).k;
+  assert.equal(argmin("blocked512"), 6);
+  // every measured point and drawn curve lies inside the plotted range
+  for (const { id } of m.LAYOUTS) {
+    for (const p of d.SWEEPS[id]) {
+      const [lo, hi] = m.wilson(p.fp, p.q);
+      assert.ok(lo > r.YLO && hi < r.YHI, `${id} k=${p.k}`);
+      assert.ok(m.theory(id, 10, p.k) > r.YLO && m.theory(id, 10, p.k) < r.YHI);
+    }
+  }
+});
+
+test("the probe maps: blocked layouts keep one key's probes in one line or one word", () => {
+  const s = r.smallFilter("blocked512", 10, 7, 1, 0);
+  assert.deepEqual({ lines: r.spread(s).lines }, { lines: 1 });
+  const s64 = r.smallFilter("blocked64", 10, 7, 1, 0);
+  assert.equal(r.spread(s64).words, 1);
+  const std = r.smallFilter("standard", 10, 7, 1, 0);
+  assert.ok(r.spread(std).words >= 5);
+  for (const x of [s, s64, std]) {
+    const checked = x.probes.filter((p) => p.checked);
+    assert.ok(checked.every((p, i) => p.set || i === checked.length - 1));
+    assert.equal(x.hit, x.probes.every((p) => p.set));
+  }
+});
+
+test("render: a static figure with one panel per layout, each with 16 points and k probes", () => {
+  const html = r.render({});
   assert.equal((html.match(/<figure/g) || []).length, 1);
-  assert.equal((html.match(/ disabled/g) || []).length, 5);
+  assert.doesNotMatch(html, /<(button|input|select)\b|disabled/);
+  assert.equal((html.match(/<svg /g) || []).length, m.LAYOUTS.length);
+  assert.equal((html.match(/class="bl-dot"/g) || []).length, m.LAYOUTS.length * m.KMAX);
+  assert.equal((html.match(/class="bl-probe-/g) || []).length, m.LAYOUTS.length * r.MARK_K);
+  assert.equal((html.match(/class="bl-blk"/g) || []).length, 2);
   assert.ok(!html.includes("NaN"));
+});
+
+test("panel labels stay inside each SVG and apart at the desktop and phone sizes of style.scss", () => {
+  const SIZES = { desktop: { "bl-tick": 15, "bl-note": 15, "bl-title": 16 }, phone: { "bl-tick": 18, "bl-note": 18, "bl-title": 20 } };
+  for (const svg of r.render({}).match(/<svg[\s\S]*?<\/svg>/g)) {
+    for (const [size, sizes] of Object.entries(SIZES)) {
+      const boxes = texts(svg, sizes);
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], size);
+      assert.deepEqual(overlaps(boxes), [], size);
+    }
+  }
 });

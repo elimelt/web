@@ -23,6 +23,9 @@ export const LOGM = 20;
 export const M = 1 << LOGM;
 export const Q = 1 << 19;
 export const KMAX = 16;
+/** The figure's bits per key and seed (data.ts holds its sweeps). */
+export const FIGURE_B = 10;
+export const FIGURE_SEED = 1;
 
 export function fmix32(h: number): number {
   h ^= h >>> 16;

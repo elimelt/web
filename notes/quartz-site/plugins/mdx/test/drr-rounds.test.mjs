@@ -1,4 +1,4 @@
-// Checks the DRR stepper's model against fq.py (content/systems/scheduling/
+// Checks the DRR figure's model against fq.py (content/systems/scheduling/
 // 3-network-and-packet/fq-experiments), a separate Python implementation of
 // fluid GPS, WFQ and event-driven DRR, through drr-rounds.fixture.json, and
 // against two published bounds: WFQ finishes each packet at most Lmax after
@@ -70,15 +70,33 @@ test("WFQ lag behind GPS stays within Lmax; DRR deficit within [0, Lmax)", () =>
   }
 });
 
-test("render shows the finished preset with controls disabled", () => {
+test("render: one timeline per quantum, drawn from the simulation, no controls", () => {
   const html = r.render({ preset: "abc" });
   assert.match(html, /<figure class="drr"/);
-  assert.match(html, /name="step" disabled/);
-  assert.match(html, /Sent <b>16<\/b> of 16 packets in <b>12<\/b> visits/);
-  const small = r.render({ preset: "abc-small" });
-  assert.match(small, /data-quantum="100"/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/, "a static figure has no controls");
+  assert.doesNotMatch(html, /NaN|undefined/);
+  const quanta = [...html.matchAll(/<section class="drr-panel" data-quantum="(\d+)">/g)].map((x) => Number(x[1]));
+  assert.deepEqual(quanta, [100, 500, 3000]);
+  const chunks = html.split('<section class="drr-panel"').slice(1);
+  chunks.forEach((chunk, i) => {
+    const sim = m.simulate(m.PRESETS.abc.flows.map((f) => f.sizes), quanta[i]);
+    // One transmission and one connector per packet; red exactly where DRR is later than GPS.
+    assert.equal((chunk.match(/class="drr-tx"/g) || []).length, sim.packets.length);
+    assert.equal((chunk.match(/class="drr-link drr-late/g) || []).length, sim.packets.filter((p) => p.drr > p.gps).length);
+    assert.ok(chunk.includes(`${sim.visits.length} visits`), `q=${quanta[i]} visits`);
+  });
+  // The numbers the note cites: 58 visits at 100 B with no packet late; 12 at 500 B, the latest 400 after GPS.
+  assert.match(chunks[0], /58 visits; no packet leaves later than GPS/);
+  assert.match(chunks[1], /12 visits; 4 of 16 packets leave after GPS, the latest 400 byte-times after/);
+  // Only the last panel carries the axis.
+  assert.equal((html.match(/byte-times<\/text>/g) || []).length, 1);
+});
+
+test("quanta come from the attribute when valid, else the defaults", () => {
+  assert.deepEqual(r.quantaOf("abc", "500 100"), [100, 500]);
+  assert.deepEqual(r.quantaOf("abc", "50,20000"), [50]);
+  assert.deepEqual(r.quantaOf("abc", "1"), [100, 500, 3000]);
+  assert.deepEqual(r.quantaOf("abc", "x"), [100, 500, 3000]);
+  assert.deepEqual(r.quantaOf("trace", undefined), [100, 1514, 3000]);
   assert.match(r.render({ preset: "nope" }), /data-preset="abc"/);
-  // The view at step 0 has nothing sent.
-  const sim = m.simulate([[100]], 500);
-  assert.equal(m.view(sim, 0).sentCount, 0);
 });

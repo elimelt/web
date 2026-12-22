@@ -130,21 +130,46 @@ test("summary statistics decompose: rmse^2 = bias^2 + sd^2", () => {
   for (const k of m.NAMES) assert.ok(sim.stats[k].rmse >= sim.stats[k].sd - 1e-12, `${k}: rmse below sd`);
 });
 
-test("chunked runs reproduce a single run", () => {
-  const a = m.simulate(P, 0.1, 200, 30, mulberry32(9));
-  const run = new m.Run(P, 0.1, 200, 30, mulberry32(9));
-  while (!run.step(7));
-  const b = run.result();
-  for (const k of m.NAMES) assert.deepEqual(Array.from(a.values[k]), Array.from(b.values[k]));
+test("rare rows: counted exactly, and logs without one occur at the closed-form rate", () => {
+  // supportRows against a direct count on a hand-made log
+  const log = { ctx: Int32Array.from([0, 1, 2, 3, 4, 5]), act: Uint8Array.from([0, 0, 0, 0, 0, 0]) };
+  let want = 0;
+  for (let t = 0; t < 6; t++) if (log.act[t] === P.cand[t] && P.cand[t] !== P.prod[t]) want++;
+  assert.equal(m.supportRows(P, log), want);
+  // P(row is rare) = P(disagree) * eps / K, so P(a log of n rows has none) = (1 - q)^n
+  let dis = 0;
+  for (let i = 0; i < P.N; i++) dis += P.cand[i] !== P.prod[i] ? 1 : 0;
+  const sims = render.simulations();
+  assert.deepEqual(sims.map((s) => s.eps), m.SHOWN_EPS.map((ei) => m.EPS_STEPS[ei]));
+  for (const sim of sims) {
+    const q = (dis / P.N) * (sim.eps / m.K);
+    const p0 = (1 - q) ** sim.n;
+    const got = render.unsupported(sim) / sim.reps;
+    const se = Math.sqrt((p0 * (1 - p0)) / sim.reps);
+    assert.ok(Math.abs(got - p0) <= 4.5 * se + 1e-12, `eps ${sim.eps}: ${got} vs ${p0}`);
+    // a log with no rare row gives IPS no weight on the disagreement contexts, so it misses their value
+    if (sim.eps > 0 && sim.eps < 1) {
+      let lo = 0, c0 = 0, hi = 0, c1 = 0;
+      sim.values.ips.forEach((v, r) => (sim.support[r] ? ((hi += v), c1++) : ((lo += v), c0++)));
+      assert.ok(lo / c0 < sim.V && hi / c1 > sim.V, `eps ${sim.eps}: ${lo / c0} vs ${hi / c1}`);
+    }
+  }
 });
 
-test("renders a finished figure with disabled controls", () => {
+test("renders the static figure: one strip per estimator and rate, no controls", () => {
   const html = render.render();
-  assert.match(html, /<figure class="ope"/);
-  assert.equal((html.match(/class="ope-row"/g) || []).length, 5);
-  assert.equal((html.match(/ disabled/g) || []).length, 3);
-  assert.doesNotMatch(html, /NaN|undefined|Infinity/);
-  assert.match(html, /aria-valuetext="ε = 0.05"/);
-  assert.match(html, /<tbody>(<tr>.*?<\/tr>){5}<\/tbody>/);
-  assert.match(render.readout(m.simulate(P, 0.05, 100, 10, mulberry32(1)), 200), /10 of 200 logs/);
+  assert.match(html, /<figure class="ope">/);
+  assert.equal((html.match(/class="ope-cell"/g) || []).length, 5 * m.SHOWN_EPS.length);
+  assert.equal((html.match(/class="ope-col"/g) || []).length, m.SHOWN_EPS.length);
+  assert.doesNotMatch(html, /<input|<button|NaN|undefined|Infinity/);
+  // every strip carries one tick per log that falls on the axis
+  const strips = html.match(/<svg class="ope-strip"[\s\S]*?<\/svg>/g);
+  assert.equal(strips.length, 15);
+  const sims = render.simulations();
+  strips.forEach((sv, i) => {
+    const sim = sims[i % sims.length];
+    const k = m.NAMES[Math.floor(i / sims.length)];
+    const onAxis = Array.from(sim.values[k]).filter((v) => v >= render.XMIN && v <= render.XMAX).length;
+    assert.equal((sv.match(/M[\d.]+ 9V31/g) || []).length, onAxis, `strip ${i}`);
+  });
 });

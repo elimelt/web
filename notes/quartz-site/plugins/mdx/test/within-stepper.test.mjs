@@ -1,9 +1,9 @@
-// Checks the within-stepper against SQLite: figure_reference.py builds the
+// Checks the recursive-query figure against SQLite: figure_reference.py builds the
 // same graph in the book's schema, runs the book's Example 2-5 query, the
 // recursive CTEs with an iteration counter, the upward UNION ALL evaluation
 // and the document query, and records every iteration's rows. Also checks the
-// counters against their definitions, that text the client swaps reserves
-// its longest form, and that SVG labels fit and do not collide.
+// counters against their definitions, the iteration badges against SQLite's
+// layers, and that SVG labels and badges fit and do not collide.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -71,36 +71,44 @@ test("counters follow their definitions", () => {
   }
 });
 
-test("changing text fits the space reserved for it", () => {
-  for (const mode of m.MODES) {
-    for (const s of m.run(mode)) {
-      // narration: 6 lines of about 45 characters at 380px
-      assert.ok(s.text.length <= 250, `${mode}: ${s.text}`);
-      assert.ok(s.working.length <= 4, `${mode}: ${s.working}`);
-      // one row of the working table per line at phone width (0.7rem monospace)
-      for (const w of s.working) assert.ok(w.length <= 43, w);
-      // result line: two lines at phone width
-      assert.ok(s.result.length <= 80, s.result);
-      assert.ok(`Working table · ${s.phase}`.length <= 40, s.phase);
-      assert.ok(!/\+ -|\bundefined\b|NaN/.test(s.text + s.result), s.text);
+test("svg labels and badges fit inside their boxes and the viewBox without colliding", () => {
+  for (const dir of r.DIRECTIONS) {
+    const svg = r.graphSvg(dir);
+    for (const phone of [0, 1]) {
+      const sizes = { "wst-name": r.FONT["wst-name"][phone], "wst-elabel": r.FONT["wst-elabel"][phone], "wst-btext": r.FONT["wst-btext"][phone] };
+      const boxes = texts(svg, sizes);
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${dir} phone=${phone}`);
+      assert.deepEqual(overlaps(boxes), [], `${dir} phone=${phone}`);
+      const names = new Set(m.VERTICES.map((v) => v.label));
+      for (const b of boxes.filter((x) => names.has(x.label))) assert.ok(b.x2 - b.x1 <= m.BOX_W - 6, `${b.label} too wide`);
     }
   }
 });
 
-test("svg labels fit inside their boxes and the viewBox", () => {
-  for (const mode of m.MODES) {
-    const state = r.stateFor(mode);
-    for (let step = 0; step < state.steps.length; step++) {
-      state.step = step;
-      const svg = r.graphSvg(state);
-      for (const phone of [0, 1]) {
-        const sizes = { "wst-name": r.FONT["wst-name"][phone], "wst-elabel": r.FONT["wst-elabel"][phone] };
-        const boxes = texts(svg, sizes);
-        assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${mode} phone=${phone}`);
-        assert.deepEqual(overlaps(boxes), [], `${mode} phone=${phone}`);
-        const names = new Set(m.VERTICES.map((v) => v.label));
-        for (const b of boxes.filter((x) => names.has(x.label))) assert.ok(b.x2 - b.x1 <= m.BOX_W - 6, `${b.label} too wide`);
-      }
+test("each badge's pill holds its text and stays clear of the vertex boxes and the edge labels", () => {
+  const gap = (a, b) => Math.hypot(Math.max(a.x1 - b.x2, 0, b.x1 - a.x2), Math.max(a.y1 - b.y2, 0, b.y1 - a.y2));
+  for (const dir of r.DIRECTIONS) {
+    const pills = [];
+    for (const [i, mark] of m.edgeMarks(dir)) {
+      const text = r.badgeText(mark);
+      const [hw, hh] = r.badgeHalf(text);
+      for (const phone of [0, 1]) assert.ok(width(text, r.FONT["wst-btext"][phone]) / 2 + 2 <= hw, `${dir} badge ${text}`);
+      const [x, y] = r.badgeAt(i);
+      pills.push({ i, x1: x - hw, x2: x + hw, y1: y - hh, y2: y + hh });
+    }
+    for (const p of pills) {
+      m.VERTICES.forEach((v) => {
+        const vy = m.ROW_Y[v.row];
+        const box = { x1: v.x - m.BOX_W / 2, x2: v.x + m.BOX_W / 2, y1: vy - m.BOX_H / 2, y2: vy + m.BOX_H / 2 };
+        assert.ok(gap(p, box) >= 1, `${dir}: badge of edge ${p.i} touches ${v.label}`);
+      });
+      m.EDGES.forEach((e, j) => {
+        if (e.label === "within") return;
+        const [x, y] = r.edgeLabelAt(j);
+        const lab = { x1: x - r.LABEL_HALF[0], x2: x + r.LABEL_HALF[0], y1: y - r.LABEL_HALF[1], y2: y + r.LABEL_HALF[1] };
+        assert.ok(gap(p, lab) >= 2, `${dir}: badge of edge ${p.i} touches the label of edge ${j}`);
+      });
+      for (const o of pills) if (o !== p) assert.ok(gap(p, o) >= 2, `${dir}: badges of edges ${p.i} and ${o.i} touch`);
     }
   }
 });
@@ -143,13 +151,52 @@ test("edge labels sit beside their edges, clear of every line, box and other lab
   }
 });
 
-test("render starts at step 0 with disabled controls, and two copies keep separate marker ids", () => {
+test("the badges match SQLite's iterations", () => {
+  // From the locations: the vertex added by iteration k of a CTE is the tail of the edge marked k.
+  const back = m.edgeMarks("backward");
+  for (const [root, layers] of [[m.USA, ref.in_usa_layers], [m.EUROPE, ref.in_europe_layers]]) {
+    layers.forEach((names, k) => {
+      if (k === 0) return;
+      for (const n of names) {
+        const i = m.EDGES.findIndex((e) => e.label === "within" && name(e.tail) === n);
+        assert.deepEqual(back.get(i), { iter: k, rows: 1 }, `${name(root)} ${n}`);
+      }
+    });
+    const subtree = layers.flat().length - 1;
+    assert.equal([...back].filter(([i, mk]) => mk.iter !== "J" && layers.flat().includes(name(m.EDGES[i].head))).length, subtree);
+  }
+  const answer = new Set(ref.book_query);
+  for (const [i, mk] of back) if (mk.iter === "J") assert.ok(m.EDGES[i].label !== "within");
+  // From the people: the rows of layer k at location v crossed the within edges into v in iteration k.
+  const fwd = m.edgeMarks("forward");
+  ref.up_layers.forEach((rows, k) => {
+    const byLoc = new Map();
+    for (const [, , loc] of rows) byLoc.set(loc, (byLoc.get(loc) ?? 0) + 1);
+    for (const [loc, count] of byLoc) {
+      const into = [...fwd].filter(([i, mk]) => mk.iter === k && name(m.EDGES[i].head) === loc);
+      assert.equal(into.reduce((a, [, mk]) => a + mk.rows, 0), count, `layer ${k} ${loc}`);
+    }
+  });
+  const crossed = [...fwd].filter(([, mk]) => mk.iter !== 0).reduce((a, [, mk]) => a + mk.rows, 0);
+  assert.equal(crossed, ref.up_layers.slice(1).flat().length);
+  assert.ok(answer.size > 0);
+});
+
+test("render draws one graph per direction, every followed edge badged, and a document per person", () => {
   const html = r.render({});
-  assert.match(html, /<output name="step">0 \/ \d+<\/output>/);
-  assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html));
-  const a = r.graphSvg(r.stateFor("forward", "wst-1"));
-  const b = r.graphSvg(r.stateFor("forward", "wst-2"));
-  assert.match(a, /id="wst-1-arrow"/);
-  assert.match(b, /url\(#wst-2-arrow\)/);
-  assert.ok(!a.includes("wst-2-"));
+  assert.equal((html.match(/<svg /g) || []).length, 2);
+  for (const dir of r.DIRECTIONS) {
+    const svg = r.graphSvg(dir);
+    assert.equal((svg.match(/class="wst-badge"/g) || []).length, m.edgeMarks(dir).size);
+    assert.equal((svg.match(/class="wst-edge[^"]*wst-hot/g) || []).length, m.edgeMarks(dir).size);
+    assert.equal((svg.match(/wst-reached/g) || []).length, m.reached(dir).filter((v) => m.VERTICES[v].kind === "location").length);
+  }
+  // Utah and Wales hold nobody: the walk down reaches them, the walk up does not.
+  for (const n of ["Utah", "Wales"]) {
+    const v = m.VERTICES.findIndex((x) => x.name === n);
+    assert.ok(m.reached("backward").includes(v) && !m.reached("forward").includes(v), n);
+  }
+  assert.equal((html.match(/<tr class="wst-row-/g) || []).length, ref.people.length);
+  for (const mode of ["backward", "forward", "document"]) assert.ok(html.includes(r.tally(mode)), mode);
+  assert.doesNotMatch(html, /<button|<input|NaN|undefined/);
 });

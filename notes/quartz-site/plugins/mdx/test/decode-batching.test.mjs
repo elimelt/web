@@ -82,26 +82,34 @@ test("the cost model's step time never falls as the batch grows", () => {
   assert.ok(model.stepTime(64, 0) > 3 * model.stepTime(1, 0));
 });
 
-test("renders the default case with disabled controls and both policies", () => {
+test("renders the static figure: both policies at every cap, no controls", () => {
   const html = render.render({ caption: "A caption" });
-  assert.match(html, /<figure class="db"/);
-  assert.equal((html.match(/disabled/g) || []).length, 2);
-  assert.match(html, /Static/);
-  assert.match(html, /Continuous/);
+  assert.match(html, /<figure class="db">/);
+  assert.doesNotMatch(html, /<input|<button|disabled|NaN|undefined/);
+  assert.equal((html.match(/<rect class="db-pt db-static"/g) || []).length, render.CAPS.length);
+  assert.equal((html.match(/<circle class="db-pt db-cont"/g) || []).length, render.CAPS.length);
+  assert.equal((html.match(/<polyline class="db-path/g) || []).length, 2);
   assert.match(html, /<figcaption>A caption<\/figcaption>/);
-  assert.match(html, /aria-valuetext="0\.20 req\/s"/);
-  // The table keeps four body rows for every input, so the figure does not change height.
-  for (const rate of render.RATES) {
-    for (const bmax of [1, 16, 64]) {
-      const t = render.table(render.run({ rate, bmax }));
-      assert.equal((t.match(/<tr>/g) || []).length, 5);
-    }
-  }
+  assert.equal((html.match(/<tr><th scope="row">/g) || []).length, render.CAPS.length);
+  // the rates and caps the note quotes are among those drawn
+  for (const e of fixture.experiments) if (e.rate !== 0.4) assert.ok([render.HEAVY, render.LIGHT].includes(e.rate) && render.CAPS.includes(e.bmax), `${e.rate} ${e.bmax}`);
 });
 
-test("durations stay short, and the slider reaches the rates the note quotes", () => {
+test("under saturation continuous batching delivers more at every cap above 1, and stays on or below the cost curve", () => {
+  const r = render.run();
+  render.CAPS.forEach((b, k) => {
+    const s = r.static[k].heavy;
+    const c = r.continuous[k].heavy;
+    if (b === 1) close(s.tokensPerS, c.tokensPerS, "cap 1");
+    else assert.ok(c.tokensPerS > s.tokensPerS, `cap ${b}`);
+    // no policy beats the cost model's best throughput at its cap
+    const best = Math.max(...Array.from({ length: b }, (_, i) => (i + 1) / model.stepTime(i + 1, 0)));
+    for (const m of [s, c]) assert.ok(m.tokensPerS <= best + 1e-9, `cap ${b}: ${m.tokensPerS} vs ${best}`);
+  });
+});
+
+test("durations stay short", () => {
   assert.deepEqual([0.1, 5, 45, 120, 1291, 2632].map(render.dur), ["100 ms", "5.0 s", "45 s", "2.0 min", "22 min", "44 min"]);
-  for (const e of fixture.experiments) assert.ok(render.RATES.includes(e.rate), `rate ${e.rate}`);
 });
 
 test("the figure's experiments reproduce the reference's numbers the note quotes", () => {

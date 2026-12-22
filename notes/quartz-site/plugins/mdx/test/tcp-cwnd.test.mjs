@@ -106,18 +106,57 @@ test("a timeout waits one RTO and restarts from one packet", () => {
   assert.ok(Math.abs(s.points[i + 1].ssthresh - Math.max(e.w / 2, 2)) < 1e-9);
 });
 
-test("render: every preset, disabled controls, unique clip ids, finite numbers", () => {
+test("render: the static figure draws the main setting and one panel per other regime", () => {
   const seen = new Set();
   for (const preset of ["default", "slow-start", "timeout", "random-loss", "long-rtt", "nonsense"]) {
     const html = r.render({ preset });
     assert.match(html, /<figure class="tc"/);
     assert.ok(!/NaN|undefined|Infinity/.test(html), preset);
-    for (const b of html.match(/<(button|input)[^>]*>/g)) assert.match(b, /disabled/);
-    const id = html.match(/clipPath id="([^"]+)"/)[1];
-    assert.ok(!seen.has(id));
-    seen.add(id);
+    assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
+    const ids = [...html.matchAll(/clipPath id="([^"]+)"/g)].map((m) => m[1]);
+    for (const id of ids) {
+      assert.ok(!seen.has(id), id);
+      seen.add(id);
+    }
+    // the main chart twice (wide and narrow), then a panel for every regime that is not the main one
+    const panels = r.PANELS.filter((p) => p.key !== preset).length;
+    assert.equal((html.match(/class="tc-panel"/g) || []).length, panels);
+    assert.equal(ids.length, 2 + panels);
   }
+  const html = r.render({ preset: "long-rtt" });
+  // every panel's utilization is the simulation's
+  for (const p of r.PANELS) {
+    for (const { algo, run } of r.runs(p.state)) {
+      assert.match(html, new RegExp(`${algo === "reno" ? "Reno" : "CUBIC"} <b>${(run.utilization * 100).toFixed(0)}%</b>`));
+    }
+  }
+  // the random-loss panel draws the Mathis window sqrt(3 / 2p) at p = 1e-4
+  assert.match(html, /Mathis 122</);
+  // the timeout panel shades the RTO wait the estimator produced
+  const to = r.runs(r.PANELS.find((p) => p.key === "timeout").state)[0].run.events.find((e) => e.kind === "timeout");
+  assert.match(html, new RegExp(`RTO wait ${Math.round(to.rto * 1000)} ms`));
   const s = r.initialState({ preset: "random-loss" });
   assert.match(r.readout(s), /Mathis et al\. predict/);
   assert.match(r.chart(s, r.W_NARROW, "x"), /viewBox="0 0 400 /);
+});
+
+test("the simplified trace path keeps the start, the end and the extremes of the full one", () => {
+  for (const p of r.PANELS) {
+    for (const { run } of r.runs(p.state)) {
+      const pts = run.points.map((q) => ({ t: q.t, dt: q.dt, v: q.cwnd }));
+      const x = (t) => t * 10;
+      const y = (v) => 200 - v / 10;
+      const d = r.stepPath(pts, x, y);
+      const verts = [...d.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+      const full = pts.flatMap((q) => [[x(q.t), y(q.v)], [x(q.t + q.dt), y(q.v)]]);
+      assert.ok(verts.length < full.length);
+      for (const k of [0, 1]) {
+        assert.ok(Math.abs(verts[0][k] - full[0][k]) < 0.06);
+        assert.ok(Math.abs(verts.at(-1)[k] - full.at(-1)[k]) < 0.06);
+      }
+      const ys = (vs) => vs.map((v) => v[1]);
+      assert.ok(Math.abs(Math.min(...ys(verts)) - Math.min(...ys(full))) < 0.56);
+      assert.ok(Math.abs(Math.max(...ys(verts)) - Math.max(...ys(full))) < 0.56);
+    }
+  }
 });

@@ -1,6 +1,7 @@
-// Checks the retry lab's model against three independent references: brute
-// enumeration of every sequence of send outcomes, a Monte Carlo run of the
-// sampler the diagram uses, and the Linux measurements in
+// Checks the retry lab's model against independent references: brute
+// enumeration of every sequence of send outcomes (also as the calls a reader
+// can build on the diagram), a Monte Carlo run of the sampler, and the Linux
+// measurements in
 // rpc-experiments/sem-results.json (kernel drops on loopback).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/retry-lab/model.ts");
 const r = await load("components/retry-lab/render.ts");
@@ -118,14 +120,95 @@ test("model predicts every measurement within sampling error", () => {
   }
 });
 
-test("render produces a complete, disabled figure and responds to props", () => {
-  const html = r.render({ mode: "amo", q: 0.1, r: 0.3, seed: 5 });
-  assert.match(html, /<figure class="rl" data-mode="amo" data-q="0.1" data-r="0.3" data-seed="5">/);
-  assert.equal((html.match(/disabled/g) || []).length, 6);
-  assert.match(html, /measured/);
-  const bad = r.render({ q: 0.17 });
-  assert.match(bad, /data-q="0.2"/);
+/** Every drop pattern the reader can set on the diagram, as (mode, drops). */
+function* patterns() {
+  for (let mask = 0; mask < 256; mask++) {
+    const req = [0, 1, 2, 3].map((i) => Boolean(mask & (1 << i)));
+    const rep = [0, 1, 2, 3].map((i) => Boolean(mask & (1 << (i + 4))));
+    yield { req, rep };
+  }
+}
+
+test("the calls the reader can build cover every outcome once, with probabilities that add up to the exact distribution", () => {
+  for (const mode of ["alo", "amo"]) {
+    const seen = new Map();
+    for (const drops of patterns()) {
+      const t = r.traceFor({ mode, drops });
+      seen.set(t.sends.map((x) => x.outcome).join(","), t);
+    }
+    // Every sequence of at most 4 sends that stops at the first success: 4 sends of lost or orphan (2^4), or a success after 0..3 of them.
+    assert.equal(seen.size, 16 + 1 + 2 + 4 + 8);
+    const d = m.distribution({ q: m.FIG_Q, r: m.FIG_R, sends: r.SENDS, mode });
+    const ok = new Array(m.BINS).fill(0);
+    const fail = new Array(m.BINS).fill(0);
+    let total = 0;
+    for (const t of seen.values()) {
+      const p = m.traceProbability(t, m.FIG_Q, m.FIG_R);
+      (t.ok ? ok : fail)[r.binOf(t)] += p;
+      total += p;
+    }
+    assert.ok(Math.abs(total - 1) < 1e-12);
+    for (let b = 0; b < m.BINS; b++) {
+      assert.ok(Math.abs(ok[b] - d.ok[b]) < 1e-12, `${mode} ok ${b}`);
+      assert.ok(Math.abs(fail[b] - d.fail[b]) < 1e-12, `${mode} fail ${b}`);
+    }
+  }
+});
+
+test("render opens on a lost reply and a resend, with every control disabled until the script runs", () => {
+  const html = r.render({});
+  assert.match(html, /<figure class="rtl" data-mode="alo">/);
+  assert.doesNotMatch(html, /tabindex|NaN|undefined/);
+  assert.equal((html.match(/role="switch"/g) || []).length, 4);
+  assert.equal((html.match(/role="switch"[^>]*aria-disabled="true"/g) || []).length, 4);
+  assert.equal((html.match(/<button[^>]*disabled>/g) || []).length, 2);
+  assert.doesNotMatch(html, /<input/);
   const s = r.initialState({});
-  assert.equal(r.measuredFor({ ...s, sends: 3 }), undefined);
-  assert.ok(r.ladder(s, r.W_NARROW).startsWith(`<svg viewBox="0 0 ${r.W_NARROW} `));
+  const t = r.traceFor(s);
+  assert.deepEqual(t.sends.map((x) => x.outcome), ["orphan", "success"]);
+  assert.equal(t.executions, 2);
+  assert.equal(r.traceFor({ ...s, mode: "amo" }).executions, 1);
+  assert.match(r.outcome(s), /reply after 2 sends.*ran the procedure twice/);
+  assert.ok(r.outcome(s).includes(r.pct(m.FIG_R * (1 - m.FIG_Q) * (1 - m.FIG_Q) * (1 - m.FIG_R))));
+  // The outlined bin is the call's execution count, in the chart of the server's semantics only.
+  assert.equal((html.match(/class="rtl-hitbin"/g) || []).length, 1);
+  assert.ok(r.bars("alo", 2).includes("rtl-hitbin") && !r.bars("amo", null).includes("rtl-hitbin"));
+  // Both semantics were measured at the figure's setting, and the diamonds are drawn.
+  for (const mode of ["alo", "amo"]) {
+    assert.ok(r.measuredFor(mode));
+    assert.equal((r.bars(mode).match(/class="rtl-meas"/g) || []).length, m.BINS);
+  }
+  const live = r.ladder(s, r.W, true);
+  assert.equal((live.match(/tabindex="0"/g) || []).length, 4);
+  assert.doesNotMatch(live, /aria-disabled/);
+});
+
+test("an error reports both ways it can arise, with the exact probabilities", () => {
+  const all = { req: [true, true, true, true], rep: [false, false, false, false] };
+  for (const mode of ["alo", "amo"]) {
+    const text = r.outcome({ mode, drops: all });
+    const d = m.distribution({ q: m.FIG_Q, r: m.FIG_R, sends: r.SENDS, mode });
+    assert.match(text, /error after 4 sends.*zero times/);
+    assert.ok(text.includes(`no execution has probability ${r.pct(d.pFailNone)}`));
+    assert.ok(text.includes(`at least one ${r.pct(d.pFailExecuted)}`));
+    assert.ok(Math.abs(d.pFailNone - m.FIG_Q ** 4) < 1e-12);
+  }
+});
+
+test("svg text fits the viewBox and does not collide, for every call at both widths", () => {
+  const sizes = { "rtl-label": 12.5, "rtl-axis": 12.5, "rtl-note": 11.5, "rtl-tick": 11.5, "rtl-val": 12, "rtl-dup-text": 12, "rtl-fail": 12 };
+  for (const mode of ["alo", "amo"])
+    for (const drops of patterns())
+      for (const width of [r.W, r.W_NARROW]) {
+        const svg = r.ladder({ mode, drops }, width, true);
+        const boxes = texts(svg, sizes);
+        assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+        assert.deepEqual(overlaps(boxes), []);
+      }
+  for (const mode of ["alo", "amo"]) {
+    const svg = r.bars(mode, 1);
+    const boxes = texts(svg, sizes);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), [], mode);
+    assert.deepEqual(overlaps(boxes), [], mode);
+  }
 });

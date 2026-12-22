@@ -90,17 +90,37 @@ test("closed forms", () => {
   assert.ok(m.run("two", "spin", 3).spin > 0);
 });
 
-test("render: build-time markup, controls disabled, numbers agree", () => {
-  const html = r.render({ preset: "two", policy: "spin" });
-  assert.match(html, /<figure class="mpsch"/);
-  assert.ok(!/<(button|input)(?![^>]*disabled)[^>]*>/.test(html), "every control rendered disabled");
-  const res = m.run("two", "spin", m.Q_DEFAULT);
-  assert.ok(html.includes(`A finishes at <b>${r.fms(res.finish[0])} ms</b>`));
-  assert.ok(html.includes(`aria-valuetext="2.1 ms"`));
-  // Unknown props fall back to defaults.
-  assert.match(r.render({ preset: "nope", policy: "gang", q: "x" }), /data-preset="hog" data-policy="block"/);
+test("render: one panel per offered policy, drawn from the simulation, no controls", () => {
+  for (const key of Object.keys(m.PRESETS)) {
+    const html = r.render({ preset: key });
+    assert.match(html, /<figure class="mpsch"/);
+    assert.doesNotMatch(html, /<(button|input|select)\b/, "a static figure has no controls");
+    assert.doesNotMatch(html, /NaN|undefined/);
+    const pols = m.PRESETS[key].policies;
+    const panels = [...html.matchAll(/<section class="mpsch-panel" data-policy="(\w+)">/g)].map((x) => x[1]);
+    assert.deepEqual(panels, pols, `${key} panels`);
+    // One SVG per panel; only the last carries the time axis.
+    assert.equal((html.match(/<svg class="mpsch-chart"/g) || []).length, pols.length);
+    assert.equal((html.match(/time \(ms\)/g) || []).length, 1);
+    // Each panel draws exactly the simulated segments and states its finish time.
+    const chunks = html.split('<section class="mpsch-panel"').slice(1);
+    chunks.forEach((chunk, i) => {
+      const res = m.run(key, pols[i], m.Q_DEFAULT);
+      assert.equal((chunk.match(/class="mpsch-seg/g) || []).length, res.segments.length, `${key} ${pols[i]} segments`);
+      assert.ok(chunk.includes(`${r.fms(res.finish[0])} ms`), `${key} ${pols[i]} finish`);
+    });
+  }
+  // Unknown presets fall back to the first.
+  assert.match(r.render({ preset: "nope" }), /data-preset="hog"/);
   // Gang is offered only where it is simulated.
-  assert.ok(!r.render({ preset: "hog" }).includes('value="gang"'));
+  assert.ok(!r.render({ preset: "hog" }).includes('data-policy="gang"'));
+});
+
+test("the slice note reruns the spinning barrier at each listed slice", () => {
+  const note = r.sliceNote("two", "spin");
+  for (const q of r.OTHER_SLICES) assert.ok(note.includes(`${r.fms(m.run("two", "spin", q).end)} ms (${q.toFixed(1)} ms slice)`), `q=${q}`);
+  assert.equal(r.sliceNote("hog", "spin"), "");
+  assert.equal(r.sliceNote("two", "block"), "");
 });
 
 test("measured lines exist only for offered, measurable policies", () => {
@@ -110,22 +130,18 @@ test("measured lines exist only for offered, measurable policies", () => {
   }
   for (const key of Object.keys(m.PRESETS))
     for (const pol of m.PRESETS[key].policies) {
-      const html = r.stats(key, m.run(key, pol, m.Q_DEFAULT));
+      const html = r.render({ preset: key }).split(`data-policy="${pol}"`)[1].split("</section>")[0];
       assert.ok(html.includes(pol === "gang" ? "Not measured" : "Measured on Linux 6.18"), `${key} ${pol}`);
     }
 });
 
-test("the slice slider is switched off under space sharing, where the slice changes nothing", () => {
+test("space sharing does not depend on the slice", () => {
   for (const key of Object.keys(m.PRESETS)) {
     if (!m.PRESETS[key].policies.includes("space")) continue;
     const shown = (q) => JSON.stringify({ ...m.run(key, "space", q), q: undefined });
     const base = shown(m.Q_MIN);
     for (let q = m.Q_MIN; q <= m.Q_MAX + 1e-9; q += m.Q_STEP) assert.equal(shown(q), base, `${key} q=${q}`);
   }
-  assert.equal(r.sliceUsed("space"), false);
-  assert.equal(r.qOut("space", 2.1), "not used");
-  assert.equal(r.qOut("spin", 2.1), "2.1 ms");
-  assert.match(r.render({ preset: "two", policy: "space" }), /<output name="q">not used<\/output>/);
 });
 
 test("measured ratios follow from the printed medians", () => {

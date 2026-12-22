@@ -98,17 +98,57 @@ test("the private control plane recording agrees with its audit log", () => {
   assert.ok(cp9.steps.length > 0);
 });
 
-test("both presets render complete with controls disabled", () => {
+test("the timelines agree with the recorded writes", () => {
+  for (const phase of ["create", "rollout"]) {
+    const [from, to] = model.phaseRange(data.STEPS, phase);
+    const steps = data.STEPS.slice(from, to);
+    const tl = model.timeline(data.STEPS, phase);
+    // every pod that turned Ready in this phase did so at the time of the kubelet write that said so
+    for (const s of steps.filter((q) => q.kind === "Pod" && /ready False → True/.test(q.change))) {
+      const pod = tl.pods.find((p) => p.name === s.name);
+      assert.ok(pod.segs.some((g) => g.v === "ready" && g.t0 === s.t_ms), s.name);
+    }
+    // every spec change of a ReplicaSet starts a segment holding the new value
+    for (const s of steps.filter((q) => q.kind === "ReplicaSet" && /^spec \d+ → \d+$/.test(q.change))) {
+      const v = Number(s.change.split("→ ")[1]);
+      const rs = tl.rs.find((r) => r.name === s.name);
+      assert.ok(rs.segs.some((g) => g.v === v && g.t0 === s.t_ms), `${s.name} ${s.change}`);
+    }
+    // a pod removed from etcd has no segment after its removal
+    for (const s of steps.filter((q) => q.kind === "Pod" && q.gone)) {
+      const pod = tl.pods.find((p) => p.name === s.name);
+      assert.equal(pod.segs[pod.segs.length - 1].t1, s.t_ms);
+    }
+    // segments of one object are contiguous and ordered
+    for (const segs of [...tl.pods.map((p) => p.segs), ...tl.rs.map((r) => r.segs), tl.ready]) {
+      for (let k = 1; k < segs.length; k++) assert.equal(segs[k].t0, segs[k - 1].t1);
+      for (const g of segs) assert.ok(g.t1 >= g.t0 && Number.isFinite(g.t1));
+    }
+  }
+  // the rolling update never has fewer than 3 Ready pods, and reaches 4 only while surging
+  const ro = model.timeline(data.STEPS, "rollout");
+  assert.ok(ro.ready.every((g) => g.v >= 3 && g.v <= 4));
+  assert.deepEqual(ro.rs.map((r) => r.segs.map((g) => g.v)), [[3, 2, 1, 0], [1, 2, 3]]);
+});
+
+test("both presets render the finished static figure", () => {
   for (const preset of ["create", "rollout"]) {
     const html = render.render({ preset });
     const [from, to] = model.phaseRange(data.STEPS, preset);
-    assert.match(html, new RegExp(`Write <output name="at">${to - from}</output> of ${to - from}`));
-    assert.equal((html.match(/<circle class="rr-dot/g) || []).length, to - from);
-    assert.ok(!/rr-future/.test(html), "the build renders the last write, so no write is in the future");
-    for (const m of html.matchAll(/<(button|input)[^>]*>/g)) assert.match(m[0], /disabled/);
-    assert.ok(!/NaN|undefined/.test(html));
+    const tl = model.timeline(data.STEPS, preset);
+    // the chart is drawn twice, at page width and narrow for a phone
+    const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) || [];
+    assert.deepEqual(svgs.map((svg) => /class="rrp-svg (rrp-\w+)"/.exec(svg)?.[1]), ["rrp-wide", "rrp-narrow"]);
+    for (const svg of svgs) {
+      assert.equal((svg.match(/<circle class="rrp-dot/g) || []).length, to - from, "one dot per write");
+      assert.equal((svg.match(/class="rrp-row-pod"/g) || []).length, tl.pods.length, "one row per pod");
+      assert.equal((svg.match(/class="rrp-row-rs"/g) || []).length, tl.rs.length, "one row per ReplicaSet");
+      const segs = tl.pods.reduce((a, p) => a + p.segs.length, 0);
+      assert.equal((svg.match(/<rect class="rrp-st /g) || []).length, segs, "one bar per pod stage");
+    }
+    assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
+    assert.ok(!/NaN|undefined|Infinity/.test(html));
   }
-  const body = render.bodyHtml({ phase: "rollout", at: 0 });
-  assert.equal(body.i, 0);
-  assert.match(body.status, /kubectl/);
+  assert.match(render.render({ preset: "rollout" }), /three updated and available replicas at \+1,?764\.2 ms/);
+  assert.match(render.render({ preset: "create" }), /27 writes/);
 });

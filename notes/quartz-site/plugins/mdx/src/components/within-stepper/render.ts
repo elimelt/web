@@ -1,35 +1,38 @@
-// Markup for the within-stepper. The build renders step 0 of the chosen
-// evaluation with its controls disabled; the client redraws the same parts
-// with these functions as the reader steps or switches evaluation.
+// Markup for the recursive-query figure, built entirely at build time. The
+// same graph is drawn twice: once with the edges the book's recursive CTEs
+// follow down from United States and Europe, once with the edges the upward
+// evaluation follows from every person. Each followed edge carries the
+// iteration that followed it, read from the evaluation in model.ts. A table
+// of the denormalized documents and the three evaluations' counters follow.
 
 import { esc } from "../../shared/format";
-import { BOX_H, BOX_W, EDGES, modeKey, ROW_Y, run, VERTICES, VIEW_H, VIEW_W, type Mode, type Step } from "./model";
+import {
+  BOX_H,
+  BOX_W,
+  documents,
+  EDGES,
+  edgeMarks,
+  reached,
+  ROW_Y,
+  run,
+  USA,
+  EUROPE,
+  VERTICES,
+  VIEW_H,
+  VIEW_W,
+  type Mark,
+} from "./model";
 
 export interface Props {
+  /** Accepted for old markup; the figure shows every evaluation. */
   mode?: unknown;
 }
 
-export interface State {
-  mode: Mode;
-  steps: Step[];
-  step: number;
-  /** Id prefix for the SVG markers, unique per figure instance. */
-  ids: string;
-}
-
-export function stateFor(mode: unknown, ids = "wst"): State {
-  const m = modeKey(mode);
-  return { mode: m, steps: run(m), step: 0, ids };
-}
-
-export const MODE_LABEL: Record<Mode, string> = {
-  backward: "From the locations",
-  forward: "From the people",
-  document: "Documents",
-};
+export type Direction = "backward" | "forward";
+export const DIRECTIONS: Direction[] = ["backward", "forward"];
 
 /** Font sizes of the SVG text classes in viewBox units: desktop, phone (style.scss). */
-export const FONT = { "wst-name": [13, 19], "wst-elabel": [11, 16] } as const;
+export const FONT = { "wst-name": [13, 19], "wst-elabel": [11, 16], "wst-btext": [10, 14] } as const;
 
 const cy = (v: number) => ROW_Y[VERTICES[v].row];
 
@@ -62,93 +65,120 @@ export function edgeLabelAt(i: number): [number, number] {
   return [x1 + dx / 2 + nx * d, y1 + dy / 2 + ny * d];
 }
 
-export function graphSvg(state: State): string {
-  const s = state.steps[state.step];
-  const hot = new Set(s.edges);
+/** Text of an edge's iteration badge. */
+export const badgeText = (m: Mark): string => `${m.iter}${m.rows > 1 ? ` ×${m.rows}` : ""}`;
+
+/**
+ * Centre of an edge's badge: the middle of a within edge, and a fifth of the
+ * way up a born_in or lives_in edge, below its label.
+ */
+export function badgeAt(i: number): [number, number] {
+  const [x1, y1, x2, y2] = edgeEnds(i);
+  const t = EDGES[i].label === "within" ? 0.5 : 0.2;
+  return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t];
+}
+
+/** Half width and half height of a badge's pill, sized for the phone font. */
+export function badgeHalf(text: string): [number, number] {
+  return [Math.max(text.length * FONT["wst-btext"][1] * 0.3 + 5, 10), FONT["wst-btext"][1] * 0.5 + 2.5];
+}
+
+const f1 = (v: number) => v.toFixed(1);
+
+function arrowHead(x1: number, y1: number, x2: number, y2: number): string {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const ux = (x2 - x1) / len;
+  const uy = (y2 - y1) / len;
+  const bx = x2 - ux * 8;
+  const by = y2 - uy * 8;
+  return `<polygon points="${f1(x2)},${f1(y2)} ${f1(bx - uy * 3.5)},${f1(by + ux * 3.5)} ${f1(bx + uy * 3.5)},${f1(by - ux * 3.5)}"/>`;
+}
+
+const answer = () => run("backward").at(-1)!.matched;
+
+export function graphSvg(dir: Direction): string {
+  const marks = edgeMarks(dir);
+  const seen = new Set(reached(dir));
+  const match = new Set(answer());
   const cls = (v: number) => {
     const c = ["wst-node", VERTICES[v].kind === "person" ? "wst-person" : "wst-loc"];
-    if (s.matched.includes(v)) c.push("wst-match");
-    else if (s.rejected.includes(v)) c.push("wst-reject");
-    else if (s.frontier.includes(v)) c.push("wst-frontier");
-    else if (s.done.includes(v)) c.push("wst-done");
-    if (s.chain.includes(v)) c.push("wst-chain");
+    if (VERTICES[v].kind === "person") c.push(match.has(v) ? "wst-match" : "wst-reject");
+    else if (v === USA || v === EUROPE) c.push("wst-target");
+    if (VERTICES[v].kind === "location" && seen.has(v)) c.push("wst-reached");
     return c.join(" ");
   };
   const edges = EDGES.map((e, i) => {
     const [x1, y1, x2, y2] = edgeEnds(i);
-    const h = hot.has(i);
+    const hot = marks.has(i);
     const what = e.label === "within" ? "within" : e.label === "born_in" ? "born in" : "lives in";
-    return `<line class="wst-edge wst-${e.label}${h ? " wst-hot" : ""}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#${state.ids}-${h ? "hot" : "arrow"})"><title>${esc(`${VERTICES[e.tail].name} ${what} ${VERTICES[e.head].name}`)}</title></line>`;
+    const m = marks.get(i);
+    const title = `${VERTICES[e.tail].name} ${what} ${VERTICES[e.head].name}${
+      m ? (m.iter === "J" ? ", followed by the join" : `, followed in iteration ${m.iter}${m.rows > 1 ? ` by ${m.rows} rows` : ""}`) : ", not followed"
+    }`;
+    return `<g class="wst-edge wst-${e.label}${hot ? " wst-hot" : ""}"><title>${esc(title)}</title><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>${arrowHead(x1, y1, x2, y2)}</g>`;
   });
   const labels = EDGES.flatMap((e, i) => {
     if (e.label === "within") return [];
     const [x, y] = edgeLabelAt(i);
-    return [`<text class="wst-elabel" text-anchor="middle" x="${x.toFixed(1)}" y="${y.toFixed(1)}">${e.label === "born_in" ? "born in" : "lives in"}</text>`];
+    return [`<text class="wst-elabel" text-anchor="middle" x="${f1(x)}" y="${f1(y)}">${e.label === "born_in" ? "born in" : "lives in"}</text>`];
   });
   const nodes = VERTICES.map((v, i) => {
     const y = cy(i);
     const r = v.kind === "person" ? BOX_H / 2 : 5;
     return `<g class="${cls(i)}"><title>${esc(v.name)}</title><rect x="${v.x - BOX_W / 2}" y="${y - BOX_H / 2}" width="${BOX_W}" height="${BOX_H}" rx="${r}"/><text class="wst-name" text-anchor="middle" x="${v.x}" y="${y}">${esc(v.label)}</text></g>`;
   });
-  const marker = (id: string) =>
-    `<marker id="${state.ids}-${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="wst-head-${id}" d="M0,0 L10,5 L0,10 z"/></marker>`;
-  const aria = `Graph of ${VERTICES.length} vertices and ${EDGES.length} edges, ${MODE_LABEL[state.mode].toLowerCase()} evaluation, step ${state.step} of ${state.steps.length - 1}: ${s.phase}.`;
-  return `<svg class="wst-svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" role="img" aria-label="${esc(aria)}"><defs>${marker("arrow")}${marker("hot")}</defs>${edges.join("")}${nodes.join("")}${labels.join("")}</svg>`;
+  const badges = [...marks].map(([i, m]) => {
+    const [x, y] = badgeAt(i);
+    const text = badgeText(m);
+    const [hw, hh] = badgeHalf(text);
+    return `<g class="wst-badge"><rect x="${f1(x - hw)}" y="${f1(y - hh)}" width="${f1(2 * hw)}" height="${f1(2 * hh)}" rx="${f1(hh)}"/><text class="wst-btext" text-anchor="middle" x="${f1(x)}" y="${f1(y)}">${esc(text)}</text></g>`;
+  });
+  const n = [...seen].filter((v) => VERTICES[v].kind === "location").length;
+  const aria =
+    dir === "backward"
+      ? `The graph with the edges the recursive CTEs follow down from United States and Europe: ${n} of ${VERTICES.filter((v) => v.kind === "location").length} locations reached.`
+      : `The graph with the edges the upward evaluation follows from every person: ${n} of ${VERTICES.filter((v) => v.kind === "location").length} locations reached.`;
+  return `<svg class="wst-svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" role="img" aria-label="${esc(aria)}">${edges.join("")}${nodes.join("")}${labels.join("")}${badges.join("")}</svg>`;
 }
 
-export function tableHtml(state: State): string {
-  const s = state.steps[state.step];
-  const head = s.head || (state.mode === "document" ? "Document read" : "Working table");
-  const final = state.step === state.steps.length - 1;
-  const k = final ? "Answer" : state.step === 0 ? `${head} <span class="wst-dim">· not started</span>` : `${head} <span class="wst-dim">· ${esc(s.phase)}</span>`;
-  const rows = s.working.length ? s.working.map((w) => `<span class="wst-row">${esc(w)}</span>`).join("") : `<span class="wst-row wst-dim">empty</span>`;
-  return `<span class="wst-k">${k}</span><span class="wst-rows">${rows}</span>`;
+/** The counters at the end of an evaluation, as the line under its panel shows them. */
+export function tally(mode: Direction | "document"): string {
+  const s = run(mode).at(-1)!;
+  if (mode === "document") return `${s.docs} documents read · 0 edges read`;
+  return `${s.rows} rows produced · ${s.searches} index searches`;
 }
 
-export function tallyHtml(state: State): string {
-  const s = state.steps[state.step];
-  if (state.mode === "document") return `documents read <b>${s.docs}</b> · edges read <b>0</b>`;
-  return `rows produced <b>${s.rows}</b> · index searches <b>${s.searches}</b>`;
-}
+export const HEAD: Record<Direction | "document", [string, string]> = {
+  backward: ["From the locations", "the book's recursive CTEs walk down from United States and Europe, then join the people's edges"],
+  forward: ["From the people", "every born_in and lives_in edge is a row, moved up one within edge per iteration"],
+  document: ["Documents", "each person's document stores the whole chain of locations; one read per person"],
+};
 
-/** The final counters of all three evaluations, for the line under the legend. */
-export function compareHtml(): string {
-  const last = (m: Mode) => {
-    const st = run(m);
-    return st[st.length - 1];
-  };
-  const b = last("backward");
-  const f = last("forward");
-  const d = last("document");
-  return `Whole query on this graph: from the locations ${b.rows} rows and ${b.searches} index searches; from the people ${f.rows} rows and ${f.searches} searches; documents ${d.docs} reads.`;
-}
-
-export function stepLabel(state: State): string {
-  return `${state.step} / ${state.steps.length - 1}`;
-}
-
-export function render(props: Props = {}): string {
-  const state = stateFor(props.mode);
-  const s = state.steps[0];
-  const modes = (Object.keys(MODE_LABEL) as Mode[])
-    .map((m) => `<button type="button" name="${m}" aria-pressed="${m === state.mode}" disabled>${MODE_LABEL[m]}</button>`)
+export function documentTable(): string {
+  const L = (v: number) => VERTICES[v].label;
+  const match = new Set(answer());
+  const rows = documents()
+    .map((d) => {
+      const born = d.born_in.map((v) => (v === USA ? `<b>${esc(L(v))}</b>` : esc(L(v)))).join(", ");
+      const lives = d.lives_in.map((v) => (v === EUROPE ? `<b>${esc(L(v))}</b>` : esc(L(v)))).join(", ");
+      const ok = match.has(d.person);
+      return `<tr class="${ok ? "wst-row-match" : "wst-row-reject"}"><th scope="row">${esc(L(d.person))}</th><td>[${born}]</td><td>[${lives}]</td><td>${ok ? "match" : "no match"}</td></tr>`;
+    })
     .join("");
-  return `<figure class="wst" data-mode="${state.mode}" aria-label="Who was born within the United States and lives within Europe, evaluated three ways">
-<div class="wst-modes" role="group" aria-label="Evaluation">${modes}</div>
-<div class="wst-graph" data-part="graph">${graphSvg(state)}</div>
-<div class="wst-table" data-part="table">${tableHtml(state)}</div>
-<p class="wst-result" data-part="result">${esc(s.result)}</p>
-<div class="wst-steps">
-<button type="button" name="first" aria-label="Back to the start" disabled>⏮</button>
-<button type="button" name="prev" aria-label="Previous step" disabled>◀</button>
-<button type="button" name="next" aria-label="Next step" disabled>▶</button>
-<button type="button" name="last" aria-label="Last step" disabled>⏭</button>
-<output name="step">${stepLabel(state)}</output>
-<span class="wst-tally" data-part="tally">${tallyHtml(state)}</span>
-</div>
-<p class="wst-narration" data-part="narration" aria-live="polite">${esc(s.text)}</p>
-<p class="wst-legend" aria-hidden="true"><span><i class="wst-sw wst-sw-frontier"></i>working table</span><span><i class="wst-sw wst-sw-done"></i>already in a result</span><span><i class="wst-key"></i>edge followed in this step</span><span><i class="wst-sw wst-sw-chain"></i>copied into the document</span><span><i class="wst-sw wst-sw-match"></i>answer</span><span><i class="wst-sw wst-sw-reject"></i>rejected</span></p>
-<p class="wst-compare">${compareHtml()}</p>
-<figcaption>Recursive queries evaluated in the browser on the graph of Kleppmann's Figure 2-5 plus Canada, Utah and Wales. Edges point from tail to head (a location to the location it is within). From the locations follows PostgreSQL's working-table iteration of the book's recursive CTEs; from the people evaluates the same question upwards with UNION ALL; documents scans one denormalized document per person. Index searches count one lookup per working-table row (on head_vertex or tail_vertex), not the name lookups that seed the recursion.</figcaption>
+  return `<table class="wst-docs"><thead><tr><th scope="col">person</th><th scope="col">born_in</th><th scope="col">lives_in</th><th scope="col"></th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function panel(mode: Direction | "document", body: string): string {
+  const [name, what] = HEAD[mode];
+  return `<section class="wst-panel wst-${mode}"><p class="wst-head"><b>${esc(name)}</b>: ${esc(what)}.</p>${body}<p class="wst-tally">${esc(tally(mode))}</p></section>`;
+}
+
+export function render(_props: Props = {}): string {
+  return `<figure class="wst" aria-label="Who was born within the United States and lives within Europe, evaluated three ways">
+${panel("backward", graphSvg("backward"))}
+${panel("forward", graphSvg("forward"))}
+${panel("document", documentTable())}
+<p class="wst-legend" aria-hidden="true"><span><i class="wst-sw wst-sw-reached"></i>location reached</span><span><i class="wst-key"></i>edge followed, with its iteration (J: the joins; ×2: two rows)</span><span><i class="wst-sw wst-sw-match"></i>answer</span><span><i class="wst-sw wst-sw-reject"></i>rejected</span></p>
+<figcaption>Recursive queries evaluated at build time on the graph of Kleppmann's Figure 2-5 plus Canada, Utah and Wales. Edges point from tail to head (a location to the location it is within). The top graph follows PostgreSQL's working-table iteration of the book's recursive CTEs; the middle one evaluates the same question upwards with UNION ALL. Index searches count one lookup per working-table row (on head_vertex or tail_vertex), not the name lookups that seed the recursion.</figcaption>
 </figure>`;
 }

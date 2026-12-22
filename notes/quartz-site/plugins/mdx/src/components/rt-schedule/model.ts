@@ -114,3 +114,19 @@ export function parseTasks(text: string): Task[] {
     .filter(([c, t]) => Number.isInteger(c) && Number.isInteger(t) && c >= 1 && t >= 1 && c <= t)
     .map(([c, t]) => ({ c, t }));
 }
+
+/**
+ * The strongest claim the tests make about a task set: every test passes
+ * (Liu-Layland), only the hyperbolic and exact tests pass, only response-time
+ * analysis shows it RM-schedulable, only EDF schedules it (U <= 1), or no
+ * policy can (U > 1).
+ */
+export type Verdict = "ll" | "hyp" | "rta" | "edf" | "none";
+
+export function verdict(tasks: Task[]): Verdict {
+  const u = utilization(tasks);
+  if (u > 1 + 1e-12) return "none";
+  if (u <= llBound(tasks.length) + 1e-12) return "ll";
+  if (hyperbolicProduct(tasks) <= 2 + 1e-12) return "hyp";
+  return rta(tasks).every((r) => r.ok) ? "rta" : "edf";
+}

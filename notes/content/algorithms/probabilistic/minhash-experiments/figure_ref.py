@@ -3,7 +3,7 @@
 Usage: python3 -I figure_ref.py DIR ANALYSIS_JSON
 Reads DIR/pairs.bin.gz; writes DIR/figure-check.json (candidates, matches and
 per-bin counts for several band settings), DIR/initial.json (the default view
-rendered at build time) and DIR/meta.json (the figure's pair count and the
+rendered at build time, with the 256 agreement bits of one pair) and DIR/meta.json (the figure's pair count and the
 full-crawl LSH measurements from ANALYSIS_JSON for the settings measured there).
 """
 import gzip
@@ -42,8 +42,13 @@ for b, r in [(32, 8), (20, 10), (64, 4), (1, 1), (128, 2), (5, 50), (16, 16), (3
 json.dump({"n": n, "J": J.tolist(), "cases": cases}, open(f"{D}/figure-check.json", "w"))
 B0, R0 = 32, 8
 cand, m, bins = evaluate(B0, R0)
+# The pair whose agreements the figure draws before its script loads: the
+# first pair with J >= 0.70.
+P0 = int(np.flatnonzero(J >= 0.70)[0])
 json.dump({"b": B0, "r": R0, "J": np.round(J * 1e4).astype(int).tolist(), "matches": m.tolist(),
-           "candidate": cand.astype(int).tolist(), "bins": bins}, open(f"{D}/initial.json", "w"), separators=(",", ":"))
+           "candidate": cand.astype(int).tolist(), "bins": bins,
+           "pair": P0, "eq": "".join("1" if x else "0" for x in EQ[P0])},
+          open(f"{D}/initial.json", "w"), separators=(",", ":"))
 a = json.load(open(sys.argv[2]))
 full = {}
 for key, v in a["lsh"].items():

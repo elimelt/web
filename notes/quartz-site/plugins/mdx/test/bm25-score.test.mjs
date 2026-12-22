@@ -80,11 +80,50 @@ test("every document the figure can show has a title", () => {
   }
 });
 
-test("render produces one figure per preset and the ordinal helper is right", () => {
-  for (const qid of Object.keys(data.presets)) {
-    const html = render.render({ query: qid });
-    assert.equal((html.match(/<figure/g) ?? []).length, 1);
-    assert.match(html, /bm-is-rel/);
+test("the map's rank at every grid point equals the rank from the full sort", () => {
+  for (const [qid, p] of Object.entries(data.presets)) {
+    const map = model.rankMap(data, p);
+    assert.equal(map.length, model.K1_STEPS * model.B_STEPS);
+    for (let j = 0; j < model.B_STEPS; j++) {
+      for (let i = 0; i < model.K1_STEPS; i++) {
+        const want = model.relRank(p, model.rankAll(data, p, model.k1At(i), model.bAt(j))) ?? 0;
+        assert.equal(map[j * model.K1_STEPS + i], want, `${qid} k1=${model.k1At(i)} b=${model.bAt(j)}`);
+      }
+    }
+    // and the Python reference's relevant ranks at its six settings
+    for (const st of expected[qid]) assert.equal(map[Math.round(st.b * 20) * model.K1_STEPS + Math.round(st.k1 * 10)], st.rel_rank, `${qid} python ${st.k1},${st.b}`);
   }
+});
+
+test("the map shows the ranks the note quotes", () => {
+  const at = (qid, k1, b) => model.rankMap(data, data.presets[qid])[Math.round(b * 20) * model.K1_STEPS + Math.round(k1 * 10)];
+  const m1062 = model.rankMap(data, data.presets["1062"]);
+  assert.ok(m1062.every((r) => r === 1), "1062: first at every setting");
+  assert.deepEqual([0, 0.4, 0.75, 1].map((b) => at("1100", 1.2, b)), [8, 5, 2, 1]);
+  const m1088 = model.rankMap(data, data.presets["1088"]);
+  const bestRank = Math.min(...m1088);
+  assert.equal(bestRank, 41);
+  assert.equal(at("1088", 1.3, 1), 41);
+  assert.equal(at("1088", 0.9, 0.4), 74);
+});
+
+test("render draws the map, the picker and the ranking, with controls disabled", () => {
+  for (const qid of Object.keys(data.presets)) {
+    const html = render.render({ query: qid, k1: 1.2, b: 0 });
+    assert.equal((html.match(/<figure/g) ?? []).length, 1);
+    assert.equal((html.match(/<rect class="bm-r/g) ?? []).length, model.K1_STEPS * model.B_STEPS);
+    assert.equal((html.match(/<button[^>]*name="query"[^>]*disabled/g) ?? []).length, Object.keys(data.presets).length);
+    assert.match(html, new RegExp(`value="${qid}" aria-pressed="true"`));
+    assert.match(html, /role="slider"[^>]*aria-disabled="true"/);
+    assert.match(html, /tabindex="-1"/);
+    assert.match(html, /bm-is-rel/);
+    assert.doesNotMatch(html, /NaN|undefined|<input/);
+  }
+  assert.match(render.render({ query: "1100", k1: 1.2, b: 0 }), /ranks the relevant abstract 8th of 5,183/);
+  // a click in a cell selects that cell, at the map's corners too
+  for (const [i, j] of [[0, 0], [30, 20], [12, 15], [9, 8]]) assert.deepEqual(view.cellAt(view.cx(i), view.cy(j)), [i, j]);
+  assert.deepEqual(view.cellAt(-50, 1e4), [0, 0]);
+  assert.deepEqual(view.cellAt(1e4, -50), [30, 20]);
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111].map(view.ordinal), ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th"]);
+  assert.deepEqual([1, 2, 3, 4, 10, 11, 50, 51, 900, 0].map(view.band), [0, 1, 1, 2, 2, 3, 3, 4, 4, -1]);
 });
