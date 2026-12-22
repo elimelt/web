@@ -1,7 +1,9 @@
-// Checks the shuffle-join stepper against the Python harness beside the note:
-// figure-trace.json holds every stage of the same eight-flight join, computed
-// by mr.py's HashPartitioner port, sort order and heapq.merge. The full-size
-// bars must agree with the records the measured jobs actually shuffled.
+// Checks the skew figure against the harness beside the note: the hash
+// partitioner against mr.py's port (figure-trace.json), the reducer loads of
+// every plan the harness ran against the records its jobs shuffled
+// (results.json), the figure's measured times against the raw runs, and the
+// fitted rate against a fit computed here from the raw runs. Then the plan
+// operations, and the rendered figure.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -16,121 +18,133 @@ const exp = path.join(here, "../../../../content/systems/databases/derived-data/
 const ref = JSON.parse(readFileSync(path.join(exp, "figure-trace.json"), "utf8"));
 const results = JSON.parse(readFileSync(path.join(exp, "results.json"), "utf8"));
 
-const triple = (rec) => [rec.key, rec.tag, rec.id];
+const taskRecords = (run) => [...run.reduce].sort((a, b) => a.task - b.task).map((x) => x.records);
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
 
-test("Text.hashCode matches the Python port for every key in the sample", () => {
+test("Text.hashCode matches the Python port", () => {
   for (const [key, h] of Object.entries(ref.hash)) assert.equal(m.textHash(key), h, key);
-  // Independent spot checks of Java's 31h + b recurrence from h = 1: "UA" = 31(31 + 85) + 65.
+  // Java's 31h + b recurrence from h = 1: "UA" = 31(31 + 85) + 65.
   assert.equal(m.textHash("UA"), 31 * (31 + 85) + 65);
   assert.equal(m.textHash(""), 1);
   assert.equal(m.partition("UA", 4), (31 * (31 + 85) + 65) % 4);
 });
 
-for (const mode of m.MODES) {
-  test(`${mode}: map runs, merges and joined rows match the Python trace`, () => {
-    const t = m.trace(mode);
-    const want = ref.modes[mode];
-    assert.deepEqual(t.maps.map((runs) => runs.map((run) => run.map(triple))), want.maps);
-    assert.deepEqual(t.merged.map((run) => run.map(triple)), want.reducers);
-    assert.deepEqual(t.outputs.map((o) => o.map((j) => [j.flight.id, j.dim.id])), want.outputs);
-  });
-
-  test(`${mode}: every flight with a matching dimension row is joined exactly once`, () => {
-    const t = m.trace(mode);
-    const dimKeys = new Set(t.splits[2].map((d) => d.key));
-    const joined = t.outputs.flat().map((j) => j.flight.id).sort();
-    const expected = t.splits[0].concat(t.splits[1]).filter((f) => dimKeys.has(f.key)).map((f) => f.id).sort();
-    assert.deepEqual(joined, expected);
-    // A key's records all reach one reducer.
-    for (const run of t.merged) for (const rec of run) assert.equal(rec.part, t.merged.indexOf(run));
-  });
-
-  test(`${mode}: the figure's bars are the records the measured R = 4 jobs shuffled`, () => {
-    const runs = results.runs[`join-${mode}-r4`];
-    const fig = m.DATA.measured[mode].reducers;
-    for (const run of runs) {
-      const recs = [...run.reduce].sort((a, b) => a.task - b.task).map((x) => x.records);
-      assert.deepEqual(recs, fig.map((x) => x.records));
-    }
-    for (let p = 0; p < 4; p++) {
-      const ms = runs.map((run) => run.reduce.find((x) => x.task === p).dur * 1000).sort((a, b) => a - b);
-      assert.ok(Math.abs(ms[(ms.length - 1) / 2] - fig[p].ms) < 0.06, `median of reducer ${p}`);
-    }
-  });
-}
-
-test("carrier loads from the histogram equal the measured carrier job's reducer inputs", () => {
-  assert.deepEqual(m.carrierLoads(4), ref.carrier_loads_r4);
-  assert.deepEqual(m.carrierLoads(4), m.DATA.measured.carrier.reducers.map((x) => x.records));
-  const eight = [...results.runs["join-carrier-r8"][0].reduce].sort((a, b) => a.task - b.task).map((x) => x.records);
-  assert.deepEqual(m.carrierLoads(8), eight);
+test("hash plans reproduce the records the measured jobs shuffled", () => {
+  assert.equal(m.FLIGHTS, results.meta.flights);
+  assert.deepEqual(m.loads(m.hashPlan(4), 4), ref.carrier_loads_r4);
+  for (const name of ["join-carrier-r4", "join-carrier-r8"]) {
+    const rr = Number(name.at(-1));
+    for (const run of results.runs[name]) assert.deepEqual(m.loads(m.hashPlan(rr), rr), taskRecords(run), name);
+  }
 });
 
-test("render: every stage draws three map columns and four reducers, with no undefined or NaN", () => {
-  for (const mode of m.MODES) {
-    const t = m.trace(mode);
-    for (let step = 0; step < m.STEPS; step++) {
-      const html = r.maps(t, step) + r.reducers(t, step) + r.explainHtml(t, step) + r.full(mode);
-      assert.doesNotMatch(html, /undefined|NaN/);
-      assert.equal((r.maps(t, step).match(/class="sj-col"/g) || []).length, 3);
-      assert.equal((r.reducers(t, step).match(/sj-col sj-red/g) || []).length, 4);
+test("Pig's plan at 8 reducers is the harness's, and its loads match within one record per map task", () => {
+  const run = results.runs["join-carrier-r8-skewed"][0];
+  const plan = m.pigPlan(8);
+  for (const [k, [start, n]] of Object.entries(run.plan)) assert.deepEqual(plan[k], Array.from({ length: n }, (_, i) => (start + i) % 8), k);
+  for (const c of m.CARRIERS) if (!(c.key in run.plan)) assert.equal(plan[c.key].length, 1, c.key);
+  // mr.py deals in turn within each of its 8 flight map tasks, so a reducer can differ by at most 8 records.
+  const got = m.loads(plan, 8);
+  taskRecords(run).forEach((want, p) => assert.ok(Math.abs(got[p] - want) <= 8, `reducer ${p}: ${got[p]} vs ${want}`));
+  // At 4 reducers no carrier exceeds a mean reduce input, so the rule changes nothing.
+  assert.deepEqual(m.pigPlan(4), m.hashPlan(4));
+});
+
+test("the measured times are the raw runs' medians, and plans find their job", () => {
+  for (const job of m.JOBS) {
+    const runs = results.runs[job.name];
+    assert.equal(job.runs, runs.length);
+    assert.ok(Math.abs(job.slowest_ms - median(runs.map((x) => Math.max(...x.reduce.map((t) => t.dur)) * 1000))) < 0.06, job.name);
+    job.tasks.forEach((t, p) => {
+      assert.equal(t.records, taskRecords(runs[0])[p]);
+      assert.ok(Math.abs(t.ms - median(runs.map((x) => x.reduce.find((y) => y.task === p).dur * 1000))) < 0.06);
+    });
+  }
+  assert.equal(m.measuredJob(m.hashPlan(4), 4).name, "join-carrier-r4");
+  assert.equal(m.measuredJob(m.hashPlan(8), 8).name, "join-carrier-r8");
+  assert.equal(m.measuredJob(m.pigPlan(8), 8).name, "join-carrier-r8-skewed");
+  assert.equal(m.measuredJob(m.greedyPlan(4), 4), undefined);
+  assert.equal(m.measuredJob(m.hashPlan(5), 5), undefined);
+});
+
+test("the estimate's rate is the least-squares fit through the origin of every measured task", () => {
+  // Fitted here from results.json directly: per-task medians over the runs.
+  let xy = 0;
+  let xx = 0;
+  let n = 0;
+  for (const name of ["join-carrier-r4", "join-carrier-r8", "join-carrier-r8-skewed"]) {
+    const runs = results.runs[name];
+    for (let p = 0; p < runs[0].reduce.length; p++) {
+      const rec = taskRecords(runs[0])[p];
+      const ms = median(runs.map((x) => x.reduce.find((y) => y.task === p).dur * 1000));
+      xy += rec * ms;
+      xx += rec * rec;
+      n++;
     }
   }
-  const html = r.render({ mode: "carrier" });
-  assert.match(html, /data-mode="carrier"/);
-  assert.match(html, /disabled/);
-  assert.match(r.render({ mode: "bogus" }), /data-mode="tailnum"/);
+  assert.ok(Math.abs(m.MS_PER_RECORD - xy / xx) / (xy / xx) < 1e-3);
+  assert.equal(m.TASKS_FITTED, n);
 });
 
-test("the reserved column height covers the tallest column of every stage", () => {
-  // Rem sizes from style.scss: a record row and a run heading on desktop and on a phone,
-  // and the height of a phone joined-row chip (two 1.1rem lines, padding, 1.5px borders, gap).
-  const sizes = [
-    { row: 1.75, head: 1.25, out: 1.75 },
-    { row: 1.52, head: 1.25, out: 2 * 1.1 + 2 * 0.04 + 3 / 16 + 0.15 },
-  ];
-  for (const mode of m.MODES) {
-    const t = m.trace(mode);
-    const res = m.reserve(mode);
-    const heads = (runs) => runs.filter((run) => run.length).length;
-    for (const { row, head, out } of sizes) {
-      const mapH = res.map * row + res.mapHeads * head;
-      const redH = res.reduce * row + res.reduceHeads * head;
-      for (let i = 0; i < 3; i++) {
-        // Step 3 draws one heading per non-empty run plus every record; steps 1-2 only the records.
-        assert.ok(t.splits[i].length * row + heads(t.maps[i]) * head <= mapH + 1e-9, `${mode} map ${i}`);
-      }
-      for (let p = 0; p < 4; p++) {
-        // Step 4 draws one heading per map task that sent records; step 6 one chip per joined row.
-        assert.ok(t.merged[p].length * row + heads(t.maps.map((runs) => runs[p])) * head <= redH + 1e-9, `${mode} reducer ${p}`);
-        assert.ok(t.outputs[p].length * out <= redH, `${mode} reducer ${p} output`);
-      }
+test("the numbers the note quotes", () => {
+  const ratio = (plan, rr) => m.summarize(plan, rr).ratio;
+  assert.equal(ratio(m.hashPlan(4), 4).toFixed(2), "2.84");
+  assert.equal((m.summarize(m.hashPlan(4), 4).max / m.FLIGHTS).toFixed(2), "0.71");
+  assert.equal(ratio(m.hashPlan(8), 8).toFixed(2), "3.76");
+  assert.equal(ratio(m.pigPlan(8), 8).toFixed(2), "1.71");
+  assert.equal(ratio(m.greedyPlan(4), 4).toFixed(2), "1.04");
+  assert.equal(Math.round(m.summarize(m.hashPlan(8), 8).slowest), 119);
+  assert.equal(Math.round(m.summarize(m.pigPlan(8), 8).slowest), 47);
+  assert.equal(Math.round(m.summarize(m.hashPlan(4), 4).slowest), 207);
+});
+
+test("plan operations: loads conserve records, toggling splits and never empties a carrier", () => {
+  for (let rr = m.R_MIN; rr <= m.R_MAX; rr++) {
+    for (const make of Object.values(m.PRESETS)) {
+      const plan = make(rr);
+      const l = m.loads(plan, rr);
+      const rows = Object.values(plan).reduce((a, ps) => a + ps.length, 0);
+      assert.equal(l.reduce((a, b) => a + b, 0), m.FLIGHTS + rows);
+      assert.ok(m.summarize(plan, rr).max <= m.scale(rr, m.summarize(plan, rr).max));
     }
-    assert.match(
-      r.render({ mode }),
-      new RegExp(`--sj-map-rows:${res.map};--sj-map-heads:${res.mapHeads};--sj-red-rows:${res.reduce};--sj-red-heads:${res.reduceHeads}`),
-    );
+    // Largest first is never worse than the hash partitioner.
+    assert.ok(m.summarize(m.greedyPlan(rr), rr).max <= m.summarize(m.hashPlan(rr), rr).max);
   }
-  assert.deepEqual(m.reserve("tailnum"), { map: 8, mapHeads: 4, reduce: 6, reduceHeads: 3 });
-  assert.deepEqual(m.reserve("carrier"), { map: 5, mapHeads: 2, reduce: 11, reduceHeads: 3 });
+  let plan = m.hashPlan(4);
+  const p0 = plan.UA[0];
+  plan = m.toggle(plan, "UA", (p0 + 1) % 4);
+  assert.deepEqual(plan.UA, [p0, (p0 + 1) % 4]);
+  assert.deepEqual(m.shares(58665, 2), [29333, 29332]);
+  plan = m.toggle(plan, "UA", p0);
+  assert.deepEqual(plan.UA, [(p0 + 1) % 4]);
+  assert.equal(m.toggle(plan, "UA", (p0 + 1) % 4), plan, "the last reducer stays ticked");
+  // Encoding round-trips, and decoding drops reducers beyond the count.
+  assert.deepEqual(m.decode(m.encode(m.pigPlan(8)), 8), m.pigPlan(8));
+  assert.deepEqual(m.decode("UA:7 OO:9", 4).UA, [m.partition("UA", 4)]);
 });
 
-test("short descriptions keep distinct aircraft models and airlines apart", () => {
-  const planes = m.trace("tailnum").splits[2];
-  assert.deepEqual(
-    planes.map((d) => d.short),
-    planes.map((d) => d.label.slice(d.label.indexOf(" ") + 1)),
-  );
-  // Different models stay different once the maker is dropped.
-  for (const a of planes) for (const b of planes) if (a.label !== b.label) assert.notEqual(a.short, b.short);
-  assert.deepEqual(m.trace("carrier").splits[2].map((d) => d.short), ["American", "JetBlue", "Delta", "ExpressJet", "United"]);
-  // A joined row shows what the join added.
-  const html = r.reducers(m.trace("tailnum"), 5);
-  assert.match(html, /<b>UA1545<\/b> <span class="sj-short">737-824<\/span>/);
-});
-
-test("the legend's sample key matches the join key", () => {
-  assert.match(r.legend("tailnum"), /<b>N1<\/b> plane row/);
-  assert.match(r.legend("carrier"), /<b>UA<\/b> airline row/);
-  assert.doesNotMatch(r.legend("carrier"), /N1/);
+test("render: the finished figure, one row per carrier and one column per reducer", () => {
+  for (const rr of [m.R_MIN, 4, m.R_MAX]) {
+    const html = r.render({ reducers: rr });
+    assert.doesNotMatch(html, /undefined|NaN/);
+    const boxes = html.match(/<input type="checkbox"[^>]*>/g);
+    assert.equal(boxes.length, m.CARRIERS.length * rr);
+    for (const b of boxes) assert.match(b, /disabled/);
+    assert.equal((html.match(/ checked/g) || []).length, m.CARRIERS.length);
+    assert.equal((html.match(/class="sj-bar"/g) || []).length, rr);
+    assert.equal((html.match(/class="sj-hot"/g) || []).length, 2);
+    assert.match(html, /name="preset" value="hash" aria-pressed="true"/);
+    assert.doesNotMatch(html, /name="(back|next|step)"/);
+  }
+  assert.match(r.render({}), /data-r="4"/);
+  assert.match(r.summary(m.hashPlan(4), 4), /239,035.*2\.84.*207 ms<\/b>, measured/);
+  assert.match(r.summary(m.greedyPlan(4), 4), /estimated/);
+  // A split carrier shows its share in each of its cells.
+  const split = r.grid(m.pigPlan(8), 8, false);
+  assert.match(split, /<tr class="sj-split"><th scope="row">UA<\/th>/);
+  assert.equal(r.kilo(29333), "29k");
+  assert.equal(r.kilo(32), "<1k");
 });

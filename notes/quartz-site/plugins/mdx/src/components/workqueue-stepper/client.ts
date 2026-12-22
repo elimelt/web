@@ -1,88 +1,76 @@
-// Browser side of the workqueue stepper. The preset's script is run once;
-// Back, Step, Play and Reset move through its snapshots.
+// Browser side of the workqueue figure. Each button is a call the informer or
+// a worker makes on the live queue; the parts are redrawn from render.ts after
+// every call, and keyboard focus stays on the button that was pressed (or
+// moves to the worker's Get when its Succeed or Fail goes away).
 
-import { enableControls, frameScheduler, lookup, whenVisible } from "../../shared/dom";
-import { frames, script, state, stepText } from "./render";
-import { presetKey } from "./model";
-
-const PLAY_MS = 1400;
+import { enableControls, lookup } from "../../shared/dom";
+import { labInitial, type Lab } from "./model";
+import { keysHtml, stateHtml, tallyText, workersHtml } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.wq");
   if (!figure) return () => {};
-  const { part, button } = lookup(figure);
-  const key = presetKey(figure.dataset.preset);
-  const all = frames(key);
-  const last = all.length - 1;
-  const back = button("back");
-  const stepBtn = button("step");
-  const play = button("play");
-  const reset = button("reset");
-  let step = Math.min(last, Number(figure.dataset.step) || 0);
-  let timer = 0;
-  let visible = true;
+  const { part } = lookup(figure);
+  let lab: Lab = labInitial();
 
-  const draw = () => {
-    const s = all[step];
-    part("step").innerHTML = stepText(s, last);
-    part("script").innerHTML = script(all, step);
-    part("state").innerHTML = state(s);
-    part("event").textContent = s.text;
-    play.textContent = timer ? "Pause" : step >= last ? "Replay" : "Play";
-    back.disabled = step === 0;
-    stepBtn.disabled = step >= last;
-    reset.disabled = step === 0;
-  };
-  const { schedule, cancel } = frameScheduler(draw);
-  const stop = () => {
-    if (timer) window.clearInterval(timer);
-    timer = 0;
-  };
-  const tick = () => {
-    if (!visible) return;
-    step = Math.min(last, step + 1);
-    if (step >= last) stop();
-    schedule();
-  };
-  const onPlay = () => {
-    if (timer) stop();
-    else {
-      if (step >= last) step = 0;
-      timer = window.setInterval(tick, PLAY_MS);
+  const draw = (focus: string[]) => {
+    part("keys").innerHTML = keysHtml(lab, true);
+    part("workers").innerHTML = workersHtml(lab, true);
+    part("state").innerHTML = stateHtml(lab, true);
+    part("tally").textContent = tallyText(lab);
+    part("event").textContent = lab.text;
+    for (const sel of focus) {
+      const el = figure.querySelector<HTMLButtonElement>(sel);
+      if (el && !el.disabled) {
+        el.focus();
+        break;
+      }
     }
-    schedule();
   };
-  const onStep = () => {
-    stop();
-    step = Math.min(last, step + 1);
-    schedule();
+
+  const onClick = (event: Event) => {
+    const b = (event.target as Element).closest<HTMLButtonElement>("button[name]");
+    if (!b || !figure.contains(b)) return;
+    const had = document.activeElement === b;
+    const w = Number(b.value);
+    const same = `button[name="${b.name}"]${b.value ? `[value="${b.value}"]` : ""}`;
+    let focus = [same];
+    switch (b.name) {
+      case "event":
+        lab.event(b.value);
+        break;
+      case "get":
+        lab.get(w);
+        focus = [`button[name="succeed"][value="${w}"]`, `button[name="event"]`];
+        break;
+      case "succeed":
+        lab.succeed(w);
+        focus = [`button[name="get"][value="${w}"]`, `button[name="event"]`];
+        break;
+      case "fail":
+        lab.fail(w);
+        focus = [`button[name="get"][value="${w}"]`, `button[name="event"]`];
+        break;
+      case "advance":
+        lab.advance(Number(b.value));
+        break;
+      case "next-timer": {
+        const ms = lab.nextTimer();
+        if (ms !== null) lab.advance(ms);
+        focus = [same, `button[name="advance"]`];
+        break;
+      }
+      case "reset":
+        lab = labInitial();
+        break;
+      default:
+        return;
+    }
+    draw(had ? focus : []);
   };
-  const onBack = () => {
-    stop();
-    step = Math.max(0, step - 1);
-    schedule();
-  };
-  const onReset = () => {
-    stop();
-    step = 0;
-    schedule();
-  };
-  play.addEventListener("click", onPlay);
-  stepBtn.addEventListener("click", onStep);
-  back.addEventListener("click", onBack);
-  reset.addEventListener("click", onReset);
-  const unwatch = whenVisible(figure, (on) => {
-    visible = on;
-  });
+
   enableControls(figure);
-  draw();
-  return () => {
-    stop();
-    cancel();
-    unwatch();
-    play.removeEventListener("click", onPlay);
-    stepBtn.removeEventListener("click", onStep);
-    back.removeEventListener("click", onBack);
-    reset.removeEventListener("click", onReset);
-  };
+  draw([]);
+  figure.addEventListener("click", onClick);
+  return () => figure.removeEventListener("click", onClick);
 }

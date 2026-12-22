@@ -1,6 +1,8 @@
-// The maximal-matching 2-approximation for vertex cover, one scanned edge at a
-// time, plus an optional pruning pass, and the exact optimum by brute force so
-// the figure can compare the two. No DOM here: render.ts and the tests use it.
+// The maximal-matching 2-approximation for vertex cover. The figure lets the
+// reader build the maximal matching edge by edge and then drop redundant
+// vertices; the scan over a random edge order (with an optional pruning pass)
+// gives the reference distribution of cover sizes, and the exact optimum comes
+// from brute force. No DOM here: render.ts and the tests use it.
 
 import { mulberry32 } from "../../shared/random";
 
@@ -28,16 +30,13 @@ const K33: Graph = {
 export interface Preset {
   id: string;
   graph: Graph;
-  /** Seed for the edge order; the reader can draw new orders when `reorder` is set. */
-  seed: number;
+  /** Whether the reader may drop redundant vertices once the matching is maximal. */
   prune: boolean;
-  reorder: boolean;
 }
 
 export const PRESETS: Preset[] = [
-  { id: "florentine", graph: FLORENTINE, seed: 3, prune: false, reorder: true },
-  { id: "k33", graph: K33, seed: 1, prune: false, reorder: false },
-  { id: "florentine-prune", graph: FLORENTINE, seed: 3, prune: true, reorder: false },
+  { id: "florentine", graph: FLORENTINE, prune: true },
+  { id: "k33", graph: K33, prune: false },
 ];
 
 export const preset = (id: string | undefined): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
@@ -143,4 +142,38 @@ function popcount(x: number): number {
     c++;
   }
   return c;
+}
+
+// ------------------------------------------------------------ the reader's moves
+
+/** The cover the reader holds: both ends of every matched edge, minus the vertices dropped since. */
+export function coverOf(graph: Graph, matching: number[], dropped: number[]): Set<number> {
+  const cover = new Set(matching.flatMap((e) => graph.edges[e]));
+  for (const v of dropped) cover.delete(v);
+  return cover;
+}
+
+/** Edges with neither end in the cover: the ones the reader may still match. */
+export function uncoveredEdges(graph: Graph, cover: Set<number>): number[] {
+  return graph.edges.flatMap(([u, v], e) => (cover.has(u) || cover.has(v) ? [] : [e]));
+}
+
+/** Cover vertices whose neighbours are all in the cover, so dropping one leaves a cover. */
+export function droppable(graph: Graph, cover: Set<number>): number[] {
+  return [...cover].filter((v) => neighbours(graph, v).every((w) => cover.has(w))).sort((a, b) => a - b);
+}
+
+/** Cover sizes over `orders` seeded random edge orders (seeds 0, 1, ...), before and after the pruning pass. */
+export function distribution(graph: Graph, orders = 1000): { plain: Map<number, number>; pruned: Map<number, number> } {
+  const plain = new Map<number, number>();
+  const pruned = new Map<number, number>();
+  const bump = (m: Map<number, number>, k: number) => m.set(k, (m.get(k) ?? 0) + 1);
+  for (let s = 0; s < orders; s++) {
+    const order = edgeOrder(graph, s);
+    const a = run(graph, order, false);
+    const b = run(graph, order, true);
+    bump(plain, snapshot(graph, a, a.steps.length).cover.size);
+    bump(pruned, snapshot(graph, b, b.steps.length).cover.size);
+  }
+  return { plain, pruned };
 }

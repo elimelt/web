@@ -1,12 +1,14 @@
 // The hash ring figure's logic, free of the DOM so render.ts, client.ts and
 // the tests share it. Positions are 32-bit MurmurHash3 values; a key belongs
 // to the first server point at or after its position, wrapping past 2^32.
-// Table scenarios split the same 32-bit space into equal entries instead and
-// look each entry's owner up in a table.
+// The figure has two modes. "ring" is consistent hashing: the reader drags
+// server points (with one point per server), sets the point count and adds a
+// sixth server. "table" splits the same 32-bit space into equal entries and
+// looks each entry's owner up in a table that the reader edits.
 
 import data from "../../../../../../content/systems/distributed-systems/scaling/sharding-experiments/figure-data.json";
 
-export const DATA = data as {
+export const DATA = data as unknown as {
   requests: number;
   keys: number;
   sample: string[];
@@ -174,74 +176,93 @@ export function rebalanceStep(owners: number[], weights: number[], servers: numb
 
 export const peak = (values: number[]): number => Math.max(...values) / (values.reduce((a, b) => a + b, 0) / values.length);
 
-// ---- Scenarios -----------------------------------------------------------
+// ---- The ring ------------------------------------------------------------
 
-export type ScenarioKey = "placement" | "points" | "add" | "add-points" | "table-add" | "hot";
-export const SCENARIOS: ScenarioKey[] = ["placement", "points", "add", "add-points", "table-add", "hot"];
-
-interface Scenario {
-  table: boolean;
-  servers: number;
-  points: number;
-}
-
-const CONFIG: Record<ScenarioKey, Scenario> = {
-  placement: { table: false, servers: 5, points: 1 },
-  points: { table: false, servers: 5, points: 1 },
-  add: { table: false, servers: 5, points: 1 },
-  "add-points": { table: false, servers: 5, points: 16 },
-  "table-add": { table: true, servers: 5, points: 0 },
-  hot: { table: true, servers: 5, points: 0 },
-};
-
+/** Servers on the ring before F joins. */
+export const SERVERS = 5;
 export const POINT_STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
 
-export interface State {
-  scenario: ScenarioKey;
+export interface RingState {
   seed: number;
   points: number;
+  /** F, the sixth server, is on the ring. */
   added: boolean;
-  owners: number[];
-  moves: Move[];
+  /** Positions the reader dragged, by server; used only with one point per server. */
+  at: (number | null)[];
 }
 
-export const scenarioKey = (s: unknown): ScenarioKey => (SCENARIOS.includes(s as ScenarioKey) ? (s as ScenarioKey) : "placement");
+export const ringInitial = (seed = 0): RingState => ({ seed, points: 1, added: false, at: [] });
 
-export function initial(scenario: ScenarioKey, seed = 0): State {
-  const c = CONFIG[scenario];
-  return { scenario, seed, points: c.points, added: false, owners: c.table ? roundRobin(DATA.entries, c.servers) : [], moves: [] };
+/** True when the figure lets the reader drag points: one point per server. */
+export const draggable = (s: RingState): boolean => s.points === 1;
+
+/** The ring's points with or without F. With one point each, a dragged server sits where the reader put it. */
+export function ringFor(s: RingState, withF = s.added): Point[] {
+  const n = SERVERS + (withF ? 1 : 0);
+  if (!draggable(s)) return ringPoints(n, s.points, s.seed);
+  const out: Point[] = [];
+  for (let i = 0; i < n; i++) out.push({ pos: s.at[i] ?? murmur3(`${NAMES[i]}#0`, s.seed), server: i });
+  return out.sort((a, b) => a.pos - b.pos || a.server - b.server);
+}
+
+/** The mean of the largest of n uniform spacings, as a multiple of 1/n: the harmonic number H_n. */
+export const harmonic = (n: number): number => {
+  let h = 0;
+  for (let i = 1; i <= n; i++) h += 1 / i;
+  return h;
+};
+
+export type RingAction = { type: "points"; value: number } | { type: "add" } | { type: "reseed" } | { type: "drag"; server: number; pos: number } | { type: "reset" };
+
+export function ringAct(s: RingState, a: RingAction): RingState {
+  switch (a.type) {
+    case "points":
+      return { ...s, points: a.value, at: [] };
+    case "add":
+      return { ...s, added: !s.added };
+    case "reseed":
+      return { ...s, seed: s.seed + 1, at: [] };
+    case "drag": {
+      if (!draggable(s)) return s;
+      const at = s.at.slice();
+      at[a.server] = ((Math.round(a.pos) % SPACE) + SPACE) % SPACE;
+      return { ...s, at };
+    }
+    case "reset":
+      return ringInitial(0);
+  }
 }
 
 export interface Dot {
   pos: number;
   server: number;
   moved: boolean;
-  /** Requests in the trace, for the hot-key scenario; 0 otherwise. */
+  /** Requests in the trace, for the table mode's hottest keys; 0 otherwise. */
   requests: number;
 }
 
 export interface Bar {
   server: number;
-  /** The fraction of the whole that the bar shows: ring, entries or requests. */
+  /** The fraction of the whole that the bar shows: ring or requests. */
   share: number;
   detail: string;
 }
 
-export interface View {
-  table: boolean;
+export interface RingView {
   servers: number;
   arcs: Arc[];
   points: Point[];
   dots: Dot[];
   bars: Bar[];
-  /** For table scenarios: each entry's owner, and the entries that just moved. */
-  owners: number[];
-  movedEntries: number[];
+  /** Keys that changed owner when F joined, and the donors' names. */
+  moved: number;
+  donors: string[];
   readout: string;
   label: string;
 }
 
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
+const sub = (n: number): string => String(n).replace(/\d/g, (d) => "₀₁₂₃₄₅₆₇₈₉"[Number(d)]);
 const times = (x: number): string => `${x.toFixed(2)}×`;
 
 function list(names: string[]): string {
@@ -252,126 +273,153 @@ function list(names: string[]): string {
 
 const keyPositions = (): number[] => DATA.sample.map((k) => murmur3(k));
 
-export function view(state: State): View {
-  const c = CONFIG[state.scenario];
-  const servers = c.servers + (state.added ? 1 : 0);
-  return c.table ? tableView(state, servers) : ringView(state, servers);
-}
-
-function ringView(state: State, servers: number): View {
-  const ring = ringPoints(servers, state.points, state.seed);
+export function ringView(s: RingState): RingView {
+  const servers = SERVERS + (s.added ? 1 : 0);
+  const ring = ringFor(s);
   const arcs = ringArcs(ring);
   const share = shares(arcs, servers);
   const pos = keyPositions();
   const owner = pos.map((p) => ringOwner(ring, p));
-  let before = owner;
-  let beforeShare = share;
-  if (state.added) {
-    const old = ringPoints(servers - 1, state.points, state.seed);
-    before = pos.map((p) => ringOwner(old, p));
-    beforeShare = shares(ringArcs(old), servers - 1);
-  }
+  const old = ringFor(s, false);
+  const before = s.added ? pos.map((p) => ringOwner(old, p)) : owner;
+  const beforeShare = shares(ringArcs(old), SERVERS);
   const counts = new Array<number>(servers).fill(0);
   owner.forEach((o) => counts[o]++);
   const dots = pos.map((p, i) => ({ pos: p, server: owner[i], moved: owner[i] !== before[i], requests: 0 }));
-  const bars = share.map((s, i) => ({ server: i, share: s, detail: `${pct(s)} · ${counts[i]} key${counts[i] === 1 ? "" : "s"}` }));
+  const bars = share.map((x, i) => ({ server: i, share: x, detail: `${pct(x)} · ${counts[i]} key${counts[i] === 1 ? "" : "s"}` }));
   let busiest = 0;
-  share.forEach((s, i) => (s > share[busiest] ? (busiest = i) : 0));
+  share.forEach((x, i) => (x > share[busiest] ? (busiest = i) : 0));
   const fair = 1 / servers;
-  let readout: string;
-  if (state.scenario === "add" || state.scenario === "add-points") {
-    if (!state.added) {
-      readout = "Press Add server F to see which keys move.";
-    } else {
-      const f = servers - 1;
-      const donors = beforeShare.map((s, i) => (s - share[i] > 1e-12 ? NAMES[i] : "")).filter(Boolean);
-      const moved = dots.filter((d) => d.moved).length;
-      readout = `F took ${pct(share[f])} of the ring (a fair share is ${pct(fair)}), ${donors.length === 1 ? `all of it from ${donors[0]}` : `from ${list(donors)}`}. ${moved} of the ${pos.length} keys moved, every one of them to F.`;
-    }
-  } else {
-    const what = state.points === 1 ? "With one point each" : `With ${state.points} points each`;
-    readout = `${what}, the busiest server, ${NAMES[busiest]}, owns ${pct(share[busiest])} of the ring: ${times(share[busiest] / fair)} its fair share of ${pct(fair)}.`;
+  const moved = dots.filter((d) => d.moved).length;
+  const donors = s.added ? beforeShare.map((x, i) => (x - share[i] > 1e-12 ? NAMES[i] : "")).filter(Boolean) : [];
+  const each = s.points === 1 ? "one point each" : `${s.points} points each`;
+  let readout = `With ${each}, the busiest server, ${NAMES[busiest]}, owns ${pct(share[busiest])} of the ring, ${times(share[busiest] / fair)} its fair share of ${pct(fair)}.`;
+  if (s.points === 1 && !s.added) readout += ` Over random placements of ${servers} servers the busiest averages H${sub(servers)} = ${harmonic(servers).toFixed(2)}× a fair share.`;
+  if (s.added) {
+    const fairKeys = Math.round(pos.length / servers);
+    readout += ` F took ${pct(share[SERVERS])} of the ring ${donors.length === 1 ? `from ${donors[0]} alone` : `from ${list(donors)}`}. ${moved} of the ${pos.length} keys moved, all of them to F; a fair share is ${fairKeys}.`;
   }
-  const label = `Hash ring with ${servers} servers and ${state.points} point${state.points === 1 ? "" : "s"} per server. ${readout}`;
-  return { table: false, servers, arcs, points: ring, dots, bars, owners: [], movedEntries: [], readout, label };
+  const label = `Hash ring with ${servers} servers and ${s.points} point${s.points === 1 ? "" : "s"} per server. ${readout}`;
+  return { servers, arcs, points: ring, dots, bars, moved, donors, readout, label };
 }
 
-function tableView(state: State, servers: number): View {
-  const entries = DATA.entries;
-  const hot = state.scenario === "hot";
-  const owners = state.added ? addToTable(state.owners, servers - 1) : state.owners;
-  const before = state.owners;
-  const movedEntries = hot
-    ? state.moves.length
-      ? [state.moves[state.moves.length - 1].entry]
-      : []
-    : owners.map((o, e) => (o !== before[e] ? e : -1)).filter((e) => e >= 0);
-  const arcs = owners.map((o, e) => ({ from: e / entries, to: (e + 1) / entries, server: o }));
-  let dots: Dot[];
-  let bars: Bar[];
-  let readout: string;
-  if (hot) {
-    dots = DATA.top.map(([k, n]) => {
-      const p = murmur3(k);
-      const e = entryOf(p, entries);
-      return { pos: p, server: owners[e], moved: movedEntries.includes(e), requests: n };
-    });
-    const load = loads(owners, DATA.entryRequests, servers);
-    bars = load.map((l, i) => ({ server: i, share: l / DATA.requests, detail: `${pct(l / DATA.requests)} of requests` }));
-    const p = peak(load);
-    let busiest = 0;
-    load.forEach((l, i) => (l > load[busiest] ? (busiest = i) : 0));
-    const next = rebalanceStep(owners, DATA.entryRequests, servers);
-    if (state.moves.length === 0) {
-      readout = `Entries dealt out in turn leave ${NAMES[busiest]} serving ${times(p)} the mean load.`;
-    } else {
-      const m = state.moves[state.moves.length - 1];
-      readout = `Moved entry ${m.entry} from ${NAMES[m.from]} to ${NAMES[m.to]}. The busiest server now serves ${times(p)} the mean load.`;
-    }
-    if (!next) readout += ` No single move lowers it further: ${state.moves.length} entr${state.moves.length === 1 ? "y" : "ies"} moved in all.`;
-  } else {
-    const pos = keyPositions();
-    const ent = pos.map((p) => entryOf(p, entries));
-    dots = pos.map((p, i) => ({ pos: p, server: owners[ent[i]], moved: owners[ent[i]] !== before[ent[i]], requests: 0 }));
-    const held = new Array<number>(servers).fill(0);
-    owners.forEach((o) => held[o]++);
-    const counts = new Array<number>(servers).fill(0);
-    dots.forEach((d) => counts[d.server]++);
-    bars = held.map((h, i) => ({ server: i, share: h / entries, detail: `${h} entr${h === 1 ? "y" : "ies"} · ${counts[i]} keys` }));
-    if (!state.added) {
-      readout = "Press Add server F to see which keys move.";
-    } else {
-      const donors = movedEntries.map((e) => NAMES[before[e]]);
-      const moved = dots.filter((d) => d.moved).length;
-      readout = `F took ${movedEntries.length} of the ${entries} entries, one each from ${list(donors)}. ${moved} of the ${dots.length} keys moved, every one of them to F.`;
-    }
+// ---- The table -----------------------------------------------------------
+
+/** Placement from scratch: entries heaviest first, each to the least loaded server (lowest index on a tie). */
+export function placeByLoad(weights: number[], servers: number): number[] {
+  const order = weights.map((w, e) => e).sort((a, b) => weights[b] - weights[a] || a - b);
+  const load = new Array<number>(servers).fill(0);
+  const owners = new Array<number>(weights.length).fill(0);
+  for (const e of order) {
+    let s = 0;
+    for (let i = 1; i < servers; i++) if (load[i] < load[s]) s = i;
+    owners[e] = s;
+    load[s] += weights[e];
   }
-  const label = `Indirection table with ${entries} entries and ${servers} servers. ${readout}`;
-  return { table: true, servers, arcs, points: [], dots, bars, owners, movedEntries, readout, label };
+  return owners;
 }
 
-/** Applies a scenario's one action. */
-export function act(state: State, action: string, value?: number): State {
-  switch (action) {
-    case "reseed":
-      return { ...state, seed: state.seed + 1 };
-    case "points":
-      return { ...state, points: value ?? state.points };
-    case "add":
-      return { ...state, added: !state.added };
-    case "move": {
-      const m = rebalanceStep(state.owners, DATA.entryRequests, CONFIG[state.scenario].servers);
-      if (!m) return state;
-      const owners = state.owners.slice();
+export interface TableState {
+  servers: number;
+  owners: number[];
+  /** The entry the reader picked to move, or -1. */
+  selected: number;
+  /** Entry reassignments so far, and the keys they copied. */
+  moves: number;
+  copied: number;
+  /** Entries the last action moved, to mark them. */
+  last: number[];
+  note: string;
+}
+
+export const tableInitial = (): TableState => ({
+  servers: SERVERS,
+  owners: roundRobin(DATA.entries, SERVERS),
+  selected: -1,
+  moves: 0,
+  copied: 0,
+  last: [],
+  note: "Entries dealt out in turn, A, B, C, D, E, A, ...",
+});
+
+export type TableAction = { type: "select"; entry: number } | { type: "assign"; server: number } | { type: "add" } | { type: "balance" } | { type: "place" } | { type: "reset" };
+
+/** Moves every entry whose owner differs between the two tables, and counts the keys copied. */
+function commit(s: TableState, owners: number[], note: string, servers = s.servers): TableState {
+  const changed = owners.map((o, e) => (o !== s.owners[e] ? e : -1)).filter((e) => e >= 0);
+  const copied = changed.reduce((n, e) => n + DATA.entryKeys[e], 0);
+  return { servers, owners, selected: -1, moves: s.moves + changed.length, copied: s.copied + copied, last: changed, note };
+}
+
+/** The next move of incremental balancing, or null when no single move lowers the spread. */
+export const nextBalance = (s: TableState): Move | null => rebalanceStep(s.owners, DATA.entryRequests, s.servers);
+
+export function tableAct(s: TableState, a: TableAction): TableState {
+  switch (a.type) {
+    case "select":
+      return { ...s, selected: s.selected === a.entry ? -1 : a.entry };
+    case "assign": {
+      const e = s.selected;
+      if (e < 0 || a.server >= s.servers) return s;
+      if (s.owners[e] === a.server) return { ...s, selected: -1 };
+      const owners = s.owners.slice();
+      owners[e] = a.server;
+      return commit(s, owners, `Entry ${e} moved from ${NAMES[s.owners[e]]} to ${NAMES[a.server]}.`);
+    }
+    case "add": {
+      if (s.servers > SERVERS) return s;
+      const owners = addToTable(s.owners, s.servers);
+      const changed = owners.map((o, e) => (o !== s.owners[e] ? e : -1)).filter((e) => e >= 0);
+      return commit(s, owners, `F joined and took ${changed.length} entries, one each from ${list(changed.map((e) => NAMES[s.owners[e]]))}.`, s.servers + 1);
+    }
+    case "balance": {
+      const m = nextBalance(s);
+      if (!m) return s;
+      const owners = s.owners.slice();
       owners[m.entry] = m.to;
-      return { ...state, owners, moves: [...state.moves, m] };
+      return commit(s, owners, `Balancing moved entry ${m.entry} from ${NAMES[m.from]}, the busiest server, to ${NAMES[m.to]}, the idlest.`);
+    }
+    case "place": {
+      const owners = placeByLoad(DATA.entryRequests, s.servers);
+      const changed = owners.filter((o, e) => o !== s.owners[e]).length;
+      return commit(s, owners, `Placing every entry from scratch, heaviest first on the least loaded server, reassigned ${changed} of the ${owners.length} entries.`);
     }
     case "reset":
-      return initial(state.scenario, 0);
-    default:
-      return state;
+      return tableInitial();
   }
 }
 
-/** True when the hot-key scenario has no move left. */
-export const settled = (state: State): boolean => rebalanceStep(state.owners, DATA.entryRequests, CONFIG[state.scenario].servers) === null;
+export interface TableView {
+  servers: number;
+  arcs: Arc[];
+  dots: Dot[];
+  bars: Bar[];
+  peak: number;
+  readout: string;
+  label: string;
+}
+
+export function tableView(s: TableState): TableView {
+  const entries = DATA.entries;
+  const arcs = s.owners.map((o, e) => ({ from: e / entries, to: (e + 1) / entries, server: o }));
+  const dots = DATA.top.map(([k, n]) => {
+    const p = murmur3(k);
+    const e = entryOf(p, entries);
+    return { pos: p, server: s.owners[e], moved: s.last.includes(e), requests: n };
+  });
+  const load = loads(s.owners, DATA.entryRequests, s.servers);
+  const held = new Array<number>(s.servers).fill(0);
+  s.owners.forEach((o) => held[o]++);
+  const bars = load.map((l, i) => ({ server: i, share: l / DATA.requests, detail: `${pct(l / DATA.requests)} · ${held[i]} entr${held[i] === 1 ? "y" : "ies"}` }));
+  const p = peak(load);
+  let busiest = 0;
+  load.forEach((l, i) => (l > load[busiest] ? (busiest = i) : 0));
+  const moved = s.moves
+    ? `${s.moves} entr${s.moves === 1 ? "y" : "ies"} moved so far, copying ${s.copied.toLocaleString("en-US")} of the trace's ${DATA.keys.toLocaleString("en-US")} keys (${((100 * s.copied) / DATA.keys).toFixed(1)}%).`
+    : "No entry has moved yet.";
+  const status = `The busiest server, ${NAMES[busiest]}, serves ${times(p)} the mean request load. ${moved}`;
+  const settled = s.moves > 0 && !nextBalance(s) ? " No single move from the busiest to the idlest server lowers the peak further." : "";
+  const readout = `${s.note} ${status}${settled}`;
+  const label = `Indirection table with ${entries} entries and ${s.servers} servers. ${readout}`;
+  return { servers: s.servers, arcs, dots, bars, peak: p, readout, label };
+}

@@ -96,7 +96,9 @@ If the client sent no resourceVersion, the server retries a failed transaction i
 
 On a fresh control plane, with etcd at revision 226, client A creates `demo` (227), updates it from 227 (228), creates `other` (229) and updates `demo` again from 228 (230). Client B read `demo` at 228 and now sends its own update. It receives `409 Conflict: Operation cannot be fulfilled on configmaps "demo": the object has been modified`. B's reread and retry were not part of the trace.
 
-<MvccWatch preset="occ" />
+The figure starts from these four writes, with B's copy of `demo` at 228. Its rows send further requests as client A, client B, a Lease holder in another namespace and a watcher. The handles on the revision line set the watcher's resourceVersion and the revision etcd is compacted to.
+
+<MvccWatch />
 
 Server-side apply (stable since v1.22) builds field-level merging on the same primitive. The server records in `metadata.managedFields` which field manager last set each field. An apply that sets a field owned by another manager fails with a conflict naming the field and its owner, unless the apply forces ownership. The cost is size, since managedFields is stored with every object: for `demo` it is 237 of the object's 528 bytes of compact JSON. v1.38 adds an alpha `ManagedFieldsOptOut` gate.
 
@@ -104,9 +106,7 @@ Every update needs the current object. The API server used to read and decode it
 
 ## Watches and the watch cache
 
-A watch from resourceVersion r delivers every change with a revision greater than r, in revision order. Each event is ADDED, MODIFIED or DELETED and carries the full object. A client that remembers the resourceVersion of the last event it processed can reconnect from there and receive exactly what it missed. In the trace, a watch from 227 delivered `MODIFIED demo 228`, `ADDED other 229` and `MODIFIED demo 230`, and a reconnect from 229 delivered only the last of these.
-
-<MvccWatch preset="watch" />
+A watch from resourceVersion r delivers every change with a revision greater than r, in revision order. Each event is ADDED, MODIFIED or DELETED and carries the full object. A client that remembers the resourceVersion of the last event it processed can reconnect from there and receive exactly what it missed. In the trace, a watch from 227 delivered `MODIFIED demo 228`, `ADDED other 229` and `MODIFIED demo 230`, and a reconnect from 229 delivered only the last of these. In the figure in [[#Conditional writes]], moving the watcher's handle changes the resourceVersion the watch resumes from.
 
 Clients do not watch etcd directly. For each resource type the API server's **cacher** holds one etcd watch, a copy of every object (the watch cache) and a ring buffer of recent events. It dispatches each event to every client watch whose selectors match. The buffer starts at 100 events and doubles while the events it would evict are younger than 75 seconds, up to 102,400 ([`watch_cache_history.go`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go)). A watch from a resourceVersion older than the oldest buffered event fails with `410 Gone` and the message `too old resource version`.
 
@@ -162,9 +162,7 @@ After compaction to revision C, etcd answers a read below C with `mvcc: required
 
 With the interval set to 20 seconds, the sequence is short enough to record. After the four writes at 227 to 230, the two API servers wrote 13 Lease updates. The compactor then wrote `compact_rev_key` at revision 244 and compacted to 231, the revision it had recorded on its previous run.
 
-On the API server without a ConfigMap cache, a watch from 227 now returned a single ERROR event, `410 Expired: The resourceVersion for the provided watch is too old`. An exact list at 228 returned 410 as well. A relist returned resourceVersion 250, and the next update arrived on the new watch as `MODIFIED demo 251`. A second run reproduced every outcome at revisions 457 to 486.
-
-<MvccWatch preset="compaction" />
+On the API server without a ConfigMap cache, a watch from 227 now returned a single ERROR event, `410 Expired: The resourceVersion for the provided watch is too old`. An exact list at 228 returned 410 as well. A relist returned resourceVersion 250, and the next update arrived on the new watch as `MODIFIED demo 251`. A second run reproduced every outcome at revisions 457 to 486. In the figure in [[#Conditional writes]], 14 Lease renewals (standing in for the 13 Lease updates and the write to `compact_rev_key`), compaction to 231 and six more renewals reproduce this sequence, and Relist moves the watcher to the list's resourceVersion.
 
 The API server with the watch cache answered differently, because the cache keeps its own window. Two seconds after etcd compacted through 231, it still served the watch from 227 with all three events, and served the exact list at 228 from a snapshot. It returned `410: too old resource version: 227 (250)` only after more than 75 seconds had passed and 151 events had been written to another ConfigMap, which made the event buffer evict the old entries. A watcher that reconnects through the cache can therefore be away for as long as its resourceVersion stays in the event buffer, which holds at least the last 75 seconds of events unless it has reached 102,400. Only requests that reach etcd are bound by compaction, 5 to 10 minutes of history by default.
 

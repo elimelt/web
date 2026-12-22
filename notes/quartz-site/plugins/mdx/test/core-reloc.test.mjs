@@ -73,17 +73,75 @@ test("matching descends into anonymous members and pops a failed branch", () => 
   assert.equal(model.matchMember(ms, "zz", "struct x").found, false);
 });
 
-test("render has disabled controls, a default access and no em dashes", () => {
+test("flattened layouts agree with the name search for every member, on both kernels", () => {
+  // Two routes to a member's offset: the recursive name search libbpf does,
+  // and a flat list of named members with anonymous members opened in place.
+  let checked = 0, missing = 0;
+  for (const st of model.STRUCTS) {
+    const local = model.flatten(model.structIn("6.18", st).members);
+    const target = model.flatten(model.structIn("6.8", st).members);
+    for (const leaf of local) {
+      const r = model.relocateField(st, leaf.name, "6.8");
+      assert.equal(r.local.offset, leaf.offset, `${st}.${leaf.name} local`);
+      const t = target.find((x) => x.name === leaf.name);
+      if (!t) {
+        assert.equal(r.match.found, false, `${st}.${leaf.name} should be missing`);
+        missing++;
+        continue;
+      }
+      assert.equal(r.match.hops.at(-1).cumulative, t.offset, `${st}.${leaf.name} target`);
+      if (r.spec) assert.equal(r.imm, t.offset);
+      checked++;
+    }
+    // members lie inside the struct
+    for (const l of [...local, ...target]) assert.ok(l.offset >= 0 && l.offset + l.size <= Math.max(model.structIn("6.18", st).size, model.structIn("6.8", st).size));
+  }
+  assert.ok(checked > 300, String(checked));
+  assert.ok(missing > 0);
+});
+
+test("relocateField on the program's own fields is the logged relocation", () => {
+  for (const l of logs["6.8"]) {
+    const r = model.relocateField(l.struct, l.field, "6.8");
+    assert.equal(r.relo.insn, l.insn);
+    assert.equal(r.imm, l.imm, l.field);
+  }
+});
+
+test("leafAt picks the member under a byte, and the nearest one in padding", () => {
+  const leaves = model.flatten(model.structIn("6.18", "task_struct").members);
+  for (const l of leaves.filter((x) => x.size > 0)) {
+    const got = model.leafAt(leaves, l.offset + l.size / 2);
+    assert.ok(got.offset <= l.offset + l.size / 2 && got.offset + got.size > l.offset + l.size / 2, l.name);
+  }
+  assert.equal(model.leafAt(leaves, -5).offset, 0);
+});
+
+test("every relocated field in the code is a button, and the rest is the source", () => {
+  assert.equal(model.codeText(model.CODE[4]), "o.ino = BPF_CORE_READ(t, mm, exe_file, f_inode, i_ino);");
+  const html = view.codeHtml(view.stateFrom({ field: "tgid" }));
+  const buttons = html.match(/<button[^>]*class="cor-tok"/g) ?? [];
+  assert.equal(buttons.length, model.CODE.flat().filter((p) => typeof p === "number").length);
+  // tgid is read on two lines, both through relocation 0
+  assert.equal((html.match(/data-field="tgid" aria-pressed="true"/g) ?? []).length, 2);
+});
+
+test("render: a finished, disabled figure for every field, with the link or the missing mark", () => {
   const html = view.render({});
   assert.match(html, /figure class="cor"/);
-  assert.ok((html.match(/<button[^>]*disabled/g) ?? []).length === model.ACCESSES.length + model.KERNELS.length);
-  assert.match(html, /data-access="ppid" aria-pressed="true"/);
-  assert.match(html, /2,504/);
-  assert.ok(!html.includes("—"));
-  for (const a of model.ACCESSES) {
-    const h = view.render({ access: a.id });
-    assert.ok(!h.includes("—"));
-    assert.ok(!h.includes("NaN"));
+  assert.match(html, /data-field="total_vm" aria-pressed="true"/);
+  assert.match(html, /<select name="member" disabled>/);
+  assert.ok(!/<button(?![^>]*disabled)[^>]*>/.test(html), "every button disabled");
+  assert.match(html, /total_vm at 368/);
+  assert.match(html, /total_vm at 264/);
+  for (const r of model.RELOS) {
+    const h = view.render({ field: r.field });
+    assert.ok(!h.includes("—") && !h.includes("NaN") && !h.includes("undefined"), r.field);
+    assert.equal((h.match(/class="cor-hit"/g) ?? []).length, r.kind === "field_exists" ? 1 : 2, r.field);
+    if (r.kind === "field_exists") assert.match(h, /no member named i_atime_sec/);
+    else assert.match(h, /class="cor-link"/);
   }
-  assert.match(view.render({ access: "exists" }), /does not match/);
+  // one cell per member in each bar
+  const n = model.flatten(model.structIn("6.18", "task_struct").members).length + model.flatten(model.structIn("6.8", "task_struct").members).length;
+  assert.equal((view.layoutSvg({ struct: "task_struct", field: "comm" }).match(/class="cor-cell/g) ?? []).length, n);
 });

@@ -52,6 +52,10 @@ export class Memory {
   get size(): number {
     return this.words.size;
   }
+  /** Whether the original run read the word at pa. */
+  has(pa: bigint): boolean {
+    return this.words.has(pa);
+  }
   q(pa: bigint): bigint {
     const v = this.words.get(pa);
     if (v === undefined) throw new Error(`no recorded qword at ${hex(pa)}`);
@@ -250,18 +254,90 @@ export function run(fx: Fixture = FIXTURE as unknown as Fixture): Run {
   };
 }
 
-// The stepper: 0 shows the inputs, 1 to 3 reveal the first three phases, then
-// one step per task read, and a last step for the next pointer that closes the list.
-export const PHASE_STEPS = 3;
-export const lastStep = (r: Run): number => PHASE_STEPS + r.hops.length + 1;
-/** Tasks shown at a step (0 before phase 4). */
-export const hopsAt = (r: Run, step: number): number => Math.max(0, Math.min(r.hops.length, step - PHASE_STEPS));
-export const closedAt = (r: Run, step: number): boolean => step >= lastStep(r);
+// ---- Probing: one translation under the reader's assumptions ---------------
 
-export const PRESETS = ["start", "done"] as const;
-export type Preset = (typeof PRESETS)[number];
-export const presetKey = (v: unknown): Preset => (PRESETS as readonly unknown[]).includes(v) ? (v as Preset) : "start";
-export const presetStep = (r: Run, p: Preset): number => (p === "done" ? lastStep(r) : 0);
+export interface WalkLevel {
+  /** The level the walker believes it is at. */
+  name: string;
+  table: bigint;
+  index: number;
+  entryPa: bigint;
+  /** null when the original run never read this word, so the replay cannot continue. */
+  entry: bigint | null;
+  present: boolean;
+  large: boolean;
+}
+
+export interface Walk {
+  va: bigint;
+  levels: WalkLevel[];
+  /** absent: an entry had P = 0; unrecorded: the walk needs a word the original run never read; mapped: it reached a page. */
+  stop: "absent" | "unrecorded" | "mapped";
+  pa: bigint | null;
+  pageSize?: bigint;
+}
+
+/**
+ * translate(), but it stops instead of throwing when the next word was not
+ * recorded, so a walk under a wrong assumption can be shown up to the point
+ * where it leaves the original run's reads.
+ */
+export function walk(mem: Memory, cr3: bigint, la57: boolean, va: bigint): Walk {
+  const levels: WalkLevel[] = [];
+  let table = tableBase(cr3);
+  for (const [name, shift] of la57 ? LEVELS : LEVELS.slice(1)) {
+    const index = Number((va >> shift) & 0x1ffn);
+    const entryPa = table + BigInt(index) * 8n;
+    if (!mem.has(entryPa)) {
+      levels.push({ name, table, index, entryPa, entry: null, present: false, large: false });
+      return { va, levels, stop: "unrecorded", pa: null };
+    }
+    const entry = mem.q(entryPa);
+    const present = (entry & 1n) === 1n;
+    const large = present && (name === "PDPT" || name === "PD") && (entry & 0x80n) !== 0n;
+    levels.push({ name, table, index, entryPa, entry, present, large });
+    if (!present) return { va, levels, stop: "absent", pa: null };
+    if (large) {
+      const size = 1n << shift;
+      return { va, levels, stop: "mapped", pa: (entry & PHYS & ~(size - 1n)) | (va & (size - 1n)), pageSize: size };
+    }
+    table = entry & PHYS;
+  }
+  return { va, levels, stop: "mapped", pa: table | (va & 0xfffn), pageSize: 4096n };
+}
+
+export type Outcome = "absent" | "other" | "hit" | "unrecorded";
+
+export interface Probe {
+  /** Try number, 1-based, as in the search: shift = (try - 1) x 2 MiB. */
+  attempt: number;
+  shift: bigint;
+  walk: Walk;
+  outcome: Outcome;
+}
+
+/** Tries the original search made; later shifts were never read. */
+export const triesOf = (r: Run): number => r.tries;
+
+/** The search's test for one candidate shift: does linux_banner + shift translate to the banner's physical address? */
+export function probe(r: Run, mem: Memory, la57: boolean, attempt: number): Probe {
+  const shift = BigInt(attempt - 1) * MiB2;
+  const w = walk(mem, r.cr3, la57, r.linuxBanner + shift);
+  const outcome: Outcome = w.stop === "mapped" ? (w.pa === r.bannerPa ? "hit" : "other") : w.stop;
+  return { attempt, shift, walk: w, outcome };
+}
+
+/**
+ * For each table a walk visits, the level it really is: the level at which
+ * the correct (recorded, five-level) walk of the same address read it. A walk
+ * that assumes the wrong number of levels reads real tables at the wrong level.
+ */
+export function realLevels(mem: Memory, r: Run, va: bigint): Map<bigint, string> {
+  const m = new Map<bigint, string>();
+  const w = walk(mem, r.cr3, r.la57, va);
+  for (const l of w.levels) m.set(l.table, l.name);
+  return m;
+}
 
 /** The programs the experiment started in the guest; every other task is a kernel thread or the shell. */
 export const WORKLOAD = new Set(["alpha-worker", "beta-worker"]);
