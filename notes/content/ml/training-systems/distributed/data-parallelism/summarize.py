@@ -1,5 +1,5 @@
 """Summarizes the runs in runs/ into results.json and writes the figure's
-replay data (quartz-site/plugins/mdx/src/components/ddp-overlap/replay.json).
+replay data (quartz-site/plugins/mdx/src/components/ddp-buckets/replay.json).
 
 Also checks that the bucket layout DDP used after its first iteration is the
 one reducer.cpp's rule produces from the gradient-ready order of the first
@@ -18,7 +18,7 @@ import statistics as st
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(HERE, "runs")
 NOTES = os.path.abspath(os.path.join(HERE, "../../../../.."))
-FIG = os.path.join(NOTES, "quartz-site/plugins/mdx/src/components/ddp-overlap/replay.json")
+FIG = os.path.join(NOTES, "quartz-site/plugins/mdx/src/components/ddp-buckets/replay.json")
 MiB = 1024 * 1024
 CAPS = ["default", "default-last", "0.25", "1", "5", "25", "100"]
 

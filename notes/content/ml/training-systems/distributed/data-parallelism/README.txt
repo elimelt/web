@@ -35,6 +35,7 @@ summaries report the mean of the three per-launch medians and the smallest
 and largest of them. The bucket layout check covers every rank and every
 iteration after the first.
 
-The figure (quartz-site/plugins/mdx/src/components/ddp-overlap/) replays rank 0
+The figure (quartz-site/plugins/mdx/src/components/ddp-buckets/) uses rank 0
 of launch 1, the recorded step whose backward time is the median for each
-configuration.
+configuration: the 100 MiB step's gradient-ready times drive its queue model,
+and the step with the same bucket layout is drawn beside the model.
