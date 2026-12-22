@@ -14,6 +14,8 @@ import sys
 from collections import OrderedDict
 
 UNTOUCHED, WS, STANDBY, MODIFIED, DISK, GONE = range(6)
+# Page-life events of a watched process (bit flags), as in model.ts.
+EV_FIRST, EV_SOFT, EV_HARD, EV_TRIM, EV_WRITE, EV_REPURPOSE, EV_PREFETCH = 1, 2, 4, 8, 16, 32, 64
 
 
 def thresholds(frames):
@@ -42,8 +44,17 @@ class Proc:
         self.alive = True
 
 
-def simulate(procs, passes, frames, prio_lists, superfetch):
+def simulate(procs, passes, frames, prio_lists, superfetch, watch=None):
+    """With watch = a process index, also returns life: per pass, a dict
+    page -> event flags for that process's pages that had an event, and its
+    pages' states at the end of the pass."""
     low, high, modmax = thresholds(frames)
+    life = {"events": [], "states": []} if watch is not None else None
+    cur = {}
+
+    def note(pi, page, ev):
+        if watch is not None and pi == watch:
+            cur[page] = cur.get(page, 0) | ev
     zeroed, free = frames, 0
     clock = 0
     writes = prefetched = repurposed = 0
@@ -68,6 +79,7 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
         p = procs[pi]
         p.ws.discard(page)
         p.acc[page] = 0
+        note(pi, page, EV_TRIM)
         (to_modified if p.dirty[page] else to_standby)(pi, page)
 
     def nmod():
@@ -82,6 +94,7 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
             (pi, page), _ = modified.popitem(last=False)
             procs[pi].dirty[page] = 0
             writes += 1
+            note(pi, page, EV_WRITE)
             to_standby(pi, page)
 
     def repurpose():
@@ -93,6 +106,7 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
                 procs[pi].evicted[page] = clock
                 clock += 1
                 repurposed += 1
+                note(pi, page, EV_REPURPOSE)
                 return True
         return False
 
@@ -155,18 +169,22 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
                 elif s == STANDBY:
                     del sq(pi)[(pi, page)]
                     soft[pi] += 1
+                    note(pi, page, EV_SOFT)
                     add_ws(pi, page, w)
                 elif s == MODIFIED:
                     del modified[(pi, page)]
                     soft[pi] += 1
+                    note(pi, page, EV_SOFT)
                     add_ws(pi, page, True)
                 elif s == UNTOUCHED:
                     first[pi] += 1
+                    note(pi, page, EV_FIRST)
                     image = p.t["code"][page] == 1
                     frame(pi, page, not image)
                     add_ws(pi, page, w if image else True)
                 elif s == DISK:
                     hard[pi] += 1
+                    note(pi, page, EV_HARD)
                     frame(pi, page, False)
                     add_ws(pi, page, w)
         for pi in ps.get("exit", []):
@@ -230,6 +248,7 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
                 procs[pi].dirty[page] = 0
                 to_standby(pi, page)
                 prefetched += 1
+                note(pi, page, EV_PREFETCH)
         zeroed += free
         free = 0
         for pi in range(len(procs)):
@@ -245,8 +264,15 @@ def simulate(procs, passes, frames, prio_lists, superfetch):
         for (pi, _) in modified:
             per_mod[pi] += 1
         snaps.append([[len(p.ws) for p in procs], per_sb, per_mod, zeroed + free])
-    return {"phases": phases, "writes": writes, "prefetched": prefetched,
-            "repurposed": repurposed, "snaps": snaps}
+        if life is not None:
+            life["events"].append(dict(cur))
+            life["states"].append(list(procs[watch].state))
+            cur.clear()
+    out = {"phases": phases, "writes": writes, "prefetched": prefetched,
+           "repurposed": repurposed, "snaps": snaps}
+    if life is not None:
+        out["life"] = life
+    return out
 
 
 def side_by_side(a, b):

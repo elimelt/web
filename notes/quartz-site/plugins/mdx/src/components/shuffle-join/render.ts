@@ -1,135 +1,105 @@
-// Markup for the shuffle-join stepper. The build renders the starting state
-// with the controls disabled; the client redraws the parts from these
-// functions after each step or change of join key.
+// Markup for the skew figure: a table with one row per carrier and one column
+// per reducer. A ticked cell sends that carrier's records to that reducer;
+// the bars over the columns are the reducer loads, and the line below them
+// gives the largest load and the slowest reduce task. The build renders the
+// hash partitioner's plan at R = 4 with every control disabled; the client
+// redraws the same parts from these functions.
 
 import { esc } from "../../shared/format";
-import { DATA, DIM_NAME, explain, MODES, R, reserve, STEP_TITLES, STEPS, trace, type Mode, type Rec, type Trace } from "./model";
+import {
+  CARRIERS,
+  clampR,
+  encode,
+  FLIGHTS,
+  hashPlan,
+  MS_PER_RECORD,
+  PRESET_LABELS,
+  PRESETS,
+  R_MAX,
+  R_MIN,
+  scale,
+  shares,
+  summarize,
+  TASKS_FITTED,
+  type Plan,
+  type PresetKey,
+} from "./model";
 
 export interface Props {
-  mode?: unknown;
+  reducers?: unknown;
 }
 
-export const startMode = (m: unknown): Mode => (MODES.includes(m as Mode) ? (m as Mode) : "tailnum");
+const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
+/** Thousands, for narrow cells: 58,665 is "59k", anything under 500 "<1k". */
+export const kilo = (n: number): string => (n < 500 ? "<1k" : `${Math.round(n / 1000)}k`);
 
-const fmt = (n: number): string => n.toLocaleString("en-US");
-
-function sub(t: Trace, rec: Rec): string {
-  // A dimension row carries its full description and a short one; the CSS picks by column width.
-  if (rec.tag === 0) return `<span class="sj-long">${esc(rec.label)}</span><span class="sj-short">${esc(rec.short)}</span>`;
-  // In carrier mode the key is already the airline code, so show only the flight number.
-  return `<span>${esc(t.mode === "carrier" ? rec.label.split(" ")[1] : rec.label.replace(" ", ""))}</span>`;
-}
-
-function chip(t: Trace, rec: Rec, colored: boolean): string {
-  const kind = rec.tag === 0 ? `${DIM_NAME[t.mode].row} row (${rec.label})` : `flight ${rec.label}`;
-  const where = colored ? `, reducer ${rec.part}` : "";
-  return `<li class="sj-rec ${rec.tag === 0 ? "sj-d" : "sj-f"}"${colored ? ` data-p="${rec.part}"` : ""} title="${esc(`${kind}, key ${rec.key}${where}`)}"><b>${esc(rec.key)}</b> ${sub(t, rec)}</li>`;
-}
-
-const list = (t: Trace, recs: Rec[], colored: boolean): string => `<ul class="sj-list">${recs.map((r) => chip(t, r, colored)).join("")}</ul>`;
-
-function group(label: string, body: string, p?: number): string {
-  return `<div class="sj-group"${p === undefined ? "" : ` data-p="${p}"`}><span class="sj-gl">${esc(label)}</span>${body}</div>`;
-}
-
-export function maps(t: Trace, step: number): string {
-  const names = ["Map 1 · flights 1–4", "Map 2 · flights 5–8", `Map 3 · ${DIM_NAME[t.mode].table}`];
-  return names
-    .map((name, m) => {
-      let body: string;
-      if (step < 2) body = list(t, t.splits[m], step >= 1);
-      else
-        body = t.maps[m]
-          .map((run, p) => (run.length ? group(`for R${p}`, list(t, run, true), p) : ""))
-          .join("");
-      return `<section class="sj-col" aria-label="${esc(name)}"><h4>${esc(name)}</h4><div class="sj-body">${body}</div></section>`;
-    })
+export function grid(plan: Plan, r: number, disabled = true): string {
+  const s = summarize(plan, r);
+  const top = scale(r, s.max);
+  const pct = (v: number) => ((100 * v) / top).toFixed(1);
+  const cols = `<colgroup><col class="sj-ck"><col class="sj-cn">${Array.from({ length: r }, () => "<col>").join("")}</colgroup>`;
+  const bars = s.loads
+    .map(
+      (l, p) =>
+        `<td${p === s.hot ? ' class="sj-hot"' : ""}><div class="sj-bar" style="--h:${pct(l)}%;--m:${pct(s.mean)}%" role="img" aria-label="${esc(`Reducer ${p}: ${fmt(l)} records`)}"><i class="sj-mean"></i><i class="sj-fill"><span class="sj-bv">${kilo(l)}</span></i></div></td>`,
+    )
     .join("");
+  const heads = Array.from({ length: r }, (_, p) => `<th scope="col"${p === s.hot ? ' class="sj-hot"' : ""}>R${p}</th>`).join("");
+  const rows = CARRIERS.map((c) => {
+    const ps = plan[c.key];
+    const share = shares(c.flights, ps.length);
+    const cells = Array.from({ length: r }, (_, p) => {
+      const i = ps.indexOf(p);
+      const on = i >= 0;
+      const label = `${c.key} on reducer ${p}${on ? `, ${fmt(share[i])} flights` : ""}`;
+      return `<td><label class="sj-cell"><input type="checkbox" name="${c.key}" value="${p}" aria-label="${esc(label)}"${on ? " checked" : ""}${disabled ? " disabled" : ""}><span aria-hidden="true">${on ? kilo(share[i]) : ""}</span></label></td>`;
+    }).join("");
+    return `<tr${ps.length > 1 ? ' class="sj-split"' : ""}><th scope="row">${c.key}</th><td class="sj-n" title="${fmt(c.flights)} flights">${kilo(c.flights)}</td>${cells}</tr>`;
+  }).join("");
+  return (
+    `${cols}<thead><tr class="sj-bars"><th colspan="2" scope="row"><span>Records per reducer</span><span class="sj-ml"><i></i>mean</span></th>${bars}</tr>` +
+    `<tr class="sj-heads"><th scope="col">Carrier</th><th scope="col">Flights</th>${heads}</tr></thead><tbody>${rows}</tbody>`
+  );
 }
 
-export function reducers(t: Trace, step: number): string {
-  const out: string[] = [];
-  for (let p = 0; p < R; p++) {
-    let body: string;
-    let count = "";
-    if (step < 3) body = `<p class="sj-wait">waiting for map output</p>`;
-    else if (step === 3) {
-      body = t.maps
-        .map((runs, m) => (runs[p].length ? group(`from map ${m + 1}`, list(t, runs[p], true)) : ""))
-        .join("") || `<p class="sj-wait">no records</p>`;
-      count = ` · ${t.merged[p].length}`;
-    } else if (step === 4) {
-      body = t.merged[p].length ? list(t, t.merged[p], true) : `<p class="sj-wait">no records</p>`;
-      count = ` · ${t.merged[p].length}`;
-    } else {
-      const rows = t.outputs[p];
-      body = rows.length
-        ? `<ul class="sj-list">${rows
-            .map(
-              (j) =>
-                `<li class="sj-rec sj-out" data-p="${p}" title="${esc(`flight ${j.flight.label} joined with ${j.dim.label}`)}"><b>${esc(j.flight.label.replace(" ", ""))}</b> <span class="sj-short">${esc(j.dim.short)}</span></li>`,
-            )
-            .join("")}</ul>`
-        : `<p class="sj-wait">no output</p>`;
-      count = ` · ${rows.length} out`;
-    }
-    out.push(`<section class="sj-col sj-red" data-p="${p}" aria-label="Reducer ${p}"><h4><i aria-hidden="true"></i><span><span class="sj-hl">Reducer ${p}</span><span class="sj-hs">R${p}</span>${count}</span></h4><div class="sj-body">${body}</div></section>`);
+export function summary(plan: Plan, r: number): string {
+  const s = summarize(plan, r);
+  const time = s.measured
+    ? `<b>${Math.round(s.slowest)} ms</b>, measured (median of ${s.measured.runs} runs of this job)`
+    : `about <b>${Math.round(s.slowest)} ms</b>, estimated at ${(MS_PER_RECORD * 1000).toFixed(2)} ms per 1,000 records from the ${TASKS_FITTED} measured reduce tasks`;
+  return `Largest reduce input: reducer ${s.hot}, <b>${fmt(s.max)}</b> records, <b>${s.ratio.toFixed(2)}</b> times the mean of ${fmt(s.mean)}. Slowest reduce task: ${time}.`;
+}
+
+/** Which preset the plan equals, for marking its button. */
+export function presetOf(plan: Plan, r: number): PresetKey | null {
+  for (const k of Object.keys(PRESETS) as PresetKey[]) {
+    const q = PRESETS[k](r);
+    if (CARRIERS.every((c) => q[c.key].join() === plan[c.key].join())) return k;
   }
-  return out.join("");
+  return null;
 }
 
-export function explainHtml(t: Trace, step: number): string {
-  return `<b>${esc(STEP_TITLES[step])}.</b> ${esc(explain(t, step))}`;
-}
-
-export const stepLabel = (step: number): string => `Step ${step + 1} of ${STEPS}`;
-
-export function full(mode: Mode): string {
-  const m = DATA.measured[mode];
-  const max = Math.max(...m.reducers.map((r) => r.records));
-  const dims = mode === "tailnum" ? `${fmt(DATA.planes_total)} planes` : `${fmt(DATA.airlines_total)} airlines`;
-  const rows = m.reducers
-    .map((r, p) => {
-      const w = ((100 * r.records) / max).toFixed(1);
-      const label = `Reducer ${p}: ${fmt(r.records)} records, median ${Math.round(r.ms)} ms (range ${Math.round(r.ms_min)} to ${Math.round(r.ms_max)})`;
-      return `<div class="sj-row" data-p="${p}" role="listitem" aria-label="${esc(label)}"><span class="sj-rl">R${p}</span><span class="sj-track"><span class="sj-fill" style="width:${w}%"></span></span><span class="sj-rv">${fmt(r.records)} · ${Math.round(r.ms)} ms</span></div>`;
-    })
+export function presets(plan: Plan, r: number, disabled = true): string {
+  const on = presetOf(plan, r);
+  return (Object.keys(PRESETS) as PresetKey[])
+    .map((k) => `<button type="button" name="preset" value="${k}" aria-pressed="${k === on}"${disabled ? " disabled" : ""}>${esc(PRESET_LABELS[k])}</button>`)
     .join("");
-  return `<p class="sj-fh">All ${fmt(DATA.flights_total)} flights and ${dims}, 4 reducers: records per reduce task and median task time (measured, ${m.runs} runs)</p><div role="list">${rows}</div>`;
 }
 
-/** The column heights reserved for a mode, so stepping never changes the figure's height. */
-export const reserveStyle = (mode: Mode): string => {
-  const r = reserve(mode);
-  return `--sj-map-rows:${r.map};--sj-map-heads:${r.mapHeads};--sj-red-rows:${r.reduce};--sj-red-heads:${r.reduceHeads}`;
-};
-
-/** Legend chips use a key of the current mode's kind, as the record chips do. */
-export function legend(mode: Mode): string {
-  const k = mode === "carrier" ? "UA" : "N1";
-  return `<span class="sj-key sj-f"><b>${k}</b> flight</span><span class="sj-key sj-d"><b>${k}</b> ${esc(DIM_NAME[mode].row)} row</span><span class="sj-key sj-out"><b>UA1</b> joined row</span><span class="sj-sw"><i data-p="0"></i><i data-p="1"></i><i data-p="2"></i><i data-p="3"></i> reducer 0–3</span>`;
-}
-
-export function modeButtons(mode: Mode): string {
-  return MODES.map((m) => `<button type="button" name="mode" value="${m}" aria-pressed="${m === mode}" disabled>${esc(DIM_NAME[m].key)}</button>`).join("");
-}
+const CAPTION = `All ${fmt(FLIGHTS)} flights of nycflights13 joined with the airlines table on carrier code. Each row is a carrier and each column a reducer; a ticked cell sends the carrier's flights there, and ticking several deals them out in turn with the airline row copied to each, as Pig's skewed join does. The cells show the flights each reducer receives, in thousands, computed from the carrier counts. Hash is Hadoop's default HashPartitioner; Largest first assigns carriers by count to the least loaded reducer. Plans that match a job in the harness (hash at 4 or 8 reducers, Pig's split at 8) show its measured slowest reduce task; other plans show an estimate proportional to the largest input.`;
 
 export function render(props: Props = {}): string {
-  const mode = startMode(props.mode);
-  const t = trace(mode);
-  return `<figure class="sj" data-mode="${mode}" aria-label="Reduce-side join of eight flights through map, sort, shuffle, merge and reduce" style="${reserveStyle(mode)}">
-<div class="sj-bar">
-<div class="sj-modes" role="group" aria-label="Join key"><span class="sj-ml">Join on</span><span class="sj-mb" data-part="modes">${modeButtons(mode)}</span></div>
-<div class="sj-nav"><button type="button" name="back" disabled>Back</button><output name="step" data-part="step">${stepLabel(0)}</output><button type="button" name="next" disabled>Next</button></div>
+  const r = clampR(props.reducers ?? 4);
+  const plan = hashPlan(r);
+  return `<figure class="sj" data-r="${r}" data-plan="${esc(encode(plan))}" aria-label="Reducer loads of a join on carrier code, with carriers assigned to reducers">
+<div class="sj-top">
+<div class="sj-r" role="group" aria-label="Number of reducers"><span class="sj-l">Reducers</span><button type="button" name="fewer" aria-label="One reducer fewer" disabled>−</button><output name="r" data-part="r">${r}</output><button type="button" name="more" aria-label="One reducer more" disabled>+</button></div>
+<div class="sj-presets" role="group" aria-label="Assign carriers"><span class="sj-l">Assign by</span><span data-part="presets">${presets(plan, r)}</span></div>
 </div>
-<p class="sj-explain" data-part="explain" aria-live="polite">${explainHtml(t, 0)}</p>
-<div class="sj-stage">
-<div class="sj-maps" data-part="maps">${maps(t, 0)}</div>
-<div class="sj-arrow" aria-hidden="true">shuffle ↓</div>
-<div class="sj-reds" data-part="reds">${reducers(t, 0)}</div>
-</div>
-<div class="sj-legend" data-part="legend" aria-hidden="true">${legend(mode)}</div>
-<div class="sj-full" data-part="full">${full(mode)}</div>
-<figcaption>The first eight flights of the nycflights13 dataset (1 January 2013) joined with the planes table on tail number or with the airlines table on carrier code, with 4 reducers and the partition Hadoop's default HashPartitioner computes for each key. The bars replay the same job measured on the whole dataset.</figcaption>
+<div class="sj-wrap"><table class="sj-grid" data-part="grid">${grid(plan, r)}</table></div>
+<p class="sj-sum" data-part="sum" aria-live="polite">${summary(plan, r)}</p>
+<figcaption>${esc(CAPTION)}</figcaption>
 </figure>`;
 }
+
+export { R_MAX, R_MIN };

@@ -185,54 +185,93 @@ test("the model reads only recorded memory and fails if a word is missing", () =
   assert.throws(() => m.run({ ...fx, mem }), /no recorded qword/);
 });
 
-test("steps: inputs, three phases, one per task, then the closing pointer", () => {
+// A four-level reference walk: the same bit-string method with the PML5 level
+// left out. It returns the address of the first entry the recording lacks, or
+// null if every entry it needs was recorded.
+function refFirstUnrecorded4(va) {
+  let table = frameOf(BigInt(fx.cr3)) & ~0x1000n;
+  for (const [hi, lo] of [[47, 39], [38, 30], [29, 21], [20, 12]]) {
+    const ea = table + BigInt(field(va, hi, lo)) * 8n;
+    if (!words.has(ea)) return ea;
+    const e = words.get(ea);
+    if (bits(e)[63] !== "1") return null;
+    if (bits(e)[63 - 7] === "1" && (lo === 30 || lo === 21)) return null;
+    table = frameOf(e);
+  }
+  return null;
+}
+
+test("every candidate shift's probe agrees with the reference walk", () => {
   const run = m.run();
-  assert.equal(m.lastStep(run), 3 + 62 + 1);
-  assert.equal(m.hopsAt(run, 3), 0);
-  assert.equal(m.hopsAt(run, 4), 1);
-  assert.equal(m.hopsAt(run, 65), 62);
-  assert.equal(m.closedAt(run, 65), false);
-  assert.equal(m.closedAt(run, 66), true);
-  assert.equal(m.presetStep(run, m.presetKey("done")), 66);
-  assert.equal(m.presetStep(run, m.presetKey("nonsense")), 0);
+  const mem = r.memory();
+  for (let a = 1; a <= m.triesOf(run); a++) {
+    const va = linuxBanner + BigInt(a - 1) * (2n << 20n);
+    const p = m.probe(run, mem, true, a);
+    const ref = refTranslate(va);
+    assert.equal(p.walk.pa, ref.pa, `try ${a}`);
+    assert.equal(p.outcome, ref.pa === null ? "absent" : ref.pa === refBanner[0] ? "hit" : "other", `try ${a}`);
+    assert.deepEqual(p.walk.levels.map((l) => [l.name, l.table, l.index, l.entry]), ref.trace.map((t) => [t.name, t.table, t.index, t.entry]));
+  }
+  // the outcomes the note reports: 135 not present at the PD, 11 elsewhere, then the hit
+  const probes = Array.from({ length: 147 }, (_, i) => m.probe(run, mem, true, i + 1));
+  assert.equal(probes.filter((p) => p.outcome === "absent" && p.walk.levels.at(-1).name === "PD").length, 135);
+  assert.equal(probes.filter((p) => p.outcome === "other").length, 11);
+  assert.deepEqual(probes.filter((p) => p.outcome === "hit").map((p) => p.attempt), [147]);
 });
 
-test("render: disabled controls, deterministic, presets and caption", () => {
-  for (const preset of [undefined, "start", "done"]) {
-    const a = r.render({ preset });
-    assert.equal(a, r.render({ preset }));
-    for (const name of ["step", "play", "reset"]) assert.match(a, new RegExp(`<button type="button" name="${name}" disabled>`));
-    assert.doesNotMatch(a, /\sid="/); // nothing page-global, so two copies coexist
+test("assuming four levels leaves the recorded reads at the second level, as the reference finds", () => {
+  const run = m.run();
+  const mem = r.memory();
+  for (const a of [1, 100, 136, 147]) {
+    const va = linuxBanner + BigInt(a - 1) * (2n << 20n);
+    const p = m.probe(run, mem, false, a);
+    assert.equal(p.outcome, "unrecorded");
+    assert.equal(p.walk.levels.length, 2);
+    assert.equal(p.walk.levels.at(-1).entryPa, refFirstUnrecorded4(va));
+    // the 4-level walker's "PDPT" is the guest's PML4 table
+    const real = m.realLevels(mem, run, va);
+    assert.equal(real.get(p.walk.levels[1].table), "PML4");
+    assert.equal(real.get(p.walk.levels[0].table), "PML5");
   }
-  const start = r.render({});
-  assert.match(start, /data-step="0"/);
-  assert.match(start, /Step 0 of 66/);
-  assert.match(start, /vw-pending/);
-  assert.doesNotMatch(start, /alpha-worker/);
-  const done = r.render({ preset: "done" });
-  assert.match(done, /data-step="66"/);
-  assert.doesNotMatch(done, /vw-pending/);
-  assert.match(done, /62 tasks recovered/);
-  assert.match(done, /54 earlier tasks/);
-  assert.equal((done.match(/class="vw-hop[ "]/g) ?? []).length, r.SHOWN);
-  assert.equal((done.match(/vw-hop vw-user/g) ?? []).length, 3);
-  assert.match(done, /0x12400000/);
-  assert.match(done, /0x87b3520/);
-  assert.match(done, /QEMU 8\.2 TCG/);
-  assert.match(done, /6\.8\.0-155-generic/);
-  assert.match(done, /back at the head/);
+  assert.equal(m.walk(mem, run.cr3, false, run.initTask).stop, "unrecorded");
+  // probing does not touch run()'s count of reads
+  assert.equal(run.totalReads, 2150);
+});
+
+test("render: disabled controls, the found shift, and the process list only for the hit", () => {
+  const html = r.render({});
+  assert.equal(html, r.render({}));
+  assert.match(html, /<input type="range" name="try" min="1" max="147" step="1" value="147"[^>]*disabled>/);
+  assert.match(html, /name="la57-1" aria-pressed="true" disabled/);
+  assert.match(html, /name="la57-0" aria-pressed="false" disabled/);
+  assert.doesNotMatch(html, /\sid="/); // nothing page-global, so two copies coexist
+  assert.equal((html.match(/<li class="vw-user">/g) ?? []).length, 3);
+  assert.equal((html.match(/<ol class="vw-ps"[^>]*>(.*?)<\/ol>/s)[1].match(/<li/g) ?? []).length, 62);
+  assert.match(html, /0x12400000/);
+  assert.match(html, /0x87b3520/);
+  assert.match(html, /135 shifts: an entry on the way is not present/);
+  assert.match(html, /11 shifts: maps to another physical address/);
+  assert.match(html, /2,150 reads/);
+  const run = m.run();
+  const mem = r.memory();
+  const miss = r.view(run, mem, { la57: true, attempt: 140 });
+  assert.match(r.probeHtml(run, mem, { la57: true, attempt: 140 }, miss.p), /14 MiB below the banner/);
+  assert.doesNotMatch(r.resultHtml(run, mem, { la57: true, attempt: 140 }, miss.p), /vw-ps/);
+  const four = r.view(run, mem, { la57: false, attempt: 147 });
+  assert.match(r.probeHtml(run, mem, { la57: false, attempt: 147 }, four.p), /really the PML4 table/);
+  assert.match(r.legend(four.probes), /147 shifts: needs a word the original run never read/);
   const cap = r.render({ caption: "A <b>caption</b>" });
   assert.match(cap, /<figcaption>A &lt;b&gt;caption&lt;\/b&gt;<\/figcaption>/);
   assert.match(cap, /paused QEMU 8\.2 TCG guest/); // provenance stays when the caption is replaced
-  // The client draws the same body the build did.
-  const run = m.run();
-  assert.ok(done.includes(`<div data-part="body">${r.body(run, 66)}</div>`));
-  assert.ok(start.includes(`<div data-part="body">${r.body(run, 0)}</div>`));
 });
 
 test("no em dashes or exclamation marks in the figure's text", () => {
-  for (const preset of ["start", "done"]) {
-    const html = r.render({ preset });
+  for (const la57 of [true, false]) for (const attempt of [1, 136, 147]) {
+    const run = m.run();
+    const mem = r.memory();
+    const st = { la57, attempt };
+    const v = r.view(run, mem, st);
+    const html = r.render({}) + r.probeHtml(run, mem, st, v.p) + r.resultHtml(run, mem, st, v.p) + r.legend(v.probes);
     assert.doesNotMatch(html, /—/);
     assert.doesNotMatch(html.replace(/<!--.*?-->/g, ""), /!/);
   }

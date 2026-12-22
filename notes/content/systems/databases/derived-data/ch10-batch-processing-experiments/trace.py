@@ -1,5 +1,7 @@
-"""Reference trace of the figure's stepper, computed with mr.py's partitioner,
-sort order and merge. The figure's test checks the TypeScript model against it.
+"""Reference values computed with mr.py's partitioner, sort order and merge:
+Hadoop's hash of each key in the eight-flight sample, every stage of that
+sample's join, and the carrier join's reducer loads at R = 4. The figure's test
+checks the TypeScript partitioner and loads against them.
 
 Usage: python -I trace.py figure.json figure-trace.json
 """

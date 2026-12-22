@@ -1,6 +1,7 @@
 // One MapReduce-style job on a few workers, simulated tick by tick under four
-// speculation policies. A port of straggler-lab/sim.py and policy.py beside
-// the note; the test replays that script's outputs and must match exactly.
+// speculation policies or with copies chosen by the reader (play). A port of
+// straggler-lab/sim.py and policy.py beside the note; the test replays that
+// script's outputs and must match exactly.
 //
 // Time is in ticks. A normal worker does 20 work units per tick and a nominal
 // task is 2000 units, so it takes 100 ticks; a slow node does 5 per tick and a
@@ -176,7 +177,54 @@ export function speed(setup: Setup, w: number, t: number): number {
   return v;
 }
 
-export function simulate(policy: Policy, setup: Setup, params: Params = DEFAULTS): Result {
+/** Copies the reader launches by hand, and where the job stops to ask for more. */
+export interface Manual {
+  /** Copies to launch at the start of tick t, as [task, worker] pairs. */
+  choices: Map<number, [number, number][]>;
+  /** Pause ticks at which the reader has finished choosing. */
+  committed: Set<number>;
+  /** The most copies the reader may launch. */
+  budget: number;
+  /** Stop at the first pause not yet committed; false runs the job to the end. */
+  pause: boolean;
+}
+
+export interface Live extends AttemptRec {
+  units: number;
+  running: boolean;
+}
+
+export interface Play {
+  now: number;
+  paused: boolean;
+  /** Idle workers at a pause. */
+  free: number[];
+  /** Tasks that may be copied at a pause: unfinished, with one running attempt. */
+  candidates: number[];
+  copiesLeft: number;
+  attempts: Live[];
+  /** The finished job, when it did not pause. */
+  result: Result | null;
+}
+
+interface Run {
+  tasks: Task[];
+  t: number;
+  makespan: number;
+  paused: boolean;
+  busy: (Attempt | null)[];
+  copies: number;
+}
+
+/**
+ * The tick loop shared by the policies and the reader. A built-in policy
+ * fills an idle worker when no task is left to start. With `manual`, the
+ * reader's choices for a tick are launched instead, and the job stops at the
+ * start of a tick when a worker has just fallen idle, no task is left to
+ * start, copies remain and some task could be copied, unless that tick is
+ * committed.
+ */
+function engine(setup: Setup, policy: Policy, params: Params, manual?: Manual): Run {
   const spec = new Speculator(policy, setup.workers, params);
   const tasks: Task[] = setup.sizes.map((units, tid) => ({ tid, units, attempts: [], finished: null, firstStart: null }));
   const pending = [...tasks];
@@ -184,23 +232,38 @@ export function simulate(policy: Policy, setup: Setup, params: Params = DEFAULTS
   let t = 0;
   let makespan = 0;
   let left = tasks.length;
+  let freedAt = -1;
+  let copies = 0;
   const limit = 1e6;
+  const launch = (task: Task, w: number, isSpec: boolean) => {
+    const a: Attempt = { task, worker: w, start: t, spec: isSpec, done: 0, reportT: t, end: null, won: false };
+    if (task.firstStart === null) task.firstStart = t;
+    task.attempts.push(a);
+    spec.history.push(a);
+    busy[w] = a;
+  };
+  const copyable = (task: Task, w: number) => task.finished === null && alive(task).length === 1 && alive(task)[0].worker !== w;
   while (left > 0 && t < limit) {
     for (let w = 0; w < setup.workers; w++) {
       if (busy[w]) continue;
-      let task: Task | null;
-      let isSpec = false;
-      if (pending.length) task = pending.shift()!;
-      else {
-        task = spec.pick(tasks, 0, w, t);
-        isSpec = task !== null;
+      if (pending.length) launch(pending.shift()!, w, false);
+      else if (!manual) {
+        const task = spec.pick(tasks, 0, w, t);
+        if (task) launch(task, w, true);
       }
-      if (!task) continue;
-      const a: Attempt = { task, worker: w, start: t, spec: isSpec, done: 0, reportT: t, end: null, won: false };
-      if (task.firstStart === null) task.firstStart = t;
-      task.attempts.push(a);
-      spec.history.push(a);
-      busy[w] = a;
+    }
+    if (manual && !pending.length) {
+      for (const [tid, w] of manual.choices.get(t) ?? []) {
+        const task = tasks[tid];
+        if (task && w >= 0 && w < setup.workers && !busy[w] && copies < manual.budget && copyable(task, w)) {
+          launch(task, w, true);
+          copies += 1;
+        }
+      }
+      if (manual.pause && freedAt === t && !manual.committed.has(t) && copies < manual.budget) {
+        const free = busy.flatMap((a, w) => (a ? [] : [w]));
+        if (tasks.some((task) => free.some((w) => copyable(task, w)))) return { tasks, t, makespan, paused: true, busy, copies };
+      }
     }
     t += 1;
     const finished: Attempt[] = [];
@@ -223,20 +286,61 @@ export function simulate(policy: Policy, setup: Setup, params: Params = DEFAULTS
         busy[o.worker] = null;
       }
     }
+    if (finished.length) freedAt = t;
     if (left === 0) makespan = t;
   }
+  return { tasks, t, makespan, paused: false, busy, copies };
+}
+
+function resultOf(setup: Setup, run: Run): Result {
   const attempts: AttemptRec[] = [];
-  for (const task of tasks)
+  for (const task of run.tasks)
     for (const a of task.attempts)
-      attempts.push({ task: task.tid, worker: a.worker, start: a.start, end: a.end ?? t, spec: a.spec, won: a.won, done: a.done });
+      attempts.push({ task: task.tid, worker: a.worker, start: a.start, end: a.end ?? run.t, spec: a.spec, won: a.won, done: a.done });
   const specs = attempts.filter((a) => a.spec);
   return {
-    makespan,
+    makespan: run.makespan,
     work: attempts.reduce((s, a) => s + a.done, 0),
     need: setup.sizes.reduce((s, x) => s + x, 0),
     backups: specs.length,
     won: specs.filter((a) => a.won).length,
     attempts,
+  };
+}
+
+export function simulate(policy: Policy, setup: Setup, params: Params = DEFAULTS): Result {
+  return resultOf(setup, engine(setup, policy, params));
+}
+
+/** The job with the reader's copies, up to its next pause or to the end. */
+export function play(setup: Setup, manual: Manual): Play {
+  const run = engine(setup, "none", DEFAULTS, manual);
+  const attempts: Live[] = [];
+  for (const task of run.tasks)
+    for (const a of task.attempts)
+      attempts.push({
+        task: task.tid,
+        worker: a.worker,
+        start: a.start,
+        end: a.end ?? run.t,
+        spec: a.spec,
+        won: a.won,
+        done: a.done,
+        units: task.units,
+        running: a.end === null,
+      });
+  const free = run.paused ? run.busy.flatMap((a, w) => (a ? [] : [w])) : [];
+  const candidates = run.paused
+    ? run.tasks.filter((task) => task.finished === null && alive(task).length === 1 && free.some((w) => w !== alive(task)[0].worker)).map((task) => task.tid)
+    : [];
+  return {
+    now: run.t,
+    paused: run.paused,
+    free,
+    candidates,
+    copiesLeft: manual.budget - run.copies,
+    attempts,
+    result: run.paused ? null : resultOf(setup, run),
   };
 }
 

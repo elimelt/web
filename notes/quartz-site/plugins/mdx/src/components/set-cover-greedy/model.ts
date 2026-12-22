@@ -1,6 +1,6 @@
-// Greedy set cover on small instances laid out on a grid, one pick at a time,
-// with the per-element prices from the charging proof and the exact optimum by
-// brute force. No DOM here: render.ts and the tests use it.
+// Greedy set cover on small instances laid out on a grid: every pick, the
+// comparison it made, the per-element prices from the charging proof, and the
+// exact optimum by brute force. No DOM here: render.ts and the tests use it.
 
 export interface CoverSet {
   name: string;
@@ -58,7 +58,6 @@ export interface Preset {
 }
 
 export const PRESETS: Preset[] = [
-  { id: "two-rows", instance: twoRows(4), prices: false },
   { id: "prices", instance: twoRows(3), prices: true },
   { id: "weighted", instance: weightedTight(6), prices: false },
 ];
@@ -134,6 +133,21 @@ export function prices(picks: Pick[], k: number): Map<number, number> {
   const out = new Map<number, number>();
   for (const p of picks.slice(0, k)) for (const e of p.covered) out.set(e, p.price);
   return out;
+}
+
+/** The set greedy passed over at a pick: the lowest cost per new element among the others, or -1. */
+export function runnerUp(inst: Instance, p: Pick): number {
+  let alt = -1;
+  let altVal = Infinity;
+  p.fresh.forEach((g, j) => {
+    if (!g || j === p.set) return;
+    const v = inst.sets[j].cost / g;
+    if (v < altVal - 1e-12) {
+      alt = j;
+      altVal = v;
+    }
+  });
+  return alt;
 }
 
 /** A price as a fraction when it is 1/q (unweighted), else a decimal. */

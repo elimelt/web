@@ -101,9 +101,9 @@ A handler only computes the key of the changed object and adds it to the queue, 
 | `dirty` | keys that need processing | a dirty key is queued or being processed |
 | `processing` | keys a worker holds between `Get` and `Done` | at most one worker per key |
 
-`Add` of a key that is already dirty does nothing, so any number of events for one object between two reconciles collapse into one. `Get` moves the head key from dirty to processing. `Add` of a key that is being processed marks it dirty but keeps it off the queue, so no second worker runs the same key concurrently. `Done` then puts it back on the queue for one more pass. The figure steps through these cases with the same algorithm.
+`Add` of a key that is already dirty does nothing, so any number of events for one object between two reconciles collapse into one. `Get` moves the head key from dirty to processing. `Add` of a key that is being processed marks it dirty but keeps it off the queue, so no second worker runs the same key concurrently. `Done` then puts it back on the queue for one more pass. In the figure, the informer's buttons call `Add`, and each worker calls `Get` and then `Done` through Succeed or Fail, on the same algorithm. It opens with worker 1 reconciling `a` after a second event for `a` arrived, so `a` is dirty but not queued, and worker 2's `Get` returns `b`.
 
-<WorkqueueStepper preset="coalesce" />
+<WorkqueueStepper />
 
 The number of reconciles therefore depends on how long a reconcile takes, not on how many events arrive. One writer issued 500 sequential updates to one ConfigMap while one worker reconciled it with a fixed sleep, and the informer delivered all 500 update events in every run.
 
@@ -124,15 +124,11 @@ With the hop from `Add` to a waiting worker's `Get` at a median 5 to 6 µs, the 
 
 A failed reconcile calls `AddRateLimited(key)` and `Done(key)`; a successful one calls `Forget(key)` and `Done(key)`. The rate-limited add waits in a **delaying queue**, a min-heap of keys ordered by ready time, before it becomes an ordinary `Add` ([delaying_queue.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/delaying_queue.go)).
 
-`DefaultControllerRateLimiter` returns the larger of a per-key delay and a shared one ([default_rate_limiters.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go)). The per-key backoff is $5 \times 2^{n-1}$ ms for the $n$-th consecutive failure, capped at 1000 s from the 19th failure. The shared delay comes from a token bucket of 10 tokens per second with a burst of 100, which applies only to retries. After a mass failure the first 100 requeues pass and each further one waits another 100 ms, so of 130 keys failing at once, the last waits 3 s on its first failure.
+`DefaultControllerRateLimiter` returns the larger of a per-key delay and a shared one ([default_rate_limiters.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go)). The per-key backoff is $5 \times 2^{n-1}$ ms for the $n$-th consecutive failure, capped at 1000 s from the 19th failure. The shared delay comes from a token bucket of 10 tokens per second with a burst of 100, which applies only to retries. After a mass failure the first 100 requeues pass and each further one waits another 100 ms, so of 130 keys failing at once, the last waits 3 s on its first failure. In the figure, failing the same key repeatedly and pressing Next timer between attempts shows its delay doubling from 5 ms.
 
-<WorkqueueStepper preset="backoff" />
-
-When a key is added again, the heap keeps the earliest ready time, and neither `Add` nor `Forget` removes a pending entry. A key that receives an event while backing off is reconciled at once. Its old timer still fires later and causes one more reconcile, as the trace the figure replays, recorded from the real queue, shows.
+When a key is added again, the heap keeps the earliest ready time, and neither `Add` nor `Forget` removes a pending entry. A key that receives an event while backing off is reconciled at once. Its old timer still fires later and causes one more reconcile, as a trace recorded from the real queue shows. In the figure, failing `a`, delivering an event for `a` before its timer is due, reconciling it successfully and then pressing Next timer puts `a` back on the queue for one more reconcile.
 
 When the object is already in its desired state, the extra pass costs only a cache read. Dropping the pending entry on `Forget` would remove it.
-
-<WorkqueueStepper preset="stale" />
 
 ## Writing a reconcile function
 

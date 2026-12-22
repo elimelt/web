@@ -1,4 +1,4 @@
-// A per-branch 1-bit or 2-bit saturating counter, replayed over real branch
+// Per-branch 1-bit and 2-bit saturating counters, replayed over real branch
 // outcomes. The outcome windows below were recorded from GNU gzip 1.12
 // compressing 2 MB of text on x86-64 (see branch-prediction-lab/ beside the
 // note): pick_branches.py cut 64 consecutive outcomes of one branch, starting
@@ -93,5 +93,24 @@ export function replay(bits: Bits, start: number, outcomes: string): Step[] {
   return steps;
 }
 
-export const presetKey = (key: unknown): string => (typeof key === "string" && key in presets ? key : "loop");
-export const bitsOf = (bits: unknown): Bits => (Number(bits) === 1 ? 1 : 2);
+/** The recorded branches, in the order the figure stacks them. */
+export const ORDER = ["loop", "alternate", "correlated"] as const;
+
+/** A fresh counter, as pick_branches.py starts one: 1-bit at not taken, 2-bit at weakly not taken. */
+export const FRESH = { 1: 0, 2: 1 } as const;
+
+/** Executions per row, the length of each recorded window. */
+export const LENGTH = 64;
+
+export type Parsed = { ok: true; outcomes: string } | { ok: false; error: string };
+
+/** The reader's pattern: T and N (any case, spaces ignored), repeated to fill a row. */
+export function parsePattern(text: string): Parsed {
+  const p = text.replace(/\s+/g, "").toUpperCase();
+  if (p.length === 0) return { ok: false, error: "Type a pattern of T and N." };
+  if (!/^[TN]+$/.test(p)) return { ok: false, error: "Use only T (taken) and N (not taken)." };
+  if (p.length > LENGTH) return { ok: false, error: `At most ${LENGTH} outcomes.` };
+  let outcomes = "";
+  while (outcomes.length < LENGTH) outcomes += p;
+  return { ok: true, outcomes: outcomes.slice(0, LENGTH) };
+}

@@ -21,6 +21,11 @@
 //
 // It models etcd semantics only. The API server's watch cache keeps its own
 // window of events, which the note discusses separately.
+//
+// The figure is a lab on top of this store: it starts from the four writes of
+// the recorded trace, and the reader adds writes, sends client B's update from
+// its copy, drags the compaction point and the watcher's resourceVersion, and
+// relists.
 
 export interface Rec {
   rev: number;
@@ -145,93 +150,102 @@ export function apply(s: Store, o: Op): { store: Store; result: Result } {
   }
 }
 
-export interface Step {
-  op: Op;
-  /** who does it, as the figure labels it */
-  actor: string;
-  text: string;
-  /** true when this step reproduces a step of the recorded trace */
-  traced?: boolean;
-}
+/** The recorded trace starts on a fresh control plane whose etcd stood at revision 226. */
+export const LAB_BASE = 226;
+/** The strip shows revisions 227 to 266; writes stop there. */
+export const LAB_SPAN = 40;
+export const LAB_TOP = LAB_BASE + LAB_SPAN;
 
-export interface Preset {
-  title: string;
-  base: number;
-  steps: Step[];
-}
-
-const A = "client A", B = "client B", W = "watcher", S = "API server";
-
-// The first four writes are the recorded trace (trace1.jsonl): revisions 227 to 230 on a fresh
-// control plane whose etcd stood at revision 226.
-const firstWrites: Step[] = [
-  { op: { op: "create", key: "demo", v: "1" }, actor: A, text: "creates ConfigMap demo", traced: true },
-  { op: { op: "update", key: "demo", v: "2", rv: 227 }, actor: A, text: "updates demo, sending resourceVersion 227", traced: true },
-  { op: { op: "create", key: "other", v: "1" }, actor: A, text: "creates ConfigMap other", traced: true },
-  { op: { op: "update", key: "demo", v: "3", rv: 228 }, actor: A, text: "updates demo, sending resourceVersion 228", traced: true },
+/** The trace's first four writes (trace1.jsonl): revisions 227 to 230. */
+export const TRACED_WRITES: Op[] = [
+  { op: "create", key: "demo", v: "1" },
+  { op: "update", key: "demo", v: "2", rv: 227 },
+  { op: "create", key: "other", v: "1" },
+  { op: "update", key: "demo", v: "3", rv: 228 },
 ];
 
-export const PRESETS: Record<string, Preset> = {
-  occ: {
-    title: "Optimistic concurrency",
-    base: 226,
-    steps: [
-      ...firstWrites,
-      { op: { op: "update", key: "demo", v: "4", rv: 228 }, actor: B, text: "updates demo from a copy it read at resourceVersion 228", traced: true },
-      { op: { op: "get", key: "demo" }, actor: B, text: "reads demo again" },
-      { op: { op: "update", key: "demo", v: "4", rv: 230 }, actor: B, text: "reapplies its change, sending resourceVersion 230" },
-    ],
-  },
-  watch: {
-    title: "Watch and resume",
-    base: 226,
-    steps: [
-      ...firstWrites,
-      { op: { op: "watch", from: 227 }, actor: W, text: "watches the namespace from resourceVersion 227", traced: true },
-      { op: { op: "watch", from: 229 }, actor: W, text: "reconnects and resumes from resourceVersion 229", traced: true },
-      { op: { op: "bg", n: 2, note: "Lease renewals" }, actor: S, text: "writes two Lease renewals in another namespace" },
-      { op: { op: "update", key: "other", v: "2" }, actor: A, text: "updates other without a precondition" },
-      { op: { op: "watch", from: 230 }, actor: W, text: "resumes from 230, the last revision it received" },
-    ],
-  },
-  compaction: {
-    title: "Compaction and 410 Gone",
-    base: 226,
-    steps: [
-      ...firstWrites,
-      { op: { op: "bg", n: 13, note: "API server writes" }, actor: S, text: "makes 13 writes outside the namespace (API server Leases)", traced: true },
-      { op: { op: "bg", n: 1, note: "compact_rev_key" }, actor: S, text: "compactor records its revision in compact_rev_key", traced: true },
-      { op: { op: "compact", rev: 231 }, actor: S, text: "compacts etcd to revision 231, recorded one interval earlier", traced: true },
-      { op: { op: "bg", n: 6, note: "API server writes" }, actor: S, text: "makes 6 more writes outside the namespace", traced: true },
-      { op: { op: "watch", from: 227 }, actor: W, text: "tries to resume from resourceVersion 227", traced: true },
-      { op: { op: "list", exact: 228 }, actor: W, text: "lists at exactly resourceVersion 228", traced: true },
-      { op: { op: "list" }, actor: W, text: "relists (a consistent read)", traced: true },
-      { op: { op: "update", key: "demo", v: "5" }, actor: A, text: "updates demo", traced: true },
-      { op: { op: "watch", from: 250 }, actor: W, text: "watches from the list's resourceVersion 250", traced: true },
-    ],
-  },
+export interface Lab {
+  store: Store;
+  /** The resourceVersion of client B's copy of demo. */
+  bRv: number;
+  /** The watcher's resourceVersion: it watches for every change after it. */
+  watchFrom: number;
+  /** The last request and its response, for the readout. */
+  last: { who: string; what: string; result: Result; op: Op } | null;
+  /** How many writes client A has made, for the values it writes. */
+  n: number;
+}
+
+export type LabAction =
+  | { type: "write"; key: "demo" | "other" }
+  | { type: "lease" }
+  | { type: "bUpdate" }
+  | { type: "bRead" }
+  | { type: "compact"; rev: number }
+  | { type: "watch"; from: number }
+  | { type: "relist" }
+  | { type: "reset" };
+
+export function labInitial(): Lab {
+  let s = empty(LAB_BASE);
+  for (const o of TRACED_WRITES) s = apply(s, o).store;
+  // Client B read demo at 228, before A's second update; the watcher started from 227.
+  return { store: s, bRv: 228, watchFrom: 227, last: null, n: 3 };
+}
+
+const latestRev = (s: Store, key: string): number => {
+  for (let i = s.recs.length - 1; i >= 0; i--) if (s.recs[i].key === key) return s.recs[i].rev;
+  return 0;
 };
 
-export interface Frame {
-  store: Store;
-  result: Result | null;
-  step: Step | null;
-}
+/** True while there is room on the strip for another write. */
+export const canWrite = (lab: Lab): boolean => lab.store.rev < LAB_TOP;
 
-/** Every state of a preset: frames[0] is before the first step, frames[k] after step k. */
-export function run(p: Preset): Frame[] {
-  const out: Frame[] = [{ store: empty(p.base), result: null, step: null }];
-  let s = empty(p.base);
-  for (const st of p.steps) {
-    const { store, result } = apply(s, st.op);
-    s = store;
-    out.push({ store: s, result, step: st });
+/** The lowest revision compaction can move to: it never goes back. */
+export const compactMin = (lab: Lab): number => Math.max(LAB_BASE + 1, lab.store.compactRev);
+
+export function labAct(lab: Lab, a: LabAction): Lab {
+  const run = (who: string, what: string, op: Op, patch: Partial<Lab> = {}): Lab => {
+    const { store, result } = apply(lab.store, op);
+    return { ...lab, store, ...patch, last: { who, what, result, op } };
+  };
+  switch (a.type) {
+    case "write": {
+      if (!canWrite(lab)) return lab;
+      const n = lab.n + 1;
+      const rv = latestRev(lab.store, a.key);
+      const next = run("Client A", `updates ${a.key} from its current copy (resourceVersion ${rv})`, { op: "update", key: a.key, v: String(n), rv }, { n });
+      return next;
+    }
+    case "lease":
+      if (!canWrite(lab)) return lab;
+      return run("API server", "renews a Lease in another namespace", { op: "bg", n: 1, note: "Lease renewal" });
+    case "bUpdate": {
+      if (!canWrite(lab)) return lab;
+      const out = run("Client B", `updates demo from its copy at resourceVersion ${lab.bRv}`, { op: "update", key: "demo", v: "B", rv: lab.bRv });
+      return out.last!.result.code === 200 ? { ...out, bRv: out.last!.result.rv! } : out;
+    }
+    case "bRead": {
+      const out = run("Client B", "reads demo again", { op: "get", key: "demo" });
+      return { ...out, bRv: out.last!.result.rv! };
+    }
+    case "compact": {
+      const rev = Math.min(lab.store.rev, Math.max(compactMin(lab), Math.round(a.rev)));
+      if (rev <= lab.store.compactRev) return lab;
+      return run("API server", `compacts etcd to revision ${rev}`, { op: "compact", rev });
+    }
+    case "watch": {
+      const from = Math.min(lab.store.rev, Math.max(LAB_BASE, Math.round(a.from)));
+      return { ...lab, watchFrom: from };
+    }
+    case "relist": {
+      const out = run("Watcher", "relists the namespace (a consistent read)", { op: "list" });
+      return { ...out, watchFrom: out.last!.result.rv! };
+    }
+    case "reset":
+      return labInitial();
   }
-  return out;
 }
 
-/** The highest revision a preset reaches, which fixes the width of its strip. */
-export function maxRev(p: Preset): number {
-  const f = run(p);
-  return f[f.length - 1].store.rev;
-}
+/** What the watcher receives from its resourceVersion: events, or 410 Gone. */
+export const watchResult = (lab: Lab): Result => apply(lab.store, { op: "watch", from: lab.watchFrom }).result;

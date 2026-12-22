@@ -1,13 +1,13 @@
-// Backpropagation through a 4-4-3 ReLU network, unit by unit, free of the DOM.
+// Backpropagation through a 4-4-3 ReLU network, free of the DOM.
 //
 //   z₁ = W₁x + b₁,  a₁ = max(0, z₁),  z₂ = W₂a₁ + b₂,  ŷ = softmax(z₂),
 //   L = −log ŷ_c,
 //
 // with the weights of a network trained on iris (data.ts). The backward pass
 // is the note's: δ₂ = ŷ − y, ∂L/∂W₂ = δ₂a₁ᵀ, δ₁ = (W₂ᵀδ₂) ⊙ 1[z₁ > 0],
-// ∂L/∂W₁ = δ₁xᵀ, and ∂L/∂x = W₁ᵀδ₁. A stepper reveals it one unit at a time;
-// central differences of the loss give an independent check for any one
-// parameter.
+// ∂L/∂W₁ = δ₁xᵀ, and ∂L/∂x = W₁ᵀδ₁. The figure draws every weight's
+// derivative at once; central differences of the loss give an independent
+// check for any one parameter.
 
 import { B1, B2, FLOWERS, MU, SD, W1, W2 } from "./data";
 
@@ -177,63 +177,45 @@ export function relErr(a: number, n: number): number {
   return d === 0 ? 0 : Math.abs(a - n) / d;
 }
 
-// ---------- the stepper ----------
+// ---------- the inputs, in centimetres ----------
 
-export type Step =
-  | { kind: "start" }
-  | { kind: "hid"; j: number }
-  | { kind: "out"; k: number }
-  | { kind: "loss" }
-  | { kind: "dout"; k: number }
-  | { kind: "dhid"; j: number }
-  | { kind: "dx" };
-
-export const STEPS: Step[] = [
-  { kind: "start" },
-  ...Array.from({ length: N_HID }, (_, j) => ({ kind: "hid" as const, j })),
-  ...Array.from({ length: N_OUT }, (_, k) => ({ kind: "out" as const, k })),
-  { kind: "loss" },
-  ...Array.from({ length: N_OUT }, (_, k) => ({ kind: "dout" as const, k })),
-  ...Array.from({ length: N_HID }, (_, j) => ({ kind: "dhid" as const, j })),
-  { kind: "dx" },
+/** Each feature's minimum and maximum over all 150 iris flowers, in cm: the range an input can be dragged over. */
+export const RANGE_CM: [number, number][] = [
+  [4.3, 7.9],
+  [2.0, 4.4],
+  [1.0, 6.9],
+  [0.1, 2.5],
 ];
-export const LAST = STEPS.length - 1;
 
-/** What the stepper has computed after step k. */
-export interface Shown {
-  k: number;
-  step: Step;
-  hid: boolean[];
-  out: boolean[];
-  loss: boolean;
-  dout: boolean[];
-  dhid: boolean[];
-  dx: boolean;
+export const toCm = (P: Params, i: number): number => P.x[i] * SD[i] + MU[i];
+
+/** P with input i set to `cm` centimetres (clamped to the iris range, rounded to the data's 0.1 cm). */
+export function withInput(P: Params, i: number, cm: number): Params {
+  const [lo, hi] = RANGE_CM[i];
+  const v = Math.round(Math.min(hi, Math.max(lo, cm)) * 10) / 10;
+  const Q = copy(P);
+  Q.x[i] = (v - MU[i]) / SD[i];
+  return Q;
 }
 
-export function shownAt(k: number): Shown {
-  const kk = Math.max(0, Math.min(LAST, Math.round(k)));
-  const done = STEPS.slice(1, kk + 1);
-  const has = (kind: Step["kind"], n: number) =>
-    Array.from({ length: n }, (_, i) => done.some((s) => s.kind === kind && ("j" in s ? s.j : "k" in s ? s.k : -1) === i));
-  return {
-    k: kk,
-    step: STEPS[kk],
-    hid: has("hid", N_HID),
-    out: has("out", N_OUT),
-    loss: done.some((s) => s.kind === "loss"),
-    dout: has("dout", N_OUT),
-    dhid: has("dhid", N_HID),
-    dx: done.some((s) => s.kind === "dx"),
-  };
+/** The weights, as edges tail -> head, in the order the keyboard walks them: layer 1 by input, then layer 2 by hidden unit. */
+export function edgeIds(): ParamId[] {
+  const ids: ParamId[] = [];
+  for (let i = 0; i < N_IN; i++) for (let j = 0; j < N_HID; j++) ids.push(`W1:${j}:${i}`);
+  for (let j = 0; j < N_HID; j++) for (let k = 0; k < N_OUT; k++) ids.push(`W2:${k}:${j}`);
+  return ids;
 }
 
-/** The step after which ∂L/∂θ for this parameter is known. */
-export function stepFor(id: ParamId): number {
-  const { kind, a } = parse(id);
-  const target = (s: Step) =>
-    kind === "x" ? s.kind === "dx" : kind === "W1" || kind === "b1" ? s.kind === "dhid" && s.j === a : s.kind === "dout" && s.k === a;
-  return STEPS.findIndex(target);
+/** The edge with the largest |∂L/∂w|. */
+export function steepest(pass: Pass): ParamId {
+  let best = edgeIds()[0];
+  let g = -1;
+  for (const id of edgeIds()) {
+    const v = Math.abs(analytic(pass, id));
+    if (v > g) {
+      g = v;
+      best = id;
+    }
+  }
+  return best;
 }
-
-export const gradKnown = (sh: Shown, id: ParamId): boolean => sh.k >= stepFor(id);

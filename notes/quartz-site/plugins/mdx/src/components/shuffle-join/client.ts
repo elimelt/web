@@ -1,49 +1,56 @@
-// Browser side of the shuffle-join stepper. Back and Next move through the six
-// stages; the join-key buttons rebuild the trace for the other key and keep
-// the current stage.
+// Browser side of the skew figure: ticking a cell moves or splits a carrier,
+// the preset buttons assign every carrier at once, and the reducer count
+// starts over from the hash partitioner's plan for the new count.
 
 import { enableControls, lookup } from "../../shared/dom";
-import { STEPS, trace, type Mode } from "./model";
-import { explainHtml, full, legend, maps, reducers, reserveStyle, startMode, stepLabel } from "./render";
+import { clampR, decode, hashPlan, PRESETS, R_MAX, R_MIN, toggle, type Plan, type PresetKey } from "./model";
+import { grid, presets, summary } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.sj");
   if (!figure) return () => {};
-  const { part, button, output } = lookup(figure);
-  let mode: Mode = startMode(figure.dataset.mode);
-  let t = trace(mode);
-  let step = 0;
+  const { part, button } = lookup(figure);
+  let r = clampR(figure.dataset.r);
+  let plan: Plan = decode(figure.dataset.plan, r);
 
-  const draw = () => {
-    part("maps").innerHTML = maps(t, step);
-    part("reds").innerHTML = reducers(t, step);
-    part("explain").innerHTML = explainHtml(t, step);
-    output("step").textContent = stepLabel(step);
-    part("full").innerHTML = full(mode);
-    part("legend").innerHTML = legend(mode);
-    for (const b of figure.querySelectorAll<HTMLButtonElement>('button[name="mode"]')) b.setAttribute("aria-pressed", String(b.value === mode));
-    figure.dataset.mode = mode;
-    figure.setAttribute("style", reserveStyle(mode));
-    button("back").disabled = step === 0;
-    button("next").disabled = step === STEPS - 1;
+  const draw = (focus?: string) => {
+    part("grid").innerHTML = grid(plan, r, false);
+    part("presets").innerHTML = presets(plan, r, false);
+    part("sum").innerHTML = summary(plan, r);
+    part("r").textContent = String(r);
+    button("fewer").disabled = r <= R_MIN;
+    button("more").disabled = r >= R_MAX;
+    if (focus) figure.querySelector<HTMLElement>(focus)?.focus();
+  };
+
+  const onChange = (event: Event) => {
+    const el = event.target as HTMLInputElement;
+    if (el.type !== "checkbox" || !figure.contains(el)) return;
+    // The last reducer of a carrier cannot be unticked; the redraw puts its tick back.
+    plan = toggle(plan, el.name, Number(el.value));
+    draw(`input[name="${el.name}"][value="${el.value}"]`);
   };
 
   const onClick = (event: Event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button");
-    if (!b || b.disabled) return;
-    if (b.name === "next" && step < STEPS - 1) step += 1;
-    else if (b.name === "back" && step > 0) step -= 1;
-    else if (b.name === "mode") {
-      mode = startMode(b.value);
-      t = trace(mode);
-    } else return;
-    draw();
-    // Keep focus usable when the pressed button becomes disabled at either end.
-    if (b.disabled) (b.name === "next" ? button("back") : button("next")).focus();
+    if (!b || !figure.contains(b) || b.disabled) return;
+    if (b.name === "fewer" || b.name === "more") {
+      r = clampR(r + (b.name === "more" ? 1 : -1));
+      plan = hashPlan(r);
+      draw();
+      if (b.disabled) (b.name === "more" ? button("fewer") : button("more")).focus();
+    } else if (b.name === "preset" && b.value in PRESETS) {
+      plan = PRESETS[b.value as PresetKey](r);
+      draw(`button[name="preset"][value="${b.value}"]`);
+    }
   };
 
+  figure.addEventListener("change", onChange);
   figure.addEventListener("click", onClick);
   enableControls(figure);
   draw();
-  return () => figure.removeEventListener("click", onClick);
+  return () => {
+    figure.removeEventListener("change", onChange);
+    figure.removeEventListener("click", onClick);
+  };
 }

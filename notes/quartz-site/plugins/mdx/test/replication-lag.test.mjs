@@ -6,7 +6,8 @@
 // Then checks the guarantees themselves on random scenarios: with a guarantee
 // enforced, the model's anomaly check, written from the definitions, never
 // reports that anomaly; and the anomaly check against hand-made histories.
-// Finally the presets the note relies on, and the rendered figure.
+// Finally the presets the note relies on, the reader's edits (placing and
+// removing operations, moving the crash), and the rendered figure.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -177,49 +178,124 @@ test("presets show the anomaly the note describes, and the matching guarantee re
   assert.deepEqual(wait("prefix"), [0, 0, 5]);
 });
 
-test("the figure renders every step of every preset at both widths without moving", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const html = r.render({ preset: key });
-    assert.match(html, /<figure class="rlag"/);
-    assert.match(html, /disabled/);
-    assert.equal((html.match(/rlag-sizer/g) || []).length, 4);
-    for (let b = 0; b < 8; b++) {
-      const g = { ryw: !!(b & 1), mr: !!(b & 2), cp: !!(b & 4) };
-      const o = m.simulate(m.PRESETS[key], g);
-      assert.equal(o.steps[0].t, 0);
-      for (let s = 0; s < o.steps.length; s++) {
-        assert.ok(o.steps[s].t >= o.steps[Math.max(0, s - 1)].t, "steps in time order");
-        assert.ok(o.steps[s].text.length <= 230, `step text too long: ${o.steps[s].text}`);
-        // Everything happens inside the axis, so x() never clamps.
-        assert.ok(o.steps[s].t <= m.PRESETS[key].horizon, `${key} step ${s} past the axis`);
-        for (const w of [r.W, r.W_NARROW]) {
-          const svg = r.chart(o, s, w, "t");
-          assert.ok(!svg.includes("NaN") && !svg.includes("undefined"), `${key} step ${s}`);
-          // Value labels come after every line, so no line is drawn across one.
-          const firstLabel = svg.indexOf('class="rlag-val');
-          if (firstLabel >= 0) assert.ok(svg.lastIndexOf("<line") < firstLabel, `${key} step ${s}: a line over a label`);
-          assert.match(svg, new RegExp(`viewBox="0 0 ${w} ${r.height(m.PRESETS[key])}"`));
-        }
-        assert.equal((r.chips(o, s).match(/<li/g) || []).length, key === "failover" ? 4 : 3);
-      }
-      for (const e of o.entries) for (const at of Object.values(e.applied)) assert.ok(at === null || at <= m.PRESETS[key].horizon);
-      // The text box reserves the longest explanation of any step and guarantees.
-      const longest = Math.max(...o.steps.map((x) => x.text.length));
-      assert.ok(r.longestTexts(m.PRESETS[key])[0].length >= longest);
-      // Changing the guarantees keeps the same moment.
-      const other = m.simulate(m.PRESETS[key], ALL);
-      for (let s = 0; s < o.steps.length; s++) {
-        const k = m.sameMoment(o, s, other);
-        assert.ok(k >= 0 && k < other.steps.length);
-        if (s > 0 && s < o.steps.length - 1) assert.ok(other.steps[k].t <= o.steps[s].t);
-      }
+test("placing and removing operations", () => {
+  const base = m.example("ryw");
+  // A read by B at follower 1 at 25 ms and at follower 2 at 40 ms, on an empty schedule, is the monotonic example.
+  let sc = { ...base, ops: [base.ops[0]] };
+  let res = m.addOp(sc, "B", "r", "F2", 40.4);
+  sc = res.sc;
+  assert.equal(res.idx, 1);
+  res = m.addOp(sc, "B", "r", "F1", 25);
+  assert.equal(res.idx, 1, "operations stay in time order");
+  sc = res.sc;
+  assert.deepEqual(sc.ops, m.PRESETS.monotonic.ops);
+  assert.deepEqual(kindsOf(m.simulate(sc, OFF)), ["mr"]);
+  // A write goes to the partition's key with the next value, whichever lane was clicked.
+  const w = m.addOp(sc, "A", "w", "F2", 50).sc.ops.at(-1);
+  assert.deepEqual(w, { t: 50, client: "A", kind: "w", key: "x", value: 2 });
+  const p = m.addOp(m.example("prefix"), "C", "w", "F2", 5).sc.ops[0];
+  assert.deepEqual(p, { t: 5, client: "C", kind: "w", key: "a", value: 2 });
+  // Times are clamped to the axis and rounded.
+  assert.equal(m.addOp(sc, "A", "r", "L", 1e9).sc.ops.at(-1).t, base.horizon - m.END_MARGIN);
+  assert.equal(m.addOp(sc, "A", "r", "L", -4).sc.ops[0].t, 1);
+  assert.equal(m.addOp(sc, "A", "r", "nowhere", 10), null);
+  // Removal, and the cap on operations.
+  assert.deepEqual(m.removeOp(sc, 1).ops, [sc.ops[0], sc.ops[2]]);
+  assert.equal(m.removeOp(sc, 9), sc);
+  let full = sc;
+  while (full.ops.length < m.MAX_OPS) full = m.addOp(full, "A", "r", "F1", 50).sc;
+  assert.equal(m.addOp(full, "A", "r", "F1", 50), null);
+  // The crash moves within its range; elsewhere there is no crash to move.
+  const f = m.example("failover");
+  const [lo, hi] = m.crashRange(f);
+  assert.equal(m.moveCrash(f, 0).crash.t, lo);
+  assert.equal(m.moveCrash(f, 999).crash.t, hi);
+  assert.equal(m.moveCrash(base, 30), base);
+  // Over the whole crash range, failover and catch-up finish on the axis.
+  for (let t = lo; t <= hi; t++) {
+    const o = m.simulate(m.moveCrash(f, t), ALL);
+    assert.ok(o.learned.every((l) => l.t <= f.horizon), `crash at ${t}`);
+  }
+  // Encoding round-trips through the data attribute, and junk is dropped.
+  for (const k of Object.keys(m.PRESETS)) {
+    const sc2 = m.example(k);
+    assert.deepEqual(m.decodeOps(m.example(k), m.encodeOps(sc2)), sc2);
+  }
+  assert.deepEqual(m.decodeOps(base, "10 A w x 1;5 B r x F9;7 B r q F1;3 A r x F1").ops, [
+    { t: 3, client: "A", kind: "r", key: "x", node: "F1" },
+    { t: 10, client: "A", kind: "w", key: "x", value: 1 },
+  ]);
+});
+
+test("random edits keep every enforced guarantee, and the table classifies every read", () => {
+  const rand = mulberry32(5);
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+  for (let i = 0; i < 400; i++) {
+    const fig = pick(Object.keys(m.FIGURES));
+    const spec = m.FIGURES[fig];
+    let sc = m.example(pick(spec.examples));
+    const nodes = sc.partitions.flatMap((p) => p.nodes);
+    for (let k = 0; k < 12; k++) {
+      const roll = rand();
+      if (roll < 0.2 && sc.ops.length) sc = m.removeOp(sc, Math.floor(rand() * sc.ops.length));
+      else if (roll < 0.3 && sc.crash) sc = m.moveCrash(sc, rand() * 100);
+      else sc = m.addOp(sc, pick(spec.clients), rand() < 0.4 ? "w" : "r", pick(nodes), rand() * 100)?.sc ?? sc;
     }
+    for (const kind of m.KINDS) {
+      if (kind === "cp" && sc.crash) continue;
+      const o = m.simulate(sc, { ryw: kind === "ryw", mr: kind === "mr", cp: kind === "cp" });
+      assert.equal(o.anomalies.filter((a) => a.kind === kind).length, 0, `${fig} ${kind} ${m.encodeOps(sc)}`);
+    }
+    const o = m.simulate(sc, ALL);
+    for (const x of o.reads) {
+      const v = m.verdict(o, x).kind;
+      assert.ok(["anomaly", "failed", "stale", "fresh", "pending"].includes(v));
+      assert.equal(v === "pending", x.end === null);
+      assert.ok(m.explainOp(o, x.idx).length > 0);
+    }
+    const html = r.chart(o, r.W, "t", { live: true, selected: m.focusOp(o) });
+    assert.doesNotMatch(html, /NaN|undefined/);
+    assert.equal((html.match(/data-op="/g) || []).length, o.reads.length + o.entries.length);
   }
 });
 
-test("the controls form opts out of restored form state", () => {
-  // A browser that restores ticked boxes on Back would otherwise show a
-  // guarantee on while the first simulation ran with it off.
-  const html = r.render({ preset: Object.keys(fixture)[0] ?? undefined });
+test("the figure: one diagram with a lane per replica, disabled controls, and a row per read", () => {
+  for (const preset of ["ryw", "monotonic", "prefix", "failover", "bogus"]) {
+    const html = r.render({ preset });
+    const { figure, example } = m.figureOf(preset);
+    const sc = m.example(example);
+    const o = m.simulate(sc, OFF);
+    assert.match(html, new RegExp(`<figure class="rlag" data-figure="${figure}"`));
+    assert.doesNotMatch(html, /NaN|undefined/);
+    assert.doesNotMatch(html, /name="(next|prev|first)"/);
+    for (const c of html.match(/<input[^>]*>/g)) assert.match(c, /disabled/);
+    for (const b of html.match(/<button[^>]*>/g)) assert.match(b, /disabled/);
+    // Lanes and marks are not focusable until the script runs.
+    // Two drawings, page and phone width, each with a lane per replica.
+    assert.equal((html.match(/class="rlag-hit"/g) || []).length, 2 * sc.partitions.flatMap((p) => p.nodes).length);
+    assert.match(html, /<div class="rlag-pw"><svg viewBox="0 0 600 /);
+    assert.match(html, /<div class="rlag-pn"><svg viewBox="0 0 340 /);
+    assert.doesNotMatch(html, /tabindex="0"/);
+    assert.equal((html.match(/name="show"/g) || []).length, o.reads.length);
+    assert.equal((html.match(/name="action"/g) || []).length, m.FIGURES[figure].actions.length);
+    for (const w of [r.W, r.W_NARROW]) {
+      const svg = r.chart(o, w, "t");
+      // Value labels come after every line, so no line is drawn across one (the cursor's comes last).
+      const firstLabel = svg.indexOf('class="rlag-val');
+      const cursor = svg.indexOf('class="rlag-cursor"');
+      if (firstLabel >= 0) assert.ok(svg.slice(0, cursor).lastIndexOf("<line") < firstLabel, `${preset}: a line over a label`);
+      assert.match(svg, new RegExp(`viewBox="0 0 ${w} ${r.height(sc)}"`));
+      // The pointer's inverse of the time axis.
+      const g = r.geometry(sc, w);
+      for (const t of [0, 17, sc.horizon]) assert.ok(Math.abs(g.t(g.x(t)) - t) < 1e-9);
+    }
+  }
+  // The opening example explains its anomaly, and the table marks it.
+  const html = r.render({ preset: "ryw" });
+  assert.match(html, /This violates read your writes/);
+  assert.match(html, /<tr data-v="anomaly" class="rlag-row-sel">/);
+  assert.match(r.render({ preset: "failover" }), /lost in failover/);
+  // Two figures on a page keep their own radio groups and marker ids.
   assert.match(html, /<form class="rlag-controls" autocomplete="off">/);
+  assert.match(r.render({ preset: "prefix" }), /id="rlag-prefix-arrow"/);
 });
