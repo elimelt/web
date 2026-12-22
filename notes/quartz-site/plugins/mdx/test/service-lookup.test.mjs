@@ -107,10 +107,9 @@ const chi2 = (counts) => {
   return counts.reduce((a, c) => a + ((c - e) * (c - e)) / e, 0);
 };
 
-test("simulated and measured endpoint counts are consistent with a uniform choice", () => {
+test("measured endpoint counts are consistent with a uniform choice", () => {
   assert.equal(DATA.dist.probs.length, 5);
   const crit = 18.47;
-  for (const seed of [1, 2, 3, 4, 5]) assert.ok(chi2(view.simulateCounts(seed, 60000)) < crit);
   for (const mode of ["iptables", "nftables"]) {
     const m = DATA.dist.measured[mode];
     assert.equal(m.reduce((a, b) => a + b, 0), DATA.dist.connsPerRun * DATA.dist.runs);
@@ -139,15 +138,44 @@ test("the quoted scale summary matches results.jsonl", () => {
   }
 });
 
-test("both presets render complete with disabled controls", () => {
-  for (const preset of ["walk", "cascade"]) {
-    const html = view.render({ preset });
-    assert.ok(!/undefined|NaN/.test(html), preset);
-    assert.ok(/disabled/.test(html));
+test("the per-Service counts are the KUBE-SERVICES position plus the walk's fixed rules", () => {
+  // OUTPUT (1) -> KUBE-SERVICES (position i + 1) -> KUBE-SVC masquerade check, which matches for the
+  // node's address and jumps to KUBE-MARK-MASQ (1 + 1) -> the cascade (1 to n rules) -> KUBE-SEP (2)
+  DATA.services.forEach((svc, i) => {
+    const c = view.ruleCounts(i);
+    const n = chains[svc.chain].filter((r) => r.target.startsWith("KUBE-SEP")).length;
+    assert.equal(c.fewest, 1 + (i + 1) + 2 + 1 + 2, svc.name);
+    assert.equal(c.most, 1 + (i + 1) + 2 + n + 2, svc.name);
+    assert.equal(c.nft, 4);
+    assert.equal(c.lookups, n > 1 ? 3 : 2);
+  });
+});
+
+test("both presets render the finished static figure", () => {
+  const walkHtml = view.render({ preset: "walk" });
+  const cascadeHtml = view.render({ preset: "cascade" });
+  for (const html of [walkHtml, cascadeHtml]) {
+    assert.ok(!/undefined|NaN/.test(html));
+    assert.ok(!/<(button|select|input)\b/.test(html), "a static figure has no controls");
     assert.equal((html.match(/<figure/g) || []).length, 1);
   }
+  // one row per Service, in KUBE-SERVICES order, plus the header row
+  assert.equal((walkHtml.match(/class="svl-crow/g) || []).length, DATA.services.length);
+  const names = [...walkHtml.matchAll(/<span class="svl-n">\d+<\/span>([^<]+)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(names, DATA.services.map((s) => s.name));
+  // the full walk lists every rule evaluated, collapsed runs counted
+  const s = view.stateFrom({ preset: "walk" });
+  const w = view.walkFor(s);
+  const listed = (walkHtml.match(/class="svl-rule /g) || []).length;
+  const skipped = [...walkHtml.matchAll(/(\d+) more rules? evaluated/g)].reduce((a, m) => a + Number(m[1]), 0);
+  const nftRules = view.nftHtml(s).match(/class="svl-rule /g).length;
+  assert.equal(listed + skipped - nftRules, w.evaluated);
+  // the cascade has one row per endpoint, and every row picks the same share
+  assert.equal((cascadeHtml.match(/<tr>/g) || []).length, DATA.dist.probs.length + 1);
+  const picked = [...cascadeHtml.matchAll(/svl-b-chosen" style="width:([\d.]+)%/g)].map((m) => Number(m[1]));
+  assert.deepEqual(picked, Array(DATA.dist.probs.length).fill(20));
   for (let i = 0; i < DATA.services.length; i++) {
-    const s = { preset: "walk", service: i, seed: 3, sims: 0 };
-    assert.ok(!/undefined|NaN/.test(view.iptablesHtml(s) + view.nftHtml(s) + view.walkReadout(s)));
+    const st = { preset: "walk", service: i, seed: 3 };
+    assert.ok(!/undefined|NaN/.test(view.iptablesHtml(st) + view.nftHtml(st) + view.walkReadout(st) + view.countsHtml(st)));
   }
 });

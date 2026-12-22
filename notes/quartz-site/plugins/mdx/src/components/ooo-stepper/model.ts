@@ -242,13 +242,21 @@ export function parse(line: string): Instr {
 
 // ---------------------------------------------------------------- presets
 
+export interface Variant {
+  label: string;
+  over: Partial<Config>;
+}
+
 export interface Preset {
   title: string;
   lines: string[];
   config: Config;
-  /** Which control the preset shows. */
-  control: "order" | "rob" | "none";
-  /** Cycle the build-time figure and Reset show. */
+  /**
+   * Runs drawn one above the other on a shared cycle axis. A preset with one
+   * run that traps also shows the rename map and the ROB in the cycle before
+   * the trap and in the trap cycle.
+   */
+  variants: Variant[];
 }
 
 const base: Config = { width: 2, robSize: 8, physRegs: 24, inOrder: false, missLatency: 10 };
@@ -268,7 +276,10 @@ export const presets: Record<string, Preset> = {
       "sub x7, x3, x7",
     ],
     config: { ...base },
-    control: "order",
+    variants: [
+      { label: "Out-of-order issue", over: { inOrder: false } },
+      { label: "In-order issue", over: { inOrder: true } },
+    ],
   },
   window: {
     title: "Two misses separated by six independent instructions",
@@ -283,13 +294,16 @@ export const presets: Record<string, Preset> = {
       "ld x5, 0(x6) !miss",
     ],
     config: { ...base, robSize: 6 },
-    control: "rob",
+    variants: [
+      { label: "8 ROB entries", over: { robSize: 8 } },
+      { label: "7 ROB entries", over: { robSize: 7 } },
+    ],
   },
   fault: {
     title: "A load that faults after younger instructions finished",
     lines: ["mul x3, x4, x4", "ld x1, 8(x2) !miss !fault", "addi x5, x0, 7", "add x6, x5, x5", "addi x3, x3, 1", "add x7, x1, x6"],
     config: { ...base, missLatency: 6 },
-    control: "none",
+    variants: [{ label: "Out-of-order issue", over: {} }],
   },
 };
 

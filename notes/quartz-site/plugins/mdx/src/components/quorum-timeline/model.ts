@@ -170,29 +170,11 @@ export function settingKey(s: Setting): string {
   return `${s.rtts.join(",")}|${downs.join(",")}|${s.op}|${s.via}`;
 }
 
-export interface Preset {
-  setting: Setting;
-  /** Which controls the figure shows. */
-  controls: "fail" | "rtt-op" | "via";
-  rttChoices?: number[];
-}
+/** The settings each copy of the figure draws. "five" is the interactive copy; the others are static panels. */
+export const FIVE: Setting = { rtts: [1, 3, 10, 30], down: [false, false, false, false], op: "put", via: 0 };
+export const READS: Setting[] = OPS.map((op) => ({ rtts: [10, 10], down: [false, false], op, via: 0 }));
+export const VIA: Setting[] = [0, 1, 2].map((via) => ({ rtts: [5, 20], down: [false, false], op: "put" as Op, via }));
 
-export const RTT_CHOICES = [0, 1, 2, 5, 10, 20, 50];
-
-export const PRESETS: Record<string, Preset> = {
-  five: {
-    setting: { rtts: [1, 3, 10, 30], down: [false, false, false, false], op: "put", via: 0 },
-    controls: "fail",
-  },
-  reads: {
-    setting: { rtts: [10, 10], down: [false, false], op: "put", via: 0 },
-    controls: "rtt-op",
-    rttChoices: RTT_CHOICES,
-  },
-  via: {
-    setting: { rtts: [5, 20], down: [false, false], op: "put", via: 0 },
-    controls: "via",
-  },
-};
-
-export const presetKey = (p: unknown): string => (typeof p === "string" && p in PRESETS ? p : "five");
+export const PRESETS = ["five", "reads", "via"] as const;
+export type Preset = (typeof PRESETS)[number];
+export const presetKey = (p: unknown): Preset => (PRESETS.includes(p as Preset) ? (p as Preset) : "five");

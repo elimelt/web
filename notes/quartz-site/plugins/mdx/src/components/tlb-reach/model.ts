@@ -123,7 +123,3 @@ export function fmtBytes(b: number): string {
   const s = v >= 100 || Number.isInteger(v) ? Math.round(v).toString() : v.toFixed(1);
   return `${s} ${units[u]}`;
 }
-
-export function clampIndex(i: number): number {
-  return Math.max(0, Math.min(SIZES.length - 1, Math.round(Number.isFinite(i) ? i : 0)));
-}

@@ -1,8 +1,10 @@
 // Checks the overload-lab simulator against closed forms that do not depend on
 // it: the M/M/1 processor-sharing mean response time, and the blocking
 // probability of the birth-death chain that a capped processor-sharing
-// server forms (M/M/c/K). Also checks conservation and the qualitative
-// claims the note makes from the simulation.
+// server forms (M/M/c/K). Also checks conservation, the qualitative claims
+// the note makes from the simulation, both views' markup, the spike view
+// against the measured spike runs, and the retry threshold: an overload
+// outlives its trigger when every caller's attempts exceed capacity.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
@@ -11,6 +13,7 @@ const m = await load("components/overload-lab/model.ts");
 const r = await load("components/overload-lab/render.ts");
 const measured = await load("components/overload-lab/measured.ts");
 
+const median3 = (a) => [...a].sort((x, y) => x - y)[1];
 const close = (got, want, tol, what) => assert.ok(Math.abs(got - want) <= tol, `${what}: got ${got}, want ${want} ± ${tol}`);
 
 /** Blocking probability of M/M/c/K: birth rate lambda, death rate mu*min(n, c). */
@@ -118,9 +121,103 @@ test("the simulation is deterministic per seed", () => {
   assert.deepEqual(a, b);
 });
 
-test("render produces a complete figure with disabled controls", () => {
+const curves = await load("components/overload-lab/curves.ts");
+const spike = await load("components/overload-lab/spike.ts");
+
+test("load view: one static chart per policy, every measured point and the simulated curve", () => {
   const html = r.render({});
-  assert.match(html, /<figure class="ovl"/);
-  assert.match(html, /disabled/);
+  assert.match(html, /<figure class="ovl ovl-load"/);
+  assert.doesNotMatch(html, /<(button|input|select)\b/, "the load view has no controls");
   assert.doesNotMatch(html, /NaN|undefined/);
+  const panels = [...html.matchAll(/<section class="ovl-panel" data-policy="(\w+)">/g)].map((x) => x[1]);
+  assert.deepEqual(panels, m.POLICY_KEYS);
+  for (const chunk of html.split('<section class="ovl-panel"').slice(1)) {
+    assert.equal((chunk.match(/class="ovl-pt"/g) || []).length, measured.MEASURED.rates.length);
+    assert.equal((chunk.match(/class="ovl-sim"/g) || []).length, 1);
+  }
+  // The headline at 4,000 offered quotes the measured median: 36 without admission control, as in the note.
+  assert.match(html, /<b>No admission control<\/b><span>at 4,000 offered: 36 measured/);
+});
+
+test("spike view: the build draws the measured setting with every control disabled", () => {
+  const html = r.render({ view: "spike" });
+  assert.match(html, /<figure class="ovl ovl-spike"/);
+  assert.doesNotMatch(html, /NaN|undefined/);
+  assert.ok(!/<(button|select)(?![^>]*disabled)[^>]*>/.test(html), "buttons and the select are disabled");
+  const handles = [...html.matchAll(/<g class="ovl-handle" data-handle="(\w+)" tabindex="-1" aria-disabled="true" role="slider"/g)].map((x) => x[1]);
+  assert.deepEqual(handles, ["base", "height", "dur"]);
+  // Measured bars: 15 complete seconds in each row (none and the fixed limit, both measured with 2 retries).
+  assert.equal((html.match(/class="ovl-step"/g) || []).length, 30);
+  assert.match(html, /aria-pressed="true" disabled>twice/);
+});
+
+test("spike view: measured bars only for the measured setting", () => {
+  const s = spike.MEASURED_SPIKE;
+  assert.ok(spike.measuredSpike(s, "none"));
+  assert.ok(spike.measuredSpike(s, "gradient"));
+  assert.equal(spike.measuredSpike(s, "queue"), undefined, "the count-bounded queue was not measured in the spike");
+  assert.ok(spike.measuredSpike({ ...s, retries: 0 }, "none"));
+  assert.equal(spike.measuredSpike({ ...s, retries: 0 }, "fixed"), undefined);
+  assert.equal(spike.measuredSpike({ ...s, height: 3600 }, "none"), undefined);
+  assert.equal(spike.measuredSpike({ ...s, retries: 1 }, "none"), undefined);
+});
+
+test("spike view: settings snap to their ranges, and the spike never sits below the base", () => {
+  assert.deepEqual(spike.normalize({}), spike.DEFAULT_SPIKE);
+  const s = spike.normalize({ base: 1949, height: 900, dur: 9, retries: 7, policy: "none" });
+  assert.equal(s.base, 1900);
+  assert.equal(s.height, 1900);
+  assert.equal(s.dur, spike.DUR.max);
+  assert.equal(s.retries, spike.DEFAULT_SPIKE.retries);
+  assert.equal(s.policy, spike.DEFAULT_SPIKE.policy);
+  assert.equal(spike.normalize({ dur: 0.74 }).dur, 0.5);
+  // Pixel and value mappings invert each other.
+  for (const v of [0, 1750, 5000]) close(spike.vOf(spike.ly(v)), v, 1e-9, `load ${v}`);
+  for (const t of [0, 4, 24]) close(spike.tOf(spike.tx(t)), t, 1e-9, `time ${t}`);
+});
+
+test("spike view: retries sustain the overload only when every caller's attempts exceed capacity", () => {
+  // If every attempt fails, callers arriving at rate b send (retries + 1) b attempts/s. Above capacity
+  // the server cannot drain, so the collapse outlives the spike; well below it, the backlog drains.
+  const cap = curves.CAPACITY;
+  const small = { height: 2000, dur: 0.5, retries: 2, policy: "fixed" };
+  const below = spike.normalize({ ...small, base: 400 });
+  const above = spike.normalize({ ...small, base: 700 });
+  assert.ok(3 * below.base < cap && 3 * above.base > cap);
+  const ob = spike.outcome(below, spike.spikeRun(below, "none"));
+  const oa = spike.outcome(above, spike.spikeRun(above, "none"));
+  assert.ok(ob.recovered > 0, `base 400 recovers (${ob.recovered})`);
+  assert.equal(oa.recovered, -1, "base 700 stays collapsed");
+  close(oa.attempts / above.base, 3, 0.15, "every caller uses all three attempts");
+  // Without retries the same server recovers from the measured spike; a shedding policy never collapses.
+  const noRetry = spike.normalize({ ...spike.MEASURED_SPIKE, retries: 0 });
+  assert.ok(spike.outcome(noRetry, spike.spikeRun(noRetry, "none")).recovered > spike.SPIKE_AT + noRetry.dur);
+  const fixed = spike.outcome(spike.MEASURED_SPIKE, spike.spikeRun(spike.MEASURED_SPIKE, "fixed"));
+  assert.equal(fixed.recovered, spike.SPIKE_AT + spike.MEASURED_SPIKE.dur);
+});
+
+test("spike view: the simulation follows the measured spike runs after the spike", () => {
+  // Seconds 9 to 15, as in the note: stuck near zero without admission control, back at 1,400 with a fixed limit.
+  const s = spike.MEASURED_SPIKE;
+  for (const [policy, retries] of [["none", 2], ["fixed", 2], ["codel", 2], ["gradient", 2]]) {
+    const st = { ...s, retries };
+    const res = spike.spikeRun(st, policy);
+    const sim = res.series.filter((b) => b.t >= 9 && b.t < 15).reduce((a, b) => a + b.goodput, 0) / 12;
+    const ms = spike.measuredSpike(st, policy);
+    const meas = median3(ms.goodput.map((ser) => ser.slice(9, 15).reduce((a, b) => a + b, 0) / 6));
+    close(sim, meas, 0.15 * curves.CAPACITY, `${policy} retries ${retries}`);
+  }
+  // Without retries both recover within the run; the simulated backlog drains more slowly than the measured one.
+  const st = { ...s, retries: 0 };
+  const text = spike.rowText(st, "none", spike.spikeRun(st, "none"));
+  assert.match(text, /^Simulated: back to 1,4\d\d requests\/s at (\d+(\.5)?) s/);
+  assert.match(text, /Measured \(bars, median of 3 runs\): back to 1,\d{3} requests\/s at 12 s, 6 s after the spike ends\./);
+});
+
+test("spike view: row text reports recovery from the simulation", () => {
+  const s = spike.MEASURED_SPIKE;
+  assert.match(spike.rowText(s, "none", spike.spikeRun(s, "none")), /^Simulated: no recovery by 23\.7 s/);
+  assert.match(spike.rowText(s, "fixed", spike.spikeRun(s, "fixed")), /^Simulated: goodput holds at 1,4\d\d requests\/s/);
+  assert.match(spike.rowText(s, "none", spike.spikeRun(s, "none")), /Measured \(bars, median of 3 runs\): no recovery by 15 s; from 9 s, 4,\d{3} attempts\/s arrived and \d\d requests\/s were answered in time\./);
+  assert.match(spike.rowText(s, "fixed", spike.spikeRun(s, "fixed")), /Measured \(bars, median of 3 runs\): goodput held at 1,4\d\d requests\/s/);
 });

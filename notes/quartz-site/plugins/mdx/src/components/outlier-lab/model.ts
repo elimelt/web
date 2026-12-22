@@ -1,5 +1,5 @@
-// The arithmetic behind the outlier figure, free of the DOM so the build, the
-// browser and the tests run the same code. The data is one real layer of
+// The arithmetic behind the outlier figure, free of the DOM so the build and
+// the tests run the same code. The data is one real layer of
 // Google's T5 v1.1 base (LM-adapted): the inputs X that reach the encoder's
 // layer-8 feed-forward output projection for 24 tokens of a Go blog post,
 // 16 columns of that projection's released weights W, and the per-channel

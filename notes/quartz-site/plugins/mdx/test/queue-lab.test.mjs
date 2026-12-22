@@ -125,22 +125,34 @@ test("agrees with the independent Python simulator on policies with no formula",
   }
 });
 
-test("renders a complete figure with no missing numbers", () => {
-  for (const props of [{}, { servers: 16, policy: "random", dist: "bimodal", rho: 0.9 }]) {
-    const html = r.render(props);
-    assert.ok(html.startsWith('<figure class="ql"'));
-    assert.ok(!/NaN|undefined/.test(html), "no NaN or undefined in the markup");
-    assert.equal((html.match(/class="ql-pt /g) ?? []).length, 2 * m.SWEEP_RHOS.length, "a mean and a p99 point per load");
-    // Two figures on one page must not share a radio group, so each keeps its
-    // controls in a form of its own.
-    assert.match(html, /<form class="ql-controls">[^]*name="servers"[^]*<\/form>/, "server radios sit inside the figure's form");
-  }
+test("renders a static figure: three distributions in every panel, no controls", () => {
+  const html = r.render({ servers: 1, rho: 0.8 });
+  assert.ok(html.startsWith('<figure class="ql"'));
+  assert.ok(!/NaN|undefined|Infinity/.test(html), "no NaN or undefined in the markup");
+  assert.ok(!/<button|<input|<select|<canvas|disabled/.test(html), "no controls and no animation");
+  assert.equal((html.match(/<svg /g) ?? []).length, 3, "mean, p99 and distribution panels");
+  // A point per load per distribution, in both the mean and the p99 panel.
+  assert.equal((html.match(/class="ql-pt"/g) ?? []).length, 2 * 3 * m.SWEEP_RHOS.length);
+  // Exact curves: M/M/1 mean and p99, M/D/1 and M/G/1 means, and the M/M/1 distribution.
+  assert.equal((html.match(/class="ql-theory"/g) ?? []).length, 2 + 1 + 1 + 1);
+  assert.match(html, /ρ = 0.8/);
 });
 
-// Label layout at the font sizes style.scss sets, for desktop and inside
-// fig-phone, where the chart is drawn at about half scale and the text is
-// larger in viewBox units. Every label must stay inside the viewBox and keep
-// 2 units clear of every other label.
+test("the table's exact column is the closed form, and the simulation is close to it", () => {
+  const rho = 0.8;
+  close(r.exactStat("exp", rho, "mean"), 5, 1e-12, "M/M/1 mean");
+  close(r.exactStat("exp", rho, "p50"), Math.log(2) * 5, 1e-9, "M/M/1 median");
+  close(r.exactStat("exp", rho, "p999"), Math.log(1000) * 5, 1e-9, "M/M/1 p99.9");
+  close(r.exactStat("det", rho, "mean"), 1 + rho / (2 * (1 - rho)), 1e-12, "M/D/1 mean");
+  assert.equal(r.exactStat("det", rho, "p99"), undefined);
+  const html = r.table({ exp: m.detail(r.configOf("exp", rho), 1), det: m.detail(r.configOf("det", rho), 1), bimodal: m.detail(r.configOf("bimodal", rho), 1) }, rho);
+  assert.equal((html.match(/class="ql-exact"/g) ?? []).length, 4 + 1 + 1, "every M/M/1 row, and the M/D/1 and M/G/1 means");
+  const first = html.match(/<td>([\d.]+)<span class="ql-exact">([\d.]+)<\/span>/);
+  close(Number(first[1]), Number(first[2]), 0.05, "simulated M/M/1 mean against exact");
+});
+
+// Label layout at the font sizes style.scss sets. Every label must stay
+// inside the viewBox and keep 2 units clear of every other label.
 function assertFits(svg, sizes, hidden, what) {
   const boxes = texts(svg, sizes, hidden);
   assert.ok(boxes.length > 0, `${what}: no labels found`);
@@ -161,15 +173,14 @@ test("ccdf ticks are short exact labels and the last one fits the chart", () => 
   assert.equal(r.tickLabel(0.30000000000000004), "0.3");
 });
 
-test("labels fit both charts on desktop and on phones", () => {
-  for (const props of [{}, { servers: 4 }, { dist: "bimodal" }, { dist: "det", rho: 0.5 }, { servers: 16, policy: "random", rho: 0.95 }]) {
-    const { config, seed } = r.configFrom(props);
-    const what = JSON.stringify(props);
-    const chart = r.loadChart(config, r.sweep(config, seed));
-    assertFits(chart, { "ql-tick": 12 }, [], `${what} load chart, desktop`);
-    assertFits(chart, { "ql-tick": 20 }, ["ql-minor"], `${what} load chart, phone`);
-    const ccdf = r.ccdfChart(config, m.detail(config, seed));
-    assertFits(ccdf, { "ql-tick": 12 }, [], `${what} distribution`);
-    assert.doesNotMatch(ccdf, />\d+\.0</, `${what}: no "10.0"-style tick`);
+test("labels fit every panel", () => {
+  // Panels are drawn near their own width on a page and on a phone, where they stack.
+  for (const props of [{}, { rho: 0.5 }, { rho: 0.95 }]) {
+    const { rho, seed } = r.configFrom(props);
+    const sweeps = Object.fromEntries(r.ORDER.map((d) => [d, r.sweep(r.configOf(d, rho), seed)]));
+    const details = Object.fromEntries(r.ORDER.map((d) => [d, m.detail(r.configOf(d, rho), seed, 0.3)]));
+    const sizes = { "ql-tick": 11, "ql-axis": 11, "ql-title": 12 };
+    for (const svg of [r.loadChart(sweeps, "mean", rho), r.loadChart(sweeps, "p99", rho), r.ccdfChart(details, rho)]) assertFits(svg, sizes, [], `${rho}`);
+    assert.doesNotMatch(r.ccdfChart(details, rho), />\d+\.0</, `${rho}: no "10.0"-style tick`);
   }
 });

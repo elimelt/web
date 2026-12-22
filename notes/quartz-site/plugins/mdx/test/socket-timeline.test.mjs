@@ -117,58 +117,57 @@ test("acks() compares sequence numbers modulo 2^32", () => {
   assert.ok(!m.acks(2 ** 32 - 2, 3));
 });
 
-test("markup: build-time figure, every step renders, numbers agree", () => {
-  for (const props of [{ preset: "lifecycle" }, ...m.BACKLOGS.map((b) => ({ preset: "overflow", backlog: b }))]) {
-    const html = r.render(props);
-    assert.match(html, /<figure class="skt"/);
+test("markup: both presets render the finished static figure", () => {
+  for (const preset of ["lifecycle", "overflow"]) {
+    const html = r.render({ preset });
+    assert.match(html, /<figure class="skt/);
     assert.ok(!/ id="/.test(html), "no page-global ids");
-    assert.equal((html.match(/disabled/g) ?? []).length, props.preset === "overflow" ? 9 : 5);
-    const state = r.initialState(props);
-    let longest = 0;
-    for (let i = 0; i < state.run.events.length; i++) {
-      state.step = i;
-      const text = r.narrate(state.run, i);
-      longest = Math.max(longest, text.length);
-      assert.ok(!/undefined|NaN|Infinity/.test(text + r.title(state.run, state.run.events[i])), `${props.preset} ${i}: ${text}`);
-      for (const w of [r.W, r.W_NARROW]) {
-        const svg = r.chart(state, w);
-        assert.ok(!/NaN|undefined|Infinity/.test(svg), `${props.preset} step ${i} width ${w}`);
-      }
-      assert.ok(!/NaN|undefined/.test(r.readout(state)));
-    }
-    assert.ok(longest < 260, `${props.preset}: narration of ${longest} characters`);
+    assert.ok(!/<(button|input|select)\b/.test(html), "a static figure has no controls");
+    assert.ok(!/NaN|undefined|Infinity/.test(html), preset);
   }
+  for (const w of [r.W, r.W_NARROW]) assert.ok(!/NaN|undefined|Infinity/.test(r.chart(r.runFor("lifecycle"), w)));
 });
 
-test("switching backlog keeps the cursor near the same moment", () => {
-  const s = r.initialState({ preset: "overflow", backlog: 2 });
-  s.step = s.run.events.length - 1;
-  const t = s.run.events[s.step].t;
-  r.setBacklog(s, 8);
-  assert.ok(s.run.events[s.step].t <= t);
-  assert.ok(s.step === s.run.events.length - 1 || s.run.events[s.step + 1].t > t);
+test("overflow: one panel per backlog, every SYN drawn, summaries agree with the recording", () => {
+  const html = r.render({ preset: "overflow" });
+  const panels = html.split('<div class="skt-legend">')[0].split('<div class="skt-panel">').slice(1);
+  assert.equal(panels.length, r.OVERFLOW_BACKLOGS.length);
+  r.OVERFLOW_BACKLOGS.forEach((b, k) => {
+    const run = r.runFor("overflow", b);
+    const p = panels[k];
+    const drops = run.syns.filter((s) => !s.answered).length;
+    assert.equal((p.match(/<g class="skt-drop">/g) || []).length, drops);
+    assert.equal((p.match(/<circle class="skt-synok"/g) || []).length, run.syns.length - drops);
+    assert.equal((p.match(/class="skt-label"[^>]*>c\d+</g) || []).length, run.clients.length);
+    const s = r.overflowSummary(b);
+    // backlog + 1 connected at once; every other client lost three SYNs, each counted in ListenOverflows
+    assert.equal(s.immediate, b + 1);
+    assert.equal(s.immediate + s.waited, run.clients.length);
+    assert.equal(s.drops, 3 * s.waited);
+    assert.equal(s.overflows, s.drops);
+    assert.ok(s.waitMin > 3.0e6 && s.waitMax < 3.1e6, `${s.waitMin} ${s.waitMax}`);
+    assert.match(p, new RegExp(`backlog ${b}</b>: ${b + 1} clients connected at once`));
+  });
 });
 
-test("syscall titles say called or returns; later events are faded, earlier ones are not", () => {
-  for (const props of [{ preset: "lifecycle" }, ...m.BACKLOGS.map((b) => ({ preset: "overflow", backlog: b }))]) {
-    const state = r.initialState(props);
-    const last = state.run.events.length - 1;
-    for (let i = 0; i <= last; i++) {
-      const e = state.run.events[i];
-      if (e.kind !== "pkt") assert.match(r.title(state.run, e), /\(\) (called|returns)$/);
-      state.step = i;
-      for (const w of [r.W, r.W_NARROW]) {
-        const svg = r.chart(state, w);
-        const cursor = Number(/class="skt-cursor" x1="([\d.]+)"/.exec(svg)[1]);
-        const fade = /class="skt-future" x="([\d.]+)" y="0" width="([\d.]+)"/.exec(svg);
-        if (fade) assert.ok(Number(fade[1]) > cursor && Number(fade[2]) > 0, `${props.preset} ${i} ${w}`);
-        else assert.ok(cursor > w - 20, `${props.preset} ${i} ${w}: no fade only at the right edge`);
-      }
-    }
-  }
+test("lifecycle: every recorded call is marked on its side, blocked calls as bars", () => {
+  const run = r.runFor("lifecycle");
+  const svg = r.chart(run, r.W);
+  const calls = run.sc.calls.filter((c) => c[1] !== "bind");
+  const marks = [...r.callMarks(run, "client"), ...r.callMarks(run, "server")];
+  // the two back-to-back sends share one mark; every other call has its own
+  const sends = calls.filter((c) => c[1] === "send").length;
+  assert.equal(marks.length, calls.length - (sends - 1));
+  assert.equal((svg.match(/class="skt-calltick"/g) || []).length, marks.length);
+  const labels = [...svg.matchAll(/class="skt-call"[^>]*><title>[^<]*<\/title>([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(labels.sort(), ["accept", "close", "close", "connect", "listen(4)", "recv → 0", "recv → 12", "send → 6, 6"]);
+  // the second recv blocks until the client's FIN: its bar ends when it returned
+  const recv0 = calls.find((c) => c[1] === "recv" && c[4] === 0);
+  const fin = run.sc.packets.find((p) => p[3].includes("F") && p[1] !== run.sc.port);
+  assert.ok(recv0[2] < fin[0] && fin[0] < recv0[3]);
+  assert.ok((svg.match(/class="skt-callbar"/g) || []).length >= 1);
 });
 
 test("lifecycle: the client's TIME_WAIT bar runs off the chart and says 60 s", () => {
-  const state = r.initialState({ preset: "lifecycle" });
-  for (const w of [r.W, r.W_NARROW]) assert.match(r.chart(state, w), />TIME_WAIT → 60 s</);
+  for (const w of [r.W, r.W_NARROW]) assert.match(r.chart(r.runFor("lifecycle"), w), />TIME_WAIT → 60 s</);
 });

@@ -183,18 +183,56 @@ test("render is deterministic, has every part, and disables every control", () =
     const html = r.render({ preset });
     assert.equal(r.render({ preset }), html);
     assert.match(html, /<figure class="vq"/);
-    assert.match(html, /Simulation of the split-ring protocol/);
-    for (const name of ["tick", "rings", "actors", "counts", "timeline", "event"]) assert.match(html, new RegExp(`data-part="${name}"`));
-    const controls = html.match(/<(button|input)\b[^>]*>/g);
-    assert.equal(controls.length, 6);
+    for (const name of ["timeline", "where", "rings", "actors", "counts", "event"]) assert.match(html, new RegExp(`data-part="${name}"`));
+    // No step bar: the timeline is the tick control, and the table's eight buttons choose the batch size.
+    assert.doesNotMatch(html, /name="(step|play|reset|mode)"/);
+    const controls = html.match(/<(button|input|select)\b[^>]*>/g);
+    assert.equal(controls.length, 8);
     for (const c of controls) assert.match(c, /\sdisabled/);
+    for (const lay of ["wide", "narrow"]) assert.match(html, new RegExp(`<svg class="vq-tl vq-tl-${lay}"[^>]*role="slider" tabindex="-1" aria-disabled="true"`));
     assert.doesNotMatch(html, /\sid="/);
     assert.doesNotMatch(html, /NaN|undefined|—/);
   }
   assert.equal(r.render({ preset: "nonsense" }), r.render({ preset: "flags" }));
   assert.match(r.render({ caption: "A & B" }), /<figcaption>A &amp; B<\/figcaption>/);
-  assert.match(r.render({ preset: "eventidx" }), /used_event/);
-  assert.doesNotMatch(r.render({ preset: "flags" }), /used_event/);
+  assert.match(r.render({ preset: "eventidx" }), /used_event <b>/);
+  assert.doesNotMatch(r.render({ preset: "flags" }), /used_event <b>/);
+});
+
+test("the timeline draws both whole runs, and its coordinates map back to the tick and run", () => {
+  for (const batch of [1, 4, 8]) {
+    const body = r.timelineBody(batch, true, 40);
+    const marks = (path) => (path.match(/M/g) ?? []).length;
+    const kickPaths = [...body.matchAll(/<path class="vq-tl-kick" d="([^"]*)"/g)].map((x) => marks(x[1]));
+    const irqPaths = [...body.matchAll(/<path class="vq-tl-irq" d="([^"]*)"/g)].map((x) => marks(x[1]));
+    const flags = m.simulate({ eventIdx: false, batch }, m.MAX_TICKS)[m.MAX_TICKS];
+    const ei = m.simulate({ eventIdx: true, batch }, m.MAX_TICKS)[m.MAX_TICKS];
+    assert.deepEqual(kickPaths, [flags.kicks, ei.kicks]);
+    assert.deepEqual(irqPaths, [flags.interrupts, ei.interrupts]);
+    assert.equal((body.match(/class="vq-tl-sel"|vq-tl-sel"/g) ?? []).length, 1);
+  }
+  for (const lay of [r.WIDE, r.NARROW]) {
+    for (let t = 0; t <= m.MAX_TICKS; t++) assert.equal(r.tickAt(r.tx(t, lay), lay), t);
+    assert.equal(r.tickAt(0, lay), 0);
+    assert.equal(r.tickAt(lay.w, lay), m.MAX_TICKS);
+  }
+  // the figure carries both drawings of the timeline, wide and narrow
+  assert.equal((r.render({}).match(/<svg class="vq-tl vq-tl-(wide|narrow)"/g) ?? []).length, 2);
+  for (const g of r.GROUPS) for (const y of [g.top + 1, ...g.rows, g.bottom - 1]) assert.equal(r.eventIdxAt(y), g.eventIdx);
+});
+
+test("the totals table matches the runs and the counts the note cites", () => {
+  const html = r.runTable(1);
+  assert.equal((html.match(/<tr>|<tr class/g) ?? []).length, 2 + 8);
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1);
+  const end = (eventIdx, batch) => m.simulate({ eventIdx, batch }, m.MAX_TICKS)[m.MAX_TICKS];
+  // One request per batch: 84 interrupts under the flags, 47 with EVENT_IDX; kicks 28 and 18; 7 kicks for batches of 8.
+  assert.equal(end(false, 1).interrupts, 84);
+  assert.equal(end(true, 1).interrupts, 47);
+  assert.equal(end(false, 1).kicks, 28);
+  assert.equal(end(true, 1).kicks, 18);
+  assert.equal(end(true, 8).kicks, 7);
+  assert.match(html, /<td>83<\/td><td>28<\/td><td>84<\/td><td>18<\/td><td>47<\/td>/);
 });
 
 test("explanations stay within the reserved height", () => {

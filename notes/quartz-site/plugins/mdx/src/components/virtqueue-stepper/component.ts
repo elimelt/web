@@ -1,4 +1,4 @@
-// The build-time entry for the virtqueue stepper figure.
+// The build-time entry for the virtqueue figure.
 
 export const tag = "VirtqueueStepper";
 export { render } from "./render";

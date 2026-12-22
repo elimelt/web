@@ -65,3 +65,10 @@ export const isEpilogue = (asm: string): boolean => asm === "leave" || asm === "
 
 /** Byte count of an instruction from its (possibly masked) byte string. */
 export const byteLen = (bytes: string): number => bytes.split(/\s+/).filter(Boolean).length;
+
+/** How many times each BPF register is named in a list of BPF instruction texts. */
+export function regUses(texts: string[]): Record<Reg, number> {
+  const out = Object.fromEntries(BPF_REGS.map((r) => [r, 0])) as Record<Reg, number>;
+  for (const t of texts) for (const tok of bpfTokens(t)) if (tok.reg) out[tok.reg] += 1;
+  return out;
+}

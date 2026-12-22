@@ -1,10 +1,12 @@
-// Markup for the ASMD stepper: the chart as SVG with the current cycle's path
-// highlighted, and a panel with the registers, status signals and control
-// signals of that cycle. The build renders cycle 0 with the controls
-// disabled; the client redraws the same parts from these functions.
+// Markup for the ASMD chart figure: the chart as SVG with one cycle's path
+// highlighted, the circuit's inputs, the control signals with their RTL and
+// how many cycles assert each, and the whole trace as a table whose cycle
+// numbers select the path drawn. The build renders the first S_calc cycle
+// for the note's inputs with the controls disabled; the client redraws the
+// same parts from these functions.
 
 import { esc } from "../../shared/format";
-import { clampInput, designOf, SIZE, SPECS, trace, type Cycle, type Spec } from "./model";
+import { clampInput, designOf, gcdResult, latency, SIZE, SPECS, trace, type Cycle, type Spec } from "./model";
 
 export interface Props {
   design?: unknown;
@@ -94,26 +96,46 @@ export function ariaChart(spec: Spec, c: Cycle): string {
 
 const dash = "–";
 
-export function panel(spec: Spec, t: Cycle[], i: number): string {
+/** Cycles in which each control signal (ready included) is asserted, over the whole run. */
+export function counts(spec: Spec, t: Cycle[]): Record<string, number> {
+  const out: Record<string, number> = { ready: 0 };
+  for (const k of spec.controls) out[k.name] = 0;
+  for (const c of t) for (const a of c.asserted) out[a] = (out[a] ?? 0) + 1;
+  return out;
+}
+
+/** The control signals with their RTL and how many cycles assert each; the selected cycle's are marked. */
+export function controls(spec: Spec, t: Cycle[], i: number): string {
+  const n = counts(spec, t);
   const c = t[i];
-  const regs = spec.regs
-    .map((r) => {
-      const now = c.regs ? String(c.regs[r]) : dash;
-      const nxt = c.asserted.includes("load") || c.regs ? String(c.next[r]) : dash;
-      const changed = c.regs ? c.regs[r] !== c.next[r] : c.asserted.includes("load");
-      return `<code>${r}</code><span>${now}</span><span${changed ? ' class="chg"' : ""}>${nxt}</span>`;
+  const rows = [{ name: "ready", rtl: "Moore output of S_idle" }, ...spec.controls]
+    .map((k) => `<div class="asm-c${c.asserted.includes(k.name) ? " on" : ""}"><code>${k.name}</code><span>${esc(k.rtl)}</span><span class="asm-n">${n[k.name]}</span></div>`)
+    .join("");
+  return `<div class="asm-ch"><span>Control signal and RTL</span><span>cycles</span></div>${rows}`;
+}
+
+/**
+ * The trace, one row per cycle: registers held during the cycle and the
+ * signals asserted. The cycle number is a button that selects the row.
+ */
+export function traceTable(spec: Spec, t: Cycle[], i: number, live = false): string {
+  const head = `<thead><tr><th scope="col">Cycle</th><th scope="col">State</th>${spec.regs.map((r) => `<th scope="col"><code>${r}</code></th>`).join("")}<th scope="col">Asserted</th></tr></thead>`;
+  const rows = t
+    .map((c) => {
+      const regs = spec.regs.map((r) => `<td>${c.regs ? c.regs[r] : dash}</td>`).join("");
+      const sel = c.index === i;
+      const asserted = c.asserted.length ? c.asserted.map((a) => `<code>${a}</code>`).join(" ") : "none";
+      return `<tr${sel ? ' class="sel"' : ""}><td><button type="button" name="cycle" value="${c.index}" aria-pressed="${sel}" aria-label="Cycle ${c.index}"${live ? "" : " disabled"}>${c.index}</button></td><td><code>${c.state}</code></td>${regs}<td>${asserted}</td></tr>`;
     })
     .join("");
-  const status = spec.status
-    .map((s) => `<span class="asm-sig"><code>${s}</code>&#8202;=&#8202;${c.status ? c.status[s] : dash}</span>`)
-    .join("");
-  const ctrl = [{ name: "ready", rtl: "Moore output of S_idle" }, ...spec.controls]
-    .map((k) => `<div class="asm-c${c.asserted.includes(k.name) ? " on" : ""}"><code>${k.name}</code><span>${esc(k.rtl)}</span></div>`)
-    .join("");
-  return `<div class="asm-head"><span>Cycle <b>${c.index}</b> of ${t.length - 1}</span><span>State <code>${c.state}</code></span></div>
-<div class="asm-regs" role="table" aria-label="Registers"><span class="asm-h">Register</span><span class="asm-h">This cycle</span><span class="asm-h">After the edge</span>${regs}</div>
-<div class="asm-sub">Status</div><div class="asm-status">${status}</div>
-<div class="asm-sub">Control signals and RTL</div><div class="asm-ctrl">${ctrl}</div>`;
+  return `<table class="asm-trace">${head}<tbody>${rows}</tbody></table>`;
+}
+
+/** Latency and result for the inputs, and the other design's latency on the same inputs. */
+export function summary(spec: Spec, t: Cycle[], x: number, y: number): string {
+  const other = spec.design === "binary" ? "subtractive" : "binary";
+  const o = trace(other, x, y);
+  return `gcd(${x}, ${y}) = ${gcdResult(t)} after ${latency(t)} cycles from start to ready. The ${other} circuit takes ${latency(o)} on the same inputs.`;
 }
 
 function list(items: string[]): string {
@@ -143,10 +165,13 @@ export function explain(spec: Spec, t: Cycle[], i: number, x: number, y: number)
 
 const CAPTIONS: Record<string, string> = {
   subtractive:
-    "Simulation of the subtractive GCD circuit, cycle by cycle, for 8-bit inputs. The ASM chart highlights the current state box, the decisions taken and the asserted conditional output; a dashed box stands for the state of that name drawn elsewhere on the chart. The panel beside or below the chart gives the register values during the cycle and after the clock edge that ends it.",
+    "Simulation of the subtractive GCD circuit for 8-bit inputs, run by following the chart. The chart highlights the path of the selected cycle: its state box, the decisions taken and the asserted conditional output. A dashed box stands for the state of that name drawn elsewhere on the chart. The trace gives the register values held during each cycle; choose a cycle number to show its path.",
   binary:
     "Simulation of the binary GCD circuit, drawn the same way. ≫ and ≪ are shifts by one bit; k counts the common factors of two removed in S_calc and restored in S_shift.",
 };
+
+/** The cycle the build shows: the first one in S_calc. */
+export const FIRST = 1;
 
 export function render(props: Props = {}): string {
   const design = designOf(props.design);
@@ -154,13 +179,16 @@ export function render(props: Props = {}): string {
   const x = clampInput(props.x, 12);
   const y = clampInput(props.y, 18);
   const t = trace(design, x, y);
-  const slider = (name: string, v: number) =>
-    `<label class="asm-slider"><span>${name} = <output name="${name}">${v}</output></span><input type="range" name="${name}" min="1" max="255" step="1" value="${v}" aria-valuetext="${name} = ${v}" disabled></label>`;
-  return `<figure class="asm" data-design="${design}" data-x="${x}" data-y="${y}" aria-label="${esc(spec.title)} ASMD stepper">
-<div class="asm-controls">${slider("x", x)}${slider("y", y)}
-<div class="asm-buttons"><button type="button" name="reset" disabled>Reset</button><button type="button" name="back" disabled>Back</button><button type="button" name="step" disabled>Step</button><button type="button" name="end" disabled>End</button></div></div>
-<div class="asm-body"><div class="asm-chart" data-part="chart">${chart(spec, t[0])}</div><div class="asm-panel" data-part="panel">${panel(spec, t, 0)}</div></div>
-<p class="asm-explain" data-part="explain" aria-live="polite">${esc(explain(spec, t, 0, x, y))}</p>
+  const i = FIRST;
+  const field = (name: string, v: number) =>
+    `<label><code>${name}</code> = <input type="number" name="${name}" min="1" max="255" step="1" value="${v}" inputmode="numeric" disabled></label>`;
+  return `<figure class="asm" data-design="${design}" data-x="${x}" data-y="${y}" aria-label="${esc(spec.title)} ASMD chart and trace">
+<div class="asm-body"><div class="asm-chart" data-part="chart">${chart(spec, t[i])}</div>
+<div class="asm-panel"><form class="asm-inputs" aria-label="Inputs">${field("x", x)}${field("y", y)}</form>
+<p class="asm-sum" data-part="summary" aria-live="polite">${esc(summary(spec, t, x, y))}</p>
+<div class="asm-ctrl" data-part="controls">${controls(spec, t, i)}</div></div></div>
+<div class="asm-scroll" data-part="trace">${traceTable(spec, t, i)}</div>
+<p class="asm-explain" data-part="explain" aria-live="polite">${esc(explain(spec, t, i, x, y))}</p>
 <figcaption>${esc(CAPTIONS[design])}</figcaption>
 </figure>`;
 }

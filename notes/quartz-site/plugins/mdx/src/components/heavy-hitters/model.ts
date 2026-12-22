@@ -160,11 +160,16 @@ export function sketchQuery(s: Summary, key: number): number {
   return s.alg === "cs" ? median(v) : Math.min(...v);
 }
 
-/**
- * Runs a summary over the first `upto` records in the given order. `slotOf`
- * is scratch space indexed by key; pass one of length nkeys to reuse it.
- */
-export function run(alg: Alg, budget: number, stream: Stream, order: Int32Array | null, upto: number, seed: number): Summary {
+/** A summary in progress: its state and a function that applies one record. */
+export interface Runner {
+  s: Summary;
+  /** Slot of each key, or -1. */
+  slotOf: Int32Array;
+  /** Applies record number t, `c` views of `key`, and returns the event it caused. */
+  apply(t: number, key: number, c: number): Event;
+}
+
+export function begin(alg: Alg, budget: number, nkeys: number, seed: number): Runner {
   const cap = capacity(alg, budget);
   const w = width(alg, budget);
   const rows = ALGS.find((a) => a.id === alg)!.rows;
@@ -186,17 +191,13 @@ export function run(alg: Alg, budget: number, stream: Stream, order: Int32Array 
     removed: 0,
     last: null,
   };
-  const slotOf = new Int32Array(stream.nkeys).fill(-1);
+  const slotOf = new Int32Array(nkeys).fill(-1);
   const minSlot = () => {
     let m = 0;
     for (let i = 1; i < s.used; i++) if (s.slotVal[i] < s.slotVal[m]) m = i;
     return m;
   };
-  const T = Math.min(upto, stream.keys.length);
-  for (let t = 0; t < T; t++) {
-    const r = order ? order[t] : t;
-    const key = stream.keys[r];
-    const c = stream.counts[r];
+  const apply = (t: number, key: number, c: number): Event => {
     s.n += c;
     const ev: Event = { t, key, c, kind: "add", evicted: -1, amount: 0, kept: true };
     const p = slotOf[key];
@@ -273,7 +274,20 @@ export function run(alg: Alg, budget: number, stream: Stream, order: Int32Array 
         } else ev.kept = false;
       }
     }
+    s.t = t + 1;
     s.last = ev;
+    return ev;
+  };
+  return { s, slotOf, apply };
+}
+
+/** Runs a summary over the first `upto` records in the given order. */
+export function run(alg: Alg, budget: number, stream: Stream, order: Int32Array | null, upto: number, seed: number): Summary {
+  const { s, apply } = begin(alg, budget, stream.nkeys, seed);
+  const T = Math.min(upto, stream.keys.length);
+  for (let t = 0; t < T; t++) {
+    const r = order ? order[t] : t;
+    apply(t, stream.keys[r], stream.counts[r]);
   }
   s.t = T;
   return s;
@@ -385,4 +399,73 @@ export function outcome(s: Summary, a: Float64Array): Outcome {
           ? (Math.E * s.n) / s.width
           : Math.sqrt(3 / s.width) * norm2;
   return { top, rows, hits, maxErr, bound };
+}
+
+/** Records between the samples of a page's history. */
+export const HISTORY_STEP = 100;
+
+/**
+ * A change in whether one page holds a counter (or a candidate place):
+ * "enter": it took a free counter, or (Misra-Gries) kept part of its record
+ *   after a decrement of `amount`;
+ * "takeover": it took over the smallest counter or candidate, `other`'s, which
+ *   held `amount`;
+ * "lose": `other` took over its counter or candidate place, which held `amount`;
+ * "drop": a Misra-Gries decrement caused by `other` emptied its counter;
+ * "discard": a Misra-Gries decrement absorbed its whole record of `amount` views.
+ */
+export interface Change {
+  t: number;
+  kind: "enter" | "takeover" | "lose" | "drop" | "discard";
+  other: number;
+  amount: number;
+}
+
+/** One page's true views, estimate and guaranteed interval through the stream, and every change in its place. */
+export interface History {
+  key: number;
+  /** Records processed at each sample: 0, HISTORY_STEP, 2 HISTORY_STEP, ..., and T. */
+  t: number[];
+  truth: number[];
+  est: number[];
+  lo: number[];
+  hi: number[];
+  changes: Change[];
+}
+
+export function history(alg: Alg, budget: number, stream: Stream, order: Int32Array | null, seed: number, key: number): History {
+  const { s, slotOf, apply } = begin(alg, budget, stream.nkeys, seed);
+  const T = stream.keys.length;
+  const a = new Float64Array(stream.nkeys);
+  let sumsq = 0;
+  const h: History = { key, t: [], truth: [], est: [], lo: [], hi: [], changes: [] };
+  const sample = (t: number) => {
+    const e = estimate(s, key, Math.sqrt(sumsq));
+    h.t.push(t);
+    h.truth.push(a[key]);
+    h.est.push(e.est);
+    h.lo.push(e.lo);
+    h.hi.push(e.hi);
+  };
+  sample(0);
+  for (let t = 0; t < T; t++) {
+    const r = order ? order[t] : t;
+    const k = stream.keys[r];
+    const c = stream.counts[r];
+    const held = slotOf[key] >= 0;
+    const before = held ? s.slotVal[slotOf[key]] : 0;
+    const ev = apply(t, k, c);
+    sumsq += (a[k] + c) ** 2 - a[k] ** 2;
+    a[k] += c;
+    const holds = slotOf[key] >= 0;
+    if (k === key && !held) {
+      if (ev.kind === "new" || (ev.kind === "sketch" && holds && ev.evicted < 0)) h.changes.push({ t, kind: "enter", other: -1, amount: 0 });
+      else if (ev.kind === "replace" || (ev.kind === "sketch" && ev.evicted >= 0)) h.changes.push({ t, kind: "takeover", other: ev.evicted, amount: ev.amount });
+      else if (ev.kind === "decrement") h.changes.push(holds ? { t, kind: "enter", other: -1, amount: ev.amount } : { t, kind: "discard", other: -1, amount: c });
+    } else if (k !== key && held && !holds) {
+      h.changes.push(ev.kind === "decrement" ? { t, kind: "drop", other: k, amount: before } : { t, kind: "lose", other: k, amount: before });
+    }
+    if ((t + 1) % HISTORY_STEP === 0 || t + 1 === T) sample(t + 1);
+  }
+  return h;
 }

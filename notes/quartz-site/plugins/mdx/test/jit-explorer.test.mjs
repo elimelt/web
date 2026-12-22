@@ -88,11 +88,28 @@ test("the prologue is the patchable nops and the frame setup", () => {
   }
 });
 
+test("the register map counts each register's uses, and r6 to r9 are unused", () => {
+  for (let program = 0; program < PROGRAMS.length; program++) {
+    const uses = view.usesOf(program);
+    // independent count: every rN in the bpftool text, N from 0 to 10, not part of a longer word
+    const text = PROGRAMS[program].groups.flatMap((g) => g.bpf.map(([, t]) => t)).join("\n");
+    for (const r of model.BPF_REGS) assert.equal(uses[r], (text.match(new RegExp(`(?<![\\w])${r}(?![\\w])`, "g")) ?? []).length, `${program} ${r}`);
+    // the note: none of the three programs uses the callee-saved r6 to r9, so no push in the prologue
+    for (const r of ["r6", "r7", "r8", "r9"]) assert.equal(uses[r], 0);
+    const pushes = PROGRAMS[program].groups.flatMap((g) => g.x86).filter((x) => /^push /.test(x[2]));
+    assert.deepEqual(pushes.map((x) => x[2]), ["push rbp"]);
+  }
+});
+
 test("render produces disabled controls and no stray text", () => {
   const html = view.render({});
+  // three program buttons and one key per BPF register, all disabled until the script runs
   assert.equal((html.match(/<button[^>]* disabled>/g) ?? []).length, PROGRAMS.length + 11);
+  assert.equal((html.match(/class="jex-key/g) ?? []).length, 11);
+  assert.match(html, /data-reg="r1" aria-pressed="true"/);
+  for (const r of model.BPF_REGS) assert.match(html, new RegExp(`<span class="jex-kb">${r}</span><span class="jex-kx">${model.X86_OF[r]}</span>`));
   assert.doesNotMatch(html, /—|NaN|undefined/);
   for (let program = 0; program < PROGRAMS.length; program++) for (const reg of [null, ...model.BPF_REGS]) {
-    assert.doesNotMatch(view.tableHtml({ program, reg }) + view.summaryHtml({ program, reg }), /NaN|undefined/);
+    assert.doesNotMatch(view.tableHtml({ program, reg }) + view.summaryHtml({ program, reg }) + view.mapHtml({ program, reg }), /NaN|undefined/);
   }
 });

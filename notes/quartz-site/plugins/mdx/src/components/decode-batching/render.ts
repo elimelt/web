@@ -1,12 +1,13 @@
-// Markup for the decode batching figure. The chart plots, for each batch
-// size, the measured iteration time against the tokens per second it yields
-// (the cost model's frontier), and the operating points of static and
-// continuous batching from the simulation at the chosen load and batch cap.
-// The build runs the default case; the client redraws with the same code.
+// The decode batching figure, static. The chart plots, for each batch size,
+// the measured iteration time against the tokens per second it yields (the
+// cost model's frontier), and the operating points of static and continuous
+// batching from the simulation under saturating load, one per batch cap, so
+// each policy traces a path as the cap grows. A table adds the light-load
+// wait. Everything is simulated at build time.
 
 import { esc, num } from "../../shared/format";
 import { COST, MEASURED, SWEEP_CONTEXT } from "./cost";
-import { experiment, stepTime, type Metrics, type Policy } from "./model";
+import { experiment, POLICIES, stepTime, type Metrics, type Policy } from "./model";
 import { PAIRS } from "./trace";
 
 export const W = 640;
@@ -15,10 +16,11 @@ export const H = 290;
 // and for the tick labels above the x-axis title.
 const M = { left: 74, right: 18, top: 14, bottom: 50 };
 
-/** Batch caps the slider steps through. */
-export const BMAXES = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64];
-/** Arrival rates (requests per second) the slider steps through. */
-export const RATES = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 2.0];
+/** Batch caps the figure simulates. */
+export const CAPS = [1, 2, 4, 8, 16, 32, 64];
+/** Arrival rates (requests per second): one that saturates both policies, and a light load. */
+export const HEAVY = 2;
+export const LIGHT = 0.1;
 
 /** Mean context a request holds over its decode, weighted by time: (E[pd] + E[d²]/2) / E[d]. */
 export const CBAR = (() => {
@@ -73,32 +75,30 @@ export function dur(s: number): string {
   return min < 9.95 ? `${min.toFixed(1)} min` : `${Math.round(min)} min`;
 }
 
-export interface State {
-  rate: number;
+export interface Point {
   bmax: number;
+  heavy: Metrics;
+  light: Metrics;
 }
 
-export type Results = Record<Policy, Metrics>;
+export type Results = Record<Policy, Point[]>;
 
-export function run(state: State): Results {
-  return {
-    static: experiment(state.rate, state.bmax, "static"),
-    continuous: experiment(state.rate, state.bmax, "continuous"),
-  };
+export function run(): Results {
+  const path = (policy: Policy) => CAPS.map((bmax) => ({ bmax, heavy: experiment(HEAVY, bmax, policy), light: experiment(LIGHT, bmax, policy) }));
+  return { static: path("static"), continuous: path("continuous") };
 }
 
-function marker(policy: Policy, m: Metrics): string {
+function marker(policy: Policy, pt: Point): string {
+  const m = pt.heavy;
   const x = xOf(m.meanTpotS * 1000);
   const y = yOf(m.tokensPerS);
-  const title = `<title>${NAMES[policy]}: ${num(m.tokensPerS, 0)} tokens/s, ${dur(m.meanTpotS)} per token</title>`;
-  // The square is larger than the dot, so when both policies sit at the same
-  // point (light load, or a cap of 1) its corners still show around the dot.
+  const title = `<title>${NAMES[policy]}, cap ${pt.bmax}: ${num(m.tokensPerS, 1)} tokens/s, ${dur(m.meanTpotS)} per token</title>`;
   return policy === "static"
-    ? `<rect class="db-pt db-static" x="${(x - 8).toFixed(1)}" y="${(y - 8).toFixed(1)}" width="16" height="16">${title}</rect>`
+    ? `<rect class="db-pt db-static" x="${(x - 5).toFixed(1)}" y="${(y - 5).toFixed(1)}" width="10" height="10">${title}</rect>`
     : `<circle class="db-pt db-cont" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5">${title}</circle>`;
 }
 
-export function chart(state: State, r: Results): string {
+export function chart(r: Results): string {
   const out: string[] = [];
   for (const v of ticks(YMAX)) {
     const y = yOf(v).toFixed(1);
@@ -129,61 +129,51 @@ export function chart(state: State, r: Results): string {
   for (const f of frontier) {
     if (!LABELLED.has(f.b)) continue;
     // Above and to the left of the point: the curve rises and flattens, so
-    // that corner is clear of it and of the policy markers, which sit below.
-    // The offset keeps the label's corner outside the cap ring (radius 10).
-    out.push(`<text class="db-blabel" x="${(xOf(f.t * 1000) - 11).toFixed(1)}" y="${(yOf(f.tps) - 12).toFixed(1)}" text-anchor="end">B=${f.b}</text>`);
+    // that corner is clear of it and of the policy paths, which sit below.
+    out.push(`<text class="db-blabel" x="${(xOf(f.t * 1000) - 8).toFixed(1)}" y="${(yOf(f.tps) - 9).toFixed(1)}" text-anchor="end">B=${f.b}</text>`);
   }
-  // The batch cap's point on the frontier.
-  const cap = frontier[state.bmax - 1];
-  out.push(`<circle class="db-cap" cx="${xOf(cap.t * 1000).toFixed(1)}" cy="${yOf(cap.tps).toFixed(1)}" r="10"/>`);
-  out.push(marker("static", r.static), marker("continuous", r.continuous));
-  const label = `Tokens per second against time per decode iteration. The measured curve rises from ${num(frontier[0].tps, 0)} tokens per second at batch size 1 to ${num(cap.tps, 0)} at the cap of ${state.bmax}. At ${num(state.rate, 2)} requests per second, static batching delivers ${num(r.static.tokensPerS, 0)} tokens per second at ${dur(r.static.meanTpotS)} per token and continuous batching ${num(r.continuous.tokensPerS, 0)} at ${dur(r.continuous.meanTpotS)}.`;
+  // Each policy's path as the cap grows from 1 to 64.
+  for (const policy of POLICIES) {
+    const pts = r[policy].map((pt) => `${xOf(pt.heavy.meanTpotS * 1000).toFixed(1)},${yOf(pt.heavy.tokensPerS).toFixed(1)}`).join(" ");
+    out.push(`<polyline class="db-path db-${policy === "static" ? "static" : "cont"}" points="${pts}"/>`);
+  }
+  for (const policy of POLICIES) for (const pt of r[policy]) out.push(marker(policy, pt));
+  // Caps under the static squares, which spread out along the bottom.
+  r.static.forEach((pt, k) => {
+    if (k === 1) return; // cap 2 sits between 1 and 4; its square is unlabelled
+    out.push(`<text class="db-caplabel" x="${xOf(pt.heavy.meanTpotS * 1000).toFixed(1)}" y="${(yOf(pt.heavy.tokensPerS) + 19).toFixed(1)}" text-anchor="middle">${pt.bmax}</text>`);
+  });
+  const last = (p: Policy) => r[p][r[p].length - 1].heavy;
+  const label = `Tokens per second against time per decode iteration at ${HEAVY} requests per second. The measured curve rises from ${num(frontier[0].tps, 0)} tokens per second at batch size 1 to ${num(frontier[frontier.length - 1].tps, 0)} at 64. As the cap grows from 1 to 64, continuous batching rises along the curve to ${num(last("continuous").tokensPerS, 1)} tokens per second at ${dur(last("continuous").meanTpotS)} per token, and static batching stays below it, reaching ${num(last("static").tokensPerS, 1)} at ${dur(last("static").meanTpotS)}.`;
   return `<svg class="db-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${out.join("")}</svg>`;
 }
 
 export function table(r: Results): string {
-  const row = (label: string, f: (m: Metrics, p: Policy) => string) =>
-    `<tr><th scope="row">${label}</th><td>${f(r.static, "static")}</td><td>${f(r.continuous, "continuous")}</td></tr>`;
+  const rows = CAPS.map((bmax, k) => {
+    const s = r.static[k];
+    const c = r.continuous[k];
+    return `<tr><th scope="row">${bmax}</th><td>${num(s.heavy.tokensPerS, 1)}</td><td>${num(c.heavy.tokensPerS, 1)}</td><td>${dur(s.light.meanWaitS)}</td><td>${dur(c.light.meanWaitS)}</td></tr>`;
+  });
+  const keys = `<th scope="col"><span class="db-key db-static" aria-hidden="true"></span>Static</th><th scope="col"><span class="db-key db-cont" aria-hidden="true"></span>Continuous</th>`;
   return [
-    `<table class="db-table"><colgroup><col class="db-c-label"><col><col></colgroup><thead><tr><th></th><th scope="col"><span class="db-key db-static" aria-hidden="true"></span>Static</th><th scope="col"><span class="db-key db-cont" aria-hidden="true"></span>Continuous</th></tr></thead><tbody>`,
-    row("Tokens per second", (m) => num(m.tokensPerS, 0)),
-    row("Mean wait for first token", (m) => dur(m.meanWaitS)),
-    row("Mean time per output token", (m) => dur(m.meanTpotS)),
-    row("Requests per iteration", (m, p) =>
-      p === "static" ? `${num(m.usefulBatch, 1)} of ${num(m.computedBatch, 1)}` : num(m.usefulBatch, 1)),
-    `</tbody></table>`,
+    `<table class="db-table"><thead>`,
+    `<tr><th></th><th scope="colgroup" colspan="2">Tokens per second at ${num(HEAVY, 0)} req/s</th><th scope="colgroup" colspan="2">Mean wait at ${num(LIGHT, 1)} req/s</th></tr>`,
+    `<tr><th scope="col">Cap</th>${keys}${keys}</tr>`,
+    `</thead><tbody>${rows.join("")}</tbody></table>`,
   ].join("");
 }
 
-export const rateLabel = (v: number) => `${num(v, 2)} req/s`;
-export const bmaxLabel = (b: number) => (b === 1 ? "1 request" : `${b} requests`);
-
 export interface Props {
-  rate?: number;
-  bmax?: number;
   caption?: string;
 }
 
-export function stateFrom(props: Props): State {
-  const rate = RATES.includes(Number(props.rate)) ? Number(props.rate) : 0.2;
-  const bmax = BMAXES.includes(Number(props.bmax)) ? Number(props.bmax) : 16;
-  return { rate, bmax };
-}
-
-export function render(props: Props): string {
-  const state = stateFrom(props);
-  const r = run(state);
-  const ri = RATES.indexOf(state.rate);
-  const bi = BMAXES.indexOf(state.bmax);
+export function render(props: Props = {}): string {
+  const r = run();
   return [
-    `<figure class="db" data-state="${esc(JSON.stringify(state))}">`,
-    `<form class="db-controls">`,
-    `<label class="db-slider"><span>Arrival rate <output name="rate-out">${rateLabel(state.rate)}</output></span><input type="range" name="rate" min="0" max="${RATES.length - 1}" step="1" value="${ri}" aria-valuetext="${esc(rateLabel(state.rate))}" disabled></label>`,
-    `<label class="db-slider"><span>Batch cap <output name="bmax-out">${bmaxLabel(state.bmax)}</output></span><input type="range" name="bmax" min="0" max="${BMAXES.length - 1}" step="1" value="${bi}" aria-valuetext="${esc(bmaxLabel(state.bmax))}" disabled></label>`,
-    `</form>`,
-    `<div class="db-legend" aria-hidden="true"><span><i class="db-key db-line"></i>cost at batch size B</span><span><i class="db-key db-ring"></i>batch cap</span><span><i class="db-key db-static"></i>static</span><span><i class="db-key db-cont"></i>continuous</span></div>`,
-    `<div class="db-plot" data-part="chart">${chart(state, r)}</div>`,
-    `<div data-part="table">${table(r)}</div>`,
+    `<figure class="db">`,
+    `<div class="db-legend" aria-hidden="true"><span><i class="db-key db-line"></i>cost at batch size B</span><span><i class="db-key db-static"></i>static, one square per cap</span><span><i class="db-key db-cont"></i>continuous, one dot per cap</span></div>`,
+    chart(r),
+    table(r),
     props.caption ? `<figcaption>${esc(String(props.caption))}</figcaption>` : "",
     `</figure>`,
   ].join("");

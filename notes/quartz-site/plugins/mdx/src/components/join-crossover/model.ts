@@ -64,39 +64,12 @@ export interface View {
   scale: string;
   layout: Layout;
   rpc: Rpc;
-  /** "time" draws measured milliseconds, "cost" the planner's estimated cost. */
-  y: "time" | "cost";
 }
 
-export interface Preset extends View {
-  /** Which control groups the reader gets. */
-  controls: ("scale" | "layout" | "rpc")[];
-  caption: string;
-}
-
-export const PRESETS: Record<string, Preset> = {
-  measured: {
-    scale: "1000000",
-    layout: "rand",
-    rpc: "4",
-    y: "time",
-    controls: ["scale", "layout"],
-    caption:
-      "Measured: execution time of one join, customers ⋈ orders on cust_id, against the number of customers the filter keeps (k). Each method was forced by turning the other two off; points are medians of 5 warm-cache runs (3 above 2 s), whiskers span the fastest and slowest run. The strips under the chart mark the fastest method at each k and the method PostgreSQL picks with default settings. Log-log.",
-  },
-  cost: {
-    scale: "1000000",
-    layout: "rand",
-    rpc: "4",
-    y: "cost",
-    controls: ["scale", "layout", "rpc"],
-    caption:
-      "The planner's estimated total cost of the same three plans for the same queries (EXPLAIN without ANALYZE), in PostgreSQL's cost units. The planner picks the lowest line. Lowering random_page_cost from its default of 4 to 1.1 makes index probes cheaper in the model and moves the switch to hash join to larger k. The 'fastest' strip is measured, as in the chart above. Log-log.",
-  },
-};
-
-export const DEFAULT_PRESET = "measured";
-export const presetKey = (v: unknown): string => (typeof v === "string" && v in PRESETS ? v : DEFAULT_PRESET);
+/** The two copies of the figure: measured times per table, and the planner's picks. */
+export type Preset = "measured" | "planner";
+export const PRESETS: Preset[] = ["measured", "planner"];
+export const presetKey = (v: unknown): Preset => (v === "planner" || v === "cost" ? "planner" : "measured");
 
 export const measured = (scale: string, layout: Layout) => DATA.measured[scale][layout];
 export const estimated = (rpc: Rpc, scale: string, layout: Layout) => DATA.estimated[rpc][scale][layout];
@@ -180,6 +153,19 @@ export function switchPoints(v: View): { measured?: number; planner?: number } {
     measured: crossover(pts, timeOf(v.scale, v.layout), "nestloop", "hash"),
     planner: crossover(pts, costOf(v.rpc, v.scale, v.layout), "nestloop", "hash"),
   };
+}
+
+/** Points at which the planner's pick under this random_page_cost is the measured-fastest method, and all points. */
+export function matches(rpc: Rpc): { hit: number; of: number } {
+  let hit = 0;
+  let of = 0;
+  for (const scale of SCALES)
+    for (const layout of LAYOUTS)
+      for (const k of ks(scale, layout)) {
+        of++;
+        if (pick(rpc, scale, layout, k).method === fastest(scale, layout, k).method) hit++;
+      }
+  return { hit, of };
 }
 
 /** Orders per customer in every table. */

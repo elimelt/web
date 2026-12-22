@@ -1,19 +1,23 @@
-// Markup for the quorum timeline: a space-time diagram of one request, the
-// numbers it implies, and the etcd measurement for the same setting.
+// Markup for the quorum timeline: space-time diagrams of one request, the
+// numbers they imply, and the etcd measurement for the same setting. The
+// "five" copy is interactive: each follower's lane label is a switch that
+// stops or restarts that follower, and the acknowledgements are numbered in
+// the order they reach the leader. The "reads" and "via" copies are static
+// panels sharing one time axis.
 
 import { esc } from "../../shared/format";
 import {
+  FIVE,
   members,
   measured,
   OP_LABEL,
-  OPS,
-  PRESETS,
   presetKey,
+  READS,
   rtt,
   simulate,
+  VIA,
   type Msg,
   type Outcome,
-  type Preset,
   type Setting,
 } from "./model";
 
@@ -30,7 +34,7 @@ const TOP = 14;
 const LANE = 38;
 const BOTTOM = 36;
 
-const height = (n: number): number => TOP + LANE * (n - 1) + 18 + BOTTOM;
+const height = (n: number): number => TOP + 8 + LANE * (n - 1) + 18 + BOTTOM;
 const laneY = (m: number): number => TOP + 8 + LANE * m;
 
 /** A round axis end and its tick step, in ms. */
@@ -63,7 +67,7 @@ function arrow(x0: number, y0: number, x1: number, y1: number): string {
 
 export const fmtMs = (v: number): string => (v >= 10 ? `${v.toFixed(1)} ms` : `${v.toFixed(2)} ms`);
 
-function lastTime(o: Outcome): number {
+export function lastTime(o: Outcome): number {
   let t = o.done ?? 0;
   for (const m of o.msgs) t = Math.max(t, m.t1);
   for (const d of o.disks) t = Math.max(t, d.t1);
@@ -73,13 +77,35 @@ function lastTime(o: Outcome): number {
 const memberLabel = (s: Setting, m: number): string =>
   m === 0 ? "m0 leader" : s.down[m - 1] ? `m${m} down` : `m${m}, ${rtt(s, m)} ms`;
 
-export function chart(s: Setting, W_: number = W): string {
+/** The acknowledgements (or heartbeat replies) in the order they reach the leader, and whether each completes the quorum. */
+export function arrivalOrder(o: Outcome): { from: number; t: number; inQuorum: boolean }[] {
+  return o.msgs
+    .filter((m) => m.kind === "ack" || m.kind === "hbAck")
+    .sort((a, b) => a.t1 - b.t1)
+    .map((m) => ({ from: m.from, t: m.t1, inQuorum: o.decided !== null && o.quorum.includes(m.from) }));
+}
+
+export interface ChartOptions {
+  /** Draw the time axis to this many ms (to share one axis between panels). */
+  end?: number;
+  /** Draw each follower's lane label as a switch that stops or restarts it. */
+  toggles?: boolean;
+  /** The switches are live (the script is running); otherwise aria-disabled. */
+  live?: boolean;
+  /** Number the acknowledgements in the order they reach the leader. */
+  order?: boolean;
+}
+
+/** Width of the lane-label column in viewBox units. */
+export const labelWidth = (W: number): number => (W < 500 ? 82 : 96);
+
+export function chart(s: Setting, W_: number = W, opts: ChartOptions = {}): string {
   const W = W_;
-  const LABEL_W = W < 500 ? 82 : 96;
+  const LABEL_W = labelWidth(W);
   const o = simulate(s);
   const n = members(s);
   const H = height(n);
-  const { end, step } = axis(lastTime(o));
+  const { end, step } = axis(opts.end ?? lastTime(o));
   const x = (t: number): number => LABEL_W + (t / end) * (W - LABEL_W - RIGHT);
   const f1 = (v: number): string => v.toFixed(1);
   const out: string[] = [
@@ -96,7 +122,17 @@ export function chart(s: Setting, W_: number = W): string {
     const y = laneY(m);
     const down = m > 0 && s.down[m - 1];
     out.push(`<line class="qt-lane${down ? " qt-down" : ""}${m === s.via ? " qt-via" : ""}" x1="${LABEL_W}" x2="${W - RIGHT}" y1="${y}" y2="${y}"/>`);
-    out.push(`<text class="qt-label${down ? " qt-down" : ""}" x="${LABEL_W - 8}" y="${y + 4}" text-anchor="end">${esc(memberLabel(s, m))}</text>`);
+    if (opts.toggles && m > 0) {
+      const what = `m${m}, ${rtt(s, m)} ms from the leader`;
+      const attrs = opts.live ? `tabindex="0"` : `aria-disabled="true"`;
+      out.push(
+        `<g class="qt-toggle${down ? " qt-down" : ""}" data-member="${m}" role="switch" aria-checked="${!down}" aria-label="${esc(`${what}: ${down ? "stopped" : "running"}`)}" ${attrs}>` +
+          `<rect x="3" y="${y - 11}" width="${LABEL_W - 10}" height="22" rx="11"/>` +
+          `<text class="qt-label${down ? " qt-down" : ""}" x="${3 + (LABEL_W - 10) / 2}" y="${y + 4}" text-anchor="middle">${esc(memberLabel(s, m))}</text></g>`,
+      );
+    } else {
+      out.push(`<text class="qt-label${down ? " qt-down" : ""}" x="${LABEL_W - 8}" y="${y + 4}" text-anchor="end">${esc(memberLabel(s, m))}</text>`);
+    }
   }
   for (const d of o.disks) {
     const w = Math.max(x(d.t1) - x(d.t0), 2);
@@ -115,6 +151,11 @@ export function chart(s: Setting, W_: number = W): string {
   }
   if (o.done !== null) {
     out.push(`<circle class="qt-done" cx="${f1(x(o.done))}" cy="${laneY(s.via)}" r="5"/>`);
+  }
+  if (opts.order) {
+    arrivalOrder(o).forEach(({ t, inQuorum }, i) => {
+      out.push(`<text class="qt-order${inQuorum ? " qt-order-in" : ""}" x="${f1(x(t))}" y="${laneY(0) - 9}" text-anchor="middle">${i + 1}</text>`);
+    });
   }
   out.push(`</svg>`);
   return out.join("");
@@ -175,46 +216,75 @@ export function readout(s: Setting): string {
   return parts.join("");
 }
 
-const pressed = (on: boolean): string => `aria-pressed="${on}"`;
-
-export function controls(p: Preset, s: Setting): string {
-  if (p.controls === "fail") {
-    const buttons = s.rtts
-      .map((r, i) => `<button type="button" name="down" value="${i + 1}" ${pressed(s.down[i])} disabled>m${i + 1}, ${r} ms</button>`)
-      .join("");
-    return `<div class="qt-row"><span class="qt-row-label">Stop a follower</span><span class="qt-buttons">${buttons}</span></div>`;
-  }
-  if (p.controls === "via") {
-    const buttons = Array.from({ length: members(s) }, (_, m) =>
-      `<button type="button" name="via" value="${m}" ${pressed(s.via === m)} disabled>m${m}${m === 0 ? " (leader)" : `, ${rtt(s, m)} ms`}</button>`,
-    ).join("");
-    return `<div class="qt-row"><span class="qt-row-label">Client sends to</span><span class="qt-buttons">${buttons}</span></div>`;
-  }
-  const choices = p.rttChoices!;
-  const idx = Math.max(0, choices.indexOf(s.rtts[0]));
-  const ops = OPS.map((op) => `<button type="button" name="op" value="${op}" ${pressed(s.op === op)} disabled>${esc(OP_LABEL[op])}</button>`).join("");
-  return (
-    `<div class="qt-row"><span class="qt-row-label">Request</span><span class="qt-buttons">${ops}</span></div>` +
-    `<label class="qt-slider"><span>Round trip from the leader to each follower <output name="rtt-out">${choices[idx]} ms</output></span>` +
-    `<input type="range" name="rtt" min="0" max="${choices.length - 1}" step="1" value="${idx}" disabled></label>`
-  );
-}
-
 export const CAPTION =
   "Timing model, not a trace: messages travel half the round trip each way, every fsync takes the mean leader WAL fsync measured in the runs with no added delay, and a fixed per-request overhead fitted to those same runs is added at the end. The model is tested against every etcd measurement in the note.";
 
-export function body(p: Preset, s: Setting): string {
+/** The interactive copy's body: the diagram with switches on the follower lanes, legend and readout. */
+export function fiveBody(s: Setting, live = false, width: number = W): string {
   return (
-    `<form class="qt-controls">${controls(p, s)}</form>` +
-    `<div class="qt-plot" data-part="plot">${chart(s)}</div>` +
-    `<ul class="qt-legend" data-part="legend">${legend(s)}</ul>` +
+    `<div class="qt-plot" data-part="plot">${chart(s, width, { toggles: true, live, order: true })}</div>` +
+    `<ul class="qt-legend" data-part="legend">${legend(s)}<li><span class="qt-key qt-key-order">2</span>order of arrival at the leader</li></ul>` +
     `<div class="qt-readout" data-part="readout" aria-live="polite">${readout(s)}</div>`
   );
 }
 
+/** One line under a static panel: the model's answer time beside the etcd median. */
+export function panelLine(s: Setting): string {
+  const o = simulate(s);
+  const m = measured(s);
+  return `Model: answer at <b>${o.done === null ? "never" : fmtMs(o.done)}</b>${
+    m ? `. etcd 3.6: median <b>${fmtMs(m.p50)}</b>, 99th percentile ${fmtMs(m.p99)}.` : "; not measured."
+  }`;
+}
+
+export const PANEL_TITLE = {
+  reads: (s: Setting) => `${OP_LABEL[s.op][0].toUpperCase()}${OP_LABEL[s.op].slice(1)}`,
+  via: (s: Setting) => (s.via === 0 ? "Client sends the write to the leader" : `Client sends the write to m${s.via}, ${rtt(s, s.via)} ms from the leader`),
+};
+
+const LEGEND_ITEMS: Record<"reads" | "via", [string, string][]> = {
+  reads: [
+    ["qt-key-append", "entry or heartbeat sent"],
+    ["qt-key-ack", "reply in the quorum"],
+    ["qt-key-disk", "WAL fsync"],
+    ["qt-key-decided", "commit, or leadership confirmed"],
+    ["qt-key-done", "answer to the client"],
+  ],
+  via: [
+    ["qt-key-append", "entry sent"],
+    ["qt-key-ack", "acknowledgement in the quorum"],
+    ["qt-key-late", "later acknowledgement"],
+    ["qt-key-disk", "WAL fsync"],
+    ["qt-key-fwd", "forwarded request, outcome to the follower"],
+    ["qt-key-decided", "commit"],
+    ["qt-key-done", "answer to the client"],
+  ],
+};
+
+/** Static panels on one time axis: each drawn at the wide and the narrow width, the stylesheet showing one. */
+export function panels(key: "reads" | "via"): string {
+  const settings = key === "reads" ? READS : VIA;
+  const end = Math.max(...settings.map((s) => lastTime(simulate(s))));
+  const body = settings
+    .map((s) => {
+      return (
+        `<div class="qt-panel"><p class="qt-ptitle">${esc(PANEL_TITLE[key](s))}</p>` +
+        `<div class="qt-wide">${chart(s, W, { end })}</div><div class="qt-narrow">${chart(s, W_NARROW, { end })}</div>` +
+        `<p class="qt-pline">${panelLine(s)}</p></div>`
+      );
+    })
+    .join("");
+  const legendHtml = LEGEND_ITEMS[key].map(([c, t]) => `<li><span class="qt-key ${c}"></span>${esc(t)}</li>`).join("");
+  const lead =
+    key === "reads"
+      ? "Three members, both followers 10 ms from the leader."
+      : "Three members, followers 5 and 20 ms from the leader; the same write sent to each member.";
+  return `<p class="qt-lead">${esc(lead)}</p>${body}<ul class="qt-legend">${legendHtml}</ul>`;
+}
+
 export function render(props: Props): string {
   const key = presetKey(props.preset);
-  const p = PRESETS[key];
-  const s = p.setting;
-  return `<figure class="qt" data-preset="${key}">${body(p, s)}<figcaption>${esc(CAPTION)}</figcaption></figure>`;
+  const inner = key === "five" ? fiveBody(FIVE) : panels(key);
+  const lead = key === "five" ? "Press a follower's label to stop or restart that follower. " : "";
+  return `<figure class="qt" data-preset="${key}">${inner}<figcaption>${esc(lead + CAPTION)}</figcaption></figure>`;
 }

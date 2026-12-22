@@ -220,6 +220,9 @@ export function build(kind: Kind, S: number, n: number, seed: number): Run {
 
 export const LOADS: number[] = Array.from({ length: 41 }, (_, i) => Math.round((0.6 + 0.01 * i) * 100) / 100);
 export const TRIALS = 24;
+/** The table sizes and seed the figure draws (data.ts holds its sweeps). */
+export const FIGURE_SIZES = [256, 4096, 65536];
+export const FIGURE_SEED = 1;
 export const keysAt = (S: number, load: number): number => Math.round(load * S);
 export const trialSeed = (seed: number, li: number, t: number): number => (Math.imul(seed, 1000003) + li * 7919 + t * 104729) >>> 0;
 

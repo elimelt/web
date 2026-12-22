@@ -1,12 +1,15 @@
 // Markup for the real-time schedule figure. One block per policy (rate
 // monotonic, then EDF), one row per task, with releases, deadlines and missed
-// deadlines marked, and under them the schedulability tests for the current
-// task set. A slider per task sets its execution time C. When the task set is
-// the preset and the note supplies a kernel measurement, the finish times
-// measured on Linux are drawn over the simulated rows.
+// deadlines marked, and the schedulability tests for the task set. For a
+// two-task set the figure also draws a map of every execution-time pair
+// (C1, C2) the periods allow, each cell coloured by the strongest test that
+// passes; picking a cell reruns both schedules for that pair. A set of three
+// tasks is drawn as a static figure. When the task set is the preset and the
+// note supplies a kernel measurement, the finish times measured on Linux are
+// drawn over the simulated rows.
 
 import { esc, num } from "../../shared/format";
-import { hyperbolicProduct, hyperperiod, llBound, parseTasks, rta, simulate, utilization, type Policy, type Run, type Task } from "./model";
+import { hyperbolicProduct, hyperperiod, llBound, parseTasks, rta, simulate, utilization, verdict, type Policy, type Run, type Task, type Verdict } from "./model";
 
 export interface Props {
   /** The task set as "C:T, C:T", at most three tasks with periods of at most 16. */
@@ -47,7 +50,7 @@ export function stateFrom(props: Props): State {
   return { tasks, preset: tasks.map((x) => ({ ...x })), horizon: h < 20 ? 2 * h : h, measured, unit: props.unit ?? "" };
 }
 
-const isPreset = (s: State) => s.tasks.every((x, i) => x.c === s.preset[i].c && x.t === s.preset[i].t);
+export const isPreset = (s: State) => s.tasks.every((x, i) => x.c === s.preset[i].c && x.t === s.preset[i].t);
 
 function headline(s: State, policy: Policy, run: Run): string {
   const [name, rule] = NAMES[policy];
@@ -132,23 +135,55 @@ ${line("Response time", `${rtaText}.`, rmOk ? "RM: schedulable (exact)." : "RM: 
 </ul>`;
 }
 
-function sliders(s: State, interactive: boolean): string {
-  return s.tasks
-    .map(
-      (x, i) =>
-        `<label class="rts-slider"><span>C${SUB[i]} (T${SUB[i]} = ${x.t}) <output name="c${i}">${x.c}</output></span><input type="range" name="c${i}" min="1" max="${x.t}" step="1" value="${x.c}"${interactive ? "" : " disabled"}></label>`,
-    )
-    .join("");
+export const VERDICTS: Record<Verdict, string> = {
+  ll: "Liu-Layland bound passes",
+  hyp: "hyperbolic bound passes, Liu-Layland fails",
+  rta: "only response-time analysis shows RM schedulable",
+  edf: "RM misses; EDF schedulable (U ≤ 1)",
+  none: "U > 1: no policy can",
+};
+
+/** True when the figure draws the map: exactly two tasks. */
+export const hasMap = (s: State): boolean => s.tasks.length === 2;
+
+/** The (C1, C2) map: one radio per pair, C1 across and C2 up. */
+export function mapHtml(s: State, interactive: boolean): string {
+  const [a, b] = s.tasks;
+  const [ta, tb] = [a.t, b.t];
+  const cells: string[] = [];
+  for (let c2 = tb; c2 >= 1; c2--) {
+    cells.push(`<span class="rts-map-y">${c2}</span>`);
+    for (let c1 = 1; c1 <= ta; c1++) {
+      const ts = [{ c: c1, t: ta }, { c: c2, t: tb }];
+      const v = verdict(ts);
+      const u = utilization(ts);
+      const on = c1 === a.c && c2 === b.c;
+      const preset = c1 === s.preset[0].c && c2 === s.preset[1].c;
+      const label = `C${SUB[0]} = ${c1}, C${SUB[1]} = ${c2}: U = ${pct3(u)}, ${VERDICTS[v]}`;
+      cells.push(
+        `<button type="button" class="rts-cell rts-v-${v}${preset ? " rts-preset" : ""}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-c1="${c1}" data-c2="${c2}" aria-label="${esc(label)}" title="${esc(label)}"${interactive ? "" : " disabled"}>${num(u, 2)}</button>`,
+      );
+    }
+  }
+  cells.push(`<span></span>`);
+  for (let c1 = 1; c1 <= ta; c1++) cells.push(`<span class="rts-map-x">${c1}</span>`);
+  const keys = (Object.keys(VERDICTS) as Verdict[]).map((v) => `<li><span class="rts-swatch rts-v-${v}"></span>${esc(VERDICTS[v])}</li>`).join("");
+  return `<div class="rts-map">
+<p class="rts-map-head">Execution times C${SUB[0]} (across, T${SUB[0]} = ${ta}) and C${SUB[1]} (up, T${SUB[1]} = ${tb}); each cell gives U.</p>
+<div class="rts-grid" role="radiogroup" aria-label="Execution times of the two tasks" style="--cols:${ta}">${cells.join("")}</div>
+<ul class="rts-map-keys">${keys}</ul>
+</div>`;
 }
 
 export function render(props: Props): string {
   const s = stateFrom(props);
   const hasMeasured = Object.keys(s.measured).length > 0;
-  return `<figure class="rts" data-state="${esc(JSON.stringify(s))}">
-<div class="rts-controls">${sliders(s, false)}</div>
-<div class="rts-legend" aria-hidden="true"><span class="rts-key rts-c0"></span>running <span class="rts-key rts-key-rel"></span>release <span class="rts-key rts-key-dl"></span>deadline <span class="rts-key rts-key-miss"></span>missed deadline${hasMeasured ? ` <span class="rts-key rts-key-meas"></span>finish measured on Linux${s.unit ? ` (1 tick = ${esc(s.unit)})` : ""}, shown for the preset task set` : ""}. Simulated in discrete time; late jobs run to completion.</div>
+  const map = hasMap(s);
+  return `<figure class="rts${map ? " rts-has-map" : ""}"${map ? "" : " data-mdx-static"} data-state="${esc(JSON.stringify(s))}">
+${map ? `<div class="rts-top">${mapHtml(s, false)}<div data-part="tests">${testsHtml(s)}</div></div>` : ""}
+<div class="rts-legend" aria-hidden="true"><span class="rts-key rts-c0"></span>running <span class="rts-key rts-key-rel"></span>release <span class="rts-key rts-key-dl"></span>deadline <span class="rts-key rts-key-miss"></span>missed deadline${hasMeasured ? ` <span class="rts-key rts-key-meas"></span>finish measured on Linux${s.unit ? ` (1 tick = ${esc(s.unit)})` : ""}${map ? ", shown for the cell marked with a triangle" : ""}` : ""}. Simulated in discrete time; late jobs run to completion.</div>
 <div class="rts-chart" data-part="chart">${chartHtml(s)}</div>
-<div data-part="tests">${testsHtml(s)}</div>
+${map ? "" : `<div data-part="tests">${testsHtml(s)}</div>`}
 ${props.caption ? `<figcaption>${esc(props.caption)}</figcaption>` : ""}
 </figure>`;
 }

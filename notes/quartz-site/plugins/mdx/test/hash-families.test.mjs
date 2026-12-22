@@ -9,11 +9,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ref = JSON.parse(readFileSync(path.join(here, "../../../../content/algorithms/probabilistic/hashing-experiments/figure-check.json"), "utf8"));
 const m = await load("components/hash-families/model.ts");
 const r = await load("components/hash-families/render.ts");
+const d = await load("components/hash-families/data.ts");
 
 test("63 sketches match the NumPy reference: histogram exactly, estimate to 1e-9", () => {
   assert.equal(ref.cases.length, 63);
@@ -83,12 +85,34 @@ test("scrambled IDs: every family is within twice the random-hash error", () => 
   for (const row of res.rows) assert.ok(row.rms < 2 * 1.04 / 32, `${row.family} rms ${row.rms}`);
 });
 
-test("render: controls start disabled and the readout names the family", () => {
+test("data.ts holds simulate() at the figure's n and seed for each key set", () => {
+  const { RUNS } = d;
+  assert.deepEqual(RUNS.map((x) => x.ks), m.KEYSETS.map((k) => k.id));
+  for (const run of RUNS) assert.deepEqual(run, m.simulate(run.ks, m.FIGURE_N, m.FIGURE_SEED), run.ks);
+});
+
+test("render: a static figure with one strip of seven families and one histogram per key set", () => {
   const html = r.render({});
-  assert.match(html, /<select name="ks" disabled>/);
-  assert.match(html, /name="logn"[^>]*disabled/);
-  assert.match(html, /With multiply-shift, the median estimate/);
-  assert.equal((html.match(/class="hfam-label"/g) || []).length, 7);
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
+  assert.equal((html.match(/<svg class="hfam-chart"/g) || []).length, 3);
+  assert.equal((html.match(/<svg class="hfam-chart hfam-hist"/g) || []).length, 3);
+  assert.equal((html.match(/class="hfam-label"/g) || []).length, 21);
+  assert.equal((html.match(/class="hfam-dot/g) || []).length, 3 * 7 * m.TRIALS);
+  for (const t of Object.values(r.TITLES)) assert.ok(html.includes(t), t);
+});
+
+test("render: the multiples of 1024 strip flags low-bit multiply-shift and the scrambled strip flags nothing", () => {
+  const strip = (ks) => r.strip(d.RUNS.find((x) => x.ks === ks), false);
+  const rowsBad = (svg) => (svg.match(/hfam-rms hfam-bad/g) || []).length;
+  assert.equal(rowsBad(strip("scrambled")), 0);
+  assert.equal(rowsBad(strip("stride")), 4);
+  assert.match(strip("stride"), /Within twice the random-hash error: \(ax \+ b\)|Within twice the random-hash error: cubic/);
+});
+
+test("caption: the floor count for multiply-shift on dense keys is the one the note cites", () => {
+  const dense = d.RUNS.find((x) => x.ks === "dense");
+  assert.match(r.floorSentence(dense), /25 of the 32 multiply-shift functions leave every register at 5 or above/);
+  assert.match(r.floorSentence(dense), /6 × 10<sup>−9<\/sup>/);
 });
 
 test("floor test: random-hash probability matches a direct product, and dense multiply-shift exceeds it", async () => {
@@ -105,4 +129,16 @@ test("floor test: random-hash probability matches a direct product, and dense mu
   assert.ok(floored("ms") >= 8, `ms floored ${floored("ms")}`);
   assert.equal(floored("tab"), 0);
   assert.equal(floored("fmix"), 0);
+});
+
+test("panel labels stay inside each SVG and apart at the desktop and phone sizes of style.scss", () => {
+  const SIZES = { desktop: { "hfam-tick": 11, "hfam-axis": 12, "hfam-label": 12, "hfam-rms": 12, "hfam-title": 13 }, phone: { "hfam-tick": 18, "hfam-axis": 18, "hfam-label": 18, "hfam-rms": 18, "hfam-title": 18 } };
+  for (const svg of r.render({}).match(/<svg[\s\S]*?<\/svg>/g)) {
+    for (const [size, sizes] of Object.entries(SIZES)) {
+    const own = /hfam-hist/.test(svg) ? { desktop: { "hfam-tick": 15, "hfam-axis": 15, "hfam-title": 16 }, phone: { "hfam-tick": 13, "hfam-axis": 13, "hfam-title": 14 } }[size] : {};
+      const boxes = texts(svg, { ...sizes, ...own });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], size);
+      assert.deepEqual(overlaps(boxes), [], size);
+    }
+  }
 });

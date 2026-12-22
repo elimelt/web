@@ -1,8 +1,11 @@
 // Markup for the topological-order figure. Two presets share the model:
 //
-//   preset="kahn"      steps Kahn's algorithm on the dependency DAG of httpx,
-//                      with each package's count of unprocessed dependencies,
-//                      the ready set and the output so far;
+//   preset="kahn"      Kahn's algorithm on the dependency DAG of httpx, with
+//                      the reader choosing which ready package to output
+//                      next; each package's count of unprocessed
+//                      dependencies, the ready set, the number of
+//                      topological orders that remain, and the orders a
+//                      queue, a stack and a name heap would give;
 //   preset="schedule"  list-schedules the measured zstd build on p workers
 //                      and compares the makespan with max(W/p, L) and with
 //                      Graham's bound.
@@ -12,7 +15,7 @@
 
 import { esc, num } from "../../shared/format";
 import { BUILD, META, PACKAGES } from "./data";
-import { bounds, kahn, levels, schedule, stats, type Dag, type Discipline, type Job, type KahnRun, type Priority } from "./model";
+import { bounds, countOrders, kahn, levels, replay, schedule, stats, type Dag, type Discipline, type Job, type Priority } from "./model";
 
 export interface Props {
   preset?: unknown;
@@ -77,18 +80,28 @@ export function edgeEnds(a: [number, number], b: [number, number]): { x1: number
   return { x1: a[0] + dx * s + ux * pad, y1: a[1] + dy * s + uy * pad, x2: b[0] - dx * s - ux * (pad + 1), y2: b[1] - dy * s - uy * (pad + 1) };
 }
 
-export interface KahnView {
-  run: KahnRun;
-  step: number;
+function list(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-export function kahnView(discipline: Discipline = "fifo", step = 0): KahnView {
-  return { run: kahn(PACKAGES, discipline), step };
-}
+const NAMES = PACKAGES.names;
+const DISCS: [Discipline, string][] = [
+  ["fifo", "Queue"],
+  ["lifo", "Stack"],
+  ["name", "By name"],
+];
+/** The order each ready-set structure produces on the httpx graph. */
+export const RULE_ORDERS: Record<Discipline, number[]> = {
+  fifo: kahn(PACKAGES, "fifo").states.at(-1)!.order,
+  lifo: kahn(PACKAGES, "lifo").states.at(-1)!.order,
+  name: kahn(PACKAGES, "name").states.at(-1)!.order,
+};
+export const TOTAL_ORDERS = countOrders(PACKAGES);
 
-export function graphSvg(view: KahnView): string {
-  const dag = view.run.dag;
-  const s = view.run.states[view.step];
+/** The graph after the reader has output `order`. Pickable pills carry data-v; the client handles their clicks. */
+export function graphSvg(order: number[], dag: Dag = PACKAGES): string {
+  const s = replay(dag, order);
   const xy = layout(dag);
   const done = new Set(s.order);
   const ready = new Set(s.ready);
@@ -112,62 +125,83 @@ export function graphSvg(view: KahnView): string {
       .map((l, i) => `<text class="topo-name" x="${x}" y="${f1(y + (i - (lines.length - 1) / 2) * 20)}" text-anchor="middle">${esc(l)}</text>`)
       .join("");
     const pos = done.has(v) ? s.order.indexOf(v) + 1 : 0;
+    const bx = x + PILL_W / 2 - 6;
+    const by = y - PILL_H / 2 + 4;
     const badge = done.has(v)
-      ? `<circle class="topo-badge topo-badge-done" cx="${x + PILL_W / 2 - 6}" cy="${y - PILL_H / 2 + 4}" r="${BADGE_R}"/><text class="topo-count" x="${x + PILL_W / 2 - 6}" y="${y - PILL_H / 2 + 4}" text-anchor="middle">${pos}</text>`
-      : `<circle class="topo-badge" cx="${x + PILL_W / 2 - 6}" cy="${y - PILL_H / 2 + 4}" r="${BADGE_R}"/><text class="topo-count" x="${x + PILL_W / 2 - 6}" y="${y - PILL_H / 2 + 4}" text-anchor="middle">${s.indeg[v]}</text>`;
+      ? `<circle class="topo-badge topo-badge-done" cx="${bx}" cy="${by}" r="${BADGE_R}"/><text class="topo-count" x="${bx}" y="${by}" text-anchor="middle">${pos}</text>`
+      : `<circle class="topo-badge" cx="${bx}" cy="${by}" r="${BADGE_R}"/><text class="topo-count" x="${bx}" y="${by}" text-anchor="middle">${s.indeg[v]}</text>`;
     const label = done.has(v) ? `output ${pos}` : `${s.indeg[v]} unprocessed ${s.indeg[v] === 1 ? "dependency" : "dependencies"}`;
     const version = "versions" in dag ? ` ${(dag as Dag & { versions: string[] }).versions[v]}` : "";
-    return `<g class="${cls}"><title>${esc(`${name}${version}: ${label}`)}</title><rect x="${x - PILL_W / 2}" y="${y - PILL_H / 2}" width="${PILL_W}" height="${PILL_H}" rx="9"/>${text}${badge}</g>`;
+    const data = done.has(v) ? "" : ` data-v="${v}"`;
+    return `<g class="${cls}"${data}><title>${esc(`${name}${version}: ${label}`)}</title><rect x="${x - PILL_W / 2}" y="${y - PILL_H / 2}" width="${PILL_W}" height="${PILL_H}" rx="9"/>${text}${badge}</g>`;
   });
-  const aria = `Dependency graph of ${dag.names.length} packages after ${view.step} of ${view.run.states.length - 1} steps of Kahn's algorithm.`;
+  const aria = `Dependency graph of ${dag.names.length} packages with ${s.order.length} output and ${s.ready.length} in the ready set${s.ready.length ? `: ${list(s.ready.map((v) => dag.names[v]))}` : ""}.`;
   return `<svg class="topo-graph" viewBox="0 0 ${G_W} ${G_H}" role="img" aria-label="${esc(aria)}">${edges.join("")}${nodes.join("")}</svg>`;
 }
 
 const chip = (name: string, cls = "") => `<span class="topo-chip${cls ? ` ${cls}` : ""}">${esc(name)}</span>`;
 
-export function readyHtml(view: KahnView): string {
-  const s = view.run.states[view.step];
-  const names = view.run.dag.names;
-  const head = { fifo: "front at left", lifo: "top at left", name: "smallest name at left" }[view.run.discipline];
-  const chips = s.ready.length ? s.ready.map((v, i) => chip(names[v], i === 0 ? "topo-next" : "")).join("") : `<span class="topo-dim">empty</span>`;
-  return `<span class="topo-k">Ready set <span class="topo-dim">(${head})</span></span><span class="topo-chips">${chips}</span>`;
+/** The ready set as buttons, one per package that can be output next. */
+export function readyHtml(order: number[], live = false): string {
+  const s = replay(PACKAGES, order);
+  const dis = live ? "" : " disabled";
+  const chips = s.ready.length
+    ? s.ready.map((v) => `<button type="button" class="topo-pickbtn" name="pick" value="${v}" aria-label="Output ${esc(NAMES[v])}"${dis}>${esc(NAMES[v])}</button>`).join("")
+    : `<span class="topo-dim">empty</span>`;
+  return `<span class="topo-k">Ready set</span><span class="topo-chips">${chips}</span>`;
 }
 
-export function orderHtml(view: KahnView): string {
-  const s = view.run.states[view.step];
-  const names = view.run.dag.names;
-  const chips = s.order.length ? s.order.map((v) => chip(names[v], "topo-out")).join("") : `<span class="topo-dim">nothing yet</span>`;
-  return `<span class="topo-k">Output</span><span class="topo-chips">${chips}</span>`;
+export function orderHtml(order: number[], live = false): string {
+  const chips = order.length ? order.map((v) => chip(NAMES[v], "topo-out")).join("") : `<span class="topo-dim">nothing yet</span>`;
+  const dis = live && order.length ? "" : " disabled";
+  return `<span class="topo-k">Output</span><span class="topo-chips">${chips}</span><span class="topo-edit"><button type="button" name="undo"${dis}>Undo</button><button type="button" name="reset"${dis}>Start over</button></span>`;
 }
 
-function list(items: string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+/** How many topological orders begin with the reader's output. */
+export function countText(order: number[]): string {
+  const left = countOrders(PACKAGES, order);
+  if (!order.length) return `${TOTAL_ORDERS} topological orders exist; each sequence of choices from the ready set gives one of them.`;
+  if (order.length === NAMES.length) return `This is 1 of the ${TOTAL_ORDERS} topological orders.`;
+  return `${left} of the ${TOTAL_ORDERS} topological orders begin with this output.`;
 }
 
-export function kahnNarration(view: KahnView): string {
-  const r = view.run;
-  const names = r.dag.names;
-  const s = r.states[view.step];
-  const n = names.length;
-  if (view.step === 0) {
+/** The three ready-set structures' orders, with the reader's agreement marked. */
+export function rulesHtml(order: number[]): string {
+  return DISCS.map(([d, label]) => {
+    const ro = RULE_ORDERS[d];
+    const miss = order.findIndex((v, i) => ro[i] !== v);
+    const agree = miss < 0 ? order.length : miss;
+    const chips = ro.map((v, i) => chip(NAMES[v], i < agree ? "topo-same" : i === miss ? "topo-diff" : "")).join("");
+    const verdict = !order.length ? "" : miss < 0 ? (order.length === ro.length ? "same order" : "agrees so far") : `differs at step ${miss + 1}`;
+    return `<div class="topo-rule"><span class="topo-k">${esc(label)}</span><span class="topo-chips">${chips}</span><span class="topo-verdict">${esc(verdict)}</span></div>`;
+  }).join("");
+}
+
+export function kahnNarration(order: number[]): string {
+  const s = replay(PACKAGES, order);
+  if (!order.length) {
     return esc(
-      `Each badge counts a package's dependencies that have not been output yet; an arrow points from a dependency to its dependent. The ${s.ready.length} packages with count 0, ${list(s.ready.map((v) => names[v]))}, form the ready set.`,
+      `Each badge counts a package's dependencies that have not been output yet; an arrow points from a dependency to its dependent. The ${s.ready.length} packages with count 0, ${list(s.ready.map((v) => NAMES[v]))}, form the ready set. Pick any of them, on the graph or in the row below, to output it.`,
     );
   }
-  const prev = r.states[view.step - 1];
+  const prev = replay(PACKAGES, order.slice(0, -1));
   const v = s.popped;
-  const drops = r.dag.edges.filter(([a]) => a === v).map(([, b]) => `${names[b]} ${prev.indeg[b]} → ${s.indeg[b]}`);
-  let text = `Remove ${names[v]} from the ready set and output it. `;
+  const drops = PACKAGES.edges.filter(([a]) => a === v).map(([, b]) => `${NAMES[b]} ${prev.indeg[b]} → ${s.indeg[b]}`);
+  let text = `Output ${NAMES[v]}. `;
   text += drops.length ? `Its dependents' counts drop: ${list(drops)}.` : `Nothing depends on it.`;
-  if (s.released.length) text += ` ${list(s.released.map((w) => names[w]))} ${s.released.length === 1 ? "reaches" : "reach"} 0 and ${s.released.length === 1 ? "joins" : "join"} the ready set.`;
-  if (view.step === r.states.length - 1) {
-    text +=
-      r.stuck.length === 0
-        ? ` The ready set is empty and all ${n} packages have been output, so the output is a topological order.`
-        : ` The ready set is empty with ${r.stuck.length} packages left, so the graph has a cycle.`;
+  if (s.released.length) text += ` ${list(s.released.map((w) => NAMES[w]))} ${s.released.length === 1 ? "reaches" : "reach"} 0 and ${s.released.length === 1 ? "joins" : "join"} the ready set.`;
+  if (order.length === NAMES.length) {
+    const same = DISCS.filter(([d]) => RULE_ORDERS[d].join() === order.join()).map(([, l]) => l.toLowerCase());
+    text += ` The ready set is empty and all ${NAMES.length} packages have been output, so the output is a topological order${same.length ? `, the one a ready set kept ${same.map((l) => (l === "by name" ? "in name order" : `as a ${l}`)).join(" or ")} produces` : ""}.`;
   }
   return esc(text);
+}
+
+/** Why a package that is not ready cannot be output yet. */
+export function waitText(order: number[], v: number): string {
+  const out = new Set(order);
+  const missing = PACKAGES.edges.filter(([a, b]) => b === v && !out.has(a)).map(([a]) => NAMES[a]);
+  return `${NAMES[v]} is not ready: it still depends on ${list(missing)}, which ${missing.length === 1 ? "has" : "have"} not been output.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -267,25 +301,15 @@ export const SCHED_DEFAULT: SchedView = { p: 8, priority: "manifest" };
 // ---------------------------------------------------------------------------
 
 function renderKahn(): string {
-  const view = kahnView();
-  return `<figure class="topo topo-kahn" data-preset="kahn" aria-label="Kahn's algorithm stepper on the dependency graph of httpx">
-<div class="topo-graph-wrap" data-part="graph">${graphSvg(view)}</div>
-<div class="topo-row" data-part="ready">${readyHtml(view)}</div>
-<div class="topo-row" data-part="order">${orderHtml(view)}</div>
-<div class="topo-steps">
-<button type="button" name="first" aria-label="Back to the start" disabled>⏮</button>
-<button type="button" name="prev" aria-label="Previous step" disabled>◀</button>
-<button type="button" name="next" aria-label="Next step" disabled>▶</button>
-<button type="button" name="last" aria-label="Run to the end" disabled>⏭</button>
-<output name="step">0 / ${view.run.states.length - 1}</output>
-<span class="topo-disc" role="group" aria-label="Ready set">
-<button type="button" name="disc-fifo" aria-pressed="true" disabled>Queue</button>
-<button type="button" name="disc-lifo" aria-pressed="false" disabled>Stack</button>
-<button type="button" name="disc-name" aria-pressed="false" disabled>By name</button>
-</span>
-</div>
-<p class="topo-narration" data-part="narration" aria-live="polite">${kahnNarration(view)}</p>
-<figcaption>Kahn's algorithm computed in the browser on the dependency graph of httpx ${esc(PACKAGES.versions[PACKAGES.names.indexOf("httpx")])}, as pip ${esc(META.pip)} resolved it for CPython ${esc(META.python)} on ${esc(META.date)}. Queue, Stack and By name change the data structure that holds the ready set; each yields a different topological order.</figcaption>
+  const order: number[] = [];
+  return `<figure class="topo topo-kahn" data-preset="kahn" aria-label="Kahn's algorithm on the dependency graph of httpx, with the reader choosing from the ready set">
+<div class="topo-graph-wrap" data-part="graph">${graphSvg(order)}</div>
+<p class="topo-narration" data-part="narration" aria-live="polite">${kahnNarration(order)}</p>
+<div class="topo-row" data-part="ready">${readyHtml(order)}</div>
+<div class="topo-row" data-part="order">${orderHtml(order)}</div>
+<p class="topo-count-line" data-part="count">${esc(countText(order))}</p>
+<div class="topo-rules" data-part="rules" aria-label="The order each ready-set structure produces">${rulesHtml(order)}</div>
+<figcaption>Kahn's algorithm computed in the browser on the dependency graph of httpx ${esc(PACKAGES.versions[PACKAGES.names.indexOf("httpx")])}, as pip ${esc(META.pip)} resolved it for CPython ${esc(META.python)} on ${esc(META.date)}. You choose which ready package to output next; the counts, the ready set and the number of topological orders that remain are recomputed after each choice. The last three rows give the order a queue, a stack or a min-heap on names would produce, marked where it agrees with your choices.</figcaption>
 </figure>`;
 }
 

@@ -1,12 +1,14 @@
-// Markup for the Service lookup figure. Two presets share the model:
-//   walk:    the first packet of a new connection to a chosen Service, walked
-//            through the iptables nat rules kube-proxy wrote (every rule the
-//            kernel evaluates is listed) and through the nftables table (one
-//            verdict-map lookup); both rule sets are real captures.
-//   cascade: the KUBE-SVC chain of a 5-endpoint Service, its quantized
-//            --probability thresholds, one connection's random draws, and the
-//            endpoint counts of many simulated connections next to the counts
-//            measured through the kernel.
+// Markup for the Service lookup figure, a static figure built from the captured
+// rules. Two presets share the model:
+//   walk:    every Service in KUBE-SERVICES order with the number of rules the
+//            first packet of a new connection is evaluated against in iptables
+//            mode (fewest and most, over the endpoint choices) and in nftables
+//            mode; then the full walk for one Service through both captured rule
+//            sets, side by side, with one fixed set of random draws.
+//   cascade: the KUBE-SVC chain of a 5-endpoint Service as a funnel: each rule's
+//            quantized --probability threshold, the share of connections that
+//            reach it and the share it picks, beside the endpoint shares
+//            measured through the kernel in both modes.
 
 import { esc, num } from "../../shared/format";
 import { mulberry32 } from "../../shared/random";
@@ -22,8 +24,7 @@ export interface Props {
 export interface FigState {
   preset: "walk" | "cascade";
   service: number; // index into DATA.services
-  seed: number; // seed for this connection's random draws
-  sims: number; // simulated connections in the cascade histogram (0 = none yet)
+  seed: number; // seed for the random draws of the connection walked in full
 }
 
 let parsed: Chains | null = null;
@@ -37,7 +38,7 @@ export function stateFrom(props: Props): FigState {
   // walk opens on the last Service in KUBE-SERVICES that has more than one endpoint
   const multi = DATA.services.map((v, i) => [i, chains()[v.chain].filter((r) => r.target.startsWith("KUBE-SEP")).length]).filter(([, n]) => n > 1);
   const last = multi.length ? multi[multi.length - 1][0] : DATA.services.length - 1;
-  return { preset, service: preset === "cascade" ? dist : last, seed: 7, sims: preset === "cascade" ? DATA.dist.connsPerRun * DATA.dist.runs : 0 };
+  return { preset, service: preset === "cascade" ? dist : last, seed: 7 };
 }
 
 export function packetFor(i: number): Packet {
@@ -106,70 +107,74 @@ export function walkReadout(s: FigState): string {
   return `iptables evaluated <b>${w.evaluated}</b> rules (${inServices} of them in KUBE-SERVICES) and DNATed to ${esc(w.dnat ?? "nothing")}; nftables evaluated <b>${n.evaluated}</b> rules with ${n.lookups} hash lookups and DNATed to ${esc(n.dnat ?? "nothing")}.${scale}`;
 }
 
-/** Endpoint counts from `n` simulated connections, using the same quantized thresholds. */
-export function simulateCounts(seed: number, n: number): number[] {
-  const rnd = rand31From(mulberry32(seed));
-  const th = DATA.dist.probs.map((p, k) => (k === DATA.dist.probs.length - 1 ? Infinity : threshold(p)));
-  const counts = th.map(() => 0);
-  for (let i = 0; i < n; i++) {
-    let k = 0;
-    while (k < th.length - 1 && !(rnd() < th[k])) k++;
-    counts[k]++;
-  }
-  return counts;
+/** Rules evaluated for the first packet to Service i: in iptables mode when the cascade picks its
+ * first endpoint (every statistic draw matches) and its last (none matches), and in nftables mode. */
+export function ruleCounts(i: number): { name: string; fewest: number; most: number; nft: number; lookups: number } {
+  const pkt = packetFor(i);
+  const fewest = walk(chains(), "OUTPUT", pkt, () => 0, DATA.local).evaluated;
+  const most = walk(chains(), "OUTPUT", pkt, () => 0x7fffffff, DATA.local).evaluated;
+  const n = walkNft(DATA.nft, pkt, () => 0);
+  return { name: DATA.services[i].name, fewest, most, nft: n.evaluated, lookups: n.lookups };
 }
 
-export function cascadeHtml(s: FigState): string {
+/** One row per Service, in KUBE-SERVICES order: iptables rules evaluated (a range when the
+ * endpoint choice changes the count) against nftables rules evaluated. */
+export function countsHtml(s: FigState): string {
+  const rows = DATA.services.map((_, i) => ruleCounts(i));
+  const max = Math.max(...rows.map((r) => r.most));
+  const pct = (v: number) => ((100 * v) / max).toFixed(1);
+  const body = rows
+    .map((r, i) => {
+      const range = r.most > r.fewest ? `${r.fewest}–${r.most}` : String(r.fewest);
+      const extra = r.most > r.fewest ? `<span class="svl-b svl-b-range" style="left:${pct(r.fewest)}%;width:${pct(r.most - r.fewest)}%"></span>` : "";
+      return `<li class="svl-crow${i === s.service ? " svl-cur" : ""}"><span class="svl-cname"><span class="svl-n">${i + 1}</span>${esc(r.name)}</span><span class="svl-track"><span class="svl-b svl-b-ipt" style="width:${pct(r.fewest)}%"></span>${extra}</span><span class="svl-cnum">${range}</span><span class="svl-track"><span class="svl-b svl-b-nft" style="width:${pct(r.nft)}%"></span></span><span class="svl-cnum">${r.nft}</span></li>`;
+    })
+    .join("");
+  return `<ol class="svl-counts" aria-label="Rules evaluated per Service"><li class="svl-chead" aria-hidden="true"><span>Service, in KUBE-SERVICES order</span><span>iptables rules</span><span></span><span>nftables rules</span><span></span></li>${body}</ol>`;
+}
+
+/** The cascade as a funnel: per rule, the share of connections that reach it, split into the share
+ * it picks and the share it passes on, next to the measured endpoint shares. */
+export function cascadeHtml(): string {
   const probs = DATA.dist.probs;
   const cz = cascade(probs);
-  const w = walkFor(s);
-  const svc = DATA.dist.service.chain;
-  const steps = w.steps.filter((x) => x.chain === svc && chains()[svc][x.index - 1].target.startsWith("KUBE-SEP"));
-  const sim = s.sims ? simulateCounts(s.seed + 2, s.sims) : null;
   const meas = DATA.dist.measured;
-  const totalMeas = (m: number[]) => m.reduce((a, b) => a + b, 0);
+  const tot = (m: number[]) => m.reduce((a, b) => a + b, 0);
   const rows = probs.map((p, k) => {
-    const st = steps[k]; // the k-th KUBE-SEP rule, if this connection reached it
-    const state = !st ? "not reached" : st.matched ? "chosen" : "passed";
-    const draw = st && st.draw !== undefined ? `${st.draw.toLocaleString("en-US")} ${st.matched ? "&lt;" : "&ge;"} ${threshold(p).toLocaleString("en-US")}` : st ? "no test (last rule)" : "";
-    const bar = (v: number, cls: string) => `<span class="svl-bar ${cls}" style="width:${(v * 100 * 2.5).toFixed(1)}%"></span>`;
-    const simv = sim ? sim[k] / s.sims : 0;
-    const mi = meas.iptables[k] / totalMeas(meas.iptables), mn = meas.nftables[k] / totalMeas(meas.nftables);
-    return `<tr class="svl-c-${state.replace(" ", "")}"><td><code>${k < probs.length - 1 ? `--probability ${p.toFixed(11)}` : "(always)"}</code></td><td>${esc(DATA.dist.endpoints[k])}</td><td>${num(cz.reach[k], 3)}</td><td>${num(cz.chosen[k], 4)}</td><td class="svl-state">${state}<br/><span class="svl-draw">${draw}</span></td><td class="svl-bars">${sim ? bar(simv, "svl-b-sim") : ""}${bar(mi, "svl-b-ipt")}${bar(mn, "svl-b-nft")}<span class="svl-pct">${sim ? num(100 * simv, 1) + "% / " : ""}${num(100 * mi, 1)}% / ${num(100 * mn, 1)}%</span></td></tr>`;
+    const last = k === probs.length - 1;
+    const rule = last ? "(unconditional)" : `--probability ${p.toFixed(11)}`;
+    const th = last ? "" : `${threshold(p).toLocaleString("en-US")} / 2<sup>31</sup>`;
+    const chosen = `<span class="svl-b svl-b-chosen" style="width:${(100 * cz.chosen[k]).toFixed(1)}%"></span>`;
+    const passed = `<span class="svl-b svl-b-passed" style="left:${(100 * cz.chosen[k]).toFixed(1)}%;width:${(100 * (cz.reach[k] - cz.chosen[k])).toFixed(1)}%"></span>`;
+    const mi = meas.iptables[k] / tot(meas.iptables), mn = meas.nftables[k] / tot(meas.nftables);
+    return `<tr><td><code>${rule}</code></td><td class="svl-th">${th}</td><td>${esc(DATA.dist.endpoints[k]).replace(":", ":<wbr>")}</td><td class="svl-funnel"><span class="svl-track">${chosen}${passed}</span><span class="svl-fnum">${num(cz.reach[k], 2)} reach, ${num(cz.chosen[k], 2)} picked</span></td><td class="svl-meas">${num(100 * mi, 1)}%<br/>${num(100 * mn, 1)}%</td></tr>`;
   });
-  return `<table class="fig-table svl-table"><thead><tr><th>rule</th><th>endpoint</th><th>P(reached)</th><th>P(chosen)</th><th>this connection</th><th>share: ${sim ? "simulated / " : ""}measured iptables / nftables</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  return `<table class="fig-table svl-table"><thead><tr><th>rule in ${esc(DATA.dist.service.chain)}</th><th class="svl-th">kernel threshold</th><th>endpoint</th><th>share of connections</th><th>measured, iptables<br/>nftables</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
-export function cascadeReadout(s: FigState): string {
+export function cascadeReadout(): string {
   const cz = cascade(DATA.dist.probs);
-  const w = walkFor(s);
-  const svcSteps = w.steps.filter((x) => x.chain === DATA.dist.service.chain).length;
-  const m = DATA.dist.measured.iptables;
-  const tot = m.reduce((a, b) => a + b, 0);
-  return `This connection evaluated ${svcSteps} rules in the service chain (one masquerade check, then the cascade) and went to ${esc(w.dnat ?? "")}. Over all connections the cascade evaluates ${num(cz.expectedEvaluated, 2)} probability rules on average, (n + 1)/2 for n = ${DATA.dist.probs.length}. Measured through the kernel: ${tot.toLocaleString("en-US")} connections in iptables mode, ${m.map((v) => num((100 * v) / tot, 1) + "%").join(", ")}.`;
+  const conns = DATA.dist.connsPerRun * DATA.dist.runs;
+  return `Each endpoint is picked with probability ${num(cz.chosen[0], 4)} after quantization, and a connection is tested against ${num(cz.expectedEvaluated, 2)} probability rules on average, (n + 1)/2 for n = ${DATA.dist.probs.length}. Measured shares are over ${conns.toLocaleString("en-US")} real connections per mode.`;
 }
-
-const serviceOptions = (s: FigState): string =>
-  DATA.services
-    .map((v, i) => `<option value="${i}"${i === s.service ? " selected" : ""}>${esc(v.name)} (rule ${i + 1} of ${DATA.services.length})</option>`)
-    .join("");
 
 export function render(props: Props): string {
   const s = stateFrom(props);
   if (s.preset === "cascade") {
-    const caption = props.caption ?? `The KUBE-SVC chain kube-proxy v1.38.0 wrote for a Service with five endpoints. Each rule but the last matches with probability 1/k of the k endpoints still left, rounded by iptables to a 31-bit threshold that the kernel compares with a random number. "New connection" draws a fresh set of random numbers; the bars compare the share of each endpoint in ${(s.sims).toLocaleString("en-US")} simulated connections with ${(DATA.dist.connsPerRun * DATA.dist.runs).toLocaleString("en-US")} real connections per mode.`;
-    return `<figure class="svl svl-cascade" data-state="${esc(JSON.stringify(s))}">
-<div class="svl-controls"><span class="svl-title">Service ${esc(DATA.dist.service.name)}, ${DATA.dist.probs.length} endpoints</span><button type="button" name="again" disabled>New connection</button></div>
-<div data-part="body">${cascadeHtml(s)}</div>
-<p class="svl-readout" data-part="readout">${cascadeReadout(s)}</p>
+    const caption = props.caption ?? `The KUBE-SVC chain kube-proxy v1.38.0 wrote for a Service with five endpoints. Each rule but the last matches with probability 1/k of the k endpoints still left, stored as a 31-bit threshold that the kernel compares with a random number. The bar of each rule is the share of connections that reach it: the dark part is the share it picks, the light part the share it passes to the next rule. The last two columns are the endpoint shares measured through the kernel.`;
+    return `<figure class="svl svl-cascade">
+<div class="svl-title">Service ${esc(DATA.dist.service.name)}, ${DATA.dist.probs.length} endpoints</div>
+${cascadeHtml()}
+<p class="svl-readout">${cascadeReadout()}</p>
 <figcaption>${esc(caption)}</figcaption>
 </figure>`;
   }
-  const caption = props.caption ?? "The first packet of a new connection from the node, walked through the nat rules kube-proxy v1.38.0 wrote for the same eight Services in iptables mode (left) and nftables mode (right), both captured from a test namespace. Every rule the kernel evaluates is listed; a green bar marks a rule that matched. Random draws use a fixed seed; New connection changes them.";
-  return `<figure class="svl svl-walk" data-state="${esc(JSON.stringify(s))}">
-<div class="svl-controls"><label class="svl-pick">connect to <select name="service" disabled>${serviceOptions(s)}</select></label><button type="button" name="again" disabled>New connection</button></div>
-<div class="svl-cols"><div class="svl-col"><div class="svl-head">iptables mode</div><div data-part="ipt">${iptablesHtml(s)}</div></div><div class="svl-col"><div class="svl-head">nftables mode</div><div data-part="nft">${nftHtml(s)}</div></div></div>
-<p class="svl-readout" data-part="readout">${walkReadout(s)}</p>
+  const svc = DATA.services[s.service];
+  const caption = props.caption ?? `The first packet of a new connection from the node, walked through the nat rules kube-proxy v1.38.0 wrote for the same eight Services in iptables mode and nftables mode, both captured from a test namespace. The bars count the rules evaluated for each Service; in iptables mode the count grows with the Service's position in KUBE-SERVICES, and the light part is the extra probability rules tested when the cascade picks a later endpoint. Below, every rule evaluated for ${svc.name}, with one fixed set of random draws; a green bar marks a rule that matched.`;
+  return `<figure class="svl svl-walk">
+${countsHtml(s)}
+<div class="svl-cols"><div class="svl-col"><div class="svl-head">iptables mode, connect to ${esc(svc.name)} (${esc(svc.ip)}:${svc.port})</div>${iptablesHtml(s)}</div><div class="svl-col"><div class="svl-head">nftables mode, same connection</div>${nftHtml(s)}</div></div>
+<p class="svl-readout">${walkReadout(s)}</p>
 <figcaption>${esc(caption)}</figcaption>
 </figure>`;
 }

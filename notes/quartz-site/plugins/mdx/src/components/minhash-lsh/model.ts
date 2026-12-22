@@ -104,3 +104,27 @@ export function evaluate(p: Pairs, b: number, r: number): Result {
 export function clampBands(b: number, r: number): number {
   return Math.max(1, Math.min(b, Math.floor(K / r)));
 }
+
+/** For each of the b bands of r consecutive hash functions, whether all r agree. */
+export function bandHits(agree: (t: number) => boolean, b: number, r: number): boolean[] {
+  const out: boolean[] = [];
+  for (let band = 0; band < b; band++) {
+    let all = true;
+    for (let t = band * r; t < (band + 1) * r && all; t++) all = agree(t);
+    out.push(all);
+  }
+  return out;
+}
+
+/** The pairs of similarity bin j, by index (the pairs are stored in order of J). */
+export function binPairs(J: ArrayLike<number>, j: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < J.length; i++) if (Math.min(BINS - 1, Math.floor(J[i] * BINS)) === j) out.push(i);
+  return out;
+}
+
+/** The setting picked on the (r, b) plane: r from 1 to 32, b from 1 to floor(K / r). */
+export function clampSetting(b: number, r: number): { b: number; r: number } {
+  const rr = Math.max(1, Math.min(32, Math.round(r)));
+  return { b: clampBands(Math.round(b), rr), r: rr };
+}

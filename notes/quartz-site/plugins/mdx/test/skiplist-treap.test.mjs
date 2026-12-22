@@ -84,8 +84,20 @@ test("costs averaged over 400 seeds approach the exact expectations", () => {
   }
 });
 
-test("the build-time markup draws both structures and the cost chart", () => {
+test("the static figure draws both structures, a cost per drawn title and the cost chart", () => {
   const html = r.render({});
   assert.equal((html.match(/<svg/g) || []).length, 3);
-  assert.ok(html.includes(data.titles[m.run(data.order, 0.5, 1, rnd.mulberry32).smallKeys[0]].replace(/&/g, "&amp;")));
+  assert.doesNotMatch(html, /<(input|button|select)\b/);
+  const v = r.initialRun();
+  assert.ok(html.includes(data.titles[v.smallKeys[0]].replace(/&/g, "&amp;").slice(0, 10)));
+  // The skip list's cost column lists each drawn title's comparisons, in order.
+  const costs = [...html.matchAll(/class="slt-cost[^"]*"[^>]*>(\d+)</g)].map((x) => Number(x[1]));
+  assert.deepEqual(costs, Array.from({ length: m.SMALL }, (_, k) => v.smallSkip.search(k)));
+  // The traced search is the drawn title the skip list takes longest to find.
+  const t = r.tracedKey(v);
+  assert.equal(Math.max(...costs), costs[t]);
+  assert.equal(costs.indexOf(costs[t]), t);
+  // Treap depth rows run from 1 to the height; the path has one node per comparison.
+  assert.equal((html.match(/class="slt-node slt-(moved|found)"/g) || []).length, m.treapPath(v.smallTreap, t).length);
+  assert.equal((html.match(/class="slt-dot-skip"/g) || []).length, data.order.length);
 });

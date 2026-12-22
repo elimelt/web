@@ -14,7 +14,6 @@ const dir = path.join(here, "../../../../content/ml/serving-systems/quantization
 const data = JSON.parse(readFileSync(path.join(dir, "outlier-layer.json"), "utf8"));
 const expected = JSON.parse(readFileSync(path.join(dir, "figure-check.json"), "utf8"));
 const m = await load("components/outlier-lab/model.ts");
-const draw = await load("components/outlier-lab/draw.ts");
 const render = await load("components/outlier-lab/render.ts");
 const L = m.loadLayer(data);
 
@@ -61,11 +60,28 @@ test("smoothing with alpha moves magnitude from inputs to weights", () => {
   assert.ok(max(hi.xChan) / max(hi.wChan) < max(lo.xChan) / max(lo.wChan));
 });
 
-test("build markup renders a finished, disabled figure", () => {
-  const html = render.render({ base: "/x/" });
-  assert.match(html, /<figure class="ol" data-base="\/x\/">/);
-  assert.ok(!/<button(?![^>]*disabled)/.test(html), "every button starts disabled");
-  assert.equal((html.match(/class="ol-chip"/g) || []).length, L.T);
-  assert.match(html, /Output error/);
-  assert.equal(draw.THRESHOLDS.includes(6), true);
+test("the static figure: one row per token, one column per scheme, errors from the model", () => {
+  const html = render.render({});
+  assert.match(html, /<figure class="ol">/);
+  assert.doesNotMatch(html, /<button|<input|NaN|undefined/);
+  const rows = html.match(/<tr>(?:(?!<\/tr>).)*<\/tr>|<tr class="ol-all">(?:(?!<\/tr>).)*<\/tr>/g);
+  // header, one row per token, and the all-tokens row
+  assert.equal(rows.length, 1 + L.T + 1);
+  for (const r of rows.slice(1)) assert.equal((r.match(/<td /g) || []).length, render.SCHEMES.length);
+  // every cell is the model's error for that token and scheme, and the checked settings agree with numpy
+  const results = render.SCHEMES.map((s) => m.quantize(L, s.set));
+  rows.slice(1, 1 + L.T).forEach((r, t) => {
+    const cells = [...r.matchAll(/<td [^>]*>([^<]*)<\/td>/g)].map((x) => x[1].replace("&lt;", "<"));
+    assert.deepEqual(cells, results.map((q) => render.pct(q.tokenErr[t])), `token ${t}`);
+  });
+  for (const [k, s] of render.SCHEMES.entries()) {
+    const c = expected.find((e) => e.method === s.set.method && e.bits === s.set.bits && e.alpha === s.set.alpha && e.threshold === s.set.threshold);
+    if (c) assert.ok(Math.abs(results[k].relErr - c.relErr) <= 1e-6 * Math.max(1, c.relErr), `${s.name} ${s.detail}`);
+  }
+  // the strip: channels at or above the threshold are the ones LLM.int8() keeps in floating point
+  const xmax = render.channelMax(L);
+  const kept = Array.from(xmax).filter((v) => v >= render.THRESHOLD).length;
+  assert.equal(kept, results[5].floatCols);
+  assert.match(html, new RegExp(`${kept} channels in floating point`));
+  assert.deepEqual([0.0001, 0.048, 0.0514, 0.6371, 1.16].map(render.pct), ["<0.1%", "4.8%", "5.1%", "64%", "116%"]);
 });

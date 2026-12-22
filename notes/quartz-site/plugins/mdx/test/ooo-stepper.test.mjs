@@ -98,16 +98,54 @@ test("the presets show what the note says they show", () => {
   assert.ok(frun.timing[2].ready < frun.trap.cycle && frun.timing[2].squashed === frun.trap.cycle);
 });
 
-test("render produces a finished, disabled figure for every preset, and asm round-trips", () => {
+test("render draws every run of a preset in full, with no controls", () => {
   for (const key of Object.keys(m.presets)) {
+    const p = m.presets[key];
+    const prog = m.programOf(p);
     const html = render({ preset: key });
     assert.match(html, /<figure class="oo"/);
-    assert.match(html, /disabled/);
-    assert.doesNotMatch(html, /undefined|NaN/);
-    for (const line of m.presets[key].lines) {
+    assert.doesNotMatch(html, /<button|<input|disabled|undefined|NaN/);
+    // One grid per variant, each with a row per instruction and a cell per cycle of the longest run.
+    const runs = p.variants.map((v) => m.simulate(prog, { ...p.config, ...v.over }));
+    const cols = Math.max(...runs.map((r) => r.cycles));
+    assert.equal((html.match(/class="oo-grid"/g) ?? []).length, p.variants.length, key);
+    assert.equal((html.match(/class="oo-c[" ]/g) ?? []).length, p.variants.length * prog.length * cols, key);
+    // Every commit the model makes is drawn as a C, every squash as × or !.
+    const commits = runs.reduce((s, r) => s + r.timing.filter((t) => t.commit >= 0).length, 0);
+    assert.equal((html.match(/class="oo-c oo-C">C</g) ?? []).length, commits, key);
+    const squashed = runs.reduce((s, r) => s + r.timing.filter((t) => t.squashed >= 0).length, 0);
+    assert.equal((html.match(/oo-X[^"]*">[×!]</g) ?? []).length, squashed, key);
+    for (const r of runs) assert.ok(html.includes(r.trap ? `trap at cycle ${r.trap.cycle}` : `${r.cycles} cycles`));
+    for (const line of p.lines) {
       const ins = m.parse(line);
       assert.equal(m.asm(m.parse(m.asm(ins))), m.asm(ins));
     }
   }
   assert.equal(m.presetKey("nope"), "miss");
+});
+
+test("the miss figure states both totals, and the fault figure shows the map before and after the trap", () => {
+  const miss = render({ preset: "miss" });
+  assert.match(miss, /in 16 cycles and in-order issue in 22/);
+  const html = render({ preset: "fault" });
+  const f = m.presets.fault;
+  const prog = m.programOf(f);
+  const run = m.simulate(prog, f.config);
+  assert.equal((html.match(/class="oo-snap"/g) ?? []).length, 2);
+  assert.ok(html.includes(`End of cycle ${run.trap.cycle - 1}, before the trap`));
+  // Before the trap the ROB holds the load and everything younger; after it, nothing.
+  const before = m.stateAt(prog, run, run.trap.cycle - 1);
+  assert.equal(before.rob[0].index, run.trap.index);
+  assert.ok(html.includes(`(${before.rob.length} of ${f.config.robSize})`));
+  assert.match(html, /\(0 of \d+\)<\/p><div class="oo-chips"><span class="oo-empty">empty/);
+  // The map after the trap is the committed map: every register maps to the
+  // physical register of its last committed writer, or to itself.
+  const after = m.stateAt(prog, run, run.trap.cycle).rat;
+  const want = Array.from({ length: m.ARCH_REGS }, (_, r) => r);
+  run.timing.forEach((t, i) => {
+    if (t.commit >= 0 && m.writes(prog[i])) want[prog[i].rd] = t.pdst;
+  });
+  assert.deepEqual(after, want);
+  const changed = (html.match(/oo-chip oo-changed/g) ?? []).length;
+  assert.equal(changed, 2 * before.rat.filter((p, r) => p !== after[r]).length);
 });

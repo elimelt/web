@@ -122,3 +122,44 @@ export function analyze(counts: Uint32Array, logW: number, d: number, seed: numb
 
 export const DEFAULT_LOGW = 10;
 export const DEFAULT_D = 4;
+
+/** What one of a page's d counters holds. */
+export interface Cell {
+  row: number;
+  bucket: number;
+  /** The counter's value: the views of every page hashed to it. */
+  value: number;
+  /** The page's own views. */
+  own: number;
+  /** The other page with the most views in the counter (rank from 0), or -1, and its views. */
+  topRank: number;
+  topViews: number;
+  /** The remaining pages in the counter and their views. */
+  restPages: number;
+  restViews: number;
+}
+
+/** Splits each of page i's d counters into its own views, the largest other page, and the rest. */
+export function cells(counts: Uint32Array, logW: number, d: number, seed: number, i: number): Cell[] {
+  const seeds = rowSeeds(seed, d);
+  const n = counts.length;
+  return seeds.map((s, row) => {
+    const b = bucket(i, s, logW);
+    let value = 0;
+    let topRank = -1;
+    let topViews = 0;
+    let pages = 0;
+    for (let k = 0; k < n; k++) {
+      if (bucket(k, s, logW) !== b) continue;
+      value += counts[k];
+      if (k === i) continue;
+      pages++;
+      // Counts are in descending order, so the first other page is the largest.
+      if (topRank < 0) {
+        topRank = k;
+        topViews = counts[k];
+      }
+    }
+    return { row, bucket: b, value, own: counts[i], topRank, topViews, restPages: Math.max(0, pages - 1), restViews: value - counts[i] - topViews };
+  });
+}

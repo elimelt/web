@@ -83,13 +83,41 @@ test("MinHash estimates are unbiased with error near sqrt(J(1 - J)/k)", () => {
   }
 });
 
-test("the build-time view is the reference's default setting", () => {
+test("the build-time view is the reference's default setting and pair", () => {
   const out = m.evaluate(pairs, initial.b, initial.r);
   assert.deepEqual(Array.from(out.candidate), initial.candidate);
+  // The pair drawn before the script loads carries the recorded agreement bits.
+  for (let t = 0; t < m.K; t++) assert.equal(initial.eq[t] === "1", m.agrees(pairs, initial.pair, t), `bit ${t}`);
   const html = r.render({ base: "/x/" });
   assert.ok(html.includes('data-base="/x/"'));
-  assert.equal((html.match(/<svg/g) || []).length, 2);
+  assert.equal((html.match(/<svg/g) || []).length, 3, "plane, grid and S-curve");
+  assert.match(html, /<button type="button" name="prev"[^>]*disabled/);
+  assert.equal((html.match(/class="ml-(agree|dis)"/g) || []).length, initial.b * initial.r, "one cell per hash function in use");
+  const hits = m.bandHits((t) => m.agrees(pairs, initial.pair, t), initial.b, initial.r).filter(Boolean).length;
+  assert.equal((html.match(/class="ml-hitband"/g) || []).length, hits);
+  assert.equal(hits > 0, initial.candidate[initial.pair] === 1);
+  assert.equal((html.match(/class="ml-bin[ "]/g) || []).length, m.BINS);
   const v = r.initialView();
   assert.equal(v.J.length, pairs.n);
   assert.ok(r.readout(v).includes("On the full crawl"));
+});
+
+test("band hits agree with isCandidate for every pair and several settings", () => {
+  for (const [b, rr] of [[32, 8], [5, 50], [3, 7], [128, 2]]) {
+    for (let i = 0; i < pairs.n; i += 7) {
+      const any = m.bandHits((t) => m.agrees(pairs, i, t), b, rr).some(Boolean);
+      assert.equal(any, m.isCandidate(pairs, i, b, rr), `b=${b} r=${rr} pair ${i}`);
+    }
+  }
+});
+
+test("the plane maps points back to settings, and settings are clamped to b·r ≤ K", () => {
+  for (const [b, rr] of [[32, 8], [1, 1], [8, 32], [256, 1], [20, 10]]) {
+    const at = r.planeAt(r.planeX(rr), r.planeY(b));
+    assert.deepEqual(m.clampSetting(at.b, at.r), { b, r: rr });
+  }
+  assert.deepEqual(m.clampSetting(100, 8), { b: 32, r: 8 });
+  assert.deepEqual(m.clampSetting(0.4, 40), { b: 1, r: 32 });
+  const bins = Array.from({ length: m.BINS }, (_, j) => m.binPairs(pairs.J, j).length);
+  assert.equal(bins.reduce((a, x) => a + x, 0), pairs.n);
 });

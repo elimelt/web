@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox, width } from "./svg-text.mjs";
 
 const m = await load("components/join-crossover/model.ts");
 const r = await load("components/join-crossover/render.ts");
@@ -100,18 +101,91 @@ test("crossover interpolates on log k between the bracketing points", () => {
   assert.equal(m.crossover(pts, (meth) => (meth === "hash" ? 0.5 : 1), "nestloop", "hash"), undefined);
 });
 
-test("every preset renders at every table and layout with one strip cell per k", () => {
-  for (const key of Object.keys(m.PRESETS)) {
-    const html = r.render({ preset: key });
-    assert.ok(!/NaN|undefined/.test(html), key);
-    for (const scale of m.SCALES)
-      for (const layout of m.LAYOUTS)
-        for (const rpc of m.RPCS) {
-          const v = { ...r.viewOf(key), scale, layout, rpc };
-          const svg = r.chart(v, m.ks(scale, layout)[0]);
-          assert.ok(!/NaN|undefined/.test(svg), `${key} ${scale} ${layout} ${rpc}`);
-          assert.equal((svg.match(/class="jx-cell/g) || []).length, 2 * m.ks(scale, layout).length);
-          for (const k of m.ks(scale, layout)) assert.ok(!/NaN|undefined/.test(r.readout(v, k)));
-        }
+test("the measured figure draws one chart per table, every measured median, and the measured crossover", () => {
+  const html = r.render({ preset: "measured" });
+  assert.doesNotMatch(html, /NaN|undefined|<button|<input/);
+  assert.equal((html.match(/<svg /g) || []).length, m.SCALES.length * m.LAYOUTS.length);
+  let switches = 0;
+  for (const scale of m.SCALES)
+    for (const layout of m.LAYOUTS) {
+      const svg = r.panel(scale, layout);
+      for (const meth of m.METHODS) {
+        const n = m.ks(scale, layout).filter((k) => m.timed(scale, layout, meth, k)).length;
+        const g = svg.match(new RegExp(`<g class="jx-series jx-${meth}">(.*?)</g>`))[1];
+        assert.equal((g.match(/<circle/g) || []).length, n, `${scale} ${layout} ${meth}`);
+      }
+      const want = python[`time/${scale}/${layout}`];
+      if (want === null) assert.match(svg, /no crossover/);
+      else {
+        switches++;
+        assert.match(svg, /class="jx-switch"/);
+        assert.ok(svg.includes(`k ≈ ${r.short(want)}`), `${scale} ${layout}`);
+      }
+    }
+  assert.equal(switches, 5);
+});
+
+test("the planner figure has one cell per point and row, outlines every pick slower than the fastest, and counts them", () => {
+  const svg = r.plannerSvg();
+  const points = m.SCALES.reduce((a, s) => a + m.LAYOUTS.reduce((b, l) => b + m.ks(s, l).length, 0), 0);
+  assert.equal(points, 66);
+  assert.equal((svg.match(/class="jx-cell/g) || []).length, 3 * points);
+  // Independent count from the raw runs: the planner's join against the forced method with the lowest median.
+  const missRaw = { 4: 0, 1.1: 0 };
+  const groups = new Map();
+  for (const c of raw) {
+    const key = `${c.scale}/${c.layout}/${c.k}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
   }
+  for (const [key, cs] of groups) {
+    const best = cs.filter((c) => c.method !== "planner").reduce((a, b) => (median(b.times_ms) < median(a.times_ms) ? b : a));
+    if (NAME[cs.find((c) => c.method === "planner").join] !== best.method) missRaw[4]++;
+    const [scale, layout, k] = key.split("/");
+    const row = costs.find((c) => c.rpc === 1.1 && String(c.scale) === scale && c.layout === layout && c.k === +k);
+    if (NAME[row.choice] !== best.method) missRaw[1.1]++;
+  }
+  assert.equal((svg.match(/jx-miss/g) || []).length, missRaw[4] + missRaw[1.1]);
+  assert.equal(r.plannerSummary(), `The planner picks the measured-fastest method at ${points - missRaw[4]} of ${points} points with random_page_cost 4 and at ${points - missRaw[1.1]} of ${points} with 1.1.`);
+  // The note's numbers.
+  assert.equal(points - missRaw[4], 50);
+  assert.equal(points - missRaw[1.1], 62);
+  // One switch tick per row whose crossover exists, checked against the Python crossovers.
+  let ticks = 0;
+  for (const scale of m.SCALES)
+    for (const layout of m.LAYOUTS) {
+      if (python[`time/${scale}/${layout}`] !== null) ticks++;
+      for (const rpc of ["4", "1.1"]) if (python[`cost/${rpc}/${scale}/${layout}`] !== null) ticks++;
+      for (const row of r.ROWS) {
+        const got = r.rowSwitch(row.key, scale, layout);
+        const want = python[row.key === "fastest" ? `time/${scale}/${layout}` : `cost/${row.key}/${scale}/${layout}`];
+        if (want === null) assert.equal(got, undefined);
+        else assert.ok(Math.abs(got / want - 1) < 1e-6);
+      }
+    }
+  assert.equal((svg.match(/class="jx-mark"/g) || []).length, ticks);
+  assert.doesNotMatch(r.render({ preset: "planner" }), /NaN|undefined|<button|<input/);
+  assert.equal(m.presetKey("cost"), "planner");
+  assert.equal(m.presetKey("nope"), "measured");
+});
+
+test("svg text fits the viewBox and does not collide, on the page and on a phone", () => {
+  const svgs = [r.plannerSvg(), ...m.SCALES.flatMap((s) => m.LAYOUTS.map((l) => r.panel(s, l)))];
+  for (const svg of svgs)
+    for (const phone of [0, 1]) {
+      const sizes = Object.fromEntries(Object.entries(r.FONT).map(([k, v]) => [k, v[phone]]));
+      const boxes = texts(svg, sizes);
+      assert.ok(boxes.length > 0);
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `phone=${phone}`);
+      assert.deepEqual(overlaps(boxes), [], `phone=${phone}`);
+    }
+  // Row labels fit left of the strips.
+  for (const phone of [0, 1]) for (const row of r.ROWS) assert.ok(width(row.label, r.FONT["jx-row"][phone]) <= r.LEFT - 6);
+  // The narrow planner chart, shown on a phone, at its own sizes, with the same cells.
+  const narrow = r.plannerSvg(r.PLANNER_NARROW);
+  const boxes = texts(narrow, { ...Object.fromEntries(Object.entries(r.FONT).map(([k, v]) => [k, v[0]])), ...r.FONT_NARROW });
+  assert.deepEqual(overflow(boxes, viewBox(narrow)), []);
+  assert.deepEqual(overlaps(boxes), []);
+  assert.equal((narrow.match(/class="jx-cell/g) || []).length, (r.plannerSvg().match(/class="jx-cell/g) || []).length);
+  assert.equal((narrow.match(/jx-miss/g) || []).length, (r.plannerSvg().match(/jx-miss/g) || []).length);
 });
