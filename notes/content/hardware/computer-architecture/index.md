@@ -8,12 +8,12 @@ tags:
   - rtl
   - benchmarking
 date: 2026-08-01
-updated: 2026-11-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: An index of the computer architecture notes, organized as a graph of questions and experiments instead of a linear course sequence, spanning ISA/datapath, pipelining, and out-of-order execution.
+description: An index of the computer architecture notes, arranged as a graph of questions and experiments rather than a course sequence, from ISA and datapath through pipelining to out-of-order execution.
 sources:
   - title: The RISC-V Instruction Set Manual, Volume I - Unprivileged ISA
     url: https://riscv.github.io/riscv-isa-manual/snapshot/spec/
@@ -26,17 +26,16 @@ sources:
     type: source
 ---
 
-Computer architecture studies the layers through which a program is executed by hardware. A program is
-written against an ISA (an abstract contract of registers, memory, and instructions), the ISA is
-implemented by a microarchitecture (pipelines, caches, predictors, out-of-order machinery), the
-microarchitecture is described in RTL (SystemVerilog, Chisel), and RTL is converted to gates by
-synthesis. Measurement proceeds in the opposite direction: benchmarks and hardware counters on real
-silicon supply the observations that the architectural model must explain.
+A program is written against an ISA, an abstract contract of registers, memory and instructions.
+A microarchitecture (pipelines, caches, predictors, out-of-order machinery) implements the ISA, RTL
+(SystemVerilog, Chisel) describes the microarchitecture, and synthesis converts the RTL to gates.
+Measurement runs in the opposite direction, from benchmarks and hardware counters on real silicon
+to the observations that the architectural model must explain.
 
-The notes cover a university-level Computer Architecture I/II curriculum and are organized as a graph
-of questions and experiments instead of a sequence to be read in order. Each linked note is
-self-contained and consists of a derivation, a reading of real source, or a measured benchmark. The
-entry points correspond to a performance symptom, an RTL question, or an ISA detail.
+A reader can enter these notes from a performance symptom, an RTL question, or an ISA detail, since
+they form a graph of questions and experiments rather than a sequence to be read in order. Each linked
+note is self-contained and consists of a derivation, a reading of real source, or a measured benchmark.
+Together they cover a university-level Computer Architecture I/II curriculum.
 
 ## Entry points
 
@@ -64,13 +63,13 @@ entry points correspond to a performance symptom, an RTL question, or an ISA det
 | [[hardware/computer-architecture/pipelining-hazards-branch-prediction\|Pipelining, hazards, and branch prediction]] | Narrative + source reading + benchmark | Why does overlapping instructions require forwarding, stalls, and speculation, and what does a misprediction actually cost? |
 | [[hardware/computer-architecture/out-of-order-execution\|Out-of-order and superscalar execution]] | Narrative + source reading + benchmark | How do real cores extract ILP beyond in-order issue, and why do the MLP/reduction benchmarks look the way they do? |
 
-Each note first derives its mechanism from first principles, in the order a course would, and then
-grounds the mechanism in real RTL (a specific file, pinned to a commit SHA) and, where the mechanism is
-directly measurable, in an existing benchmark note.
+Each note first derives its mechanism from first principles, in the order a course would. It then
+grounds the mechanism in real RTL (a specific file, pinned to a commit SHA) and, where the mechanism
+is directly measurable, in an existing benchmark note.
 
 ## Coverage matrix
 
-The table maps the notes onto typical Computer Architecture I/II course outcomes.
+Each row is a typical Computer Architecture I/II course outcome.
 
 | Course outcome | Covered by | Evidence type |
 |---|---|---|

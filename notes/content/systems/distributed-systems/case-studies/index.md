@@ -6,19 +6,22 @@ tags:
   - storage
   - papers
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the paper notes on production distributed storage systems: the Google File System, Bigtable and Dynamo."
+description: "Paper notes on three production storage systems from Google and Amazon, the Google File System, Bigtable and Dynamo."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-Each note reads one paper on a production storage system built at Google or Amazon in the 2000s and relates its design to the paper's stated workload and failure assumptions. GFS (SOSP 2003) stores large files as replicated chunks under a single master and orders concurrent writes with leases. Bigtable (OSDI 2006) stores structured data as tablets on GFS and uses Chubby for coordination. Dynamo (SOSP 2007) keeps writes available during failures by accepting divergent versions, using consistent hashing, vector clocks and sloppy quorums.
+Between 2003 and 2007, Google and Amazon published papers on storage systems they ran in production, each stating the workload and failures its design assumed. GFS (SOSP 2003) stores large files as replicated chunks under a single master and orders concurrent writes with leases. Bigtable (OSDI 2006) stores structured data as tablets on GFS and uses Chubby for coordination. Dynamo (SOSP 2007) keeps writes available during failures by accepting divergent versions, using consistent hashing, vector clocks and sloppy quorums.
 
-GFS comes first because Bigtable stores its files in it. Dynamo is independent of both and applies [[systems/distributed-systems/scaling/sharding|consistent hashing]], [[systems/distributed-systems/foundations/clocks|vector clocks]] and the weak models of [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]]. The GFS and Bigtable notes are paper summaries; the Dynamo note adds a simulation.
+GFS comes first because Bigtable stores its files in it. Dynamo is independent of both. It applies [[systems/distributed-systems/scaling/sharding|consistent hashing]], [[systems/distributed-systems/foundations/clocks|vector clocks]] and the weak models of [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]].
 
 ## Google
 
-- [[systems/distributed-systems/case-studies/google-file-system|Google File System (GFS) Overview]]: the single-master architecture, chunk-based storage, the relaxed consistency model, and the lease-based write path.
-- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]: the data model, tablet architecture, the use of GFS and Chubby, and the refinements that make reads and recovery fast.
+- [[systems/distributed-systems/case-studies/google-file-system|Google File System (GFS) Overview]]: the single-master architecture, chunk-based storage, the relaxed consistency model, and the lease-based write path, with a simulation of that path and measurements of pipelined data push.
+- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]: the data model, tablet architecture, the use of GFS and Chubby, and the refinements that make reads and recovery fast, with a simulation of cached tablet lookups and measurements of Bloom filters, block size and log replay in RocksDB.
 
 ## Amazon
 

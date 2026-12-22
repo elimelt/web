@@ -5,12 +5,15 @@ tags:
   - java
   - jvm
 date: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the Java notes: records and collections, lambdas and streams, and garbage collection in the JVM."
+description: "Index of the Java notes on records and collections, lambdas and streams, and garbage collection in the JVM."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-The Java notes cover the parts of the language and runtime that change how ordinary code is written and how it performs: immutable data types and the collections that hold them, functional interfaces and the streams library, and the garbage collectors that reclaim memory behind both.
+Immutable data types, the collections that hold them, functional interfaces and the streams library change how ordinary Java code is written. The garbage collectors that reclaim memory behind them change how it performs.
 
 ## Language and libraries
 

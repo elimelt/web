@@ -10,14 +10,17 @@ tags:
   - systemverilog
   - fpga
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
-description: "Index of the digital design notes: combinational and sequential logic, Karnaugh maps, SystemVerilog, state machines, timing analysis, and the FPGA workflow."
+description: "Index of the digital design notes from CSE 369 and CSE/EE 371, from combinational and sequential logic and Karnaugh maps to SystemVerilog, state machines, timing analysis and the FPGA workflow."
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
-Digital design is the construction of circuits from logic gates and flip-flops. Combinational logic computes its outputs from its current inputs alone. Sequential logic adds state held in flip-flops and updated on a clock edge, and the clock period is bounded below by the delay of the combinational logic between registers. Designs are written in a hardware description language such as SystemVerilog, simulated against test benches, and synthesized for an FPGA.
+Combinational logic computes its outputs from its current inputs alone. Sequential logic adds state held in flip-flops and updated on a clock edge, and the delay of the combinational logic between registers bounds the clock period from below. Circuits of both kinds are built from logic gates and flip-flops, written in a hardware description language such as SystemVerilog, simulated against test benches, and synthesized for an FPGA.
 
-The notes come from two courses, CSE 369 (introduction to digital design) and CSE/EE 371 (digital systems design), and are grouped below from gates to timing. The two SystemVerilog notes overlap: [[hardware/digital-design/system-verilog|SystemVerilog]] is the first introduction, and [[hardware/digital-design/verilog-review|SystemVerilog review]] is the review for the second course. Processor datapaths and pipelines built from these components are treated in [[hardware/computer-architecture/index|computer architecture]].
+Processor datapaths and pipelines built from these components belong to [[hardware/computer-architecture/index|computer architecture]]. [[hardware/digital-design/system-verilog|SystemVerilog]] introduces the language, and [[hardware/digital-design/verilog-review|SystemVerilog review]] covers it again as review for the second of two courses, so the two notes overlap. The courses are CSE 369 (introduction to digital design) and CSE/EE 371 (digital systems design).
 
 ## Combinational logic
 

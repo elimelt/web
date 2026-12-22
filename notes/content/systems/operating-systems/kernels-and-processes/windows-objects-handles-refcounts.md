@@ -10,12 +10,12 @@ tags:
   - reference-counts
   - windows
 date: 2024-01-19
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The Windows object manager, and how its handle count and reference count decide when a kernel object's name disappears and when the object is freed, traced through closing a file.
+description: How the Windows object manager's handle count and reference count determine when a kernel object's name disappears and when the object is freed, traced through closing a file.
 sources:
   - title: Windows Internals, Part 1 (Russinovich, Solomon, Ionescu)
     type: book
@@ -35,9 +35,9 @@ sources:
     type: lecture
 ---
 
-The Windows **object manager** is the kernel component that defines object types, names objects and issues handles to them. It tracks the lifetime of every kernel object with two counts, a handle count and a reference count.
+Windows NT was written in C, which has no language support for objects, so the kernel implements its own object model. Each kernel component defines its own object types, with routines that the object manager calls to create and delete them. Processes, threads, sections (shared memory), files, devices, events and semaphores are all object types.
 
-Windows NT was written in C, which has no language support for objects, so the kernel implements its own object model. Each kernel component defines its own object types, with routines the object manager calls to create and delete them; processes, threads, sections (shared memory), files, devices, events and semaphores are all object types. The object manager supplies what every type shares: a header in front of each object that holds its type and counts, an optional name in a hierarchical namespace (for example `\Device\HarddiskVolume1`), and handles. A user process that creates or opens an object receives a handle, which resolves to the object through the process's [[systems/operating-systems/kernels-and-processes/handle-tables|handle table]].
+The **object manager** is the kernel component that defines object types, names objects and issues handles to them. It supplies what every type shares: a header in front of each object that holds its type and counts, an optional name in a hierarchical namespace (for example `\Device\HarddiskVolume1`), and handles. A user process that creates or opens an object receives a handle, which resolves to the object through the process's [[systems/operating-systems/kernels-and-processes/handle-tables|handle table]]. The object manager tracks the lifetime of every kernel object with two counts, a handle count and a reference count.
 
 ## Two counts
 
@@ -48,9 +48,9 @@ The two counts reaching zero mean different things:
 - Handle count 0: no user holds the object open, and the object's name, if any, is removed from the namespace.
 - Reference count 0: no code uses the object, and the object manager deletes it.
 
-The split prevents premature deallocation: kernel code still using an object keeps it alive after the user closes every handle. A reference that is never released leaks the object.
+The split prevents premature deallocation, since kernel code still using an object keeps it alive after the user closes every handle. A reference that is never released leaks the object.
 
-Objects created with `OBJ_PERMANENT` are the exception: the object manager holds a reference to each one itself, so it keeps its name and stays allocated with no handles open.
+For an object created with `OBJ_PERMANENT`, the object manager holds a reference itself. Such an object keeps its name and stays allocated with no handles open.
 
 ## Example: closing a file
 

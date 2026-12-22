@@ -9,12 +9,12 @@ tags:
   - service variability
   - hedged requests
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Percentiles versus the mean, the effect of service-time variance and fan-out on tail latency, a measurement of fan-out to 64 Redis servers that tests the independence formula, how percentiles are measured and aggregated, and the techniques of The Tail at Scale.
+description: "Why percentiles describe latency better than the mean, and how service-time variance and fan-out enlarge the tail. A fan-out to 64 Redis servers tests the independence formula, followed by how percentiles are measured and aggregated and the techniques of The Tail at Scale."
 sources:
   - title: Dean and Barroso (2013), The Tail at Scale
     url: https://cacm.acm.org/research/the-tail-at-scale/
@@ -39,17 +39,19 @@ sources:
     type: lecture
 ---
 
-Tail latency is the latency at a high percentile of a service's response-time distribution, such as the 99th or 99.9th, and it characterizes the slowest requests the service delivers. The $q$-th percentile $t_q$ is the latency that a fraction $q$ of requests meet: $P(T \le t_q) = q$.
+In a Google service that Dean and Barroso measured, the 99th-percentile latency of one random leaf request, seen from the root, was 10 ms. The p99 for all of a root request's leaf requests to finish was 140 ms, and the p99 for 95% of them was 70 ms. Waiting for the slowest 5% of leaves accounted for half of the root's p99.
 
-Two effects make the tail larger than the mean suggests. Variability in service and arrival times inflates it well before utilization approaches 1, and fan-out across many servers turns per-server events that are rare into events that are frequent at the root. The underlying queueing model is in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]] and [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]; fan-out and hedging in a queueing simulation are in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]].
+Those figures are tail latencies, latencies at a high percentile of a response-time distribution such as the 99th or 99.9th. The $q$-th percentile $t_q$ is the latency that a fraction $q$ of requests meet, $P(T \le t_q) = q$. When a root waits for many leaves, a delay that each leaf shows rarely appears on a large share of root requests. Variability in service and arrival times also inflates the tail, well before utilization approaches 1.
+
+The underlying queueing model is in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]] and [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]], and a queueing simulation of fan-out and hedging is in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]].
 
 ## Percentiles and the mean
 
-Production latency distributions are typically right-skewed and often multimodal (a fast path, a cache-miss path, a GC-pause path). The mean blends the modes into a value no request experiences. [Millsap (2010)](https://queue.acm.org/detail.cfm?id=1854041) defines performance by the response time of individual tasks and recommends stating requirements as percentiles instead of averages.
+A service with a fast path, a cache-miss path and a GC-pause path has a right-skewed, multimodal latency distribution. The mean blends the modes into a value no request experiences. [Millsap (2010)](https://queue.acm.org/detail.cfm?id=1854041) defines performance by the response time of individual tasks and recommends stating requirements as percentiles instead of averages.
 
-For a lognormal distribution with $\sigma = 1$ (a million samples), the mean is 1.65, the median 1.00, p95 5.19, p99 10.29 and p99.9 22.05. The mean lies at the 69th percentile ($\Phi(\sigma/2)$ for a lognormal): above most requests, and far below the slowest. It describes neither the typical request (p50) nor the latency a service commits to (p99 and above).
+For a lognormal distribution with $\sigma = 1$ (a million samples), the mean is 1.65, the median 1.00, p95 5.19, p99 10.29 and p99.9 22.05. The mean lies at the 69th percentile ($\Phi(\sigma/2)$ for a lognormal), above most requests and far below the slowest. As a summary it misses both the typical request (p50) and the latency a service commits to (p99 and above).
 
-Service-level objectives are therefore stated on percentiles. A target such as "p99 < 100 ms over a 28-day window" is checkable and counts requests, and the tolerated 1% forms an error budget for deploys, failovers and hedging load.
+Service-level objectives are stated on percentiles for that reason. A target such as "p99 < 100 ms over a 28-day window" is checkable and counts requests. The tolerated 1% forms an error budget for deploys, failovers and hedging load.
 
 ## Variance and utilization
 
@@ -59,9 +61,9 @@ $$
 W_q = \frac{\rho}{1-\rho} \cdot \frac{1 + C_s^2}{2} \cdot S,
 $$
 
-where $C_s^2 = \operatorname{Var}[S]/\mathbb{E}[S]^2$ is the squared coefficient of variation of service time. The delay is a utilization factor $\rho/(1-\rho)$ times a variance factor $(1+C_s^2)/2$. Deterministic service ($C_s^2 = 0$) halves the M/M/1 wait; $C_s^2 = 10$ makes it 5.5 times the M/M/1 wait at the same utilization. A 100 ms compaction stall among 1 ms lookups delays every request queued behind it. Lowering average utilization shrinks only the first factor.
+where $C_s^2 = \operatorname{Var}[S]/\mathbb{E}[S]^2$ is the squared coefficient of variation of service time. The delay is a utilization factor $\rho/(1-\rho)$ times a variance factor $(1+C_s^2)/2$. Deterministic service ($C_s^2 = 0$) halves the M/M/1 wait, and $C_s^2 = 10$ makes it 5.5 times the M/M/1 wait at the same utilization. A 100 ms compaction stall among 1 ms lookups delays every request queued behind it. Lowering average utilization shrinks only the first factor.
 
-Tail percentiles grow the same way. For M/M/1 the response time is exponential, so $t_q = -\ln(1-q) \cdot R$: p99 is 4.6 times the mean and p99.9 is 6.9 times, and both grow as $1/(1-\rho)$. [Kingman's (1961)](https://doi.org/10.1017/S0305004100036094) heavy-traffic approximation for the G/G/1 queue replaces $(1 + C_s^2)/2$ with $(C_a^2 + C_s^2)/2$, where $C_a^2$ is the squared coefficient of variation of interarrival times.
+Tail percentiles grow the same way. For M/M/1 the response time is exponential, so $t_q = -\ln(1-q) \cdot R$. The p99 is then 4.6 times the mean and the p99.9 6.9 times, and both grow as $1/(1-\rho)$. [Kingman's (1961)](https://doi.org/10.1017/S0305004100036094) heavy-traffic approximation for the G/G/1 queue replaces $(1 + C_s^2)/2$ with $(C_a^2 + C_s^2)/2$, where $C_a^2$ is the squared coefficient of variation of interarrival times.
 
 ## Fan-out amplification
 
@@ -73,7 +75,7 @@ $$
 
 so if a fraction $p = 1 - F(t)$ of leaf requests are slower than $t$, a fraction $1 - (1-p)^k$ of root requests are. The $q$-th percentile of the root is the $q^{1/k}$-th percentile of one leaf. For $k = 100$ the root median is the leaf's 99.31st percentile, and the root p99 is the leaf's 99.99th.
 
-Dean and Barroso's example: servers typically respond in 10 ms but have a p99 of one second. With one server, one request in 100 takes a second; with a fan-out of 100, $1 - 0.99^{100} = 63\%$ of requests do. In a measured Google service, the p99 for one random leaf request (measured at the root) was 10 ms, the p99 for all leaf requests to finish was 140 ms, and the p99 for 95% of them was 70 ms. Waiting for the slowest 5% of leaves accounted for half of the root's p99.
+Dean and Barroso give the example of servers that respond in 10 ms in the typical case but have a p99 of one second. With one server, one request in 100 takes a second. With a fan-out of 100, $1 - 0.99^{100} = 63\%$ of requests do.
 
 ```mermaid
 flowchart TD
@@ -87,7 +89,7 @@ flowchart TD
     LS --> J
 ```
 
-Simulating with the lognormal above (a request's latency is the maximum of $k$ independent draws) reproduces the formula:
+Simulating with the $\sigma = 1$ lognormal (a request's latency is the maximum of $k$ independent draws) reproduces the formula:
 
 ```python
 import numpy as np
@@ -99,17 +101,17 @@ for k in [1, 10, 100]:
     print(k, np.percentile(fan, 50).round(2), np.percentile(fan, 99).round(2))
 ```
 
-At fan-out 100 the simulated p50 is 11.69 and p99 is 41.36, against $e^{\Phi^{-1}(0.5^{1/100})} = 11.73$ and $e^{\Phi^{-1}(0.99^{1/100})} = 41.17$ from the formula. On real servers the independence assumption fails, in both directions, as [[#Fan-out on a real server]] measures.
+At fan-out 100 the simulated p50 is 11.69 and p99 is 41.36, and the formula gives $e^{\Phi^{-1}(0.5^{1/100})} = 11.73$ and $e^{\Phi^{-1}(0.99^{1/100})} = 41.17$. On real servers the independence assumption fails in both directions ([[#Fan-out on a real server]]).
 
-Dean and Barroso trace per-server variability to shared resources, background daemons that "can generate multi-millisecond hiccups", garbage collection and log compaction, queueing at several layers, and power throttling; SSD garbage collection "can increase read latency by a factor of 100 with even a modest level of write activity". At scale not all of these can be removed, so systems must tolerate the tail.
+Dean and Barroso trace per-server variability to shared resources, background daemons that "can generate multi-millisecond hiccups", garbage collection and log compaction, queueing at several layers, and power throttling. SSD garbage collection "can increase read latency by a factor of 100 with even a modest level of write activity". They argue that at scale not all of these sources can be removed, so systems must tolerate the tail.
 
 ## Fan-out on a real server
 
-To test the formula, I ran 64 `redis-server` processes on one VM and a Go client that, for each root request, sends `GET` to $k$ distinct random servers, waits for all replies, and records the root latency and each leaf's latency. Each fan-out $k \in \{1, 4, 16, 64\}$ was run three times with 20,000 root requests, closed-loop with one request outstanding. The figure replays the recorded histograms and computes $F(t)^k$ from the recorded single-leaf distribution.
+To test the formula on real servers, 64 `redis-server` processes ran on one VM. For each root request, a Go client sends `GET` to $k$ distinct random servers, waits for all replies, and records the root latency and each leaf's latency. Each fan-out $k \in \{1, 4, 16, 64\}$ was run three times with 20,000 root requests, closed-loop with one request outstanding. The figure replays the recorded histograms next to $F(t)^k$ computed from the recorded single-leaf distribution.
 
 <FanoutTail k={16} />
 
-The tables give means over three runs in microseconds (± the standard deviation across runs where it exceeds 10%). "Independent" is $F^k$ from the leaf distribution measured alone ($k = 1$); "loaded" uses the leaf distribution measured within the same fan-out.
+Values are means over three runs in microseconds (± the standard deviation across runs where it exceeds 10%). "Independent" is $F^k$ from the leaf distribution measured alone ($k = 1$); "loaded" uses the leaf distribution measured within the same fan-out.
 
 | $k$ | Leaf p50 | Root p50: independent | loaded | measured |
 | ---: | ---: | ---: | ---: | ---: |
@@ -125,18 +127,20 @@ The tables give means over three runs in microseconds (± the standard deviation
 | 16 | 329 (±55) | 1,055 | 480 |
 | 64 | 1,054 (±788) | 3,691 (±1,138) | 1,432 (±311) |
 
-At $k = 1$ the root exceeds the leaf by about 10 µs, the client's own overhead per request. One leaf's p99 measured alone is 134 µs (the figure uses the pooled value, 135 µs). The share of root requests slower than that was 1.9%, 25%, 99.9% and 100% at $k = 1$, 4, 16 and 64, against 1.0%, 3.9%, 15% and 47% from $1 - 0.99^k$.
+At $k = 1$ the root exceeds the leaf by about 10 µs, the client's own overhead per request. One leaf's p99 measured alone is 134 µs (the figure uses the pooled value, 135 µs). The share of root requests slower than that was 1.9%, 25%, 99.9% and 100% at $k = 1$, 4, 16 and 64. The formula $1 - 0.99^k$ gives 1.0%, 3.9%, 15% and 47%.
 
-**The leaf distribution depends on the fan-out.** A leaf's median latency rose from 51 µs alone to 79, 157 and 453 µs at fan-outs of 4, 16 and 64. Each root request makes $k$ server processes and $k$ client goroutines runnable at once on 4 vCPUs, so leaves queue for CPU behind each other. The single-leaf distribution therefore understates every root percentile: at $k = 16$ the measured median was 2.3 times the independent prediction, and 99.9% of roots were slower than one leaf's p99, against 15% from the formula.
+A leaf's median latency rose from 51 µs alone to 79, 157 and 453 µs at fan-outs of 4, 16 and 64. Each root request makes $k$ server processes and $k$ client goroutines runnable at once on 4 vCPUs, so leaves queue for CPU behind each other. The leaf distribution measured alone therefore understates every root percentile. At $k = 16$ the measured median was 2.3 times the independent prediction, and 99.9% of roots were slower than one leaf's p99, where the formula gives 15%.
 
-The size of this effect comes from leaves sharing 4 vCPUs. The mechanism is general: a fan-out request loads whatever its leaves share, such as the root's network interface and the switch port toward it (incast), and the leaf latency that belongs in the formula is the latency at that load.
+The size of this effect comes from leaves sharing 4 vCPUs. The same mechanism applies to anything the leaves share, such as the root's network interface and the switch port toward it (incast). The leaf latency that belongs in the formula is the latency under that load.
 
-**Correlated leaves amplify the tail less than independent ones.** The loaded leaf distribution overpredicts the median by 5% at $k = 4$, 16% at $k = 16$ and 36% at $k = 64$, and the tail by more: at $k = 16$ the measured root p99 was 480 µs against 1,055 µs predicted, and at $k = 64$ it was 1,432 against 3,691. Leaves in one request were slow together. The intraclass correlation of log leaf latency within a request (the share of variance explained by which request a leaf belonged to) was 0.23 to 0.30 across fan-outs. When leaf latencies are positively associated, the maximum of $k$ draws is stochastically smaller than for independent draws with the same marginals: a stall that delays many leaves at once produces one slow maximum, where independent stalls would give $k$ chances at one.
+Leaves that are slow together amplify the tail less than independent leaves would. The loaded leaf distribution overpredicts the median by 5% at $k = 4$, 16% at $k = 16$ and 36% at $k = 64$, and the tail by more. The intraclass correlation of log leaf latency within a request (the share of variance explained by which request a leaf belonged to) was 0.23 to 0.30 across fan-outs.
 
-With the single-leaf distribution the two errors partly cancel: at $k = 64$ the formula predicted a median 5.7 times too low (132 against 748 µs) but a p99 within the run-to-run spread. For capacity planning, leaf latency has to be measured under the fan-out load production generates. With $p$ taken from that loaded distribution, $1 - (1-p)^k$ is an upper bound on the slow fraction when leaf latencies are positively associated.
+When leaf latencies are positively associated, the maximum of $k$ draws is stochastically smaller than for independent draws with the same marginals. A stall that delays many leaves at once produces one slow maximum, where independent stalls would give $k$ chances at one.
+
+With the single-leaf distribution the two errors partly cancel. At $k = 64$ the formula predicted a median 5.7 times too low (132 against 748 µs) but a p99 within the run-to-run spread. For capacity planning, leaf latency has to be measured under the fan-out load production generates. With $p$ taken from that loaded distribution, $1 - (1-p)^k$ is an upper bound on the slow fraction when leaf latencies are positively associated.
 
 > [!note]- Hedging on this testbed
-> Each run above was repeated with hedging: a leaf that had not answered by the 95th percentile of leaf latency at that fan-out (106 µs at $k = 1$, 280 µs at $k = 16$) got a second `GET` on another server, and the first reply counted.
+> Each run was repeated with hedging. A leaf that had not answered by the 95th percentile of leaf latency at that fan-out (106 µs at $k = 1$, 280 µs at $k = 16$) got a second `GET` on another server, and the first reply counted.
 >
 > | | Hedged leaf requests | Root p50 | Root p99 | Root p99.9 |
 > | --- | ---: | ---: | ---: | ---: |
@@ -145,7 +149,7 @@ With the single-leaf distribution the two errors partly cancel: at $k = 64$ the 
 > | $k = 16$, no hedge | | 248 | 480 | 1,872 (±250) |
 > | $k = 16$, hedge at 280 µs | 2.0% | 287 | 509 | 841 (±119) |
 >
-> Hedging raised the median and p99 at both fan-outs and lowered the $k = 16$ p99.9 from 1,872 to 841 µs. A sub-millisecond hedge needs a timer of matching resolution. A Go runtime timer set for 115 µs fired after a median of 1,107 to 1,122 µs on this VM (three sets of 2,000 trials, `fanout -timer 115`), because an idle Go process waits in the network poller with a millisecond-granularity timeout ([golang/go#44343](https://github.com/golang/go/issues/44343)). The client therefore arms each hedge with `nanosleep` on a separate OS thread. That thread costs CPU on every request, hedged or not, on a machine the fan-out already saturates; this is the likely cause of the higher median, inferred from the timings and not measured separately. Dean and Barroso hedge after 10 ms, where arming a timer is negligible, and the queueing cost of hedge load is simulated in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#Hedged Requests Add Load|Hedged Requests Add Load]].
+> Hedging raised the median and p99 at both fan-outs and lowered the $k = 16$ p99.9 from 1,872 to 841 µs. A sub-millisecond hedge needs a timer of matching resolution. A Go runtime timer set for 115 µs fired after a median of 1,107 to 1,122 µs on this VM (three sets of 2,000 trials, `fanout -timer 115`), because an idle Go process waits in the network poller with a millisecond-granularity timeout ([golang/go#44343](https://github.com/golang/go/issues/44343)). The client therefore arms each hedge with `nanosleep` on a separate OS thread. That thread costs CPU on every request, hedged or not, on a machine the fan-out already saturates. This is the likely cause of the higher median, inferred from the timings and not measured separately. Dean and Barroso hedge after 10 ms, where arming a timer is negligible. The queueing cost of hedge load is simulated in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#Hedged Requests Add Load|Hedged Requests Add Load]].
 
 > [!note]- Measurement record
 > - **Code**: [`fanout.go`](tail-latency-fanout/fanout.go) (client), [`servers.sh`](tail-latency-fanout/servers.sh) (starts 64 `redis-server` processes on ports 7000 to 7063 with persistence off and a 100-byte value under key `k`), [`run.sh`](tail-latency-fanout/run.sh) (every run), [`analyze.py`](tail-latency-fanout/analyze.py) (percentiles, predictions, correlation). From `notes/content/systems/performance/tail-latency-fanout/`: `./servers.sh start && ./run.sh && ./servers.sh stop && python3 analyze.py`.
@@ -157,15 +161,15 @@ With the single-leaf distribution the two errors partly cancel: at $k = 64$ the 
 
 ## Measuring and aggregating percentiles
 
-Percentiles do not compose. The p99 of a union of request streams is not the mean, the maximum or any fixed function of the per-stream p99s, so an average of per-host p99s is not a percentile of any set of requests. Aggregation needs the distributions: full histograms or mergeable quantile sketches. [HdrHistogram](https://hdrhistogram.org/) records into logarithmic buckets with a configured number of significant digits. [DDSketch](https://arxiv.org/abs/1908.10693) bounds the relative error of every quantile and merges exactly. [t-digest](https://arxiv.org/abs/1902.04023) concentrates its accuracy at the extreme quantiles.
+The p99 of a union of request streams is not the mean, the maximum or any fixed function of the per-stream p99s, and an average of per-host p99s is not a percentile of any set of requests. Aggregation needs the distributions, as full histograms or mergeable quantile sketches. [HdrHistogram](https://hdrhistogram.org/) records into logarithmic buckets with a configured number of significant digits. [DDSketch](https://arxiv.org/abs/1908.10693) bounds the relative error of every quantile and merges exactly. [t-digest](https://arxiv.org/abs/1902.04023) concentrates its accuracy at the extreme quantiles.
 
-A high percentile needs many samples. Of 20,000 requests, 20 lie above the p99.9, and the estimate rests on those 20. The root p99.9 at $k = 64$ averaged 3,418 µs with a standard deviation of 1,074 µs across three runs, while the median varied by 6%. An objective on p99.9 needs a window that holds thousands of samples above the threshold.
+Of 20,000 requests, 20 lie above the p99.9, and an estimate of the p99.9 rests on those 20. The root p99.9 at $k = 64$ averaged 3,418 µs with a standard deviation of 1,074 µs across three runs, while the median varied by 6%. An objective on p99.9 needs a window that holds thousands of samples above the threshold.
 
-Load generators that send a request only after the previous one completes undercount stalls. During a one-second stall, a closed-loop client records one slow request, while users arriving at the planned rate would have queued behind it. [Tene](https://github.com/giltene/wrk2) calls this coordinated omission; `wrk2` corrects for it by timing each request from when a constant-rate schedule intended to send it. The fan-out measurement above is closed-loop on purpose: it measures one root request in isolation.
+Load generators that send a request only after the previous one completes undercount stalls. During a one-second stall, a closed-loop client records one slow request, while users arriving at the planned rate would have queued behind it. [Tene](https://github.com/giltene/wrk2) calls this coordinated omission. `wrk2` corrects for it by timing each request from when a constant-rate schedule intended to send it. The fan-out measurement is closed-loop on purpose, because it measures one root request in isolation.
 
 ## Tail-tolerant techniques
 
-Dean and Barroso describe several techniques for tolerating per-server variability:
+Dean and Barroso's techniques for tolerating per-server variability leave each server's latency unchanged. They change which servers and which responses a request depends on.
 
 - **Hedged requests.** The client sends the request to one replica and, if no reply arrives within about the 95th-percentile latency, sends a second copy to another replica and uses the first answer. This adds about 5% load by construction. Reading 1,000 keys spread over 100 BigTable servers, hedging after 10 ms reduced p99.9 from 1,800 ms to 74 ms with 2% more requests.
 - **Tied requests.** The request is enqueued on two servers, each told the other's identity, and the server that starts executing it first cancels the other copy. The second copy goes out after twice the average network message delay (1 ms in their benchmark), so it targets queueing delay without a hedge timeout. Tied requests cut the median by 16% and the p99.9 by nearly 40%, and added less than 1% disk utilization.
@@ -173,7 +177,7 @@ Dean and Barroso describe several techniques for tolerating per-server variabili
 - **Latency-induced probation.** A replica observed to be slow stops receiving requests; shadow requests keep measuring it until it recovers.
 - **Good-enough responses and canaries.** When result quality permits, the root returns the results of the leaves that have replied instead of waiting for stragglers. A canary request goes to one or two leaves before the full fan-out, so a request that triggers an untested code path cannot crash every leaf at once.
 
-None of these makes a server faster. They change what the client samples: the minimum of two draws, avoiding draws known to be slow, or tolerating missing ones. The hedging measurement in [[#Fan-out on a real server]] adds a condition: the hedge delay has to be large compared with the client's cost of arming and sending the hedge.
+On the testbed of [[#Fan-out on a real server]], hedging also required a hedge delay large compared with the client's cost of arming and sending the hedge.
 
 ## Related notes
 

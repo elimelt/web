@@ -13,12 +13,12 @@ tags:
   - deadlock
   - distributed-systems
 date: 2024-05-11
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Two-phase commit as a protocol for atomic commitment, covering the log records each node must force and when, the conditions under which it blocks and the result that no protocol avoids blocking in general, an interactive simulator, and measurements of the latency of its forced writes and messages.
+description: Two-phase commit as a protocol for atomic commitment, the log records each node must force and when, and the conditions under which it blocks, with the result that no protocol avoids blocking in general. An interactive simulator steps through the protocol, and a benchmark measures the latency of its forced writes and messages.
 sources:
   - title: Bernstein, Hadzilacos, and Goodman (1987), Concurrency Control and Recovery in Database Systems, chapter 7
     url: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf
@@ -61,15 +61,13 @@ sources:
     type: standard
 ---
 
-Two-phase commit (2PC) is a protocol for atomic commitment, due to Gray and to [Lampson and Sturgis](https://bwlampson.site/21-CrashRecovery/WebPage.html) in the late 1970s. It ensures that a transaction whose writes span several machines either commits on all of them or aborts on all of them, although each machine can fail independently by crashing, losing its network connection, running out of space, or aborting the transaction to break a deadlock.
+A transfer that debits an account on one shard and credits one on another must take effect on both shards or neither. Each shard's machine can fail independently, by crashing, losing its network connection, running out of space, or aborting the transaction to break a deadlock.
 
-A transfer that debits an account on one shard and credits one on another must take effect on both shards or neither. 2PC guarantees this at the cost of forced log writes, extra message rounds, and the possibility of blocking when the coordinator fails.
-
-Locking is covered in [[systems/databases/transactions-serializability-isolation|transactions, serializability and isolation]], write-ahead logging in [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]].
+Making a transaction whose writes span several machines either commit on all of them or abort on all of them is the problem of *atomic commitment*. Two-phase commit (2PC), due to Gray and to [Lampson and Sturgis](https://bwlampson.site/21-CrashRecovery/WebPage.html) in the late 1970s, solves it at the cost of forced log writes and extra message rounds, and it can block when the coordinator fails. It builds on locking ([[systems/databases/transactions-serializability-isolation|transactions, serializability and isolation]]) and on write-ahead logging ([[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval]]).
 
 ## The atomic commitment problem
 
-One process, the **coordinator**, runs the protocol. The others, the **participants**, each hold part of the transaction's writes. (The coordinator can also be a participant.) Every participant votes yes or no and later decides commit or abort. [Bernstein, Hadzilacos and Goodman (§7.3)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) state the requirements as five conditions:
+One process, the **coordinator**, runs the protocol. The others, the **participants**, each hold part of the transaction's writes. (The coordinator can also be a participant.) Every participant votes yes or no and later decides commit or abort. [Bernstein, Hadzilacos and Goodman (§7.3)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) state the requirements as conditions AC1 to AC5:
 
 - **AC1.** All processes that decide reach the same decision.
 - **AC2.** A process can't reverse its decision.
@@ -77,17 +75,17 @@ One process, the **coordinator**, runs the protocol. The others, the **participa
 - **AC4.** If there are no failures and everyone votes yes, the decision is commit.
 - **AC5.** If every failure is eventually repaired and no new ones occur for long enough, every process eventually decides.
 
-AC3 is where atomic commitment differs from [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]]. Consensus needs a majority to agree on some value; atomic commitment needs every participant's yes, so one participant can veto the transaction and an unreachable one can delay it. AC4 rules out the trivial protocol that always aborts. AC5 guarantees a decision only after failures are *repaired*, and most of the practical difficulty of 2PC lies between a failure and its repair.
+AC3 separates atomic commitment from [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]]. Consensus needs a majority to agree on some value. Atomic commitment needs every participant's yes, so one participant can veto the transaction and an unreachable one can delay it. AC4 rules out the trivial protocol that always aborts. AC5 guarantees a decision only after failures are *repaired*, and most of the practical difficulty of 2PC lies between a failure and its repair.
 
 2PC provides the atomicity in ACID, and the forced log writes provide durability. It does not provide the C: in [Haerder and Reuter's](https://pages.cs.wisc.edu/~nil/764/Trans/17_p287-haerder.pdf) definition, consistency means "each successful transaction by definition commits only legal results", a property of the application's transactions.
 
 ## What a participant needs before it can vote yes
 
-A yes vote commits the participant to committing the transaction if the coordinator so decides, even if the participant crashes in the interim. Two conditions must hold when it votes.
+A yes vote commits the participant to committing the transaction if the coordinator so decides, even if the participant crashes in the interim. It can make that promise only once the following hold.
 
-**Locks held until the outcome.** Until it learns the decision, the participant cannot tell whether its writes will survive, and a transaction that read them before an abort would have seen data that never existed. It therefore keeps its write locks until then, which strict two-phase locking does by releasing locks only at commit or abort ([BHG §3.5](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter3.pdf)). Two-phase *locking* (acquire, then release) and two-phase *commit* (vote, then decide) are separate ideas; 2PC relies on the first.
+**Locks held until the outcome.** Until it learns the decision, the participant cannot tell whether its writes will survive. A transaction that read them before an abort would have seen data that never existed. The participant keeps its write locks until the decision arrives. Strict two-phase locking does this by releasing locks only at commit or abort ([BHG §3.5](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter3.pdf)). Two-phase *locking* (acquire, then release) and two-phase *commit* (vote, then decide) are separate ideas, and 2PC relies on the first.
 
-**A forced log record.** The participant writes a *prepared* record to its log, with enough redo information to finish its writes after a crash, and *forces* it: it waits for the disk to confirm the write (`fsync` or `fdatasync`) before sending the vote. Otherwise it could crash after voting and recover with no record of its promise. The coordinator's commit record must likewise be on disk before any participant is told to commit. These forced writes account for most of the latency of 2PC in [[#Measured cost]].
+**A forced log record.** The participant writes a *prepared* record to its log, with enough redo information to finish its writes after a crash. It *forces* the record, waiting for the disk to confirm the write (`fsync` or `fdatasync`) before it sends the vote. Otherwise it could crash after voting and recover with no record of its promise. The coordinator's commit record must likewise be on disk before any participant is told to commit. These forced writes account for most of the latency of 2PC in [[#Commit latency on one machine|the benchmark]].
 
 ## The protocol
 
@@ -114,15 +112,17 @@ sequenceDiagram
     Note over C: log "end",<br/>forget the<br/>transaction
 ```
 
-Following [BHG's log rules (§7.4)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), the protocol has three steps.
+With [BHG's log rules (§7.4)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), the protocol runs as follows.
 
 1. **Voting.** The coordinator logs a start record and sends PREPARE to every participant. A participant that can commit forces a prepared record and votes YES. One that cannot writes an abort record, releases its locks and votes NO; it has aborted for good.
-2. **Decision.** If every vote is YES, the coordinator forces a commit record. That write is the commit point: the transaction is committed once the record is on disk, whatever happens to messages afterward. If any vote is NO, or a vote doesn't arrive in time, the coordinator writes an abort record instead.
+2. **Decision.** If every vote is YES, the coordinator forces a commit record. That write is the commit point. The transaction is committed once the record is on disk, whatever happens to messages afterward. If any vote is NO, or a vote doesn't arrive in time, the coordinator writes an abort record instead.
 3. **Completion.** The coordinator sends the decision. Each participant logs it, applies or undoes its writes, releases its locks and acknowledges. Once every participant has acknowledged, the coordinator writes an end record and forgets the transaction.
 
-Before it votes, a participant can abort on its own at any time. After it votes yes and before the decision arrives, it is in its **uncertainty period**: it can neither commit nor abort on its own, and it holds its locks. A transaction in that state is *in doubt*. The coordinator has no uncertainty period, because it makes the decision.
+Before it votes, a participant can abort on its own at any time. The interval after it votes yes and before the decision arrives is its **uncertainty period**. During it the participant can neither commit nor abort on its own, and it holds its locks. A transaction in that state is *in doubt*. The coordinator has no uncertainty period, because it makes the decision.
 
-With $N$ participants, a commit takes four message rounds (PREPARE, votes, decision, ACKs), $4N$ messages in all. The forced writes are one prepared record per participant, the coordinator's commit record, and in the [R* implementation](https://pdos.csail.mit.edu/6.824/papers/rstar.pdf) one commit record per participant: $2N + 1$. ([Gray and Lamport](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf) count only what reaching the decision needs: $3N - 1$ messages and $N + 1$ writes.) Either way, latency is set by two forced writes in sequence, a participant's prepared record and then the coordinator's commit record.
+With $N$ participants, a commit takes four message rounds (PREPARE, votes, decision, ACKs), $4N$ messages in all. The forced writes are one prepared record per participant and the coordinator's commit record. The [R* implementation](https://pdos.csail.mit.edu/6.824/papers/rstar.pdf) adds one commit record per participant, for $2N + 1$. [Gray and Lamport](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf) count only what reaching the decision needs, $3N - 1$ messages and $N + 1$ writes.
+
+Either way, latency is set by two forced writes in sequence, a participant's prepared record and then the coordinator's commit record.
 
 ## Simulator
 
@@ -140,7 +140,7 @@ Things to try:
 
 ## Failures and recovery
 
-Every failure is handled by one of two mechanisms: a timeout while waiting for a message, or recovery from the log after a crash. The coordinator attaches the list of participants to PREPARE, so each participant knows whom to ask.
+A process handles a failure either with a timeout while it waits for a message or by recovering from its log after a crash. The coordinator attaches the list of participants to PREPARE, so each participant has the list of processes it can ask.
 
 | Waiting for | Who | What it does on timeout |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ Every failure is handled by one of two mechanisms: a timeout while waiting for a
 | Nothing for this transaction | Participant | Aborts. It never voted yes. |
 | Start record, no decision | Coordinator | Aborts and tells the participants. |
 
-In the last row, [BHG](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) specify abort (some sources resend PREPARE, which is also safe): with no commit record on disk, no participant can have committed. Presumed abort ([[#Lower-cost variants]]) rests on the same fact.
+In the last row, [BHG](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) specify abort; some sources resend PREPARE, which is also safe. With no commit record on disk, no participant can have committed. Presumed abort ([[#Lower-cost variants]]) rests on the same fact.
 
 ### Cooperative termination
 
@@ -166,26 +166,30 @@ An uncertain participant that times out asks for the decision. In the basic prot
 - If it has not yet voted, it aborts on the spot and answers abort, which settles the transaction.
 - If it is also uncertain, it cannot help.
 
-An uncertain participant is therefore **blocked** exactly when every process it can reach is also uncertain.
+An uncertain participant is thus **blocked** exactly when every process it can reach is also uncertain.
 
-Cooperative termination resolves the partial cases, where the decision reached some participants or only the coordinator is cut off, but not the main one. If every participant has voted yes and the coordinator crashes before any of them receives the decision, all of them are uncertain. In the simulator, a coordinator crash at any of the six steps between sending PREPARE and receiving the last YES leaves all three participants blocked, with or without cooperative termination; a crash after the commit record is forced never does.
+Cooperative termination resolves the partial cases, in which the decision reached some participants or only the coordinator is cut off. It does not help when every participant has voted yes and the coordinator crashes before any of them receives the decision, since all of them are then uncertain. In the simulator, a coordinator crash at any of the six steps between sending PREPARE and receiving the last YES leaves all three participants blocked, with or without cooperative termination. A crash after the commit record is forced never does.
 
-A blocked participant holds its locks for as long as the failure lasts, possibly hours if the coordinator needs an operator, and every transaction touching those rows waits. PostgreSQL's [`PREPARE TRANSACTION`](https://www.postgresql.org/docs/current/sql-prepare-transaction.html) warns that a prepared transaction "continues to hold whatever locks it held" and keeps `VACUUM` from reclaiming storage, and the feature is off by default (`max_prepared_transactions = 0`). The [XA standard](https://pubs.opengroup.org/onlinepubs/009680699/toc.pdf) lets a prepared participant make a *heuristic* decision, committing or rolling back on its own to free its locks; the coordinator learns of any mismatch (`XA_HEURMIX`, `XA_HEURHAZ`) but cannot undo it, so AC1 is given up.
+A blocked participant holds its locks for as long as the failure lasts, possibly hours if the coordinator needs an operator, and every transaction touching those rows waits. PostgreSQL's [`PREPARE TRANSACTION`](https://www.postgresql.org/docs/current/sql-prepare-transaction.html) warns that a prepared transaction "continues to hold whatever locks it held" and keeps `VACUUM` from reclaiming storage. The feature is off by default (`max_prepared_transactions = 0`).
+
+The [XA standard](https://pubs.opengroup.org/onlinepubs/009680699/toc.pdf) lets a prepared participant make a *heuristic* decision, committing or rolling back on its own to free its locks. The coordinator learns of any mismatch (`XA_HEURMIX`, `XA_HEURHAZ`) but cannot undo it, so AC1 is given up.
 
 ### Why blocking can't be designed away
 
-No atomic commitment protocol avoids blocking in general. [BHG (Proposition 7.1)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf): "if communication failures or total failures are possible, then every ACP may cause processes to become blocked". [Skeen and Stonebraker (1983)](https://www.cs.purdue.edu/homes/bb/cs542-16Spr/TSE83_SS.pdf) prove that no commit protocol is resilient to a network partition when messages can be lost. The reason is the one behind the [[systems/distributed-systems/foundations/RPC|two generals problem]]: a process on one side of a partition cannot tell whether the other side has committed or aborted, and any rule that lets it decide anyway lets the two sides decide differently.
+No atomic commitment protocol avoids blocking in general. In the words of [BHG (Proposition 7.1)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), "if communication failures or total failures are possible, then every ACP may cause processes to become blocked". [Skeen and Stonebraker (1983)](https://www.cs.purdue.edu/homes/bb/cs542-16Spr/TSE83_SS.pdf) prove that no commit protocol is resilient to a network partition when messages can be lost.
 
-A protocol can require more simultaneous failures before it blocks. Three-phase commit tries this under a failure model that excludes partitions; Paxos Commit does it by replicating the decision.
+The reason is the one behind the [[systems/distributed-systems/foundations/RPC|two generals problem]]. A process on one side of a partition cannot tell whether the other side has committed or aborted, and any rule that lets it decide anyway lets the two sides decide differently.
+
+A protocol can require more simultaneous failures before it blocks. Three-phase commit attempts this under a failure model that excludes partitions, and Paxos Commit replicates the decision.
 
 > [!note]- Deep dive: three-phase commit and Paxos Commit
-> [Skeen (1981)](https://www.cs.purdue.edu/homes/bb/cs542-06Spr-bb/Nonblock-Skeen-81.pdf) showed what a non-blocking protocol needs if the network never partitions: no state may coexist with both a committed and an aborted state, and no process that hasn't learned that everyone voted yes may be in a state that coexists with a committed one. 2PC violates the second condition, since an uncertain participant can coexist with one that has committed.
+> [Skeen (1981)](https://www.cs.purdue.edu/homes/bb/cs542-06Spr-bb/Nonblock-Skeen-81.pdf) gave the conditions for a non-blocking protocol when the network never partitions. No state may coexist with both a committed and an aborted state. No process that hasn't learned that everyone voted yes may be in a state that coexists with a committed one. 2PC violates the second condition, since an uncertain participant can coexist with one that has committed.
 >
-> **Three-phase commit (3PC)** adds a round. After every YES, the coordinator sends PRE-COMMIT; a participant that receives it knows everyone voted yes and acknowledges, and only then does the coordinator send COMMIT. Now, if any operational process is uncertain, none can have committed, so survivors that find an uncertain process can abort and survivors that find a pre-committed one can commit. [BHG (Theorem 7.4)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) show 3PC never blocks without a total failure. It relies on a timeout meaning a crash, though. Under a partition each side can conclude the other has failed and decide the opposite way, and BHG note that "3PC is not used in practice".
+> **Three-phase commit (3PC)** adds a round. After every YES, the coordinator sends PRE-COMMIT. A participant that receives it has learned that everyone voted yes, and it acknowledges. Only then does the coordinator send COMMIT. If any operational process is now uncertain, none can have committed. Survivors that find an uncertain process can therefore abort, and survivors that find a pre-committed one can commit. [BHG (Theorem 7.4)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) show 3PC never blocks without a total failure. It relies on a timeout meaning a crash, though. Under a partition each side can conclude the other has failed and decide the opposite way, and BHG note that "3PC is not used in practice".
 >
-> **Paxos Commit.** [Gray and Lamport (2006)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf) observe that only each participant's vote has to be agreed fault-tolerantly. Paxos Commit runs one [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos]] instance per participant, deciding "prepared" or "aborted", with $2F + 1$ acceptors; the transaction commits iff every instance chose prepared, and any $F$ acceptors can fail without blocking it. It costs one extra message delay (5 against 4) and $F$ more forced writes. With $F = 0$ the single acceptor plays the coordinator, and 2PC "is thus the degenerate case of the Paxos Commit algorithm with a single acceptor".
+> **Paxos Commit.** [Gray and Lamport (2006)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf) observe that only each participant's vote has to be agreed fault-tolerantly. Paxos Commit runs one [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos]] instance per participant, deciding "prepared" or "aborted", with $2F + 1$ acceptors. The transaction commits iff every instance chose prepared, and any $F$ acceptors can fail without blocking it. It costs one extra message delay (5 rather than 4) and $F$ more forced writes. With $F = 0$ the single acceptor plays the coordinator, and 2PC "is thus the degenerate case of the Paxos Commit algorithm with a single acceptor".
 >
-> Production systems such as Spanner take a related route: keep 2PC but make the coordinator and each participant a Paxos or Raft group, so every forced write is a replicated log entry ([[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|non-blocking two-phase commit]]). Blocking is then bounded by leader failover time instead of repair time.
+> Production systems such as Spanner keep 2PC but make the coordinator and each participant a Paxos or Raft group, so that every forced write is a replicated log entry ([[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|non-blocking two-phase commit]]). Blocking is then bounded by leader failover time instead of repair time.
 
 ## Lower-cost variants
 
@@ -193,20 +197,20 @@ A coordinator with no record of a transaction must still answer participants' in
 
 **Presumed abort (PA).** No record means abort. The coordinator need not force an abort record, and participants don't acknowledge aborts, because a coordinator that has forgotten the transaction answers "abort" anyway. On the commit path PA costs the same as basic 2PC. It also helps read-only participants, which vote READ, release their locks, write nothing and skip the second phase.
 
-**Presumed commit (PC).** No record means commit, so participants need not force their commit records or acknowledge commits. The hazard is a coordinator that crashes before deciding and then presumes commit for a transaction some participant voted no on. So before sending PREPARE the coordinator forces a *collecting* record naming the participants, and on recovery it aborts any transaction with a collecting record and no decision. That record is an extra forced write on the critical path. The paper suggests choosing between PA and PC per transaction.
+**Presumed commit (PC).** No record means commit, so participants need not force their commit records or acknowledge commits. The hazard is a coordinator that crashes before deciding and then presumes commit for a transaction some participant voted no on. To rule this out, the coordinator forces a *collecting* record naming the participants before it sends PREPARE. On recovery it aborts any transaction with a collecting record and no decision. That record is an extra forced write on the critical path. The paper suggests choosing between PA and PC per transaction.
 
-**One participant.** A transaction that touches only one participant has nothing to agree on, and systems commit it locally without a voting phase. In Spanner's F1 workload a single-site commit averaged 72.3 ms and a multi-site commit 103.0 ms ([Spanner, table 6](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)), so placing data that is written together on one shard avoids the protocol's cost.
+**One participant.** A transaction that touches only one participant has nothing to agree on, and systems commit it locally without a voting phase. In Spanner's F1 workload a single-site commit averaged 72.3 ms and a multi-site commit 103.0 ms ([Spanner, table 6](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)). Placing data that is written together on one shard avoids the protocol's cost.
 
-## Measured cost
+## Commit latency on one machine
 
-[`commit_bench.py`](two-phase-commit-experiments/commit_bench.py) runs a coordinator and $N$ participants as separate processes on one machine, over TCP on localhost, each with its own log file; a forced write is a `pwrite` followed by `fdatasync`. Transactions run one at a time and every participant votes yes. It compares four commit paths:
+The benchmark, [`commit_bench.py`](two-phase-commit-experiments/commit_bench.py), runs a coordinator and $N$ participants as separate processes on one machine, over TCP on localhost, each with its own log file. A forced write is a `pwrite` followed by `fdatasync`. Transactions run one at a time, and every participant votes yes. The benchmark compares these commit paths:
 
 - **2PC** as in [[#The protocol]] (presumed abort is identical on the commit path).
 - **Presumed commit**, with its forced collecting record before PREPARE and no participant commit force or ACK.
-- **Implicit commit**, the idea behind [CockroachDB's parallel commits](https://www.cockroachlabs.com/blog/parallel-commits/): the coordinator forces a record listing the participants *while* the PREPAREs are in flight, and the transaction counts as committed once that record is durable and every participant has voted yes. The coordinator's separate commit write leaves the critical path.
+- **Implicit commit**, the idea behind [CockroachDB's parallel commits](https://www.cockroachlabs.com/blog/parallel-commits/). The coordinator forces a record listing the participants *while* the PREPAREs are in flight, and the transaction counts as committed once that record is durable and every participant has voted yes. The coordinator's separate commit write leaves the critical path.
 - **2PC without fsync**, the same messages with no forced writes, to separate network and CPU cost from the disk.
 
-Commit latency runs from a transaction's start to its commit point; lock hold runs, in each participant, from PREPARE to releasing its locks. Each cell is the mean ± standard deviation of the median over 5 repetitions of 2,000 transactions; a single `fdatasync` on this disk takes a median of 95 µs.
+Commit latency runs from a transaction's start to its commit point. Lock hold runs, in each participant, from PREPARE to releasing its locks. Each cell is the mean ± standard deviation of the median over 5 repetitions of 2,000 transactions. A single `fdatasync` on this disk takes a median of 95 µs.
 
 | Variant | $N$ | Messages | Forced writes | Commit latency | Lock hold |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -221,10 +225,13 @@ Commit latency runs from a transaction's start to its commit point; lock hold ru
 
 [`results.txt`](two-phase-commit-experiments/results.txt) has every $N$ from 1 to 16 and the 99th percentiles.
 
-- **Forced writes set the latency.** With one participant, 2PC commits in 260 µs and the same messages without `fdatasync` take 45 µs. The no-sync time plus two median forced writes predicts about 235 µs. Across machines each round trip adds network latency, but on one machine nearly all of the cost is the disk.
-- **Taking one forced write off the critical path helps.** Implicit commit sends the same messages and forces the same records, but overlaps the coordinator's write with the votes, and commits 28% faster at $N = 1$ and 15% faster at $N = 16$. CockroachDB reports the same effect with consensus writes: two sequential rounds become one.
-- **Presumed commit trades latency for fewer writes and messages.** It forces $N + 2$ records against $2N + 1$ and sends $3N$ messages against $4N$, but its extra forced write comes before PREPARE, so commits are 18 to 36% slower. Its lock hold is about a third shorter at $N = 1$, since participants release locks without forcing a commit record.
-- **Latency grows with $N$.** With independent disks, 2PC at $N = 16$ would take about 506 µs (the slowest of 16 forced writes plus one more); the measured 856 µs is higher because 17 processes share one disk and four cores here. Separate machines remove that contention but not the wait for the slowest participant: [Spanner (table 4)](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf) reports mean 2PC latency of 17.0 ms with 1 participant, 35.5 ms with 25 and 150.5 ms with 200.
+With one participant, 2PC commits in 260 µs, and the same messages without `fdatasync` take 45 µs. The no-sync time plus two median forced writes predicts about 235 µs. Across machines each round trip adds network latency, but on one machine nearly all of the cost is the disk.
+
+Implicit commit sends the same messages and forces the same records as 2PC, but it overlaps the coordinator's write with the votes. It commits 28% faster at $N = 1$ and 15% faster at $N = 16$. CockroachDB reports the same effect with consensus writes, where two sequential rounds become one.
+
+Presumed commit forces $N + 2$ records instead of $2N + 1$ and sends $3N$ messages instead of $4N$. Its extra forced write comes before PREPARE, however, and its commits are 18 to 36% slower. Its lock hold is about a third shorter at $N = 1$, since participants release locks without forcing a commit record.
+
+With independent disks, 2PC at $N = 16$ would take about 506 µs, the slowest of 16 forced writes plus one more. The measured 856 µs is higher because 17 processes share one disk and four cores here. Separate machines remove that contention but not the wait for the slowest participant. [Spanner (table 4)](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf) reports mean 2PC latency of 17.0 ms with 1 participant, 35.5 ms with 25 and 150.5 ms with 200.
 
 > [!note]- Measurement record
 > - Machine: 4-vCPU Intel Xeon at 2.10 GHz (cloud VM), Linux 6.18, ext4 on a virtio disk; Python 3.13.18.
@@ -243,18 +250,18 @@ Commit latency runs from a transaction's start to its commit point; lock hold ru
 
 ## 2PC in production systems
 
-These systems differ in what plays the coordinator, where the forced writes go, and how a crashed coordinator's transactions are finished.
-
-- **[Spanner](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)** runs 2PC between Paxos groups, with one participant group as coordinator, so every prepare and commit record is a Paxos write. The coordinator picks a commit timestamp no smaller than any participant's prepare timestamp and waits out the clock uncertainty (*commit wait*, about $2\varepsilon$ with $\varepsilon$ around 4 ms) before the result becomes visible. Prepared participants still wait while a failed coordinator group elects a new leader, about 10 seconds in the paper's zone-failure experiment. [[systems/distributed-systems/foundations/clocks|Clocks]] covers TrueTime and commit wait.
-- **[CockroachDB](https://www.cockroachlabs.com/blog/parallel-commits/)** *parallel commits* writes the transaction record in a STAGING state, listing the in-flight writes, at the same time as those writes. The transaction is committed if the record is COMMITTED, or STAGING with every listed write succeeded, so the client gets an answer after one round of consensus instead of two. Whoever finds a STAGING record left by a failed coordinator checks each listed write and prevents any missing one from ever succeeding.
-- **[Percolator](https://research.google/pubs/pub36726/)** has no separate coordinator. The client locks every cell it writes in Bigtable, one lock designated primary, and commits by replacing the primary lock with a write record; that single write is the commit point. A crashed client's locks are cleaned up by whichever transaction finds them: rolled forward if the primary has a write record, rolled back otherwise.
-- **[DynamoDB](https://www.usenix.org/system/files/atc23-idziorek.pdf)** coordinators run prepare and commit phases against the storage nodes, using timestamp ordering instead of locks. Each transaction is recorded in a persistent ledger, recovery managers hand stalled ones to a new coordinator, and storage nodes ignore duplicate writes, so two coordinators finishing the same transaction is harmless. Write transactions take about 4 times the latency of plain writes.
+- **[Spanner](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)** runs 2PC between Paxos groups, with one participant group as coordinator, so every prepare and commit record is a Paxos write. The coordinator picks a commit timestamp no smaller than any participant's prepare timestamp. It waits out the clock uncertainty (*commit wait*, about $2\varepsilon$ with $\varepsilon$ around 4 ms) before the result becomes visible ([[systems/distributed-systems/foundations/clocks|clocks]]). Prepared participants still wait while a failed coordinator group elects a new leader, about 10 seconds in the paper's zone-failure experiment.
+- **[CockroachDB](https://www.cockroachlabs.com/blog/parallel-commits/)** *parallel commits* writes the transaction record in a STAGING state, listing the in-flight writes, at the same time as those writes. The transaction is committed if the record is COMMITTED, or STAGING with every listed write succeeded. The client gets an answer after one round of consensus instead of two. Whoever finds a STAGING record left by a failed coordinator checks each listed write and prevents any missing one from ever succeeding.
+- **[Percolator](https://research.google/pubs/pub36726/)** has no separate coordinator. The client locks every cell it writes in Bigtable, with one lock designated primary. It commits by replacing the primary lock with a write record, and that single write is the commit point. Whichever transaction finds a crashed client's locks cleans them up, rolling them forward if the primary has a write record and back otherwise.
+- **[DynamoDB](https://www.usenix.org/system/files/atc23-idziorek.pdf)** coordinators run prepare and commit phases against the storage nodes, using timestamp ordering instead of locks. Each transaction is recorded in a persistent ledger, and recovery managers hand stalled ones to a new coordinator. Storage nodes ignore duplicate writes, so two coordinators finishing the same transaction is harmless. Write transactions take about 4 times the latency of plain writes.
 - **[Calvin](https://www.cs.princeton.edu/courses/archive/fall19/cos418/papers/calvin.pdf)** removes the commit protocol. Replicas agree on the order of transactions before executing them, deterministically, so a node failure can't force an abort and there is nothing to vote on. Every transaction must declare its read and write sets in advance.
 - **[Cornus](https://www.vldb.org/pvldb/vol16/p379-guo.pdf)** applies implicit commit to databases whose logs live in shared cloud storage. A transaction commits iff every participant logged a yes vote, and an uncertain participant can settle the outcome by conditionally writing ABORT into an undecided participant's log. It reports up to 1.9 times lower latency than 2PC.
 
 ## Deadlocks across participants
 
-Participants holding locks on several machines can deadlock in a way no single one sees: T1 waits for a lock T2 holds on shard A while T2 waits for one T1 holds on shard B. A single-node database such as PostgreSQL finds cycles in its waits-for graph (after a lock wait exceeds [`deadlock_timeout`](https://www.postgresql.org/docs/current/runtime-config-locks.html), 1 second by default) and aborts one transaction. A global waits-for graph is expensive to build, so distributed systems such as Spanner prevent cycles instead. Wound-wait, from [Rosenkrantz, Stearns and Lewis (1978)](https://doi.org/10.1145/320251.320260), gives each transaction a timestamp: an older transaction that wants a younger one's lock aborts ("wounds") it, and a younger one waits for an older one. Waits only go from young to old, so no cycle can form. In 2PC the coordinator's vote timeout also turns a deadlock during the first phase into an abort.
+Participants holding locks on several machines can deadlock in a way that no single machine detects from its own locks. T1 waits for a lock T2 holds on shard A while T2 waits for one T1 holds on shard B. A single-node database such as PostgreSQL finds cycles in its waits-for graph and aborts one transaction; it searches after a lock wait exceeds [`deadlock_timeout`](https://www.postgresql.org/docs/current/runtime-config-locks.html), 1 second by default. A global waits-for graph is expensive to build, so distributed systems such as Spanner prevent cycles instead.
+
+Wound-wait, from [Rosenkrantz, Stearns and Lewis (1978)](https://doi.org/10.1145/320251.320260), gives each transaction a timestamp. An older transaction that wants a younger one's lock aborts ("wounds") it, and a younger one waits for an older one. Waits only go from young to old, so no cycle can form. In 2PC the coordinator's vote timeout also turns a deadlock during the first phase into an abort.
 
 ## Related notes
 

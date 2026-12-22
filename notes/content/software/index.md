@@ -6,7 +6,7 @@ tags:
   - java
   - teaching
 date: 2026-07-31
-updated: 2026-12-06
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -14,7 +14,7 @@ status: evergreen
 description: Software engineering notes on programming languages and their standard libraries.
 ---
 
-The software engineering section covers the practical use of programming languages and their standard libraries, for material that falls outside the systems and algorithms sections. It currently contains notes on Java.
+Java is so far the only programming language with notes of its own, on its standard library and on the garbage collectors of the JVM. Language topics that belong to systems or algorithms are filed in those sections instead.
 
 ## Notes
 

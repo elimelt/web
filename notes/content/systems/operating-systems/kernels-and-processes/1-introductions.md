@@ -13,18 +13,18 @@ tags:
   - availability
   - fault isolation
 date: 2023-12-22
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: Chapter 1 of Operating Systems, Principles and Practice on the roles of an operating system, virtualization and design goals, with answers to the chapter's design exercises.
+description: What an operating system does for applications and which design goals it balances, following chapter 1 of Operating Systems, Principles and Practice, with answers to the chapter's design exercises.
 sources:
   - https://www.kea.nu/files/textbooks/ospp/osppv1.pdf
   - https://doi.org/10.1145/1629575.1629596
 ---
 
-An operating system (OS) is the layer of software that manages a computer's resources for its users and their applications. These notes follow chapter 1 of [*Operating Systems: Principles and Practice*](https://www.kea.nu/files/textbooks/ospp/osppv1.pdf) (Anderson and Dahlin), volume 1. The answers to the chapter's exercises are informal design sketches.
+An operating system (OS) is the layer of software that manages a computer's resources for its users and their applications. Chapter 1 of [*Operating Systems: Principles and Practice*](https://www.kea.nu/files/textbooks/ospp/osppv1.pdf) (Anderson and Dahlin), volume 1, describes the roles an OS plays and the goals its design balances. The answers to the chapter's exercises are informal design sketches.
 
 ## Roles of an operating system
 
@@ -65,7 +65,7 @@ A system that fails every 30 days and takes an hour to restart is available $720
 
 **Portability.** A portable OS keeps its abstractions fixed as the hardware changes. The **abstract virtual machine** (AVM) is the interface the OS presents to applications: system calls, the memory model and the rules for using them. The **hardware abstraction layer** (HAL) is the interface the kernel uses to reach the hardware, so moving to a new processor changes only the HAL.
 
-**Performance.** Performance has several measures:
+**Performance.** Measures of performance include
 
 - **Overhead** is the added resource cost of implementing an abstraction.
 - **Efficiency** is the absence of overhead.
@@ -76,7 +76,7 @@ A system that fails every 30 days and takes an hour to restart is available $720
 
 **Adoption.** Adoption by users and developers is also a design goal.
 
-These goals conflict. An OS may give up some performance to keep a stable interface, and performance is often traded against complexity.
+These goals conflict, as when an OS gives up some performance to keep a stable interface. Performance is also often traded against complexity.
 
 ### History
 
@@ -149,13 +149,13 @@ Memory needs hardware support: an address translation unit that confines each pr
 - **Through messages passed between applications?** Applications read and write sockets or pipes, and pipes let programs be composed as streams.
 - **Through regions of memory shared between the applications?** A kernel-owned shared region with a reentrant locking service around it.
 
-The OS should support all three; each has its own costs and correctness conditions.
+The OS should support all three. Each has its own costs and correctness conditions.
 
 ### 8. How would you design combined hardware and software support to provide the illusion of a nearly infinite virtual memory on a limited amount of physical memory?
 
 Main memory acts as a cache for disk. A table records where each process's memory lives. When a process blocks on I/O, the OS writes its memory to disk and gives the space to another process, then loads it back when the process is ready.
 
-Moving whole processes is **swapping**. Real systems page instead: a hardware memory management unit translates each address through a page table, and touching a page that is on disk raises a page fault, after which the OS loads that page and restarts the instruction.
+Moving whole processes is **swapping**. Paging moves single pages instead. A hardware memory management unit translates each address through a page table. Touching a page that is on disk raises a page fault, after which the OS loads that page and restarts the instruction.
 
 ### 9. How would you design a system to run an entire operating system as an application on top of another operating system?
 
@@ -163,7 +163,7 @@ The hardware presents fixed interfaces, so emulating them simulates the hardware
 
 ### 10. How would you design a system to update complex data structures on disk in a consistent fashion despite machine crashes?
 
-A write-ahead log records each update before it is applied. Each record describes one change and carries an increasing ID, and a durable counter holds the last ID applied. A record must reach disk before the change it describes, and an update is done only once its records, ending with a commit record, are on disk. Records can be batched in memory for throughput, but a batch is flushed before any of its changes are written in place. After a crash, recovery replays committed records past the counter and discards uncommitted ones; replaying from the start also works if records are idempotent.
+A write-ahead log records each update before it is applied. Each record describes one change and carries an increasing ID, and a durable counter holds the last ID applied. A record must reach disk before the change it describes, and an update is done only once its records, ending with a commit record, are on disk. Records can be batched in memory for throughput, but a batch is flushed before any of its changes are written in place. After a crash, recovery replays committed records past the counter and discards uncommitted ones. Replaying from the start also works if records are idempotent.
 
 ### 11. Society itself must grapple with managing resources. What ways do governments use to allocate resources, isolate misuse, and foster sharing in real life?
 

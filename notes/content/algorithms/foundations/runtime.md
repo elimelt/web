@@ -8,12 +8,12 @@ tags:
   - asymptotic notation
   - efficiency
 date: 2024-03-29
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Definitions of O, Omega, and Theta notation with a worked example, growth-rate facts for common function families, and efficiency as polynomial worst-case running time.
+description: The definitions of O, Omega and Theta, worked on one quadratic, the relative growth of polynomial, logarithmic, exponential and factorial functions, and the definition of an efficient algorithm as one with polynomial worst-case running time.
 sources:
   - title: Kleinberg and Tardos, Algorithm Design, chapter 2
     url: https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
@@ -23,9 +23,11 @@ sources:
     type: book
 ---
 
-Asymptotic notation classifies functions of the input size $n$ by their growth rate, disregarding constant factors and the values of the function below some threshold $n_0$. $O$, $\Omega$ and $\Theta$ express upper, lower and tight bounds.
+Two algorithms can be compared without benchmarking them. Running time is roughly proportional to the number of simple operations performed, so we count those operations as a function of the input size $n$.
 
-Running time is roughly proportional to the number of simple operations performed, so expressing the operation count as a function of input size in this notation allows algorithms to be compared without benchmarking them. Different inputs of the same size can take different numbers of steps, so the function usually describes the worst case: $T(n)$ is the largest number of steps taken on any input of size $n$.
+Different inputs of the same size can take different numbers of steps. Worst-case analysis defines $T(n)$ as the largest number of steps taken on any input of size $n$.
+
+Asymptotic notation classifies such functions by their growth rate, disregarding constant factors and the values of the function below some threshold $n_0$. $O$, $\Omega$ and $\Theta$ express upper, lower and tight bounds.
 
 ## O-Notation
 
@@ -77,7 +79,7 @@ $$
 \log_a n \in \Theta(\log_b n) \text{ for all } a, b > 1
 $$
 
-A change of base alters a logarithm only by a constant factor, since $\log_a n = \frac{\log_b n}{\log_b a}$. For this reason the base is usually omitted, as in $O(\log n)$.
+A change of base alters a logarithm only by a constant factor, since $\log_a n = \frac{\log_b n}{\log_b a}$. The base is therefore omitted inside asymptotic notation, as in $O(\log n)$.
 
 ### Exponential
 
@@ -97,11 +99,11 @@ Each of the $n$ factors of $n!$ is at most $n$, so $n! \le n^n$ for all $n \ge 1
 
 ## “Efficient” Algorithms
 
-A single CPU core executes on the order of $10^9$ simple operations per second. At that rate an exponential algorithm is impractical on all but small inputs. $2^{60}$ operations take about 37 years, and $n!$ exceeds that count at $n = 20$.
+A single CPU core executes on the order of $10^9$ simple operations per second, and at that rate an exponential algorithm is practical only on small inputs. $2^{60}$ operations take about 37 years, and $n!$ exceeds that count at $n = 20$.
 
-Kleinberg and Tardos define an efficient algorithm as one whose worst-case running time is polynomial in the input size, that is, at most $c \cdot n^d$ steps for some constants $c, d > 0$. Under this definition, if the input size grows by a constant factor, the running-time bound also grows by a constant factor. Doubling $n$ multiplies $c \cdot n^d$ by $2^d$, so the bound for an $n^3$ algorithm grows 8-fold on an input twice the size. A $2^n$ bound instead doubles each time $n$ increases by one.
+Kleinberg and Tardos define an efficient algorithm as one whose worst-case running time is polynomial in the input size, at most $c \cdot n^d$ steps for some constants $c, d > 0$. If the input size then grows by a constant factor, the running-time bound also grows by a constant factor. Doubling $n$ multiplies $c \cdot n^d$ by $2^d$, so the bound for an $n^3$ algorithm grows 8-fold on an input twice the size. A $2^n$ bound instead doubles each time $n$ increases by one.
 
-The definition is a convention. An $n^{100}$ algorithm is polynomial but unusable, and some exponential algorithms are fast on the inputs that occur in practice. Kleinberg and Tardos adopt it because polynomial-time algorithms for natural problems usually have small exponents, and because it makes "no efficient algorithm exists" a precise statement.
+The definition is a convention with exceptions on both sides. An $n^{100}$ algorithm is polynomial but unusable, and some exponential algorithms are fast on the inputs that occur in practice. Kleinberg and Tardos adopt it because polynomial-time algorithms for natural problems usually have small exponents, and because it makes "no efficient algorithm exists" a precise statement.
 
 ## Related notes
 

@@ -16,12 +16,12 @@ tags:
   - tr
   - regex
 date: 2025-02-12
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Splitting text into tokens, from Unix one-liners and regex tokenizers to byte-pair encoding, with the BPE training and encoding algorithms, measurements of how vocabulary size, training data and pre-tokenization set compression, sentence segmentation and minimum edit distance.
+description: Splitting text into tokens, from Unix one-liners and regex tokenizers to byte-pair encoding. The BPE training and encoding algorithms come with measurements of how vocabulary size, training data and pre-tokenization set compression, alongside sentence segmentation and minimum edit distance.
 sources:
   - title: Jurafsky & Martin, Speech and Language Processing (3rd ed. draft)
     url: https://web.stanford.edu/~jurafsky/slp3/
@@ -58,14 +58,30 @@ sources:
     type: code
 ---
 
+In 1994 [Gage](https://drdobbs.com/a-new-algorithm-for-data-compression/184402829) described a data compression scheme that replaced the most frequent pair of adjacent bytes with a byte value unused in the data, and repeated. [Sennrich, Haddow and Birch (2016)](https://aclanthology.org/P16-1162/) adapted it to learn a subword vocabulary for neural machine translation. Under the name byte-pair encoding (BPE), the procedure builds the vocabularies of GPT-2 and of OpenAI's tiktoken encodings by repeatedly merging the most frequent adjacent pair of symbols in a corpus.
 
-Tokenization is the segmentation of running text into tokens, the units on which later processing operates: words and punctuation marks in classical NLP pipelines, and in neural language models subwords drawn from a fixed vocabulary of a few tens of thousands to a few hundred thousand entries. Rule-based tokenizers, from Unix one-liners to regular expressions, state the token grammar by hand. Byte-pair encoding (BPE) learns its vocabulary from a corpus instead, by repeatedly merging the most frequent adjacent pair of symbols. Sentence segmentation and minimum edit distance are treated alongside it, following [SLP3](https://web.stanford.edu/~jurafsky/slp3/).
+Like any tokenizer, BPE segments running text into tokens, the units on which later processing operates. In classical NLP pipelines the tokens are words and punctuation marks, and rule-based tokenizers, from Unix one-liners to regular expressions, state the token grammar by hand. In neural language models they are subwords drawn from a fixed vocabulary of a few tens of thousands to a few hundred thousand entries, and BPE learns that vocabulary from a corpus.
 
-Tokenization defines the terms consumed by [[ml/nlp/reading/information-retrieval|information retrieval]] systems, the vocabulary over which [[ml/nlp/word-embeddings|embeddings]] and [[ml/deep-learning/decoder-only-transformers|decoder-only transformers]] are defined, and the units in which [[ml/nlp/prompting|prompts]] and context windows are measured.
+The tokens become the terms that [[ml/nlp/reading/information-retrieval|information retrieval]] systems index. They also form the vocabulary of [[ml/nlp/word-embeddings|embeddings]] and [[ml/deep-learning/decoder-only-transformers|decoder-only transformers]], and [[ml/nlp/prompting|prompts]] and context windows are measured in them.
 
-## Unix Tokenization
+## Sentence segmentation
 
-A single Unix pipeline implements a crude word tokenizer. `tr -sc 'A-Za-z' '\n'` squeezes every run of non-letters into a single newline, which puts one word per line. The remaining commands sort and count the words.
+NLTK's built-in functions segment text into sentences, after which the words within each sentence are tokenized and POS-tagged. `sent_tokenize` uses the Punkt model ([Kiss and Strunk 2006](https://aclanthology.org/J06-4003/)). Punkt learns abbreviations, collocations and sentence starters without supervision, so the period in "Dr." does not end a sentence.
+
+```python
+import nltk
+
+sent_text = nltk.sent_tokenize(text)
+
+for sentence in sent_text:
+    tokenized_text = nltk.word_tokenize(sentence)
+    tagged = nltk.pos_tag(tokenized_text)
+    print(tagged)
+```
+
+## Unix tokenization
+
+A single Unix pipeline implements a crude word tokenizer. `tr -sc 'A-Za-z' '\n'` squeezes every run of non-letters into a single newline and so puts one word per line. The remaining commands sort and count the words.
 
 ```bash
 # output all words in a file, one per line
@@ -81,9 +97,9 @@ tr -sc 'A-Za-z' '\n' < input.txt | tr A-Z a-z | sort | uniq -c
 tr -sc 'A-Za-z' '\n' < input.txt | tr A-Z a-z | sort | uniq -c | sort -n -r
 ```
 
-## Top-Down Regex Tokenization
+## Top-down regex tokenization
 
-A top-down tokenizer states the token grammar explicitly as alternations in a verbose regular expression, which NLTK applies to the text. The following pattern (adapted from the [NLTK book, ch. 3](https://www.nltk.org/book/ch03.html)) handles abbreviations, hyphenated words, currency, percentages, and ellipses.
+A top-down tokenizer states the token grammar explicitly as alternations in a verbose regular expression, and NLTK applies the expression to the text. The following pattern (adapted from the [NLTK book, ch. 3](https://www.nltk.org/book/ch03.html)) handles abbreviations, hyphenated words, currency, percentages, and ellipses.
 
 ```python
 import nltk
@@ -100,13 +116,13 @@ text = "This is a sentence.  This is another sentence."
 nltk.regexp_tokenize(text, pattern)
 ```
 
-Both methods produce an open vocabulary: a word not seen in training is out of vocabulary for any model built on their output. Subword tokenizers still use a regular expression of this kind, but only as a pre-tokenizer that cuts text into pieces for BPE to segment further (see [[#Byte-level BPE and pre-tokenization]]).
+Both methods produce an open vocabulary. A word not seen in training is out of vocabulary for any model built on their output. Subword tokenizers still use a regular expression of this kind, but only as a pre-tokenizer that cuts text into pieces for BPE to segment further (see [[#Byte-level BPE and pre-tokenization]]).
 
 ## Subword tokenization
 
-A word-level vocabulary cannot represent unseen words, names or misspellings, and one large enough to cover a corpus's long tail enlarges the embedding and output layers. A character- or byte-level vocabulary covers every input but produces long sequences, which raises the cost of every layer that scales with sequence length. Subword tokenizers sit between the two: frequent words become single tokens, and rare words decompose into frequent pieces, which coincide with morpheme boundaries only some of the time.
+A word-level vocabulary cannot represent unseen words, names or misspellings, and one large enough to cover a corpus's long tail enlarges the embedding and output layers. A character- or byte-level vocabulary covers every input but produces long sequences, and every layer whose cost scales with sequence length becomes more expensive. Subword tokenizers sit between the two. Frequent words become single tokens, and rare words decompose into frequent pieces. The pieces coincide with morpheme boundaries only some of the time.
 
-A tokenizer's efficiency on a text is summarized by its **compression rate**, the average number of UTF-8 bytes (or characters) per token. A higher rate means more text per context window and fewer forward passes per document. BPE began as a data compression scheme: [Gage (1994)](https://drdobbs.com/a-new-algorithm-for-data-compression/184402829) replaced the most frequent pair of adjacent bytes with a byte value unused in the data, and repeated. [Sennrich, Haddow and Birch (2016)](https://aclanthology.org/P16-1162/) adapted it to learn a subword vocabulary for neural machine translation.
+A tokenizer's efficiency on a text is summarized by its **compression rate**, the average number of UTF-8 bytes (or characters) per token. A higher rate means more text per context window and fewer forward passes per document.
 
 ## Byte-pair encoding
 
@@ -123,11 +139,15 @@ The training input is a corpus $C$ and a number of merges $k$, or equivalently a
 
 The vocabulary is $A$ plus one new symbol per merge, so its size is "the size of the initial vocabulary, plus the number of merge operations" ([Sennrich et al.](https://aclanthology.org/P16-1162/)), provided no two merges produce the same string. The merge list, in order, is the tokenizer, and a merge's position in the list is its **rank**.
 
-The paper fixes no tie-break, and implementations differ, so the same corpus can yield different merge lists. Because $f$ counts overlapping occurrences, a merge of $(a, a)$ can remove fewer symbols than its count: a run of three spaces contributes 2 to $f(\text{space}, \text{space})$, but only one merge fits in it. Training is greedy and deterministic, so a run to $k$ merges reproduces the first $k$ merges of any longer run on the same corpus; a tokenizer of every smaller size is a prefix of the largest one.
+The paper fixes no tie-break, and implementations differ, so the same corpus can yield different merge lists.
+
+Because $f$ counts overlapping occurrences, a merge of $(a, a)$ can remove fewer symbols than its count. A run of three spaces contributes 2 to $f(\text{space}, \text{space})$, but only one merge fits in it.
+
+Because training is greedy and deterministic, a run to $k$ merges reproduces the first $k$ merges of any longer run on the same corpus, and a tokenizer of every smaller size is a prefix of the largest one.
 
 ### Encoding new text
 
-To tokenize new text, pre-tokenize it with the same rule, write each piece in base symbols, and apply the merges in rank order. Two procedures are in use. Sennrich et al.'s [`apply_bpe`](https://github.com/rsennrich/subword-nmt) replays the merge list in order, applying each merge wherever it matches. GPT-2's encoder and [tiktoken](https://github.com/openai/tiktoken) repeatedly merge the lowest-ranked pair present in the piece. The two give the same segmentation, because a symbol created by merge $j$ can only occur in pairs ranked after $j$, so the lowest-ranked pair present is always the next merge in the list that applies.
+To tokenize new text, pre-tokenize it with the same rule, write each piece in base symbols, and apply the merges in rank order. Sennrich et al.'s [`apply_bpe`](https://github.com/rsennrich/subword-nmt) replays the merge list in order, applying each merge wherever it matches. GPT-2's encoder and [tiktoken](https://github.com/openai/tiktoken) instead repeatedly merge the lowest-ranked pair present in the piece. The two give the same segmentation. A symbol created by merge $j$ can only occur in pairs ranked after $j$, so the lowest-ranked pair present is always the next merge in the list that applies.
 
 The result is not the shortest segmentation the vocabulary allows. Encoding replays training's greedy choices, and a different order of the same merges can cover a word in fewer tokens.
 
@@ -147,7 +167,7 @@ The result is not the shortest segmentation the vocabulary allows. Encoding repl
 >
 > After six merges, `low` and `new` are single tokens and `newer` and `wider` share the suffix `er`, so the unseen word `lower` encodes as `low` + `er`. Without an end-of-word marker, a word-final `er` and a word-internal `er` are the same token. Sennrich et al. append an end-of-word symbol (`</w>` in their code) to keep them apart; GPT-2 instead attaches each word's leading space to the word.
 
-A piece is stored as its symbols joined by spaces, so a merge must match whole symbols only. Plain `str.replace` does not: once `either` is stored as `e i the r`, replacing `i t` produces `e ithe r`, a symbol no merge created. The version below follows the reference code in [Sennrich et al. (2016)](https://aclanthology.org/P16-1162/), which anchors the pattern with lookarounds:
+A piece is stored as its symbols joined by spaces, so a merge must match whole symbols only. Plain `str.replace` does not. Once `either` is stored as `e i the r`, replacing `i t` produces `e ithe r`, a symbol no merge created. The following version matches the reference code in [Sennrich et al. (2016)](https://aclanthology.org/P16-1162/), which anchors the pattern with lookarounds:
 
 ```python
 import re
@@ -190,28 +210,34 @@ apply_bpe("lower", merges)  # ['low', 'er']
 
 ### Byte-level BPE and pre-tokenization
 
-[GPT-2](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) runs BPE on UTF-8 bytes: "a byte-level version of BPE only requires a base vocabulary of size 256", and no input is out of vocabulary. Its vocabulary has 50,257 entries: 256 bytes, 50,000 merges and one end-of-text token. To keep merges from joining a word to the punctuation after it, GPT-2 prevents "BPE from merging across character categories" with a pre-tokenizer: a regular expression that splits text into contractions, runs of letters, runs of digits, runs of other symbols, and whitespace, each optionally preceded by one space.
+[GPT-2](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) runs BPE on UTF-8 bytes. Radford et al. note that "a byte-level version of BPE only requires a base vocabulary of size 256", and no input is out of vocabulary. Its vocabulary has 50,257 entries: 256 bytes, 50,000 merges and one end-of-text token.
+
+GPT-2 also prevents "BPE from merging across character categories", so that merges do not join a word to the punctuation after it. A pre-tokenizer enforces this. It is a regular expression that splits text into contractions, runs of letters, runs of digits, runs of other symbols, and whitespace, each optionally preceded by one space.
 
 ```python
 # GPT-2 (encoder.py); \p{L} is any letter, \p{N} any number
 r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 ```
 
-The pre-tokenizer caps compression for any vocabulary: no token spans two pieces, so bytes per token cannot exceed bytes per piece. For scripts that write vowels as combining marks, the cap is low. Devanagari vowel signs such as `ा` and `ि` are in Unicode category M (marks), not L (letters), so GPT-2's rule cuts `मानव अधिकारों` into `म`, `ा`, `नव`, ` अध`, `ि`, `क`, `ा`, `र`, `ों`. On the Hindi Universal Declaration of Human Rights this rule yields 3.87 bytes per piece, about 1.5 characters. tiktoken's `cl100k_base` rule lets a mark begin the next piece (5.31 bytes per piece), and `o200k_base` includes `\p{M}` in its letter classes (12.94). Both also split digit runs into groups of at most three (`\p{N}{1,3}`), whatever the merges would learn.
+No token spans two pieces, so bytes per token cannot exceed bytes per piece, whatever the vocabulary. This cap is low for scripts that write vowels as combining marks.
+
+Devanagari vowel signs such as `ा` and `ि` are in Unicode category M (marks), not L (letters), so GPT-2's rule cuts `मानव अधिकारों` into `म`, `ा`, `नव`, ` अध`, `ि`, `क`, `ा`, `र`, `ों`. On the Hindi Universal Declaration of Human Rights this rule yields 3.87 bytes per piece, about 1.5 characters. tiktoken's `cl100k_base` rule lets a mark begin the next piece (5.31 bytes per piece). `o200k_base` includes `\p{M}` in its letter classes (12.94). Both also split digit runs into groups of at most three (`\p{N}{1,3}`), whatever the merges would learn.
 
 ## Stepping through the merges
 
-The figure trains BPE in the browser on the opening of *Alice's Adventures in Wonderland*, two functions from CPython's `bisect.py`, the preamble of the Universal Declaration of Human Rights (UDHR) in Finnish or Hindi, or pasted text. Each step shows the pair counts that choose a merge and the token count after it. The base units switch between characters and UTF-8 bytes, and the pre-tokenizer between the GPT-2 and `o200k_base` rules; the bottom panel encodes a held-out passage.
+The figure trains BPE in the browser on the opening of *Alice's Adventures in Wonderland*, two functions from CPython's `bisect.py`, the preamble of the Universal Declaration of Human Rights (UDHR) in Finnish or Hindi, or pasted text. Each step shows the pair counts that choose a merge and the token count after it. The base units switch between characters and UTF-8 bytes, and the pre-tokenizer between the GPT-2 and `o200k_base` rules. The bottom panel encodes a held-out passage.
 
 <BpeMerges preset="alice" />
 
-With UTF-8 bytes as base units, the Hindi preset's first two merges join the lead bytes `e0 a4` and `e0 a5` that begin every Devanagari character. Under the GPT-2 rule its 1,165 characters split into 779 pieces, so no vocabulary could encode it in fewer than 779 tokens; under the `o200k_base` rule they form 223 pieces. The figure's merges match an independent Python implementation, [`bpe_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/nlp/reading/tokenization/bpe_reference.py), for every preset, base unit and rule.
+With UTF-8 bytes as base units, the Hindi preset's first two merges join the lead bytes `e0 a4` and `e0 a5` that begin every Devanagari character. Under the GPT-2 rule its 1,165 characters split into 779 pieces, and no vocabulary could encode it in fewer than 779 tokens. Under the `o200k_base` rule they form 223 pieces. An independent Python implementation, [`bpe_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/nlp/reading/tokenization/bpe_reference.py), produces the same merges for every preset, base unit and rule.
 
-## Measured compression
+## Compression by vocabulary, domain and script
 
-Byte-level BPE tokenizers were trained with Hugging Face `tokenizers` (GPT-2 pre-tokenizer, minimum pair count 2) on 8 MB from each of three mixes: English fiction from Project Gutenberg; half that fiction and half Python from the CPython standard library; and European Parliament proceedings (Europarl) in 11 languages. Each mix was trained on three random 80% subsets and evaluated on held-out text, alongside three OpenAI encodings: `r50k_base` (GPT-2, the original GPT-3), `cl100k_base` (GPT-4) and `o200k_base` (GPT-4o and later).
+Byte-level BPE tokenizers were trained with Hugging Face `tokenizers` (GPT-2 pre-tokenizer, minimum pair count 2) on 8 MB of text from each training mix. One mix is English fiction from Project Gutenberg. Another is half that fiction and half Python from the CPython standard library. The third is European Parliament proceedings (Europarl) in 11 languages.
 
-**Vocabulary size and training data.** UTF-8 bytes per token on held-out text, mean ± standard deviation over the three subsets. The English mix ran out of pairs occurring twice at about 40,000 entries, and the English-plus-code mix at about 49,000.
+Each mix was trained on three random 80% subsets and evaluated on held-out text. The OpenAI encodings `r50k_base` (GPT-2, the original GPT-3), `cl100k_base` (GPT-4) and `o200k_base` (GPT-4o and later) were evaluated on the same text.
+
+**Vocabulary size and training data.** Each cell is UTF-8 bytes per token on held-out text, as mean ± standard deviation over the three subsets. The English mix ran out of pairs occurring twice at about 40,000 entries, and the English-plus-code mix at about 49,000.
 
 | Vocabulary (evaluated on English fiction) | trained on English | English + code | Europarl, 11 languages |
 | --- | --- | --- | --- |
@@ -239,7 +265,7 @@ Byte-level BPE tokenizers were trained with Hugging Face `tokenizers` (GPT-2 pre
 
 On the same held-out text, `r50k_base`, `cl100k_base` and `o200k_base` reach 4.08, 4.19 and 4.22 bytes per token on English fiction, and 2.17, 3.73 and 3.70 on Python.
 
-**Languages on parallel text.** Europarl sessions are translations of the same proceedings, so the ratio of a language's token count to English's on the same sessions measures how many more tokens the same content costs, the **premium** of [Petrov et al. (2023)](https://arxiv.org/abs/2305.15425). The UTF-8 column gives the ratio for raw bytes; the trained columns use the full-size tokenizers.
+**Languages on parallel text.** Europarl sessions are translations of the same proceedings. The ratio of a language's token count to English's on the same sessions therefore measures how many more tokens the same content costs. [Petrov et al. (2023)](https://arxiv.org/abs/2305.15425) call it the **premium**. The UTF-8 column gives the ratio for raw bytes, and the trained columns use the full-size tokenizers.
 
 | Language | UTF-8 bytes | trained on English | trained on Europarl |
 | --- | --- | --- | --- |
@@ -275,12 +301,13 @@ On the same held-out text, `r50k_base`, `cl100k_base` and `o200k_base` reach 4.0
 | Amharic | 7.74 | 13.73 | 13.73 |
 | Chinese, simplified | 19.35 | 27.98 | 27.98 |
 
-The measurements support four statements.
+On English fiction, compression rises with vocabulary size at a falling rate. Each doubling from 1,024 to 16,384 entries adds 0.29 to 0.40 bytes per token, and going from 16,384 to the full vocabulary of about 40,000 adds 0.26 in total. At that size a tokenizer trained on 8 MB of fiction (4.18) matches `cl100k_base` (4.19) on held-out fiction from the same collection.
 
-- **Compression rises with vocabulary size at a falling rate.** On English fiction, each doubling from 1,024 to 16,384 entries adds 0.29 to 0.40 bytes per token; going from 16,384 to the full vocabulary of about 40,000 adds 0.26 in total. A 40,000-entry tokenizer trained on 8 MB of fiction (4.18) matches `cl100k_base` (4.19) on held-out fiction from the same collection.
-- **Compression follows the training data.** Adding Python to the training mix raised compression of held-out Python from 2.66 to 3.66 bytes per token and lowered English fiction from 4.18 to 4.13. The Europarl tokenizer compresses English fiction to 3.33, though its training set contains English, so domain matters as well as language.
-- **A language absent from training is encoded nearly byte by byte.** The English-trained tokenizers encode Greek at 1.01 bytes per token, one token per byte of each two-byte letter, a premium of 10.69. With Greek as one of 11 training languages the premium falls to 1.49.
-- **Larger multilingual vocabularies reduce the premium, and the pre-tokenizer bounds it.** From `r50k_base` to `o200k_base`, the Greek premium falls from 7.86 to 2.38. `o200k_base` encodes Hindi at 8.85 bytes per token, above the 3.87 and 5.31 ceilings of the older rules, so the new rule was needed for that rate. Amharic stays at 1.0 to 1.5 bytes per token although its ceilings are 7.7 to 13.7, so its limit is the vocabulary. On the FLORES-200 parallel corpus, [Petrov et al.](https://arxiv.org/abs/2305.15425) report tokenized lengths that differ by up to 15 times across languages.
+Compression also follows the training data. Adding Python to the training mix raised compression of held-out Python from 2.66 to 3.66 bytes per token and lowered English fiction from 4.18 to 4.13. The Europarl tokenizer, whose training set contains English, compresses English fiction to 3.33, so the domain of the training text matters as well as its language.
+
+A language absent from training is encoded nearly byte by byte. The English-trained tokenizers encode Greek at 1.01 bytes per token, one token per byte of each two-byte letter, a premium of 10.69. With Greek as one of 11 training languages the premium falls to 1.49.
+
+Among the OpenAI encodings, the larger multilingual vocabularies reduce the premium: from `r50k_base` to `o200k_base`, the Greek premium falls from 7.86 to 2.38. The pre-tokenizer bounds what a vocabulary can reach. `o200k_base` encodes Hindi at 8.85 bytes per token, a rate above the 3.87 and 5.31 ceilings of the older rules that only its new rule permits. Amharic stays at 1.0 to 1.5 bytes per token although its ceilings are 7.7 to 13.7, so for Amharic the vocabulary sets the limit. On the FLORES-200 parallel corpus, [Petrov et al.](https://arxiv.org/abs/2305.15425) report tokenized lengths that differ by up to 15 times across languages.
 
 > [!note]- How this was measured
 > - **Data.** Text corpora are `gutenberg` (four of 18 books held out), `europarl_raw` (last 2 of 10 session files per language held out) and `udhr2` from [`nltk_data`](https://github.com/nltk/nltk_data). Python is CPython 3.13.18's `Lib/` without tests, split by a hash of the path into 431 training and 106 held-out files. NLTK's Europarl text is already word-tokenized, which lowers bytes per token on it; premiums compare tokenizers on the same text and are less affected.
@@ -290,9 +317,11 @@ The measurements support four statements.
 
 ### Complexity and optimality
 
-A direct implementation recounts all pairs after every merge, $O(N)$ work per merge on a corpus of $N$ symbols and $O(NM)$ for $M$ merges. Production trainers instead index which pieces contain each pair, update only the pieces a merge changes, and take the best pair from a priority queue; [Zouhar et al. (2023)](https://aclanthology.org/2023.findings-acl.38) give such an implementation in $O(N \log M)$.
+A direct implementation recounts all pairs after every merge, $O(N)$ work per merge on a corpus of $N$ symbols and $O(NM)$ for $M$ merges. Production trainers instead index which pieces contain each pair, update only the pieces a merge changes, and take the best pair from a priority queue. [Zouhar et al. (2023)](https://aclanthology.org/2023.findings-acl.38) give such an implementation in $O(N \log M)$.
 
-BPE's greedy choice does not minimize the token count. Zouhar et al. frame merge selection as maximizing the reduction in sequence length and prove, via submodularity, that greedy BPE achieves a constant fraction of the optimum, with an empirical lower bound of about 0.37. [Kozma and Voderholzer (2024)](https://arxiv.org/abs/2411.08671) show that finding an optimal merge sequence is APX-complete, so it has no polynomial-time approximation scheme unless P = NP, and bound BPE's worst-case ratio between $1/3$ and $(1 - e^{-2})/2 \approx 0.43$.
+BPE's greedy choice does not minimize the token count. Zouhar et al. frame merge selection as maximizing the reduction in sequence length. They prove, via submodularity, that greedy BPE achieves a constant fraction of the optimum, with an empirical lower bound of about 0.37.
+
+[Kozma and Voderholzer (2024)](https://arxiv.org/abs/2411.08671) show that finding an optimal merge sequence is APX-complete, so it has no polynomial-time approximation scheme unless P = NP. They bound BPE's worst-case ratio between $1/3$ and $(1 - e^{-2})/2 \approx 0.43$.
 
 ## Other subword tokenizers
 
@@ -300,28 +329,13 @@ BPE's greedy choice does not minimize the token count. Zouhar et al. frame merge
 - **Unigram language model** ([Kudo 2018](https://aclanthology.org/P18-1007/)) starts from a large candidate vocabulary and prunes the subwords whose removal least lowers the corpus likelihood under a unigram model, then segments text by its most probable segmentation. [Bostrom and Durrett (2020)](https://aclanthology.org/2020.findings-emnlp.414/) found that it "matches or outperforms BPE" on downstream tasks in English and Japanese.
 - **SentencePiece** ([Kudo and Richardson 2018](https://aclanthology.org/D18-2012/)) is a library that trains BPE or unigram models directly on raw sentences. It treats whitespace as an ordinary symbol (written `▁`), so tokenization is lossless and needs no language-specific pre-tokenizer.
 
-Deployed vocabularies have grown with multilingual coverage: GPT-2's has 50,257 entries, `cl100k_base` 100,277 and `o200k_base` 200,019. Llama 3's 128K vocabulary adds 28K tokens for other languages to 100K from tiktoken, and raises English compression from 3.17 to 3.94 characters per token over Llama 2's ([Llama Team 2024](https://arxiv.org/abs/2407.21783)).
+Deployed vocabularies have grown with multilingual coverage. GPT-2's has 50,257 entries, `cl100k_base` 100,277 and `o200k_base` 200,019. Llama 3's 128K vocabulary adds 28K tokens for other languages to 100K from tiktoken, and raises English compression from 3.17 to 3.94 characters per token over Llama 2's ([Llama Team 2024](https://arxiv.org/abs/2407.21783)).
 
-Byte-level models drop the learned vocabulary altogether: [ByT5 (Xue et al. 2022)](https://aclanthology.org/2022.tacl-1.17/) operates on raw UTF-8 bytes, and the [Byte Latent Transformer (Pagnoni et al. 2024)](https://arxiv.org/abs/2412.09871) groups bytes into patches whose boundaries depend on the entropy of the next byte, matching Llama 3 in a FLOP-controlled comparison at 8B parameters.
+Byte-level models drop the learned vocabulary altogether. [ByT5 (Xue et al. 2022)](https://aclanthology.org/2022.tacl-1.17/) operates on raw UTF-8 bytes. The [Byte Latent Transformer (Pagnoni et al. 2024)](https://arxiv.org/abs/2412.09871) groups bytes into patches whose boundaries depend on the entropy of the next byte, and it matches Llama 3 in a FLOP-controlled comparison at 8B parameters.
 
-## Segmentation and Tokenization
+## Minimum edit distance
 
-NLTK's built-in functions segment text into sentences, after which the words within each sentence are tokenized and POS-tagged. `sent_tokenize` uses the Punkt model ([Kiss and Strunk 2006](https://aclanthology.org/J06-4003/)), which learns abbreviations, collocations and sentence starters without supervision, so the period in "Dr." does not end a sentence.
-
-```python
-import nltk
-
-sent_text = nltk.sent_tokenize(text)
-
-for sentence in sent_text:
-    tokenized_text = nltk.word_tokenize(sentence)
-    tagged = nltk.pos_tag(tokenized_text)
-    print(tagged)
-```
-
-## Edit Distance
-
-Minimum edit distance is computed by dynamic programming. `dp[i][j]` is the edit distance between the first $i$ characters of `w1` and the first $j$ characters of `w2`, built up from insertions, deletions, and substitutions. This version assigns cost 1 to every operation, which gives distance 5 between `intention` and `execution`; SLP3 also presents a variant where substitution costs 2.
+[SLP3](https://web.stanford.edu/~jurafsky/slp3/) treats minimum edit distance alongside tokenization. It is computed by dynamic programming. `dp[i][j]` is the edit distance between the first $i$ characters of `w1` and the first $j$ characters of `w2`, built up from insertions, deletions, and substitutions. This version assigns cost 1 to every operation and gives distance 5 between `intention` and `execution`. SLP3 also presents a variant where substitution costs 2.
 
 ```python
 def min_edit_distance(w1, w2):

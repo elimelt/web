@@ -9,14 +9,17 @@ tags:
   - storage
   - io
 date: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-22
 status: evergreen
 description: Index of the notes on I/O devices, disks and SSDs, and how file systems map names and offsets to blocks and survive crashes.
+authors:
+  - elimelt
+  - claude-opus-5-5
 ---
 
 Persistent storage devices are addressed in blocks rather than bytes, and a crash can leave an update partially applied. A file system builds named, durable files and directories on such a device. It maps names to files and file offsets to blocks, chooses where to place new blocks, and keeps its metadata consistent across crashes.
 
-[[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O systems and secondary storage]] covers the device side and comes first. The two OSPP chapter notes give the requirements of a file system and the components that implement one, with FAT as the worked case. [[systems/operating-systems/storage-and-file-systems/file-systems|File systems]] treats the same design questions with ext4 as the example and adds crash consistency, journaling and the page cache. The device note and the ext4 note include measurements on a cloud VM; the chapter notes are explanations.
+The OSPP chapters explain the requirements of a file system and the components that implement one, with FAT as the worked case. [[systems/operating-systems/storage-and-file-systems/file-systems|File systems]] takes up the same design questions with ext4 as the example and adds crash consistency, journaling and the page cache. Measurements on a cloud VM accompany the ext4 material and [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O systems and secondary storage]], which treats the device side.
 
 ## Devices
 

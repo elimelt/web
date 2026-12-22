@@ -8,10 +8,12 @@ tags:
   - microarchitecture
   - linux
 date: 2026-12-15
+updated: 2026-12-22
 status: evergreen
-description: "How speculative execution turns a correct bounds check into a data leak: Flush+Reload cache timing, Spectre variant 1 reproduced on a Linux 6.18 VM (40 of 40 secret bytes recovered, none with LFENCE or index masking), the measured cost of each fix, Meltdown and page-table isolation, Spectre variant 2 from retpolines to branch history injection, and how to read what the kernel reports in /sys/devices/system/cpu/vulnerabilities."
+description: "How speculative execution turns a correct bounds check into a data leak through cache timing. Spectre variant 1 is reproduced on a Linux 6.18 VM (40 of 40 secret bytes recovered, none with LFENCE or index masking) along with the cost of each fix, followed by Meltdown and page-table isolation, Spectre variant 2 from retpolines to branch history injection, and what the kernel reports in /sys/devices/system/cpu/vulnerabilities."
 authors:
   - elimelt
+  - claude-opus-5-5
 sources:
   - title: "Kocher et al. (2019), Spectre Attacks: Exploiting Speculative Execution, IEEE Symposium on Security and Privacy"
     url: https://spectreattack.com/spectre.pdf
@@ -54,15 +56,21 @@ sources:
     type: source
 ---
 
-A transient-execution attack reads data through instructions that the processor executes speculatively and later discards. An out-of-order core predicts the outcome of branches and the targets of indirect jumps and runs ahead on the prediction; when the prediction turns out wrong, it squashes the results so that no architectural register or memory value reflects them ([[hardware/computer-architecture/out-of-order-execution|out-of-order execution]] describes the reorder buffer that makes this possible). Microarchitectural state is not rolled back. A cache line that a squashed load brought in stays in the cache, and its presence can be detected by timing a later access. The combination gives a program a way to compute on data that the architecture never let it read, and to transmit the result through the cache.
+In January 2018, Google Project Zero and several academic groups disclosed attacks that read data through instructions a processor executes speculatively and later discards. They were published as Spectre (variants 1 and 2) and Meltdown, and dozens of variants of these transient-execution attacks followed (Canella and others catalog them).
 
-Parts 2 to 5 described checks that run as code: a comparison in `cap_capable`, a bounds check in a system call, a permission bit in a page-table entry. Speculative execution can run the instructions after a check before the check has resolved, so a check that is correct in the architectural sense can still leak what it protects. The attacks were disclosed together in January 2018 by Google Project Zero and several academic groups, as Spectre (variants 1 and 2) and Meltdown, and dozens of variants followed (Canella and others catalog them).
+An out-of-order core predicts the outcome of branches and the targets of indirect jumps, and runs ahead on the prediction. When a prediction turns out wrong, the core squashes the results, so that no architectural register or memory value reflects them ([[hardware/computer-architecture/out-of-order-execution|out-of-order execution]] describes the reorder buffer that makes this possible).
+
+Microarchitectural state is not rolled back. A cache line that a squashed load brought in stays in the cache, and its presence can be detected by timing a later access. A program can thus compute on data that the architecture never let it read, and transmit the result through the cache.
+
+Parts 2 to 5 described checks that run as code: a comparison in `cap_capable`, a bounds check in a system call, a permission bit in a page-table entry. Speculative execution can run the instructions after a check before the check has resolved. A check that is correct in the architectural sense can still leak what it protects.
 
 ## Cache timing: Flush+Reload
 
-A side channel needs a sender and a receiver. Flush+Reload (Yarom and Falkner, 2014) uses memory that both share. The receiver flushes a line from all cache levels with `clflush`, lets the sender run, then times one load of the line. A load that hits in cache returns in tens of cycles; one that goes to DRAM takes hundreds. On the test machine (Linux 6.18.44, a 4-vCPU Firecracker VM on an Intel Xeon of family 6, model 207, at 2.1 GHz), 20,000 timed loads of one line in each state gave median latencies of 50 to 62 cycles cached and 252 to 304 cycles flushed across nine runs, with the decision threshold placed halfway (151 to 183 cycles).
+A side channel needs a sender and a receiver. Flush+Reload (Yarom and Falkner, 2014) uses memory that both share. The receiver flushes a line from all cache levels with `clflush`, lets the sender run, then times one load of the line. A load that hits in cache returns in tens of cycles, and one that goes to DRAM takes hundreds.
 
-To transmit a byte, the sender touches one of 256 lines spaced a page apart, at offset `value * 4096`; the receiver reloads all 256 and the fast one names the value. The page spacing keeps the hardware prefetcher from bringing in neighbors, and visiting the lines in a scrambled order defeats the stride prefetcher.
+On the test machine, a 4-vCPU Firecracker VM on a 2.1 GHz Intel Xeon, each of nine runs timed 20,000 loads of one line in each state. Median latencies were 50 to 62 cycles cached and 252 to 304 cycles flushed, and the decision threshold was placed halfway, at 151 to 183 cycles.
+
+To transmit a byte, the sender touches one of 256 lines spaced a page apart, at offset `value * 4096`. The receiver reloads all 256, and the fast one names the value. The page spacing keeps the hardware prefetcher from bringing in neighbors, and visiting the lines in a scrambled order defeats the stride prefetcher.
 
 ## Spectre variant 1: bounds check bypass
 
@@ -73,39 +81,57 @@ if (x < array1_size)
     temp &= array2[array1[x] * 4096];
 ```
 
-The attacker calls it many times with in-bounds `x`, training the branch predictor to predict the comparison as true. It then flushes `array1_size` from the cache, so that the comparison waits on a DRAM load, and calls the function with an out-of-bounds `x` chosen so that `array1 + x` points at a secret. The processor predicts the branch as taken and, during the hundreds of cycles before `array1_size` arrives, loads the secret byte `array1[x]` and then `array2[secret * 4096]`. When the comparison resolves to false, both loads are squashed and `temp` is unchanged, but the line for the secret value is in the cache, and Flush+Reload finds it.
+The attacker calls it many times with in-bounds `x`, which trains the branch predictor to predict the comparison as true. It then flushes `array1_size` from the cache, so that the comparison waits on a DRAM load. Finally it calls the function with an out-of-bounds `x`, chosen so that `array1 + x` points at a secret.
 
-I ran the paper's gadget against the 40-byte secret `The Magic Words are Squeamish Ossifrage.` in one process, recording for every byte and every round which probe lines read as cached. Each round makes 30 calls, five training calls to every out-of-bounds one, and a guess is the line read as cached in the most rounds. Across three runs, the secret's line was cached in 3,954 to 3,979 of the 4,000 rounds. Single rounds also catch noise (line 0 read as cached in 11% to 28% of rounds, independent of the secret), so one round recovered 28 to 36 of the 40 bytes and ten rounds 39 or 40. A hundred rounds recovered all 40 in every run.
+The processor predicts the branch as taken. During the hundreds of cycles before `array1_size` arrives, it loads the secret byte `array1[x]` and then `array2[secret * 4096]`. When the comparison resolves to false, both loads are squashed and `temp` is unchanged. The line for the secret value is still in the cache, and Flush+Reload finds it.
 
-Two fixes are in use. An `LFENCE` after the comparison prevents later instructions from executing until all earlier ones complete, so the load of `array1[x]` cannot run under the misprediction. Index masking instead computes, without a branch, a mask that is all ones when `x < size` and zero otherwise, and loads `array1[x & mask]`; a mispredicted check then loads `array1[0]`, which is not secret. The Linux kernel's `array_index_nospec()` is the second form. Neither fixed victim leaked: across six runs of 4,000 rounds, the secret's line read as cached in 0 rounds with `LFENCE` and in at most 6 with masking, no more than the background rate of a noise line, and no number of rounds recovered a byte.
+The experiment ran the paper's gadget against the 40-byte secret `The Magic Words are Squeamish Ossifrage.` in one process. For every byte and every round, it recorded which probe lines read as cached. Each round makes 30 calls, five training calls to every out-of-bounds one, and a guess is the line read as cached in the most rounds.
+
+Across three runs, the secret's line was cached in 3,954 to 3,979 of the 4,000 rounds. Single rounds also catch noise: line 0 read as cached in 11% to 28% of rounds, independent of the secret. One round therefore recovered 28 to 36 of the 40 bytes, and ten rounds 39 or 40. A hundred rounds recovered all 40 in every run.
+
+An `LFENCE` after the comparison prevents later instructions from executing until all earlier ones complete. The load of `array1[x]` then cannot run under the misprediction.
+
+Index masking computes, without a branch, a mask that is all ones when `x < size` and zero otherwise, and loads `array1[x & mask]`. A mispredicted check then loads `array1[0]`, which is not secret. The Linux kernel's `array_index_nospec()` takes this form.
+
+Neither fixed victim leaked. Across six runs of 4,000 rounds, the secret's line read as cached in 0 rounds with `LFENCE` and in at most 6 with masking, no more than the background rate of a noise line. No number of rounds recovered a byte.
 
 <SpectreProbe mode="plain" rounds={3} byte={7} caption="Recorded rounds of the Spectre variant 1 attack on byte 7 of the secret (the letter 'i'). Each probe line is shaded by the number of rounds in which it read as cached. Change the variant, the byte or the number of rounds to see how the majority vote converges, and switch to LFENCE or masking to see the secret's line disappear." />
 
-The fixes differ in cost. On in-bounds calls, where the branch is always predicted correctly, the plain victim took 2.3 to 2.8 ns per call over five runs of 100 million calls, the masked victim the same 2.3 to 2.9 ns, and the `LFENCE` victim 10.8 to 11.9 ns, because the fence drains the pipeline on every call whether or not it was mispredicted. The kernel therefore uses masking where it can identify the index, and fences only where no index exists to mask: after `swapgs` on kernel entry and at the start of copies from user memory. Those are the three items in the test machine's report for variant 1: `usercopy/swapgs barriers and __user pointer sanitization`. No compiler pass finds every gadget, and the fixes are applied by hand at sites that kernel developers and static checkers such as `smatch` identify, which is why variant 1 has no global switch.
+The fixes were also timed on in-bounds calls, where the branch is always predicted correctly. Over five runs of 100 million such calls, the plain victim took 2.3 to 2.8 ns per call and the masked victim 2.3 to 2.9 ns. The `LFENCE` victim took 10.8 to 11.9 ns, because the fence drains the pipeline on every call, whether or not the branch was mispredicted.
 
-Variant 1 also needs a victim the attacker can call with chosen inputs in the same address space. Before 2018, the eBPF verifier admitted programs written by unprivileged users that ran in the kernel, which let an unprivileged user supply the gadget as well as the input. The verifier now inserts masking for map accesses and refuses speculative paths it cannot prove safe, and many distributions now disable unprivileged BPF by default; the [[systems/operating-systems/ebpf/index|eBPF series]] covers that hardening.
+The kernel therefore uses masking where it can identify the index. It uses fences only where no index exists to mask: after `swapgs` on kernel entry, and at the start of copies from user memory. Those are the three items in the test machine's report for variant 1, `usercopy/swapgs barriers and __user pointer sanitization`.
+
+No compiler pass finds every gadget. The fixes are applied by hand at sites that kernel developers and static checkers such as `smatch` identify, and variant 1 has no global switch.
+
+Variant 1 also needs a victim that the attacker can call with chosen inputs in the same address space. Before 2018, the eBPF verifier admitted programs written by unprivileged users that ran in the kernel. An unprivileged user could then supply the gadget as well as the input. The verifier now inserts masking for map accesses and refuses speculative paths it cannot prove safe, and many distributions now disable unprivileged BPF by default. The [[systems/operating-systems/ebpf/index|eBPF series]] describes that hardening.
 
 ## Meltdown and page-table isolation
 
-Meltdown (Lipp and others, 2018) is a different failure: on affected Intel processors, a user-mode load from a kernel address raised its fault only at retirement, while the loaded value was forwarded to dependent instructions during speculation. A user program could read any kernel-mapped memory, which on Linux included all of physical memory through the direct map, at hundreds of kilobytes per second. The page-table permission bit was checked, but too late.
+Meltdown (Lipp and others, 2018) is a different failure. On affected Intel processors, a user-mode load from a kernel address checked the page-table permission bit but raised its fault only at retirement. In the meantime the loaded value was forwarded to dependent instructions during speculation. A user program could read any kernel-mapped memory at hundreds of kilobytes per second, and on Linux that included all of physical memory through the direct map.
 
-The fix was to stop mapping the kernel while user code runs. Kernel page-table isolation, based on the KAISER design of Gruss and others and merged in Linux 4.15, gives each process two page tables: the kernel one, and a user one that maps only the entry and exit trampolines, the interrupt descriptor table and a few other structures that the hardware touches on entry. Every system call, interrupt and exception switches `CR3` twice. With process-context identifiers (PCID) the switch does not flush the TLB, and the cost is mostly the `CR3` writes; without PCID every kernel entry flushes user TLB entries. The overhead depends on how often a workload enters the kernel. Later processors, including the one in the test machine, are not vulnerable, and the kernel turns isolation off on them (`meltdown: Not affected`). The trampolines that remain mapped are what EntryBleed, described in [[systems/security/memory-safety-mitigations|part 6]], times to locate the kernel.
+The fix was to stop mapping the kernel while user code runs. Kernel page-table isolation, based on the KAISER design of Gruss and others, was merged in Linux 4.15. It gives each process two page tables. The kernel one maps everything. The user one maps only the entry and exit trampolines, the interrupt descriptor table and a few other structures that the hardware touches on entry.
+
+Every system call, interrupt and exception switches `CR3` twice. With process-context identifiers (PCID) the switch does not flush the TLB, and the cost is mostly the `CR3` writes. Without PCID every kernel entry flushes user TLB entries. The overhead depends on how often a workload enters the kernel.
+
+Later processors, including the one in the test machine, are not vulnerable, and the kernel turns isolation off on them (`meltdown: Not affected`). The trampolines that remain mapped are what EntryBleed, described in [[systems/security/memory-safety-mitigations|part 6]], times to locate the kernel.
 
 ## Spectre variant 2: branch target injection
 
-Variant 2 targets indirect branches. The branch target buffer predicts the destination of an indirect `call` or `jmp` from the branch's address and recent history, and before 2018 its entries were not tagged with privilege level or process. An attacker could train it from user space so that an indirect call inside the kernel speculatively jumped to a gadget of the attacker's choosing.
+Variant 2 targets indirect branches. The branch target buffer predicts the destination of an indirect `call` or `jmp` from the branch's address and recent history. Before 2018 its entries were not tagged with privilege level or process. An attacker could train it from user space so that an indirect call inside the kernel speculatively jumped to a gadget of the attacker's choosing.
 
-Mitigations came in three generations.
+The mitigations, in the order they appeared:
 
-- **Retpoline** (Turner, Google, 2018) is a compiler transformation that replaces each indirect branch with a `call` to a thunk that pushes the target and executes `ret`. The return stack buffer predicts the `ret` from the thunk's own `call`, so speculation lands in a loop of `pause` and `lfence` that does nothing, and the indirect branch predictor is never consulted. It costs a mispredicted return on every indirect branch, and the kernel can use it only when every indirect branch in the binary, assembly included, is converted.
-- **IBRS, IBPB and STIBP** were added to existing processors by microcode: restricting indirect branch speculation while in the kernel, flushing predictor state on a context switch (IBPB, which by default the kernel issues only when switching to a task that asked for it with `prctl`), and keeping a sibling hyperthread's predictions out (STIBP). The original IBRS had to be written on every kernel entry and was slow.
+- **Retpoline** (Turner, Google, 2018) is a compiler transformation that replaces each indirect branch with a `call` to a thunk that pushes the target and executes `ret`. The return stack buffer predicts the `ret` from the thunk's own `call`, so speculation lands in a loop of `pause` and `lfence` that does nothing, and the indirect branch predictor is never consulted. Each indirect branch then incurs a mispredicted return. The kernel can use retpolines only when every indirect branch in the binary, assembly included, is converted.
+- **IBRS, IBPB and STIBP** were added to existing processors by microcode. IBRS restricts indirect branch speculation while in the kernel. IBPB flushes predictor state on a context switch, and by default the kernel issues it only when switching to a task that asked for it with `prctl`. STIBP keeps a sibling hyperthread's predictions out. The original IBRS had to be written on every kernel entry and was slow.
 - **Enhanced IBRS** (eIBRS), set once at boot, makes newer processors keep predictions trained at a lower privilege level from being used at a higher one.
 
-eIBRS was not complete. Barberis and others showed in 2022 (branch history injection) that the global branch history, which selects among predictor entries, is still shared across privilege levels, so user code can steer which kernel-trained target an indirect call in the kernel uses. The fixes are a hardware control (`BHI_DIS_S`) on processors that have it and otherwise a software loop at kernel entry that overwrites the branch history. Retbleed (Wikner and Razavi, 2022) showed that on several AMD and older Intel processors, a `ret` falls back to the branch target buffer when the return stack buffer underflows, which reopened variant 2 through the instruction retpolines relied on.
+Barberis and others showed in 2022 that eIBRS still shares the global branch history, which selects among predictor entries, across privilege levels. With branch history injection, user code can steer which kernel-trained target an indirect call in the kernel uses. The fixes are a hardware control (`BHI_DIS_S`) on processors that have it, and otherwise a software loop at kernel entry that overwrites the branch history.
+
+Retbleed (Wikner and Razavi, 2022) showed that on several AMD and older Intel processors, a `ret` falls back to the branch target buffer when the return stack buffer underflows. That reopened variant 2 through the instruction retpolines relied on.
 
 ## Reading the kernel's report
 
-The kernel records its decision for each known issue in `/sys/devices/system/cpu/vulnerabilities/`. On the test machine, 16 of the 19 entries read `Not affected`. The other three, with `meltdown` for comparison, were:
+The kernel records its decision for each known issue in `/sys/devices/system/cpu/vulnerabilities/`. On the test machine, 16 of the 19 entries read `Not affected`. The other three, and `meltdown` for comparison, read as follows.
 
 | File | Report | Meaning |
 | --- | --- | --- |
@@ -114,9 +140,11 @@ The kernel records its decision for each known issue in `/sys/devices/system/cpu
 | `spec_store_bypass` | `Mitigation: Speculative Store Bypass disabled via prctl` | store-to-load forwarding speculation is disabled only for tasks that request it |
 | `meltdown` | `Not affected` | page-table isolation is off |
 
-`BHI: Vulnerable` on a kernel built with `CONFIG_MITIGATION_SPECTRE_BHI` comes from the boot command line. Linux 6.17 added attack-vector controls, which let `mitigations=` name classes of attacker (user to kernel, user to user, guest to host, guest to guest, cross-thread) instead of individual bugs. The VM booted with `mitigations=auto,no_guest_host,no_guest_guest`, appropriate for a guest that runs no guests of its own. In 6.18's `bhi_select_mitigation()`, the automatic BHI mitigation is selected only when the guest-to-host vector is mitigated; with that vector off, it is off for user to kernel as well, even though user-to-kernel attacks remain mitigated by every other entry. The behavior follows from the source, and the report is the only place where it is visible.
+`BHI: Vulnerable` on a kernel built with `CONFIG_MITIGATION_SPECTRE_BHI` comes from the boot command line. Linux 6.17 added attack-vector controls, which let `mitigations=` name classes of attacker instead of individual bugs: user to kernel, user to user, guest to host, guest to guest, cross-thread. The VM booted with `mitigations=auto,no_guest_host,no_guest_guest`, appropriate for a guest that runs no guests of its own.
 
-The report states what the kernel decided from what it could see. A hypervisor can hide processor features from a guest, and the guest then chooses mitigations from what it sees; this VM's CPU flags listed `ibrs_enhanced`, `ibpb`, `stibp`, `ssbd` and `md_clear` but no BHI control. Because mitigations that cost performance are chosen at boot, a fleet's exposure follows from its kernels' command lines as much as from its processors.
+In 6.18's `bhi_select_mitigation()`, the automatic BHI mitigation is selected only when the guest-to-host vector is mitigated. With that vector off, the mitigation is off for user to kernel as well, even though every other entry still mitigates user-to-kernel attacks. The behavior follows from the source, and the report is the only place where it is visible.
+
+The report states what the kernel decided from what it could see. A hypervisor can hide processor features from a guest, and the guest then chooses mitigations from what it sees. This VM's CPU flags listed `ibrs_enhanced`, `ibpb`, `stibp`, `ssbd` and `md_clear` but no BHI control. Mitigations that cost performance are chosen at boot, so a fleet's exposure follows from its kernels' command lines as much as from its processors.
 
 > [!note]- How the measurements were made
 > `leak.c` in `speculative-execution-experiments/` contains the three victims (plain, `LFENCE`, masked) and the attack loop of Kocher and others' Appendix A, unchanged except for recording each round's cached lines to JSON. It first calibrates the threshold from 20,000 timed hits and 20,000 timed misses on one line. Each mode was run three times with 100 rounds per byte; the results are in `results/`. The figure replays run 1 of each mode, and its tests recompute every guess with an independent Python implementation of the vote (`test/spectre-probe.reference.py`). `cost.c` times 100 million in-bounds calls of each victim on one pinned CPU, five runs (`cost.jsonl`). `spectre_v1.c` is the paper's single-run demonstration. Compiler: GCC 13.3 at `-O2`. Machine: Linux 6.18.44 in a 4-vCPU Firecracker VM, Intel Xeon family 6 model 207 at 2.1 GHz, `mitigations=auto,no_guest_host,no_guest_guest`. A VM's timer and cache are shared with other tenants, so the noise rates are specific to this host.

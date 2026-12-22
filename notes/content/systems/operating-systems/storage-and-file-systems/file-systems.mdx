@@ -15,7 +15,7 @@ tags:
   - fsync
   - fat
 date: 2024-03-04
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -44,11 +44,11 @@ sources:
     type: lecture
 ---
 
-A **file system** turns a disk's numbered blocks, typically 4 KiB each, into named files and directories. Its design answers three questions: how to find a file's blocks, where to put new ones, and how to survive a crash halfway through a change.
+Appending a block to a file changes three blocks on the disk, the data block, the free-block bitmap and the inode, and a crash between those writes leaves them disagreeing. A **file system** has to survive such a crash while it turns a disk's numbered blocks, typically 4 KiB each, into named files and directories.
 
 ## The programming interface
 
-Files live in nested directories. The core calls are:
+Files live in nested directories, and Windows and Unix provide matching calls for them:
 
 | Windows | Unix |
 |---------|------|
@@ -62,23 +62,25 @@ Files live in nested directories. The core calls are:
 | `DeleteFile(…)` | `unlink(…)` |
 | `MoveFile(…)` | `rename(…)` |
 
-Argument lists are elided; Windows' `CreateFile`, for one, takes seven.
+Argument lists are elided. Windows' `CreateFile` alone takes seven.
 
-A Unix file descriptor points to an **open file description**, which holds the current offset. Two descriptors share an offset only when they share a description, after `dup` or `fork`; two separate `open` calls each get their own.
+A Unix file descriptor points to an **open file description**, which holds the current offset. Two descriptors share an offset only when they share a description, after `dup` or `fork`. Two separate `open` calls each get their own.
 
 ### Renaming and deleting
 
-On Unix, [`rename`](https://man7.org/linux/man-pages/man2/rename.2.html) moves a name within one file system, replacing any existing target atomically, and fails with `EXDEV` across file systems. Windows' `MoveFile` moves a file (not a directory) across volumes by copying and deleting, which is not atomic.
+On Unix, [`rename`](https://man7.org/linux/man-pages/man2/rename.2.html) moves a name within one file system and atomically replaces any existing target. It fails with `EXDEV` across file systems. Windows' `MoveFile` moves a file (not a directory) across volumes by copying and deleting, which is not atomic.
 
-Unix separates a file from its names. [`unlink`](https://man7.org/linux/man-pages/man2/unlink.2.html) removes one name, and the storage is freed only when no name and no open descriptor remains, so a process can keep using a deleted file. Windows' `DeleteFile` fails while another handle is open, unless every handle allowed `FILE_SHARE_DELETE`, which defers the delete to the last close; hence "file in use" errors. Newer Windows also offers POSIX delete semantics.
+Unix separates a file from its names. [`unlink`](https://man7.org/linux/man-pages/man2/unlink.2.html) removes one name, and the storage is freed only when no name and no open descriptor remains, so a process can keep using a deleted file.
 
-Unix records a file's *kind* (regular, directory, link, device, pipe) in its metadata, but neither kernel records the bytes' format; Windows only picks a program by extension.
+Windows' `DeleteFile` fails while another handle is open, unless every handle allowed `FILE_SHARE_DELETE`, which defers the delete to the last close. This is the source of "file in use" errors. Newer Windows also offers POSIX delete semantics.
+
+Unix records a file's *kind* (regular, directory, link, device, pipe) in its metadata but not the format of its bytes, and Windows only picks a program by extension.
 
 ## Inodes and directories
 
-An **inode** is the per-file record: metadata and the location of the data, but not the name ([OSTEP ch. 40](https://pages.cs.wisc.edu/~remzi/OSTEP/file-implementation.pdf)). NTFS keeps the same in a **Master File Table** record; textbooks call either a *file control block*.
+An **inode** is the per-file record. It holds metadata and the location of the data, but not the name ([OSTEP ch. 40](https://pages.cs.wisc.edu/~remzi/OSTEP/file-implementation.pdf)). NTFS keeps the same information in a **Master File Table** record, and textbooks call either a *file control block*.
 
-A **directory** is a file of **directory entries**, each mapping a name to an inode number. A file can therefore have several names, **hard links**, and is freed when its link count and open descriptors reach zero.
+A **directory** is a file of **directory entries**, each mapping a name to an inode number. A file can therefore have several names, **hard links**, and it is freed when its link count and open descriptors reach zero.
 
 Opening `/home/a.txt` with nothing cached reads the root inode (number 2 on ext4) and its directory block, then `home`'s inode and block, then `a.txt`'s inode: six reads before any data. A second `open` hits the kernel's caches.
 
@@ -88,19 +90,19 @@ The inode turns "byte $x$ of this file" into "block $b$ on the device".
 
 ### The block map (ext2 and ext3)
 
-Store a pointer to every block. The ext2 inode holds 15 four-byte block numbers ([kernel docs](https://docs.kernel.org/filesystems/ext4/blockmap.html)). Slots 0 to 11 point directly to data blocks, so small files need nothing more. Slots 12, 13 and 14 point to **single**, **double** and **triple indirect** blocks: trees of pointer blocks one, two and three levels deep.
+The simplest index stores a pointer to every block. The ext2 inode holds 15 four-byte block numbers ([kernel docs](https://docs.kernel.org/filesystems/ext4/blockmap.html)). Slots 0 to 11 point directly to data blocks, so small files need nothing more. Slots 12, 13 and 14 point to **single**, **double** and **triple indirect** blocks, trees of pointer blocks one, two and three levels deep.
 
-A 4 KiB pointer block holds 1,024 pointers, so each level multiplies the reach by 1,024: direct pointers cover 48 KiB, single indirect about 4 MiB more, double about 4 GiB and triple about 4 TiB.
+A 4 KiB pointer block holds 1,024 pointers, so each level multiplies the reach by 1,024. Direct pointers cover 48 KiB, single indirect about 4 MiB more, double about 4 GiB and triple about 4 TiB.
 
-**Worked example.** Byte 5,000,000 is in logical block $\lfloor 5{,}000{,}000 / 4096 \rfloor = 1220$. Blocks 0 to 1,035 are direct or single indirect, so it goes through the double indirect pointer at position $1220 - 1036 = 184$: entry 0 of the double indirect block, then entry 184 of the indirect block below it. That is two pointer reads before the data.
+**Worked example.** Byte 5,000,000 is in logical block $\lfloor 5{,}000{,}000 / 4096 \rfloor = 1220$. Blocks 0 to 1,035 are direct or single indirect, so we reach this one through the double indirect pointer, at position $1220 - 1036 = 184$. That means entry 0 of the double indirect block, then entry 184 of the indirect block below it, two pointer reads before the data.
 
 <InodeMap preset="blockmap" offset={5000000} />
 
 ### Extents (ext4)
 
-A good allocator puts a file's blocks in long contiguous runs, so record each run once: "logical blocks 0 to 32,767 start at physical block 98,304". Such a run is an **extent**, a 12-byte record of at most 32,768 blocks, or 128 MiB ([kernel docs](https://docs.kernel.org/filesystems/ext4/ifork.html)). The inode holds four extents; more go into a tree of blocks holding 340 each.
+An allocator that places a file's blocks in long contiguous runs lets the index record each run once, as in "logical blocks 0 to 32,767 start at physical block 98,304". Such a run is an **extent**, a 12-byte record of at most 32,768 blocks, or 128 MiB ([kernel docs](https://docs.kernel.org/filesystems/ext4/ifork.html)). The inode holds four extents, and more go into a tree of blocks holding 340 each.
 
-**Worked example.** A contiguous 1 GiB file is $262{,}144 / 32{,}768 = 8$ extents in one tree block, where the block map needs 257 pointer blocks. But the cost grows with the number of runs, not the size: if every block were its own run, the extents would take 775 blocks, three times the block map's, because an extent is 12 bytes and a pointer 4.
+**Worked example.** A contiguous 1 GiB file is $262{,}144 / 32{,}768 = 8$ extents in one tree block, where the block map needs 257 pointer blocks. The cost grows with the number of runs rather than with the size. If every block were its own run, the extents would take 775 blocks, three times the block map's, because an extent is 12 bytes and a pointer 4.
 
 <InodeMap preset="extents" size={1073741824} />
 
@@ -114,7 +116,7 @@ The **File Allocation Table** file system from MS-DOS still formats many USB dri
 +-----------------+-----------------+-----------------+-----------------+
 ```
 
-The table has one entry per **cluster** (FAT's block), holding the file's next cluster, so a file is a chain. A directory entry records the name, size and first cluster, and a zero entry marks a free cluster.
+The table has one entry per **cluster** (FAT's block), holding the file's next cluster, so a file is a chain. A directory entry records the name, size and first cluster, and a zero entry in the table marks a free cluster.
 
 ```mermaid
 flowchart LR
@@ -131,27 +133,29 @@ flowchart LR
     style E10 fill:#e8f5e9,stroke:#2e7d32
 ```
 
-Random access is the weakness: the end of a 1 GiB file is 262,143 links away. FAT has no inodes, so no hard links, owners or permissions.
+Random access is slow, because the end of a 1 GiB file is 262,143 links from its start. FAT has no inodes, so it has no hard links, owners or permissions.
 
 ## Placing blocks
 
-On a hard disk, an inode far from its data costs a seek. The original Unix file system used 3 to 5% of the disk's bandwidth; the **Fast File System** of 4.2BSD reached 47% by splitting the disk into **cylinder groups** and keeping each file's inode and data in one group ([McKusick et al., 1984](https://docs-archive.freebsd.org/44doc/smm/05.fastfs/paper-4.html)). ext4 keeps the idea as **block groups**.
+On a hard disk, an inode far from its data costs a seek. The original Unix file system used 3 to 5% of the disk's bandwidth. The **Fast File System** of 4.2BSD reached 47% by splitting the disk into **cylinder groups** and keeping each file's inode and data in one group ([McKusick et al., 1984](https://docs-archive.freebsd.org/44doc/smm/05.fastfs/paper-4.html)). ext4 keeps the idea as **block groups**.
 
 ## Crash consistency
 
-Appending a block changes three blocks: the data, the free-block bitmap and the inode. A crash between those writes leaves them disagreeing. If only the bitmap is written, a block leaks; if the inode and bitmap are but not the data, the file shows the block's old contents ([OSTEP ch. 42](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf)).
+If a crash leaves only the bitmap of an append written, a block leaks. If the inode and bitmap are written but not the data, the file shows the block's old contents ([OSTEP ch. 42](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf)).
 
-**fsck** repairs this by scanning the whole disk. A **journal** avoids the scan: the file system first writes the changed blocks and a **commit block** to a reserved log, and only then writes them to their home locations. After a crash, it replays committed transactions and discards the rest.
+**fsck** repairs such damage by scanning the whole disk. A **journal** avoids the scan. The file system first writes the changed blocks and a **commit block** to a reserved log, and only then writes them to their home locations. After a crash, it replays committed transactions and discards the rest.
 
-ext4's default, `data=ordered`, journals only metadata but writes the data first, so metadata never points to stale data. `data=writeback` drops that ordering. `data=journal` also journals the data, writing it twice, and is deprecated, with removal planned for January 2028.
+ext4's default, `data=ordered`, journals only metadata but writes the data first, so metadata never points to stale data. `data=writeback` drops that ordering. `data=journal` also journals the data, writing it twice; it is deprecated, with removal planned for January 2028.
 
-**What a commit costs.** On a shared cloud VM, appending 4 KiB and calling `fsync` took 223 µs on ext4 without a journal and 406 µs in `data=ordered`, writing 27 KiB instead of 8 KiB, because each append changes the inode and bitmap and so commits a transaction. Overwriting with `fdatasync` commits nothing and took about 160 µs.
+On a shared cloud VM, appending 4 KiB and calling `fsync` took 223 µs on ext4 without a journal and 406 µs in `data=ordered`. The journaled run wrote 27 KiB instead of 8 KiB, because each append changes the inode and bitmap and so commits a transaction. Overwriting with `fdatasync` commits nothing and took about 160 µs.
 
 ## The page cache and durability
 
-The kernel keeps recently used file blocks in memory, in the **page cache**. A `write` returns once the data is cached, and a cached 4 KiB read took 0.64 µs, against 35.8 µs for a random read that missed. Uncached *sequential* reads took 2.24 µs, because the kernel **reads ahead** up to 128 KiB.
+The kernel keeps recently used file blocks in memory, in the **page cache**, and a `write` returns once the data is cached. A cached 4 KiB read took 0.64 µs, compared with 35.8 µs for a random read that missed. Uncached *sequential* reads took 2.24 µs, because the kernel **reads ahead** up to 128 KiB.
 
-`fsync(fd)` returns once the file's data and metadata are on the device and its write cache is flushed; `fdatasync` skips metadata like the modification time ([fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). Neither makes the file's *name* durable, since that lives in the directory. So the safe way to replace a file is:
+`fsync(fd)` returns once the file's data and metadata are on the device and its write cache is flushed. `fdatasync` skips metadata such as the modification time ([fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). Neither makes the file's *name* durable, since the name lives in the directory.
+
+The safe sequence for replacing a file is:
 
 1. Write the new contents to a temporary file in the same directory.
 2. `fsync` it.
@@ -166,7 +170,7 @@ The kernel keeps recently used file blocks in memory, in the **page cache**. A `
 >
 > The figure's model is tested against raw inode walks of real ext2 and ext4 images. The kernel's block-map table prints the triple indirect range's end as 1,074,791,436, but $12 + 1024 + 1024^2 + 1024^3$ blocks end at block 1,074,791,435.
 >
-> The harness is beside this note: [`fsyncbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/fsyncbench.c), [`readbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/readbench.c), their drivers, and the results in [`summary.json`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/summary.json).
+> The harness is in `file-system-experiments/`: [`fsyncbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/fsyncbench.c), [`readbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/readbench.c), their drivers, and the results in [`summary.json`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/summary.json).
 
 ## Related notes
 

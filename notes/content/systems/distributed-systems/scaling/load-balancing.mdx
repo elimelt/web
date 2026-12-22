@@ -13,12 +13,12 @@ tags:
   - zipf
   - sharding
 date: 2024-05-06
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Balls into bins and request dispatch: why a second random choice helps so much, four dispatch policies on a real HTTP balancer, why stale load information makes the shortest queue herd, and hot keys."
+description: "Balls into bins and request dispatch: the effect of a second random choice, four dispatch policies measured on a real HTTP balancer, herding when load information is stale, and hot keys."
 sources:
   - title: "Azar, Broder, Karlin and Upfal (1999), Balanced Allocations, SIAM Journal on Computing 29(1)"
     url: https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf
@@ -31,13 +31,13 @@ sources:
     type: paper
 ---
 
-**Load balancing** is the assignment of units of work (requests, keys or jobs) to servers so that no server receives much more than its share. Its quality is measured by the load on the busiest server, or by the tail of the response time.
+How evenly does a random choice of server spread load? When 1,000 requests each go to one of 1,000 servers chosen uniformly at random, about 37% of the servers receive nothing. In simulation the busiest server received 5.5 requests on average.
 
-A random choice of server needs no information but leaves some servers overloaded. Consulting the servers' load fixes this, if the load information is fresh.
+The aim of **load balancing**, the assignment of units of work (requests, keys or jobs) to servers, is that no server receives much more than its share. Its quality is measured by the load on the busiest server, or by the tail of the response time. A random choice of server needs no information about the servers. Consulting their load evens it out, provided the load information is fresh.
 
 ## Requirements
 
-A load balancing scheme should satisfy the following properties.
+A load balancing scheme should satisfy these properties.
 
 1. All clients compute the same assignment.
 2. Load is evenly distributed, as measured by the busiest server.
@@ -46,17 +46,17 @@ A load balancing scheme should satisfy the following properties.
 5. Moving keys during rebalancing does not overload any single server.
 6. Load stays even when some keys are far more popular than others.
 
-Properties 1, 3 and 5 concern placing long-lived keys on servers, covered in [[systems/distributed-systems/scaling/sharding|sharding]]. This note is about the rest.
+Properties 1, 3 and 5 concern placing long-lived keys on servers, the problem of [[systems/distributed-systems/scaling/sharding|sharding]]. Properties 2, 4 and 6 concern dispatch and skewed popularity.
 
 ## One random choice leaves hot spots
 
-Send 1,000 requests to 1,000 servers, each chosen at random. A given server receives nothing with probability $(1 - 1/1000)^{1000} \approx 1/e$, so about 37% sit idle, while in simulation the busiest server received 5.5 requests on average.
+The 37% is the probability that a given server receives none of the 1,000 requests, $(1 - 1/1000)^{1000} \approx 1/e$.
 
 This is the **balls-into-bins** model: $m$ balls, each placed in one of $n$ bins chosen uniformly at random. For $m = n$ the **maximum load**, the number of balls in the fullest bin, is $(1 + o(1)) \ln n / \ln \ln n$ with high probability.
 
 ## Two random choices
 
-Now let each request sample two servers and join the one with fewer requests. A bin reaches a high load only if both samples land on already loaded bins. If a fraction $\beta$ of bins hold at least $i$ balls, a new ball reaches level $i+1$ with probability about $\beta^2$, so each level is roughly the square of the one below.
+Now let each request sample two servers and join the one with fewer requests. A bin reaches a high load only if both samples land on bins that are already loaded. If a fraction $\beta$ of bins hold at least $i$ balls, a new ball reaches level $i+1$ with probability about $\beta^2$. Each level is therefore roughly the square of the one below.
 
 [Azar, Broder, Karlin and Upfal (1999)](https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf) proved that with $d \ge 2$ choices the maximum load for $m = n$ is
 
@@ -64,11 +64,11 @@ $$
 \frac{\ln \ln n}{\ln d} + \Theta(1)
 $$
 
-with high probability. Going from one choice to two is an exponential improvement; going from two to $d$ gains only a constant factor. With a million balls and bins, the fullest bin held 8.75 balls on average with one choice and 4 with two.
+with high probability. The step from one choice to two is an exponential improvement, while more choices beyond two gain only a constant factor. With a million balls and bins, the fullest bin held 8.75 balls on average with one choice and 4 with two.
 
 ## Dispatching requests
 
-In dispatch, requests also leave. Each server is a queue, and what matters is **response time**: waiting plus service.
+In dispatch, requests also leave. Each server is a queue, and the quantity of interest is **response time**, waiting plus service.
 
 ### Utilization sets the tail
 
@@ -83,27 +83,27 @@ where $S$ is the mean service time and $U$ the **utilization**, the fraction of 
 > [!warning] Utilization drives tail latency
 > As $U \to 1$, both the mean response time and its standard deviation grow as $S / (1 - U)$. A server run near full utilization has a high tail latency even when its average load looks efficient.
 
-### Measured on a real balancer
+### Dispatch policies on a real balancer
 
-Random dispatch gives every server Poisson arrivals, so each behaves as its own M/M/1 queue, as if there were no balancer. Better policies use more information: **round robin** a counter, **two choices** the in-flight counts (requests sent and not yet answered) at two random servers, and **least connections** the counts at every server.
+Under random dispatch every server sees Poisson arrivals and behaves as its own M/M/1 queue, as if there were no balancer. Better policies use more information. **Round robin** uses a counter. **Two choices** uses the in-flight counts (requests sent and not yet answered) at two random servers, and **least connections** uses the counts at every server.
 
-A Go HTTP balancer in front of eight single-request backends, at 80% utilization with exponential service of mean about 4 ms, gave a p99 of 96 ms for random, 56 ms for round robin, 35 ms for two choices and 27 ms for least connections.
+With a Go HTTP balancer in front of eight backends that each serve one request at a time, at 80% utilization with exponential service of mean about 4 ms, the p99 was 96 ms for random, 56 ms for round robin, 35 ms for two choices and 27 ms for least connections.
 
-When service times vary widely, round robin stops helping. With 99% of requests taking 2 ms and 1% taking 200 ms, the median request took 62 ms under random and 55 ms under round robin, stuck behind long requests. Least connections avoids a server holding a long request, because its in-flight count grows while that request runs, and the median stayed at 3.2 ms.
+Round robin stops helping when service times vary widely. With 99% of requests taking 2 ms and 1% taking 200 ms, the median request took 62 ms under random and 55 ms under round robin, stuck behind long requests. Least connections avoids a server that holds a long request, because that server's in-flight count grows while the request runs. Its median stayed at 3.2 ms.
 
 ## Stale load information
 
-Least connections needs current queue lengths, but often they come from periodic reports. Picture a board listing every server's queue length, rewritten once per second. Right after an update, every dispatcher sends to the server listed as shortest, and by the next update it has the longest queue. This is **herd behavior**.
+Least connections needs current queue lengths, but often they come from periodic reports. Picture a board listing every server's queue length, rewritten once per second. Right after an update, every dispatcher sends to the server listed as shortest. By the next update that server has the longest queue. This is **herd behavior**.
 
-[Mitzenmacher (2000)](https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf) analyzed it as the **periodic update model**: servers with Poisson arrivals and service of mean 1, and a board refreshed every $T$ time units. The figure runs that model with ten servers, all three rows fed the same requests. At $T = 2$ the shortest-on-board row grows one tall column at a time; moving the slider to "always current" reverses the ranking.
+[Mitzenmacher (2000)](https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf) analyzed it as the **periodic update model**: servers with Poisson arrivals and service of mean 1, and a board refreshed every $T$ time units. The figure runs that model with ten servers, all three rows fed the same requests. At $T = 2$ the shortest-on-board row grows one tall column at a time. Moving the slider to "always current" reverses the ranking.
 
 <StaleBoard T={2} rho={0.9} />
 
-In simulation with 100 servers at 90% load, a current board gives the shortest queue a mean response time of 1.07 service times, against 2.67 for two choices and 9.86 for random. A board one service time old makes the shortest queue (3.99) worse than two choices (2.98); at ten it reaches 23.9, while two choices is at 5.11. Sampling limits the herd, because only requests whose sample includes the apparently shortest server go there.
+In a simulation with 100 servers at 90% load and a current board, the shortest queue gives a mean response time of 1.07 service times, compared with 2.67 for two choices and 9.86 for random. A board one service time old makes the shortest queue (3.99) worse than two choices (2.98). At ten service times it reaches 23.9, while two choices is at 5.11.
 
-On the real balancer, with queue lengths polled every 100 ms, the shortest reported queue averaged 136 ms, six times random's 21.8 ms; two choices on the same reports averaged 27.7 ms.
+On the real balancer, with queue lengths polled every 100 ms, the shortest reported queue averaged 136 ms, six times random's 21.8 ms. Two choices on the same reports averaged 27.7 ms.
 
-Two fixes work well. Sample instead of scanning, as Envoy's least-request balancer does to resist herding ([Envoy](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers)). Or add the requests the balancer itself has sent since the last report, which brought the 136 ms back to 11.7 ms.
+Sampling limits the herd, because only requests whose sample includes the apparently shortest server go there. Envoy's least-request balancer samples instead of scanning for this reason ([Envoy](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers)). A balancer can also add the requests it has itself sent since the last report to each server's count, which brought the 136 ms back to 11.7 ms.
 
 > [!note]- Deep dive: why two choices keeps queues short
 > With a current board and $d \ge 2$ choices, the fraction of servers holding at least $i$ requests as $n \to \infty$ is $\rho^{(d^i - 1)/(d - 1)}$, where $\rho$ is the load ([Mitzenmacher, 2001](https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf)). With one choice it is $\rho^i$. Long queues are doubly exponentially rare, the queueing analogue of the balls-into-bins result.
@@ -114,14 +114,14 @@ Two fixes work well. Sample instead of scanning, as Envoy's least-request balanc
 
 When each key lives on a fixed server, a uniform hash spreads keys evenly but not requests. Key popularity is often approximately **Zipf-like**: the $k$-th most popular key gets a share proportional to $1 / k^{\alpha}$, with $\alpha$ varying by workload ([Breslau et al., 1999](https://pages.cs.wisc.edu/~cao/papers/zipf-implications.html)).
 
-The two-choices result is about independent requests and does not cover this. A key with a fraction $p$ of all requests overloads its server whenever $p > 1/n$: with 32 servers, a key with 6% of requests needs at least two.
+The two-choices result is about independent requests and does not cover this case. A key with a fraction $p$ of all requests overloads its server whenever $p > 1/n$. With 32 servers, a key with 6% of requests needs at least two.
 
 - **Two choices per key.** Partial key grouping hashes each key to two servers and splits its requests between them ([Nasir et al., 2015](https://arxiv.org/abs/1504.00788)). Both must be able to serve the key, and two suffice only while $p \le 2/n$.
 - **A small front-end cache.** [Fan et al. (2011)](https://www.pdl.cmu.edu/PDL-FTP/HECStorage/socc11_caching_abs.shtml) proved that caching $O(n \log n)$ of the hottest keys balances $n$ servers, however many keys there are.
 
 ## Scaling Paxos with sharding
 
-This design combines [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] with sharding. The key space is split into shards, each served by its own Paxos group running the state machine for its keys. A dedicated Paxos group, the **shard master**, owns the assignment of shards to groups.
+One design combines [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] with sharding. The key space is split into shards. Each shard is served by its own Paxos group, which runs the state machine for its keys, and a dedicated Paxos group, the **shard master**, owns the assignment of shards to groups.
 
 ```mermaid
 flowchart TD
@@ -143,10 +143,10 @@ Requests and data both spread across the groups, and the shard master can move s
 
 ## Edge caching
 
-Content specific to one user is best cached on that user's machine. Shared content, such as `logo.png`, can be cached on one server chosen by hashing its name, so each object occupies memory on one server instead of every server. An object hotter than one server can handle is the hot-key problem again, and must be spread across several.
+Content specific to one user can be cached on that user's machine. Shared content, such as `logo.png`, can be cached on one server chosen by hashing its name, so each object occupies memory on one server instead of every server. An object hotter than one server can handle is the hot-key problem again, and it must be spread across several servers.
 
 > [!note]- How the numbers were measured
-> Code and raw results are in [load-balancing-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/scaling/load-balancing-experiments), beside this note. Everything ran on a shared 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Go 1.24.7), not dedicated hardware.
+> Code and raw results are in [load-balancing-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/scaling/load-balancing-experiments). Everything ran on a shared 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Go 1.24.7), not dedicated hardware.
 >
 > - **Simulations.** `lbsim` (Go) places balls one at a time, each joining the least loaded of $d$ sampled bins (20 trials at $n = 10^6$), and simulates the periodic update model (five runs of 400,000 requests). `check.py` checks them against the Poisson approximation, the fluid limit and the fixed point above.
 > - **Balancer.** `lbbench` runs eight backends that each serve one request at a time by sleeping, a balancer tracking in-flight counts, and an open-loop generator sending 1,400 Poisson requests per second, timed from each scheduled send time. Values are medians of three 20 s runs pinned to two vCPUs. Simulating the same eight queues gave nearly the same numbers, and the polled runs were within 10% of the periodic update model.

@@ -14,12 +14,12 @@ tags:
   - etl
   - throughput
 date: 2023-12-23
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Chapter 10 of Designing Data-Intensive Applications, on batch processing with Unix tools, the MapReduce shuffle, reduce-side and map-side joins, key skew, the outputs of batch workflows, and dataflow engines, with a Python MapReduce job on the nycflights13 data measuring skew, combiners and broadcast joins.
+description: Batch processing after chapter 10 of Designing Data-Intensive Applications, from a Unix pipeline through the MapReduce shuffle and distributed joins to dataflow engines. A Python MapReduce job on the nycflights13 data measures key skew, combiners and broadcast joins.
 sources:
   - title: Designing Data-Intensive Applications, Martin Kleppmann
     url: https://dataintensive.net/
@@ -44,17 +44,17 @@ sources:
     type: dataset
 ---
 
-A batch job reads a bounded input dataset, runs to completion, and writes a derived output dataset without modifying its input. Its performance is measured by throughput, the volume of input processed per unit time.
+A pipeline of six Unix commands finds the five most requested URLs in a web server's access log, and it keeps working when the distinct URLs do not fit in memory ([[#Batch processing with Unix tools]]). Like any batch job, it reads a bounded input dataset, runs to completion, and writes a derived output dataset without modifying its input. A batch job's performance is measured by throughput, the volume of input processed per unit time, and because the input is fixed, a failed task can be rerun on the same input.
 
-Because the input is fixed, a failed task can be rerun on the same input. Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/), by Martin Kleppmann, develops this model from Unix pipelines to MapReduce and its successors.
+Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/), by Martin Kleppmann, starts from that pipeline and follows batch processing through MapReduce and its successors.
 
-## Three kinds of systems
+## Online, batch and stream systems
 
 **Services** (online systems) are measured by response time and request rate. **Batch processing** (offline systems) runs scheduled jobs over accumulated data. **Stream processing** (near-real-time systems) consumes inputs and produces outputs like a batch job, but handles each event shortly after it occurs.
 
 ## Batch processing with Unix tools
 
-The chapter's first example finds the five most requested URLs in a web server's access log. In nginx's default log format the URL is the seventh field:
+The chapter's first example reads an nginx access log. In nginx's default log format the URL is the seventh field:
 
 ```bash
 cat /var/log/nginx/access.log |  # read the log file
@@ -86,7 +86,9 @@ The Python version keeps one hash-table entry per distinct URL in memory. The pi
 
 As a single-node MapReduce job, the URL-counting pipeline reads the log line by line, maps each line to a pair `(URL, 1)`, sorts the pairs by key, and reduces each URL's values to their sum.
 
-The multi-node version inserts a **shuffle**. Each map task divides its output into `R` partitions, one per reduce task; Hadoop's default [HashPartitioner](https://github.com/apache/hadoop/blob/trunk/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/lib/partition/HashPartitioner.java) computes `(key.hashCode() & Integer.MAX_VALUE) % R`. Reduce task `r` fetches partition `r` from every map task, so all pairs with one key reach the same reducer. In the original paper each reducer sorts everything it fetched, externally if it does not fit in memory. Hadoop sorts on the map side instead: a [map task](https://github.com/apache/hadoop/blob/trunk/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapred/MapTask.java) sorts its in-memory output buffer (`mapreduce.task.io.sort.mb`, 100 MB by default) by partition and key whenever it is 80% full, spills it to local disk, and merges the spills into one file of sorted runs, which the reducers merge.
+The multi-node version inserts a **shuffle**. Each map task divides its output into `R` partitions, one per reduce task. Hadoop's default [HashPartitioner](https://github.com/apache/hadoop/blob/trunk/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/lib/partition/HashPartitioner.java) computes `(key.hashCode() & Integer.MAX_VALUE) % R`. Reduce task `r` fetches partition `r` from every map task, so all pairs with one key reach the same reducer.
+
+In the original paper each reducer sorts everything it fetched, externally if it does not fit in memory. Hadoop sorts on the map side instead. A [map task](https://github.com/apache/hadoop/blob/trunk/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapred/MapTask.java) sorts its in-memory output buffer (`mapreduce.task.io.sort.mb`, 100 MB by default) by partition and key whenever it is 80% full and spills it to local disk. It then merges the spills into one file of sorted runs, which the reducers merge.
 
 ```mermaid
 flowchart TB
@@ -97,7 +99,7 @@ flowchart TB
     R2 --> O2[Output 2]
 ```
 
-A **combiner** applies the reduction to each map task's output before the shuffle, which is valid for associative and commutative reductions such as a sum. Counting the [nycflights13](https://github.com/machow/nycflights13) flights by destination with 8 map tasks ([harness](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/derived-data/ch10-batch-processing-experiments)), a combiner cut the shuffle from 336,776 records (3.4 MB) to 759, one per destination per map task, and the job's time from 0.30 s to 0.07 s.
+A **combiner** applies the reduction to each map task's output before the shuffle. This is valid for associative and commutative reductions such as a sum. In a count of the [nycflights13](https://github.com/machow/nycflights13) flights by destination with 8 map tasks ([harness](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/derived-data/ch10-batch-processing-experiments)), a combiner cut the shuffle from 336,776 records (3.4 MB) to 759, one per destination per map task. The job's time fell from 0.30 s to 0.07 s.
 
 A chain of jobs, each reading the previous one's output, is a workflow, run by a scheduler such as Airflow.
 
@@ -107,7 +109,7 @@ The chapter's running example joins a log of user activity events with a table o
 
 ### Reduce-side joins
 
-In a reduce-side **sort-merge join**, mappers over both datasets emit records keyed by the join key, so the shuffle brings all records for one key to the same reducer. A **secondary sort** puts the user record first, followed by that user's events, so the reducer holds one user record in memory at a time and streams the events past it.
+In a reduce-side **sort-merge join**, mappers over both datasets emit records keyed by the join key, and the shuffle brings all records for one key to the same reducer. A **secondary sort** puts the user record first, followed by that user's events. The reducer then holds one user record in memory at a time and streams the events past it.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -149,17 +151,23 @@ The figure runs this join on real flight records, with planes or airlines in the
 
 ### Skew
 
-**Skew** unbalances reducers. The reduce phase ends when its slowest task does, and a [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|straggler]] caused by a large input gains nothing from a backup copy, which receives the same input.
+**Skew** unbalances reducers, and the reduce phase ends when its slowest task does. A backup copy of a [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|straggler]] caused by a large input does not finish sooner, since it receives the same input.
 
-Two effects contribute. A **hot key** holds more than $1/R$ of the records, which no partitioner that keeps each key on one reducer can balance: United's 58,665 flights are 17.4% of the data, so with 8 reducers the largest reduce input is at least 1.39 times the mean. **Collisions** add to it when several large keys hash to the same reducer, and Hadoop's hash of a two-byte key, $961 + 31b_0 + b_1$, spreads the 16 carrier codes poorly. Joining flights with airlines on carrier code, one of 4 reducers received 71% of the records and took a median of 207 ms, against 9 to 44 ms for the others; on tail number (4,044 distinct keys) the largest reduce input was 1.09 times the mean. No carrier exceeds a quarter of the data, so at $R = 4$ the imbalance is all collisions; assigning carriers greedily by count would give 1.04 times the mean.
+A **hot key** holds more than $1/R$ of the records, and no partitioner that keeps each key on one reducer can balance it. United's 58,665 flights are 17.4% of the data. With 8 reducers the largest reduce input is therefore at least 1.39 times the mean.
 
-Pig's [skewed join](https://pig.apache.org/docs/latest/perf.html) samples the left input, and its [sampler](https://github.com/apache/pig/blob/trunk/src/org/apache/pig/impl/builtin/PartitionSkewedKeys.java) gives each key that exceeds one reducer's memory budget `ceil(count / budget)` reducers. Map tasks deal the key's records to them in turn and copy the other input's matching records to all of them. The budget is a memory limit; the documentation notes that the method "does not address (balance) uneven data distribution across reducers". With 8 reducers and a budget of one mean reduce input (42,097 records), the rule split UA, B6, EV and DL two ways each; the largest reduce input fell from 3.76 to 1.71 times the mean and the slowest reduce task from 119 ms to 47 ms. Spark's [adaptive query execution](https://spark.apache.org/docs/latest/sql-performance-tuning.html) splits partitions instead of keys, which also corrects collisions; by default it splits any sort-merge join partition above both 5 times the median and 256 MB.
+**Collisions** add to the imbalance when several large keys hash to the same reducer. Hadoop's hash of a two-byte key, $961 + 31b_0 + b_1$, spreads the 16 carrier codes poorly. In a join of flights with airlines on carrier code, one of 4 reducers received 71% of the records and took a median of 207 ms, while the others took 9 to 44 ms. On tail number (4,044 distinct keys) the largest reduce input was 1.09 times the mean. No carrier exceeds a quarter of the data, so at $R = 4$ the imbalance is all collisions. Assigning carriers greedily by count would give 1.04 times the mean.
+
+Pig's [skewed join](https://pig.apache.org/docs/latest/perf.html) samples the left input. Its [sampler](https://github.com/apache/pig/blob/trunk/src/org/apache/pig/impl/builtin/PartitionSkewedKeys.java) gives each key that exceeds one reducer's memory budget `ceil(count / budget)` reducers. Map tasks deal the key's records to them in turn and copy the other input's matching records to all of them. The budget is a memory limit, and the documentation notes that the method "does not address (balance) uneven data distribution across reducers".
+
+With 8 reducers and a budget of one mean reduce input (42,097 records), the rule split UA, B6, EV and DL two ways each. The largest reduce input fell from 3.76 to 1.71 times the mean, and the slowest reduce task from 119 ms to 47 ms.
+
+Spark's [adaptive query execution](https://spark.apache.org/docs/latest/sql-performance-tuning.html) splits partitions instead of keys, which also corrects collisions. By default it splits any sort-merge join partition above both 5 times the median and 256 MB.
 
 ### Map-side joins
 
-A **map-side join** runs in the mapper and avoids the shuffle, but requires assumptions about the inputs' size or layout.
+A **map-side join** runs in the mapper and avoids the shuffle. It requires assumptions about the inputs' size or layout.
 
-A **broadcast hash join** joins a large dataset with a small one by loading the small dataset into an in-memory hash table on every mapper. Pig calls this a replicated join, Hive a MapJoin; Spark SQL picks it when one side is estimated under 10 MB. A small dataset that does not fit in memory can sit in a read-only index on local disk, with hot entries in the page cache. Joining all flights with the 3,322 planes this way took 0.12 s, against 0.57 s for the reduce-side join.
+A **broadcast hash join** joins a large dataset with a small one by loading the small dataset into an in-memory hash table on every mapper. Pig calls this a replicated join and Hive a MapJoin. Spark SQL picks it when one side is estimated under 10 MB. A small dataset that does not fit in memory can sit in a read-only index on local disk, with hot entries in the page cache. Joining all flights with the 3,322 planes this way took 0.12 s, compared with 0.57 s for the reduce-side join.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -174,7 +182,7 @@ map_events(event):
     emit(event.user_id, { dob: user.date_of_birth, event: event.event_type })
 ```
 
-A **partitioned hash join** applies when both datasets are partitioned the same way, for example by the last digit of the user id: mapper 3 reads the events and the users whose ids end in 3. Hive calls these bucketed map joins. If both inputs are also sorted by the join key, a **map-side merge join** merges the two partitions in order without a hash table.
+A **partitioned hash join** applies when both datasets are partitioned the same way, for example by the last digit of the user id. Mapper 3 then reads the events and the users whose ids end in 3. Hive calls these bucketed map joins. If both inputs are also sorted by the join key, a **map-side merge join** merges the two partitions in order without a hash table.
 
 ```python
 #pseudocode to join event and user data by user_id
@@ -201,7 +209,7 @@ map_events(event):
 
 ## Output of batch workflows
 
-**Search indexes** were an early production use: Google's web search indexing ran as five to ten MapReduce operations. In the paper's inverted-index example, map emits `(word, document id)` for each word of each document, and reduce emits each word's sorted list of document ids. When the documents change, the job reruns and replaces the index files.
+**Search indexes** were an early production use. Google's web search indexing ran as five to ten MapReduce operations. In the paper's inverted-index example, map emits `(word, document id)` for each word of each document, and reduce emits each word's sorted list of document ids. When the documents change, the job reruns and replaces the index files.
 
 ```python
 #pseudocode to build a search index
@@ -218,13 +226,13 @@ reduce_index(word, values):
     emit(word, sorted(values))
 ```
 
-**Recommendation systems** compute their results in batch and serve them from a key-value store. Writing them into the production database record by record is slow and exposes partial output if the job fails; instead, the job writes the store's files to the distributed filesystem, and read-only serving nodes load them and switch over at once, as LinkedIn's [Voldemort read-only stores](https://www.usenix.org/conference/fast12/serving-large-scale-batch-computed-data-project-voldemort) do with index files built in Hadoop.
+**Recommendation systems** compute their results in batch and serve them from a key-value store. Writing them into the production database record by record is slow and exposes partial output if the job fails. Instead, the job writes the store's files to the distributed filesystem, and read-only serving nodes load them and switch over at once. LinkedIn's [Voldemort read-only stores](https://www.usenix.org/conference/fast12/serving-large-scale-batch-computed-data-project-voldemort) work this way with index files built in Hadoop.
 
 Because a job never modifies its input and replaces its output wholesale, a buggy job is undone by rerunning fixed code or reverting to the previous output.
 
 ## Beyond MapReduce
 
-MapReduce writes every intermediate result to the replicated filesystem, and each job waits for the previous one to finish. Dataflow engines such as [Spark](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia), Tez and Flink run a whole workflow as one graph of operators. They sort only where an operator needs sorted input, keep intermediate data in memory or on local disk, and start an operator as soon as its input is ready. After a failure they recompute lost data from its inputs (Spark tracks each dataset's lineage), which requires deterministic operators.
+MapReduce writes every intermediate result to the replicated filesystem, and each job waits for the previous one to finish. Dataflow engines such as [Spark](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia), Tez and Flink run a whole workflow as one graph of operators. They sort only where an operator needs sorted input, keep intermediate data in memory or on local disk, and start an operator as soon as its input is ready. After a failure they recompute lost data from its inputs (Spark tracks each dataset's lineage). Recomputation requires deterministic operators.
 
 ## Sources
 

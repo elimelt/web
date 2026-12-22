@@ -10,12 +10,12 @@ tags:
   - cpu-state
   - pid-namespace
 date: 2024-01-13
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The definition of a process, its components (address space, CPU state, OS resources), the address-space layout, and process IDs.
+description: What a process consists of (an address space, CPU state and OS resources), how its address space is laid out, and how Linux assigns and reuses process IDs.
 sources:
   - title: Operating systems course lecture notes
     type: lecture
@@ -66,7 +66,7 @@ A process's address space, idealized for 32-bit x86:
 
 The stack grows down: push decrements ESP, pop increments it. Each call pushes a frame (return address, saved registers, locals) and each return pops one. The heap grows up as the program allocates.
 
-Real layouts differ in three ways. The top depends on the user/kernel split; the diagram assumes 2 GB/2 GB, but 32-bit Linux defaults to 3 GB/1 GB, ending user space at 0xBFFFFFFF. The lowest pages stay unmapped, so a null-pointer dereference faults. Shared libraries and mapped files sit between heap and stack.
+In a real layout the top depends on the user/kernel split; the diagram assumes 2 GB/2 GB, but 32-bit Linux defaults to 3 GB/1 GB, ending user space at 0xBFFFFFFF. The lowest pages stay unmapped, so a null-pointer dereference faults. Shared libraries and mapped files sit between heap and stack.
 
 A C program printing one address per region, on x86-64 Linux 6.18 (a cloud VM):
 
@@ -82,11 +82,11 @@ The order matches the diagram, with libc between heap and stack. A second run pu
 
 ## Process IDs
 
-The kernel names each process by an integer process ID (PID). `fork` returns the child's PID to the parent (0 to the child); `kill` and `waitpid` take a PID.
+The kernel names each process by an integer process ID (PID). `fork` returns the child's PID to the parent and 0 to the child. `kill` and `waitpid` take a PID.
 
 A PID is unique only among existing processes, including exited children not yet collected by `wait`. Linux assigns PIDs in increasing order up to `pid_max` (32768 by default), then wraps to 300, so a stale PID can name a different process.
 
-In the traditional model the PID namespace is global to the OS. Linux [PID namespaces](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html), used by containers, nest: the first process in a new namespace is PID 1 there, and it also has a PID in each ancestor namespace.
+In the traditional model the PID namespace is global to the OS. Linux [PID namespaces](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html), used by containers, nest. The first process in a new namespace is PID 1 there, and it also has a PID in each ancestor namespace.
 
 ## Related notes
 

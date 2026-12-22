@@ -9,7 +9,7 @@ tags:
   - networks
   - databases
 date: 2026-07-31
-updated: 2026-12-15
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
@@ -24,9 +24,7 @@ sources:
     type: book
 ---
 
-Computer systems is the study of the software infrastructure on which programs run, including operating systems, networks, storage and distributed services, and the policies that allocate their resources. The section groups this material by subject rather than by source. The main branches are [[systems/operating-systems/index|operating systems]], [[systems/scheduling/index|scheduling]], [[systems/networks/index|networks]], [[systems/distributed-systems/index|distributed systems]], [[systems/databases/index|databases and data-intensive systems]], [[systems/performance/index|performance engineering]], and [[systems/research/index|systems research]].
-
-The branches overlap by design. Scheduling is a separate branch because the same policy questions arise in CPU runtimes, packet handling, load balancing, and model serving. Networking and operating systems intersect in queues, interrupts, and resource scheduling. Distributed systems reuse ideas from networking and storage. Performance engineering concerns every branch.
+Computer systems studies the software infrastructure that programs run on, including operating systems, networks, storage and distributed services, and the policies that allocate their resources. Its branches overlap. Scheduling is treated as a branch of its own because the same policy questions arise in CPU runtimes, packet handling, load balancing and model serving. Networking and operating systems meet in queues, interrupts and resource scheduling, distributed systems reuse ideas from networking and storage, and performance engineering applies to every branch.
 
 ## Sections
 

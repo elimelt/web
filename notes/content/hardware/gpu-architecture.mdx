@@ -12,12 +12,12 @@ tags:
   - occupancy
   - latency-hiding
 date: 2026-08-01
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: SIMT execution built up from clocked RTL primitives through warps, SM sub-partitions, banked register files with operand collectors and the memory hierarchy, with four SystemVerilog models simulated in Icarus Verilog and Verilator, Little's-law latency hiding with published H100 measurements, and occupancy checked against NVIDIA's calculator.
+description: How a GPU's streaming multiprocessor hides latency by issuing from many resident warps, built up from four SystemVerilog models of its issue path (warp arbiter, banked register file with operand collector, MAC pipeline, valid/ready stage) simulated in Icarus Verilog and Verilator. Little's law then relates warps and bytes in flight to published H100 measurements, and an occupancy model is checked against NVIDIA's calculator.
 sources:
   - title: CUDA Programming Guide, compute capabilities
     url: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
@@ -63,19 +63,13 @@ sources:
     type: code
 ---
 
-A GPU is a throughput-oriented processor composed of many streaming multiprocessors (SMs). Each SM keeps many groups of 32 threads, called warps, resident at once, and in each cycle each of its warp schedulers issues one instruction from one warp whose operands are ready; the 32 threads of that warp execute it in parallel lanes. NVIDIA calls this execution model SIMT (single instruction, multiple threads). Throughput comes from fine-grained multithreading: while one warp waits for a long-latency result, the scheduler issues from another.
+An H100 streaming multiprocessor (SM) can keep 64 warps of 32 threads resident at once. Its four warp schedulers each issue at most one instruction per cycle, from one warp whose operands are ready, and the 32 threads of that warp execute the instruction in parallel lanes.
 
-The construction below starts from clocked digital logic ([[hardware/digital-design/system-verilog|SystemVerilog]] registers and combinational datapaths) rather than from CUDA's thread, block and grid vocabulary. Four small SystemVerilog models (a warp issue arbiter, a banked register file with an operand collector, a pipelined multiply-accumulate chain and a valid/ready stage) are composed into a toy SM sub-partition and simulated cycle by cycle. They are teaching designs: NVIDIA has not published its SM at the gate level, so statements about the H100 and B200 cite NVIDIA documentation or published microbenchmarks. The RTL, testbenches and outputs are in [`gpu-architecture-rtl/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl); for a complete open GPU, [MIAOW](https://github.com/VerticalResearchGroup/miaow) implements AMD's Southern Islands compute unit. KB means 1024 bytes, as in NVIDIA's documentation.
+While one warp waits for a load from HBM, which returns about 353 ns after it issues (hundreds of cycles at the SM's clock), the scheduler issues from another resident warp. NVIDIA calls this execution model SIMT (single instruction, multiple threads), and a GPU's throughput comes from such fine-grained multithreading across many SMs.
 
-## From wires to lanes
+We build SIMT up from clocked digital logic ([[hardware/digital-design/system-verilog|SystemVerilog]] registers and combinational datapaths) instead of from CUDA's thread, block and grid vocabulary. Four small SystemVerilog models (a warp issue arbiter, a banked register file with an operand collector, a pipelined multiply-accumulate chain and a valid/ready stage) are composed into a toy SM sub-partition and simulated cycle by cycle. The models are teaching designs, because NVIDIA has not published its SM at the gate level; statements about the H100 and B200 cite NVIDIA documentation or published microbenchmarks.
 
-Three primitives carry the construction; [[hardware/digital-design/sequential-logic|Sequential Logic]] covers them in detail.
-
-- **A clocked register** (`always_ff @(posedge clk)`) holds state that changes only at a clock edge.
-- **A combinational datapath** (`always_comb` or `assign`) computes a function of its inputs with no state: adders, multiplexers, ALUs.
-- **A valid/ready handshake** passes data between blocks that stall independently, such as a warp scheduler and an execution unit. The sender raises `valid`, the receiver raises `ready`, and a transfer happens at a clock edge where both are high.
-
-An ALU lane is a combinational datapath, a register file is an array of registers with read and write ports, and a pipeline is a chain of registers separated by combinational stages. A GPU replicates these structures and adds scheduling to keep them occupied.
+The RTL, testbenches and outputs are in [`gpu-architecture-rtl/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl). [MIAOW](https://github.com/VerticalResearchGroup/miaow) is a complete open GPU that implements AMD's Southern Islands compute unit. KB means 1024 bytes, as in NVIDIA's documentation.
 
 ## The chip-level hierarchy
 
@@ -92,13 +86,17 @@ flowchart TD
     GPU --> HostIF["Host interface (PCIe / NVLink-C2C)"]
 ```
 
-The full GH100 die has 8 GPCs, 72 TPCs, 144 SMs (2 per TPC) and 60 MB of L2. The H100 SXM5 enables 132 SMs and 50 MB of L2 ([Hopper in-depth](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)) and has 80 GB of HBM3 at 3.35 TB/s ([H100 product page](https://www.nvidia.com/en-us/data-center/h100/)). A Blackwell GPU is two reticle-limited dies, 208 billion transistors in all, joined by a 10 TB/s link ([Blackwell architecture](https://www.nvidia.com/en-gb/data-center/technologies/blackwell-architecture/)); a [DGX B200](https://www.nvidia.com/en-gb/data-center/dgx-b200/) gives each of its eight GPUs 180 GB of HBM3e at 8 TB/s.
+The full GH100 die has 8 GPCs, 72 TPCs, 144 SMs (2 per TPC) and 60 MB of L2. The H100 SXM5 enables 132 of those SMs and 50 MB of the L2 ([Hopper in-depth](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)), and it has 80 GB of HBM3 at 3.35 TB/s ([H100 product page](https://www.nvidia.com/en-us/data-center/h100/)).
 
-CUDA's grid of thread blocks targets SMs directly. The block scheduler places each block on any SM with enough free resources, so the GPC and TPC grouping does not appear in the programming model, except that the blocks of a thread block cluster (compute capability 9.0 and later) are co-scheduled within one GPC.
+A Blackwell GPU is two reticle-limited dies, 208 billion transistors in all, joined by a 10 TB/s link ([Blackwell architecture](https://www.nvidia.com/en-gb/data-center/technologies/blackwell-architecture/)). A [DGX B200](https://www.nvidia.com/en-gb/data-center/dgx-b200/) gives each of its eight GPUs 180 GB of HBM3e at 8 TB/s.
+
+CUDA's grid of thread blocks targets SMs directly. The block scheduler places each block on any SM with enough free resources, and the GPC and TPC grouping does not appear in the programming model. The one exception is a thread block cluster (compute capability 9.0 and later), whose blocks are co-scheduled within one GPC.
 
 ## Inside one SM
 
-An H100 SM has 128 FP32 lanes ("CUDA cores"), 4 fourth-generation tensor cores ([Hopper in-depth](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)), a 256 KB register file of 64K 32-bit registers, and 256 KB of combined L1 cache and shared memory, of which up to 228 KB can be shared memory ([Hopper tuning guide](https://docs.nvidia.com/cuda/archive/12.2.1/hopper-tuning-guide/index.html)). The SM is split into four sub-partitions, each with its own warp scheduler, 32 FP32 lanes and a quarter of the register file; NVIDIA's occupancy calculator (`cuda_occupancy.h`) allocates each warp's registers from one quarter. Each scheduler can therefore issue one warp-wide FP32 instruction per cycle. The datasheet agrees: $132 \times 128$ lanes, each completing one fused multiply-add (2 FLOP) per cycle, reach the H100 SXM's 67 TFLOPS FP32 at
+An H100 SM has 128 FP32 lanes ("CUDA cores") and 4 fourth-generation tensor cores ([Hopper in-depth](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)). Its register file holds 64K 32-bit registers, 256 KB in all. Another 256 KB is combined L1 cache and shared memory, of which up to 228 KB can be shared memory ([Hopper tuning guide](https://docs.nvidia.com/cuda/archive/12.2.1/hopper-tuning-guide/index.html)).
+
+The SM is split into four sub-partitions. Each has its own warp scheduler, 32 FP32 lanes and a quarter of the register file, and NVIDIA's occupancy calculator (`cuda_occupancy.h`) allocates each warp's registers from one quarter. Each scheduler can therefore issue one warp-wide FP32 instruction per cycle. If $132 \times 128$ lanes each complete one fused multiply-add (2 FLOP) per cycle, the H100 SXM's datasheet figure of 67 TFLOPS FP32 implies a clock of
 
 $$
 f = \frac{67 \times 10^{12}}{132 \times 128 \times 2} \approx 1.98\ \text{GHz},
@@ -134,7 +132,7 @@ flowchart TD
 
 ## SIMT: one instruction stream, many lanes
 
-The [CUDA programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) fixes the warp size at 32 and a block at up to 1024 threads, and allows a compute capability 9.0 or 10.0 SM up to 64 resident warps (2048 threads) in up to 32 resident blocks. One fetch, decode and issue serves 32 lanes. A lane whose thread is inactive for an instruction (a divergent branch, a false predicate) still occupies its slot, and its result is discarded.
+The [CUDA programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) fixes the warp size at 32 and allows a block up to 1024 threads. A compute capability 9.0 or 10.0 SM holds up to 64 resident warps (2048 threads) in up to 32 resident blocks. One fetch, decode and issue serves 32 lanes. A lane whose thread is inactive for an instruction, after a divergent branch or under a false predicate, still occupies its slot, and its result is discarded.
 
 ```mermaid
 flowchart TD
@@ -145,15 +143,27 @@ flowchart TD
     Warp --> LaneN["... Lane 31"]
 ```
 
-"NVIDIA GPUs since Volta architecture have Independent Thread Scheduling among threads in a warp" ([Blackwell compatibility guide](https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html), section 1.4.3), so code may not assume that a warp's threads are synchronized at every instruction. Independent thread scheduling does not remove the cost of divergence: a warp whose threads take different paths still executes the paths one after another, with the inactive lanes masked.
+"NVIDIA GPUs since Volta architecture have Independent Thread Scheduling among threads in a warp" ([Blackwell compatibility guide](https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html), section 1.4.3), so code may not assume that a warp's threads are synchronized at every instruction. Independent thread scheduling does not remove the cost of divergence, since a warp whose threads take different paths still executes the paths one after another, with the inactive lanes masked.
+
+## From wires to lanes
+
+Each model is built from the same primitives, which [[hardware/digital-design/sequential-logic|Sequential Logic]] describes in more detail.
+
+- **A clocked register** (`always_ff @(posedge clk)`) holds state that changes only at a clock edge.
+- **A combinational datapath** (`always_comb` or `assign`) computes a function of its inputs with no state: adders, multiplexers, ALUs.
+- **A valid/ready handshake** passes data between blocks that stall independently, such as a warp scheduler and an execution unit. The sender raises `valid`, the receiver raises `ready`, and a transfer happens at a clock edge where both are high.
+
+An ALU lane is a combinational datapath. A register file is an array of registers with read and write ports, and a pipeline is a chain of registers with combinational logic between them. A GPU replicates these structures many times over and adds scheduling logic to keep them occupied.
 
 ## Four RTL models, simulated
 
-Each model was simulated in [Icarus Verilog](https://steveicarus.github.io/iverilog/) 12.0 and [Verilator](https://www.veripool.org/verilator/) 5.020, which agreed on every test. The testbenches drive inputs and sample outputs on the falling clock edge, so results do not depend on how a simulator orders events within the rising-edge time step; testbenches that sample in the same time step as the updating edge race, and can pass in one simulator and fail in the other. The models replace earlier hand-written sketches, kept in [`original/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl/original); simulation found one defect in each, noted under each model because each is an easy mistake to make.
+Each model was simulated in [Icarus Verilog](https://steveicarus.github.io/iverilog/) 12.0 and [Verilator](https://www.veripool.org/verilator/) 5.020, and the two agreed on every test. The testbenches drive inputs and sample outputs on the falling clock edge. Their results then do not depend on how a simulator orders events within the rising-edge time step. A testbench that samples in the same time step as the updating edge races with it, and it can pass in one simulator and fail in the other.
+
+The models replace earlier hand-written sketches, kept in [`original/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl/original). Simulation found one defect in each sketch. Each defect is noted under its model, since each is an easy mistake to make.
 
 ### Model 1: warp issue arbiter
 
-A scheduler selects at most one ready warp per cycle. A round-robin arbiter starts its search at a pointer and, after a grant is accepted, moves the pointer to the warp after the one granted, so the warp just served has the lowest priority next cycle and every ready warp receives an equal share of issue slots. Other policies exist; GPGPU-Sim's greedy-then-oldest keeps issuing from one warp until it stalls.
+A scheduler selects at most one ready warp per cycle. A round-robin arbiter starts its search at a pointer. After a grant is accepted, it moves the pointer to the warp after the one granted, which gives the warp just served the lowest priority in the next cycle. Every ready warp then receives an equal share of issue slots. Other policies exist. GPGPU-Sim's greedy-then-oldest policy keeps issuing from one warp until it stalls.
 
 ```systemverilog
 module warp_issue_arbiter #(
@@ -195,17 +205,17 @@ module warp_issue_arbiter #(
 endmodule
 ```
 
-The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_arbiter.sv) holds each of the 15 non-empty ready masks of four warps for 48 cycles, then compares 20,000 cycles of pseudo-random ready masks and accept signals against a reference round-robin model. Every mask gave its ready warps equal grants, and all 20,000 grants matched the reference, for three seeds.
+The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_arbiter.sv) holds each of the 15 non-empty ready masks of four warps for 48 cycles. It then compares 20,000 cycles of pseudo-random ready masks and accept signals against a reference round-robin model. For three seeds, every mask gave its ready warps equal grants and all 20,000 grants matched the reference.
 
-**Defect in the original.** The sketch advanced the pointer by one from its old position rather than past the granted warp. No warp starves, but shares are unequal: with warps 0 and 1 ready, warp 0 received 36 of 48 grants.
+The original sketch advanced the pointer by one from its old position instead of moving it past the granted warp. No warp starved, but the shares were unequal, and with warps 0 and 1 ready, warp 0 received 36 of 48 grants.
 
 ### Model 2: banked register file and operand collector
 
-A warp instruction such as `FFMA R3, R1, R2, R3` reads three registers, each 32 lanes wide. Rather than build a register file with three full read ports, GPUs use several single-ported (or narrow multi-ported) SRAM banks, and an **operand collector** gathers an instruction's source operands from the banks over one or more cycles. NVIDIA's [operand collector patent](https://patents.google.com/patent/US7834881B2/en) describes collector units that "gather source operands from the banks as needed," and the [GPGPU-Sim manual](http://gpgpu-sim.org/manual/index.php/Main_Page) models the same structure.
+A warp instruction such as `FFMA R3, R1, R2, R3` reads three registers, each 32 lanes wide. GPUs do not build a register file with three full read ports for this. They use several single-ported (or narrow multi-ported) SRAM banks, and an **operand collector** gathers an instruction's source operands from the banks over one or more cycles. NVIDIA's [operand collector patent](https://patents.google.com/patent/US7834881B2/en) describes collector units that "gather source operands from the banks as needed," and the [GPGPU-Sim manual](http://gpgpu-sim.org/manual/index.php/Main_Page) models the same structure.
 
-The banks are indexed by register number, and each bank row holds one register for all 32 lanes, so the lanes make up the width of a bank rather than its index. [Jia et al. (2018)](https://arxiv.org/abs/1804.06826) found by microbenchmarking that "the register file on Volta is divided into 2 banks and the width of each bank is 64 bits," that a register's bank is its index modulo 2, and that "a conflict will only happen when all three 32-bit source registers in an FFMA instruction are in a same bank." The Kepler, Maxwell and Pascal parts they measured had 4 banks of 32 bits, where two sources in one bank already conflict. Operand reuse caches, set by flags in each instruction's control bits, let an instruction take a value the previous one read without a bank access.
+The banks are indexed by register number. Each bank row holds one register for all 32 lanes, so the lanes make up the width of a bank and not its index. [Jia et al. (2018)](https://arxiv.org/abs/1804.06826) found by microbenchmarking that "the register file on Volta is divided into 2 banks and the width of each bank is 64 bits," and that a register's bank is its index modulo 2. They also found that "a conflict will only happen when all three 32-bit source registers in an FFMA instruction are in a same bank." The Kepler, Maxwell and Pascal parts they measured had 4 banks of 32 bits, where two sources in one bank already conflict. Operand reuse caches, set by flags in each instruction's control bits, let an instruction take a value the previous one read without a bank access.
 
-In the model the bank is `reg % NUM_BANKS`, each bank serves `PORTS` distinct registers per cycle, and a source that names the same register as another rides on its read. `NUM_BANKS=2, PORTS=2` mimics the Volta measurement and `NUM_BANKS=4, PORTS=1` the Maxwell and Pascal one; there is no reuse cache. The arbitration for one cycle is a function of the sources still to be read:
+In the model a register's bank is `reg % NUM_BANKS`, and each bank serves `PORTS` distinct registers per cycle. A source that names the same register as an earlier source shares its read. `NUM_BANKS=2, PORTS=2` mimics the Volta measurement and `NUM_BANKS=4, PORTS=1` the Maxwell and Pascal one. The model has no reuse cache. The arbitration for one cycle is a function of the sources still to be read:
 
 ```systemverilog
 // in banked_regfile.sv: grant pending sources in operand order, at most
@@ -233,7 +243,7 @@ function automatic logic [2:0] select_reads(input logic [3*RID-1:0] src, input l
 endfunction
 ```
 
-The collector ([`banked_regfile.sv`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/rtl/banked_regfile.sv)) accepts an instruction over valid/ready, reads for as many cycles as the banks require while holding `in_ready` low, and presents all three operands one cycle after its last read, since bank reads are synchronous. Its [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_regfile.sv) sends all 512 source triples over 8 registers and compares the read cycles with $\max_b \lceil d_b / \text{PORTS} \rceil$, where $d_b$ is the number of distinct registers in bank $b$:
+The collector ([`banked_regfile.sv`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/rtl/banked_regfile.sv)) accepts an instruction over valid/ready and reads for as many cycles as the banks require, holding `in_ready` low meanwhile. Bank reads are synchronous, so all three operands appear one cycle after the last read. Its [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_regfile.sv) sends all 512 source triples over 8 registers and compares the number of read cycles with $\max_b \lceil d_b / \text{PORTS} \rceil$, where $d_b$ is the number of distinct registers in bank $b$:
 
 | banks × ports | 1 read cycle | 2 read cycles | 3 read cycles |
 |---|---|---|---|
@@ -241,13 +251,15 @@ The collector ([`banked_regfile.sv`](https://github.com/elimelt/web/blob/main/no
 | 4 × 1 (Maxwell-like) | 344 | 168 | 0 |
 | 2 × 2 (Volta-like) | 464 | 48 | 0 |
 
-All cycle counts and operands matched. In the Volta-like configuration the 48 conflicting triples are exactly those with three distinct registers in one bank, the condition Jia et al. report.
+Every cycle count and operand matched. In the Volta-like configuration the 48 conflicting triples are exactly those with three distinct registers in one bank, the condition Jia et al. report.
 
-**Defect in the original.** The sketch gave each of the 32 lanes its own bank, all addressed with the same register index. Banks that always receive the same address form one wide bank with one read port, so it could read only one register per cycle.
+The original sketch gave each of the 32 lanes its own bank, all addressed with the same register index. Banks that always receive the same address form one wide bank with one read port, and the sketch could read only one register per cycle.
 
 ### Model 3: pipelined multiply-accumulate chain
 
-A tensor core computes a small matrix product per instruction instead of one multiply-add per thread. The primitive underneath is a multiply-accumulate chain: stage $s$ adds $a_s b_s$ to the partial sum that stage $s-1$ produced a cycle earlier, so one dot product of length `DEPTH` completes per cycle, each with a latency of `DEPTH` cycles. Registering the long multiply-add path in stages raises the achievable clock at the cost of latency, the trade that [[hardware/digital-design/static-timing-analysis|static timing analysis]] quantifies. The operands travel down the pipeline with the partial sum, as the skew registers of a systolic array do, so that stage $s$ uses the set that entered $s$ cycles earlier.
+A tensor core computes a small matrix product per instruction instead of one multiply-add per thread. Underneath it is a multiply-accumulate chain. Stage $s$ adds $a_s b_s$ to the partial sum that stage $s-1$ produced a cycle earlier. One dot product of length `DEPTH` completes per cycle, and each has a latency of `DEPTH` cycles.
+
+Splitting the long multiply-add path into registered stages raises the achievable clock and adds latency, a trade that [[hardware/digital-design/static-timing-analysis|static timing analysis]] quantifies. The operands travel down the pipeline with the partial sum, as the skew registers of a systolic array do. Stage $s$ then uses the operand set that entered $s$ cycles earlier.
 
 ```systemverilog
 module pipelined_mac_chain #(
@@ -305,13 +317,13 @@ module pipelined_mac_chain #(
 endmodule
 ```
 
-The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_mac.sv) streams a new pseudo-random operand set every cycle for 2,000 cycles and checks that each result arrives exactly `DEPTH` cycles later and equals the dot product of its set: all 2,000 were correct, for two seeds.
+The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_mac.sv) streams a new pseudo-random operand set every cycle for 2,000 cycles. It checks that each result arrives exactly `DEPTH` cycles later and equals the dot product of its set. All 2,000 were correct, for two seeds.
 
-**Defect in the original.** Every stage of the sketch read its operands from the input port in the current cycle, so stage $s$ mixed operands from a later set into an earlier partial sum. Its testbench held the operands constant, which hides the error; with a new set every cycle, 1,999 of 2,000 results were wrong.
+In the original sketch, every stage read its operands from the input port in the current cycle, so stage $s$ mixed operands from a later set into an earlier partial sum. Its testbench held the operands constant and could not expose the error. With a new set every cycle, 1,999 of 2,000 results were wrong.
 
 ### Model 4: valid/ready pipeline stage
 
-A one-entry valid/ready stage decouples a producer, such as the arbiter, from a consumer that can stall, such as an operand collector reading through a bank conflict. It accepts an item when it is empty or when its current item leaves in the same cycle, so a stream with both sides ready moves one item per cycle.
+A one-entry valid/ready stage decouples a producer, such as the arbiter, from a consumer that can stall, such as an operand collector reading through a bank conflict. It accepts an item when it is empty or when its current item leaves in the same cycle. With both sides ready, a stream moves one item per cycle.
 
 ```systemverilog
 module valid_ready_stage #(
@@ -347,15 +359,19 @@ module valid_ready_stage #(
 endmodule
 ```
 
-`in_ready` depends combinationally on `out_ready`, so a chain of such stages has a ready path through every stage; a two-entry skid buffer cuts that path at the cost of a second register. The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_stage.sv) sends the sequence 0, 1, 2, ... with pseudo-random `valid` and `ready`; for two seeds every item arrived once, in order, and unchanged while waiting. With both sides always ready, one item passed per cycle.
+`in_ready` depends combinationally on `out_ready`, so in a chain of such stages the ready path runs through every stage. A two-entry skid buffer cuts that path with a second register.
 
-**Defect in the original.** The sketch asserted `exec_valid` combinationally in the transfer cycle but registered `exec_op`, so a consumer that took `exec_op` while `exec_valid` was high received the previous operation: 1,357 of 1,358 transfers were wrong.
+The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_stage.sv) sends the sequence 0, 1, 2, ... with pseudo-random `valid` and `ready`. For two seeds every item arrived once, in order, and unchanged while waiting. With both sides always ready, one item passed per cycle.
+
+The original sketch asserted `exec_valid` combinationally in the transfer cycle but registered `exec_op`. A consumer that took `exec_op` while `exec_valid` was high received the previous operation, and 1,357 of 1,358 transfers were wrong.
 
 ## Worked trace: dependent instructions, issue to writeback
 
-[`toy_partition.sv`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/rtl/toy_partition.sv) composes the models into one sub-partition. The arbiter (Model 1) grants a ready warp into an issue latch (Model 4), the collector (Model 2) reads the operands, a 4-stage lane-parallel pipeline executes `IMAD d, a, b, c` ($d = ab + c$ on 32-bit integers in each lane, the integer analog of `FFMA`), and the last stage writes the result back. A per-warp scoreboard holds one pending bit per register; a warp is ready when its next instruction touches no register with a write in flight. The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_partition.sv) checks every register of every warp against an in-order reference model. The tables below are simulator output, identical in Icarus and Verilator.
+[`toy_partition.sv`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/rtl/toy_partition.sv) composes the models into one sub-partition. The arbiter (Model 1) grants a ready warp into an issue latch (Model 4), and the collector (Model 2) reads the operands. A 4-stage lane-parallel pipeline then executes `IMAD d, a, b, c`, which computes $d = ab + c$ on 32-bit integers in each lane and is the integer analog of `FFMA`. The last stage writes the result back.
 
-One warp runs `IMAD R3, R1, R2, R3` twice on the Volta-like register file; the second instruction depends on the first through `R3`:
+A per-warp scoreboard holds one pending bit per register. A warp is ready when its next instruction touches no register with a write in flight. The [testbench](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/tb/tb_partition.sv) checks every register of every warp against an in-order reference model. Both traces are simulator output, identical in Icarus and Verilator.
+
+In the first trace one warp runs `IMAD R3, R1, R2, R3` twice on the Volta-like register file. The second instruction depends on the first through `R3`.
 
 ```text
 cyc | rdy  | issue | latch | collector  operands | exec s1 s2 s3 s4 | writeback
@@ -377,9 +393,9 @@ cyc | rdy  | issue | latch | collector  operands | exec s1 s2 s3 s4 | writeback
  15 | 0000 |   .   |   .   |     .          .    |      .  .  . w0 | w0 R3
 ```
 
-Warp 0 issues in cycle 0 and sits in the latch in cycle 1. The collector reads `R1`, `R2` and `R3` in cycle 2 (`R1` and `R3` share bank 1, which serves two registers per cycle), the operands are ready in cycle 3, and the four execute stages occupy cycles 4 to 7. The scoreboard clears `R3` at the end of cycle 7, so the dependent instruction issues in cycle 8: the dependent issue-to-issue latency is $L = 8$ cycles.
+Warp 0 issues in cycle 0 and sits in the latch in cycle 1. In cycle 2 the collector reads `R1`, `R2` and `R3`; `R1` and `R3` share bank 1, which serves two registers per cycle. The operands are ready in cycle 3, and the four execute stages occupy cycles 4 to 7. The scoreboard clears `R3` at the end of cycle 7, and the dependent instruction issues in cycle 8. The dependent issue-to-issue latency is therefore $L = 8$ cycles.
 
-Three warps each run `IMAD R5, R1, R3, R5` three times. All three sources are odd and therefore in bank 1 (first 13 of 32 cycles; full trace in [`results/trace_w3_p1.txt`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/results/trace_w3_p1.txt)):
+In the second trace every instruction conflicts. Three warps each run `IMAD R5, R1, R3, R5` three times. All three source registers are odd, which puts them in bank 1 (first 13 of 32 cycles; full trace in [`results/trace_w3_p1.txt`](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/results/trace_w3_p1.txt)):
 
 ```text
 cyc | rdy  | issue | latch | collector  operands | exec s1 s2 s3 s4 | writeback
@@ -398,13 +414,13 @@ cyc | rdy  | issue | latch | collector  operands | exec s1 s2 s3 s4 | writeback
  12 | 0000 |   .   |  w1   | w0 read        .    |      .  .  . w2 | w2 R5
 ```
 
-Bank 1 serves two of the three registers in the first read cycle (`read+cnf`) and the third in the next, so each instruction holds the collector for two cycles. Backpressure reaches the arbiter through the valid/ready chain: in cycle 2 warp 2 is ready, but the latch is full and the collector busy, so nothing issues. When every instruction conflicts, the issue rate is capped at 0.5 per cycle however many warps are resident.
+Bank 1 serves two of the three registers in the first read cycle (`read+cnf`) and the third in the next, so each instruction holds the collector for two cycles. Backpressure reaches the arbiter through the valid/ready chain. In cycle 2 warp 2 is ready, but the latch is full and the collector busy, and nothing issues. With every instruction conflicting, the issue rate is capped at 0.5 per cycle however many warps are resident.
 
 ## Latency hiding in the model
 
-Little's law states that the mean number of items in a stable system equals their arrival rate times their mean time in the system. For the issue pipeline the items are instructions: to issue one per cycle when each waits $L$ cycles for its predecessor, $L$ independent instructions must be in flight, supplied by $W$ warps (thread-level parallelism) or by independent instructions within a warp (instruction-level parallelism). For one dependent chain per warp the issue rate is $\min(1, W/L)$.
+Little's law states that the mean number of items in a stable system equals their arrival rate times their mean time in the system. In the issue pipeline the items are instructions. To issue one per cycle when each waits $L$ cycles for its predecessor, $L$ independent instructions must be in flight. They can come from $W$ warps (thread-level parallelism) or from independent instructions within a warp (instruction-level parallelism). With one dependent chain per warp, the issue rate is $\min(1, W/L)$.
 
-A sweep ran 256 instructions per warp for 1 to 16 warps, four programs and four configurations, 384 runs in all, each passing the register check ([summary](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/results/sweep_summary.txt)). For the conflict-free chain, every cycle count equals the closed form $(N-1)\max(L,W) + W + L$ for $N$ instructions per warp. Instructions issued per cycle:
+A sweep ran 256 instructions per warp for 1 to 16 warps, four programs and four configurations, 384 runs in all, and every run passed the register check ([summary](https://github.com/elimelt/web/blob/main/notes/content/hardware/gpu-architecture-rtl/results/sweep_summary.txt)). Each entry is the issue rate in instructions per cycle.
 
 | register file, execute stages | program | W=1 | W=2 | W=4 | W=8 | W=12 | W=16 |
 |---|---|---|---|---|---|---|---|
@@ -415,12 +431,14 @@ A sweep ran 256 instructions per warp for 1 to 16 warps, four programs and four 
 | 2 × 2, 8 ($L=12$) | chain | 0.083 | 0.167 | 0.333 | 0.665 | 0.996 | 0.997 |
 | 4 × 1, 4 | 4 chains per warp | 0.441 | 0.660 | 0.663 | 0.665 | 0.666 | 0.666 |
 
-The chain saturates the issue slot at $W = L$: 8 warps with the 4-stage pipeline and 12 with the 8-stage one, so the deeper pipeline costs four more resident warps. Four independent chains per warp reach the same rate with a quarter of the warps. The conflicting chain stops at 0.5, since more parallelism does not shorten the collector's two read cycles. On the Maxwell-like 4 × 1 file, two of the four chains put two sources in one bank, which caps that program at two thirds; on the 2 × 2 file none of them conflicts. Programs with random registers (drawn uniformly from 8) level off at 0.91 to 0.92 across five seeds.
+For the conflict-free chain, every cycle count equals the closed form $(N-1)\max(L,W) + W + L$ for $N$ instructions per warp. The chain saturates the issue slot at $W = L$, which is 8 warps with the 4-stage pipeline and 12 with the 8-stage one, so the deeper pipeline needs four more resident warps for the same rate. Four independent chains per warp reach that rate with a quarter of the warps.
+
+The conflicting chain stops at 0.5, since more parallelism does not shorten the collector's two read cycles. On the Maxwell-like 4 × 1 file, two of the four chains put two sources in one bank, and that program is capped at two thirds. On the 2 × 2 file none of the chains conflicts. Programs with random registers (drawn uniformly from 8) level off at 0.91 to 0.92 across five seeds.
 
 ## Memory hierarchy: registers to HBM
 
 - **Registers.** 64K 32-bit registers per SM, 16,384 per sub-partition, at most 255 per thread ([programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html)), read through the operand collector.
-- **L1 and shared memory.** 256 KB per SM. On compute capabilities 9.0 and 10.0 the shared-memory part can be 0, 8, 16, 32, 64, 100, 132, 164, 196 or 228 KB with the rest serving as L1, and one block may use up to 227 KB, since "CUDA reserves 1 KB of shared memory per thread block" ([Hopper tuning guide](https://docs.nvidia.com/cuda/archive/12.2.1/hopper-tuning-guide/index.html)). Shared memory has 32 banks selected by address (unrelated to the register banks), so a warp's 32 accesses complete together when they fall in distinct banks. On an H800 PCIe (a Hopper part), [Luo et al. (2025)](https://arxiv.org/abs/2501.12084) measured 32 cycles for an L1 hit and 29 for shared memory.
+- **L1 and shared memory.** 256 KB per SM. On compute capabilities 9.0 and 10.0 the shared-memory part can be 0, 8, 16, 32, 64, 100, 132, 164, 196 or 228 KB, with the rest serving as L1. One block may use up to 227 KB, since "CUDA reserves 1 KB of shared memory per thread block" ([Hopper tuning guide](https://docs.nvidia.com/cuda/archive/12.2.1/hopper-tuning-guide/index.html)). Shared memory has 32 banks selected by address (unrelated to the register banks), and a warp's 32 accesses complete together when they fall in distinct banks. On an H800 PCIe (a Hopper part), [Luo et al. (2025)](https://arxiv.org/abs/2501.12084) measured 32 cycles for an L1 hit and 29 for shared memory.
 - **L2.** 50 MB on the H100, in two partitions; Luo et al. measured hits at 258 cycles in the near partition and 414 in the far one.
 - **HBM.** 3.35 TB/s on the H100 SXM. Luo et al. measured 656 cycles to global memory, and [Manjunath and Ramachandra (2026)](https://arxiv.org/abs/2608.15764) measured single-SM pointer-chase plateaus of about 17 ns (L1), 145 ns (L2) and 353 ns (HBM) on an H100 SXM5.
 
@@ -440,31 +458,39 @@ $$
 T = \frac{80 \times 10^9\ \text{B}}{3.35 \times 10^{12}\ \text{B/s}} \approx 23.9\ \text{ms}.
 $$
 
-Divided evenly, each of the 132 SMs receives $3.35\ \text{TB/s} / 132 \approx 25.4\ \text{GB/s}$, or 12.8 bytes per cycle at 1.98 GHz: one coalesced 128-byte warp load (32 lanes × 4 bytes) every 10 cycles. A scheduler can issue a load every cycle, so issue rate does not limit bandwidth. Latency does. A load's data returns about 353 ns after issue, and a warp can have only a bounded number of independent loads outstanding before an instruction needs their data. Little's law gives the bytes that must be outstanding to sustain bandwidth $B$ at latency $\lambda$:
+Divided evenly, each of the 132 SMs receives $3.35\ \text{TB/s} / 132 \approx 25.4\ \text{GB/s}$. At 1.98 GHz that is 12.8 bytes per cycle, or one coalesced 128-byte warp load (32 lanes × 4 bytes) every 10 cycles. A scheduler can issue a load every cycle, so the issue rate does not limit bandwidth.
+
+A load's data, however, returns about 353 ns after issue, and a warp can have only a bounded number of independent loads outstanding before an instruction needs their data. By Little's law, sustaining bandwidth $B$ at latency $\lambda$ requires
 
 $$
 \text{bytes in flight} = B \lambda = 3.35 \times 10^{12}\ \text{B/s} \times 353 \times 10^{-9}\ \text{s} \approx 1.18\ \text{MB}
 $$
 
-for the whole GPU, or $1.18\ \text{MB} / 132 \approx 8{,}960$ bytes (8.75 KB) per SM, consistent with Manjunath and Ramachandra's "on the order of ten kilobytes per SM in flight."
+for the whole GPU, or $1.18\ \text{MB} / 132 \approx 8{,}960$ bytes (8.75 KB) per SM. Manjunath and Ramachandra's estimate is "on the order of ten kilobytes per SM in flight."
 
-With one outstanding 4-byte load per thread, a warp holds 128 bytes in flight, so an SM would need 70 warps, more than its 64 slots; even full occupancy covers $64 \times 128 = 8{,}192$ bytes, 91% of the requirement. With 16-byte vector loads a warp holds 512 bytes and 18 warps suffice. The measurements agree: with 32 warps per SM, 16-byte loads and 2 independent loads per thread (32 KB in flight per SM), Manjunath and Ramachandra reached 3,049 to 3,111 GB/s, 91 to 93% of the datasheet bandwidth.
+With one outstanding 4-byte load per thread, a warp holds 128 bytes in flight. An SM would then need 70 warps, more than its 64 slots, and even full occupancy covers $64 \times 128 = 8{,}192$ bytes, 91% of the requirement. With 16-byte vector loads a warp holds 512 bytes and 18 warps suffice. In Manjunath and Ramachandra's measurements, 32 warps per SM with 16-byte loads and 2 independent loads per thread (32 KB in flight per SM) reached 3,049 to 3,111 GB/s, 91 to 93% of the datasheet bandwidth.
 
-Two qualifications apply. Little's law needs the latency under load, which queueing makes longer than the unloaded pointer-chase figure, so 8.75 KB per SM is a lower bound. And more in flight stops helping past saturation: raising independent loads per thread from 2 to 8 in the same configuration lowered bandwidth by about 35%, to about 1,990 GB/s, by a mechanism the authors did not identify.
+Little's law needs the latency under load. Queueing makes that latency longer than the unloaded pointer-chase figure, so 8.75 KB per SM is a lower bound.
+
+Raising independent loads per thread from 2 to 8 in the same configuration lowered bandwidth by about 35%, to about 1,990 GB/s, by a mechanism the authors did not identify.
 
 <OccupancyLab preset="full" />
 
-The figure computes, for one H100 SM, how many warps a launch keeps resident and how many bytes they hold in flight against the 8.75 KB requirement. It opens on the case above (256-thread blocks, 32 registers per thread, no shared memory, one 4-byte load per thread); setting bytes in flight per thread to 16 gives the vector-load case.
+For one H100 SM, the figure computes how many warps a launch keeps resident and how many bytes they hold in flight, to compare with the 8.75 KB requirement. It opens on the case of one 4-byte load per thread, with 256-thread blocks, 32 registers per thread and no shared memory. Setting bytes in flight per thread to 16 gives the vector-load case.
 
 ## Occupancy: registers, shared memory and threads per block
 
-Four per-SM resources limit resident warps: 64 warp slots, 32 block slots, 64K registers and 228 KB of shared memory. NVIDIA's occupancy calculator adds allocation granularity: a warp's registers are rounded up to a multiple of 256 and allocated from one sub-partition's 16,384, and a block's shared memory plus the reserved 1 KB is rounded up to a multiple of 128 bytes. At 255 registers per thread a warp needs $255 \times 32 = 8{,}160$ registers, rounded up to 8,192; a sub-partition holds two such warps, so the SM holds 8, an eighth of its slots.
+The number of resident warps per SM is limited by 64 warp slots, 32 block slots, 64K registers and 228 KB of shared memory. NVIDIA's occupancy calculator adds allocation granularity. A warp's registers are rounded up to a multiple of 256 and allocated from one sub-partition's 16,384. A block's shared memory plus the reserved 1 KB is rounded up to a multiple of 128 bytes.
+
+At 255 registers per thread, a warp needs $255 \times 32 = 8{,}160$ registers, rounded up to 8,192. A sub-partition holds two such warps, so the SM holds 8, an eighth of its slots.
 
 <OccupancyLab preset="registers" />
 
-Shared memory limits blocks rather than warps directly. A block that uses 100 KB of shared memory is allocated 101 KB, two such blocks fit in 228 KB, and 256-thread blocks then give 16 resident warps regardless of register use. The figure's model reproduces NVIDIA's calculator on all 6,188 configurations of a grid over block size, registers per thread and shared memory per block ([How this was measured](#how-this-was-measured)).
+Shared memory limits blocks rather than warps directly. A block that uses 100 KB of shared memory is allocated 101 KB, and two such blocks fit in 228 KB. With 256-thread blocks that gives 16 resident warps, regardless of register use. The figure's model reproduces NVIDIA's calculator on all 6,188 configurations of a grid over block size, registers per thread and shared memory per block ([How this was measured](#how-this-was-measured)).
 
-These axes trade against each other. More registers per thread reduce spills to local memory (device memory, cached in L1 and L2) but fit fewer warps. More shared memory per block allows larger tiles and higher arithmetic intensity in the [[ml/serving-systems/performance-modeling|roofline]] sense, but fewer resident blocks. A deeper pipeline allows a higher clock but lengthens dependent latency, as the toy model's 8 versus 12 warps showed. Fewer warps can still sustain bandwidth when each holds more bytes in flight, which is why large-tile, low-occupancy kernels rely on wide vector loads and asynchronous copies ([[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]). Occupancy is a means of keeping independent work in flight; [[ml/gpu-programming/gpu-basics|GPU Basics]] discusses why a higher value does not by itself make a kernel faster.
+Registers per thread set a balance between spills to local memory (device memory, cached in L1 and L2) and the number of warps that fit. Shared memory per block does the same for tile size. Larger tiles raise arithmetic intensity in the [[ml/serving-systems/performance-modeling|roofline]] sense and leave room for fewer resident blocks. In hardware, a deeper pipeline allows a higher clock and lengthens dependent latency, as the toy model's 8 versus 12 warps showed.
+
+Fewer warps can still sustain bandwidth when each holds more bytes in flight. Large-tile, low-occupancy kernels rely on wide vector loads and asynchronous copies for this reason ([[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]). Occupancy is a means of keeping independent work in flight, and [[ml/gpu-programming/gpu-basics|GPU Basics]] discusses why a higher value does not by itself make a kernel faster.
 
 > [!note]- How this was measured
 > **Machine.** A shared 4-vCPU x86-64 cloud VM (Intel Xeon) with no GPU, Ubuntu 24.04. Nothing was measured on a GPU; GPU latencies and bandwidths come from the cited papers and NVIDIA's pages.
@@ -476,8 +502,8 @@ These axes trade against each other. More registers per thread reduce spills to 
 > **Published numbers.** Manjunath and Ramachandra give no repetition count for their pointer-chase plateaus and no clock for those probes, so they are quoted in nanoseconds. Luo et al.'s cycle counts are for an H800 PCIe, which has HBM2e rather than HBM3.
 
 > [!note]- Potentially interesting ideas
-> - Manjunath and Ramachandra report that plain loads on an H100 lose about a third of their bandwidth when each thread has 8 independent loads in flight instead of 2, with the mechanism unidentified. A queueing model of the memory system with a finite number of outstanding-request entries per SM might reproduce such a peak-then-decline curve, and would indicate which loaded latency Little's law should use.
-> - The toy sub-partition has one operand collector. GPGPU-Sim models several per core, which lets a conflict-free instruction proceed while another waits out a conflict; a second collector would show how much of the 0.5 cap recovers when conflicting and conflict-free instructions mix.
+> - In Manjunath and Ramachandra's measurements, plain loads on an H100 lose about a third of their bandwidth when each thread has 8 independent loads in flight instead of 2, by an unidentified mechanism. A queueing model of the memory system with a finite number of outstanding-request entries per SM might reproduce such a peak-then-decline curve. It would also indicate which loaded latency Little's law should use.
+> - The toy sub-partition has one operand collector. GPGPU-Sim models several per core, so a conflict-free instruction can proceed while another waits out a conflict. A second collector would show how much of the 0.5 cap recovers when conflicting and conflict-free instructions mix.
 
 ## Related notes
 

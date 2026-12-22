@@ -7,12 +7,12 @@ tags:
   - ranking
   - personalization
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Annotated reading order for the recommender systems notes, from feedback and objectives through retrieval, ranking and counterfactual evaluation, with the YouTube and Facebook paper notes and supporting material.
+description: A suggested order for the recommender systems notes, from feedback and objectives through retrieval, ranking and counterfactual evaluation, followed by the YouTube and Facebook paper notes and supporting material.
 sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
@@ -31,9 +31,9 @@ sources:
     type: book
 ---
 
-A recommender system selects and orders items from a catalog for a user on the basis of past behavior and of user and item features. Many production recommenders share a common structure. An objective is defined over the available feedback, a retrieval stage reduces the catalog to a tractable candidate set, a ranking stage orders those candidates with a richer model, and evaluation accounts for the feedback loop between the deployed model and the data it generates. The reading path follows that order.
+Many production recommenders share one structure. An objective is defined over the available feedback, and a retrieval stage reduces the catalog to a tractable candidate set. A ranking stage orders those candidates with a richer model, and evaluation accounts for the feedback loop between the deployed model and the data it generates.
 
-Each note stands on its own and links to the others, so a reader who arrives with a specific question or from one of the papers can start there instead.
+The reading path follows that order. Each note also stands on its own and links to the others, so a reader who arrives with a specific question or from one of the papers can start with the note that answers it.
 
 ## Reading Path
 

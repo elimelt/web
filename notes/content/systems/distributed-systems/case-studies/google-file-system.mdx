@@ -15,12 +15,12 @@ tags:
   - record-append
   - data-pipelining
 date: 2024-05-21
-updated: 2026-12-08
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Paper notes on GFS (SOSP 2003): the single master and its in-memory metadata, 64 MB chunks, the relaxed consistency model, leases and the write path, record append with its padding and duplicates, a simulation of the write path, and measurements of pipelined data push over TCP against the paper's B/T + RL estimate."
+description: "GFS (SOSP 2003) keeps all metadata in memory at one master and stores files as replicated 64 MB chunks, under a consistency model in which concurrent writes can mingle and record appends can duplicate. A simulation steps through the lease-ordered write path, and TCP measurements of pipelined data push are compared with the paper's B/T + RL estimate."
 sources:
   - title: "Ghemawat, Gobioff and Leung (2003), The Google File System, SOSP"
     url: https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf
@@ -36,13 +36,13 @@ sources:
     type: article
 ---
 
-The Google File System (GFS), described in the [SOSP 2003 paper](https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf) by Ghemawat, Gobioff and Leung, is a distributed file system for large data-processing workloads on commodity hardware. A single master holds all metadata, files are split into 64 MB chunks replicated across chunkservers, and clients exchange file data directly with chunkservers.
+Two clients that write the same 100 MB range of a GFS file at the same time can both succeed and leave a region that matches neither write. The Google File System, described in the [SOSP 2003 paper](https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf) by Ghemawat, Gobioff and Leung, specifies this outcome as part of a consistency model weaker than POSIX. Record appends can also leave duplicates, and applications are written to tolerate both ([[#Consistency model]]).
 
-Its consistency model is weaker than POSIX: concurrent writes can mingle, and record appends can duplicate, so applications are written to tolerate both. GFS is also the storage layer under [[systems/distributed-systems/case-studies/bigtable|Bigtable]].
+The relaxed model is one part of a design for large data-processing workloads on commodity hardware. A single master holds all metadata, files are split into 64 MB chunks replicated across chunkservers, and clients exchange file data directly with chunkservers. GFS is also the storage layer under [[systems/distributed-systems/case-studies/bigtable|Bigtable]].
 
 ## Workload assumptions
 
-GFS is designed around a workload unlike that of traditional file systems:
+The paper's design assumes a workload unlike that of traditional file systems.
 
 - Component failure is the common case on commodity hardware, so it must be detected and recovered from continuously
 - A few million files, each typically 100 MB or larger; small files are supported but not optimized for
@@ -53,10 +53,7 @@ GFS is designed around a workload unlike that of traditional file systems:
 
 ## Interface
 
-Files live in a directory hierarchy, are named by path, and support *create*, *delete*, *open*, *close*, *read* and *write*, but the interface is not POSIX. GFS adds two operations:
-
-- *Snapshot* copies a file or directory tree at low cost by copying only metadata; a shared chunk is copied on its first write afterwards
-- *Record append* lets many clients append to one file concurrently, writing each record atomically at an offset GFS chooses ([below](#record-append))
+Files live in a directory hierarchy and are named by path. They support *create*, *delete*, *open*, *close*, *read* and *write*, but the interface is not POSIX. *Snapshot* copies a file or directory tree at low cost by copying only metadata, and a shared chunk is copied on its first write afterwards. *Record append* lets many clients append to one file concurrently, writing each record atomically at an offset GFS chooses ([below](#record-append)).
 
 ## Architecture
 
@@ -66,9 +63,9 @@ Files are made of fixed-size *chunks*, each identified by an immutable, globally
 
 The master maintains all filesystem metadata: the namespace, access control information, file-to-chunk mappings, and chunk locations. It exchanges periodic *HeartBeat* messages with chunkservers to send instructions and collect their state.
 
-The GFS client library is linked into each application. Metadata operations go to the master; file data moves directly between clients and chunkservers. Clients cache metadata but not file data, since most applications stream through files too large to cache, and chunkservers rely on the Linux buffer cache.
+The GFS client library is linked into each application. Metadata operations go to the master, and file data moves directly between clients and chunkservers. Clients cache metadata but not file data, since most applications stream through files too large to cache. Chunkservers rely on the Linux buffer cache.
 
-Dashed edges carry metadata; thick edges carry file data.
+In the diagram, dashed edges carry metadata and thick edges carry file data.
 
 ```mermaid
 flowchart TB
@@ -85,52 +82,54 @@ flowchart TB
 
 A single master can make placement and replication decisions with global knowledge. For it to scale, its involvement in reads and writes must be minimal.
 
-A read in the common case proceeds as follows, and a client often batches several chunks into one master request.
+A client often batches several chunks into one master request. A read of one chunk in the common case proceeds as follows.
 
 1. Using the fixed chunk size, the client translates a file name and byte offset into a chunk index; byte offset 200,000,000 falls in chunk $\lfloor 2 \times 10^8 / 2^{26} \rfloor = 2$
 2. The client sends the file name and chunk index to the master, which replies with the chunk handle and replica locations
 3. The client caches the result, keyed by file name and chunk index
 4. The client reads from one replica, usually the closest, without contacting the master again until the cache entry expires or the file is reopened
 
-If the master fails, monitoring infrastructure outside GFS starts a new master process elsewhere from the replicated [operation log](#operation-log), behind the same DNS name. Read-only *shadow masters*, lagging the primary by "fractions of a second", serve metadata meanwhile.
+If the master fails, monitoring infrastructure outside GFS starts a new master process elsewhere. The new process recovers from the replicated [operation log](#operation-log) and runs behind the same DNS name. Meanwhile read-only *shadow masters*, lagging the primary by "fractions of a second", serve metadata.
 
 ## Chunk size
 
-Chunks are 64 MB. Each replica is a Linux file extended only as needed, which avoids internal fragmentation. Large chunks reduce master traffic, since a client can cache locations for a multi-TB working set; let a client keep one persistent TCP connection to a chunkserver for many operations; and keep the master's metadata small enough to hold in memory.
+Chunks are 64 MB. Each replica is a Linux file that is extended only as needed, which avoids internal fragmentation. Large chunks reduce master traffic, since a client can cache the locations for a multi-TB working set, and a client can keep one persistent TCP connection to a chunkserver for many operations. With fewer chunks, the master's metadata is small enough to hold in memory.
 
-The disadvantage is hotspots: a small file may be a single chunk, so many clients reading it at once overload the few chunkservers that hold it. This was rare, since applications mostly read large files sequentially.
+Large chunks also produce hotspots. A small file may be a single chunk, and many clients reading it at once overload the few chunkservers that hold it. This was rare, since applications mostly read large files sequentially.
 
 > [!note]- Hotspots in practice
-> Google encountered this when an executable stored in GFS was launched on hundreds of machines at once, overloading the few chunkservers holding its single chunk. The fix was a higher replication factor on such files plus staggered start times. The paper proposes, as a possible long-term solution, allowing clients to read the data from other clients.
+> Google encountered this when an executable stored in GFS was launched on hundreds of machines at once. The few chunkservers holding its single chunk were overloaded. The fix was a higher replication factor on such files plus staggered start times. As a possible long-term solution, the paper proposes allowing clients to read the data from other clients.
 
 ## Metadata
 
-The master stores three kinds of metadata, all in memory: the file and chunk namespaces, the file-to-chunk mappings, and the location of each chunk's replicas. The first two are also persisted in an *operation log*, on the master's disk and on remote machines. The third is not persisted.
+The master keeps the file and chunk namespaces, the file-to-chunk mappings and the location of each chunk's replicas, all in memory. The namespaces and mappings are also persisted in an *operation log*, on the master's disk and on remote machines. Chunk locations are not persisted.
 
 ### In-memory data structures
 
-In-memory metadata lets the master scan its whole state periodically for garbage collection, re-replication and load balancing. Memory bounds the filesystem's size, but loosely: the master keeps under 64 bytes per 64 MB chunk (most chunks are full) and, with prefix-compressed names, under 64 bytes per file. One PiB of file data is $2^{50} / 2^{26} = 2^{24} \approx 16.8$ million chunks, under 1 GiB of chunk metadata. The paper's Table 2 reports two production clusters: 55 TB in 992,000 chunks with 48 MB of master metadata, and 155 TB in 1.55 million chunks with 60 MB.
+Because the metadata is in memory, the master can scan its whole state periodically for garbage collection, re-replication and load balancing. Memory bounds the filesystem's size only loosely, because the master keeps under 64 bytes per 64 MB chunk (most chunks are full) and, with prefix-compressed names, under 64 bytes per file. One PiB of file data is $2^{50} / 2^{26} = 2^{24} \approx 16.8$ million chunks, which need under 1 GiB of chunk metadata.
+
+The paper's Table 2 reports two production clusters. One held 55 TB in 992,000 chunks with 48 MB of master metadata, and the other 155 TB in 1.55 million chunks with 60 MB.
 
 ### Chunk locations
 
-The master asks each chunkserver for its chunk list at startup and whenever the chunkserver joins, then stays current through HeartBeats and because it places every chunk. Chunkservers fail and restart and disks fail, so the chunkserver is the authority on what it holds; a persistent copy at the master would drift out of sync.
+The master asks each chunkserver for its chunk list at startup and whenever the chunkserver joins. After that, HeartBeats keep it current, and it places every chunk itself. Chunkservers fail and restart and disks fail, so the chunkserver is the authority on what it holds. A persistent copy at the master would drift out of sync.
 
 ### Operation log
 
-The operation log is the only persistent record of metadata and defines the order of concurrent operations. A metadata change is acknowledged only after its batched log record is flushed locally and on remote replicas. Recovery loads the latest checkpoint, a compact B-tree-like image that can be memory-mapped without parsing, and replays the log after it.
+The operation log is the only persistent record of metadata, and it defines the order of concurrent operations. A metadata change is acknowledged only after its batched log record is flushed locally and on remote replicas. Recovery loads the latest checkpoint and replays the log after it. The checkpoint is a compact B-tree-like image that can be memory-mapped without parsing.
 
 ## Consistency model
 
 ### Guarantees
 
-File namespace mutations are atomic, since they execute at the single master under locking and the operation log orders them. File data mutations have looser guarantees, stated per file region:
+File namespace mutations are atomic. They execute at the single master under locking, and the operation log orders them. File data mutations have looser guarantees, stated per file region.
 
 > [!info] Region states
 > - **Defined**: the region is consistent and reflects a mutation in its entirety, so every client sees the same data and it is exactly what one writer wrote
 > - **Consistent but undefined**: all clients see the same data, but it consists of mingled fragments of concurrent mutations rather than the data of any single one
 > - **Inconsistent**: a mutation failed, and different clients may see different data at different times
 
-The paper's Table 1 gives the state a mutation leaves behind:
+The paper's Table 1 gives the state that each kind of mutation leaves behind.
 
 | Outcome | Write | Record append |
 | --- | --- | --- |
@@ -138,11 +137,13 @@ The paper's Table 1 gives the state a mutation leaves behind:
 | Concurrent successes | consistent but undefined | defined, interspersed with inconsistent |
 | Failure | inconsistent | inconsistent |
 
-Concurrent writes leave a region undefined because the client library splits a large or chunk-straddling write into per-chunk operations, each ordered by its own chunk's primary. Two clients writing the same 100 MB range can each land last in a different chunk, so the replicas agree but the region matches neither write.
+Concurrent writes leave a region undefined because the client library splits a large or chunk-straddling write into per-chunk operations. Each chunk's primary orders the operations on its own chunk. Two clients writing the same 100 MB range can therefore each land last in a different chunk. The replicas agree, but the region matches neither write.
 
-After a sequence of successful mutations, the region is defined and holds the last mutation's data, because every replica applies mutations in the same order and chunk version numbers expose replicas that missed mutations while down. The master raises a chunk's version each time it grants a new lease and records it, with the up-to-date replicas, before any client learns of the lease. It never hands out a replica with an older version, but a client with cached locations can read one until the cache entry expires or the file is reopened; for append-mostly files that usually yields a premature end of chunk rather than outdated data.
+After a sequence of successful mutations, the region is defined and holds the last mutation's data. Every replica applies mutations in the same order, and chunk version numbers expose replicas that missed mutations while down. The master raises a chunk's version each time it grants a new lease. It records the new version, with the up-to-date replicas, before any client learns of the lease.
 
-Chunkservers checksum their data and restore corrupted chunks from valid replicas. A chunk is lost only if all replicas fail before GFS reacts, typically within minutes, and then reads return an error, not corrupted data.
+The master never hands out a replica with an older version. A client with cached locations can still read one until the cache entry expires or the file is reopened. Because most files are only appended to, a stale replica usually returns a premature end of chunk, missing recent appends but holding no outdated data.
+
+Chunkservers checksum their data, so corruption is detected before it reaches a reader, and they restore corrupted chunks from valid replicas. A chunk is lost only if all its replicas fail before GFS reacts, typically within minutes, and reads of a lost chunk return an error.
 
 ### Implications for applications
 
@@ -158,7 +159,7 @@ A mutation (a write or record append) is applied at every replica of a chunk, in
 2. The primary picks a serial order for all mutations to the chunk
 3. All replicas apply mutations in the primary's order
 
-While the chunk is being mutated, the primary extends its lease through requests piggybacked on HeartBeats. The master can revoke a lease early. If it loses contact with the primary, it waits for the lease to expire before granting a new one, so two primaries never hold valid leases at once. The same rule appears in [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup replication]] with a view service.
+While the chunk is being mutated, the primary extends its lease through requests piggybacked on HeartBeats. The master can revoke a lease early. If it loses contact with the primary, it waits for the lease to expire before granting a new one, so two primaries never hold valid leases at once. [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]] with a view service has the same rule.
 
 ### The write path
 
@@ -174,19 +175,23 @@ The figure runs these steps for a record append, with each replica's chunk drawn
 
 <GfsWrite preset="ok" />
 
-The master takes part only in steps 1 and 2, which a client with a cached primary skips. Data flow (step 3) is decoupled from control flow (steps 4 to 7), so data can follow the network topology whichever replica is primary.
+The master takes part only in steps 1 and 2, which a client with a cached primary skips. Data flow (step 3) is decoupled from control flow (steps 4 to 7). The data can therefore follow the network topology, whichever replica is primary.
 
 ### Data flow
 
-The client sends the data only to the closest replica, which forwards it to the closest replica that lacks it, and so on; distances are estimated from IP addresses. Each machine sends to one recipient at its full outbound bandwidth, starts forwarding as soon as data arrives, and on full-duplex switched links forwarding does not slow receiving. The paper estimates the time to push $B$ bytes to $R$ replicas as $B/T + RL$, for link throughput $T$ and per-hop latency $L$, so that with 100 Mbps links and $L$ "far below 1 ms", 1 MB reaches three replicas in about 80 ms.
+The client sends the data only to the closest replica. That replica forwards it to the closest replica that lacks it, and so on, with distances estimated from IP addresses. Each machine sends to one recipient at its full outbound bandwidth and starts forwarding as soon as data arrives. On full-duplex switched links, forwarding does not slow receiving.
 
-The estimate leaves out the forwarding unit. If each replica forwards data in pieces of $s$ bytes and starts on a piece once it holds all of it, the last piece reaches the last replica after
+The paper estimates the time to push $B$ bytes to $R$ replicas as $B/T + RL$, for link throughput $T$ and per-hop latency $L$. With 100 Mbps links and $L$ "far below 1 ms", 1 MB then reaches three replicas in about 80 ms.
+
+The estimate leaves out the forwarding unit. Suppose each replica forwards data in pieces of $s$ bytes and starts on a piece once it holds all of it. The last piece then reaches the last replica after
 
 $$
 \frac{B}{T} + (R-1)\frac{s}{T} + RL .
 $$
 
-As $s \to 0$ this is the paper's $B/T + RL$; with $s = B$ (store-and-forward of the whole buffer) it is $RB/T + RL$, no better than a client that sends to each replica over its own link. I measured both topologies over real TCP between four processes, each pacing its outbound link to 100 Mbps in user space, pushing $B = 10^6$ bytes to three replicas with no added latency:
+As $s \to 0$ this is the paper's $B/T + RL$. With $s = B$ (store-and-forward of the whole buffer) it is $RB/T + RL$, no better than a client that sends to each replica over its own link.
+
+Both topologies were timed over real TCP between four processes, a client and three replicas. Each process paced its outbound link to 100 Mbps in user space, and the client pushed $B = 10^6$ bytes to three replicas with no added latency.
 
 | Topology and forwarding unit | Model, ms | Measured median, ms |
 | --- | --- | --- |
@@ -198,28 +203,34 @@ As $s \to 0$ this is the paper's $B/T + RL$; with $s = B$ (store-and-forward of 
 | Chain, store-and-forward | 240.00 | 242.15 |
 | Client to each replica | 240.00 | 240.13 |
 
-Each median is over 30 pushes in the first of two sweeps and lies 0.13 to 2.15 ms above the model; with 64 KiB pieces the pushes ranged from 90.95 to 91.81 ms. Adding per-hop latency or replicas moved the medians by the $RL$ and $s/T$ terms to within 0.3 ms. HDFS, which uses the same pipeline, forwards [64 KiB packets](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/main/resources/hdfs-default.xml) by default; the GFS paper does not state its unit.
+Each median is over 30 pushes in the first of two sweeps and lies 0.13 to 2.15 ms above the model. With 64 KiB pieces the pushes ranged from 90.95 to 91.81 ms. Adding per-hop latency or replicas moved the medians by the $RL$ and $s/T$ terms, to within 0.3 ms.
 
-In the paper's micro-benchmarks (section 6.1), one client issuing 1 MB writes reached 6.3 MB/s on a 12.5 MB/s link, which the authors attribute to the network stack interacting poorly with pipelining. Sixteen clients reached 35 MB/s of a 67 MB/s limit, since each byte goes to 3 of 16 chunkservers.
+HDFS, which uses the same pipeline, forwards [64 KiB packets](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/main/resources/hdfs-default.xml) by default. The GFS paper does not state its unit.
+
+In the paper's micro-benchmarks (section 6.1), one client issuing 1 MB writes reached 6.3 MB/s on a 12.5 MB/s link. The authors attribute the shortfall to the network stack interacting poorly with pipelining. Sixteen clients reached 35 MB/s of a 67 MB/s limit, since each byte goes to 3 of 16 chunkservers.
 
 ### Record append
 
-In a record append the client supplies only the data, pushed to the replicas of the file's last chunk; GFS chooses the offset and returns it. If the record would overflow the chunk, the primary pads the chunk to 64 MB on all replicas and tells the client to retry on the next chunk; records are limited to a quarter of the chunk size to bound this padding. Otherwise the primary appends at its end of chunk and tells the secondaries to write at exactly that offset.
+In a record append the client supplies only the data, pushed to the replicas of the file's last chunk. GFS chooses the offset and returns it. If the record would overflow the chunk, the primary pads the chunk to 64 MB on all replicas and tells the client to retry on the next chunk. Records are limited to a quarter of the chunk size to bound this padding. Otherwise the primary appends at its end of chunk and tells the secondaries to write at exactly that offset.
 
-Failed appends are retried, so replicas need not be bytewise identical. If appending record $r$ succeeds at the primary and secondary A but fails at B, the retry writes $r$ at a new offset on all three. The primary and A now hold $r$ twice, and B holds an inconsistent region followed by one copy. GFS guarantees only that each record is written at least once as an atomic unit, at the same offset on every replica, hence the inconsistent regions between defined records. The figure below opens on that failure; its third scenario pads a full chunk.
+Failed appends are retried, so replicas need not be bytewise identical. Suppose appending record $r$ succeeds at the primary and secondary A but fails at B. The retry writes $r$ at a new offset on all three. The primary and A now hold $r$ twice, and B holds an inconsistent region followed by one copy.
+
+GFS guarantees only that each record is written at least once as an atomic unit, at the same offset on every replica. The inconsistent regions between defined records in Table 1 come from such retries. The figure opens on that failure, and its third scenario pads a full chunk.
 
 <GfsWrite preset="fail" />
 
 ## Later systems
 
-[HDFS](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/site/markdown/HdfsDesign.md) reproduces the architecture with a single NameNode, DataNodes, blocks of typically 128 MB and the same replication pipeline. Inside Google, GFS was succeeded by Colossus, whose metadata service consists of many *curators* that keep file system metadata in Bigtable. Google states that GFS's metadata limits for Search motivated the change, and that storing metadata in Bigtable let Colossus "scale up by over 100x over the largest GFS clusters" ([Google Cloud blog, 2021](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system)).
+[HDFS](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/site/markdown/HdfsDesign.md) reproduces the architecture with a single NameNode, DataNodes, blocks of typically 128 MB and the same replication pipeline.
 
-> [!note]- How this was measured
+Inside Google, GFS was succeeded by Colossus. Its metadata service consists of many *curators* that keep file system metadata in Bigtable. Google states that GFS's metadata limits for Search motivated the change, and that storing metadata in Bigtable let Colossus "scale up by over 100x over the largest GFS clusters" ([Google Cloud blog, 2021](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system)).
+
+> [!note]- How the push times were measured
 > The harness is in [gfs-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/gfs-experiments), beside the note. It ran on a shared 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, 15 GB RAM, Linux 6.18.44) with Python 3.13.18 and only the standard library, pinned to two cores.
 >
 > - **Harness** (`push.py`): a client and three replicas, each its own process, connected by persistent TCP connections over loopback with `TCP_NODELAY`. Every outbound link is paced in user space: a piece of $n$ bytes handed to a link is written to the socket at $\max(\text{ready}, \text{link free}) + n/T$, plus an optional latency $L$ that does not occupy the link. Each node's links are independent, as on full-duplex switched Ethernet; in the star topology the client's three connections share one uplink. A replica timestamps the arrival of the last byte with the system-wide `CLOCK_MONOTONIC`, and the push time is the latest of the three minus the client's start. Kernel traffic shaping was not available, so the pacing emulates 100 Mbps links over real sockets.
 > - **Run:** `flock /tmp/locks/bench.lock taskset -c 2,3 python3 run_experiments.py > results.jsonl`, then `python3 summarize.py results.jsonl > summary.txt`. Each configuration ran as 3 invocations of 2 warm-up and 10 timed pushes of 1,000,000 bytes, 30 timed pushes in all; a sweep takes about 1.5 minutes.
-> - **Other terms:** adding 0.5 ms and 1 ms of emulated latency per hop raised the 64 KiB median by 1.61 and 3.13 ms, against $RL$ = 1.5 and 3 ms. With 1 to 5 replicas the 64 KiB medians were 80.12, 85.63, 91.14, 96.47 and 102.00 ms, 5.3 to 5.5 ms per extra replica against $s/T$ = 5.24 ms. In the first sweep the slowest push of any configuration was 7.94 ms above its median (2 replicas, 93.57 ms); every other was within 4.5 ms of its median.
+> - **Other terms:** adding 0.5 ms and 1 ms of emulated latency per hop raised the 64 KiB median by 1.61 and 3.13 ms, compared with $RL$ = 1.5 and 3 ms. With 1 to 5 replicas the 64 KiB medians were 80.12, 85.63, 91.14, 96.47 and 102.00 ms, 5.3 to 5.5 ms per extra replica, compared with $s/T$ = 5.24 ms. In the first sweep the slowest push of any configuration was 7.94 ms above its median (2 replicas, 93.57 ms); every other was within 4.5 ms of its median.
 > - **Repeat:** a second sweep, run while other jobs held the load average near 11, reproduced every median within 0.6 ms except the two added-latency rows, which rose by 1.27 and 2.17 ms. Rerunning those two configurations (20 pushes each) gave 92.64 and 94.12 ms, within 0.15 ms of the first sweep.
 > - **Figure:** `quartz-site/plugins/mdx/src/components/gfs-write/model.ts` simulates the push piece by piece with the same link model, 10 MiB records, 64 KiB pieces and 0.1 ms per hop. Its test checks it against the closed forms above and against every median in `summary.txt`, and checks the region states against a brute-force classifier that compares the replicas one MiB at a time.
 

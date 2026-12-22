@@ -10,12 +10,12 @@ tags:
   - attention
   - resnet
 date: 2026-07-31
-updated: 2026-12-01
+updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The choice of model class, objective, data representation and training setup, with emphasis on inductive bias, optimization stability, scaling laws, compute-optimal training and the effect of inference cost on model size.
+description: Choosing the objective, data representation, model class and training setup of a model, with emphasis on inductive bias and optimization stability. Scaling laws and compute-optimal training are worked through, along with the way inference cost changes the preferred model size.
 sources:
   - title: Deep Residual Learning for Image Recognition
     url: https://arxiv.org/abs/1512.03385
@@ -46,9 +46,9 @@ sources:
     type: paper
 ---
 
-Model design for a supervised learning problem consists of choosing the prediction target and loss, the representation of the data, the model class and its inductive biases, and the allocation of training compute between parameters and data.
+LLaMA-7B was trained on 1T tokens, about 143 per parameter, far beyond the guideline of about 20 tokens per parameter for compute-optimal training. The extra tokens give a smaller model for a given loss, and a smaller model costs less to serve on every token. The deciding constraint was inference cost, which is a property of deployment.
 
-The choice of architecture depends on decisions that precede it: what the model must predict, what structure the data has, and which resource (training compute, inference cost or labeled data) is the binding constraint.
+Which resource is the binding constraint (training compute, inference cost or labeled data) is settled before architecture and size are chosen, together with what the model must predict and what structure the data has. Designing a model for a supervised learning problem means choosing the prediction target and loss, the representation of the data, the model class and its inductive biases, and the allocation of training compute between parameters and data.
 
 ## Start from the Interface
 
@@ -69,7 +69,7 @@ Examples of such interfaces include
 
 The output head and the loss follow from the interface. Classification uses cross-entropy, regression a real-valued loss, and autoregressive generation a factorized log-likelihood.
 
-## Architecture Is an Inductive Bias
+## Architecture as Inductive Bias
 
 Each architecture encodes assumptions about the structure of its input.
 
@@ -81,12 +81,11 @@ Each architecture encodes assumptions about the structure of its input.
 | long-range relational sequences | content-based routing | Transformer |
 | irregular graphs | neighborhood message passing | GNN |
 
-An architecture encodes a hypothesis about which symmetries of the data are relevant. When the hypothesis holds, the model requires fewer parameters and less data. When it does not, the model either cannot represent the dependencies that matter or needs more data to learn around the constraint.
+Each row of the table corresponds to an assumption about the data. A CNN assumes that a pattern is equally relevant at every position of the grid. An RNN assumes that the past can be summarized in a fixed-size state, and a GNN that a node's neighbors are informative about it. The choice of architecture determines which of these assumptions are built into the model and which must instead be learned from data.
 
-> [!abstract] Architecture selection as prior selection
-> Each row of the table corresponds to an assumption about the data. A CNN assumes that a pattern is equally relevant at every position of the grid, an RNN that the past can be summarized in a fixed-size state, and a GNN that a node's neighbors are informative about it. The choice of architecture determines which of these assumptions are built into the model and which must instead be learned from data.
+An architecture thus encodes a hypothesis about which symmetries of the data are relevant. When the hypothesis holds, the model requires fewer parameters and less data. When it does not, the model either cannot represent the dependencies that matter or needs more data to learn around the constraint.
 
-## The Bias-Variance Question Shows Up as Architecture
+## Bias and Variance in the Architecture
 
 A high-capacity model can represent a large class of functions, but with finite data and finite compute, training need not find one that generalizes.
 
@@ -96,7 +95,7 @@ When the structure of the data is known, it can be encoded in the architecture, 
 - causal masking instead of unconstrained sequence attention
 - message passing instead of flattening a graph into arbitrary order
 
-## Optimization Choices Are Architectural Choices
+## Optimization Choices That Change the Architecture
 
 Techniques often described as training tricks also change the effective architecture.
 
@@ -108,7 +107,7 @@ $$
 y = x + F(x)
 $$
 
-so that the block learns a residual instead of the mapping $H(x)$ directly. The paper's motivation is the **degradation problem**: deeper plain nets can have higher training error than shallower ones even though a deeper model contains the shallower solution as a special case via identity layers. The identity path gives activations and gradients a route that bypasses $F$.
+so that the block learns a residual instead of the mapping $H(x)$ directly. The paper's motivation is the **degradation problem**. Deeper plain nets can have higher training error than shallower ones, even though a deeper model contains the shallower solution as a special case via identity layers. The identity path gives activations and gradients a route that bypasses $F$.
 
 ### Normalization
 
@@ -128,7 +127,7 @@ Dropout changes the training distribution itself. Instead of a single determinis
 
 When the architecture is appropriate for the data, these choices can affect the result more than further architectural changes.
 
-## Data Choices Are Model Choices
+## Data Choices
 
 A model receives information about the task only through the tensors constructed from the data. The relevant choices include
 
@@ -145,13 +144,13 @@ For sequence models these choices can change the task itself. Bahdanau attention
 
 ## Compute, Data, and Scale
 
-For language models, the relationship between loss, model size, data and compute has been measured precisely enough to be used for planning. $N$ denotes the parameter count (Kaplan et al. exclude embedding parameters; Hoffmann et al. include them), $D$ the number of training tokens, $C$ the training compute in FLOPs, and $L$ the autoregressive cross-entropy loss in nats per token. For dense transformers, training cost is approximately
+For language models, the relationship between loss, model size, data and compute has been measured precisely enough to be used for planning. $N$ denotes the parameter count; Kaplan et al. exclude embedding parameters and Hoffmann et al. include them. $D$ is the number of training tokens, $C$ the training compute in FLOPs, and $L$ the autoregressive cross-entropy loss in nats per token. For dense transformers, training cost is approximately
 
 $$
 C \approx 6ND
 $$
 
-FLOPs, since a forward pass costs about $2N$ FLOPs per token and the backward pass about $4N$ ([Kaplan et al. 2020](https://arxiv.org/abs/2001.08361), §2.1). The relations below are empirical fits to training runs, not derived laws.
+FLOPs, since a forward pass costs about $2N$ FLOPs per token and the backward pass about $4N$ ([Kaplan et al. 2020](https://arxiv.org/abs/2001.08361), §2.1). The relations below are empirical fits to training runs.
 
 ### Kaplan-style scaling
 
@@ -181,11 +180,11 @@ $$
 E \approx 1.82,\; A \approx 482,\; B \approx 2085,\; \alpha \approx 0.35,\; \beta \approx 0.37,
 $$
 
-puts the optimum between 17 and 22 tokens per parameter from $10^{21}$ to $10^{25}$ FLOPs, and the calculations below use it. The principal validation was that Chinchilla (70B parameters, 1.4T tokens) outperformed Gopher (280B parameters, 300B tokens) on a large range of downstream tasks with the same training budget, about $5.76 \times 10^{23}$ FLOPs. Under the refit surface $L(N,D)$ is 1.974 for Chinchilla's allocation and 2.000 for Gopher's, consistent with it, and the 4x smaller model also has 4x lower inference cost per token.
+puts the optimum between 17 and 22 tokens per parameter from $10^{21}$ to $10^{25}$ FLOPs, and the calculations below use it. The principal validation was that Chinchilla (70B parameters, 1.4T tokens) outperformed Gopher (280B parameters, 300B tokens) on a large range of downstream tasks. Both used the same training budget, about $5.76 \times 10^{23}$ FLOPs. Under the refit surface, $L(N,D)$ is 1.974 for Chinchilla's allocation and 2.000 for Gopher's, consistent with that result. The 4x smaller model also has 4x lower inference cost per token.
 
 ### A worked sizing example
 
-Consider a training budget of $C = 10^{23}$ FLOPs. The table evaluates the refit surface at several values of $N$, with $D = C/6N$.
+Consider a training budget of $C = 10^{23}$ FLOPs. We evaluate the refit surface at several values of $N$, with $D = C/6N$.
 
 | Allocation | $N$ | $D$ | predicted $L$ |
 | --- | --- | --- | --- |
@@ -194,11 +193,11 @@ Consider a training budget of $C = 10^{23}$ FLOPs. The table evaluates the refit
 | 2x larger model | 59B | 280B | 2.039 |
 | Gopher-style | 280B | 60B | 2.106 |
 
-The optimum at this budget is near 29B parameters and 570B tokens, about 19 tokens per parameter. Near the optimum the predicted loss is flat; halving or doubling $N$ at fixed compute raises it by 0.007 nats. The Gopher-style allocation, about 10x past the optimum in $N$, raises it by 0.074 nats.
+The optimum at this budget is near 29B parameters and 570B tokens, about 19 tokens per parameter. Near the optimum the predicted loss is flat. Halving or doubling $N$ at fixed compute raises it by 0.007 nats. The Gopher-style allocation, about 10x past the optimum in $N$, raises it by 0.074 nats.
 
 ### Inference changes the optimum
 
-Compute-optimal allocation ignores serving, whose cost scales with $N$ for every token generated over the model's deployment. [LLaMA](https://arxiv.org/abs/2302.13971) made this argument explicitly: the Chinchilla objective "disregards the inference budget," and given a target quality level "the preferred model is not the fastest to train but the fastest at inference." Touvron et al. accordingly trained 7B to 65B models on 1 to 1.4T tokens, far beyond the guideline of about 20 tokens per parameter, and [Llama 2](https://arxiv.org/abs/2307.09288) increased the count to 2T.
+Compute-optimal allocation ignores serving, whose cost scales with $N$ for every token generated over the model's deployment. [LLaMA](https://arxiv.org/abs/2302.13971) made this argument explicitly: the Chinchilla objective "disregards the inference budget," and given a target quality level "the preferred model is not the fastest to train but the fastest at inference." Touvron et al. accordingly trained 7B to 65B models on 1 to 1.4T tokens, and [Llama 2](https://arxiv.org/abs/2307.09288) increased the count to 2T.
 
 | Model | $N$ | $D$ | tokens/param |
 | --- | --- | --- | --- |
@@ -217,10 +216,12 @@ Architecture affects the same tradeoff. Sparse mixture-of-experts models decoupl
 
 ### Data-side caveats
 
-Token count is not a sufficient statistic for $D$. Deduplication affects results (near-duplicates consume budget and encourage memorization), as does mixture composition (code, web and books scale differently and interact with downstream tasks), and the supply of data is finite. [Muennighoff et al. (2023)](https://arxiv.org/abs/2305.16264) measured that repeating a fixed corpus for up to about 4 epochs costs almost nothing compared with fresh data, that repetition yields meaningful gains up to about 16 epochs, and that returns diminish rapidly beyond that. The fits also assume a fixed data distribution. Improving data quality changes the constants themselves, which is why it can be worth more than additional parameters.
+Token count is not a sufficient statistic for $D$. Deduplication affects results, since near-duplicates consume budget and encourage memorization. Mixture composition does too, because code, web and books scale differently and interact with downstream tasks. The supply of data is also finite.
+
+[Muennighoff et al. (2023)](https://arxiv.org/abs/2305.16264) measured that repeating a fixed corpus for up to about 4 epochs performs almost as well as fresh data. Repetition still yields meaningful gains up to about 16 epochs, and returns diminish rapidly beyond that. The fits also assume a fixed data distribution. Improving data quality changes the constants themselves, which is why it can be worth more than additional parameters.
 
 > [!warning] Scaling fits as interpolations
-> The power-law fits hold over the measured range with the measured data distribution. Extrapolating orders of magnitude beyond the fitted runs, or applying the constants after a major change in data mixture or quality, is conjecture. Chinchilla was itself a correction to Kaplan's fit, and its own published constants did not survive a refit.
+> The power-law fits hold over the measured range with the measured data distribution. Extrapolating orders of magnitude beyond the fitted runs, or applying the constants after a major change in data mixture or quality, is conjecture. Chinchilla was itself a correction to Kaplan's fit, and a refit did not reproduce its own published constants.
 
 ## A Practical Decision Order
 
