@@ -14,7 +14,8 @@ src/shared/                   the toolkit every figure can use (see below)
 src/components/<name>/
   component.ts                export const tag = "MyFigure"; export { render } ...
   render.ts                   render(props) -> the figure's HTML at build time
-  client.ts                   mount(root) -> makes it interactive, returns cleanup
+  client.ts                   mount(root) -> makes it interactive, returns cleanup;
+                              leave it out for a static figure
   model.ts                    the algorithm or simulation, free of the DOM
   style.scss                  the figure's styles, scoped under its own class
 test/<name>.test.mjs          checks against an independent reference
@@ -34,7 +35,9 @@ every site build, which writes:
 ## Adding a component
 
 1. Make `src/components/<name>/` with `component.ts`, `render.ts` and
-   `client.ts`. There is no registry to edit: `build.mjs` finds the directory,
+   `client.ts`. Leave out `client.ts` for a static figure, one whose
+   build-time markup is the whole figure because interaction would add
+   nothing; the page then loads no script for it. There is no registry to edit: `build.mjs` finds the directory,
    reads the tag from the line `export const tag = "MyFigure";` and fails the
    build if two components claim the same tag.
 2. Put the logic in `model.ts` with no DOM access, so the tests and
