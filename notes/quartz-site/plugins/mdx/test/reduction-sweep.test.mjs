@@ -90,33 +90,47 @@ test("break-even sizes on the measured data fall between the measured crossovers
   assert.ok(spawn <= meas.all_spawn * 2 && spawn > meas.all_spawn / 4, `spawn ${spawn}`);
   // A larger dispatch cost never moves break-even to a smaller size.
   let prev = 0;
-  for (let p = 0; p <= m.SLIDER_MAX; p += 5) {
-    const be = m.breakEven(single, pool, m.SIZES, m.sliderToUs(p));
+  let steps = 0;
+  for (let k = 0; k <= 40; k++) {
+    const us = m.DISPATCH_US.poolHot * (1000 / m.DISPATCH_US.poolHot) ** (k / 40);
+    const be = m.breakEven(single, pool, m.SIZES, us);
     if (be === null) break;
-    assert.ok(be >= prev - 1e-6, `slider ${p}`);
+    assert.ok(be >= prev - 1e-6, `cost ${us}`);
     prev = be;
+    steps++;
   }
+  assert.ok(steps > 20);
 });
 
-test("slider mapping round-trips and spans the measured costs", () => {
-  for (let p = 0; p <= m.SLIDER_MAX; p++) assert.equal(m.usToSlider(m.sliderToUs(p)), p);
-  assert.ok(Math.abs(m.sliderToUs(0) - m.DISPATCH_US.poolHot) < 1e-12);
-  assert.ok(m.sliderToUs(m.SLIDER_MAX) >= m.DISPATCH_US.poolCold);
-});
-
-test("render draws one line per shown variant, at both widths, for every preset", () => {
+test("render draws one panel per id, each at two widths with one line per variant", () => {
   for (const id of m.PRESET_IDS) {
-    const s = r.initialState(id);
     for (const narrow of [false, true]) {
-      const svg = r.chartSvg(s, narrow);
-      assert.equal((svg.match(/<polyline class="rs-line /g) || []).length, s.shown.size, id);
-      assert.equal((svg.match(/<polyline class="rs-model"/g) || []).length, s.model ? 1 : 0);
+      const svg = r.chartSvg(id, narrow);
+      assert.equal((svg.match(/<polyline class="rsw-line /g) || []).length, m.PRESETS[id].shown.length, id);
+      assert.equal((svg.match(/<polygon class="rsw-spread /g) || []).length, m.PRESETS[id].shown.length, id);
+      assert.equal((svg.match(/<polyline class="rsw-model"/g) || []).length, m.PRESETS[id].model ? 1 : 0);
       assert.ok(!/NaN|Infinity/.test(svg), `${id} narrow=${narrow}`);
     }
   }
-  const html = r.render({ preset: "threads" });
-  assert.ok(html.includes('name="preset-threads" aria-pressed="true"'));
+  const html = r.render({});
+  assert.deepEqual([...html.matchAll(/data-panel="(\w+)"/g)].map((x) => x[1]), ["chain", "compilers"]);
+  assert.equal((html.match(/<svg /g) || []).length, 4);
+  assert.doesNotMatch(html, /<button|<input|disabled/);
   assert.ok(!/ id="/.test(html), "no page-global ids");
-  // Every control is rendered disabled until the script enables it.
-  for (const tag of html.match(/<(button|input)[^>]*>/g)) assert.ok(tag.includes("disabled"), tag);
+  const t = r.render({ panels: "threads" });
+  assert.deepEqual([...t.matchAll(/data-panel="(\w+)"/g)].map((x) => x[1]), ["threads"]);
+  // two break-even lines per chart (spinning pool, thread per call), drawn at both widths
+  assert.equal((t.match(/class="rsw-even"/g) || []).length, 4);
+  assert.deepEqual(r.panelIds("bogus, threads, threads"), ["threads"]);
+  assert.deepEqual(r.panelIds(undefined), ["chain", "compilers"]);
+});
+
+test("the break-even sizes printed for the thread panel sit between the measured crossovers", () => {
+  const be = Object.fromEntries(r.breakEvens().map((x) => [x.key, x.bytes]));
+  // all_pool first beats every single-thread variant at 128 KiB, all_spawn at 4 MiB.
+  assert.ok(be.poolHot > 64 * 1024 && be.poolHot <= 128 * 1024, `${be.poolHot}`);
+  assert.ok(be.spawn > 2 * 1024 * 1024 && be.spawn <= 4 * 1024 * 1024, `${be.spawn}`);
+  assert.ok(be.poolCold > be.spawn);
+  const t = r.render({ panels: "threads" });
+  for (const b of Object.values(be)) assert.ok(t.includes(`about ${m.sizeLabel(b)}`));
 });

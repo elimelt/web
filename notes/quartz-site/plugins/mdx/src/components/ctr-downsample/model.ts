@@ -65,8 +65,6 @@ export interface Settings {
   s: number;
 }
 
-/** The paper's best rate, 0.025, is the figure's opening state. */
-export const DEFAULTS: Settings = { r: 5, s: 0 };
 export const GROUPS = 10;
 /** Rows per training fold before downsampling: 4/5 of 60,000 impressions. */
 export const FOLD_ROWS = 48000;
@@ -172,16 +170,6 @@ export function groups(r: Run, q: Float64Array, count = GROUPS): Group[] {
   }
   if (n > 0) flush();
   return out;
-}
-
-/** Recalibrated NE for every rate and seed, for the strip chart: ne[r][s]. */
-export function neGrid(d: CtrData): number[][] {
-  return d.rates.map((_, ri) =>
-    d.seeds.map((_, si) => {
-      const r = run(d, { r: ri, s: si });
-      return metrics(r, predictions(r, true)).ne;
-    }),
-  );
 }
 
 export const mean = (xs: number[]): number => xs.reduce((a, v) => a + v, 0) / xs.length;

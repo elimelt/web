@@ -38,7 +38,7 @@ export function curve(p: Preset, hint: number): Curve {
   return c;
 }
 
-/** The distances on the slider: those measured with the primary (first) hint. */
+/** The distances measured with the primary (first) hint. */
 export const distances = (p: Preset): number[] => curve(p, p.hints[0]).rows.map((r) => r[0]);
 
 export const row = (p: Preset, hint: number, d: number): Row | undefined =>
@@ -78,6 +78,15 @@ export const bufferFloor = (p: Preset): number => LATENCY[p.pages] / BUFFERS;
 export function best(p: Preset, hint: number): Row {
   const rows = curve(p, hint).rows.filter((r) => r[0] > 0);
   return rows.reduce((a, b) => (b[1] < a[1] ? b : a));
+}
+
+/** The work values a comma-separated attribute asks for, in the order given; 16 if none is valid. */
+export function workList(work: unknown): number[] {
+  const ws = String(work ?? "16")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((w, i, a) => (WORKS as readonly number[]).includes(w) && a.indexOf(w) === i);
+  return ws.length ? ws : [16];
 }
 
 export function preset(props: { pages?: unknown; work?: unknown; hints?: unknown }): Preset {

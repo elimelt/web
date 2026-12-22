@@ -1,11 +1,12 @@
-// Markup for the LLM batch timeline. Each copy replays the same ten requests
-// from the Azure conversation trace under the policies its preset names; the
-// reader switches policy and the chart shows, per request, when it waited,
-// when its prompt was prefilled and when it decoded, with the GPU's iterations
-// on the top row.
+// Markup for the LLM batch timeline, a static figure computed at build time.
+// Each copy replays the same ten requests from the Azure conversation trace
+// under every policy its preset names and stacks one timeline per policy on a
+// shared time axis: per request, when it waited, when its prompt was
+// prefilled and when it decoded, with the GPU's iterations on the top row.
+// A table below compares the policies.
 
 import { esc, num } from "../../shared/format";
-import { POLICIES, SLICE, percentile, simulate, type Policy, type Result } from "./model";
+import { POLICIES, SLICE, percentile, simulate, type Iteration, type Policy, type Result } from "./model";
 
 export interface Props {
   /** "static", "chunked" or "sjf" */
@@ -15,7 +16,6 @@ export interface Props {
 
 export interface State {
   policies: Policy[];
-  current: Policy;
   maxSeqs: number;
   chunk: number;
   horizon: number;
@@ -37,7 +37,7 @@ const PRESETS: Record<string, { policies: Policy[]; maxSeqs: number }> = {
 
 export function stateFrom(props: Props): State {
   const p = PRESETS[props.preset ?? ""] ?? PRESETS.static;
-  const s: State = { policies: p.policies.filter((x) => POLICIES.includes(x)), current: p.policies[0], maxSeqs: p.maxSeqs, chunk: 512, horizon: 1 };
+  const s: State = { policies: p.policies.filter((x) => POLICIES.includes(x)), maxSeqs: p.maxSeqs, chunk: 512, horizon: 1 };
   for (const pol of s.policies) s.horizon = Math.max(s.horizon, ...run(s, pol).finish);
   s.horizon = Math.ceil(s.horizon);
   return s;
@@ -89,17 +89,47 @@ export function segments(r: Result, i: number): Seg[] {
   return out;
 }
 
+export interface Block {
+  start: number;
+  end: number;
+  kind: Iteration["kind"];
+  count: number;
+  tokens: number;
+  decodes: number;
+}
+
+/** Iterations shorter than this merge with their neighbours of the same kind on the GPU row. */
+export const SHORT = 0.08;
+
+/** The GPU row's blocks: each long iteration alone, runs of short ones of one kind merged. */
+export function gpuBlocks(r: Result): Block[] {
+  const out: Block[] = [];
+  for (const it of r.iterations) {
+    const short = it.end - it.start < SHORT;
+    const last = out[out.length - 1];
+    const tokens = it.prefill.reduce((a, [, c]) => a + c, 0);
+    if (short && last && last.kind === it.kind && last.end - last.start < SHORT * last.count + 1e-9 && Math.abs(last.end - it.start) < 1e-9) {
+      last.end = it.end;
+      last.count += 1;
+      last.tokens += tokens;
+      last.decodes += it.decode.length;
+    } else out.push({ start: it.start, end: it.end, kind: it.kind, count: 1, tokens, decodes: it.decode.length });
+  }
+  return out;
+}
+
 const secs = (v: number): string => `${num(v, v < 10 ? 2 : 1)} s`;
 
-export function chartHtml(s: State): string {
-  const r = run(s, s.current);
+/** One policy's timeline: the GPU row, a row per request and the time axis. */
+export function chartHtml(s: State, policy: Policy): string {
+  const r = run(s, policy);
   const pct = (t: number) => `${((t / s.horizon) * 100).toFixed(3)}%`;
   const rows: string[] = [];
-  const iters = r.iterations
-    .map((it, k) => {
-      const tokens = it.prefill.reduce((a, [, c]) => a + c, 0);
-      const title = `${it.kind} iteration, ${num((it.end - it.start) * 1000, 0)} ms: ${tokens} prompt tokens, ${it.decode.length} decodes`;
-      return `<span class="lbt-it lbt-${it.kind}${k % 2 ? " lbt-odd" : ""}" style="left:${pct(it.start)};width:${pct(it.end - it.start)}" title="${esc(title)}"></span>`;
+  const iters = gpuBlocks(r)
+    .map((b, k) => {
+      const ms = num((b.end - b.start) * 1000, 0);
+      const title = b.count > 1 ? `${b.count} ${b.kind} iterations, ${ms} ms` : `${b.kind} iteration, ${ms} ms: ${b.tokens} prompt tokens, ${b.decodes} decodes`;
+      return `<span class="lbt-it lbt-${b.kind}${k % 2 ? " lbt-odd" : ""}" style="left:${pct(b.start)};width:${pct(b.end - b.start)}" title="${esc(title)}"></span>`;
     })
     .join("");
   rows.push(`<div class="lbt-row lbt-gpu"><span class="lbt-name">GPU</span><div class="lbt-track">${iters}</div><span class="lbt-stat">TTFT</span></div>`);
@@ -119,36 +149,31 @@ export function chartHtml(s: State): string {
   const ticks: string[] = [];
   for (let t = 0; t <= s.horizon + 1e-9; t += step) ticks.push(`<span style="left:${pct(t)}">${t}</span>`);
   rows.push(`<div class="lbt-row lbt-axis"><span class="lbt-name">tokens in / out</span><div class="lbt-track">${ticks.join("")}</div><span class="lbt-stat">s</span></div>`);
-  return rows.join("");
+  const st = stats(r);
+  const head = `<div class="lbt-head"><b>${esc(NAMES[policy])}</b> <span>longest stall ${num(st.stall * 1000, 0)} ms, all done at ${secs(st.end)}</span></div>`;
+  const label = `${NAMES[policy]}: GPU iterations and, for each of the ${SLICE.length} requests, its wait, prefill and decode over time. Mean time to first token ${secs(st.meanTtft)}, worst ${secs(st.maxTtft)}.`;
+  return `<section class="lbt-policy" aria-label="${esc(label)}">${head}<div class="lbt-chart">${rows.join("")}</div></section>`;
 }
 
 export function tableHtml(s: State): string {
   const body = s.policies
     .map((p) => {
       const st = stats(run(s, p));
-      const cur = p === s.current ? ' class="lbt-current"' : "";
-      return `<tr${cur}><th scope="row">${esc(NAMES[p])}</th><td>${secs(st.meanTtft)}</td><td>${secs(st.maxTtft)}</td><td>${num(st.stall * 1000, 0)} ms</td><td>${secs(st.end)}</td></tr>`;
+      return `<tr><th scope="row">${esc(NAMES[p])}</th><td>${secs(st.meanTtft)}</td><td>${secs(st.maxTtft)}</td><td>${num(st.stall * 1000, 0)} ms</td><td>${secs(st.end)}</td></tr>`;
     })
     .join("");
   return `<table class="lbt-table"><thead><tr><th></th><th>Mean TTFT</th><th>Worst TTFT</th><th>Longest stall</th><th>All done</th></tr></thead><tbody>${body}</tbody></table>`;
-}
-
-function buttonsHtml(s: State, interactive: boolean): string {
-  return s.policies
-    .map((p) => `<button type="button" name="policy" value="${p}" aria-pressed="${p === s.current}"${interactive ? "" : " disabled"}>${esc(NAMES[p])}</button>`)
-    .join("");
 }
 
 const LEGEND = `<div class="lbt-legend"><span><i class="lbt-wait"></i>waiting</span><span><i class="lbt-prefill"></i>prefill</span><span><i class="lbt-decode"></i>decode</span><span><i class="lbt-mixed"></i>mixed iteration</span><span><i class="lbt-held"></i>slot held, finished</span></div>`;
 
 export function render(props: Props): string {
   const s = stateFrom(props);
-  const note = s.maxSeqs < 64 ? `<span class="lbt-note">batch limit ${s.maxSeqs}</span>` : "";
-  return `<figure class="lbt" data-state="${esc(JSON.stringify(s))}">
-<div class="lbt-controls" role="group" aria-label="Scheduling policy">${buttonsHtml(s, false)}${note}</div>
-<div class="lbt-chart" data-part="chart">${chartHtml(s)}</div>
-${LEGEND}
-<div class="lbt-summary" data-part="table">${tableHtml(s)}</div>
+  const note = s.maxSeqs < 64 ? `<p class="lbt-note">Batch limit ${s.maxSeqs} requests.</p>` : "";
+  return `<figure class="lbt">
+${LEGEND}${note}
+${s.policies.map((p) => chartHtml(s, p)).join("\n")}
+<div class="lbt-summary">${tableHtml(s)}</div>
 ${props.caption ? `<figcaption>${esc(props.caption)}</figcaption>` : ""}
 </figure>`;
 }

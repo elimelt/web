@@ -15,7 +15,7 @@
 // where both the guest and the host map one, so its leaf is the smaller of the
 // two page sizes.
 //
-// No DOM access here: render.ts, client.ts and the tests all call walk().
+// No DOM access here: render.ts and the tests call walk().
 
 export type PageSize = "4k" | "2m" | "1g";
 export type Mode = "nested" | "shadow";
@@ -62,10 +62,6 @@ export const PAGE_SIZES: PageSize[] = ["4k", "2m", "1g"];
 export const PAGE_LABEL: Record<PageSize, string> = { "4k": "4 KiB", "2m": "2 MiB", "1g": "1 GiB" };
 /** How many levels above the bottom a page of this size ends the walk. */
 const SKIP: Record<PageSize, number> = { "4k": 0, "2m": 1, "1g": 2 };
-
-export const isPageSize = (v: unknown): v is PageSize => typeof v === "string" && (PAGE_SIZES as string[]).includes(v);
-export const isLevels = (v: unknown): v is Levels => v === 4 || v === 5;
-export const isMode = (v: unknown): v is Mode => v === "nested" || v === "shadow";
 
 /** Entries a walk of an n-level table reads to reach a page of this size. */
 export const entriesRead = (levels: number, page: PageSize): number => levels - SKIP[page];
@@ -157,7 +153,3 @@ export const PRESETS: Record<string, Settings> = {
   cached: { guestLevels: 4, hostLevels: 4, guestPage: "4k", hostPage: "4k", mode: "nested", cached: true },
   shadow: { guestLevels: 4, hostLevels: 4, guestPage: "4k", hostPage: "4k", mode: "shadow", cached: false },
 };
-
-export function presetKey(v: unknown): string {
-  return typeof v === "string" && v in PRESETS ? v : "full";
-}

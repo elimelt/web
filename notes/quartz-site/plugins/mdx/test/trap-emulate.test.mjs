@@ -187,28 +187,35 @@ test("every step under every strategy has a status sentence and a replacement", 
   assert.match(r.say(m.run("trap").at(-1)), /no further timer interrupt/);
 });
 
-test("render shows the final state with disabled controls, deterministically", () => {
+test("render builds one static grid row per strategy from the model, with no controls", () => {
+  const html = r.render();
+  assert.equal(html, r.render());
+  assert.doesNotMatch(html, /<button|<input|disabled/);
+  assert.doesNotMatch(html, /—/);
   for (const s of m.STRATEGIES) {
-    const html = r.render({ preset: s });
-    assert.equal(html, r.render({ preset: s }));
-    assert.match(html, new RegExp(`data-preset="${s}"`));
-    for (const name of ["reset", "back", "step"]) assert.match(html, new RegExp(`name="${name}" disabled`));
-    assert.equal((html.match(/data-strategy="\w+" aria-pressed="(true|false)"[^>]*disabled/g) || []).length, 4);
-    assert.match(html, new RegExp(`data-strategy="${s}" aria-pressed="true"`));
-    assert.match(html, /Simulation of the instruction semantics; not a running VMM\./);
-    assert.match(html, /aria-current="step"><span class="te-n">6</);
-    assert.doesNotMatch(html, /te-todo/);
-    assert.doesNotMatch(html, /—/);
+    const row = html.match(new RegExp(`<tr data-strategy="${s}">(.*?)</tr>`));
+    assert.ok(row, s);
+    // start plus six instructions, then the trap count
+    const cells = [...row[1].matchAll(/<td[^>]*>(\d)/g)].map((x) => Number(x[1]));
+    const states = m.run(s);
+    assert.deepEqual(cells.slice(0, 7), states.map((x) => x.vIF), s);
+    assert.equal(cells[7], states.at(-1).traps, s);
   }
-  const trap = r.render();
-  assert.match(trap, /data-preset="trap"/);
-  assert.match(trap, /te-cell te-bad/);
-  assert.match(trap, /data-hole="true"/);
-  assert.equal((trap.match(/class="te-trap">trap</g) || []).length, 1);
-  for (const s of ["bt", "pv", "vtx"]) assert.doesNotMatch(r.render({ preset: s }), /te-bad|data-hole="true"/);
-  assert.match(r.render({ preset: "bt" }), /Blocks translated/);
-  assert.match(r.render({ preset: "pv" }), /vcpu_info\.upcall_mask/);
-  assert.match(r.render({ preset: "nope" }), /data-preset="trap"/);
+  const intent = html.match(/<tr class="te-intent">(.*?)<\/tr>/)[1];
+  assert.deepEqual([...intent.matchAll(/<td>(\d)<\/td>/g)].map((x) => Number(x[1])), [1, 1, 1, 0, 0, 0, 1]);
+  // The only disagreement is trap-and-emulate after popf, and the only trap is its cli.
+  assert.equal((html.match(/class="te-bad/g) || []).length, 1);
+  assert.match(html.match(/<tr data-strategy="trap">.*?<\/tr>/)[0], /<td class="te-bad"[^>]*>0<\/td><td class="te-count">1<\/td>/);
+  assert.equal((html.match(/te-trapped/g) || []).length, 1);
+  assert.equal((html.match(/<small>trap<\/small>/g) || []).length, 1);
+  // One outcome per strategy, the trap one marked; the code table has every instruction.
+  assert.equal((html.match(/<li data-hole="true">/g) || []).length, 1);
+  assert.equal((html.match(/<li data-hole="false">/g) || []).length, 3);
+  assert.match(html, /no further timer interrupt/);
+  assert.match(html, /real IF stays 1 throughout under trap-and-emulate, binary translation and paravirtualization/);
+  assert.equal((r.translations().match(/<tr><th scope="row">/g) || []).length, m.SEQUENCE.length);
+  assert.match(html, /vcpu_info\.upcall_mask/);
+  assert.match(html, /Simulation of the instruction semantics/);
   assert.match(r.render({ caption: "A <b>" }), /<figcaption>A &lt;b&gt;<\/figcaption>/);
   assert.doesNotMatch(r.render(), /<figcaption>/);
 });

@@ -2,7 +2,7 @@
 // raw benchmark output: the pruning rule and the encoder cost lookup must match
 // pruning_reference.py (exact fractions, numpy.interp) case by case, the cost
 // summary must match medians recomputed from the raw runs, and the charts must
-// keep their labels inside the viewBox at desktop and phone font sizes.
+// keep their labels inside the viewBox.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -70,55 +70,44 @@ test("the cost summary matches medians recomputed from the raw runs", () => {
   }
 });
 
-test("charts keep labels inside the viewBox at desktop and phone sizes", () => {
-  for (const model of m.MODELS) {
-    for (const [strategy, clip, param] of [["none", 30, 0], ["fixed", 1, 0], ["fixed", 5, 250], ["percent", 29.5, 50]]) {
-      const s = r.initial({ model, strategy, clip, param });
-      const p = r.planOf(s);
-      for (const size of [{ tick: 12, axis: 12.5 }, { tick: 20, axis: 20 }]) {
-        const chart = r.chart(s, p);
-        const boxes = texts(chart, { "padprn-tick": size.tick, "padprn-axis": size.axis });
-        assert.deepEqual(overflow(boxes, viewBox(chart)), [], `${model} chart overflow`);
-        assert.deepEqual(overlaps(boxes, 2), [], `${model} chart labels collide`);
-        const strip = r.strip(p);
-        const sb = texts(strip, { "padprn-stick": size.tick });
-        assert.deepEqual(overflow(sb, viewBox(strip)), [], "strip overflow");
-        assert.deepEqual(overlaps(sb, 2), [], "strip labels collide");
-      }
+test("panels keep labels inside the viewBox without collisions", () => {
+  for (const panel of r.PANELS) {
+    const svg = r.panelSvg(panel);
+    // The stylesheet's sizes; a phone shows one panel per row at about the same scale.
+    for (const scale of [1, 1.1]) {
+      const boxes = texts(svg, { "padprn-tick": 11 * scale, "padprn-axis": 11.5 * scale });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${panel.strategy} overflow at ${scale}`);
+      assert.deepEqual(overlaps(boxes, 1), [], `${panel.strategy} labels collide at ${scale}`);
     }
   }
 });
 
-test("render and readout agree with the model", () => {
-  const html = r.render({ model: "base", strategy: "fixed", clip: 5, param: 50 });
-  assert.match(html, /250 content positions, 100 padding kept, <b>1150 cut<\/b>/);
-  const sp = m.speedup("base", 350);
-  assert.ok(html.includes(`${sp.toFixed(1)}× faster`));
-  assert.equal((html.match(/disabled/g) || []).length, 8);
-  const none = r.render({ strategy: "none", clip: 12 });
-  assert.match(none, /600 content positions; Whisper processes all 1500/);
-  const small = r.render({ strategy: "fixed", clip: 29, param: 50 });
-  assert.match(small, /nothing is pruned/);
-  // Accessible text pluralises.
-  assert.match(r.stripLabel(m.plan(0.02, "fixed", 1)), /1 content position,/);
-});
-
-test("states with nothing cut draw no pruned point and hide its keys", () => {
-  for (const props of [{ strategy: "none", clip: 5 }, { strategy: "fixed", clip: 30, param: 50 }, { strategy: "fixed", clip: 29, param: 50 }]) {
-    const s = r.initial(props);
-    const p = r.planOf(s);
-    assert.equal(p.kept, 1500);
-    const html = r.render(props);
-    assert.match(html, /data-cut="false"/);
-    assert.doesNotMatch(r.chart(s, p), /padprn-now|padprn-cursor/);
-    assert.match(r.chartLabel(s, p), /all 1500 positions take [\d.]+ ms\.$/);
-  }
-  const s = r.initial({ strategy: "fixed", clip: 5, param: 50 });
-  assert.match(r.chart(s, r.planOf(s)), /<polygon class="padprn-now"/);
-  assert.match(r.render({ strategy: "fixed", clip: 5, param: 50 }), /data-cut="true"/);
-  // A 30 s clip has no padding at all.
-  assert.match(r.render({ strategy: "fixed", clip: 30, param: 50 }), /1500 content positions; no padding to cut\./);
-  // The line starts at the first measured length, not at the origin.
-  const first = r.chart(s, r.planOf(s)).match(/<polyline class="padprn-line" points="([\d.]+),/)[1];
-  assert.equal(Number(first), Number(r.chartScales("base").x(50).toFixed(1)));
+test("the static figure draws every strategy's windows and speedup curves from the model", () => {
+  const html = r.render({ caption: "c" });
+  assert.doesNotMatch(html, /<button|<input|<select|disabled|NaN|undefined|Infinity/);
+  assert.equal((html.match(/<svg /g) ?? []).length, 2);
+  assert.equal((html.match(/class="padprn-frame"/g) ?? []).length, 2 * r.STRIP_CLIPS.length);
+  assert.equal((html.match(/<path class="padprn-line /g) ?? []).length, 2 * m.MODELS.length);
+  assert.match(html, /<figcaption>c<\/figcaption>/);
+  // The prose's examples: k = 50 keeps 350 of a 5 s clip and leaves 29 s unpruned; p = 0.2 keeps 700 of 10 s.
+  const [fixed, percent] = r.PANELS.map((p) => r.strips(p));
+  assert.match(fixed, />5 s<\/text>[^]*?>350 kept</);
+  assert.match(fixed, />29 s<\/text>[^]*?>not pruned</);
+  assert.match(percent, />10 s<\/text>[^]*?>700 kept</);
+  // Strip segments add up to the window.
+  for (const panel of r.PANELS)
+    for (const p of r.stripPlans(panel)) assert.equal(p.content + p.keepAfter + p.cut + p.keepEnd, m.N_CTX);
+  // Every curve point is the model's speedup for that clip's plan, and the axis holds them all.
+  const top = r.yMax();
+  for (const panel of r.PANELS)
+    for (const model of m.MODELS)
+      for (const c of r.CLIPS) {
+        const v = r.curvePoint(panel, model, c);
+        assert.equal(v, m.speedup(model, m.plan(c, panel.strategy, panel.param).kept));
+        assert.ok(v >= 1 - 1e-12 && v <= top);
+      }
+  // The chart's path for base under k = 50 starts at the 1 s speedup.
+  const base = r.chart(r.PANELS[0]).match(/<path class="padprn-line padprn-m1" d="M([\d.]+) ([\d.]+)/);
+  const y = 272 - (r.curvePoint(r.PANELS[0], "base", 1) / top) * (272 - 122);
+  assert.ok(Math.abs(Number(base[2]) - y) < 0.06);
 });

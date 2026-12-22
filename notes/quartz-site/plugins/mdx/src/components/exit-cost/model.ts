@@ -1,6 +1,6 @@
 // The exit-cost figure's model: the recorded timings grouped into the rows the
-// chart draws, their medians, the log-scale axis, and what a given VM exit
-// rate costs a vCPU when every exit costs the measured median of cpuid leaf 0.
+// chart draws, their medians, the log-scale axis, and what a few VM exit
+// rates cost a vCPU when every exit costs the measured median of cpuid leaf 0.
 // No DOM access, so the build, the browser and the tests all run it.
 
 import { EXITBENCH, PINGPONG } from "./data";
@@ -95,39 +95,14 @@ export function axisFraction(ns: number): number {
   return Math.min(1, Math.max(0, f));
 }
 
-// The exit-rate slider. Its position is log10 of the rate; the rate it shows
-// is rounded to two significant figures so the text reads 10,000, not 10,023.
-export const RATE_MIN = 100;
-export const RATE_MAX = 1_000_000;
-export const SLIDER_MIN = Math.log10(RATE_MIN);
-export const SLIDER_MAX = Math.log10(RATE_MAX);
-export const SLIDER_STEP = 0.01;
-
 /** x rounded to `digits` significant figures. */
 export const roundSig = (x: number, digits: number): number => {
   const p = 10 ** (Math.floor(Math.log10(x)) - digits + 1);
   return Math.round(x / p) * p;
 };
-const round2 = (x: number): number => roundSig(x, 2);
 
-export function rateFromSlider(position: number): number {
-  const p = Math.min(SLIDER_MAX, Math.max(SLIDER_MIN, position));
-  return Math.min(RATE_MAX, Math.max(RATE_MIN, round2(10 ** p)));
-}
-
-/** The slider position for a rate, on the slider's step grid. */
-export function sliderFromRate(rate: number): number {
-  return Math.round(Math.log10(rate) / SLIDER_STEP) * SLIDER_STEP;
-}
-
-export const PRESETS = {
-  default: { rate: 10_000 },
-  heavy: { rate: 50_000 },
-} as const;
-export type PresetKey = keyof typeof PRESETS;
-
-export const presetKey = (value: unknown): PresetKey =>
-  typeof value === "string" && Object.prototype.hasOwnProperty.call(PRESETS, value) ? (value as PresetKey) : "default";
+/** The exit rates the budget rows price, per second per vCPU. */
+export const BUDGET_RATES = [1_000, 10_000, 50_000, 100_000];
 
 export interface Cost {
   rate: number;
@@ -146,7 +121,7 @@ export function exitCost(rate: number, costNs: number = EXIT_COST_NS): Cost {
   return { rate, costNs, demand, share: Math.min(1, demand), saturationRate: 1e9 / costNs };
 }
 
-// Formatting, shared by render and client.
+// Formatting for the markup.
 
 /** A duration with three significant figures: "14.8 ns", "192 ns", "5.66 µs". */
 export function formatNs(ns: number): string {
@@ -161,13 +136,4 @@ export function formatPercent(fraction: number): string {
   const p = fraction * 100;
   if (p >= 9.95) return `${Math.round(p).toLocaleString("en-US")}%`;
   return `${Number(p.toPrecision(2))}%`;
-}
-
-/** The sentence under the slider. */
-export function costWords(cost: Cost): string {
-  const head = `${formatRate(cost.rate)} exits/s at ${formatNs(cost.costNs)} each`;
-  if (cost.demand <= 1) {
-    return `${head} = ${formatPercent(cost.share)} of the vCPU, leaving ${formatPercent(1 - cost.share)} for the guest.`;
-  }
-  return `${head} would need ${formatPercent(cost.demand)} of the vCPU. It saturates at about ${formatRate(roundSig(cost.saturationRate, 3))} exits/s, with no time left for the guest.`;
 }

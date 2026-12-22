@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/power-iteration/model.ts");
 const r = await load("components/power-iteration/render.ts");
@@ -91,20 +92,78 @@ test("the error shrinks by r per step and the eigenvalue error by r^2", () => {
   }
 });
 
-test("r = 1 never converges, and the readout says so", () => {
+test("r = 1 never converges, and the table says so", () => {
   const run = m.run(1, 500);
   assert.equal(run.stepsVector, null);
   assert.equal(run.stepsBound, null);
   assert.ok(run.vector[500] > 1e-3, `stuck at ${run.vector[500]}`);
-  assert.match(r.readoutText(run, m.presetById("narrow")), /stops shrinking/);
+  const html = r.table([{ run, color: "red" }], m.presetById("ratios"));
+  assert.match(html, /<td>never<\/td><td>never<\/td>/);
 });
 
-test("each preset renders a disabled slider at its own ratio", () => {
+test("the ratios figure draws a measured line and a dashed bound per ratio, and a table row each", () => {
+  const p = m.presetById("ratios");
+  const html = r.render({ preset: "ratios" });
+  assert.equal((html.match(/class="pi-line pi-bound /g) ?? []).length, p.ratios.length);
+  assert.equal((html.match(/class="pi-line pi-(blue|green|purple|orange|red)"/g) ?? []).length, p.ratios.length);
+  const rows = [...html.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map((x) => x[0]);
+  assert.equal(rows.length, p.ratios.length);
+  p.ratios.forEach((ratio, i) => {
+    const run = m.run(ratio, p.steps);
+    const cells = [...rows[i].matchAll(/<td>([^<]*)<\/td>/g)].map((x) => x[1]);
+    const want = run.stepsVector !== null ? String(run.stepsVector) : ratio >= 1 ? "never" : `more than ${p.steps}`;
+    assert.equal(cells[0], want, `r=${ratio}`);
+    if (run.stepsVector !== null) assert.ok(run.stepsVector <= run.stepsBound);
+  });
+  // the lines get flatter as r grows: steps to the tolerance increase
+  const steps = p.ratios.map((x) => m.run(x, p.steps).stepsVector ?? Infinity);
+  for (let i = 1; i < steps.length; i++) assert.ok(steps[i] >= steps[i - 1]);
+  assert.equal(html.includes("pi-value"), false);
+});
+
+test("the Rayleigh figure adds the eigenvalue error, and neither preset has controls", () => {
+  const html = r.render({ preset: "rayleigh" });
+  assert.equal((html.match(/class="pi-line pi-value"/g) ?? []).length, 1);
+  assert.match(html, /gets there after <strong>\d+<\/strong> steps/);
   for (const p of m.PRESETS) {
-    const html = r.render({ preset: p.id });
-    assert.match(html, new RegExp(`data-preset="${p.id}"`));
-    assert.match(html, new RegExp(`value="${p.ratio}" [^>]*disabled`));
-    assert.equal(html.includes("pi-value"), p.rayleigh);
+    const h = r.render({ preset: p.id });
+    assert.match(h, new RegExp(`data-preset="${p.id}"`));
+    assert.ok(!/<(input|button|select)\b/.test(h));
+    assert.ok(!/NaN|undefined|Infinity/.test(h));
   }
-  assert.match(r.render({}), /data-preset="gap"/);
+  assert.match(r.render({}), /data-preset="ratios"/);
+});
+
+test("simplify keeps every point that bends the line and drops the rest", () => {
+  const line = Array.from({ length: 50 }, (_, i) => [i, 2 * i + 1]);
+  assert.deepEqual(r.simplify(line), [line[0], line[49]]);
+  const bent = [...line.slice(0, 25), ...Array.from({ length: 25 }, (_, i) => [25 + i, 49])];
+  const kept = r.simplify(bent);
+  assert.ok(kept.some(([x, y]) => x === 24 && y === 49) || kept.some(([x, y]) => x === 25 && y === 49), JSON.stringify(kept));
+  // no dropped point lies farther than the tolerance from the drawn polyline
+  const run = m.run(0.8, 400);
+  const pts = run.vector.map((v, k) => [k, Math.log10(v) * 10]);
+  const out = r.simplify(pts);
+  for (const [px, py] of pts) {
+    let best = Infinity;
+    for (let i = 1; i < out.length; i++) {
+      const [ax, ay] = out[i - 1];
+      const [bx, by] = out[i];
+      const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+      best = Math.min(best, Math.hypot(ax + t * (bx - ax) - px, ay + t * (by - ay) - py));
+    }
+    assert.ok(best <= 0.3, `${px}: ${best}`);
+  }
+  assert.ok(r.render({ preset: "ratios" }).length < 30000);
+});
+
+test("axis labels stay inside the chart and apart at desktop and phone font sizes", () => {
+  for (const preset of "ratios,rayleigh".split(",")) {
+    const svg = r.render({ preset }).match(/<svg[\s\S]*?<\/svg>/)[0];
+    for (const size of [12, 20]) {
+      const boxes = texts(svg, { "pi-tick": size });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${preset} ${size}px`);
+      assert.deepEqual(overlaps(boxes), [], `${preset} ${size}px`);
+    }
+  }
 });

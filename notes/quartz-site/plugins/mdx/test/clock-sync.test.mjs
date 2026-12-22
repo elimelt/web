@@ -4,7 +4,7 @@
 // as the harness that ran as real processes (sync_run.py), and records every
 // receipt, the clocks at the end of the run and the largest spread after
 // startup (clock-sync.fixture.json). Random runs of the model then check the
-// paper's bound, the rules themselves and the figure's readout.
+// paper's bound, the rules themselves and the numbers each panel prints.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -96,20 +96,40 @@ test("maxSpread agrees with a dense scan", () => {
   }
 });
 
-test("render shows the default run with its numbers and disabled controls", () => {
+test("render draws one panel per topology and period, each with its own run's numbers, on shared scales", () => {
   const html = r.render({});
-  const run = m.run(r.initialState({}));
   assert.match(html, /<figure class="csync"/);
-  assert.ok(html.includes(r.us(run.spread)) && html.includes(r.us(run.bound)));
-  assert.equal((html.match(/disabled/g) || []).length, 3 + 2 + 1);
-  assert.ok(run.spread < run.bound);
-  for (const w of [r.W, r.W_NARROW]) {
-    const svg = r.chart(run, w);
-    assert.match(svg, new RegExp(`viewBox="0 0 ${w} 300"`));
-    assert.ok(!/NaN|undefined/.test(svg));
+  assert.doesNotMatch(html, /<(button|input|select|form)\b/, "a static figure has no controls");
+  const panels = html.match(/<div class="csync-panel".*?<\/div>/g);
+  assert.equal(panels.length, r.TOPOS.length * r.TAUS.length);
+  const runs = r.runs();
+  runs.forEach((run, i) => {
+    assert.match(panels[i], new RegExp(`data-topology="${run.params.topology}" data-tau="${run.params.tau}"`));
+    assert.ok(panels[i].includes(`<b>${r.us(run.spread)}</b>`) && panels[i].includes(`= ${r.us(run.bound)}`));
+    assert.equal((panels[i].match(/class="csync-clock /g) ?? []).length, m.N);
+    assert.ok(!/NaN|undefined/.test(panels[i]));
+    assert.ok(run.spread < run.bound, `${run.params.topology} tau ${run.params.tau}`);
+  });
+  // the line's spread exceeds the complete graph's at each period, as the text says
+  for (let j = 0; j < r.TAUS.length; j++) assert.ok(runs[r.TAUS.length + j].spread > runs[j].spread);
+  // shared scales: the same tick labels in every panel, and the spread scale holds every bound
+  const ticks = (p) => [...p.matchAll(/text-anchor="end">([^<]+)</g)].map((x) => x[1]).filter((t) => !/ s$/.test(t)).join("|");
+  for (const p of panels) assert.equal(ticks(p), ticks(panels[0]));
+  const sc = r.scales(runs);
+  for (const run of runs) assert.ok(sc.spread >= run.bound);
+  // other jitter values and seeds render
+  for (const xi of m.XI_STEPS_US) assert.ok(!/NaN/.test(r.render({ xi, seed: 11 })));
+});
+
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
+
+test("tick labels fit inside each panel and do not collide", () => {
+  const runs = r.runs();
+  const sc = r.scales(runs);
+  for (const run of runs) {
+    const svg = r.chart(run, sc);
+    const boxes = texts(svg, { "csync-tick": 11.5 });
+    assert.deepEqual(overflow(boxes, viewBox(svg)), []);
+    assert.deepEqual(overlaps(boxes, 2), []);
   }
-  // Every preset value renders.
-  for (const topology of m.TOPOLOGIES)
-    for (const tau of m.TAU_STEPS)
-      for (const xi of m.XI_STEPS_US) assert.ok(!/NaN/.test(r.render({ topology, tau, xi })));
 });

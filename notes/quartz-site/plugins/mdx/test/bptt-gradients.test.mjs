@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const m = await load("components/bptt-gradients/model.ts");
 const r = await load("components/bptt-gradients/render.ts");
@@ -78,24 +79,60 @@ test("a driven tanh RNN never exceeds the rho^k bound", () => {
   }
 });
 
-test("at the presets, the gated cells keep far more gradient 50 steps back", () => {
-  const p = m.presetById("gated");
-  const [v, l, g] = r.compute(p, p.rho, p.bias);
-  assert.ok(m.relative(l, 50) > 1e3 * m.relative(v, 50));
-  assert.ok(m.relative(g, 50) > 1e3 * m.relative(v, 50));
+test("at b = 2 the gated cells keep far more gradient 50 steps back, and at b = 0 they do not", () => {
+  const all = r.sweeps();
+  const at = (cell, rho, b) => all.find((s) => s.cell === cell && s.rho === rho).values[r.BIASES.indexOf(b)];
+  assert.ok(at("lstm", 0.9, 2) > 1e3 * at("vanilla", 0.9, 2));
+  assert.ok(at("gru", 0.9, 2) > 1e3 * at("vanilla", 0.9, 2));
   // With b = 0 the carry is sigma(0) = 1/2 and the advantage disappears.
-  const [v0, l0] = r.compute(p, p.rho, 0);
-  assert.ok(m.relative(l0, 50) < 1e2 * m.relative(v0, 50));
+  assert.ok(at("lstm", 0.9, 0) < 1e2 * at("vanilla", 0.9, 0));
+  // the vanilla cell has no gate, so its value does not depend on b
+  for (const rho of r.GATED_RHOS) assert.ok(all.find((s) => s.cell === "vanilla" && s.rho === rho).values.every((v, _, a) => v === a[0]));
+  // the sweep is the model's own run at each point
+  const wt = m.weights("gru");
+  assert.equal(at("gru", 0.9, 1.5), m.relative(m.run("gru", { rho: 0.9, drive: m.DRIVE, bias: 1.5 }, wt), r.K_READ));
 });
 
-test("presets render disabled sliders and the right series", () => {
+test("the vanilla figure draws a line and a bound per rho, and its table reads the same runs", () => {
+  const html = r.render({ preset: "vanilla" });
+  assert.equal((html.match(/class="bg-line bg-bound /g) ?? []).length, r.RHOS.length);
+  assert.equal((html.match(/class="bg-line bg-(blue|green|purple|orange|red)"/g) ?? []).length, r.RHOS.length);
+  const rows = [...html.matchAll(/<tr><th scope="row">.*?<\/tr>/g)].map((x) => x[0]);
+  assert.equal(rows.length, r.RHOS.length);
+  r.RHOS.forEach((rho, i) => {
+    const res = m.run("vanilla", { rho, drive: m.DRIVE, bias: 0 });
+    const cells = [...rows[i].matchAll(/<td>([^<]*)<\/td>/g)].map((x) => x[1]);
+    const v50 = m.relative(res, 50);
+    assert.equal(cells[0], v50 <= m.FLOOR ? "&lt; 10⁻¹²" : r.sci(v50), `rho=${rho}`);
+    assert.equal(cells[1], r.sci(rho ** 50));
+  });
+  // the numbers the note quotes
+  assert.match(rows[0], /<td>4\.8 × 10⁻⁹<\/td><td>5\.2 × 10⁻³<\/td>/);
+  assert.match(rows[0], /<td>0\.73<\/td>/);
+  assert.match(rows[r.RHOS.indexOf(2)], /<td>2\.3 × 10³<\/td>/);
+});
+
+test("the gated figure has one line per cell and rho, a table with the quoted values, and no controls", () => {
+  const html = r.render({ preset: "gated" });
+  assert.equal((html.match(/<path class="bg-line /g) ?? []).length, m.CELLS.length * r.GATED_RHOS.length);
+  assert.match(html, /LSTM<\/th><td>2\.5 × 10⁻¹⁰<\/td><td>0\.29\d<\/td><td>2\.5<\/td>/);
+  assert.match(html, /GRU<\/th><td>2\.6 × 10⁻⁹<\/td><td>6\.3 × 10⁻³<\/td>/);
   for (const p of m.PRESETS) {
-    const html = r.render({ preset: p.id });
-    assert.match(html, new RegExp(`data-preset="${p.id}"`));
-    assert.match(html, new RegExp(`name="rho" [^>]*value="${p.rho}" [^>]*disabled`));
-    assert.equal(html.includes('name="bias"'), p.cells.length > 1);
-    for (const c of m.CELLS) assert.equal(html.includes(`bg-line bg-${c}`), p.cells.includes(c));
-    assert.equal(html.includes("bg-bound"), p.cells.length === 1);
+    const h = r.render({ preset: p.id });
+    assert.match(h, new RegExp(`data-preset="${p.id}"`));
+    assert.ok(!/<(input|button|select)\b/.test(h));
+    assert.ok(!/NaN|undefined|Infinity/.test(h));
   }
   assert.match(r.render({}), /data-preset="vanilla"/);
+});
+
+test("axis labels stay inside the chart and apart at desktop and phone font sizes", () => {
+  for (const preset of "vanilla,gated".split(",")) {
+    const svg = r.render({ preset }).match(/<svg[\s\S]*?<\/svg>/)[0];
+    for (const size of [12, 20]) {
+      const boxes = texts(svg, { "bg-tick": size });
+      assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${preset} ${size}px`);
+      assert.deepEqual(overlaps(boxes), [], `${preset} ${size}px`);
+    }
+  }
 });

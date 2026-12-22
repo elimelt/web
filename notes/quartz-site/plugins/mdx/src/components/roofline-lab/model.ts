@@ -65,12 +65,12 @@ export const PRESETS: Record<PresetId, Preset> = {
   levels: {
     id: "levels",
     caption:
-      "Measured on a four-core KVM guest (Intel Xeon, AVX-512). Each point is one run of the same kernel (load a float, apply K dependent FMAs, store it) on a working set that fits the chosen level, so intensity is K/4 FLOP per byte read or written. Points are medians of 7 runs; whiskers span the slowest and fastest run. The diagonal for each level is the highest bandwidth the kernel reached there. Log scales.",
+      "Measured on a four-core KVM guest (Intel Xeon, AVX-512). Each point is one run of the same kernel (load a float, apply K dependent FMAs, store it) on a working set that fits one level, so intensity is K/4 FLOP per byte read or written. Points are medians of 7 runs; whiskers span the slowest and fastest run, and points at the same intensity are drawn slightly apart. The diagonal for each level is the highest bandwidth the kernel reached there. Log scales.",
   },
   gemm: {
     id: "gemm",
     caption:
-      "Measured: Y = X W with W a 16384 × 16384 FP32 matrix (1 GiB, so it comes from DRAM) and X holding M rows, on the same four cores. Blue is OpenBLAS 0.3.34 through NumPy; orange is skinny.c, a short kernel written for M ≤ 64. Intensity counts each operand moved once. The roof uses the measured read-only DRAM bandwidth, since nearly all the traffic is reads of W. Medians of 7 runs.",
+      "Measured: Y = X W with W a 16384 × 16384 FP32 matrix (1 GiB, so it comes from DRAM) and X holding M rows, on the same four cores. Blue is OpenBLAS 0.3.34 through NumPy; orange is skinny.c, a short kernel written for M ≤ 64. Intensity counts each operand moved once, so M doubles from one point to the next. The roof uses the measured read-only DRAM bandwidth, since nearly all the traffic is reads of W. Medians of 7 runs.",
   },
   h100: {
     id: "h100",
@@ -81,12 +81,6 @@ export const PRESETS: Record<PresetId, Preset> = {
 
 export const presetById = (v: unknown): Preset =>
   typeof v === "string" && v in PRESETS ? PRESETS[v as PresetId] : PRESETS.levels;
-
-/** The sweep point closest to a level's ridge, the region where the roofline is least accurate. */
-export function nearRidge(level: Level): Point {
-  const r = ridge(CPU.peaks.avx512.median, CPU.bandwidth[level]);
-  return CPU.sweep[level].reduce((a, b) => (Math.abs(Math.log(b.intensity / r)) < Math.abs(Math.log(a.intensity / r)) ? b : a));
-}
 
 export const gemmPoint = (series: "openblas" | "skinny", M: number): Point | undefined =>
   CPU.gemm[series].find((p) => p.M === M);

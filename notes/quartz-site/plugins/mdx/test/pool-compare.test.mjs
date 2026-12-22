@@ -111,20 +111,29 @@ test("the shared-queue simulation matches the Python M/G/c simulation", () => {
   }
 });
 
-test("the render is deterministic, has every part, and keeps its numbers consistent", () => {
-  const html = r.render({ servers: 4, dist: "exp", metric: "mean", load: 0.9 });
-  assert.equal(html, r.render({ servers: 4, dist: "exp", metric: "mean", load: 0.9 }));
-  for (const part of ["legend", "chart", "readout", "measured", "seed"]) assert.match(html, new RegExp(`data-part="${part}"`));
-  assert.match(html, /name="load"[^>]*value="17"/);
-  assert.match(html, /ρ = 0\.90/);
-  // the table's exact cells agree with the model
-  assert.match(html, new RegExp(`exact ${m.exactMean("shared", 4, 0.9).toFixed(2)}`));
-  // every control is disabled until the script mounts
-  for (const tag of html.match(/<(button|input)[^>]*>/g)) assert.match(tag, /disabled/);
-  // no hyphen-minus before digits in visible numbers
+test("the static figure draws one panel per service and statistic, deterministically", () => {
+  const html = r.render({});
+  assert.equal(html, r.render({}));
+  const count = (re, h = html) => (h.match(re) || []).length;
+  assert.equal(count(/class="poolq-panel"/g), m.SERVICES.length * r.METRICS.length);
+  // one dot per arrangement and load in every panel
+  assert.equal(count(/class="poolq-dot /g), m.SERVICES.length * r.METRICS.length * m.ARMS.length * m.LOADS.length);
+  // exact lines: three in each mean panel except the bimodal shared queue, three in the exponential p99 panel
+  const exp = r.panel(m.serviceFor("exp"), "p99", m.sweep(m.serviceFor("exp"), 4, 1));
+  assert.equal(count(/class="poolq-line /g, exp), 3);
+  const bi = m.sweep(m.serviceFor("bi2"), 4, 1);
+  assert.equal(count(/class="poolq-line /g, r.panel(m.serviceFor("bi2"), "mean", bi)), 2);
+  assert.doesNotMatch(r.panel(m.serviceFor("bi2"), "mean", bi), /class="poolq-line poolq-shared"/);
+  assert.equal(count(/class="poolq-line /g, r.panel(m.serviceFor("bi2"), "p99", bi)), 0);
+  // the panels' dots are the model's own sweep, so the scripts that quote the figure's numbers stay valid
+  const svc = m.serviceFor("exp");
+  const sw = m.sweep(svc, 4, 1);
+  const again = m.simulate(svc, 4, m.LOADS[17], m.JOBS, m.loadSeed(1, 4, 17));
+  assert.deepEqual(again, sw[17]);
+  // a static figure has no controls, and visible numbers use a true minus sign
+  assert.doesNotMatch(html, /<(button|input|select)\b/);
   assert.doesNotMatch(html.replace(/<[^>]*>/g, ""), /-\d/);
-  // bimodal shared queue has no closed form
-  assert.match(r.render({ servers: 8, dist: "bi2", metric: "p99" }), /no formula/);
+  assert.doesNotMatch(html, /NaN|undefined|Infinity/);
 });
 
 test("the figure's measured runs are the committed results, and the render shows them", () => {
@@ -144,31 +153,11 @@ test("the figure's measured runs are the committed results, and the render shows
     });
   }
   assert.equal(count, 90);
-  // 4 servers, exponential: 3 arrangements x 5 runs x 4 loads squares
-  const html = r.render({ servers: 4, dist: "exp", metric: "mean", load: 0.9 });
-  assert.equal(html.match(/class="poolq-meas /g).length, 60);
-  assert.equal(r.render({ servers: 8, dist: "exp" }).match(/class="poolq-meas /g), null);
-  assert.match(html, /Measured on the UDP server, mean over 5 runs/);
-});
-
-test("the table gives P(wait) = rho under any service, and the key greys shapes the chart does not draw", () => {
-  const bi = r.render({ servers: 4, dist: "bi2", metric: "mean", load: 0.9 });
-  const rowOf = (html, arm) => html.match(new RegExp(`poolq-sw poolq-${arm}"></span>${arm}</th>(.*?)</tr>`))[1];
-  for (const arm of ["separate", "fast"]) assert.match(rowOf(bi, arm), /exact 90%<\/span><\/td>$/);
-  assert.match(rowOf(bi, "shared"), /no formula<\/span><\/td>$/);
-  const st = (servers, dist, metric) => r.initialState({ servers, dist, metric });
-  const off = (s) => [...r.marks(s).matchAll(/poolq-mk (poolq-mk-\w+) poolq-mk-off/g)].map((x) => x[1]);
-  assert.deepEqual(off(st(4, "exp", "mean")), []);
-  assert.deepEqual(off(st(4, "exp", "p99")), []);
-  assert.deepEqual(off(st(4, "bi5", "p99")), ["poolq-mk-line"]);
-  assert.deepEqual(off(st(8, "exp", "mean")), ["poolq-mk-sq"]);
-  assert.deepEqual(off(st(16, "bi2", "p99")), ["poolq-mk-line", "poolq-mk-sq"]);
-  // the line key is off exactly when the chart draws no exact line
-  for (const servers of [2, 4, 8, 16]) for (const dist of ["exp", "bi5", "bi2"]) for (const metric of ["mean", "p99"]) {
-    const s = st(servers, dist, metric);
-    const drawn = /class="poolq-line /.test(r.chart(s, r.simFor(s)));
-    assert.equal(!off(s).includes("poolq-mk-line"), drawn, `${servers} ${dist} ${metric}`);
-    assert.equal(!off(s).includes("poolq-mk-sq"), /class="poolq-meas /.test(r.chart(s, r.simFor(s))));
-  }
-  assert.match(bi, /aria-valuetext="ρ = 0\.90"/);
+  // exponential: 3 arrangements x 5 runs x 4 loads squares in each of its two panels;
+  // bimodal 5% at 10x: 3 x 5 x 2 in each of its two; none for 2% at 25x
+  const html = r.render({});
+  assert.equal(html.match(/class="poolq-meas /g).length, 2 * 60 + 2 * 30);
+  const sw = m.sweep(m.serviceFor("bi2"), 4, 1);
+  assert.equal(r.panel(m.serviceFor("bi2"), "mean", sw).match(/class="poolq-meas /g), null);
+  assert.equal(r.panel(m.serviceFor("exp"), "mean", sw, 8).match(/class="poolq-meas /g), null);
 });

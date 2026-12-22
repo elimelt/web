@@ -1,4 +1,4 @@
-// Checks the Coda CML stepper's log against an independent reference: a
+// Checks the Coda CML figure's log against an independent reference: a
 // separate Python port of Venus's vol_cml.cc (cml.py in the note's
 // experiments). The Python results come from 150 random sessions and from
 // four recorded strace workloads; the figure's vim preset must be an exact
@@ -114,27 +114,56 @@ test("reintegration: vim commits, the conflict preset aborts on notes.txt only",
   }
 });
 
-test("views stay within the reserved space at every step", () => {
+test("ledger: every record's fate agrees with replaying the operations up to each step", () => {
   for (const key of Object.keys(m.presets)) {
     const sc = m.presets[key];
-    const ext = m.extent(sc);
-    for (const opts of [true, false])
-      for (let k = 0; k <= sc.steps.length + 3; k++) {
-        const v = m.viewAt(sc, k, opts);
-        assert.ok(v.rows.length <= ext.rows && v.server.length <= ext.server);
-        // six lines of about 44 characters at phone width
-        assert.ok(v.text.length <= 250, `${key} step ${k}: ${v.text.length} characters`);
-      }
+    const l = m.ledger(sc);
+    assert.equal(l.rows.length, sc.steps.length);
+    const ops = [];
+    sc.steps.forEach((s, i) => {
+      if (s.who !== "A") return;
+      ops.push(s.op);
+      const alive = new Set(m.replay(ops, true).cml.recs.map((x) => x.seq));
+      // a record is alive after step i+1 exactly when no step up to i+1 cancelled it
+      for (const row of l.rows.slice(0, i + 1))
+        for (const rec of row.recs) assert.equal(alive.has(rec.seq), !(rec.cancelledBy <= i + 1), `${key} record ${rec.seq} after step ${i + 1}`);
+    });
+    const { cml, appended } = m.replay(ops, true);
+    assert.equal(l.appended, appended);
+    assert.equal(l.inLog, cml.recs.length);
+    assert.equal(l.unoptimized, m.replay(ops, false).cml.recs.length);
+    const kept = l.rows.flatMap((r) => r.recs).filter((x) => x.cancelledBy === undefined);
+    assert.deepEqual(kept.map((x) => x.seq), cml.recs.map((x) => x.seq));
+    for (const x of kept) assert.ok(x.check, `${key}: surviving record ${x.seq} has a verdict`);
+    // the cancels column is the inverse of cancelledBy
+    for (const row of l.rows) {
+      const want = [...new Set(l.rows.filter((o) => o.step !== row.step && o.recs.some((x) => x.cancelledBy === row.step)).map((o) => o.step))].sort((a, b) => a - b);
+      assert.deepEqual(row.cancels, want, `${key} step ${row.step}`);
+    }
   }
+  const vim = m.ledger(m.presets.vim);
+  assert.deepEqual([vim.ops, vim.appended, vim.inLog, vim.cancelled, vim.unoptimized], [14, 12, 2, 10, 14]);
+  // step 13's store cancels store 11 and, by the side rule, chmod 2, which chmod 12 now overrides
+  assert.deepEqual(vim.rows[12].cancels, [2, 11]);
+  assert.equal(vim.rows[1].recs[0].overriddenBy, 12);
+  assert.ok(vim.rows[6].absorbed && vim.rows[13].absorbed);
+  const c = m.ledger(m.presets.conflict);
+  assert.equal(c.outcome, "aborted");
+  assert.deepEqual(c.rows.flatMap((r) => r.recs).filter((x) => x.check === "conflict").map((x) => x.label), ["notes.txt"]);
 });
 
-test("render: two presets, disabled controls, the figure's root class", () => {
+test("render: one table row per step, cancelled records struck, no controls", () => {
   for (const preset of ["vim", "conflict"]) {
     const html = r.render({ preset });
-    assert.match(html, /^<figure class="codcm" data-preset="/);
-    assert.match(html, /name="next" class="codcm-primary" disabled/);
-    assert.match(html, /name="opts" checked disabled/);
+    const l = m.ledger(m.presets[preset]);
+    assert.match(html, new RegExp(`^<figure class="codcm" data-preset="${preset}"`));
+    assert.equal((html.match(/<tbody>.*<\/tbody>/s)[0].match(/<tr /g) ?? []).length, l.rows.length);
+    const struck = l.rows.flatMap((x) => x.recs).filter((x) => x.cancelledBy !== undefined).length;
+    assert.equal((html.match(/codcm-struck/g) ?? []).length, struck);
+    assert.equal((html.match(/cancelled by step /g) ?? []).length, struck);
+    assert.doesNotMatch(html, /<(button|input|select|form)\b/);
     assert.ok(!/undefined|NaN/.test(html));
   }
   assert.match(r.render({ preset: "nope" }), /data-preset="vim"/);
+  assert.match(r.render({ preset: "vim" }), /cancelled by step 13; step 12's chmod now overrides it/);
 });

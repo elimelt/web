@@ -69,8 +69,9 @@ function ioCounters(key: string): string[] {
   const out = [`${int(d.syscalls)} system calls per GiB`, `${int(d.minflt)} page faults per GiB`];
   out.push(
     d.rx_cpu_s
-      ? `CPU per GiB: ${d.cpu_s[0].toFixed(2)} s send, ${d.rx_cpu_s[0].toFixed(2)} s receive`
-      : `CPU ${d.cpu_s[0].toFixed(2)} s per GiB`,
+      // No-break spaces keep each number with its unit and side.
+      ? `CPU per GiB: ${d.cpu_s[0].toFixed(2)}\u00a0s\u00a0send, ${d.rx_cpu_s[0].toFixed(2)}\u00a0s\u00a0receive`
+      : `CPU ${d.cpu_s[0].toFixed(2)}\u00a0s per GiB`,
   );
   return out;
 }
@@ -211,12 +212,6 @@ export function rows(group: Group, what: What = "table"): Row[] {
   return formatRows(what);
 }
 
-/** The most stages any row of the group has, so the panel keeps one height. */
-export function maxStages(group: Group): number {
-  const all = group === "format" ? [...rows(group, "table"), ...rows(group, "column")] : rows(group);
-  return Math.max(...all.map((r) => r.stages.length));
-}
-
 /** Bar scale: linear GB/s from 0 for I/O, log milliseconds for formats; covers both variants of a group. */
 export function scale(group: Group): { lo: number; hi: number; log: boolean } {
   const all = group === "format" ? [...rows(group, "table"), ...rows(group, "column")] : rows(group);
@@ -231,12 +226,4 @@ export function frac(group: Group, v: number): number {
   const s = scale(group);
   const f = s.log ? (Math.log10(v) - Math.log10(s.lo)) / (Math.log10(s.hi) - Math.log10(s.lo)) : (v - s.lo) / (s.hi - s.lo);
   return Math.min(1, Math.max(0, f));
-}
-
-export function preset(props: { group?: unknown; what?: unknown; select?: unknown }): { group: Group; what: What; select: string } {
-  const group = GROUPS.includes(props.group as Group) ? (props.group as Group) : "read";
-  const what: What = props.what === "column" ? "column" : "table";
-  const ids = rows(group, what).map((r) => r.id);
-  const select = typeof props.select === "string" && ids.includes(props.select) ? props.select : ids[0];
-  return { group, what, select };
 }
