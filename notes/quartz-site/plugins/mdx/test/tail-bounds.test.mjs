@@ -101,32 +101,52 @@ test("probability and ratio formatting", () => {
   assert.equal(r.ratio(Math.log(1.2e-6)), "1.2\u202f×\u202f10⁻⁶×");
 });
 
-test("chart labels stay inside the viewBox and apart, on desktop and phone", () => {
-  for (const name of Object.keys(m.DISTS)) {
-    for (const n of m.NS) {
-      const s = r.scene(name, n);
-      const svg = r.chart(s, s.xmax * 0.3);
-      for (const [sizes, hidden, what] of [
-        [{ "tb-tick": 11, "tb-axis": 12 }, [], "desktop"],
-        [{ "tb-tick": 18, "tb-axis": 19 }, ["tb-minor"], "phone"],
-      ]) {
-        const boxes = texts(svg, sizes, hidden);
-        assert.deepEqual(overflow(boxes, viewBox(svg)), [], `${name} n=${n} ${what}: label outside the viewBox`);
-        assert.deepEqual(overlaps(boxes, 2), [], `${name} n=${n} ${what}: labels collide`);
-      }
-    }
+test("chart labels stay inside the viewBox and apart", () => {
+  // On a phone each panel is drawn at about its viewBox width, wider than on
+  // the page, so the page sizes are the smallest the labels get.
+  const sizes = { "tb-tick": 11, "tb-axis": 11.5, "tb-title": 12, "tb-mlabel": 11 };
+  const charts = [...r.TAILS.map((t) => r.tailChart(r.scene(t.dist, t.n), t.eps, "Rare event, p = 0.05, n = 1000")), r.ratioChart()];
+  for (const [k, svg] of charts.entries()) {
+    const boxes = texts(svg, sizes, []);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), [], `chart ${k}: label outside the viewBox`);
+    assert.deepEqual(overlaps(boxes, 2), [], `chart ${k}: labels collide`);
   }
 });
 
-test("render honours presets and falls back to defaults", () => {
-  const html = r.render({ dist: "rare", n: 500, eps: 0.05 });
-  assert.match(html, /data-dist="rare"/);
-  assert.match(html, /name="rare" aria-pressed="true"/);
-  assert.match(html, /value="5" disabled/);
-  assert.match(html, /n = 500/);
-  assert.match(html, /data-eps="0.05"/);
-  assert.match(html, /At ε = 0\.050/);
-  const d = r.render({ dist: "nope", n: 7 });
-  assert.match(d, /data-dist="coin"/);
-  assert.match(d, /n = 100/);
+test("the ratio panel divides each bound by the exact tail, n by n", () => {
+  const series = r.ratioSeries();
+  assert.equal(series.length, 100);
+  for (const { n, r: ratios } of series) {
+    const d = m.DISTS.coin;
+    const v = m.valuesAt(d, n, m.exactTail(d, n), 0.1);
+    close(ratios.chernoff, (v.chernoff - v.exact) / Math.LN10, 1e-12, `n=${n}`);
+    // The exact tail is P(S >= 0.6 n) for a Binomial(n, 1/2): check it by direct summation in BigInt.
+    if (n <= 200) {
+      let num = 0n;
+      const choose = (a, b) => {
+        let c = 1n;
+        for (let i = 0n; i < BigInt(b); i++) c = (c * (BigInt(a) - i)) / (i + 1n);
+        return c;
+      };
+      for (let k = (6 * n) / 10; k <= n; k++) num += choose(n, k);
+      const want = Math.log(Number((num * 10n ** 30n) / 2n ** BigInt(n))) - 30 * Math.LN10;
+      close(v.exact, want, 1e-9, `exact n=${n}`);
+    }
+    for (const b of ["markov", "chebyshev", "chernoff", "hoeffding"]) assert.ok(ratios[b] >= -1e-9, `${b} below the tail at n=${n}`);
+  }
+  // The values the text quotes: Chernoff 4.7 and 13 times the tail at n = 100 and 1000.
+  const at = (n) => series.find((s) => s.n === n).r.chernoff;
+  assert.equal(r.ratio(at(100) * Math.LN10), "4.7×");
+  assert.equal(r.ratio(at(1000) * Math.LN10), "13×");
+});
+
+test("render draws three panels and the table of values the text quotes, with no controls", () => {
+  const html = r.render({});
+  assert.equal((html.match(/<svg class="tb-chart"/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /<button|<input|disabled|undefined|NaN/);
+  // One table row per curve; six curves on each tail panel and five on the ratio panel.
+  assert.equal((html.match(/<tr class="tb-row-/g) ?? []).length, r.CURVES.length);
+  assert.equal((html.match(/class="tb-line tb-/g) ?? []).length, 2 * 6 + 6);
+  for (const s of ["0.028", "4.7×", "8.4 × 10⁻¹¹", "1.1 × 10⁻⁹", "0.0067", "2.0 × 10⁻¹³"]) assert.ok(html.includes(s), s);
+  assert.ok(html.includes("8.0 × 10⁷×"), "Hoeffding 8e7 times the rare tail");
 });

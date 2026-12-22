@@ -1,11 +1,14 @@
 // Markup for the JIT explorer. Each row is one span of the kernel's line
 // info: a C source line, the BPF instructions compiled from it after the
 // verifier's rewrites, and the x86-64 instructions the JIT emitted for them.
-// Choosing a BPF register marks it and the x86 register that holds it.
+// Above the listing, the JIT's register assignment: one key per BPF register
+// with the x86-64 register that holds it and how often the program names it.
+// Pointing at a register in either column, or pressing its key, marks it and
+// its partner throughout the listing.
 
 import { esc } from "../../shared/format";
 import { PROGRAMS, type Program } from "./data";
-import { BPF_REGS, ROLE, X86_OF, bpfTokens, isEpilogue, isPrologue, x86Tokens, type Reg, type Token } from "./model";
+import { BPF_REGS, ROLE, X86_OF, bpfTokens, isEpilogue, isPrologue, regUses, x86Tokens, type Reg, type Token } from "./model";
 
 export interface Props {
   program?: string;
@@ -47,6 +50,19 @@ export function tableHtml(s: State): string {
   return `<div class="jex-table"><div class="jex-head"><div>C source line</div><div>BPF, after the verifier</div><div>x86-64, offset in bytes</div></div>${rows.join("")}</div>`;
 }
 
+export function usesOf(program: number): Record<Reg, number> {
+  return regUses(PROGRAMS[program].groups.flatMap((g) => g.bpf.map(([, t]) => t)));
+}
+
+/** The register map: a key per BPF register, its x86-64 register and its uses in the program. */
+export function mapHtml(s: State): string {
+  const uses = usesOf(s.program);
+  return BPF_REGS.map((r) => {
+    const n = uses[r];
+    return `<button type="button" class="jex-key${n ? "" : " jex-unused"}" data-reg="${r}" aria-pressed="${r === s.reg}" title="${esc(`${r}: ${ROLE[r]}`)}" disabled><span class="jex-kb">${r}</span><span class="jex-kx">${X86_OF[r]}</span><span class="jex-kn">${n ? `×${n}` : "unused"}</span></button>`;
+  }).join("");
+}
+
 export function summaryHtml(s: State): string {
   const p = PROGRAMS[s.program];
   const reg = s.reg ? ` ${s.reg} is ${X86_OF[s.reg]}: ${ROLE[s.reg]}.` : "";
@@ -57,9 +73,9 @@ export function render(props: Props): string {
   const s = stateFrom(props);
   const caption = props.caption ?? "Translated BPF and JIT output of three programs loaded on Linux 6.18 (x86-64), grouped by the kernel's line info. Prologue instructions are shaded; map addresses and call targets are masked.";
   const progs = PROGRAMS.map((p, i) => `<button type="button" class="jex-prog" data-program="${i}" aria-pressed="${i === s.program}" disabled>${esc(p.name)}</button>`).join("");
-  const regs = BPF_REGS.map((r) => `<button type="button" class="jex-regbtn" data-reg="${r}" aria-pressed="${r === s.reg}" disabled>${r}</button>`).join("");
   return `<figure class="jex" data-state="${esc(JSON.stringify(s))}">
-<div class="jex-controls"><div class="jex-group" role="group" aria-label="Program">${progs}</div><div class="jex-group" role="group" aria-label="Register to mark">${regs}</div></div>
+<div class="jex-progs" role="group" aria-label="Program">${progs}</div>
+<div class="jex-map" role="group" aria-label="BPF register, the x86-64 register the JIT assigns to it, and its uses in this program" data-part="map">${mapHtml(s)}</div>
 <p class="jex-summary" data-part="summary">${summaryHtml(s)}</p>
 <div data-part="table">${tableHtml(s)}</div>
 <figcaption>${esc(caption)}</figcaption>

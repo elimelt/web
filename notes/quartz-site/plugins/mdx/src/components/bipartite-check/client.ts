@@ -1,85 +1,76 @@
-// Browser side of the bipartite-check figure: step through the run, toggle the
-// preset's odd chord, and draw random graphs.
+// Browser side of the bipartite-check figure's colour preset: the reader
+// selects two vertices to add or remove the edge between them, and the
+// two-coloring is rerun on the edited graph. The matching preset is static.
 
 import { enableControls, lookup } from "../../shared/dom";
-import { mulberry32 } from "../../shared/random";
-import { colour, COLOUR_GRAPH, hopcroftKarp, MATCH_GRAPH, randomBGraph, randomColourGraph } from "./model";
-import { graphSvg, initialState, narration, statusHtml, stepLabel, total, withoutChord, type State } from "./render";
+import { colour, COLOUR_GRAPH } from "./model";
+import { colourSvg, colourVerdict, initialColour, isOriginal, toggleEdge, type ColourState } from "./render";
+
+const HINT = "Select two vertices to add or remove the edge between them.";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.bpc");
+  const figure = root.querySelector<HTMLElement>('figure.bpc[data-preset="colour"]');
   if (!figure) return () => {};
-  const { part, button, output } = lookup(figure);
-  const state: State = initialState(figure.dataset.preset);
-  const isColour = state.preset === "colour";
-  const chord = isColour ? button("chord") : null;
+  const { part, button } = lookup(figure);
+  const state: ColourState = initialColour();
+  const reset = button("reset");
 
-  const draw = () => {
-    const n = total(state);
-    part("graph").innerHTML = graphSvg(state);
-    part("status").innerHTML = statusHtml(state);
-    part("narration").innerHTML = narration(state);
-    output("step").value = stepLabel(state);
-    button("first").disabled = button("prev").disabled = state.step === 0;
-    button("next").disabled = button("last").disabled = state.step === n;
-    button("preset").disabled = state.seed === 0;
-    if (chord) {
-      chord.disabled = state.seed !== 0;
-      chord.setAttribute("aria-pressed", String(state.chord));
+  const draw = (hint: string, focus = -1) => {
+    part("graph").innerHTML = colourSvg(state, true);
+    part("hint").textContent = hint;
+    part("verdict").textContent = colourVerdict(colour(state.graph));
+    reset.disabled = isOriginal(state.graph);
+    if (focus >= 0) part("graph").querySelector<SVGGElement>(`.bpc-node[data-v="${focus}"]`)?.focus();
+  };
+
+  const name = (v: number) => state.graph.names[v];
+  const choose = (v: number) => {
+    if (state.selected < 0) {
+      state.selected = v;
+      draw(`${name(v)} selected. Select a second vertex, or ${name(v)} again to cancel.`, v);
+    } else if (state.selected === v) {
+      state.selected = -1;
+      draw(HINT, v);
+    } else {
+      const u = state.selected;
+      const t = toggleEdge(state.graph, u, v);
+      state.graph = t.graph;
+      state.selected = -1;
+      draw(`${t.added ? "Added" : "Removed"} edge ${name(Math.min(u, v))} – ${name(Math.max(u, v))}. ${HINT}`, v);
     }
   };
 
-  const reload = (atEnd: boolean) => {
-    if (isColour) state.colourRun = colour(state.graph);
-    else state.matchRun = hopcroftKarp(state.bgraph);
-    state.step = atEnd ? total(state) : 0;
+  const vertexOf = (e: Event) => {
+    const g = (e.target as Element).closest<SVGGElement>(".bpc-node[data-v]");
+    return g && part("graph").contains(g) ? Number(g.dataset.v) : -1;
   };
-
-  const onClick = (e: Event) => {
-    const b = (e.target as Element).closest<HTMLButtonElement>("button");
-    if (!b || b.disabled || !figure.contains(b)) return;
-    const n = total(state);
-    switch (b.name) {
-      case "first":
-        state.step = 0;
-        break;
-      case "prev":
-        state.step = Math.max(0, state.step - 1);
-        break;
-      case "next":
-        state.step = Math.min(n, state.step + 1);
-        break;
-      case "last":
-        state.step = n;
-        break;
-      case "chord":
-        state.chord = !state.chord;
-        state.graph = state.chord ? COLOUR_GRAPH : withoutChord(COLOUR_GRAPH);
-        reload(true);
-        break;
-      case "random": {
-        state.seed += 1;
-        const rand = mulberry32(state.seed * 7919 + (isColour ? 1 : 2));
-        if (isColour) state.graph = randomColourGraph(rand, rand() < 0.5);
-        else state.bgraph = randomBGraph(rand, 7, 7);
-        reload(false);
-        break;
-      }
-      case "preset":
-        state.seed = 0;
-        state.chord = true;
-        state.graph = COLOUR_GRAPH;
-        state.bgraph = MATCH_GRAPH;
-        reload(false);
-        break;
-      default:
-        return;
+  const onClick = (e: MouseEvent) => {
+    const v = vertexOf(e);
+    if (v >= 0) return choose(v);
+    if ((e.target as Element).closest("button") === reset && !reset.disabled) {
+      state.graph = COLOUR_GRAPH;
+      state.selected = -1;
+      draw(`Original graph restored. ${HINT}`);
     }
-    draw();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const v = vertexOf(e);
+    if (v >= 0 && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      choose(v);
+    } else if (e.key === "Escape" && state.selected >= 0) {
+      const was = state.selected;
+      state.selected = -1;
+      draw(HINT, was);
+    }
   };
 
   figure.addEventListener("click", onClick);
+  figure.addEventListener("keydown", onKey);
   enableControls(figure);
-  draw();
-  return () => figure.removeEventListener("click", onClick);
+  draw(HINT);
+  return () => {
+    figure.removeEventListener("click", onClick);
+    figure.removeEventListener("keydown", onKey);
+  };
 }

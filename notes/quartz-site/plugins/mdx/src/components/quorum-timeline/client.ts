@@ -1,72 +1,67 @@
-// Browser side of the quorum timeline: the buttons and the slider change the
-// setting, and the diagram, legend and readout are recomputed from the model.
+// Browser side of the quorum timeline's interactive copy (preset "five"):
+// each follower's lane label is a switch; pressing it, or Enter or Space on
+// it, stops or restarts that follower, and the diagram, legend and readout
+// are recomputed from the model. The static copies need no script.
 
-import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { PRESETS, presetKey, type Op, type Setting } from "./model";
-import { chart, legend, NARROW_PX, readout, W, W_NARROW } from "./render";
+import { frameScheduler, lookup } from "../../shared/dom";
+import { FIVE } from "./model";
+import { fiveBody, NARROW_PX, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.qt");
+  const figure = root.querySelector<HTMLElement>('figure.qt[data-preset="five"]');
   if (!figure) return () => {};
-  const { part } = lookup(figure);
-  const form = figure.querySelector<HTMLFormElement>("form.qt-controls")!;
-  const preset = PRESETS[presetKey(figure.dataset.preset)];
-  const s: Setting = { ...preset.setting, rtts: [...preset.setting.rtts], down: [...preset.setting.down] };
+  const s = { ...FIVE, rtts: [...FIVE.rtts], down: [...FIVE.down] };
+  const holder = document.createElement("div");
+  const width = () => (figure.clientWidth < NARROW_PX ? W_NARROW : W);
 
-  const sync = () => {
-    for (const b of form.querySelectorAll<HTMLButtonElement>("button")) {
-      const v = b.value;
-      const on = b.name === "down" ? s.down[Number(v) - 1] : b.name === "via" ? s.via === Number(v) : s.op === v;
-      b.setAttribute("aria-pressed", String(on));
-    }
+  const draw = () => {
+    const active = document.activeElement as Element | null;
+    const focused = active && figure.contains(active) ? active.closest(".qt-toggle")?.getAttribute("data-member") : null;
+    holder.innerHTML = fiveBody(s, true, width());
+    const { part } = lookup(holder);
+    const mine = lookup(figure);
+    mine.part("plot").innerHTML = part("plot").innerHTML;
+    mine.part("legend").innerHTML = part("legend").innerHTML;
+    mine.part("readout").innerHTML = part("readout").innerHTML;
+    if (focused) figure.querySelector<SVGGElement>(`.qt-toggle[data-member="${focused}"]`)?.focus();
   };
-  const { schedule, cancel } = frameScheduler(() => {
-    sync();
-    part("plot").innerHTML = chart(s, figure.clientWidth < NARROW_PX ? W_NARROW : W);
-    part("legend").innerHTML = legend(s);
-    part("readout").innerHTML = readout(s);
-  });
+  const { schedule, cancel } = frameScheduler(draw);
 
+  const toggle = (el: Element | null) => {
+    const g = el?.closest(".qt-toggle");
+    if (!g || !figure.contains(g)) return false;
+    const m = Number(g.getAttribute("data-member"));
+    s.down[m - 1] = !s.down[m - 1];
+    schedule();
+    return true;
+  };
   const onClick = (event: Event) => {
-    const b = (event.target as Element).closest("button");
-    if (!b || !form.contains(b)) return;
-    if (b.name === "down") s.down[Number(b.value) - 1] = !s.down[Number(b.value) - 1];
-    else if (b.name === "via") s.via = Number(b.value);
-    else if (b.name === "op") s.op = b.value as Op;
-    schedule();
+    toggle(event.target as Element);
   };
-  const onInput = (event: Event) => {
-    const el = event.target as HTMLInputElement;
-    if (el.name !== "rtt") return;
-    const r = preset.rttChoices![Number(el.value)];
-    s.rtts = s.rtts.map(() => r);
-    form.querySelector<HTMLOutputElement>('output[name="rtt-out"]')!.value = `${r} ms`;
-    schedule();
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (toggle(event.target as Element)) event.preventDefault();
   };
-  const onSubmit = (event: Event) => event.preventDefault();
 
   // The build renders the wide layout; a narrow figure redraws with a
   // narrower coordinate system so the text stays legible.
-  let narrow = false;
-  const onResize = () => {
+  let narrow: boolean | null = null;
+  const ro = new ResizeObserver(() => {
     const now = figure.clientWidth < NARROW_PX;
     if (now !== narrow) {
       narrow = now;
       schedule();
     }
-  };
-  const ro = new ResizeObserver(onResize);
+  });
   ro.observe(figure);
 
-  enableControls(figure);
-  form.addEventListener("click", onClick);
-  form.addEventListener("input", onInput);
-  form.addEventListener("submit", onSubmit);
+  figure.addEventListener("click", onClick);
+  figure.addEventListener("keydown", onKey);
+  draw();
   return () => {
     cancel();
     ro.disconnect();
-    form.removeEventListener("click", onClick);
-    form.removeEventListener("input", onInput);
-    form.removeEventListener("submit", onSubmit);
+    figure.removeEventListener("click", onClick);
+    figure.removeEventListener("keydown", onKey);
   };
 }

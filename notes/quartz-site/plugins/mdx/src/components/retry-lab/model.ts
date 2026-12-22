@@ -113,21 +113,18 @@ export interface Trace {
   executions: number;
 }
 
-/** One sampled call, for the space-time diagram. `u` yields uniforms in [0, 1). */
-export function sampleCall(p: Params, u: () => number): Trace {
-  const { lost, orphan } = stepProbs(p.q, p.r);
+/** The trace of one call given the outcome of each send, stopping at the first success. */
+export function traceOf(outcomes: SendOutcome[], mode: Mode): Trace {
   const sends: Send[] = [];
   let executions = 0;
   let delivered = 0;
   let ok = false;
-  for (let i = 0; i < Math.max(1, Math.floor(p.sends)) && !ok; i++) {
-    const x = u();
-    const outcome: SendOutcome = x < lost ? "lost" : x < lost + orphan ? "orphan" : "success";
+  for (const outcome of outcomes) {
     let executed = false;
     let replayed = false;
     if (outcome !== "lost") {
       delivered++;
-      if (p.mode === "alo" || delivered === 1) {
+      if (mode === "alo" || delivered === 1) {
         executed = true;
         executions++;
       } else {
@@ -135,11 +132,57 @@ export function sampleCall(p: Params, u: () => number): Trace {
       }
     }
     sends.push({ outcome, executed, replayed });
-    if (outcome === "success") ok = true;
+    if (outcome === "success") {
+      ok = true;
+      break;
+    }
   }
   return { sends, ok, executions };
 }
 
-/** Values the loss sliders step through: the settings that were measured. */
+/** One sampled call. `u` yields uniforms in [0, 1). */
+export function sampleCall(p: Params, u: () => number): Trace {
+  const { lost, orphan } = stepProbs(p.q, p.r);
+  const outcomes: SendOutcome[] = [];
+  for (let i = 0; i < Math.max(1, Math.floor(p.sends)); i++) {
+    const x = u();
+    const outcome: SendOutcome = x < lost ? "lost" : x < lost + orphan ? "orphan" : "success";
+    outcomes.push(outcome);
+    if (outcome === "success") break;
+  }
+  return traceOf(outcomes, p.mode);
+}
+
+/**
+ * The network's choices for each of the client's sends: whether the request
+ * is dropped, and whether the reply is dropped. The reader sets these on the
+ * diagram; a reply exists only if its request arrived.
+ */
+export interface Drops {
+  req: boolean[];
+  rep: boolean[];
+}
+
+export function outcomesOf(d: Drops, sends: number): SendOutcome[] {
+  const out: SendOutcome[] = [];
+  for (let i = 0; i < sends; i++) {
+    const o: SendOutcome = d.req[i] ? "lost" : d.rep[i] ? "orphan" : "success";
+    out.push(o);
+    if (o === "success") break;
+  }
+  return out;
+}
+
+/** Probability that independent losses (q for requests, r for replies) produce exactly this trace. */
+export function traceProbability(t: Trace, q: number, r: number): number {
+  const p = stepProbs(q, r);
+  return t.sends.reduce((acc, s) => acc * p[s.outcome], 1);
+}
+
+/** Loss probabilities at which the measurement was taken. */
 export const LOSS_STEPS = [0, 0.01, 0.05, 0.1, 0.2, 0.3, 0.5];
 export const MEASURED_SENDS = 4;
+
+/** The setting the figure's diagram and bars use: one of the measured ones. */
+export const FIG_Q = 0.2;
+export const FIG_R = 0.2;

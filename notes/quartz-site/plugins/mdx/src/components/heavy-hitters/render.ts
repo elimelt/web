@@ -1,12 +1,15 @@
-// Markup for the heavy-hitter figure. The build renders the default view
-// (Space-Saving with 64 counters after the whole recorded substream), which
+// Markup for the heavy-hitter figure: the true top 20 pages at one point of
+// the recorded substream with each summary's estimate and interval, and below
+// it one page's history through the day, whose time axis sets that point. The
+// build renders the default view (Space-Saving with 64 counters at the end of
+// the day, and the history of the fifth most viewed page), which
 // figure_ref.py computed; the client loads the substream and recomputes every
 // view from the model.
 
 import { esc, num } from "../../shared/format";
 import initialJson from "../../../../../../content/algorithms/probabilistic/heavy-hitter-experiments/initial.json";
 import metaJson from "../../../../../../content/algorithms/probabilistic/heavy-hitter-experiments/meta.json";
-import { ALGS, BUDGETS, TOP, type Alg } from "./model";
+import { ALGS, BUDGETS, HISTORY_STEP, TOP, type Alg, type Change, type History } from "./model";
 
 export interface Meta {
   records: number;
@@ -35,6 +38,7 @@ export interface View {
 }
 
 interface Initial {
+  history: History;
   top: number[];
   truth: number[];
   est: number[];
@@ -49,6 +53,12 @@ interface Initial {
 
 export const DEFAULT_ALG: Alg = "ss";
 export const DEFAULT_BUDGET = 64;
+/** The page whose history is drawn first: the fifth most viewed of the day. */
+export const DEFAULT_KEY = 4;
+
+export function initialHistory(): History {
+  return (initialJson as Initial).history;
+}
 
 export function initialView(): View {
   const i = initialJson as Initial;
@@ -87,10 +97,6 @@ function clip(s: string, n: number): string {
   return chars.length <= n ? s : chars.slice(0, n - 1).join("") + "…";
 }
 
-export function budgetText(budget: number): string {
-  return `${budget} (${fmt(budget * 16)} bytes)`;
-}
-
 /** Hour of the day (0 to 24) that a record position falls in. */
 export function hourOf(t: number): number {
   let h = 0;
@@ -104,7 +110,7 @@ export function positionText(t: number): string {
   return `${fmt(t)} records, hour ${hourOf(t)}`;
 }
 
-export function chart(v: View, narrow = false): string {
+export function chart(v: View, narrow = false, selected = -1): string {
   const W = narrow ? 360 : 600;
   const labelW = narrow ? 128 : 210;
   const L = { left: labelW + 14, right: 12, top: 24, bottom: 34 };
@@ -137,6 +143,10 @@ export function chart(v: View, narrow = false): string {
   for (let i = 0; i < v.top.length; i++) {
     const y = L.top + i * rowH + rowH / 2;
     const label = clip(keyLabel(v.top[i]), narrow ? 17 : 30);
+    const sel = v.top[i] === selected;
+    const name = `${keyLabel(v.top[i])}: ${fmt(v.truth[i])} views, estimate ${fmt(v.est[i])}${v.reported[i] ? ", reported" : ""}. Show its history.`;
+    parts.push(`<g class="hh-rowg${sel ? " hh-sel" : ""}" data-key="${v.top[i]}" role="button" tabindex="-1" aria-pressed="${sel}" aria-label="${esc(name)}">`);
+    parts.push(`<rect class="hh-rowbg" x="0" y="${(y - rowH / 2).toFixed(1)}" width="${W}" height="${rowH}" rx="3"/>`);
     parts.push(`<text class="hh-label${v.reported[i] ? " hh-rep" : ""}" x="${labelW}" y="${(y + 4).toFixed(1)}" text-anchor="end">${esc(label)}</text>`);
     parts.push(`<rect class="${v.reported[i] ? "hh-mark-on" : "hh-mark-off"}" x="${labelW + 4}" y="${(y - 4).toFixed(1)}" width="7" height="7"/>`);
     const a = Math.max(v.lo[i], 10 ** e0);
@@ -145,10 +155,109 @@ export function chart(v: View, narrow = false): string {
     parts.push(`<circle class="hh-true" cx="${x(v.truth[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="4"/>`);
     const ex = v.est[i] < 10 ** e0 ? L.left - 2 : x(v.est[i]);
     parts.push(`<path class="hh-est" d="M${ex.toFixed(1)},${(y - 5).toFixed(1)}l5,5l-5,5l-5,-5z"/>`);
+    parts.push(`</g>`);
   }
   const algName = ALGS.find((a) => a.id === v.alg)!.label;
   const aria = `For the ${TOP} pages with the most views in the first ${fmt(v.t)} records, the true view count, the estimate from ${algName} with ${v.budget} counters' worth of memory, and the interval the summary guarantees, on a log scale.`;
-  return `<svg class="hh-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
+  return `<svg class="hh-chart" viewBox="0 0 ${W} ${H}" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
+}
+
+/** Geometry of the history chart, shared with the client's pointer handling. */
+export function timelineBox(narrow: boolean) {
+  const W = narrow ? 360 : 600;
+  const L = { left: narrow ? 44 : 52, right: 12, top: 24, bottom: 34 };
+  const H = 200;
+  return { W, H, L, pw: W - L.left - L.right, ph: H - L.top - L.bottom };
+}
+
+/** Records processed at a horizontal position of the history chart. */
+export function timelineAt(x: number, narrow: boolean): number {
+  const { L, pw } = timelineBox(narrow);
+  return Math.round(Math.max(0, Math.min(1, (x - L.left) / pw)) * META.records);
+}
+
+const niceMax = (v: number) => {
+  const e = 10 ** Math.floor(Math.log10(Math.max(v, 1)));
+  return ([1, 1.5, 2, 3, 4, 5, 6, 8, 10].find((m) => m * e >= v) ?? 10) * e;
+};
+
+/** One page through the day: true views, estimate, guaranteed interval, every change in its counter, and the cursor at t. */
+export function timeline(h: History, t: number, narrow = false): string {
+  const { W, H, L, pw, ph } = timelineBox(narrow);
+  const T = META.records;
+  let top = 1;
+  for (let i = 0; i < h.t.length; i++) top = Math.max(top, h.truth[i], h.est[i], h.hi[i]);
+  const ym = niceMax(top);
+  const x = (r: number) => L.left + (r / T) * pw;
+  const y = (v: number) => L.top + (1 - Math.max(0, Math.min(v, ym)) / ym) * ph;
+  const parts: string[] = [];
+  parts.push(`<text class="hh-head hh-tl-title" x="${L.left}" y="13">${esc(clip(keyLabel(h.key), narrow ? 34 : 70))}</text>`);
+  for (let k = 0; k <= 4; k++) {
+    const v = (ym * k) / 4;
+    parts.push(`<line class="hh-grid" x1="${L.left}" x2="${W - L.right}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`);
+    parts.push(`<text class="hh-tick" x="${L.left - 5}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v >= 10000 ? `${num(v / 1000, 0)}k` : fmt(v)}</text>`);
+  }
+  for (let hr = 0; hr <= 24; hr += 6) {
+    const xx = x(META.hourStart[hr]).toFixed(1);
+    parts.push(`<line class="hh-grid" x1="${xx}" x2="${xx}" y1="${L.top}" y2="${L.top + ph}"/>`);
+    parts.push(`<text class="hh-tick" x="${xx}" y="${L.top + ph + 14}" text-anchor="middle">${String(hr).padStart(2, "0")}:00</text>`);
+  }
+  parts.push(`<text class="hh-axis" x="${L.left + pw / 2}" y="${H - 4}" text-anchor="middle">records, by hour of the day (UTC)</text>`);
+  const line = (vals: number[]) => vals.map((v, i) => `${i ? "L" : "M"}${x(h.t[i]).toFixed(1)} ${y(v).toFixed(1)}`).join("");
+  const back = h.lo.map((_, i) => h.lo.length - 1 - i).map((i) => `L${x(h.t[i]).toFixed(1)} ${y(h.lo[i]).toFixed(1)}`).join("");
+  parts.push(`<path class="hh-tband" d="${line(h.hi)}${back}Z"/>`);
+  parts.push(`<path class="hh-tline-true" d="${line(h.truth)}"/>`);
+  parts.push(`<path class="hh-tline-est" d="${line(h.est)}"/>`);
+  const base = L.top + ph;
+  for (const c of h.changes) {
+    const cx = x(c.t + 1).toFixed(1);
+    if (c.kind === "enter" || c.kind === "takeover") parts.push(`<path class="hh-ch-in" d="M${cx},${base - 9}l4,7h-8z"/>`);
+    else if (c.kind === "discard") parts.push(`<path class="hh-ch-off" d="M${cx},${base - 6}m-3,-3l6,6m0,-6l-6,6"/>`);
+    else parts.push(`<path class="hh-ch-out" d="M${cx},${base - 2}l4,-7h-8z"/>`);
+  }
+  const cx = x(t).toFixed(1);
+  parts.push(`<line class="hh-cursor" x1="${cx}" x2="${cx}" y1="${L.top - 4}" y2="${base}"/><circle class="hh-cursor-knob" cx="${cx}" cy="${L.top - 4}" r="4.5"/>`);
+  const aria = `History of ${keyLabel(h.key)} through the day: true views, the estimate and its guaranteed interval, with ${h.changes.length} changes in its counter.`;
+  return `<svg class="hh-chart" viewBox="0 0 ${W} ${H}" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
+}
+
+/** The selected page's values at the cursor. */
+export function stateText(key: number, t: number, truth: number, est: number, lo: number, hi: number): string {
+  if (t === 0) return `${esc(keyLabel(key))}: no records yet.`;
+  return `At ${positionText(t)}, <strong>${esc(keyLabel(key))}</strong> has ${fmt(truth)} views; the summary estimates ${fmt(est)} and guarantees ${fmt(lo)} to ${fmt(hi)}.`;
+}
+
+/** The latest change in the selected page's counter at or before the cursor. */
+export function changeText(alg: Alg, h: History, t: number): string {
+  let c: Change | null = null;
+  for (const ch of h.changes) if (ch.t < t) c = ch;
+  const n = h.changes.filter((ch) => ch.t < t).length;
+  const head = `${n} change${n === 1 ? "" : "s"} in its ${alg === "mg" || alg === "ss" ? "counter" : "candidate place"} so far${c ? ". The latest" : "."}`;
+  if (!c) return head;
+  const at = `record ${fmt(c.t + 1)} (hour ${hourOf(c.t + 1)})`;
+  const other = c.other >= 0 ? esc(keyLabel(c.other)) : "";
+  const place = alg === "mg" || alg === "ss" ? "counter" : "candidate place";
+  let what: string;
+  switch (c.kind) {
+    case "enter":
+      what = c.amount > 0 ? `a decrement of every counter by ${fmt(c.amount)} left it a counter with the rest of its record` : `it took a free ${place}`;
+      break;
+    case "takeover":
+      what =
+        alg === "ss"
+          ? `it took over the smallest counter, ${other}'s, starting from that counter's ${fmt(c.amount)} views, which become its error bound`
+          : `its estimate exceeded the smallest candidate's, ${other}'s ${fmt(c.amount)}, and it took that place`;
+      break;
+    case "lose":
+      what = `${other} took over its ${place}, which held ${fmt(c.amount)}`;
+      break;
+    case "drop":
+      what = `a decrement caused by ${other} emptied its counter, which held ${fmt(c.amount)}`;
+      break;
+    default:
+      what = `a decrement absorbed its whole record of ${fmt(c.amount)} view${c.amount === 1 ? "" : "s"}`;
+  }
+  return `${head}, at ${at}: ${what}.`;
 }
 
 export function readout(v: View): string {
@@ -167,29 +276,6 @@ export function readout(v: View): string {
   return `${head} ${err} ${bound}`;
 }
 
-export function eventText(alg: Alg, ev: { t: number; key: number; c: number; kind: string; evicted: number; amount: number; kept: boolean } | null): string {
-  if (!ev) return "";
-  const who = `Record ${fmt(ev.t + 1)}: ${esc(keyLabel(ev.key))}, ${fmt(ev.c)} view${ev.c === 1 ? "" : "s"}.`;
-  switch (ev.kind) {
-    case "add":
-      return `${who} Its counter rises by ${fmt(ev.c)}.`;
-    case "new":
-      return `${who} It takes a free counter.`;
-    case "replace":
-      return `${who} No free counter, so it takes over the smallest one (${esc(keyLabel(ev.evicted))}, ${fmt(ev.amount)} views), starting at ${fmt(ev.amount + ev.c)} with an error bound of ${fmt(ev.amount)}.`;
-    case "decrement":
-      return ev.kept
-        ? `${who} No free counter, so every counter and the new page lose ${fmt(ev.amount)}; the counters that reach zero are freed and the page keeps the remaining ${fmt(ev.c - ev.amount)}.`
-        : `${who} No free counter, so every counter loses ${fmt(ev.amount)} and the page's ${fmt(ev.c)} view${ev.c === 1 ? " is" : "s are"} discarded; counters that reach zero are freed.`;
-    default:
-      return ev.evicted >= 0
-        ? `${who} The sketch is updated; the page's new estimate exceeds the smallest candidate's, so it replaces ${esc(keyLabel(ev.evicted))} in the candidate set.`
-        : ev.kept
-          ? `${who} The sketch is updated and the page is among the candidates.`
-          : `${who} The sketch is updated; the page's estimate is below every candidate's, so the candidate set is unchanged.`;
-  }
-}
-
 export interface Props {
   base?: string;
 }
@@ -197,26 +283,20 @@ export interface Props {
 export function render(props: Props): string {
   const base = typeof props.base === "string" ? props.base : "";
   const v = initialView();
+  const h = initialHistory();
+  const last = h.t.length - 1;
   const algs = ALGS.map((a) => `<option value="${a.id}"${a.id === DEFAULT_ALG ? " selected" : ""}>${esc(a.label)}</option>`).join("");
-  const bi = BUDGETS.indexOf(DEFAULT_BUDGET);
+  const budgets = BUDGETS.map((b) => `<option value="${b}"${b === DEFAULT_BUDGET ? " selected" : ""}>${b} counters, ${fmt(b * 16)} bytes</option>`).join("");
   return [
-    `<figure class="hh" data-base="${esc(base)}">`,
-    `<div class="hh-controls">`,
-    `<label class="hh-select hh-wide"><span>Summary</span><select name="alg" disabled>${algs}</select></label>`,
-    `<label class="hh-select"><span>Record order</span><select name="order" disabled><option value="file" selected>As recorded</option><option value="shuffled">Shuffled</option></select></label>`,
-    `<label class="hh-slider"><span>Memory, in counters <output name="budget-out">${budgetText(DEFAULT_BUDGET)}</output></span><input type="range" name="budget" min="0" max="${BUDGETS.length - 1}" step="1" value="${bi}" disabled></label>`,
-    `</div>`,
-    `<div class="hh-controls">`,
-    `<label class="hh-slider hh-wide"><span>Position <output name="pos-out">${positionText(META.records)}</output></span><input type="range" name="pos" min="0" max="${META.records}" step="1" value="${META.records}" disabled></label>`,
-    `<button type="button" name="step" disabled>Next record</button>`,
-    `<button type="button" name="hour" disabled>Next hour</button>`,
-    `<button type="button" name="reshuffle" disabled>Shuffle again</button>`,
-    `</div>`,
+    `<figure class="hh" data-base="${esc(base)}" data-key="${h.key}">`,
+    `<p class="hh-setup"><select name="alg" aria-label="Summary" disabled>${algs}</select> with memory for <select name="budget" aria-label="Memory, in counters" disabled>${budgets}</select>, records <select name="order" aria-label="Record order" disabled><option value="file" selected>as recorded</option><option value="shuffled">shuffled</option></select></p>`,
     `<div class="hh-legend" aria-hidden="true"><span class="hh-key hh-key-true">true views</span><span class="hh-key hh-key-est">estimate</span><span class="hh-key hh-key-int">guaranteed interval</span><span class="hh-key hh-key-rep">reported in the top ${TOP}</span></div>`,
-    `<div class="hh-plot" data-part="chart">${chart(v)}</div>`,
+    `<div class="hh-plot" data-part="chart">${chart(v, false, h.key)}</div>`,
     `<p class="hh-readout" data-part="readout" aria-live="polite">${readout(v)}</p>`,
-    `<p class="hh-readout hh-event" data-part="event"></p>`,
-    `<figcaption>The summaries run in the browser on a recorded substream of the benchmark: the ${fmt(META.records)} records, in file order, whose key hash falls in a fixed 1/4,096 of the hash range (${fmt(META.keys)} pages, ${fmt(META.views)} views over the 24 hours). Memory is counted in 16-byte counters; Count Sketch and Count-Min spend three quarters of it on 4-byte cells (5 and 4 rows) and a quarter on 16-byte candidate entries. Space-Saving and Misra–Gries intervals are deterministic; the sketch intervals hold for each key with the stated probability over the hash functions. "As recorded" is hour by hour; within an hour the records are grouped by project and listed largely in title order.</figcaption>`,
+    `<div class="hh-timeline" data-part="timeline" role="slider" tabindex="-1" aria-label="Position in the stream" aria-valuemin="0" aria-valuemax="${META.records}" aria-valuenow="${META.records}" aria-valuetext="${esc(positionText(META.records))}">${timeline(h, META.records)}</div>`,
+    `<div class="hh-legend hh-legend-tl" aria-hidden="true"><span class="hh-key hh-key-ttrue">true views</span><span class="hh-key hh-key-test">estimate</span><span class="hh-key hh-key-tint">guaranteed interval</span><span class="hh-key hh-key-in">takes a counter or candidate place</span><span class="hh-key hh-key-out">loses it</span></div>`,
+    `<p class="hh-readout hh-event" data-part="event" aria-live="polite">${stateText(h.key, META.records, h.truth[last], h.est[last], h.lo[last], h.hi[last])} ${changeText(DEFAULT_ALG, h, META.records)}</p>`,
+    `<figcaption>Pick a page in the top ${TOP} to draw its history below; drag along the history to move through the day. The summaries run in the browser on a recorded substream of the benchmark: the ${fmt(META.records)} records, in file order, whose key hash falls in a fixed 1/4,096 of the hash range (${fmt(META.keys)} pages, ${fmt(META.views)} views over the 24 hours). Memory is counted in 16-byte counters; Count Sketch and Count-Min spend three quarters of it on 4-byte cells (5 and 4 rows) and a quarter on 16-byte candidate entries. Space-Saving and Misra–Gries intervals are deterministic; the sketch intervals hold for each key with the stated probability over the hash functions. "As recorded" is hour by hour; within an hour the records are grouped by project and listed largely in title order. The history is sampled every ${HISTORY_STEP} records; its marks are exact.</figcaption>`,
     `</figure>`,
   ].join("");
 }

@@ -1,42 +1,32 @@
-// Markup for the bottleneck-bounds figure. The build renders the whole figure
-// for the preset's measured demands; the client redraws the chart and the
-// table from the same functions when the reader edits a demand, the number
-// of io workers or the think time.
+// Markup for the bottleneck-bounds figure, a static figure. Both measured
+// configurations of the test server (2 and 4 I/O workers) are drawn on the
+// same axes, throughput in one panel and response time in the other: the
+// optimistic asymptotic bound and the exact mean-value analysis (MVA) curve
+// computed from each configuration's measured demands, and the measured
+// medians with their run-to-run range. A table under the panels lists the
+// demands, each stage's ceiling and the bottleneck of each configuration.
 
 import { esc, num } from "../../shared/format";
 import { CONFIGS, type MeasuredConfig } from "./measured";
-import { bounds, mva, rLower, xLower, xUpper, type Network } from "./model";
-
-export interface Props {
-  preset?: unknown;
-  view?: unknown;
-}
-
-export interface Params {
-  cpu: number; // ms
-  io: number; // ms
-  workers: number;
-  think: number; // ms
-}
+import { bounds, mva, rLower, xUpper, type Network } from "./model";
 
 export type ViewKind = "x" | "r";
 
-const W = 640;
-const H = 300;
-const M = { left: 70, right: 16, top: 18, bottom: 48 };
+// One panel; two sit side by side on a page and stack on a phone, so a panel
+// is drawn near its own width in viewBox units at both sizes.
+export const W = 320;
+export const H = 250;
+export const M = { left: 48, right: 10, top: 26, bottom: 42 };
 export const NMAX = 24;
+const COLORS = ["var(--fig-blue)", "var(--fig-orange)"];
 
-export const configFor = (key: unknown): MeasuredConfig => CONFIGS.find((c) => c.key === key) ?? CONFIGS[0];
-
-export const paramsOf = (c: MeasuredConfig): Params => ({ cpu: c.cpu, io: c.io, workers: c.ioWorkers, think: c.think });
-
-export function network(c: MeasuredConfig, p: Params): Network {
+export function network(c: MeasuredConfig): Network {
   return {
-    think: p.think,
+    think: c.think,
     stations: [
       { key: "net", label: "loopback and client", demand: c.net, servers: Infinity },
-      { key: "cpu", label: "CPU stage", demand: p.cpu, servers: 1 },
-      { key: "io", label: "I/O stage", demand: p.io, servers: p.workers },
+      { key: "cpu", label: "CPU stage", demand: c.cpu, servers: 1 },
+      { key: "io", label: "I/O stage", demand: c.io, servers: c.ioWorkers },
     ],
   };
 }
@@ -47,122 +37,117 @@ const niceStep = (span: number, target: number): number => {
   return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? 10 * p;
 };
 
-/** True when the parameters are the ones the preset was measured with. */
-export const matches = (c: MeasuredConfig, p: Params): boolean =>
-  Math.abs(p.cpu - c.cpu) < 0.005 && Math.abs(p.io - c.io) < 0.005 && p.workers === c.ioWorkers && Math.abs(p.think - c.think) < 0.05;
+interface Series {
+  c: MeasuredConfig;
+  color: string;
+  nstar: number;
+  bound: (n: number) => number;
+  model: number[];
+  meas: { n: number; v: number; lo: number; hi: number }[];
+}
 
-export function chart(c: MeasuredConfig, p: Params, kind: ViewKind): string {
-  const net = network(c, p);
-  const b = bounds(net);
-  const curve = mva(net, NMAX);
-  const ns = Array.from({ length: NMAX }, (_, i) => i + 1);
+export function series(kind: ViewKind): Series[] {
+  return CONFIGS.map((c, k) => {
+    const b = bounds(network(c));
+    const curve = mva(network(c), NMAX);
+    return {
+      c,
+      color: COLORS[k % COLORS.length],
+      nstar: b.nstar,
+      bound: kind === "x" ? (n: number) => xUpper(b, c.think, n) * 1000 : (n: number) => rLower(b, c.think, n),
+      model: curve.map((p) => (kind === "x" ? p.x * 1000 : p.r)),
+      meas: c.points.map((q) => (kind === "x" ? { n: q.n, v: q.x, lo: q.xlo, hi: q.xhi } : { n: q.n, v: q.r, lo: q.rlo, hi: q.rhi })),
+    };
+  });
+}
+
+export function panel(kind: ViewKind): string {
+  const all = series(kind);
   const pw = W - M.left - M.right;
   const ph = H - M.top - M.bottom;
-  const x = (n: number) => M.left + ((n - 0) / NMAX) * pw;
-  const showMeasured = matches(c, p);
-  let yTop: number;
-  let opt: (n: number) => number;
-  let model: (i: number) => number;
-  let meas: { n: number; v: number; lo: number; hi: number }[];
-  if (kind === "x") {
-    opt = (n) => xUpper(b, p.think, n) * 1000;
-    model = (i) => curve[i].x * 1000;
-    meas = c.points.map((q) => ({ n: q.n, v: q.x, lo: q.xlo, hi: q.xhi }));
-    yTop = Math.max(b.xmax * 1000, ...(showMeasured ? meas.map((m) => m.hi) : [0])) * 1.12;
-  } else {
-    opt = (n) => rLower(b, p.think, n);
-    model = (i) => curve[i].r;
-    meas = c.points.map((q) => ({ n: q.n, v: q.r, lo: q.rlo, hi: q.rhi }));
-    yTop = Math.max(opt(NMAX), curve[NMAX - 1].r, ...(showMeasured ? meas.map((m) => m.hi) : [0])) * 1.08;
-  }
+  const x = (n: number) => M.left + (n / NMAX) * pw;
+  const top = Math.max(...all.flatMap((s) => [s.bound(NMAX), ...s.model, ...s.meas.map((m) => m.hi)])) * 1.06;
+  const ys = niceStep(top, 5);
+  const yTop = Math.ceil(top / ys - 1e-9) * ys;
   const y = (v: number) => M.top + (1 - Math.min(v, yTop) / yTop) * ph;
-  const label = kind === "x" ? "throughput, requests/s" : "response time R, ms";
+  const title = kind === "x" ? "Throughput, requests/s" : "Response time R, ms";
   const out: string[] = [
-    `<svg viewBox="0 0 ${W} ${H}" class="bb-chart" role="img" aria-label="${esc(`${kind === "x" ? "Throughput" : "Response time"} against number of clients: bounds, mean-value analysis and measurements`)}">`,
+    `<svg viewBox="0 0 ${W} ${H}" class="bb-chart" role="img" aria-label="${esc(`${title} against number of clients for 2 and 4 I/O workers: asymptotic bound, mean-value analysis and measurements`)}">`,
+    `<text class="bb-title" x="${M.left}" y="15">${title}</text>`,
   ];
-  const ys = niceStep(yTop, 5);
   for (let t = 0; t <= yTop + 1e-9; t += ys) {
     out.push(`<line class="bb-grid" x1="${M.left}" x2="${W - M.right}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/>`);
-    out.push(`<text class="bb-tick" x="${M.left - 6}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${num(t, ys < 1 ? 1 : 0)}</text>`);
+    out.push(`<text class="bb-tick" x="${M.left - 5}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${num(t, ys < 1 ? 1 : 0)}</text>`);
   }
-  for (let t = 0; t <= NMAX; t += 4) out.push(`<text class="bb-tick" x="${x(t).toFixed(1)}" y="${H - M.bottom + 20}" text-anchor="middle">${t}</text>`);
+  // The x labels start at 4: a "0" there would sit on the y axis's "0".
+  for (let t = 4; t <= NMAX; t += 4) out.push(`<text class="bb-tick" x="${x(t).toFixed(1)}" y="${H - M.bottom + 16}" text-anchor="middle">${t}</text>`);
   out.push(`<text class="bb-axis" x="${M.left + pw / 2}" y="${H - 6}" text-anchor="middle">clients N</text>`);
-  out.push(`<text class="bb-axis" transform="translate(15 ${M.top + ph / 2}) rotate(-90)" text-anchor="middle">${label}</text>`);
-  // knee
-  if (b.nstar <= NMAX) {
-    const xs = x(b.nstar).toFixed(1);
-    out.push(`<line class="bb-knee" x1="${xs}" x2="${xs}" y1="${M.top}" y2="${H - M.bottom}"/>`);
-    out.push(`<text class="bb-note" x="${(x(b.nstar) + 5).toFixed(1)}" y="${M.top + 12}">N* = ${num(b.nstar, 1)}</text>`);
-  }
-  // pessimistic throughput bound, shaded region between the two bounds
-  if (kind === "x") {
-    const up = ns.map((n) => `${x(n).toFixed(1)} ${y(opt(n)).toFixed(1)}`);
-    const lo = ns.map((n) => `${x(n).toFixed(1)} ${y(xLower(b, p.think, n) * 1000).toFixed(1)}`).reverse();
-    out.push(`<path class="bb-band" d="M${up.join("L")}L${lo.join("L")}Z"/>`);
-  }
-  // optimistic bound: sample finely so the corner at N* is drawn exactly
-  const fine: number[] = [];
-  for (let i = 0; i <= 240; i++) fine.push(1 + ((NMAX - 1) * i) / 240);
-  if (b.nstar > 1 && b.nstar < NMAX) fine.push(b.nstar);
-  fine.sort((a, c2) => a - c2);
-  out.push(`<path class="bb-bound" d="${fine.map((n, i) => `${i ? "L" : "M"}${x(n).toFixed(1)} ${y(opt(n)).toFixed(1)}`).join("")}"/>`);
-  out.push(`<path class="bb-mva" d="${ns.map((n, i) => `${i ? "L" : "M"}${x(n).toFixed(1)} ${y(model(i)).toFixed(1)}`).join("")}"/>`);
-  if (showMeasured) {
-    for (const m of meas) {
+  // The knee of each configuration, labelled at two heights so close knees stay readable.
+  all.forEach((s, k) => {
+    if (s.nstar > NMAX) return;
+    const xs = x(s.nstar).toFixed(1);
+    const label = kind === "x" ? M.top + ph - 8 - k * 15 : M.top + 12 + k * 15;
+    out.push(`<line class="bb-knee" style="--c:${s.color}" x1="${xs}" x2="${xs}" y1="${M.top}" y2="${H - M.bottom}"/>`);
+    out.push(`<text class="bb-note" style="--c:${s.color}" x="${(x(s.nstar) + 4).toFixed(1)}" y="${label}">N* = ${num(s.nstar, 1)}</text>`);
+  });
+  for (const s of all) {
+    // Sample the bound finely so its corner at N* is drawn exactly.
+    const fine: number[] = [];
+    for (let i = 0; i <= 230; i++) fine.push(1 + ((NMAX - 1) * i) / 230);
+    if (s.nstar > 1 && s.nstar < NMAX) fine.push(s.nstar);
+    fine.sort((a, b) => a - b);
+    const g: string[] = [`<g class="bb-series" style="--c:${s.color}">`];
+    g.push(`<path class="bb-bound" d="${fine.map((n, i) => `${i ? "L" : "M"}${x(n).toFixed(1)} ${y(s.bound(n)).toFixed(1)}`).join("")}"/>`);
+    g.push(`<path class="bb-mva" d="${s.model.map((v, i) => `${i ? "L" : "M"}${x(i + 1).toFixed(1)} ${y(v).toFixed(1)}`).join("")}"/>`);
+    for (const m of s.meas) {
       const cx = x(m.n).toFixed(1);
-      if (m.hi > m.lo) out.push(`<line class="bb-whisker" x1="${cx}" x2="${cx}" y1="${y(m.lo).toFixed(1)}" y2="${y(m.hi).toFixed(1)}"/>`);
-      out.push(`<circle class="bb-pt" cx="${cx}" cy="${y(m.v).toFixed(1)}" r="3.6"/>`);
+      if (m.hi > m.lo) g.push(`<line class="bb-whisker" x1="${cx}" x2="${cx}" y1="${y(m.lo).toFixed(1)}" y2="${y(m.hi).toFixed(1)}"/>`);
+      const tip = `${s.c.label}, N = ${m.n}: measured ${num(m.v, 1)} (${num(m.lo, 1)} to ${num(m.hi, 1)} over 3 runs), MVA ${num(s.model[m.n - 1], 1)}`;
+      g.push(`<circle class="bb-pt" cx="${cx}" cy="${y(m.v).toFixed(1)}" r="3.2"><title>${esc(tip)}</title></circle>`);
     }
+    g.push(`</g>`);
+    out.push(g.join(""));
   }
   out.push(`</svg>`);
   return out.join("");
 }
 
-export function table(c: MeasuredConfig, p: Params): string {
-  const net = network(c, p);
-  const b = bounds(net);
-  const rows = net.stations
-    .map((s) => {
-      const delay = !Number.isFinite(s.servers);
-      const cap = delay ? "no limit" : num((s.servers / s.demand) * 1000, 0);
-      const cls = s.key === b.bottleneck ? ` class="bb-hot"` : "";
-      return `<tr${cls}><th scope="row">${esc(s.label)}</th><td>${num(s.demand, 2)}</td><td>${delay ? "delay" : s.servers}</td><td>${cap}</td></tr>`;
+export function table(): string {
+  const nets = CONFIGS.map((c) => ({ c, net: network(c), b: bounds(network(c)) }));
+  const head =
+    `<tr><th scope="col" rowspan="2">stage</th>${nets.map(({ c }, k) => `<th scope="colgroup" colspan="2" style="--c:${COLORS[k]}"><i></i>${esc(c.label)}</th>`).join("")}</tr>` +
+    `<tr>${nets.map(() => `<th scope="col">D<sub>k</sub>, ms</th><th scope="col">ceiling, req/s</th>`).join("")}</tr>`;
+  const rows = nets[0].net.stations
+    .map((st, i) => {
+      const cells = nets
+        .map(({ net, b }) => {
+          const s = net.stations[i];
+          const delay = !Number.isFinite(s.servers);
+          const hot = s.key === b.bottleneck ? ` class="bb-hot"` : "";
+          const servers = delay ? "" : s.servers > 1 ? ` / ${s.servers}` : "";
+          return `<td${hot}>${num(s.demand, 2)}${servers}</td><td${hot}>${delay ? "none" : num((s.servers / s.demand) * 1000, 0)}</td>`;
+        })
+        .join("");
+      return `<tr><th scope="row">${esc(st.label)}</th>${cells}</tr>`;
     })
     .join("");
-  const curve = mva(net, NMAX);
-  const last = curve[NMAX - 1];
-  const head = `<tr><th scope="col">stage</th><th scope="col">demand D<sub>k</sub>, ms</th><th scope="col">servers</th><th scope="col">ceiling, req/s</th></tr>`;
-  const sum =
-    `<p class="bb-sum">D = ${num(b.total, 2)} ms, Z = ${num(p.think, 1)} ms. Bottleneck: <strong>${esc(net.stations.find((s) => s.key === b.bottleneck)?.label ?? "none")}</strong>, ` +
-    `X<sub>max</sub> = ${num(b.xmax * 1000, 0)} req/s, N* = (D + Z) / D<sub>max</sub> = ${num(b.nstar, 1)}. ` +
-    `MVA at N = ${NMAX}: ${num(last.x * 1000, 0)} req/s, R = ${num(last.r, 1)} ms.</p>`;
-  return `<table class="bb-table"><thead>${head}</thead><tbody>${rows}</tbody></table>${sum}`;
+  const foot = `<tr><th scope="row">think time Z</th>${nets.map(({ c }) => `<td>${num(c.think, 1)}</td><td></td>`).join("")}</tr>`;
+  const sums = nets
+    .map(({ c, net, b }) => {
+      const last = c.points[c.points.length - 1];
+      const st = net.stations.find((s) => s.key === b.bottleneck)!;
+      return `<li><strong>${esc(c.label)}</strong>: bottleneck ${esc(st.label)}, X<sub>max</sub> = ${num(b.xmax * 1000, 0)} req/s, N* = ${num(b.nstar, 1)}; measured ${num(last.x, 0)} req/s at N = ${last.n}.</li>`;
+    })
+    .join("");
+  return `<table class="bb-table"><thead>${head}</thead><tbody>${rows}${foot}</tbody></table><ul class="bb-sum">${sums}</ul>`;
 }
 
-const slider = (name: string, text: string, v: number, min: number, max: number, step: number, digits: number) =>
-  `<label class="bb-slider"><span>${text} <output name="${name}-out">${num(v, digits)}</output></span><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${v}" disabled></label>`;
-
-export function render(props: Props): string {
-  const c = configFor(props.preset);
-  const kind: ViewKind = props.view === "r" ? "r" : "x";
-  const p = paramsOf(c);
-  const presets = CONFIGS.map(
-    (s) => `<button type="button" name="preset-${esc(s.key)}" data-key="${esc(s.key)}" aria-pressed="${s.key === c.key}" disabled>${esc(s.label)}</button>`,
-  ).join("");
-  const views = (["x", "r"] as const)
-    .map((k) => `<button type="button" name="view-${k}" data-view="${k}" aria-pressed="${k === kind}" disabled>${k === "x" ? "throughput" : "response time"}</button>`)
-    .join("");
-  return `<figure class="bb" data-preset="${esc(c.key)}" data-view="${kind}">
-<div class="bb-bar"><div class="bb-choices" role="group" aria-label="Measured configuration">${presets}</div><div class="bb-choices" role="group" aria-label="Plot">${views}</div></div>
-<div class="bb-sliders">
-${slider("cpu", "CPU demand, ms", p.cpu, 0.5, 8, 0.01, 2)}
-${slider("io", "I/O demand, ms", p.io, 1, 20, 0.01, 2)}
-${slider("workers", "I/O workers", p.workers, 1, 8, 1, 0)}
-${slider("think", "think time Z, ms", p.think, 0, 40, 0.1, 1)}
-</div>
-<div class="bb-legend"><span class="bb-key bb-key-bound">asymptotic bound</span><span class="bb-key bb-key-mva">MVA prediction</span><span class="bb-key bb-key-pt">measured median (min–max of 3 runs)</span></div>
-<div data-part="chart">${chart(c, p, kind)}</div>
-<div data-part="table">${table(c, p)}</div>
-<figcaption>Bounds and mean-value analysis are computed in the browser from the demands in the table. The measured points come from the Go test server, run with the preset's demands, and are hidden once a slider moves away from them. In the throughput view, the shaded band lies between the optimistic and pessimistic bounds.</figcaption>
+export function render(): string {
+  const keys = CONFIGS.map((c, k) => `<span class="bb-key bb-key-config" style="--c:${COLORS[k]}">${esc(c.label)}</span>`).join("");
+  return `<figure class="bb">
+<div class="bb-legend">${keys}<span class="bb-key bb-key-bound">asymptotic bound</span><span class="bb-key bb-key-mva">MVA prediction</span><span class="bb-key bb-key-pt">measured median, range of 3 runs</span></div>
+<div class="bb-panels">${panel("x")}${panel("r")}</div>
+${table()}
+<figcaption>Bounds and MVA curves are computed from the measured demands in the table; the dots are the Go test server's measurements with those demands. The bottleneck stage of each configuration is shaded. Each stage's ceiling is m<sub>k</sub>/D<sub>k</sub>, its servers over its demand.</figcaption>
 </figure>`;
 }

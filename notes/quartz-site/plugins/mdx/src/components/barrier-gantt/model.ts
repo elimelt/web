@@ -12,8 +12,8 @@
 //          work of all its threads.
 //
 // Time is counted in integer ticks of 0.05 ms so that the simulation is exact;
-// a superstep is W = 20 ticks (1 ms of CPU). No DOM access here: render.ts,
-// client.ts and the tests all call run().
+// a superstep is W = 20 ticks (1 ms of CPU). No DOM access here: render.ts
+// and the tests call run().
 
 export const TICK_MS = 0.05;
 export const W = 20; // ticks of work per thread per superstep
@@ -60,13 +60,9 @@ export const POLICY_LABEL: Record<Policy, string> = {
 };
 
 export const presetKey = (x: unknown): string => (typeof x === "string" && x in PRESETS ? x : "hog");
-export const policyOf = (key: string, x: unknown): Policy => {
-  const ps = PRESETS[key].policies;
-  return typeof x === "string" && (ps as string[]).includes(x) ? (x as Policy) : ps[0];
-};
 
 /**
- * Quantum slider range in ms. In Linux 6.18, EEVDF's default slice is
+ * Slice range in ms, over which the tests check every schedule. In Linux 6.18, EEVDF's default slice is
  * 0.7 ms × (1 + log2 n) for n CPUs, n capped at 8: 2.1 ms on the four-CPU
  * machine the measurements ran on, 2.8 ms on eight or more.
  */
@@ -258,13 +254,6 @@ function findLast(segments: Segment[], cpu: number): Segment | undefined {
 /** Time a program needs alone on two CPUs, in ticks. */
 export const aloneTicks = (): number => STEPS * W;
 
-/** The x-axis span for a preset: the latest finish over every policy and quantum. */
-export function span(key: string): number {
-  let m = 0;
-  const n = Math.round((Q_MAX - Q_MIN) / Q_STEP);
-  for (const pol of PRESETS[key].policies) for (let i = 0; i <= n; i++) m = Math.max(m, run(key, pol, Q_MIN + i * Q_STEP).end);
-  return m;
-}
 
 /**
  * Measured counterparts on Linux 6.18 (EEVDF), CPUs 2 and 3, 2,000

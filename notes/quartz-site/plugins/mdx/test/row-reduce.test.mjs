@@ -1,4 +1,4 @@
-// Checks the row-reduction stepper against independent references: sympy's
+// Checks the pivot-choice figure's row reduction against independent references: sympy's
 // Matrix.rref() on the presets and on random integer augmented matrices, and
 // Python's decimal module (3 significant digits, half to even) running the same
 // sequence of row operations (the fixture, written by
@@ -130,54 +130,97 @@ test("parsing entries", () => {
   for (const bad of ["", "x", "1/0", "1e3", "1234", "0.0001", "--1"]) assert.equal(m.parseEntry(bad), null, bad);
 });
 
-test("render: disabled controls, every preset, bounded text", () => {
-  for (const key of m.PRESET_KEYS) {
-    const html = r.render({ preset: key });
-    assert.match(html, /data-preset="/);
-    assert.ok(!/undefined|NaN/.test(html), key);
-    assert.equal((html.match(/<input /g) || []).length, 12);
-    assert.ok((html.match(/ disabled/g) || []).length >= 12 + 4 + 3);
-  }
-  assert.match(r.render({ preset: "nope" }), /data-preset="free"/);
-  // Text the figure reserves height for stays within its lines at phone width.
-  const lengths = { note: 0, result: 0, op: 0 };
-  const visit = (v) => {
-    for (let k = 0; k < v.run.steps.length; k++) {
-      lengths.note = Math.max(lengths.note, v.run.steps[k].note.length);
-      lengths.result = Math.max(lengths.result, r.result(v.run, k, v.exact).length);
-      lengths.op = Math.max(lengths.op, m.opLabel(v.run.steps[k].op, v.arith).length);
+test("explicit picks reproduce both pivot rules", () => {
+  const cases = [...Object.values(m.PRESETS).map((p) => m.parseRows(p.rows)), ...fixture.rref.slice(0, 80).map((c) => c.input.map((row) => row.map(Q)))];
+  for (const A of cases) {
+    for (const arith of m.ARITHS) {
+      for (const rule of m.RULES) {
+        const byRule = m.reduce(A, rule, arith);
+        const picks = byRule.choices.map((ch) => ch.chosen);
+        const byPicks = m.reduce(A, "first", arith, picks);
+        assert.ok(byPicks.complete);
+        assert.deepEqual(byPicks.steps.map((s) => m.opLabel(s.op, arith)), byRule.steps.map((s) => m.opLabel(s.op, arith)));
+        // Under partial pivoting every chosen row is the largest candidate.
+        if (rule === "partial") for (const ch of byRule.choices) assert.equal(ch.chosen, ch.largest);
+      }
     }
+  }
+});
+
+test("in exact arithmetic every sequence of pivot choices reaches the same reduced form", () => {
+  // Randomized: pick a random candidate at every pivot, on the fixture's
+  // random matrices, and compare with sympy's rref.
+  let seed = 7;
+  const rand = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
   };
-  for (const key of m.PRESET_KEYS) for (const rule of m.RULES) for (const arith of m.ARITHS) visit(r.makeView(m.PRESETS[key].rows, rule, arith));
-  assert.ok(lengths.note <= 150, `note ${lengths.note}`);
-  assert.ok(lengths.result <= 170, `result ${lengths.result}`);
-  assert.ok(lengths.op <= 26, `op ${lengths.op}`);
+  for (const c of fixture.rref.slice(0, 100)) {
+    const A = c.input.map((row) => row.map(Q));
+    const picks = [];
+    let run = m.reduce(A, "first", "exact", picks);
+    while (!run.complete) {
+      const ch = run.choices[run.choices.length - 1];
+      picks.push(ch.cand[rand(ch.cand.length)]);
+      run = m.reduce(A, "first", "exact", picks);
+    }
+    assert.deepEqual(mat(run.steps[run.steps.length - 1].M), c.rref, c.name);
+  }
 });
 
-test("the result line names the final state", () => {
-  const v = r.makeView(m.PRESETS.free.rows, "first", "exact");
-  const last = v.run.steps.length - 1;
-  assert.equal(r.result(v.run, last, v.exact), "Infinitely many solutions: x = (4, 0, 1) + t(−2, 1, 0), with x₂ = t free.");
-  const s = r.makeView(m.PRESETS["small-pivot"].rows, "first", "sig3");
-  const t = r.result(s.run, s.run.steps.length - 1, s.exact);
-  assert.equal(t, "Unique solution in 3-digit arithmetic: x = (0, 2, 0). Exact arithmetic: x = (1.001, 0.9993, 0.9997).");
-  assert.equal(r.resultTone(s.run, s.run.steps.length - 1, s.exact), "bad");
-  const p = r.makeView(m.PRESETS["small-pivot"].rows, "partial", "sig3");
-  assert.equal(r.resultTone(p.run, p.run.steps.length - 1, p.exact), "good");
+test("a missing pick stops the forward phase at that pivot", () => {
+  const A = m.parseRows(m.PRESETS["small-pivot"].rows);
+  const run = m.reduce(A, "first", "sig3", [1]);
+  assert.equal(run.complete, false);
+  assert.equal(run.solution, null);
+  assert.equal(run.choices.length, 2);
+  assert.equal(run.choices[1].chosen, null);
+  assert.deepEqual(run.choices[1].cand, [1, 2]);
+  assert.ok(run.steps.every((s) => s.phase !== "backward"));
+  // A pick that is not a candidate (row 0 is above the current row) also waits.
+  assert.equal(m.reduce(A, "first", "sig3", [0, 0]).complete, false);
 });
 
-test("rejected entries get a message that fits the result line", () => {
-  for (const t of ["abc", "-1234567", "1.2345", "1/0", "1000/3"]) assert.equal(m.parseEntry(t), null, t);
-  const msg = r.invalidMessage(0, 3, 4);
-  assert.match(msg, /^Row 1, column b /);
-  assert.match(r.invalidMessage(2, 0, 4), /^Row 3, column x₁ /);
-  assert.ok(msg.length <= 170, `message ${msg.length}`);
+test("the small-pivot system: the solution and the growth factor for each choice in column 1", () => {
+  const A = m.parseRows(m.PRESETS["small-pivot"].rows);
+  const first = m.reduce(A, "first", "sig3");
+  const partial = m.reduce(A, "partial", "sig3");
+  assert.equal(m.growth(first), 500);
+  assert.equal(m.growth(partial), 1.5);
+  // Growth from the definition: largest |a| of any coefficient entry up to echelon form, over the largest in A.
+  for (const run of [first, partial]) {
+    const ech = run.steps.findIndex((s) => s.echelon);
+    const big = (M) => Math.max(...M.flatMap((row) => row.slice(0, 3).map((a) => Math.abs(Number(a.n) / Number(a.d)))));
+    assert.equal(m.growth(run), Math.max(...run.steps.slice(0, ech + 1).map((s) => big(s.M))) / big(A));
+  }
+  assert.equal(first.choices[0].largest, 1);
+  assert.deepEqual(first.choices[0].cand, [0, 1, 2]);
 });
 
-test("a second instance can use the short caption", () => {
-  const long = r.render({ preset: "free" });
-  const short = r.render({ preset: "small-pivot", caption: "short" });
-  const cap = (h) => /<figcaption>(.*)<\/figcaption>/.exec(h)[1];
-  assert.notEqual(cap(long), cap(short));
-  assert.match(cap(short), /0\.001/);
+test("render: one panel per pivot with a choice, then the two reduced forms, every control disabled", () => {
+  const html = r.render({});
+  assert.match(html, /data-preset="small-pivot" data-arith="sig3"/);
+  assert.ok(!/undefined|NaN/.test(html));
+  assert.equal((html.match(/<section class="rr-stage">/g) ?? []).length, 4);
+  // Three candidates in column 1, two in column 2; the first of each is pressed.
+  assert.equal((html.match(/class="rr-cand"/g) ?? []).length, 5);
+  assert.equal((html.match(/aria-pressed="true" aria-label="Pivot/g) ?? []).length, 2);
+  assert.equal((html.match(/<button[^>]* disabled>/g) ?? []).length, 5 + 2);
+  assert.ok(html.includes("R₂ ← R₂ − 1000R₁"));
+  assert.ok(html.includes("growth factor ρ = 500"));
+  assert.ok(!/\bid="/.test(html), "no page-global ids");
+  const v = r.makeView("small-pivot", "sig3", r.firstPicks("small-pivot", "sig3"));
+  assert.equal(r.result(v), "With every entry rounded to 3 significant digits: x = (0, 2, 0). Exact solution: x = (1.001, 0.9993, 0.9997).");
+  assert.equal(r.resultTone(v), "bad");
+  const p = r.makeView("small-pivot", "sig3", [1, 2]);
+  assert.match(r.result(p), /x = \(1, 1, 1\)/);
+  assert.equal(r.resultTone(p), "good");
+  // Waiting for a choice: the panel for column 2 has live buttons and no reduced forms follow.
+  const w = r.makeView("small-pivot", "sig3", [2]);
+  const live = r.stages(w, true);
+  assert.equal((live.match(/<section class="rr-stage">/g) ?? []).length, 2);
+  assert.ok(!/disabled/.test(live));
+  assert.match(r.result(w), /^Choose the pivot for x₂/);
+  for (const key of m.PRESET_KEYS) assert.ok(!/undefined|NaN/.test(r.render({ preset: key })), key);
+  assert.match(r.render({ preset: "free", arith: "exact" }), /In exact arithmetic|Infinitely/);
 });

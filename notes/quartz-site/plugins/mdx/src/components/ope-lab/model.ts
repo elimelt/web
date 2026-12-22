@@ -15,6 +15,8 @@ export const EPS_STEPS = [0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1];
 export const N_STEPS = [100, 200, 500, 1000, 2000, 5000];
 export const REPS = 200;
 export const DEFAULTS = { epsIndex: 3, nIndex: 3, seed: 1 };
+/** The exploration rates the figure draws side by side, all at N_STEPS[DEFAULTS.nIndex] rows. */
+export const SHOWN_EPS = [0, 3, 7];
 
 export const NAMES = ["naive", "ips", "snips", "dm", "dr"] as const;
 export type Name = (typeof NAMES)[number];
@@ -232,6 +234,12 @@ export interface Sim {
   Vlog: number;
   values: Record<Name, Float64Array>;
   stats: Record<Name, Stat>;
+  /**
+   * Per log, the rows whose logged action is the candidate's choice in a
+   * context where the two classifiers disagree. Under epsilon-greedy logging
+   * those rows were explored, and each carries weight K / eps.
+   */
+  support: Int32Array;
   neffMean: number;
   maxw: number;
 }
@@ -251,55 +259,30 @@ export function stat(x: Float64Array, V: number): Stat {
 /** Seed for a setting, so every (eps, n, seed) shows the same simulated logs. */
 export const seedFor = (epsIndex: number, nIndex: number, seed: number) => (seed * 7919 + epsIndex * 131 + nIndex * 17 + 1) >>> 0;
 
-/**
- * Draws and evaluates logs a few at a time, so the browser can spread a
- * large setting over several frames; the same seed gives the same logs
- * whatever the chunk sizes.
- */
-export class Run {
-  readonly values: Record<Name, Float64Array>;
-  done = 0;
-  private neff = 0;
-  private maxw = 0;
-  constructor(
-    readonly P: Problem,
-    readonly eps: number,
-    readonly n: number,
-    readonly reps: number,
-    private rand: () => number,
-  ) {
-    this.values = Object.fromEntries(NAMES.map((k) => [k, new Float64Array(reps)])) as Record<Name, Float64Array>;
+/** Rows of a log where the logged action is the candidate's and the candidate disagrees with production. */
+export function supportRows(P: Problem, log: Log): number {
+  let c = 0;
+  for (let t = 0; t < log.ctx.length; t++) {
+    const i = log.ctx[t];
+    if (log.act[t] === P.cand[i] && P.cand[i] !== P.prod[i]) c++;
   }
-  step(count: number): boolean {
-    const end = Math.min(this.reps, this.done + count);
-    for (; this.done < end; this.done++) {
-      const e = estimate(this.P, this.eps, drawLog(this.P, this.eps, this.n, this.rand));
-      for (const k of NAMES) this.values[k][this.done] = e[k];
-      this.neff += e.neff;
-      if (e.maxw > this.maxw) this.maxw = e.maxw;
-    }
-    return this.done >= this.reps;
-  }
-  result(): Sim {
-    const k = Math.max(1, this.done);
-    const values = Object.fromEntries(NAMES.map((name) => [name, this.values[name].subarray(0, this.done)])) as Record<Name, Float64Array>;
-    const stats = Object.fromEntries(NAMES.map((name) => [name, stat(values[name], this.P.V)])) as Record<Name, Stat>;
-    return {
-      eps: this.eps,
-      n: this.n,
-      reps: this.done,
-      V: this.P.V,
-      Vlog: loggingValue(this.P, this.eps),
-      values,
-      stats,
-      neffMean: this.neff / k,
-      maxw: this.maxw,
-    };
-  }
+  return c;
 }
 
+/** Draws reps logs of n rows and evaluates every estimator on each. */
 export function simulate(P: Problem, eps: number, n: number, reps: number, rand: () => number): Sim {
-  const run = new Run(P, eps, n, reps, rand);
-  run.step(reps);
-  return run.result();
+  const values = Object.fromEntries(NAMES.map((k) => [k, new Float64Array(reps)])) as Record<Name, Float64Array>;
+  const support = new Int32Array(reps);
+  let neff = 0;
+  let maxw = 0;
+  for (let r = 0; r < reps; r++) {
+    const log = drawLog(P, eps, n, rand);
+    const e = estimate(P, eps, log);
+    for (const k of NAMES) values[k][r] = e[k];
+    support[r] = supportRows(P, log);
+    neff += e.neff;
+    if (e.maxw > maxw) maxw = e.maxw;
+  }
+  const stats = Object.fromEntries(NAMES.map((name) => [name, stat(values[name], P.V)])) as Record<Name, Stat>;
+  return { eps, n, reps, V: P.V, Vlog: loggingValue(P, eps), values, stats, support, neffMean: neff / Math.max(1, reps), maxw };
 }

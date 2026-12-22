@@ -1,6 +1,9 @@
 // Markup for the lease failover figure: a timeline of the view service, both
 // servers and two clients around a crash or partition of the primary, and a
-// readout of what the simulation produced.
+// readout of what the simulation produced. The controls sit on the timeline:
+// the dashed failure line is a slider that moves the failure, S2's lane label
+// switches replication between synchronous and asynchronous, and, in the
+// partition copy, S1's lane label switches its read lease on and off.
 
 import { esc } from "../../shared/format";
 import {
@@ -15,7 +18,6 @@ import {
   staleReads,
   type Op,
   type Outcome,
-  type Preset,
   type Setting,
 } from "./model";
 
@@ -27,11 +29,11 @@ export const W = 600;
 export const W_NARROW = 400;
 /** Redraw with the narrow coordinate system below this figure width, in px. */
 export const NARROW_PX = 520;
-const TOP = 20;
-const LANE = 28;
+const TOP = 30;
+const LANE = 30;
 const RIGHT = 18;
 const LANES = ["view svc", "S1", "S2", "client A", "client B"];
-const H = TOP + LANE * LANES.length + 30;
+const H = TOP + LANE * LANES.length + 36;
 
 const f1 = (v: number): string => v.toFixed(1);
 const name = (c: string): string => (c === "a" ? "A" : "B");
@@ -54,7 +56,7 @@ function opTitle(op: Op, lost: Set<Op>, stale: Set<Op>): string {
   return `client ${name(op.client)} ${what}, ${op.invoke} to ${op.end} ms, ${how}${extra}`;
 }
 
-const labelWidth = (width: number): number => (width < 500 ? 60 : 70);
+export const labelWidth = (width: number): number => (width < 500 ? 66 : 76);
 
 /**
  * The operation nearest a point given in the chart's own coordinates, for a
@@ -87,8 +89,40 @@ export function describe(o: Outcome, op: Op): string {
   return opTitle(op, new Set(lostWrites(o)), new Set(staleReads(o)));
 }
 
-export function chart(o: Outcome, width: number = W): string {
+export interface ChartOptions {
+  /** Which lane-label switches to draw: "sync" on S2's lane, "lease" on S1's. */
+  rows?: ("sync" | "lease")[];
+  /** The controls are live (the script runs): focusable, otherwise aria-disabled. */
+  live?: boolean;
+}
+
+/** The failure time under a point at chart x, snapped to 10 ms and kept within the slider's range. */
+export function atFromX(width: number, px: number): number {
+  const label = labelWidth(width);
+  const t = ((px - label) / (width - label - RIGHT)) * PARAMS.horizon;
+  return Math.min(AT_MAX, Math.max(AT_MIN, Math.round(t / 10) * 10));
+}
+
+/** A two-line switch in the label column: the lane's name and the setting it controls. */
+function laneSwitch(name: string, kind: "sync" | "lease", on: boolean, cy: number, label: number, live: boolean): string {
+  const state = kind === "sync" ? (on ? "sync" : "async") : on ? "lease" : "no lease";
+  const aria =
+    kind === "sync"
+      ? `S1 replies after the backup applies each write: ${on ? "on (synchronous)" : "off (asynchronous)"}`
+      : `S1 serves only while it holds a ${PARAMS.lease} ms lease: ${on ? "on" : "off"}`;
+  const attrs = live ? `tabindex="0"` : `aria-disabled="true"`;
+  return (
+    `<g class="lf-switch${on ? " lf-on" : ""}" data-switch="${kind}" role="switch" aria-checked="${on}" aria-label="${esc(aria)}" ${attrs}>` +
+    `<rect x="3" y="${f1(cy - 13)}" width="${label - 9}" height="26" rx="5"/>` +
+    `<text class="lf-label" x="${f1(3 + (label - 9) / 2)}" y="${f1(cy - 2)}" text-anchor="middle">${esc(name)}</text>` +
+    `<text class="lf-state" x="${f1(3 + (label - 9) / 2)}" y="${f1(cy + 9)}" text-anchor="middle">${esc(state)}</text></g>`
+  );
+}
+
+export function chart(o: Outcome, width: number = W, opts: ChartOptions = {}): string {
   const s = o.setting;
+  const rows = opts.rows ?? [];
+  const live = opts.live ?? false;
   const LABEL = labelWidth(width);
   const x = (t: number): number => LABEL + (Math.min(t, PARAMS.horizon) / PARAMS.horizon) * (width - LABEL - RIGHT);
   const y = (lane: number): number => TOP + LANE * lane + LANE / 2;
@@ -104,7 +138,9 @@ export function chart(o: Outcome, width: number = W): string {
   }
   out.push(`<text class="lf-axis" x="${f1(x(PARAMS.horizon / 2))}" y="${axisY + 26}" text-anchor="middle">time, ms</text>`);
   LANES.forEach((label, i) => {
-    out.push(`<text class="lf-label" x="${LABEL - 6}" y="${f1(y(i) + 4)}" text-anchor="end">${esc(label)}</text>`);
+    if (i === 1 && rows.includes("lease")) out.push(laneSwitch(label, "lease", s.lease, y(i), LABEL, live));
+    else if (i === 2 && rows.includes("sync")) out.push(laneSwitch(label, "sync", s.sync, y(i), LABEL, live));
+    else out.push(`<text class="lf-label" x="${LABEL - 6}" y="${f1(y(i) + 4)}" text-anchor="end">${esc(label)}</text>`);
   });
   const bar = (cls: string, lane: number, t0: number, t1: number, h: number, text = "", title = "") => {
     if (t1 <= t0) return;
@@ -118,7 +154,7 @@ export function chart(o: Outcome, width: number = W): string {
   };
   // The failure, drawn first so that the labels on the bars stay on top of it.
   const fx = f1(x(s.at));
-  out.push(`<line class="lf-fault" x1="${fx}" x2="${fx}" y1="${TOP - 4}" y2="${axisY}"/>`);
+  out.push(`<line class="lf-fault" x1="${fx}" x2="${fx}" y1="${TOP - 8}" y2="${axisY}"/>`);
   // View service.
   const vc = o.viewChange ?? PARAMS.horizon;
   bar("lf-view", 0, 0, vc, 16, "view 1: S1 primary");
@@ -146,7 +182,18 @@ export function chart(o: Outcome, width: number = W): string {
   for (const op of o.ops) {
     bar(opClass(op, lost, stale), op.client === "a" ? 3 : 4, op.invoke, op.end, 12, "", opTitle(op, lost, stale));
   }
-  out.push(`<text class="lf-fault-label" x="${fx}" y="${TOP - 8}" text-anchor="middle">${s.failure === "crash" ? "S1 crashes" : "partition"}</text>`);
+  // The failure line's handle: a grip above the lanes and a wide invisible
+  // hit line, drawn last so that it is on top of the bars.
+  const what = s.failure === "crash" ? "S1 crashes" : "partition";
+  const atLabel = `${what} at ${s.at} ms`;
+  const nearEnd = x(s.at) > width - RIGHT - 60;
+  const handleAttrs = live ? `tabindex="0"` : `aria-disabled="true"`;
+  out.push(
+    `<g class="lf-handle" role="slider" aria-label="${esc(s.failure === "crash" ? "Time S1 crashes" : "Time of the partition")}" aria-valuemin="${AT_MIN}" aria-valuemax="${AT_MAX}" aria-valuenow="${s.at}" aria-valuetext="${s.at} ms" ${handleAttrs}>` +
+      `<line class="lf-hit" x1="${fx}" x2="${fx}" y1="${TOP - 26}" y2="${axisY}"/>` +
+      `<path class="lf-grip" d="M${f1(x(s.at) - 6)},${TOP - 16}h12v6l-6,6l-6,-6z"/>` +
+      `<text class="lf-fault-label" x="${f1(x(s.at) + (nearEnd ? -9 : 9))}" y="${TOP - 13}" text-anchor="${nearEnd ? "end" : "start"}">${esc(atLabel)}</text></g>`,
+  );
   out.push(`</svg>`);
   return out.join("");
 }
@@ -201,33 +248,6 @@ export function readout(o: Outcome): string {
   return `<p>${p.join(" ")}</p>`;
 }
 
-const pressed = (on: boolean): string => `aria-pressed="${on}"`;
-
-export function controls(pr: Preset, s: Setting): string {
-  const rows: string[] = [];
-  for (const row of pr.rows) {
-    if (row === "sync") {
-      rows.push(
-        `<div class="lf-row"><span class="lf-row-label">Primary replies</span><span class="lf-buttons">` +
-          `<button type="button" name="sync" value="1" ${pressed(s.sync)} disabled>after the backup applies</button>` +
-          `<button type="button" name="sync" value="0" ${pressed(!s.sync)} disabled>at once (async)</button></span></div>`,
-      );
-    } else {
-      rows.push(
-        `<div class="lf-row"><span class="lf-row-label">Reads at the primary</span><span class="lf-buttons">` +
-          `<button type="button" name="lease" value="0" ${pressed(!s.lease)} disabled>no lease</button>` +
-          `<button type="button" name="lease" value="1" ${pressed(s.lease)} disabled>${PARAMS.lease} ms lease</button></span></div>`,
-      );
-    }
-  }
-  const label = s.failure === "crash" ? "S1 crashes at" : "S1 and client A are cut off at";
-  rows.push(
-    `<label class="lf-slider"><span>${label} <output name="at-out">${s.at} ms</output></span>` +
-      `<input type="range" name="at" min="${AT_MIN}" max="${AT_MAX}" step="10" value="${s.at}" aria-label="${label}" aria-valuetext="${s.at} ms" disabled></label>`,
-  );
-  return rows.join("");
-}
-
 const COMMON =
   `Messages take ${PARAMS.delay} ms; servers ping the view service every ${PARAMS.ping} ms and are declared dead after ${PARAMS.deadPings * PARAMS.ping} ms without a ping; ` +
   `clients time out after ${PARAMS.timeout} ms, ask the view service for the primary and go on with their next operation. ` +
@@ -239,7 +259,7 @@ export function caption(failure: Setting["failure"]): string {
     failure === "crash"
       ? "Simulation, not a trace. S1 crashes at the dashed line and does not recover."
       : "Simulation, not a trace. At the dashed line a partition separates S1 and client A from the view service, S2 and client B; S1 keeps running. The primary answers reads itself, without forwarding them to the backup.";
-  return `${what} ${COMMON} Tap or hover over an operation for its details.`;
+  return `${what} ${COMMON} Drag the dashed line, or focus it and use the arrow keys, to move the failure; press a lane's label to switch its setting. Tap or hover over an operation for its details.`;
 }
 
 export function render(props: Props): string {
@@ -249,8 +269,7 @@ export function render(props: Props): string {
   const o = simulate(s);
   return (
     `<figure class="lf" data-preset="${key}">` +
-    `<form class="lf-controls">${controls(pr, s)}</form>` +
-    `<div class="lf-plot" data-part="plot">${chart(o)}</div>` +
+    `<div class="lf-plot" data-part="plot">${chart(o, W, { rows: pr.rows })}</div>` +
     `<ul class="lf-legend" data-part="legend">${legend(s)}</ul>` +
     `<p class="lf-detail" data-part="detail" aria-live="polite"></p>` +
     `<div class="lf-readout" data-part="readout" aria-live="polite">${readout(o)}</div>` +

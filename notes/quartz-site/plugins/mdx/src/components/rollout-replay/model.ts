@@ -202,3 +202,66 @@ export function check(steps: Step[], replicas = 3, maxSurge = 1, maxUnavailable 
   }
   return bad;
 }
+
+/** A value held over [t0, t1), times in ms from the start of the phase. */
+export interface Seg<T> {
+  v: T;
+  t0: number;
+  t1: number;
+}
+
+export interface Timeline {
+  /** time of the phase's last write, ms */
+  end: number;
+  rs: { name: string; rev: string | null; segs: Seg<number>[] }[];
+  pods: { name: string; hash: string; segs: Seg<PodStage>[] }[];
+  /** pods Ready and not terminating */
+  ready: Seg<number>[];
+}
+
+/**
+ * Each object's state over one phase, from the replayed writes: every ReplicaSet's spec.replicas, every
+ * Pod's stage, and the number of Ready pods that are not terminating. Objects that existed before the phase
+ * start at time 0 with the state the previous phase left them in.
+ */
+export function timeline(steps: Step[], phase: Phase): Timeline {
+  const snaps = replay(steps);
+  const [from, to] = phaseRange(steps, phase);
+  const end = steps[to - 1].t_ms;
+  const rs = new Map<string, Timeline["rs"][number]>();
+  const pods = new Map<string, Timeline["pods"][number]>();
+  const ready: Seg<number>[] = [];
+  const put = <T>(segs: Seg<T>[], v: T, t: number): void => {
+    const last = segs[segs.length - 1];
+    if (last && last.t1 === Infinity) {
+      if (last.v === v) return;
+      last.t1 = Math.max(last.t0, t);
+    }
+    segs.push({ v, t0: last ? Math.max(last.t1, t) : t, t1: Infinity });
+  };
+  const close = <T>(segs: Seg<T>[], t: number): void => {
+    const last = segs[segs.length - 1];
+    if (last && last.t1 === Infinity) last.t1 = Math.max(last.t0, t);
+  };
+  for (let k = Math.max(0, from - 1); k < to; k++) {
+    const sn = snaps[k];
+    const t = k < from ? 0 : steps[k].t_ms;
+    for (const r of sn.rs) {
+      if (!rs.has(r.name)) rs.set(r.name, { name: r.name, rev: r.rev, segs: [] });
+      const e = rs.get(r.name)!;
+      e.rev = r.rev;
+      put(e.segs, r.spec, t);
+    }
+    const live = new Set(sn.pods.map((p) => p.name));
+    for (const p of sn.pods) {
+      if (!pods.has(p.name)) pods.set(p.name, { name: p.name, hash: p.hash, segs: [] });
+      put(pods.get(p.name)!.segs, p.stage, t);
+    }
+    for (const [name, e] of pods) if (!live.has(name)) close(e.segs, t);
+    put(ready, sn.pods.filter((p) => p.ready && !p.deleting).length, t);
+  }
+  for (const e of rs.values()) close(e.segs, end);
+  for (const e of pods.values()) close(e.segs, end);
+  close(ready, end);
+  return { end, rs: [...rs.values()].sort((a, b) => Number(a.rev) - Number(b.rev)), pods: [...pods.values()], ready };
+}

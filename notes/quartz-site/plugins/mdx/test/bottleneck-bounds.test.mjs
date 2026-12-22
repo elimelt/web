@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "./load.mjs";
+import { overflow, overlaps, texts, viewBox } from "./svg-text.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lab = path.join(here, "../../../../content/systems/scheduling/0-foundations/littles-law-lab");
@@ -86,17 +87,57 @@ test("bottleneck is the largest demand per server, delays excluded", () => {
   close(m.bounds(net(10, 50, 2, 6, 4)).xmax, 0.5, 1e-12, "1/D_cpu");
 });
 
-test("measured data and rendered figure", () => {
+test("measured data, and a static figure with both configurations in each panel", () => {
   assert.equal(data.CONFIGS.length, 2);
   for (const c of data.CONFIGS) {
     assert.ok(c.points.length >= 8);
     for (const p of c.points) assert.ok(p.xlo <= p.x && p.x <= p.xhi && p.rlo <= p.r && p.r <= p.rhi);
-    const html = r.render({ preset: c.key });
-    assert.match(html, /<figure class="bb"/);
-    assert.equal((html.match(/class="bb-pt"/g) ?? []).length, c.points.length, "measured points drawn at preset demands");
-    assert.ok(!/NaN|undefined|Infinity/.test(html), "no bad numbers in markup");
-    const moved = r.chart(c, { ...r.paramsOf(c), cpu: c.cpu + 1 }, "x");
-    assert.ok(!/class="bb-pt"/.test(moved), "measured points hidden off-preset");
-    assert.ok(!/NaN|undefined/.test(r.chart(c, r.paramsOf(c), "r")));
+  }
+  const html = r.render();
+  assert.match(html, /^<figure class="bb"/);
+  assert.ok(!/NaN|undefined|Infinity/.test(html), "no bad numbers in markup");
+  assert.ok(!/<button|<input|<select|disabled/.test(html), "no controls in a static figure");
+  assert.equal((html.match(/<svg /g) ?? []).length, 2, "a throughput panel and a response-time panel");
+  const points = data.CONFIGS.reduce((n, c) => n + c.points.length, 0);
+  assert.equal((html.match(/class="bb-pt"/g) ?? []).length, 2 * points, "every measured point in both panels");
+  assert.equal((html.match(/class="bb-mva"/g) ?? []).length, 4, "an MVA curve per configuration per panel");
+  assert.equal((html.match(/class="bb-knee"/g) ?? []).length, 4, "a knee per configuration per panel");
+});
+
+test("the table marks each configuration's bottleneck: I/O with 2 workers, CPU with 4", () => {
+  const t = r.table();
+  const hot = [...t.matchAll(/<tr><th scope="row">([^<]+)<\/th>(.*?)<\/tr>/g)].map(([, name, cells]) => [name, [...cells.matchAll(/<td( class="bb-hot")?>/g)].map((m) => Boolean(m[1]))]);
+  assert.deepEqual(Object.fromEntries(hot)["I/O stage"], [true, true, false, false]);
+  assert.deepEqual(Object.fromEntries(hot)["CPU stage"], [false, false, true, true]);
+  for (const c of data.CONFIGS) {
+    const b = m.bounds(r.network(c));
+    assert.ok(t.includes(`N* = ${b.nstar.toFixed(1)}`));
+    assert.ok(t.includes(`X<sub>max</sub> = ${Math.round(b.xmax * 1000)} req/s`));
+  }
+});
+
+test("the plotted MVA curve is the model's, and its measured knee claims hold", () => {
+  for (const kind of ["x", "r"]) {
+    const s = r.series(kind);
+    s.forEach((one, k) => {
+      const c = data.CONFIGS[k];
+      const curve = m.mva(r.network(c), r.NMAX);
+      one.model.forEach((v, i) => close(v, kind === "x" ? curve[i].x * 1000 : curve[i].r, 1e-12, `${c.key} ${kind} N=${i + 1}`));
+    });
+  }
+  // MVA stays within 2.5% of measured throughput for 2 workers (the note's claim).
+  const [two] = r.series("x");
+  for (const p of two.meas) assert.ok(Math.abs(two.model[p.n - 1] - p.v) <= 0.025 * p.v, `N=${p.n}`);
+});
+
+// Panels are drawn near their own width on a page and on a phone, where they
+// stack, so one set of font sizes must fit.
+test("panel labels fit inside the viewBox and do not collide", () => {
+  for (const kind of ["x", "r"]) {
+    const svg = r.panel(kind);
+    const boxes = texts(svg, { "bb-tick": 11, "bb-axis": 11, "bb-note": 11, "bb-title": 12 });
+    assert.ok(boxes.length > 10);
+    assert.deepEqual(overflow(boxes, viewBox(svg)), [], kind);
+    assert.deepEqual(overlaps(boxes, 2), [], kind);
   }
 });

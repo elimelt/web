@@ -83,6 +83,56 @@ export function kahn(dag: Dag, discipline: Discipline = "fifo"): KahnRun {
   return { dag, discipline, states, stuck: dag.names.map((_, v) => v).filter((v) => !done.has(v)) };
 }
 
+/**
+ * The state after outputting `order`, a sequence of vertices chosen by the
+ * reader: each must be in the ready set when it is chosen. The ready set is
+ * listed by name, since no discipline picks from it. Throws on a vertex that
+ * is not ready.
+ */
+export function replay(dag: Dag, order: number[]): KahnState {
+  const n = dag.names.length;
+  const succ = successors(n, dag.edges);
+  const indeg = new Array(n).fill(0);
+  for (const [, b] of dag.edges) indeg[b]++;
+  const out = new Set<number>();
+  let released: number[] = [];
+  for (const v of order) {
+    if (out.has(v) || indeg[v] !== 0) throw new Error(`${dag.names[v]} is not ready`);
+    out.add(v);
+    released = [];
+    for (const w of succ[v]) if (--indeg[w] === 0) released.push(w);
+  }
+  const ready = view(
+    dag.names.map((_, v) => v).filter((v) => !out.has(v) && indeg[v] === 0),
+    "name",
+    dag.names,
+  );
+  return { indeg, ready, order: [...order], popped: order.length ? order[order.length - 1] : -1, released };
+}
+
+/**
+ * The number of topological orders of the vertices not in `done`, counted by
+ * dynamic programming over the sets of vertices already output (n <= 20).
+ */
+export function countOrders(dag: Dag, done: number[] = []): number {
+  const n = dag.names.length;
+  if (n > 20) throw new Error("too many vertices to count orders");
+  const pred = new Array(n).fill(0);
+  for (const [a, b] of dag.edges) pred[b] |= 1 << a;
+  const full = (1 << n) - 1;
+  const memo = new Map<number, number>();
+  const count = (mask: number): number => {
+    if (mask === full) return 1;
+    const hit = memo.get(mask);
+    if (hit !== undefined) return hit;
+    let c = 0;
+    for (let v = 0; v < n; v++) if (!(mask & (1 << v)) && (pred[v] & mask) === pred[v]) c += count(mask | (1 << v));
+    memo.set(mask, c);
+    return c;
+  };
+  return count(done.reduce((m, v) => m | (1 << v), 0));
+}
+
 /** Longest path into each vertex, counted in edges (the vertex's level in a layered drawing). */
 export function levels(dag: Dag): number[] {
   const order = kahn(dag).states.at(-1)!.order;

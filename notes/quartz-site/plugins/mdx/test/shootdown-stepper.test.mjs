@@ -47,20 +47,45 @@ test("Q's entries survive the switch back to P (PCID tagging)", () => {
   for (let i = 1; i < 4; i++) assert.deepEqual(last.cpus[i].tlb, [{ mm: "Q", page: "B" }]);
 });
 
-test("render matches the first frame and two figures do not share ids", () => {
+test("render shows the whole run: one row per CPU with every phase, the summary and every step", () => {
   const html = r.render({ preset: "mixed" });
   assert.match(html, /<figure class="tlbsd"/);
-  for (const name of ["cpu0", "cpu1", "cpu2", "cpu3", "mem", "counts", "event"]) assert.match(html, new RegExp(`data-part="${name}"`));
+  for (const name of ["rows", "summary", "steps"]) assert.match(html, new RegExp(`data-part="${name}"`));
   assert.doesNotMatch(html, /\sid="/);
+  // No stepper: three menus and nothing else to press, all disabled at build time.
+  assert.doesNotMatch(html, /<button\b/);
   assert.equal((html.match(/<select /g) ?? []).length, 3);
-  assert.equal((html.match(/ disabled/g) ?? []).length, 5);
+  assert.equal((html.match(/<select [^>]*disabled>/g) ?? []).length, 3);
   assert.equal(r.render({ preset: "nonsense" }), html);
+  // Four rows of four phase cells each.
+  assert.equal((html.match(/<tr data-cpu="/g) ?? []).length, 4);
+  assert.equal((html.match(/<td data-label="/g) ?? []).length, 16);
+  for (const c of fixture.cases) {
+    const frames = m.build(c.remotes);
+    // One numbered step per frame of the run.
+    assert.equal((r.steps(frames).match(/<li>/g) ?? []).length, frames.length);
+    const cells = r.cells(frames);
+    assert.equal(cells.length, 4);
+    // The phase columns show the frames the reference checked: the IPI goes to
+    // exactly the CPUs that run P, and every other remote CPU flushes later.
+    c.remotes.forEach((x, k) => {
+      const row = cells[k + 1];
+      assert.equal(/IPI: runs invlpg X/.test(row), x === "P", `${c.remotes} CPU ${k + 1} IPI`);
+      assert.equal(/flushes P's whole PCID/.test(row), x !== "P", `${c.remotes} CPU ${k + 1} deferred flush`);
+      // When munmap returns, a skipped CPU still holds the stale entry; a CPU that took the IPI does not.
+      const atReturn = row.split("<td")[3];
+      assert.equal(/tlbsd-stale/.test(atReturn), x !== "P", `${c.remotes} CPU ${k + 1} stale at return`);
+    });
+    const ipis = c.remotes.filter((x) => x === "P").length;
+    assert.match(r.summary(frames), new RegExp(`IPIs: <b>${ipis}</b>`));
+    assert.match(r.summary(frames), new RegExp(`deferred to the next switch to P: <b>${3 - ipis}</b>`));
+    // The frames the columns read are the ones the reference names.
+    assert.equal(frames[r.RETURNED].frame, "free");
+    assert.equal(frames[r.ACKED].ipis, ipis);
+  }
 });
 
-test("explanations stay within the reserved height", () => {
-  // The event line reserves 4 lines on the page, 5 up to 600px and 6 below
-  // 440px; at roughly 74, 53 and 44 characters per line the longest text
-  // must fit.
+test("explanations fit the numbered list", () => {
   let longest = 0;
   for (const c of fixture.cases) for (const f of m.build(c.remotes)) longest = Math.max(longest, f.text.length);
   assert.ok(longest <= 250, `longest explanation is ${longest} characters`);

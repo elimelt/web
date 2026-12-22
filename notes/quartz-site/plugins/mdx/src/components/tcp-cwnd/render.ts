@@ -1,6 +1,9 @@
-// Markup for the congestion window figure: controls, the cwnd trace over time
-// with the BDP and drop thresholds, a strip of phases per algorithm, and a
-// readout of throughput and loss events computed by the model.
+// Markup for the congestion window figure, a static figure computed at build
+// time by the simulation in model.ts: the main setting (the cwnd trace over
+// time with the BDP and drop thresholds, a strip of phases per algorithm, and
+// a readout of throughput and loss events), then small panels of the same
+// sender in the other regimes the text discusses: a short RTT, random loss
+// with the Mathis prediction, and a retransmission timeout.
 
 import { instancePrefix } from "../../shared/dom";
 import { esc } from "../../shared/format";
@@ -23,9 +26,6 @@ export interface State {
   bufferBdp: number;
 }
 
-export const RTT_STEPS = [5, 10, 20, 40, 80, 160];
-export const LOSS_STEPS = [0, 1e-5, 1e-4, 1e-3, 1e-2];
-export const SSTHRESH_STEPS = [16, 32, 64, 128, 256, 512, Infinity];
 export const RATE_MBPS = 100;
 
 const PRESETS: Record<string, Omit<State, "seconds"> & { seconds: number }> = {
@@ -85,9 +85,51 @@ function niceStep(max: number): number {
 
 // ---- chart -------------------------------------------------------------------
 
+/**
+ * The SVG path of a step series (value v held over [t, t + dt)), simplified
+ * with the Ramer-Douglas-Peucker algorithm: a vertex is dropped when the
+ * polyline without it stays within `eps` units of it. Thousands of rounds then
+ * cost a few kilobytes without a visible change at the drawn size.
+ */
+export function stepPath(pts: { t: number; dt: number; v: number }[], x: (t: number) => number, y: (v: number) => number, eps = 0.35): string {
+  const v: [number, number][] = pts.flatMap((p) => [
+    [x(p.t), y(p.v)],
+    [x(p.t + p.dt), y(p.v)],
+  ] as [number, number][]);
+  if (v.length < 3) return v.map(([a, b], i) => `${i ? "L" : "M"}${f1(a)},${f1(b)}`).join("");
+  const keep = new Uint8Array(v.length);
+  keep[0] = keep[v.length - 1] = 1;
+  const stack: [number, number][] = [[0, v.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    const [ax, ay] = v[i];
+    const [bx, by] = v[j];
+    const len = Math.hypot(bx - ax, by - ay);
+    let worst = -1;
+    let at = -1;
+    for (let k = i + 1; k < j; k++) {
+      const [px, py] = v[k];
+      const dist = len === 0 ? Math.hypot(px - ax, py - ay) : Math.abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / len;
+      if (dist > worst) {
+        worst = dist;
+        at = k;
+      }
+    }
+    if (worst > eps) {
+      keep[at] = 1;
+      stack.push([i, at], [at, j]);
+    }
+  }
+  const out: string[] = [];
+  v.forEach(([a, b], k) => {
+    if (keep[k]) out.push(`${out.length ? "L" : "M"}${f1(a)},${f1(b)}`);
+  });
+  return out.join("");
+}
+
 export const W = 600;
+/** The main chart is drawn twice, and CSS shows this narrower one at phone width so its labels stay legible. */
 export const W_NARROW = 400;
-export const NARROW_PX = 520;
 
 export function chart(s: State, width: number = W, idp = "tc"): string {
   const rs = runs(s);
@@ -122,10 +164,12 @@ export function chart(s: State, width: number = W, idp = "tc"): string {
   out.push(`<text class="tc-axis" x="${width - R}" y="${B + 25}" text-anchor="end">seconds</text>`);
   out.push(`<text class="tc-axis" x="${L}" y="${T - 4}" text-anchor="start">cwnd (packets)</text>`);
   // thresholds
+  // labels go on top of the traces, so their halo keeps them legible
+  const labels: string[] = [];
   const thr = (v: number, label: string, cls: string): void => {
     if (v > yMax) return;
     out.push(`<line class="tc-thr ${cls}" x1="${L}" x2="${width - R}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`);
-    out.push(`<text class="tc-thr-label" x="${width - R - 2}" y="${f1(y(v) - 3)}" text-anchor="end">${label}</text>`);
+    labels.push(`<text class="tc-thr-label" x="${width - R - 2}" y="${f1(y(v) - 3)}" text-anchor="end">${label}</text>`);
   };
   thr(ref.bdp, `BDP ${Math.round(ref.bdp)}`, "tc-bdp");
   thr(ref.limit, `BDP + buffer ${Math.round(ref.limit)}`, "tc-limit");
@@ -138,18 +182,17 @@ export function chart(s: State, width: number = W, idp = "tc"): string {
   }
   // traces
   for (const { algo, run } of rs) {
-    const d: string[] = [];
+    const d = stepPath(run.points.map((p) => ({ t: p.t, dt: p.dt, v: p.cwnd })), x, y);
     const ss: string[] = [];
-    run.points.forEach((p, i) => {
-      d.push(`${i ? "L" : "M"}${f1(x(p.t))},${f1(y(p.cwnd))}`);
-      d.push(`L${f1(x(p.t + p.dt))},${f1(y(p.cwnd))}`);
+    run.points.forEach((p) => {
       if (rs.length === 1 && Number.isFinite(p.ssthresh) && p.ssthresh <= yMax) {
         ss.push(`${ss.length ? "L" : "M"}${f1(x(p.t))},${f1(y(p.ssthresh))}L${f1(x(p.t + p.dt))},${f1(y(p.ssthresh))}`);
       }
     });
     if (ss.length) out.push(`<path class="tc-ssthresh tc-${algo}" clip-path="url(#${idp}-clip)" d="${ss.join("")}"/>`);
-    out.push(`<path class="tc-line tc-${algo}" clip-path="url(#${idp}-clip)" d="${d.join("")}"/>`);
+    out.push(`<path class="tc-line tc-${algo}" clip-path="url(#${idp}-clip)" d="${d}"/>`);
   }
+  out.push(...labels);
   // phase strips
   rs.forEach(({ algo, run }, i) => {
     const top = stripTop + i * (stripH + stripGap);
@@ -207,47 +250,104 @@ export function readout(s: State): string {
   return `<table class="tc-table">${head}${rows.join("")}</table><p class="tc-note">${esc(notes.join(" "))}</p>`;
 }
 
-// ---- controls ----------------------------------------------------------------
+// ---- small multiples -----------------------------------------------------------
 
-const pressed = (on: boolean): string => `aria-pressed="${on}"`;
+/** The regimes drawn as small panels beside the main setting. */
+export const PANELS: { key: string; state: State }[] = [
+  { key: "short-rtt", state: { show: "both", rttMs: 10, lossRate: 0, ssthresh0: Infinity, timeout: false, seconds: 30, bufferBdp: 0.5 } },
+  { key: "random-loss", state: { ...PRESETS["random-loss"] } },
+  { key: "timeout", state: { ...PRESETS.timeout } },
+];
 
-export function controls(s: State): string {
-  const shows: [Show, string][] = [
-    ["reno", "Reno"],
-    ["cubic", "CUBIC"],
-    ["both", "Both"],
-  ];
-  const btns = shows.map(([v, l]) => `<button type="button" name="show" value="${v}" ${pressed(s.show === v)} disabled>${l}</button>`).join("");
-  const slider = (name: string, label: string, idx: number, max: number, out: string): string =>
-    `<label class="tc-slider"><span>${label} <output name="${name}-out">${out}</output></span>` +
-    `<input type="range" name="${name}" min="0" max="${max}" step="1" value="${idx}" disabled></label>`;
-  return (
-    `<div class="tc-row"><span class="tc-buttons">${btns}</span>` +
-    `<button type="button" name="timeout" class="tc-toggle" ${pressed(s.timeout)} disabled>Timeout at ${f1(s.seconds * 0.4)} s</button></div>` +
-    `<div class="tc-sliders">` +
-    slider("rtt", "RTT", RTT_STEPS.indexOf(s.rttMs), RTT_STEPS.length - 1, `${s.rttMs} ms`) +
-    slider("loss", "Random loss", LOSS_STEPS.indexOf(s.lossRate), LOSS_STEPS.length - 1, lossText(s.lossRate)) +
-    slider("ssthresh", "Initial ssthresh", SSTHRESH_STEPS.indexOf(s.ssthresh0), SSTHRESH_STEPS.length - 1, ssthreshText(s.ssthresh0)) +
-    `</div>`
-  );
+export function panelTitle(s: State): string {
+  const who = s.show === "both" ? "" : `${ALGO_NAME[s.show]}, `;
+  const loss = s.lossRate > 0 ? `, ${lossText(s.lossRate)} random loss` : "";
+  const to = s.timeout ? `, one window lost at ${timeoutAt(s)} s` : "";
+  return `${who}${s.rttMs} ms RTT${loss}${to}`;
 }
 
-export const CAPTION =
-  "Simulation, one round trip per step: one sender alone on a 100 Mbit/s bottleneck with a drop-tail buffer of half a BDP. Reno follows RFC 5681 and CUBIC follows RFC 9438 (C = 0.4, beta = 0.7). Each congestion event costs one window reduction and one round of recovery, as with SACK; HyStart, delayed ACKs and pacing are left out. The RTO comes from the RFC 6298 estimator with Linux's 200 ms floor. Checked against a separate packet-level simulator and the Mathis and RFC 9438 formulas.";
+export const PW = 260;
 
-export function body(s: State, idp: string): string {
+/** A compact panel: the cwnd traces, the BDP and drop thresholds, RTO waits shaded, and for random
+ * loss the window Mathis et al. predict for Reno. */
+export function panel(s: State, idp: string): string {
+  const rs = runs(s);
+  const L = 34, R = 6, T = 8, plotH = 120, B = T + plotH, H = B + 30;
+  const ref = rs[0].run;
+  let yMax = ref.limit * 1.15;
+  for (const { run } of rs) for (const p of run.points) yMax = Math.max(yMax, p.cwnd * 1.05);
+  const x = (t: number): number => L + (Math.min(t, s.seconds) / s.seconds) * (PW - L - R);
+  const y = (w: number): number => B - (w / yMax) * plotH;
+  const out: string[] = [
+    `<svg viewBox="0 0 ${PW} ${H}" class="tc-chart tc-small" role="img" aria-label="${esc(`cwnd over ${s.seconds} s for ${rs.map((r) => ALGO_NAME[r.algo]).join(" and ")} at ${s.rttMs} ms RTT`)}">`,
+    `<defs><clipPath id="${idp}-clip"><rect x="${L}" y="${T - 2}" width="${PW - L - R}" height="${plotH + 2}"/></clipPath></defs>`,
+  ];
+  const step = niceStep(yMax) * 2;
+  for (let v = 0; v <= yMax; v += step) {
+    out.push(`<line class="tc-grid" x1="${L}" x2="${PW - R}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`);
+    out.push(`<text class="tc-tick" x="${L - 4}" y="${f1(y(v) + 4)}" text-anchor="end">${v}</text>`);
+  }
+  for (const t of [0, s.seconds / 2, s.seconds]) {
+    out.push(`<text class="tc-tick" x="${f1(x(t))}" y="${B + 14}" text-anchor="${t === 0 ? "start" : t === s.seconds ? "end" : "middle"}">${+t.toFixed(1)} s</text>`);
+  }
+  const thr = (v: number, cls: string): void => {
+    if (v <= yMax) out.push(`<line class="tc-thr ${cls}" x1="${L}" x2="${PW - R}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`);
+  };
+  thr(ref.bdp, "tc-bdp");
+  thr(ref.limit, "tc-limit");
+  let label = "";
+  if (s.lossRate > 0) {
+    // Mathis: sqrt(3 / (2p)) packets per RTT
+    const m = Math.sqrt(3 / (2 * s.lossRate));
+    if (m <= yMax) {
+      out.push(`<line class="tc-mathis" x1="${L}" x2="${PW - R}" y1="${f1(y(m))}" y2="${f1(y(m))}"/>`);
+      label = `<text class="tc-thr-label" x="${PW - R - 2}" y="${f1(y(m) + 11)}" text-anchor="end">Mathis ${Math.round(m)}</text>`;
+    }
+  }
+  for (const { run } of rs) {
+    for (const e of run.events) {
+      if (e.kind !== "timeout" || e.rto === undefined) continue;
+      out.push(`<rect class="tc-rto" x="${f1(x(e.t))}" y="${T}" width="${f1(Math.max(1.5, x(e.t + e.rto) - x(e.t)))}" height="${plotH}"/>`);
+    }
+  }
+  for (const { algo, run } of rs) {
+    const d = stepPath(run.points.map((p) => ({ t: p.t, dt: p.dt, v: p.cwnd })), x, y);
+    out.push(`<path class="tc-line tc-${algo}" clip-path="url(#${idp}-clip)" d="${d}"/>`);
+  }
+  // the label goes on top of the traces, so its halo keeps it legible
+  out.push(label);
+  out.push(`</svg>`);
+  return out.join("");
+}
+
+/** Utilization of each algorithm in a panel, as one line. */
+export function panelNote(s: State): string {
+  const rs = runs(s);
+  const parts = rs.map(({ algo, run }) => `${ALGO_NAME[algo]} <b>${(run.utilization * 100).toFixed(0)}%</b>`);
+  const to = rs[0].run.events.find((e) => e.kind === "timeout");
+  if (to?.rto !== undefined) parts.push(`RTO wait ${Math.round(to.rto * 1000)} ms`);
+  return parts.join(" · ");
+}
+
+export const caption = (s: State): string =>
+  `Simulation, one round trip per step: one sender alone on a 100 Mbit/s bottleneck with a drop-tail buffer of half a BDP. Large panel: ${panelTitle(s)}. In the small panels, a dashed blue line marks the window Mathis et al. predict for Reno under random loss, and a shaded band the wait for the retransmission timer after every packet of one window is lost. Dashed grey lines mark the BDP and the drop threshold; percentages are link utilization. Reno follows RFC 5681 and CUBIC follows RFC 9438 (C = 0.4, beta = 0.7). Each congestion event costs one window reduction and one round of recovery, as with SACK; HyStart, delayed ACKs and pacing are left out. The RTO comes from the RFC 6298 estimator with Linux's 200 ms floor. Checked against a separate packet-level simulator and the Mathis and RFC 9438 formulas.`;
+
+export function body(s: State, idp: string, preset: string): string {
+  const small = PANELS.filter((p) => p.key !== preset)
+    .map((p, i) => `<div class="tc-panel"><p class="tc-ptitle">${esc(panelTitle(p.state))}<br/><span class="tc-pnote">${panelNote(p.state)}</span></p>${panel(p.state, `${idp}-p${i}`)}</div>`)
+    .join("");
   return (
-    `<form class="tc-controls">${controls(s)}</form>` +
-    `<div class="tc-plot" data-part="chart">${chart(s, W, idp)}</div>` +
-    `<ul class="tc-legend" data-part="legend">${legend(s)}</ul>` +
-    `<div class="tc-readout" data-part="readout" aria-live="polite">${readout(s)}</div>`
+    `<p class="tc-ptitle tc-main-title">${esc(panelTitle(s))}</p>` +
+    `<div class="tc-plot tc-wide">${chart(s, W, idp)}</div>` +
+    `<div class="tc-plot tc-narrow">${chart(s, W_NARROW, `${idp}-n`)}</div>` +
+    `<ul class="tc-legend">${legend(s)}</ul>` +
+    `<div class="tc-readout">${readout(s)}</div>` +
+    `<div class="tc-panels">${small}</div>`
   );
 }
 
 export function render(props: Props): string {
   const s = initialState(props);
-  return (
-    `<figure class="tc" data-preset="${esc(String(props.preset ?? "default"))}" data-seconds="${s.seconds}">` +
-    `${body(s, instancePrefix("tcb"))}<figcaption>${esc(CAPTION)}</figcaption></figure>`
-  );
+  const preset = PRESETS[String(props.preset)] ? String(props.preset) : "default";
+  return `<figure class="tc">${body(s, instancePrefix("tcb"), preset)}<figcaption>${esc(caption(s))}</figcaption></figure>`;
 }

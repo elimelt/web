@@ -1,9 +1,12 @@
-// Markup for the pathname-resolution stepper. The build renders the preset's
-// walk at step 0 with the controls disabled; the client redraws the same parts
-// from these functions as the reader steps, switches user or types a path.
+// Markup for the pathname-resolution figure. The whole walk is shown at once
+// as a trace, one row per step; choosing a row marks that step in the tree and
+// shows its explanation. The build renders the preset's walk with the last
+// step chosen and the controls disabled; the client redraws the same parts
+// from these functions when the reader types a path, picks an example,
+// switches user or chooses a row.
 
 import { esc } from "../../shared/format";
-import { buildTree, kernelResult, modeString, presetKey, PRESETS, walk, MAXSYMLINKS, type Node, type Step, type Tree, type User, type Walk } from "./model";
+import { buildTree, kernelResult, modeString, presetKey, PRESETS, walk, MAXSYMLINKS, type Node, type Tree, type User, type Walk } from "./model";
 
 export interface Props {
   preset?: unknown;
@@ -127,21 +130,66 @@ export function verdict(w: Walk, step: number): { text: string; tone: string } {
   return { text: `Kernel, recorded: ${ks}. Walk: ${same ? "the same" : mine}.`, tone: typeof k === "string" ? "bad" : "good" };
 }
 
-export function status(w: Walk, step: number): { dir: string; links: string; rest: string } {
-  const s = w.steps[step];
-  return {
-    dir: `${s.at.path} · ${ino(s.at)}`,
-    links: `${s.links} of ${MAXSYMLINKS}`,
-    rest: s.rest ? s.rest : "(none)",
-  };
+/** A few words for the trace row of step i. */
+export function action(w: Walk, i: number): string {
+  const s = w.steps[i];
+  const at = where(s.at);
+  switch (s.kind) {
+    case "start":
+      return s.error ? "empty path: ENOENT" : `start at ${at}`;
+    case "perm":
+      return `no search permission on ${at}: EACCES`;
+    case "dot":
+      return `stay in ${at}`;
+    case "dotdot":
+      if (s.via) return `leave fs B at ${s.via.path}, up to ${at}`;
+      if (i > 0 && w.steps[i - 1].at === s.at) return `already at the root ${at}`;
+      return `up to ${at}`;
+    case "lookup": {
+      if (!s.hit) return `no entry in ${at}: ENOENT`;
+      const n = s.hit;
+      const what = n.mounted ? "a mountpoint" : n.kind === "d" ? "a directory" : n.kind === "l" ? "a symlink" : "a file";
+      return `inode ${ino(n)}, ${what}${s.error === "ENOTDIR" ? ": ENOTDIR" : ""}`;
+    }
+    case "mount":
+      return `cross into fs B, inode ${ino(s.at)}`;
+    case "link": {
+      if (s.error === "ELOOP") return `link ${s.links + 1} is over the limit of ${MAXSYMLINKS}: ELOOP`;
+      if (s.error) return "empty link: ENOENT";
+      const t = s.hit!.target!;
+      return `follow to ${t} (link ${s.links}), ${t.startsWith("/") ? "restart at /" : `from ${at}`}`;
+    }
+    case "done":
+      return `resolved: ${at}, inode ${ino(s.at)}`;
+  }
 }
 
-export function stepLabel(w: Walk, step: number): string {
-  return `Step ${step} of ${w.steps.length - 1}`;
+/** Indices of the steps the trace lists: all of them, or the first and last few of a long walk with a gap between. */
+export const TRACE_HEAD = 8;
+export const TRACE_TAIL = 6;
+export function shownSteps(w: Walk): (number | { gap: number })[] {
+  const n = w.steps.length;
+  if (n <= TRACE_HEAD + TRACE_TAIL + 2) return w.steps.map((_, i) => i);
+  const head = Array.from({ length: TRACE_HEAD }, (_, i) => i);
+  const tail = Array.from({ length: TRACE_TAIL }, (_, i) => n - TRACE_TAIL + i);
+  return [...head, { gap: n - TRACE_HEAD - TRACE_TAIL }, ...tail];
+}
+
+/** The trace: one button per listed step, the chosen one pressed. */
+export function trace(w: Walk, chosen: number, disabled = false): string {
+  const head = `<li class="pwk-trow pwk-thead" aria-hidden="true"><span>#</span><span>component</span><span>result</span><span>remaining</span></li>`;
+  const rows = shownSteps(w).map((x) => {
+    if (typeof x !== "number") return `<li class="pwk-gap">${x.gap} more steps</li>`;
+    const s = w.steps[x];
+    const comp = s.kind === "start" ? (w.path.startsWith("/") ? "/" : ".") : s.kind === "done" ? "" : (s.comp ?? "");
+    const cls = s.error ? " pwk-terr" : s.kind === "done" ? " pwk-tok" : "";
+    return `<li><button type="button" class="pwk-trow${cls}" data-step="${x}" aria-pressed="${x === chosen}"${disabled ? " disabled" : ""}><span>${x}</span><code>${esc(comp)}</code><span>${esc(action(w, x))}</span><code>${esc(s.rest)}</code></button></li>`;
+  });
+  return head + rows.join("");
 }
 
 export function caption(): string {
-  return "Pathname resolution replayed over a directory tree recorded on a Linux 6.18 guest: inode numbers, link counts, modes and symlink targets come from lstat(), fs A is the guest's ext4 root and fs B a 16 MiB ext4 image mounted on /mnt. The walk is a model of the kernel's algorithm; the kernel's own answer for each example, from open() inside a chroot of the tree, is shown below the tree. Pick an example or type a path, choose the user, and step.";
+  return "Pathname resolution replayed over a directory tree recorded on a Linux 6.18 guest: inode numbers, link counts, modes and symlink targets come from lstat(), fs A is the guest's ext4 root and fs B a 16 MiB ext4 image mounted on /mnt. The walk is a model of the kernel's algorithm; the kernel's own answer for each example, from open() inside a chroot of the tree, is shown below the tree. Type a path or pick an example and a user; choose a step in the trace to mark it in the tree.";
 }
 
 export function userButtons(user: User): string {
@@ -187,30 +235,21 @@ export function render(props: Props = {}): string {
   const p = PRESETS.find((x) => x.key === key)!;
   const tree = buildTree();
   const w = walk(tree, p.path, p.user);
-  const st = status(w, 0);
-  const v = verdict(w, 0);
+  const last = w.steps.length - 1;
+  const v = verdict(w, last);
   const size = sizers(tree);
   const options = PRESETS.map((x) => `<option value="${x.key}"${x.key === key ? " selected" : ""}>${esc(x.label)}</option>`).join("") + `<option value="typed" hidden>Typed path</option>`;
-  return `<figure class="pwk" data-preset="${key}" aria-label="Pathname resolution stepper">
+  return `<figure class="pwk" data-preset="${key}" aria-label="Pathname resolution, step by step">
 <div class="pwk-controls">
 <label class="pwk-path"><span>Path</span><input name="path" type="text" value="${esc(p.path)}" maxlength="40" spellcheck="false" autocomplete="off" aria-label="Path to resolve" disabled></label>
 <select name="preset" aria-label="Example path" disabled>${options}</select>
 <span class="pwk-users" role="group" aria-label="User">${userButtons(p.user)}</span>
 </div>
-<div class="pwk-nav">
-<button type="button" name="first" aria-label="First step" disabled>⏮</button><button type="button" name="prev" aria-label="Previous step" disabled>◀</button>
-<output name="step" aria-live="polite">${stepLabel(w, 0)}</output>
-<button type="button" name="next" aria-label="Next step" disabled>▶</button><button type="button" name="last" aria-label="Last step" disabled>⏭</button>
-</div>
-<dl class="pwk-status">
-<div><dt>Position</dt><dd data-part="dir">${esc(st.dir)}</dd></div>
-<div><dt>Links followed</dt><dd data-part="links">${esc(st.links)}</dd></div>
-<div class="pwk-rest"><dt>Remaining</dt><dd data-part="rest"><code>${esc(st.rest)}</code></dd></div>
-</dl>
-<p class="pwk-say pwk-stack"><span data-part="say">${esc(narration(tree, w, 0))}</span>${sizerSpans(size.say)}</p>
-<ul class="pwk-tree" data-part="tree" aria-label="Directory tree">${treeRows(tree, w, 0)}</ul>
+<ol class="pwk-trace" data-part="trace" aria-label="Steps of the walk">${trace(w, last, true)}</ol>
+<p class="pwk-say pwk-stack"><span data-part="say" aria-live="polite">${esc(narration(tree, w, last))}</span>${sizerSpans(size.say)}</p>
+<ul class="pwk-tree" data-part="tree" aria-label="Directory tree">${treeRows(tree, w, last)}</ul>
 <p class="pwk-verdict pwk-stack"><span data-part="verdict" data-tone="${v.tone}">${esc(v.text)}</span>${sizerSpans(size.verdict)}</p>
-<ul class="pwk-legend" aria-hidden="true"><li><i class="pwk-sw pwk-sw-cur"></i>current position</li><li><i class="pwk-sw pwk-sw-hit"></i>entry looked up</li><li><i class="pwk-sw pwk-sw-err"></i>where it fails</li><li><b class="pwk-lg-seen">name</b>visited</li><li><span class="pwk-lg-b">name</span>on fs B</li></ul>
+<ul class="pwk-legend" aria-hidden="true"><li><i class="pwk-sw pwk-sw-cur"></i>position after the chosen step</li><li><i class="pwk-sw pwk-sw-hit"></i>entry looked up</li><li><i class="pwk-sw pwk-sw-err"></i>where it fails</li><li><b class="pwk-lg-seen">name</b>visited</li><li><span class="pwk-lg-b">name</span>on fs B</li></ul>
 <figcaption>${esc(caption())}</figcaption>
 </figure>`;
 }

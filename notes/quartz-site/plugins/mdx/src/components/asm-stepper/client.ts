@@ -1,62 +1,86 @@
-// Browser side of the ASMD stepper: the sliders choose x and y and restart the
-// run at cycle 0; the buttons move through the precomputed trace.
+// Browser side of the ASMD chart figure. Editing x or y reruns the circuit
+// from start; choosing a cycle in the trace (a click, or the arrow keys on a
+// focused cycle number) draws that cycle's path on the chart.
 
 import { enableControls, lookup } from "../../shared/dom";
-import { designOf, SPECS, trace } from "./model";
-import { chart, explain, panel } from "./render";
+import { clampInput, designOf, SPECS, trace } from "./model";
+import { chart, controls, explain, FIRST, summary, traceTable } from "./render";
 
 export function mount(root: HTMLElement): () => void {
   const figure = root.querySelector<HTMLElement>("figure.asm");
   if (!figure) return () => {};
-  const { part, input, output, button } = lookup(figure);
+  const { part, input } = lookup(figure);
   const spec = SPECS[designOf(figure.dataset.design)];
   let x = Number(figure.dataset.x);
   let y = Number(figure.dataset.y);
   let t = trace(spec.design, x, y);
-  let i = 0;
+  let i = FIRST;
 
-  const draw = () => {
+  const select = (k: number, focus = false) => {
+    i = Math.max(0, Math.min(t.length - 1, k));
     part("chart").innerHTML = chart(spec, t[i]);
-    part("panel").innerHTML = panel(spec, t, i);
+    part("controls").innerHTML = controls(spec, t, i);
     part("explain").textContent = explain(spec, t, i, x, y);
-    button("reset").disabled = i === 0;
-    button("back").disabled = i === 0;
-    button("step").disabled = i === t.length - 1;
-    button("end").disabled = i === t.length - 1;
+    for (const b of part("trace").querySelectorAll<HTMLButtonElement>('button[name="cycle"]')) {
+      const on = Number(b.value) === i;
+      b.setAttribute("aria-pressed", String(on));
+      b.closest("tr")?.classList.toggle("sel", on);
+      if (on && focus) {
+        b.focus();
+        b.scrollIntoView({ block: "nearest" });
+      }
+    }
+  };
+
+  const rerun = () => {
+    t = trace(spec.design, x, y);
+    part("trace").innerHTML = traceTable(spec, t, 0, true);
+    part("summary").textContent = summary(spec, t, x, y);
+    select(Math.min(FIRST, t.length - 1));
   };
 
   const onInput = (event: Event) => {
     const el = event.target as HTMLInputElement;
     if (el.name !== "x" && el.name !== "y") return;
-    const v = Number(el.value);
+    const v = clampInput(el.value, NaN);
+    if (Number.isNaN(v)) {
+      el.setAttribute("aria-invalid", "true");
+      return;
+    }
+    el.removeAttribute("aria-invalid");
     if (el.name === "x") x = v;
     else y = v;
-    output(el.name).value = String(v);
-    el.setAttribute("aria-valuetext", `${el.name} = ${v}`);
-    t = trace(spec.design, x, y);
-    i = 0;
-    draw();
+    rerun();
   };
 
   const onClick = (event: Event) => {
-    const b = (event.target as Element).closest<HTMLButtonElement>("button");
-    if (!b) return;
-    if (b.name === "reset") i = 0;
-    else if (b.name === "back") i = Math.max(0, i - 1);
-    else if (b.name === "step") i = Math.min(t.length - 1, i + 1);
-    else if (b.name === "end") i = t.length - 1;
-    else return;
-    draw();
+    const b = (event.target as Element).closest<HTMLButtonElement>('button[name="cycle"]');
+    if (b && figure.contains(b)) select(Number(b.value));
   };
+
+  const onKey = (event: KeyboardEvent) => {
+    const b = (event.target as Element).closest<HTMLButtonElement>('button[name="cycle"]');
+    if (!b) return;
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[event.key];
+    const to = event.key === "Home" ? 0 : event.key === "End" ? t.length - 1 : step === undefined ? null : Number(b.value) + step;
+    if (to === null) return;
+    event.preventDefault();
+    select(to, true);
+  };
+
+  const onSubmit = (event: Event) => event.preventDefault();
 
   figure.addEventListener("input", onInput);
   figure.addEventListener("click", onClick);
-  enableControls(figure);
+  figure.addEventListener("keydown", onKey);
+  figure.addEventListener("submit", onSubmit);
   input("x");
   input("y");
-  draw();
+  enableControls(figure);
   return () => {
     figure.removeEventListener("input", onInput);
     figure.removeEventListener("click", onClick);
+    figure.removeEventListener("keydown", onKey);
+    figure.removeEventListener("submit", onSubmit);
   };
 }

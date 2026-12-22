@@ -1,47 +1,33 @@
-// Markup for the TLB reach figure. The build renders the default state in
-// full; the client redraws the chart, readout and walk from the same
-// functions when the region, page size or load changes.
+// Markup for the TLB reach figure, a static figure built from the measured
+// sweep and the page-walk model: the measured ns per load for all three page
+// sizes, the split of one of the benchmark's load addresses for each page
+// size, and the page-table entries each region size uses. Nothing here runs
+// in the browser.
 
-import { esc } from "../../shared/format";
 import {
-  clampIndex,
+  BASE,
   fmtBytes,
   L1_DTLB_4K,
   loadAddress,
-  measuredAt,
   MEASURED,
-  PAGE_BYTES,
+  OFFSET_BITS,
   PAGE_LABEL,
   PAGE_SIZES,
-  pagesCovered,
   SIZES,
   splitAddress,
   STLB_4K,
   tableFootprint,
-  tlbLevel4K,
   walkRefs,
   WALK_LEVELS,
-  BASE,
   type PageSize,
 } from "./model";
 
-export interface State {
-  index: number; // into SIZES
-  page: PageSize;
-  load: number; // which 4 KiB page of the region the walk shows
-}
-
-interface Props {
-  region?: unknown; // MiB
-  page?: unknown;
-}
-
 const f = (x: number): string => x.toFixed(1);
 const hex = (x: number): string => "0x" + x.toString(16);
-const ns = (x: number): string => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
 
-// Chart geometry: ns per load against region size, both log scale. Narrow
-// figures (phones) get a taller, narrower viewBox so the text stays legible.
+// Chart geometry: ns per load against region size, both log scale. The page
+// carries a wide and a narrow copy and CSS shows one, so the text stays
+// legible on a phone without a script.
 interface Geo {
   W: number;
   H: number;
@@ -75,13 +61,13 @@ const MARKS = [
   { bytes: 2 * 1024 * 1024 * 64, label: "lines > L2", short: "L2", cls: "tr-mark-data" },
 ];
 
-export function chartSvg(s: State, narrow = false): string {
+export function chartSvg(narrow = false): string {
   const g = narrow ? NARROW : WIDE;
   const { W, H, M } = g;
   const x = (b: number) => xScale(g, b);
   const y = (v: number) => yScale(g, v);
   const out: string[] = [
-    `<svg viewBox="0 0 ${W} ${H}" class="tr-chart" style="aspect-ratio: ${W} / ${H}" role="img" aria-label="Measured nanoseconds per load against region size for 4 KiB, 2 MiB and 1 GiB pages">`,
+    `<svg viewBox="0 0 ${W} ${H}" class="tr-chart ${narrow ? "tr-narrow" : "tr-wide"}" style="aspect-ratio: ${W} / ${H}" role="img" aria-label="Measured nanoseconds per load against region size for 4 KiB, 2 MiB and 1 GiB pages">`,
   ];
   const yTicks = narrow ? [1, 3, 10, 30, 100, 300] : [1, 2, 5, 10, 20, 50, 100, 200];
   for (const v of yTicks) {
@@ -102,124 +88,83 @@ export function chartSvg(s: State, narrow = false): string {
     out.push(`<line class="tr-mark ${m.cls}" x1="${xx}" x2="${xx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
     out.push(`<text class="tr-marklabel ${m.cls}" x="${xx}" y="${M.top - (i % 2 ? 2 : 11)}" text-anchor="middle">${narrow ? m.short : m.label}</text>`);
   });
-  const cx = f(x(SIZES[s.index]));
-  out.push(`<line class="tr-cursor" x1="${cx}" x2="${cx}" y1="${M.top}" y2="${H - M.bottom}"/>`);
-  // The selected page size is drawn last, on top of the others.
-  const order = [...PAGE_SIZES.filter((p) => p !== s.page), s.page];
-  for (const page of order) {
+  for (const page of PAGE_SIZES) {
     const pts = MEASURED.filter((p) => p.page === page).sort((a, b) => a.bytes - b.bytes);
-    const sel = page === s.page ? " tr-sel" : "";
-    out.push(`<g class="tr-series ${SERIES[page]}${sel}">`);
+    out.push(`<g class="tr-series ${SERIES[page]}">`);
     for (const p of pts) {
       const xx = f(x(p.bytes));
       out.push(`<line class="tr-range" x1="${xx}" x2="${xx}" y1="${f(y(p.min))}" y2="${f(y(p.max))}"/>`);
     }
     out.push(`<polyline points="${pts.map((p) => `${f(x(p.bytes))},${f(y(p.median))}`).join(" ")}"/>`);
-    const here = measuredAt(SIZES[s.index], page);
-    if (here) out.push(`<circle cx="${cx}" cy="${f(y(here.median))}" r="4"/>`);
+    for (const p of pts) out.push(`<circle cx="${f(x(p.bytes))}" cy="${f(y(p.median))}" r="${narrow ? 2.4 : 2}"/>`);
     out.push(`</g>`);
   }
   out.push(`</svg>`);
   return out.join("");
 }
 
-export function readoutHtml(s: State): string {
-  const bytes = SIZES[s.index];
-  const loads = bytes / 4096;
-  const pages = pagesCovered(bytes, s.page);
-  const parts: string[] = [];
-  parts.push(`<span><b>${fmtBytes(bytes)}</b>: ${loads.toLocaleString("en-US")} loads, ${fmtBytes(loads * 64)} of cache lines</span>`);
-  const where = s.page === "4K" ? `; nominally held in the <b>${tlbLevel4K(pages)}</b>` : "";
-  parts.push(`<span>${PAGE_LABEL[s.page]} pages: <b>${pages.toLocaleString("en-US")}</b>${where}</span>`);
-  const m = PAGE_SIZES.map((p) => [p, measuredAt(bytes, p)] as const);
-  const cells = m
-    .filter(([, v]) => v)
-    .map(([p, v]) => `${PAGE_LABEL[p]} <b>${ns(v!.median)} ns</b>`)
-    .join(", ");
-  parts.push(`<span>Measured: ${cells}</span>`);
-  const a = measuredAt(bytes, "4K");
-  const b = measuredAt(bytes, "2M");
-  if (a && b) parts.push(`<span>4 KiB minus 2 MiB: <b>${ns(a.median - b.median)} ns</b> per load</span>`);
-  return parts.join("");
+/** The page whose load address the walk rows split: page 1,000 of the region, at the benchmark's hashed line offset. */
+export const WALK_PAGE = 1000;
+
+/** One row per page size: the 48 address bits split into the indices its walk reads and the offset. */
+export function walkRows(): string {
+  const va = loadAddress(WALK_PAGE);
+  return PAGE_SIZES.map((page) => {
+    const fields = splitAddress(va, page);
+    const cells = fields
+      .map((fl) => {
+        const bits = fl.hi - fl.lo + 1;
+        const cls = fl.name === "offset" ? "tr-f-off" : "tr-f-idx";
+        const val = fl.name === "offset" ? hex(fl.value) : String(fl.value);
+        return `<span class="tr-field ${cls}" style="flex-grow:${bits}"><span class="tr-fname">${fl.name} <small>${fl.hi}:${fl.lo}</small></span><span class="tr-fval">${val}</span></span>`;
+      })
+      .join("");
+    const n = WALK_LEVELS[page];
+    return `<div class="tr-walkrow" data-page="${page}"><div class="tr-walklabel"><b>${PAGE_LABEL[page]}</b> <span>${n} entries per miss, up to ${walkRefs(n, 4)} in a VM</span></div><div class="tr-bits">${cells}</div></div>`;
+  }).join("");
 }
 
-// Address bar geometry: 48 bits across the viewBox.
-export function addressSvg(s: State, narrow = false): string {
-  const AW = narrow ? 400 : 640;
-  const AH = 64;
-  const BIT = (AW - 8) / 48;
-  const va = loadAddress(s.load);
-  const fields = splitAddress(va, s.page);
-  const out: string[] = [
-    `<svg viewBox="0 0 ${AW} ${AH}" class="tr-addr" style="aspect-ratio: ${AW} / ${AH}" role="img" aria-label="${esc(`Virtual address ${hex(va)} split into ${fields.map((x) => `${x.name} ${x.value}`).join(", ")}`)}">`,
-  ];
-  for (const fl of fields) {
-    const x0 = 4 + (47 - fl.hi) * BIT;
-    const w = (fl.hi - fl.lo + 1) * BIT;
-    const cls = fl.name === "offset" ? "tr-f-off" : `tr-f-${fl.name.toLowerCase()}`;
-    out.push(`<rect class="tr-field ${cls}" x="${f(x0 + 1)}" y="18" width="${f(w - 2)}" height="24" rx="3"/>`);
-    out.push(`<text class="tr-fname" x="${f(x0 + w / 2)}" y="12" text-anchor="middle">${fl.name} ${fl.hi}:${fl.lo}</text>`);
-    const val = fl.name === "offset" ? hex(fl.value) : String(fl.value);
-    out.push(`<text class="tr-fval" x="${f(x0 + w / 2)}" y="35" text-anchor="middle">${val}</text>`);
-  }
-  out.push(`<text class="tr-tick" x="4" y="58">47</text><text class="tr-tick" x="${AW - 4}" y="58" text-anchor="end">0</text>`);
-  out.push(`</svg>`);
-  return out.join("");
+/** Region sizes the footprint table lists, from the sweep. */
+export const TABLE_REGIONS: number[] = [2 ** 18, 2 ** 20, 2 ** 23, 2 ** 24, 2 ** 26, 2 ** 28, 2 ** 30, 2 ** 33].map(
+  (target) => SIZES.reduce((a, b) => (Math.abs(Math.log2(b / target)) < Math.abs(Math.log2(a / target)) ? b : a)),
+);
+
+/** Bytes of page-table entries, over every level, that map a region of `bytes` from BASE. */
+export function footprintBytes(bytes: number, page: PageSize): number {
+  return tableFootprint(BASE, bytes, page).reduce((s, r) => s + r.bytes, 0);
 }
 
-export function walkHtml(s: State): string {
-  const va = loadAddress(s.load);
-  const fields = splitAddress(va, s.page);
-  const steps = fields
-    .filter((x) => x.name !== "offset")
-    .map((x) => `${x.name}[${x.value}]`)
-    .join(" → ");
-  const off = fields[fields.length - 1];
-  const n = WALK_LEVELS[s.page];
-  const leaf = fields[n - 1].name;
-  return `<p class="tr-walk">Load ${(s.load + 1).toLocaleString("en-US")} at <code>${hex(va)}</code>: CR3 → ${steps} → frame + <code>${hex(off.value)}</code></p>` +
-    `<p class="tr-walk">A miss reads <b>${n}</b> entries natively (leaf: ${leaf}); in a VM whose host uses four levels, the two-dimensional walk reads up to <b>${walkRefs(n, 4)}</b>.</p>`;
+/** The leaf entries one region needs: page-table entries for 4 KiB pages, PD entries for 2 MiB, PDPT entries for 1 GiB. */
+export function leafEntries(bytes: number, page: PageSize): number {
+  const rows = tableFootprint(BASE, bytes, page);
+  return rows[rows.length - 1].entries;
 }
 
-export function tableHtml(s: State): string {
-  const bytes = SIZES[s.index];
-  const rows = tableFootprint(BASE, bytes, s.page)
-    .map((r) => `<tr><td>${r.level}</td><td>${r.entries.toLocaleString("en-US")}</td><td>${fmtBytes(r.bytes)}</td></tr>`)
-    .join("");
-  return `<table class="tr-table"><thead><tr><th>Level</th><th>Entries used</th><th>Entry bytes</th></tr></thead><tbody>${rows}</tbody></table>`;
+export function tableHtml(): string {
+  const head = `<tr><th>Region</th>${PAGE_SIZES.map((p) => `<th>${PAGE_LABEL[p]} pages</th>`).join("")}</tr>`;
+  const rows = TABLE_REGIONS.map((b) => {
+    const cells = PAGE_SIZES.map((p) => {
+      const bytes = footprintBytes(b, p);
+      const big = bytes > 2 * 2 ** 20 ? ' class="tr-big"' : "";
+      return `<td${big}>${fmtBytes(bytes)} <small>${leafEntries(b, p).toLocaleString("en-US")}</small></td>`;
+    }).join("");
+    return `<tr><td>${fmtBytes(b)}</td>${cells}</tr>`;
+  }).join("");
+  return `<table class="tr-table"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
 }
 
-export function initial(props: Props): State {
-  const mib = Number(props.region ?? 64);
-  const target = (Number.isFinite(mib) ? mib : 64) * 2 ** 20;
-  let best = 0;
-  SIZES.forEach((b, i) => {
-    if (Math.abs(Math.log2(b / target)) < Math.abs(Math.log2(SIZES[best] / target))) best = i;
-  });
-  const page = PAGE_SIZES.includes(props.page as PageSize) ? (props.page as PageSize) : "4K";
-  return { index: clampIndex(best), page, load: 0 };
-}
-
-export function render(props: Props = {}): string {
-  const s = initial(props);
-  const buttons = PAGE_SIZES.map(
-    (p) => `<button type="button" name="page-${p}" aria-pressed="${p === s.page}" disabled>${PAGE_LABEL[p]}</button>`,
-  ).join("");
-  return `<figure class="tr">
-<div class="tr-controls">
-<label class="tr-slider"><span>Region <output name="region-out">${fmtBytes(SIZES[s.index])}</output></span><input type="range" name="region" min="0" max="${SIZES.length - 1}" step="1" value="${s.index}" disabled></label>
-<div class="tr-pages" role="group" aria-label="Page size">${buttons}</div>
-</div>
+export function render(_props: Record<string, unknown> = {}): string {
+  const va = loadAddress(WALK_PAGE);
+  return `<figure class="tr" aria-label="Measured TLB reach, the page walk for each page size, and the page-table footprint">
 <p class="tr-label">Measured ns per load against region size (log scales); bars are the range over five runs</p>
-<div class="tr-plot" data-part="chart">${chartSvg(s)}</div>
+<div class="tr-plot">${chartSvg(false)}${chartSvg(true)}</div>
 <p class="tr-key"><span><i class="tr-key-4k"></i>4 KiB pages</span><span><i class="tr-key-2m"></i>2 MiB pages</span><span><i class="tr-key-1g"></i>1 GiB pages (to 2 GiB)</span></p>
-<p class="tr-readout" data-part="readout" aria-live="polite">${readoutHtml(s)}</p>
 <div class="tr-walkbox">
-<div class="tr-walkhead"><span class="tr-label">Page walk for one of the benchmark's loads</span><button type="button" name="next" disabled>Next load</button></div>
-<div class="tr-plot" data-part="addr">${addressSvg(s)}</div>
-<div data-part="walk">${walkHtml(s)}</div>
-<div data-part="table">${tableHtml(s)}</div>
+<p class="tr-label">The same load address, <code>${hex(va)}</code>, split for each page size; the walk reads one entry per index, and the offset widens from ${OFFSET_BITS["4K"]} to ${OFFSET_BITS["2M"]} to ${OFFSET_BITS["1G"]} bits</p>
+${walkRows()}
+<p class="tr-label">Page-table entries that map the whole region, in bytes over all levels, with the number of leaf entries in small type; shaded where they exceed the 2 MiB L2</p>
+${tableHtml()}
 </div>
-<figcaption>The chart replays tlb_sweep.c on a 4-vCPU KVM guest (Emerald Rapids): a random cyclic pointer chase with one load per 4 KiB of the region, each region backed by 4 KiB pages, 2 MiB transparent huge pages or 1 GiB hugetlbfs pages. TLB marks use 96 L1 DTLB and 2,048 second-level entries for 4 KiB pages. The walk splits the address of a load in the benchmark's layout (base ${hex(BASE)}) into the indices the page walker uses, and the table counts the page-table entries the whole region uses at each level.</figcaption>
+<figcaption>The chart replays tlb_sweep.c on a 4-vCPU KVM guest (Emerald Rapids): a random cyclic pointer chase with one load per 4 KiB of the region, each region backed by 4 KiB pages, 2 MiB transparent huge pages or 1 GiB hugetlbfs pages. TLB marks use 96 L1 DTLB and 2,048 second-level entries for 4 KiB pages. The address rows split the load in page ${WALK_PAGE.toLocaleString("en-US")} of a region at ${hex(BASE)}, the benchmark's layout; the table counts the entries with the x86-64 four-level layout from the same base.</figcaption>
 </figure>`;
 }

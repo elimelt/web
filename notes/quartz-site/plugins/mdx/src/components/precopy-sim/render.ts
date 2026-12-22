@@ -1,15 +1,16 @@
-// Markup for the pre-copy migration figure: pages left to send against time
-// on a log scale, the simulation as a stepped line (pages dirty at the start
-// of each round), the measured QEMU run as dots, the stop threshold as a
-// dashed line, and a table setting the simulation beside the measured run.
-// The build draws the preset; the client redraws from the same functions.
+// Markup for the pre-copy migration figure, a static figure computed at build
+// time: one small chart per measured setting, each with pages left to send
+// against time on a log scale, the simulation as a stepped line (pages dirty
+// at the start of each round), the measured QEMU run as dots and the stop
+// threshold as a dashed line; a sixth panel runs auto-converge with a
+// CPU-bound writer, which was not measured; a table sets the simulated totals
+// beside the measured ones. Nothing here runs in the browser.
 
 import { esc, num } from "../../shared/format";
 import { MEASURED, type Measured } from "./data";
 import { B, calibrateRate, DOWNTIME_S, LIMIT_S, simulate, W, type Pattern, type Result, type Writer } from "./model";
 
 export interface Props {
-  preset?: unknown;
   caption?: unknown;
 }
 
@@ -20,9 +21,8 @@ export interface State {
   writer: Writer;
 }
 
-export const PRESETS = ["r4000", "r8000", "r12000", "r12000ac", "hot12000"] as const;
+export const PRESETS = ["r4000", "r8000", "r12000", "hot12000", "r12000ac"] as const;
 export type PresetName = (typeof PRESETS)[number];
-export const RATE_MAX = 12000;
 
 const calibrated = new Map<string, number>();
 /** The preset's write rate, calibrated from QEMU's measured dirty rate over the run's own sync times. */
@@ -36,33 +36,44 @@ export function presetRate(name: PresetName): number {
   return r;
 }
 
-export function presetName(p: unknown): PresetName {
-  return (PRESETS as readonly string[]).includes(String(p)) ? (p as PresetName) : "r4000";
-}
-
-export function presetState(name: PresetName): State {
+export function presetState(name: PresetName, writer: Writer = "wall"): State {
   const m = MEASURED[name];
-  // The measured writer is paced by the wall clock, so every preset starts with that writer.
-  return { rate: Math.min(RATE_MAX, presetRate(name)), pattern: m.pattern, autoConverge: m.autoConverge, writer: "wall" };
+  // The measured writer is paced by the wall clock.
+  return { rate: presetRate(name), pattern: m.pattern, autoConverge: m.autoConverge, writer };
 }
-
-export const sameState = (a: State, b: State) =>
-  a.rate === b.rate && a.pattern === b.pattern && a.autoConverge === b.autoConverge && (!a.autoConverge || a.writer === b.writer);
 
 export const run = (s: State): Result =>
   simulate({ rate: s.rate, pattern: s.pattern, autoConverge: s.autoConverge, writer: s.writer });
+
+/** One small chart: a simulated setting and, when one exists, the measured run at the same setting. */
+export interface Panel {
+  key: string;
+  title: string;
+  state: State;
+  measured: Measured | null;
+}
+
+export const PANELS: Panel[] = [
+  { key: "r4000", title: "4,000 writes/s", state: presetState("r4000"), measured: MEASURED.r4000 },
+  { key: "r8000", title: "8,000 writes/s", state: presetState("r8000"), measured: MEASURED.r8000 },
+  { key: "r12000", title: "12,000 writes/s", state: presetState("r12000"), measured: MEASURED.r12000 },
+  { key: "hot12000", title: "12,000 writes/s, hot set", state: presetState("hot12000"), measured: MEASURED.hot12000 },
+  { key: "r12000ac", title: "12,000 writes/s, auto-converge", state: presetState("r12000ac"), measured: MEASURED.r12000ac },
+  { key: "r12000ac-cpu", title: "12,000 writes/s, auto-converge, CPU-bound writer", state: presetState("r12000ac", "cpu"), measured: null },
+];
 
 /** Integer with thousands separators, independent of the locale. */
 export const int = (v: number) => {
   const r = Math.round(v);
   return (r < 0 ? "−" : "") + String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 };
+
 const secs = (v: number) => `${num(v, v >= 100 ? 0 : 1)} s`;
 
-// Chart geometry.
-export const CW = 640;
-export const CH = 280;
-const M = { left: 60, right: 14, top: 12, bottom: 38 };
+// Panel geometry.
+export const CW = 320;
+export const CH = 200;
+const M = { left: 44, right: 8, top: 10, bottom: 30 };
 const YMIN = 100;
 const YMAX = W;
 const PW = CW - M.left - M.right;
@@ -89,114 +100,100 @@ export function simPath(res: Result): string {
   return parts.join("");
 }
 
-export function chart(s: State, measured: Measured, dim: boolean): string {
-  const res = run(s);
-  const p: string[] = [];
-  for (let t = 0; t <= LIMIT_S; t += 25) {
+/** Start times of the rounds at which the simulated throttle changes, with the new percentage. */
+export function throttleSteps(res: Result): { t: number; pct: number }[] {
+  const out: { t: number; pct: number }[] = [];
+  let last = 0;
+  for (const r of res.rounds) {
+    if (r.throttle !== last && r.start < LIMIT_S) out.push({ t: r.start, pct: r.throttle });
+    last = r.throttle;
+  }
+  return out;
+}
+
+export function chart(p: Panel): string {
+  const res = run(p.state);
+  const o: string[] = [];
+  for (let t = 0; t <= LIMIT_S; t += 50) {
     const xx = f1(x(t));
-    p.push(`<line class="ps-grid" x1="${xx}" x2="${xx}" y1="${M.top}" y2="${CH - M.bottom}"/>`);
-    p.push(`<text class="ps-tick" x="${xx}" y="${CH - M.bottom + 15}" text-anchor="middle">${t}</text>`);
+    o.push(`<line class="pcs-grid" x1="${xx}" x2="${xx}" y1="${M.top}" y2="${CH - M.bottom}"/>`);
+    o.push(`<text class="pcs-tick" x="${xx}" y="${CH - M.bottom + 14}" text-anchor="middle">${t}</text>`);
   }
-  for (const v of [100, 1000, 10000, W]) {
+  for (const v of [100, 1000, 10000]) {
     const yy = f1(y(v));
-    p.push(`<line class="ps-grid" x1="${M.left}" x2="${CW - M.right}" y1="${yy}" y2="${yy}"/>`);
-    p.push(`<text class="ps-tick" x="${M.left - 6}" y="${f1(y(v) + 4)}" text-anchor="end">${int(v)}</text>`);
+    o.push(`<line class="pcs-grid" x1="${M.left}" x2="${CW - M.right}" y1="${yy}" y2="${yy}"/>`);
+    o.push(`<text class="pcs-tick" x="${M.left - 5}" y="${f1(y(v) + 4)}" text-anchor="end">${int(v)}</text>`);
   }
-  p.push(`<line class="ps-axisline" x1="${M.left}" x2="${M.left}" y1="${M.top}" y2="${CH - M.bottom}"/>`);
-  p.push(`<text class="ps-axis" x="${(M.left + CW - M.right) / 2}" y="${CH - 4}" text-anchor="middle">time since migration start (s)</text>`);
+  o.push(`<text class="pcs-tick" x="${M.left - 5}" y="${f1(y(W) + 8)}" text-anchor="end">${int(W)}</text>`);
+  o.push(`<line class="pcs-axisline" x1="${M.left}" x2="${M.left}" y1="${M.top}" y2="${CH - M.bottom}"/>`);
+  o.push(`<text class="pcs-axis" x="${(M.left + CW - M.right) / 2}" y="${CH - 3}" text-anchor="middle">seconds since migration start</text>`);
   const thr = f1(y(res.threshold));
-  p.push(`<line class="ps-thr" x1="${M.left}" x2="${CW - M.right}" y1="${thr}" y2="${thr}"/>`);
-  p.push(`<text class="ps-thr-label" x="${CW - M.right - 4}" y="${f1(y(res.threshold) - 5)}" text-anchor="end">stop threshold ${int(res.threshold)}</text>`);
-  const dots = measured.traj
-    .filter(([t]) => t <= LIMIT_S)
-    .map(([t, rem]) => `<circle cx="${f1(x(t))}" cy="${f1(y(rem))}" r="2.4"/>`)
-    .join("");
-  p.push(`<g class="ps-meas${dim ? " ps-dim" : ""}">${dots}</g>`);
-  p.push(`<path class="ps-sim" d="${simPath(res)}"/>`);
+  o.push(`<line class="pcs-thr" x1="${M.left}" x2="${CW - M.right}" y1="${thr}" y2="${thr}"/>`);
+  if (p.measured) {
+    const dots = p.measured.traj
+      .filter(([t]) => t <= LIMIT_S)
+      .map(([t, rem]) => `<circle cx="${f1(x(t))}" cy="${f1(y(rem))}" r="1.9"/>`)
+      .join("");
+    o.push(`<g class="pcs-meas">${dots}</g>`);
+  }
+  o.push(`<path class="pcs-sim" d="${simPath(res)}"/>`);
+  if (p.state.autoConverge) {
+    for (const s of throttleSteps(res)) {
+      const xx = f1(x(s.t));
+      o.push(`<line class="pcs-throttle" x1="${xx}" x2="${xx}" y1="${CH - M.bottom - 7}" y2="${CH - M.bottom}"/>`);
+    }
+    o.push(`<text class="pcs-note pcs-note-thr" x="${CW - M.right - 3}" y="${CH - M.bottom - 10}" text-anchor="end">throttle steps to ${res.maxThrottle}%</text>`);
+  }
   if (!res.converged) {
-    p.push(`<text class="ps-note" x="${CW - M.right - 4}" y="${CH - M.bottom - 8}" text-anchor="end">simulation: does not converge in ${LIMIT_S} s</text>`);
+    o.push(`<text class="pcs-note" x="${CW - M.right - 3}" y="${M.top + 12}" text-anchor="end">simulation: no convergence in ${LIMIT_S} s</text>`);
   }
   const label = res.converged
-    ? `Simulated pre-copy at ${int(s.rate)} pages per second: converges after ${res.rounds.length} rounds in ${secs(res.totalS)}.`
-    : `Simulated pre-copy at ${int(s.rate)} pages per second: does not converge within ${LIMIT_S} s.`;
-  return `<svg class="ps-chart" viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${esc(label)}">${p.join("")}</svg>`;
+    ? `${p.title}: the simulation at ${int(p.state.rate)} pages per second converges after ${res.rounds.length} rounds in ${secs(res.totalS)}.`
+    : `${p.title}: the simulation at ${int(p.state.rate)} pages per second does not converge within ${LIMIT_S} s.`;
+  return `<svg class="pcs-chart" viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${esc(label)}">${o.join("")}</svg>`;
 }
 
-export function readout(s: State, m: Measured): string {
-  const res = run(s);
-  const meas = (v: number | null, f: (v: number) => string) => (v === null ? "–" : f(v));
-  const rows: [string, string, string][] = [
-    [
-      "Outcome",
-      res.converged ? "converges" : `does not converge in ${LIMIT_S} s`,
-      (m.status === "completed" ? "completed" : `timed out at ${LIMIT_S} s`) + ` (${m.completedSeeds} of ${m.seeds} runs completed)`,
-    ],
-    ["Total time", res.converged ? secs(res.totalS) : "–", meas(m.totalS, secs)],
-    [
-      "Rounds / bitmap syncs",
-      `${int(res.rounds.length)} rounds${res.converged ? "" : ` by ${LIMIT_S} s`}`,
-      `${int(m.syncs)} syncs${m.syncsAtLimit ? ` by ${LIMIT_S} s` : ""}`,
-    ],
-    ["Data sent", `${int(res.sentMB)} MB`, meas(m.sentMB, (v) => `${int(v)} MB`)],
-    ["Downtime", res.converged ? `${int(res.downtimeS * 1000)} ms` : "–", meas(m.downtimeMs, (v) => `${int(v)} ms`)],
-  ];
-  if (s.autoConverge || m.autoConverge) {
-    rows.push(["Peak throttle", s.autoConverge ? `${res.maxThrottle}%` : "off", m.autoConverge ? `${m.maxThrottle}%` : "off"]);
-  }
-  const what = `${int(m.rate)} writes/s${m.pattern === "hot" ? ", hot set" : ""}${m.autoConverge ? ", auto-converge" : ""}`;
-  const head = `<tr><th></th><th>Simulation</th><th>Measured QEMU (${esc(what)})</th></tr>`;
-  const body = rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join("");
-  return `<table class="ps-table"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+export function panel(p: Panel): string {
+  const sub = `simulated at ${int(p.state.rate)} pages/s${p.measured ? "" : "; not measured"}`;
+  return `<div class="pcs-panel" data-panel="${p.key}"><p class="pcs-ptitle"><b>${esc(p.title)}</b> <span>${esc(sub)}</span></p>${chart(p)}</div>`;
 }
 
-export function note(name: PresetName): string {
-  const m = MEASURED[name];
-  return `Preset rate ${int(presetRate(name))} pages/s, calibrated from QEMU's measured dirty rate (${int(m.qemuDirtyRate)} pages/s, averaged over each sync period) for a writer set to ${int(m.rate)} writes/s.`;
+export function simText(res: Result): string {
+  if (!res.converged) return `no convergence in ${LIMIT_S} s (${int(res.rounds.length)} rounds)`;
+  return `${secs(res.totalS)}, ${int(res.rounds.length)} rounds, ${int(res.downtimeS * 1000)} ms down${res.maxThrottle ? `, throttle ${res.maxThrottle}%` : ""}`;
 }
 
-export const rateText = (r: number) => `${int(r)} pages/s`;
+export function measText(m: Measured | null): string {
+  if (!m) return "not measured";
+  const runs = `${m.completedSeeds} of ${m.seeds} runs completed`;
+  if (m.status !== "completed" || m.totalS === null) return `timed out at ${LIMIT_S} s (${runs})`;
+  return `${secs(m.totalS)}, ${int(m.syncs)} syncs, ${int(m.downtimeMs ?? 0)} ms down${m.autoConverge ? `, throttle ${m.maxThrottle}%` : ""} (${runs})`;
+}
 
-const pressed = (b: boolean) => `aria-pressed="${b}"`;
-
-export function controls(s: State): string {
-  return (
-    `<label class="ps-slider"><span>Write rate <output name="rate-out">${rateText(s.rate)}</output></span>` +
-    `<input type="range" name="rate" min="0" max="${RATE_MAX}" step="1" value="${s.rate}" disabled></label>` +
-    `<div class="ps-buttons">` +
-    `<div class="ps-group" role="group" aria-label="Write pattern">` +
-    `<button type="button" name="uniform" ${pressed(s.pattern === "uniform")} disabled>Uniform</button>` +
-    `<button type="button" name="hot" ${pressed(s.pattern === "hot")} disabled>Hot set</button></div>` +
-    `<button type="button" name="ac" ${pressed(s.autoConverge)} disabled>Auto-converge</button>` +
-    `<div class="ps-group" role="group" aria-label="Writer" data-part="writer"${s.autoConverge ? "" : " hidden"}>` +
-    `<button type="button" name="cpu" ${pressed(s.writer === "cpu")} disabled>CPU-bound writer</button>` +
-    `<button type="button" name="wall" ${pressed(s.writer === "wall")} disabled>Wall-clock writer</button></div>` +
-    `</div>`
-  );
+export function table(): string {
+  const head = `<tr><th>Setting</th><th>Simulation</th><th>Measured QEMU, run shown</th></tr>`;
+  const body = PANELS.map((p) => `<tr><td>${esc(p.title)}</td><td>${esc(simText(run(p.state)))}</td><td>${esc(measText(p.measured))}</td></tr>`).join("");
+  return `<table class="pcs-table"><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
 export const LEGEND =
-  `<span class="ps-key ps-key-sim">simulation: pages dirty at the start of each round</span>` +
-  `<span class="ps-key ps-key-meas">measured: pages QEMU still had to send</span>` +
-  `<span class="ps-key ps-key-thr">stop threshold</span>`;
+  `<span class="pcs-key pcs-key-sim">simulation: pages dirty at the start of each round</span>` +
+  `<span class="pcs-key pcs-key-meas">measured: pages QEMU still had to send</span>` +
+  `<span class="pcs-key pcs-key-thr">stop threshold, ${int(B * DOWNTIME_S)} pages</span>`;
 
 export const CAPTION =
-  `Simulation of pre-copy rounds, computed in the page from expected values: ${int(W)} pages (256 MiB) written at random pages, ` +
-  `a link of ${int(B)} pages/s (32 MiB/s), a ${int(DOWNTIME_S * 1000)} ms downtime limit, so the guest stops once the pages dirtied in a round fit in ${int(B * DOWNTIME_S)} pages. ` +
-  `The hot set is 10% of the pages receiving 90% of the writes. Auto-converge follows QEMU 8.2's defaults: throttle 20%, then +10 points, up to 99%. ` +
-  `Dots are a QEMU 8.2.2 migration of a 1 GiB TCG guest at the same bandwidth and limit; its first pass also covers the rest of guest memory, so it runs past 8 s and its points start above the chart.`;
+  `Simulation of pre-copy rounds from expected values: ${int(W)} pages (256 MiB) written at random pages, ` +
+  `a link of ${int(B)} pages/s (32 MiB/s) and a ${int(DOWNTIME_S * 1000)} ms downtime limit, so the guest stops once the pages dirtied in a round fit in ${int(B * DOWNTIME_S)} pages. ` +
+  `Each simulated rate is calibrated from QEMU's measured dirty rate for that run. The hot set is 10% of the pages receiving 90% of the writes. Auto-converge follows QEMU 8.2's defaults (throttle 20%, then +10 points, up to 99%); ticks on the time axis mark the simulated throttle steps. ` +
+  `Dots are a QEMU 8.2.2 migration of a 1 GiB TCG guest at the same bandwidth and limit; its first pass also covers the rest of guest memory, so its points start after 8 s.`;
 
-export function render(props: Props): string {
-  const name = presetName(props.preset);
-  const s = presetState(name);
-  const m = MEASURED[name];
+export function render(props: Props = {}): string {
   const caption = typeof props.caption === "string" && props.caption ? props.caption : CAPTION;
   return [
-    `<figure class="ps" data-preset="${name}">`,
-    `<div class="ps-controls">${controls(s)}</div>`,
-    `<div class="ps-legend" aria-hidden="true">${LEGEND}</div>`,
-    `<div class="ps-plot" data-part="chart">${chart(s, m, false)}</div>`,
-    `<p class="ps-calib">${esc(note(name))}</p>`,
-    `<div class="ps-readout" data-part="readout" aria-live="polite">${readout(s, m)}</div>`,
+    `<figure class="pcs" aria-label="Simulated and measured pre-copy migrations at six settings">`,
+    `<div class="pcs-legend" aria-hidden="true">${LEGEND}</div>`,
+    `<div class="pcs-grid-panels">${PANELS.map(panel).join("")}</div>`,
+    `<div class="pcs-readout">${table()}</div>`,
     `<figcaption>${esc(caption)}</figcaption>`,
     `</figure>`,
   ].join("");

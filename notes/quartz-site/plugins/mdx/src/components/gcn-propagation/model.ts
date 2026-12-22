@@ -13,7 +13,9 @@
 //
 // "Hops" is how many of the two layers multiply by A_hat; the others use the
 // identity. hops = 2 is the trained model, hops = 0 is the same weights with
-// the graph removed.
+// the graph removed. Any node of a target's subgraph can also be taken out:
+// its edges go, and the degrees of its neighbours drop by one, as if the
+// paper had never been in Cora.
 
 import exported from "../../../../../../content/ml/deep-learning/graph-neural-networks-experiments/gcn_cora_figure.json";
 
@@ -49,19 +51,34 @@ for (const [a, b] of edges) {
   neighbours[b].push(a);
 }
 
+/** Nodes taken out of the graph, with every edge they had. */
+export type Removed = ReadonlySet<number>;
+const NONE: Removed = new Set<number>();
+
+/**
+ * d~ of node u once the removed nodes are gone: its full-graph degree plus the
+ * self-loop, less one for each removed neighbour. Every Cora edge among the
+ * exported nodes is exported, so the removed neighbours of u are all in its
+ * list.
+ */
+export const degree = (u: number, removed: Removed = NONE): number => nodes[u].deg - neighbours[u].filter((w) => removed.has(w)).length;
+
 /** The normalized adjacency entry A_hat[u][w] for an edge or a self-loop. */
-export const weight = (u: number, w: number): number => 1 / Math.sqrt(nodes[u].deg * nodes[w].deg);
+export const weight = (u: number, w: number, removed: Removed = NONE): number => 1 / Math.sqrt(degree(u, removed) * degree(w, removed));
+
+/** Neighbours of u that are still in the graph. */
+const present = (u: number, removed: Removed) => neighbours[u].filter((w) => !removed.has(w));
 
 /** Layer 1 at node u: relu(sum over w in N(u) and u of A_hat[u][w] p_w), or relu(p_u) without the graph. */
-export function hidden(u: number, propagate: boolean): number[] {
+export function hidden(u: number, propagate: boolean, removed: Removed = NONE): number[] {
   const h = new Array<number>(HIDDEN).fill(0);
   const add = (w: number, c: number) => {
     const p = nodes[w].p;
     for (let k = 0; k < HIDDEN; k++) h[k] += c * p[k];
   };
   if (propagate) {
-    add(u, weight(u, u));
-    for (const w of neighbours[u]) add(w, weight(u, w));
+    add(u, weight(u, u, removed));
+    for (const w of present(u, removed)) add(w, weight(u, w, removed));
   } else add(u, 1);
   return h.map((v) => (v > 0 ? v : 0));
 }
@@ -72,13 +89,13 @@ const times = (h: number[]): number[] => {
   return z;
 };
 
-/** The logits of node v with A_hat applied in the first `hops` layers. */
-export function logits(v: number, hops: number): number[] {
-  if (hops < 2) return times(hidden(v, hops === 1));
+/** The logits of node v with A_hat applied in the first `hops` layers, after taking out the removed nodes. */
+export function logits(v: number, hops: number, removed: Removed = NONE): number[] {
+  if (hops < 2) return times(hidden(v, hops === 1, removed));
   const z = new Array<number>(CLASSES).fill(0);
-  for (const u of [v, ...neighbours[v]]) {
-    const m = times(hidden(u, true));
-    const c = weight(v, u);
+  for (const u of [v, ...present(v, removed)]) {
+    const m = times(hidden(u, true, removed));
+    const c = weight(v, u, removed);
     for (let k = 0; k < CLASSES; k++) z[k] += c * m[k];
   }
   return z;
@@ -151,22 +168,24 @@ export function layout(v: number): Map<number, [number, number]> {
   return pos;
 }
 
-/** One step for the figure: the target's probabilities and its aggregation weights. */
+/** The figure's state: the target's probabilities at each hop count and its aggregation weights. */
 export interface View {
+  t: number;
   target: Target;
-  hops: number;
-  probs: number[];
-  pred: number;
+  removed: Removed;
+  /** probs[h] and pred[h] for h = 0, 1, 2 layers that propagate. */
+  probs: number[][];
+  pred: number[];
   rows: { node: number; weight: number }[];
 }
 
-export function view(t: number, hops: number): View {
+export function view(t: number, removed: Removed = NONE): View {
   const target = targets[t];
   const v = target.node;
-  const probs = softmax(logits(v, hops));
-  const rows = [v, ...[...neighbours[v]].sort((a, b) => weight(v, b) - weight(v, a) || nodes[a].id - nodes[b].id)].map((u) => ({
+  const probs = [0, 1, 2].map((h) => softmax(logits(v, h, removed)));
+  const rows = [v, ...present(v, removed).sort((a, b) => weight(v, b, removed) - weight(v, a, removed) || nodes[a].id - nodes[b].id)].map((u) => ({
     node: u,
-    weight: weight(v, u),
+    weight: weight(v, u, removed),
   }));
-  return { target, hops, probs, pred: argmax(probs), rows };
+  return { t, target, removed, probs, pred: probs.map(argmax), rows };
 }

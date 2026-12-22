@@ -1,57 +1,63 @@
-// Browser side of the retry lab: the buttons and sliders change the setting,
-// and the diagram, bars and readout are recomputed from the model.
+// Browser side of the retry lab: the reader drops or delivers each request
+// and reply on the diagram (click, or Enter or Space on a focused arrow) and
+// picks the server's semantics; the diagram, the caller's view and the
+// outlined bin are recomputed from the model.
 
 import { enableControls, frameScheduler, lookup } from "../../shared/dom";
-import { LOSS_STEPS, type Mode } from "./model";
-import { bars, initialState, ladder, legend, NARROW_PX, pct, readout, traceText, W, W_NARROW } from "./render";
+import { type Mode } from "./model";
+import { dists, initialState, ladder, NARROW_PX, outcome, W, W_NARROW } from "./render";
 
 export function mount(root: HTMLElement): () => void {
-  const figure = root.querySelector<HTMLElement>("figure.rl");
+  const figure = root.querySelector<HTMLElement>("figure.rtl");
   if (!figure) return () => {};
-  const { part, output } = lookup(figure);
-  const form = figure.querySelector<HTMLFormElement>("form.rl-controls")!;
-  const s = initialState({ mode: figure.dataset.mode, q: figure.dataset.q, r: figure.dataset.r, seed: figure.dataset.seed });
+  const { part } = lookup(figure);
+  const s = initialState({ mode: figure.dataset.mode });
 
-  const sync = () => {
-    for (const b of form.querySelectorAll<HTMLButtonElement>('button[name="mode"]')) {
-      b.setAttribute("aria-pressed", String(b.value === s.mode));
+  const draw = () => {
+    const active = document.activeElement as Element | null;
+    const focused = active && figure.contains(active) ? active.closest(".rtl-msg") : null;
+    const key = focused ? `.rtl-msg[data-send="${focused.getAttribute("data-send")}"][data-kind="${focused.getAttribute("data-kind")}"]` : null;
+    part("ladder").innerHTML = ladder(s, figure.clientWidth < NARROW_PX ? W_NARROW : W, true);
+    part("outcome").innerHTML = outcome(s);
+    part("dists").innerHTML = dists(s);
+    for (const b of figure.querySelectorAll<HTMLButtonElement>('button[name="mode"]')) b.setAttribute("aria-pressed", String(b.value === s.mode));
+    figure.dataset.mode = s.mode;
+    if (key) {
+      // The arrow may be gone (a send that no longer happens); fall back to the nearest one before it.
+      const el = figure.querySelector<SVGGElement>(key) ?? [...figure.querySelectorAll<SVGGElement>(".rtl-msg")].pop();
+      el?.focus();
     }
-    output("q-out").value = pct(s.q);
-    output("r-out").value = pct(s.r);
-    output("sends-out").value = String(s.sends);
   };
-  const { schedule, cancel } = frameScheduler(() => {
-    sync();
-    const w = figure.clientWidth < NARROW_PX ? W_NARROW : W;
-    part("trace-text").textContent = traceText(s);
-    part("ladder").innerHTML = ladder(s, w);
-    part("bars").innerHTML = bars(s, w);
-    part("legend").innerHTML = legend(s);
-    part("readout").innerHTML = readout(s);
-  });
+  const { schedule, cancel } = frameScheduler(draw);
 
+  const flip = (el: Element | null): boolean => {
+    const g = el?.closest(".rtl-msg");
+    if (!g || !figure.contains(g)) return false;
+    const i = Number(g.getAttribute("data-send"));
+    const kind = g.getAttribute("data-kind") as "req" | "rep";
+    s.drops[kind][i] = !s.drops[kind][i];
+    schedule();
+    return true;
+  };
   const onClick = (event: Event) => {
-    const b = (event.target as Element).closest("button");
-    if (!b || !figure.contains(b)) return;
-    if (b.name === "mode") s.mode = b.value as Mode;
-    else if (b.name === "resample") s.seed = (s.seed * 1103515245 + 12345) >>> 0;
-    else return;
-    schedule();
+    const target = event.target as Element;
+    const b = target.closest<HTMLButtonElement>('button[name="mode"]');
+    if (b && figure.contains(b)) {
+      s.mode = b.value as Mode;
+      schedule();
+      return;
+    }
+    flip(target);
   };
-  const onInput = (event: Event) => {
-    const el = event.target as HTMLInputElement;
-    const v = Number(el.value);
-    if (el.name === "q") s.q = LOSS_STEPS[v];
-    else if (el.name === "r") s.r = LOSS_STEPS[v];
-    else if (el.name === "sends") s.sends = v;
-    else return;
-    schedule();
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (!(event.target as Element).closest(".rtl-msg")) return;
+    if (flip(event.target as Element)) event.preventDefault();
   };
-  const onSubmit = (event: Event) => event.preventDefault();
 
-  // The build renders the wide layout; a narrow figure redraws with a
+  // The build renders the wide diagram; a narrow figure redraws it with a
   // narrower coordinate system so the labels stay legible.
-  let narrow = false;
+  let narrow: boolean | null = null;
   const ro = new ResizeObserver(() => {
     const now = figure.clientWidth < NARROW_PX;
     if (now !== narrow) {
@@ -63,13 +69,12 @@ export function mount(root: HTMLElement): () => void {
 
   enableControls(figure);
   figure.addEventListener("click", onClick);
-  form.addEventListener("input", onInput);
-  form.addEventListener("submit", onSubmit);
+  figure.addEventListener("keydown", onKey);
+  draw();
   return () => {
     cancel();
     ro.disconnect();
     figure.removeEventListener("click", onClick);
-    form.removeEventListener("input", onInput);
-    form.removeEventListener("submit", onSubmit);
+    figure.removeEventListener("keydown", onKey);
   };
 }

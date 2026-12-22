@@ -1,13 +1,15 @@
 // Markup for the schedule timeline. Each copy of the figure shows one small
-// scenario (the jobs, the policies to compare, and at most one control), so a
-// note can place several copies next to the paragraphs they illustrate. The
-// build renders the finished figure; client.ts only redraws the chart when the
-// control moves.
+// scenario: the jobs, one row of service per policy (or per value of one
+// policy parameter, for a static comparison), and at most one control, which
+// sits on the timeline itself. With control="swap" the reader reorders jobs by
+// clicking them; with control="arrival" the reader drags one job's arrival
+// mark along the time axis. The build renders the finished figure; client.ts
+// only redraws the rows when the reader acts.
 
 import { esc, num } from "../../shared/format";
 import { LETTERS, meanResponse, parseJobs, POLICIES, simulate, type Job, type Params, type Policy } from "./model";
 
-export const CONTROLS = ["none", "swap", "arrival", "quantum", "boost"] as const;
+export const CONTROLS = ["none", "swap", "arrival"] as const;
 export type Control = (typeof CONTROLS)[number];
 
 export interface Props {
@@ -18,7 +20,11 @@ export interface Props {
   q0?: number;
   levels?: number;
   boost?: number;
-  /** For control="arrival": the index of the job whose arrival the slider moves. */
+  /** Draw the first policy once per value of this parameter ("quantum" or "boost"). */
+  vary?: string;
+  /** The values for vary, "1, 3, 4, 8"; 0 means no boost. */
+  values?: string;
+  /** For control="arrival": the index of the job whose arrival the reader moves. */
   job?: number;
   min?: number;
   max?: number;
@@ -26,19 +32,25 @@ export interface Props {
   caption?: string;
 }
 
+/** One row of the chart: a policy run with its own parameters. */
+export interface Row {
+  policy: Policy;
+  params: Params;
+  label: string;
+}
+
 /** Everything a copy of the figure needs; it rides on the figure as JSON. */
 export interface State {
   jobs: Job[];
-  policies: Policy[];
+  rows: Row[];
   control: Control;
-  params: Params;
   /** The back-to-back order for control="swap". */
   order: number[];
   job: number;
   min: number;
   max: number;
   step: number;
-  /** The time axis is fixed for the figure so it doesn't jump as a control moves. */
+  /** The time axis is fixed for the figure so it doesn't jump as the reader acts. */
   horizon: number;
   /** The last swap, for the readout. */
   swapped?: { first: number; second: number; before: number; after: number };
@@ -54,7 +66,24 @@ const NAMES: Record<Policy, string> = {
   mlfq: "MLFQ",
 };
 
-const fmt = (v: number): string => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)).replace("-", "−") : num(v, 2).replace(/0$/, ""));
+export const fmt = (v: number): string => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)).replace("-", "−") : num(v, 2).replace(/0$/, ""));
+
+function rowsFrom(props: Props, policies: Policy[], params: Params): Row[] {
+  const vary = props.vary === "quantum" || props.vary === "boost" ? props.vary : undefined;
+  const values = (props.values ?? "")
+    .split(",")
+    .map((v) => Number(v.trim()))
+    .filter((v) => Number.isFinite(v) && v >= 0 && (vary !== "quantum" || v > 0));
+  const plain = (policy: Policy): Row => ({ policy, params, label: policy === "rr" ? `RR, q = ${fmt(params.quantum)}` : NAMES[policy] });
+  if (!vary || !values.length) return policies.map(plain);
+  const [first, ...rest] = policies;
+  const varied = values.map((v): Row =>
+    vary === "quantum"
+      ? { policy: first, params: { ...params, quantum: v }, label: `${NAMES[first]}, q = ${fmt(v)}` }
+      : { policy: first, params: { ...params, boost: v }, label: v === 0 ? "no boost" : `S = ${fmt(v)}` },
+  );
+  return [...varied, ...rest.map(plain)];
+}
 
 export function stateFrom(props: Props): State {
   const jobs = parseJobs(props.jobs ?? "0:8, 0:4, 0:1").slice(0, LETTERS.length);
@@ -69,34 +98,32 @@ export function stateFrom(props: Props): State {
     levels: typeof props.levels === "number" && props.levels >= 1 ? Math.min(Math.floor(props.levels), 8) : 3,
     boost: typeof props.boost === "number" && props.boost >= 0 ? props.boost : 0,
   };
+  const rows = rowsFrom(props, policies.length ? policies : ["fifo"], params);
   const job = typeof props.job === "number" && props.job >= 0 && props.job < jobs.length ? props.job : jobs.length - 1;
-  const max = typeof props.max === "number" ? props.max : control === "quantum" ? 8 : control === "boost" ? 10 : 8;
-  const min = typeof props.min === "number" ? props.min : control === "quantum" ? 0.5 : 0;
-  const step = typeof props.step === "number" && props.step > 0 ? props.step : control === "quantum" ? 0.5 : 1;
-  const finalPolicies: Policy[] = policies.length ? policies : ["fifo"];
-  // The axis ends at the latest completion any slider position produces, so it
-  // stays put while the control moves and has no empty stretch at the end.
-  const values: number[] = [];
-  if (control === "arrival" || control === "quantum" || control === "boost") for (let v = min; v <= max + 1e-9; v += step) values.push(v);
-  else values.push(0);
+  const min = typeof props.min === "number" ? props.min : 0;
+  const max = typeof props.max === "number" ? props.max : 8;
+  const step = typeof props.step === "number" && props.step > 0 ? props.step : 1;
+  // The axis ends at the latest completion any arrival time produces, so it
+  // stays put while the reader drags and has no empty stretch at the end.
+  const arrivals = control === "arrival" ? arrivalValues(min, max, step) : [undefined];
   let end = 1;
-  for (const v of values) {
-    const js = control === "arrival" ? jobs.map((j, i) => (i === job ? { ...j, arrival: v } : j)) : jobs;
-    const ps: Params = control === "quantum" ? { ...params, quantum: v } : control === "boost" ? { ...params, boost: v } : params;
-    for (const policy of finalPolicies) end = Math.max(end, ...simulate(policy, js, ps).done);
+  for (const a of arrivals) {
+    const js = a === undefined ? jobs : jobs.map((j, i) => (i === job ? { ...j, arrival: a } : j));
+    for (const r of rows) end = Math.max(end, a ?? 0, ...simulate(r.policy, js, r.params).done);
   }
-  return {
-    jobs,
-    policies: finalPolicies,
-    control,
-    params,
-    order: jobs.map((_, i) => i),
-    job,
-    min,
-    max,
-    step,
-    horizon: Math.ceil(end),
-  };
+  return { jobs, rows, control, order: jobs.map((_, i) => i), job, min, max, step, horizon: Math.ceil(end) };
+}
+
+export function arrivalValues(min: number, max: number, step: number): number[] {
+  const out: number[] = [];
+  for (let k = 0; min + k * step <= max + 1e-9; k++) out.push(+(min + k * step).toFixed(9));
+  return out;
+}
+
+/** Snaps a time to the arrival control's grid. */
+export function snapArrival(s: State, t: number): number {
+  const k = Math.round((t - s.min) / s.step);
+  return Math.min(s.max, Math.max(s.min, +(s.min + k * s.step).toFixed(9)));
 }
 
 function niceStep(span: number): number {
@@ -104,24 +131,34 @@ function niceStep(span: number): number {
   return 100;
 }
 
-function rowName(policy: Policy, s: State): string {
-  if (policy === "rr") return `RR, q = ${fmt(s.params.quantum)}`;
-  return NAMES[policy];
+const pctOf = (s: State) => (t: number) => `${((t / s.horizon) * 100).toFixed(3)}%`;
+
+/** The arrival marks, above the rows. With control="arrival", one of them is a slider. */
+export function arrivalsHtml(s: State, interactive: boolean): string {
+  const pct = pctOf(s);
+  const show = s.control === "arrival" || s.jobs.some((j) => j.arrival > 0);
+  if (!show) return "";
+  const marks = s.jobs
+    .map((j, i) => {
+      const name = `${LETTERS[i]} arrives at ${fmt(j.arrival)}`;
+      if (s.control === "arrival" && i === s.job) {
+        const state = interactive ? `tabindex="0"` : `tabindex="-1" aria-disabled="true"`;
+        return `<span class="st-arrive st-drag st-c${i % 5}" role="slider" ${state} aria-label="Arrival time of ${LETTERS[i]}" aria-valuemin="${s.min}" aria-valuemax="${s.max}" aria-valuenow="${j.arrival}" aria-valuetext="${esc(name)}" data-part="handle" style="left:${pct(j.arrival)}" title="${esc(name)}">${LETTERS[i]}</span>`;
+      }
+      return `<span class="st-arrive st-c${i % 5}" style="left:${pct(j.arrival)}" title="${esc(name)}">${LETTERS[i]}</span>`;
+    })
+    .join("");
+  const cls = s.control === "arrival" ? "st-row st-arrivals st-movable" : "st-row st-arrivals";
+  return `<div class="${cls}"><span class="st-name">Arrive</span><div class="st-track" data-part="arrivals">${marks}</div><span class="st-stat"></span></div>`;
 }
 
-/** The rows, the arrival marks and the axis. */
-export function chartHtml(s: State, interactive: boolean): string {
-  const pct = (t: number) => `${((t / s.horizon) * 100).toFixed(3)}%`;
+/** The policy rows and the time axis. */
+export function rowsHtml(s: State, interactive: boolean): string {
+  const pct = pctOf(s);
   const rows: string[] = [];
-  const late = s.jobs.some((j) => j.arrival > 0);
-  if (late) {
-    const marks = s.jobs
-      .map((j, i) => `<span class="st-arrive st-c${i % 5}" style="left:${pct(j.arrival)}" title="${LETTERS[i]} arrives at ${fmt(j.arrival)}">${LETTERS[i]}</span>`)
-      .join("");
-    rows.push(`<div class="st-row st-arrivals"><span class="st-name">Arrive</span><div class="st-track">${marks}</div><span class="st-stat"></span></div>`);
-  }
-  for (const policy of s.policies) {
-    const sched = simulate(policy, s.jobs, s.params, s.order);
+  for (const row of s.rows) {
+    const { policy } = row;
+    const sched = simulate(policy, s.jobs, row.params, s.order);
     const pieces = sched.pieces
       .map((p) => {
         const w = p.end - p.start;
@@ -142,13 +179,31 @@ export function chartHtml(s: State, interactive: boolean): string {
       s.control === "swap" && policy === "order"
         ? `ΣC = ${fmt(sched.done.reduce((a, b) => a + b, 0))}`
         : `mean ${fmt(Math.round(meanResponse(s.jobs, sched) * 100) / 100)}`;
-    rows.push(`<div class="st-row"><span class="st-name">${esc(rowName(policy, s))}</span><div class="st-track">${pieces}${ends}</div><span class="st-stat">${stat}</span></div>`);
+    rows.push(`<div class="st-row"><span class="st-name">${esc(row.label)}</span><div class="st-track">${pieces}${ends}</div><span class="st-stat">${stat}</span></div>`);
   }
   const step = niceStep(s.horizon);
   const ticks: string[] = [];
   for (let t = 0; t <= s.horizon + 1e-9; t += step) ticks.push(`<span style="left:${pct(t)}">${t}</span>`);
   rows.push(`<div class="st-row st-axis"><span class="st-name"></span><div class="st-track">${ticks.join("")}</div><span class="st-stat"></span></div>`);
   return rows.join("");
+}
+
+export function chartHtml(s: State, interactive: boolean): string {
+  return `${arrivalsHtml(s, interactive)}<div class="st-rows" data-part="rows">${rowsHtml(s, interactive)}</div>`;
+}
+
+/** At job j's arrival under SRPT: the job in service and its remaining work, if any. */
+export function srptAtArrival(s: State): { job: number; left: number } | null {
+  const j = s.job;
+  const t = s.jobs[j].arrival;
+  // What SRPT has done when j arrives is the schedule of the other jobs up to t.
+  const idx = s.jobs.map((_, i) => i).filter((i) => i !== j);
+  const sched = simulate("srpt", idx.map((i) => s.jobs[i]));
+  const piece = sched.pieces.find((p) => p.start < t + 1e-9 && p.end > t + 1e-9);
+  if (!piece) return null;
+  const served = sched.pieces.filter((p) => p.job === piece.job && p.start < t).reduce((a, p) => a + Math.min(p.end, t) - p.start, 0);
+  const who = idx[piece.job];
+  return { job: who, left: s.jobs[who].size - served };
 }
 
 export function readoutText(s: State): string {
@@ -160,27 +215,30 @@ export function readoutText(s: State): string {
     const d = after - before;
     return `Moving ${LETTERS[second]} (size ${fmt(p2)}) ahead of ${LETTERS[first]} (size ${fmt(p1)}) changed ΣC from ${fmt(before)} to ${fmt(after)}: ${fmt(p2)} − ${fmt(p1)} = ${fmt(d)}.`;
   }
+  if (s.control === "arrival") {
+    const j = s.job;
+    const t = s.jobs[j].arrival;
+    const size = s.jobs[j].size;
+    const at = srptAtArrival(s);
+    if (!at) return `${LETTERS[j]} (size ${fmt(size)}) arrives at ${fmt(t)} to an idle server.`;
+    const who = LETTERS[at.job];
+    if (at.left >= s.jobs[at.job].size - 1e-9 && size < at.left - 1e-9)
+      return `${LETTERS[j]} (size ${fmt(size)}) arrives at ${fmt(t)}, before ${who} has run: SRPT starts ${LETTERS[j]} first, since ${fmt(size)} < ${fmt(at.left)}.`;
+    return at.left > size + 1e-9
+      ? `${LETTERS[j]} (size ${fmt(size)}) arrives at ${fmt(t)}, when ${who} has ${fmt(at.left)} left: SRPT preempts ${who}, since ${fmt(size)} < ${fmt(at.left)}.`
+      : `${LETTERS[j]} (size ${fmt(size)}) arrives at ${fmt(t)}, when ${who} has ${fmt(at.left)} left: SRPT keeps ${who} on the server, since ${fmt(size)} ≥ ${fmt(at.left)}.`;
+  }
   return "";
-}
-
-function controlHtml(s: State, interactive: boolean): string {
-  const dis = interactive ? "" : " disabled";
-  if (s.control === "swap") return `<button type="button" name="reset"${dis}>Reset order</button>`;
-  if (s.control === "none") return "";
-  const value = s.control === "arrival" ? s.jobs[s.job].arrival : s.control === "quantum" ? s.params.quantum : s.params.boost;
-  const label = s.control === "arrival" ? `${LETTERS[s.job]} arrives at` : s.control === "quantum" ? "Quantum" : "Boost every";
-  const shown = s.control === "boost" && value === 0 ? "never" : fmt(value);
-  return `<label class="st-slider"><span>${label} <output name="value">${shown}</output></span><input type="range" name="value" min="${s.min}" max="${s.max}" step="${s.step}" value="${value}"${dis}></label>`;
 }
 
 export function render(props: Props): string {
   const s = stateFrom(props);
-  const controls = controlHtml(s, false);
   const readout = readoutText(s);
-  return `<figure class="st" data-state="${esc(JSON.stringify(s))}">
-<div class="st-controls"${controls ? "" : " hidden"}>${controls}</div>
+  const reset = s.control === "swap" ? `<button type="button" name="reset" disabled>Reset order</button>` : "";
+  const foot = readout || reset ? `<div class="st-foot"><p class="st-readout" data-part="readout" aria-live="polite">${esc(readout)}</p>${reset}</div>` : "";
+  return `<figure class="st st-${s.control}"${s.control === "none" ? " data-mdx-static" : ""} data-state="${esc(JSON.stringify(s))}">
 <div class="st-chart" data-part="chart">${chartHtml(s, false)}</div>
-<p class="st-readout" data-part="readout" aria-live="polite"${readout ? "" : " hidden"}>${esc(readout)}</p>
+${foot}
 ${props.caption ? `<figcaption>${esc(props.caption)}</figcaption>` : ""}
 </figure>`;
 }

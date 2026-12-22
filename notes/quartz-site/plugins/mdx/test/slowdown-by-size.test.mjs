@@ -31,22 +31,45 @@ test("SRPT beats PS for 99.9% of sizes at load 0.9", () => {
   srpt.forEach(([m], i) => assert.ok(m < ps[i][0], `bucket ${i}`));
 });
 
-test("renders every preset in the note at every load without NaN", () => {
-  for (const policies of ["fifo,sjf,ps,srpt", "ps,fb,mlfq,mlfq16", "ps,mlfq,mlfq_boost1s", "ps,srpt,srpt_est1,srpt_bounce1"])
-    for (const rho of [0.5, 0.7, 0.9]) {
-      const html = view.render({ policies, rho, caption: "c" });
-      assert.ok(!/NaN|undefined|Infinity/.test(html), `${policies} ${rho}`);
-      assert.equal((html.match(/<polyline/g) ?? []).length, policies.split(",").length);
+const PRESETS = ["fifo,sjf,ps,srpt", "ps,fb,mlfq,mlfq16", "ps,mlfq,mlfq_boost1s", "ps,srpt,srpt_est1,srpt_bounce1"];
+
+test("a static figure: one panel per load asked for, one line per policy in each, no controls", () => {
+  for (const policies of PRESETS)
+    for (const loads of ["0.9", "0.5,0.9", "0.5,0.7,0.9"]) {
+      const html = view.render({ policies, loads, caption: "c" });
+      const n = loads.split(",").length;
+      assert.ok(!/NaN|undefined|Infinity/.test(html), `${policies} ${loads}`);
+      assert.equal((html.match(/<svg /g) ?? []).length, n, "one panel per load");
+      assert.equal((html.match(/<polyline/g) ?? []).length, n * policies.split(",").length);
+      for (const l of loads.split(",")) assert.ok(html.includes(`load ρ = ${l}<`), `panel title ${l}`);
+      assert.ok(!/<button|<input|<select|disabled/.test(html), "no controls in a static figure");
+      // Every point carries its bucket's sizes as a tooltip.
+      assert.equal((html.match(/<title>/g) ?? []).length, n * policies.split(",").length * 13);
     }
-  const s = view.stateFrom({ policies: "ps,bogus", rho: 0.3 });
+  // The note's copies: rho alone still picks one load.
+  assert.deepEqual(view.stateFrom({ policies: "ps", rho: 0.9 }).loads, ["0.9"]);
+  const s = view.stateFrom({ policies: "ps,bogus", loads: "0.3" });
   assert.deepEqual(s.policies, ["ps"]);
-  assert.equal(s.load, "0.9");
+  assert.deepEqual(s.loads, ["0.9"]);
+});
+
+test("each point is the recorded bucket mean, placed on the shared log axis", () => {
+  const s = view.stateFrom({ policies: "ps,srpt", loads: "0.5,0.9" });
+  const f = view.NARROW;
+  for (const load of s.loads) {
+    const svg = view.chartSvg(s, load, f);
+    const ys = [...svg.matchAll(/<circle cx="[^"]+" cy="([^"]+)"/g)].map((m) => Number(m[1]));
+    const want = s.policies.flatMap((p) => model.series(load, p).map(([v]) => f.M.top + (1 - Math.log10(Math.max(v, 1)) / Math.log10(s.top)) * (f.H - f.M.top - f.M.bottom)));
+    assert.equal(ys.length, want.length);
+    ys.forEach((y, i) => assert.ok(Math.abs(y - want[i]) < 0.06, `${load} point ${i}`));
+  }
 });
 
 // Label layout at the font sizes style.scss sets, for desktop and inside
-// fig-phone, where the chart is drawn at about half scale and the text is
-// larger in viewBox units. Every label must stay inside the viewBox and keep
-// 2 units clear of every other label.
+// fig-phone, where a wide chart is drawn at about half scale and the text is
+// larger in viewBox units. Narrow panels are drawn near their own width at
+// both sizes. Every label must stay inside the viewBox and keep 2 units clear
+// of every other label.
 function assertFits(svg, sizes, hidden, what) {
   const boxes = texts(svg, sizes, hidden);
   assert.ok(boxes.length > 0, `${what}: no labels found`);
@@ -54,13 +77,16 @@ function assertFits(svg, sizes, hidden, what) {
   assert.deepEqual(overlaps(boxes, 2), [], `${what}: labels collide`);
 }
 
-test("labels fit on desktop and on phones, and the legend sits under the plot", () => {
-  for (const policies of ["fifo,sjf,ps,srpt", "ps,fb,mlfq,mlfq16", "ps,mlfq,mlfq_boost1s", "ps,srpt,srpt_est1,srpt_bounce1"])
+test("labels fit on desktop and on phones, and the legend sits under the plots", () => {
+  for (const policies of PRESETS)
     for (const load of model.LOADS) {
-      const svg = view.chartSvg({ ...view.stateFrom({ policies }), load });
-      assertFits(svg, { "*": 11, "sb-axis": 11.5 }, [], `${policies} ${load} desktop`);
-      assertFits(svg, { "*": 17, "sb-axis": 15 }, ["sb-thin"], `${policies} ${load} phone`);
+      const s = view.stateFrom({ policies });
+      const wide = view.chartSvg(s, load, view.WIDE);
+      assertFits(wide, { "*": 11, "sbs-axis": 11.5, "sbs-title": 12 }, [], `${policies} ${load} desktop`);
+      assertFits(wide, { "*": 18, "sbs-axis": 15, "sbs-title": 18 }, ["sbs-thin"], `${policies} ${load} phone`);
+      const narrow = view.chartSvg(s, load, view.NARROW);
+      assertFits(narrow, { "*": 11, "sbs-axis": 11.5, "sbs-title": 12 }, [], `${policies} ${load} narrow`);
     }
-  const html = view.render({ policies: "ps,srpt,srpt_est1,srpt_bounce1" });
-  assert.ok(html.indexOf('class="sb-legend"') > html.indexOf("</svg>"));
+  const html = view.render({ policies: "ps,srpt,srpt_est1,srpt_bounce1", loads: "0.5,0.9" });
+  assert.ok(html.indexOf('class="sbs-legend"') > html.lastIndexOf("</svg>"));
 });

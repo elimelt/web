@@ -423,6 +423,53 @@ export function run(mode: Mode): Step[] {
   return mode === "forward" ? forwardSteps() : mode === "document" ? documentSteps() : backwardSteps();
 }
 
+/** How an evaluation used one edge: the iteration that followed it ("J" for the final joins) and how many rows crossed it. */
+export interface Mark {
+  iter: number | "J";
+  rows: number;
+}
+
+/**
+ * The edges each graph evaluation follows, read off the same layers the
+ * evaluation computes. From the locations: a within edge is marked with the
+ * iteration of in_usa or in_europe whose index search returned it, and a
+ * born_in or lives_in edge with J, for the joins with the people. From the
+ * people: a born_in or lives_in edge is read by the seed scan (iteration 0)
+ * and a within edge by the iteration whose rows crossed it, as many times as
+ * rows crossed it.
+ */
+export function edgeMarks(mode: "backward" | "forward"): Map<number, Mark> {
+  const marks = new Map<number, Mark>();
+  const add = (i: number, iter: number | "J") => {
+    const m = marks.get(i);
+    if (m) m.rows += 1;
+    else marks.set(i, { iter, rows: 1 });
+  };
+  if (mode === "backward") {
+    for (const root of [USA, EUROPE]) subtreeLayers(root).via.forEach((edges, k) => edges.forEach((i) => add(i, k)));
+    const inUsa = subtreeLayers(USA).layers.flat();
+    const inEurope = subtreeLayers(EUROPE).layers.flat();
+    for (const i of [...peopleInto(inUsa, "born_in").via, ...peopleInto(inEurope, "lives_in").via]) add(i, "J");
+  } else {
+    upwardLayers().via.forEach((edges, k) => edges.forEach((i) => add(i, k)));
+  }
+  return marks;
+}
+
+/** The vertices an evaluation reaches: the subtrees' members and the people, or every vertex an upward row passes. */
+export function reached(mode: "backward" | "forward"): number[] {
+  const out = new Set<number>();
+  for (const [i] of edgeMarks(mode)) {
+    out.add(EDGES[i].tail);
+    out.add(EDGES[i].head);
+  }
+  if (mode === "backward") {
+    out.add(USA);
+    out.add(EUROPE);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 /** Layout of the drawing, in viewBox units. */
 export const VIEW_W = 640;
 export const VIEW_H = 360;

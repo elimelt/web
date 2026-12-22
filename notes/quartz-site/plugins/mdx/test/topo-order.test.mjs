@@ -155,7 +155,7 @@ test("the httpx drawing: edges clear every pill other than their ends, pills do 
 test("names fit their pills and labels stay inside the SVG at desktop and phone sizes", () => {
   for (const disc of ["fifo", "lifo", "name"]) {
     for (let step = 0; step <= 7; step++) {
-      const svg = r.graphSvg(r.kahnView(disc, step));
+      const svg = r.graphSvg(r.RULE_ORDERS[disc].slice(0, step));
       for (const size of ["desktop", "phone"]) {
         const boxes = texts(svg, { "topo-name": r.NAME_SIZE[size], "topo-count": r.BADGE_SIZE[size] });
         assert.deepEqual(overflow(boxes, viewBox(svg)), []);
@@ -182,9 +182,86 @@ test("Gantt ticks and lane numbers stay inside the SVG and apart at every p", ()
   }
 });
 
+function permutations(n) {
+  if (n === 0) return [[]];
+  const out = [];
+  for (const p of permutations(n - 1)) for (let i = 0; i <= p.length; i++) out.push([...p.slice(0, i), n - 1, ...p.slice(i)]);
+  return out;
+}
+
+test("the httpx graph has 80 topological orders, by brute force over all 5,040 permutations", () => {
+  const all = permutations(d.PACKAGES.names.length).filter((o) => isTopo(d.PACKAGES, o));
+  assert.equal(all.length, 80);
+  assert.equal(m.countOrders(d.PACKAGES), 80);
+  assert.equal(r.TOTAL_ORDERS, 80);
+  // the count after any valid prefix equals the brute-force count of orders with that prefix
+  for (const o of all.slice(0, 20)) {
+    for (let k = 0; k <= o.length; k++) {
+      const pre = o.slice(0, k);
+      const want = all.filter((x) => pre.every((v, i) => x[i] === v)).length;
+      assert.equal(m.countOrders(d.PACKAGES, pre), want, pre.join());
+    }
+  }
+});
+
+test("countOrders matches brute force on random DAGs of up to 8 vertices", () => {
+  for (let seed = 1; seed <= 120; seed++) {
+    const g = randomDag(seed);
+    if (g.names.length > 8) continue;
+    const want = permutations(g.names.length).filter((o) => isTopo(g, o)).length;
+    assert.equal(m.countOrders(g), want, `seed ${seed}`);
+  }
+});
+
+test("replay of a structure's own choices reproduces Kahn's states, and rejects a package that is not ready", () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const g = randomDag(seed);
+    for (const disc of ["fifo", "lifo", "name"]) {
+      const run = m.kahn(g, disc);
+      run.states.forEach((st, i) => {
+        const got = m.replay(g, st.order);
+        assert.deepEqual(got.indeg, st.indeg);
+        assert.deepEqual([...got.ready].sort((a, b) => a - b), [...st.ready].sort((a, b) => a - b));
+        assert.deepEqual([...got.released].sort(), [...st.released].sort(), `seed ${seed} ${disc} step ${i}`);
+      });
+    }
+  }
+  const httpx = d.PACKAGES.names.indexOf("httpx");
+  assert.throws(() => m.replay(d.PACKAGES, [httpx]), /not ready/);
+});
+
+test("the reader's picks: every random sequence of ready choices ends in a topological order", () => {
+  const rand = rng(99);
+  for (let trial = 0; trial < 300; trial++) {
+    const order = [];
+    for (;;) {
+      const st = m.replay(d.PACKAGES, order);
+      if (!st.ready.length) break;
+      order.push(st.ready[Math.floor(rand() * st.ready.length)]);
+    }
+    assert.ok(isTopo(d.PACKAGES, order));
+    assert.match(r.countText(order), /This is 1 of the 80/);
+  }
+});
+
+test("the rule rows mark agreement with the reader's choices", () => {
+  const fifo = r.RULE_ORDERS.fifo;
+  const html = r.rulesHtml(fifo.slice(0, 3));
+  assert.equal((html.match(/agrees so far/g) || []).length >= 1, true);
+  const full = r.rulesHtml(fifo);
+  assert.match(full, /same order/);
+  assert.equal((r.rulesHtml(fifo).match(/topo-same/g) || []).length >= fifo.length, true);
+  const ends = r.kahnNarration(fifo);
+  assert.match(ends, /a queue produces/);
+  const httpx = d.PACKAGES.names.indexOf("httpx");
+  assert.match(r.waitText([], httpx), /httpx is not ready: it still depends on/);
+});
+
 test("render: both presets, controls disabled, readout numbers match the model", () => {
   const k = r.render({ preset: "kahn" });
   assert.match(k, /data-preset="kahn"/);
+  assert.equal((k.match(/name="pick"/g) || []).length, m.replay(d.PACKAGES, []).ready.length);
+  assert.match(k, /80 topological orders exist/);
   assert.ok(!/<button(?![^>]*disabled)/.test(k));
   const s = r.render({ preset: "schedule" });
   assert.match(s, /data-preset="schedule"/);
