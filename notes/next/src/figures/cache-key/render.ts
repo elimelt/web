@@ -34,20 +34,20 @@ export function verdictHtml(r: Result): string {
     const same = here.join() === there.join();
     const why = same
       ? `Prompt ${row + 1} was given K,V computed for a different block of prompt ${from + 1}.`
-      : `“${esc(block)}” ${list(there)} and ${list(here)} have different K,V but the same key.`;
+      : `“${esc(block)}” ${list(there)} and ${list(here)} have different K,V but the same name.`;
     const answers = r.rows.some((x) => x.got !== x.want) ? "" : " The next words happen to come out right; the numbers behind them are not.";
     return `<b class="ck-bad">${lead}</b> ${why}${answers}`;
   }
   const blocks = `${r.reused} of ${r.total} blocks reused.`;
-  if (r.reused < BEST) return `<b>Never wrong, but it misses.</b> ${blocks} The K,V don’t depend on something this key names.`;
-  return `<b class="ck-good">Nothing breaks it.</b> ${blocks} The page tried ${TRIED} short prompts and no two blocks with different K,V share a key.`;
+  if (r.reused < BEST) return `<b>Never wrong, but it misses.</b> ${blocks} The K,V don’t depend on something in this name.`;
+  return `<b class="ck-good">Nothing breaks it.</b> ${blocks} The page tried ${TRIED} short prompts and no two blocks with different K,V share a name.`;
 }
 
 export function render(): string {
   const r = opening as Result;
   const presets = PRESETS.map((p, i) => `<button type="button" name="preset" value="${esc(p)}" aria-pressed="${i === 0}" disabled>${esc(p)}</button>`).join("");
-  return `<div class="ck-code"><span class="ck-line"><i>def</i> key(before, block, user):</span><span class="ck-note"># before: the list of blocks to the left</span><label class="ck-line ck-edit"><i>return</i><input type="text" name="key" value="${esc(PRESETS[0])}" aria-label="The key, as a Python expression" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="80" disabled></label></div>
-<div class="ck-presets" role="group" aria-label="Keys to try">${presets}</div>
+  return `<div class="ck-code"><span class="ck-line"><i>def</i> name(before, block, user):</span><span class="ck-note"># before: the list of blocks to the left</span><label class="ck-line ck-edit"><i>return</i><input type="text" name="key" value="${esc(PRESETS[0])}" aria-label="What goes into the name, as a Python expression" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="80" disabled></label></div>
+<div class="ck-presets" role="group" aria-label="Names to try">${presets}</div>
 <ol class="ck-rows" data-part="rows">${rowsHtml(r)}</ol>
 <p class="ck-key"><i class="ck-computed"></i> computed, as the last block always is <i class="ck-reused"></i> reused <i class="ck-wrong"></i> reused, but wrong for this prompt</p>
 <p class="ck-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r)}</p>`;

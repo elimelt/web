@@ -18,10 +18,18 @@ define("prompt-order", (root) => {
     const o = serve(order, trim.checked);
     part(root, "bars").innerHTML = barsHtml(o);
     part(root, "score").innerHTML = scoreHtml(o, best[`${trim.checked}`]);
-    if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
+    if (focus) {
+      list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
+      point(focus);
+    }
   };
   const last = () => order.length - 2; // the message keeps the final place
   const item = (event: Event) => (event.target as Element).closest<HTMLElement>("[data-id]");
+
+  /** Dims every piece but the pointed-at part's, so its place in the bars shows. */
+  const point = (id?: string) => {
+    for (const el of root.querySelectorAll<HTMLElement>("[data-part-id]")) el.classList.toggle("po-dim", !!id && el.dataset.partId !== id);
+  };
 
   const onDown = (event: PointerEvent) => {
     const el = item(event);
@@ -67,6 +75,14 @@ define("prompt-order", (root) => {
 
   enable(root);
   draw();
+  list.addEventListener("pointerover", (event) => {
+    if (!dragging) point((event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id);
+  });
+  list.addEventListener("pointerleave", () => {
+    if (!dragging) point();
+  });
+  list.addEventListener("focusin", (event) => point(item(event)?.dataset.id));
+  list.addEventListener("focusout", () => point());
   list.addEventListener("pointerdown", onDown);
   list.addEventListener("pointermove", onMove);
   list.addEventListener("pointerup", onUp);

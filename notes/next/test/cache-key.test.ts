@@ -37,10 +37,18 @@ test("a wrong key gives Ben the answer to Ana's prompt", () => {
   }
 });
 
-test("a key that survives the four prompts is broken by ones the page adds", () => {
+test("one block of history gives Cy numbers from Ben's prompt", () => {
   const r = server.answer("before[-1:], block");
-  assert.equal(r.added, 4);
-  assert.ok(r.clash!.row >= r.added);
+  assert.equal(r.added, -1);
+  assert.deepEqual(states("before[-1:], block")[3], "rrwc");
+});
+
+test("a name that survives the four prompts is broken by ones the page adds", () => {
+  for (const key of ["user, block", "before[-2:], block", "sorted(before), block"]) {
+    const r = server.answer(key);
+    assert.equal(r.added, 4, key);
+    assert.ok(r.clash!.row >= r.added, key);
+  }
 });
 
 test("the search covers the number of histories the figure states", () => {

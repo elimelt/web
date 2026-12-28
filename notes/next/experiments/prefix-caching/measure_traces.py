@@ -129,6 +129,17 @@ def lifetime(tr, dist, cap, warm):
             return float((lo + hi) / 2)
 
 
+def common_opening(tr):
+    """The opening that most prompts share: how many tokens of it, and what share of requests start with it."""
+    b, s, size = tr["blocks"], tr["start"], tr["size"]
+    share = lambda k: np.bincount(b[s[:-1][np.diff(s) >= k] + k - 1]).max() / (len(s) - 1)
+    k0 = max(1, 128 // size)  # skip the few tokens that any two prompts share
+    k = k0
+    while share(k + 1) > 0.95 * share(k0):
+        k += 1
+    return dict(tokens=k * size, share_of_requests=float(share(k)))
+
+
 def summary(tr):
     size, tokens = tr["size"], int(tr["inp"].sum())
     dist = lru_distances(tr["blocks"], tr["start"], tr["distinct"])
@@ -155,6 +166,7 @@ def summary(tr):
     )
     res["tokens_per_s_second_half"] = float(tr["inp"][warm].sum() / (tr["t"][-1] / 2))
     res["half_life_64_gib_s"] = lifetime(tr, dist, 64 * 2 ** 20 // (KIB_PER_TOKEN * size), warm)
+    res["common_opening"] = common_opening(tr)
     # Reuse of a parent turn's own prompt, against anything longer or from elsewhere.
     if (tr["parent"] >= 0).any():
         index = {c: i for i, c in enumerate(tr["chat"])}

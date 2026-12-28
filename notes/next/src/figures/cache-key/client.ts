@@ -21,7 +21,7 @@ define("cache-key", (root) => {
       root.classList.remove("ck-stale");
     } catch (e) {
       if (!(e instanceof KeyError)) throw e;
-      part(root, "verdict").textContent = `Not a key yet: ${e.message}.`;
+      part(root, "verdict").textContent = `Not a name yet: ${e.message}.`;
       root.classList.add("ck-stale");
     }
   });
@@ -37,7 +37,7 @@ define("cache-key", (root) => {
       enable(root);
       draw();
     },
-    () => part(root, "verdict").append(" (The model did not load, so the key can’t be changed.)"),
+    () => part(root, "verdict").append(" (The model did not load, so the name can’t be changed.)"),
   );
   return { apply: set };
 });

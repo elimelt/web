@@ -121,7 +121,7 @@ export class Server {
           last = this.model.run(this.ids(r.blocks, i), past);
           past = last.kv;
           row.blocks.push({ text, state: "computed" });
-          if (!found) store.set(name, { kv: this.model.slice(past, at, past.n), row: n, before: r.blocks.slice(0, i) });
+          store.set(name, { kv: this.model.slice(past, at, past.n), row: n, before: r.blocks.slice(0, i) });
         }
       });
       row.got = this.model.nextWord(last!).word;

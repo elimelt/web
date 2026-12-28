@@ -1,15 +1,19 @@
-// Markup for the cold and cached timing: two bars of tokens to compute, and
-// the milliseconds they took, filled in when the reader runs it.
+// Markup for the cold and cached timing: a bar as long as each run took,
+// filled in again when the reader times it on their own device.
 
 import { CACHED, TOKENS } from "./model.ts";
 
-const row = (name: string, computed: number, part: string): string => {
-  const reused = TOKENS - computed;
-  return `<div class="cw-row"><span class="cw-name">${name}</span><span class="cw-bar"><i class="cw-reused" style="flex:${reused}"></i><i class="cw-computed" style="flex:${computed}"></i></span><span class="cw-count">${computed} to run</span><output class="cw-ms" name="${part}">– ms</output></div>`;
-};
+/** Medians of 5 runs in the browser that checked this page (headless Chromium on a cloud machine). */
+export const RECORDED = { cold: 310, cached: 23 };
+
+export const ms = (v: number): string => `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`;
+export const width = (v: number, longest: number): string => `${((v / longest) * 100).toFixed(1)}%`;
+
+const row = (what: string, part: "cold" | "cached"): string =>
+  `<div class="cw-row"><span class="cw-name">${what}</span><span class="cw-track"><i data-part="${part}-bar" style="width:${width(RECORDED[part], RECORDED.cold)}"></i><output name="${part}">${ms(RECORDED[part])}</output></span></div>`;
 
 export function render(): string {
-  return `${row("nothing cached", TOKENS, "cold")}
-${row(`${CACHED} cached`, TOKENS - CACHED, "cached")}
-<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">A ${TOKENS}-token prompt, to the first new token.</span></p>`;
+  return `${row(`nothing stored<b>${TOKENS} tokens to run</b>`, "cold")}
+${row(`${CACHED} stored<b>${TOKENS - CACHED} to run</b>`, "cached")}
+<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">Measured in a browser on a cloud machine.</span></p>`;
 }
