@@ -53,10 +53,10 @@ define("prompt-order", (root) => {
       return event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top - 4 && event.clientY <= r.bottom + 4;
     });
     if (over < 0 || order[over] === dragging) return;
-    // Wait until the pointer is past the middle, so unequal widths don't flip back and forth.
+    // Wait until the pointer is well over the part, so unequal widths don't flip back and forth.
     const r = boxes[over].getBoundingClientRect();
     const from = order.indexOf(dragging);
-    const past = over > from ? event.clientX > r.left + Math.min(r.width / 2, boxes[from].offsetWidth) : event.clientX < r.right - Math.min(r.width / 2, boxes[from].offsetWidth);
+    const past = over > from ? event.clientX > r.left + Math.min(r.width * 0.4, boxes[from].offsetWidth) : event.clientX < r.right - Math.min(r.width * 0.4, boxes[from].offsetWidth);
     const otherLine = Math.abs(r.top - boxes[from].getBoundingClientRect().top) > 4;
     if (!past && !otherLine) return;
     order = move(order, dragging, over);
