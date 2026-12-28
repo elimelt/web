@@ -1,0 +1,44 @@
+// Markup for the real traffic figure: 36 consecutive requests from each of
+// three production traces as bars, blue up to where an LRU cache of the chosen
+// size could reuse the prompt. data.json comes from figure_traffic.py.
+
+import data from "./data.json" with { type: "json" };
+
+export const SIZES = data.gib;
+const NAMES: Record<string, string> = { "bailian-chat": "Chat", "bailian-coder": "Coding", "bailian-api": "API calls" };
+const W = 200;
+const H = 5;
+const GAP = 1.6;
+/** Size the figure opens on. */
+export const START = 3;
+
+const f = (x: number): string => x.toFixed(1);
+export const memory = (gib: number): string => (gib < 1024 ? `${gib} GiB` : `${gib / 1024} TiB`);
+export const percent = (x: number): string => `${Math.round(x * 100)}%`;
+
+export function barsSvg(trace: number, k: number): string {
+  const { rows } = data.traces[trace];
+  const top = Math.max(...rows.map((r) => r[0]));
+  return rows
+    .map((r, i) => {
+      const y = f(i * (H + GAP));
+      const w = (r[0] / top) * W;
+      const h = (r[1 + k] / top) * W;
+      return `<rect class="rt-computed" x="${f(h)}" y="${y}" width="${f(Math.max(w - h, 0.6))}" height="${H}"/>${h ? `<rect class="rt-reused" y="${y}" width="${f(h)}" height="${H}"/>` : ""}`;
+    })
+    .join("");
+}
+
+export function render(): string {
+  const height = f(36 * (H + GAP));
+  const panels = data.traces
+    .map((t, i) => {
+      const top = Math.max(...t.rows.map((r) => r[0]));
+      return `<div class="rt-panel"><p class="rt-head"><span>${NAMES[t.name]}</span> <output name="share-${i}">${percent(t.share[START])}</output></p>
+<svg viewBox="0 0 ${W} ${height}" data-trace="${i}" role="img" aria-label="36 consecutive ${NAMES[t.name].toLowerCase()} requests; the longest prompt has ${top.toLocaleString("en-US")} tokens">${barsSvg(i, START)}</svg>
+<p class="rt-foot">${t.seconds} s of requests, longest ${top.toLocaleString("en-US")} tokens</p></div>`;
+    })
+    .join("");
+  return `<label class="rt-slider"><span>Memory for cached K,V <output name="size">${memory(SIZES[START])}</output></span><input type="range" name="size-step" min="0" max="${SIZES.length - 1}" step="1" value="${START}" disabled></label>
+<div class="rt-panels">${panels}</div>`;
+}

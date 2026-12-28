@@ -1,0 +1,84 @@
+// Browser side: parts are dragged with a pointer or moved with arrow keys;
+// the prompts are served again in the new order at every change.
+
+import { define, enable, part } from "../../lib/figure.ts";
+import { PARTS, least, move, serve } from "./model.ts";
+import { barsHtml, partsHtml, scoreHtml } from "./render.ts";
+
+define("prompt-order", (root) => {
+  const list = part(root, "parts");
+  const trim = part<HTMLInputElement>(root, "trim");
+  const best = { false: least(false), true: least(true) };
+  let order = PARTS.map((p) => p.id);
+  let dragging: string | null = null;
+
+  const draw = (focus?: string) => {
+    list.innerHTML = partsHtml(order, true);
+    if (dragging) list.querySelector(`[data-id="${dragging}"]`)?.classList.add("po-held");
+    const o = serve(order, trim.checked);
+    part(root, "bars").innerHTML = barsHtml(o);
+    part(root, "score").innerHTML = scoreHtml(o, best[`${trim.checked}`]);
+    if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
+  };
+  const last = () => order.length - 2; // the message keeps the final place
+  const item = (event: Event) => (event.target as Element).closest<HTMLElement>("[data-id]");
+
+  const onDown = (event: PointerEvent) => {
+    const el = item(event);
+    if (!el || event.button) return;
+    event.preventDefault();
+    dragging = el.dataset.id!;
+    list.setPointerCapture(event.pointerId);
+    draw(dragging);
+  };
+  const onMove = (event: PointerEvent) => {
+    if (!dragging) return;
+    // The place whose box holds the pointer; boxes wrap onto several lines.
+    const boxes = [...list.querySelectorAll<HTMLElement>("[data-id]")];
+    const over = boxes.findIndex((b) => {
+      const r = b.getBoundingClientRect();
+      return event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top - 4 && event.clientY <= r.bottom + 4;
+    });
+    if (over < 0 || order[over] === dragging) return;
+    // Wait until the pointer is past the middle, so unequal widths don't flip back and forth.
+    const r = boxes[over].getBoundingClientRect();
+    const from = order.indexOf(dragging);
+    const past = over > from ? event.clientX > r.left + Math.min(r.width / 2, boxes[from].offsetWidth) : event.clientX < r.right - Math.min(r.width / 2, boxes[from].offsetWidth);
+    const otherLine = Math.abs(r.top - boxes[from].getBoundingClientRect().top) > 4;
+    if (!past && !otherLine) return;
+    order = move(order, dragging, over);
+    draw(dragging);
+  };
+  const onUp = () => {
+    if (!dragging) return;
+    const id = dragging;
+    dragging = null;
+    draw(id);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const el = item(event);
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    if (!el || !step) return;
+    event.preventDefault();
+    const id = el.dataset.id!;
+    order = move(order, id, Math.max(0, Math.min(last(), order.indexOf(id) + step)));
+    draw(id);
+  };
+
+  enable(root);
+  draw();
+  list.addEventListener("pointerdown", onDown);
+  list.addEventListener("pointermove", onMove);
+  list.addEventListener("pointerup", onUp);
+  list.addEventListener("pointercancel", onUp);
+  list.addEventListener("keydown", onKey);
+  trim.addEventListener("change", () => draw());
+  return {
+    /** "best", "trim" or "keep". */
+    apply(state) {
+      if (state === "best") order = ["tools", "rules", "user", "history", "clock", "message"];
+      else trim.checked = state === "trim";
+      draw();
+    },
+  };
+});

@@ -1,0 +1,142 @@
+---
+title: Prefix caching
+category: Machine Learning Systems
+tags:
+  - kv-cache
+  - prefix-caching
+  - llm serving
+date: 2026-12-28
+authors:
+  - elimelt
+status: draft
+description: What a language model can keep from prompts it has already read, why it ends at the first word that differs, and how a cache names what it keeps. A small real model runs in the page to change, break and time.
+sources:
+  - title: vLLM v0.35.0, automatic prefix caching
+    url: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/prefix_caching.md
+    type: docs
+  - title: "Zheng et al. (2024), SGLang: Efficient Execution of Structured Language Model Programs"
+    url: https://arxiv.org/abs/2312.07104
+    type: paper
+  - title: "Gu et al. (2025), Auditing Prompt Caching in Language Model APIs"
+    url: https://arxiv.org/abs/2502.07776
+    type: paper
+  - title: "Wang et al. (2025), KVCache Cache in the Wild (and the Qwen-Bailian traces)"
+    url: https://arxiv.org/abs/2506.02634
+    type: paper
+  - title: Mooncake FAST'25 traces
+    url: https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release
+    type: dataset
+  - title: Karpathy, stories260K
+    url: https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K
+    type: model
+---
+import CacheKey from '../../../figures/cache-key/CacheKey.astro';
+import ColdWarm from '../../../figures/cold-warm/ColdWarm.astro';
+import KvCone from '../../../figures/kv-cone/KvCone.astro';
+import PromptOrder from '../../../figures/prompt-order/PromptOrder.astro';
+import RealTraffic from '../../../figures/real-traffic/RealTraffic.astro';
+import Blocks from '../../../text/Blocks.astro';
+import Listing from '../../../text/Listing.astro';
+import Side from '../../../text/Side.astro';
+import Try from '../../../text/Try.astro';
+import code from '../../../../experiments/prefix-caching/prefix_cache.py?raw';
+
+Before a language model writes a word, it reads the whole prompt. Most of that prompt is usually familiar: the same instructions, the same tools, the same conversation up to the latest message. Prefix caching saves the work of reading those parts again.
+
+What reading leaves behind is a [key and a value vector](/ml/serving-systems/memory-management) for every token in every layer. Below, a small model has read one prompt and is given another. Each bar is one of those K,V pairs, and it is <span class="reused">blue</span> if the first prompt already produced it.
+
+<KvCone id="cone" />
+
+The two prompts differ in one word. Everything before it can be reused and everything after it is lost, though most of the lost words are the same. Try <Try on="cone" do="Sue was brave. Mom gave her a hug. Mom saw her face. She was very">*brave* for *scared*</Try>: the change comes earlier, more is lost, and the model's next word flips from *sad* to *happy*.
+
+## Why the rest is lost
+
+Look at layer 1. Only the changed word differs there, because the first layer computes a word's key and value from that word alone. Then attention mixes into each word something of every word before it. By layer 2, *Mom* is no longer just *Mom*. It is *Mom*, after *Sue was brave*.
+
+Nothing travels the other way. [Causal attention](/ml/serving-systems/transformers#self-attention) never looks ahead, so an edit cannot reach the words before it.
+
+$$
+(K_i, V_i) = f(t_0, t_1, \dots, t_i)
+$$
+
+The K,V of token $i$ depend on the tokens up to $i$ and on nothing after them. Position counts too: <Try on="cone" do="Today, Sue was scared. Mom gave her a hug. Mom saw her face. She was very">one more word at the front</Try> moves every later word along, and not even layer 1 survives.<Side>[Rotary encoding](/ml/serving-systems/transformers#rotary-positional-encoding) turns each key by an angle that grows with its position.</Side>
+
+## Naming a stored block
+
+A server holds K,V from thousands of prompts. To find what fits a new one, it cuts prompts into blocks, gives each stored block a name, and looks names up in a table. The name is all it ever checks.
+
+So what should be in the name? Here a block is a sentence, and four prompts arrive one after another. Using the block's own text is the obvious choice, and it is wrong.
+
+<CacheKey id="key" />
+
+Leave out something the K,V depend on, and the cache returns the wrong ones. Ben's prompt gets an answer to Ana's. It is fluent, and nothing reports an error.<Side>Most wrong K,V don't even show. Over 600 pairs of prompts like these, they changed the model's next token in 24.</Side> Put in something the K,V don't depend on, and the cache misses blocks it has.
+
+The name that does neither is <Try on="key" do="before, block">everything before the block, and the block</Try>. That is the formula above, read as a key.
+
+One extra ingredient is sometimes worth its misses. A cached prompt is answered sooner, so on a shared cache the response time reveals whether someone else has sent the same text. <Try on="key" do="before, block, user">Adding the user</Try> closes that leak.<Side>[Gu et al.](https://arxiv.org/abs/2502.07776) timed 17 API providers in 2024 and found 7 sharing one cache among all customers. vLLM's name for the extra ingredient is `cache_salt`.</Side>
+
+## The whole cache
+
+“Everything before the block” gets long. But the previous block's name already stands for everything up to there, so <Try on="code" do="12">each name hashes the one before it</Try> together with the block. Names stay 32 bytes however long the prompt.
+
+<Listing id="code" code={code} href="https://github.com/elimelt/web/blob/notes/prefix-caching-benchmark/notes/next/experiments/prefix-caching/prefix_cache.py" name="prefix_cache.py, tested against the model on this page" />
+
+`model` runs tokens after some stored blocks and returns the logits and the new K,V. The rest is a walk: <Try on="code" do="17-20">look up names from the left and stop at the first one missing</Try>.<Side>vLLM names blocks with [the same tuple](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_utils.py), plus anything else that changes the K,V, such as the LoRA adapter or the image behind a placeholder token. SGLang keeps the tokens themselves in a [radix tree](https://arxiv.org/abs/2312.07104). Chained names form the same tree, with hashes for branches.</Side>
+
+Two roundings hide in it. Reuse comes in whole blocks. <Blocks />. And <Try on="code" do="17">one token always runs</Try>, even for a prompt seen before, because the next word is chosen from the last token's output, which is not stored.
+
+## What a hit is worth
+
+<ColdWarm id="time" />
+
+The time to the first token follows the number of tokens left to run. Nothing after the first token gets faster: every new token still attends to the whole prompt, wherever its K,V came from. Long prompts with short answers gain most.
+
+## Ordering a prompt
+
+Reuse ends at the first difference, so where the differences sit is up to whoever writes the prompt. Six requests to an assistant are below, all assembled in the same bad order. Drag the parts until as little as possible is <span class="computed">computed</span>.
+
+<PromptOrder id="order" />
+
+What changes least goes first. The time of day is 12 tokens long, and at the front it costs 12,160.
+
+Now <Try on="order" do="best">with the best order</Try>, <Try on="order" do="trim">drop the oldest turns</Try> to keep prompts short. Every prompt shrinks and the total grows from 4,592 tokens to 6,752, because a conversation that loses its beginning no longer starts the way the last one did. JSON written with its keys in a new order does the same, and so does a tool added halfway through.
+
+## Real prompts
+
+These are requests to a production Qwen service, 36 in a row, an hour into a two-hour recording. The slider sets how much memory holds old K,V, with the least recently used dropped first.<Side>At 128 KiB per token, the size for Llama-3-8B. An 80 GB H100 has room for about [56 GiB](/ml/serving-systems/memory-management#kv-cache-sizing). Percentages cover all prompt tokens of the second hour.</Side>
+
+<RealTraffic id="traffic" />
+
+API calls fill in the same few templates seconds apart, so <Try on="traffic" do="64">64 GiB</Try> already reuses most of what <Try on="traffic" do="8192">8 TiB</Try> can. A chat comes back minutes later, after the person has read and typed, and by then a small cache has dropped it. Its first messages find 23% of their tokens cached. Its later ones find 81%, nearly all from their own conversation.
+
+That gap between what repeats and what is still there is the rest of the subject: which blocks to drop, where else to keep them, and which server to send a prompt to.
+
+<details>
+<summary>Seven traces</summary>
+
+Share of prompt tokens an LRU cache reuses, over the whole trace. Only full blocks count, and one token of each prompt always runs. Mooncake records blocks of 512 tokens, which hides shorter matches.
+
+| Trace | Requests | Mean prompt | 64 GiB | 512 GiB | Unlimited |
+| --- | --- | --- | --- | --- | --- |
+| Qwen, chat | 43,058 | 2,331 | 20% | 50% | 58% |
+| Qwen, coding | 43,011 | 5,748 | 38% | 56% | 66% |
+| Qwen, API | 172,800 | 915 | 45% | 52% | 54% |
+| Qwen, thinking | 10,812 | 4,763 | 40% | 45% | 46% |
+| Mooncake, conversation | 12,031 | 12,035 | 5% | 19% | 37% |
+| Mooncake, tools and agents | 23,608 | 8,596 | 35% | 46% | 57% |
+| Mooncake, synthetic | 3,993 | 15,325 | 9% | 39% | 65% |
+
+</details>
+
+<details>
+<summary>How this was made</summary>
+
+**The model** is Andrej Karpathy's [stories260K](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K), a 5-layer Llama trained on children's stories, with weights rounded to 16 bits. It runs in this page in plain JavaScript. Bars compare every bit of K and V. The sentences were picked so that a wrong key changes the next word; most don't.
+
+**The traces** are the [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon) and [Mooncake](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) releases. The Qwen chat and API files hash each block without its history, so blocks were renamed by the rule above first. The replay is one cache for all traffic, holds prompts but not answers, and ignores which blocks running requests need. Keeping answers would add 9 points to chat, since an answer is part of the next prompt.
+
+**Not measured:** any GPU. The timing is yours, and the part sizes in the ordering exercise are made up.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/notes/prefix-caching-benchmark/notes/next)
+
+</details>

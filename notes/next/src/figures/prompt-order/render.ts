@@ -1,0 +1,41 @@
+// Markup for the prompt order puzzle: the parts to drag into order, and the
+// six prompts that order produces, blue where an earlier prompt already has
+// the same prefix.
+
+import { esc } from "../../lib/format.ts";
+import { KEEP, PARTS, serve, type Outcome } from "./model.ts";
+
+const label = (id: string): string => PARTS.find((p) => p.id === id)!.label;
+
+export function partsHtml(order: string[], live: boolean): string {
+  return order
+    .map((id, i) => {
+      if (id === "message") return `<li class="po-part po-fixed">${esc(label(id))}</li>`;
+      return `<li class="po-part" data-id="${id}"${live ? ' tabindex="0"' : ""} role="button" aria-label="${esc(label(id))}, place ${i + 1} of ${order.length}. Arrow keys move it.">${esc(label(id))}</li>`;
+    })
+    .join("");
+}
+
+export function barsHtml(o: Outcome): string {
+  const widest = Math.max(...o.bars.map((b) => b.total));
+  return o.bars
+    .map((b) => {
+      const pieces = b.pieces.map((p) => `<i class="${p.reused ? "po-reused" : "po-computed"}" data-part-id="${p.part}" style="width:${((p.tokens / widest) * 100).toFixed(2)}%"></i>`).join("");
+      return `<div class="po-row"><span class="po-user">${b.user}</span><span class="po-bar" role="img" aria-label="${b.reused} of ${b.total} tokens reused">${pieces}</span></div>`;
+    })
+    .join("");
+}
+
+export function scoreHtml(o: Outcome, best: number): string {
+  const n = (x: number) => x.toLocaleString("en-US");
+  const done = o.computed === best;
+  return `<b>${n(o.computed)}</b> of ${n(o.total)} tokens computed.${done ? ' <span class="po-done">No order does better.</span>' : ""}`;
+}
+
+export function render(): string {
+  const order = PARTS.map((p) => p.id);
+  const o = serve(order, false);
+  return `<ol class="po-parts" data-part="parts">${partsHtml(order, false)}</ol>
+<div class="po-bars" data-part="bars">${barsHtml(o)}</div>
+<div class="po-foot"><span data-part="score" aria-live="polite">${scoreHtml(o, -1)}</span><label class="po-trim"><input type="checkbox" name="trim" disabled> keep only the last ${KEEP} turns</label></div>`;
+}
