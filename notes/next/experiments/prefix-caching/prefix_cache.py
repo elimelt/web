@@ -3,8 +3,8 @@ from hashlib import sha256
 
 class PrefixCache:
     def __init__(self, size):
-        self.size = size                 # tokens per block
-        self.kv = {}                     # name -> K,V of one block
+        self.size = size  # tokens per block
+        self.kv = {}  # name -> K,V of one block
 
     def names(self, tokens):
         name = None
@@ -15,7 +15,7 @@ class PrefixCache:
 
     def prefill(self, model, tokens):
         past = []
-        for name in self.names(tokens[:-1]):     # leave one token to run
+        for name in self.names(tokens[:-1]):  # leave one token to run
             if name not in self.kv:
                 break
             past.append(self.kv[name])

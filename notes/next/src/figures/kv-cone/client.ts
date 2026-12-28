@@ -6,7 +6,7 @@ import { SWAPS, compare, split } from "./model.ts";
 import { columnsHtml, readout } from "./render.ts";
 
 define("kv-cone", (root) => {
-  const prompt = part<HTMLInputElement>(root, "prompt");
+  const prompt = part<HTMLTextAreaElement>(root, "prompt");
   const grid = part(root, "grid");
   let model: TinyLlama | null = null;
 
@@ -29,6 +29,9 @@ define("kv-cone", (root) => {
     draw();
   });
   prompt.addEventListener("input", draw);
+  prompt.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") event.preventDefault();
+  });
   loadTinyLlama().then(
     (m) => {
       model = m;
