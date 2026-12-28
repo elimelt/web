@@ -13,20 +13,44 @@ in case from an alias or page.
 
 Cloudflare Pages applies ``_redirects`` before it serves a matching file, so a
 source that is also a real page would hide that page; such sources are skipped.
+
+A tag that was renamed, merged or dropped leaves its page behind. There are more
+of those than ``_redirects`` has room for, so each becomes a small page with an
+instant meta refresh, which search engines treat as a permanent redirect. The
+list and the targets are in ``.notes/retired-tags.txt`` (scripts/catalog.py).
 """
 
 from __future__ import annotations
 
 import argparse
+import html
 import posixpath
 import re
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from catalog import retired as retired_tags  # noqa: E402
+
 # Cloudflare Pages accepts at most 2,000 static redirects per project.
 MAX_STATIC_REDIRECTS = 2000
 SAFE_PATH_CHARS = "/-_.~!$&'()*+,;=:@"
+SITE_ORIGIN = "https://notes.elimelt.com"
+RETIRED_TAG_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title}</title>
+<meta name="generator" content="retired-tag">
+<link rel="canonical" href="{canonical}">
+<meta http-equiv="refresh" content="0; url={url}">
+</head>
+<body><p>The tag “{tag}” has moved to <a href="{url}">{url}</a>.</p></body>
+</html>
+"""
 
 
 class RefreshParser(HTMLParser):
@@ -113,10 +137,50 @@ def legacy_page_paths(legacy_site: Path) -> list[str]:
     return paths
 
 
+def retired_target(output_root: Path, target: str) -> str:
+    """The URL path of a retired tag's target, or the tag list if the target is gone."""
+    if target == "tags":
+        return "/tags/"
+    is_index = target == "index" or target.endswith("/index")
+    path = "/" + (target.removesuffix("index") if is_index else target)
+    # Quartz publishes note paths in lowercase.
+    for candidate in (path.lower(), path):
+        if page_exists(output_root, candidate):
+            return encode(candidate)
+    print(f"warning: a retired tag leads to {target!r}, which has no page; using /tags/")
+    return "/tags/"
+
+
+def write_retired_tag_pages(output_root: Path, retired: dict[str, str]) -> int:
+    """Leave a page at each retired tag's URL that forwards to its target."""
+    pending = {slug: retired_target(output_root, target) for slug, target in retired.items()}
+    written = 0
+    for slug, url in pending.items():
+        page = output_root / "tags" / f"{slug}.html"
+        if page.exists():
+            continue  # the tag is in use again
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(
+            RETIRED_TAG_PAGE.format(
+                title=html.escape(slug),
+                tag=html.escape(slug),
+                url=html.escape(url),
+                canonical=html.escape(SITE_ORIGIN + url),
+            ),
+            encoding="utf-8",
+        )
+        written += 1
+    return written
+
+
 def build_redirects(
-    output_root: Path, legacy_tags: list[str], legacy_pages: list[str] | tuple[str, ...] = ()
+    output_root: Path,
+    legacy_tags: list[str],
+    legacy_pages: list[str] | tuple[str, ...] = (),
+    retired: dict[str, str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[Path]]:
     redirects: dict[str, str] = {}
+    retired = retired or {}
     stubs: list[Path] = []
 
     for html_path in sorted(output_root.rglob("*.html")):
@@ -135,7 +199,10 @@ def build_redirects(
         if page_exists(output_root, f"/tags/{tag}"):
             continue
         slug = slug_tag(tag)
-        target = f"/tags/{encode(slug)}" if page_exists(output_root, f"/tags/{slug}") else "/tags/"
+        if slug in retired:  # one hop to the target, not to the page that forwards there
+            target = retired_target(output_root, retired[slug])
+        else:
+            target = f"/tags/{encode(slug)}" if page_exists(output_root, f"/tags/{slug}") else "/tags/"
         sources = [f"/tags/{tag}.html"]
         if tag != slug:
             # The old site's pages were also reachable without .html.
@@ -193,11 +260,15 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="built site directory (public/)")
     parser.add_argument("--legacy-tags", type=Path, required=True)
     parser.add_argument("--legacy-site", type=Path, help="old generated site (docs/)")
+    parser.add_argument("--retired-tags", type=Path, default=retired_tags.PATH)
     args = parser.parse_args()
 
     legacy_pages = legacy_page_paths(args.legacy_site) if args.legacy_site else []
+    retired = retired_tags.load(args.retired_tags)
+    # Written first, so an old tag URL that has a page needs no redirect as well.
+    forwarded = write_retired_tag_pages(args.output, retired)
     redirects, stubs = build_redirects(
-        args.output, read_legacy_tags(args.legacy_tags), legacy_pages
+        args.output, read_legacy_tags(args.legacy_tags), legacy_pages, retired
     )
     redirects_file = args.output / "_redirects"
     existing = redirects_file.read_text(encoding="utf-8") if redirects_file.exists() else ""
@@ -215,7 +286,10 @@ def main() -> int:
     redirects_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for stub in stubs:
         stub.unlink()
-    print(f"Wrote {len(redirects)} redirects and removed {len(stubs)} alias pages.")
+    print(
+        f"Wrote {len(redirects)} redirects, removed {len(stubs)} alias pages "
+        f"and forwarded {forwarded} retired tag pages."
+    )
     return 0
 
 

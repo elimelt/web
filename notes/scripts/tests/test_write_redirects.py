@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.write_redirects import build_redirects, slug_tag
+from scripts.write_redirects import build_redirects, slug_tag, write_retired_tag_pages
 
 
 def write(path: Path, text: str = "page") -> None:
@@ -47,6 +47,31 @@ class WriteRedirectsTests(unittest.TestCase):
             self.assertIn(("/tags/Gone%20Tag.html", "/tags/"), redirects)
             # /tags/cpu.html still serves a page, so it needs no rule.
             self.assertFalse(any(source.startswith("/tags/cpu") for source, _ in redirects))
+
+    def test_retired_tags_forward_in_one_hop(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root / "tags" / "index.html")
+            write(root / "tags" / "linux.html")
+            write(root / "systems" / "tcp.html")
+            write(root / "systems" / "index.html")
+            retired = {
+                "linux-kernel": "tags/linux",
+                "tcp": "systems/TCP",
+                "systems": "systems/index",
+                "linux": "tags/gone",  # in use again, so its own page wins
+            }
+            self.assertEqual(write_retired_tag_pages(root, retired), 3)
+            page = (root / "tags" / "linux-kernel.html").read_text(encoding="utf-8")
+            self.assertIn('content="0; url=/tags/linux"', page)
+            self.assertIn('href="https://notes.elimelt.com/tags/linux"', page)
+            self.assertIn("url=/systems/tcp", (root / "tags" / "tcp.html").read_text(encoding="utf-8"))
+            self.assertIn("url=/systems/", (root / "tags" / "systems.html").read_text(encoding="utf-8"))
+            self.assertEqual((root / "tags" / "linux.html").read_text(encoding="utf-8"), "page")
+            redirects, stubs = build_redirects(root, ["linux kernel", "tcp"], [], retired)
+            self.assertIn(("/tags/linux%20kernel", "/tags/linux"), redirects)
+            self.assertFalse(any(source.startswith("/tags/tcp") for source, _ in redirects))
+            self.assertEqual(stubs, [])
 
     def test_legacy_pages_match_case_insensitively(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

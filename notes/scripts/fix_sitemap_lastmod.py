@@ -102,7 +102,8 @@ def collect_notes(content_dir: Path) -> dict[str, tuple[date | None, list[str]]]
 
 
 def lastmod_for(path: str, notes: dict[str, tuple[date | None, list[str]]]) -> date | None:
-    if path in notes and not path.endswith("/"):
+    # A tag's page can have text of its own, but its date is that of its newest note.
+    if path in notes and not path.endswith("/") and not path.startswith("/tags/"):
         return notes[path][0]
     if path == "/tags/":
         candidates = [changed for changed, tags in notes.values() if tags]

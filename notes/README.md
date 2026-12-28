@@ -50,6 +50,8 @@ The build then post-processes `public/` for search engines and speed:
 - `scripts/write_redirects.py` turns frontmatter `aliases` and old URLs (tag
   names listed in `quartz-site/legacy-tags.txt` and pages of the old site in
   `docs/`) into 301s in `_redirects`, replacing Quartz's `noindex` alias pages.
+  Tags in `.notes/retired-tags.txt` get a small forwarding page each, because
+  Cloudflare Pages allows 2,000 redirects and most are in use.
 - `scripts/add_image_dimensions.py` adds `width`, `height` and lazy-loading
   hints to images.
 - `scripts/self_host_katex.py` serves KaTeX's stylesheet and fonts from
@@ -295,6 +297,36 @@ npm run new:note -- content/algorithms/example.md \
   --tags graph traversal bfs
 ```
 
+### Categories, tags and links
+
+`npm run catalog -- <command>` looks at and changes how the notes are organized.
+It reads the content files and nothing else, so it does not depend on the site
+generator. Notes can be named by path, id, or any unique part of an id.
+
+| Command | What it does |
+| --- | --- |
+| `summary` | Counts of notes, categories, tags and links by place |
+| `tags [tag]`, `categories [name]` | How each one is used, or the notes that carry it |
+| `note <note>` | One note's tags, each link with its line and place, what links to it, and its link proposals |
+| `links end`, `links unlinked`, `links broken` | Notes whose links wait in a list at the end, notes that no other text links, and dead links |
+| `map` | Writes `work/catalog.html`, a page that shows every note with its tags and the position of each link |
+| `proposals [note]` | Recorded decisions on where a link belongs, and why |
+| `weave <note> [--write]` | Carries out a note's proposals: puts the links in the text and trims the list at the end |
+| `rename-tag <old> <new>` | Renames or merges a tag everywhere and keeps its old page working |
+| `check [note]` | Reports what breaks the rules below |
+
+Three files hold the decisions:
+
+- `.notes/taxonomy.yml` lists every category and tag with what it covers.
+- `.notes/link-proposals.jsonl` holds the link decisions from a reading of every
+  note in December 2026. Before rewriting a note, run
+  `npm run catalog -- proposals <note>` and place those links in the new text.
+- `.notes/retired-tags.txt` says where the page of a former tag leads.
+
+`linkdiscovery/` is a separate experiment that finds related pairs of notes with
+an embedding model. It says which notes may belong together, not where in the
+text a link would help.
+
 ### Agent-facing workflow
 
 - Read `AGENTS.md` first if you are using an LLM coding agent.
@@ -326,7 +358,7 @@ that touch `notes/` run the same build without publishing.
 
 ## Optional research utilities
 
-The scripts under `scripts/` for embeddings, keyword extraction, semantic
-search, text cleanup, and related experiments are independent of the website
-build. Run them directly with Python and install their optional dependencies as
-needed; they are intentionally not part of the deployment toolchain.
+The scripts under `scripts/` for embeddings, semantic search, text cleanup, and
+related experiments are independent of the website build. Run them directly with
+Python and install their optional dependencies as needed; they are intentionally
+not part of the deployment toolchain.

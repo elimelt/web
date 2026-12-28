@@ -56,6 +56,11 @@ def page_exists(output_root: Path, path: str) -> bool:
     return (output_root / f"{relative}.html").is_file() or (output_root / relative / "index.html").is_file()
 
 
+def is_retired_tag(output_root: Path, path: str) -> bool:
+    page = output_root / f"{unquote(path).strip('/')}.html"
+    return page.is_file() and 'content="retired-tag"' in page.read_text(encoding="utf-8")
+
+
 def validate_redirects(output_root: Path) -> tuple[list[str], int]:
     """Every redirect must be a single 301 hop to a page and must not hide a page."""
     errors: list[str] = []
@@ -86,7 +91,7 @@ def validate_redirects(output_root: Path) -> tuple[list[str], int]:
 
 def validate_with_stats(output_root: Path) -> tuple[list[str], dict[str, int]]:
     errors, redirect_count = validate_redirects(output_root)
-    stats = {"quartz_pages": 0, "graph_pages": 0, "redirects": redirect_count}
+    stats = {"quartz_pages": 0, "graph_pages": 0, "redirects": redirect_count, "retired_tags": 0}
     robots = output_root / "robots.txt"
     expected_sitemap = f"Sitemap: {SITE_ORIGIN}/sitemap.xml"
     if not robots.is_file():
@@ -122,6 +127,15 @@ def validate_with_stats(output_root: Path) -> tuple[list[str], dict[str, int]]:
         is_graph = path == output_root / "graph" / "index.html"
         is_quartz_page = 'meta name="generator" content="Quartz"' in text
         in_legacy_docs = path.relative_to(output_root).parts[0] == "docs"
+        if 'name="generator" content="retired-tag"' in text:
+            stats["retired_tags"] += 1
+            refresh = parse_metadata(path).meta.get("refresh", [""])[0]
+            target = refresh.partition("url=")[2]
+            if not page_exists(output_root, target):
+                errors.append(f"{path}: forwards to {target!r}, which is missing")
+            elif target.startswith("/tags/") and is_retired_tag(output_root, target):
+                errors.append(f"{path}: forwards to {target!r}, which forwards again")
+            continue
         if not in_legacy_docs and path.name != "404.html":
             metadata = parse_metadata(path)
             if any("noindex" in value for value in metadata.meta.get("robots", [])):
@@ -176,7 +190,7 @@ def main() -> int:
     print(
         "SEO output validation passed: "
         f"{stats['quartz_pages']} Quartz pages, {stats['graph_pages']} graph page, "
-        f"and {stats['redirects']} redirects checked."
+        f"{stats['redirects']} redirects and {stats['retired_tags']} retired tag pages checked."
     )
     return 0
 
