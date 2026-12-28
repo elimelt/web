@@ -15,5 +15,5 @@ const row = (what: string, part: "cold" | "cached"): string =>
 export function render(): string {
   return `${row(`nothing stored<b>${TOKENS} tokens to run</b>`, "cold")}
 ${row(`${CACHED} stored<b>${TOKENS - CACHED} to run</b>`, "cached")}
-<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">Measured in a browser on a cloud machine.</span></p>`;
+<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">Measured in a browser on a cloud machine, with no GPU.</span></p>`;
 }

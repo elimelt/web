@@ -3,7 +3,7 @@
 // the same prefix.
 
 import { esc } from "../../lib/format.ts";
-import { KEEP, PARTS, serve, type Outcome } from "./model.ts";
+import { BLOCK, KEEP, PARTS, serve, type Outcome } from "./model.ts";
 
 /** One scale for every state, so a shorter prompt is drawn shorter. */
 const WIDEST = Math.max(...serve(PARTS.map((p) => p.id), false).bars.map((b) => b.total));
@@ -43,5 +43,6 @@ export function render(): string {
   const o = serve(order, false);
   return `<ol class="po-parts" data-part="parts">${partsHtml(order, false)}</ol>
 <div class="po-bars" data-part="bars">${barsHtml(o)}</div>
-<div class="po-foot"><span data-part="score" aria-live="polite">${scoreHtml(o, -1)}</span><label class="po-trim"><input type="checkbox" name="trim" disabled> keep only the last ${KEEP} turns</label></div>`;
+<div class="po-foot"><span data-part="score" aria-live="polite">${scoreHtml(o, -1)}</span><label class="po-trim"><input type="checkbox" name="trim" disabled> keep only the last ${KEEP} turns</label></div>
+<p class="po-key">Reuse is in blocks of ${BLOCK} tokens, which leaves thin slivers of orange before a cut.</p>`;
 }
