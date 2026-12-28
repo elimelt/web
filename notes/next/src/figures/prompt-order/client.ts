@@ -3,7 +3,7 @@
 
 import { define, enable, part } from "../../lib/figure.ts";
 import { PARTS, least, move, serve } from "./model.ts";
-import { barsHtml, partsHtml, scoreHtml } from "./render.ts";
+import { barsHtml, partsHtml, placeLabel, scoreHtml } from "./render.ts";
 
 define("prompt-order", (root) => {
   const list = part(root, "parts");
@@ -13,8 +13,13 @@ define("prompt-order", (root) => {
   let dragging: string | null = null;
 
   const draw = (focus?: string) => {
-    list.innerHTML = partsHtml(order, true);
-    if (dragging) list.querySelector(`[data-id="${dragging}"]`)?.classList.add("po-held");
+    // Move the same elements, so a drag or focus on one carries on.
+    order.forEach((id, i) => {
+      const el = list.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+      if (list.children[i] !== el) list.insertBefore(el, list.children[i]);
+      el.classList.toggle("po-held", id === dragging);
+      if (id !== "message") el.setAttribute("aria-label", placeLabel(order, i));
+    });
     const o = serve(order, trim.checked);
     part(root, "bars").innerHTML = barsHtml(o);
     part(root, "score").innerHTML = scoreHtml(o, best[`${trim.checked}`]);
@@ -24,7 +29,7 @@ define("prompt-order", (root) => {
     }
   };
   const last = () => order.length - 2; // the message keeps the final place
-  const item = (event: Event) => (event.target as Element).closest<HTMLElement>("[data-id]");
+  const item = (event: Event) => (event.target as Element).closest<HTMLElement>("[data-id][role]");
 
   /** Dims every piece but the pointed-at part's, so its place in the bars shows. */
   const point = (id?: string) => {
@@ -42,7 +47,7 @@ define("prompt-order", (root) => {
   const onMove = (event: PointerEvent) => {
     if (!dragging) return;
     // The place whose box holds the pointer; boxes wrap onto several lines.
-    const boxes = [...list.querySelectorAll<HTMLElement>("[data-id]")];
+    const boxes = [...list.querySelectorAll<HTMLElement>("[data-id][role]")];
     const over = boxes.findIndex((b) => {
       const r = b.getBoundingClientRect();
       return event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top - 4 && event.clientY <= r.bottom + 4;
@@ -74,6 +79,7 @@ define("prompt-order", (root) => {
   };
 
   enable(root);
+  list.innerHTML = partsHtml(order, true);
   draw();
   list.addEventListener("pointerover", (event) => {
     if (!dragging) point((event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id);

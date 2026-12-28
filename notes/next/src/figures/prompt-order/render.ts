@@ -7,11 +7,13 @@ import { KEEP, PARTS, serve, type Outcome } from "./model.ts";
 
 const label = (id: string): string => PARTS.find((p) => p.id === id)!.label;
 
+export const placeLabel = (order: string[], i: number): string => `${label(order[i])}, place ${i + 1} of ${order.length}. Arrow keys move it.`;
+
 export function partsHtml(order: string[], live: boolean): string {
   return order
     .map((id, i) => {
-      if (id === "message") return `<li class="po-part po-fixed" title="Stays last">${esc(label(id))}</li>`;
-      return `<li class="po-part" data-id="${id}"${live ? ' tabindex="0"' : ""} role="button" aria-label="${esc(label(id))}, place ${i + 1} of ${order.length}. Arrow keys move it.">${esc(label(id))}</li>`;
+      if (id === "message") return `<li class="po-part po-fixed" data-id="message" title="Stays last">${esc(label(id))}</li>`;
+      return `<li class="po-part" data-id="${id}"${live ? ' tabindex="0"' : ""} role="button" aria-label="${esc(placeLabel(order, i))}">${esc(label(id))}</li>`;
     })
     .join("");
 }
