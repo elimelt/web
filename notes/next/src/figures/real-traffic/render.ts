@@ -35,7 +35,7 @@ export function render(): string {
     .map((t, i) => {
       const top = Math.max(...t.rows.map((r) => r[0]));
       return `<div class="rt-panel"><p class="rt-head"><span>${NAMES[t.name]}</span> <output name="share-${i}">${percent(t.share[START])}</output></p>
-<svg viewBox="0 0 ${W} ${height}" data-trace="${i}" role="img" aria-label="36 consecutive ${NAMES[t.name].toLowerCase()} requests; the longest prompt has ${top.toLocaleString("en-US")} tokens">${barsSvg(i, START)}</svg>
+<svg viewBox="0 0 ${W} ${height}" data-trace="${i}" role="img" aria-label="${NAMES[t.name]}: 36 consecutive requests; the longest prompt has ${top.toLocaleString("en-US")} tokens">${barsSvg(i, START)}</svg>
 <p class="rt-foot">${t.seconds} s of requests, longest ${top.toLocaleString("en-US")} tokens</p></div>`;
     })
     .join("");
