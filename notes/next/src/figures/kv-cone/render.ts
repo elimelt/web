@@ -31,10 +31,10 @@ export function readout(view: View): string {
   const same = view.columns.reduce((s, c) => s + c.same.filter(Boolean).length, 0);
   const lead =
     view.prefix === n
-      ? "The prompts are the same, so every pair can be reused."
+      ? "The prompts are the same, so everything can be reused."
       : view.prefix === 0
-        ? "No word keeps all of its pairs."
-        : `The first ${view.prefix} word${view.prefix === 1 ? " keeps its" : "s keep all their"} pairs. ${same - view.prefix * LAYERS} of the ${(n - view.prefix) * LAYERS} after that survive.`;
+        ? "Nothing can be reused."
+        : `The first ${view.prefix === 1 ? "word" : `${view.prefix} words`} can be reused.${same > view.prefix * LAYERS ? " The blue bars after them can’t." : ""}`;
   return lead;
 }
 

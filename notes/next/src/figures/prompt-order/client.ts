@@ -74,10 +74,10 @@ define("prompt-order", (root) => {
   list.addEventListener("keydown", onKey);
   trim.addEventListener("change", () => draw());
   return {
-    /** "best", "trim" or "keep". */
+    /** The best order, with "all" or only the last turns ("trim"). */
     apply(state) {
-      if (state === "best") order = ["tools", "rules", "user", "history", "clock", "message"];
-      else trim.checked = state === "trim";
+      order = ["rules", "tools", "user", "history", "clock", "message"];
+      trim.checked = state === "trim";
       draw();
     },
   };

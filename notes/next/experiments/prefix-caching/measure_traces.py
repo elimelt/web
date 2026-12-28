@@ -112,6 +112,23 @@ def source_age(blocks, start, t, distinct):
     return age
 
 
+def lifetime(tr, dist, cap, warm):
+    """Seconds since last use at which half the blocks are still in an LRU cache of cap blocks."""
+    n = len(tr["blocks"])
+    when = np.repeat(tr["t"], np.diff(tr["start"]))
+    order = np.lexsort((np.arange(n), tr["blocks"]))
+    again = tr["blocks"][order][1:] == tr["blocks"][order][:-1]
+    here, before = order[1:][again], order[:-1][again]
+    use = np.repeat(warm, np.diff(tr["start"]))[here]
+    age = (when[here] - when[before])[use]
+    held = dist[here][use] <= cap
+    edge = np.arange(0, age.max() + 5, 5)
+    for lo, hi in zip(edge, edge[1:]):
+        k = (age >= lo) & (age < hi)
+        if k.sum() > 100 and held[k].mean() < 0.5:
+            return float((lo + hi) / 2)
+
+
 def summary(tr):
     size, tokens = tr["size"], int(tr["inp"].sum())
     dist = lru_distances(tr["blocks"], tr["start"], tr["distinct"])
@@ -136,6 +153,8 @@ def summary(tr):
         by_block_tokens={size * g: coarse_hits(tr["blocks"], tr["start"], tr["inp"], size, g, tr["distinct"]) / tokens for g in ([1, 2, 4, 8, 16, 32, 64, 128] if size == 16 else [1, 2, 4])},
         reuse_age_s={q: float(np.percentile(a, q)) for q in (10, 50, 80, 90, 99)},
     )
+    res["tokens_per_s_second_half"] = float(tr["inp"][warm].sum() / (tr["t"][-1] / 2))
+    res["half_life_64_gib_s"] = lifetime(tr, dist, 64 * 2 ** 20 // (KIB_PER_TOKEN * size), warm)
     # Reuse of a parent turn's own prompt, against anything longer or from elsewhere.
     if (tr["parent"] >= 0).any():
         index = {c: i for i, c in enumerate(tr["chat"])}
@@ -155,6 +174,13 @@ def summary(tr):
         res["follow_ups"] = dict(share_of_requests=float(fu.mean()), share_of_prompt_tokens=float(tr["inp"][fu].sum() / tokens),
                                  hit=float(hits[fu].sum() / tr["inp"][fu].sum()), first_turn_hit=float(hits[~fu].sum() / tr["inp"][~fu].sum()),
                                  extra_if_answers_cached=float(lost / tokens))
+        # The second hour, by turn: what more memory does for each.
+        turn = {}
+        for g in caps:
+            h = hit_blocks(dist, tr["start"], tr["inp"], size, g * 2 ** 20 // (KIB_PER_TOKEN * size)) * size
+            turn[g] = {k: float(h[warm & m].sum() / tr["inp"][warm & m].sum()) for k, m in (("first", ~fu), ("later", fu))}
+        gaps = [tr["t"][r] - tr["t"][index[p]] for r, p in enumerate(tr["parent"]) if p >= 0 and p in index]
+        res["follow_ups"].update(second_half_lru_gib=turn, median_gap_s=float(np.median(gaps)))
     return res, dist, hits
 
 

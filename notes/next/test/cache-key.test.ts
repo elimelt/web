@@ -18,23 +18,29 @@ test("only a key with the whole history never clashes", () => {
   for (const key of ["block", "len(before), block", "before[-1:], block", "before[-2:], block", "before[:1], block", "sorted(before), block", "user, block", "len(block)", "before"]) {
     assert.ok(server.answer(key).clash, `${key} should be caught`);
   }
-  for (const key of [RIGHT, "hash(before), block", "before + [block]", "before, block, user", "n, before, block"]) assert.equal(server.answer(key).clash, null, key);
+  for (const key of [RIGHT, "hash(before), block", "before + [block]", "before, block, user"]) assert.equal(server.answer(key).clash, null, key);
 });
 
 test("a right key reuses each prompt's longest shared run of blocks and answers as if uncached", () => {
   const r = server.answer(RIGHT);
-  assert.deepEqual(states(RIGHT), ["cccc", "cccc", "rrrc", "rrrcc"]);
+  assert.deepEqual(states(RIGHT), ["cccc", "ccc", "rccc", "rrrc"]);
   assert.equal(r.reused, BEST);
   for (const row of r.rows) assert.equal(row.got, row.want);
-  assert.deepEqual(server.answer("before, block, user").reused, 3);
-  assert.deepEqual(server.answer("n, before, block").reused, 0);
+  assert.deepEqual(server.answer("before, block, user").reused, 1);
 });
 
 test("a wrong key gives Ben the answer to Ana's prompt", () => {
-  for (const key of ["block", "len(before), block", "before[-1:], block"]) {
-    const [ana, ben] = server.answer(key).rows;
+  for (const key of ["block", "len(before), block"]) {
+    const [ana, , ben] = server.answer(key).rows;
     assert.deepEqual([ana.got, ben.got, ben.want], ["sad", "sad", "happy"]);
+    assert.deepEqual(states(key)[2], "rwwc");
   }
+});
+
+test("a key that survives the four prompts is broken by ones the page adds", () => {
+  const r = server.answer("before[-1:], block");
+  assert.equal(r.added, 4);
+  assert.ok(r.clash!.row >= r.added);
 });
 
 test("the search covers the number of histories the figure states", () => {
@@ -45,7 +51,7 @@ test("the search covers the number of histories the figure states", () => {
 });
 
 test("the expression language agrees with Python", () => {
-  const env = { before: ["a", "b", "c"], block: "d d", user: "u", n: 3 };
+  const env = { before: ["a", "b", "c"], block: "d d", user: "u", };
   const cases: [string, unknown][] = [
     ["before[-1:], block", [["c"], "d d"]],
     ["before[1]", "b"],
@@ -55,8 +61,8 @@ test("the expression language agrees with Python", () => {
     ["(block,)", ["d d"]],
     ["before + [block]", ["a", "b", "c", "d d"]],
     ["block[:1] + 'x'", "dx"],
-    ["n - 1, -n", [2, -3]],
-    ["max([1, n])", 3],
+    ["len(before) - 1, -1", [2, -1]],
+    ["max([1, len(before)])", 3],
   ];
   for (const [source, want] of cases) assert.deepEqual(compile(source, NAMES)(env), want, source);
   for (const bad of ["", "block block", "import os", "foo", "before[", "print(block)", "block.x", "constructor(block)"]) assert.throws(() => compile(bad, NAMES)(env), KeyError, bad);

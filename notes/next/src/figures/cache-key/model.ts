@@ -1,7 +1,8 @@
 // Serves a few prompts through a cache whose key is the reader's expression,
 // with the model in shared/tiny-llama.ts, and compares every reused block with
-// the K,V the prompt really needs. When the prompts on show don't expose a
-// wrong key, it searches short prompts for two that do.
+// the K,V the prompt really needs. Lookup goes from the left and ends at the
+// first miss. When the prompts on show don't expose a wrong key, it searches
+// short prompts for some that do.
 
 import { sameKV, type KV, type Next, type TinyLlama } from "../../lib/tiny-llama.ts";
 import { compile, type Env, type Value } from "./expr.ts";
@@ -15,13 +16,13 @@ const [SCARED, BRAVE, HUG, FACE, RAN, ASK] = ["Sue was scared.", "Sue was brave.
 
 export const REQUESTS: Request[] = [
   { user: "Ana", blocks: [SCARED, HUG, FACE, ASK] },
+  { user: "Ben", blocks: [BRAVE, RAN, ASK] },
   { user: "Ben", blocks: [BRAVE, HUG, FACE, ASK] },
   { user: "Cy", blocks: [SCARED, HUG, FACE, ASK] },
-  { user: "Ana", blocks: [SCARED, HUG, FACE, RAN, ASK] },
 ];
 
-export const NAMES = ["before", "block", "user", "n"] as const;
-export const PRESETS = ["block", "len(before), block", "before[-1:], block", "before, block", "before, block, user", "n, before, block"];
+export const NAMES = ["before", "block", "user"] as const;
+export const PRESETS = ["block", "len(before), block", "before[-1:], block", "before, block", "before, block, user"];
 export const RIGHT = "before, block";
 
 export type State = "computed" | "reused" | "wrong";
@@ -44,12 +45,12 @@ export interface Result {
   clash: null | { block: string; row: number; from: number; here: string[]; there: string[] };
 }
 
-type KeyFn = (r: Request, i: number, n: number) => string;
+type KeyFn = (r: Request, i: number) => string;
 
 export function keyFunction(source: string): KeyFn {
   const node = compile(source, NAMES);
-  return (r, i, n) => {
-    const env: Env = { before: r.blocks.slice(0, i), block: r.blocks[i], user: r.user, n };
+  return (r, i) => {
+    const env: Env = { before: r.blocks.slice(0, i), block: r.blocks[i], user: r.user };
     return JSON.stringify(node(env) as Value);
   };
 }
@@ -99,11 +100,12 @@ export class Server {
       const row: Row = { user: r.user, blocks: [], got: "", want: want.next };
       let past = this.model.empty();
       let last: Next | null = null;
+      let missed = false;
       r.blocks.forEach((text, i) => {
-        const name = key(r, i, n + 1);
+        const name = key(r, i);
         const found = store.get(name);
         // The last block always runs: its output is the next word.
-        if (found && i < r.blocks.length - 1) {
+        if (found && !missed && i < r.blocks.length - 1) {
           const from = i ? want.ends[i - 1] : 0;
           let same = found.kv.n === want.ends[i] - from;
           for (let t = 0; same && t < found.kv.n; t++) {
@@ -114,6 +116,7 @@ export class Server {
           past = this.model.concat([past, found.kv]);
           result.reused++;
         } else {
+          missed = true;
           const at = past.n;
           last = this.model.run(this.ids(r.blocks, i), past);
           past = last.kv;
@@ -134,7 +137,10 @@ export class Server {
     if (base.clash) return base;
     const pair = breakKey(key);
     if (!pair) return base;
-    const more = this.serve([...REQUESTS, ...pair], key);
+    // The second prompt reaches the shared name only if what comes before it is cached.
+    const before = pair[1].blocks.slice(0, -2);
+    const lead = before.length ? [{ user: pair[1].user, blocks: [...before, ASK] }] : [];
+    const more = this.serve([...REQUESTS, pair[0], ...lead, pair[1]], key);
     if (!more.clash) return base;
     more.added = REQUESTS.length;
     return more;
@@ -150,12 +156,11 @@ export function breakKey(key: KeyFn): [Request, Request] | null {
   const openings: string[][] = [[]];
   for (let a = 0; a < openings.length && openings[a].length < 4; a++) for (const w of words) if (!openings[a].includes(w)) openings.push([...openings[a], w]);
   const seen = new Map<string, Request>();
-  const n = REQUESTS.length + 1;
   for (const before of openings) {
     for (const block of words) {
       if (before.includes(block)) continue;
       const r: Request = { user: "Dee", blocks: [...before, block, ASK] };
-      const name = key(r, before.length, n);
+      const name = key(r, before.length);
       const other = seen.get(name);
       // Any two entries here differ in before or in block.
       if (other) return [other, r];
