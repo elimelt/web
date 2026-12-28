@@ -419,7 +419,7 @@ var CopyMarkdown = ((options) => {
   }) => {
     const slug = fileData.slug;
     const source = fileData.filePath;
-    if (typeof slug !== "string" || typeof source !== "string" || !source.endsWith(".md")) {
+    if (typeof slug !== "string" || slug.startsWith("tags/") || typeof source !== "string" || !source.endsWith(".md")) {
       return null;
     }
     const markdownPath = `/${outputDir}/${encodeSlug(slug)}.md`;

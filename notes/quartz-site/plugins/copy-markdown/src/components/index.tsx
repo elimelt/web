@@ -177,6 +177,7 @@ const CopyMarkdown = ((options?: CopyMarkdownOptions) => {
     const source = fileData.filePath;
     if (
       typeof slug !== "string" ||
+      slug.startsWith("tags/") ||
       typeof source !== "string" ||
       !source.endsWith(".md")
     ) {

@@ -30,8 +30,8 @@ function getPublishedSource(content, sourceRoot) {
     return null;
   }
   const mdxSource = source.replace(/\.md$/, ".mdx");
-  if (!existsSync(source) && existsSync(mdxSource)) {
-    return { slug, source: mdxSource };
+  if (!existsSync(source)) {
+    return existsSync(mdxSource) ? { slug, source: mdxSource } : null;
   }
   return { slug, source };
 }

@@ -58,8 +58,9 @@ function getPublishedSource(
   // The build renames note.mdx to note.md (scripts/prepare_mdx.py), so publish
   // the .mdx source the author wrote.
   const mdxSource = source.replace(/\.md$/, ".mdx");
-  if (!existsSync(source) && existsSync(mdxSource)) {
-    return { slug, source: mdxSource };
+  if (!existsSync(source)) {
+    // A tag's page is written during the build, so it has no source to publish.
+    return existsSync(mdxSource) ? { slug, source: mdxSource } : null;
   }
   return { slug, source };
 }
