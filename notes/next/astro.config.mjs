@@ -9,7 +9,7 @@ export default defineConfig({
   output: 'static',
   // The live site's URLs have no trailing slash on notes.
   trailingSlash: 'never',
-  build: { format: 'file' },
+  build: { format: 'file', inlineStylesheets: 'always' },
   publicDir: './static',
   // The parent directory's .gitignore covers "public"; the overlay script copies from here.
   outDir: './dist',
