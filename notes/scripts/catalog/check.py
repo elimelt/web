@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .corpus import ROOT, Corpus, Note
-from .taxonomy import Taxonomy
+from .taxonomy import Taxonomy, nearest
 
 BASELINE = ROOT / ".notes" / "links-to-weave.txt"
 BASELINE_HEADER = """\
@@ -73,7 +73,7 @@ def check_note(note: Note, taxonomy: Taxonomy, baseline: set[str] = frozenset())
         report("error", "category", "needs a category")
     for tag in note.tags:
         if tag not in taxonomy.tags:
-            report("error", "tag", f"tag {tag!r} is not in .notes/taxonomy.yml{_nearest(tag, taxonomy)}")
+            report("error", "tag", f"tag {tag!r} is not in .notes/taxonomy.yml{nearest(tag, taxonomy)}")
     for tag, count in Counter(note.tags).items():
         if count > 1:
             report("error", "tag", f"tag {tag!r} is listed twice")
@@ -151,11 +151,3 @@ def load_baseline() -> set[str]:
 
 def save_baseline(ids: set[str]) -> None:
     BASELINE.write_text(BASELINE_HEADER + "".join(f"{i}\n" for i in sorted(ids)), encoding="utf-8")
-
-
-def _nearest(tag: str, taxonomy: Taxonomy) -> str:
-    from difflib import get_close_matches
-
-    slug = re.sub(r"[\s_]+", "-", tag.strip().lower())
-    close = get_close_matches(slug, taxonomy.tags, n=2, cutoff=0.75)
-    return f"; did you mean {' or '.join(close)}?" if close else ""

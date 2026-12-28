@@ -80,6 +80,7 @@ sync_site() {
   cp -R "$ROOT/content" "$QUARTZ_DIR/content"
   python3 "$ROOT/scripts/prepare_mdx.py" "$QUARTZ_DIR/content"
   python3 "$ROOT/scripts/prepare_content.py" "$QUARTZ_DIR/content"
+  python3 "$ROOT/scripts/catalog.py" tag-pages "$QUARTZ_DIR/content"
   cp "$ROOT/quartz.config.yaml" "$QUARTZ_DIR/quartz.config.yaml"
   if [[ -f "$ROOT/quartz.lock.json" ]]; then
     cp "$ROOT/quartz.lock.json" "$QUARTZ_DIR/quartz.lock.json"
@@ -200,6 +201,7 @@ prepare_notebooks() {
 command="${1:-}"
 case "$command" in
   build)
+    python3 "$ROOT/scripts/catalog.py" check --build
     bootstrap
     prepare_notebooks
     sync_site

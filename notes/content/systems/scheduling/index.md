@@ -4,9 +4,6 @@ category: Scheduling
 tags:
   - scheduling
   - queueing
-  - fairness
-  - latency
-  - throughput
 date: 2026-07-31
 updated: 2026-12-22
 authors:

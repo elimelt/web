@@ -2,11 +2,7 @@
 title: Probabilistic Data Structures
 category: Algorithms
 tags:
-  - probabilistic data structures
-  - sketching
-  - streaming algorithms
-  - hashing
-  - randomized algorithms
+  - sketches
 date: 2026-11-15
 updated: 2026-12-22
 authors:

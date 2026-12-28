@@ -5,13 +5,8 @@ aliases:
   - systems/operating-systems/v1-kernels-and-processes/1-introductions
 category: Operating Systems
 tags:
-  - operating systems
-  - virtualization
-  - virtual-memory
-  - resource management
-  - reliability
-  - availability
-  - fault isolation
+  - kernel-design
+  - system-design
 date: 2023-12-22
 updated: 2026-12-22
 authors:

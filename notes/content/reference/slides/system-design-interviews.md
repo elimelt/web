@@ -2,14 +2,10 @@
 title: System Design Interviews
 aliases:
   - slides/system-design-interviews
-category: Software Engineering
+category: Essays and Practice
 tags:
-  - system design
-  - interviews
-  - career
-  - technical interviews
-  - scalability
-  - performance
+  - interview-prep
+  - system-design
 date: 2025-03-05
 updated: 2026-12-22
 authors:

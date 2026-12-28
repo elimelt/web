@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from difflib import get_close_matches
 from pathlib import Path
 
 from .corpus import ROOT
@@ -52,3 +53,20 @@ def load(path: Path = PATH) -> Taxonomy:
         {key: Entry(**fields) for key, fields in sections["categories"].items()},
         {key: Entry(**fields) for key, fields in sections["tags"].items()},
     )
+
+
+def nearest(tag: str, vocabulary: Taxonomy) -> str:
+    """A hint for an unknown tag, or an empty string."""
+    slug = re.sub(r"[\s_]+", "-", tag.strip().lower())
+    close = get_close_matches(slug, vocabulary.tags, n=2, cutoff=0.75)
+    return f"; did you mean {' or '.join(close)}?" if close else ""
+
+
+def require(category: str, tags: list[str]) -> None:
+    """Stop a scaffold that would start with an unknown category or tag."""
+    vocabulary = load()
+    if category not in vocabulary.categories:
+        raise SystemExit(f"category {category!r} is not one of: {', '.join(vocabulary.categories)}")
+    for tag in tags:
+        if tag not in vocabulary.tags:
+            raise SystemExit(f"tag {tag!r} is not in .notes/taxonomy.yml{nearest(tag, vocabulary)}")

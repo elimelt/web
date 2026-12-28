@@ -2,11 +2,10 @@
 title: Interval Scheduling/Partitioning
 aliases:
   - cheatsheets/algorithms/intervals
-category: Reference
+category: Algorithms
 tags:
-  - greedy-algorithms
-  - interval-scheduling
-  - interval-partitioning
+  - algorithm-design
+  - cheatsheet
 date: 2024-04-28
 updated: 2026-12-22
 authors:

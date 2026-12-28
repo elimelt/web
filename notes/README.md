@@ -161,7 +161,7 @@ npm run new:notebook -- content/ml/example/topic.ipynb \
   --template experiment \
   --title "Topic experiment" \
   --category "Machine Learning" \
-  --tags topic evaluation \
+  --tags classification training \
   --sources https://example.org/paper https://example.org/dataset \
   --description "Measure how the method behaves on a small public dataset."
 ```
@@ -294,7 +294,7 @@ npm run new:note -- content/algorithms/example.md \
   --template concept \
   --title "Example title" \
   --category "Algorithms" \
-  --tags graph traversal bfs
+  --tags graphs proofs
 ```
 
 ### Categories, tags and links
@@ -315,6 +315,14 @@ generator. Notes can be named by path, id, or any unique part of an id.
 | `rename-tag <old> <new>` | Renames or merges a tag everywhere and keeps its old page working |
 | `check [note]` | Reports what breaks the rules below |
 
+`check` fails on a category or tag that is not in `.notes/taxonomy.yml`, a tag on
+fewer than three notes, more than five tags, a broken link, and a note with more
+links in a list at its end than in its text (or more than three). The site build
+runs it, so a pull request that breaks a rule fails; a deploy of `main` only
+warns. Notes that had such a list when the rule began are in
+`.notes/links-to-weave.txt`, and the build lets those through until they are
+rewritten.
+
 Three files hold the decisions:
 
 - `.notes/taxonomy.yml` lists every category and tag with what it covers.
@@ -330,7 +338,7 @@ text a link would help.
 ### Agent-facing workflow
 
 - Read `AGENTS.md` first if you are using an LLM coding agent.
-- `npm run validate:notes` checks changed Markdown files.
+- `npm run validate:notes` checks changed Markdown files, their tags and their links.
 - `npm run validate:notes:all` scans the full corpus backlog.
 - Run `npm run build` after changes that affect rendering, assets, math, or
   note structure.
