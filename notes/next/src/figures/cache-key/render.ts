@@ -9,7 +9,7 @@ import opening from "./opening.json" with { type: "json" };
 /** Blocks the right key reuses on the four prompts, to compare a correct but wasteful key with. */
 export const BEST = 4;
 
-const list = (names: string[]): string => (names.length ? `after ${names.map((s) => `“${esc(s)}”`).join(" ")}` : "at the start");
+const list = (names: string[]): string => (names.length ? `after “${esc(names.join(" "))}”` : "at the start");
 
 function rowHtml(r: Row, i: number, added: boolean): string {
   const blocks = r.blocks
