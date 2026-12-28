@@ -20,7 +20,7 @@ class PrefixCache:
                 break
             past.append(self.kv[name])
         reused = len(past) * self.size
-        logits, new = model(tokens[reused:], past)  # run the rest
+        logits, new = model(tokens[reused:], past)  # new: their K,V
         for i, name in enumerate(self.names(tokens)):
             j = i * self.size - reused
             if j >= 0:
