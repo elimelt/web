@@ -158,6 +158,6 @@ export function compile(source: string, names: readonly string[]): Node {
   };
   const { nodes, comma } = list("");
   if (peek().kind !== "end") throw new KeyError(`didn't expect “${peek().text}”`);
-  if (!nodes.length) throw new KeyError("the key is empty");
+  if (!nodes.length) throw new KeyError("the line is empty");
   return nodes.length === 1 && !comma ? nodes[0] : (env) => nodes.map((n) => n(env));
 }

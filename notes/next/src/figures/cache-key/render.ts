@@ -46,7 +46,7 @@ export function verdictHtml(r: Result): string {
 export function render(): string {
   const r = opening as Result;
   const presets = PRESETS.map((p, i) => `<button type="button" name="preset" value="${esc(p)}" aria-pressed="${i === 0}" disabled>${esc(p)}</button>`).join("");
-  return `<div class="ck-code"><span class="ck-line"><i>def</i> name(before, block, user):</span><span class="ck-note"># before: the list of blocks to the left</span><label class="ck-line ck-edit"><i>return</i><input type="text" name="key" value="${esc(PRESETS[0])}" aria-label="What goes into the name, as a Python expression" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="80" disabled></label></div>
+  return `<div class="ck-code"><span class="ck-line"><i>def</i>name(before, block, user):</span><span class="ck-note"># before: the list of blocks to the left</span><label class="ck-line ck-edit"><i>return</i><input type="text" name="key" value="${esc(PRESETS[0])}" aria-label="What goes into the name, as a Python expression" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="80" disabled></label></div>
 <div class="ck-presets" role="group" aria-label="Names to try">${presets}</div>
 <ol class="ck-rows" data-part="rows">${rowsHtml(r)}</ol>
 <p class="ck-key"><i class="ck-computed"></i> computed, as the last block always is <i class="ck-reused"></i> reused <i class="ck-wrong"></i> reused, but wrong for this prompt</p>

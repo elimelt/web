@@ -11,8 +11,11 @@ define("cold-warm", (root) => {
   const run = part<HTMLButtonElement>(root, "run");
   const note = part(root, "note");
   const pause = () => new Promise<void>((done) => setTimeout(done, 0));
+  let running = false;
   const onRun = async () => {
-    run.disabled = true;
+    if (running) return;
+    running = true;
+    run.setAttribute("aria-disabled", "true");
     note.textContent = "Running…";
     try {
       const r = await time(await loadTinyLlama(), RUNS, pause);
@@ -20,12 +23,12 @@ define("cold-warm", (root) => {
         part<HTMLOutputElement>(root, k).value = ms(r[k]);
         part(root, `${k}-bar`).style.width = width(r[k], Math.max(r.cold, r.cached));
       }
-      note.textContent = `${(r.cold / Math.max(r.cached, 0.1)).toFixed(0)} times sooner${r.same ? ", with identical output" : ""}. Median of ${RUNS} runs.`;
-      run.textContent = "Again";
+      note.textContent = `On this device, ${(r.cold / Math.max(r.cached, 0.1)).toFixed(0)} times sooner${r.same ? ", with identical output" : ""}. Median of ${RUNS} runs.`;
     } catch {
       note.textContent = "The model did not load.";
     }
-    run.disabled = false;
+    running = false;
+    run.removeAttribute("aria-disabled");
   };
   enable(root);
   run.addEventListener("click", onRun);

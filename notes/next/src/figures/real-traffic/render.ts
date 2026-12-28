@@ -34,11 +34,11 @@ export function render(): string {
   const panels = data.traces
     .map((t, i) => {
       const top = Math.max(...t.rows.map((r) => r[0]));
-      return `<div class="rt-panel"><p class="rt-head"><span>${NAMES[t.name]}</span> <output name="share-${i}">${percent(t.share[START])}</output></p>
+      return `<div class="rt-panel"><p class="rt-head"><span>${NAMES[t.name]}</span> <span><output name="share-${i}">${percent(t.share[START])}</output> <small>over the hour</small></span></p>
 <svg viewBox="0 0 ${W} ${height}" data-trace="${i}" role="img" aria-label="${NAMES[t.name]}: 36 consecutive requests; the longest prompt has ${top.toLocaleString("en-US")} tokens">${barsSvg(i, START)}</svg>
-<p class="rt-foot">${t.seconds} s of requests, longest ${top.toLocaleString("en-US")} tokens</p></div>`;
+<p class="rt-foot">36 prompts in ${t.seconds} s, the longest ${top.toLocaleString("en-US")} tokens</p></div>`;
     })
     .join("");
-  return `<label class="rt-slider"><span>Memory for cached K,V <output name="size">${memory(SIZES[START])}</output></span><input type="range" name="size-step" min="0" max="${SIZES.length - 1}" step="1" value="${START}" disabled></label>
+  return `<label class="rt-slider"><span>Memory for cached K,V <output name="size">${memory(SIZES[START])}</output></span><input type="range" name="size-step" min="0" max="${SIZES.length - 1}" step="1" value="${START}" aria-label="Memory for cached K,V" aria-valuetext="${memory(SIZES[START])}" disabled><span class="rt-ends" aria-hidden="true"><small>${memory(SIZES[0])}</small><small>${memory(SIZES.at(-1)!)}</small></span></label>
 <div class="rt-panels">${panels}</div>`;
 }

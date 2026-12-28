@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "../../lib/figure.ts";
 import { loadTinyLlama, type TinyLlama } from "../../lib/tiny-llama.ts";
-import { SWAPS, compare, split } from "./model.ts";
+import { LIMIT, SWAPS, compare, split } from "./model.ts";
 import { columnsHtml, readout } from "./render.ts";
 
 define("kv-cone", (root) => {
@@ -11,13 +11,19 @@ define("kv-cone", (root) => {
   let model: TinyLlama | null = null;
 
   const draw = eachFrame(() => {
-    if (!model || !split(prompt.value).length) return;
+    if (!model) return;
+    if (!split(prompt.value).length) {
+      grid.innerHTML = "";
+      part(root, "next").textContent = "";
+      part(root, "readout").textContent = "Type a prompt to compare.";
+      return;
+    }
     const focus = document.activeElement?.closest<HTMLButtonElement>("button.kc-word");
     const keep = focus && grid.contains(focus) ? focus.value : null;
     const view = compare(model, prompt.value);
     grid.innerHTML = columnsHtml(view, true);
     part(root, "next").textContent = view.next.word;
-    part(root, "readout").textContent = readout(view);
+    part(root, "readout").textContent = readout(view) + (prompt.value.length >= LIMIT ? ` A prompt here can have ${LIMIT} characters.` : "");
     if (keep !== null) grid.querySelector<HTMLButtonElement>(`button[value="${keep}"]`)?.focus();
   });
   grid.addEventListener("click", (event) => {

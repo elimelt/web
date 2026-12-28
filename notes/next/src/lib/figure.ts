@@ -5,6 +5,8 @@
 export interface Handle {
   /** Puts the figure in the state a <Try do="..."> names. */
   apply?: (state: string) => void;
+  /** The part of the figure to bring into view after that, when the whole is too tall. */
+  target?: () => Element | null;
 }
 
 export class Figure extends HTMLElement {

@@ -17,7 +17,7 @@ export function columnsHtml(view: View, live: boolean): string {
       const swap = SWAPS[c.word];
       const word = swap
         ? `<button type="button" class="kc-word" name="word" value="${i}" title="Change to ${esc(swap)}"${live ? "" : " disabled"}>${esc(c.word)}</button>`
-        : `<span class="kc-word">${esc(c.word)}</span>`;
+        : `<span class="kc-word" title="${esc(c.word)}">${esc(c.word)}</span>`;
       const bars = c.same.map((s) => `<i class="${s ? "kc-same" : "kc-diff"}"></i>`).join("");
       return `<div class="kc-col">${word}${bars}</div>`;
     })
@@ -41,8 +41,8 @@ export function readout(view: View): string {
 export function render(): string {
   const view = opening as View;
   return `<p class="kc-prompt"><span class="kc-tag">Already run</span><span class="kc-text">${esc(FIRST)}</span><span class="kc-next">${FIRST_NEXT}</span></p>
-<label class="kc-prompt"><span class="kc-tag">New prompt</span><textarea name="prompt" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea><span class="kc-next" data-part="next">${esc(view.next.word)}</span></label>
+<label class="kc-prompt"><span class="kc-tag">New prompt</span><textarea name="prompt" aria-label="New prompt" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea><span class="kc-next" data-part="next">${esc(view.next.word)}</span></label>
 <div class="kc-grid" data-part="grid">${columnsHtml(view, false)}</div>
-<p class="kc-readout" data-part="readout" aria-live="polite">${readout(view)}</p>
-<p class="kc-key"><i class="kc-same"></i> same K,V as before <i class="kc-diff"></i> different</p>`;
+<p class="kc-key"><i class="kc-same"></i> same K,V as before <i class="kc-diff"></i> different <span>Click an underlined word to swap it, or type a prompt.</span></p>
+<p class="kc-readout" data-part="readout" aria-live="polite">${readout(view)}</p>`;
 }

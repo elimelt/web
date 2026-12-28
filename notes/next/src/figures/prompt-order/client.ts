@@ -22,7 +22,7 @@ define("prompt-order", (root) => {
     });
     const o = serve(order, trim.checked);
     part(root, "bars").innerHTML = barsHtml(o);
-    part(root, "score").innerHTML = scoreHtml(o, best[`${trim.checked}`]);
+    part(root, "score").innerHTML = scoreHtml(o, best[`${trim.checked}`], trim.checked);
     if (focus) {
       list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
       point(focus);
