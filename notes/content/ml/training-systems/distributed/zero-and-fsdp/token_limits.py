@@ -17,7 +17,9 @@ for name, fwd, bwd in [
     ("DDP, 32-bit gradients", 0, 8),
     ("sharded, 32-bit gradients", 2, 6),
 ]:
-    print(f"{name:27} {tokens(fwd, bwd):7.0f}   recomputing {tokens(fwd, bwd, bwd_flops=6):7.0f}")
+    # Whole 8-GPU machines send everything once, over eight adapters.
+    print(f"{name:27} {tokens(fwd, bwd):7.0f}   whole machines {tokens(fwd, bwd, 8 * NET):6.0f}   "
+          f"recomputing {tokens(fwd, bwd, bwd_flops=6):7.0f}")
 
 for g in (2, 4):
     print(f"bytes per weight and adapter, {8 * g}-bit gradients: sharded {(2 + 2 + g) / 8}, hybrid {2 * g / 8}")
@@ -25,16 +27,19 @@ for g in (2, 4):
 d, ffn, kv, vocab = 4096, 14336, 1024, 128256
 block = 2 * d * d + 2 * d * kv + 3 * d * ffn + 2 * d
 rest = 2 * vocab * d + d
-print(f"Llama 3 8B, 16 bits: block {2 * block / 1e9:.3f} GB, rest {2 * rest / 1e9:.3f} GB, "
-      f"peak {(2 * 2 * rest + 2 * block) / 1e9:.2f} GB, split {2 * 2 * vocab * d / 1e9:.2f} GB")
+table = 2 * vocab * d  # the embedding, or the output matrix, in 16 bits
+print(f"Llama 3 8B, 16 bits: block {2 * block / 1e9:.3f} GB, rest {2 * rest / 1e9:.3f} GB")
+# Tensors and buffers have separate memory on a GPU (summarize.py, on_a_gpu).
+print(f"set aside: {(2 * 2 * rest + 2 * 2 * block) / 1e9:.2f} GB in the root unit, {(2 * table + 2 * block) / 1e9:.2f} GB split")
 
 
 def delay_us(gpus, nodes):
-    """NCCL v2.28.9-1, src/graph/tuning.cc: ring AllGather, Simple protocol.
-    The factor of 1.4 in ncclTopoGetAlgoTime is for AllReduce only."""
-    return 8.4 + (gpus - nodes) * 3.4 + (nodes - 1) * 14
+    """NCCL v2.28.9-1, src/graph/tuning.cc: ring AllGather, LL128 protocol, on for
+    H100s by default. (Simple: 8.4 + 3.4 per hop inside, 14 between machines.)
+    The factor of 1.4 in ncclTopoGetAlgoTime is for AllReduce under Simple only."""
+    return 14 + (gpus - nodes) * 1.9 + (nodes - 1) * 4.0
 
 
 for gpus in (128, 2048):
     print(f"{gpus} GPUs: delay {delay_us(gpus, gpus // 8) / 1e3:.2f} ms, "
-          f"bytes {2 * block * (gpus - 1) / gpus / (8 * NET) * 1e3:.2f} ms")
+          f"bytes {2 * block * (gpus - 1) / gpus / (8 * NET * 0.92) * 1e3:.2f} ms")

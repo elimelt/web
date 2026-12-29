@@ -1,14 +1,19 @@
 import torch
-from torch.distributed.fsdp import fully_shard
+import torch.distributed.fsdp as fsdp
 
 
 def shard(model, mesh):
     for block in model.blocks:
-        fully_shard(block, mesh=mesh)
-    # The two big tables get a gather each.
-    fully_shard(model.emb, mesh=mesh)
-    fully_shard(model.head, mesh=mesh)
+        fsdp.fully_shard(block, mesh=mesh)
+    emb, head = model.emb, model.head
+    # Backward doesn't read the embedding.
+    fsdp.fully_shard(emb, mesh=mesh)
+    emb.set_unshard_in_backward(False)
+    # Backward starts at the head: keep it.
+    fsdp.fully_shard(head, mesh=mesh,
+        reshard_after_forward=False)
     # What is left: one small LayerNorm.
-    fully_shard(model, mesh=mesh)
+    fsdp.fully_shard(model, mesh=mesh)
     # Only now, so that it sees the shards.
-    return torch.optim.AdamW(model.parameters())
+    params = model.parameters()
+    return torch.optim.AdamW(params)

@@ -16,16 +16,15 @@ Files
   fsdp_overlap.py  times synchronous and asynchronous (unshard_async_op)
                    prefetching on an 8-block model
   summarize.py     checks the traces (same events and memory on every rank,
-                   peaks equal to the closed forms, bytes equal to the ring
+                   peaks equal to the closed forms, in Python's order and
+                   as a GPU would set memory aside per stream, bytes equal to the ring
                    formulas plus a per-message header) and writes
                    results.json and replay.json
   run_all.sh       reruns everything from notes/
   runs/            raw outputs: trace-*.json (all four ranks) and
                    overlap-<mode>-seed<s>.json
   results.json     summary used by the note
-  replay.json      rank 0's events for six configurations, imported by the
-                   note's former figure, fsdp-replay (quartz-site/plugins/mdx/src/components/
-                   fsdp-replay) and checked by test/fsdp-replay.test.mjs
+  replay.json      rank 0's events for six configurations
 
 Reproduce (from notes/):
   bash content/ml/training-systems/distributed/zero-and-fsdp/run_all.sh

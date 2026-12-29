@@ -13,6 +13,10 @@ const LEAD_NAMES: Record<number, string> = { 0: "when it is due", 1: "1 layer ea
 /** The rows: weights arriving, held, in use, and gradients leaving. */
 export function rows(s: Setting): string {
   const { visits, stays, total } = simulate(s);
+  const turn = visits[LAYERS - 1].end;
+  // Every row stops where the step does, and has a line where the way back starts.
+  const row = (cls: string, label: string, bars: string) =>
+    `<div class="ft-row ${cls}"><span>${label}</span><div><s style="width:${pct(total)}"></s>${bars}<u style="left:${pct(turn)}"></u></div></div>`;
   const layers = Array.from({ length: LAYERS }, (_, layer) => {
     const mine = visits.filter((v) => v.layer === layer);
     const bars = [
@@ -21,7 +25,7 @@ export function rows(s: Setting): string {
       ...mine.map((v) => bar("run", v.run, v.end)),
       ...mine.map((v) => bar("send", v.sendFrom, v.sendTo)),
     ].join("");
-    return `<div class="ft-row"><span>${layer ? "" : "layer "}${layer + 1}</span><div>${bars}</div></div>`;
+    return row("", `${layer ? "" : "layer "}${layer + 1}`, bars);
   }).join("");
   let at = 0;
   const waits = visits.map((v) => {
@@ -30,15 +34,14 @@ export function rows(s: Setting): string {
     return gap;
   });
   waits.push(bar("wait", at, total));
-  const turn = visits[LAYERS - 1].end;
-  return `<div class="ft-row ft-head"><span></span><div><b style="left:0">forward</b><b style="left:${pct(turn)}">backward</b></div></div>
+  return `<div class="ft-row ft-head"><span></span><div><b style="right:${pct(SPAN - turn)}">forward</b><b style="left:${pct(turn)}">backward</b>${total < 0.8 * SPAN ? `<b style="left:${pct(total)}">end</b>` : ""}</div></div>
 ${layers}
-<div class="ft-row ft-gpu"><span>GPU waits</span><div>${waits.join("")}</div></div>`;
+${row("ft-gpu", "waiting", waits.join(""))}`;
 }
 
 export function verdict(s: Setting): string {
   const { waiting, total, held } = simulate(s);
-  return `<p>The GPU waits <strong>${Math.round((100 * waiting) / total)}%</strong> of the step.</p><p>It holds up to <strong>${held} of ${LAYERS}</strong> layers in full.</p>`;
+  return `<p>The GPU waits <strong>${Math.round((100 * waiting) / total)}%</strong> of the step.</p><p>Its memory holds up to <strong>${held} of ${LAYERS}</strong> layers, arriving ones included.</p>`;
 }
 
 function choice(name: string, legend: string, options: [string, string][], now: string): string {
@@ -56,5 +59,5 @@ ${choice("keep", "After the forward pass", [["drop", "drop the weights"], ["keep
 <div class="ft-verdict" data-part="verdict" aria-live="polite">${verdict(START)}</div>
 <div class="ft-chart" data-part="chart" aria-hidden="true">${rows(START)}</div>
 <p class="ft-key"><span><i class="ft-arrive"></i>weights arriving</span> <span><i class="ft-held"></i>held</span> <span><i class="ft-run"></i>in use</span> <span><i class="ft-send"></i>gradients leaving</span></p>
-<p class="ft-note">A simulation: eight equal layers, a backward pass twice as long as the forward, and a link that carries one message at a time. Time runs to the right.</p>`;
+<p class="ft-note">A simulation of eight equal layers. The backward pass takes twice as long as the forward, and a layer’s gradients take as long as its gather, as when both are in 16 bits. The link carries one message at a time.</p>`;
 }
