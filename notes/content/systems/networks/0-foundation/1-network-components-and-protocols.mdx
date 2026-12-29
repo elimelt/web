@@ -11,232 +11,164 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How applications, hosts, routers and links make up a network, how networks are named by scale, and how protocol layering, encapsulation and demultiplexing organize the OSI and Internet models.
+description: Open five recorded Ethernet frames one header at a time, choosing who reads the rest, and see how each header names the next reader, how far each one travels, and what happens when a number names nobody.
 sources:
-  - title: UW CSE 461 Computer Networks
-    url: https://courses.cs.washington.edu/courses/cse461/
-    type: course
-  - title: "Computer Networks: A Systems Approach (Peterson and Davie)"
-    url: https://book.systemsapproach.org/
-    type: textbook
   - title: "RFC 1122: Requirements for Internet Hosts, Communication Layers"
     url: https://www.rfc-editor.org/rfc/rfc1122.html
     type: rfc
+  - title: "RFC 7348: Virtual eXtensible Local Area Network (VXLAN)"
+    url: https://www.rfc-editor.org/rfc/rfc7348.html
+    type: rfc
+  - title: "IANA, Protocol Numbers"
+    url: https://www.iana.org/assignments/protocol-numbers
+    type: docs
+  - title: "Linux v6.18, net/ipv4"
+    url: https://github.com/torvalds/linux/tree/v6.18/net/ipv4
+    type: code
+  - title: UW CSE 461 Computer Networks
+    url: https://courses.cs.washington.edu/courses/cse461/
+    type: course
 ---
 
-A browser that fetches a page over WiFi hands its request to HTTP. HTTP passes it to TCP, TCP to IP and IP to 802.11, and the radio sends the result as bits. Links carry those bits between adjacent nodes, and routers relay the message from link to link until it reaches the destination host. There the same protocols unwrap it in the opposite order. Each of them fixes the format and rules for one part of the job, and each relies only on the one beneath it; that arrangement is called layering.
+Seventy-one bytes have just come in on an Ethernet cable. Among them is a question that a program on another machine is asking. The kernel has to get it to the right program, and these bytes are all it has to go on.
 
-## Parts of a network
+It is sure of one thing. The bytes came from an Ethernet card, so the first fourteen are an Ethernet header: which card the frame is for, which card sent it, and two bytes, the EtherType, that name the reader of everything after them.
 
-**Application** (app, user). The program that uses the network to communicate with other machines. Browsers and email clients are applications.
+Here are that frame and four others, as a server received them. Choose who reads the bytes that are left. A wrong reader will try them too.
 
-**Host** (end system, edge device, node). The computer the application runs on. Desktops, laptops, and phones are hosts.
+<FrameOpen id="open" />
 
-**Router** (switch, node, hub, intermediate system). A device that relays messages between links and connects networks together. A home access point and a cable modem both do this job. Strictly, a router forwards on IP addresses, a switch on MAC addresses, and a hub repeats bits (see [OSI layers](#osi-layers) and [[systems/networks/2-direct-links/switching|switched Ethernet]]).
+<Try on="open" do="1 2 tcp">Give TCP the UDP header</Try>, and it finds both ports, the numbers that stand for the two programs, because the two protocols keep them in the same place. But at the thirteenth byte it looks for the length of its own header, which is never under 20 bytes, and finds a 0 that belongs to the DNS question.<Side>The checksum would have been wrong too. TCP and UDP both add the protocol number from the IP header to their sums, so that such a mix-up shows.</Side>
 
-**Link** (channel). A connection between nodes, such as an Ethernet cable, a fiber strand, or a wireless channel.
+A header doesn't say what it is. The one before it does, and for the first one the kernel goes by the card that the bytes came in on.<Side>An IP header does start with its version, 4 or 6, but other messages can start with the same digit. Linux [goes by it](https://github.com/torvalds/linux/blob/v6.18/drivers/net/tun.c#L1823) only where it knows that the bytes are IP, as when a VPN program hands it bare packets.</Side>
 
-### Types of links
+The rules for one kind of header, what its bytes mean and what to do about them, are a protocol. UDP travels inside IP, and IP inside Ethernet, so UDP is called a layer above IP, and IP a layer above Ethernet.
 
-- **Full-duplex**: both ends can send and receive at the same time. Switched Ethernet runs full-duplex; the original shared-cable Ethernet was half-duplex.
-- **Half-duplex**: bidirectional, but only one end can send at a time. WiFi is half-duplex, since all stations share one radio channel.
-- **Simplex**: data flows in one direction only, from a single sender. Broadcast radio works this way.
+Not every frame is for a program. <Try on="open" do="3 all">Frame 3</Try> is a ping, which asks for the same bytes back, and <Try on="open" do="5 all">frame 5</Try> an [ARP request](/systems/networks/3-network/arp), which asks whose card has a certain IP address. The kernel answers both by itself.
 
-### Wireless links
+<Try on="open" do="4 all">Frame 4</Try> holds a whole second Ethernet frame. Its first UDP header names VXLAN, a protocol that carries the frames of one network inside the [UDP datagrams](/systems/networks/4-transport/udp) of another. Data centres use it to let machines in different racks behave as if they shared one cable. So a protocol has no fixed place in a frame: Ethernet gets a second turn here.
 
-Wireless messages are **broadcast**. Every node in range receives them, whether or not it is the intended destination. Graph diagrams of wireless networks conventionally show only the logical links, since a drawing of every possible link would obscure the diagram.
+## A receiver is a loop and four tables
 
-## Network names by scale
+The number that names the next reader is called a demultiplexing key. This program looks up one after another and hands on what is left. `vxlan` needs no key, since an Ethernet frame always follows. ARP, ICMP and the two servers keep their bytes and name nobody, which ends the loop. (`u16` reads a two-byte number.)
+
+<Listing id="code" file="1-network-components-and-protocols-experiments/demux.py" lines="23-49" name="demux.py, run on the five frames" />
+
+```text
+1  ethernet ipv4 udp dns_server
+2  ethernet ipv4 tcp web_server
+3  ethernet ipv4 icmp
+4  ethernet ipv4 udp vxlan ethernet ipv4 udp dns_server
+5  ethernet arp
+```
+
+All that `ipv4` knows of the protocols it carries is <Try on="code" do="28">a number to look up</Try>. To add another, you write its reader and give it a line in `PROTOCOLS`, and nothing else changes. This is why protocols are kept in layers. The separation isn't complete, because TCP and UDP include IP's addresses in their checksums.
+
+Linux keeps the same tables, but it takes less on trust. It ignores frames for another card, compares the IP address with its own, and checks the checksums. It also joins packets that were cut into pieces, of which only the first has the UDP or TCP header.
+
+Each protocol [enters itself](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/protocol.c#L32) in its table when it is loaded, and a program does so when it [binds a UDP port or listens on a TCP one](/systems/networks/sockets). Many clients write to a web server's port 80 at once, so Linux looks first for an open connection with [the same two addresses and ports](/systems/networks/4-transport/transport-overview), and then for a program that listens.
+
+Both ends have to agree that 17 means UDP, so the numbers are public. The IEEE hands out EtherTypes, and IANA keeps the lists for [IP](https://www.iana.org/assignments/protocol-numbers) and for well-known ports. The client's own port needs no list, because the server answers to the one it finds in the header.
+
+## When a number names nobody
+
+What becomes of a frame whose number is in no table? The server got the first two frames again, each time with one number changed to an unclaimed one, and with the checksums corrected.
+
+| Unclaimed number | What Linux sent back |
+| :-- | :-- |
+| EtherType | Nothing |
+| IP protocol | ICMP: protocol unreachable |
+| UDP port | ICMP: port unreachable |
+| TCP port | A TCP reset |
+
+An IP header holds the address of the machine that asked, and [ICMP](/systems/networks/3-network/icmp) and TCP have a message to send it. Ethernet has no such message. One would only have reached the card that sent the frame, and here that is the router's.
+
+## How far each header goes
+
+Frame 1 passed a switch and a router on its way to the server. This is who read which part of it.
+
+<FrameReach id="reach" />
+
+UDP on the client writes to its peer, UDP on the server, and nobody in between needs to read it. An Ethernet header goes only as far as the next router or host. Here the router took the first one off and wrote another for the server's card.
+
+That changed twelve of the 71 bytes, the two card addresses. Two more changed in the IP header: [every router lowers the time to live by one](/systems/networks/3-network/internetworking), so that a packet going round in circles is dropped in the end, and the header's checksum changes with it.
+
+Because each link gets a header of its own, the next one can be of another kind. A laptop's access point swaps the Wi-Fi header for an Ethernet one, and the packet inside stays as it was. IP is older than Wi-Fi and did not have to change for it, since all it asks of a link is to take a packet, if it isn't too large, to the next machine.
+
+## What it costs to look no further
+
+Every protocol adds its header. In frame 1, three of them take 42 bytes to carry a question of 29. In a full-sized Ethernet frame of TCP data, at least 58 of 1,518 bytes are not data, counting the [checksum](/systems/networks/2-direct-links/errors) at the end that the card has already removed.
+
+Some machines do look further. A home router lets a whole household share one address, which is called network address translation, or NAT. For that it rewrites ports as well as addresses, so it has to know the protocol, and many drop those they don't know. That is one reason why QUIC, a newer transport protocol, has no number of its own in the IP header and [travels inside UDP](/systems/networks/5-application/quic-http2-http3).
+
+## The names, for reference
+
+**Machines**, by how far into a frame they read:
+
+| Name | Also called | Reads |
+| :-- | :-- | :-- |
+| Host | end system | everything addressed to it |
+| NAT box | home router | up to the ports, to tell the machines behind it apart |
+| Router | intermediate system | up to the IP header, to choose the next network |
+| Switch | bridge | the Ethernet header, to choose [the next cable](/systems/networks/2-direct-links/switching) |
+| Access point | | the Wi-Fi header, which it swaps for an Ethernet one |
+| Hub, repeater | | nothing: it repeats the bits |
+
+A node is any of these, and a link, or channel, joins two of them. The box at home is usually a NAT box, a switch and an access point in one.
+
+<span id="osi-layers"></span>
+<span id="the-internet-protocol-stack"></span>
+
+**Layers**, in the three models that people quote:
+
+| OSI | [Internet](https://www.rfc-editor.org/rfc/rfc1122.html#section-1.1.3) | CSE 461 | Examples |
+| :-- | :-- | :-- | :-- |
+| 7 Application | Application | Application | HTTP, DNS, SMTP |
+| 6 Presentation | part of Application | none | character sets, ASN.1 |
+| 5 Session | none | none | NetBIOS |
+| 4 Transport | Transport | Transport | TCP, UDP |
+| 3 Network | Internet | Network | IP, ICMP |
+| 2 Data link | Link | Link | Ethernet, Wi-Fi, [framing](/systems/networks/2-direct-links/framing) |
+| 1 Physical | part of Link | Physical | [cables, radio, signals](/systems/networks/0-foundation/2-physical-layer) |
+
+"Layer 7" and "layer 3" in a product's name are OSI's numbers. ARP fits no row well: Ethernet carries it, as it carries IP, but it only works for IP. CSE 461 is the course behind these notes.
+
+<details>
+<summary>Words for links, networks and destinations</summary>
+
+**Links**, by who may send when:
+
+| Name | Who sends | Example |
+| :-- | :-- | :-- |
+| Full duplex | both ends at once | switched Ethernet |
+| Half duplex | one end at a time | Wi-Fi, where [all share a channel](/systems/networks/2-direct-links/multiple-access) |
+| Simplex | always the same end | broadcast radio |
+
+**Networks**, by reach:
 
 | Name | Reach | Examples |
-|------|-------|----------|
-| Personal Area Network (PAN) | one person's vicinity | Bluetooth, USB, FireWire |
-| Local Area Network (LAN) | one building | Ethernet, WiFi |
-| Metropolitan Area Network (MAN) | one city | cable TV, DSL |
-| Wide Area Network (WAN) | a country or region | a large ISP, 3G/4G |
-| Internet | global | the Internet |
+| :-- | :-- | :-- |
+| PAN, personal area | one person | Bluetooth, USB |
+| LAN, local area | one building | Ethernet, Wi-Fi |
+| MAN, metropolitan area | one city | cable TV |
+| WAN, wide area | a country or more | a large provider's network |
+| An internet | several networks joined | the Internet, worldwide |
 
-A set of interconnected networks is an **internetwork**, or **internet**. The Internet with a capital I is the global internet.
+**Destinations.** A packet is unicast when it is for one machine, multicast for a chosen group and broadcast for everyone in reach. An anycast packet goes to one of several machines with the same address, usually a near one.
 
-### Switched networks
+**Switching.** The telephone network was circuit-switched: a call reserved its share of every link for as long as it lasted. A [packet-switched](/systems/networks/3-network/networking-services) network reserves nothing, and packets take turns on each link. Most routers and many switches take in a whole packet before they pass it on. Others start sending [as soon as they have read the address](/systems/networks/0-foundation/2-physical-layer#cut-through-routing).
 
-**Switched networks** forward messages node to node until they reach their destination. The two principal kinds are **circuit-switched** networks (telephony) and **packet-switched** networks (most computer networks).
+**The network** is everything below the application. CSE 461 counts the hosts in, and some authors don't.
 
-A circuit-switched network reserves capacity along a path for the duration of a connection and sends a continuous stream over it. A packet-switched network sends data in discrete chunks called **packets**, and links are shared among all packets that cross them. It typically uses **store-and-forward** switching, where each node receives the whole packet into memory before forwarding it to the next node; [[systems/networks/0-foundation/3-performance|performance]] works out the delay this adds per hop.
+</details>
 
-Networks use an **address** to identify the destination of a packet. A packet can go to one node (**unicast**), to all nodes (**broadcast**), or to a chosen subset (**multicast**).
+<details>
+<summary>How the frames were recorded</summary>
 
-## Network boundaries
+A client, a switch, a router and a server, each a network namespace on Linux 6.18, joined by virtual cables. The card addresses are made up and the IP addresses come from the ranges set aside for examples. All frames were captured at the server, except the first copy of frame 1, captured as it left the client. Such a capture lacks the 4-byte checksum that ends every real Ethernet frame, and the zeros that would fill up frames 3 and 5.
 
-```txt
-(Router) --- (Host) --- client
-   |
-(Link)
-   |
-(Router) --- (Host) --- server
-```
+What a wrong reader finds is computed in the page, with the checks that Linux makes. To test this, each frame was sent to the server again with one number changed to a wrong reader's. The server answered none of these. ICMP, TCP, UDP and IPv4 each counted an error, ARP [drops such a frame](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/arp.c#L988) without counting it, and one handed to VXLAN never came out on the network inside. IPv6 wasn't in this kernel, so that reader checks only the version. The servers for time, mail and DNS are written from their protocols.
 
-The network comprises everything below the application. Some treatments exclude the hosts, while CSE 461, the course these definitions come from, includes them.
+[Scripts and frames](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/0-foundation/1-network-components-and-protocols-experiments)
 
-When its internals are irrelevant, the middle of the network can be drawn as a generic cloud:
-
-```txt
-   +-- (Host) --- client
-   |
-(Cloud)
-   |
-   +-- (Host) --- server
-```
-
-## Key interfaces
-
-Well-defined interfaces separate applications from the network, and the network's components from each other. **Protocols** and **layering** provide that modularity.
-
-- Each instance of a protocol communicates with its peer using the same protocol.
-- Each instance of a protocol uses only the services of the layer below it.
-
-The conventional diagram draws a protocol as a horizontal connection between peers and stacks the layers vertically, with protocol Y in the layer below protocol X:
-
-```txt
-   (comm using X)
-X <---------------> X  <- (peers)
-^                   ^
-| <- (Y service) -> |
-|                   |
-Y <---------------> Y  <- (peers)
-    (comm using Y)
-```
-
-Examples of protocols: TCP, UDP, HTTP, FTP, SMTP, POP3, IMAP, DNS, DHCP, ARP, ICMP, IP, Ethernet, WiFi, Bluetooth, USB, DSL.
-
-A browser fetching a page over WiFi runs this stack:
-
-```txt
- (browser)
-    ||
-+--------+
-| HTTP   |
-+--------+
-| TCP    |
-+--------+
-| IP     |
-+--------+
-| 802.11 |
-+--------+
-    ||
-    ++==>
-```
-
-### Encapsulation
-
-Layering is implemented by encapsulation. Each lower protocol wraps the higher protocol's data in its own format and adds information of its own, as a letter goes into an envelope before it is mailed.
-
-For the browser's stack, the message is built up as it descends:
-
-```txt
-                    +------+
-                    | HTTP |
-                    +------+
-              +-----+------+
-              | TCP | HTTP |
-              +-----+------+
-         +----+-----+------+
-         | IP | TCP | HTTP |
-         +----+-----+------+
-+--------+----+-----+------+
-| 802.11 | IP | TCP | HTTP |
-+--------+----+-----+------+
-```
-
-The sender adds layers until the data is ready for the physical medium, and the receiver removes them until it reaches the application layer.
-
-Link protocols add trailers as well as headers; 802.11 and Ethernet end each frame with a 4-byte checksum. Content is often encrypted or compressed, and messages are segmented and reassembled along the way.
-
-The full round trip runs down the sending host's stack, across the physical medium, and back up the receiver's:
-
-```mermaid
-flowchart LR
-    subgraph Sender[Sending host]
-        direction TB
-        AH[HTTP] --> AT[TCP] --> AI[IP] --> AW[802.11]
-    end
-    subgraph Receiver[Receiving host]
-        direction TB
-        BW[802.11] --> BI[IP] --> BT[TCP] --> BH[HTTP]
-    end
-    AW -->|bits on the physical medium| BW
-```
-
-Each layer on the way down adds its header, and each layer on the way up strips the matching header and hands the payload to the protocol its demultiplexing key names.
-
-### Demultiplexing
-
-A received message has to reach exactly the protocols that should process it. **Demultiplexing keys** in each header identify them. For a web request arriving in an Ethernet frame:
-
-1. The Ethernet **EtherType** field, `0x0800`, says the payload is an IPv4 packet.
-2. The IPv4 **protocol** field, `6`, says the payload is a TCP segment ([IANA protocol numbers](https://www.iana.org/assignments/protocol-numbers); UDP is `17`).
-3. The TCP destination **port**, `80`, identifies the HTTP server. An established connection is matched on the four-tuple of addresses and ports, so many clients can share port 80.
-
-The figure builds a frame from a stack of blocks, with real headers and checksums. A block is accepted only where the layer beneath it has a field value that names it, and any other order is refused with the reason. Each header's bytes are shaded by layer, and the demultiplexing keys are outlined.
-
-<EncapStack />
-
-### Advantages of layering
-
-- **Modularity**: a layer can change without affecting the others, as long as its interface stays the same.
-- **Abstraction**: each layer is a black box, so systems with different internals can interoperate.
-- **Standardization**: each layer can be standardized and implemented by many vendors.
-
-In ordinary traffic, a WiFi access point bridging a frame onto wired Ethernet replaces the 802.11 header with an Ethernet header and leaves the IP packet unchanged. A router also decrements the IP time-to-live field, and a home router doing address translation rewrites addresses and ports.
-
-### Disadvantages of layering
-
-- **Overhead**: every layer adds header bytes, so the relative overhead is largest for small messages.
-- **Hidden information**: each layer hides detail from the layer above. That complicates debugging. It also prevents one layer from using information held by another, for example an application that requires the network latency, or a network that requires application priorities for QoS.
-
-Over Ethernet, the minimum TCP and IPv4 headers are 20 bytes each. The frame adds a 14-byte header and a 4-byte trailer, 58 bytes in all. One byte of data, such as a keystroke in a remote terminal, makes a 59-byte frame, which is padded to Ethernet's 64-byte minimum. Application data is then 1.6% of the frame. A full-size segment carries 1460 bytes in a 1518-byte frame, or 96%.
-
-## OSI layers
-
-The OSI reference model splits the stack into seven layers.
-
-- **Application**: services for end-user programs. HTTP, FTP, SMTP, POP3, IMAP, DNS, DHCP.
-- **Presentation**: how application data is represented, such as character sets and encodings like ASN.1; many textbooks add encryption and compression.
-- **Session**: organizes the dialogue between two applications, with checkpoints for resuming an interrupted exchange. NetBIOS.
-- **Transport**: end-to-end delivery between processes, with reliability where the protocol provides it. TCP, UDP.
-- **Network**: routing and addressing across networks; reads the IP address of a packet. Routers and layer 3 switches operate at this layer.
-- **Data link**: framing and delivery across one link; reads the MAC address of a frame. Switches and bridges operate at this layer.
-- **Physical**: moves bits over a physical medium. Hubs, repeaters, cables.
-
-## The Internet protocol stack
-
-The Internet stack has four layers ([RFC 1122 §1.1.3](https://www.rfc-editor.org/rfc/rfc1122.html#section-1.1.3)) and no separate presentation or session layer. RFC 1122 describes its application layer as combining the functions of OSI's application and presentation layers. Applications implement any session functions themselves.
-
-```txt
-+-------------+---------------+
-| Application | SMTP, HTTP,   |
-|             | RTP, DNS      |
-+-------------+---------------+
-| Transport   | TCP, UDP      |
-+-------------+---------------+
-| Internet    | IP            |
-+-------------+---------------+
-| Link        | Ethernet, DSL,|
-|             | 3G/4G, WiFi   |
-+-------------+---------------+
-```
-
-CSE 461, following Tanenbaum and Wetherall, uses a five-layer reference model that splits the Internet link layer in two:
-
-- **Application**: programs that use network services
-- **Transport**: end-to-end data delivery
-- **Network**: data delivery across multiple networks
-- **Link**: sends frames over one or more links
-- **Physical**: sends bits using physical signals
-
-## Related notes
-
-- [[systems/networks/0-foundation/2-physical-layer|the physical layer]]
-- [[systems/networks/0-foundation/3-performance|performance]]
-- [[systems/networks/2-direct-links/framing|framing]]
-- [[systems/networks/4-transport/transport-overview|the transport layer]]
+</details>
