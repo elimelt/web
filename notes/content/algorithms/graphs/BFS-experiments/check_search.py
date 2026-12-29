@@ -48,6 +48,19 @@ def skip_repeats(graph, s):
     return dist, left
 
 
+def moved_line(graph, s, seen):
+    """The line moved to where a vertex joins; `seen` is what is marked at the start."""
+    dist, queue = {s: 0}, collections.deque([s])
+    while queue:
+        u = queue.popleft()
+        for v in graph[u]:
+            if v not in seen:
+                seen.add(v)
+                dist[v] = dist[u] + 1
+                queue.append(v)
+    return dist
+
+
 def paths(G, s):
     """The number of shortest paths from s to each vertex, layer by layer."""
     d = nx.single_source_shortest_path_length(G, s)
@@ -70,9 +83,12 @@ def grids():
         assert dist == true and set(once.values()) == {1}
         dist, skip = skip_repeats(G, (0, 0))
         assert dist == true
+        assert moved_line(G, (0, 0), {(0, 0)}) == true
+        assert moved_line(G, (0, 0), set()) == {**true, (0, 0): 2}
         print(f"{n} x {n} grid: corner {visits[n-1, n-1]:,}, {visits.total():,} visits, queue up to {peak:,}; "
               f"early mark {once.total()} visits, queue up to {short}; "
               f"skipping repeats {skip.total()} leave the queue, {max(skip.values())} at most for one cell")
+        print("  the line moved, with nothing marked at the start: the start gets distance 2, the rest is right")
         if n == 6:
             fixtures = {k: [[c[i, j] for j in range(n)] for i in range(n)]
                         for k, c in (("late", visits), ("joining", once), ("skip", skip))}
