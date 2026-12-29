@@ -15,8 +15,8 @@ export function detailHtml(key: string): string {
       return `<li class="ol-s-${state}"><i aria-hidden="true">${s.ok === undefined ? "" : s.ok ? "✓" : "✗"}</i><span><b>${s.op}</b> ${esc(s.what)}${s.why ? ` <em>${s.why}</em>` : ""}</span></li>`;
     })
     .join("");
-  const end = c.ok ? "All five go in, in one transaction." : "Everything is undone, and the log is put aside for you to repair.";
-  return `<div><p class="ol-t">Coda replays your log</p><ol class="ol-steps">${steps}</ol><p class="ol-end">${end}</p></div>
+  const end = c.ok ? "All five go in together." : "None of the five goes in. The one that failed is marked for repair.";
+  return `<div><p class="ol-t">Model of Coda replaying your log</p><ol class="ol-steps">${steps}</ol><p class="ol-end">${end}</p></div>
 <div><p class="ol-t"><code>git merge</code></p><pre>${esc(g.mergeSays.join("\n"))}</pre><p class="ol-t"><code>git rebase</code></p><pre>${esc(g.rebaseSays.join("\n"))}</pre></div>`;
 }
 

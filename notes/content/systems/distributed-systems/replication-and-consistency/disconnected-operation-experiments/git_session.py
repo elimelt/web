@@ -7,7 +7,8 @@ The laptop commits after every command. Each case is a new pair of clones of
 one bare repository: the other clone commits its change and pushes, then the
 laptop pushes, and reconciles with `git merge`, with `git rebase`, and with
 `git rebase` when the whole trip is one commit ("squashed"). Where that is
-clean, the laptop pushes again. `pushes` then shows what a push checks.
+clean, the laptop pushes again. `pushes` then shows what a push checks, and
+`count` what a merge makes of two sales of one apple each.
 """
 import json
 import os
@@ -154,6 +155,22 @@ def pushes(root):
     return out
 
 
+def count(root):
+    """Both laptops sell one of ten apples and write down how many are left."""
+    laptop, other = pair(f"{root}/count")
+    put(laptop, {"apples.txt": "10\n"})
+    commit(laptop, "ten apples")
+    git(laptop, "push", "-q", "origin", "main")
+    git(other, "pull", "-q", "origin", "main")
+    for repo in (laptop, other):
+        put(repo, {"apples.txt": "9\n"})
+        commit(repo, "sold 1")
+    git(other, "push", "-q", "origin", "main")
+    git(laptop, "fetch", "-q")
+    code, _ = git(laptop, "merge", "--no-edit", "origin/main", ok=False)
+    return {"clean": code == 0, "left": tree(laptop)["apples.txt"].strip()}
+
+
 def main(root):
     out = {"git": git("/", "--version")[1].strip(), "send": {}, "cases": {}}
     for name, each in (("each", True), ("once", False)):
@@ -184,6 +201,7 @@ def main(root):
                 if how != "merge":
                     r["stopped_at"] = git(laptop, "log", "-1", "--format=%s", "REBASE_HEAD")[1].strip()
     out["pushes"] = pushes(root)
+    out["count"] = count(root)
     plain = [p for k, p in out["pushes"].items() if not k.endswith("lease")]
     assert all(p["accepted"] == p["server_tip_is_ancestor"] for p in plain)
     assert all(p["accepted"] != p["server_where_last_seen"] for p in plain)

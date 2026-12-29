@@ -85,11 +85,76 @@ When the two lose touch, each tries to set the same flag on the disk they share,
 
 ## PostgreSQL leaves it to you
 
-A PostgreSQL standby replays the primary's log, and `pg_ctl promote` turns it into a primary. Whether the old primary has to ask the standby is a setting, `synchronous_commit`, and nothing in PostgreSQL stops an old primary that nobody has told.
+Clients whose requests time out ask the view service for the view and resend. A resent operation may already have been applied, if the old primary forwarded it and failed before replying. Servers therefore filter duplicates by client ID and sequence number ([[systems/distributed-systems/foundations/RPC|at-most-once]] semantics), and the duplicate table is replicated with the data.
 
 I tried both failures on version 16, with eight clients inserting rows and a link that takes 1 ms each way. In the crash, the primary and the link die at once. In the split, only the link dies, the standby is promoted, and the clients write to the old primary for 3 more seconds. The last two columns count rows that a client was told were saved and that the new primary doesn't have.
 
-| A commit waits for | One commit | Lost in a crash | Lost in a split |
+<LeaseFailover preset="crash" />
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant VS as View service
+    participant P as Primary (view i)
+    participant B as Backup (view i)
+    participant S as Idle server
+
+    C->>P: put(k, v)
+    Note over P: Primary crashes
+    Note over VS,P: P missed n pings.<br/>View i+1: B primary,<br/>S backup.
+
+    B->>VS: ping(i)
+    VS-->>B: view i+1
+    S->>VS: ping
+    VS-->>S: view i+1
+
+    B->>S: state transfer
+    S-->>B: ack (state initialized)
+    B->>VS: ping(i+1) (acknowledges view)
+
+    Note over C: put times out
+    C->>VS: query current view
+    VS-->>C: view i+1 (primary = B)
+    C->>B: put(k, v) (resend)
+```
+
+## Split brain
+
+A primary that is partitioned from the view service, but still running, may be replaced. Two servers then each hold a view in which they are primary, a condition called split brain. The [[#Rules]] ensure that at most one of them can complete operations.
+
+Suppose view 1 has primary S1 and backup S2, and S1 is partitioned from the view service but not from client C or from S2. The view service declares view 2 with S2 as primary. C still holds view 1 and sends `put(x, 5)` to S1. By rule 2, S1 forwards it to S2, which is in view 2 and rejects it by rule 3. C eventually resends to S2.
+
+Reads are forwarded for the same reason. If S1 answered `get(x)` alone, C could read a value that S2 has since overwritten.
+
+VM-FT has no view service. A VM must win an atomic test-and-set on shared storage before going live, and the loser halts itself.
+
+### Leases
+
+A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] lets the primary answer reads without forwarding them. The view service grants the primary a lease of term $L$ in each ping response. The primary serves only while the lease, counted from when it sent the ping, is valid. The view service promotes the backup only after the last lease it granted has expired by its own clock. Because the grant arrives after the ping was sent, the old primary stops first, provided clock drift is bounded. [[systems/distributed-systems/case-studies/google-file-system|GFS]] grants 60 s chunk leases. On losing contact with a primary, it waits for that primary's lease to expire before granting another.
+
+In the second simulation, a partition cuts S1 and client A off from the view service, S2 and client B, and the primary answers reads itself instead of forwarding them. Without a lease this breaks the forwarding rule. S1 answers A's reads after S2 has accepted B's writes, so the reads are stale, as reads from Dynamo's [[systems/distributed-systems/case-studies/dynamo-db|partial quorums]] can be. With the lease, S1 stops serving before S2 is promoted.
+
+The lease does not make asynchronous replication durable. Writes that S1 acknowledged but never shipped to S2 are lost.
+
+<LeaseFailover preset="partition" />
+
+## Rules
+
+1. The primary in view $i + 1$ must have been the backup or the primary in view $i$ (except in the first view).
+2. The primary must wait for the backup to accept and execute each operation before replying to the client (if a backup exists).
+3. The backup must accept forwarded requests only if its view is current.
+4. A non-primary must reject client requests.
+5. Every operation must happen entirely before or entirely after any state transfer.
+
+## Measurement: PostgreSQL streaming replication
+
+In PostgreSQL's streaming replication a standby replays the primary's write-ahead log (WAL), and `pg_ctl promote` makes it a primary. There is no view service. Promotion and fencing are left to external tools.
+
+`synchronous_commit` sets how much of rule 2 a commit observes ([`xact.h`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/include/access/xact.h)). `local` waits only for the primary's own WAL flush, which is asynchronous replication. `remote_write` also waits for the standby to write the WAL to its operating system, `on` for the standby to flush it, and `remote_apply` for the standby to replay it.
+
+For commit latency, a primary and one synchronous standby (PostgreSQL 16.15) ran on one machine, with replication passing through a proxy that delays each direction by 1 ms. One client made 1,000 single-row inserts per setting. Each value is the median over five clusters of one run's median or 99th percentile latency.
+
+| Setting | Commit waits for | Median (ms) | p99 (ms) |
 | --- | --- | --- | --- |
 | own disk (`local`) | 0.29 ms | 0 to 24 | 21,281 to 71,042 |
 | standby has it in memory (`remote_write`) | 3.26 ms | 0 | not run |
