@@ -352,6 +352,12 @@ def complex_matrices():
         low = draw(5, 2) @ draw(2, 3)
         check("C: four subspaces", close(H(sla.null_space(low)) @ H(low), 0) and rank(np.c_[H(low), sla.null_space(low)]) == 3
               and close(H(low) @ sla.null_space(H(low)), 0) and rank(np.c_[low, sla.null_space(H(low))]) == 5)
+        R = sla.lu(low, permute_l=True)[1][:2]
+        check("C: conjugated rows of R span C(A^H)", rank(np.c_[H(low), H(R)]) == 2 and rank(np.c_[H(low), R.T]) > 2)
+        p, q = b[:3], b[2:]
+        check("C: dot product, projection on a line", np.isclose(p.conj() @ q, np.vdot(p, q))
+              and np.isclose(q.conj() @ p, np.conj(p.conj() @ q))
+              and close(p.conj() @ (q - (p.conj() @ q) / (p.conj() @ p) * p), 0))
         check("C: products, inverse, trace", close(H(M @ B), H(B) @ H(M)) and close(inv(H(M)), H(inv(M)))
               and np.isclose(b[:3].conj() @ M @ b[2:], trace(M @ np.outer(b[2:], b[:3].conj()))))
         S = M + H(M)
