@@ -48,6 +48,8 @@ export function leanHtml(ps: Packet[], f: Fluid, out: (number | undefined)[], to
 }
 
 export function wireHtml(ps: Packet[], f: Fluid | null, out: (number | undefined)[], total: number, about?: string): string {
+  const by = (p: Packet) => (f && out[p.id] !== undefined ? out[p.id]! - f.finish[p.id] : 0);
+  const worst = Math.max(...ps.map(by));
   return ps
     .map((p) => {
       const to = out[p.id];
@@ -55,7 +57,10 @@ export function wireHtml(ps: Packet[], f: Fluid | null, out: (number | undefined
       const late = f && to - f.finish[p.id] > 1 ? " fl-is-late" : "";
       const inside = label(p, p.size / total);
       // The packet the figure is about keeps its name when it is too narrow to hold it.
-      const tag = !inside && p.flow === about ? `<em class="fl-tag" style="left:${pc(to - p.size / 2, total)}">${p.flow}</em>` : "";
+      // So does the latest one on a phone, where narrow blocks lose their digit.
+      const latest = !about && worst > 1 && by(p) === worst && p.size / total < 0.055;
+      const under = !inside && p.flow === about ? p.flow : latest ? name(p) : "";
+      const tag = under ? `<em class="fl-tag${latest ? " fl-latest" : ""}" style="left:${pc(to - p.size / 2, total)}">${under}</em>` : "";
       return `<i class="fl-block${late}" style="--hue:${hue(p.flow)};left:${pc(to - p.size, total)};width:${pc(p.size, total)}">${inside}</i>${tag}`;
     })
     .join("");
