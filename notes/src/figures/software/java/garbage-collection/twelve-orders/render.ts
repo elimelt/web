@@ -57,5 +57,5 @@ export function render(): string {
 <p class="to-says" data-part="says" aria-live="polite">${says(LOST, "none")}</p>
 <div class="to-pick" role="group" aria-label="Write barrier">${pick}</div>
 <div class="to-cards" data-part="cards">${cards("none", LOST)}</div>
-<p class="to-key">Each list is one order, read downwards. <i></i> the event that turned C grey</p>`;
+<p class="to-key">Each list is one order, read downwards. <span style="white-space:nowrap"><i></i> the event</span> that turned C grey</p>`;
 }

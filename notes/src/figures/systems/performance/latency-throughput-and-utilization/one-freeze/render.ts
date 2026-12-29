@@ -69,5 +69,5 @@ export function render(): string {
 <div class="lf-freeze" data-part="freeze" style="left:${left(START)}" role="slider" aria-label="Moment of the freeze" aria-valuemin="${(FIRST - FROM) / 1000}" aria-valuemax="${(LAST - FROM) / 1000}" aria-valuenow="${(START - FROM) / 1000}" aria-valuetext="${spoken(START)}"><span>100 ms freeze</span></div>
 ${strips}
 <div class="lf-axis" aria-hidden="true">${ticks}</div></div>
-<p class="lf-caption">How long a request arriving at each moment waits. <i class="lf-calm"></i> without the freeze <i class="lf-extra"></i> added by it. Every request needs 1 ms. The arrival times are those of three recorded runs; the waits are computed from them.</p>`;
+<p class="lf-caption">How long a request arriving at each moment waits. <span style="white-space:nowrap"><i class="lf-calm"></i> without</span> the freeze <span style="white-space:nowrap"><i class="lf-extra"></i> added</span> by it. Every request needs 1 ms. The arrival times are those of three recorded runs; the waits are computed from them.</p>`;
 }

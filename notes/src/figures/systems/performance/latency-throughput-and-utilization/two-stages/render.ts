@@ -36,5 +36,5 @@ export function render(): string {
   return `<p class="ls-total" data-part="total" aria-live="polite">${heading(START)}</p>
 ${bars}
 <div class="ls-axis" aria-hidden="true">${ticks}</div>
-<p class="ls-caption">What an average request spends in each stage: <i class="ls-work"></i> work <i class="ls-wait"></i> waiting <i class="ls-ghost"></i> before the change. Computed for 100 requests per second with random arrivals and exponential service times.</p>`;
+<p class="ls-caption">What an average request spends in each stage: <span style="white-space:nowrap"><i class="ls-work"></i> work</span> <span style="white-space:nowrap"><i class="ls-wait"></i> waiting</span> <span style="white-space:nowrap"><i class="ls-ghost"></i> before</span> the change. Computed for 100 requests per second with random arrivals and exponential service times.</p>`;
 }

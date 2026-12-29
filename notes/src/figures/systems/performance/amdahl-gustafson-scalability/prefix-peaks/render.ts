@@ -25,6 +25,6 @@ function strip(f: Fit): string {
 
 export function render(): string {
   const ticks = [0, 50, 100, 150, 200].map((n) => `<span style="left:${pc(x(n))}">${n}</span>`).join("");
-  return `<p class="pp-key"><i class="pp-used"></i> used for the fit <i class="pp-held"></i> not used <b>|</b> where the fitted curve peaks, in users</p>
+  return `<p class="pp-key"><span style="white-space:nowrap"><i class="pp-used"></i> used for the fit</span> <span style="white-space:nowrap"><i class="pp-held"></i> not used</span> <b>|</b> where the fitted curve peaks, in users</p>
 <ol>${FITS.map(strip).join("")}</ol><div class="pp-ticks" aria-hidden="true">${ticks}</div><p class="pp-axis">simulated users; each strip is throughput, 0 to 2,500 scripts an hour</p>`;
 }

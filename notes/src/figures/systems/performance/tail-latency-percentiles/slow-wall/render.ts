@@ -66,7 +66,7 @@ export function render(): string {
 </svg>
 <div class="sw-edge" data-part="edge" role="slider" tabindex="0" aria-label="Calls per page" aria-orientation="horizontal" aria-valuemin="1" aria-valuemax="${COLS}" aria-valuenow="${size}" aria-valuetext="${edgeText(placing, size)}"><i></i></div>
 </div>
-<p class="sw-key"><i class="sw-k-fast"></i> a call <i class="sw-k-slow"></i> a slow call <i class="sw-k-band"></i> a slow page</p>
+<p class="sw-key"><span style="white-space:nowrap"><i class="sw-k-fast"></i> a call</span> <span style="white-space:nowrap"><i class="sw-k-slow"></i> a slow call</span> <span style="white-space:nowrap"><i class="sw-k-band"></i> a slow page</span></p>
 <div class="sw-foot"><p data-part="state" aria-live="polite">${stateHtml(placing, size)}</p>
 <button type="button" name="move" disabled>${buttonText(placing)}</button></div>`;
 }
