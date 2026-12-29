@@ -5,9 +5,7 @@ aliases:
   - algorithms/problems/index
 category: Algorithms
 tags:
-  - algorithms
-  - problem solving
-  - patterns
+  - interview-prep
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

@@ -1,10 +1,6 @@
 ---
 title: Algorithm Foundations
 category: Algorithms
-tags:
-  - algorithms
-  - proofs
-  - asymptotic analysis
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

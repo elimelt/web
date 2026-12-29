@@ -6,6 +6,8 @@ import argparse
 import datetime as dt
 from pathlib import Path
 
+from catalog import taxonomy
+
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = ROOT / "content" / "templates"
@@ -32,7 +34,7 @@ def parse_args() -> argparse.Namespace:
         "--tags",
         nargs="*",
         default=[],
-        help="Zero or more tags. Example: --tags systems caching benchmarks",
+        help="Zero or more tags. They must be in .notes/taxonomy.yml. Example: --tags caching benchmarks",
     )
     parser.add_argument(
         "--description",
@@ -70,13 +72,12 @@ def render(template_text: str, *, title: str, category: str, tags: list[str], de
         f"description: {description}",
     )
     rendered = rendered.replace("tags:\n  - replace-me", f"tags:\n{tag_block}")
-    rendered = rendered.replace("category: Systems Research", f"category: {category}")
-    rendered = rendered.replace("category: Performance Engineering", f"category: {category}")
     return rendered
 
 
 def main() -> int:
     args = parse_args()
+    taxonomy.require(args.category, args.tags)
     target = (ROOT / args.path).resolve()
     if ROOT not in target.parents and target != ROOT:
       raise SystemExit("Target path must stay inside the repository.")

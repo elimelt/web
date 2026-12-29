@@ -8,8 +8,13 @@ export ASTRO_TELEMETRY_DISABLED=1
 if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules/.package-lock.json ]]; then
   npm ci --no-audit --no-fund
 fi
+python3 scripts/catalog.py check --build
 node scripts/legacy.mjs
 npm test
 npx astro build --silent
 node scripts/after.mjs
 node scripts/check-output.mjs
+# Pull requests also get /look/, to see pages at phone and desktop width.
+if [[ "${GITHUB_EVENT_NAME:-}" == pull_request || -n "${LOOK:-}" ]]; then
+  mkdir -p public/look && cp scripts/look.html public/look/index.html
+fi
