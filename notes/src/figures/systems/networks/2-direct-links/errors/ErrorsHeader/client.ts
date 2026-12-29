@@ -23,7 +23,7 @@ define("errors-header", (root) => {
       b.setAttribute("aria-label", cellLabel(i, c));
     });
     result(rule, j).forEach((v, i) => (under[i].textContent = v));
-    part(root, "verdict").innerHTML = verdict(rule, flips, j);
+    part(root, "verdict").innerHTML = verdict(rule, flips, j, shape());
     part(root, "reading").innerHTML = reading(rule, j);
   });
   // Shows where the shape would land before it is laid down.
@@ -59,6 +59,7 @@ define("errors-header", (root) => {
   grid.addEventListener("pointerleave", () => hint(null));
   grid.addEventListener("focusin", (event) => hint(index(event)));
   grid.addEventListener("focusout", () => hint(null));
+  root.querySelector(".eh-brush")?.addEventListener("change", draw);
   part(root, "reset").addEventListener("click", () => {
     flips = new Set();
     draw();
@@ -67,6 +68,9 @@ define("errors-header", (root) => {
   return {
     apply(name) {
       flips = state(rule, name);
+      // The state that shows the shape also hands it to the reader.
+      const brush = root.querySelector<HTMLInputElement>(`input[value="${name === "shape" ? "shape" : "bit"}"]`);
+      if (brush) brush.checked = true;
       draw();
     },
   };

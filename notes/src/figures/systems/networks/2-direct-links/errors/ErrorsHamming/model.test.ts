@@ -40,6 +40,17 @@ test("two flips: a third bit is broken, or with parity nothing is touched", () =
   }
 });
 
+test("every word of 15 places is a code word or one flip from one, and 1, 2, 3 pass together", () => {
+  for (let v = 0; v < 32768; v++) {
+    const w = [0, ...Array.from({ length: 15 }, (_, i) => (v >> i) & 1)];
+    const s = m.syndrome(w);
+    if (s) w[s] ^= 1;
+    assert.equal(m.syndrome(w), 0);
+  }
+  const r = m.receive(new Set([1, 2, 3]), false);
+  assert.ok(r.repair === null && m.read(r.after) !== m.VALUE);
+});
+
 for (const s of ["11", "11,6", "11,6/parity", "1,2,3"]) {
   const { flips, parity } = m.state(s);
   const r = m.receive(flips, parity);

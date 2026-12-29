@@ -19,7 +19,7 @@ export const SHAPE = [...G.toString(2)].flatMap((b, i) => (b === "1" ? [i] : [])
 export const LAST_START = BITS - 17;
 
 export const ROWS = [
-  "version, header length, class",
+  "version, header length, service",
   "total length",
   "identification",
   "flags, fragment offset",
@@ -140,7 +140,7 @@ const PROTOCOL: Record<number, string> = { 1: "ICMP", 6: "TCP", 17: "UDP" };
 const FIELDS: [string, (w: number[]) => string][] = [
   ["Version", (w) => String(w[0] >> 12)],
   ["Header length", (w) => `${((w[0] >> 8) & 15) * 4} bytes`],
-  ["Traffic class", (w) => String(w[0] & 255)],
+  ["Type of service", (w) => String(w[0] & 255)],
   ["Total length", (w) => `${w[1]} bytes`],
   ["Identification", (w) => String(w[2])],
   ["Flags", (w) => (["none", "MF", "DF", "DF, MF"][(w[3] >> 13) & 3]) + (w[3] >> 15 ? ", reserved" : "")],
@@ -160,6 +160,15 @@ export function misread(from: number[], to: number[]): { name: string; was: stri
     const was = read(from), now = read(to);
     return was === now ? [] : [{ name, was, now }];
   });
+}
+
+/** What a receiver makes of the first byte before it adds or divides anything, if that byte is off. */
+export function firstByte(words: number[]): string {
+  const version = words[0] >> 12, size = ((words[0] >> 8) & 15) * 4;
+  if (version !== 4) return `The version now says ${version}, though, so a receiver would drop the packet anyway.`;
+  if (size < 20) return `The header length now says ${size} bytes, though, less than any header has, so a receiver would drop the packet anyway.`;
+  if (size > 20) return `The header length now says ${size} bytes, though, so a receiver would test more than these ten numbers.`;
+  return "";
 }
 
 /** Flips that turn one word list into another. */

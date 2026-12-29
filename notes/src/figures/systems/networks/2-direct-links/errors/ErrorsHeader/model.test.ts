@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc_hqx } from "./reference.ts";
 import * as m from "./model.ts";
+import { verdict } from "./render.ts";
 
 let seed = 7;
 const rand = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) % n;
@@ -41,7 +42,8 @@ test("sum: every single flip is noticed; a pair passes only in one column, in op
       if (ok) pass++;
     }
   }
-  console.log("pairs that pass the sum:", pass, "of", (160 * 159) / 2);
+  assert.equal(pass, 274);
+  assert.equal((160 * 159) / 2, 12720);
 });
 
 test("sum: the first challenge has exactly the answers the text gives", () => {
@@ -106,4 +108,31 @@ test("the named states do what the text says", () => {
   for (const s of ["length", "swap"]) assert.ok(!m.judge("crc", m.state("crc", s)).accepted, s);
   for (const s of ["shape", "forced"]) assert.ok(m.judge("crc", m.state("crc", s)).accepted, s);
   for (const s of ["length", "swap", "shape", "forced"]) console.log(s, m.state("crc", s).size, m.judge("crc", m.state("crc", s)).starts.length, read("crc", s));
+});
+
+const says = (rule: m.Rule, flips: Set<number>, shape = false) => verdict(rule, flips, m.judge(rule, flips), shape);
+
+test("a header that passes the sum but breaks the version or the length is not called deliverable", () => {
+  assert.match(says("sum", new Set([at(0, 8), at(1, 8)])), /Accepted.*16 bytes.*drop/);
+  assert.match(says("sum", new Set([at(0, 14), at(1, 14)])), /Accepted.*version now says 0.*drop/);
+  assert.match(says("sum", new Set([at(0, 9), at(2, 9)])), m.judge("sum", new Set([at(0, 9), at(2, 9)])).accepted ? /more than these ten/ : /Rejected/);
+  assert.doesNotMatch(says("sum", m.state("sum", "length")), /though/);
+});
+
+test("the total in the verdict is the damage plus 0xffff, wrapped", () => {
+  assert.match(says("sum", m.state("sum", "astray")), /adds 1 to the total, which comes out as 0x0001 instead of 0xffff/);
+  assert.match(says("sum", new Set([at(0, 8)])), /takes 256 off the total, which comes out as 0xfeff/);
+});
+
+test("crc: with damage already there, copies of G never change the remainder, and the figure says so", () => {
+  const base = m.state("crc", "length");
+  for (let s = 0; s < 160; s++) assert.equal(m.judge("crc", m.toggle(base, m.stamp(s))).value, 0xaefd);
+  assert.match(says("crc", base, true), /copies of G can’t change it/);
+  assert.match(says("crc", m.state("crc", "shape"), true), /Accepted/);
+});
+
+test("crc: the 12 flips are 47 copies, and a header of zeros divides evenly", () => {
+  const f = m.state("crc", "forced");
+  assert.deepEqual([f.size, m.judge("crc", f).starts.length], [12, 47]);
+  assert.equal(m.remainder(Array(10).fill(0)), 0);
 });
