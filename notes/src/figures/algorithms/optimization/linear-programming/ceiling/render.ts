@@ -76,7 +76,7 @@ ${RULES.map((r) => line(r.x, r.y, r.limit, "lc-rule")).join("")}
 <path class="lc-axes" d="M${px(0)} ${py(HIGH)}V${py(0)}H${px(WIDE)}"/>
 ${ticks}${text(WIDE, -0.95, "trays of bread, x", "lc-axis", "end")}${text(0.15, HIGH - 0.15, "trays of buns, y", "lc-axis")}
 ${text(1.72, 4.2, "oven", "lc-rule-name", "end")}${text(6.05, 0.62, "work", "lc-rule-name")}${text(WIDE, 3.15, "buns", "lc-rule-name", "end")}
-${text(0.4, 1, "possible plans", "lc-region-name")}
+${text(0.4, 1, "feasible plans", "lc-region-name")}
 <g data-part="lines">${linesSvg(m)}</g>
 </svg>`;
 }
