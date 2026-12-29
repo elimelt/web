@@ -54,7 +54,7 @@ test("preconditions follow the RFC's order", () => {
   }
 });
 
-const statuses = (scene: Scene) => play(scene, DATE).log.flatMap((e) => (e.fate === "ok" ? e.steps.map((s) => s.said[0]) : [e.fate]));
+const statuses = (scene: Scene) => play(scene, DATE).log.flatMap((e): (number | string)[] => (e.fate === "ok" ? e.steps.map((s) => s.said[0]) : [e.fate]));
 
 test("the scenes the text points to do what it says", () => {
   assert.deepEqual(statuses("post twice"), ["reply lost", 201]);
