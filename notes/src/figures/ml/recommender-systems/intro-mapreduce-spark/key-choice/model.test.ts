@@ -30,7 +30,7 @@ test("record counts follow from session sizes, and a key has one machine", () =>
     const sum = (f: (n: number) => number) => sizes.reduce((t, n) => t + f(n), 0);
     assert.equal(shuffle("pair", sessions).records, sum((n) => (n * (n - 1)) / 2));
     assert.equal(shuffle("book", sessions).records, sum((n) => n));
-    assert.equal(shuffle("row", sessions).records, sum((n) => n));
+    assert.equal(shuffle("row", sessions).records, sum((n) => (n > 1 ? n : 0)));
   }
   for (const key of KEYS) {
     const { machines } = shuffle(key, SESSIONS);
@@ -54,5 +54,5 @@ test("the text's numbers", () => {
 test("the line under the figure never claims a group that isn't there", () => {
   const none = SESSIONS.map((s) => s.map(() => false));
   for (const key of KEYS) assert.doesNotMatch(verdictHtml(key, none), /One group|Each group|has every/);
-  assert.match(verdictHtml("book", SESSIONS), /Neither can compare/);
+  assert.match(verdictHtml("book", SESSIONS), /No group has both lists/);
 });

@@ -24,11 +24,10 @@ define("key-choice", (root) => {
     draw();
   });
   return {
-    /** A key's name, or "all-5" to tick every book of session 4 with the pair key. */
+    /** What map sends, by its name in KEYS, for the sessions as they were. */
     apply(state) {
       SESSIONS.forEach((s, i) => (sessions[i] = [...s]));
-      if (state === "all-5") sessions[3] = sessions[3].map(() => true);
-      kind = state === "all-5" ? "pair" : (state as Key);
+      kind = state as Key;
       draw();
     },
   };
