@@ -2,8 +2,8 @@ Code and results behind the note "Speculative Decoding in LLM Serving Systems".
 
 Quick, no models needed (Python 3.13, numpy; run in this folder):
   check_round.py       one checking step, the listing in the note
-  test_check_round.py  counts 30,000 three-word texts from made-up models against exact probabilities,
-                       with the right rule and with the wrong one (a few minutes, one core)
+  test_check_round.py  adds up the exact chance of every three-word text for made-up models, with the
+                       right rule and with the wrong one (a second)
   note_numbers.py      the speedup table and every other number the note computes from the two files below
 
 The two trained models (about 1 h of training and 25 min of measuring on 4 CPU cores, December 2026,
