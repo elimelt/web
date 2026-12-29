@@ -4,11 +4,8 @@ aliases:
   - performance-engineering/efficiently-implementing-state-pattern-JVM
 category: Performance Engineering
 tags:
-  - jvm
-  - state-pattern
-  - performance-optimization
-  - multithreading
-  - atomic-reference
+  - java
+  - concurrency
   - benchmarks
 date: 2024-12-08
 updated: 2026-12-22

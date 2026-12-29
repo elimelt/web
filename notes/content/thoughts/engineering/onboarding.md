@@ -1,12 +1,6 @@
 ---
 title: Onboarding
-category: Career
-tags:
-  - internships
-  - onboarding
-  - career
-  - engineering
-  - professional development
+category: Essays and Practice
 date: 2025-03-05
 updated: 2026-07-31
 status: evergreen

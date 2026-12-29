@@ -2,10 +2,7 @@
 title: Graph Algorithms
 category: Algorithms
 tags:
-  - algorithms
   - graphs
-  - graph traversal
-  - network flow
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
