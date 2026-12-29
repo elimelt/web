@@ -1,4 +1,5 @@
-"""The two algorithms of the bipartite-graphs note, as printed there.
+"""Hopcroft-Karp as printed in the bipartite-graphs note, and a two-coloring by
+breadth-first layers. The note prints the shorter two_sides.py instead.
 
 two_color(G): G maps each vertex to a list of neighbors (every edge listed in
 both directions). Returns (True, side) or (False, odd_cycle).
