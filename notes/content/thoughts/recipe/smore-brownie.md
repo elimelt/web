@@ -1,11 +1,6 @@
 ---
 title: S’more Blondies
-category: Reference
-tags:
-  - baking
-  - blondies
-  - s'mores
-  - dessert
+category: Essays and Practice
 date: 2025-05-17
 updated: 2026-07-31
 status: evergreen
