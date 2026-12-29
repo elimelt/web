@@ -61,25 +61,25 @@ export function back(p: Packet, r: Outcome): string {
 }
 
 const box = (p: Packet, at: number, label: string, hand: Hand): string => {
-  const cls = [changed(p, at) && at !== SUM && "ub-changed", at === SUM && "ub-sum"].filter(Boolean).join(" ");
+  const cls = ["ub-box", changed(p, at) && at !== SUM && "ub-changed", at === SUM && "ub-sum"].filter(Boolean).join(" ");
   const d = digits(at);
-  return `<input type="text" data-at="${at}" value="${shown(p, at)}" maxlength="${d}" size="${d}" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${label}, in hex"${cls ? ` class="${cls}"` : ""}${at === SUM && hand === "sender" ? " readonly" : ""} disabled>`;
+  return `<input type="text" data-at="${at}" value="${shown(p, at)}" maxlength="${d}" size="${d}" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${label}, in hex" class="${cls}"${at === SUM && hand === "sender" ? " readonly" : ""} disabled>`;
 };
-const cap = (at: number, text: string, name = ""): string => `<span class="ub-cap">${name ? `<i>${name}</i>` : ""}<b data-cap="${at}">${esc(text)}</b></span>`;
+const cap = (at: number, text: string, name = ""): string => `<span class="ub-cap">${name ? `<span class="ub-field">${name}</span>` : ""}<b class="ub-value" data-cap="${at}">${esc(text)}</b></span>`;
 
 export function render(s: State): string {
   const p = s.packet, r = receive(p), c = captions(p);
   const pair = (at: number, name: string) => `<div class="ub-word ub-pair">${box(p, at, `${name} address, first half`, s.hand)}${box(p, at + 2, `${name} address, second half`, s.hand)}${cap(at, c[at], name)}</div>`;
   const one = (at: number, name: string) => `<div class="ub-word">${box(p, at, name, s.hand)}${cap(at, c[at], name)}</div>`;
   const data = WORDS.filter((at) => at >= DATA).map((at) => `<div class="ub-word ${at === DATA ? "ub-number" : "ub-data"}">${box(p, at, at === DATA ? "the question’s number" : `data from byte ${at - DATA}`, s.hand)}${cap(at, c[at])}</div>`).join("");
-  const hand = (value: Hand, text: string) => `<label><input type="radio" name="ub-hand" value="${value}"${s.hand === value ? " checked" : ""} disabled> ${text}</label>`;
-  const sockets = SOCKETS.map((k, i) => `<li data-socket="${i}"${r.to === i ? ' class="ub-got"' : ""}><b>${k.port}</b><span>${k.name}<i>${k.peer ? `only from ${k.peer.addr}, port ${k.peer.port}` : "from anyone"}</i></span></li>`).join("");
+  const hand = (value: Hand, text: string) => `<label class="ub-who"><input class="ub-radio" type="radio" name="ub-hand" value="${value}"${s.hand === value ? " checked" : ""} disabled> ${text}</label>`;
+  const sockets = SOCKETS.map((k, i) => `<li data-socket="${i}" class="ub-socket${r.to === i ? " ub-got" : ""}"><b class="ub-port">${k.port}</b><span>${k.name}<span class="ub-from">${k.peer ? `only from ${k.peer.addr}, port ${k.peer.port}` : "from anyone"}</span></span></li>`).join("");
   return `<div class="ub-bytes" data-part="bytes">
-<div class="ub-group ub-ip"><p>From the IP header</p><div class="ub-row">${pair(SRC, "from")}${pair(DST, "to")}</div></div>
-<div class="ub-group"><p>UDP header</p><div class="ub-row">${one(SPORT, "from port")}${one(DPORT, "to port")}${one(LEN, "length")}${one(SUM, "checksum")}</div></div>
-<div class="ub-group ub-all"><p>Data</p><div class="ub-row ub-eight">${data}</div></div>
+<div class="ub-group ub-ip"><p class="ub-title">From the IP header</p><div class="ub-row">${pair(SRC, "from")}${pair(DST, "to")}</div></div>
+<div class="ub-group"><p class="ub-title">UDP header</p><div class="ub-row">${one(SPORT, "from port")}${one(DPORT, "to port")}${one(LEN, "length")}${one(SUM, "checksum")}</div></div>
+<div class="ub-group ub-all"><p class="ub-title">Data</p><div class="ub-row ub-eight">${data}</div></div>
 </div>
-<fieldset class="ub-hand"><legend>Your edits are made by</legend>${hand("sender", "the sender, who then fills in the checksum")}${hand("wire", "the network, on the way")}</fieldset>
+<fieldset class="ub-hand"><legend class="ub-legend">Your edits are made by</legend>${hand("sender", "the sender, who then fills in the checksum")}${hand("wire", "the network, on the way")}</fieldset>
 <p class="ub-verdict" data-part="verdict" aria-live="polite">${verdict(p, r)}</p>
-<div class="ub-host"><p>Ports open on ${HOST}</p><ul data-part="sockets">${sockets}</ul><p class="ub-back">Going back: <b data-part="back">${back(p, r)}</b></p></div>`;
+<div class="ub-host"><p class="ub-title">Ports open on ${HOST}</p><ul class="ub-sockets" data-part="sockets">${sockets}</ul><p class="ub-back">Going back: <b class="ub-reply" data-part="back">${back(p, r)}</b></p></div>`;
 }
