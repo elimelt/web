@@ -4,12 +4,8 @@ aliases:
   - linear-algebra/cheatsheet
 category: Mathematics
 tags:
-  - linear algebra
-  - vector spaces
-  - matrices
-  - eigenvalues
-  - tensor products
-  - gaussian-elimination
+  - linear-algebra
+  - cheatsheet
 date: 2024-12-08
 updated: 2026-12-22
 authors:

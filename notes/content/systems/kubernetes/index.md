@@ -1,12 +1,8 @@
 ---
 title: Kubernetes Internals
-category: Systems
+category: Virtualization and Containers
 tags:
   - kubernetes
-  - distributed systems
-  - containers
-  - linux
-  - virtualization
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen

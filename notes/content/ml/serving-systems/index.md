@@ -2,10 +2,7 @@
 title: Serving Systems
 category: Machine Learning Systems
 tags:
-  - llm serving
-  - inference
-  - gpu
-  - batching
+  - llm-inference
 date: 2026-07-31
 updated: 2026-12-22
 authors:
