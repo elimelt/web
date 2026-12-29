@@ -1,0 +1,91 @@
+// Markup of the two plots over tokens per step: bytes sent (log scale) and
+// share of the step spent waiting. Text is HTML, so it keeps its size when the
+// plot narrows; only the lines are SVG.
+
+import { count } from "#lib/format.ts";
+import { LLAMA_70B, NETWORK, NVLINK, sent, waiting } from "./model.ts";
+
+export type Show = "sent" | "waiting";
+/** The token slider stops at powers of two. */
+export const LOW = 10;
+export const HIGH = 20;
+export const START = 13;
+
+interface Line {
+  id: string;
+  name: string;
+  kind: "weights" | "activations";
+  dash?: boolean;
+  at: (tokens: number) => number;
+  /** Where the name stands: the power of two at its left end, and the side of the line. */
+  label: { x: number; side: "above" | "below"; y?: number; text?: string };
+}
+
+const m = LLAMA_70B;
+const GB = 1e9;
+
+export const LINES: Record<Show, Line[]> = {
+  sent: [
+    { id: "zero3", name: "ZeRO-3", kind: "weights", dash: true, at: () => sent.zero3(m) / GB, label: { x: 10, side: "above" } },
+    { id: "data", name: "Data parallelism", kind: "weights", at: () => sent.data(m) / GB, label: { x: 10, side: "below" } },
+    { id: "tensor", name: "Tensor, 8 GPUs", kind: "activations", at: (t) => sent.tensor(m, t) / GB, label: { x: 12.6, side: "below" } },
+    { id: "pipeline", name: "Pipeline", kind: "activations", dash: true, at: (t) => sent.pipeline(m, t) / GB, label: { x: 12.6, side: "below" } },
+  ],
+  waiting: [
+    { id: "pipeline", name: "Pipeline, 8 stages", kind: "activations", dash: true, at: (t) => waiting.pipeline(t) * 100, label: { x: 12.2, side: "above" } },
+    { id: "tensorSlow", name: "Tensor, network", kind: "activations", at: (t) => waiting.tensor(m, t, NETWORK) * 100, label: { x: 16.6, side: "above" } },
+    { id: "data", name: "Data, network", kind: "weights", at: (t) => waiting.data(m, t, NETWORK) * 100, label: { x: 10, side: "below", y: 45 } },
+    { id: "tensorFast", name: "Tensor, NVLink", kind: "activations", at: (t) => waiting.tensor(m, t, NVLINK) * 100, label: { x: 10, side: "below" } },
+  ],
+};
+
+const AXIS = {
+  sent: { low: -2, high: 4, ticks: [0.01, 1, 100, 10000], tick: (v: number) => (v === 10000 ? "10,000 GB" : count(v)), title: "GB sent by one GPU in a step" },
+  waiting: { low: 0, high: 100, ticks: [0, 25, 50, 75, 100], tick: (v: number) => `${v}%`, title: "Share of the step a GPU waits" },
+};
+
+const X_TICKS = [10, 13, 16, 19];
+
+export const left = (power: number): number => ((power - LOW) / (HIGH - LOW)) * 100;
+/** Distance from the top, in percent of the plot's height. */
+export function top(show: Show, value: number): number {
+  const { low, high } = AXIS[show];
+  return 100 - (((show === "sent" ? Math.log10(value) : value) - low) / (high - low)) * 100;
+}
+
+export function shown(show: Show, value: number): string {
+  if (show === "waiting") return value > 0 && value < 1 ? "under 1%" : `${Math.round(value)}%`;
+  return `${value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : count(Math.round(value))} GB`;
+}
+
+const path = (show: Show, line: Line): string => {
+  const points = [];
+  for (let i = 0; i <= 160; i++) {
+    const power = LOW + ((HIGH - LOW) * i) / 160;
+    points.push(`${left(power).toFixed(2)} ${top(show, line.at(2 ** power)).toFixed(2)}`);
+  }
+  return `M${points.join("L")}`;
+};
+
+export function render(show: Show): string {
+  const axis = AXIS[show];
+  const lines = LINES[show];
+  const swatch = (l: Line) => `<svg class="cp-swatch cp-${l.kind}${l.dash ? " cp-dash" : ""}" viewBox="0 0 22 4" aria-hidden="true"><path d="M0 2H22"/></svg>`;
+  return `<p class="cp-title">${axis.title}, Llama 3 70B</p>
+<div class="cp-frame">
+<div class="cp-ys" aria-hidden="true">${axis.ticks.map((v) => `<span style="top:${top(show, v).toFixed(2)}%">${axis.tick(v)}</span>`).join("")}</div>
+<div class="cp-area" data-part="area">
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+${axis.ticks.map((v) => `<path class="cp-grid" d="M0 ${top(show, v).toFixed(2)}H100"/>`).join("")}
+${lines.map((l) => `<path class="cp-line cp-${l.kind}${l.dash ? " cp-dash" : ""}" d="${path(show, l)}"/>`).join("\n")}
+</svg>
+<i class="cp-mark" data-part="mark" style="left:${left(START)}%"></i>
+${lines.map((l) => `<span class="cp-name cp-${l.kind} cp-${l.label.side}" style="left:${left(l.label.x)}%;top:${top(show, l.label.y ?? l.at(2 ** l.label.x)).toFixed(2)}%">${l.name}</span>`).join("\n")}
+${lines.map((l) => `<i class="cp-dot cp-${l.kind}" data-dot="${l.id}" style="left:${left(START)}%;top:${top(show, l.at(2 ** START)).toFixed(2)}%"></i>`).join("")}
+</div>
+<div class="cp-xs" aria-hidden="true">${X_TICKS.map((p) => `<span style="left:${left(p)}%">${count(2 ** p)}</span>`).join("")}</div>
+<input class="cp-slider" type="range" name="tokens" min="${LOW}" max="${HIGH}" step="1" value="${START}" aria-label="Tokens one copy of the model reads in a step" aria-valuetext="${count(2 ** START)}" disabled>
+</div>
+<p class="cp-at"><output data-part="tokens">${count(2 ** START)}</output> tokens read by one copy of the model in a step</p>
+<dl class="cp-values">${lines.map((l) => `<div><dt>${swatch(l)}${l.name}</dt><dd data-value="${l.id}">${shown(show, l.at(2 ** START))}</dd></div>`).join("")}</dl>`;
+}
