@@ -2,12 +2,11 @@
 Intervals are pairs (start, end), half-open, with start < end."""
 
 def most_disjoint(xs):
-    kept, last = [], float("-inf")
+    kept = []
     for s, e in sorted(xs, key=lambda x: x[1]):
-        # closed: s > last
-        if s >= last:
+        # closed: s > kept[-1][1]
+        if not kept or s >= kept[-1][1]:
             kept.append((s, e))
-            last = e
     return kept
 
 import heapq
@@ -62,9 +61,18 @@ import bisect
 def most_value(jobs):
     jobs = sorted(jobs, key=lambda j: j[1])
     ends = [e for _, e, _ in jobs]
-    best = [0]
+    # best[i]: the most from the first i jobs
+    best, before = [0], []
     for i, (s, e, v) in enumerate(jobs):
         # closed: bisect_left
-        before = bisect.bisect_right(ends, s, 0, i)
-        best.append(max(best[i], best[before] + v))
-    return best[-1]
+        b = bisect.bisect_right(ends, s, 0, i)
+        before.append(b)
+        best.append(max(best[i], best[b] + v))
+    # go back: jobs were taken where best grew
+    taken, i = [], len(jobs)
+    while i:
+        i -= 1
+        if best[i + 1] > best[i]:
+            taken.append(jobs[i])
+            i = before[i]
+    return best[-1], taken[::-1]
