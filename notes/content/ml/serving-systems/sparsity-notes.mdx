@@ -1,5 +1,5 @@
 ---
-title: Faster Causal Self Attention
+title: "Sparse causal attention: three papers"
 aliases:
   - systems-research/sparsity-notes
   - systems/research/sparsity-notes
@@ -12,8 +12,8 @@ updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
-status: needs-review
-description: Reading notes on three sparse attention papers, SCFA, SparseK and MoA, on how each chooses which query-key scores to compute and what each reports.
+status: evergreen
+description: Notes on SCFA, SparseK and MoA, which skip most attention scores, with H2O and Quest beside them. One question sorts all five, and tells which of them save memory as well as time.
 sources:
   - title: Faster Causal Attention Over Large Sequences Through Sparse Flash Attention
     url: https://arxiv.org/abs/2306.01160
@@ -21,58 +21,90 @@ sources:
   - title: "Sparser is Faster and Less is More: Efficient Sparse Attention for Long-Range Transformers"
     url: https://arxiv.org/abs/2406.16747
     type: paper
-  - title: "MoA: Mixture of Sparse Attention for Automatic Large Language Model Compression"
+  - title: "Mixture of Attention Spans: Optimizing LLM Inference Efficiency with Heterogeneous Sliding-Window Lengths (first called MoA: Mixture of Sparse Attention)"
     url: https://arxiv.org/abs/2406.14909
+    type: paper
+  - title: "H2O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models"
+    url: https://arxiv.org/abs/2306.14048
+    type: paper
+  - title: "Quest: Query-Aware Sparsity for Efficient Long-Context LLM Inference"
+    url: https://arxiv.org/abs/2406.10774
     type: paper
 ---
 
-Causal self-attention over a sequence of length $n$ computes a score for every query and every earlier key, about $n^2/2$ scores per head per layer, so its time is quadratic in $n$. Sparse attention computes only a subset of these scores. The subset can be chosen at run time from the input, by a network trained to select keys, or offline as a fixed pattern for each head of a trained model.
+To place its ten-thousandth token, a model compares it with all 9,999 before it, and most of those comparisons come to nearly nothing.<Side>In almost every layer of the OPT models that [the H2O authors](https://arxiv.org/abs/2306.14048) measured, over 95% of the scores were below 1% of the largest one in their row (section 3.1).</Side> Skipping them is easy once you know which. The three papers here, and two more from serving, differ in when they decide.
 
-## Sparse Causal Flash Attention (SCFA)
+## Five ways to skip
 
-[Pagliardini et al. (2023)](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) extend the [[ml/serving-systems/attention-kernels#flashattention-tiling-for-hbm-traffic|FlashAttention]] kernel to patterns that change with the input. FlashAttention handles causality with a triangular mask over its tiles. SCFA instead gathers the participating queries and keys into smaller dense tensors and stores the original position of each in an index tensor. The kernel compares indices to decide which tiles to skip and which entries to mask.
+Skipping a comparison saves its time. It saves memory too if the [key and its value](/ml/serving-systems/memory-management) can be thrown away, which is safe only if no later token will ask for them.
 
-Suppose a head keeps queries at positions 3, 5, 7 and keys at 0, 3, 4, 7. The compacted score matrix is $3 \times 4$, and the query from position 5 may attend to the keys at 0, 3 and 4. The allowed entries no longer form a lower triangle, so the mask comes from the stored indices.
+Below, each row is one character of a text, comparing itself with the characters up to it. The methods may read about 8 of them. Which can afford to forget the rest?
 
-The paper builds query/key dropping and hash-based attention on the kernel.
+<FiveRules />
 
-- **Query/key dropping** removes individual queries and keys (rows and columns of the score matrix) per head, at random in the paper.
-- **Hash-based attention** buckets queries and keys by locality-sensitive hashing and computes scores only within a bucket. Every causal same-bucket pair is computed. [Reformer](https://arxiv.org/abs/2001.04451) instead splits the sorted sequence into fixed-size chunks and misses a growing fraction of collisions as $n$ grows.
+SparseK, MoA and H2O keep only what they read. SCFA and Quest skip about as much and have to keep everything, because they choose by comparing with the query, and the next query may want a key that this one skipped. A key can go only if the choice never looks at a query that is still to come.<Side>These are the methods' rules applied to one attention head of a [small character model](/ml/deep-learning/decoder-only-transformers). It shows what each one reads, not how well it works. SparseK's scores are the ones it starts from before training, and MoA's window is made up.</Side>
 
-The abstract reports 2.0x and 3.3x faster training at 8,192 and 16,384 tokens with no loss in perplexity, for a 122M-parameter model. The hash-attention runs in the body give 1.8x and 2.3x per iteration with 16 buckets. Sorting and gathering add overhead linear in $n$, which limits the gain on short sequences, and the speedup grows with length.
+## While the text is being read (SCFA)
 
-## SparseK Attention
+[Pagliardini et al.](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) speed up training, where the whole text is there from the start and nothing is cached. Each token's vector is [hashed](/algorithms/probabilistic/minhash-lsh) into one of a few buckets, and a token is compared only with the earlier ones in its bucket.
 
-[Lou et al. (2024)](https://arxiv.org/abs/2406.16747) let each query attend to $k$ selected earlier key-value pairs plus a sliding window of the last $w$ tokens. A scoring network, a linear map of each token's hidden state, gives every key-value pair one score that does not depend on the query. Selection therefore does not require computing $QK^\top$.
+The hard part is making a GPU do this fast. [FlashAttention](/ml/serving-systems/attention-kernels) works in dense tiles and skips those above the diagonal, where the keys lie in the future. Gather the tokens by bucket and there is no diagonal: a query from position 5 may find itself facing keys from positions 0, 3, 4 and 7, and may see the first three. SCFA's kernel therefore carries every token's old position along and compares those.
 
-The SparseK operator projects the score vector $z$ onto $\{m \in [0,1]^n : \sum_i m_i = k\}$. Its solution is $m_i = \max(\min(z_i - \tau, 1), 0)$, with $\tau$ set so the entries sum to $k$. This is a differentiable soft top-$k$ mask that generalizes sparsemax ($k = 1$), so the scorer trains end to end.
+With 16 buckets, a training step of a 122-million-parameter model became 1.8 times faster at 8,192 tokens and 2.3 times at 16,384, and perplexity fell as fast per step.<Side>The abstract says 2.0 and 3.3 without naming the method. These two are from section 4.2. The kernel also serves a simpler variant that leaves out queries and keys at random. At 30% that didn't hurt perplexity either.</Side>
 
-In the figure below, each bar is one key's score and can be dragged. The projection is solved again after every change, so the figure shows how $\tau$ shifts to keep the sum at $k$, which keys are cut to 0 or kept at 1, and which few keys take fractional values. Only those fractional entries have a nonzero derivative with respect to the scores.
+## Before any question is asked (SparseK)
 
-<SparseKProjection />
+[Lou et al.](https://arxiv.org/abs/2406.16747) (2024) give each key one score at the moment it is written, from a small linear layer that sees the token and no query. Every later token reads the $k$ best-scored keys and a window of the latest $w$. New keys can only push an old one down that ranking, so a key that has left the window and the top $k$ can be deleted at once.
 
-Attention then costs $O(n(k + w))$. At $n = 8{,}192$ with $k = w = 512$, causal attention computes about 33.6 million scores per head per layer and SparseK at most 8.4 million, a factor of 4. The factor is about $n / (2(k + w))$, so it doubles with $n$. A key that has left the window unselected is never needed again, so during generation the KV cache holds at most $k + w$ entries.
+With $k = w = 512$, the cache never holds more than 1,024 keys. Over 8,192 tokens, a head computes 7.9 million scores instead of 33.6 million.
 
-Pretrained models can be converted by fine-tuning. SparseK outperforms the other efficient-attention baselines tested but stays below full attention. On LongBench with TinyLlama at 8,192 tokens it averages 19.90, compared with 21.42 for full attention. Its tests stop at 1.1B parameters and 16k tokens, and the kernel is slower than FlashAttention-2 on short inputs.
+In exchange, the scorer has to guess what every future query will look for, and it learns to by fine-tuning the model with it. On LongBench, a 1.1-billion-parameter TinyLlama then averages 19.9, against 21.4 with full attention and 10.5 with a plain window of 1,024.
 
-## MoA (Mixture of Sparse Attention)
+<details>
+<summary>How do you train a top k?</summary>
 
-[Fu et al. (2024)](https://arxiv.org/abs/2406.14909) observe that methods such as StreamingLLM give every head the same sliding window, although heads in a trained model attend over different ranges. A fixed window also cannot extend the effective context length (the longest input at which retrieval accuracy stays above 90%).
+Picking the $k$ best has no useful gradient: nudge a score and usually nothing changes. SparseK gives each key a weight between 0 and 1 instead,
 
-MoA keeps the sliding window, with the first 64 tokens always visible as an attention sink. It gives each head $h$ its own span $S_h = \alpha_h + \beta_h N$ for input length $N$, with $\alpha_h, \beta_h$ from a small discrete set. Some heads keep a fixed local window while others widen with the input. The spans are chosen as follows.
+$$
+m_i = \min(\max(z_i - \tau, 0), 1),
+$$
 
-1. Estimate the effect on the loss of masking each attention value with a first-order Taylor approximation, averaged per head and input length.
-2. Compute these estimates on long documents (MultiNews) paired with summaries generated by the dense model itself, so the profile reflects how that model uses its context. In the ablation this beats human-written summaries (retrieval 0.95 compared with 0.87) and a general corpus (0.25).
-3. Solve a mixed-integer program for the per-head rules that minimize the estimated loss under a density budget.
+where $z_i$ is the score and $\tau$ is set so that the weights add up to $k$. High scores get 1 and low ones 0. The few in between carry the gradient that moves the scorer.
 
-The pattern is static and needs no retraining. On Vicuna and Llama 3 the paper reports 3.9x longer effective context than a uniform window of the same average span. The maximum relative drop on two long-context benchmarks is 5%, where uniform baselines drop 9-36%, and decode throughput is 6.6-8.2x that of FlashAttention-2 at 50% density. Quality degrades at very low density.
+</details>
 
-## Related notes
+## Before any text arrives (MoA)
 
-- [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]
-- [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning in LLM Serving Systems]]
-- [[ml/serving-systems/inf-llm|InfLLM: Training-Free Long-Context Extrapolation for LLMs]]
-- [[ml/serving-systems/transformers|Transformer Architecture and Implementation]]
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
-- [[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]
-- [[ml/serving-systems/padded-encoder-decoder|Accelerating Padded Encoder-Decoder Transformer Models]]
+[Fu et al.](https://arxiv.org/abs/2406.14909) (2024) look only at positions. Each head has a window of its own, set in advance as $\alpha + \beta N$ for an input of $N$ tokens, plus the first 64 tokens. One head can keep a short window for any input while another's grows with it.
+
+Nothing is trained. A few hours of profiling estimate how much the loss would rise if a head lost its distant keys, and an optimizer divides a fixed budget among the heads.<Side>What it profiles on matters. With long documents and the model's own summaries of them, retrieval accuracy was 0.95. With summaries by people it was 0.87, and with general text 0.25 (Table 2, at a quarter of the keys).</Side> Compared with one window for all heads, of the same average size, inputs could be 3.9 times longer before retrieval fell below 90%.
+
+The paper's largest number needs care. At half the keys, MoA writes 6.6 to 8.2 times as many tokens per second as FlashAttention-2, and by the paper's own breakdown a factor of 3.0 comes from using a cache of fixed size. Reading fewer keys gives 1.5, larger batches 1.4 and a new kernel 1.2. Against vLLM, MoA is 1.7 to 1.9 times faster.
+
+## While answering (H2O and Quest)
+
+[H2O](https://arxiv.org/abs/2306.14048) (Zhang et al., NeurIPS 2023) judges keys by the queries so far. Half its budget is for the latest tokens and half for the keys with the most attention up to now. The rest is deleted, on the bet that what mattered will go on mattering. With a fifth of the cache it did about as well as full attention on most of its authors' tasks.
+
+The bet fails on a fact that nobody asks about until the end. The authors of [Quest](https://arxiv.org/abs/2406.10774) (Tang et al., ICML 2024) hid a pass key in 10,000 tokens and let each method read 256 keys. H2O found it 1% of the time, Quest 99%.
+
+Quest never deletes. It cuts the cache into pages of 16 keys and stores, for each coordinate, the smallest value $m_i$ and the largest $M_i$ in the page. No key in the page can score higher with a query $q$ than
+
+$$
+\sum_i \max(q_i\, m_i,\ q_i\, M_i)
+$$
+
+Only the pages with the highest bounds are read. At 32,000 tokens and 2,048 keys, a 7-billion-parameter model answered 2.2 times faster,<Side>With weights in 4 bits. In 16 bits it was 1.7 times. The first two layers always read everything.</Side> and its cache was as large as before. [InfLLM](/ml/serving-systems/inf-llm) makes the same choice and moves the store off the GPU.
+
+## What none of them shows
+
+| | The choice looks at | A skipped key can go | Training | Largest model tested |
+| --- | --- | --- | --- | --- |
+| SCFA | query and key | no | from scratch | 122M |
+| SparseK | the key | yes | fine-tuning | 1.1B |
+| MoA | the position | yes | none | 70B |
+| H2O | earlier queries | yes, as a bet | none | 66B |
+| Quest | the current query | no | none | 7B |
+
+None of the papers compares all five on one model. H2O does well in its own and falls behind in SparseK's and Quest's, whose texts are longer. The two that need training were tried only on small models, so what a large one would lose is open.
+
+Short inputs gain nothing: SparseK's kernel is slower than FlashAttention-2 up to about 4,096 tokens, or 8,192 in training.
