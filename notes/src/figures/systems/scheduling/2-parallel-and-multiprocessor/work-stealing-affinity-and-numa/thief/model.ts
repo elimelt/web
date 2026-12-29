@@ -27,14 +27,9 @@ export function auto(rule: "oldest" | "newest", choices: number[] = []): number[
   }
 }
 
-/** Ticks of work that worker w got out of its last theft, once it is out again. */
+/** Ticks of work, calls and joins, that worker w got out of its last theft, once it is out again. */
 export function kept(r: Run, w: number): number | null {
   const last = r.steals.filter((s) => s.thief === w).at(-1);
-  if (!last) return null;
-  // It took the task in one tick and began on it in the next. Failed attempts since don't count.
-  let end = last.tick;
-  r.by.forEach((by, c) => {
-    if (by === w && r.at[c] > end) end = r.at[c];
-  });
-  return end - last.tick;
+  // It took the task in one tick and began on it in the next. Failed tries since don't count.
+  return last ? r.worked[w] - last.tick : null;
 }

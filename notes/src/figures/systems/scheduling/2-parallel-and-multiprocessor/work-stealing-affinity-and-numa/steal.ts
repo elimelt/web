@@ -90,6 +90,8 @@ export interface Run {
   /** Calls whose children have both been joined, or leaves that ran: the tick. */
   joined: number[];
   deques: number[][];
+  /** Per worker: the last tick in which it worked, on a call or a join. */
+  worked: number[];
   /** Whose turn it was when `pick` stopped the run, or -1 once it is done. */
   waiting: number;
   /** The most tasks one deque ever held. */
@@ -109,9 +111,10 @@ export function run({ tree, workers: P, seed = 1, pick = () => 0, victim, start,
   const busy = new Array<number>(P).fill(0);
   if (!start) hand[0] = 0;
   const other = victim ?? ((w, r) => { const v = Math.floor(r() * (P - 1)); return v >= w ? v + 1 : v; });
+  const worked = new Array<number>(P).fill(0);
   const steals: Steal[] = [];
   let work = 0, attempts = 0, peak = 0, ticks = 0;
-  const out = (waiting: number): Run => ({ ticks, work, attempts, steals, by, at, joined, deques, waiting, peak });
+  const out = (waiting: number): Run => ({ ticks, work, attempts, steals, by, at, joined, deques, worked, waiting, peak });
 
   for (;;) {
     ticks++;
@@ -134,6 +137,7 @@ export function run({ tree, workers: P, seed = 1, pick = () => 0, victim, start,
         continue;
       }
       work++;
+      worked[w] = ticks;
       hand[w] = null;
       let ended = -1;
       if (node >= 0) {

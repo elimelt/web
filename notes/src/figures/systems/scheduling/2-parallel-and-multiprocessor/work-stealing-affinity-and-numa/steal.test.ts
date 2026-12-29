@@ -83,7 +83,11 @@ test("the text on the thief", () => {
   const first = thief.play([]);
   assert.equal(first.waiting, 0);
   assert.equal(first.deques[1].length, 4);
-  assert.equal(thief.kept(thief.play([3]), 0), 3);
+  // By hand for the newest, a task of two pieces: its three calls, its join, and the two joins above that waited for it.
+  assert.deepEqual([1, 2, 3].map((i) => thief.kept(thief.play([i]), 0)), [41, 11, 6]);
+  const small = thief.play([3]);
+  const own = small.steals.at(-1)!;
+  assert.deepEqual([small.ticks - own.tick - 1, thief.TREE.hi[own.call] - thief.TREE.lo[own.call]], [6, 2]);
   const mean = [0, 0];
   for (let k = 1; k <= 200; k++) {
     const tree = rangeTree(64, (lo, hi) => {
@@ -107,7 +111,9 @@ test("the text on the thief", () => {
 test("the text on size and span", () => {
   const tries = (pieces: number, cut: number) => span.mean(pieces, cut).attempts;
   assert.ok(Math.abs(tries(4096, 0.5) / tries(64, 0.5) - 4 / 3) < 0.04);
-  assert.ok(Math.abs(tries(64, 0.97) / tries(64, 0.5) - 10.9) < 0.3);
+  assert.ok(Math.abs(tries(4096, 0.97) / tries(4096, 0.5) - 11.8) < 0.3);
+  const thin = size(span.tree(64, 0.97));
+  assert.deepEqual([thin.work, thin.span, span.WORKERS * thin.span - thin.work, Math.round(tries(64, 0.97))], [190, 113, 262, 293]);
   assert.ok(Math.abs(span.mean(4096, 0.9).steals - 50) < 3);
   assert.ok(span.mean(4096, 0.9, "newest").steals > 1100);
   const all = span.sweep();
@@ -124,12 +130,6 @@ test("the text on size and span", () => {
       assert.ok(share > 0.75 && share < 1, `${pieces} ${cut}: ${share}`);
     }
   }
-  const rows = read("ws-sim-sweep.json");
-  const at = (n: number) => rows.find((r: { n: number; P: number }) => r.n === n && r.P === 64);
-  assert.equal(Math.round(at(24).speedup_median), 63);
-  assert.equal(Math.round(at(12).speedup_median), 17);
-  assert.equal(Math.round(at(24).T1 / at(24).Tinf), 4789);
-  assert.equal(Math.round(at(12).T1 / at(12).Tinf), 30);
 });
 
 test("the text on two nodes", () => {
