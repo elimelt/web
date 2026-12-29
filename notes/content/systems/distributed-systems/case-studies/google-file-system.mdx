@@ -96,7 +96,86 @@ How close the chain comes to the ideal depends on how much a server collects bef
 
 <PushChain id="push" />
 
-A server that <Try on="push" do="whole">waits for the whole megabyte</Try> makes the chain as slow as <Try on="push" do="star">a client that sends three copies</Try> over its own link. With <Try on="push" do="64">pieces of 64 KiB</Try> most of that is gone, because each extra server adds only the time of one piece, $s/T$:
+### In-memory data structures
+
+Because the metadata is in memory, the master can scan its whole state periodically for garbage collection, re-replication and load balancing. Memory bounds the filesystem's size only loosely, because the master keeps under 64 bytes per 64 MB chunk (most chunks are full) and, with prefix-compressed names, under 64 bytes per file. One PiB of file data is $2^{50} / 2^{26} = 2^{24} \approx 16.8$ million chunks, which need under 1 GiB of chunk metadata.
+
+The paper's Table 2 reports two production clusters. One held 55 TB in 992,000 chunks with 48 MB of master metadata, and the other 155 TB in 1.55 million chunks with 60 MB.
+
+### Chunk locations
+
+The master asks each chunkserver for its chunk list at startup and whenever the chunkserver joins. After that, HeartBeats keep it current, and it places every chunk itself. Chunkservers fail and restart and disks fail, so the chunkserver is the authority on what it holds. A persistent copy at the master would drift out of sync.
+
+### Operation log
+
+The operation log is the only persistent record of metadata, and it defines the order of concurrent operations. A metadata change is acknowledged only after its batched log record is flushed locally and on remote replicas. Recovery loads the latest checkpoint and replays the log after it. The checkpoint is a compact B-tree-like image that can be memory-mapped without parsing.
+
+## Consistency model
+
+### Guarantees
+
+File namespace mutations are atomic. They execute at the single master under locking, and the operation log orders them. File data mutations have looser guarantees, stated per file region.
+
+> [!info] Region states
+> - **Defined**: the region is consistent and reflects a mutation in its entirety, so every client sees the same data and it is exactly what one writer wrote
+> - **Consistent but undefined**: all clients see the same data, but it consists of mingled fragments of concurrent mutations rather than the data of any single one
+> - **Inconsistent**: a mutation failed, and different clients may see different data at different times
+
+The paper's Table 1 gives the state that each kind of mutation leaves behind.
+
+| Outcome | Write | Record append |
+| --- | --- | --- |
+| Serial success | defined | defined, interspersed with inconsistent |
+| Concurrent successes | consistent but undefined | defined, interspersed with inconsistent |
+| Failure | inconsistent | inconsistent |
+
+Concurrent writes leave a region undefined because the client library splits a large or chunk-straddling write into per-chunk operations. Each chunk's primary orders the operations on its own chunk. Two clients writing the same 100 MB range can therefore each land last in a different chunk. The replicas agree, but the region matches neither write.
+
+After a sequence of successful mutations, the region is defined and holds the last mutation's data. Every replica applies mutations in the same order, and chunk version numbers expose replicas that missed mutations while down. The master raises a chunk's version each time it grants a new lease. It records the new version, with the up-to-date replicas, before any client learns of the lease.
+
+The master never hands out a replica with an older version. A client with cached locations can still read one until the cache entry expires or the file is reopened. Because most files are only appended to, a stale replica usually returns a premature end of chunk, missing recent appends but holding no outdated data.
+
+Chunkservers checksum their data, so corruption is detected before it reaches a reader, and they restore corrupted chunks from valid replicas. A chunk is lost only if all its replicas fail before GFS reacts, typically within minutes, and reads of a lost chunk return an error.
+
+### Implications for applications
+
+Applications rely on appends instead of overwrites, on checkpointing, and on self-validating, self-identifying records. A single writer renames a finished file atomically or checkpoints its progress, and readers stop at the last checkpoint. Readers of record-appended files skip padding and fragments by per-record checksums and drop duplicates by unique record IDs.
+
+## System interactions
+
+### Leases and mutation order
+
+A mutation (a write or record append) is applied at every replica of a chunk, in an order set by a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]].
+
+1. The master grants a chunk lease, with an initial timeout of 60 seconds, to one replica, making it the *primary*
+2. The primary picks a serial order for all mutations to the chunk
+3. All replicas apply mutations in the primary's order
+
+While the chunk is being mutated, the primary extends its lease through requests piggybacked on HeartBeats. The master can revoke a lease early. If it loses contact with the primary, it waits for the lease to expire before granting a new one, so two primaries never hold valid leases at once. [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]] with a view service has the same rule.
+
+### The write path
+
+1. The client asks the master which replica holds the lease, and the master grants one if none does
+2. The master replies with the primary and secondaries, which the client caches until the primary becomes unreachable or loses the lease
+3. The client pushes the data to all replicas, which hold it in an LRU buffer until it is used or ages out
+4. Once every replica acknowledges the data, the client sends the primary a write request identifying it. The primary assigns consecutive serial numbers to the mutations it receives, possibly from multiple clients, and applies them in that order
+5. The primary forwards the write request to the secondaries, which apply mutations in the same serial order
+6. The secondaries acknowledge to the primary
+7. The primary replies to the client. If any replica failed, the write may have succeeded at the primary and some secondaries, leaving the region inconsistent; the client retries steps 3 to 7 a few times, then restarts from step 1
+
+In the figure below, two clients' writes overlap in one chunk, and the primary applies them in the order they arrive. Clicking a replica's strip at an offset makes that replica fail the next mutation there. The client's retry, the serial order and the state of each region are then computed again.
+
+<GfsAppendFaults preset="write" />
+
+The master takes part only in steps 1 and 2, which a client with a cached primary skips. Data flow (step 3) is decoupled from control flow (steps 4 to 7). The data can therefore follow the network topology, whichever replica is primary.
+
+### Data flow
+
+The client sends the data only to the closest replica. That replica forwards it to the closest replica that lacks it, and so on, with distances estimated from IP addresses. Each machine sends to one recipient at its full outbound bandwidth and starts forwarding as soon as data arrives. On full-duplex switched links, forwarding does not slow receiving.
+
+The paper estimates the time to push $B$ bytes to $R$ replicas as $B/T + RL$, for link throughput $T$ and per-hop latency $L$. With 100 Mbps links and $L$ "far below 1 ms", 1 MB then reaches three replicas in about 80 ms.
+
+The estimate leaves out the forwarding unit. Suppose each replica forwards data in pieces of $s$ bytes and starts on a piece once it holds all of it. The last piece then reaches the last replica after
 
 $$
 \frac{B}{T} + (R-1)\,\frac{s}{T} + RL

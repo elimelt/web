@@ -75,7 +75,46 @@ In PostgreSQL the position is an LSN, a byte count into the write-ahead log, pri
 
 In a test with PostgreSQL 16, a follower on the leader's own machine ran 0.5 ms behind, and one with 10 ms of network delay each way 11.8 ms. A client changed a row and read it back from a follower as soon as the commit returned.
 
-| How it is read back | Too early | Commit | Read |
+## Replication lag
+
+**Replication lag** is the time between a write's commit on the leader and its application on a follower. It includes shipping, applying, and any pause in applying. A follower applies the log in order, so its state is always a prefix of the leader's log, a shorter or longer one depending on the follower and the moment.
+
+Kleppmann notes that lag is usually a fraction of a second but can reach minutes near capacity or during network problems. In the PostgreSQL measurements [[#Lag and stale reads in PostgreSQL|below]], the median lag was 0.5 ms on the same machine, 11.8 ms behind 10 ms of delay each way, and up to 6.0 s while a query blocked replay.
+
+A read from a lagging follower returns a stale value. Kleppmann defines guarantees over the operations of one session that rule out the anomalies users notice.
+
+**Read-after-write consistency** (read your writes): a user always sees their own writes. In the simulation, A writes x and then reads x from the slower follower.
+
+<ReplicationLag preset="ryw" />
+
+The figure enforces each guarantee with a **session token**, a log position the client keeps (here, that of its latest write). A follower answers only once it has applied that position. B's stale read violates nothing, since B has neither written x nor read a newer value.
+
+**Monotonic reads**: a user never sees data move backward in time, as happens when successive reads go to followers with different lag. Routing each user to one replica prevents it while that replica stays up. A token holding the position the previous read observed works with any replica. In the figure above, the monotonic reads example has B read x from follower 1 at 25 ms and then from follower 2 at 40 ms, which has not yet applied A's write.
+
+**Consistent prefix reads**: writes are seen in the order they happened. One follower satisfies this automatically, since it holds a prefix of one log. A partitioned database has one log per partition, and partitions lag independently. In Kleppmann's example an observer sees an answer before its question.
+
+Enforcing the guarantee requires tracking causal dependencies across partitions. In the figure, B's answer carries the position of the question B read, and a reader who has seen the answer waits until the question's partition reaches it.
+
+<ReplicationLag preset="prefix" />
+
+Read your writes and monotonic reads are two of the four session guarantees of [Terry et al. (1994)](https://doi.org/10.1109/PDIS.1994.331722) ([[systems/distributed-systems/replication-and-consistency/consistency|consistency models]]). Tracking dependencies across partitions amounts to causal consistency.
+
+Leaderless stores face the same staleness through partial quorums ([[systems/distributed-systems/case-studies/dynamo-db|Dynamo]]). Reads that must be linearizable go to the leader, which confirms its leadership with a quorum ([[systems/distributed-systems/consensus-and-commit/managing-critical-state|consensus reads]]).
+
+> [!note]- Deep dive: the guarantees in PostgreSQL and MySQL
+> Without tokens, a system can serve each user's reads of their own data from the leader, or every read for some interval after the user's last write. With them:
+>
+> - **Synchronous replay.** With `synchronous_commit = remote_apply`, a commit returns only after the synchronous standby has replayed it, so every session reads its own writes on that standby. Every commit incurs the wait, and other standbys are not covered.
+> - **LSN token.** After its commit, the client reads `pg_current_wal_lsn()`, which is at least the end of the commit record because the commit flushed the WAL. Before reading at a standby, it waits until the standby's `pg_last_wal_replay_lsn()` reaches that value. PostgreSQL 16 has no server-side wait for this, so the client polls. Keeping the largest replay LSN returned by earlier reads, and waiting for it in the same way, gives monotonic reads across standbys.
+> - **GTID wait.** MySQL's `WAIT_FOR_EXECUTED_GTID_SET()` waits "until the server has applied all of the transactions whose global transaction identifiers are contained in *gtid_set*", with an optional timeout ([docs](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html)). A client that records the GTID of its transaction and calls it on the replica before reading has read your writes.
+>
+> An LSN or GTID token identifies a position only within one history; [[#Leader failure: failover|failover]] can reuse it.
+
+## Lag and stale reads in PostgreSQL
+
+A PostgreSQL 16.15 primary streamed to two standbys on the same machine. The near standby was connected directly, and the far one sat behind a proxy that delays each direction by 10 ms. A row was updated every 20 ms with asynchronous commits, both on an idle system and alongside `pgbench -N` with 4 clients (a median of 3,165 transactions per second). Each cell is the median over five clusters:
+
+| Standby | Load | Median lag (ms) | p99 lag (ms) |
 | --- | --- | --- | --- |
 | from the near follower | 81.5% | 0.43 ms | 0.20 ms |
 | from the far follower | 100% | 0.50 ms | 0.21 ms |

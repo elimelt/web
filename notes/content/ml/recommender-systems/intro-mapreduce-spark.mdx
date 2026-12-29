@@ -27,9 +27,9 @@ sources:
 
 A bookshop's page for *1984* should show what else its readers pick up. The plainest way to fill that shelf is to count, for every two books, the sessions that held both. But the log of sessions is spread over many machines, and each of them has seen only some of the times that two books met.
 
-[MapReduce](https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf) brings those meetings together with two functions. *Map* reads one session at a time and sends out records, each a key with a value. All records with the same key go to the same machine, where *reduce* sees that group of values and nothing else. The note on [[systems/databases/derived-data/ch10-batch-processing|batch processing]] follows the records on their way, shows what one very common key does, and says what Spark changes.
+[MapReduce](https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf) brings those meetings together with two functions. *Map* reads one session at a time and sends out records, each a key with a value. All records with the same key go to the same machine, where *reduce* sees that group of values and no other. The note on [[systems/databases/derived-data/ch10-batch-processing|batch processing]] follows the records on their way and says what Spark changes.
 
-Here are four real sessions of book ratings. Choose what map should send, so that one group alone can say how often *1984* and *Animal Farm* came up together.
+The log on this page is a public file of six million book ratings, and a session is a run of ratings that one person made close together. Here are four. Choose what map should send, so that one group alone can say how often *1984* and *Animal Farm* came up together.
 
 <KeyChoice id="keys" />
 
@@ -39,25 +39,27 @@ The last choice goes back to the book as the key and changes <Try on="keys" do="
 
 ## Pairs or rows
 
-In the code for both jobs, `run` stands in for the cluster. Its dictionary of groups is what the machines build between them.
+In the code for both jobs, `run` stands in for the cluster, and `machines` lists the sessions that each machine holds.
 
 <Listing id="code" file="intro-mapreduce-spark-shuffle-skew/co_occurrence.py" name="co_occurrence.py, tested against counting by hand" />
 
-<Try on="code" do="11-15">`map_rows`</Try> sends one record per book, where <Try on="code" do="4-6">`map_pairs`</Try> sends one per pair. For the six million ratings used on this page that is 5 million records instead of 151 million. The amount of data hardly falls, because each pair has to be listed in two rows: either way, some 300 million book ids are sent.
+<Try on="code" do="12-16">`map_rows`</Try> makes one record per book, where <Try on="code" do="4-7">`map_pairs`</Try> makes one per pair. For the whole file that is 5 million records instead of 151 million. The rows list as many book ids as the pairs do, but a cluster sorts records by key, and there are fewer to sort.
 
-Rows can still be much faster. [Jimmy Lin](https://cs.uwaterloo.ca/~jimmylin/publications/Lin_EMNLP2008.pdf) counted neighbouring words in 2.27 million news articles both ways, and the rows took 11 minutes where the pairs took 63. His map functions had even produced more data as rows, 48 GB against 31 GB. But a machine can add up its own records for a key before it sends them, and the same word returns far more often than the same two words. After that step, 29 million rows were left to send and sort, against 1.1 billion pairs.
+Before sending, a machine can also add up its own records for each key. This step, the *combiner*, favours rows again, since one book returns far more often than the same two. If 100 machines share the sessions, 0.8 million rows are left to send, against 101 million pairs. When [Jimmy Lin](https://cs.uwaterloo.ca/~jimmylin/publications/Lin_EMNLP2008.pdf) counted neighbouring words in 2.27 million news articles both ways, rows took 11 minutes and pairs took 63.
 
-A machine that adds up early has to keep every count, because a row cut to its ten largest too soon gives wrong totals. The price of rows is memory: a reducer holds the counts of one book with every other book at once.
+The pair job can use `add_pair` as combiner and reducer. The row job needs <Try on="code" do="18-23">two functions</Try>: if each machine sent only its ten largest counts, a book that is eleventh everywhere would be lost, though it may come first in all.
+
+The price of rows is memory: a reducer holds the counts of one book with every other at once. Among ten thousand books that is nothing, but among a hundred million products a bestseller's row can grow to gigabytes.
 
 ## Where a session ends
 
-The file behind these numbers has no sessions. It lists the ratings of 53,424 people in the order they were made, without times. Cutting sessions is a job of its own, with the person as the key and each rating's row number in the value. Its reducer can then see how many ratings by others came between two by the same person. Often there were none, and the bars count all other gaps.
+The file doesn't mark sessions, and it holds no times: its README says only that the ratings are sorted by time. Cutting them into sessions is a job of its own, with the person as the key and each rating's row number in the value. The reducer can then count how many ratings by others came before the person's next one. More than half of the time there are none, and the bars show the other 2.8 million gaps.
 
 <SessionCut id="cut" />
 
-Small gaps look like one visit, shared with whoever else was rating books just then, and large ones like a return some other day. Between them, around 200, is a size that hardly occurs, and the sessions on this page end there. The exact limit matters little: at <Try on="cut" do="100">100</Try> or <Try on="cut" do="1600">1,600</Try>, the pair records change by less than a tenth.
+Small gaps look like one visit, large ones like a return some other day. Gaps of around 200 hardly occur, so the sessions on this page end there. The exact limit matters little: at <Try on="cut" do="100">100</Try> or <Try on="cut" do="1600">1,600</Try>, the pair records change by less than a tenth.
 
-If <Try on="cut" do="0">any rating by somebody else</Try> ended a session, only 23 million records would remain. Give each of the thousand most-rated books a shelf of its ten most frequent companions, and nearly half of the places would go to different books than now. If a session <Try on="cut" do="never">never ended</Try>, the same ratings would send 349 million.
+If <Try on="cut" do="0">any rating by somebody else</Try> ended a session, 23 million pair records would remain of 151 million. If a session <Try on="cut" do="never">never ended</Try>, there would be 349 million.
 
 ## What a long session sends
 
@@ -65,13 +67,35 @@ A session of $n$ books has $n(n-1)/2$ pairs, half of an $n$ by $n$ table. Below,
 
 <PairTriangles id="areas" />
 
-The 328 sessions of 20 books or fewer send 3% of the records. Sending rows doesn't avoid this growth: the longest session here, of 169 books, sends only 169 rows, but each of them lists 168 books.
+The 328 sessions of 20 books or fewer send 3% of these records. Rows don't avoid this growth: the longest session here sends only 169 of them, but each lists 168 books. Yet long sessions may be the weakest evidence, if a new member rates ten years of reading in one evening.
 
-One remedy is to use only some books of a long session, drawn at random. With <Try on="areas" do="20">at most 20</Try>, nine of every ten records are gone, but so is part of the answer: over the whole file, that cap changes three of the ten books on those shelves, on average. A cap of <Try on="areas" do="50">50</Try> changes one or two and still saves 61% of the records.
+One remedy is to draw a few books of each long session at random. With <Try on="areas" do="20">at most 20</Try>, about nine of every ten records are gone, here and in the whole file. If each of the thousand most-rated books gets a shelf of its ten most frequent companions, this cap changes three of the ten on average, and a cap of <Try on="areas" do="50">50</Try> one or two. The counts can't say whether that makes a shelf worse.
 
-## What other jobs group by
+## The shelf for *1984*
 
-For a recommender's other batch jobs, ask first what has to meet. The key follows from that.
+On those thousand shelves, filled without a cap, the fifty most-rated books take 60% of the places. So many people rated them that they turn up beside everything. To correct for that, a reducer needs the number of sessions that held each book. The first figure's second choice, a book with a session number, couldn't count pairs but gives exactly that. Its ten thousand counts can be copied to every machine before the main job starts, so that a reducer has them besides its own group.
+
+Divide the count of each pair by $\sqrt{c_a c_b}$, where $c_a$ and $c_b$ are the counts of its two books, and the fifty take 15% of the places. The shelf for *1984* changes like this:
+
+| | Most sessions with *1984* | After dividing |
+| --- | --- | --- |
+| 1 | Animal Farm | Animal Farm |
+| 2 | To Kill a Mockingbird | Brave New World |
+| 3 | The Great Gatsby | The Catcher in the Rye |
+| 4 | The Catcher in the Rye | Lord of the Flies |
+| 5 | **Harry Potter and the Sorcerer's Stone** | The Great Gatsby |
+| 6 | Lord of the Flies | To Kill a Mockingbird |
+| 7 | The Hobbit | **Fahrenheit 451** |
+| 8 | Brave New World | The Hobbit |
+| 9 | Of Mice and Men | Of Mice and Men |
+| 10 | **The Fellowship of the Ring** | **Slaughterhouse-Five** |
+
+The first *Harry Potter* met *1984* in 5,702 sessions, *Fahrenheit 451* in only 4,311. But *Harry Potter* was in 21,850 sessions altogether, twice as many as *Fahrenheit 451*, so meeting it says less about *1984*.
+
+<details>
+<summary>What a recommender's other batch jobs group by</summary>
+
+Ask first what has to meet. The key follows from that.
 
 | Job | Key | What meets there |
 | --- | --- | --- |
@@ -83,11 +107,7 @@ For a recommender's other batch jobs, ask first what has to meet. The key follow
 
 The right key can also bring together too much. Group events by user to build the features for an offer shown on Tuesday, and Wednesday's purchase lands in the same group. The reducer has to drop every event later than the offer. If it doesn't, the job still succeeds, and the model learns from something that nobody can know on Tuesday.
 
-## Fifty books on every shelf
-
-On the thousand shelves filled by these counts, the fifty most-rated books take 60% of the places. They were read by so many people that they turn up beside everything.
-
-The cure is in the grouping that couldn't answer the first question. By book, a job can count the sessions $c_a$ and $c_b$ that held each of two books, and ten thousand such numbers are few enough to give every reducer a copy. Divide the count of the pair by $\sqrt{c_a c_b}$, and the fifty take 15% of the places. *Animal Farm* stays first beside *1984*, with 7,090 sessions in common. The first *Harry Potter* and *The Fellowship of the Ring* leave the shelf, and *Fahrenheit 451* and *Slaughterhouse-Five* take their places.
+</details>
 
 <details>
 <summary>How this was made</summary>
@@ -96,7 +116,9 @@ The cure is in the grouping that couldn't answer the first question. By book, a 
 
 **The four sessions** start at rows 448563, 524675, 903716 and 1640791 of `ratings.csv`. They were picked because they are short and share well-known books. The machine for a key is its Java string hash modulo 3.
 
-**The caps** were tried with three random draws each, which agree to within 0.1 of a book.
+**The 100 machines** are a count, not a run: the sessions were dealt out at random, and the different keys on each machine were counted.
+
+**The caps** were tried with three random draws each, which agree to within 0.1 of a book. When counts are divided as in the last section, a cap of 20 changes 2.4 of the ten books and a cap of 50 changes 1.3.
 
 **Not measured.** Nothing here ran on a cluster. The times are from Lin's paper, on 19 worker machines in 2008.
 

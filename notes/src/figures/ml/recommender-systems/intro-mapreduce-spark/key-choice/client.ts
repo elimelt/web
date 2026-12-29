@@ -30,5 +30,7 @@ define("key-choice", (root) => {
       kind = state as Key;
       draw();
     },
+    /** The groups; on a phone the whole figure is taller than the screen. */
+    target: () => part(root, "machines"),
   };
 });

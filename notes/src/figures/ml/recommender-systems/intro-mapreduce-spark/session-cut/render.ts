@@ -41,7 +41,7 @@ export const cutLabel = (cut: number): string => (cut === NEVER ? "never" : cut 
 export const totalHtml = (cut: number): string => `${count(SESSIONS[cut])} sessions, <b>${million(PAIRS[cut])}</b> pair records of ${million(PAIRS[NEVER])} at most`;
 
 export function render(): string {
-  return `<svg viewBox="0 0 ${W} ${BASE + 58}" data-part="svg" role="img" aria-label="Bars for gaps between two ratings by one person, in ratings by others. Short gaps are common, gaps around 200 the rarest, and gaps of many thousands common again.">${svgInner(START)}</svg>
+  return `<svg viewBox="0 0 ${W} ${BASE + 58}" data-part="svg" role="img" aria-label="Bars for gaps between two ratings by one person, in ratings by others. Short gaps are common, gaps around 200 rare, and gaps of many thousands common again.">${svgInner(START)}</svg>
 <div class="sc-foot"><span data-part="total" aria-live="polite">${totalHtml(START)}</span>
 <label>A session ends <output name="cut-label">${cutLabel(START)}</output><input type="range" name="cut" min="0" max="${NEVER}" step="1" value="${START}" aria-label="Ratings by others that end a session" aria-valuetext="${cutLabel(START)}" disabled></label></div>`;
 }
