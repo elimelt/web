@@ -32,7 +32,7 @@ export const part = <T extends HTMLElement = HTMLElement>(root: HTMLElement, nam
 };
 
 export function enable(root: HTMLElement): void {
-  for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) el.disabled = false;
+  for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement>("input, textarea, select, button")) el.disabled = false;
 }
 
 /** Runs draw at most once a frame, however often it is asked. */
