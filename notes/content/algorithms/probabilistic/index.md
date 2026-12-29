@@ -9,58 +9,82 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: A series on randomized summaries of large data sets, from hash families and membership filters to sketches, similarity estimation, stream sampling and randomized search structures. It fixes shared notation and a common benchmark of 161 million Wikimedia pageview records.
+description: Which small structure answers which question about data too big to keep, how each answer can be wrong, and the day of 161 million Wikimedia page view records that most of the notes measure on.
+sources:
+  - title: Wikimedia, Pageviews dataset (file format and naming)
+    url: https://wikitech.wikimedia.org/wiki/Analytics/Data_Lake/Traffic/Pageviews
+    type: docs
 ---
 
-Counting distinct users per day in a database's query planner, finding the most frequent flows on a router, testing whether a key might exist before reading a disk block, and estimating latency percentiles across many servers without shipping every measurement all need memory proportional to the input if the answer must be exact. A probabilistic data structure answers such queries approximately, in space far smaller than the data set.
+Twelve KiB kept from a day of page views on Wikipedia and its sister sites can tell you how many different pages were read, usually to within 1%. They can't tell you which pages.
 
-Its approximation is a statement about a random choice made by the structure itself. With probability at least $1 - \delta$ over the choice of hash functions or samples, the answer is within $\varepsilon$ of the truth. The randomness is internal, and no assumption is made about the distribution of the input. The input may even be chosen by an adversary who does not see the random choices.
+To count exactly, you have to recognize every page you've already seen. There were 61 million that day, with a page's mobile and desktop versions taken as two, and even at eight bytes of hash for each that comes to 488 MB.
 
-Most of these structures are also mergeable, meaning that two summaries of disjoint inputs combine into a summary of the union with the same guarantee. Mergeable summaries suit distributed aggregation.
+The sketches and filters in this section are small because each keeps only what one kind of question needs. A sample keeps a few records whole instead, so it can still be asked something nobody had thought of when it was taken. Start from your question.
 
-## Notation
+## Pick by question
 
-The notes use these conventions unless they state otherwise.
+| What you want to know | Read | How the answer can be off |
+| --- | --- | --- |
+| Is this key [[systems/databases/foundations/ch3-storage-and-retrieval\|on disk]], or can I skip the read? | [[algorithms/probabilistic/bloom-filters\|Bloom filters]] | Sometimes "maybe" for a key that isn't there, never "no" for one that is |
+| Is this key there, if keys can also be deleted? | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Cuckoo and quotient filters]] | The same way, as long as you delete only keys that were added |
+| Is this key there, if the set never changes and the filter has to be smaller? | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Xor and ribbon filters]], in the same note | The same way |
+| How many different users came today? | [[algorithms/probabilistic/hyperloglog-count-min\|HyperLogLog]] | Too high or too low. With 12 KiB, two answers in three are within 0.8% |
+| How often did this one come? | [[algorithms/probabilistic/hyperloglog-count-min#Frequency estimation\|Count-Min]], in the same note | Sometimes too high, never too low |
+| Which few senders cause most of a router's traffic? | [[algorithms/probabilistic/heavy-hitters\|Heavy hitters]] | Given enough counters, no sender above the cut-off is missed, but a smaller one can be listed |
+| What is the 99th percentile latency across all servers? | [[algorithms/probabilistic/quantile-sketches\|Quantile sketches]] | You choose: milliseconds that are up to 1% off, say, or a value that may really be the 98th percentile |
+| Which of these pages are near copies? | [[algorithms/probabilistic/minhash-lsh\|MinHash]] | Some similar pairs are missed, and some of the pairs it proposes aren't similar |
+| What is the total for a group I'll only name tomorrow? | [[algorithms/probabilistic/stream-sampling\|Sampling from streams]] | Right on average, unreliable for a group with few records in the sample |
+| How do I keep keys in order as they arrive, without rebalancing a tree? | [[algorithms/probabilistic/skip-lists-treaps\|Skip lists and treaps]] | It can't. Every key is kept, and chance decides only how the keys are linked, and so how long a search takes |
 
-- **Stream.** The input is a sequence of updates $(i_t, c_t)$, $t = 1, \dots, T$, with each item $i_t$ in a universe $[n] = \{1, \dots, n\}$. In the *cash-register* model every $c_t > 0$; in the *turnstile* model $c_t$ may be negative. A stream of plain items is the special case $c_t = 1$.
-- **Frequency vector.** $a \in \mathbb{Z}^n$ with $a_i = \sum_{t : i_t = i} c_t$. Its norms are $\|a\|_1 = \sum_i |a_i|$ and $\|a\|_2 = (\sum_i a_i^2)^{1/2}$. In the cash-register model $N = \|a\|_1$ is the total count.
-- **Frequency moments.** $F_k = \sum_i a_i^k$, so $F_0$ is the number of distinct items (with $0^0 = 0$), $F_1 = N$, and $F_2 = \|a\|_2^2$.
-- **Accuracy.** An $(\varepsilon, \delta)$ guarantee for an estimate $\hat{x}$ of $x$ states $\Pr[|\hat{x} - x| > \varepsilon \cdot s] \le \delta$ for a stated scale $s$: $s = x$ for a relative guarantee, or $s = \|a\|_1$ for an additive one.
-- **Hashing.** $h : [n] \to [w]$ denotes a hash function drawn from a family $\mathcal{H}$. A family is $k$-wise independent if for any $k$ distinct keys the values $h(x_1), \dots, h(x_k)$ are independent and uniform. Analyses that assume a fully random function say so. The first note of the series concerns when that assumption is justified.
-- **Logarithms.** $\ln$ is the natural logarithm, $\lg$ the base-2 logarithm.
+Read Bloom filters before the other filters. The other notes stand alone. If you're going to write a filter, HyperLogLog, Count-Min or MinHash yourself, begin with [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]]: they all hash the key first, and a weak hash function can spoil the count.
+
+## What "probably" refers to
+
+A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of something, often of the true value or of the total count, so check which before you compare two sketches. For a filter, $\varepsilon$ is the chance that an absent key gets a "maybe".
+
+The chance lies in the hash functions or samples that the structure draws, not in the data. So the guarantee holds for any input that was settled before the draw, however odd, if the hash function is as random as the proof assumes. The guarantee says nothing about keys picked by someone who knows the hash function, or who watches the count and sends only keys that don't raise it. The [[math/probability/probability-expectation-concentration|concentration bounds]] behind most of these proofs have a note of their own.
+
+Some structures here draw nothing. Misra–Gries, Space-Saving, Greenwald–Khanna and DDSketch are deterministic, and their error bounds come without a $\delta$. The t-digest has no worst-case bound at all.
+
+Most of the sketches can also be merged: build one per server with the same settings and the same hash functions, combine them, and the same guarantee covers all the data. Greenwald–Khanna has no known way to do this without growing, and the t-digest has no guarantee to keep.
+
+Filters are harder to merge. Each Bloom filter needs room for all the servers' keys from the start: fill two at 10 bits per key, and joining them raises the share of absent keys let through from 0.8% to [14%](sketch-experiments/bloom_merge.txt) ([script](sketch-experiments/bloom_merge.py)). Xor and ribbon filters can't be merged at all, because a new one is built from the whole set of keys and a finished one can't give its keys back.
 
 ## The shared benchmark
 
-Most experiments in the series use the 24 hourly [Wikimedia pageview files](https://dumps.wikimedia.org/other/pageviews/readme.html) dated 4 March 2026, covering the hours ending 00:00 through 23:00 UTC. The files hold records `domain_code page_title count_views total_response_size`, one record per (project, page, hour) with at least one view after Wikimedia's filtering of identified spiders and automated agents. The files were read from a [public mirror](https://clickhouse-public-datasets.s3.amazonaws.com/wikistat/original/) that holds the same files under the same names.
+Most measurements in these notes use one day of [Wikimedia page views](https://wikitech.wikimedia.org/wiki/Analytics/Data_Lake/Traffic/Pageviews): the 24 hourly files dated 4 March 2026, from a [public mirror](https://clickhouse-public-datasets.s3.amazonaws.com/wikistat/original/). A file's name gives the end of its hour in UTC, so the day starts at 23:00 on 3 March. MinHash uses crawled web pages instead, and the quantile sketches use web timings.
+
+Each record is one page in one hour. This one says that the river Adige had three views on the mobile site of the Italian Wikipedia:
+
+```text
+it.m Adige 3 0
+```
+
+The last field once held the response size. A key is the site and the title together, here `it.m Adige`. Wikimedia removes the spiders and bots that it can detect.
 
 | Quantity | Value |
 | --- | ---: |
-| Records (stream length, one per page and hour) | 160,961,718 |
-| Distinct (project, page) keys, $F_0$ | 60,974,808 |
-| Total views, $N = \|a\|_1$ | 445,961,446 |
-| Largest $a_i$ (English Wikipedia's Main Page) | 4,354,576 (0.98% of $N$) |
+| Records, one per key and hour | 160,961,718 |
+| Distinct keys, $F_0$ | 60,974,808 |
+| Views, $N$ | 445,961,446 |
+| Most viewed key (Main Page, English desktop site) | 4,354,576 views, 0.98% of $N$ |
 | Keys with exactly one view | 58.9% of keys, 8.1% of views |
-| Views held by the top $10^3$, $10^5$, $10^6$ keys | 9.1%, 32.6%, 57.3% |
-| $\|a\|_2 / \|a\|_1$ | 0.0124 |
+| Views held by the top $10^3$, $10^5$ and $10^6$ keys | 9.1%, 32.6% and 57.3% |
+| $\lVert a \rVert_2 / \lVert a \rVert_1$ | 0.0124 |
 
-The stream is long enough ($F_0 \approx 6 \times 10^7$) to reach the regime where asymptotic bounds should apply. Its frequency distribution is heavy-tailed but flatter than the Zipf distributions often assumed in analyses. The log-log slope of frequency against rank is about 0.75 between ranks 10 and 1000 and about 0.9 to 1.1 beyond rank $10^5$.
+These figures come from [`shares.c`](sketch-experiments/shares.c) ([output](sketch-experiments/shares.txt)).
 
-## Series
+## Notation
 
-Each note depends only on the ones before it.
+The notes on HyperLogLog, Count-Min and heavy hitters use these symbols, and the others borrow some of them. In the others $n$ is usually the number of keys or values stored, and the $\delta$ of a t-digest is a size setting.
 
-1. **[[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]].** Universal and $k$-independent families, multiply-shift, polynomial and tabulation hashing, the independence each sketch's analysis assumes, and HyperLogLog, Count-Min and AMS run with each family on dense and hashed keys from the benchmark.
-2. **[[algorithms/probabilistic/bloom-filters|Bloom filters and their variants]].** The false-positive rate and its exact form, partitioned, double-hashed, blocked and counting filters, and LevelDB's probe sequence, with false-positive rates measured on the pageview keys and the cost per lookup inside and beyond the cache.
-3. **[[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|Cuckoo, quotient, xor and ribbon filters]].** Fingerprint filters that approach the $\lg(1/\varepsilon)$ bits-per-key lower bound, with false-positive rates, construction and insertion thresholds, and build and lookup costs measured on the pageview keys against Bloom filters of the same rate.
-4. **[[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]].** Distinct counting and frequency estimation: the estimators and their proofs, the corrections added after the original analyses, and the measured error on the pageview stream against the published bounds.
-5. **[[algorithms/probabilistic/heavy-hitters|Heavy hitters]].** Misra–Gries, Space-Saving, Count Sketch and Count-Min with conservative update for the heavy-hitter and top-$k$ problems, the isomorphism between the two counter algorithms, and recall, precision, error and update cost measured on the pageview stream in recorded and shuffled order.
-6. **[[algorithms/probabilistic/quantile-sketches|Quantile sketches]].** Greenwald–Khanna, KLL, REQ, t-digest and DDSketch, rank error against relative error in value, mergeability, and the error at the median and the tail measured on 26.5 million response-start timings from a public web analytics sample, in recorded order, shuffled, and merged from per-site summaries.
-7. **[[algorithms/probabilistic/minhash-lsh|MinHash and locality-sensitive hashing]].** Jaccard similarity estimation, b-bit MinHash and banding for near-duplicate detection, with estimator error, candidate counts and recall measured against an exact similarity join over 91,116 crawled web pages.
-8. **[[algorithms/probabilistic/stream-sampling|Sampling from streams]].** Reservoir sampling with Algorithm R and Algorithm L, weighted sampling without replacement, and priority sampling for sums over subsets chosen after the fact, with uniformity, speed and subset-sum error measured on the pageview records.
-9. **[[algorithms/probabilistic/skip-lists-treaps|Skip lists and treaps]].** Search structures whose shape comes from random levels or priorities, with exact expected search costs checked against skip lists and treaps of up to 10 million key hashes, and build and lookup times against std::map and a sorted array.
-
-## Related notes
-
-- [[math/probability/probability-expectation-concentration|Expectation and concentration]], for the Markov, Chebyshev and Chernoff bounds used throughout
-- [[systems/databases/foundations/ch3-storage-and-retrieval#Bloom filters|Bloom filters in LSM storage engines]]
-- [[algorithms/index|Algorithms]]
+| Symbol | Meaning |
+| --- | --- |
+| $(i_t, c_t)$ | Update number $t$ of the stream: add $c_t$ to the count of item $i_t$. A plain list of items has $c_t = 1$ |
+| $a_i$ | Final count of item $i$, the sum of its updates. The vector $a$ has an entry for each of the $n$ possible items, $[n] = \{1, \dots, n\}$ |
+| $\lVert a \rVert_1$, $\lVert a \rVert_2$ | $\sum_i \lvert a_i \rvert$ and $\sqrt{\sum_i a_i^2}$ |
+| $N$ | The total count, equal to $\lVert a \rVert_1$ when no update is negative |
+| $F_k$ | $\sum_i a_i^k$ over the items that occur, so $F_0$ counts distinct items and $F_2 = \lVert a \rVert_2^2$ |
+| $(\varepsilon, \delta)$ | The estimate misses by more than $\varepsilon s$ with probability at most $\delta$. The scale $s$ is the true value for a relative error and usually $N$ for an additive one |
+| $\lg$ | Logarithm to base 2 |
