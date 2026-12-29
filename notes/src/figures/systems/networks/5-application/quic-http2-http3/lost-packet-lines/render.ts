@@ -49,7 +49,10 @@ export function scoreHtml(lines: Lines, s: State): string {
   const t = tally(lines, s.order, s.lost);
   if (!t.held) return "Nothing that arrived has to wait.";
   const who = t.waiting.length === RESPONSES ? "from all six responses" : `from ${t.waiting.length === 1 ? "response" : "responses"} ${list(t.waiting)}`;
-  return `<b>${t.held}</b> of ${t.arrived} arrived packets wait, ${who}.`;
+  // Under QUIC a waiting response misses the lost packet, so none is ever complete.
+  const n = t.complete.length;
+  const whole = lines === "quic" || t.waiting.length < 2 ? "" : n ? ` ${list(t.complete)} ${n === 1 ? "has" : "have"} arrived complete.` : " None of them is complete.";
+  return `<b>${t.held}</b> of ${t.arrived} arrived packets wait, ${who}.${whole}`;
 }
 
 const panel = (lines: Lines, s: State): string => `<div class="lp-panel lp-${lines}">
@@ -63,5 +66,5 @@ export function render(s: State = START): string {
 ${panel("tcp", s)}
 ${panel("quic", s)}
 <div class="lp-foot" role="group" aria-label="Order the server sends in"><span>The server sends the responses</span> <button type="button" name="mixed" aria-pressed="${s.order === "mixed"}" disabled>mixed together</button> <button type="button" name="turn" aria-pressed="${s.order === "turn"}" disabled>one at a time</button></div>
-<p class="lp-note">Simulated, for a ${RTT} ms round trip at 4.8 Mbit/s, at the moment before the second copy arrives.</p>`;
+<p class="lp-note">Simulated, for a ${RTT} ms round trip and a sender already at its full 4.8 Mbit/s, at the moment before the second copy arrives.</p>`;
 }

@@ -42,6 +42,9 @@ export function wire(order: Order): Packet[] {
 
 export const name = (p: Packet): string => `${NAMES[p.response]}${p.k + 1}`;
 
+/** The same packet's place on the wire in the other order of sending. */
+export const moved = (from: Order, to: Order, i: number): number => wire(to).findIndex((p) => name(p) === name(wire(from)[i]));
+
 /** The ordered line a packet stands in: TCP knows one, QUIC one for each response. */
 export const lineOf = (lines: Lines, p: Packet): number => (lines === "tcp" ? 0 : p.response);
 
@@ -60,14 +63,19 @@ export interface Tally {
   held: number;
   /** Responses with at least one packet held. */
   waiting: number[];
+  /** Those of them that have arrived complete. */
+  complete: number[];
 }
 
 export function tally(lines: Lines, order: Order, lost: number): Tally {
   const f = fates(lines, order, lost);
-  const held = wire(order).filter((p) => f[p.i] === "held");
+  const packets = wire(order);
+  const held = packets.filter((p) => f[p.i] === "held");
+  const waiting = [...new Set(held.map((p) => p.response))].sort((a, b) => a - b);
   return {
     arrived: f.filter((x) => x === "used" || x === "held").length,
     held: held.length,
-    waiting: [...new Set(held.map((p) => p.response))].sort((a, b) => a - b),
+    waiting,
+    complete: waiting.filter((r) => packets.every((p) => p.response !== r || f[p.i] === "used" || f[p.i] === "held")),
   };
 }

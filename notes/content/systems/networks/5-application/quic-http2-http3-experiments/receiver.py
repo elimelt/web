@@ -15,18 +15,20 @@ class Receiver:
         self.line_of = line_of
         # for each line, the next byte to hand over
         self.due = defaultdict(int)
-        # for each line, the data that came too soon
+        # for each line, the bytes that came too soon
         self.early = defaultdict(dict)
 
     def arrive(self, piece):
-        line, place = self.line_of(piece)
+        line, start = self.line_of(piece)
         early = self.early[line]
-        if place >= self.due[line]:
-            early[place] = piece
+        for at, byte in enumerate(piece.data, start):
+            if at >= self.due[line]:
+                early[at] = byte
+        ready = bytearray()
         while self.due[line] in early:
-            piece = early.pop(self.due[line])
-            self.due[line] += len(piece.data)
-            yield piece
+            ready.append(early.pop(self.due[line]))
+            self.due[line] += 1
+        return line, bytes(ready)
 
 
 def tcp(piece):
@@ -48,7 +50,7 @@ if __name__ == "__main__":
 
     from model_reference import simulate
 
-    STREAMS, EACH, SIZE = 6, 8, 1200
+    STREAMS, EACH, SIZE = 6, 8, 12
 
     def wire(order):
         """The figure's 48 packets in sending order, as pieces with both addresses."""
@@ -57,13 +59,18 @@ if __name__ == "__main__":
 
     def waiting(line_of, pieces, lost, seen):
         """Packets among the first `seen` that have arrived and not been handed over."""
-        rx, given = Receiver(line_of), set()
+        rx = Receiver(line_of)
         for p in pieces[:seen]:
             if p.i != lost:
-                given |= {q.i for q in rx.arrive(p)}
-        held = [p.i for p in pieces[:seen] if p.i != lost and p.i not in given]
-        given |= {q.i for q in rx.arrive(pieces[lost])}
-        assert given == {p.i for p in pieces[:seen]} | {lost}, "the second copy frees everything"
+                rx.arrive(p)
+
+        def given(p):
+            line, start = line_of(p)
+            return start + SIZE <= rx.due[line]
+
+        held = [p.i for p in pieces[:seen] if p.i != lost and not given(p)]
+        rx.arrive(pieces[lost])
+        assert all(given(p) for p in pieces[:seen]), "the second copy frees everything"
         return held
 
     def behind(order, lost):
@@ -73,18 +80,26 @@ if __name__ == "__main__":
         repaired = r["arrived"][lost]
         return sum(1 for i, t in enumerate(r["arrived"]) if i > lost and t < repaired)
 
-    # Any order of arrival, with repeats, comes out in order within each line.
+    # Any order of arrival, with repeats that are cut differently, gives every
+    # line its bytes once and in order, and leaves nothing behind.
     rng = random.Random(1)
     for line_of in (tcp, quic):
         for _ in range(300):
-            pieces = wire(rng.choice(["mixed", "turn"]))
-            rx, out = Receiver(line_of), []
-            for p in rng.sample(pieces + pieces[:9], len(pieces) + 9):
-                out += rx.arrive(p)
-            assert len(out) == len(pieces)
-            for line in {line_of(p)[0] for p in pieces}:
-                places = [line_of(p)[1] for p in out if line_of(p)[0] == line]
-                assert places == sorted(places)
+            data = {}
+            for p in wire("mixed"):
+                line, start = line_of(p)
+                data.setdefault(line, bytearray()).extend(rng.randbytes(SIZE))
+            pieces = []
+            for line, whole in data.items():
+                for copies in range(2):
+                    cuts = sorted({0, len(whole), *rng.sample(range(1, len(whole)), 6)})
+                    pieces += [Piece(stream=line, offset=a, seq=a, data=bytes(whole[a:b])) for a, b in zip(cuts, cuts[1:])]
+            rng.shuffle(pieces)
+            rx, out = Receiver(line_of), defaultdict(bytes)
+            for p in pieces:
+                line, ready = rx.arrive(p)
+                out[line] += ready
+            assert out == data and not any(rx.early.values())
 
     cases = []
     for order in ("mixed", "turn"):

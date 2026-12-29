@@ -2,7 +2,7 @@
 // the server can send the responses mixed or one at a time.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { TOTAL, type Order } from "./model.ts";
+import { TOTAL, moved, type Order } from "./model.ts";
 import { START, blocksHtml, scoreHtml } from "./render.ts";
 
 define("lost-packet-lines", (root) => {
@@ -38,7 +38,10 @@ define("lost-packet-lines", (root) => {
   part(root, "tcp").addEventListener("keydown", onKey);
   for (const b of buttons) {
     b.addEventListener("click", () => {
-      s.order = b.name as Order;
+      // The packet that was lost stays lost, wherever it is sent now.
+      const order = b.name as Order;
+      s.lost = moved(s.order, order, s.lost);
+      s.order = order;
       draw();
     });
   }
