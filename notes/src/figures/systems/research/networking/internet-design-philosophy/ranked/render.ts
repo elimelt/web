@@ -1,0 +1,31 @@
+// Markup for the ranked goals and the decisions that hang on their order.
+
+import { esc } from "#lib/format.ts";
+import { GOALS, TEXT, settleAll, type Goal, type Settled } from "./model.ts";
+
+export function goalHtml(g: Goal, i: number): string {
+  const was = GOALS.indexOf(g);
+  return `<span class="rg-n">${i + 1}</span><span>${esc(TEXT[g])}</span><span class="rg-was">${i === was ? "" : `was ${was + 1}`}</span>`;
+}
+
+const item = (s: Settled): string => `<li${s.asBuilt ? "" : ' class="rg-new"'}>
+<span class="rg-q">${esc(s.decision.question)}</span>
+<strong>${esc(s.answer)}</strong>
+<span class="rg-why"><b>Decided by</b> ${esc(TEXT[s.by])}</span>
+<span class="rg-why"><b>Overruled</b> ${s.against.map((g) => esc(TEXT[g])).join("; ")}</span>
+</li>`;
+
+export const decisionsHtml = (order: readonly Goal[]): string => settleAll(order).map(item).join("");
+
+export function tally(order: readonly Goal[]): string {
+  const n = settleAll(order).filter((s) => !s.asBuilt).length;
+  return n ? `${["", "One", "Two", "Three", "Four"][n]} of the five would have gone the other way.` : "This is the Internet as it was built.";
+}
+
+export function render(): string {
+  const goals = GOALS.map((g, i) => `<li data-goal="${g}"><button type="button" value="${g}" aria-label="${esc(TEXT[g])}: put first" disabled>${goalHtml(g, i)}</button></li>`).join("");
+  return `<div class="rg-both"><div class="rg-goals"><p class="rg-above"><span>Above the list</span> ${TEXT.join}</p>
+<ol data-part="goals">${goals}</ol>
+<p class="rg-tools"><button type="button" name="clark" disabled>Clark’s order</button> <button type="button" name="reverse" disabled>Reverse it</button></p></div>
+<div class="rg-made"><p class="rg-tally" data-part="tally" aria-live="polite">${tally(GOALS)}</p><ul data-part="decisions">${decisionsHtml(GOALS)}</ul></div></div>`;
+}

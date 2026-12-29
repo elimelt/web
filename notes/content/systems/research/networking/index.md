@@ -6,21 +6,18 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the paper notes on the design of the internet: the end-to-end argument, the DARPA internet design philosophy, and the development of DNS."
+description: "Three papers on what the middle of a network can be trusted with, in the order to read them, and how they answer each other."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Saltzer, Reed and Clark (1984), Clark (1988) and Mockapetris and Dunlap (1988) each record design decisions in the internet architecture and the reasons their authors gave for them. The end-to-end argument holds that a function such as reliable delivery can be implemented completely only at the endpoints, and that a lower-level implementation is justified only as a performance optimization. Clark's paper ranks the goals of the DARPA protocols, with survivability first, and relates the datagram, the split of TCP from IP and fate sharing to that ranking. The DNS retrospective describes the distributed, hierarchical name database that replaced the centrally maintained host table.
+What can you trust the middle of a network with? These three papers were written by people who had to decide, and each gives a part of the answer.
 
-Reading the end-to-end paper first gives the vocabulary for Clark's discussion of where connection state lives. The protocol mechanics themselves are in [[systems/networks/index|networks]].
+1. [End-to-End Arguments in System Design](/systems/research/networking/end-to-end-arguments-in-sys-design) (Saltzer, Reed and Clark, 1984). **Not with being right.** You damage a file on its way and see which checks notice. Only a check between the two ends covers everything, and the others save time. Start here.
+2. [Design Philosophy of DARPA Internet Protocols](/systems/research/networking/internet-design-philosophy) (Clark, 1988). **Not with the only copy of anything.** You reorder the goals behind TCP/IP and see what else could have been built. Connections are remembered by the hosts because survival came first, and the goals at the bottom paid for it.
+3. [Development of the Domain Name System](/systems/research/networking/development-of-the-dns) (Mockapetris and Dunlap, 1988). **With a copy that expires.** Names are remembered all over the network, each for a limited time, so a server needn't know who holds a copy. What still reached the root servers was to a large part names that don't exist, and the note finds out who asked.
 
-## Architecture
+The second paper ends with the idea that the third is built on: memory in the middle does no harm if it runs out and somebody else has the original.
 
-- [[systems/research/networking/end-to-end-arguments-in-sys-design|End-to-End Arguments in System Design]]: review of the argument that functions such as reliability belong at the endpoints, with lower-level implementations justified as performance optimizations.
-- [[systems/research/networking/internet-design-philosophy|Design Philosophy of DARPA Internet Protocols]]: Clark's ranked goals and the datagram, TCP/IP split, fate sharing and weaknesses that follow from them.
-
-## Naming
-
-- [[systems/research/networking/development-of-the-dns|Development of the Domain Name System]]: the requirements, name servers and resolvers, zones, caching and negative caching, measured performance, and the authors' lessons.
+How the protocols work is in [networks](/systems/networks): [TCP](/systems/networks/4-transport/tcp), [DNS](/systems/networks/5-application/dns), and [what a router has to remember](/systems/networks/3-network/networking-services).
