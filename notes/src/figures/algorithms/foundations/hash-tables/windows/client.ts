@@ -20,6 +20,8 @@ define("hash-windows", (root) => {
     // A blank slot has no key to erase: go on to the next one that has.
     const step = Math.sign(to - slot);
     while (step && STRIP[to] === false) to += step;
+    // Past either end there is none: turn back to the last key.
+    while (step && !STRIP[to]) to -= step;
     erase(to);
   });
   strip.addEventListener("click", (event) => {
