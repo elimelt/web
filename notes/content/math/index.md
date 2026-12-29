@@ -1,9 +1,6 @@
 ---
 title: Mathematics
 category: Mathematics
-tags:
-  - mathematics
-  - linear algebra
 date: 2026-07-31
 updated: 2026-12-22
 authors:
