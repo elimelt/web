@@ -1,11 +1,9 @@
 ---
 title: Recommender Systems Reading Guide
-category: Recommender Systems
+category: Search and Recommendation
 tags:
-  - recommender systems
   - retrieval
   - ranking
-  - personalization
 date: 2026-07-31
 updated: 2026-12-22
 authors:
