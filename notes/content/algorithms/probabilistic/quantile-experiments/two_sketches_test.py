@@ -1,12 +1,14 @@
 """Checks two_sketches.py on stream.u16.gz against the sorted values, and
-prints the numbers the note takes from it.  python3 two_sketches_test.py
+prints the numbers the note takes from it.  python3 two_sketches_test.py > two_sketches_test.txt
 """
 import gzip
 import os
 import random
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from math import ceil, log
 
+import two_sketches
 from two_sketches import KLL, DDSketch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,37 +47,114 @@ print(f"DDSketch, 1%: {len(dd.count)} buckets used, {max(dd.count) - min(dd.coun
 year = 365.25 * 86400e6
 print(f"  a microsecond to a year: {log(year) / log(dd.gamma):.0f} buckets")
 
-answers, errors, sizes = {q: [] for q in (.5, .9, .99, .995)}, [], []
+# small inputs, where q * n is rarely whole
+rng = random.Random(7)
+for _ in range(2000):
+    few = [rng.choice((1, 3, 100, 101, 5000)) for _ in range(rng.randint(1, 12))]
+    dd = DDSketch()
+    for x in few:
+        dd.add(x)
+    q = rng.randint(1, 100) / 100
+    v = sorted(few)[max(1, ceil(q * len(few) - 1e-9)) - 1]
+    assert abs(dd.quantile(q) / v - 1) <= .01 + 1e-9, (few, q)
+
+for scale in range(20, -11, -1):  # an exponential histogram's factor is 2^(2^-scale)
+    used = ceil(log(ranked[-1], 2) * 2**scale) - ceil(log(ranked[0], 2) * 2**scale) + 1
+    if used <= 160:
+        b = 2**2**-scale
+        print(f"finest exponential histogram in 160 buckets: factor 2^(1/{2**scale}), {used} buckets, {(b - 1) / (b + 1):.1%}")
+        break
+
+
+class NoCoin(KLL):
+    """Always keeps the first of each pair."""
+    def tidy(self):
+        coin, two_sketches.randrange = two_sketches.randrange, lambda _: 0
+        super().tidy()
+        two_sketches.randrange = coin
+
+
+class Even(KLL):
+    """The same room on every level."""
+    def room(self, h):
+        return self.k
+
+
+def off(sketch):
+    """The worst error in position at 199 percentiles."""
+    pairs, answers, seen = sorted((x, 2**h) for h, level in enumerate(sketch.levels) for x in level), [], 0
+    for value, count in pairs:  # what sketch.quantile() does, for all of them at once
+        seen += count
+        while len(answers) < 199 and GRID[4::5][len(answers)] * n < seen + 1e-6:
+            answers.append(value)
+    assert answers[98] == sketch.quantile(.495)
+    return max(off_in_position(q, a) for q, a in zip(GRID[4::5], answers))
+
+
+def run(kind, k, seeds=20):
+    """Largest error and size over the runs, each with its own coins."""
+    errors, sizes, sketches = [], [], []
+    for seed in range(seeds):
+        random.seed(seed)
+        sketch, most = kind(k), 0
+        for x in stream:
+            sketch.add(x)
+            most = max(most, sum(map(len, sketch.levels)))
+        assert sum(len(level) << h for h, level in enumerate(sketch.levels)) == n
+        errors.append(off(sketch))
+        sizes.append(most)
+        sketches.append(sketch)
+    print(f"{kind.__name__}, k = {k}, {seeds} runs: never more than {max(sizes)} values in {len(sketch.levels)} levels;"
+          f" worst position error of a run {min(errors):.2%} to {max(errors):.2%}")
+    return sketches
+
+
+runs = run(KLL, 200)
+for q in (.5, .9, .99, .995):
+    a = [sketch.quantile(q) for sketch in runs]
+    print(f"  p{100 * q:g}: {min(a):,} to {max(a):,}, true {true(q):,}")
+run(KLL, 400)
+run(NoCoin, 200, seeds=1)  # no coins, so every run is the same
+run(Even, 60)
+
+
+def halvings(sketch, x, tally):
+    before = [len(level) for level in sketch.levels]
+    sketch.add(x)
+    for h in range(len(before)):  # a halving is the only way for a level to shrink
+        if len(sketch.levels[h]) < before[h] + (h == 0):
+            tally[h] += 1
+
+
+tally = Counter()
+random.seed(0)
+sketch = KLL()
+for x in stream:
+    halvings(sketch, x, tally)
+print("  halvings per level, from the bottom:", [tally[h] for h in range(len(sketch.levels) - 1)])
+
+errors = []
 for seed in range(20):
     random.seed(seed)
-    kll = KLL()
-    most = 0
-    for x in stream:
-        kll.add(x)
-        most = max(most, sum(map(len, kll.levels)))
-    assert sum(len(level) << h for h, level in enumerate(kll.levels)) == n
-    sizes.append(most)
-    errors.append(max(off_in_position(q, kll.quantile(q)) for q in GRID[4::5]))
-    for q in answers:
-        answers[q].append(kll.quantile(q))
-print(f"KLL, k = 200, 20 runs: never more than {max(sizes)} values in {len(kll.levels)} levels;"
+    all_dd, all_kll = DDSketch(), KLL()
+    for i in range(100):
+        d, k = DDSketch(), KLL()
+        for x in stream[i * n // 100:(i + 1) * n // 100]:
+            if seed == 0:
+                d.add(x)
+            k.add(x)
+        assert len(k.levels) > 1
+        all_dd.merge(d)
+        all_kll.merge(k)
+    if seed == 0:
+        whole = DDSketch()
+        for x in stream:
+            whole.add(x)
+        assert all_dd.count == whole.count
+    assert sum(len(level) << h for h, level in enumerate(all_kll.levels)) == n
+    errors.append(off(all_kll))
+print(f"100 pieces of 1,000 merged one after another: DDSketch identical to one pass; KLL, 20 runs,"
       f" worst position error of a run {min(errors):.2%} to {max(errors):.2%}")
-for q, a in answers.items():
-    print(f"  p{100 * q:g}: {min(a):,} to {max(a):,}, true {true(q):,}")
-
-random.seed(1)
-all_dd, all_kll = DDSketch(), KLL()
-for i in range(1000):
-    d, k = DDSketch(), KLL()
-    for x in stream[i * n // 1000:(i + 1) * n // 1000]:
-        d.add(x)
-        k.add(x)
-    all_dd.merge(d)
-    all_kll.merge(k)
-assert all_dd.count == dd.count
-print(f"1,000 pieces merged: DDSketch identical to one pass; KLL holds {sum(map(len, all_kll.levels))} values,"
-      f" worst position error {max(off_in_position(q, all_kll.quantile(q)) for q in GRID[4::5]):.2%}")
-assert sum(len(level) << h for h, level in enumerate(all_kll.levels)) == n
 
 eight = [3, 8, 12, 15, 21, 40, 41, 90]
 for first in (0, 1):

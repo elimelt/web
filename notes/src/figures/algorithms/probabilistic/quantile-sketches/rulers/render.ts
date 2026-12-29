@@ -70,6 +70,7 @@ export function render(): string {
 ${RULERS.map(row).join("")}
 <div class="qr-track"><input type="range" name="question" min="0" max="${data.asks.length - 1}" value="${START}" aria-label="Which percentile" aria-valuetext="${spoken(d)}" disabled><s></s></div>
 <div class="qr-ticks" aria-hidden="true">${ticks}</div>
+<p class="qr-axis">response timing, on a logarithmic scale</p>
 </div>
 <table class="qr-read"><thead><tr><td></td><th scope="col">answers</th><th scope="col">off in value</th><th scope="col">off in position</th></tr></thead><tbody>${RULERS.map(line).join("")}</tbody></table>`;
 }

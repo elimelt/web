@@ -5,12 +5,12 @@ from random import randrange
 
 
 def walk(pairs, q):
-    """The value at which the counts reach a share q."""
+    """The first value where the counts reach a share q."""
     pairs = sorted(pairs)
-    left = round(q * sum(count for _, count in pairs))
+    left = q * sum(count for _, count in pairs)
     for value, count in pairs:
         left -= count
-        if left <= 0:
+        if left < 1e-6:  # 0, but for rounding
             return value
 
 

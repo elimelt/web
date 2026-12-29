@@ -36,6 +36,9 @@ sources:
   - title: OpenTelemetry metrics data model, exponential histograms
     url: https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram
     type: docs
+  - title: OpenTelemetry metrics SDK, base-2 exponential bucket histogram aggregation
+    url: https://opentelemetry.io/docs/specs/otel/metrics/sdk/#base2-exponential-bucket-histogram-aggregation
+    type: docs
   - title: Prometheus, native histograms
     url: https://prometheus.io/docs/specs/native_histograms/
     type: docs
@@ -48,7 +51,7 @@ The dashboard says that p99 latency is 250 ms, and the documentation says that t
 
 It may be 1% of the milliseconds, and then the true p99 is within 3 ms of 250. It may also be 1% of the requests. Then 250 ms could really be the p98, or the slowest request of the day.
 
-There are tools of either kind. [DDSketch](https://github.com/DataDog/sketches-py) by default promises 1% of the value, and the [KLL sketch](https://datasketches.apache.org/docs/KLL/KLLAccuracyAndSize.html) of Apache DataSketches 1.33% of the requests. Both are quantile sketches: they read a stream once, keep a few hundred numbers instead of all of it, and answer for any percentile afterwards.
+Both kinds of promise are in use. [DDSketch](https://github.com/DataDog/sketches-py) by default promises 1% of the value, and the [KLL sketch](https://datasketches.apache.org/docs/KLL/KLLAccuracyAndSize.html) of Apache DataSketches 1.33% of the requests. Each is a *quantile sketch*: it reads a stream once, keeps a few hundred numbers instead of all of it, and answers for any percentile afterwards.
 
 ## Of the requests, or of the milliseconds
 
@@ -60,15 +63,17 @@ Here is what the two promises allow on 100,000 response timings from a [web anal
 | p90 | 1,729 | 1,631 to 1,833 | 1,712 to 1,746 |
 | p99 | 7,996 | 5,489 to 30,000 | 7,916 to 8,076 |
 
-Around the median the requests are packed so tightly that stepping past 1% of them moves the value by 3 or 4%. In the tail they are spread so thin that the last 1% runs from 7,996 to 30,000. A sketch that reports 30,000 as the p99 has kept the first promise.
+Around the median the requests are packed so tightly that stepping past 1% of them changes the value by 2% upwards and 4% downwards. In the tail they are spread so thin that the last 1% runs from 7,996 to 30,000. A sketch that reports 30,000 as the p99 has kept the first promise.
 
-The second promise can be the empty one too. If every request took between 100 and 101 ms, any of these times would pass as the p1 and as the p99. That does no harm if you only want to know the latency, and it is useless for cutting the requests into ten equal groups.
+The second promise can be the empty one too. If every request took between 100 and 101 ms, any of these times would pass as the p1 and as the p99. You would still know the latency, but you couldn't cut the requests into ten equal groups.
 
 From here on, the *position* of a value is the share of requests at or below it, so p99 is the value at position 99%.<Side>Papers call an error in position a *rank error*, and an error in proportion to the value a *relative error*.</Side>
 
 ## Two rulers
 
-Suppose you may keep only 60 numbers to remember the 100,000 by. You could space them evenly <Key c="purple">by position</Key>, so that each stands for equally many requests. Or you could space them evenly <Key c="green">by value</Key>, each 19% above the one before. A question is answered with the mark of the stretch it falls in. Which 60 would you rather have?
+Suppose you may keep only 60 numbers to remember the 100,000 by. You could space them evenly <Key c="purple">by position</Key>, so that each stands for equally many requests. Or you could space them evenly <Key c="green">by value</Key>, each 19% above the one before.
+
+Either way the marks divide the requests into 60 groups, and a percentile is answered with the mark of its group. Which 60 would you rather have?
 
 <Rulers id="rulers" />
 
@@ -78,15 +83,15 @@ Now ask for <Try on="rulers" do="99.5">p99.5</Try>. By position the answer is 9,
 
 By value there are eight marks above 8,000, where only 1% of the requests are. That looks like waste, and it is why p99.5 comes out within 2%.
 
-Each ruler keeps one column small. By position, no answer is ever off by more than half a stretch, 0.83% of the requests. By value, none is ever off by more than 8.6% of the value. Neither limit says anything about the other column.
+Each ruler keeps one column small. By position, no answer is ever off by more than half a group, 0.83% of the requests. By value, none is ever off by more than 8.6% of the value. Neither limit says anything about the other column.
 
-More marks lower both limits, but the price differs. To get every answer from the median to p99.5 within 1% of the value takes 516 marks by value, and about 16,600 by position.
+More marks by position would help, but only 16 of the 100,000 requests are within 1% of the value at p99.5, and one of them has to be a mark. To answer everything from the median to p99.5 that closely takes 186 marks by value over the stretch, and at least 6,400 by position.
 
 Here all 100,000 values were in view when the marks were placed. A sketch has to make its ruler while they are still arriving.
 
 ## Buckets that grow
 
-The ruler by value can be drawn before the first value arrives, because its marks depend only on the error you accept. All that is left is to count how many values fall in each stretch, which is what the grey bars above show. That is DDSketch:
+The ruler by value can be drawn before the first value arrives, because its marks depend only on the error you accept. All that is left is to count how many values fall around each mark, which is what the grey bars above show. That is DDSketch:
 
 <Listing id="dd" file="quantile-experiments/two_sketches.py" lines="7-31" name="two_sketches.py, tested on the 100,000 timings" />
 
@@ -100,11 +105,9 @@ $$
 
 From 1 to 30,000 at 1%, that is about 515. From a microsecond to a year it is 1,554.<Side>A zero has no logarithm, so real versions count zeros apart and give negative values buckets of their own. Many also cap the number of buckets and, at the cap, join the lowest ones, which gives up the promise for the lowest percentiles only.</Side>
 
-You may be using this ruler under another name. The exponential histograms of [OpenTelemetry](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram) and the native histograms of [Prometheus](https://prometheus.io/docs/specs/native_histograms/) are buckets that grow by a constant factor as well.
-
 ## Throw away every second value
 
-The ruler by position can't be drawn in advance, since nobody knows yet which value will end up in the middle. Its marks have to be picked from the values that arrive. That has an advantage: it works for anything that can be sorted, such as names, which have no logarithm.
+The ruler by position can't be drawn in advance, since nobody knows yet which value will end up in the middle. Its marks have to be picked from the values that arrive. In return it works for anything that can be sorted, such as names, which have no logarithm.
 
 Take eight values in order, keep every second one, and let each count double. How wrong can a count of the values up to some point now be?
 
@@ -116,15 +119,23 @@ Take eight values in order, keep every second one, and let each count double. Ho
 
 It is wrong by one at most. But always keep the first of each pair, and every error is upwards, so they add up from one batch to the next. Toss a coin for which half to keep, and an error is as likely to be down as up. Over many batches [most of it cancels](/math/probability/probability-expectation-concentration).
 
-The survivors go into a second buffer. When that is full it is halved too, and what survives counts for four. KLL, named after Karnin, Lang and Liberty, is a stack of such buffers:
+The survivors go into a second buffer. When that is full it is halved too, and what survives counts for four, then for eight, and so on up a stack of buffers. This is KLL, named after Karnin, Lang and Liberty.
+
+Say the whole stack may hold 600 values. How would you share out the room?
+
+Over the 100,000 timings the bottom buffer is halved 11,983 times, and each halving moves a count by one at most. Errors that small and that many cancel well. The buffer whose values count for 256 is halved twice, each time moving a count by up to 256, and two errors may well point the same way. So it is the top that should be halved as rarely as possible, and that takes room.
+
+<Stack />
+
+KLL gives the top buffer 200 places and <Try on="kll" do="38-40">each buffer below two thirds</Try> of the one above it. However high the stack grows, that adds up to about three times the top one.
 
 <Listing id="kll" file="quantile-experiments/two_sketches.py" lines="34-61" name="two_sketches.py, continued" />
 
-A value on level $h$ counts for $2^h$, so one halving there can move a count by $2^h$. The costly errors are made at the top, and that is why the top level <Try on="kll" do="38-40">gets the most room</Try>: with 200 places it is halved least often. Each level below has two thirds of the room above it. All the rooms together come to about three times the top one, however high the stack grows.
+Twenty runs over the timings, each with its own coins, never held more than 549 values, and no answer was off by more than 1.6% of the requests. Take out the coin, always keeping the first of each pair, and the same program is off by 16%. Put the coin back but give every buffer 60 places, and in the worst run it is off by more than 3%.
 
-Twenty runs over the 100,000 timings, each with its own coins, never held more than 549 values, and no answer was off by more than 1.6% of the requests. What that means in value depends on where you ask. The median came out between 318 and 338. The p99.5, truly 13,522, came out anywhere from 7,472 to 30,000.<Side>Libraries halve later and hold more, which helps. The one in DataSketches, with the same $k$, stayed within 0.62% at seven percentiles in twenty runs over all 26.5 million timings. Its p99.5 still ranged from 9,150 to 25,093.</Side>
+What 1.6% of the requests means in value depends on where you ask. The median came out between 318 and 338. The p99.5, truly 13,522, came out anywhere from 7,472 to 30,000.<Side>DataSketches, with the same $k$, stayed within 0.62% in twenty runs over all 26.5 million timings, whose p99.5 is 13,522 as well. Its answers for that ranged from 9,150 to 25,093.</Side>
 
-The coins also weaken the promise. DDSketch's error is within $\alpha$ always, and KLL's within its limit [with high probability](https://arxiv.org/abs/1603.05346).
+Twice the room roughly halves the error: with $k = 400$ it stayed within 0.7%. But no amount of room rules out twenty heads in a row. DDSketch's error is within $\alpha$ always, while the 1.33% that DataSketches gives for $k = 200$ holds [with 99% confidence](https://github.com/apache/datasketches-cpp/blob/master/kll/include/kll_sketch.hpp).
 
 ## Adding up a thousand servers
 
@@ -136,53 +147,57 @@ Two KLL sketches are joined level by level, and any level that has outgrown its 
 
 <Listing id="merge" file="quantile-experiments/two_sketches.py" lines="63-68" name="two_sketches.py, the rest of KLL" />
 
-The result is not what one machine would have built, because other coins were tossed. But a halving does the same harm wherever it happens, so the promise still holds.<Side>For the version here, that is. The paper's smallest version puts a different sketch in place of the top levels, and can't be merged any more.</Side> Cut into 1,000 pieces, sketched one by one and merged, the timings gave answers within 0.92% of the requests.
+The result is not what one machine would have built, because other coins were tossed. But a halving moves a count by the same amount whichever server it happens on, and the errors of different servers cancel like those of one.<Side>That goes for the version here. The paper's smallest version puts a different sketch in place of the top levels, and isn't known to be mergeable.</Side> With the timings cut into 100 pieces, sketched one by one and merged, the worst of twenty runs was off by 1.7% of the requests, against 1.6% in one pass.
 
-Counts can be added only if the buckets match. Two DDSketches with different $\alpha$ don't. Now suppose the buckets grow by a factor of $2^{1/32}$ on one server and $2^{1/16}$ on another. Can those be added?
+Counts can be added only if the buckets match, and those of two DDSketches with different $\alpha$ don't. Now suppose the buckets grow by a factor of $2^{1/32}$ on one server and $2^{1/16}$ on another. Can those be added?
 
-They can, because two fine steps make one coarse step: $(2^{1/32})^2 = 2^{1/16}$. Join the fine buckets in pairs, and both servers have the same ones. The exponential histograms of OpenTelemetry and Prometheus use only factors like these, with an exponent that halves from one resolution to the next. Any two of them can be brought together this way.
+They can, because two fine steps make one coarse step: $(2^{1/32})^2 = 2^{1/16}$. Join the fine buckets in pairs, and both servers have the same ones. The exponential histograms of [OpenTelemetry](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram) and the standard native histograms of [Prometheus](https://prometheus.io/docs/specs/native_histograms/) use only factors like these, with an exponent that halves from one resolution to the next, so that any two can be brought together.
+
+OpenTelemetry also joins pairs to stay small. A histogram there has at most [160 buckets by default](https://opentelemetry.io/docs/specs/otel/metrics/sdk/#base2-exponential-bucket-histogram-aggregation), and when the values spread too far for that, it moves to the next coarser factor and its error about doubles. For timings from 1 to 30,000 the finest factor that fits is $2^{1/8}$. That is an $\alpha$ of 4.3%, and the data chose it, not you.
 
 ## Which one
 
-Ask what will be done with the answer. If it is compared with a number, such as a target of 300 ms, the value has to be right. If it is used to split the data, the position has to be.
+Ask what will be done with the answer. If it is compared with a number, such as a target of 300 ms, the value has to be right. If it is used to split the data, the position has to be. And if the target is fixed in advance, no sketch is needed: a counter of the requests at or below 300 ms gives their share exactly.
 
 | | For | Promise | But |
 | --- | --- | --- | --- |
-| DDSketch, exponential histograms | latencies, sizes, anything compared with a number | value within $\alpha$, always | needs numbers, and more buckets for a wider range |
-| [KLL](https://arxiv.org/abs/1603.05346) | equal shares, and things that can only be sorted | position within $\varepsilon$, with high probability | values far out in a tail can be anything |
-| [REQ](https://arxiv.org/abs/2004.01668) | the extreme tail of things that can only be sorted | as KLL, and tighter the closer to one end | larger than KLL, and weaker at the other end |
-| [Greenwald–Khanna](https://doi.org/10.1145/375663.375670) | a promise on position without coins | position within $\varepsilon$, always | one stream only, as merging loses the promise |
-| [t-digest](https://arxiv.org/abs/1902.04023) | a small, usually good estimate | none | fails on data made to defeat it |
+| DDSketch | latencies, sizes, anything compared with a number | value within $\alpha$, always | needs numbers, and more buckets for a wider range |
+| [KLL](https://arxiv.org/abs/1603.05346) | equal shares, of anything that can be sorted | position within $\varepsilon$, with high probability | the value can be far off in a long tail |
+| [REQ](https://arxiv.org/abs/2004.01668) | the extreme tail, of anything that can be sorted | as KLL, and tighter the closer to one end | larger than KLL |
+| [Greenwald–Khanna](https://doi.org/10.1145/375663.375670) | a promise on position without coins | position within $\varepsilon$, always | no known way to merge without growing |
+| [t-digest](https://arxiv.org/abs/1902.04023) | a good estimate in very little room | none | fails on some very uneven data |
 
-REQ is a ruler by position with its marks crowded towards one end. With $\varepsilon$ at 1%, its p99.9 may be off by 1% of the remaining 0.1%.
+REQ is a ruler by position with its marks crowded towards one end. With $\varepsilon$ at 1%, its p99.9 is, with high probability, off by no more than 1% of the remaining 0.1%. That is one request in 100,000.
 
-A t-digest crowds them towards both ends, and keeps the average of each stretch instead of one of its values. On ordinary data it is hard to beat. On [data made to defeat it](https://arxiv.org/abs/2102.09299), its error can be almost as large as you like.
+A t-digest crowds them towards both ends, and keeps the average of each group instead of one of its values. On all 26.5 million timings it was the smallest of five sketches and the closest in position, 0.13% off at worst, though that put one p99 11% off in value. Nothing says that the next data set will be as kind: there are [inputs that make its error almost as large as you like](https://arxiv.org/abs/2102.09299).
 
-No promise covers what was never recorded. In these timings 104 values are exactly 30,000, evidently where the recording stopped. A p99.9 of 30,000 therefore means at least 30,000, whichever sketch reports it.
+No promise covers what was never recorded. In the sample 104 values are exactly 30,000, evidently where the recording stopped. A p99.9 of 30,000 therefore means at least 30,000, whichever sketch reports it.
 
 <details>
 <summary>Five sketches on 26.5 million timings</summary>
 
-The largest error over all runs, first in percent of the requests, then in percent of the value. KLL and REQ ran twenty times, ten in recorded order and ten shuffled, the t-digest and Greenwald–Khanna once in each order, and DDSketch once, since order doesn't matter to it. True values: 331, 7,970 and 13,522.
+The largest errors, in percent. True values: 331, 7,970 and 13,522.
 
-| | p50 | p99 | p99.5 |
-| --- | ---: | ---: | ---: |
-| DDSketch, α = 1% | 0.24 / 0.8 | 0.02 / 0.7 | 0.002 / 0.2 |
-| KLL, k = 200 | 0.46 / 1.8 | 0.39 / 52 | 0.35 / 86 |
-| REQ, k = 12 | 0.86 / 3.0 | 0.03 / 1.0 | 0.02 / 2.1 |
-| Greenwald–Khanna, ε = 0.3% | 0.05 / 0.3 | 0.27 / 33 | 0.20 / 19 |
-| t-digest, δ = 100 | 0.13 / 0.5 | 0.13 / 11 | 0.002 / 0.2 |
+| | Bytes | Position, p50 to p99.9 | Value at p50 | at p99 | at p99.5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DDSketch, $\alpha$ = 1% | 4,136 | 0.24 | 0.8 | 0.7 | 0.2 |
+| KLL, k = 200 | 2,680 | 0.62 | 1.8 | 52 | 86 |
+| REQ, k = 12 | 11,972 | 0.86 | 3.0 | 1.0 | 2.1 |
+| Greenwald–Khanna, $\varepsilon$ = 0.3% | 3,876 | 0.27 | 0.3 | 33 | 19 |
+| t-digest, $\delta$ = 100 | 1,168 | 0.13 | 0.5 | 11 | 0.2 |
 
-The timings come from 5,200 sites. With one sketch per site, merged one after another, the largest error in position at seven percentiles from p50 to p99.9 was no worse than in one pass: 0.53% against 0.62% for KLL, 0.58% against 0.86% for REQ, and the same 0.24% and 0.13% both ways for DDSketch and the t-digest.
+KLL and REQ ran twenty times, ten in recorded order and ten shuffled, so chance had more tries at them than at the t-digest and Greenwald–Khanna, which ran once in each order. DDSketch doesn't depend on order. Here $k$ and $\delta$ set the size.
+
+The timings come from 5,200 sites. Kept as one sketch per site and merged one after another, all but Greenwald–Khanna, which wasn't merged, stayed within 0.58% in position.
 
 </details>
 
 <details>
 <summary>How this was made</summary>
 
-**Data.** The nonzero `ResponseStartTiming` values of the ClickBench `hits` data set, 26,545,291 of them, [fetched](quantile-experiments/fetch_all.sh) and [extracted](quantile-experiments/extract_all.py) in file order. The page uses [100,000 drawn at random](quantile-experiments/make_sample.py) without replacement, in the same order.
+**Data.** The nonzero `ResponseStartTiming` values of the ClickBench `hits` data set, 26,545,291 of them, [fetched](quantile-experiments/fetch_all.sh) and [extracted](quantile-experiments/extract_all.py) in file order. The page uses [100,000 drawn at random](quantile-experiments/make_sample.py), in the same order.
 
-**This page.** [`rulers.py`](quantile-experiments/rulers.py) computes the marks of the figure, which are ideal: they were placed with all the values in view, and no sketch was run. [`two_sketches_test.py`](quantile-experiments/two_sketches_test.py) runs the printed code and [prints](quantile-experiments/two_sketches_test.txt) the numbers the text gives. The errors of KLL were checked at 200 percentiles, those of DDSketch at 999.
+**This page.** [`rulers.py`](quantile-experiments/rulers.py) places the marks of the rulers with all the values in view; no sketch was run for them. [`stack.py`](quantile-experiments/stack.py) runs the printed KLL for the drawing of its buffers. [`two_sketches_test.py`](quantile-experiments/two_sketches_test.py) tests the printed code and [prints](quantile-experiments/two_sketches_test.txt) the numbers the text gives. The errors of KLL were checked at 199 percentiles, those of DDSketch at 999.
 
 **The five sketches.** KLL and REQ are those of Apache DataSketches 5.2.0, DDSketch is the `ddsketch` 3.0.1 package, and [Greenwald–Khanna](quantile-experiments/gk.c) and the [t-digest](quantile-experiments/tdigest.c) were written in C for the comparison, the former without the paper's bands, which bound its size. [`quant.py`](quantile-experiments/quant.py) ran them in November 2026, and [`tables.txt`](quantile-experiments/tables.txt) has every size and percentile. When values tie, a position counts as right if any of the tied values has it.
 

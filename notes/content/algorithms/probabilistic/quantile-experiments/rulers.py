@@ -4,8 +4,8 @@ Sixty marks over the sorted values, spaced evenly by position (each the middle
 of an equal share of the values) and by value (each the middle of a stretch
 gamma times as high as the one below). Everything is counted in values, so
 q = 99500 is p99.5 of the 100,000. The figure's tests build the same marks
-again in TypeScript. With --cost it instead prints how many marks it takes to
-get every answer from the median to p99.5 within 1% of the value.
+again in TypeScript. With --cost it instead prints the fewest marks between
+the median and p99.5 that get every answer there within 1% of the value.
 """
 import gzip
 import json
@@ -32,13 +32,15 @@ def by_position(m):
 
 if "--cost" in sys.argv:
     q = np.arange(n // 2, math.ceil(.995 * n) + 1)
-    for m in range(1000, 40001, 100):
+    for m in range(1000, 40001):
         marks = np.array(by_position(m))
         got = marks[np.ceil(q * m / n - 1e-9).astype(int) - 1]
         if np.abs(got / s[q - 1] - 1).max() <= .01:
-            print("by position:", m)
+            print("by position:", m, "of them", math.floor(m * .495), "in between")
             break
-    print("by value:", math.ceil(math.log(high / low) / math.log(1.01 / .99)))
+    print("by value:", math.ceil(math.log(s[q[-1] - 1] / s[q[0] - 1]) / math.log(1.01 / .99)))
+    x = s[q[-1] - 1]
+    print("requests within 1% of p99.5:", int(((s >= .99 * x) & (s <= 1.01 * x)).sum()))
     sys.exit()
 
 growth = (high / low) ** (1 / M)
