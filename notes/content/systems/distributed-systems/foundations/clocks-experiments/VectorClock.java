@@ -20,8 +20,8 @@ public class VectorClock {
     return clock.clone();
   }
 
-  // On receiving a message with its sender's counts.
-  // clock is ours; tick() adds one for this line.
+  // A message brings its sender's counts.
+  // tick() adds one for this line.
   void receive(int[] sender) {
     for (int j = 0; j < clock.length; j++)
       clock[j] = Math.max(clock[j], sender[j]);
