@@ -16,7 +16,7 @@ class Receiver:
         self.delivered = []
 
     def on_frame(self, number, data):
-        # Which place that I am waiting for has this number?
+        # Which open place has this number?
         for ahead in range(self.window):
             place = self.expected + ahead
             if place % self.numbers == number:
@@ -26,7 +26,7 @@ class Receiver:
             data = self.held.pop(self.expected)
             self.delivered.append(data)
             self.expected += 1
-        # ACK the last frame that arrived with none missing.
+        # ACK the last frame with no gap before it.
         return (self.expected - 1) % self.numbers
 
 
