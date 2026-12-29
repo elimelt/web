@@ -85,6 +85,6 @@ export function render(scene: Scene): string {
 <div class="rx-plot" data-part="plot" style="height:${ROWS[scene].length * 2.9}rem" role="img" aria-label="${said.text}">${plot(rules, ready)}</div>
 <div class="rx-axis" aria-hidden="true">${[0, 100, 200, 300, 400].map((t) => `<span style="left:${pct(t)}">${t}</span>`).join("")}<span class="rx-unit">µs</span></div>
 <div class="rx-cost" data-part="cost" aria-hidden="true">${strip(rules)}</div>
-<label class="rx-when"><input type="range" name="ready" min="${READY.min}" max="${READY.max}" step="4" value="${ready}" aria-valuetext="${readyText(ready)}" disabled><span>C’s frame is ready at <output name="at">${readyText(ready)}</output>, A’s at 0. <span class="rx-key">Red: a whole frame has to be sent again.</span></span></label>
+<label class="rx-when"><input type="range" name="ready" min="${READY.min}" max="${READY.max}" step="4" value="${ready}" aria-valuetext="${readyText(ready)}" disabled><span>C’s frame is ready at <output name="at">${readyText(ready)}</output>, A’s at 0. <span class="rx-key">Red: moments that cost a whole frame.</span></span></label>
 <p class="rx-say${said.good ? "" : " rx-bad"}" data-part="say" aria-live="polite">${said.text}</p>`;
 }
