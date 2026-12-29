@@ -20,14 +20,18 @@ define("pb-handover", (root) => {
   for (const el of [s2, s3, alone]) el.addEventListener("input", draw);
   enable(root);
   draw();
+  let shown: Element | null = null;
   return {
-    // "6 2" or "6 2 alone": when S2 and S3 hear, and whether S1 reads alone.
+    // "S2 6 2" or "S2 6 2 alone": the pair of bars the sentence is about, when
+    // S2 and S3 hear, and whether S1 reads alone.
     apply: (state) => {
-      const [a = START.s2, b = START.s3, flag] = state.split(" ");
+      const [heir, a = START.s2, b = START.s3, flag] = state.split(" ");
       s2.value = String(a);
       s3.value = String(b);
       alone.checked = flag === "alone";
       draw();
+      shown = root.querySelector(`[data-heir="${heir}"]`);
     },
+    target: () => shown,
   };
 });

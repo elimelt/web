@@ -37,9 +37,9 @@ export const said = (x: Setting) => `S2 hears of view 2 after ${s(x.s2)}, S3 aft
 export function render(x = START): string {
   const ticks = [0, 5, 10].map((t) => `<span style="left:${at(t)}">${t ? `${t} s` : "0"}</span>`).join("");
   const part = (heir: Heir, title: string) =>
-    `<h4>${title}</h4><div data-part="rows-${heir}">${rowsHtml(heir, x)}</div><p class="ho-said" data-part="said-${heir}" aria-live="polite">${verdict(heir, x)}</p>`;
+    `<h4>${title}</h4><div data-heir="${heir}"><div data-part="rows-${heir}">${rowsHtml(heir, x)}</div><p class="ho-said" data-part="said-${heir}" aria-live="polite">${verdict(heir, x)}</p></div>`;
   return `<h4>When each hears of view 2</h4>${slider("s2", x)}${slider("s3", x)}<div class="ho-row"><b></b><div class="ho-ticks" aria-hidden="true">${ticks}</div></div>
-${part("S2", "S2, the backup of view 1, takes over")}
-${part("S3", "S3 takes over, with a full copy")}
-<p class="ho-foot"><span><i class="ho-old"></i> S1 can answer</span><span><i class="ho-new"></i> the new primary can</span><label><input type="checkbox" name="alone" disabled> S1 answers reads without asking S2</label></p>`;
+${part("S2", "View 2 names S2, the backup of view 1")}
+${part("S3", "View 2 names S3, which has a full copy")}
+<p class="ho-foot"><span><i class="ho-old"></i> S1 finishes reads and writes</span><span><i class="ho-new"></i> the new primary does</span><label><input type="checkbox" name="alone" disabled> S1 answers reads without asking S2</label></p>`;
 }
