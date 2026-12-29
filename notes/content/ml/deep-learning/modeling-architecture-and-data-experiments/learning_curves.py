@@ -6,8 +6,9 @@ size on n digits, for n from 100 to 50,000, and measures the error on the
 moved by one fixed shuffle, which removes the thing a convolution assumes
 (that nearby pixels belong together) and no information.
 
-The learning rate is picked for each network, size and condition on 10,000
-digits held out of the training set, with a seed that isn't used again.
+Every network, size and condition is run at three learning rates with five
+seeds each. summarize.py keeps the rate with the least mean error on 10,000
+digits held out of the training set.
 
     python learning_curves.py --data DIR --out learning_curves.jsonl
 
@@ -22,7 +23,7 @@ import torch
 from torch import nn
 
 SIZES = [100, 300, 1000, 3000, 10_000, 50_000]
-RATES = [1e-3, 3e-3]
+RATES = [1e-3, 3e-3, 1e-2]
 SEEDS = [1, 2, 3, 4, 5]
 BATCH = 64
 
@@ -112,9 +113,9 @@ def main():
     for n in map(int, a.sizes.split(",")):
         for shuffled in map(bool, map(int, a.shuffled.split(","))):
             for kind in a.kinds.split(","):
-                best = min(RATES, key=lambda rate: run(kind, n, shuffled, rate, 0)["valid"])
-                for seed in SEEDS:
-                    run(kind, n, shuffled, best, seed)
+                for rate in RATES:
+                    for seed in SEEDS:
+                        run(kind, n, shuffled, rate, seed)
 
 
 if __name__ == "__main__":

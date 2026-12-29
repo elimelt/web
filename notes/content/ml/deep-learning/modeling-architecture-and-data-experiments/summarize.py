@@ -11,10 +11,12 @@ import collections, json, sys
 import numpy as np
 
 runs = [json.loads(l) for l in open(sys.argv[1])]
-rows = collections.defaultdict(list)
+cells = collections.defaultdict(dict)  # (kind, shuffled, n) -> rate -> runs by seed
 for r in runs:
-    if r["seed"] > 0:
-        rows[r["kind"], r["shuffled"], r["n"]].append(r["test"])
+    cells[r["kind"], r["shuffled"], r["n"]].setdefault(r["rate"], {})[r["seed"]] = r
+best = {k: min(v, key=lambda rate: np.mean([r["valid"] for r in v[rate].values()])) for k, v in cells.items()}
+rows = {k: [r["test"] for _, r in sorted(v[best[k]].items())] for k, v in cells.items()}
+assert all(len(by_seed) == 5 for v in cells.values() for by_seed in v.values()), "unfinished"
 sizes = sorted({n for *_, n in rows})
 rng = np.random.default_rng(0)
 
@@ -54,5 +56,5 @@ print(json.dumps(dict(
     full_needs=times("conv", "full", False),
     conv_needs_shuffled=times("full", "conv", True),
     big_needs=times("conv", "full-4x", False) if "full-4x" in kinds else None,
-    rates={f"{k} {'shuffled' if s else 'plain'} {n}": sorted({r["rate"] for r in runs if (r["kind"], r["shuffled"], r["n"]) == (k, s, n) and r["seed"] > 0}) for k, s, n in sorted(rows)},
+    rates={f"{k} {'shuffled' if s else 'plain'} {n}": best[k, s, n] for k, s, n in sorted(rows)},
 ), indent=1))
