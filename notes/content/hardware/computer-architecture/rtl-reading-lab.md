@@ -2,15 +2,9 @@
 title: Open-Source CPU RTL Reading Lab
 category: Computer Architecture
 tags:
-  - rtl
-  - risc-v
   - microarchitecture
-  - cva6
-  - boom
-  - xiangshan
-  - ibex
-  - rocket
-  - vexriscv
+  - digital-logic
+  - instruction-sets
 date: 2026-08-01
 updated: 2026-12-22
 authors:

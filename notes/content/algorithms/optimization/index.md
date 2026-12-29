@@ -2,9 +2,7 @@
 title: Optimization and Approximation
 category: Algorithms
 tags:
-  - algorithms
-  - linear programming
-  - approximation
+  - optimization
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
