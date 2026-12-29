@@ -1,4 +1,4 @@
-"""Every count on the stable matching page that isn't a simulation. About 90 s.
+"""Every count on the stable matching page that isn't a simulation. About two minutes.
 
     python3 checks.py
 
@@ -157,6 +157,24 @@ def three():
     print("  with a trap", traps, "| most asks", most, "| a student can gain in", profiles, "| lies that help a company", company)
 
 
+def gamble():
+    """The lie on the page, C3 C2 C1 for C3 C1 C2, against every set of lists the other five can have."""
+    P, true = list(itertools.permutations(range(3))), (2, 0, 1)
+    for lie in P:
+        help_, hurt = 0, 0
+        for C in itertools.product(P, repeat=3):
+            for others in itertools.product(P, repeat=2):
+                honest, got = (true.index(run(C, (first, *others))[0].index(0)) for first in (true, lie))
+                help_ += got < honest
+                hurt += got > honest
+        print("S1 hands in", [c + 1 for c in lie], "| of 7,776 helps in", help_, "hurts in", hurt)
+
+    # Two stable matchings, and on each side somebody whose lie leaves only the one it prefers.
+    C, S = [(0, 1, 2), (0, 1, 2), (1, 0, 2)], [true, (0, 2, 1), (0, 1, 2)]
+    print("stable for the true lists", stable(C, S), "| after S1's lie", stable(C, [(2, 1, 0), *S[1:]]),
+          "| after C1's lie S1 S3 S2", stable([(0, 2, 1), *C[1:]], S))
+
+
 def four():
     P, rng, none_first = list(itertools.permutations(range(4))), random.Random(3), 0
     for _ in range(100_000):
@@ -175,5 +193,6 @@ def four():
 
 if __name__ == "__main__":
     loop()
+    gamble()
     four()
     three()

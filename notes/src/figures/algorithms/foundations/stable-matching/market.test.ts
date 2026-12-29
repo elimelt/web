@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LIE, LOOP, NINE, ask, begin, finish, handIn, matching, nextAsk, permutations, settle, stable, swap, unhappy, waiting, type Market, type Run } from "./market.ts";
 import { AFTER_THREE } from "./ask/render.ts";
+import { asks } from "./lie/render.ts";
 import { START, ring as inTheRing } from "./settle/render.ts";
 
 const key = (m: unknown) => JSON.stringify(m);
@@ -96,6 +97,25 @@ test("same result as trying every pairing", () => {
       m.forEach((s, c) => assert.ok(k.companies[c].indexOf(matching(r)[c]) <= k.companies[c].indexOf(s)));
     }
   }
+});
+
+test("the asks listed under the lie", () => {
+  assert.equal(asks([2, 0, 1]).length, 5);
+  assert.deepEqual(asks([2, 1, 0]).map((a) => a.replace(/<\/?b>/g, "")), [
+    "C1 asks S1",
+    "C2 asks S1, who drops C1",
+    "C1 asks S2",
+    "C3 asks S2, who keeps C1",
+    "C3 asks S1, who drops C2",
+    "C2 asks S2, who keeps C1",
+    "C2 asks S3",
+  ]);
+  for (const l of permutations(3)) assert.equal(asks(l).length, handIn(LIE, 0, l).asks);
+});
+
+test("each side has somebody whose lie leaves only its own favorite matching", () => {
+  assert.deepEqual(stable({ ...LIE, students: [[2, 1, 0], ...LIE.students.slice(1)] }), [[1, 2, 0]]);
+  assert.deepEqual(stable({ ...LIE, companies: [[0, 2, 1], ...LIE.companies.slice(1)] }), [[0, 2, 1]]);
 });
 
 test("the lie", () => {

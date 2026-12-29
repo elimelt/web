@@ -3,7 +3,10 @@ import { C, S, W, listSvg, type Look } from "../sides.ts";
 
 const COL = 118;
 const ROW = 27;
-const TITLES = ["The run’s result", "Also stable", "Also stable"];
+const TITLES = {
+  companies: ["The run’s result", "Also stable", "Also stable"],
+  students: ["Companies ask", "Also stable", "Students ask"],
+};
 
 /** The three stable matchings, read in one side's lists; the run's refusals crossed out. */
 export function render(side: "companies" | "students"): string {
@@ -18,9 +21,9 @@ export function render(side: "companies" | "students"): string {
       const rows = looks(m)
         .map((l, i) => `<text class="sm-who" font-size="13" font-weight="650" x="0" y="${42 + i * ROW}">${l.name}</text>${listSvg(l, 27, 42 + i * ROW, 20)}`)
         .join("");
-      return `<g transform="translate(${k * COL} 0)"><text class="mt-title" font-size="11.5" x="0" y="12">${TITLES[k]}</text>${rows}</g>`;
+      return `<g transform="translate(${k * COL} 0)"><text class="mt-title" font-size="11.5" x="0" y="12">${TITLES[side][k]}</text>${rows}</g>`;
     })
     .join("");
-  const label = all.map((m, k) => `${TITLES[k]}: ${m.map((s, c) => `${C(c)} with ${S(s)}`).join(", ")}`).join(". ");
+  const label = all.map((m, k) => `${TITLES[side][k]}: ${m.map((s, c) => `${C(c)} with ${S(s)}`).join(", ")}`).join(". ");
   return `<svg class="sm-sides mt-${side}" viewBox="0 0 ${W} ${46 + 3 * ROW}" role="img" aria-label="${label}. Crossed out, refused in the run: ${no.map(([c, s]) => `${C(c)} by ${S(s)}`).join(", ")}.">${drawn}</svg>`;
 }
