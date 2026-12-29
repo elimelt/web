@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BEST, LEVELS, LRU, SIZES, gain, parse, told } from "./model.ts";
+import { areas, render } from "./render.ts";
+
+const close = 0.002; // two seeds, four decimals
+
+test("nothing reuses more than the best possible, and more memory never hurts the rails", () => {
+  SIZES.forEach((_, k) => {
+    assert.ok(LRU[k] <= BEST[k] + 1e-4);
+    if (k) assert.ok(LRU[k] >= LRU[k - 1] && BEST[k] >= BEST[k - 1] - 1e-4);
+    for (const kind of ["whether", "when"] as const) LEVELS[kind].forEach((_, i) => assert.ok(told(kind, i)[k] <= BEST[k] + 1e-4));
+  });
+});
+
+test("a worse hint never helps", () => {
+  for (const kind of ["whether", "when"] as const)
+    LEVELS[kind].forEach((_, i) => i && told(kind, i).forEach((s, k) => assert.ok(s <= told(kind, i - 1)[k] + close, `${kind} ${LEVELS[kind][i]} at ${SIZES[k]}`)));
+});
+
+test("the shaded areas cover gains with green and losses with red", () => {
+  assert.equal(areas(BEST).less, "");
+  assert.equal(areas(LRU.map((s) => s - 0.01)).more, "");
+});
+
+test("a state the text can name", () => {
+  assert.deepEqual(parse("whether 0"), { kind: "whether", step: 0 });
+  assert.throws(() => parse("whether 7"));
+  assert.equal(gain("whether", 0).length, SIZES.length);
+  assert.match(render(), /always right|wrong for/);
+});
