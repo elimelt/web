@@ -3,13 +3,10 @@ title: Paper Review Template
 aliases:
   - systems-research/paper-review-template
   - systems/research/paper-review-template
-category: Systems Research
+category: Essays and Practice
 tags:
-  - meta
-  - template
-  - research
-  - paper
-  - review
+  - research-methods
+  - cheatsheet
 date: 2025-01-06
 updated: 2026-12-22
 authors:

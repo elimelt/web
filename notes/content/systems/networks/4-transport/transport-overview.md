@@ -4,13 +4,8 @@ aliases:
   - networks/4-transport/transport-overview
 category: Networks
 tags:
-  - transport-layer
-  - tcp
-  - udp
-  - datagrams
-  - bytestreams
-  - encapsulation
-  - ports
+  - network-architecture
+  - transport-protocols
 date: 2024-02-25
 updated: 2026-12-22
 authors:
