@@ -31,7 +31,7 @@ out["pmtud"] = {
                          [[s["size"], s["error"]["type"], s["error"]["code"], s["error"]["info"]] for s in pm[0]["steps"]] for r in pm),
     "resend_1500": sorted({r["resend_1500"] for r in pm}),
     "route_mtu": sorted({r["route_get"]["mtu"] for r in pm}),
-    "route_expires_s": spread([r["route_get"]["expires"] / 100 for r in pm]),
+    "route_expires_s": spread([r["route_get"]["expires"] for r in pm]),
     "fragneeded_reply_len": [p for p in pm[0]["packets"] if not p[1]][0][2][4:8],
 }
 out["pmtud"]["fragneeded_reply_len"] = int(out["pmtud"]["fragneeded_reply_len"], 16)

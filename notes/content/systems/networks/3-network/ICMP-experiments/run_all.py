@@ -4,7 +4,7 @@ raw/*.json (plus pcaps of the runs the figure replays).
     flock /tmp/locks/bench.lock taskset -c 2,3 \
         unshare -nm --propagation private python3 run_all.py
 
-Needs root, nsenter and pyroute2. About six minutes.
+Needs root, nsenter and iproute2. About six minutes.
 """
 
 import json

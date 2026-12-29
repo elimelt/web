@@ -5,7 +5,7 @@
 
 h1 and h2 are hosts, r1 to r3 are Linux routers (forwarding on, static
 routes). The r2-r3 link has MTU 1400, so r2 is where path MTU discovery
-happens. Run inside a private network and mount namespace:
+happens. Needs root and iproute2. Run inside a private network and mount namespace:
 
     unshare -nm --propagation private python3 run_all.py
 
@@ -14,9 +14,8 @@ rest of the machine and disappear with the process. Topology.close() removes
 them explicitly as well.
 """
 
+import json
 import subprocess
-
-from pyroute2 import IPRoute, NetNS, netns
 
 PREFIX = "icmpx-"
 NODES = ["h1", "r1", "r2", "r3", "h2"]
@@ -60,34 +59,32 @@ def read_sysctl(node, key):
     return sh(node, f"cat /proc/sys/{key.replace('.', '/')}", capture_output=True, text=True).stdout.strip()
 
 
+def ip(*args, ns=None):
+    """Run iproute2, inside a node's namespace if one is named."""
+    cmd = ["ip", *(["-n", PREFIX + ns] if ns else []), *map(str, args)]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+
+def left():
+    """Names of this script's namespaces that exist now."""
+    return [w for w in ip("netns", "list").split() if w.startswith(PREFIX)]
+
+
 class Topology:
-    def __init__(self):
-        self.ns = {}
+    def __init__(self, narrow=1400):
+        for name in left():
+            ip("netns", "del", name)
         for n in NODES:
-            name = PREFIX + n
-            if name in netns.listnetns():
-                netns.remove(name)
-            netns.create(name)
-            self.ns[n] = NetNS(name)
-        for n in NODES:
-            self.ns[n].link("set", index=self.ns[n].link_lookup(ifname="lo")[0], state="up")
+            ip("netns", "add", PREFIX + n)
+            ip("link", "set", "lo", "up", ns=n)
             if n.startswith("r"):
                 sysctl(n, "net.ipv4.ip_forward", 1)
-        self.ifname = {}  # (node, subnet) -> ifname
-        with IPRoute() as ip:
-            for a, b, net, mtu in LINKS:
-                ia, ib = f"{a}{b}", f"{b}{a}"  # e.g. h1r1 lives in h1, r1h1 in r1
-                ip.link("add", ifname=ia, kind="veth", peer=ib)
-                for ifn, node in ((ia, a), (ib, b)):
-                    idx = ip.link_lookup(ifname=ifn)[0]
-                    ip.link("set", index=idx, net_ns_fd=PREFIX + node)
-                    self.ifname[(node, net)] = ifn
-                for ifn, node in ((ia, a), (ib, b)):
-                    nsx = self.ns[node]
-                    idx = nsx.link_lookup(ifname=ifn)[0]
-                    nsx.link("set", index=idx, mtu=mtu)
-                    nsx.addr("add", index=idx, address=v4(node, net), prefixlen=24)
-                    nsx.link("set", index=idx, state="up")
+        for a, b, net, mtu in LINKS:
+            ia, ib = f"{a}{b}", f"{b}{a}"  # h1r1 lives in h1, r1h1 in r1
+            ip("link", "add", ia, "netns", PREFIX + a, "type", "veth", "peer", "name", ib, "netns", PREFIX + b)
+            for ifn, node in ((ia, a), (ib, b)):
+                ip("link", "set", ifn, "mtu", narrow if net == 23 else mtu, "up", ns=node)
+                ip("addr", "add", f"{v4(node, net)}/24", "dev", ifn, ns=node)
         # static routes: hosts default to their router; routers route toward
         # the far subnets through their neighbours
         self._route("h1", "0.0.0.0", 0, v4("r1", 1))
@@ -100,30 +97,24 @@ class Topology:
             self._route("r3", f"10.0.{dst}.0", 24, v4("r2", 23))
 
     def _route(self, node, dst, plen, gw):
-        self.ns[node].route("add", dst=f"{dst}/{plen}", gateway=gw)
+        ip("route", "add", f"{dst}/{plen}", "via", gw, ns=node)
 
     def black_hole_icmp(self, node):
         """Discard every ICMP message the node itself originates (a router
         behind a filter that drops ICMP), while it keeps forwarding.
         Policy routing: locally generated packets (iif lo) with IP protocol 1
         look up table 100, which holds only a blackhole route."""
-        nsx = self.ns[node]
-        nsx.route("add", dst="0.0.0.0/0", type="blackhole", table=100)
-        nsx.rule("add", table=100, priority=100, iifname="lo", ip_proto=1)
+        ip("route", "add", "blackhole", "default", "table", 100, ns=node)
+        ip("rule", "add", "iif", "lo", "ipproto", "icmp", "table", 100, "priority", 100, ns=node)
 
     def route_get(self, node, dst):
-        r = self.ns[node].route("get", dst=dst)[0]
-        metrics = r.get_attr("RTA_METRICS")
-        mtu = metrics.get_attr("RTAX_MTU") if metrics else None
-        cache = r.get_attr("RTA_CACHEINFO")
-        expires = cache["rta_expires"] if cache else None
-        return {"mtu": mtu, "expires": expires}
+        r = json.loads(ip("-j", "route", "get", dst, ns=node))[0]
+        metrics = (r.get("metrics") or [{}])[0]
+        return {"mtu": metrics.get("mtu"), "expires": r.get("expires")}
 
     def close(self):
-        for n, nsx in self.ns.items():
-            nsx.close()
-            netns.remove(PREFIX + n)
-        self.ns = {}
+        for name in left():
+            ip("netns", "del", name)
 
 
 if __name__ == "__main__":
@@ -133,4 +124,4 @@ if __name__ == "__main__":
         print(t.route_get("h1", H2))
     finally:
         t.close()
-    print("left:", netns.listnetns())
+    print("left:", left())
