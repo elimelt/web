@@ -13,7 +13,7 @@ export const LOOPS: [Loop, string][] = [
   ["poly", "128 multiply-adds"],
 ];
 export const RULES: Record<Rule, string> = {
-  stay: "Stay with one warp until it stalls",
+  stay: "Prefer the oldest warp",
   turns: "Give each ready warp a turn",
 };
 
@@ -70,7 +70,7 @@ export function pane({ loop, W }: State, rule: Rule): string {
   const issue = percent(run.issued);
   const memory = percent(run.busy);
   return `<div class="wt-pane" role="img" aria-label="${W} ${W === 1 ? "warp" : "warps"}: the scheduler issues in ${issue} of cycles and the memory is busy in ${memory}">
-<span class="wt-name">16 slots<br>for warps</span>${svg("wt-slots", SLOTS * ROW, `<path class="wt-empty" d="${empty(W)}"/><path class="wt-wait" d="${p.wait}"/><path class="wt-busy" d="${p.busy}"/><path class="wt-issue" d="${p.issue}"/>`)}<span></span>
+<span class="wt-name">16 slots<br>for warps</span>${svg("wt-slots", SLOTS * ROW, `<path class="wt-empty" d="${empty(W)}"/><path class="wt-wait" d="${p.wait}"/><path class="wt-busy" d="${p.busy}"/><path class="wt-issue" d="${p.issue}"/>`)}<small class="wt-share">busy</small>
 <span class="wt-name">Scheduler</span>${svg("wt-track", 1, `<path class="wt-issue" d="${p.scheduler}"/>`)}<b class="wt-orange">${issue}</b>
 <span class="wt-name">Memory</span>${svg("wt-track", 1, `<path class="wt-memory" d="${p.memory}"/>`)}<b class="wt-blue">${memory}</b>
 <span></span><small class="wt-axis"><span>0</span><span>2,000 cycles, about 1 µs</span></small><span></span>
@@ -79,7 +79,7 @@ export function pane({ loop, W }: State, rule: Rule): string {
 
 const slider = (W: number) => `<label class="wt-warps"><span>Warps <output name="count">${W}</output></span><input type="range" name="warps" min="1" max="${SLOTS}" step="1" value="${W}" aria-label="Warps on this scheduler" disabled></label>`;
 
-const key = `<p class="wt-key"><span><i class="wt-k-issue"></i>issues</span><span><i class="wt-k-busy"></i>has work, but not this cycle</span><span><i class="wt-k-wait"></i>waits for a load</span></p>`;
+const key = `<p class="wt-key"><span><i class="wt-k-issue"></i>issues</span><span><i class="wt-k-busy"></i>ready, or waiting for arithmetic</span><span><i class="wt-k-wait"></i>waits for a load</span></p>`;
 
 export function render(state: State, rules?: boolean): string {
   if (rules) {

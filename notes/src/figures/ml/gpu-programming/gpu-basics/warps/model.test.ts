@@ -54,3 +54,14 @@ test("what the note says", () => {
   assert.deepEqual(row("add_v4"), [13, 1536, 675, 51.9, 1.4]);
   assert.deepEqual(row("poly"), [135, 256, 1174, 8.7, 14.7]);
 });
+
+test("the rule drawn as 'prefer the oldest' lets four warps run ahead", () => {
+  const len = 3000;
+  const { trace } = simulate("poly", 9, LATENCY, "stay", { trace: { from: 5000, len } });
+  // Among cycles with an issue, the share that goes to the four busiest warps over a stretch of 400.
+  const from = [...Array(len - 400).keys()].map((a) => {
+    const n = Array.from({ length: 9 }, (_, w) => trace!.subarray(w * len + a, w * len + a + 400).filter((v) => v === 2).length).sort((x, y) => y - x);
+    return n.slice(0, 4).reduce((s, v) => s + v, 0) / n.reduce((s, v) => s + v, 0);
+  });
+  assert.ok(Math.max(...from) > 0.95);
+});
