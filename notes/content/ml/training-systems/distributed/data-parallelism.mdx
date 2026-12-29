@@ -64,9 +64,9 @@ A sum of sums is the sum. An average of averages is the average only if the grou
 
 <Listing id="fixed" file="data-parallelism/mini_ddp.py" lines="23-31" name="mini_ddp.py" />
 
-In a small language model with those four shares, averaging the averages gave a gradient that missed the right one by 23% of its length. The fix leaves only rounding. PyTorch's own version, introduced below, always divides by the number of GPUs $n$, so there the loss has to be `total * n / count` for the $n$ to cancel.
+In a small language model with those four shares, averaging the averages gave a gradient that missed the right one by 23% of its length. The fix leaves only rounding.<Side>PyTorch's own version, `DistributedDataParallel`, always divides by the number of GPUs, `n`. There the loss has to be `total * n / count`, so that the `n` cancels.</Side>
 
-[Goyal et al.](https://arxiv.org/abs/1706.02677) advised in 2017 to divide by the size of the whole batch. In October 2024 [training code](https://unsloth.ai/blog/gradient) was found averaging averages all the same. A report from 2021 had changed little: nothing crashes, and a step in a somewhat wrong direction still lowers the loss.
+The mistake is easy to live with. Nothing crashes, and a step in a somewhat wrong direction still lowers the loss. [Goyal et al.](https://arxiv.org/abs/1706.02677) warned in 2017 to divide by the size of the whole batch, and in October 2024 [training code](https://unsloth.ai/blog/gradient) was still found averaging averages, there over small batches that one GPU runs in turn.
 
 ## Which of these still add up?
 
@@ -76,13 +76,11 @@ Guess for each change below: do four GPUs still compute the update that one woul
 
 <DdpGuesses />
 
-The data loader can break the sum as well. PyTorch's `DistributedSampler` fills up the last round by repeating examples, so 10 examples on 4 GPUs become 12.
-
 ## The last layer is ready first
 
-The listing sends nothing until the backward pass is over, and then every GPU waits for the network. But a backward pass starts at the last layer, whose gradient is final long before the first layer's exists. It could already be on its way.
+The listing sends nothing until the backward pass is over, and then every GPU waits for the network. But a backward pass starts at the last layer, whose gradient is final long before the first layer's exists.
 
-PyTorch's `DistributedDataParallel`, DDP for short, sends it while the GPU goes on computing. Each message costs a fixed delay however small it is, so DDP first gathers 25 MiB of gradients, or 1 MiB for the very first message.
+PyTorch's `DistributedDataParallel`, DDP for short, sends that gradient while the GPU goes on computing. Each message costs a fixed delay however small it is, so DDP gathers 25 MiB of gradients before it sends. Only the first message leaves at 1 MiB, to get the network going early.
 
 For the model below that makes five messages, and the GPU ends up waiting 17 ms. Can you make it wait less with five?
 
@@ -90,22 +88,15 @@ For the model below that makes five messages, and the GPU ends up waiting 17 ms.
 
 The last message can't leave before the backward pass is over, so all of its time is spent waiting. PyTorch's last one is whatever was left, here 12 MiB. The best five <Try on="cut" do="shrinking">shrink toward the end</Try>, from 37 MiB to 4, so that each has arrived by about the time the next is ready. The wait falls to 7.4 ms.<Side>DDP can be told to do this: `bucket_cap_mb_list=[37, 28, 16, 12, 5]` gave exactly these messages in PyTorch 2.16.</Side>
 
-Sending <Try on="cut" do="each">every matrix by itself</Try> does even better here, 5 ms, because the fixed delay is only 0.84 ms. With <Try on="cut" do="each delay=10">ten times that delay</Try> the same 25 messages keep the GPU waiting for 157 ms.
+Sending <Try on="cut" do="each">every matrix by itself</Try> does even better in the figure, 5 ms, because the fixed delay is only 0.84 ms. With <Try on="cut" do="each delay=10">ten times that delay</Try> the same 25 messages keep the GPU waiting for 157 ms.
 
-The delay grows with the number of GPUs a message has to pass through, so no size suits every cluster. [DDP's authors](https://arxiv.org/abs/2006.15704) call their 25 MiB a "best effort estimation". On 16 GPUs they found 10 to 50 MB fastest with NVIDIA's library NCCL, and 5 MB with Gloo, which the recordings below use too.
+The delay grows with the number of GPUs a message has to pass through, so no size suits every cluster. [DDP's authors](https://arxiv.org/abs/2006.15704) call their 25 MiB a "best effort estimation".
 
 In a language model the last gradient is usually the embedding table's. DDP can't cut a tensor in two, and Llama 3 8B's is a gigabyte in 16 bits, so no choice of messages hides it.
 
-The figure assumes that sending costs the GPU nothing. On the machine that produced its numbers, four processes shared four CPU cores, and sending took time away from computing. Recorded there in December 2026, in milliseconds:
+The figure assumes that sending costs the GPU nothing. That was false on the machine that produced its numbers, where four processes shared four CPU cores. PyTorch's five messages cut the recorded wait from 144 to 64 ms, but computing took about 70 ms longer, so little was gained. One message per matrix gained nothing.
 
-| Messages | Wait in the figure | Wait recorded | Backward pass and wait |
-| --- | --- | --- | --- |
-| 1, at the end | 101 | 144 | 293 |
-| 5, PyTorch's | 17 | 64 | 282 |
-| 13, of 5 to 8 MiB | 5 | 39 | 270 |
-| 26, about one per matrix | 5 | 70 | 301 |
-
-PyTorch's five messages cut the wait by 80 ms, but computing took about 70 ms longer, so little was gained. On GPUs the result should be closer to the figure's, because there the network adapter reads gradients from GPU memory by itself. No GPU was measured here.
+On GPUs the result should be closer to the figure's, because there the network adapter reads gradients from GPU memory by itself. No GPU was measured here.
 
 ## The model's size cancels
 
@@ -131,23 +122,19 @@ and $P$ is gone. What is left depends only on the hardware and on the number for
 | Many machines, 8 GPUs and 8 network adapters in each | 400 GB/s | 1,400 | 2,700 |
 | Many machines, one GPU and one adapter in each | 50 GB/s | 10,900 | 21,800 |
 
-With only eight GPUs each sends an eighth less, which the first row counts. The second row looks too good, since each adapter carries 50 GB/s. But the eight GPUs of a machine first add up their gradients over NVLink. Only one gradient has to leave the machine, an eighth of it through each adapter. On clusters of 32 to 1,024 H100s [Azure measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s this way.<Side>Counted per machine, the last two rows are the same 10,900 tokens. So is a machine whose eight GPUs share [one copy of the model](/ml/training-systems/distributed/composing-parallelism), because each then sends an eighth of the gradient.</Side>
+The 400 GB/s in the second row may look like a mistake, since each adapter carries 50. But the eight GPUs of a machine first add up their gradients over NVLink. Only one gradient has to leave the machine, an eighth of it through each adapter. On clusters of 32 to 1,024 H100s [Azure measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s this way.<Side>The first row is an eighth lower than the formula gives, because among only eight GPUs each sends an eighth less.</Side>
 
-On such a cluster one sequence of 4,096 tokens per GPU covers the traffic, three times over with 16-bit gradients. With 32-bit weights, which are usual, DDP sends 32-bit gradients, and little room is left: Azure's messages were 16 GB long, and DDP's 25 MiB travel more slowly.
+One sequence of 4,096 tokens per GPU is three times what 16-bit gradients need on such a cluster. But weights are usually kept in 32 bits, and then DDP sends 32-bit gradients. That leaves little room, because DDP's messages of 25 MiB travel more slowly than the 16 GB ones that Azure timed.
 
-These are tokens per backward pass, not per optimizer step. If a GPU [accumulates gradients](/ml/training-systems/distributed/memory-of-a-training-step) over four small batches, called microbatches, and sends the sum at the end, only the last backward pass has traffic to hide. So $T$ is the size of one microbatch, and the threshold stays.
-
-What accumulation does lower is the price of missing it. With half the tokens needed, waiting takes 40% of a step with one microbatch, and 14% with four.<Side>DDP sends after every backward pass unless the first three run inside `no_sync()`.</Side>
-
-Recomputing activations instead of storing them does move the threshold: the backward pass becomes half again as long, and a third fewer tokens are enough.
+The tokens are counted per backward pass, not per optimizer step. A GPU can [accumulate gradients](/ml/training-systems/distributed/memory-of-a-training-step) over several small batches, called microbatches, and send only their sum. Then only the last backward pass has traffic to hide, so $T$ is the size of one microbatch and the threshold stays.<Side>DDP sends after every backward pass unless all but the last run inside `no_sync()`.</Side>
 
 ## When a bigger batch stops helping
 
 Even with a perfect network, every added GPU makes the batch larger, and training gets faster only if a larger batch needs fewer steps. Up to some size it does: twice the batch, about half the steps. Beyond this critical batch size, extra examples mostly repeat what the others already say.
 
-How large that is depends on what you ask. [Zhang et al.](https://arxiv.org/abs/2410.21676) asked where training needs 20% more steps than perfect scaling would, and found 1.3 million tokens for a model of 1.2 billion parameters. [Merrill et al.](https://arxiv.org/abs/2505.23971) asked for the largest batch that doesn't worsen the loss, in models of 1 and 7 billion parameters. Early in training it was close to zero, and it levelled off around 16.8 million tokens.
+The estimates differ with the question. [Zhang et al.](https://arxiv.org/abs/2410.21676) asked where training needs 20% more steps than perfect scaling would, and found 1.3 million tokens for a model of 1.2 billion parameters. [Merrill et al.](https://arxiv.org/abs/2505.23971) asked for the largest batch that doesn't worsen the loss, in models of 1 and 7 billion. It started close to zero and levelled off around 16.8 million tokens later in training.
 
-At 2,700 tokens per GPU, the first allows about 480 GPUs and the second 6,200. More GPUs than that would each have to take fewer tokens, and wait for the network again. They are better used to [divide the model](/ml/training-systems/distributed/composing-parallelism), which is also the only way on once a copy no longer fits on one GPU.
+At 2,700 tokens per GPU, that is about 480 GPUs or 6,200. If more GPUs shared the same batch, each would hold too few tokens and wait for the network again. Extra GPUs are better used to [divide the model](/ml/training-systems/distributed/composing-parallelism), which is also the only way on once a copy no longer fits on one GPU.
 
 <details>
 <summary>Messages as PyTorch builds them</summary>
@@ -202,10 +189,19 @@ With Gloo, PowerSGD's hook hung as soon as the model had two messages, so all ru
 
 **The sums.** [`mini_ddp_check.py`](data-parallelism/mini_ddp_check.py) runs the printed listing on four processes under PyTorch 2.16 and compares it with one process that holds the whole batch. It uses a two-layer network in 64-bit arithmetic. With equal shares the updates differ by 2 parts in 10<sup>15</sup>. The thousand steps used Adam, 32-bit weights and the uneven shares. [`equivalence.py`](data-parallelism/equivalence.py) does the same with DDP itself and a small language model, and gave the 23%. Results: [`results-mini.json`](data-parallelism/results-mini.json).
 
-**The messages.** The model has 12 blocks of two matrices, 25.5 million parameters in 76 tensors and 97 MiB of 32-bit gradients. Four processes on a virtual machine with four 2.1 GHz Xeon cores trained it on 128 tokens each, with PyTorch 2.15 and Gloo, in December 2026. Other jobs were running. Each setting ran 12 steps in each of three launches, in shuffled order. The table gives means of the three medians. For the last column the medians ran from 287 to 305 ms with one message, 267 to 306 with five, 253 to 287 with 13 and 289 to 325 with 26. Whole steps took 363 to 396 ms, with ranges that overlap, so these runs don't say which way of cutting trains fastest. A recorded wait includes copying the sums back into the gradients, which took 20 ms for the single message. The 26th message holds two tensors of 2 KiB, which the figure joins to the last matrix. Scripts: [`bucket_timing.py`](data-parallelism/bucket_timing.py), [`allreduce_sweep.py`](data-parallelism/allreduce_sweep.py), [`summarize.py`](data-parallelism/summarize.py).
+**The messages.** The model has 12 blocks of two matrices, 25.5 million parameters in 76 tensors and 97 MiB of 32-bit gradients. Four processes on a virtual machine with four 2.1 GHz Xeon cores trained it on 128 tokens each, with PyTorch 2.15 and Gloo, in December 2026. Other jobs were running. Each setting ran 12 steps in each of three launches, in shuffled order. Means of the three medians, in milliseconds:
+
+| Messages | Wait in the figure | Wait recorded | Backward pass and wait |
+| --- | --- | --- | --- |
+| 1, at the end | 101 | 144 | 293 |
+| 5, PyTorch's | 17 | 64 | 282 |
+| 13, of 5 to 8 MiB | 5 | 39 | 270 |
+| 26, about one per matrix | 5 | 70 | 301 |
+
+In the last column the medians ran from 287 to 305 ms with one message, 267 to 306 with five, 253 to 287 with 13 and 289 to 325 with 26. Whole steps took 363 to 396 ms, with ranges that overlap, so these runs don't say which way of cutting trains fastest. A recorded wait includes copying the sums back into the gradients, which took 20 ms for the single message. The 26th message holds two tensors of 2 KiB, which the figure joins to the last matrix. Scripts: [`bucket_timing.py`](data-parallelism/bucket_timing.py), [`allreduce_sweep.py`](data-parallelism/allreduce_sweep.py), [`summarize.py`](data-parallelism/summarize.py).
 
 **The figure** takes the times at which gradients became ready in one recorded step that sent nothing until the end, with small tensors joined to their matrices ([`message_units.py`](data-parallelism/message_units.py)). The delay of 0.84 ms and the speed of 1.01 GB/s are fitted to AllReduces timed by themselves. Messages go one at a time. Other token counts stretch the recorded backward pass in proportion.
 
-**The thresholds** are computed by [`tokens_to_hide.py`](data-parallelism/tokens_to_hide.py). They leave out the fixed delays, the wait for the last message, and that short messages travel more slowly, all of which raise the number. They also leave out attention's own arithmetic, which lowers it. The $u$ of 0.55 is an assumption. The 40% and 14% take a forward pass to be half as long as a backward pass.
+**The thresholds** are computed by [`tokens_to_hide.py`](data-parallelism/tokens_to_hide.py). They leave out the fixed delays, the wait for the last message, and that short messages travel more slowly, all of which raise the number. They also leave out attention's own arithmetic, which lowers it. The $u$ of 0.55 is an assumption.
 
 </details>

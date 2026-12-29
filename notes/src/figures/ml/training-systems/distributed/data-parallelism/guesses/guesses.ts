@@ -51,9 +51,9 @@ export const guesses = (e: Errors): Guess[] => [
     why: "All four GPUs drop the same units, so the batch contains each mask four times. Put the GPU's number into the seed, and the masks are as independent as on one GPU, though not the same ones.",
   },
   {
-    change: "Four microbatches on each GPU, one after another, and one message at the end",
+    change: "Each GPU runs four small batches in turn, and sends only their sum",
     same: true,
     verdict: "The same,",
-    why: `if every loss is divided by the token count of the whole batch. If each microbatch is averaged over its own tokens instead, unequal ones give a wrong update: off by ${Math.round(e.microbatches_each_averaged * 100)}% with microbatches of 10, 20, 30 and the rest.`,
+    why: `if every loss is divided by the token count of the whole batch. If each one is averaged over its own tokens instead, small batches of unequal size give a wrong update, here off by ${Math.round(e.microbatches_each_averaged * 100)}%.`,
   },
 ];
