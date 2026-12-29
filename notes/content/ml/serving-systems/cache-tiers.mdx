@@ -1,0 +1,137 @@
+---
+title: Load it or compute it again
+category: Machine Learning Systems
+tags:
+  - kv-cache
+  - caching
+  - llm-inference
+  - device-io
+date: 2026-12-29
+authors:
+  - elimelt
+status: draft
+description: Keys and values that no longer fit on the GPU can wait in host memory, on an SSD or across a network. When fetching them beats computing them again, tested with published measurements and runs on a small model.
+sources:
+  - title: "Prefill-as-a-Service (2026), Table 3"
+    url: https://arxiv.org/abs/2604.15039
+    type: paper
+  - title: "Kanichai, De Matteis and Trivedi (2026), Building py-kvcache: A Performance Characterization of External KV Caching for vLLM with NVMe SSDs"
+    url: https://arxiv.org/abs/2609.11744
+    type: paper
+  - title: "Jin et al. (2024), Compute Or Load KV Cache? Why Not Both?"
+    url: https://arxiv.org/abs/2410.03065
+    type: paper
+  - title: "Irawan et al. (2026), Gandalf: Flash Shall Not Die!"
+    url: https://arxiv.org/abs/2610.30791
+    type: paper
+  - title: "vLLM blog, Inside vLLM's New KV Offloading Connector"
+    url: https://vllm.ai/blog/2026-01-08-kv-offloading-connector
+    type: article
+  - title: Mooncake v0.3.10, vLLM with Mooncake Transfer Engine Benchmark
+    url: https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md
+    type: docs
+---
+
+Eight H200 GPUs reading a 32,000-token prompt for Ring-2.5-1T, a model with a trillion parameters, make its keys and values at [0.3 GB/s](https://arxiv.org/abs/2604.15039). An ordinary SSD could read them back almost twenty times as fast.
+
+One H100 reading a 1,000-token prompt for Llama 3.2 3B finishes so soon that a disk would have to deliver [23 GB/s](https://arxiv.org/abs/2609.11744) to beat it. No SSD does.
+
+A server meets this choice whenever a prompt returns after its K,V were [pushed out of GPU memory](/ml/serving-systems/prefix-caching#what-real-traffic-reuses). They may still be in the host's memory, on an SSD or on another machine. It can fetch them, or run the tokens through the model again.
+
+## A GPU as a source of K,V
+
+Both ways end with the same bytes in GPU memory, so compare how fast the bytes arrive. A GPU that reads a prompt makes K,V at
+
+$$
+\text{tokens/s} \times \text{bytes of K,V per token,}
+$$
+
+and loading wins when the other place delivers faster than that. Below, every point is a prompt that somebody timed, and the line is the place you load from. Which is the slowest that still beats the GPUs for all four hybrid models?
+
+<TierRuler id="ruler" />
+
+<Try on="ruler" do="net10">A 10 Gb/s network card</Try> is enough. In a hybrid model most attention layers keep a small state, or only the latest tokens, and few keep K,V for the whole prompt. Each token leaves few bytes behind, while most of the work of computing it remains.
+
+The other models make K,V faster than that card at nearly every length, and MiniMax-M2.5 at 32K tokens outruns even <Try on="ruler" do="ssd4">an SSD</Try>. <Try on="ruler" do="ssd5">A faster SSD</Try> loses only to the small model with the short prompt. <Try on="ruler" do="host5">Host memory</Try> always wins.
+
+You might expect the length of a prompt not to matter, since twice the tokens are twice the bytes to load and twice the work to compute. Yet most rows bend. A request has fixed costs, which a short prompt spreads over few tokens. In a long one, every token attends to all the tokens before it, and the GPUs get through fewer per second.<Side>The first row was measured differently: it is the speed a tier needs to break even, with the fixed costs of loading counted against it. The GPU's own rate is lower. Ring's row only falls. A state of fixed size weighs most in a short prompt, which would explain it, but the paper doesn't say whether it counted that state.</Side>
+
+The line has to be the speed that one server gets. An SSD shared by four servers gives each a quarter.
+
+## Testing 12.6
+
+[[ml/serving-systems/memory-management#eviction-recompute-or-offload|Memory management]] estimates that an A100 can load K,V for Llama-3-8B from host memory 12.6 times as fast as it can compute them. With $P$ parameters and $b$ bytes of K,V per token, that number is
+
+$$
+\text{link speed} \div \Big( \frac{\text{FLOP/s}}{2P} \times b \Big),
+$$
+
+the link against the GPU's rate, both at their peak. Neither reaches its peak. Which one falls further short?
+
+| | At peak | Measured |
+| --- | --- | --- |
+| Host memory to GPU, PCIe 4 | 32 GB/s | [24 to 26](https://arxiv.org/abs/2609.11744) |
+| Host memory to GPU, PCIe 5 | 64 GB/s | [54 to 56](https://arxiv.org/abs/2609.11744) |
+| One H100 making K,V for Llama 3.2 3B, 80,000 tokens | 18 GB/s | [below 3.5](https://arxiv.org/abs/2609.11744) |
+| One CPU core making K,V for a small model here, 256 tokens | 28 MB/s | 20 MB/s |
+| The same, 4,096 tokens | 28 MB/s | 12 MB/s |
+
+The links lose a fifth and the H100 at least four fifths. For that GPU and model, peak speeds say that loading is 3.6 times as fast, and the measured ones say more than 15. So 12.6 is probably too low for a long prompt, though this doesn't measure an A100.
+
+For a short prompt the error can go the other way, because loading has fixed costs too: finding the blocks, setting space aside, starting the copy. Subtract those from the time the H100 needs for 1,000 tokens, and 5 ms are left to move 115 MB. That is where the 23 GB/s come from. With Llama-3.1-8B on an H100, vLLM's developers [measured](https://vllm.ai/blog/2026-01-08-kv-offloading-connector) a first token 2 to 22 times sooner from host memory, depending on the length of the prompt.
+
+## Why small pieces are slow
+
+Every copy has a fixed cost as well. Until version 0.12, vLLM kept each layer's K and V apart, so a 16-token block of Llama-3.1-8B lay in 64 pieces of 32 KiB. Now all its layers lie together in one piece of 2 MiB. Computing the block costs the same as before, but the code that copies blocks to and from host memory became [about ten times as fast](https://vllm.ai/blog/2026-01-08-kv-offloading-connector).
+
+The disk of the machine this was written on shows the same effect:
+
+<PieceSize />
+
+One read takes about 50 µs before any data flows, and then the data comes at 2.5 GB/s. A 32 KiB piece needs only 13 µs of that second part, so the disk mostly waits. The 64 pieces take 4 ms one after another, where one piece of 2 MiB takes 0.8.
+
+Asking for 16 pieces at once hides much of that waiting, but not all of it.
+
+## Both at once
+
+Say a prompt's K,V take 4.1 seconds to compute, and loading them from a slow store would take just as long. How long does it take a server that does both?
+
+It depends on where each one starts. Computing has to begin at the front, because a token needs the K,V of every token before it. Loading can go in any order. So [let it start at the end](https://arxiv.org/abs/2410.03065) and stop where the two meet:
+
+<TierRace id="race" />
+
+The rates add. Loading at a rate $r$ times that of computing leaves $1/(1+r)$ of the time that computing takes alone, and these five runs came within 7% of that. Even a store at <Try on="race" do="0.25">a quarter of the speed</Try>, too slow to be worth using alone, takes almost a second off.
+
+Computing also gets the cheap end. The last pieces take the longest to compute, since they attend to the most tokens, and those are the ones that get loaded.
+
+## What is worth writing
+
+An SSD has plenty of room, but writing wears it out. Samsung rates its PM9A3 for [one full write a day for five years](https://download.semiconductor.samsung.com/resources/white-paper/PM9A3_SSD_Whitepaper_230327_2.pdf). Replay the [chat trace](/ml/serving-systems/prefix-caching#what-real-traffic-reuses) through one server with 64 GiB of memory for K,V, and write every block that this memory drops to an SSD: 66 TB a day. A 7.68 TB drive would be worn out in seven months.<Side>[Gandalf](https://arxiv.org/abs/2610.30791) projects two to five months for coding agents.</Side>
+
+The obvious saving is to write only blocks that at least two prompts have used. Guess what that costs, for chat and for API calls.
+
+| | Written per day | Prompt tokens served from the SSD |
+| --- | --- | --- |
+| Chat, every block | 66 TB | 38% |
+| Chat, blocks used twice | 30 TB | 22% |
+| API calls, every block | 112 TB | 8.4% |
+| API calls, blocks used twice | 3.2 TB | 7.6% |
+
+For API calls the rule is nearly free. What returns there is mostly templates, and by the time a template is dropped, many prompts have used it.
+
+In chat it throws away almost half of the benefit. The next message needs the whole conversation so far, and the latest part of that has been used exactly once.
+
+Which rule you get depends on the software. SGLang [can write](https://github.com/sgl-project/sglang/blob/v0.5.11/docs/advanced_features/hicache_design.md) everything, only what is used often, or only what is dropped. When vLLM v0.35.0 has an SSD behind host memory, it [accepts no such filter](https://docs.vllm.ai/en/v0.35.0/features/kv_offloading_usage/), and every block goes to every tier.
+
+<details>
+<summary>How this was measured</summary>
+
+**Points on the ruler.** The hybrid models, MiniMax-M2.5 and Qwen3-235B are [PrfaaS](https://arxiv.org/abs/2604.15039), Table 3 (eight H200, SGLang 0.5.9), converted from Gb/s. Qwen3-8B is [Mooncake's benchmark](https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md) (eight H800, vLLM): the K,V divided by the time to the first token less the transfer inside it, so it includes some overhead. Llama 3.2 3B is Figure 7 of the [py-kvcache paper](https://arxiv.org/abs/2609.11744), which also measured the SSDs and host memory. Network cards are drawn at their line rate. An eight-GPU server has a host memory link for each GPU, and the line shows only one.
+
+**Runs here.** A Llama-shaped model with 75 million random weights, on one core of a cloud machine with nothing else running, 29 December 2026. No GPU was used. Medians of five runs, or of three for loading and computing together. The loader read real stored K,V and was slowed to the speed shown; a test checks that the joined K,V give the same next output as computing everything. The disk is the machine's virtual one, read at random places past the operating system's cache.
+
+**SSD writes** are counts from a replay of the [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon) traces at 128 KiB of K,V per token, with an SSD that never fills. The traces are a sample of a cluster's traffic sent through one server, so compare the rows, and don't size a drive from them.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/cache-tiers-experiments)
+
+</details>
