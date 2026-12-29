@@ -11,6 +11,7 @@ export function linesHtml(s: Session): string {
           ? `<span class="dl-rec"><b>${r.op}</b> ${esc(r.what)}</span>`
           : `<span class="dl-rec dl-gone"><s><b>${r.op}</b> ${esc(r.what)}</s> <span class="dl-by">cancelled by ${r.goneAt + 1}</span></span>`,
       );
+      if (l.unlogged) recs.unshift(`<span class="dl-rec dl-gone"><s><b>${l.unlogged.op}</b> ${esc(l.unlogged.what)}</s> <span class="dl-by">not logged: made here</span></span>`);
       if (l.error) recs.push(`<span class="dl-err">${esc(l.error)}</span>`);
       else if (!recs.length) recs.push(`<span class="dl-note">${l.note ?? ""}</span>`);
       return `<li><span class="dl-n">${i + 1}</span><code class="dl-cmd">${esc(l.text)}</code><span class="dl-recs">${recs.join("")}</span><button type="button" class="dl-x" data-line="${i}" aria-label="Take out command ${i + 1}, ${esc(l.text)}" disabled>×</button></li>`;

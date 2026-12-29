@@ -11,7 +11,7 @@ def save(log, file):
 
 
 def rm(log, folder, name, file):
-    # for a file's last name; others are only logged
+    # for a file that has no other name
     about = [r for r in log if r[1] == file]
     if about and about[0][0] == "create":
         log[:] = [r for r in log if r[1] != file]

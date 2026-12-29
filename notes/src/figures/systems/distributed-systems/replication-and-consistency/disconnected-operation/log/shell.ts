@@ -36,6 +36,8 @@ export interface Rec {
 export interface Line {
   text: string;
   recs: Rec[];
+  /** A deletion of something made on this trip, which is never written down. */
+  unlogged?: { op: "remove" | "rmdir"; what: string };
   /** Why the shell refused the command. */
   error?: string;
   /** What to say of a command that logs nothing. */
@@ -193,7 +195,7 @@ export function play(texts: string[]): Session {
         line.recs.push(rec);
       }
       for (const c of r.cancelled) all.get(c.seq)!.goneAt = i;
-      if (r.absorbed && !r.appended.length) line.note = "made here, so nothing to send";
+      if (r.absorbed) line.unlogged = { op: op.op === "rmdir" ? "rmdir" : "remove", what: what.split(" → ").at(-1)! };
     }
     return line;
   });

@@ -5,11 +5,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { appendOp, emptyCml, type Op } from "./log/cml.ts";
+import { linesHtml } from "./log/render.ts";
 import { left, play, TRIP } from "./log/shell.ts";
 import { CHANGES, coda, git } from "./other/model.ts";
 import { rows, WAITS } from "./wait/model.ts";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../../../content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments");
+const recorded = JSON.parse(readFileSync(path.join(dir, "git-session.json"), "utf8")) as typeof import("../../../../../../content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments/git-session.json");
 const lines = (f: string) => gunzipSync(readFileSync(path.join(dir, f))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
 
 test("the log agrees with cml.py on 150 random sessions", () => {
@@ -64,6 +66,22 @@ test("the trip, and what the text says about it", () => {
   assert.match(play(["cat budget.txt"]).lines[0].error!, /not cached/);
   assert.deepEqual(kept(["write a", "ln a b", "rm a"]), ["create a", "store a", "link b", "remove a"]);
   assert.deepEqual(kept(["write a", "ln a b", "rm a", "rm b"]), []);
+});
+
+test("the figure shows every record it counts", () => {
+  const shown = (s: ReturnType<typeof play>) => (linesHtml(s).match(/class="dl-rec[ "]/g) ?? []).length;
+  const more = [["write a", "write b", "mv a b"], ["write a", "mv a notes.txt"], ["mkdir d", "write d/a", "mv d/a k", "rmdir d"], ["write a", "ln a b", "rm a", "rm b"]];
+  for (const cmds of [TRIP, [...TRIP, "rm plan.txt"], ...more]) assert.equal(shown(play(cmds)), play(cmds).full, cmds.join("; "));
+});
+
+test("what a plain push checks, as recorded", () => {
+  const pushes = Object.entries(recorded.pushes);
+  assert.equal(pushes.length, 3);
+  for (const [name, p] of pushes) assert.equal(p.accepted, name.endsWith("lease") ? p.server_where_last_seen : p.server_tip_is_ancestor, name);
+  for (const c of Object.values(recorded.cases)) {
+    assert.match(c.push, /\[rejected\]/);
+    for (const how of [c.merge, c.rebase, c.squashed]) assert.equal("second_push" in how, how.clean);
+  }
 });
 
 test("odd input is refused, never thrown", () => {

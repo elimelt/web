@@ -6,7 +6,8 @@ Usage: python3 git_session.py SCRATCHDIR      writes git-session.json
 The laptop commits after every command. Each case is a new pair of clones of
 one bare repository: the other clone commits its change and pushes, then the
 laptop pushes, and reconciles with `git merge`, with `git rebase`, and with
-`git rebase` when the whole trip is one commit ("squashed").
+`git rebase` when the whole trip is one commit ("squashed"). Where that is
+clean, the laptop pushes again. `pushes` then shows what a push checks.
 """
 import json
 import os
@@ -123,6 +124,36 @@ def tree(repo):
     return {n: open(f"{repo}/{n}").read() for n in names}
 
 
+def pushes(root):
+    """A plain push asks if the server's tip is an ancestor of what is pushed,
+    not if the server still is where origin/main says it was last seen."""
+    out = {}
+
+    def push(repo, *args):
+        seen, mine = (git(repo, "rev-parse", r)[1].strip() for r in ("origin/main", "main"))
+        server = git(f"{os.path.dirname(repo)}/server.git", "rev-parse", "main")[1].strip()
+        ancestor = git(repo, "merge-base", "--is-ancestor", server, "main", ok=False)[0] == 0
+        code, text = git(repo, "push", *args, "origin", "main", ok=False)
+        return {"server_where_last_seen": server == seen, "server_tip_is_ancestor": ancestor,
+                "accepted": code == 0, "says": text.replace(root, "").splitlines()}
+
+    laptop, _ = pair(f"{root}/push-squashed-late")
+    work(laptop)
+    git(laptop, "push", "-q", "origin", "main")
+    git(laptop, "reset", "-q", "--soft", "HEAD~7")
+    commit(laptop, "the whole trip")
+    out["squashed after pushing, nobody else pushed"] = push(laptop)
+    for name, args in (("plain", ()), ("lease", ("--force-with-lease",))):
+        laptop, other = pair(f"{root}/push-moved-{name}")
+        put(other, OTHER["todo"])
+        commit(other, "the other laptop")
+        git(other, "push", "-q", "origin", "main")
+        git(laptop, "pull", "-q", other, "main")    # not through the server
+        work(laptop)
+        out[f"server moved, its tip pulled from the other laptop, {name}"] = push(laptop, *args)
+    return out
+
+
 def main(root):
     out = {"git": git("/", "--version")[1].strip(), "send": {}, "cases": {}}
     for name, each in (("each", True), ("once", False)):
@@ -146,16 +177,24 @@ def main(root):
             r = case[how] = {"clean": code == 0, "says": [t for t in text.replace("\r", "\n").replace("\x1b[K", "").splitlines() if t.strip()]}
             if code == 0:
                 r["tree"] = tree(laptop)
+                git(laptop, "push", "-q", "origin", "main")     # fails loudly if refused
+                r["second_push"] = True
             else:
                 r["unmerged"] = sorted({x.split("\t")[1] for x in git(laptop, "ls-files", "-u")[1].splitlines()})
                 if how != "merge":
                     r["stopped_at"] = git(laptop, "log", "-1", "--format=%s", "REBASE_HEAD")[1].strip()
+    out["pushes"] = pushes(root)
+    plain = [p for k, p in out["pushes"].items() if not k.endswith("lease")]
+    assert all(p["accepted"] == p["server_tip_is_ancestor"] for p in plain)
+    assert all(p["accepted"] != p["server_where_last_seen"] for p in plain)
     with open(f"{HERE}/git-session.json", "w") as f:
         json.dump(out, f, indent=1)
     print(out["git"], out["send"])
     for name, c in out["cases"].items():
         print(name, "merge", c["merge"]["clean"], "rebase", c["rebase"]["clean"], c["rebase"].get("stopped_at"),
               "squashed", c["squashed"]["clean"])
+    for name, p in out["pushes"].items():
+        print(name, "->", "accepted" if p["accepted"] else "refused")
 
 
 if __name__ == "__main__":
