@@ -60,13 +60,12 @@ const tally = (counts: number[]): Tally => ({
   bounds: counts.length >= ENOUGH ? bounds(histogram(counts)) : null,
 });
 
-/** The reader and the program, over the letters that the reader found by guessing. */
+/** The reader over the letters found by guessing, and the program over every hidden letter now on show. */
 export function score(g: Game, all: Sentence[]): { you: Tally; program: Tally; yours: number[] } {
   const you: number[] = [], program: number[] = [];
   g.counts.forEach((c, s) =>
     c.forEach((n, i) => {
-      if (n === null) return;
-      you.push(n);
+      if (n !== null) you.push(n);
       program.push(all[s].program[all[s].given.length + i]);
     }),
   );

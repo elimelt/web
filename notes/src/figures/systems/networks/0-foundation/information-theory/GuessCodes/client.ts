@@ -25,8 +25,8 @@ define("guess-codes", (root) => {
   document.addEventListener("guess-counts", (event) => {
     yours = (event as CustomEvent<number[]>).detail;
     const enough = yours.length >= ENOUGH;
-    own.hidden = !enough;
     own.querySelector("input")!.disabled = !enough;
+    own.querySelector("small")!.hidden = enough;
     if (mode !== "you") return;
     if (!enough) mode = "letters";
     draw();

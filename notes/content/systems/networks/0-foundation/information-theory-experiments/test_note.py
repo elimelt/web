@@ -54,6 +54,10 @@ def test_the_notes_totals():
     assert sum(g == 1 for g in guesses) == 197
     surprise = sum(sum(s["bits"]) for s in record["sentences"])
     assert round(surprise) == 523
+    assert sum(s["sent_bits"] for s in record["sentences"]) == 528
+    entropy = lambda m: sum(-math.log2(m.count(x) / len(m)) for x in m) / len(m)
+    assert (round(entropy(letters), 1), round(entropy(guesses), 1)) == (3.9, 2.1)
+    assert record["held_out"]["player_without_same_author"] == 2.027
 
 
 def test_predictions_are_probabilities():
@@ -76,7 +80,7 @@ def test_channel():
     assert round(c(3000, 2000), -2) == 32900
     assert round(c(6000, 500), -2) == 53800
     assert round(3e6 * math.log2(math.e), -5) == 4300000
-    assert round(c(3429, 1000), -2) == 34200
+    assert round(10 * math.log10(2 ** (33600 / 3429) - 1), 1) == 29.5
     assert round(c(3000, 1000) / 1.3, -3) == 23000
 
 

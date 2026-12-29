@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bounds, falling, guess, histogram, next, over, reveal, score, start } from "./model.ts";
-import { SENTENCES, lineHtml } from "./render.ts";
+import { SENTENCES, lineHtml, scoreHtml } from "./render.ts";
 
 const record = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/0-foundation/information-theory-experiments/guessing.json", import.meta.url), "utf8"));
 
@@ -17,6 +17,10 @@ test("Shannon's own numbers: his column for two letters gives his bounds, 2.50 a
   const column = [29.2, 14.8, 10, 8.6, 7.1, 5.5, 4.5, 3.6, 3, 2.6, 2.2, 1.9, 1.5, 1.2, 1, 0.9, 0.7, 0.5, 0.4, 0.3, 0.2, 0.1, 0.1, 0, 0, 0, 0];
   const [low, high] = bounds(column);
   assert.ok(Math.abs(low - 2.5) < 0.02 && Math.abs(high - 3.42) < 0.02, `${low} ${high}`);
+});
+
+test("the text's bounds for the program over the four sentences, 1.2 and 2.1", () => {
+  assert.deepEqual(bounds(histogram(SENTENCES.flatMap((s) => s.program))).map((x) => x.toFixed(1)), ["1.2", "2.1"]);
 });
 
 test("a source of known entropy lies between the bounds its ideal player gets", () => {
@@ -76,6 +80,11 @@ test("playing: wrong letters cost a guess, repeats and other keys don't", () => 
 test("a shown sentence isn't scored, and the page never prints what is still hidden", () => {
   let g = reveal(start(), SENTENCES);
   assert.equal(score(g, SENTENCES).you.letters, 0);
+  // The program's numbers are there all the same, for a reader who doesn't play.
+  const { program } = score(g, SENTENCES);
+  assert.equal(program.letters, SENTENCES[0].hidden.length);
+  assert.deepEqual(program.bounds!.map((x) => x.toFixed(1)), ["1.0", "1.8"]);
+  assert.match(scoreHtml(g), /1\.0 to 1\.8/);
   for (let i = 1; i < SENTENCES.length; i++) g = next(g, SENTENCES);
   assert.equal(g.sentence, 3);
   assert.deepEqual(next(g, SENTENCES), start());

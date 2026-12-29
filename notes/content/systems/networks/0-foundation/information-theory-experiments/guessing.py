@@ -73,6 +73,13 @@ def order0(text):
     return sum(c / n * math.log2(n / c) for c in Counter(text).values())
 
 
+def strangers(read, held):
+    """Bits a letter on the held-out book for a player that read no other book by its author."""
+    others = " ".join(read(n) for n in READ if not n.startswith(HELD_OUT.split("-")[0]))
+    after = P.count(others, P.runs(held))
+    return sum(-math.log2(p) for _, p in P.play(held, after)) / len(held)
+
+
 def main(books):
     read = lambda n: P.plain((books / f"{n}.txt").read_text(encoding="latin-1"))
     book, held = " ".join(map(read, READ)), read(HELD_OUT)
@@ -103,6 +110,7 @@ def main(books):
         "bzip2": size(bz2.compress(raw, 9)),
         "xz": size(lzma.compress(raw, preset=9)),
         "player": round(sum(-math.log2(p) for _, p in plays) / len(held), 3),
+        "player_without_same_author": round(strangers(read, held), 3),
         "first_guess_right": round(sum(g == 1 for g, _ in plays) / len(held), 3),
         "guess_counts": [Counter(g for g, _ in plays)[i] for i in range(1, 28)],
     }

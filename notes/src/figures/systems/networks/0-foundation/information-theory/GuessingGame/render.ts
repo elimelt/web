@@ -30,11 +30,11 @@ const bits = (t: Tally) => (t.bounds ? `${t.bounds[0].toFixed(1)} to ${t.bounds[
 export function scoreHtml(g: Game, all = SENTENCES): string {
   const { you, program } = score(g, all);
   const row = (name: string, where: string, t: Tally) =>
-    `<tr><th scope="row">${name} <small>${where}</small></th><td>${t.guesses}</td><td>${bits(t) || "–"}</td></tr>`;
-  const n = you.letters;
-  return `<table><thead><tr><th scope="col">${n} letter${n === 1 ? "" : "s"} guessed</th><th scope="col">guesses</th><th scope="col">bits a letter</th></tr></thead>
-<tbody>${row("the program", "first row", program)}${row("you", "second row", you)}</tbody></table>
-<p class="ig-wait">${n < ENOUGH ? `Bits appear after ${ENOUGH} letters.` : ""}</p>`;
+    `<tr><th scope="row">${name} <small>${where}</small></th><td>${t.letters}</td><td>${t.guesses}</td><td>${bits(t) || "–"}</td></tr>`;
+  const wait = program.letters < ENOUGH ? ` They appear after ${ENOUGH} letters.` : "";
+  return `<table><thead><tr><td></td><th scope="col">letters</th><th scope="col">guesses</th><th scope="col">bits a letter</th></tr></thead>
+<tbody>${row("the program", "upper counts", program)}${row("you", "lower counts", you)}</tbody></table>
+<p class="ig-wait">What the text still holds for each player lies between the two numbers.${wait}</p>`;
 }
 
 const KEYS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
