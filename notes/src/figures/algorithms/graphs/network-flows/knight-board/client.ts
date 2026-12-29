@@ -1,4 +1,4 @@
-// Browser side: a click places a knight on a free cell or takes one away.
+// Browser side: a click places a knight on a safe cell or takes one away.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { BEST, attackers } from "./model.ts";

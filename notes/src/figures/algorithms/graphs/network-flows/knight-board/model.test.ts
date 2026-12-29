@@ -40,7 +40,7 @@ test("the pairs attack, share no cell, and leave four alone", () => {
   for (const c of ALONE) assert.ok(BEST.includes(c));
 });
 
-test("ten on either colour leave no free cell", () => {
+test("ten on either colour leave every empty cell attacked", () => {
   for (const side of [true, false]) {
     const ten = CELLS.filter((c) => dark(c) === side);
     assert.equal(ten.length, 10);
