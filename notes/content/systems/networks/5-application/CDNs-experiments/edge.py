@@ -26,9 +26,9 @@ class Edge:
         self.copies = {}
 
     def get(self, request):
-        name = (request.host, request.path)
-        if name in self.copies:
-            reply, came = self.copies[name]
+        key = (request.host, request.path)
+        if key in self.copies:
+            reply, came = self.copies[key]
             age = int(self.now() - came)
             if age < lifetime(reply):
                 headers = {**reply.headers, "age": str(age)}
@@ -36,7 +36,7 @@ class Edge:
         reply = self.ask_origin(request)
         if lifetime(reply) > 0:
             age = int(reply.headers.get("age", 0))
-            self.copies[name] = reply, self.now() - age
+            self.copies[key] = reply, self.now() - age
         return reply
 
     def purge(self, host, path):

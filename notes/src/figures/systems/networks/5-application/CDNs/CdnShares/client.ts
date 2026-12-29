@@ -16,6 +16,7 @@ define("cdn-shares", (root) => {
     slider.value = String(RATES.indexOf(perDay));
     slider.setAttribute("aria-valuetext", `${count(perDay)} times a day`);
     tick.checked = regional;
+    part(root, "region-key").hidden = !regional;
   };
   slider.addEventListener("input", () => {
     perDay = RATES[Number(slider.value)];

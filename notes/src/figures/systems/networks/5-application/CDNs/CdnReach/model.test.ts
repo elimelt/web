@@ -3,7 +3,7 @@ import { test } from "node:test";
 import measured from "../../../../../../../content/systems/networks/5-application/CDNs-experiments/measured.json" with { type: "json" };
 import land from "../../../../../../../content/systems/networks/5-application/CDNs-experiments/land.json" with { type: "json" };
 import { EARTH, HALFWAY, KM_PER_MS, LONGEST, PLACES, inside, kilometres, outline, place, project, rows, rtt, shortest, type Connection } from "./model.ts";
-import { START, mapHtml, render, rowsHtml } from "./render.ts";
+import { START, mapHtml, render, rowsHtml, sum } from "./render.ts";
 
 const total = (viewer: string, origin: string, edge: string, connection: Connection) => rows({ viewer, origin, edge, connection }).map((r) => r.total);
 
@@ -15,6 +15,13 @@ test("the numbers the text quotes", () => {
   assert.deepEqual(total("Sydney", "London", "London", "new"), [813, 813, 813]);
   assert.deepEqual(total("Sydney", "London", "Sydney", "open"), [271, 271, 10]);
   assert.deepEqual(total("Sydney", "Johannesburg", "Singapore", "open").slice(0, 2), [338, 282]);
+});
+
+test("each strip says how its total comes about", () => {
+  const sums = (viewer: string, origin: string, edge: string, connection: Connection) => rows({ viewer, origin, edge, connection }).map((r) => sum(r).replace(/<.?b>/g, ""));
+  assert.deepEqual(sums("Sydney", "London", "Singapore", "new"), ["3 × 271 = 813 ms", "3 × 105 + 167 = 482 ms", "3 × 105 = 315 ms"]);
+  assert.deepEqual(sums("Sydney", "London", "London", "new"), ["3 × 271 = 813 ms", "3 × 271 + 0 = 813 ms", "3 × 271 = 813 ms"]);
+  assert.deepEqual(sums("Sydney", "Johannesburg", "Singapore", "open"), ["338 ms", "105 + 177 = 282 ms", "105 ms"]);
 });
 
 test("strips agree with real TCP and TLS within 11 ms", () => {

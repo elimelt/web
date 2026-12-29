@@ -53,7 +53,15 @@ test("the numbers the text quotes", () => {
   assert.equal(p(shares(100, 300, false).edge), 25);
   assert.equal(p(shares(100, 300, false).origin), 75);
   assert.equal(p(shares(10000, 300, false).edge), 97);
-  assert.equal(p(shares(100, 300, true).origin), 9);
+  // From ten edges up the origin's share stays the same, and the edges answer less than without the second row.
+  for (const n of PLACES.filter((n) => n >= REGIONS)) assert.equal(p(shares(100, n, true).origin), 9);
+  assert.deepEqual([p(shares(100, 1, true).origin), p(shares(100, 3, true).origin)], [1, 3]);
+  assert.equal(p(shares(100, 300, true).edge), 16);
+});
+
+test("the regional key shows only when there is something green", () => {
+  assert.match(render({ perDay: 100, regional: false }), /data-part="region-key" hidden/);
+  assert.doesNotMatch(render({ perDay: 100, regional: true }), /region-key" hidden/);
 });
 
 test("every state draws", () => {

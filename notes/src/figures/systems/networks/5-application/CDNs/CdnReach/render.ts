@@ -117,6 +117,18 @@ function cities(choice: Choice, xy: (p: { lat: number; lon: number }) => XY): st
   return drawn.reverse().join("");
 }
 
+/** How the total comes about: "3 × 105 + 167 = 482 ms". */
+export function sum(row: Row): string {
+  const parts: { to: string; ms: number; n: number }[] = [];
+  for (const t of row.trips) {
+    const last = parts.at(-1);
+    if (last && last.to === t.to) last.n++;
+    else parts.push({ to: t.to, ms: t.ms, n: 1 });
+  }
+  const words = parts.map((p) => (p.n > 1 ? `${p.n} × ${p.ms}` : `${p.ms}`)).join(" + ");
+  return row.trips.length > 1 ? `${words} = <b>${row.total} ms</b>` : `<b>${row.total} ms</b>`;
+}
+
 const NAMES: Record<Row["key"], string> = { direct: "No edge", miss: "Edge without a copy", hit: "Edge with a copy" };
 
 export function rowsHtml(choice: Choice): string {
@@ -126,11 +138,11 @@ export function rowsHtml(choice: Choice): string {
       const width = (100 * t.ms) / LONGEST;
       const start = left;
       left += width;
-      const label = width > 9 ? `<span>${t.step} ${width > 17.5 ? `<b>${t.ms}</b>` : ""}</span>` : "";
+      const label = width > 9 ? `<span>${t.step}</span>` : "";
       return t.ms ? `<i class="cr-trip cr-${t.to}${label ? "" : " cr-short"}" style="left:${start.toFixed(2)}%;width:${width.toFixed(2)}%">${label}</i>` : "";
     }).join("");
     const said = r.trips.filter((t) => t.ms).map((t) => `${t.step} ${t.ms} ms`).join(", ");
-    return `<div class="cr-row"><dt>${NAMES[r.key]}</dt><dd><span class="cr-strip" role="img" aria-label="${said}">${cells}</span><output>${r.total} ms</output></dd></div>`;
+    return `<div class="cr-row"><dt>${NAMES[r.key]}</dt><dd><span class="cr-strip" role="img" aria-label="${said}">${cells}</span><output>${sum(r)}</output></dd></div>`;
   }).join("");
 }
 
@@ -143,7 +155,7 @@ export function render(choice: Choice = START): string {
 <div class="cr-side"><div class="cr-picks">${pick("viewer", "Viewer")}${pick("origin", "Origin")}${pick("edge", "Edge")}</div>
 <fieldset><legend>Connection</legend>${CONNECTIONS.map(([v, t]) => `<label><input type="radio" name="cr-connection" value="${v}"${v === choice.connection ? " checked" : ""} disabled> ${t}</label>`).join("")}</fieldset>
 <dl class="cr-rows" data-part="rows" aria-live="polite">${rowsHtml(choice)}</dl>
-<p class="cr-legend"><span class="cr-k cr-edge">round trip to the edge</span> <span class="cr-k cr-origin">round trip to the origin</span></p></div>
-<p class="cr-note">Rings show how far light in glass gets in a round trip. The strips use real medians between Microsoft’s data centres in these cities, July 2026, plus ${LINE} ms per trip for the viewer’s own line, which is a guess. Tap a city to move the edge.</p>`;
+<p class="cr-legend"><span class="cr-k cr-edge">round trip to the edge</span> <span class="cr-k cr-origin">round trip to the origin</span> <span class="cr-k cr-dots">the way without an edge</span></p></div>
+<p class="cr-note">The map is drawn around the viewer. Rings show how far light in glass gets in a round trip. The strips use medians measured between Microsoft’s data centres in these cities, July 2026, plus an assumed ${LINE} ms per trip for the viewer’s own line. Tap a city to move the edge.</p>`;
 }
 
