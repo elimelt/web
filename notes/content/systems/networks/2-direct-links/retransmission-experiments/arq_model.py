@@ -14,8 +14,7 @@ At each integer time t the model processes, in order: frames arriving at the
 receiver, ACKs arriving at the sender, expired timers, then the choice of what
 to send in slot t. With W = 1 both protocols are stop-and-wait.
 
-This file is the independent reference for the figure's TypeScript model
-(quartz-site/plugins/mdx/src/components/arq-trace/model.ts).
+window_curves.py runs it for the lines in the note's figure.
 """
 
 from __future__ import annotations
