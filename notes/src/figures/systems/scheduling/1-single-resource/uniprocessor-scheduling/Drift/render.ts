@@ -44,7 +44,7 @@ function plot(kind: Kind, title: string, labels: [string, string, string], run: 
 export function render(): string {
   const run = lottery(FIRST);
   return `${plot("share", "Share of the processor so far", ["83%", "75%", "67%"], run)}
-${plot("turns", "Turns ahead of its due, or behind", ["+100", "0", "−100"], run)}
+${plot("turns", "Turns ahead of its share, or behind", ["+100", "0", "−100"], run)}
 <p class="sd-axis"><span>0</span><span>${count(TURNS / 2)}</span><span>${count(TURNS)} turns</span></p>
 <input type="range" name="k" min="${STEP}" max="${TURNS}" step="${STEP}" value="${TURNS}" aria-label="Turns" disabled>
 <div class="sd-foot"><p data-part="read" aria-live="polite">${readHtml(run, TURNS)}</p><button type="button" name="again" disabled>Draw again</button></div>`;
