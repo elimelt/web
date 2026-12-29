@@ -40,6 +40,10 @@ class Shares(unittest.TestCase):
         s = start({"A": 8, **dict.fromkeys("bcdefghi", 1)})
         self.assertEqual("".join(s.run() for _ in range(16)), "AAAAAAAAbcdefghi")
 
+    def test_a_crowd_lets_the_big_task_get_far_ahead(self):
+        s = start({"A": 100, **{i: 1 for i in range(100)}})
+        self.assertEqual([s.run() for _ in range(100)].count("A"), 100)  # 50 were its due
+
     def test_turns_are_due_like_a_sorted_list(self):
         """Independent reference: turn c of a task is due at c / tickets; stride is that list, sorted."""
         t = {"A": 5, "B": 3, "C": 2}
@@ -53,9 +57,9 @@ class Shares(unittest.TestCase):
         for _ in range(30):
             s.run()
         self.assertEqual(s.now, 10)
-        s.join("D", 3, wait=F(1, 3) - s.now)
+        s.join("C", 3, wait=F(1, 3) - s.now)
         ran = "".join(s.run() for _ in range(60))
-        self.assertEqual(len(ran) - len(ran.lstrip("D")), 31)
+        self.assertEqual(len(ran) - len(ran.lstrip("C")), 31)
 
     def test_sleeping_changes_nothing(self):
         s = start({"A": 3, "B": 2, "C": 1})

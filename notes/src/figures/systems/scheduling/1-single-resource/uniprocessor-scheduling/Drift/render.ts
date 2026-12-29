@@ -28,16 +28,16 @@ function band(kind: Kind): string {
 
 export const curvesHtml = (kind: Kind, runs: number[][]): string => runs.map((r, i) => `<path class="sd-lottery${i < runs.length - 1 ? " sd-old" : ""}" d="${curve(kind, r)}"/>`).join("");
 
-export function readHtml(run: number[], k: number): string {
+export function readHtml(run: number[], k: number, stride = false): string {
   const ahead = run[k / STEP];
   const turns = Math.round(Math.abs(ahead));
   const where = turns ? `${turns} turn${turns === 1 ? "" : "s"} ${ahead > 0 ? "ahead" : "behind"}` : "on time to the turn";
-  return `After ${count(k)} turns: <b class="sd-l">lottery</b> ${shareAt(ahead, k).toFixed(1)}%, ${where}. <b class="sd-s">Stride</b> 75.0%, less than a turn off.`;
+  return `After ${count(k)} turns: <b class="sd-l">lottery</b> ${shareAt(ahead, k).toFixed(1)}%, ${where}.${stride ? ' <b class="sd-s">Stride</b> 75.0%, less than a turn off.' : ""}`;
 }
 
 function plot(kind: Kind, title: string, labels: [string, string, string], run: number[]): string {
   return `<p class="sd-title">${title}</p><div class="sd-plot" data-plot>
-<svg viewBox="0 0 ${N} ${HIGH}" preserveAspectRatio="none" aria-hidden="true"><path class="sd-band" d="${band(kind)}"/><g data-part="${kind}">${curvesHtml(kind, [run])}</g><path class="sd-stride" d="M0 ${HIGH / 2}H${N}"/></svg>
+<svg viewBox="0 0 ${N} ${HIGH}" preserveAspectRatio="none" aria-hidden="true"><path class="sd-band" d="${band(kind)}"/><g data-part="${kind}">${curvesHtml(kind, [run])}</g><path class="sd-due" d="M0 ${HIGH / 2}H${N}"/><path class="sd-stride" d="M0 ${HIGH / 2}H${N}"/></svg>
 <i class="sd-at" data-at></i><span style="top:0">${labels[0]}</span><span style="top:50%">${labels[1]}</span><span style="top:100%">${labels[2]}</span></div>`;
 }
 
@@ -45,6 +45,7 @@ export function render(): string {
   const run = lottery(FIRST);
   return `${plot("share", "Share of the processor so far", ["83%", "75%", "67%"], run)}
 ${plot("turns", "Turns ahead of its due, or behind", ["+100", "0", "−100"], run)}
+<p class="sd-axis"><span>0</span><span>${count(TURNS / 2)}</span><span>${count(TURNS)} turns</span></p>
 <input type="range" name="k" min="${STEP}" max="${TURNS}" step="${STEP}" value="${TURNS}" aria-label="Turns" disabled>
 <div class="sd-foot"><p data-part="read" aria-live="polite">${readHtml(run, TURNS)}</p><button type="button" name="again" disabled>Draw again</button></div>`;
 }
