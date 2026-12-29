@@ -40,8 +40,8 @@ export const LINES: Record<Show, Line[]> = {
 };
 
 const AXIS = {
-  sent: { low: -2, high: 4, ticks: [0.01, 1, 100, 10000], tick: (v: number) => (v === 10000 ? "10,000 GB" : count(v)), title: "GB sent by one GPU in a step" },
-  waiting: { low: 0, high: 100, ticks: [0, 25, 50, 75, 100], tick: (v: number) => `${v}%`, title: "Share of the step a GPU waits" },
+  sent: { low: -2, high: 4, ticks: [0.01, 1, 100, 10000], tick: count, title: "GB sent by one GPU in a step" },
+  waiting: { low: 0, high: 100, ticks: [0, 25, 50, 75, 100], tick: (v: number) => `${v}%`, title: "Share of the step spent waiting" },
 };
 
 const X_TICKS = [10, 13, 16, 19];
@@ -58,11 +58,15 @@ export function shown(show: Show, value: number): string {
   return `${value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : count(Math.round(value))} GB`;
 }
 
+/** About the plot's size on a wide screen; it stretches to fit. */
+const W = 600;
+const H = 304;
+
 const path = (show: Show, line: Line): string => {
   const points = [];
   for (let i = 0; i <= 160; i++) {
     const power = LOW + ((HIGH - LOW) * i) / 160;
-    points.push(`${left(power).toFixed(2)} ${top(show, line.at(2 ** power)).toFixed(2)}`);
+    points.push(`${((left(power) / 100) * W).toFixed(1)} ${((top(show, line.at(2 ** power)) / 100) * H).toFixed(1)}`);
   }
   return `M${points.join("L")}`;
 };
@@ -70,15 +74,14 @@ const path = (show: Show, line: Line): string => {
 export function render(show: Show): string {
   const axis = AXIS[show];
   const lines = LINES[show];
-  const swatch = (l: Line) => `<svg class="cp-swatch cp-${l.kind}${l.dash ? " cp-dash" : ""}" viewBox="0 0 22 4" aria-hidden="true"><path d="M0 2H22"/></svg>`;
+  const stroke = (l: Line) => `fill="none" stroke="currentColor" stroke-width="2.25"${l.dash ? ' stroke-dasharray="6 4"' : ""}`;
+  const swatch = (l: Line) => `<svg class="cp-swatch cp-${l.kind}" width="22" height="4" viewBox="0 0 22 4" aria-hidden="true"><path ${stroke(l)} d="M0 2H22"/></svg>`;
   return `<p class="cp-title">${axis.title}, Llama 3 70B</p>
 <div class="cp-frame">
 <div class="cp-ys" aria-hidden="true">${axis.ticks.map((v) => `<span style="top:${top(show, v).toFixed(2)}%">${axis.tick(v)}</span>`).join("")}</div>
 <div class="cp-area" data-part="area">
-<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-${axis.ticks.map((v) => `<path class="cp-grid" d="M0 ${top(show, v).toFixed(2)}H100"/>`).join("")}
-${lines.map((l) => `<path class="cp-line cp-${l.kind}${l.dash ? " cp-dash" : ""}" d="${path(show, l)}"/>`).join("\n")}
-</svg>
+${axis.ticks.map((v) => `<i class="cp-grid" style="top:${top(show, v).toFixed(2)}%"></i>`).join("")}
+${lines.map((l) => `<svg class="cp-line cp-${l.kind}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path ${stroke(l)} vector-effect="non-scaling-stroke" d="${path(show, l)}"/></svg>`).join("\n")}
 <i class="cp-mark" data-part="mark" style="left:${left(START)}%"></i>
 ${lines.map((l) => `<span class="cp-name cp-${l.kind} cp-${l.label.side}" style="left:${left(l.label.x)}%;top:${top(show, l.label.y ?? l.at(2 ** l.label.x)).toFixed(2)}%">${l.name}</span>`).join("\n")}
 ${lines.map((l) => `<i class="cp-dot cp-${l.kind}" data-dot="${l.id}" style="left:${left(START)}%;top:${top(show, l.at(2 ** START)).toFixed(2)}%"></i>`).join("")}

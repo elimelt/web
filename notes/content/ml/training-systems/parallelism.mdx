@@ -47,10 +47,10 @@ A large model leaves no choice but to divide. Training with Adam keeps 16 bytes 
 | What is cut | Called | A GPU sends | State on each GPU |
 | --- | --- | --- | --- |
 | The batch | data parallelism | gradients | all of it |
-| The stack of layers | pipeline parallelism ([GPipe](https://arxiv.org/abs/1811.06965)) | activations, where one GPU's layers end and the next one's begin | the share of its layers |
-| The matrices | tensor parallelism ([Megatron-LM](https://arxiv.org/abs/1909.08053)) | activations, in every layer | one slice of nearly every matrix |
-| The tokens | [context parallelism](/ml/training-systems/distributed/context-parallelism) | keys and values, or parts of the attention result, in every layer | all of it |
-| The saved state | [ZeRO](https://arxiv.org/abs/1910.02054), FSDP | gradients and weights | one slice |
+| The stack of layers | pipeline parallelism ([GPipe](https://arxiv.org/abs/1811.06965)) | activations, from stage to stage | its own layers |
+| The matrices | tensor parallelism ([Megatron-LM](https://arxiv.org/abs/1909.08053)) | activations, in every layer | a slice of nearly every matrix |
+| The tokens | [context parallelism](/ml/training-systems/distributed/context-parallelism) | keys and values, in every layer | all of it |
+| The saved state | [ZeRO](https://arxiv.org/abs/1910.02054), FSDP | gradients and weights | a slice |
 
 State here means weights, gradients and optimizer state. Three of the cuts shrink it: layers, matrices and the saved state itself. Cutting the batch or the tokens leaves every GPU with a full copy, and makes only the activations smaller.<Side>Models with [mixtures of experts](/ml/serving-systems/mixture-of-experts) offer a sixth cut: different GPUs hold different experts, and tokens travel to them.</Side>
 
@@ -66,19 +66,19 @@ So <Key c="purple">weights and gradients</Key> cost the same in every step, and 
 
 <CutsSent id="sent" />
 
-At <Try on="sent" do="8192">one sequence of 8,192 tokens</Try>, tensor parallelism sends 75 GB, about a quarter of what data parallelism does. The two meet near <Try on="sent" do="32768">30,800 tokens</Try>.<Side>For Llama 3 8B they meet at 17,500 tokens and for 405B at 56,200, because a larger model has more weights for each number in its activations.</Side> A pipeline sends next to nothing at any size.
+At <Try on="sent" do="8192">one sequence of 8,192 tokens</Try>, tensor parallelism sends 75 GB, about a quarter of what data parallelism does. The two meet near <Try on="sent" do="32768">30,800 tokens</Try>.<Side>For Llama 3 8B they meet at 17,500 tokens and for 405B at 56,200, because a larger model has more weights for each number in its activations.</Side>
 
-Judged by bytes, a pipeline is always the best cut, and tensor parallelism suits a slow network as long as steps are small. Both conclusions are wrong.
+Judged by bytes, a pipeline is always the best cut, and small steps can use tensor parallelism over a slow network. Both conclusions are wrong.
 
 ## Who stands still
 
 A byte costs time only if a GPU waits for it. That depends on what else the GPU could be doing.
 
-- **Tensor parallelism.** The next operation needs the sum. Until it arrives, the GPU has nothing to do.
+- **Tensor parallelism.** The next operation needs the sum, and the GPU has nothing to do until it arrives.
 - **Data parallelism.** The gradient of layer 80 is ready while the backward pass still has 79 layers to go. It can travel while they are computed.
 - **A pipeline.** Its messages can travel while the GPU works on another part of the batch, if there is another part.
 
-The next plot has the same steps and the same cuts, with time in place of bytes. Before you look, guess which line is highest at 8,192 tokens.
+The next plot shows the same steps in time instead of bytes. Which line do you expect to be highest at 8,192 tokens?
 
 <CutsWaiting id="waiting" />
 
@@ -86,7 +86,7 @@ The pipeline went from last to first. Its message takes 3 ms even on the network
 
 Data parallelism stops waiting once a copy of the model reads about 10,900 tokens in a step. From there on the backward pass [takes longer than the messages](/ml/training-systems/distributed/data-parallelism) that travel during it.<Side>ZeRO-3 stops waiting at the same count, although it sends half as much again. The extra part travels during the forward pass, when data parallelism sends nothing.</Side>
 
-The line for tensor parallelism is flat. More tokens mean more to compute and more to send, in the same proportion, and no batch is large enough to hide it. Only the link helps: a GPU waits 17% of the step on NVLink, and 65% on a network that is nine times slower.<Side>Some of this can be hidden by [computing while the message is on its way](/ml/training-systems/distributed/tensor-and-sequence-parallelism). The plot assumes none of it is.</Side>
+The line for tensor parallelism is flat. More tokens mean more to compute and more to send, in the same proportion, and no batch is large enough to hide it. A faster link does help: a GPU waits 17% of the step on NVLink, and 65% on a network that is nine times slower.<Side>Some of this can be hidden by [computing while the message is on its way](/ml/training-systems/distributed/tensor-and-sequence-parallelism). The plot assumes none of it is.</Side>
 
 Both plots are computed. The second assumes H100s that reach 0.55 of their data-sheet speed, 450 GB/s of NVLink or 50 GB/s of network per GPU, 8,192 tokens per sequence, and messages without a fixed delay.
 
@@ -104,7 +104,7 @@ $$
 \frac{p-1}{m}
 $$
 
-The gain is in memory. A stage has to keep a microbatch's activations from its forward pass to its backward pass. Under GPipe every stage holds all 8 at once. Under 1F1B the first stage never holds more than 4, and that number stays at $p$ however large the batch grows.
+What 1F1B saves is memory. A stage has to keep a microbatch's activations from its forward pass to its backward pass. Under GPipe every stage holds all 8 at once. Under 1F1B the first stage never holds more than 4, and that number stays at $p$ however large the batch grows.
 
 <a id="interleaved-1f1b"></a>
 
@@ -129,9 +129,9 @@ The first two stages save memory without sending more, because an AllReduce has 
 
 ZeRO-3 doesn't keep the weights it gathers. It collects each layer's just before use, drops them, and [collects them again](/ml/training-systems/distributed/zero-and-fsdp) for the backward pass. That is one AllGather more, hence 3 numbers in place of 2.
 
-PyTorch's FSDP does this by default. With `reshard_after_forward=False` it keeps the weights from the forward to the backward pass and saves the second gathering, much like ZeRO-2.
+PyTorch's FSDP does this by default. With `reshard_after_forward=False` it keeps the weights until the backward pass is done, which saves the second gathering, much like ZeRO-2.
 
-I trained a small transformer on four CPU processes to see whether PyTorch keeps to the formulas. In 32-bit training the state is again 16 bytes per weight: 4 for the weight, 4 for the gradient and 8 for the optimizer.
+Does PyTorch keep to the formulas? I trained a small transformer on four CPU processes to find out. The numbers are 32-bit here, and the state is 16 bytes per weight again: 4 for the weight, 4 for the gradient and 8 for the optimizer.
 
 | Bytes per weight, on each of 4 processes | State: formula | State: measured | Sent: formula | Sent: measured |
 | --- | ---: | ---: | ---: | ---: |
@@ -140,21 +140,21 @@ I trained a small transformer on four CPU processes to see whether PyTorch keeps
 | FSDP, `reshard_after_forward=False` | 7 | 4 | 6 | 9 |
 | FSDP, default (ZeRO-3) | 4 | 4 | 9 | 12 |
 
-The state was measured between steps, when FSDP has dropped the full weights in either mode. During a step without resharding, it holds 5 bytes per weight for the weights alone: the full copy and its own slice.
+The state agrees. FSDP even holds less than ZeRO-2 between steps, because it drops the full weights in both modes.<Side>During a step without resharding, it holds 5 bytes per weight for the weights alone: the full copy and its own slice.</Side>
 
-What is sent depends on the implementation. ZeroRedundancyOptimizer lets the whole AllReduce finish and then broadcasts the new weights on top. FSDP does call ReduceScatter, but the version in gloo, PyTorch's library for CPUs, sends as much as an AllReduce.
+The traffic doesn't. ZeroRedundancyOptimizer lets the whole AllReduce finish and then broadcasts the new weights on top. FSDP does call ReduceScatter, but in gloo, PyTorch's library for CPUs, that sends as much as an AllReduce.
 
 <details>
 <summary>What four collectives send around a ring</summary>
 
-$N$ GPUs and a full tensor of $S$ bytes. The measured column is gloo on four processes.
+$N$ GPUs and a full tensor of $S$ bytes. The last column was measured on four processes.
 
-| Collective | Every GPU ends up with | Sent per GPU | For $N = 4$ | Measured |
+| | Leaves each GPU with | Sends | $N = 4$ | gloo |
 | --- | --- | --- | ---: | ---: |
-| AllReduce | the whole sum | $2\frac{N-1}{N}S$ | 1.5 S | 1.5 S |
-| ReduceScatter | its slice of the sum | $\frac{N-1}{N}S$ | 0.75 S | 1.5 S |
-| AllGather | all the slices | $\frac{N-1}{N}S$ | 0.75 S | 0.75 S |
-| Broadcast | one GPU's tensor | $\frac{N-1}{N}S$ on average | 0.75 S | 0.75 S |
+| AllReduce | the whole sum | $2\frac{N-1}{N}S$ | $1.5S$ | $1.5S$ |
+| ReduceScatter | its slice of the sum | $\frac{N-1}{N}S$ | $0.75S$ | $1.5S$ |
+| AllGather | all the slices | $\frac{N-1}{N}S$ | $0.75S$ | $0.75S$ |
+| Broadcast | one GPU's tensor | $\frac{N-1}{N}S$ on average | $0.75S$ | $0.75S$ |
 
 </details>
 
@@ -162,19 +162,19 @@ $N$ GPUs and a full tensor of $S$ bytes. The measured column is gloo on four pro
 
 ## Activation memory
 
-State is counted per weight. The activations kept for the backward pass come on top, and are counted per token. [Korthikanti et al.](https://arxiv.org/abs/2205.05198) find 34 bytes for each token and hidden unit in one GPT layer, once attention scores are no longer stored.<Side>[Memory in a Training Step](/ml/training-systems/distributed/memory-of-a-training-step) counts them one operation at a time. Stored scores would add $5as/h$ bytes for $a$ heads and $s$ tokens, which is 160 more at the sizes in the table. Kernels like FlashAttention never store them.</Side>
+State is counted per weight. The activations kept for the backward pass come on top, and are counted per token. [Korthikanti et al.](https://arxiv.org/abs/2205.05198) find 34 bytes for each token and hidden unit in one GPT layer, once attention scores are no longer stored.<Side>[Memory in a Training Step](/ml/training-systems/distributed/memory-of-a-training-step) counts them one operation at a time. Stored scores would add $5as/h$ bytes for $a$ heads and $s$ tokens, which is 160 more at the sizes below. Kernels like FlashAttention never store them.</Side>
 
-| 80 layers, $h$ = 8,192, one sequence of 4,096 tokens | Kept per layer, in bytes per token and unit | In total, $t$ = 8 | Sent per layer |
+| | Bytes kept per token and unit | 70B, 8 GPUs, 4,096 tokens | Activations sent per layer |
 | --- | --- | ---: | ---: |
 | Nothing cut | $34$ | 91 GB | 0 |
 | Tensor parallelism | $10 + 24/t$ | 35 GB | 8 |
 | Tensor and sequence parallelism | $34/t$ | 11 GB | 10 |
 
-The last column counts activations sent by each GPU, each of them times $\frac{t-1}{t}$.
+The column for 70B is one GPU's memory for 80 layers of the paper's GPT design, at that model's width.<Side>In the last column, 1 means one layer's activations, $h$ numbers for every token, times $\frac{t-1}{t}$.</Side>
 
 The 10 bytes that tensor parallelism leaves whole belong mostly to normalization and dropout. Those treat every token separately, and *sequence parallelism* uses that: it hands each of the $t$ GPUs a share of the tokens for just these operations. A ReduceScatter deals the tokens out, and an AllGather collects them before the next matrix.
 
-In the forward pass that pair sends exactly what the AllReduce did. In the backward pass Megatron-LM needs the gathered tensor once more. It didn't keep it, since that would give back part of the saving, and gathers it a second time. That is why it sends 10 and not 8.
+In the forward pass that pair sends exactly what the AllReduce did. The backward pass needs the gathered tensor once more. Keeping it would give back part of the saving, so Megatron-LM [gathers it a second time](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py#L768-L835), and sends 10 instead of 8.
 
 *Recomputation* saves more. It keeps only the input of each layer, 2 of the 34 bytes, and runs the forward pass again when the backward pass gets there. In the same paper this made a layer of a 22-billion-parameter model take 39% longer.
 
@@ -182,9 +182,9 @@ A pipeline doesn't help its first stage. That stage has $1/p$ of the layers but 
 
 ## Which cut on which link
 
-Tensor parallelism belongs on the fastest link there is, which is the NVLink inside a node of usually 8 GPUs. The other cuts can cross the network if the step has enough tokens. [Narayanan et al.](https://arxiv.org/abs/2104.04473) came to the same rule by experiment: tensor parallelism up to the number of GPUs in a server, and pipelines between servers.
+Tensor parallelism belongs on the fastest link there is, which is the NVLink inside a node of usually 8 GPUs. Data parallelism, ZeRO and pipelines can cross the network if the step has enough tokens. [Narayanan et al.](https://arxiv.org/abs/2104.04473) give the same rule: tensor parallelism up to the number of GPUs in a server, and pipelines between servers.
 
-What to cut first depends on what runs out first.
+Which cut to add depends on what has run out.
 
 | If | Cut | It works as long as |
 | --- | --- | --- |
@@ -194,17 +194,17 @@ What to cut first depends on what runs out first.
 | a group of 8 is still too small | the layers, across nodes | a step has many more microbatches than stages |
 | one sequence is too long for a GPU | the tokens | attention's messages fit in the time it computes |
 
-The third row is less obvious than the others. Take a batch of 2 million tokens on 1,024 GPUs. With FSDP alone each GPU reads 2,048 of them, far too few to hide its messages. Cut the matrices over 8 GPUs, and there are 128 copies that read 16,384 tokens each.
+The third row is the least obvious. Take a batch of 2 million tokens on 1,024 GPUs. With FSDP alone each GPU reads 2,048 of them, far too few to hide its messages. Cut the matrices over 8 GPUs, and there are 128 copies that read 16,384 tokens each.
 
 Real runs use several cuts at once, and [their sizes have to multiply to the number of GPUs](/ml/training-systems/distributed/composing-parallelism).
 
 ## Cutting a model to serve it
 
-Serving has no gradients and no optimizer state, and needs every weight for every token. Cutting the saved state has little left to save.
+Serving has no gradients and no optimizer state, which leaves ZeRO little to save.
 
-Tensor parallelism is still useful, for a new reason. While a model writes an answer, the time per token is mostly the time to read the weights from memory, and each of $t$ GPUs reads only $1/t$ of them. The activations of a single token are so small that the link's fixed delay matters more than its bandwidth.
+Tensor parallelism is still useful, for a new reason. While a model writes an answer, the time per token is mostly the time to read its weights from memory, and each of $t$ GPUs reads only $1/t$ of them. The activations of a single token are so small that the link's fixed delay matters more than its bandwidth.
 
-A pipeline doesn't make a token faster, because the stages still run one after the other. It can serve more requests, if there are enough to keep each stage busy. Cutting the batch becomes running several copies of the model.
+A pipeline doesn't make a token faster, because the stages still run one after the other. It can serve more of them at once, if there are enough requests to keep each stage busy.
 
 Reading the prompt and writing the answer strain a GPU differently, and [some systems give them separate GPUs](/ml/serving-systems/batching), each with its own cuts. [DeepSeek-V3](https://arxiv.org/abs/2412.19437) reads prompts on groups of 32 GPUs and writes on groups of 320, in both cases with attention cut over only 4.
 
