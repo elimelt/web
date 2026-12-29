@@ -2,18 +2,17 @@
 title: MinHash and locality-sensitive hashing
 category: Algorithms
 tags:
-  - probabilistic data structures
+  - sketches
   - hashing
-  - similarity search
-  - minhash
-  - locality-sensitive hashing
+  - retrieval
+  - text-processing
 date: 2026-11-22
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: MinHash estimates of Jaccard similarity, b-bit MinHash, and banding for near-duplicate detection. Estimator error, candidate counts and recall are measured against an exact similarity join over 91,116 crawled web pages.
+description: How to find near-copies among millions of pages without comparing them all. One hash gives a coin that lands heads as often as two pages overlap, and the rest is how to spend the coins.
 sources:
   - title: Broder (1997), On the resemblance and containment of documents
     url: https://www.cs.princeton.edu/courses/archive/spring13/cos598C/broder97resemblance.pdf
@@ -33,12 +32,6 @@ sources:
   - title: Leskovec, Rajaraman and Ullman, Mining of Massive Datasets, chapter 3, Finding similar items
     url: https://www.cambridge.org/core/books/mining-of-massive-datasets/finding-similar-items/FDDA225F039792324F28D73D26950E89
     type: book
-  - title: Li, Owen and Zhang (2012), One permutation hashing
-    url: https://arxiv.org/abs/1208.1259
-    type: paper
-  - title: Ertl (2017), SuperMinHash, a new minwise hashing algorithm for Jaccard similarity estimation
-    url: https://arxiv.org/abs/1706.05698
-    type: paper
   - title: Lee et al. (2022), Deduplicating training data makes language models better
     url: https://arxiv.org/abs/2107.06499
     type: paper
@@ -50,155 +43,117 @@ sources:
     type: dataset
 ---
 
-Broder (1997) introduced MinHash to estimate the resemblance of web documents. Each document is represented as its set of shingles, the overlapping runs of $w$ consecutive words. The resemblance of two documents is the Jaccard similarity of their sets, $J(A, B) = |A \cap B| / |A \cup B|$.
+Cut two web pages into five-word phrases, drop one copy of each different phrase into a bag, and draw one. What is the chance that it comes from both pages?
 
-A MinHash signature replaces each set, of any size, by $k$ numbers: its minima $\min_{x \in A} h_i(x)$ under $k$ independent random hash functions $h_1, \dots, h_k$. The fraction of coordinates on which two signatures agree is an unbiased estimate of $J$.
-
-Indyk and Motwani (1998) defined locality-sensitive hash families for approximate nearest-neighbor search, and MinHash is such a family for Jaccard similarity. Locality-sensitive hashing (LSH) with banding uses it to find the similar pairs in a collection without comparing all pairs. It groups the $k$ coordinates into $b$ bands of $r$, hashes each band's $r$ values into a table, and compares only the pairs that collide in some band.
-
-## The data
-
-Most notes in the series use Wikimedia pageview records. Near-duplicate detection needs document text, and the Wikipedia article dumps were not reachable from the machine that ran the experiments.
-
-The experiments use instead the [minicrawl](https://github.com/ClickHouse/ClickHouse/issues/18842) dataset that ClickHouse publishes. It holds the front page of each domain in a Tranco ranking of popular sites, fetched with curl, in one [Parquet file](https://clickhouse-public-datasets.s3.amazonaws.com/minicrawl/data20230923.parquet) dated 23 September 2023 with 7,613,078 rows. Front pages of popular sites contain many real near-duplicates, such as localized versions of one site, default server pages and the error pages of content delivery networks.
-
-The experiments read the first 40 of the file's 1,081 row groups, 156,432 pages from ranks 1 to 156,448. Each page's HTML was reduced to its visible text (script, style, head and SVG elements removed), and pages with fewer than 50 words were dropped, leaving 91,548.
-
-A page's set is its distinct word 5-shingles, each hashed to 64 bits. Dropping pages with fewer than 50 distinct shingles and keeping only the first page of each domain left 91,116 pages. Together they hold 100,765,252 shingles in total, a median of 732 per page, and form 4,151,017,170 pairs.
-
-An exact similarity join finds every pair with $J \ge 0.3$, using prefix filtering (Bayardo, Ma and Srikant 2007). Order the tokens of every set by one global order, rarest first. The prefixes of length $|x| - \lceil T|x| \rceil + 1$ of two sets with $J \ge T$ then share at least one token. An inverted index over the prefixes generates every qualifying pair, and each candidate is verified by merging the two full sets.
-
-| $J \ge$ | Pairs |
-| --- | ---: |
-| 0.3 | 1,153,538 |
-| 0.5 | 1,140,543 |
-| 0.7 | 1,106,443 |
-| 0.8 | 1,071,859 |
-| 0.9 | 149,497 |
-| 1.0 | 50,694 |
-
-In 20,000 random pairs the mean similarity was 0.00041, and 99.13% had no shingle in common. Of the pairs with $J \ge 0.3$, 93% have $J \ge 0.8$, so the distribution of similarities is bimodal.
-
-Grouping pages connected by pairs with $J \ge 0.8$ gives 16,222 clusters that hold 38,277 pages. The largest has 1,333 pages, nearly all the block page a security service returns to a blocked client ("Sorry, you have been blocked"). Next come 420 localized Google home pages, 260 CloudFront 403 pages and 152 Apache test pages.
-
-The number of pairs grows with the square of a cluster's size. The largest cluster alone accounts for 887,397 (82.8%) of the pairs with $J \ge 0.8$, and the four largest for 94.9%. Recall counted over pairs, as in the tables below, therefore mostly measures these clusters.
-
-## MinHash
-
-Let $h$ be a random hash function that is injective on $A \cup B$, and let $x^*$ be the element of $A \cup B$ with the smallest hash value. Each element of $A \cup B$ is equally likely to be $x^*$. The minima of $h$ over $A$ and over $B$ are equal exactly when $x^* \in A \cap B$, so
+It is the number of phrases they share, divided by the number of different phrases in the bag. With 30 shared out of 120, it is a quarter. That fraction is the Jaccard similarity of the two sets of phrases:
 
 $$
-\Pr\left[\min_{x \in A} h(x) = \min_{x \in B} h(x)\right] = \frac{|A \cap B|}{|A \cup B|} = J(A, B).
+J(A, B) = \frac{|A \cap B|}{|A \cup B|}
 $$
 
-With $k$ independent hash functions the number of equal coordinates $M$ is binomial with parameters $k$ and $J$. The estimate $\hat{J} = M/k$ has mean $J$ and standard deviation $\sqrt{J(1 - J)/k}$. The error does not depend on the sizes of the sets. At $k = 256$ it is at most $0.031$, at $J = 0.5$.
+For two pages you would count, and never draw anything. But 91,116 pages from [one small crawl](https://github.com/ClickHouse/ClickHouse/issues/18842) make 4.15 billion pairs, and nobody wants to fill 4.15 billion bags to find the near-copies. The draw is useful because each page can make it alone, before anyone knows which other page it will be compared with.
 
-The argument needs the minimum to be uniform over the elements of $A \cup B$, as it is under a fully random function. Broder, Charikar, Frieze and Mitzenmacher (2000) called families with this property min-wise independent. Exact min-wise independence requires exponentially many permutations. Its $\varepsilon$-approximate versions, and the $k$-wise independent families of [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]], give the property up to a small bias. The experiments rehash each 64-bit shingle hash $x$ with $h_i(x) = \operatorname{mix}(x \oplus s_i)$, where $\operatorname{mix}$ is the splitmix64 finalizer and $s_i$ a random 64-bit seed.
+## The first phrase drawn
 
-The pairs found by the join overlap heavily, since most lie in a few clusters, so their errors are correlated. To measure the estimator on independent pairs, the error was computed on a random maximal matching of the join's pairs together with 19,993 random pairs. The matching has 21,138 pairs, with no page in two of them.
+Give every phrase a number by hashing it, with the same hash function for all pages. The numbers look random, so the phrase with the smallest one is as good as a random draw from the bag. Each page keeps only the smallest number among its own phrases.
 
-| $J$ | Pairs | RMSE, $k = 16$ | Theory | RMSE, $k = 64$ | Theory | RMSE, $k = 256$ | Theory |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 to 0.1 | 19,993 | 0.0012 | 0.0011 | 0.0009 | 0.0006 | 0.0004 | 0.0003 |
-| 0.3 to 0.5 | 1,133 | 0.1227 | 0.1209 | 0.0621 | 0.0605 | 0.0299 | 0.0302 |
-| 0.5 to 0.7 | 1,209 | 0.1234 | 0.1216 | 0.0610 | 0.0608 | 0.0296 | 0.0304 |
-| 0.7 to 0.9 | 2,927 | 0.0938 | 0.0957 | 0.0504 | 0.0479 | 0.0234 | 0.0239 |
-| 0.9 to 1 | 15,869 | 0.0228 | 0.0222 | 0.0111 | 0.0111 | 0.0056 | 0.0056 |
+Here are two pages of nine words. Between them they have eight phrases, two of them shared, and each list puts all eight in the order of a different hash function.
 
-The theory column is $\sqrt{J(1 - J)/k}$ averaged over each bin's pairs. The mean error was below 0.005 in every bin. Computing all 256 signatures took 19.8 seconds for the 100.8 million shingles on one core, 0.77 nanoseconds per shingle and hash function.
+<FirstDraw id="draw" />
 
-## b-bit MinHash
+The phrase at the top of a list is the draw. If both pages have it, both keep its number. If only one has it, the other page has to keep something further down, and the numbers differ. So the two kept numbers are equal exactly when the draw came from both pages, which happens with probability $J$, here a quarter.
 
-A signature of $k$ 64-bit minima occupies $8k$ bytes. Li and König (2010) keep only the lowest $b$ bits of each minimum. They showed that when the similarities of interest are high, this loses less information per bit than keeping all of them. Two $b$-bit values agree when the full minima agree, and also by chance, with probability close to $2^{-b}$, when the minima differ. For sets that are small relative to the hash range,
+The size of the pages plays no part: 30 shared phrases out of 120 and 30,000 out of 120,000 give the same chance. What does matter is that every phrase is equally likely to come out smallest, and [how close real hash functions get to that](/algorithms/probabilistic/hashing-for-sketches) is a subject of its own.<Side>Broder and others named the property [min-wise independence](https://www.eecs.harvard.edu/~michaelm/postscripts/jcss2000.pdf). Having it exactly takes impractically large families of functions, so practice settles for nearly.</Side>
 
-$$
-P_b = \Pr[\text{low } b \text{ bits agree}] \approx 2^{-b} + (1 - 2^{-b}) J,
-\qquad
-\hat{J}_b = \frac{\hat{P}_b - 2^{-b}}{1 - 2^{-b}},
-\qquad
-\operatorname{Var}[\hat{J}_b] = \frac{P_b (1 - P_b)}{k (1 - 2^{-b})^2}.
-$$
+## Many draws, one small signature
 
-For $b = 1$ and $J$ near 0 the variance is $1/k$, so $256$ one-bit values estimate the similarity of unrelated pages with standard deviation $0.0625$. For $J$ near 1 the full minima rarely differ, and chance agreements contribute little. The variance then approaches $(1 - J)/(k(1 - 2^{-b}))$, at most twice the variance with full minima.
+One draw is a coin that lands heads with probability $J$. To learn $J$, toss more coins: use 256 hash functions and keep the smallest number under each. Those 256 numbers are the page's MinHash signature, 2 KB for a page of any length. [Broder](https://www.cs.princeton.edu/courses/archive/spring13/cos598C/broder97resemblance.pdf) introduced the idea in 1997 to group near-copies among the 30 million pages of a search engine, AltaVista.
 
-At a fixed budget of bits, a few wide values estimate low similarities better, and many narrow values estimate high similarities better. Each row spends 256 bits per page, and the errors are root mean squared, on the join's pairs with $J \ge 0.3$ and on the random pairs.
+<Listing id="code" file="minhash-experiments/minhash.py" lines="8-27" name="minhash.py, with its checks in note_checks.py" />
 
-| $b$ | $k$ | Join pairs, $J \ge 0.3$ | Random pairs |
-| ---: | ---: | ---: | ---: |
-| 1 | 256 | 0.033 | 0.062 |
-| 2 | 128 | 0.037 | 0.051 |
-| 4 | 64 | 0.053 | 0.032 |
-| 8 | 32 | 0.059 | 0.011 |
-
-The full 64-bit signatures with $k = 256$, at 16,384 bits per page, give 0.021 and 0.0004. Near-duplicate detection decides about pairs with $J$ above 0.5. There, one-bit values give errors 1.6 times those of 64-bit values at 1/64 of the space.
-
-## Banding
-
-Comparing all signatures still takes time proportional to the number of pairs, 4.15 billion here. Banding, in the form described by Leskovec, Rajaraman and Ullman (chapter 3), splits the $k = br$ coordinates into $b$ bands of $r$ consecutive coordinates. For each band, it hashes the $r$ values of every page into a table. Two pages become a candidate pair if they share a bucket in at least one band. Their $r$ values in one band all agree with probability $J^r$, and the bands use disjoint coordinates, so
+The share of positions where two signatures agree estimates $J$. Its standard deviation with $k$ hashes is
 
 $$
-\Pr[\text{candidate}] = 1 - (1 - J^r)^b.
+\sqrt{\frac{J(1-J)}{k}}
 $$
 
-As a function of $J$ this is an S-curve. Its steepest point lies near $J^* = (1/b)^{1/r}$, the similarity at which the expected number of agreeing bands is 1. Larger $r$ makes the curve steeper and moves it right, and larger $b$ moves it left. With 32 bands of 8 rows ($J^* = 0.648$), a pair with $J = 0.8$ is missed with probability $(1 - 0.8^8)^{32} = 0.0028$. A pair with $J = 0.3$ becomes a candidate with probability $0.0021$.
+so 205 agreements out of 256 mean a similarity of 0.80, give or take 0.025. At 256 hashes the error is never above 0.031, and [halving it takes four times as many](/math/probability/probability-expectation-concentration).<Side>Two numbers can be compared by [their last bit alone](https://arxiv.org/abs/0910.3349). Different numbers then agree half the time by luck, which can be subtracted. At $J = 0.8$ the error grows from 0.025 to 0.0375, and the signature shrinks from 2 KB to 32 bytes.</Side>
 
-Each setting was run on all 4,151,017,170 pairs and checked with the exact join. Candidates are distinct pairs, and recall is the fraction of the 1,071,859 pairs with $J \ge 0.8$ that became candidates.
+Each comparison is now cheap, and there are still 4.15 billion of them. To avoid most of them, similar pages should end up in the same place by themselves, as equal keys do in a [hash table](/algorithms/foundations/hash-tables).
 
-| $b \times r$ | $J^*$ | Candidates | Recall, $J \ge 0.8$ | Candidates with $J < 0.3$ |
-| --- | ---: | ---: | ---: | ---: |
-| 64 × 4 | 0.354 | 1,156,924 | 1.0000 | 5,852 |
-| 50 × 5 | 0.457 | 1,144,575 | 1.0000 | 510 |
-| 32 × 8 | 0.648 | 1,120,965 | 0.9999 | 10 |
-| 25 × 10 | 0.725 | 1,092,490 | 0.9914 | 0 |
-| 20 × 10 | 0.741 | 1,054,173 | 0.9665 | 0 |
-| 16 × 16 | 0.841 | 701,975 | 0.6506 | 0 |
-| 8 × 32 | 0.937 | 154,413 | 0.1441 | 0 |
+The whole signature is no use as a key. Two pages with $J = 0.8$ agree on all 256 numbers about once in $10^{25}$ tries. A single number is no use either: with 256 of them, even pages at $J = 0.05$ will almost always meet somewhere. The key has to be something in between.
 
-With 32 bands of 8, the candidates are 0.027% of all pairs and contain all but 68 of the pairs with $J \ge 0.8$. Within each similarity bin, the measured fraction of pairs that became candidates matched $1 - (1 - J^r)^b$ averaged over the bin. The last two rows place the threshold above 0.8, and recall falls accordingly.
+## Rows of heads
 
-The low counts of dissimilar candidates follow from the bimodal distribution. Of the random pairs, 99.13% have $J = 0$ and can never become candidates. With 50 bands of 5, a pair with $J = 0.01$ becomes a candidate with probability $5 \times 10^{-9}$.
+Below are the 256 coins of two real pairs of pages from the crawl, one pair at 0.80 and one at 0.40. A large dot is heads: the two pages kept the same number. The coins are cut into rows, and a pair is found if at least one row is all heads.
 
-A candidate is a pair still to be verified, by comparing signatures or the full sets. Banding sets the recall, and the verification step sets the precision.
+The 0.80 pair has 195 heads, and with 16 coins in a row it is missed. Find a length that catches it and lets the other pair go.
 
-For the figure, 2,000 pairs were chosen so that every similarity bin of width 0.05 is represented, which the crawl's pairs do not provide. Each bin has 100 pairs, drawn from the join's pairs, from random pairs and from pairs that share one of their first 64 MinHash values, with no page in two pairs. Their 256 MinHash agreements were recorded once from the same signatures as above. Picking a point on the plane of $b$ against $r$ regroups the recorded agreements and recomputes the candidates exactly as banding would. The plane marks the settings with $br \le 256$, lines of equal threshold $(1/b)^{1/r}$ and the settings measured on the full crawl above.
+<ReWrap id="rows" />
 
-The grid lays out one pair's first $br$ agreements as $b$ bands of $r$, and the pair is a candidate when some band agrees in every row. The chart below it compares each bin's measured candidate fraction with the S-curve, and picking a bin shows its pairs in the grid.
+Any length from 5 to 13 will do. With <Try on="rows" do="799:4">4 coins in a row</Try> the pair at 0.40 is found too, and with <Try on="rows" do="799:14">14 coins</Try> neither is, though no coin has changed.
 
-<MinhashLsh base="/algorithms/probabilistic/minhash-experiments/" />
+A full row of $r$ coins has probability $J^r$, and the power is what drives the two apart. One coin favors the 0.80 pair two to one. A <Try on="rows" do="799:8">row of eight</Try> favors it 256 to one, but comes up for it only 17% of the time. Having $b$ such rows makes up for that:
 
-## In practice
+$$
+P(\text{found}) = 1 - (1 - J^r)^b
+$$
 
-Lee et al. (2022) removed near-duplicate documents from language-model training corpora with MinHash over word 5-grams. Their signature has 9,000 values in 450 bands of 20, whose S-curve has $J^* = 0.737$, and candidate pairs were kept as duplicates when their edit similarity exceeded 0.8.
+With 32 rows of eight, the pair at 0.80 is found with probability 0.997 and the pair at 0.40 with probability 0.02. Length pushes both chances down, the lower one much faster, and the number of rows lifts them again.
 
-FineWeb (Penedo et al. 2024) uses 112 hash functions in 14 bands of 8 on word 5-grams, targeting documents at least 75% similar. By the formula above, that setting makes a pair with $J = 0.75$ a candidate with probability 0.77 and a pair with $J = 0.85$ with probability 0.988. Documents that share a bucket are merged into clusters transitively.
+In between, luck decides. Two other pairs both have a similarity of 0.60, and rows of eight find <Try on="rows" do="1200:8">one of them</Try> and miss <Try on="rows" do="1202:8">the other</Try>. The formula gives such a pair a chance of 42%.
 
-Computing $k$ hash values per shingle dominates the cost of signatures. One permutation hashing (Li, Owen and Zhang 2012) hashes each element once, divides the hash range into $k$ bins and keeps the minimum in each bin. Densification schemes fill the empty bins for small sets. SuperMinHash (Ertl 2017) correlates the $k$ minima to reduce the estimator's variance below $J(1 - J)/k$ for small sets.
+In code, a row of numbers is the key. Pages whose keys are equal fall into the same bucket, and only pages that share a bucket become a pair, so nothing is ever compared with everything else.
 
-## Banding against an exact join
+<Listing id="rows-code" file="minhash-experiments/minhash.py" lines="30-38" name="minhash.py" />
 
-On this crawl, an exact join with prefix filtering finished in 108 seconds on one core at $T = 0.8$ and 114 seconds at $T = 0.3$. Almost all pairs share no shingle, and the prefixes are selective. Prefix filtering's candidate set grows as the threshold falls and when sets share frequent tokens. Banding's work is proportional to $k$ times the number of documents plus the number of candidates, and the training-corpus pipelines above, over billions of documents, use banding.
+This is locality-sensitive hashing: a hash that similar things are more likely to share. [Indyk and Motwani](https://doi.org/10.1145/276698.276876) introduced it for finding near neighbors, a problem that [vectors have too](/ml/recommender-systems/retrieval-and-ranking#approximate-retrieval-with-an-inverted-file).
 
-Banding reached recall above 0.99 for $J \ge 0.8$ with $(1/b)^{1/r}$ placed about 0.1 below that similarity. A steep S-curve requires both $b$ and $r$ to be large, so banding sets the number of hash functions, and the number can exceed what estimation alone requires, as with the 9,000 values of Lee et al. For estimation alone, a few hundred hash functions give similarity within a few hundredths at a cost independent of the size of the documents.
+The words differ elsewhere. The [standard account](https://www.cambridge.org/core/books/mining-of-massive-datasets/finding-similar-items/FDDA225F039792324F28D73D26950E89), and most libraries, call a row of eight coins a *band* of eight *rows*. What we have here is their “32 bands of 8 rows”, with $b = 32$ and $r = 8$.<Side>Lee et al., below, use the two letters the other way round.</Side>
 
-> [!note]- How this was measured
-> The harness sources and outputs are in the `minhash-experiments` directory, and [`run.sh`](minhash-experiments/run.sh) reproduces every number from the minicrawl Parquet file.
->
-> - **Pages.** [`fetch_crawl.py`](minhash-experiments/fetch_crawl.py) reads row groups 0 to 39 of the Parquet file over HTTP range requests. [`to_text.py`](minhash-experiments/to_text.py) parses each page with lxml, removes script, style, noscript, template, svg and head elements, collapses whitespace, and keeps pages with at least 50 words.
-> - **Shingles.** [`shingle.py`](minhash-experiments/shingle.py) splits the lowercased text into runs of word characters, hashes each window of 5 words with the first 8 bytes of BLAKE2b, drops pages with fewer than 50 distinct shingles, and keeps the first page of each domain.
-> - **Exact join.** [`join.c`](minhash-experiments/join.c) implements prefix filtering with tokens ordered rarest first and verifies every candidate by merging the two sorted sets; at $T = 0.3$ it verified 1,206,146 candidates for 1,153,538 pairs. Times are wall-clock times of single runs on one core.
-> - **Signatures and banding.** [`minhash.c`](minhash-experiments/minhash.c) computes 256 minima per page. [`analyze7.py`](minhash-experiments/analyze7.py) computes the b-bit errors, the banding candidates for each setting (distinct candidate pairs are listed exactly where the band collisions number at most $4 \times 10^7$, which excludes 128 × 2), the clusters and the per-bin candidate fractions, written to [`analysis.json`](minhash-experiments/analysis.json). [`indep7.py`](minhash-experiments/indep7.py) measures the MinHash error on the random matching, written to [`indep.json`](minhash-experiments/indep.json).
-> - **The figure.** [`make_fig7.py`](minhash-experiments/make_fig7.py) selects the 2,000 pairs and stores each as its similarity and 256 agreement bits, 52.5 KB compressed. The figure's tests compare its candidates, agreement counts and bins for 8 settings pair by pair against an independent NumPy implementation ([`figure_ref.py`](minhash-experiments/figure_ref.py)), and check the binned candidate fractions against the S-curve and the estimates' error against $\sqrt{J(1 - J)/k}$.
-> - **Environment.** gcc 13.3 with `-O2 -march=native`, Python 3.13 with NumPy 2.5, PyArrow 26 and lxml 6.1, on a 4-core Intel Xeon at 2.10 GHz with 15 GB of memory.
+## Two recipes with the same threshold
 
-> [!note]- Potentially interesting ideas
-> - **Recall over clusters.** Counting the fraction of pages assigned to the correct cluster after transitive merging would weight each page once.
-> - **Lower thresholds.** Near-duplicates of edited articles sit between 0.3 and 0.7, where this crawl has few pairs. A corpus with more partial overlap, such as revisions of Wikipedia articles, would test banding where the S-curve's slope matters most.
-> - **One permutation hashing.** Measuring densified one permutation hashing against $k$ independent minima on the same pages would show the variance and speed difference at $k = 256$.
-> - **Weighted sets.** Shingle counts and term weights call for weighted MinHash schemes, such as consistent weighted sampling, which estimate the weighted Jaccard similarity.
+The curve is steepest near $J^* = (1/b)^{1/r}$, where a pair can expect one full row. This is often called the threshold, but it doesn't mark what will be found: a pair right at $J^*$ is missed about a third of the time.
 
-## Related notes
+In the training text of a language model, [near-copies waste tokens and get memorized](/ml/deep-learning/modeling-architecture-and-data#data-side-caveats). Two teams that removed them had almost the same threshold, 0.72 and 0.74. [FineWeb](https://arxiv.org/html/2406.17557v2) used 112 hashes for each page, and [Lee et al.](https://arxiv.org/pdf/2107.06499) used 9,000.
 
-- [[algorithms/probabilistic/index|Probabilistic data structures]], the series index, with the notation
-- [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]], for the independence that the MinHash argument assumes and the families that provide it
-- [[algorithms/probabilistic/stream-sampling|Sampling from streams]], whose bottom-$k$ sketches keep the $k$ smallest ranks under one hash function, the single-hash form of a MinHash signature
-- [[math/probability/probability-expectation-concentration|Expectation and concentration]], for the binomial and Chernoff bounds behind the estimator's error
+<Recipes />
+
+What the 9,000 hashes buy is a steeper curve. Longer rows separate better, but each comes up less often, so it takes many more of them to keep the curve in place. FineWeb wanted pages that are at least 75% similar, and its recipe finds a pair at exactly 0.75 with probability 0.77. Its authors knew: they accepted “higher uncertainty on documents near the threshold” to save compute and storage.
+
+The mistakes don't cost the same in both, either. Lee et al. check each candidate, first by its exact Jaccard similarity and then by how many edits separate the two texts, so a false one costs them only time. FineWeb takes a full row as proof, joins matching pages into clusters and keeps one page from each cluster. There, a false match can delete a page.
+
+So choose in this order. Decide which similarity you must not miss and how often you may miss it. Decide how many hashes you can afford. Then take the longest rows that still find it, because any shorter row lets in more pairs that you don't want:
+
+<Listing id="choose" file="minhash-experiments/minhash.py" lines="41-44" name="minhash.py" />
+
+To find 99% of the pairs at 0.80, the answer is rows of 8 with 256 hashes and rows of 12 with 1,024. With 9,000 it is 450 rows of 20, exactly the setting of Lee et al. A pair at 0.60 then becomes a candidate with probability 0.42, 0.17 and 0.02.
+
+Suppose you have 256 hashes in 32 rows of 8 and learn that pairs at 0.75 matter too. They are missed 3% of the time, and more hashes are out of the question. Shorter rows are the only way left: 36 rows of 7 miss 0.6% of them, and pairs at 0.50 now come up 25% of the time instead of 12%.
+
+For the crawl above, 32 rows of 8 turned 4.15 billion pairs into 1.12 million candidates, and lost 68 of the 1,071,859 pairs at 0.80 or more.<Side>Don't read that as a recall for your data. A single cluster of 1,333 pages, nearly all saying “Sorry, you have been blocked”, makes up 83% of those pairs.</Side> This crawl could have done without MinHash, though. An exact search, with an [inverted index](/ml/nlp/reading/information-retrieval#inverted-index) of only [each page's rarest phrases](https://doi.org/10.1145/1242572.1242591), found every such pair in 108 seconds on one core. Try that first if your pages fit on one machine.
+
+## What the phrases miss
+
+Take a text of 200 words and change five of them, in different places. How similar are the two versions?
+
+About 0.79. Each word sits in five phrases, so five edits replace some 25 of the 196 phrases, and a replaced phrase counts twice: the old one and the new one are both in the bag. After ten edits the similarity is 0.63, and FineWeb's recipe finds such a pair three times in ten. A reader would call both versions the same text.
+
+Now quote all 200 words, unchanged, in a page of 2,000. The similarity is 0.10, and no sensible choice of rows will find the pair. MinHash isn't wrong here. The page has 1,800 other words, and Jaccard counts every one of them as a difference.
+
+Broder's paper already has the measure for that case, *containment*: the share of one text's phrases that also occur in the other, here 100%. But two signatures agree at the rate $J$, not at the rate of containment. Lee et al. therefore look for long passages that are repeated word for word separately, with a suffix array.
+
+<details>
+<summary>How this was measured</summary>
+
+**The pages** are front pages of popular sites from ClickHouse's minicrawl of September 2023: the first 40 of its 1,081 row groups, reduced to visible text, one page per domain, at least 50 different phrases each. The median page has 732.
+
+**The coins** in the figure are recorded agreements of real signatures. The small dots use 2,000 pairs, 100 for each step of 0.05 in similarity, with no page in two pairs. They were picked to cover all similarities, so they say nothing about how common each one is. [`figure_data.py`](minhash-experiments/figure_data.py) extracts them. Of 20,000 random pairs, 99.13% share no phrase at all.
+
+**The crawl's counts and the 108 seconds** were recorded in November 2026 on a 2.10 GHz Intel Xeon with 4 cores, one run, starting from phrases already hashed. The search used here is [prefix filtering](minhash-experiments/join.c), checked against every candidate's full set of phrases. They weren't rerun for this version of the note. [`note_checks.py`](minhash-experiments/note_checks.py) tests the printed code and recomputes the other numbers in the text.
+
+**The edited texts** are made of random words, 400 pairs for each number of edits, and the similarities are means. Real text repeats phrases, which changes them a little.
+
+[`run.sh`](minhash-experiments/run.sh) repeats the crawl experiment from the published file.
+
+</details>
