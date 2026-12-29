@@ -79,8 +79,18 @@ def joins(db):
     return out
 
 
-def ends(people, fanout=3):
-    """Rows each of three plans produces, for people = [(born leaf, lives leaf)], counted by SQLite."""
+def circle():
+    """Put Europe within Montmartre. The printed query still ends; one that also counts its steps doesn't."""
+    db = shop()
+    db.execute("UPDATE places SET within = 17 WHERE name = 'Europe'")
+    steps = ("WITH RECURSIVE t (id, step) AS (SELECT place_id, 0 FROM places WHERE name = 'Europe' "
+             "UNION SELECT place_id, step + 1 FROM places JOIN t ON within = t.id) SELECT count(*) FROM (SELECT * FROM t LIMIT 5000)")
+    return {"ends": sorted(column(db, statements("born_lives.sql")[0])), "counting": column(db, steps)[0]}
+
+
+def ends(people, born_at, fanout=4):
+    """Rows each of three plans visits, a row again each time it is visited, for people = [(born leaf, lives leaf)], counted by SQLite.
+    born_at is "us", the first country of the first continent, or "na", that continent."""
     db = sqlite3.connect(":memory:")
     db.executescript("CREATE TABLE place (id INTEGER PRIMARY KEY, up INTEGER); CREATE INDEX i ON place (up); CREATE TABLE person (id INTEGER PRIMARY KEY, born, lives)")
     level = []
@@ -90,29 +100,31 @@ def ends(people, fanout=3):
     for _ in range(4):
         level = [db.execute("INSERT INTO place (up) VALUES (?)", (p,)).lastrowid for p in level for _ in range(fanout)]
         usa = usa or level[0]
+    start = usa if born_at == "us" else 1
     db.executemany("INSERT INTO person (born, lives) VALUES (?, ?)", [(level[b], level[l]) for b, l in people])
     down = "WITH RECURSIVE t (id) AS (VALUES (?) UNION ALL SELECT place.id FROM t JOIN place ON up = t.id) "
     a = lambda sql, *x: db.execute(sql, x).fetchone()[0]
-    in_usa, in_europe = a(down + "SELECT count(*) FROM t", usa), a(down + "SELECT count(*) FROM t", 2)
-    born = a(down + "SELECT count(*) FROM person WHERE born IN t", usa)
+    in_a, in_europe = a(down + "SELECT count(*) FROM t", start), a(down + "SELECT count(*) FROM t", 2)
+    born = a(down + "SELECT count(*) FROM person WHERE born IN t", start)
     lives = a(down + "SELECT count(*) FROM person WHERE lives IN t", 2)
     up = "WITH RECURSIVE t (id) AS (SELECT {} FROM person UNION ALL SELECT up FROM t JOIN place USING (id) WHERE up IS NOT NULL) SELECT count(*) FROM t"
     every = a(up.format("born")) + a(up.format("lives"))
     chains = a(
         "WITH RECURSIVE u (id) AS (VALUES (?) UNION ALL SELECT place.id FROM u JOIN place ON up = u.id), "
-        "t (id) AS (SELECT lives FROM person WHERE born IN u UNION ALL SELECT up FROM t JOIN place USING (id) WHERE up IS NOT NULL) SELECT count(*) FROM t", usa)
+        "t (id) AS (SELECT lives FROM person WHERE born IN u UNION ALL SELECT up FROM t JOIN place USING (id) WHERE up IS NOT NULL) SELECT count(*) FROM t", start)
     answer = a("WITH RECURSIVE u (id) AS (VALUES (?) UNION ALL SELECT place.id FROM u JOIN place ON up = u.id), "
-               "e (id) AS (VALUES (2) UNION ALL SELECT place.id FROM e JOIN place ON up = e.id) SELECT count(*) FROM person WHERE born IN u AND lives IN e", usa)
-    return {"down": in_usa + in_europe + born + lives, "up": every, "both": in_usa + born + chains, "answer": answer}
+               "e (id) AS (VALUES (2) UNION ALL SELECT place.id FROM e JOIN place ON up = e.id) SELECT count(*) FROM person WHERE born IN u AND lives IN e", start)
+    return {"down": in_a + in_europe + born + lives, "up": len(people) + every, "both": in_a + born + chains, "answer": answer}
 
 
 def main():
     db = shop()
     rng = random.Random(7)
-    crowds = [[(rng.randrange(405), rng.randrange(405)) for _ in range(n)] for n in (0, 1, 3, 10, 40, 300, 2000)]
+    crowds = [[(rng.randrange(1280), rng.randrange(1280)) for _ in range(n)] for n in (0, 1, 3, 40, 2000)]
     print(json.dumps({
         "printed": printed(db), "shelves": shelves(db), "joins": joins(db),
-        "ends": [{"people": c, **ends(c)} for c in crowds],
+        "ends": [{"people": c, "born": b, **ends(c, b)} for c in crowds for b in ("us", "na")],
+        "circle": circle(),
         "places": db.execute("SELECT p.name, q.name FROM places p LEFT JOIN places q ON q.place_id = p.within").fetchall(),
         "documents": [json.loads(d) for d in column(db, "SELECT doc FROM documents")],
     }))

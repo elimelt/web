@@ -48,5 +48,6 @@ export function render(): string {
   return `<div class="sh-places">${place("orders", "Orders are stored", " disabled")}${place("groups", "Groups are stored", " disabled")}</div>
 <div class="sh-body"><fieldset class="sh-tasks"><legend>Records touched</legend>${tasks}</fieldset>
 <div class="sh-shelves" data-part="shelves">${shelvesHtml(o)}</div></div>
-<p class="sh-says" data-part="says" aria-live="polite">${says(START, o)}</p>`;
+<p class="sh-says" data-part="says" aria-live="polite">${says(START, o)}</p>
+<p class="sh-key">In a record that is read or written, the faded lines are of no use to the task.</p>`;
 }
