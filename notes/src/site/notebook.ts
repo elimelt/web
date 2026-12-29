@@ -30,6 +30,8 @@ export function notebook(url: string, words: Node[]): Node {
   const body = cells.flatMap((cell, i): Node[] => {
     let source = joined(cell.source);
     if (cell.cell_type === "markdown") {
+      // The notebooks escape their backslashes twice.
+      source = source.replaceAll("\\\\", "\\");
       if (i === 0) source = source.replace(/^---\n[\s\S]*?\n---\n*/, "");
       // Headings inside the fold stay below the note's own.
       return ((parser.parse(source) as unknown as Node).children ?? []).map((n) => (n.type === "heading" ? { ...n, type: "paragraph", data: { hProperties: { className: ["nb-heading"] } } } : n));

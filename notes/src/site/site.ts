@@ -1,5 +1,8 @@
 // The site as readers move through it: folders, tags and their notes.
-import { corpus, newest, tagSlug, type Note } from "./corpus.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { ROOT, corpus, newest, tagSlug, type Note } from "./corpus.ts";
 
 export const NAME = "Elijah's Notes";
 
@@ -59,6 +62,13 @@ export function tags(): Map<string, Note[]> {
   }
   return new Map([...all].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
+
+/** One line on what a tag gathers, from .notes/taxonomy.yml. */
+export function covers(tag: string): string | undefined {
+  taxonomy ??= parse(readFileSync(join(ROOT, ".notes/taxonomy.yml"), "utf8")).tags as Record<string, { covers?: string }>;
+  return Object.entries(taxonomy).find(([t]) => tagSlug(t) === tag)?.[1]?.covers;
+}
+let taxonomy: Record<string, { covers?: string }> | undefined;
 
 export const entries = (notes: Note[]): Entry[] => notes.map(entry).sort((a, b) => (a.title < b.title ? -1 : 1));
 

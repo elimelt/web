@@ -5,12 +5,10 @@ aliases:
   - systems/distributed-systems/scaling-web-services
 category: Distributed Systems
 tags:
-  - distributed-systems
-  - two-tier-architecture
-  - load-balancing
+  - web
   - caching
-  - edge-computing
-  - microservices
+  - load-balancing
+  - system-design
 date: 2024-04-26
 updated: 2026-12-22
 authors:

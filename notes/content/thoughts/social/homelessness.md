@@ -1,10 +1,6 @@
 ---
 title: Homelessness in Seattle
-category: Thoughts
-tags:
-  - seattle
-  - homelessness
-  - social policy
+category: Essays and Practice
 date: 2025-03-12
 updated: 2026-07-31
 status: draft
