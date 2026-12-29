@@ -20,14 +20,15 @@ class Receiver:
 
     def arrive(self, piece):
         line, start = self.line_of(piece)
-        early = self.early[line]
+        due, early = self.due[line], self.early[line]
         for at, byte in enumerate(piece.data, start):
-            if at >= self.due[line]:
+            if at >= due:
                 early[at] = byte
         ready = bytearray()
-        while self.due[line] in early:
-            ready.append(early.pop(self.due[line]))
-            self.due[line] += 1
+        while due in early:
+            ready.append(early.pop(due))
+            due += 1
+        self.due[line] = due
         return line, bytes(ready)
 
 
