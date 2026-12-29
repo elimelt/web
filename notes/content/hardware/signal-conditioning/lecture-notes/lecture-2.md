@@ -2,15 +2,9 @@
 title: Electricity
 aliases:
   - signal-conditioning/lecture-notes/lecture-2
-category: Signal Conditioning
+category: Circuits and Digital Design
 tags:
-  - electricity
-  - electric current
-  - voltage
-  - power
-  - alternating current
-  - direct current
-  - coulomb
+  - circuits
 date: 2024-01-05
 updated: 2026-12-22
 authors:

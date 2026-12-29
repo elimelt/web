@@ -6,10 +6,10 @@ description: Improve one note on notes.elimelt.com by fact-checking it, running 
 # Enhance a note on notes.elimelt.com
 
 This guide is for any agent or person working from a local checkout of this
-repository. It needs only git, Node 22 or later, Python 3, and the GitHub CLI
+repository. It needs only git, Node 22.18 or later, Python 3, and the GitHub CLI
 (`gh`) for the pull request. Paths are relative to the repository root.
 
-The notes site is a Quartz site under `notes/`. Notes live in
+The notes site is an Astro site under `notes/`. Notes live in
 `notes/content/**` as `.md`, or as `.mdx` when they hold interactive figures.
 Every pull request gets a preview: a bot comment links
 `https://pr-N.elimelt-notes.pages.dev`, where N is the PR number.
@@ -18,12 +18,14 @@ The goal is a note a newcomer can learn from and an expert can use as a
 reference: current, specific, and backed by sources or real measurements.
 
 Read `notes/AGENTS.md`, `notes/README.md` and `notes/.notes/style-guide.md`
-first; they hold the authoring rules this guide builds on. For figures, read
-`notes/quartz-site/plugins/mdx/README.md`.
+first; they hold the authoring rules this guide builds on. `notes/README.md`,
+under "Writing a note", says how links, shared parts and figures are written.
 
 ## 1. Read and fact-check first
 
 - Read the note and the related notes it should link to.
+  `npm run catalog -- note <note>` (from `notes/`) shows its tags and links, and
+  the places in its text where a reviewer thought a link belongs.
 - Check every existing claim against primary sources (papers, RFCs, standards,
   official docs, kernel or library source) before drafting anything.
 - Expect wrong numbers, invented figures, and claims that only hold by
@@ -63,12 +65,11 @@ Write a short plan covering:
 
 ## 4. Build the figure
 
-Rename the note to `.mdx` if it isn't one, and add a component under
-`notes/quartz-site/plugins/mdx/src/components/<name>/`. The plugin README
-describes the files. In short: `component.ts` declares the tag, `render.ts`
-returns the whole figure at build time, `client.ts` (left out for a static figure) makes it interactive,
-`model.ts` holds the logic, `style.scss` holds the styles. Nothing else needs
-registering.
+Rename the note to `.mdx` if it isn't one, and add the figure under
+`notes/src/figures/<the note's path>/<name>/`. In short: `render.ts` returns the
+whole figure at build time, `client.ts` (left out for a static figure) makes it
+interactive, `model.ts` holds the logic, `style.css` holds the styles, and
+`<Name>.astro` puts them together. The note uses it as `<Name />`, with no import.
 
 - **One idea per figure, simple to digest.** Give it only the controls that
   idea needs. A reader should see what it shows at a glance and need no
@@ -86,28 +87,21 @@ registering.
   Never fake behavior.
 - **It is tested against an independent reference:** a closed form, a
   separate implementation (a Python script works well), the source model's
-  outputs, or randomized property checks. Tests go in
-  `notes/quartz-site/plugins/mdx/test/<name>.test.mjs`.
-- **Reuse the shared toolkit** for colors, the theme, the frame scheduler,
-  escaping and the random generator, and its button and slider mixins for
-  consistent focus and hover states. It is listed in the plugin README. The
-  mixins style a control; they do not decide where the controls go.
-- **Design at two widths from the start:** the on-page width (about 630px) and
-  phone width (360 to 400px). Use `@include fig-phone { ... }` for the phone
-  layout. Text in a scaled SVG shrinks on a phone, so set its size again
+  outputs, or randomized property checks. Tests go beside the
+  model, as `model.test.ts`.
+- **Reuse the shared code** in `notes/src/lib/`: `figure.ts` for the element,
+  its parts and drawing once a frame, `format.ts` for escaping and numbers.
+- **Design at two widths from the start:** the on-page width (about 655px) and
+  phone width (360 to 400px). Text in a scaled SVG shrinks on a phone, so set its size again
   there.
-- **Follow the theme.** Use the `--fig-*` series colors and the site's
+- **Follow the theme.** Use the `--c-*` data colors and the site's
   variables, never fixed colors for ink or backgrounds, and check light and
   dark.
 - **Render the finished figure at build time** with its controls `disabled`,
   so nothing moves when the script arrives and the page works without it.
-- **Watch the site's global styles.** Quartz wraps tables in the page's markup
-  in `div.table-container`, so a table the script redraws looks different
-  unless you use `fig-table`. Article checkboxes are styled as task-list items;
-  use `fig-native-check`.
 - **Make two copies on one page work.** Radio names and ids are page-global
   unless the radios sit inside a `<form>`; wrap them in a `<form>` per figure
-  or use `instancePrefix`. Test a page with the figure twice.
+  or make the names from the element's own id. Test a page with the figure twice.
 - **MDX syntax.** A literal `<` followed by a letter in prose, such as `<SYN>`,
   is read as a tag and fails the build; write `&lt;SYN&gt;` or put it in code.
   A literal `{` needs `\{`. Attribute values must be literals.
@@ -127,7 +121,8 @@ registering.
 - Use progressive disclosure: collapsed callouts (`> [!note]- Deep dive: ...`)
   for deep dives, and a separate linked note when an aside outgrows the page.
 - Put sources inline, at the claim they support. Link related notes on the site
-  where a concept branches, and cover recent work where it matters.
+  in the sentence where a concept branches, not in a list at the end, and cover
+  recent work where it matters.
 - Optionally, end the note with a collapsed section of ideas that came up
   while you researched it, such as an open question a paper raised or a
   variant the experiments hinted at but didn't test:
@@ -150,8 +145,8 @@ registering.
 From the repository root:
 
 ```sh
-# The figure's tests (after any change under the plugin's src/ or test/)
-(cd notes/quartz-site/plugins/mdx && npm install && npm run build && npm test)
+# The figure's tests 
+(cd notes && npm ci && npm test -- <the note's path>)
 
 # The note's frontmatter and structure, then the full site
 (cd notes && npm run validate:notes && npm run build)
@@ -161,7 +156,7 @@ From the repository root:
 ```
 
 Open the page at desktop width and at phone width (a browser's device toolbar,
-or a headless browser such as Playwright). Check that:
+or `/look/?p=/<address>` on the pull request's preview). Check that:
 
 - the page has no horizontal scroll at phone width;
 - the console shows no errors;
@@ -172,9 +167,8 @@ or a headless browser such as Playwright). Check that:
 
 - Branch from the latest `main`
   (`git fetch origin main && git switch -c <branch> origin/main`).
-- Touch only the note, its harness, its component and its test, plus any new
-  notes. Generated files (`dist/`, `quartz-site/static/mdx/`) are built during
-  the site build and are not committed.
+- Touch only the note, its harness, its figures and their tests, plus any new
+  notes.
 - Never edit `.github/workflows`.
 - Push and open the PR with `gh pr create`. In the description, open with a
   "Before:" paragraph and an "After:" paragraph, then list the facts you fixed
