@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: What limits a loop on a GPU, and how many groups of threads are enough for it, followed through the ten machine instructions of an array addition in a simulated H100 scheduler. With tables of memory distances, arithmetic units and launch costs.
+description: What limits a loop on a GPU, and how many groups of threads are enough for it, followed through the ten machine instructions of an array addition in a simulated H100 scheduler. Also how long a load takes from each kind of memory, what each arithmetic unit delivers and what a launch costs.
 sources:
   - title: "CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)"
     type: lecture
@@ -62,7 +62,7 @@ This loop is the body of a kernel, a function that thousands of GPU threads run 
 
 <Listing id="add" file="gpu-basics-experiments/kernels.cu" lines="7-11" lang="cpp" name="kernels.cu" />
 
-Each thread starts at its own number, `me`, and steps by the number of threads in the launch, so together they cover the arrays. Compiled for an H100, the loop is ten instructions. Threads run it in groups of 32, and a group that has the hardware to itself spends 649 of every 667 cycles waiting for its two loads. For arrays too large for the caches, nothing in the GPU shortens that wait. How many groups should share the hardware before one more is no use?
+Each thread starts at its own number, `me`, and steps by the number of threads in the launch, so together they cover the arrays. Compiled for an H100, the loop is ten instructions. Threads run it in groups of 32, and a group that has the hardware to itself spends 649 of every 667 cycles waiting for its two loads. The arrays are too large for the caches, so every load goes all the way to the GPU's memory. How many groups should share the hardware before one more is no use?
 
 ## Ten instructions, 667 cycles
 
@@ -78,17 +78,19 @@ Warps run on a streaming multiprocessor, or SM. It has four schedulers with 16 w
 
 <SmDrawing />
 
-Threads are [launched](/ml/gpu-programming/triton) in blocks of up to 1,024. A block stays on one SM, where its threads can wait for each other and exchange data through shared memory. Threads of different blocks can do neither, since the hardware starts the blocks in any order.<Side>Since Hopper, a launch can group blocks into clusters, which run at the same time and reach each other's shared memory.</Side>
+Threads are [launched](/ml/gpu-programming/triton) in blocks of up to 1,024. A block stays on one SM, where its threads can wait for each other and exchange data through shared memory. Threads of different blocks normally can do neither, since the hardware starts the blocks in any order.
 
 Below is one scheduler with a single warp of the addition. Add warps until one more changes nothing.
 
 <WarpTimeline id="loop" />
 
-<Try on="loop" do="add 6">Six warps</Try> are enough. The scheduler still issues in only 8% of cycles, but now the memory is always busy. One iteration moves 384 bytes: two loads and a store, for 32 threads, 4 bytes each. One scheduler's share of the H100's 3.35 TB/s is 3.2 bytes per cycle, so an iteration needs 120 cycles of transfer, and 667 cycles have room for five and a half of those. A <Try on="loop" do="add 7">seventh warp</Try> only makes every load wait longer in the queue.
+<Try on="loop" do="add 6">Six warps</Try> are enough. The scheduler still issues in only 8% of cycles, but now the memory is always busy. A <Try on="loop" do="add 7">seventh warp</Try> only makes every load wait longer in the queue.
 
-An iteration moves so little only when the 32 values of a load lie side by side. Memory is read in pieces of 32 bytes, so with scattered indices each value can cost 32 bytes instead of 4.
+One iteration moves 384 bytes: two loads and a store, 4 bytes each, for 32 threads. This scheduler's share of the memory is 3.2 bytes per cycle, so the transfer takes 120 cycles, and 667 cycles have room for five and a half of those.
 
-An H100's memory is rated at 3,350 GB/s and answers in about 350 ns. For an EPYC 9355P it is 500 GB/s and about 130 ns.<Side>The comparison is from the lectures of CSE 599K, *LLM Serving Systems*, University of Washington, Spring 2025 (Prof. Baris Kasikci, TA Kan Zhu), redone for chips with published latencies. The 130 ns follow from [Chips and Cheese](https://old.chipsandcheese.com/?p=37592), who measured over 220 ns on a sibling chip, nearly 90 more than on the 9355P.</Side> So the GPU has 7 times the bandwidth although each load takes nearly 3 times as long. Multiply rate and wait, and the CPU has 65 KB on the way at any moment and the GPU 1.2 MB, which takes 300,000 independent loads of a float.
+It is only 384 bytes when the 32 values of a load lie side by side. Memory is read in pieces of 32 bytes, so with scattered indices each value can cost 32 bytes instead of 4.
+
+An H100's memory has 7 times the bandwidth of an EPYC 9355P's, although each load takes nearly 3 times as long.<Side>3,350 GB/s and about 350 ns against 500 GB/s and about 130 ns. The comparison is from the lectures of CSE 599K, *LLM Serving Systems*, University of Washington, Spring 2025 (Prof. Baris Kasikci, TA Kan Zhu), redone for chips with published latencies. The 130 ns follow from measurements by [Chips and Cheese](https://old.chipsandcheese.com/?p=37592).</Side> The GPU delivers that only if enough loads are under way. Bandwidth times wait is 1.2 MB at any moment, or 300,000 loads of a float. For the CPU it is 65 KB.
 
 ## Which limit comes first
 
@@ -96,13 +98,13 @@ Load 16 bytes per thread instead of 4, and <Try on="loop" do="add_v4 2">two warp
 
 The third loop loads one float and puts it through 128 multiply-adds, each of which needs the result of the one before. Here the scheduler is what runs out: it issues in 45% of cycles with <Try on="loop" do="poly 4">four warps</Try> and in 95% with <Try on="loop" do="poly 9">nine</Try>.
 
-A warp alone takes $T_1$ cycles for an iteration, in which it issues $n$ instructions and moves $D$ bytes, so $W$ warps issue at most $Wn$ instructions in $T_1$ cycles. The memory, at $\beta$ bytes per cycle for this scheduler, lets one iteration through every $D/\beta$ cycles, and each brings $n$ instructions. The scheduler therefore issues in at most this share of cycles:<Side>[Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf) derives such limits for GPUs from Little's law: the work in flight is the rate times the wait.</Side>
+A warp alone issues the $n$ instructions of an iteration in $T_1$ cycles, so $W$ warps issue at most $Wn$ in that time. The memory sets a limit of its own. It moves $\beta$ bytes per cycle for this scheduler and an iteration needs $D$, so at best one iteration, with its $n$ instructions, gets through every $D/\beta$ cycles. The share of cycles in which the scheduler issues is therefore at most:<Side>[Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf) derives such limits for GPUs from Little's law: the work in flight is the rate times the wait.</Side>
 
 $$
 U(W) \le \min\left(1,\ \frac{W n}{T_1},\ \frac{n \beta}{D}\right)
 $$
 
-The middle term grows with every warp. The other two don't, and the smaller of them ends the gain. The number of warps worth having is the smaller of the last two rows, in bold.
+Only the middle term grows with the number of warps. Once it reaches the smaller of the other two, another warp adds nothing. The last two rows give the number of warps at which it reaches each of them, with the one reached first in bold.
 
 | | Add, 4 bytes a load | Add, 16 bytes a load | 128 multiply-adds |
 | --- | --- | --- | --- |
@@ -112,25 +114,25 @@ The middle term grows with every warp. The other two don't, and the smaller of t
 | Warps to fill the scheduler | 66.7 | 51.9 | **8.7** |
 | Warps to fill the memory | **5.6** | **1.4** | 14.7 |
 
-Profilers report the share of slots in use as occupancy. A high value isn't a goal: the second loop is as fast as it can be with 2 slots of 16.
+Profilers report the share of slots in use as occupancy. It needn't be high: the second loop is as fast as it can be with 2 slots of 16.
 
 If a loop needs more than 16 warps, each has to bring more work of its own. An unrolled loop can load several elements and then wait for all of them together. This takes registers, and [an SM has only so many to share out](/hardware/gpu-architecture#occupancy-registers-shared-memory-and-threads-per-block), so fewer warps fit.
 
-Stop once the memory is full. On an H100 with 32 warps per SM and 16-byte loads, going from 2 independent loads per thread to 8 [cut the measured bandwidth by 35%](https://arxiv.org/abs/2608.15764), for reasons the authors could not identify. The simulation here doesn't show that loss.
-
 ## Shorter waits
 
-Most of $T_1$ is the distance to the data. If the addition's arrays were in shared memory, an iteration would take 40 cycles instead of 667. A scheduler's quarter of the shared memory's 128 bytes per cycle would move the 384 bytes in 12. Three or four warps would fill it, and the scheduler would issue in 83% of cycles instead of 8%.
+For the first loop, nearly all of $T_1$ is the trip to memory and back. If its arrays were in shared memory, inside the SM, an iteration would take 40 cycles instead of 667. Four warps would then have the scheduler issue in 83% of cycles instead of 8%.
 
 | Where the data is | Size on an H100 | Cycles for a load | Bytes per cycle, whole GPU |
 | --- | --- | --- | --- |
-| Registers | 256 KB per SM | none, but 4 after the instruction that made it | |
+| Registers | 256 KB per SM | none | |
 | Shared memory | up to 228 KB per SM | 29 | 16,900 |
 | L1 cache | what shared memory leaves of 256 KB | 33 | 16,900 |
 | L2 cache | 50 MB | 258 or 414, near or far half | 4,470 |
 | Memory (HBM) | 80 GB | 656 | 1,690 |
 
-The cycles and the L2 cache's rate are Luo et al.'s measurements on the H800, the other rates an H100 SXM's peaks at 1.98 GHz. [Optimizing GPU Kernels](/ml/gpu-programming/optimizing-gpu-kernels) shows how to bring data close once and use it many times. Other GPUs' memory is slower than any row here: see [GPU Interconnects](/ml/gpu-programming/gpu-interconnects).
+The cycles and the L2 cache's rate were measured by Luo et al. on the H800. The other rates are an H100 SXM's peaks at 1.98 GHz.
+
+[Optimizing GPU Kernels](/ml/gpu-programming/optimizing-gpu-kernels) shows how to bring data close once and use it many times. The memory of another GPU is slower than any row here, as [GPU Interconnects](/ml/gpu-programming/gpu-interconnects) shows.
 
 ## Nine warps that wait together
 
@@ -140,16 +142,18 @@ By the formula, nine warps of multiply-adds keep a scheduler busy. That holds on
 
 Taking turns keeps identical warps in step. All nine finish their arithmetic at nearly the same time, and then all nine wait for memory.
 
-A fixed preference pulls them apart. The result of a multiply-add takes 4 cycles, so the four oldest warps are enough to use every cycle. They run ahead, and the others fill in while those four wait for memory.<Side>The rule drawn is greedy-then-oldest, from [Rogers et al.](https://people.ece.ubc.ca/~aamodt/papers/tgrogers.micro2012.pdf): it also stays with a warp while that warp is ready. Here a warp stalls after nearly every instruction, so staying hardly matters. Staying and then taking turns gives 67% too. [Narasiman et al.](https://doi.org/10.1145/2155620.2155656) describe the problem with turns.</Side>
+A fixed preference pulls them apart. The result of a multiply-add takes 4 cycles, so the four oldest warps are enough to use every cycle. They run ahead, and the others fill in while those four wait for memory.<Side>The rule drawn is greedy-then-oldest, from [Rogers et al.](https://people.ece.ubc.ca/~aamodt/papers/tgrogers.micro2012.pdf): it also stays with a warp while that warp is ready. Staying without the preference gives 67% too. [Narasiman et al.](https://doi.org/10.1145/2155620.2155656) describe the problem with turns.</Side>
 
-On a real GPU loads don't all take equally long, and that alone pulls warps out of step. Let each take 556 or 744 cycles at random, as Luo et al. found for the near and far half of the memory. Nine warps that take turns then fill 84% to 91% of cycles, and twelve fill at least 93%. NVIDIA doesn't say which rule its schedulers follow, so take the formula's number of warps as a minimum and try a few more.
+On a real GPU loads don't all take equally long, and that alone pulls warps out of step. If each takes 556 or 744 cycles at random, the times Luo et al. found for the near and far half of the memory, nine warps that take turns fill 84% to 91% of cycles.
+
+NVIDIA doesn't say which rule its schedulers follow, so take the formula's number of warps as a minimum and try a few more.
 
 <a id="numeric-format-throughput-tradeoffs"></a>
 ## What an instruction buys
 
-Each instruction goes to one of several kinds of unit, and these are far apart in what they finish per second. For an H100 SXM, without sparsity, in trillions of operations:
+A scheduler that issues in every cycle does as much work as its instructions carry. If all 528 issued an FP32 multiply-add in every cycle, the H100 would reach 67 trillion operations per second, its peak for that kind of instruction. Other units are far from that, in both directions:
 
-| Work | Unit | Peak per second |
+| Work | Unit | Trillion operations per second, H100 SXM |
 | --- | --- | --- |
 | $e^x$, $1/\sqrt{x}$, $\sin x$ | Special function units | 3.9 |
 | FP32 add, multiply, multiply-add | FP32 lanes ("CUDA cores") | 67 |
@@ -157,24 +161,22 @@ Each instruction goes to one of several kinds of unit, and these are far apart i
 | Matrix product, FP16 or BF16 | Tensor Cores | 989 |
 | Matrix product, FP8 or INT8 | Tensor Cores | 1,979 |
 
-An FP32 lane does one multiply-add for one thread, which counts as two operations. A Tensor Core instruction multiplies small matrices that a whole warp, or several, hold together, and in BF16 that is 15 times as fast.<Side>The rates are [NVIDIA's](https://www.nvidia.com/en-us/data-center/h100/), halved for the Tensor Cores because its table counts sparsity. The 3.9 is 16 results per SM and cycle, [as for FlashAttention-3](https://arxiv.org/abs/2407.08608).</Side>
+A multiply-add counts as two operations, for each of the warp's 32 threads. A Tensor Core instruction multiplies small matrices that a whole warp, or several, hold together. In BF16 the Tensor Cores are 15 times as fast as the FP32 lanes.<Side>The rates are [NVIDIA's](https://www.nvidia.com/en-us/data-center/h100/), halved for the Tensor Cores because its table counts sparsity. The 3.9 is 16 results per SM and cycle, [as for FlashAttention-3](https://arxiv.org/abs/2407.08608).</Side>
 
-A slow unit can take much of the time for very little of the work. Attention with 128 dimensions per head spends 512 operations of matrix products for each exponential in its softmax. The products run 250 times as fast, so all 512 take only twice as long as the one exponential. FlashAttention-3 therefore has one group of warps do the softmax while another does the products.
+Attention with 128 dimensions per head needs one exponential, in its softmax, for every 512 operations of matrix products. The products run 250 times as fast, so that one exponential takes half as long as all 512. FlashAttention-3 therefore does both at the same time, in different warps.
 
 Halving the width of a number doubles the Tensor Cores' rate. A kernel that waits for memory gains too, because [its numbers take half the bytes](/ml/serving-systems/quantization).
 
 ## What a launch costs
 
-Starting a kernel and waiting for it costs microseconds, whatever its size. NVIDIA [timed kernels](https://developer.nvidia.com/blog/cuda-graphs) that ran for 2.9 µs each on a V100. When the CPU waited for each one before launching the next, they started 9.6 µs apart.
+Starting a kernel and waiting for it costs microseconds, however many warps it has. NVIDIA [timed kernels](https://developer.nvidia.com/blog/cuda-graphs) that ran for 2.9 µs each on a V100. When the CPU waited for each one before launching the next, they started 9.6 µs apart. A launch only puts the kernel in a queue, so the CPU can prepare the next one while the GPU works, and then they started 3.8 µs apart.
 
-A launch only puts the kernel in a queue, so the CPU can prepare the next one while the GPU works, and the time falls to 3.8 µs. A CUDA graph, which submits a recorded sequence of kernels in one call, brings it to 3.4.
-
-Generating text one token at a time makes many short kernels, and there it pays to record them as a graph or to [fuse several into one](/ml/gpu-programming/optimizing-gpu-kernels).
+Generating text one token at a time makes many short kernels. There it pays to record them as a CUDA graph, which submits the whole sequence in one call, or to [fuse several into one](/ml/gpu-programming/optimizing-gpu-kernels).
 
 <details>
 <summary>From Hopper to Blackwell</summary>
 
-A binary compiled only for Hopper (`sm_90`) doesn't start on Blackwell. A compiled kernel runs only on GPUs whose compute capability, as NVIDIA calls it, has the same major version and the same or a higher minor one: 9.0 is the H100, 10.0 the B200, 12.0 the GeForce RTX 50 cards. An application that also carries PTX, NVIDIA's intermediate code, does run, because the driver compiles that for the GPU it finds. Set `CUDA_FORCE_PTX_JIT=1` on a Hopper machine to test it: a program without PTX then fails.
+A binary compiled only for Hopper (`sm_90`) doesn't start on Blackwell. A compiled kernel runs only on GPUs whose compute capability, as NVIDIA calls it, has the same major version and the same or a higher minor one: 9.0 is the H100, 10.0 the B200, 12.0 the GeForce RTX 50 cards. An application that also carries PTX, NVIDIA's intermediate code, does run, because the driver compiles it for the GPU it finds. Set `CUDA_FORCE_PTX_JIT=1` on a Hopper machine to test it: a program without PTX then fails.
 
 PTX for `sm_90a` is the exception. It uses instructions that only Hopper has, such as `wgmma` for the Tensor Cores, and has to be rewritten, for Blackwell's data center GPUs with `tcgen05`.
 
