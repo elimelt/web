@@ -20,8 +20,11 @@ function zones({ A, B }: Plan): string {
   const up: P = { x: mid.x + uy * h, y: mid.y - ux * h };
   const down: P = { x: mid.x - uy * h, y: mid.y + ux * h };
   const word = (p: P, lines: string[]) => `<text class="rr-word" x="${n(p.x)}" y="${n(p.y)}">${lines.map((l, i) => `<tspan x="${n(p.x)}" dy="${i ? "1.2em" : "0"}">${l}</tspan>`).join("")}</text>`;
-  const roomy = d >= 74;
-  const side = (s: number): P => ({ x: mid.x + s * ux * R, y: mid.y + s * uy * R - 7 });
+  const roomy = d >= 84;
+  // High in each crescent, so that its middle is free for a station.
+  const [off, up1] = [57, ux < 0 ? -1 : 1];
+  const out = Math.sqrt(R * R - off * off);
+  const side = (s: number): P => ({ x: mid.x + s * ux * out + up1 * uy * off, y: mid.y + s * uy * out - up1 * ux * off - 7 });
   return `<path class="rr-only-a" d="${crescent(A, B, [up, down])}"/><path class="rr-only-b" d="${crescent(B, A, [down, up])}"/>
 ${circle(A, "rr-reach rr-a")}${circle(B, "rr-reach rr-b")}
 ${roomy ? word(side(-1), ["hears A,", "can’t reach B"]) + word(side(1), ["reaches B,", "can’t hear A"]) : ""}${word({ x: mid.x, y: mid.y - 64 }, ["hears A,", "reaches B"])}`;

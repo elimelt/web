@@ -63,6 +63,12 @@ export function plot(rules: Rules, ready: number): string {
       const word = all.length > 1 && all.every((g) => g.kind === f.kind) ? "both lost" : `${f.kind} lost`;
       const [from, to] = f.hurt!;
       const wide = to - from > 90;
+      // A receiver that is sending itself keeps its bar and its label: the loss goes below, the word to a free side.
+      const own = shown.find((g) => g.by === f.to && g.start < to && g.end > from);
+      if (own) {
+        const left = from - FROM > 100;
+        return `<b class="rx-lost" style="${span(from, to)};${box(n, row(f.to) + 0.8, 0.2)}"></b><span class="rx-beside${left ? " rx-before" : ""}" style="left:${pct(left ? from : own.end)};${box(n, row(f.to) + 0.68, 0.32)}">${word}</span>`;
+      }
       const beside = wide ? "" : `<span class="rx-beside" style="left:${pct(to)};${box(n, row(f.to) + 0.4, 0.3)}">${word}</span>`;
       return `<b class="rx-lost" style="${span(from, to)};${box(n, row(f.to) + 0.25, 0.64)}">${wide ? `<span>${word}</span>` : ""}</b>${beside}`;
     })
