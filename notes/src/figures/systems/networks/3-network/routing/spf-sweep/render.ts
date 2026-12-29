@@ -14,7 +14,7 @@ const MAX = 520;
 const pc = (cost: number): string => `${((100 * cost) / MAX).toFixed(2)}%`;
 
 /** Where a cost label sits by default, and the few that would be crossed there. */
-const NUDGE: Record<number, [number, number]> = { 0: [-8, 0], 2: [12, 2], 3: [0, 9], 9: [11, 9], 13: [13, 5], 5: [0, -8], 7: [0, -8], 12: [0, -8], 10: [12, 3], 11: [-10, 2], 6: [11, 0], 4: [0, 8], 8: [0, 8] };
+const NUDGE: Record<number, [number, number]> = { 0: [-12, 0], 1: [11, -5], 2: [12, 2], 3: [0, 9], 9: [11, 9], 13: [13, 5], 5: [0, -8], 7: [0, -8], 12: [0, -8], 10: [12, 3], 11: [-10, 2], 6: [11, 0], 4: [0, 8], 8: [0, 8] };
 
 function map(step: Step): string {
   const isFinal = (v: number) => step.final.includes(v);
@@ -45,12 +45,14 @@ function rows(steps: Step[], k: number): string {
       let mark = "";
       if (e) {
         const how = e.first === null ? "" : ` <span>${e.first === v ? "direct" : `via ${NAMES[e.first]}`}</span>`;
-        const left = e.cost > MAX * 0.5;
+        const left = e.cost > MAX * 0.55;
+        // On the right it starts after the dearer way, if that is drawn.
+        const from = moved ? moved.old! : e.cost;
         const ghost = moved ? `<s style="left:${pc(e.cost)};width:${pc(moved.old! - e.cost)}"></s><u style="left:${pc(moved.old!)}"></u>` : "";
-        mark = `${ghost}<i style="left:${pc(e.cost)}"></i><em class="${left ? "rs-left" : ""}" style="${left ? `right:${pc(MAX - e.cost)}` : `left:${pc(e.cost)}`}"><b>${e.cost}</b>${how}</em>`;
+        mark = `<em style="${left ? `right:${pc(MAX - e.cost)}` : `left:${pc(from)}`}"><b>${e.cost}</b>${how}</em>${ghost}<i style="left:${pc(e.cost)}"></i>`;
       }
       const cls = `${isFinal ? "rs-final" : e ? "rs-open" : "rs-unseen"}${v === step.router ? " rs-latest" : ""}`;
-      return `<li class="${cls}"><strong>${NAMES[v]}</strong><div class="rs-track"><div class="rs-swept" style="width:${pc(now)}"></div>${mark}</div></li>`;
+      return `<li class="${cls}"><strong>${NAMES[v]}</strong><div class="rs-track"><div class="rs-now" style="left:${pc(now)}"></div>${mark}<div class="rs-swept" style="width:${pc(now)}"></div></div></li>`;
     })
     .join("");
 }

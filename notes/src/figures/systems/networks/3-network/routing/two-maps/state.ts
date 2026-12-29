@@ -70,9 +70,10 @@ function verdict(m: Moment): string {
 export function readout(s: State, st: Story): { vector: string; flood: string } {
   const v = Math.min(s.t, st.vector.length - 1);
   const f = Math.min(s.t, st.flood.length - 1);
-  const over = (n: number, all: Moment[]) => (n === all.length - 1 && s.t > n ? " (settled)" : "");
+  // The number is the one marked in the table, also after the last change.
+  const when = (n: number) => (s.t > n ? `${s.t}, settled since ${n}` : String(n));
   return {
-    vector: `Round ${v}${over(v, st.vector)}: ${verdict(st.vector[v])}.`,
-    flood: `Step ${f}${over(f, st.flood)}: ${verdict(st.flood[f])}.`,
+    vector: `Round ${when(v)}: ${verdict(st.vector[v])}.`,
+    flood: `Step ${when(f)}: ${verdict(st.flood[f])}.`,
   };
 }

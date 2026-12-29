@@ -128,7 +128,7 @@ test("states from the text, and the words over the maps", () => {
   assert.equal(parse("t=900", OPENING).t, LAST);
   assert.deepEqual(readout(OPENING, story(OPENING)), {
     vector: "Round 12: 10 routers send in circles.",
-    flood: "Step 5 (settled): 10 routers know no route.",
+    flood: "Step 12, settled since 5: 10 routers know no route.",
   });
   assert.match(render(), /aria-pressed="true"/);
   assert.match(views(OPENING, true).event, /Last change: Washington – New York cut\. Cut before that: Chicago – New York\./);

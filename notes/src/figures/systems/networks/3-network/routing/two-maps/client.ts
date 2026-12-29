@@ -13,6 +13,8 @@ function toggle(toggles: number[], link: number): number[] {
 
 define("routing-two-maps", (root) => {
   let state: State = { ...OPENING };
+  /** The map a sentence is about: RIP's, unless it says "see=ospf". */
+  let about = "vector-map";
   const back = part<HTMLButtonElement>(root, "back");
   const on = part<HTMLButtonElement>(root, "on");
   const draw = () => {
@@ -57,5 +59,17 @@ define("routing-two-maps", (root) => {
   });
   enable(root);
   draw();
-  return { apply: (text) => go(parse(text, state)) };
+  return {
+    apply: (text) => {
+      about = text.includes("see=ospf") ? "flood-map" : "vector-map";
+      go(parse(text, state));
+    },
+    // On a phone the figure is taller than the screen, so the page goes to a
+    // heading, and stops short of it by the bar that stands over the maps.
+    target: () => {
+      const heading = part(root, about).closest("section")!.querySelector("h3")!;
+      heading.style.scrollMarginTop = `${root.querySelector<HTMLElement>(".rm-bar")!.offsetHeight}px`;
+      return heading;
+    },
+  };
 });
