@@ -3,13 +3,19 @@
 1. exact expected comparisons and different keys read, for a million keys
 2. the same against simulated lists of 2,000 keys
 3. what is left of a search after the tallest keys are deleted
-4. how many keys a treap attacker who only deletes can keep
+4. a treap that loses its highest keys except for a staircase
+5. the nodes that one insertion into a treap copies
 """
 import random
 import statistics as st
+import sys
 from bisect import bisect_left
+from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))  # python3 -I leaves it out
+import treap
 
 
 def exact(n, p, levels=60):
@@ -26,6 +32,19 @@ def exact(n, p, levels=60):
         cmps += moves + stop
         keys += moves + (1 - p) * stop
     return cmps.mean(), keys.mean()
+
+
+def tied(n, p, levels=60):
+    """Mean depth of the tree that shape() in treap.py gives for these heights: 1 for the key itself, and for each
+    distance d the chances that the key d places to the left is at least as tall as all d others in the stretch, or
+    that the key d places to the right is taller than all of them."""
+    d = np.arange(1, n)
+    above = np.zeros(n - 1)
+    for h in range(1, levels):
+        above += (1 - p) * p ** (h - 1) * np.exp(d * np.log1p(-(p**h)))
+        if h > 1:
+            above += (1 - p) * p ** (h - 1) * np.exp(d * np.log1p(-(p ** (h - 1))))
+    return 1 + float(((n - d) * above).sum()) / n
 
 
 def heights(n, p, r):
@@ -94,6 +113,39 @@ def treap_mean(pri):
     return 1 + (seen(pri) + seen(pri[::-1])) / len(pri)
 
 
+def rise(xs):
+    """Places of one longest run of numbers that rise from left to right."""
+    tail, end, before = [], [], []
+    for i, x in enumerate(xs):
+        j = bisect_left(tail, x)
+        tail[j : j + 1], end[j : j + 1] = [x], [i]
+        before.append(end[j - 1] if j else -1)
+    run, i = [], end[-1]
+    while i >= 0:
+        run.append(i)
+        i = before[i]
+    return run
+
+
+def staircase(pri, m):
+    """What is left when the m highest priorities go, except for a longest rise among them."""
+    cut = sorted(pri)[-m]
+    high = [i for i, x in enumerate(pri) if x >= cut]
+    stairs = {high[i] for i in rise([pri[i] for i in high])}
+    return [x for i, x in enumerate(pri) if x < cut or i in stairs]
+
+
+def new_nodes(n, r):
+    """Nodes that one insertion into a treap of n keys makes, the new key's included."""
+    tree = None
+    for k in r.sample(range(n), n):
+        tree = treap.insert(tree, 2 * k, r.random())
+    def nodes(t):
+        return {id(t): t} | nodes(t.left) | nodes(t.right) if t else {}
+    old = nodes(tree)
+    return st.mean(len(nodes(treap.insert(tree, 2 * r.randrange(n + 1) - 1, r.random())).keys() - old.keys()) for _ in range(200))
+
+
 def main():
     r = random.Random(1)
     n = 10**6
@@ -107,6 +159,8 @@ def main():
     for _ in range(200):
         h = heights(60, 0.5, r)
         assert abs(quick(h) - walk(h)[0]) < 1e-9
+    for p in (0.5, 0.25):
+        print("n=%d p=%.2f: the tree with the same heights has mean depth %.2f" % (10**6, p, tied(10**6, p)))
     n = 20000
     for limit in (99, 4, 2, 1):
         kept, lists, treaps = [], [], []
@@ -118,14 +172,18 @@ def main():
             lists.append(quick(h))
             treaps.append(treap_mean([x for x in pri if x <= cut]))
         print("n=%d without heights above %d: %.1f%% deleted, skip list %.1f comparisons, treap without as many of its highest %.1f" % (n, limit, 100 * (1 - st.mean(kept)), st.mean(lists), st.mean(treaps)))
-    runs = []
-    for _ in range(20):
-        tail = []
-        for x in (r.random() for _ in range(10**5)):
-            i = bisect_left(tail, x)
-            tail[i : i + 1] = [x]
-        runs.append(len(tail))
-    print("n=100000: longest run of keys with rising priorities %.0f" % st.mean(runs))
+    for n, times in ((20000, 20), (10**6, 8)):
+        got = []
+        for _ in range(times):
+            pri = [r.random() for _ in range(n)]
+            h = heights(n, 0.5, r)
+            left, low = staircase(pri, n // 16), [x for x in h if x <= 4]
+            got.append((treap_mean(pri), treap_mean(left), 100 - 100 * len(left) / n, quick(h), quick(low), 100 - 100 * len(low) / n))
+        print("n=%d: treap %.1f, leaving a staircase %.1f (%.1f%% deleted); skip list %.1f, without heights above 4 %.1f (%.1f%% deleted)" % (n, *map(st.mean, zip(*got))))
+    n = 1000
+    sims = [new_nodes(n, r) for _ in range(20)]
+    path = lambda n: 2 * sum(1 / k for k in range(1, n + 2)) - 2
+    print("an insertion makes %.1f nodes at n=%d; mean path to a missing key and the new node %.1f, at n=10^6 %.1f" % (st.mean(sims), n, path(n) + 1, path(10**6) + 1))
 
 
 if __name__ == "__main__":
