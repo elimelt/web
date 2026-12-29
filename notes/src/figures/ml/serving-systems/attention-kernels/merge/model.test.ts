@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addCut, attend, merge, moveCut, off, pieces, run } from "./model.ts";
-import { REACH, rowOf } from "./render.ts";
+import { REACH, rowOf, shareLabel } from "./render.ts";
 
 const folder = new URL("../../../../../../content/ml/serving-systems/attention-kernels/", import.meta.url);
 const json = (name: string | URL) => JSON.parse(readFileSync(new URL(name, folder), "utf8"));
@@ -45,6 +45,7 @@ test("what the text says about cuts", () => {
   assert.equal(best, 1);
   assert.equal(one[0].plainOff.toFixed(2), "0.54");
   assert.equal(one[0].share[0].toFixed(2), "0.75");
+  assert.match(shareLabel(row.keys, [1], one[0].share, false), /Heaviest: key 1, with 75%$/);
   assert.equal(run(row, [64, 128, 192], true).plainOff.toFixed(1), "1.1");
   for (const o of one) for (const v of [...o.plain, ...o.merged]) assert.ok(Math.abs(v) < REACH);
 });

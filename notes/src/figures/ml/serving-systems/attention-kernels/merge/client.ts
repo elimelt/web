@@ -3,7 +3,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { addCut, moveCut, run } from "./model.ts";
-import { MOST, START, handleHtml, offText, outputHtml, rowOf, sharesHtml, stripHtml } from "./render.ts";
+import { MOST, START, handleHtml, offText, outputHtml, rowOf, shareLabel, sharesHtml, stripHtml } from "./render.ts";
 import data from "./row.json";
 
 define("attn-cuts", (root) => {
@@ -21,6 +21,7 @@ define("attn-cuts", (root) => {
     const o = run(row, cuts, deal.checked);
     part(root, "bars").innerHTML = stripHtml(row, cuts, deal.checked);
     part(root, "shares").innerHTML = sharesHtml(n, cuts, o.share, deal.checked);
+    part(root, "heaviest").textContent = shareLabel(n, cuts, o.share, deal.checked);
     part(root, "plain").innerHTML = outputHtml(o.plain, row.ref);
     part(root, "merged").innerHTML = outputHtml(o.merged, row.ref);
     part(root, "plain-off").textContent = offText(o.plainOff);

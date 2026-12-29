@@ -29,11 +29,19 @@ const pct = (x: number): string => {
   return p >= 99.95 ? "100%" : p >= 10 ? `${p.toFixed(0)}%` : p >= 0.05 ? `${p.toFixed(1)}%` : "0%";
 };
 
+const which = (keys: number[], dealt: boolean): string => (dealt ? `keys ${keys[0] + 1}, ${keys[1] + 1}, …` : keys.length === 1 ? `key ${keys[0] + 1}` : `keys ${keys[0] + 1}–${keys.at(-1)! + 1}`);
+
+/** Names the heaviest piece, which may be too narrow to carry its own number. */
+export function shareLabel(n: number, cuts: number[], share: number[], dealt: boolean): string {
+  const at = share.indexOf(Math.max(...share));
+  return `Each piece’s share of the weight. Heaviest: ${which(pieces(n, cuts, dealt)[at], dealt)}, with ${pct(share[at])}`;
+}
+
 export function sharesHtml(n: number, cuts: number[], share: number[], dealt: boolean): string {
   return pieces(n, cuts, dealt)
     .map((keys, i) => {
-      const which = dealt ? `keys ${keys[0] + 1}, ${keys[1] + 1}, …` : keys.length === 1 ? `key ${keys[0] + 1}` : `keys ${keys[0] + 1}–${keys.at(-1)! + 1}`;
-      return `<li style="flex-grow:${dealt ? 1 : keys.length}" title="${which}: ${pct(share[i])}"><b>${pct(share[i])}</b><span>${which}</span></li>`;
+      const name = which(keys, dealt);
+      return `<li style="flex-grow:${dealt ? 1 : keys.length}" title="${name}: ${pct(share[i])}"><b>${pct(share[i])}</b><span>${name}</span></li>`;
     })
     .join("");
 }
@@ -59,7 +67,7 @@ export function render(data: unknown): string {
   const o = run(row, START);
   return `<p class="ak-label">Scores of 256 keys for one query</p>
 <div class="ak-strip" data-part="strip"><div data-part="bars">${stripHtml(row, START, false)}</div><div data-part="cuts">${handleHtml(START, row.keys, false)}</div></div>
-<p class="ak-label ak-sub">Each piece’s share of the weight</p>
+<p class="ak-label ak-sub" data-part="heaviest">${shareLabel(row.keys, START, o.share, false)}</p>
 <ol class="ak-shares" data-part="shares">${sharesHtml(row.keys, START, o.share, false)}</ol>
 <div class="ak-controls"><button type="button" name="less" disabled>Remove a cut</button><button type="button" name="more" disabled>Add a cut</button><label><input type="checkbox" name="deal" disabled> deal the keys out in turn</label></div>
 <div class="ak-out ak-plain"><p><span>Plain mean of the pieces’ outputs</span> <b data-part="plain-off">${offText(o.plainOff)}</b></p><div data-part="plain">${outputHtml(o.plain, row.ref)}</div></div>
