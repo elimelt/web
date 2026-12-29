@@ -88,7 +88,7 @@ export const PROGRAMS: Program[] = [
       return steps;
     },
     right: "more",
-    why: "The old rounds get about twice as long, and the new ones take a step or two each.",
+    why: "The old rounds get about twice as long, and 1,024 short new ones come on top.",
   },
   {
     name: "calls",
