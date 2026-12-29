@@ -4,9 +4,7 @@ aliases:
   - networks/reference
 category: Networks
 tags:
-  - computer-networks
-  - systems-approach
-  - textbook
+  - network-architecture
 date: 2024-03-26
 updated: 2026-12-22
 authors:

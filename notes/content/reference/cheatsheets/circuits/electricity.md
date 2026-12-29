@@ -2,13 +2,10 @@
 title: Electric Circuit Analysis
 aliases:
   - cheatsheets/circuits/electricity
-category: Reference
+category: Circuits and Digital Design
 tags:
   - circuits
-  - ohms-law
-  - kirchhoffs-laws
-  - impedance
-  - power
+  - cheatsheet
 date: 2024-03-11
 updated: 2026-12-22
 authors:

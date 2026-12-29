@@ -2,8 +2,7 @@
 title: Distributed Storage Case Studies
 category: Distributed Systems
 tags:
-  - distributed systems
-  - storage
+  - storage-systems
   - papers
 date: 2026-12-06
 updated: 2026-12-22

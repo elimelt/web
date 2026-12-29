@@ -7,6 +7,8 @@ import datetime as dt
 import json
 from pathlib import Path
 
+from catalog import taxonomy
+
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTENT_ROOT = ROOT / "content"
@@ -117,6 +119,7 @@ def main() -> int:
     if not args.path or not args.title or not args.category:
         raise SystemExit("path, --title, and --category are required")
 
+    taxonomy.require(args.category, args.tags)
     target = validate_target(args.path)
     template = json.loads(templates[args.template].read_text(encoding="utf-8"))
     rendered = render_notebook(
