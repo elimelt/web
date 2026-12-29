@@ -1,9 +1,10 @@
 // The loss of each medium against distance, both drawn so that equal steps down
 // are equal shares of the power and equal steps right are equal multiples.
 
-import { MEDIA, length, overtaken, type Key } from "./model.ts";
+import { MEDIA, length, overtaken, reach, type Key } from "./model.ts";
 
-const [X0, X1] = [1, 1e7];
+// Room at the right for the words on the grid lines, clear of the last cable.
+const [X0, X1] = [1, 2e7];
 const DEEP = 180;
 const W = 700;
 const H = 360;
@@ -18,7 +19,10 @@ function curve(loss: (d: number) => number): string {
   for (let i = 0; i <= 700; i++) {
     const m = X0 * (X1 / X0) ** (i / 700);
     const db = loss(m);
-    if (db > DEEP) break;
+    if (db > DEEP) {
+      pts.push(`${n(x(reach(loss, DEEP)))} ${H}`);
+      break;
+    }
     pts.push(`${n(x(m))} ${n(y(Math.max(0, db)))}`);
   }
   return `M${pts.join("L")}`;
@@ -45,7 +49,7 @@ export function render(): string {
   const ticks: [number, string][] = [[1, "1 m"], [100, "100 m"], [1e4, "10 km"], [1e6, "1,000 km"]];
   const met = (["cat6a", "coax", "multi", "single"] as Key[]).map((k) => length(overtaken(k)));
   return `<p class="ml-title">Power lost on the way, and what is left</p>
-<div class="ml-plot" role="img" aria-label="Loss against distance from 1 metre to 10,000 kilometres. Radio starts at 40 decibels and grows by 20 for each tenfold distance. Every cable starts near zero and then falls away steeply. Radio loses less than twisted pair beyond ${met[0]}, coax beyond ${met[1]}, multi-mode fibre beyond ${met[2]} and single-mode fibre beyond ${met[3]}.">
+<div class="ml-plot" role="img" aria-label="Loss against distance from 1 metre to 20,000 kilometres. Radio starts at 40 decibels and grows by 20 for each tenfold distance. Every cable starts near zero and then falls away steeply. Radio loses less than twisted pair beyond ${met[0]}, coax beyond ${met[1]}, multi-mode fibre beyond ${met[2]} and single-mode fibre beyond ${met[3]}.">
 <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${grid}${guided}<path class="ml-radio" d="${curve(MEDIA.radio.loss)}"/></svg>
 ${levels.map(([db, t]) => `<span class="ml-level" style="top:${n((100 * db) / DEEP)}%">${db} dB<span>${t}</span></span>`).join("")}${crosses}${names}<span class="ml-name ml-air" style="${at(0, y(10))}">${named("radio", "radio")}</span></div>
 <div class="ml-axis" aria-hidden="true">${ticks.map(([m, t], i) => `<span style="left:${n((100 * x(m)) / W)}%"${i ? "" : ' class="ml-first"'}>${t}</span>`).join("")}</div>`;
