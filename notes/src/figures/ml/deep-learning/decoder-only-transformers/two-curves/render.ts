@@ -14,11 +14,11 @@ export function render(): string {
   const ys = [0, 1, 2, 3, 4].map((v) => `<line stroke="currentColor" class="grid" x1="${LEFT}" x2="${W - RIGHT}" y1="${y(v)}" y2="${y(v)}"/><text x="${LEFT - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
   const xs = [0, 1000, 2000, 3000].map((v) => `<text x="${x(v)}" y="${BASE + 17}" text-anchor="${v ? (v === 3000 ? "end" : "middle") : "start"}">${v ? v.toLocaleString("en-US") : "0 steps"}</text>`).join("");
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Training loss over 3,000 steps. Both models fall together to about 2.1 by step 550. Then one goes on falling slowly to 1.5, and the other drops to 0.1 within about 150 steps.">
-<text x="0" y="12">loss, nats a letter</text>
+<text x="0" y="12">training loss</text>
 ${ys}${xs}
 <path fill="none" stroke="currentColor" stroke-width="2" class="masked" d="${path(masked.log)}"/>
 <path fill="none" stroke="currentColor" stroke-width="2" class="open" d="${path(open.log)}"/>
-<text class="name masked" x="${x(2990)}" y="${y(1.55) - 12}" text-anchor="end">writes verse</text>
+<text class="name masked" x="${x(2990)}" y="${y(1.55) + 18}" text-anchor="end">writes verse</text>
 <text class="name open" x="${x(2990)}" y="${y(0.07) - 8}" text-anchor="end">writes C’s</text>
 </svg>`;
 }

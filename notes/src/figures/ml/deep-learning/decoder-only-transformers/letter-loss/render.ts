@@ -42,6 +42,6 @@ export function render(): string {
   return `<p class="who up">Trained with the mask</p>
 <div class="line" data-part="line" aria-hidden="true">${cells(view)}</div>
 <p class="who down">Trained without it</p>
-<div class="ends"><label>Letters read <input type="range" name="read" min="1" max="${n}" value="${n}" disabled></label> <output data-part="count">${n}</output> <button type="button" name="other" disabled>Another passage</button></div>
+<div class="ends"><label>Letters read <input type="range" name="read" min="1" max="${n}" value="${n}" disabled> <output data-part="count">${n}</output></label> <button type="button" name="other" disabled>Another passage</button></div>
 <p class="sum" data-part="sum" aria-live="polite">${readout(view)}</p>`;
 }
