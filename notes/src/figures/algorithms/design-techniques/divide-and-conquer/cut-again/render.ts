@@ -60,5 +60,5 @@ export function render(): string {
 <div class="ca-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Digit products and measured time against the size at which cutting stops, as shares of the uncut product"><g data-part="plot">${plotSvg(START, START)}</g></svg>
 <input type="range" name="cuts" min="0" max="${CUTS}" value="${START}" aria-label="Number of cuts" aria-valuetext="${cutText(START)}" disabled></div></div>
 <p class="ca-read" data-part="readout" aria-live="polite">${readoutHtml(START)}</p>
-<p class="ca-key">Left: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. It is cut like any other, so it has a white quarter of its own. Right: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
+<p class="ca-key">Left: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. The next cut takes a white quarter out of it, as out of any other piece. Right: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
 }
