@@ -1,6 +1,7 @@
 """Checks what the note says about one_loop.py: python3 one_loop_test.py (15 s)"""
 import operator, random, statistics
 from collections import Counter
+from elements import NAMES, registers
 from one_loop import count, distinct, rank, sketch
 
 random.seed(1)
@@ -37,4 +38,13 @@ assert abs(c[1] - 50_000) < 800 and abs(c[2] - 25_000) < 700
 e = [distinct(sketch((f"{t}-{i}" for i in range(3526)), 1, 256, rank, max)) / 3526 - 1 for t in range(300)]
 print(f"300 streams, 256 cells: mean error {statistics.mean(e):+.1%}, spread {statistics.stdev(e):.1%}")
 assert abs(statistics.mean(e) - 0.004) < 0.012 and abs(statistics.stdev(e) - 0.065) < 0.009
+
+# the 16 registers of the first figure: the mean guess, times 16, times the constant for 16
+R = registers(NAMES)
+guesses = [2.0 ** c for c in R]
+assert sum(guesses) == 512 and round(statistics.harmonic_mean(guesses), 1) == 9.9
+assert round(distinct([R], 1)) == 159 and round(distinct([R], 0.673)) == 107
+
+# min: from 0 the cells never move
+assert not any(map(any, sketch(S, 1, 256, lambda v: v, min)))
 print("ok")

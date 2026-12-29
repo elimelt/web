@@ -18,9 +18,10 @@ def rank(v):
     """Zero bits at the start of v, plus one."""
     return 65 - v.bit_length()
 
-def distinct(T):
+def distinct(T, alpha=0.7213):
     m = len(T[0])
-    return 0.7213 * m * m / sum(2.0 ** -c for c in T[0])
+    mean = m / sum(2.0 ** -c for c in T[0])
+    return alpha * m * mean
 
 def count(T, x):
     return min(row[h(r, x) % len(row)]
