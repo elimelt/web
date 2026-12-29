@@ -43,7 +43,8 @@ int main(int argc, char *argv[]) {
   int s = socket(AF_INET, SOCK_STREAM, 0);
   if (s < 0)
     die("socket");
-  if (connect(s, res->ai_addr, res->ai_addrlen) < 0)
+  if (connect(s, res->ai_addr,
+              res->ai_addrlen) < 0)
     die("connect");
   freeaddrinfo(res);
 
