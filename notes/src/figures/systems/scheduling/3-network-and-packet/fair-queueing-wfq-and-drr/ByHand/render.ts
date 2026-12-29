@@ -27,7 +27,7 @@ export function queuesHtml(picks: string, live: boolean): string {
 
 export function render(): string {
   const r = send(TURNS);
-  return `${plotHtml({ ps: ABC, f: FLUID, out: r.out, total: TOTAL, wireName: IN_TURN, fluidName: "Fluid link, 8 Mb/s: a packet's colour ends when its last byte is through" })}
+  return `${plotHtml({ ps: ABC, f: FLUID, out: r.out, total: TOTAL, wireName: IN_TURN, fluidName: "Fluid link, 8 Mb/s: a packet is through at the dark edge of its strip" })}
 <p class="fl-say" data-part="say" aria-live="polite">${sayHtml(r)}</p>
 <div class="fl-row bh-queues"><span>Send from</span><span class="bh-buttons" data-part="queues">${queuesHtml(TURNS, false)}</span><button type="button" name="back" class="bh-back" disabled>take one back</button></div>`;
 }

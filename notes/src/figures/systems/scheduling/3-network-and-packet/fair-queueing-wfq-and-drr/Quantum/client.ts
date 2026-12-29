@@ -11,7 +11,7 @@ define("fluid-quantum", (root) => {
   const draw = () => {
     const r = run(QUANTA[quantum.valueAsNumber] ?? 1000, first.checked);
     part(root, "lean").innerHTML = leanHtml(SMALL, FLUID, r.out, TOTAL, "D");
-    part(root, "wire").innerHTML = wireHtml(SMALL, FLUID, r.out, TOTAL);
+    part(root, "wire").innerHTML = wireHtml(SMALL, FLUID, r.out, TOTAL, "D");
     part(root, "wire").setAttribute("aria-label", spoken(SMALL, r.out));
     part(root, "turns").innerHTML = turnsHtml(r);
     part(root, "say").innerHTML = sayHtml(r);

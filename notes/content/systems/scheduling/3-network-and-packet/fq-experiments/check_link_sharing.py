@@ -38,6 +38,11 @@ def main(trace=None):
         assert worst(dep, gps, big) <= 1 + 1e-9, trial
         # Equal numbers may be broken either way; otherwise the two agree exactly.
         assert all(abs(a - b) < 1e-6 for a, b in zip(dep, ref)), trial
+    q = FairQueue(1.0)
+    same = [{"from": f} for f in "ABC"]
+    for p in same:
+        q.arrive(0, p["from"], 1500, p)
+    assert [q.send() for _ in same] == same
     print("FairQueue: as fq.wfq in 400 random cases, never more than one largest packet late")
 
     for trial in range(400):

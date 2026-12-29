@@ -47,13 +47,16 @@ export function leanHtml(ps: Packet[], f: Fluid, out: (number | undefined)[], to
   return `<svg viewBox="0 0 ${total} 40" preserveAspectRatio="none" aria-hidden="true">${order.map(line).join("")}</svg>`;
 }
 
-export function wireHtml(ps: Packet[], f: Fluid | null, out: (number | undefined)[], total: number): string {
+export function wireHtml(ps: Packet[], f: Fluid | null, out: (number | undefined)[], total: number, about?: string): string {
   return ps
     .map((p) => {
       const to = out[p.id];
       if (to === undefined) return "";
       const late = f && to - f.finish[p.id] > 1 ? " fl-is-late" : "";
-      return `<i class="fl-block${late}" style="--hue:${hue(p.flow)};left:${pc(to - p.size, total)};width:${pc(p.size, total)}">${label(p, p.size / total)}</i>`;
+      const inside = label(p, p.size / total);
+      // The packet the figure is about keeps its name when it is too narrow to hold it.
+      const tag = !inside && p.flow === about ? `<em class="fl-tag" style="left:${pc(to - p.size / 2, total)}">${p.flow}</em>` : "";
+      return `<i class="fl-block${late}" style="--hue:${hue(p.flow)};left:${pc(to - p.size, total)};width:${pc(p.size, total)}">${inside}</i>${tag}`;
     })
     .join("");
 }
@@ -85,7 +88,7 @@ export function plotHtml({ ps, f, out, total, wireName, fluidName = "Fluid link"
   return `<p class="fl-name">${fluidName}</p>
 <div class="fl-fluid" data-part="fluid" role="img" aria-label="On the fluid link, ${ps.map((p) => `${name(p)} ends at ${ms(f.finish[p.id])}`).join(", ")}.">${fluidHtml(ps, f, total)}</div>
 <div class="fl-lean" data-part="lean">${leanHtml(ps, f, out, total, about)}</div>
-<div class="fl-wire" data-part="wire" role="img" aria-label="${spoken(ps, out)}">${wireHtml(ps, f, out, total)}</div>
+<div class="fl-wire" data-part="wire" role="img" aria-label="${spoken(ps, out)}">${wireHtml(ps, f, out, total, about)}</div>
 <p class="fl-name fl-under" data-part="wire-name">${wireName}</p>
 <div class="fl-axis" aria-hidden="true">${axisHtml(total)}</div>`;
 }

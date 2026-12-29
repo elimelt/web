@@ -63,7 +63,8 @@ def main(trace, out):
                         "gps_max_events_per_update": g.max_events_per_update,
                         "gps_flow_exits_per_pkt": g.flow_exits / len(pk),
                         "gps_max_exits_per_update": g.max_exits_per_update,
-                        "small_p99_delay_ms": pct([(d - p[0]) * 1e3 for d, p in zip(gdep, pk) if p[2] in small], 0.99)})
+                        "small_p99_delay_ms": pct([(d - p[0]) * 1e3 for d, p in zip(gdep, pk) if p[2] in small], 0.99),
+                        "small_mean_delay_ms": statistics.mean((d - p[0]) * 1e3 for d, p in zip(gdep, pk) if p[2] in small)})
         print("window", wi, "done", len(pk), "pkts", len(flows), "flows", file=sys.stderr)
     json.dump(res, open(out, "w"), indent=0)
 
