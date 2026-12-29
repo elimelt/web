@@ -3,7 +3,7 @@
 This directory contains my technical notes and the source for
 [notes.elimelt.com](https://notes.elimelt.com). The notes are ordinary Markdown,
 can be edited as an [Obsidian](https://obsidian.md/) vault, and are published as
-a connected knowledge garden with [Quartz](https://quartz.jzhao.xyz/).
+a site built with [Astro](https://astro.build/).
 
 Much of the information is paraphrased from textbooks, papers, and lectures. I
 claim no ownership over those sources. The collection is a work in progress; if
@@ -11,77 +11,35 @@ you have a question or correction, feel free to [reach out](https://elimelt.com/
 
 ## Local development
 
-Requirements:
-
-- Git
-- Node.js 22 or newer
-- npm
-
-Optional notebook tooling:
-
-- Python 3.12 is the safest choice for local notebook execution because the
-  current notebook stack uses `torch` and related wheels that are not equally
-  available on newer Python releases.
-
-From `notes/`, run:
+Node.js 22.18 or newer. From `notes/`:
 
 ```sh
-npm run dev
+npm ci
+npm run dev                                 # http://localhost:3002, one page at a time
+npm test                                    # the figures' and the site's tests; add a path for a part
+NOTES_ONLY=systems/networks npm run build   # only the notes under a path, about 15 seconds
+npm run build                               # the whole site into public/, about a minute and a half
 ```
 
-The first run checks out the Quartz commit pinned in `scripts/quartz.sh` (on
-the `v5` branch) into the ignored `.quartz/` directory and installs its locked
-dependencies. The pin keeps upstream changes from breaking the build; to update
-Quartz, change `QUARTZ_REF` there and rebuild. Quartz then serves the site at
-`http://localhost:8080` and rebuilds it as content changes. Stop it with
-<kbd>Ctrl</kbd>+<kbd>C</kbd>.
+`npm run build` runs `scripts/build.sh`, which is also what the deploy and every
+pull request's preview run. In order:
 
-To create the same production output that is deployed:
+1. `scripts/catalog.py check` holds tags, categories and links to `.notes/taxonomy.yml`.
+2. `scripts/legacy.mjs` wraps the figures of the old site that notes still use.
+3. `npm test`.
+4. `astro build` makes the pages. `astro.config.mjs` and `src/site/` hold what
+   is particular to these notes: addresses, `[[links]]`, callouts, notebooks.
+5. `scripts/after.mjs` writes the redirects from old addresses (frontmatter
+   `aliases`, `.notes/legacy-tags.txt`, `.notes/retired-tags.txt`, and pages of
+   the first site in `docs/`), the notes' sources and the search index.
+6. `scripts/check-output.mjs` reads the result back. It fails on a link or
+   heading that leads nowhere, on a changed `date`, `updated` or alias
+   (`.notes/before.json`), and on any address the site has ever had that no
+   longer answers (`.notes/addresses.txt`).
 
-```sh
-npm run build
-```
-
-After adding or changing a Quartz plugin in `quartz.config.yaml`, run
-`npm run sync:quartz` and commit the updated `quartz.lock.json`.
-
-The build then post-processes `public/` for search engines and speed:
-
-- `scripts/write_redirects.py` turns frontmatter `aliases` and old URLs (tag
-  names listed in `quartz-site/legacy-tags.txt` and pages of the old site in
-  `docs/`) into 301s in `_redirects`, replacing Quartz's `noindex` alias pages.
-  Tags in `.notes/retired-tags.txt` get a small forwarding page each, because
-  Cloudflare Pages allows 2,000 redirects and most are in use.
-- `scripts/add_image_dimensions.py` adds `width`, `height` and lazy-loading
-  hints to images.
-- `scripts/self_host_katex.py` serves KaTeX's stylesheet and fonts from
-  `static/katex/<version>/` instead of jsDelivr. `KATEX_VERSION` in
-  `scripts/quartz.sh` must match the KaTeX bundled in the latex plugin.
-- `scripts/fix_sitemap_lastmod.py` sets each sitemap `lastmod` from the note's
-  `updated` (or `date`) frontmatter, and tag and folder pages from their newest
-  note, so bump `updated` when a note changes.
-- `scripts/validate_seo_output.py` fails the build on a wrong canonical URL,
-  a `noindex` page, or a redirect that misses, chains or hides a page.
-
-The generated site is written to `public/`. Both `.quartz/` and `public/` are
-disposable and ignored by Git. To try a different Quartz branch, tag or commit,
-set `QUARTZ_REF` (the checkout is replaced when it changes):
-
-```sh
-QUARTZ_REF=<tag-or-commit> npm run dev
-```
-
-To validate repo-specific note rules before a larger edit or backfill pass:
-
-```sh
-npm run validate:notes
-```
-
-To scan the full corpus instead of only changed Markdown files:
-
-```sh
-npm run validate:notes:all
-```
+A pull request's preview has `/look/`: `/look/?p=/<address>` shows a page at phone
+and desktop width, and `/look/?all` lists every page with errors or sideways
+scrolling.
 
 ## Code and benchmarks
 
@@ -105,53 +63,48 @@ variability. Commit the source and measured results, then run
 `npm run validate:notes` and `npm run build`. The complete artifact-selection
 and publication policy lives in `.notes/artifacts.yml`.
 
-## Interactive notes (MDX)
+## Writing a note
 
-A note can hold interactive figures by using the `.mdx` extension instead of
-`.md`. Everything else stays the same: frontmatter, wikilinks, callouts, math,
-Mermaid, aliases and the published URL all work as they do in a `.md` note.
-Place a component on its own lines at the top level of the note:
+A note is `content/<path>.md`, or `.mdx` when it holds figures or the parts
+below. Its address is its path in lower case.
 
-```mdx
-<BenchmarkNoise />
-```
+- Links are `[[path/or/name|words]]`, `[[note#Heading|words]]` or
+  `[words](/path#heading)`. A dead one fails the build.
+- Maths is `$…$` and `$$…$$`, diagrams are ` ```mermaid ` fences, and callouts are
+  Obsidian's (`> [!note]- Title`).
+- A `.mdx` note has no imports. A tag is found by its name: first in the note's
+  own `src/figures/<path>/`, then in `src/components/`.
+- In `.mdx`, write `\{` and `\<` for a literal brace or angle bracket in prose.
 
-- Components live in `quartz-site/plugins/mdx/src/components/<name>/`. Each
-  has a `component.ts` that names its tag, a `render.ts` that returns the
-  figure's full HTML at build time, a `client.ts` whose `mount(element)` makes
-  it interactive, and a `style.scss` for its styles. The build finds each
-  directory by itself, so there is no registry to edit. The plugin's
-  [README](quartz-site/plugins/mdx/README.md) covers adding a component and the
-  shared toolkit (frame, buttons, sliders, colors and browser helpers).
-- Pages only load a component's script when the component is on the page, and
-  the build-time markup means nothing moves when the script arrives.
-- Attribute values must be literals (`seed={7}`, `label="x"`). Imports,
-  exports, inline JSX and `{expressions}` fail the build with the line at fault;
-  write a literal brace as `\{` or put it in code. `{/* comments */}` are
-  dropped.
-- `scripts/quartz.sh` builds the plugin before every site build, so its
-  bundled output (`dist/`, `quartz-site/static/mdx/`) is not committed. To run
-  a component's tests, run `npm install && npm run build && npm test` in
-  `quartz-site/plugins/mdx`.
-- To rework a note end to end, follow
-  [the enhance-note guide](../.claude/skills/enhance-note/SKILL.md).
+| Shared part | Use |
+| --- | --- |
+| `<Side>…</Side>` | a margin note, straight after the sentence it belongs to |
+| `<Try on="id" do="state">words</Try>` | words that put figure or listing `id` into a state |
+| `<Listing id="code" file="x-experiments/x.py" lines="10-38" />` | code read from a tested file |
+| `<Key c="blue">words</Key>` | a term with the colour it has in the figures |
 
-At build time `scripts/prepare_mdx.py` renames each `.mdx` note to `.md` in
-Quartz's copy of the content and marks it `mdx: true`, because Quartz only reads
-`.md` files. The mdx plugin then replaces each component tag before any other
-plugin sees the note.
+### Figures
 
-## Notebook-backed and embedded notes
+A figure lives with its note's path in `src/figures/<path>/<name>/`:
 
-Notebook pages use the
-[`quartz-jupyter-embed`](https://github.com/vazome/quartz-jupyter-embed) plugin:
+- `model.ts`: the algorithm or data, with no DOM, and `model.test.ts` beside it
+- `render.ts`: the finished figure's markup, made at build time
+- `client.ts`: `define("tag-name", (root) => …)` from `#lib/figure.ts` makes it interactive
+- `style.css`: its styles, scoped under the tag
+- `<Name>.astro`: a few lines that put these together
 
-1. Author and execute the notebook under `content/` beside its related note.
-2. Choose a standalone notebook page or an embedded-only companion.
-3. Run `scripts/render_notebooks.py` to generate standalone wrappers and prepare
-   notebook metadata.
-4. Let Quartz render Markdown, code, tables, plots, and stored outputs directly
-   from the checked-in notebook JSON.
+`src/figures/ml/serving-systems/prefix-caching/` has five. Use the colours in
+`src/styles/note.css`, which have dark values.
+
+Notes that aren't rewritten yet use figures of the old site, in
+`quartz-site/plugins/mdx/src/components/`. They run unchanged through
+`scripts/legacy.mjs`; new figures don't go there.
+
+## Notebooks
+
+A link to a notebook in a paragraph of its own shows the notebook in the note,
+folded: its text, code and recorded output, straight from the checked-in file.
+Author and execute the notebook under `content/` beside its note.
 
 Scaffold notebooks from the tracked templates instead of copying an existing
 experiment:
@@ -173,24 +126,8 @@ from the CLI so newly added templates appear automatically:
 npm run new:notebook -- --list-templates
 ```
 
-Embedded-only companions are the default. Pass `--standalone` when the notebook
-should have its own graph node and page. Template files live in
-`notebook-templates/`; adding another `.ipynb` there makes it available to the
-generator without a code change.
-
-The normal site commands already do the render step for you:
-
-```sh
-npm run dev
-npm run build
-```
-
-If you only need to refresh notebook-derived Markdown without a full site
-build:
-
-```sh
-python3 scripts/render_notebooks.py
-```
+Template files live in `notebook-templates/`; adding another `.ipynb` there makes
+it available to the generator without a code change.
 
 If you want executed outputs checked into the notebook itself, use a local
 Python 3.12 environment and run the executor directly:
@@ -212,33 +149,12 @@ stored in one or more notebooks without rerunning their experiments:
   content/path/to/first.ipynb content/path/to/second.ipynb
 ```
 
-The `.ipynb` file is the source of truth. For a standalone notebook page, omit
-`notebook_page` or set it to `true` in the first Markdown cell's YAML
-frontmatter. The generated `.md` sibling contains only page metadata and the
-public source link and should not be edited by hand.
-
-To embed a notebook inside an existing note without creating another page, put
-this frontmatter in the notebook's first Markdown cell:
-
-```yaml
----
-notebook_page: false
----
-```
-
-The notebook may share the note's stem, for example `topic.md` and
-`topic.ipynb`. Add its content-root-relative link to the Markdown note in a
-paragraph of its own:
+The `.ipynb` file is the source of truth. Link it from its note in a paragraph
+of its own:
 
 ```markdown
 [Open the executable companion notebook](/ml/deep-learning/topic.ipynb)
 ```
-
-During the build, that link is replaced by the rendered notebook, including
-stored code outputs, tables, HTML, and plots. The root-relative source asset is
-also published, and the notebook header links to it. Run
-`python3 scripts/render_notebooks.py` after changing the notebook, then run
-`npm run build` to seed the offline embed cache and verify the result.
 
 The complete workflow for a new embedded companion is:
 
@@ -246,15 +162,13 @@ The complete workflow for a new embedded companion is:
 2. Replace template prompts with code, math, provenance, and interpretation.
 3. Execute it with `npm run execute:notebooks -- content/path/topic.ipynb`.
 4. Add `[Open the executable companion](/path/topic.ipynb)` to its parent note.
-5. Run `npm run render:notebooks`, `npm run test:notebooks`, and `npm run build`.
-6. Commit the `.ipynb`, parent note, and any generated wrapper for a standalone notebook.
+5. Run `npm run test:notebooks` and `npm run build`.
+6. Commit the `.ipynb` and its note.
 
 ## Embedding the graph
 
 The build publishes a full-viewport graph at `https://notes.elimelt.com/graph/`.
-It reads the same content index as Quartz, excludes unconnected nodes from the
-visualization, and opens notes in a new tab. Embed it without the surrounding
-Quartz layout:
+It leaves out notes with no links and opens notes in a new tab. Embed it with:
 
 ```html
 <iframe
@@ -273,19 +187,17 @@ instead of opening a new tab.
 - Put publishable Markdown and attachments in `content/`.
 - Use YAML front matter for `title`, `category`, `tags`, and `date`.
 - Link related notes with Obsidian wikilinks, for example
-  `[[algorithms/graphs/BFS|breadth-first search]]`. Quartz turns these links into
-  backlinks and graph edges.
+  `[[algorithms/graphs/BFS|breadth-first search]]`. The links also draw the graph.
 - Use `draft: true` in front matter to keep an unfinished note out of the
   published site.
 - Use `content/templates/` as the starting point for new concept, paper, and
-  benchmark notes. Quartz ignores that directory during site generation.
+  benchmark notes. The build ignores that directory.
 - Treat `.notes/` as the repository's authoring contract. `prose.yml`,
   `content.yml`, `frontmatter.yml`, and `artifacts.yml` define the target style
   for future notes and for the backfill of existing notes.
 - Use `npm run new:note -- ...` to scaffold a note from one of the tracked
   templates instead of copying and editing template files by hand.
-- Put site-wide visual overrides in `quartz-site/custom.scss` and Quartz layout
-  changes in `quartz.config.yaml`.
+- Styles are in `src/styles/note.css`, layouts in `src/layouts/`.
 
 ### Scaffolding a note
 
@@ -342,27 +254,18 @@ text a link would help.
 - `npm run validate:notes:all` scans the full corpus backlog.
 - Run `npm run build` after changes that affect rendering, assets, math, or
   note structure.
-- If you edit notebooks, regenerate their wrappers before validation.
 
 ## Repo-specific gotchas
 
-- `scripts/quartz.sh` mirrors `docs/` into the built site for legacy
-  URLs.
+- `docs/` holds the first version of the site, still served under `/docs/`.
 - `npm run validate:notes` validates Markdown and MDX notes, not raw `.ipynb` files.
-- Keep `.quartz/`, `public/`, `.venv/`, and `work/notebook-data/` out of Git.
+- Keep `node_modules/`, `public/`, `.venv/`, and `work/notebook-data/` out of Git.
 
-## How the build works
-
-This directory keeps only site-specific Quartz configuration. The
-`scripts/quartz.sh` wrapper bootstraps a cached upstream Quartz checkout, syncs
-`content/` and the local configuration into it, and invokes the Quartz CLI. This
-keeps this directory small while avoiding a locally maintained static-site
-generator.
+## Deploys
 
 Pushes to `main` that touch `notes/` trigger `.github/workflows/notes-deploy.yml`
-at the repository root. It builds `public/` and publishes it to the homelab,
-where Caddy serves notes.elimelt.com (see `infra/sites/README.md`). Pull requests
-that touch `notes/` run the same build without publishing.
+at the repository root. It builds `public/` and publishes it to Cloudflare Pages.
+Pull requests that touch `notes/` get a preview of the whole site.
 
 ## Optional research utilities
 

@@ -1,6 +1,6 @@
 # Agent Guide
 
-This directory is a Quartz-backed notes site. Most edits are content edits.
+This directory is the notes site, built with Astro. Most edits are content edits.
 
 ## First reads
 
@@ -22,8 +22,7 @@ When asked to enhance, improve, deepen or rework a note, or to add an
 interactive figure to one, read `../.claude/skills/enhance-note/SKILL.md` (from
 the repository root, `.claude/skills/enhance-note/SKILL.md`) and follow it step
 by step. It is the full process and applies to every agent, not only Claude.
-Figures are built with the MDX plugin described in
-`quartz-site/plugins/mdx/README.md`.
+How to write a note and its figures is in `README.md`, under "Writing a note".
 
 ## Core workflow
 
@@ -38,17 +37,8 @@ Figures are built with the MDX plugin described in
 ## Notebook workflow
 
 - Notebook source of truth lives in `content/**/*.ipynb`.
-- Standalone notebooks generate `*.md` wrappers beside the notebook containing
-  frontmatter plus the source link consumed by `quartz-jupyter-embed`.
-- A companion notebook can be embedded in an existing note without generating
-  another page. Put `notebook_page: false` in the notebook's first-cell YAML
-  frontmatter, then link `/path/from/content/root.ipynb` in its own paragraph.
-- Do not hand-edit generated notebook wrappers. Edit the notebook, then
-  regenerate them.
-- `npm run build`, `npm run dev`, and `npm run sync:quartz` already call
-  `scripts/render_notebooks.py` before Quartz runs.
-- For notebook-only changes without a full site build, run
-  `python3 scripts/render_notebooks.py`.
+- A link to a notebook in a paragraph of its own shows it in the note, folded.
+  There is nothing to generate.
 - To execute notebooks with outputs in place, prefer a repo-local Python 3.12
   environment and run `python3.12 -m venv .venv`, install notebook deps into
   it, then use `.venv/bin/python scripts/execute_notebooks.py <path>.ipynb`.
@@ -85,13 +75,11 @@ Figures are built with the MDX plugin described in
   one to five tags from `.notes/taxonomy.yml`. A new tag needs three notes that
   would carry it; a term that only this note uses is not a tag.
 - Put publishable notes and attachments in `content/`.
-- `content/templates/` is for scaffolding and is ignored by Quartz.
-- Non-Markdown files inside `content/` are published as static assets by Quartz.
-- `docs/` is mirrored into the built site for legacy URLs by
-  `scripts/quartz.sh`.
-- `npm run validate:notes` validates notebook wrappers, not raw `.ipynb` cells.
-  If you change notebooks, regenerate the wrappers first.
-- Keep `.venv/`, `.quartz/`, `public/`, and `work/notebook-data/` untracked.
+- `content/templates/` is for scaffolding and is not published.
+- Non-Markdown files inside `content/` are served as they are, at their path in lower
+  case.
+- `docs/` is the first version of the site, served under `/docs/` for old links.
+- Keep `.venv/`, `node_modules/`, `public/`, and `work/notebook-data/` untracked.
 
 ## Useful commands
 
@@ -100,9 +88,9 @@ npm run new:note -- path/to/note.md --template concept --title "Example title" -
 npm run validate:notes
 npm run validate:notes:all
 npm run test:notebooks
+npm test
 npm run build
 npm run dev
-python3 scripts/render_notebooks.py
 .venv/bin/python scripts/execute_notebooks.py content/path/to/notebook.ipynb
 ```
 
