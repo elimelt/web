@@ -1,6 +1,6 @@
 ---
 title: Replace with benchmark title
-category: Performance Engineering
+category: Replace with category
 tags:
   - benchmarks
 date: 2026-07-31
@@ -54,7 +54,3 @@ Say how someone else can rerun the benchmark.
 ## Sources
 
 - [Reference title](https://example.com)
-
-## Related notes
-
-- [[path/to/related-note|related note]]

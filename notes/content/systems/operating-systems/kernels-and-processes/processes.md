@@ -5,10 +5,8 @@ aliases:
   - systems/operating-systems/lecture-notes/processes
 category: Operating Systems
 tags:
-  - processes
-  - address-space
-  - cpu-state
-  - pid-namespace
+  - processes-and-threads
+  - linux
 date: 2024-01-13
 updated: 2026-12-22
 authors:

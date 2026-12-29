@@ -2,13 +2,11 @@
 title: Fundamentals of Data-Intensive Application Design and Scalability
 aliases:
   - designing-data-intensive-applications/part-1-foundations-of-data-systems/ch1-reliable-scalable-and-maintainable-applications
-category: Database Systems
+category: Software Engineering
 tags:
-  - reliability
-  - scalability
-  - maintainability
-  - data-systems
-  - performance
+  - system-design
+  - fault-tolerance
+  - tail-latency
 date: 2023-12-19
 updated: 2026-12-22
 authors:
