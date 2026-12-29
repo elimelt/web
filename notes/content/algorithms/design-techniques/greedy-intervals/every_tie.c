@@ -1,9 +1,13 @@
 /* Runs "fewest overlaps first" and "ends first" on every list of n jobs, with
    ties broken in every order, against the best of all subsets.
 
-   Whether two jobs overlap is all that matters here, and every overlap pattern
-   of n intervals also occurs among half-open intervals with whole ends in
-   [0, n]. So the lists on that grid stand for every list of n jobs.
+   Whole ends from 0 to n are enough. Give each end its rank among the ends,
+   and each start the number of different ends at or before it. That keeps every
+   overlap and the order of the ends, and neither rule looks at anything else.
+
+   Also counts the patterns of overlaps, taking two lists as the same when one
+   turns into the other by renumbering the jobs, and those on which "fewest
+   overlaps" can lose.
 
    gcc -O2 -o every_tie every_tie.c && ./every_tie 7        (about 5 s) */
 #include <stdio.h>
@@ -31,6 +35,28 @@ static void go(int left, int kept, int k) {
 
 static long long lists, some[2], every[2];
 
+/* One bit per pair of jobs, set when they overlap. */
+static unsigned char seen[1 << 21];
+static int patterns, losing;
+
+static void renumber(int d, int used, int *to) {
+  if (d < N) {
+    for (int i = 0; i < N; i++) if (!(used >> i & 1)) { to[d] = i; renumber(d + 1, used | 1 << i, to); }
+    return;
+  }
+  int code = 0, bit = 0;
+  for (int i = 0; i < N; i++) for (int j = 0; j < i; j++, bit++) code |= (adj[to[i]] >> to[j] & 1) << bit;
+  seen[code] = 1;
+}
+
+static int is_new(void) {
+  int code = 0, bit = 0, to[8];
+  for (int i = 0; i < N; i++) for (int j = 0; j < i; j++, bit++) code |= (adj[i] >> j & 1) << bit;
+  if (seen[code]) return 0;
+  renumber(0, 0, to);
+  return 1;
+}
+
 static void test(void) {
   lists++;
   for (int i = 0; i < N; i++) {
@@ -49,6 +75,7 @@ static void test(void) {
     go((1 << N) - 1, 0, 0);
     some[rule] += low < best;
     every[rule] += high < best;
+    if (!rule && is_new()) { patterns++; losing += low < best; }
   }
 }
 
@@ -63,7 +90,7 @@ int main(int argc, char **argv) {
   for (int s = 0; s < N; s++) for (int f = s + 1; f <= N; f++) { S[C] = s; F[C++] = f; }
   for (int i = 0; i < C; i++) for (int j = 0; j < C; j++) ov[i][j] = S[i] < F[j] && S[j] < F[i];
   fill(0, 0);
-  printf("%d jobs, %lld lists\n", N, lists);
+  printf("%d jobs, %lld lists, %d patterns of overlaps, fewest overlaps can lose on %d\n", N, lists, patterns, losing);
   for (int r = 0; r < 2; r++)
     printf("  %-16s loses with some tie order on %lld, with every tie order on %lld\n",
            r ? "ends first" : "fewest overlaps", some[r], every[r]);

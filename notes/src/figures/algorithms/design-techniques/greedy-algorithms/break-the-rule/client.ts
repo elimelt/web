@@ -2,7 +2,7 @@
 // change all four rules run again.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { HOURS, MOST, OPENING, next, parse, shift, stretch, view, type Job, type Rule } from "./model.ts";
+import { HOURS, MOST, OPENING, PINNED, next, parse, shift, stretch, view, type Job, type Rule } from "./model.ts";
 import { barClass, barLabel, height, keyHtml, pinsHtml, place, rowHtml, scoreText, statusHtml } from "./render.ts";
 
 define("greedy-break", (root) => {
@@ -11,7 +11,8 @@ define("greedy-break", (root) => {
   const spare = part(root, "spare");
   const add = part<HTMLButtonElement>(root, "add");
   const rules = [...root.querySelectorAll<HTMLElement>("[data-rule]")];
-  let { rule, jobs } = parse(OPENING);
+  const pinned = "pins" in root.dataset;
+  let { rule, jobs } = parse(pinned ? PINNED : OPENING);
   let held: { i: number; side?: "start" | "end"; x: number; from: Job } | null = null;
   let dragged = false;
 
@@ -31,8 +32,8 @@ define("greedy-break", (root) => {
     spare.hidden = jobs.length >= MOST;
     add.setAttribute("style", place(next(jobs)));
     day.setAttribute("style", height(jobs));
-    part(root, "pins").innerHTML = pinsHtml(v);
-    part(root, "status").innerHTML = statusHtml(v);
+    part(root, "pins").innerHTML = pinned ? pinsHtml(v) : "";
+    part(root, "status").innerHTML = statusHtml(v, pinned);
     part(root, "key").innerHTML = keyHtml(v);
     for (const el of rules) {
       const id = el.dataset.rule as Rule;

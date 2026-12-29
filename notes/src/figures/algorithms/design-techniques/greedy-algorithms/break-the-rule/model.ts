@@ -80,6 +80,19 @@ export function best(jobs: Job[], near: number[] = []): number[] {
   return members(top, n);
 }
 
+/** Just before `at`, or just after it. */
+export interface Pin {
+  at: number;
+  after: boolean;
+}
+
+/** Ends first: the last moment of each kept job. Shortest first: its first and its last. */
+export function pins(jobs: Job[], kept: number[], rule: Rule): Pin[] {
+  if (rule !== "ends" && rule !== "shortest") return [];
+  const all = kept.flatMap((i) => [...(rule === "shortest" ? [{ at: jobs[i][0], after: true }] : []), { at: jobs[i][1], after: false }]);
+  return all.sort((a, b) => a.at - b.at || Number(a.after) - Number(b.after));
+}
+
 export interface View {
   jobs: Job[];
   rule: Rule;
@@ -88,8 +101,8 @@ export interface View {
   /** A better answer, when the rule has one to lose to. */
   better: number[];
   most: number;
-  /** For "ends first", the end of every kept job. The pin stands just before it. */
-  pins: number[];
+  /** Moments that together touch every job, for the two rules that leave such moments behind. */
+  pins: Pin[];
   /** How many jobs each rule keeps here. */
   score: Record<Rule, number>;
 }
@@ -105,7 +118,7 @@ export function view(jobs: Job[], rule: Rule): View {
     kept,
     better: top.length > kept.length ? top : [],
     most: top.length,
-    pins: rule === "ends" ? kept.map((i) => jobs[i][1]).sort((a, b) => a - b) : [],
+    pins: pins(jobs, kept, rule),
     score: Object.fromEntries(RULES.map((r) => [r.id, runs[r.id].length])) as Record<Rule, number>,
   };
 }
@@ -135,3 +148,7 @@ export function parse(state: string): { rule: Rule; jobs: Job[] } {
 
 /** What the figure opens on: five in a chain, where all four rules do as well as anyone. */
 export const OPENING = "fewest 0-2 1-4 3-5 4-7 6-8";
+/** What it opens on where it draws pins. */
+export const PINNED = "ends 0-6 4-5 3-10 5-7 8-12 9-11";
+/** The rules whose pins touch every job. */
+export const PINNING: Rule[] = ["ends", "shortest"];

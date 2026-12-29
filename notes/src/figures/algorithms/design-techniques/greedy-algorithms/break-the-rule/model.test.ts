@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { HOURS, OPENING, RULES, best, greedy, keys, next, overlap, parse, shift, stretch, view, type Job, type Rule } from "./model.ts";
+import { HOURS, OPENING, PINNED, RULES, best, greedy, keys, next, overlap, parse, shift, stretch, view, type Job, type Rule, type View } from "./model.ts";
 
 const root = new URL("../../../../../../content/algorithms/design-techniques/", import.meta.url);
 
@@ -47,15 +47,20 @@ test("every rule keeps what the slowest possible run keeps", () => {
   }
 });
 
-test("the best is the best, ends first reaches it, and its pins touch every job", () => {
+const touched = (jobs: Job[], v: View): boolean => jobs.every(([s, e]) => v.pins.some((p) => (p.after ? s <= p.at && p.at < e : s < p.at && p.at <= e)));
+
+test("the best is the best, ends first reaches it, and both kinds of pins touch every job", () => {
   for (let t = 0; t < 2000; t++) {
     const jobs = random(t % 11);
     const v = view(jobs, "ends");
     assert.equal(v.most, most(jobs));
     assert.equal(v.score.ends, v.most);
     assert.deepEqual(v.better, []);
-    assert.ok(jobs.every(([s, e]) => v.pins.some((p) => s < p && p <= e)));
+    assert.ok(touched(jobs, v));
     assert.ok(2 * v.score.shortest >= v.most);
+    const short = view(jobs, "shortest");
+    assert.ok(touched(jobs, short));
+    assert.equal(short.pins.length, 2 * short.kept.length);
   }
 });
 
@@ -88,8 +93,9 @@ test("nine jobs lose even with the kindest ties", () => {
 
 test("each figure state the text sets shows what the text says", () => {
   const note = readFileSync(new URL("greedy-algorithms.mdx", root), "utf8");
-  const states = [...note.matchAll(/<Try on="break" do="([^"]+)"/g)].map((m) => parse(m[1]));
-  assert.ok(states.length >= 4);
+  const states = [...note.matchAll(/<Try on="(?:break|pins)" do="([^"]+)"/g)].map((m) => parse(m[1]));
+  assert.ok(states.length >= 5);
+  states.push(parse(PINNED));
   for (const { rule, jobs } of states) {
     const v = view(jobs, rule);
     if (rule === "ends") assert.equal(v.pins.length, v.most);
