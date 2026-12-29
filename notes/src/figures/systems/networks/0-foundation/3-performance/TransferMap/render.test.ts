@@ -60,7 +60,7 @@ test("markup holds in every state, however odd", () => {
   for (const t of odd) {
     const html = render(t);
     assert.doesNotMatch(html, /NaN|undefined|Infinity|e[+-]\d/, JSON.stringify(t));
-    // No strip is longer than the first, which all share as their scale.
+    // No strip is longer than the column, which is the scale they all share.
     for (const [, w] of stripsHtml(t).matchAll(/tm-time" style="width:([\d.]+)%/g)) assert.ok(+w <= 100);
   }
   assert.ok(render().length < 60_000);
@@ -91,11 +91,26 @@ test("the two labels never meet or leave the map, and a mark beyond it is an arr
   for (const size of [1, 1e6, 1e10])
     for (let r = 4; r <= 12; r += 0.25)
       for (const rtt of [1e-5, 0.1, 10]) {
-        const [a, b] = [...movesSvg({ size, rate: 10 ** r, rtt, fresh: true }).matchAll(/<text x="([\d.]+)"/g)].map((m) => +m[1]);
-        assert.ok(b - a >= 95.9 && a >= PLOT.left + 45.9 && b <= PLOT.left + PLOT.side - 45.9);
+        const places = [...movesSvg({ size, rate: 10 ** r, rtt, fresh: true }).matchAll(/<text x="([\d.]+)" y="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+        const [a, b] = places;
+        assert.ok(Math.abs(b[0] - a[0]) >= 95.8 || Math.abs(b[1] - a[1]) >= 31, `${size} ${r} ${rtt}`);
+        for (const [x, y] of places) assert.ok(x >= PLOT.left + 45.9 && x <= PLOT.left + PLOT.side - 45.9 && y >= PLOT.top + 12.9 && y <= PLOT.top + PLOT.side - 17.9);
       }
   assert.doesNotMatch(movesSvg(START), /tm-out/);
   assert.equal(movesSvg(state("1 MB, 1 Gbit/s, 100 ms, new")).match(/tm-out/g)!.length, 1);
+});
+
+test("the line runs through no label, unless a label at the map's edge covers it", () => {
+  for (const fresh of [true, false]) {
+    const line = [...shadesSvg(fresh).match(/class="tm-even" d="([^"]+)V/)![1].matchAll(/([\d.]+) ([\d.]+)/g)].map((m) => [+m[1], +m[2]]);
+    for (let e = 3; e <= 8; e += 0.1)
+      for (let b = 4; b <= 9; b += 0.1) {
+        const drawn = movesSvg({ size: 10 ** e, rate: 10 ** b, rtt: 0.1, fresh });
+        for (const [, back, x, y] of drawn.matchAll(/(<rect[^>]*>)?<(?:circle|path)[^>]*><text x="([\d.]+)" y="([\d.]+)"/g))
+          if (!back) assert.ok(!line.some(([u, v]) => Math.abs(u - +x) < 46 && v > +y - 13 && v < +y + 18), `${e} ${b} ${fresh}`);
+      }
+  }
+  assert.doesNotMatch(movesSvg(START), /<rect/);
 });
 
 test("where Linux took much longer, the figure says so and draws it", () => {
