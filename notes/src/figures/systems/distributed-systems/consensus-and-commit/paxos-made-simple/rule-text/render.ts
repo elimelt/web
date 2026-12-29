@@ -28,7 +28,7 @@ const VALUE: Options = [
 ];
 const REFUSE: Options = [
   ["answered", "nothing numbered below n"],
-  ["both", "nothing below n or below what it has accepted"],
+  ["both", "nothing below n or its own highest"],
   ["nothing", "anything"],
 ];
 const REPORT: Options = [
@@ -39,7 +39,7 @@ const count = (from: number): Options => COUNT.map((w, i): [string, string] => [
 
 function pick(name: keyof Rules, label: string, options: Options, r: Rules): string {
   const all = options.map(([v, words]) => `<option value="${v}"${String(r[name]) === v ? " selected" : ""}>${esc(words)}</option>`).join("");
-  return `<select name="${name}" aria-label="${esc(label)}" disabled>${all}</select>`;
+  return `<select name="${name}"${name === "wait" || name === "need" ? ' class="rt-count"' : ""} aria-label="${esc(label)}" disabled>${all}</select>`;
 }
 
 export function rulesHtml(mode: Mode): string {

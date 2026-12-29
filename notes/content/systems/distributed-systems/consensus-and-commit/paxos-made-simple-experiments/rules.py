@@ -24,16 +24,16 @@ def steps(issued, accepted, answers):
         mine = [(n, v) for b, n, v in accepted if b == a]
         kept = max(mine, default=NOTHING)
         for n in NUMBERS:
-            if n > promised:
+            if n > promised:   # answer, and so promise
                 new = {(a, n, kept)}
                 yield issued, accepted, answers | new
         for n, v in issued:
-            if n >= promised:  # P1a
+            if n >= promised:  # accept: P1a
                 new = {(a, n, v)}
                 yield issued, accepted | new, answers
     for n in NUMBERS - {n for n, _ in issued}:
         for v in VALUES:
-            if p2c(n, v, answers):
+            if p2c(n, v, answers):  # issue: P2c
                 yield issued | {(n, v)}, accepted, answers
 
 
@@ -42,7 +42,8 @@ def p2c(n, v, answers):
         reports = [report for a, m, report in answers
                    if m == n and a in S]
         if len(reports) == len(S):
-            if max(reports)[1] in ("", v):
+            top = max(reports)      # the highest number
+            if top[1] in ("", v):   # "": none reported
                 return True
     return False
 

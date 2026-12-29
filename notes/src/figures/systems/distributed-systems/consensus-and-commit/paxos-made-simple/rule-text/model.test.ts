@@ -63,7 +63,15 @@ test("a run is safe exactly when the answers and the acceptances overlap and the
 test("without a promise, no way of asking is enough", () => {
   const lengths = [0, 1, 2, 3].map((wait) => ["any", "some", "highest"].map((value) => recorded({ ...PAXOS, wait, value, refuse: "nothing" } as Rules).length));
   assert.deepEqual(lengths, [[6, 6, 6], [8, 8, 8], [10, 10, 10], [12, 12, 12]]);
-  assert.equal(explain(recorded({ ...PAXOS, refuse: "nothing" }).run.split(" "), { ...PAXOS, refuse: "nothing" }).why.kind, "late");
+  for (const wait of [1, 2, 3]) {
+    for (const value of ["any", "some", "highest"] as const) {
+      const r = { ...PAXOS, wait, value, refuse: "nothing" } as Rules;
+      const run = recorded(r).run.split(" ");
+      assert.equal(explain(run, r).why.kind, "late");
+      // Whoever answered for 2 had accepted nothing by then.
+      assert.ok(run.every((m) => m[0] !== "a" || replay(run, r).at(-1)!.acc[Number(m[1]) - 1].answers[Number(m[2])] === 0));
+    }
+  }
 });
 
 test("the three runs the text describes", () => {
