@@ -1,33 +1,40 @@
 import numpy as np
 
 rng = np.random.default_rng(0)
-animals = ["cat", "dog", "horse", "cow"]
-tech = ["cpu", "gpu", "ram", "disk"]
-vocab = animals + tech
-idx = {w: i for i, w in enumerate(vocab)}
+vocab = "cat dog horse cow cpu gpu ram disk".split()
+V, d, k = len(vocab), 8, 3
 
-corpus = []
-for _ in range(2000):                       # sentences stay within one topic
-    topic = animals if rng.random() < 0.5 else tech
-    corpus.append([idx[w] for w in rng.choice(topic, size=5)])
+# Sentences of five words about animals or computers.
+# One word in ten strays in from the other topic.
+topic = rng.integers(0, 2, (40000, 1))
+stray = rng.random((40000, 5)) < 0.1
+text = 4 * (topic ^ stray) + rng.integers(0, 4, (40000, 5))
+pairs = np.concatenate([  # words at most two apart
+    text[:, [a, b]] for a in range(5) for b in range(5)
+    if 0 < abs(a - b) <= 2])
 
-V, d, k, lr = len(vocab), 8, 3, 0.05
-W_in = rng.normal(0, 0.1, (V, d))           # center-word vectors
-W_out = rng.normal(0, 0.1, (V, d))          # context-word vectors
-sigmoid = lambda x: 1 / (1 + np.exp(-x))
+# Count.
+met = np.zeros((V, V))
+np.add.at(met, tuple(pairs.T), 1)
+chance = met.sum(1)[:, None] * met.sum(0) / met.sum()
+pmi = np.log(met / chance)
 
-for epoch in range(5):
-    for sent in corpus:
-        for t, center in enumerate(sent):
-            for ctx in sent[max(0, t-2):t] + sent[t+1:t+3]:
-                negs = rng.integers(0, V, size=k)
-                for target, label in [(ctx, 1.0)] + [(n, 0.0) for n in negs]:
-                    v, u = W_in[center].copy(), W_out[target].copy()
-                    g = sigmoid(v @ u) - label   # d loss / d score
-                    W_out[target] -= lr * g * v  # symmetric updates from
-                    W_in[center] -= lr * g * u   # pre-update copies
+# Train, on 100 pairs at a time.
+W = rng.normal(0, 0.1, (V, d))  # the word vectors
+C = rng.normal(0, 0.1, (V, d))  # one more per neighbour
+for rate in np.linspace(0.05, 0, 20000):
+    w, c = pairs[rng.integers(0, len(pairs), 100)].T
+    fakes = rng.integers(0, V, (k, 100))
+    for u, real in [(c, 1)] + [(f, 0) for f in fakes]:
+        p = 1 / (1 + np.exp(-(W[w] * C[u]).sum(1)))
+        step = rate * (real - p)[:, None]
+        dW, dC = step * C[u], step * W[w]
+        np.add.at(W, w, dW)
+        np.add.at(C, u, dC)
 
-sims = W_in @ W_in.T / (np.linalg.norm(W_in, axis=1)[:, None] * np.linalg.norm(W_in, axis=1))
-same = np.mean([sims[idx[a], idx[b]] for a in animals for b in animals if a != b])
-cross = np.mean([sims[idx[a], idx[b]] for a in animals for b in tech])
-print(f"within-topic cosine: {same:.3f}, cross-topic: {cross:.3f}")
+print("          counted  trained")
+for b in 1, 2, 4, 5:
+    print(f"cat {vocab[b]:5} {pmi[0, b] - np.log(k):7.2f}"
+          f"  {W[0] @ C[b]:7.2f}")
+gap = abs(W @ C.T - (pmi - np.log(k)))
+print(f"gap: {gap.mean():.2f} mean, {gap.max():.2f} most")
