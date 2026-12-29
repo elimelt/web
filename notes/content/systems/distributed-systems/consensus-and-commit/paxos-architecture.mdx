@@ -1,5 +1,5 @@
 ---
-title: Paxos on every request, or only to choose a primary
+title: Where to run Paxos
 aliases:
   - distributed-systems/paxos-architecture
   - systems/distributed-systems/paxos-architecture
@@ -14,13 +14,13 @@ updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
-description: What a follower's yes tells a Paxos leader, what that vote costs on every write, and how a lease replaces it with a clock. With a time line of a primary that falls silent while it holds the lease, and Chubby as the working example.
+description: What a follower's yes tells a Paxos leader, what a vote on every write costs, how a lease lets a group vote only on who is the primary, and when to pick which. With a time line of a primary that falls silent while it holds the lease.
 sources:
   - title: The Chubby lock service for loosely-coupled distributed systems (OSDI 2006)
     url: https://www.usenix.org/legacy/event/osdi06/tech/full_papers/burrows/burrows_html/
     type: paper
-  - title: Paxos Made Simple (Lamport, 2001)
-    url: https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
+  - title: "Spanner: Google's Globally-Distributed Database (OSDI 2012)"
+    url: https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf
     type: paper
 ---
 
@@ -28,23 +28,31 @@ A [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] leader 
 
 The second part is why even a read needs a round of messages: a leader that had been replaced without hearing of it would answer from old data.
 
-Leaders seldom change, though, so nearly every round brings the same answer. A system can ask for the next ten seconds in advance, and until they are over one machine serves without asking. A clock then stands in for the vote.
+Leaders seldom change, though, so the second answer is nearly always the same. A system can get it for the next ten seconds in advance, and until they are over, one machine needn't ask whether it is still in charge. A clock then stands in for that part of the vote.
 
 ## What each request pays
 
 To survive $f$ crashes, Paxos keeps $2f + 1$ replicas, since those still running have to be a majority. A primary with backups gets by with $f + 1$ copies. One survivor is enough, as long as somebody else can say that it is now the primary.
 
-In Multi-Paxos with a stable leader, each request runs only phase 2 (see [[systems/distributed-systems/consensus-and-commit/paxos-intro|replicated log]]). Suppose the leader also acts as the distinguished learner of [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) (section 2.3). It then sends an accept to each of the $k - 1$ other replicas, receives an accepted from each, and sends each the decision. With the client request and reply this gives $3(k-1) + 2$ messages. For $k = 3$ that is 8 messages and tolerates $f = 1$. For $k = 5$ it is 14 and tolerates $f = 2$.
+The table counts messages one way, the client's request and its answer included.
 
-To survive two crashes, Paxos needs five copies and ten messages, and primary-backup three and six.<Side>News of a decision rides on the next request here. [Announced separately](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf), decisions add $2f$ messages: 8 in all for three replicas, 14 for five.</Side> What the extra ones buy is that a slow follower holds nobody up, while a primary waits for a slow backup until it is struck off the list.
+| | Copies | Messages per write | A write waits for |
+| --- | --- | --- | --- |
+| One server, $f = 0$ | $1$ | $2$ | nobody |
+| Primary, $f$ backups | ${f + 1}$ | ${2f + 2}$ | every backup |
+| Paxos, steady leader | ${2f + 1}$ | ${4f + 2}$ | the fastest $f$ followers |
 
-The table leaves out whoever keeps that list and names the primary. In the plainest design that is a single [[systems/distributed-systems/replication-and-consistency/primary-backup|view server]], and while it is down, no failed machine can be replaced.
+To survive two crashes, Paxos needs five copies and ten messages, and primary-backup three and six.<Side>Followers learn from the next request that this one is decided, so that costs no message of its own.</Side> For that price, a slow follower holds nobody up. A primary waits for a slow backup until it is struck off the list.
+
+Somebody has to keep that list and name the primary. In the plainest design that is a single [[systems/distributed-systems/replication-and-consistency/primary-backup|view server]], and while it is down, no failed machine can be replaced.
 
 ## Voting on who may act
 
-So let a Paxos group do the naming. It gives the primary a *lease*, the right to act for a fixed time, which the primary keeps renewing. Until it runs out, the group names nobody else.
+So let a Paxos group keep the list and name the primary, always from the list. The primary may answer clients without a slow backup only once the group has struck that backup off, so every machine still on the list has every write that a client was told is done.
 
-A **lease** ([Gray and Cheriton 1989](https://dl.acm.org/doi/10.1145/74850.74870)) is a time-limited grant of authority, here the right to act as primary. It is valid for a fixed term, for example a few seconds, and lapses unless renewed. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Safety]] requires a bound on the rate at which clocks drift apart, not synchronized clocks. The holder stops acting a margin $\epsilon$ before its own timer says the term is over. The grantor waits a margin past the term on its own timer before reassigning.
+The group gives the primary a *lease*, the right to act for a fixed time, which the primary keeps renewing. Until it runs out, the group names nobody else.
+
+Writes go to the backups and never to the group. At one renewal every 3 seconds and 1,000 writes a second, one vote covers 3,000 of them, which lets a small group look after many primaries. Reads stay with the primary, because nobody else can have accepted a newer write.
 
 Below, P1 checks its timer and falls silent before it sends the write that the check allowed. Drag its right-hand handle to choose when it wakes, to the far end for never, and watch the group's lane.
 
@@ -52,19 +60,20 @@ Below, P1 checks its timer and falls silent before it sends the write that the c
 
 Wherever P1 wakes after 17 seconds, the group's lane is the same. The group can't tell a primary that <Try on="silence" do="crash">has crashed</Try> from one that <Try on="silence" do="late">is only paused</Try>, so it waits until P1's own timer must have run out, with [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a margin for clocks that disagree]]. Paxos itself is safe however wrong the clocks are. A lease isn't: with a slow enough clock, P1 would still be serving when P2 starts.
 
-The wait is longest when a primary <Try on="silence" do="worst">fails soon after a renewal</Try>, here 10.5 seconds. A shorter lease cuts it, but then fewer lost messages are enough to stop a healthy primary. If the group itself loses its majority, every primary stops within one lease.
+The wait is longest when a primary fails right after a renewal. <Try on="silence" do="worst">Half a second after one</Try>, it is 10.5 of the 11 seconds that the group counts. A shorter lease cuts it, but then fewer lost messages are enough to stop a healthy primary. If the group itself loses its majority, every primary stops within one lease.
 
-The late write gets out because a pause fits between P1's check and P1's write. P1 can't prevent that, so the machines that store the data have to refuse the write. The group gives [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|every new lease a higher number]], and P2 shows its number to those machines before it reads anything from them. From then on they turn P1's lower number away, and a write that came earlier is one that P2 finds.
-
-A [[systems/distributed-systems/case-studies/bigtable|Bigtable]] server has no backups at all, because its log is on replicated storage, where another server can read it and take over.
+P1 can't prevent the late write, because a pause always fits between its check and its write, so the machines that store the data have to refuse the write. The group gives [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|every new lease a higher number]], and P2 shows its number to those machines before it reads anything from them. From then on they refuse P1's lower number. If the late write arrives before that, it is already stored when P2 reads, and P2 keeps it like any other.
 
 ## Chubby grants leases under a lease
 
-Chubby, Google's lock service, is such a group, usually of five replicas. According to [its paper](https://www.usenix.org/legacy/event/osdi06/tech/full_papers/burrows/burrows_html/), GFS and Bigtable used its locks to choose a master. A client keeps its locks while its session lasts, and a session is a lease, by default extended by 12 seconds at a time.
+Chubby, Google's lock service, is such a group, usually of five replicas. According to [its paper](https://www.usenix.org/legacy/event/osdi06/tech/full_papers/burrows/burrows_html/), GFS and [[systems/distributed-systems/case-studies/bigtable|Bigtable]] used its locks to choose a master. A client keeps its locks while its session lasts, and a session is a lease, by default extended by 12 seconds at a time.
 
-> [!warning] Safety depends on the drift bound and on timely lease checks
-> A leaseholder can still act as primary after the group has granted the lease to a successor. This happens if its clock runs slower than the bound allows, or if its process pauses (garbage collection, VM migration) between checking the lease and acting. Chubby mitigates this with *sequencers*. The lock holder passes a sequencer naming the lock and its generation to the servers it talks to, which "test whether the sequencer is still valid" before acting. This is the [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|fencing token]] construction.
+The group votes on each lock it hands out. In one group that the authors measured, somebody asked for a lock about once every 16 to 32 seconds. The extensions need no vote: the group's master has a lease of its own, of a few seconds, and until that ends it extends the sessions by itself. A new master can't know what the last one had promised. It assumes the longest extension that one may have given, and takes no lock away before that is over.
 
-Against late writes, each lock has a number that servers can check. For servers that don't, Chubby can hold back a failed client's lock for up to a minute.
+## When to vote on every write
 
-One group that the authors measured handled one to two thousand requests a second, and 93% of them kept sessions alive. Somebody asked for a lock about once every 16 to 32 seconds.
+Vote on every write if no write may wait for one slow follower. The price is $2f + 1$ copies of the data. The refusal of late writes comes with the protocol, since a follower that has promised to obey a newer leader says no to the old one.
+
+Let a group choose the primary if the data is large, since it then needs only $f + 1$ copies. Writes stop while a slow backup is being struck off, and the storage has to be built to refuse late ones. Where it can't, Chubby can hold back a failed client's lock for up to a minute.
+
+The wait after a crash can be the same in both. A Paxos leader that answers reads by itself needs a lease too, and the next leader has to wait it out. [Spanner](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf) votes on every write and gives its leaders leases of 10 seconds. When its authors killed the machines that held the leaders without warning, throughput fell almost to nothing, and it took about 10 seconds until every group had a leader again.

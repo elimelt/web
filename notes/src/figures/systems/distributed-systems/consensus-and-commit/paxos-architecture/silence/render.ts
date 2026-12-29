@@ -42,10 +42,13 @@ function handle(L: Layout, run: Run, which: "silent" | "wake", live: boolean): s
   const first = Math.max(xOf(L, run.silent) + 3, L.x0 + 84);
   const end = which === "silent" || x > L.w - 95;
   const at = which === "silent" ? first : end ? x + 3 : Math.max(x - 3, first + 9);
+  // The label can be pulled as well: it is the only part to take hold of when the two bars touch.
+  const wide = text.length * 6.6;
+  const label = `<rect class="si-hit" x="${f(end ? at - wide : at)}" y="${Y.p1 - 38}" width="${f(wide)}" height="22"/>`;
   const aria = live
     ? ` tabindex="0" role="slider" aria-label="${which === "silent" ? "When P1 falls silent" : "When P1 wakes"}" aria-valuemin="${which === "silent" ? SILENT_MIN : run.silent + STEP}" aria-valuemax="${which === "silent" ? SILENT_MAX : NEVER}" aria-valuenow="${t}" aria-valuetext="${never ? "never" : `${f(t)} seconds`}"`
     : "";
-  return `<g class="si-handle" data-handle="${which}"${aria}><rect class="si-hit" x="${f(x - 16)}" y="${Y.p1 - 24}" width="32" height="48"/><rect class="si-grip" x="${f(x - 3)}" y="${Y.p1 - 16}" width="6" height="32" rx="3"/><text x="${f(at)}" y="${Y.p1 - 22}" text-anchor="${end ? "end" : "start"}">${text}</text></g>`;
+  return `<g class="si-handle" data-handle="${which}"${aria}><rect class="si-hit" x="${f(x - 16)}" y="${Y.p1 - 24}" width="32" height="48"/>${label}<rect class="si-grip" x="${f(x - 3)}" y="${Y.p1 - 16}" width="6" height="32" rx="3"/><text x="${f(at)}" y="${Y.p1 - 22}" text-anchor="${end ? "end" : "start"}">${text}</text></g>`;
 }
 
 export function svg(L: Layout, run: Run, live = false): string {

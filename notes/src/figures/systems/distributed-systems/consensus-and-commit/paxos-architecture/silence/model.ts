@@ -43,7 +43,7 @@ export interface Run extends Setting {
   gap: number;
 }
 
-export const DEFAULT: Setting = { silent: 8.5, wake: 21 };
+export const DEFAULT: Setting = { silent: 7.5, wake: 21 };
 
 export function clamp(s: Setting): Setting {
   const silent = Math.max(SILENT_MIN, Math.min(SILENT_MAX, Math.round(s.silent - 0.5) + 0.5));
