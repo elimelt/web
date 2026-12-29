@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SPEED, READ, HEADER, bestCount, flight, onWire, ping, run, sizes, type Path } from "./model.ts";
+import { render } from "./render.ts";
 import { VIEWS, drag, fromSlider, places, toSlider, withSwitches, GAP } from "./views.ts";
 
 let seed = 7;
@@ -104,6 +105,7 @@ test("claims in the text", () => {
   assert.equal(Math.ceil(150_000 / 1460), 103);
   assert.equal(all[999].toFixed(2), "6.83");
   const base = all[102];
+  assert.equal((base - 6.2).toFixed(2), "0.09"); // what the last formula leaves out
   for (const up of [[0], [1], [2]]) assert.ok(base - ms(rate(k(103), up, 1e10)) < 0.012);
   for (const up of [[0, 1], [0, 2], [1, 2]]) assert.ok(base - ms(rate(k(103), up, 1e10)) < 0.024);
   assert.equal((base - ms(rate(k(103), [0, 1, 2], 1e10))).toFixed(2), "1.16");
@@ -116,10 +118,41 @@ test("claims in the text", () => {
   assert.equal(us(rate(b, [2], 4e10)).toFixed(2), "3.04");
   assert.deepEqual(run(rate(b, [2], 4e10)).cuts, [true, false]);
 
+  // The smallest delay before sending at 40 that never sends a byte before it is there.
+  const [, second, last] = run(rate(b, [2], 4e10)).tx;
+  const inAt = (n: number) => second[0][0] + (8 * n) / 1e10 + 0.5e-6;
+  const wait = Math.max(...Array.from({ length: 1500 }, (_, n) => inAt(n + 1) - (8 * (n + 1)) / 4e10));
+  assert.ok(inAt(READ) < wait); // starting at the header would run out
+  assert.ok(wait < last[0][0]);
+  assert.equal(((wait + 12000 / 4e10 + 0.5e-6) * 1e6).toFixed(2), "2.74");
+
+  // One slow link: where it is makes no difference; the third upgrade is the one that counts.
+  const u = VIEWS.upgrade.path;
+  assert.equal(u.packets, 103);
+  assert.equal((base - ms(u)).toFixed(2), "0.02");
+  assert.equal((base - ms(rate(rate(u, [2], 1e10), [0], 1e9))).toFixed(2), "0.02");
+  assert.equal((base - ms(rate(rate(u, [2], 1e10), [1], 1e9))).toFixed(2), "0.02");
+  assert.equal((ms(u) - ms(rate(u, [2], 1e10))).toFixed(2), "1.14");
+
   // Two pings.
   const line = [{ rate: 1e7, length: 1e6 }];
   close(ping(line, 100) * 1e3, 10.16);
   close(ping(line, 1500) * 1e3, 12.4);
+
+  // A storing switch between two links of 100 Mbit/s: the slope of time over size is that of one at 50.
+  const hop = (bytes: number): number => run({ links: [{ rate: 1e8, length: 100 }, { rate: 1e8, length: 100 }], cut: [false], bytes, packets: 1, header: 0 }).latency;
+  close((8 * 1000) / (hop(1500) - hop(500)), 5e7);
+});
+
+test("the drawing says what the text says", () => {
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  // Only links that can change are buttons, so the best count always belongs to the rates shown.
+  assert.doesNotMatch(render("packets"), /data-link/);
+  assert.equal(render("upgrade").match(/data-link/g)?.length, 3);
+  assert.match(text(render("upgrade")), /10 Gbit\/s 10 Gbit\/s 1 Gbit\/s .*lands after 6\.27 ms .*At 1 Gbit\/s throughout it takes 6\.29\./);
+  // Short waits have their number: 54 bytes at 10 Gbit/s, one packet of eight at 1.
+  assert.equal(render("building").match(/ls-small[^>]*>0\.04</g)?.length, 2);
+  assert.equal(render("packets").match(/ls-small[^>]*>0\.15</g)?.length, 2);
 });
 
 test("dragging keeps order and room; the slider reaches every end", () => {

@@ -20,7 +20,7 @@ export function headHtml(v: View, path: Path, r: Run, live: boolean): string {
   const off = live ? "" : " disabled";
   const at = [0, ...places(path), 1];
   const rates = path.links
-    .map((l, i) => `<button type="button" class="ls-rate" data-link="${i}" style="left:${pc((at[i] + at[i + 1]) / 2)}" aria-label="Link ${i + 1}: ${rateName(l.rate)}. Press to change."${off}>${rateName(l.rate)}</button>`)
+    .map((l, i) => v.rates.length < 2 ? `<span class="ls-rate ls-fixed" style="left:${pc((at[i] + at[i + 1]) / 2)}">${rateName(l.rate)}</span>` : `<button type="button" class="ls-rate" data-link="${i}" style="left:${pc((at[i] + at[i + 1]) / 2)}" aria-label="Link ${i + 1}: ${rateName(l.rate)}. Press to change."${off}>${rateName(l.rate)}</button>`)
     .join("");
   const nodes = path.cut
     .map((want, i) => {
@@ -60,15 +60,16 @@ export function plotHtml(v: View, path: Path, r: Run): string {
   at.forEach((a) => lines.push(`<path class="ls-place" d="M${x(a)} 0V${H}"/>`));
   r.legs.forEach((leg, i) => {
     lines.push(`<path class="ls-move" d="M${x(at[i])} ${y(leg.leaves)}L${x(at[i + 1])} ${y(leg.lands)}"/>`);
-    // A wait is named where there is room for its name.
+    // A wait too short to hold its name has it just below, where the band has passed.
     const wait = leg.leaves - leg.ready;
     labels.push(`<i class="ls-wait" style="left:${pc(at[i])};top:${pc(leg.ready / v.unit.s / v.max)};height:${pc(wait / v.unit.s / v.max)}"></i>`);
-    if ((wait / v.unit.s / v.max) * H >= 17)
-      labels.push(`<span class="ls-name${i ? "" : " ls-first"}" style="left:${pc(at[i])};top:${pc((leg.ready + wait / 2) / v.unit.s / v.max)}">${amount(wait, v)}</span>`);
+    const small = (wait / v.unit.s / v.max) * H < 17;
+    if (!small || (i && wait >= 0.005 * v.unit.s))
+      labels.push(`<span class="ls-name${i ? "" : " ls-first"}${small ? " ls-small" : ""}" style="left:${pc(at[i])};top:${pc((small ? leg.leaves : leg.ready + wait / 2) / v.unit.s / v.max)}">${amount(wait, v)}</span>`);
   });
   if (v.against) {
     const other = run(v.against.path(path)).latency;
-    if (Math.abs(other - r.latency) > 0.02 * v.unit.s) {
+    if (Math.abs(other - r.latency) > 0.1 * v.unit.s) {
       // Its name would run into the bands where it is the earlier one, so there the line below says it.
       const name = other > r.latency ? `${v.against.label}, ${span(other, v)}` : "";
       labels.push(`<span class="ls-other" style="top:${pc(other / v.unit.s / v.max)}">${name}</span>`);
@@ -102,7 +103,8 @@ export function wireText(v: View, path: Path, t: number): string {
 
 export function scoreHtml(v: View, path: Path, r: Run): string {
   const other = v.against ? run(v.against.path(path)).latency : r.latency;
-  const before = r.latency - other > 0.005 * v.unit.s ? ` ${v.against!.label} it takes ${amount(other, v)}.` : "";
+  const gap = r.latency - other;
+  const before = (v.against?.say ? Math.abs(gap) : gap) > 0.005 * v.unit.s ? ` ${v.against!.label} it takes ${amount(other, v)}.` : "";
   return `The last bit lands after <b>${span(r.latency, v)}</b>: <span class="ls-k ls-k-move">${amount(r.moving, v)} moving</span> and <span class="ls-k ls-k-wait">${amount(r.waiting, v)} waiting</span>.${before}`;
 }
 

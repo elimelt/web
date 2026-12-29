@@ -1,11 +1,11 @@
-// The four passes over the same drawing: what each one starts from and which
+// The five passes over the same drawing: what each one starts from and which
 // parts of it the reader can change.
 
 import { HEADER, type Path } from "./model.ts";
 
 export interface View {
   path: Path;
-  /** Rates a link steps through when it is pressed. */
+  /** Rates a link steps through when it is pressed. With only one, it can't be pressed. */
   rates: number[];
   /** Seconds and metres of one unit on the axes, with names. */
   unit: { s: number; time: string; m: number; dist: string };
@@ -15,8 +15,8 @@ export interface View {
   /** Height of the drawing in px. */
   height: number;
   can: { wire?: boolean; place?: boolean; count?: boolean; packets?: boolean; cut?: boolean };
-  /** Compare the arrival with this path's. */
-  against?: { path: (now: Path) => Path; label: string };
+  /** Compare the arrival with this path's, in the drawing and, with say, in the line below at all times. */
+  against?: { path: (now: Path) => Path; label: string; say?: boolean };
   label: string;
 }
 
@@ -25,6 +25,7 @@ const long = (cuts: number[]): Path => {
   const at = [0, ...cuts, 1];
   return { links: at.slice(1).map((x, i) => ({ rate: 1e9, length: (x - at[i]) * M })), cut: cuts.map(() => false), bytes: 150_000, packets: 1, header: 0 };
 };
+const at = (rates: number[], path: Path): Path => ({ ...path, links: path.links.map((l, i) => ({ ...l, rate: rates[i] })) });
 const km = { s: 1e-3, time: "ms", m: 1e3, dist: "km" };
 
 export const VIEWS: Record<string, View> = {
@@ -32,7 +33,7 @@ export const VIEWS: Record<string, View> = {
   switches: { path: long([0.3, 0.65]), rates: [1e9, 1e10], unit: km, max: 10, tick: 2, height: 380, can: { place: true, count: true }, label: "Two switches" },
   packets: {
     path: { ...long([0.3, 0.65]), packets: 8, header: HEADER },
-    rates: [1e9, 1e10],
+    rates: [1e9],
     unit: km,
     max: 9,
     tick: 2,
@@ -40,6 +41,18 @@ export const VIEWS: Record<string, View> = {
     can: { packets: true },
     against: { path: (p) => ({ ...p, packets: 1 }), label: "sent whole" },
     label: "Packets",
+  },
+  // At the scale of the one before, 38 px a millisecond.
+  upgrade: {
+    path: { ...at([1e10, 1e10, 1e9], long([0.3, 0.65])), packets: 103, header: HEADER },
+    rates: [1e9, 1e10],
+    unit: km,
+    max: 7.5,
+    tick: 2,
+    height: 285,
+    can: {},
+    against: { path: (p) => at([1e9, 1e9, 1e9], p), label: "At 1 Gbit/s throughout", say: true },
+    label: "One slow link",
   },
   building: {
     path: { links: [1, 1, 1].map(() => ({ rate: 1e10, length: 100 })), cut: [true, true], bytes: 1500, packets: 1, header: 0 },
@@ -57,7 +70,7 @@ export const VIEWS: Record<string, View> = {
 export const MAX_SWITCHES = 3;
 export const MAX_PACKETS = 1000;
 /** Switches keep this share of the path between them, so that their labels fit. */
-export const GAP = 0.2;
+export const GAP = 0.23;
 
 /** Where the switches stand, as shares of the path. */
 export function places(path: Path): number[] {
