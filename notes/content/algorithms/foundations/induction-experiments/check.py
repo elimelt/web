@@ -55,6 +55,49 @@ def threes_and_fives():
     assert 7 not in ok and all(n in ok for n in range(8, 100))
 
 
+def ell(row, col, side, out):
+    """Pieces that fill an L of three blocks of this side; out is the block left out of the 2 by 2."""
+    blocks = [(i >> 1, i % 2) for i in range(4) if i != out]
+    if side == 1:
+        return [{(row + r, col + c) for r, c in blocks}]
+    # Four L's of half the size: one in the outer corner of each block, one across the middle.
+    h = side // 2
+    pieces = ell(row + h, col + h, h, out)
+    for r, c in blocks:
+        inner = 2 * (1 - r) + (1 - c)
+        pieces += ell(row + r * side, col + c * side, h, inner)
+    return pieces
+
+
+def middle_alone(k, hole):
+    """Cover a board of side 2**k with a middle square missing, calling only boards with a
+    middle square missing: the central board, and a ring of four L's around it."""
+    side = 2**k
+    if k == 1:
+        return [{(r, c) for r in range(2) for c in range(2)} - {hole}]
+    b = side // 4
+    inner = middle_alone(k - 1, (hole[0] - b, hole[1] - b))
+    pieces = [{(r + b, c + b) for r, c in p} for p in inner]
+    for i in range(4):
+        pieces += ell((i >> 1) * 2 * b, (i % 2) * 2 * b, b, 3 - i)
+    return pieces
+
+
+def another_cut():
+    for k in range(1, 8):
+        side = 2**k
+        for hole in product((side // 2 - 1, side // 2), repeat=2):
+            pieces = middle_alone(k, hole)
+            covered = [c for p in pieces for c in p]
+            assert len(covered) == len(set(covered)) == side * side - 1
+            assert set(covered) | {hole} == set(product(range(side), repeat=2))
+            for p in pieces:
+                rows, cols = {r for r, _ in p}, {c for _, c in p}
+                assert len(p) == 3 and len(rows) == len(cols) == 2
+                assert max(rows) - min(rows) == max(cols) - min(cols) == 1
+    print("middle square missing, central board and ring: covered up to side 128")
+
+
 def halves():
     for n in range(2, 1000):
         assert 1 <= n // 2 <= n - n // 2 <= n - 1
@@ -65,5 +108,6 @@ if __name__ == "__main__":
     pigeonhole()
     sums()
     threes_and_fives()
+    another_cut()
     halves()
     print("all checks passed")

@@ -46,7 +46,7 @@ const tags = (v: Verdict, qs: number[]): string => qs.map((q) => `<span class="$
 
 export function word(v: Verdict): string {
   if (v.overlaps) return "The piece lies on the missing square.";
-  if (v.works) return "Four smaller boards with one square missing. The same move fills them, with 20 more pieces.";
+  if (v.works) return "Four smaller boards, each with one square missing. The same move fills them, with 20 more pieces.";
   const n = v.gone.filter((g) => g === 1).length;
   return `${["None", "One", "Two", "Three"][n]} of the four quarters ${n > 1 ? "are boards" : "is a board"} with one square missing.`;
 }

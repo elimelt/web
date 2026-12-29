@@ -31,6 +31,8 @@ test("exactly one first piece works, whatever the hole", () => {
     assert.deepEqual(good, [across(hole)]);
     assert.deepEqual(everyPiece(SIZE).filter((p) => judge(hole, p).works), good);
     counts.add(legal.length);
+    // The number in the text, for the board as it is first drawn.
+    if (key(hole) === key(START.hole)) assert.equal(legal.length, 184);
   }
   assert.deepEqual([Math.min(...counts), Math.max(...counts)], [184, 193]);
 });
