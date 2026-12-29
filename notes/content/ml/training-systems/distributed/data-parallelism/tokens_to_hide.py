@@ -2,20 +2,20 @@
 the other computed numbers of the note's last sections.
 
   backward pass   4 P T / (u F)            4 FLOPs per parameter and token
-  AllReduce       2 (N-1)/N g P / beta     g bytes per parameter; large N here
-  equal when      T = g u F / (2 beta)     the parameters P cancel
+  AllReduce       2 (N-1)/N g P / beta     g bytes per parameter; N = 8 inside
+                                           one machine, many everywhere else
+  equal when      T = (N-1)/N g u F / (2 beta)   the parameters P cancel
 """
 
 F, U = 989e12, 0.55
 
 print("tokens per GPU            16-bit   32-bit gradients")
-for name, beta in (
-    ("one node, NVLink 450 GB/s", 450e9),
-    ("8 adapters per 8 GPUs    ", 8 * 50e9),
-    ("1 adapter per copy       ", 50e9),
-    ("one 100 Gb/s for 8 GPUs  ", 12.5e9),
+for name, beta, part in (
+    ("8 GPUs, NVLink 450 GB/s  ", 450e9, 7 / 8),
+    ("8 adapters per 8 GPUs    ", 8 * 50e9, 1),
+    ("1 adapter per copy       ", 50e9, 1),
 ):
-    print(name, *(f"{g * U * F / (2 * beta):9,.0f}" for g in (2, 4)))
+    print(name, *(f"{part * g * U * F / (2 * beta):9,.0f}" for g in (2, 4)))
 print("at 366 GB/s, as measured on 64 H100s:", round(2 * U * F / (2 * 366e9)))
 print("with recomputation in the backward pass, 6 FLOPs: a factor of", round(4 / 6, 2))
 

@@ -21,10 +21,11 @@ def step(model, x, y, opt):
 
 
 def step_fixed(model, x, y, opt):
-    count = torch.tensor(float(len(y)))
+    count = torch.tensor(float(len(y)), device=y.device)
     dist.all_reduce(count)
     total = cross_entropy(model(x), y, reduction="sum")
     (total / count).backward()
+    # Already divided, so only add up.
     sync(model, 1)
     opt.step()
     opt.zero_grad()
