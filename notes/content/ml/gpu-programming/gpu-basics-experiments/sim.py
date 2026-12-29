@@ -13,6 +13,7 @@ per-pipe throughput limits beyond the shared issue slot and the byte pipe.
 Usage: python3 sim.py sweep > results/sweep.txt
        python3 sim.py fixture > fixture.json   (reference values for the JS test)
        python3 sim.py jitter > results/jitter.txt
+       python3 sim.py other > results/other.txt
 """
 import json
 import math
@@ -145,5 +146,23 @@ def jitter():
                 print(name, policy, W, f"{fixed:.4f}", " ".join(f"{v:.4f}" for v in vals), f"{min(vals):.4f} {max(vals):.4f}")
 
 
+def other():
+    # Two checks on the note's text. (1) L = 699 cycles is 353 ns, the plateau that
+    # Manjunath and Ramachandra (2026) measured on an H100 SXM5, at 1.98 GHz.
+    # (2) The add loop with its arrays in shared memory: 29 cycles (Luo et al.
+    # 2025, Table 3), 128 bytes per cycle per SM, a quarter for each scheduler.
+    global BETA
+    print("case kernel policy W issue_util mem_util")
+    for name, warps in (("add", (1, 5, 6, 7)), ("add_v4", (1, 2, 3)), ("poly", (4, 9, 10, 14))):
+        for policy in ("gto", "lrr"):
+            for W in warps:
+                iss, busy, _, _ = simulate(PROGRAMS[name], W, 699, policy=policy)
+                print(f"L699 {name} {policy} {W} {iss/10000:.4f} {busy/10000:.4f}")
+    BETA = 32
+    for W in range(1, 9):
+        iss, busy, _, _ = simulate(PROGRAMS["add"], W, 29, policy="gto")
+        print(f"shared add gto {W} {iss/10000:.4f} {busy/10000:.4f}")
+
+
 if __name__ == "__main__":
-    {"sweep": sweep, "fixture": fixture, "jitter": jitter}[sys.argv[1]]()
+    {"sweep": sweep, "fixture": fixture, "jitter": jitter, "other": other}[sys.argv[1]]()
