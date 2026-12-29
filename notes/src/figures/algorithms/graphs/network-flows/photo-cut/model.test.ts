@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { minCut, presetSeeds, segment, terms, type Capacities } from "./model.ts";
+import { BRUSH, HAIR, HARD, capacities, minCut, paintLine, presetSeeds, segment, terms, type Capacities } from "./model.ts";
 import cases from "./reference.json" with { type: "json" };
 import { IMG } from "./render.ts";
 
@@ -43,4 +43,18 @@ test("on small images the wall is the cheapest of all 512", () => {
 test("the counts in the text", () => {
   const pairs = (price: number) => segment(IMG, presetSeeds(IMG.w, IMG.h), price).terms.boundary;
   assert.deepEqual([0, 1, 2, 4, 8, 16].map(pairs), [588, 432, 301, 255, 184, 184]);
+});
+
+test("one stroke brings in the hair, by its brightness and by its neighbours", () => {
+  const seeds = presetSeeds(IMG.w, IMG.h);
+  const hair = (fg: Uint8Array) => { let n = 0; for (let y = 14; y <= 30; y++) for (let x = 36; x <= 43; x++) n += fg[y * IMG.w + x]; return n; };
+  const before = segment(IMG, seeds, 8);
+  paintLine(seeds, IMG.w, IMG.h, ...HAIR, BRUSH, 1);
+  const after = segment(IMG, seeds, 8);
+  assert.deepEqual([hair(before.cut.fg), hair(after.cut.fg), after.terms.boundary], [42, 136, 162]);
+  // With the brightness prices as they were, the neighbours alone bring in 55 of the 94, the painted ones included.
+  const old = presetSeeds(IMG.w, IMG.h);
+  const caps = capacities(IMG, old, 8);
+  seeds.forEach((s, i) => { if (s === 1) [caps.a[i], caps.b[i]] = [HARD, 0]; });
+  assert.equal(hair(minCut(caps).fg), 97);
 });

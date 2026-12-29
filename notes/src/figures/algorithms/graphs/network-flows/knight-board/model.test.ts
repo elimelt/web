@@ -47,3 +47,14 @@ test("ten on either colour leave no free cell", () => {
     assert.deepEqual(free(ten), []);
   }
 });
+
+test("once the four cells in no pair are filled, the attacks leave no choice", () => {
+  const set = new Set(ALONE);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [p, q] of PAIRS) for (const [x, y] of [[p, q], [q, p]]) {
+      if (!set.has(x) && [...set].some((k) => attacks(k, y))) { set.add(x); grew = true; }
+    }
+  }
+  assert.deepEqual([...set].sort((a, b) => a - b), BEST);
+});

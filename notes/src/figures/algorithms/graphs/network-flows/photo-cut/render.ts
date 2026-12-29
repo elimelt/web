@@ -7,7 +7,6 @@ import { LAMBDA, presetSeeds, segment, type Image, type Seeds, type Segmentation
 export const IMG: Image = { w: data.width, h: data.height, px: data.pixels };
 export const MAX = 16;
 export type Brush = 1 | 2 | 0;
-const fmt = (x: number) => Math.round(x).toLocaleString("en-US");
 
 /** Unit squares where on(i) holds, one subpath per run. */
 function runs(on: (i: number) => boolean): string {
@@ -39,8 +38,7 @@ export function layers(seeds: Seeds, s: Segmentation, cursor: [number, number] |
 }
 
 export function countHtml(s: Segmentation): string {
-  const t = s.terms;
-  return `<p><b>${fmt(t.boundary)}</b> neighbouring pairs separated.</p><p class="pc-sum">The wall lets through ${fmt(s.cut.flow)}: ${fmt(t.dataA + t.dataB)} for the pixels, ${fmt(t.smooth)} for the pairs.</p>`;
+  return `<b>${s.terms.boundary}</b> neighbouring pairs separated.`;
 }
 
 const brush = (b: Brush, label: string) => `<label><input type="radio" name="brush" value="${b}"${b === 1 ? " checked" : ""} disabled><span class="pc-chip pc-chip-${b}"></span>${label}</label>`;
@@ -50,6 +48,6 @@ export function render(): string {
   const s = segment(IMG, seeds, LAMBDA);
   return `<svg class="pc-photo" viewBox="0 0 ${IMG.w} ${IMG.h}" role="application" aria-label="Photograph of an astronaut's head, 48 by 48 pixels. Drag to paint. With the keyboard, arrow keys move the brush and Space paints." data-part="photo"><image href="data:image/png;base64,${data.png}" width="${IMG.w}" height="${IMG.h}" preserveAspectRatio="none"/><g data-part="layers">${layers(seeds, s, null)}</g></svg>
 <div class="pc-side"><label class="pc-price">Price of separating two neighbours: <output data-part="shown">${LAMBDA}</output><input type="range" name="price" min="0" max="${MAX}" step="1" value="${LAMBDA}" disabled></label>
-<div class="pc-count" data-part="count" aria-live="polite">${countHtml(s)}</div>
+<p class="pc-count" data-part="count" aria-live="polite">${countHtml(s)}</p>
 <fieldset class="pc-brush"><legend>Paint</legend>${brush(1, "object")}${brush(2, "background")}${brush(0, "erase")}</fieldset></div>`;
 }

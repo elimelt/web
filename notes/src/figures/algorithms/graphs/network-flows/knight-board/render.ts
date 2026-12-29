@@ -38,12 +38,12 @@ export function noteHtml(v: View): string {
   return `<b>${k}</b> knight${k === 1 ? "" : "s"}. ${more}`;
 }
 
-export const pairsHtml = (v: View): string => (v.pairs ? `<b>${PAIRS.length}</b> pairs attack each other, so each holds one knight at most. <b>${ALONE.length}</b> cells are in no pair.` : "");
+export const pairsHtml = (v: View): string => (v.pairs ? `<b>${PAIRS.length}</b> pairs of cells that attack each other. The <b>${ALONE.length}</b> circled cells are in no pair.` : "");
 
 export function render(): string {
   return `<div class="kb-board" data-part="board">${boardSvg(OPENING, false)}</div>
 <div class="kb-side"><p class="kb-note" data-part="note" aria-live="polite">${noteHtml(OPENING)}</p>
 <button type="button" name="clear" disabled>Clear the board</button>
-<label><input type="checkbox" name="pairs" disabled> Show the pairs</label>
+<label><input type="checkbox" name="pairs" disabled> Show eight pairs</label>
 <p class="kb-pairs" data-part="count" aria-live="polite"></p></div>`;
 }

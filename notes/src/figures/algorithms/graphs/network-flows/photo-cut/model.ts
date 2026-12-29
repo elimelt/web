@@ -316,6 +316,8 @@ export const PRESET_STROKES: { label: 1 | 2; pts: [number, number][] }[] = [
   { label: 1, pts: [[17, 25], [31, 25]] },
   { label: 2, pts: [[2, 2], [2, 45], [45, 45], [45, 2], [2, 2]] },
 ];
+/** A stroke on the hair at the right, which the opening strokes leave outside. */
+export const HAIR: [[number, number], [number, number]] = [[39, 16], [39, 26]];
 export const BRUSH = 1;
 export const LAMBDA = 8;
 

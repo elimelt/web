@@ -2,7 +2,7 @@
 // again at most once a frame.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { BRUSH, paint, paintLine, presetSeeds, segment } from "./model.ts";
+import { BRUSH, HAIR, paint, paintLine, presetSeeds, segment } from "./model.ts";
 import { IMG, countHtml, layers, type Brush } from "./render.ts";
 
 define("photo-cut", (root) => {
@@ -64,10 +64,12 @@ define("photo-cut", (root) => {
   });
   price.addEventListener("input", draw);
   return {
-    /** A price, with the strokes the page opened with. */
+    /** A price, with the strokes the page opened with. "8 hair" adds a stroke on the hair they miss. */
     apply(state) {
+      const [value, extra] = state.split(" ");
       seeds = presetSeeds(w, h);
-      price.value = state;
+      if (extra) paintLine(seeds, w, h, ...HAIR, BRUSH, 1);
+      price.value = value;
       draw();
     },
   };
