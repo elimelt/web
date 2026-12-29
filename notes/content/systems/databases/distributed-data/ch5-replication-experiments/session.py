@@ -1,7 +1,10 @@
-"""One user's requests, answered by any machine.
+"""One user's requests: writes to the leader, reads from any follower.
 
 A machine is a function that runs one SQL text and returns
 its first column; positions.py has one that calls psql.
+
+With synchronous_commit = off a write returns before its log record is on
+disk, and HERE has to be pg_current_wal_insert_lsn() instead.
 """
 import time
 
@@ -28,6 +31,6 @@ class Session:
         give_up = time.monotonic() + self.patience
         while int(follower(f"select {DONE}")[0]) < self.seen:
             if time.monotonic() > give_up:
-                return self.ask(self.leader, sql, HERE)
+                raise TimeoutError("follower is behind")
             time.sleep(0.002)
         return self.ask(follower, sql, DONE)

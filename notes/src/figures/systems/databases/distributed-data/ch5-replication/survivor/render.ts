@@ -34,6 +34,6 @@ const pick = (f: Follower, on: boolean): string => `<label><input type="radio" n
 export function render(): string {
   return `<div class="rs-bar"><span role="radiogroup" aria-label="Follower to promote" class="rs-pick">Promote ${pick("near", true)}${pick("far", false)}</span><button type="button" data-part="arrive" disabled>A message arrives</button></div>
 <div data-part="logs">${logsHtml("near", 0)}</div>
-<div class="rs-asks">A browser that has seen “${esc(THREAD[TOKEN - 1].text)}” asks for the page and sends
+<div class="rs-asks">A browser that has seen “${esc(THREAD[TOKEN - 1].text)}” asks a follower of the new leader for the page and sends
 <div data-part="answers" aria-live="polite">${answersHtml("near", 0)}</div></div>`;
 }

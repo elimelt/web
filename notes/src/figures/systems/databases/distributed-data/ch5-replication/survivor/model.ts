@@ -1,5 +1,6 @@
 // The leader dies just after message 9, a follower is promoted, and its log
-// goes on from where it stood. A browser that has seen position 9 asks it for the page.
+// goes on from where it stood. A browser that has seen position 9 asks
+// a follower of the new leader for the page; that follower has caught up with it.
 
 import { type Machine, THREAD, position } from "../thread.ts";
 

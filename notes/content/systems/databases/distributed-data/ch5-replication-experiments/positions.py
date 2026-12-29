@@ -1,15 +1,19 @@
 """What a position does and doesn't tell you, shown on real PostgreSQL servers.
 
-Four things are checked, each with assertions, and two are printed as the
-transcripts the note shows (positions-sync.txt, positions-reuse.txt):
+Five things are checked, each with assertions, and four are printed as the
+transcripts the note shows (positions-*.txt):
 
   session   session.py against a leader and two followers whose replay is
             paused and resumed: no read misses the session's own write or an
             earlier read, and without the position both happen
   sync      synchronous_commit = on returns while the follower, which has
-            flushed the commit, can't show it yet
+            flushed the commit, can't show it yet; with no synchronous follower
+            left to answer, a commit doesn't return
+  ahead     while a commit waits for one follower, another shows its row and the
+            leader doesn't, so a session must not turn to the leader for a read
   reuse     after a failover, new writes take the positions of lost ones, so
-            a bare position is satisfied by a server that never had the write
+            a bare position is satisfied by a server that never had the write,
+            and session.py returns a page without it
   formats   what one UPDATE looks like in the write-ahead log and decoded
             into rows (printed to positions-formats.txt)
 
@@ -93,6 +97,34 @@ def until(test, what, seconds=30):
         time.sleep(0.01)
 
 
+def pause(f):
+    f("select pg_wal_replay_pause()")
+    until(lambda: f("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+
+
+def refuses(session, follower, sql):
+    """True if the session gives up instead of showing an older page."""
+    try:
+        session.read(follower, sql)
+    except TimeoutError:
+        return True
+    return False
+
+
+def waited_for(leader, names, state, *nodes):
+    leader(f"alter system set synchronous_standby_names = '{names}'")
+    leader("select pg_reload_conf()")
+    for n in nodes:
+        until(lambda: leader(f"select sync_state from pg_stat_replication where application_name = '{n}'") == [state], f"{n} is {state}")
+
+
+def begin(sql, commit):
+    """Start a statement on the leader without waiting for its answer."""
+    return subprocess.Popen([f"{BIN}/psql", "-XAt", "-h", BASE, "-p", str(PORT["leader"]), "-U", "postgres", "-c", sql],
+                            env={**os.environ, "PGOPTIONS": f"-c synchronous_commit={commit}"},
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
 def caught_up(leader, *followers):
     # Another process can add to the log, so compare with a position taken once.
     at = leader("select pg_current_wal_lsn()")[0]
@@ -132,85 +164,96 @@ def session_check():
 
     # Without a position: near and far both paused, the new row is on neither.
     for f in (near, far):
-        f("select pg_wal_replay_pause()")
-        until(lambda: f("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+        pause(f)
     leader("insert into thread values (1, 'seen at the bakery')")
     assert near(count) == ["0"], "a plain read should miss the write"
     near("select pg_wal_replay_resume()")
     caught_up(leader, near)
     assert (near(count), far(count)) == (["1"], ["0"]), "a second read should go backwards"
 
-    # With one: a paused follower is waited for, then given up on.
+    # With one: near answers and far, still paused, may not.
     s = Session(leader, patience=0.3)
     assert s.read(near, count) == ["1"] and s.seen > 0
-    asked = []
-
-    def watched(sql):
-        asked.append(sql)
-        return leader(sql)
-
-    s.leader = watched
-    assert s.read(far, count) == ["1"] and count in asked, "the leader should have answered"
-    s.leader = leader
+    assert refuses(s, far, count)
     s.write("insert into thread values (2, 'going there now')")
-    assert s.read(near, count) == ["2"] and s.read(far, count) == ["2"]
-    # A read that the leader answered counts as seen too: near is held back, somebody
-    # else writes, the leader shows it, and near may not answer without it.
-    near("select pg_wal_replay_pause()")
-    until(lambda: near("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
-    leader("insert into thread values (9, 'any news?')")
-    assert s.read(far, count) == ["3"], "far is still paused, so the leader answers"
-    assert near(count) == ["2"] and s.read(near, count) == ["3"]
-    near("select pg_wal_replay_resume()")
+    assert s.read(near, count) == ["2"] and refuses(s, far, count)
     far("select pg_wal_replay_resume()")
-    caught_up(leader, near, far)
-    s.leader = lambda sql: sys.exit("the leader was asked for a read it need not serve")
-    assert s.read(far, count) == ["3"]
+    caught_up(leader, far)
+    assert s.read(far, count) == ["2"]
     print("session: ok")
 
 
 def sync_check():
-    leader, near = machine("leader"), machine("near")
-    leader("alter system set synchronous_standby_names = 'near'")
-    leader("select pg_reload_conf()")
-    until(lambda: leader("select sync_state from pg_stat_replication where application_name = 'near'") == ["sync"], "near is synchronous")
-    caught_up(leader, near)
+    leader, near, far = machine("leader"), machine("near"), machine("far")
+    waited_for(leader, "near", "sync", "near")
+    caught_up(leader, near, far)
     # Replay is stopped by hand; a long query on the follower stops it the same way.
-    near("select pg_wal_replay_pause()")
-    until(lambda: near("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+    pause(near)
     t = Transcript()
     t.say("near is synchronous; its replay is paused by hand")
     leader("alter database postgres set synchronous_commit = on")
     t.ask("leader", "insert into thread values (3, 'found her');")
     assert t.ask("near", "select body from thread where id = 3;") == []
-    row = t.ask("leader",
-                "select sent_lsn, write_lsn, flush_lsn, replay_lsn\nfrom pg_stat_replication\nwhere application_name = 'near';", "-x")
+    row = t.ask("leader", "select flush_lsn, replay_lsn\nfrom pg_stat_replication\nwhere application_name = 'near';", "-x")
     at = dict(r.split() for r in row)
-    assert at["sent_lsn"] == at["write_lsn"] == at["flush_lsn"] != at["replay_lsn"]
-    near("select pg_wal_replay_resume()")
-    caught_up(leader, near)
-    assert near("select body from thread where id = 3") == ["found her"]
+    lsn = lambda x: int(leader(f"select '{x}'::pg_lsn - '0/0'")[0])
+    assert lsn(at["flush_lsn"]) > lsn(at["replay_lsn"])
     t.save("positions-sync.txt")
+    ahead(leader, near, far)
+
+    # One of two is enough, and either will do. With neither, a commit doesn't return.
+    waited_for(leader, "ANY 1 (near, far)", "quorum", "near", "far")
+    stop("near")
+    leader("insert into thread values (6, 'far answered for near')")
+    stop("far")
+    p = begin("insert into thread values (7, 'who answers?')", "on")
+    until(lambda: leader("select count(*) from pg_stat_activity where wait_event = 'SyncRep'") == ["1"], "a commit waits")
+    time.sleep(2)
+    assert p.poll() is None, "it should still wait"
+    start("near")
+    assert p.communicate(timeout=30)[0].strip() == "INSERT 0 1"
+    start("far")
 
     # Flushed is enough to survive: a paused follower replays the rest when promoted.
-    # far becomes a leader of its own here, and isn't used again.
-    far = machine("far")
-    leader("alter system set synchronous_standby_names = 'far'")
-    leader("select pg_reload_conf()")
-    until(lambda: leader("select sync_state from pg_stat_replication where application_name = 'far'") == ["sync"], "far is synchronous")
+    waited_for(leader, "far", "sync", "far")
     caught_up(leader, far)
-    far("select pg_wal_replay_pause()")
-    until(lambda: far("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
-    leader("insert into thread values (4, 'she is home')")
-    assert far("select body from thread where id = 4") == []
+    pause(far)
+    leader("insert into thread values (8, 'she is home')")
+    assert far("select body from thread where id = 8") == []
     far("select pg_promote()")
-    assert far("select body from thread where id = 4") == ["she is home"]
-
-    leader("alter system reset synchronous_standby_names")
-    leader("select pg_reload_conf()")
-    until(lambda: leader("show synchronous_standby_names") == [""], "no commit waits any more")
-    leader("alter database postgres reset synchronous_commit")
+    assert far("select body from thread where id = 8") == ["she is home"]
     print("sync: ok")
+
+
+def ahead(leader, near, far):
+    """near is synchronous and its replay is paused; far is neither."""
+    one = "select body from thread where id = 4;"
+    ids = "select string_agg(id::text, ',' order by id) from thread where id > 3"
+    s = Session(leader, patience=0.3)
+    t = Transcript()
+    t.say("near is still paused; now the commit waits for its replay")
+    t.say("(synchronous_commit = remote_apply)")
+    sql = "insert into thread values (4, 'she is home');"
+    p = begin(sql, "remote_apply")
+    t.lines += [f"leader> {sql}", "  (no answer yet)"]
+    until(lambda: far(one) != [], "far shows the row")
+    assert t.ask("far", one) == ["she is home"]
+    assert t.ask("leader", one) == []
+    assert p.poll() is None, "the commit should still be waiting"
+    t.save("positions-ahead.txt")
+
+    # A session that saw it on far must not be sent to the leader, whose log is far enough.
+    assert s.read(far, one) == ["she is home"]
+    assert int(leader("select pg_current_wal_lsn() - '0/0'")[0]) >= s.seen and leader(one) == []
+    assert refuses(s, near, one)
+    # A later commit that doesn't wait is shown first: the leader never held 4 without 5.
+    assert far(ids) == ["4"]
+    begin("insert into thread values (5, 'thank you all')", "local").wait()
+    assert leader(ids) == ["5"]
+    near("select pg_wal_replay_resume()")
+    assert p.communicate(timeout=30)[0].strip() == "INSERT 0 1"
+    assert leader(ids) == ["4,5"]
+    print("ahead: ok")
 
 
 def formats_check():
@@ -245,42 +288,50 @@ def formats_check():
 
 
 def reuse_check():
-    leader, near = machine("leader"), machine("near")
-    caught_up(leader, near)
+    leader, near, far = machine("leader"), machine("near"), machine("far")
     leader("create table msg (n int primary key, body text)")
     leader("insert into msg values (1, 'red collar?')")
-    caught_up(leader, near)
-    # The follower is cut off, so the last insert is confirmed and never sent.
-    near("alter system set primary_conninfo = ''")
-    near("select pg_reload_conf()")
-    until(lambda: near("select count(*) from pg_stat_wal_receiver") == ["0"], "near is cut off")
+    caught_up(leader, near, far)
+    # Both followers are cut off, so the last insert is confirmed and never sent.
+    for f in (far, near):
+        f("alter system set primary_conninfo = ''")
+        f("select pg_reload_conf()")
+        until(lambda: f("select count(*) from pg_stat_wal_receiver") == ["0"], "a follower is cut off")
+    s = Session(leader, patience=0.3)
     t = Transcript()
-    t.say("near has lost its connection to the leader")
+    t.say("near and far have lost their connection to the leader")
     t.ask("leader", "insert into msg values (2, 'in our garden!');")
     token = t.ask("leader", "select pg_current_wal_lsn();")[0]
+    assert s.write("select * from msg") == ["1|red collar?", "2|in our garden!"]
     stop("leader", "immediate")
-    t.say("the leader dies, and near is promoted")
+    t.say("the leader dies, near is promoted, and far follows near")
     near("select pg_promote()")
     until(lambda: near("select pg_is_in_recovery()") == ["f"], "near leads")
-    first = near(f"select pg_current_wal_lsn() >= '{token}'")
-    n, passed = 2, []
-    while near(f"select pg_current_wal_lsn() >= '{token}'") != ["t"]:
+    far(f"alter system set primary_conninfo = 'host={BASE} port={PORT['near']} user=postgres application_name=far'")
+    far("select pg_reload_conf()")
+    until(lambda: far("select count(*) from pg_stat_wal_receiver where status = 'streaming'") == ["1"], "far follows near")
+    caught_up(near, far)
+    passes = f"select pg_last_wal_replay_lsn() >= '{token}';"
+    assert t.ask("far", passes) == ["f"] and refuses(s, far, "select * from msg")
+    n = 2
+    while far(passes) != ["t"]:
         near(f"insert into msg values ({n}, 'any news?')")
+        caught_up(near, far)
         n += 1
-        assert n < 100000
-    t.say(f"near takes {n - 2} new message{'s' if n != 3 else ''}, then:")
-    ok = t.ask("near", f"select pg_current_wal_lsn() >= '{token}';")
-    got = t.ask("near", "select * from msg;")
-    assert first == ["f"] and ok == ["t"]
-    assert got == ["1  red collar?", "2  any news?"], got
+        assert n < 1000
+    t.say(f"near takes {n - 2} new message{'s' if n != 3 else ''}, and far applies {'them' if n != 3 else 'it'}")
+    assert t.ask("far", passes) == ["t"]
+    got = t.ask("far", "select * from msg;")
+    assert got == ["1  red collar?"] + [f"{i}  any news?" for i in range(2, n)], got
+    assert s.read(far, "select count(*) from msg where body = 'in our garden!'") == ["0"], "session.py is let through"
     hist = [x for x in open(f"{BASE}/near/pg_wal/00000002.history").read().split("\n") if x]
-    t.say("the history file it wrote when promoted")
-    t.lines += [f"  {x.replace(chr(9), '  ')}" for x in hist]
-    end = hist[-1].split("\t")[1]
-    lost = near(f"select '{token}'::pg_lsn > '{end}'::pg_lsn")
-    assert lost == ["t"], "the history shows that the token's position was never reached on timeline 1"
+    assert len(hist) == 1
+    timeline, end, _ = hist[0].split("\t")
+    t.say("from near's history file: a timeline and where it ended")
+    t.lines += [f"  {timeline}  {end}"]
+    assert near(f"select '{token}'::pg_lsn > '{end}'::pg_lsn") == ["t"], "the token lies past the end of timeline 1"
     t.save("positions-reuse.txt")
-    print("reuse: ok", {"token": token, "first": first, "switch": end, "inserts": n - 2})
+    print("reuse: ok", {"token": token, "switch": end, "inserts": n - 2})
 
 
 def main():
@@ -288,8 +339,12 @@ def main():
         build()
         print(run(f"{BIN}/postgres", "--version").strip())
         session_check()
-        sync_check()
         formats_check()
+        sync_check()
+        # sync_check promoted far, so the failover gets a new cluster.
+        for node in PORT:
+            stop(node, "immediate")
+        build()
         reuse_check()
     finally:
         for node in ("far", "near", "leader"):
