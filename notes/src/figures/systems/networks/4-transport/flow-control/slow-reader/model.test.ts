@@ -128,7 +128,7 @@ test("the opening picture and the words under it", () => {
     sips.recv(200);
     sips.advance(sips.now + 300);
   }
-  assert.match(tally(sips), /less than 0\.01 of the link’s/);
+  assert.match(tally(sips), /less than 0\.01 Mbit\/s/);
 });
 
 test("a program that reads on arrival gets one window a round trip, as the text says", () => {
@@ -139,7 +139,7 @@ test("a program that reads on arrival gets one window a round trip, as the text 
   const seen = c.packets.filter((p) => p.kind === "data" && p.due > c.now - SPAN && p.due <= c.now);
   const mbit = (seen.length * MSS * 8) / SPAN / 1000;
   assert.ok(Math.abs(mbit - (OFFER * 8) / 600 / 1000) < 0.01, `${mbit}`);
-  assert.match(tally(c), /0\.2[456] of the link’s 10 Mbit/);
+  assert.match(tally(c), /0\.2[456] Mbit\/s, on a link that carries 10\./);
   assert.equal(c.free, ROOM);
   // One window is on the link for about 16 of every 600 ms.
   assert.equal(Math.round((13 * (MSS + HEADER)) / 1250), 16);

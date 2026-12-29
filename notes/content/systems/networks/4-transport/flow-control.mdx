@@ -42,27 +42,27 @@ sources:
 
 A program connects to a server that has a gigabyte for it, and then goes to sleep without reading a byte. The server can't see that. What keeps it from sending the gigabyte?
 
-The program's kernel does. It puts arriving data in the socket's buffer, and in every acknowledgement it says how many more bytes it has room for. That number is the **receive window**, and the server may never have more than that on its way.<Side>TCP has a second limit, the [congestion window](/systems/networks/4-transport/TCP), by which the sender protects the network instead of the receiver. The smaller of the two applies.</Side>
+<span id="sliding-window-arq"></span>The program's kernel does. It puts arriving data in the socket's buffer, and in every acknowledgement it says how many more bytes it has room for. That number is the **receive window**, and the server may never have more than that on its way.<Side>TCP has a second limit, the [congestion window](/systems/networks/4-transport/TCP), by which the sender protects the network instead of the receiver. The smaller of the two applies.</Side>
 
-Here the buffer is small, and the server is about as far away as a geostationary satellite makes it: 300 ms each way. The program has slept for 10 seconds. You are the program, so call `recv`.
+Here the buffer is small, and the server is about as far away as by geostationary satellite: 300 ms each way. The program has slept for 10 seconds. You are the program, so call `recv`.
 
 <SlowReader id="reader" />
 
 <Try on="reader" do="read">Read everything once</Try>. There is <Key c="blue">room in the buffer</Key> immediately, but the server only <Key c="orange">hears of it</Key> 300 ms later, in an acknowledgement called a **window update**. It then sends as much as it was offered, and the buffer is full again.<Side>Linux [keeps one segment's room back](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L746-L751) from its offer, so the last segment comes a round trip later.</Side>
 
-An offer is hard to take back, because the data may be under way by the time the receiver changes its mind. By the RFC a window [should not shrink](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6), and by default Linux [takes one back only](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L262-L300) when it has run out of memory.
+An offer is hard to take back, because the data may already be under way. A receiver [should not shrink](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6) its window.
 
 ## When the good news is lost
 
 Now <Try on="reader" do="lose">lose the window update</Try>. The buffer is empty, the program wants data, the server has plenty, and nothing moves.
 
-TCP repeats data that gets lost, because whoever sent it waits for an acknowledgement and notices when none comes. A window update is itself just an acknowledgement, and nobody acknowledges those. Neither side ever learns that one is missing: the receiver waits for data while the server waits for room.
+TCP repeats data that gets lost, because whoever sent it waits for an acknowledgement and notices when none comes. A window update is itself just an acknowledgement, and nobody acknowledges those. Neither side learns that one is missing: the receiver waits for data while the server waits for room.
 
-The server ends the wait by asking. As long as the window is zero, it sends a **window probe** now and then, the dashed line in the figure. The receiver has to answer, and the answer carries the window as it is now.<Side>Linux probes with an empty segment. The probe in the [RFC](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.1) carries a byte of data.</Side> Here the next probe leaves 4.4 seconds after the read, and data arrives after 5.3 seconds instead of 0.6.
+The server ends the wait by asking. While the window is zero, it sends a **window probe** now and then, dashed in the figure. The receiver has to answer, and the answer carries the window as it is now.<Side>Linux probes with an empty segment. The probe in the [RFC](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.1) carries a byte of data.</Side> Here the next probe leaves 4.4 seconds after the read, and data arrives after 5.3 seconds instead of 0.6.
 
 The server doubles its wait after each probe, in Linux up to two minutes. A program that has slept for an hour and then loses its one update may wait two minutes more.
 
-The hour itself doesn't end the connection, because TCP [must keep it open](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.1) while probes are answered. A client that never reads can therefore hold on to a server's memory until the server's own time limit on the response runs out.<Side>Linux's `TCP_USER_TIMEOUT` ends a connection that stands still, but not one whose client reads a little now and then.</Side>
+The hour itself doesn't end the connection, because TCP [must keep it open](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.1) while probes are answered. A client that never reads can therefore hold on to a server's memory until the server's own time limit runs out.
 
 On a real machine, `ss -tino` shows which side is slow. This is such a stall after 6 seconds:
 
@@ -74,19 +74,19 @@ Recv-Q  Send-Q   Local
         rwnd_limited:5984ms(99.9%)
 ```
 
-The first socket is the sleeper's, with 24 kB that its program hasn't read, and the second is the sender's. Its `persist` timer is the wait for the next probe, and `rwnd_limited` is how long the receiver's window has held it back. If that share is high, a faster link won't help: the receiver has to read sooner or offer more.
+The first socket is the sleeper's, with 24 kB unread, and the second is the sender's. Its `persist` timer is the wait for the next probe, and `rwnd_limited` is how long the receiver's window has held it back. If that share is high, a faster link won't help: the receiver has to read sooner or offer more.
 
 ## Two hundred bytes at a time
 
 Call `recv(200)` once. There is room again, and the receiver doesn't say so. <Try on="reader" do="sips">Keep reading 200 bytes at a time</Try>, and it stays quiet until the eighth call, when it can offer one full segment.
 
-It could <Try on="reader" do="eager">announce every byte</Try> instead. Then each read brings a segment with 200 bytes of data and 52 bytes of headers, and thirty reads cost 30 segments where the quiet receiver needed 4. Nor does it get better, because reading a small segment makes room for only another small one.
+It could <Try on="reader" do="eager">announce every byte</Try> instead. Then each read brings a segment with 200 bytes of data and 52 of headers, and thirty reads cost 30 segments where the quiet receiver needed 4. It stays that way, because reading a small segment makes room only for another small one.
 
-David Clark described this [silly window syndrome](https://www.rfc-editor.org/rfc/rfc813) in 1982. Either end can prevent it by [waiting](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.2). The receiver offers nothing new until it has room for a full segment, or for half its buffer if that is less. A sender with plenty left holds back until it can fill a segment, or half the largest window so far.
+David Clark described this [silly window syndrome](https://www.rfc-editor.org/rfc/rfc813) in 1982. Either end can prevent it by [waiting](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.6.2). The receiver offers nothing new until it has room for a full segment, or half its buffer if that is less. A sender with plenty left holds back until it can fill a segment, or half the largest window so far.
 
 ## One window per round trip
 
-Now let the program <Try on="reader" do="busy">read everything the moment it arrives</Try>. The buffer never fills up, and still a link that could carry 10 Mbit/s carries a quarter of one. The server needs 16 ms to send the 18,824 bytes it was offered, and waits the rest of the 600 ms to hear of new room. That is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis):
+Now let the program <Try on="reader" do="busy">read everything the moment it arrives</Try>. The buffer never fills up, and still a link made for 10 Mbit/s carries only 0.25. The server needs 16 ms to send the 18,824 bytes it was offered, and waits the rest of the 600 ms to hear of new room. That is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis):
 
 $$
 \text{throughput} \le \frac{\text{window}}{\text{round-trip time}}
@@ -94,7 +94,7 @@ $$
 
 To keep the link busy, the window has to cover [everything the path holds](/systems/networks/0-foundation/3-performance) in one round trip. Here that is 750 kB, or 10 Mbit/s for 0.6 seconds.
 
-The window field in TCP's header is too small to say so. It has 16 bits, enough for 65,535 bytes, and at a round trip of 100 ms that allows 5.2 Mbit/s on any link. So each side names a shift in its first segment, and [every later window is multiplied](https://www.rfc-editor.org/rfc/rfc7323#section-2) by that power of two, up to a window of 1 GiB.<Side>Sequence numbers wrap around, and with a larger window an old segment [could pass for a new one](/systems/networks/2-direct-links/retransmission).</Side> The shift is then fixed, so a receiver has to decide at the start how large its buffer may ever get.
+TCP's header has no room for such a number. Its window field has 16 bits, enough for 65,535 bytes, and at a round trip of 100 ms that allows 5.2 Mbit/s on any link. So in its first segment each side names a power of two by which [all its later windows are multiplied](https://www.rfc-editor.org/rfc/rfc7323#section-2), up to a window of 1 GiB.<Side>Sequence numbers wrap around, and with a larger window an old segment [could pass for a new one](/systems/networks/2-direct-links/retransmission).</Side> That factor can't change afterwards, so a receiver has to decide at the start how large its buffer may ever get.
 
 ## Asking Linux for a buffer
 
@@ -109,33 +109,33 @@ A program can ask for a buffer with the `SO_RCVBUF` option. These are transfers 
 | 4 MiB | 5.2 MB | 193 | 193 | 193 |
 | not set | grows | 193 | 193 | 193 |
 
-The window isn't what the program asked for. Linux cuts the request off at `net.core.rmem_max`.<Side>By default 4 MiB [since Linux 6.18](https://github.com/torvalds/linux/blob/v6.18/net/core/sock.c#L286), but 208 KiB [before](https://github.com/torvalds/linux/blob/v6.17/net/core/sock.c#L286). There, asking for 4 MiB gets a window of about 260 kB, and no error.</Side> Then it [doubles it](https://man7.org/linux/man-pages/man7/socket.7.html), because the buffer also has to hold the kernel's own bookkeeping for each packet, and offers the share that data has been taking up, here about 60%.
+The window isn't the size asked for, because the buffer also holds the kernel's own bookkeeping for each packet. Linux [doubles the request](https://man7.org/linux/man-pages/man7/socket.7.html) and offers the share that data has been taking up, here about 60%. A request for 16 KiB gets a buffer of 32 KiB and a window of 18,824 bytes. Anything above `net.core.rmem_max` is cut off first, without an error.<Side>The limit is 4 MiB by default [since Linux 6.18](https://github.com/torvalds/linux/blob/v6.18/net/core/sock.c#L286), but 208 KiB [before](https://github.com/torvalds/linux/blob/v6.17/net/core/sock.c#L286). There, asking for 4 MiB gets a window of about 260 kB.</Side>
 
-A program that doesn't ask does as well as the best size in every column, without having to know the path. Linux starts it with 128 KiB, measures how much it reads in each round trip, and grows the buffer until the window is at least twice that, so that the sender can speed up. The limit is the maximum in `tcp_rmem`. Setting `SO_RCVBUF` [turns this autotuning off](https://docs.kernel.org/networking/ip-sysctl.html), so a value that was generous in the office becomes the limit across an ocean.
+A program that doesn't ask does as well as the best size in every column, without having to know the path. Linux starts it with 128 KiB, measures how much it reads in each round trip, and grows the buffer until the window is at least twice that, so that the sender can speed up. It stops at the maximum in `tcp_rmem`. Setting `SO_RCVBUF` [turns this autotuning off](https://docs.kernel.org/networking/ip-sysctl.html), so a value that was generous in the office becomes the limit across an ocean.
 
-It also matters when a program asks. At 100 ms, a program that set 4 MiB before `listen` got 193 Mbit/s, and one that read its first byte before it asked for the same 4 MiB got 6.5. Besides the buffer, the kernel keeps a ceiling on the window, which it had set while the buffer was small. Autotuning raises both together. The late request raised only the buffer, and turned autotuning off.
+A request also has to come early. At 100 ms, a program that asked for 4 MiB before `listen` got 193 Mbit/s, and one that read its first byte before it asked got 6.5. The kernel keeps a separate ceiling on the window, set while the buffer was small. Autotuning would have raised both, but the request raised only the buffer and turned autotuning off.
 
-If `rwnd_limited` stays high although the program reads promptly, autotuning may have reached that maximum. Cloudflare [raised it from 16 to 512 MiB](https://blog.cloudflare.com/optimizing-tcp-for-high-throughput-and-low-latency), enlarged the send buffer as well, and patched the kernel so that it wouldn't stall while compacting so large a buffer. A path of 121 ms went from 276 to 6,600 Mbit/s.
+If `rwnd_limited` stays high although the program reads promptly, autotuning may have reached its maximum. Cloudflare [raised it from 16 to 512 MiB](https://blog.cloudflare.com/optimizing-tcp-for-high-throughput-and-low-latency), along with a larger send buffer and a kernel patch, and a path of 121 ms went from 276 to 6,600 Mbit/s.
 
 ## QUIC repeats the offer
 
-[QUIC](/systems/networks/5-application/quic-http2-http3) has the same problem and leaves it to the receiver. The offer travels in a packet that the sender must acknowledge. If that packet is lost, the receiver notices and [sends its current limit again](https://www.rfc-editor.org/rfc/rfc9000#section-13.3), so the sender doesn't have to probe for it.
+HTTP/2 carries many streams over one TCP connection. Each has [a window of its own](https://www.rfc-editor.org/rfc/rfc9113#section-5.2) besides the connection's, so that a stream the program ignores needn't stall the others.
 
-HTTP/2 [counts in increments](https://www.rfc-editor.org/rfc/rfc9113#section-5.2), which would go wrong if one were lost, but TCP repeats them. Both give every stream a window of its own besides the connection's, so that ignoring one stream needn't stall the others. Between services, the same agreement is called [backpressure](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload).
+[QUIC](/systems/networks/5-application/quic-http2-http3) does the same without TCP underneath, so it has to deal with lost offers itself, and leaves that to the receiver. The offer travels in a packet that the sender must acknowledge. If that packet is lost, the receiver notices and [sends its current limit again](https://www.rfc-editor.org/rfc/rfc9000#section-13.3), and the sender doesn't have to probe for it.
 
 <details>
 <summary>How this was made</summary>
 
-**The figure** is a model of the receive rules of Linux 6.18, not a recording. Its tests replay four runs captured with tcpdump and find the same segments and updates, with probes within 6% of the recorded times once the first probe's delay was fitted. A fifth, read every 50 ms, is compared on throughput only. "Announce every free byte" has no counterpart in Linux. Congestion control is left out.
+**The figure** is a model of the receive rules of Linux 6.18, not a recording. Its tests replay four runs captured with tcpdump and find the same segments and updates, with probes within 6% of the recorded times once the first probe's delay was fitted. A fifth is compared on throughput only. Congestion control is left out, and "announce every free byte" is not something Linux does.
 
-**The runs** joined two network namespaces with [an emulated link](/systems/networks/4-transport/flow-control-lab/linkem.c) between TUN devices. A real network card may change the share of a buffer that is offered, and the ceiling after a late request.
+**The runs** joined two network namespaces with [an emulated link](/systems/networks/4-transport/flow-control-lab/linkem.c) between TUN devices. A real network card may change the share of a buffer that is offered and the ceiling.
 
-- [Figure](/systems/networks/4-transport/flow-control-lab/slow_reader.py): 10 Mbit/s, 600 ms, CUBIC, `SO_RCVBUF` at 16 KiB, and `tcp_slow_start_after_idle` off, so that an idle sender starts again at full speed.
-- [Table](/systems/networks/4-transport/flow-control-lab/run_experiments.py): 200 Mbit/s, BBR, the median of three runs from their third to their sixth second. At 100 ms the last two windows were larger than the path, and queueing raised the round trip to 169 ms.
+- [Figure](/systems/networks/4-transport/flow-control-lab/slow_reader.py): 10 Mbit/s, 600 ms, CUBIC, `SO_RCVBUF` at 16 KiB, and `tcp_slow_start_after_idle` off, so that an idle sender restarts at full speed.
+- [Table](/systems/networks/4-transport/flow-control-lab/run_experiments.py): 200 Mbit/s, BBR, the median of three runs from their third to their sixth second. At 100 ms, queueing raised the round trip of the last two rows to 169 ms.
 - [Late request](/systems/networks/4-transport/flow-control-lab/rcvbuf_order.py): as for the table.
 
 All ran on 4 cores of an Intel Xeon, at 2.1 GHz for the table and 2.3 GHz for the rest.
 
-**The `ss` output** is trimmed and comes from [a sleeper](/systems/networks/4-transport/flow-control-lab/sleeper.py) on one machine.
+**The `ss` output** is trimmed, from [a sleeper](/systems/networks/4-transport/flow-control-lab/sleeper.py) on one machine.
 
 </details>

@@ -100,13 +100,13 @@ export function tally(c: Connection): string {
   const data = seen.reduce((a, p) => a + p.len, 0);
   const n = seen.length;
   const rate = (data * 8) / SPAN / 1000; // Mbit/s
-  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers. That uses ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} of the link’s ${(BYTES_PER_MS * 8) / 1000} Mbit/s.`;
+  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers. That is ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} Mbit/s, on a link that carries ${(BYTES_PER_MS * 8) / 1000}.`;
 }
 
 export function render(): string {
   const c = opening();
   const s = status(c);
-  return `<p class="fc-label"><b class="fc-orange">Server</b> has heard of room for <output name="heard">${bytes(c.lastHeard)}</output></p>
+  return `<p class="fc-label"><b class="fc-orange">Server</b> knows of room for <output name="heard">${bytes(c.lastHeard)}</output></p>
 <div class="fc-plot"><svg viewBox="0 0 1000 ${HEIGHT + 10}" preserveAspectRatio="none" aria-hidden="true" data-part="chart">${chart(c)}</svg><div data-part="marks" aria-hidden="true">${marks(c)}</div></div>
 <p class="fc-label fc-below"><b class="fc-blue">Receiver</b> has room for <output name="room">${bytes(c.free)}</output></p>
 <p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span><span class="fc-l-unread">data the program hasn’t read</span><span class="fc-l-call">call to recv</span></p>
