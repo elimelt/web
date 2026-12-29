@@ -5,15 +5,7 @@ aliases:
   - systems/operating-systems/lecture-notes/components
 category: Operating Systems
 tags:
-  - process-operations
-  - address-space
-  - memory management
-  - virtual-memory
-  - page-tables
-  - io
-  - device-drivers
-  - file systems
-  - kernel-structure
+  - kernel-design
 date: 2024-01-13
 updated: 2026-12-22
 authors:

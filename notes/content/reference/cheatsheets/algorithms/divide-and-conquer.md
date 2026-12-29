@@ -2,12 +2,11 @@
 title: Divide and Conquer Algorithms
 aliases:
   - cheatsheets/algorithms/divide-and-conquer
-category: Reference
+category: Algorithms
 tags:
-  - divide and conquer
-  - master-theorem
-  - root-finding
-  - selection
+  - algorithm-design
+  - cheatsheet
+  - complexity
 date: 2024-04-28
 updated: 2026-12-22
 authors:

@@ -2,14 +2,9 @@
 title: "C-SWAP: Cost, Size, Weight and Power"
 aliases:
   - signal-conditioning/lecture-notes/lecture-1
-category: Signal Conditioning
+category: Circuits and Digital Design
 tags:
-  - c-swap
-  - embedded systems
-  - power
-  - hardware
-  - energy constraints
-  - heat dissipation
+  - circuits
 date: 2024-01-03
 updated: 2026-12-22
 authors:

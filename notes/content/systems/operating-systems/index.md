@@ -3,12 +3,6 @@ title: Operating Systems
 aliases:
   - systems/operating-systems/lecture-notes/index
 category: Operating Systems
-tags:
-  - operating systems
-  - processes
-  - threads
-  - virtual-memory
-  - file systems
 date: 2026-07-31
 updated: 2026-12-22
 authors:

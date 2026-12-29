@@ -2,8 +2,7 @@
 title: DRF Lab
 category: Scheduling
 tags:
-  - dominant resource fairness
-  - cluster scheduling
+  - resource-sharing
   - benchmarks
 date: 2026-11-30
 updated: 2026-12-22

@@ -2,13 +2,10 @@
 title: Power Provisioning for a Warehouse-sized Computer
 aliases:
   - systems-research/data-center-power-provisioning
-category: Systems Research
+category: Computer Architecture
 tags:
-  - datacenter
-  - power
-  - provisioning
-  - utilization
-  - paper-notes
+  - resource-sharing
+  - papers
 date: 2025-03-12
 updated: 2026-12-22
 authors:

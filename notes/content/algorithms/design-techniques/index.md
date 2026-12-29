@@ -2,10 +2,7 @@
 title: Algorithm Design Techniques
 category: Algorithms
 tags:
-  - algorithms
-  - greedy
-  - divide and conquer
-  - dynamic programming
+  - algorithm-design
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
