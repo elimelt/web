@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { type Rule, SLOTS, play } from "./model.ts";
-import { SEED, render, score } from "./render.ts";
+import { Channel, type Rule, SLOTS, play } from "./model.ts";
+import { SEED, aimKey, crowdSvg, render, score } from "./render.ts";
 
 const file = new URL("../../../../../../../content/systems/networks/2-direct-links/multiple-access-harness/slotted.json", import.meta.url);
 const ref = JSON.parse(readFileSync(file, "utf8"));
@@ -38,6 +38,30 @@ test("the crowd on the page is a typical one", () => {
     const left = play(r, SEED).stations.length;
     assert.ok(Math.abs(left - ref.averages[r].left_median) <= 2, `${r} ${left}`);
   }
+});
+
+test("what the note says of the crowd on the page", () => {
+  const left = (r: Rule, odds?: number) => play(r, SEED, odds).stations.length;
+  assert.deepEqual([left("fixed"), left("fixed", 20), left("estimate"), left("backoff")], [53, 3, 0, 8]);
+  // The shared count reaches three quarters of the crowd after 25 slots, passes it, and comes down behind it.
+  const c = new Channel(SEED);
+  const count: number[] = [];
+  while (!c.done) {
+    count.push(c.count);
+    c.step("estimate");
+  }
+  assert.ok(Math.abs(count[85] / c.waiting[85] - 0.75) < 0.06, `${count[85]} of ${c.waiting[85]}`);
+  const down = count.slice(130, 170).map((n, i) => n - c.waiting[130 + i]);
+  assert.ok(down.filter((d) => d > 0).length >= 35);
+  const [waiting, counted] = ref.waiting_and_count_at_slot[140];
+  assert.ok(counted > waiting + 3);
+  assert.equal(Math.round(ref.one_in_20_left_mean), 5);
+});
+
+test("a setting the chart can't show the crowd for is still keyed", () => {
+  assert.ok(render().includes(aimKey("fixed", 8)));
+  assert.ok(!crowdSvg(play("backoff", SEED), [], false).includes("ac-aim"));
+  assert.ok(!crowdSvg(play("fixed", SEED), [8], true).includes("ac-crowd"));
 });
 
 test("every slot and station is accounted for", () => {

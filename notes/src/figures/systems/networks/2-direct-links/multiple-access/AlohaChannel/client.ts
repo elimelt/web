@@ -2,8 +2,8 @@
 // steers the slots still to come.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { Channel, FIXED, ODDS, type Rule, SLOTS, play } from "./model.ts";
-import { SAY, SEED, crowdSvg, oddsText, score, stripSvg } from "./render.ts";
+import { Channel, FIXED, LIVE_FROM, ODDS, type Rule, SLOTS, play } from "./model.ts";
+import { SAY, SEED, aimKey, crowdKey, crowdSvg, oddsText, score, stripSvg } from "./render.ts";
 
 const PACE = 110; // ms for one slot
 
@@ -23,13 +23,15 @@ define("aloha-channel", (root) => {
     part(root, "strip").innerHTML = stripSvg(channel);
     part(root, "crowd").innerHTML = crowdSvg(channel, aims, covered);
     part(root, "score").innerHTML = score(channel, covered);
+    part(root, "crowdkey").textContent = crowdKey(covered);
+    part(root, "aimkey").textContent = aimKey(rule, odds());
     part<HTMLOutputElement>(root, "odds").value = oddsText(odds());
     slider.setAttribute("aria-valuetext", oddsText(odds()));
   };
   const stop = () => {
     clearInterval(timer);
     timer = 0;
-    run.textContent = channel.done ? "Again" : channel.sounds.length ? "Go on" : "Start";
+    run.textContent = channel.done ? "Again" : "Go on";
     ten.hidden = rule !== "you" || channel.done;
   };
   const advance = (slots: number) => {
@@ -52,6 +54,8 @@ define("aloha-channel", (root) => {
   const fresh = () => {
     channel = new Channel(SEED);
     aims = [];
+    // Live, the quiet slots before the crowd are played at once.
+    if (rule === "you") advance(LIVE_FROM);
     part(root, "after").textContent = "";
   };
   const set = (next: Rule) => {
@@ -60,7 +64,7 @@ define("aloha-channel", (root) => {
     root.classList.toggle("ac-auto", rule === "estimate" || rule === "backoff");
     slider.disabled = rule === "estimate" || rule === "backoff";
     part(root, "say").textContent = SAY[rule];
-    part(root, "aimkey").hidden = rule === "backoff";
+    part(root, "aimrow").hidden = rule === "backoff";
     run.hidden = rule !== "you";
     fresh();
     if (rule !== "you") {

@@ -7,6 +7,8 @@ export const RATE = 0.15;
 export const WAKE = { slot: 60, stations: 30 };
 /** The chance the first picture uses, as one in so many. */
 export const FIXED = 8;
+/** A run played live starts here: before it hardly anything happens. */
+export const LIVE_FROM = 45;
 /** The reader's settings: a station sends one time in this many. */
 export const ODDS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60];
 

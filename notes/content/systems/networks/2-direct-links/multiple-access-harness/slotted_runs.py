@@ -32,7 +32,7 @@ def mulberry32(seed):
     return rand
 
 
-def play(rule, seed, odds=8, rate=RATE, wake=WAKE, slots=SLOTS):
+def play(rule, seed, odds=8, rate=RATE, wake=WAKE, slots=SLOTS, counts=False):
     """Returns the sound of every slot (0 silence, 1 delivered, 2 collision),
     how many were waiting at its start, and how many are left."""
     arrive = mulberry32(seed)
@@ -41,10 +41,11 @@ def play(rule, seed, odds=8, rate=RATE, wake=WAKE, slots=SLOTS):
     slotted.random = rand
     slotted.randrange = lambda n: math.floor(rand() * n)
     shared = slotted.SharedCount()
-    stations, sounds, waiting = [], "", []
+    stations, sounds, waiting, counted = [], "", [], []
     for fresh in coming:
         stations += [slotted.Backoff() for _ in range(fresh)]
         waiting.append(len(stations))
+        counted.append(shared.count)
         if rule == "backoff":
             sent = [s.sends() for s in stations]
         elif rule == "estimate":
@@ -54,14 +55,14 @@ def play(rule, seed, odds=8, rate=RATE, wake=WAKE, slots=SLOTS):
             sent = [rand() < 1 / n for _ in stations]
         senders = sum(sent)
         sounds += str(min(senders, 2))
-        shared.heard(senders > 1)
+        shared.after_slot(senders > 1)
         if senders == 1:
             del stations[sent.index(True)]
             sent.remove(True)
         if rule == "backoff":
             for station, s in zip(stations, sent):
-                station.missed(s)
-    return sounds, waiting, len(stations)
+                station.after_slot(s)
+    return (sounds, waiting, len(stations), counted) if counts else (sounds, waiting, len(stations))
 
 
 def main():
@@ -79,12 +80,16 @@ def main():
             "left_median": statistics.median(x[2] for x in runs),
             "delivered_mean": statistics.fmean(x[0].count("1") for x in runs),
         }
+    twenty = statistics.fmean(play("fixed", s, odds=20)[2] for s in range(1, RUNS + 1))
+    # How far the shared count is from the crowd, averaged over the runs.
+    seen = [play("estimate", s, counts=True) for s in range(1, RUNS + 1)]
+    track = {str(t): [statistics.fmean(x[1][t] for x in seen), statistics.fmean(x[3][t] for x in seen)] for t in (70, 85, 100, 120, 140, 180, 220)}
     never = sum(play("fixed", s)[2] >= WAKE for s in range(1, RUNS + 1)) / RUNS
     # One in twenty clears thirty stations. Does it clear eighty?
     eighty = sum(play("fixed", s, odds=20, wake=80)[2] >= 80 for s in range(1, 1001)) / 1000
-    out = {"runs": RUNS, "averages": averages, "fixed_never_recovers": never, "one_in_20_crowd_of_80_never_recovers": eighty, "traces": traces}
+    out = {"runs": RUNS, "averages": averages, "one_in_20_left_mean": twenty, "waiting_and_count_at_slot": track, "fixed_never_recovers": never, "one_in_20_crowd_of_80_never_recovers": eighty, "traces": traces}
     Path(__file__).with_name("slotted.json").write_text(json.dumps(out) + "\n")
-    print(json.dumps({"averages": averages, "never": never, "eighty": eighty}, indent=1))
+    print(json.dumps({"twenty": twenty, "track": track, "averages": averages, "never": never, "eighty": eighty}, indent=1))
 
 
 if __name__ == "__main__":
