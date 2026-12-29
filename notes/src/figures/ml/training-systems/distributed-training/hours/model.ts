@@ -29,11 +29,18 @@ export interface Estimate extends Bill {
   rate: number;
 }
 
-/** Published numbers for Llama 3.1 405B; the script is run_account.py. */
+/** What attention adds to six FLOPs a parameter, by the PaLM paper's count:
+    12 x 126 layers x width 16,384 x 8,192 tokens, for each token. */
+const ATTENTION = 1 + (12 * 126 * 16384 * 8192) / (6 * 405e9);
+
+/** An estimate for Llama 3.1 405B; the script is run_account.py. Published: the
+    total, 3.8e25 FLOPs without attention, and 400 TFLOP/s a GPU, which most
+    likely counts attention. So attention is added to the FLOPs here. */
 export function llama(): Bill {
   const total = 30.84;
-  const arithmetic = 3.8e25 / PEAK / 3.6e9;
-  const inSteps = 3.8e25 / 400e12 / 3.6e9;
+  const flops = 3.8e25 * ATTENTION;
+  const arithmetic = flops / PEAK / 3.6e9;
+  const inSteps = flops / 400e12 / 3.6e9;
   return { arithmetic, inside: inSteps - arithmetic, around: total - inSteps };
 }
 
@@ -46,7 +53,7 @@ export const FIELDS: { key: keyof Run; min: number; max: number }[] = [
 ];
 
 export const EXAMPLE: Run = { params: 13, tokens: 2, gpus: 64, mfu: 25, goodput: 90 };
-export const LLAMA: Run = { params: 405, tokens: 15.6, gpus: 16384, mfu: 40, goodput: 86 };
+export const LLAMA: Run = { params: 405, tokens: 15.6, gpus: 16384, mfu: 40.4, goodput: 93 };
 
 export const valid = (r: Run): boolean => FIELDS.every(({ key, min, max }) => Number.isFinite(r[key]) && r[key] >= min && r[key] <= max);
 

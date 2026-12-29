@@ -1,6 +1,6 @@
 // The share of 54 days lost at each setting tried, and the first day drawn out.
 
-import { COSTS, EVERY, expected, failures, replay, shares, young, type Shares } from "./model.ts";
+import { COSTS, EVERY, expected, expectedParts, failures, replay, shares, young, type Shares } from "./model.ts";
 
 export const FAILS = failures(4);
 export const START = { step: EVERY.indexOf(240), cost: 1 };
@@ -23,24 +23,39 @@ export function dotsHtml(tried: number[], step: number, cost: number): string {
     .map((k) => {
       const lost = 1 - shares(EVERY[k], COSTS[cost], FAILS).kept;
       const here = k === step;
-      // The label sits below a dot near the top, and inside the plot at its ends.
-      const cls = `${lost > 0.8 ? " ts-under" : ""}${k > EVERY.length - 4 ? " ts-left" : k < 2 ? " ts-right" : ""}`;
+      // The label stands on the side where the curve is lower than the dot.
+      const cls = k > place(young(COSTS[cost])) ? "ts-left" : "ts-right";
       return `<i class="ts-dot${here ? " ts-here" : ""}" style="left:${at(k)}%;bottom:${(100 * lost).toFixed(2)}%">${here ? `<b class="${cls}">${pct(lost)} lost</b>` : ""}</i>`;
     })
     .join("");
 }
 
-/** The expected loss at every interval, and Young's interval on it. */
-export function curveSvg(cost: number): string {
-  const c = COSTS[cost];
+function line(cls: string, loss: (every: number) => number): string {
   const points: string[] = [];
   for (let k = 0; k <= EVERY.length - 1; k += 0.25) {
     const i = Math.min(Math.floor(k), EVERY.length - 2);
     const every = EVERY[i] * (EVERY[i + 1] / EVERY[i]) ** (k - i);
-    points.push(`${at(k)},${(100 - 100 * expected(every, c)).toFixed(2)}`);
+    points.push(`${at(k)},${(100 - 100 * loss(every)).toFixed(2)}`);
   }
+  return `<polyline class="${cls}" fill="none" points="${points.join(" ")}"/>`;
+}
+
+/** What saves and repeated work are expected to cost at every interval; with
+    `sum`, also the two together and Young's interval. */
+export function curveSvg(cost: number, sum: boolean): string {
+  const c = COSTS[cost];
+  const parts = line("ts-l-save", (e) => expectedParts(e, c).save) + line("ts-l-lost", (e) => expectedParts(e, c).lost);
+  if (!sum) return parts;
   const x = at(place(young(c)));
-  return `<line x1="${x}" x2="${x}" y1="0" y2="100"/><polyline fill="none" stroke="gray" points="${points.join(" ")}"/>`;
+  return `${parts}<line x1="${x}" x2="${x}" y1="0" y2="100"/>${line("ts-l-sum", (e) => expected(e, c))}`;
+}
+
+/** Names on the two lines, each on the side away from the other curve. */
+export function namesHtml(cost: number): string {
+  // Below the falling line, where it leaves room.
+  const under = 100 * expectedParts(EVERY[3], COSTS[cost]).save;
+  const save = under > 12 ? `<span class="ts-n-save" style="bottom:${(under / 2 - 3).toFixed(1)}%">saving</span>` : "";
+  return `${save}<span class="ts-n-lost">done again</span>`;
 }
 
 export function stripHtml(every: number, cost: number): string {
@@ -65,7 +80,7 @@ export function stripHtml(every: number, cost: number): string {
 }
 
 export function sharesHtml(s: Shares): string {
-  return `<span><i class="ts-kept"></i>kept ${pct(s.kept)}</span><span><i class="ts-save"></i>saving ${pct(s.save)}</span><span><i class="ts-lost"></i>lost, done again ${pct(s.lost)}</span><span><i class="ts-stop"></i>interruption</span>`;
+  return `<span><i class="ts-kept"></i>kept ${pct(s.kept)}</span><span><i class="ts-save"></i>saving ${pct(s.save)}</span><span><i class="ts-lost"></i>done again ${pct(s.lost)}</span><span><i class="ts-stop"></i>interruption</span>`;
 }
 
 const TICKS: [number, string][] = [[2, "2 min"], [10, "10 min"], [60, "1 h"], [240, "4 h"], [480, "8 h"]];
@@ -76,12 +91,12 @@ export function render(): string {
   const s = shares(every, COSTS[cost], FAILS);
   const ticks = TICKS.map(([m, t]) => `<span style="left:${at(EVERY.indexOf(m))}%">${t}</span>`).join("");
   const costs = COSTS.map((c, i) => `<label><input type="radio" name="training-saves-cost" value="${i}"${i === cost ? " checked" : ""} disabled> ${costText(c)}</label>`).join("");
-  return `<fieldset class="ts-costs"><legend>A save stops the GPUs for</legend>${costs}</fieldset>
-<p class="ts-set"><span>Save every <output data-part="every">${span(every)}</output></span><button type="button" data-part="all" disabled>show every setting</button></p>
-<div class="ts-plot"><span class="ts-y" style="bottom:100%">all 54 days lost</span><span class="ts-y ts-half" style="bottom:50%">half</span><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-part="curve"></svg><div data-part="dots">${dotsHtml([], step, cost)}</div><em data-part="young" hidden></em></div>
+  return `<fieldset class="ts-costs"><legend>A save stops the GPUs for</legend><div>${costs}</div></fieldset>
+<p class="ts-set"><span>Save every <output data-part="every">${span(every)}</output></span><button type="button" data-part="all" disabled>show the sum of the two lines</button></p>
+<div class="ts-plot"><span class="ts-y" style="bottom:100%">100% of the time lost</span><span class="ts-y ts-half" style="bottom:50%">50%</span><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-part="curve">${curveSvg(cost, false)}</svg><div data-part="names" aria-hidden="true">${namesHtml(cost)}</div><div data-part="dots">${dotsHtml([], step, cost)}</div><em data-part="young" hidden></em></div>
 <input class="ts-every" type="range" name="step" min="0" max="${EVERY.length - 1}" step="1" value="${step}" aria-label="Time between saves" aria-valuetext="${span(every)}" disabled>
 <div class="ts-ticks" aria-hidden="true">${ticks}</div>
 <p class="ts-shares" data-part="shares" aria-live="polite">${sharesHtml(s)}</p>
 <div class="ts-strip" data-part="strip" aria-hidden="true">${stripHtml(every, COSTS[cost])}</div>
-<p class="ts-note">A simulation: 419 interruptions at random moments in 54 days. The rows are its first day; the shares are of all 54. Restarting is taken to be instant.</p>`;
+<p class="ts-note">A simulation: 419 interruptions at random moments in 54 days. The lines are what to expect at each setting, the dot is this run. Below: its first day, four hours to a row. Restarting is taken to be instant.</p>`;
 }

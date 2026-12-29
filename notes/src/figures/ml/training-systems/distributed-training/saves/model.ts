@@ -70,4 +70,11 @@ export function shares(every: number, cost: number, fails: number[]): Shares {
 /** Expected share not kept, for interruptions at a constant rate. */
 export const expected = (every: number, cost: number): number => 1 - every / (GAP * Math.expm1((every + cost) / GAP));
 
+/** The two parts of that loss: finished saves, and work that is done again. */
+export function expectedParts(every: number, cost: number): { save: number; lost: number } {
+  const all = expected(every, cost);
+  const save = ((1 - all) * cost) / every;
+  return { save, lost: all - save };
+}
+
 export const young = (cost: number): number => Math.sqrt(2 * cost * GAP);

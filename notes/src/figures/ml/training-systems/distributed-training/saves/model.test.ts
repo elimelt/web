@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COSTS, EVERY, FAILURES, GAP, HORIZON, expected, failures, replay, shares, young } from "./model.ts";
+import { COSTS, EVERY, FAILURES, GAP, HORIZON, expected, expectedParts, failures, replay, shares, young } from "./model.ts";
 
 test("pieces cover the 54 days without gaps", () => {
   for (const every of EVERY) {
@@ -42,7 +42,10 @@ test("shares match a job stepped through second by second", () => {
 test("many runs average to the closed form", () => {
   for (const every of [5, 19, 60, 240]) {
     let sum = 0;
+    let saving = 0;
     for (let seed = 1; seed <= 60; seed++) sum += 1 - shares(every, 1, failures(seed)).kept;
+    for (let seed = 1; seed <= 60; seed++) saving += shares(every, 1, failures(seed)).save;
+    assert.ok(Math.abs(saving / 60 - expectedParts(every, 1).save) < 0.006);
     assert.ok(Math.abs(sum / 60 - expected(every, 1)) < 0.006, `${every}: ${sum / 60} ${expected(every, 1)}`);
   }
 });

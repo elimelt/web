@@ -13,7 +13,7 @@ const three = (x: number): string => x.toLocaleString("en-US", { maximumSignific
 
 /** GPU-hours given in millions, in the unit that reads best. */
 export function hoursText(m: number): string {
-  if (m >= 1) return `${three(m)} million`;
+  if (m >= 1) return `${m < 100 ? m.toFixed(1) : three(m)} million`;
   return three(m * 1e6);
 }
 
@@ -26,10 +26,8 @@ export function barHtml(b: Bill, fmt: (x: number) => string): string {
 }
 
 export function renderLlama(): string {
-  const b = llama();
-  // 4.45 is written 4.4 so that the three add up to 30.8.
-  const fmt = (x: number) => (x === b.around ? "4.4" : x.toFixed(1));
-  return `${barHtml(b, fmt)}<p class="th-note">Millions of H100-hours for Llama 3.1 405B, 30.84 in all.</p>`;
+  // Whole millions: the parts are not known better than that.
+  return `${barHtml(llama(), (x) => x.toFixed(0))}<p class="th-note">Millions of H100-hours for Llama 3.1 405B. The total is published; the three parts are an estimate.</p>`;
 }
 
 export function answerHtml(e: Estimate | null): string {
