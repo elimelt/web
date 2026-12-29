@@ -3,7 +3,9 @@ class Lamport:
         self.me, self.others = me, others
         self.send = send
         self.clock = 0
-        self.line = {}  # who is asking: their stamp
+        # who is asking: their stamp
+        self.line = {}
+        # latest stamp from each, 0 = none
         self.heard = dict.fromkeys(others, 0)
 
     def request(self):
