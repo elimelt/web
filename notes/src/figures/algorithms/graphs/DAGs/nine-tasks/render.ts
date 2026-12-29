@@ -1,8 +1,8 @@
-// Markup for the nine tasks: the graph, the list to take tasks from, and a
-// chart of who does what when. The axis is 18 hours in every state, the
+// Markup for the nine tasks: the graph, the list to take tasks from (the first
+// figure leaves it out), and a chart of who does what when. The axis is 18 hours in every state, the
 // slowest that any list can be.
 
-import { ARROWS, CHAIN_FIRST, IN_ORDER, START, chain, hours, isDropped, run, same, slowest, type Setting } from "./model.ts";
+import { ARROWS, CHAIN_FIRST, IN_ORDER, chain, hours, isDropped, run, same, slowest, type Setting } from "./model.ts";
 
 const AXIS = 18;
 const ROW = 32;
@@ -18,8 +18,8 @@ export function graphHtml(s: Setting): string {
     const [ax, ay, bx, by] = [x1 + BOX_W + 2, y1 + BOX_H / 2, x2 - 3, y2 + BOX_H / 2];
     const turn = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
     const gone = isDropped(s, a);
-    const line = `<path d="M${ax} ${ay}L${bx - 3} ${(by - (3 * (by - ay)) / (bx - ax)).toFixed(1)}" fill="none" stroke="currentColor" stroke-width="1.4"${gone ? ' stroke-dasharray="2 5"' : ""}/>`;
-    return gone ? line : `${line}<path d="M0 0L-8 -4L-8 4Z" fill="currentColor" transform="translate(${bx} ${by}) rotate(${turn.toFixed(1)})"/>`;
+    const line = `<path d="M${ax} ${ay}L${bx - 3} ${(by - (3 * (by - ay)) / (bx - ax)).toFixed(1)}" class="nt-line"${gone ? ' stroke-dasharray="2 5"' : ""}/>`;
+    return gone ? line : `${line}<path class="nt-head" d="M0 0L-8 -4L-8 4Z" transform="translate(${bx} ${by}) rotate(${turn.toFixed(1)})"/>`;
   });
   const boxes = IN_ORDER.map((t) => {
     const [x, y] = PLACES[t];
@@ -53,19 +53,19 @@ export function verdictHtml(s: Setting): string {
   return `Finished after <b>${end} hours</b>. Task 9 started at hour ${start}.${place}`;
 }
 
-export function render(): string {
-  const s = START;
+export function render(s: Setting, withList: boolean): string {
   const bars = barStyles(s)
     .map((b, i) => `<span class="nt-bar${onChain(i + 1)}" data-bar="${i + 1}" role="img" aria-label="${b.label}" style="${b.style}">${i + 1}</span>`)
     .join("");
   const rows = [1, 2, 3, 4].map((w) => `<span class="nt-row${w > s.workers ? " nt-away" : ""}" data-row="${w}">${w}</span>`).join("");
   const ticks = [0, 3, 6, 9, 12, 15, 18].map((h) => `<i style="left:${pct(h)}">${h}${h === AXIS ? " h" : ""}</i>`).join("");
-  const toggle = (name: string, text: string) => `<label><input type="checkbox" name="${name}" disabled> ${text}</label>`;
+  const toggle = (name: string, on: boolean, text: string) => `<label><input type="checkbox" name="${name}"${on ? " checked" : ""} disabled> ${text}</label>`;
   const preset = (value: string, list: number[], text: string) => `<button type="button" name="preset" value="${value}" aria-pressed="${same(s.list, list)}" disabled>${text}</button>`;
-  return `<div class="nt-top"><div class="nt-graph" data-part="graph">${graphHtml(s)}</div>
-<div class="nt-side"><div class="nt-help" role="group" aria-label="Changes that ought to help">${toggle("worker", "a fourth worker")}${toggle("shorter", "every task an hour shorter")}${toggle("dropped", "5 and 6 don’t wait for 4")}</div>
+  const list = `
 <div class="nt-list"><p>The list. Press a task to put it first.</p><div class="nt-tasks" data-part="list" role="group" aria-label="The list">${listHtml(s, false)}</div>
-<div class="nt-presets" role="group" aria-label="Lists to try">${preset("order", IN_ORDER, "1 to 9")}${preset("chain", CHAIN_FIRST, "longest chain first")}</div></div></div></div>
+<div class="nt-presets" role="group" aria-label="Lists to try">${preset("order", IN_ORDER, "1 to 9")}${preset("chain", CHAIN_FIRST, "longest chain first")}</div></div>`;
+  return `<div class="nt-top"><div class="nt-graph" data-part="graph">${graphHtml(s)}</div>
+<div class="nt-side"><div class="nt-help" role="group" aria-label="Changes that ought to help">${toggle("worker", s.workers === 4, "a fourth worker")}${toggle("shorter", s.shorter, "every task an hour shorter")}${toggle("dropped", s.dropped, "5 and 6 don’t wait for 4")}</div>${withList ? list : ""}</div></div>
 <div class="nt-chart"><p class="nt-worker">worker</p><div class="nt-rows">${rows}</div><div class="nt-plot"><span class="nt-rule" data-part="rule" style="${ruleStyle(s)}"><b>${ruleText(s)}</b></span>${bars}<div class="nt-axis" aria-hidden="true">${ticks}</div></div></div>
 <p class="nt-verdict" data-part="verdict" aria-live="polite">${verdictHtml(s)}</p>`;
 }
