@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NOTE_SUFFIXES = {".md", ".mdx"}
-REQUIRED_FIELDS = ("title", "category", "tags", "date")
+# scripts/catalog.py checks `category` and `tags` against .notes/taxonomy.yml.
+REQUIRED_FIELDS = ("title", "date")
 CONTENT_ROOT = ROOT / "content"
 SPECIAL_CASES = {CONTENT_ROOT / "index.md"}
 
@@ -148,10 +149,8 @@ def validate_file(path: Path) -> list[str]:
         if field not in frontmatter or frontmatter[field] in ("", []):
             errors.append(f"{rel}: missing required frontmatter field `{field}`")
 
-    if not special_case:
-        tags = frontmatter.get("tags")
-        if not isinstance(tags, list):
-            errors.append(f"{rel}: `tags` must be a YAML list")
+    if not isinstance(frontmatter.get("tags", []), list):
+        errors.append(f"{rel}: `tags` must be a YAML list")
 
     authors = frontmatter.get("authors")
     if authors is not None and not isinstance(authors, list):
