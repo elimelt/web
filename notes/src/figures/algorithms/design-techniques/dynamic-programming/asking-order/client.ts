@@ -2,8 +2,8 @@
 // and the leftovers are found again. Pointing at a strip picks out its people.
 
 import { define, part } from "#lib/figure.ts";
-import { MOST, REQUESTS, leftovers, move, sorted, type Leftover } from "./model.ts";
-import { peopleHtml, placeLabel, scoreHtml, stripsHtml } from "./render.ts";
+import { MEET, MOST, REQUESTS, leftovers, move, sorted, type Leftover } from "./model.ts";
+import { detailText, peopleHtml, placeLabel, scoreHtml, stripsHtml } from "./render.ts";
 
 define("dp-asking-order", (root) => {
   const list = part(root, "people");
@@ -22,16 +22,16 @@ define("dp-asking-order", (root) => {
     all = leftovers(order);
     strips.innerHTML = stripsHtml(all);
     strips.setAttribute("aria-label", `${all.length} strips, one for every set of people the answers can leave open`);
-    part(root, "score").innerHTML = scoreHtml(all.length);
+    part(root, "score").innerHTML = scoreHtml(all);
     pick(-1);
   };
 
   /** Shows one leftover: its strip, its people, and how many answers lead there. */
   const pick = (x: number) => {
     const l = all[x];
-    strips.innerHTML = l ? stripsHtml(all).replace('class="ao-open"', 'class="ao-open ao-back"') + stripsHtml(all.map((o, i) => (i === x ? o : { ...o, open: 0 }))).replace(/<path class="ao-gone"[^>]*>/, "") : stripsHtml(all);
+    strips.innerHTML = l ? stripsHtml(all).replace('class="ao-open"', 'class="ao-open ao-back" opacity=".3"') + stripsHtml(all.map((o, i) => (i === x ? o : { ...o, open: 0 }))).replace(/<path class="ao-gone"[^>]*>/, "") : stripsHtml(all);
     [...list.children].forEach((el, y) => el.classList.toggle("ao-out", !!l && !(l.open & (1 << y))));
-    part(root, "detail").textContent = !l ? "" : l.ways === 1 ? "One way of answering leads to this one." : `${l.ways} ways of answering lead to this one.`;
+    part(root, "detail").textContent = l ? detailText(order, l) : "";
   };
 
   const place = (event: PointerEvent): number => {
@@ -93,8 +93,9 @@ define("dp-asking-order", (root) => {
   draw();
   return {
     apply(state) {
-      order = sorted(state);
+      order = sorted(state === "meet" ? "last" : state);
       draw();
+      if (state === "meet") pick(all.findIndex((l) => order.every((q, i) => !!(l.open & (1 << i)) === MEET.includes(q.id))));
     },
   };
 });

@@ -1,7 +1,8 @@
 from bisect import bisect_right
 
 def schedule(requests):
-    """The most money, and whom to say yes to."""
+    """The most money, and whom to say yes to.
+    Everyone leaves after they arrive."""
     people = sorted(requests, key=lambda r: r[1])
     ends = [end for _, end, _ in people]
     best, fits = [0], []

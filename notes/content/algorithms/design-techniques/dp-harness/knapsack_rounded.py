@@ -1,6 +1,7 @@
 def knapsack_rounded(W, w, v, eps):
     """A value of at least (1 - eps) times the best."""
-    items = [i for i in range(len(w)) if w[i] <= W]
+    items = [i for i in range(len(w))
+             if w[i] <= W and v[i] > 0]
     if not items:
         return 0
     unit = eps * max(v[i] for i in items) / len(items)

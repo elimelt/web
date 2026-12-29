@@ -66,6 +66,25 @@ export function leftovers(order: Request[]): Leftover[] {
   return layers.flatMap((layer, next) => [...layer].map(([open, ways]) => ({ open, next, ways })).sort((a, b) => people(b.open) - people(a.open) || a.open - b.open));
 }
 
+/** Every way of answering that ends with exactly these people open, in words, shortest first. */
+export function routes(order: Request[], target: number): string[] {
+  const found: string[][] = [];
+  const go = (open: number, said: string[]) => {
+    if (open === target) found.push(said);
+    if (!open) return;
+    const i = 31 - Math.clz32(open & -open);
+    const rest = open & ~(1 << i);
+    const kept = order.reduce((m, q, j) => (clash(q, order[i]) ? m : m | (1 << j)), 0);
+    go(rest & kept, [...said, `yes to ${order[i].name}`]);
+    go(rest, [...said, `no to ${order[i].name}`]);
+  };
+  go((1 << order.length) - 1, []);
+  return found.sort((a, b) => a.length - b.length).map((said) => said.join(", "));
+}
+
+/** In the best order, the five people whom a yes to Ines leaves, and three noes as well. */
+export const MEET = ["ada", "hugo", "eve", "bo", "finn"];
+
 export const SORTS: Record<string, (q: Request) => number> = {
   written: () => 0,
   price: (q) => -q.price,

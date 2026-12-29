@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { FEWEST, MOST, REQUESTS, clash, leftovers, sorted, type Request } from "./model.ts";
+import { FEWEST, MEET, MOST, REQUESTS, clash, leftovers, routes, sorted, type Request } from "./model.ts";
 
 // Written by dp-harness/leftovers.py, which finds the sets in another way.
 const ref = JSON.parse(readFileSync(new URL("../../../../../../content/algorithms/design-techniques/dp-harness/leftovers.json", import.meta.url), "utf8"));
@@ -39,6 +39,8 @@ test("the sets and the number of ways match histories played out one by one", ()
     play(order, seen);
     const ours = leftovers(order).map((l) => [order.filter((_, i) => l.open & (1 << i)).map((q) => q.id).join(), l.ways]);
     assert.deepEqual(new Map(ours as [string, number][]), seen);
+    assert.equal(leftovers(order).reduce((sum, l) => sum + l.ways, 0), ref.series);
+    for (const l of leftovers(order)) assert.equal(routes(order, l.open).length, l.ways);
     assert.ok(ours.length >= FEWEST && ours.length <= MOST);
   }
 });
@@ -47,4 +49,13 @@ test("fewest and most are those over all orders", () => {
   const counts = Object.keys(ref.all_orders.counts).map(Number);
   assert.equal(Math.min(...counts), FEWEST);
   assert.equal(Math.max(...counts), MOST);
+});
+
+test("a yes to Ines and three noes leave the same five people", () => {
+  const order = sorted("last");
+  const met = leftovers(order).find((l) => order.every((q, i) => !!(l.open & (1 << i)) === MEET.includes(q.id)))!;
+  const ways = routes(order, met.open);
+  assert.equal(ways.length, met.ways);
+  assert.ok(ways.includes("no to Cleo, yes to Ines"));
+  assert.ok(ways.includes("no to Cleo, no to Ines, no to Gia, no to Dev"));
 });

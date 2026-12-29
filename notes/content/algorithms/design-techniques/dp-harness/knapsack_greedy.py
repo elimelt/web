@@ -1,5 +1,5 @@
 def half_the_best(weights, values, W):
-    """Needs every weight to be at most W / 2."""
+    """Every weight is above 0 and at most W / 2."""
     order = sorted(range(len(weights)), reverse=True,
                    key=lambda i: values[i] / weights[i])
     w = v = 0

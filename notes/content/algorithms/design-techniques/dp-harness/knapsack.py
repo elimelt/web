@@ -2,7 +2,7 @@ def knapsack_rec(W, w, v):
     M = [[-1] * (W + 1) for _ in range(len(w) + 1)]
 
     def dp(i, cap):
-        if i == 0 or cap == 0:
+        if i == 0:
             return 0
         if M[i][cap] == -1:
             M[i][cap] = dp(i - 1, cap)
@@ -17,7 +17,7 @@ def knapsack_it(W, w, v):
     n = len(w)
     M = [[0] * (W + 1) for _ in range(n + 1)]
     for i in range(1, n + 1):
-        for j in range(1, W + 1):
+        for j in range(W + 1):
             M[i][j] = M[i - 1][j]
             if w[i - 1] <= j:
                 rest = M[i - 1][j - w[i - 1]]

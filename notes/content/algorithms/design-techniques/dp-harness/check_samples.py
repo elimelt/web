@@ -76,7 +76,7 @@ def brute_knapsack(W, w, v):
 
 def t_knapsack(_):
     n = rng.randint(0, 9)
-    w = [rng.randint(1, 12) for _ in range(n)]
+    w = [rng.randint(0, 12) for _ in range(n)]
     v = [rng.randint(0, 20) for _ in range(n)]
     W = rng.randint(0, 30)
     b = brute_knapsack(W, w, v)
@@ -89,13 +89,17 @@ check("knapsack (3 versions)", 3000, t_knapsack)
 
 def t_approx(t):
     W, n = rng.randint(2, 40), rng.randint(1, 9)
-    v = [rng.randint(1, 30) for _ in range(n)]
-    w = [rng.randint(1, W + 5) for _ in range(n)]
+    v = [rng.randint(0, 30) for _ in range(n)]
+    w = [rng.randint(0, W + 5) for _ in range(n)]
     eps = rng.choice([0.01, 0.1, 0.3, 0.5])
     best, got = brute_knapsack(W, w, v), ns["knapsack_rounded"](W, w, v, eps)
     assert (1 - eps) * best <= got <= best, (W, w, v, eps, got, best)
     w = [rng.randint(1, W // 2) for _ in range(n)]
     best, got = brute_knapsack(W, w, v), ns["half_the_best"](w, v, W)
+    assert best / 2 <= got <= best, (W, w, v, got, best)
+    # without the limit on the weights: the greedy bag, or the best single item
+    w = [rng.randint(1, W) for _ in range(n)]
+    best, got = brute_knapsack(W, w, v), max(ns["half_the_best"](w, v, W), max(v))
     assert best / 2 <= got <= best, (W, w, v, got, best)
 
 
@@ -133,11 +137,30 @@ def brute_post(X, K):
     return min(sum(min(abs(x - o) for o in offices) for x in X) for offices in itertools.combinations(X, K))
 
 
+def by_groups(X, K):
+    """The recurrence over the last office's group. Also checks that the best
+    beginning of that group never moves left when a village is added."""
+    X, n = sorted(X), len(X)
+    cost = lambda a, b: sum(abs(x - X[(a + b) // 2]) for x in X[a:b])
+    row = [0] + [float("inf")] * n
+    for _ in range(K):
+        new, last = [float("inf")], 0
+        for j in range(1, n + 1):
+            options = [row[i] + cost(i, j) for i in range(j)]
+            new.append(min(options))
+            if new[j] < float("inf"):
+                begin = max(i for i in range(j) if options[i] == new[j])
+                assert begin >= last
+                last = begin
+        row = new
+    return row[n]
+
+
 def t_post(_):
     n = rng.randint(1, 9)
     X = rng.sample(range(0, 60), n)
     K = rng.randint(1, n)
-    assert ns["min_dist_td"](X, K) == brute_post(X, K), (X, K)
+    assert ns["min_dist_td"](X, K) == brute_post(X, K) == by_groups(X, K), (X, K)
 
 
 check("post office", 1500, t_post)

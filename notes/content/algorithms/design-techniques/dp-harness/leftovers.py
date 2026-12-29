@@ -55,6 +55,14 @@ def leftovers(reqs):
     return seen
 
 
+def series(reqs):
+    """Every way of answering, stopped after any number of questions."""
+    if not reqs:
+        return 1
+    first, *rest = reqs
+    return 1 + series(rest) + series([r for r in rest if not clash(r, first)])
+
+
 def brute(reqs):
     return max(sum(r[2] for r in c)
                for k in range(len(reqs) + 1) for c in itertools.combinations(reqs, k)
@@ -120,6 +128,11 @@ if __name__ == "__main__":
         s = leftovers(o)
         assert len(s) == solved(o) and schedule_cached.best(tuple(o)) == out["best"]
         out["orders"][name] = len(s)
+        out["series"] = series(o)
+        # one end for every selection without a clash, in every order
+        free = sum(not any(clash(a, b) for a, b in itertools.combinations(c, 2))
+                   for k in range(10) for c in itertools.combinations(NINE, k))
+        assert out["series"] == 2 * free - 1
 
     counts, sets = all_orders(NINE)
     assert sum(counts.values()) == 362880
@@ -140,6 +153,9 @@ if __name__ == "__main__":
             assert len(leftovers(o)) == solved(o)
         assert schedule(J)[0] == want
         assert solved(late(J)) <= len(J) + 1
+        # first to leave first: (last yes, next to ask) says who is left
+        n = len(J)
+        assert len(leftovers(sorted(J, key=lambda r: r[1]))) <= n * (n + 1) // 2 + 1
 
     out["random"] = {n: [{"as written": solved(J), "last to leave first": solved(late(J))}
                          for J in (rand_requests(n, s) for s in range(3))] for n in (20, 40)}
