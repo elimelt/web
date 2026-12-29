@@ -58,3 +58,48 @@ if (diagrams.length) {
   }, { rootMargin: "600px" });
   diagrams.forEach((el) => near.observe(el));
 }
+
+// Copy buttons, on code a reader may want to run.
+for (const pre of document.querySelectorAll<HTMLElement>("pre.astro-code[data-wrap]")) {
+  const box = document.createElement("div");
+  box.className = "code";
+  pre.replaceWith(box);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Copy";
+  button.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(pre.innerText);
+    button.textContent = "Copied";
+    setTimeout(() => (button.textContent = "Copy"), 1500);
+  });
+  box.append(pre, button);
+}
+
+// The note's own Markdown.
+document.querySelector<HTMLButtonElement>("[data-copy-note]")?.addEventListener("click", async (event) => {
+  const button = event.currentTarget as HTMLButtonElement;
+  const words = button.textContent;
+  try {
+    const r = await fetch(button.dataset.copyNote!);
+    if (!r.ok) throw new Error(String(r.status));
+    await navigator.clipboard.writeText(await r.text());
+    button.textContent = "Copied";
+  } catch {
+    button.textContent = "Couldn't copy";
+  }
+  setTimeout(() => (button.textContent = words), 1800);
+});
+
+// Which heading the reader is under.
+const toc = [...document.querySelectorAll<HTMLAnchorElement>(".toc a")];
+if (toc.length) {
+  const heads = toc.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1)))!);
+  let frame = 0;
+  const mark = () => {
+    frame = 0;
+    const now = heads.findLastIndex((h) => h.getBoundingClientRect().top < innerHeight * 0.3);
+    toc.forEach((a, i) => (i === now ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+  };
+  addEventListener("scroll", () => (frame ||= requestAnimationFrame(mark)), { passive: true });
+  mark();
+}

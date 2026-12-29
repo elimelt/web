@@ -3,13 +3,11 @@ title: Hints for Computer System Design
 aliases:
   - systems-research/hints-for-computer-system-design
   - systems/research/hints-for-computer-system-design
-category: Systems Research
+category: Software Engineering
 tags:
-  - systems
-  - scaling
-  - review
-  - paper
+  - system-design
   - caching
+  - papers
 date: 2025-01-06
 updated: 2026-12-22
 authors:
