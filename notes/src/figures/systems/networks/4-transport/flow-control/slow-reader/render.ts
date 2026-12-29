@@ -73,23 +73,28 @@ export function marks(c: Connection): string {
   for (const p of c.packets) {
     if (!p.lost || now < p.sent + ONE_WAY / 2) continue;
     const left = x(p.sent + ONE_WAY / 2, now) / 10;
-    if (left > 0) out += `<span class="fc-cross" style="left:${left.toFixed(2)}%">×<i>lost</i></span>`;
+    // The word stands on the side where there is room for it.
+    if (left > 0) out += `<span class="fc-cross${left > 85 ? " fc-late" : ""}" style="left:${left.toFixed(2)}%">×<i>lost</i></span>`;
   }
   return out;
 }
 
+const probeIn = (ms: number): string => `The server’s next window probe leaves in ${(ms / 1000).toFixed(1)} s.`;
 const bytes = (n: number): string => (n === 1 ? "1 byte" : `${count(n)} bytes`);
+
+const unheard = (free: number): string => `The update was lost. ${bytes(free)} free, and the server doesn’t know.`;
+const tooLittle = (free: number): string => `${bytes(free)} free. Less than a segment, so the receiver says nothing.`;
 
 /** What is going on, and how long until the server asks again, if that is what everyone waits for. */
 export function status(c: Connection): { text: string; wait: string } {
-  const wait = c.nextProbe === null ? "" : `The server’s next window probe leaves in ${((c.nextProbe - c.now) / 1000).toFixed(1)} s.`;
+  const wait = c.nextProbe === null ? "" : probeIn(c.nextProbe - c.now);
   const under = c.onTheWay;
   const told = under.some((p) => p.from === "receiver" && p.window > 0);
   if (under.some((p) => p.kind === "data")) return { text: "Data is on its way.", wait: "" };
   if (told) return { text: `${bytes(c.free)} free, and the news is on its way.`, wait: "" };
   if (!c.free) return { text: "The buffer is full.", wait };
-  if (c.offered) return { text: `The update was lost. ${bytes(c.free)} free, and the server doesn’t know.`, wait };
-  if (c.free < MSS) return { text: `${bytes(c.free)} free. Less than a segment, so the receiver says nothing.`, wait };
+  if (c.offered) return { text: unheard(c.free), wait };
+  if (c.free < MSS) return { text: tooLittle(c.free), wait };
   return { text: `${bytes(c.free)} free.`, wait };
 }
 
@@ -97,11 +102,20 @@ export function status(c: Connection): { text: string; wait: string } {
 export function tally(c: Connection): string {
   const seen = c.packets.filter((p) => p.kind === "data" && p.due <= c.now && p.due > c.now - SPAN);
   if (!seen.length) return "No data arrived in these 10 seconds.";
-  const data = seen.reduce((a, p) => a + p.len, 0);
-  const n = seen.length;
+  return arrived(seen.length, seen.reduce((a, p) => a + p.len, 0));
+}
+
+function arrived(n: number, data: number): string {
   const rate = (data * 8) / SPAN / 1000; // Mbit/s
   return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers. That is ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} Mbit/s, on a link that carries ${(BYTES_PER_MS * 8) / 1000}.`;
 }
+
+/** The longest messages. They keep the room under the drawing, so that the text below stays where it is. */
+export const LONGEST = {
+  status: [unheard(ROOM), tooLittle(MSS - 1)].map((text) => `${text} ${probeIn(120_000)}`),
+  tally: [arrived(12, 12_400), arrived(216, 216 * MSS)],
+};
+const room = ([a, b]: string[]): string => `data-a="${a}" data-b="${b}"`;
 
 export function render(): string {
   const c = opening();
@@ -109,9 +123,9 @@ export function render(): string {
   return `<p class="fc-label"><b class="fc-orange">Server</b> knows of room for <output name="heard">${bytes(c.lastHeard)}</output></p>
 <div class="fc-plot"><svg viewBox="0 0 1000 ${HEIGHT + 10}" preserveAspectRatio="none" aria-hidden="true" data-part="chart">${chart(c)}</svg><div data-part="marks" aria-hidden="true">${marks(c)}</div></div>
 <p class="fc-label fc-below"><b class="fc-blue">Receiver</b> has room for <output name="room">${bytes(c.free)}</output></p>
-<p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span><span class="fc-l-unread">data the program hasn’t read</span><span class="fc-l-call">call to recv</span></p>
+<p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span><span class="fc-l-unread">unread data</span><span class="fc-l-call">call to recv</span></p>
 <div class="fc-keys"><button type="button" name="all" disabled>recv(65536)</button><button type="button" name="sip" disabled>recv(200)</button>
-<label><input type="checkbox" name="lose" disabled> lose the next window update</label><label><input type="checkbox" name="eager" disabled> announce every free byte</label></div>
-<p class="fc-status"><span data-part="text" aria-live="polite">${s.text}</span> <span data-part="wait">${s.wait}</span></p>
-<p class="fc-tally" data-part="tally">${tally(c)}</p>`;
+<span class="fc-options"><label><input type="checkbox" name="lose" disabled> lose the next window update</label><label><input type="checkbox" name="eager" disabled> announce every free byte</label></span></div>
+<p class="fc-status fc-steady" ${room(LONGEST.status)}><span><span data-part="text" aria-live="polite">${s.text}</span> <span data-part="wait">${s.wait}</span></span></p>
+<p class="fc-tally fc-steady" ${room(LONGEST.tally)}><span data-part="tally">${tally(c)}</span></p>`;
 }

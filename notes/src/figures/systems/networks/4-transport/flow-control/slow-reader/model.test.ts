@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Connection, HEADER, MSS, OFFER, ONE_WAY, ROOM } from "./model.ts";
-import { ASLEEP, SPAN, opening, render, status, tally } from "./render.ts";
+import { ASLEEP, LONGEST, SPAN, marks, opening, render, status, tally } from "./render.ts";
 
 const lab = new URL("../../../../../../../content/systems/networks/4-transport/flow-control-lab/", import.meta.url);
 interface Row { t: number; from: string; seq?: number; len?: number; ack?: number; window?: number }
@@ -129,6 +129,35 @@ test("the opening picture and the words under it", () => {
     sips.advance(sips.now + 300);
   }
   assert.match(tally(sips), /less than 0\.01 Mbit\/s/);
+});
+
+test("no message is longer than the ones that keep its room", () => {
+  const most = (all: string[]) => Math.max(...all.map((s) => s.length));
+  let seed = 11;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let run = 0; run < 60; run++) {
+    const c = opening();
+    c.eager = run % 3 === 0;
+    c.greedy = run % 4 === 0;
+    for (let i = 0; i < 300; i++) {
+      if (random() < 0.05) c.loseNext = true;
+      if (random() < 0.2) c.recv(random() < 0.6 ? 200 : 65536);
+      c.advance(c.now + random() * 600);
+      const s = status(c);
+      assert.ok(`${s.text} ${s.wait}`.length <= most(LONGEST.status), s.text);
+      assert.ok(tally(c).length <= most(LONGEST.tally), tally(c));
+    }
+  }
+});
+
+test("the word at a lost update stays inside the drawing", () => {
+  const c = opening();
+  c.loseNext = true;
+  c.recv(65536);
+  c.advance(c.now + 200);
+  assert.match(marks(c), /fc-cross fc-late/);
+  c.advance(c.now + 3000);
+  assert.match(marks(c), /class="fc-cross"/);
 });
 
 test("a program that reads on arrival gets one window a round trip, as the text says", () => {
