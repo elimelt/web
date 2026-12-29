@@ -1,6 +1,3 @@
-import random
-
-
 def first_true(lo, hi, ok):
     """Smallest i in [lo, hi) with ok(i), or hi if none."""
     while lo < hi:
@@ -24,6 +21,8 @@ def root(f, a, b, eps):
             b = m
     return a
 
+
+import random
 
 def select(S, k, pivot=random.choice):
     """kth smallest of S, with k from 1 to len(S)."""
