@@ -23,7 +23,7 @@ export function map(root: number): string {
     const cls = ["ot-city", v === root ? "ot-root" : "", ends.includes(v) ? "ot-end" : ""].filter(Boolean).join(" ");
     return `<g class="${cls}" data-city="${v}"><circle class="ot-hit" cx="${x}" cy="${y}" r="16"/><circle cx="${x}" cy="${y}" r="${v === root ? 9 : 5.5}"/><text x="${nx}" y="${ny}" text-anchor="${anchor}">${n}${v === root ? ", root" : ""}</text></g>`;
   }).join("");
-  return `<svg viewBox="0 0 356 192" role="img" aria-label="${esc(say(root).replace(/<[^>]+>/g, ""))}">${links}${cities}</svg>`;
+  return `<svg class="ot-map" viewBox="0 0 356 192" role="img" aria-label="${esc(say(root).replace(/<[^>]+>/g, ""))}">${links}${cities}</svg>`;
 }
 
 export function say(root: number): string {
