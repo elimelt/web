@@ -2,267 +2,165 @@
 title: Bloom filters and their variants
 category: Algorithms
 tags:
-  - probabilistic data structures
-  - bloom filter
-  - approximate membership
+  - sketches
   - hashing
-  - cache efficiency
+  - data-structures
+  - memory-hierarchy
 date: 2026-11-19
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Derives the Bloom filter's false-positive rate, its exact form and the space lower bound, and compares partitioned, double-hashed, blocked, register-blocked and counting filters and LevelDB's probe sequence. False-positive rates and lookup costs are measured by inserting the 5.8 million keys of one benchmark hour and querying 55 million absent keys."
+description: "Why RocksDB's old Bloom filter let through thousands of times more keys than its replacement in the same memory. How many bits to spend and how many to look at, what keeping them in one cache line costs, and how a loop can ask the same question thirty times."
 sources:
-  - title: Bloom (1970), Space/time trade-offs in hash coding with allowable errors
-    url: https://doi.org/10.1145/362686.362692
-    type: paper
-  - title: Bose, Guo, Kranakis, Maheshwari, Morin, Morrison, Smid and Tang (2008), On the false-positive rate of Bloom filters
-    url: https://doi.org/10.1016/j.ipl.2008.05.018
-    type: paper
-  - title: Christensen, Roginsky and Jimeno (2010), A new analysis of the false positive rate of a Bloom filter
-    url: https://doi.org/10.1016/j.ipl.2010.07.024
-    type: paper
-  - title: Broder and Mitzenmacher (2004), Network applications of Bloom filters, a survey
-    url: https://doi.org/10.1080/15427951.2004.10129096
-    type: paper
-  - title: Carter, Floyd, Gill, Markowsky and Wegman (1978), Exact and approximate membership testers
-    url: https://doi.org/10.1145/800133.804332
-    type: paper
-  - title: Dietzfelbinger and Pagh (2008), Succinct data structures for retrieval and approximate membership
-    url: https://arxiv.org/abs/0803.3693
-    type: paper
-  - title: Kirsch and Mitzenmacher (2008), Less hashing, same performance, building a better Bloom filter
-    url: https://doi.org/10.1002/rsa.20208
-    type: paper
-  - title: Dillinger and Manolios (2004), Bloom filters in probabilistic verification
-    url: https://doi.org/10.1007/978-3-540-30494-4_26
-    type: paper
-  - title: Putze, Sanders and Singler (2009), Cache-, hash- and space-efficient Bloom filters
-    url: https://doi.org/10.1145/1498698.1594230
-    type: paper
-  - title: Lang, Neumann, Kemper and Boncz (2019), Performance-optimal filtering, Bloom overtakes cuckoo at high throughput
-    url: https://doi.org/10.14778/3303753.3303757
-    type: paper
-  - title: Fan, Cao, Almeida and Broder (2000), Summary cache, a scalable wide-area Web cache sharing protocol
-    url: https://doi.org/10.1109/90.851975
-    type: paper
-  - title: LevelDB, util/bloom.cc
-    url: https://github.com/google/leveldb/blob/main/util/bloom.cc
+  - title: "Dillinger (2019), New Bloom filter implementation for full and partitioned filters, RocksDB pull request 6007"
+    url: https://github.com/facebook/rocksdb/pull/6007
     type: code
   - title: RocksDB, util/bloom_impl.h
     url: https://github.com/facebook/rocksdb/blob/main/util/bloom_impl.h
     type: code
+  - title: RocksDB, HISTORY.md
+    url: https://github.com/facebook/rocksdb/blob/main/HISTORY.md
+    type: docs
+  - title: LevelDB, util/bloom.cc
+    url: https://github.com/google/leveldb/blob/main/util/bloom.cc
+    type: code
+  - title: Bloom (1970), Space/time trade-offs in hash coding with allowable errors
+    url: https://doi.org/10.1145/362686.362692
+    type: paper
+  - title: Carter, Floyd, Gill, Markowsky and Wegman (1978), Exact and approximate membership testers
+    url: https://doi.org/10.1145/800133.804332
+    type: paper
+  - title: Fan, Cao, Almeida and Broder (2000), Summary cache, a scalable wide-area Web cache sharing protocol
+    url: https://doi.org/10.1109/90.851975
+    type: paper
+  - title: Kirsch and Mitzenmacher (2008), Less hashing, same performance, building a better Bloom filter
+    url: https://doi.org/10.1002/rsa.20208
+    type: paper
+  - title: Putze, Sanders and Singler (2009), Cache-, hash- and space-efficient Bloom filters
+    url: https://doi.org/10.1145/1498698.1594230
+    type: paper
   - title: Wikimedia, Analytics datasets, pageviews
     url: https://dumps.wikimedia.org/other/pageviews/readme.html
     type: dataset
 ---
 
-A *Bloom filter* for a set $S$ of $n$ keys from a universe $U$ is an array of $m$ bits, initially 0, together with $k$ hash functions $h_1, \dots, h_k : U \to [m]$. Inserting $x$ sets the bits $h_1(x), \dots, h_k(x)$ to 1. A query for $y$ answers "possibly in $S$" if all of the bits $h_1(y), \dots, h_k(y)$ are 1 and "not in $S$" otherwise ([Bloom 1970](https://doi.org/10.1145/362686.362692)). A key in $S$ is always reported as possibly present. A key outside $S$ is reported as possibly present with some probability $\varepsilon$, the *false-positive rate*, taken over the choice of hash functions.
+At 50 bits per key, RocksDB's old Bloom filter let through one in 440 of the keys it should have stopped. [Its replacement](https://github.com/facebook/rocksdb/pull/6007), in the same memory, lets through fewer than one in a million, and the difference is in how a few lines of code choose which bits to look at.
 
-The filter stores no keys, only the bit positions that the inserted keys hashed to. Its size therefore depends on $n$ and $\varepsilon$ and not on the size of the keys. It cannot list its members. A plain bit array cannot delete one either, since a bit may be shared by several keys.
+The filter stands in front of a [[systems/databases/foundations/ch3-storage-and-retrieval|table file]] on disk. Before RocksDB reads the file for some key, it asks the filter whether the key can be in there. A no is always right and saves the read. A maybe can be wrong, and then the disk is read for nothing.
 
-With $b = m/n$ bits per key and the best $k$, $\varepsilon$ falls by a factor of about 0.6185 per added bit per key. Ten bits per key give 0.82%, and 20 give 0.0067%. LSM storage engines such as LevelDB and RocksDB keep Bloom filters in each table file to skip the disk read for a key that the file does not hold. They perform that read needlessly for a fraction $\varepsilon$ of absent keys.
+## Seven bits to look at
 
-Partitioned filters and double hashing keep a key's $k$ bits spread over the whole array, blocked filters confine them to one cache line or one word, and counting filters replace each bit by a counter. On the [[algorithms/probabilistic/index|series benchmark]], the partitioned and double-hashed layouts have the standard filter's false-positive rate within sampling error from 6 to 24 bits per key. Placing all $k$ bits in one 512-bit cache line multiplies the rate by 1.18 at 10 bits per key and by 7.3 at 24, and it halves the cost of an insertion into a 320 MiB filter. LevelDB's probe sequence, applied to one filter of the whole hour, has a rate that stops falling at about $1.4 \times 10^{-3}$.
+A [Bloom filter](https://doi.org/10.1145/362686.362692) is a row of bits, all zero at first. To add a key, hash it to a few positions, say seven, and write a one at each. To look a key up, hash it the same way and read those seven positions. A single zero proves that the key was never added, because adding it would have written a one there.
 
-## The false-positive rate
+Seven ones prove nothing, since other keys may have written them. Each look at a bit is called a *probe*, and an absent key gets past a probe only when it lands on somebody else's one. If half of the array is ones, every probe stops half of the absent keys that reach it, and seven probes let through one in 128.
 
-Assume the $kn$ bit positions written during insertion are independent and uniform on $[m]$. A given bit is still 0 after all insertions with probability
+Most absent keys are stopped early. Half are gone after the first probe and half of the rest after the second, so an absent key costs about two reads on average.<Side>A key that is there has no zero to stop at, so it costs all seven.</Side>
 
-$$
-p_0 = \left(1 - \frac{1}{m}\right)^{kn} \approx e^{-kn/m},
-$$
+If seven probes let through one in 128, what would fourteen do in the same memory?
 
-and an absent key is a false positive if its $k$ independent positions all hit 1 bits. If we treat the fraction of 1 bits as its expectation $1 - p_0$, we get the formula found in most sources ([Broder and Mitzenmacher 2004](https://doi.org/10.1080/15427951.2004.10129096), §2.1):
+## Half ones
 
-$$
-\varepsilon \approx \left(1 - e^{-k/b}\right)^k .
-$$
+<BloomSieve id="sieve" />
 
-Bloom's own filter sets $d$ *distinct* bits per key. The paper gives the fraction of 0 bits as $(1 - d/N)^n$ for an $N$-bit array, so its rate is $(1 - (1 - d/N)^n)^d$ (Eqs. 16 and 17). The formula above describes the variant with $k$ independent positions that may coincide. Implementations build that variant because it needs no check for repeated positions.
+<Try on="sieve" do="14">Fourteen probes</Try> let through more than seven do. The keys that were added wrote fourteen ones each as well, and at 10 bits per key that turns three quarters of the array into ones. Each probe then stops only a quarter of what reaches it, and fourteen of those are worth less than seven that stop half. <Try on="sieve" do="3">Three probes</Try> fail the other way: each one stops three quarters, but there are only three.
 
-**Choosing $k$.** As a function of $k$, the approximation is minimized at $k = b \ln 2$. There the expected fraction of 1 bits is exactly $1/2$, and $\varepsilon = 2^{-k} = (2^{-\ln 2})^b \approx 0.6185^b$. Solving for $b$ gives $b = \lg(1/\varepsilon) / \ln 2 \approx 1.44 \lg(1/\varepsilon)$ bits per key. Each added hash function tests one more bit of an absent key, and it also raises the fraction of bits that are 1. Since $k$ must be an integer, implementations round or truncate $b \ln 2$. The rate is flat near the optimum. At 10 bits per key, $k = 6$, 7 and 8 give 0.843%, 0.819% and 0.846%.
-
-**The exact rate.** For a given filter, an absent key passes with probability $\rho^k$, where $\rho$ is the realized fraction of 1 bits. So $\varepsilon = \mathbb{E}[\rho^k]$, and by Jensen's inequality $\mathbb{E}[\rho^k] \ge (\mathbb{E}\rho)^k$. [Bose et al. (2008)](https://doi.org/10.1016/j.ipl.2008.05.018) showed that the approximation is a strict underestimate for $k \ge 2$, under a mild condition on $k$ and $m$. They gave an exact expression with Stirling numbers of the second kind.
-
-Their smallest example has $n = 1$, $k = 2$ and $m = 2$. The inserted key sets one bit or both with probability $1/2$ each, so $\varepsilon = \frac12 \cdot \frac14 + \frac12 \cdot 1 = 5/8$. The approximation gives $9/16$.
-
-[Christensen, Roginsky and Jimeno (2010)](https://doi.org/10.1016/j.ipl.2010.07.024) gave the equivalent form $\varepsilon = \sum_{i} (i/m)^k \Pr[X = i]$, where $X$ is the number of occupied bins after $kn$ balls are thrown into $m$ bins. They proved that the approximation is never larger than the true rate. They also showed that the relative error is large only for small filters; their figure reaches several hundred percent at $m = 32$ bits. In the filters of millions of bits measured here, $\rho$ concentrates so tightly around its mean that the approximation and the exact rate agree to the precision of the measurement. The difference returns in [blocked filters](#blocked-filters), which are many small filters.
-
-**The lower bound.** Any structure that answers membership queries with no false negatives and false-positive rate $\varepsilon$, for sets of $n$ keys from a universe much larger than $n$, must use at least $n \lg(1/\varepsilon)$ bits in the worst case ([Carter et al. 1978](https://doi.org/10.1145/800133.804332); [Dietzfelbinger and Pagh 2008](https://arxiv.org/abs/0803.3693), Theorem 13, for $|U| > n^2/\varepsilon$, with an $O(1)$ loss). A Bloom filter at its best $k$ uses $1.44 \lg(1/\varepsilon)$ bits per key, a factor $\lg e$ above the bound. Dietzfelbinger and Pagh note that this factor is tight for Bloom filters. The [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|cuckoo, quotient, xor and ribbon filters]] of the next note in the series close most of the gap.
-
-| $\varepsilon$ | Lower bound | Standard | Blocked, 512-bit lines | Blocked, 64-bit words |
-| ---: | ---: | ---: | ---: | ---: |
-| 1% | 6.64 | 9.59 ($k = 7$) | 9.92 ($k = 6$) | 12.1 ($k = 5$) |
-| 0.1% | 9.97 | 14.4 ($k = 10$) | 15.6 ($k = 9$) | 24.0 ($k = 7$) |
-| 0.01% | 13.3 | 19.2 ($k = 13$) | 22.0 ($k = 12$) | 45.5 ($k = 9$) |
-
-Each entry is the number of bits per key a layout needs at its best integer $k$. The entries come from each layout's closed form, and the measurements that follow confirm those forms.
-
-## Measured on the benchmark
-
-Each filter was built from the 5,843,219 distinct keys that appear in the first hour of the benchmark. It was then queried with all 55,131,589 keys that first appear later in the day, none of which was inserted. Every configuration ran with 5 independent sets of hash functions. The keys are the 64-bit MurmurHash64A values of the key strings. Hash $i$ of key $x$ is MurmurHash3's 64-bit finalizer applied to $x$ XOR a random 64-bit seed, reduced to $[m]$ by a multiply-high.
-
-For the layouts that spread a key's bits over the whole array, false positives per million absent keys at $b$ bits per key and $k = \operatorname{round}(b \ln 2)$ follow, with the formula $(1 - e^{-k/b})^k$ in the second column. The blocked layouts have [their own section](#blocked-filters).
-
-| $b$, $k$ | Formula | Standard | Partitioned | Double |
-| ---: | ---: | ---: | ---: | ---: |
-| 6, 4 | 56,060 | 56,060 | 56,050 | 56,070 |
-| 8, 6 | 21,580 | 21,560 | 21,570 | 21,570 |
-| 10, 7 | 8,194 | 8,192 | 8,193 | 8,189 |
-| 12, 8 | 3,142 | 3,145 | 3,137 | 3,142 |
-| 16, 11 | 458.7 | 458.4 | 457.3 | 458.8 |
-| 20, 14 | 67.1 | 67.5 | 66.8 | 68.4 |
-| 24, 17 | 9.84 | 9.66 | 9.85 | 9.48 |
-
-Up to 20 bits per key, the three layouts in the table match the formula within 2%, and so does enhanced double hashing ([[#Double hashing]]). At 24 bits per key, where each trial counts about 540 false positives, they match within 4%.
-
-A finer grid tested the standard filter alone, with 8 sizes from 2 to 20 bits per key, $k$ from 1 to 14, and 10 million absent keys per point. Its measured rate differs from the formula by at most 0.33% up to 12 bits per key, 0.85% at 16 and 2.0% at 20. The measured minimum falls at the integer nearest $b \ln 2$, except at 20 bits per key, where $k = 13$ and $k = 14$ differ by less than the sampling error.
-
-### Partitioned filters
-
-A partitioned filter divides the array into $k$ slices of $m/k$ bits, and $h_i$ addresses only slice $i$. A key's bits are therefore always distinct. The rate is $(1 - (1 - k/m)^n)^k$. It is at least the standard filter's, with equality only at $k = 1$, and it has the same limit ([Broder and Mitzenmacher 2004](https://doi.org/10.1080/15427951.2004.10129096), §2.1).
-
-At these sizes the difference is far below the sampling error, and the measured rates in the table agree with the standard filter's within 2%, in both directions.
-
-### Double hashing
-
-Computing $k$ independent hash values costs $k$ hash evaluations per key. [Kirsch and Mitzenmacher (2008)](https://doi.org/10.1002/rsa.20208) proved that two are enough. With $g_i(x) = h_1(x) + i\, h_2(x) \bmod m$ for $i = 0, \dots, k - 1$, the false-positive rate converges to $(1 - e^{-k/b})^k$ as $n \to \infty$ with $b$ fixed, and the convergence is $O(1/n)$.
-
-[Dillinger and Manolios (2004)](https://doi.org/10.1007/978-3-540-30494-4_26) argued that plain double hashing behaves like a fingerprint of a little less than two indices. They proposed *enhanced double hashing*, $g_i(x) = h_1(x) + i\, h_2(x) + (i^3 - i)/6 \bmod m$, computed by adding $i$ to the step after each probe.
-
-On the benchmark, with $m$ between 35 and 140 million bits, both match the standard filter from 6 to 24 bits per key. Plain double hashing deviates most from the formula at 24 bits per key, by $-3.7\%$, about 2 standard errors. Enhanced double hashing is within 0.5% of the formula at every size in the table.
-
-### Blocked filters
-
-A lookup in a standard filter of $m$ bits reads up to $k$ bits at independent positions. Once the array is larger than the cache, each of them is a separate cache miss.
-
-A *blocked* filter ([Putze, Sanders and Singler 2009](https://doi.org/10.1145/1498698.1594230)) uses the first hash value to choose a block of $B$ bits and places all $k$ bits of the key inside that block. With $B = 512$ the block is one 64-byte cache line, and a lookup reads one line.
-
-The filter is then a sequence of $m/B$ small standard filters. The number of keys a block receives is approximately Poisson with mean $B/b$, and blocks that receive more keys than average have a higher fill. The false-positive rate is convex in the fill, so the overloaded blocks raise the rate more than the underloaded ones lower it. Putze et al. give
+With $b$ bits per key and $k$ probes, a share $1 - e^{-k/b}$ of the array ends up as ones, and an absent key gets through if it hits a one $k$ times:
 
 $$
-\varepsilon_{\text{blocked}} = \sum_{i \ge 0} \Pr[\text{Poisson}(B/b) = i] \; \varepsilon_{\text{inner}}(B, i, k),
+\text{share let through} = \left(1 - e^{-k/b}\right)^k
 $$
 
-with $\varepsilon_{\text{inner}}(B, i, k) = (1 - (1 - 1/B)^{ik})^k$, the standard approximation for a $B$-bit filter holding $i$ keys. They report that at 20 bits per key the rate almost triples, from $6.7 \times 10^{-5}$ to $1.9 \times 10^{-4}$.
+This is smallest at $k = b \ln 2 \approx 0.69\,b$, exactly where the array is half ones.<Side>Let $z = e^{-k/b}$ be the share of zeros. Then $k = -b \ln z$, and the logarithm of the formula is $-b \,\ln z \,\ln(1 - z)$. Swapping zeros and ones changes nothing in it, and it is lowest in the middle, at $z = 1/2$.</Side> Being off by one hardly matters. At 10 bits per key, 6, 7 and 8 probes let through 0.84%, 0.82% and 0.85%.
 
-| $b$, $k$ | 512-bit, measured | 512-bit, exact | 64-bit, measured | 64-bit, exact |
-| ---: | ---: | ---: | ---: | ---: |
-| 6, 4 | 57,720 | 57,740 | 69,130 | 69,120 |
-| 8, 6 | 23,600 | 23,610 | 37,690 | 37,670 |
-| 10, 7 | 9,682 | 9,686 | 20,960 | 20,940 |
-| 12, 8 | 4,136 | 4,135 | 12,780 | 12,780 |
-| 16, 11 | 885.2 | 885.5 | 7,000 | 7,005 |
-| 20, 14 | 230.6 | 230.3 | 4,897 | 4,900 |
-| 24, 17 | 72.3 | 72.2 | 3,993 | 3,996 |
+Being wrong about the number of keys matters a lot. Add <Try on="sieve" do="7 twice">twice as many as planned</Try>, and seven probes write as many ones as fourteen did, but there are still only seven to get past: 0.75<sup>7</sup> is 14%. The filter can't be enlarged afterwards, because it doesn't hold the keys that would have to be hashed again.
 
-Rates are false positives per million absent keys on the benchmark, with the same $k$ as in the [table of the other layouts](#measured-on-the-benchmark). The "exact" columns hold the exact blocked rate, described next.
+## One cache line
 
-For 512-bit blocks the measured rates exceed Putze's formula by 0.3% at 6 bits per key, 1.2% at 10, 3.0% at 16 and 6.9% at 24. The gap is the Bose et al. effect inside each block. A 512-bit filter holding an average of 21 to 85 keys is small enough that its fill varies around its mean.
+Seven positions anywhere in a large array are up to seven cache misses. RocksDB's filters, the old one and the new one, use part of the hash to pick one 64-byte line and [make every probe among its 512 bits](https://doi.org/10.1145/1498698.1594230), so a lookup misses once. In a 320 MiB filter that took a lookup of a present key from 131 to 70 ns.<Side>November 2026, one core of a virtual 2.1 GHz Xeon, 7 probes, and many lookups [[systems/performance/microbenchmarks/mlp|overlapping their misses]]. In a filter small enough for the L2 cache, the two took the same time.</Side>
 
-The exact rate of Christensen et al. for a $B$-bit filter is $\mathbb{E}[(X_{ik}/B)^k]$, with $X_t$ the number of distinct bits after $t$ uniform throws into $B$ bits. Dynamic programming over $X$ computes it. With this rate in place of $\varepsilon_{\text{inner}}$, the sum reproduces every measured blocked rate within 0.2%. For 64-bit blocks the measured rates exceed Putze's formula by 2.6% at 6 bits per key and by 30% at 24, and the exact form again agrees within 0.2%.
+The price is that lines don't fill evenly. At 10 bits per key a line gets 51 keys on average, but one line may get 40 and another 62. An absent key that has survived a few probes is probably in a crowded line, and there the next probe is likely to hit a one as well. At 50 bits per key, the first probe lets through 36% of absent keys and the tenth lets through 50% of those that reach it.
 
-Each additional bit raises the fill of a block that is already crowded, so a blocked filter's best $k$ is smaller than $b \ln 2$. A sweep over $k = 1, \dots, 16$ with 3 trials puts the measured minimum for 512-bit blocks at $k = 6$ for 10 bits per key (0.965%, compared with 0.969% at $k = 7$). For 16 bits per key it is at $k = 9$ (0.084%, compared with 0.087% at $k = 11$). The exact formula selects the same values.
+With six probes at 10 bits per key, all this raises the errors from 0.84% to 0.97%. The new filter pays that price too, so it can't be what went wrong with the old one.
 
-[RocksDB's cache-local filter](https://github.com/facebook/rocksdb/blob/main/util/bloom_impl.h) uses 512-bit lines and chooses 6 probes at 10 bits per key and 9 at 16. It derives each in-line probe by multiplying the previous hash value by a constant instead of evaluating a further hash.
+## A loop that asks again
 
-*Register-blocked* filters ([Lang et al. 2019](https://doi.org/10.14778/3303753.3303757)) reduce the block to one 64-bit word. A lookup builds a $k$-bit mask and compares one word against it, with no data-dependent branch. Their rate is higher again: at their best $k$ the measured rate is 1.79% at 10 bits per key ($k = 5$) and 0.40% at 16 ($k = 6$), where the standard layout has 0.82% and 0.046%. The bits per key needed for 0.01% rise to 45.
+This is how the old filter chose its bits inside a line. `h` is a 32-bit hash of the key, and the step is the same hash with its bits rotated by 17 places.
 
-Lang et al. also describe *sectorized* layouts that spread a key's bits over 2 to 8 words of one cache line. Their rates lie between those of the two blocked layouts measured here. They follow from the same exact per-block computation, with a product over sectors.
+<Listing id="old" file="bloom-experiments/old_loop.c" lines="7-13" name="RocksDB's old loop, reduced to 64-byte lines" />
 
-### LevelDB's probe sequence
+Only the step's remainder by 512 matters, so there are 512 different steps. Which of them make thirty probes read the fewest bits?
 
-[LevelDB's filter](https://github.com/google/leveldb/blob/main/util/bloom.cc) computes one 32-bit hash $h$ of the key. It probes $h, h + \delta, h + 2\delta, \dots \pmod{2^{32}}$, each reduced modulo the filter's size in bits, with $\delta = h$ rotated right by 17 bits. Its comment cites Kirsch and Mitzenmacher. It sets $k = \lfloor 0.69\, b \rfloor$, rounding down to save probes.
+<StepLine id="step" />
 
-Kirsch and Mitzenmacher's analysis assumes that $h_1$ and $h_2$ are independent and uniform on $[m]$. In LevelDB, $\delta$ is a fixed function of $h$, and the probe sequence has the following structure as a result.
+With <Try on="step" do="0">a step of 0</Try>, thirty probes read one bit thirty times. One key in 512 has that step. If its bit is a one, and at 50 bits per key 44% of them are, the key gets through whatever the other probes do. That alone is 870 absent keys in a million. A step of <Try on="step" do="256">256</Try> reads two bits, <Try on="step" do="64">64</Try> reads eight. In all, one key in 32 comes back to a bit it has already read.
 
-- **The third probe takes few values.** Write $h = 2^{16} a + c$ with 16-bit halves. Then $2\delta \bmod 2^{32} = 2^{16} c + 2\lfloor a/2 \rfloor$, so the high and low halves of $h + 2\delta$ differ by 0, 1 or 2 modulo $2^{16}$, and $h + 2\delta$ takes at most $3 \cdot 2^{16} = 196{,}608$ values. Enumerating all $2^{32}$ values of $h$ confirms that $h + 2\delta$ takes 196,606 distinct values. A random function would take about $2.7 \times 10^9$, and the second, fourth, fifth and sixth probes take between $2.4 \times 10^9$ and $3.5 \times 10^9$. In a filter of 58 million bits, every key's third probe lands in a set of at most 196,606 bits, almost all of them 1 after the insertions. That probe filters almost nothing and contributes almost no new 1 bits. The measured fill at 10 bits per key ($k = 6$) is 0.394, equal to $1 - e^{-(k-1)/b} = 0.3935$ rather than $1 - e^{-k/b} = 0.451$.
-- **All probes are determined by 32 bits.** An absent key whose 32-bit hash equals that of an inserted key passes. For $n = 5.8$ million this happens with probability about $n/2^{32} = 1.36 \times 10^{-3}$.
+The keys that were added walk by the same steps, which makes matters worse. An added key with a short cycle turns all of it into ones, and an absent key that falls into the same cycle finds nothing else, however often it goes round.
 
-| Bits per key | $k$ | $(1 - e^{-k/b})^k$, per million | LevelDB sequence, per million |
-| ---: | ---: | ---: | ---: |
-| 10 | 6 | 8,436 | 11,620 |
-| 16 | 11 | 458.7 | 1,874 |
-| 20 | 13 | 67.9 | 1,450 |
-| 24 | 16 | 9.87 | 1,373 |
+Here are a million absent keys going through three filters of the same size. What does it mean when a curve goes flat?
 
-At 20 and 24 bits per key the rate has reached the 32-bit floor of 1,360 per million.
+<ThreeFilters id="three" />
 
-These runs place all 5.8 million keys of the hour in one filter, while LevelDB stores filters per table file. Both effects shrink with the number of keys per filter. The floor is proportional to $n$. In a sample of 4 million hash values, the third probe's values were as evenly spread modulo $m$ as $h$ itself, for every filter size tried up to 65,536 bits.
+A flat stretch is made of probes that stop almost nobody. The last probes of the old filter mostly go back to bits that the key has already found to be ones, and each stops only 4 in 100 of the keys that are left. The gap between the other two curves is the price of crowded lines.
 
+More memory couldn't repair it. The old filter at 100 bits per key [let through more than the new one does at 16](https://github.com/facebook/rocksdb/blob/main/HISTORY.md#660-2019-11-25). At 10 bits per key the flaw was easy to overlook: 1.14% got through, where the new filter has 0.96%.
 
-### Counting filters
+The new loop has no step. It takes the top nine bits of the hash as the position, then multiplies the hash by a constant before the next probe.
 
-[Fan et al. (2000)](https://doi.org/10.1109/90.851975) replaced each bit by a small counter so that a key can be deleted. They used it in a protocol in which Web proxies summarize their cache contents for one another. Insertion increments the key's $k$ counters, deletion decrements them, and a query tests whether all $k$ are nonzero. The structure was later named the *counting Bloom filter*.
+<Listing id="new" file="bloom-experiments/old_loop.c" lines="15-20" name="RocksDB's new loop, reduced the same way" />
 
-After $n$ insertions each counter is approximately Poisson with mean $kn/m$. Fan et al. bound the probability that any counter reaches 16 by $m\,(e \ln 2 / 16)^{16} \approx 1.37 \times 10^{-15}\, m$ when $k \le (m/n) \ln 2$, so 4-bit counters suffice. A counter that would exceed 15 stays at 15. The counters take 4 bits per cell where the plain filter uses 1.
+It also starts from 64 bits of hash instead of 32. Two keys with the same hash ask the same questions all the way, and with a million keys in a filter, one absent key in 4,300 shares all 32 bits with one of them.
 
-Deleting a key that was never inserted can produce false negatives. An absent key that the filter reported as possibly present is such a key. Deleting it can decrement to 0 a counter that an inserted key depends on.
+Stepping is not wrong in itself. With two independent hash values and the whole array to walk through, [it lets through no more keys](https://doi.org/10.1002/rsa.20208) than seven separate hashes do, and the counts at the end of this page agree. In a line of 512 bits, too many steps lead back to where they started.<Side>LevelDB runs [the same loop](https://github.com/google/leveldb/blob/main/util/bloom.cc) over its whole array, and there it has another flaw. Twice the step is nearly the hash with its halves swapped. Added to the hash, it gives a number with two nearly equal halves, and only 196,606 of the 2<sup>32</sup> numbers come out that way. The third probe can reach no others. In one filter of 5.8 million keys nearly all of those bits were ones, and the probe stopped almost nobody. LevelDB's own filters hold a few dozen keys, where the loop costs less: about 1.0% instead of 0.85%.</Side>
 
-The benchmark run used 10 cells per key and $k = 7$, so $m = 58.4$ million counters with mean $kn/m = 0.7$. Over 10 independent builds, the largest counter was 8 once, 9 eight times and 10 once. Counters holding the values 0 to 6 account for all but about one in $10^5$ counters, and their average numbers agree with the Poisson probabilities within 0.2%. The bound for this $m$ is $8 \times 10^{-8}$.
+RocksDB shipped the new filter in version 6.6, in November 2019, as part of a new file format, because the filters already on disk had been written with the old loop. It became the default in March 2021.
 
-## Cost of a lookup
+## What a halving costs
 
-A standard filter with $k = 7$ computes 7 hash values per key and reads 7 bits for an insertion or a present key. An absent key stops at the first 0 bit. With half the bits set, it reads 2 bits on average. Double hashing computes 2 hash values and reads the same bits. The blocked layouts compute 2 hash values and read one cache line or one word.
+At its best setting the array is half ones, so one more probe halves what gets through. Keeping the array at half ones then takes $1/\ln 2 = 1.44$ more bits per key. Ten times fewer errors cost 4.8 bits: 1% takes 9.6 bits per key, 0.1% takes 14.4 and 0.01% takes 19.2, however long the keys are.<Side>With all probes in one line it takes 9.9, 15.5 and 22.0.</Side>
 
-The timings are single-threaded, at 10 bits per key and $k = 7$ for every layout, on 4 sizes of filter, with $2^{24}$ queries per measurement. Each cell is the median of 3 repetitions, and repetitions differed by up to 30% on this virtual machine.
+No structure that is always right when it says no can do it for [less than one bit per halving](https://doi.org/10.1145/800133.804332), if the possible keys far outnumber the added ones. [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|Cuckoo, xor and ribbon filters]] get closer to that than 1.44. They keep a small fingerprint of each key instead of ones that all keys share.
 
-| Filter size | Standard | Double hashing | Blocked, 512 | Blocked, 64 |
-| ---: | ---: | ---: | ---: | ---: |
-| 160 KiB | 13 / 21 / 14 | 11 / 22 / 13 | 12 / 20 / 12 | 7 / 8 / 8 |
-| 1.25 MiB | 14 / 24 / 16 | 13 / 23 / 14 | 11 / 21 / 14 | 7 / 8 / 10 |
-| 20 MiB | 55 / 44 / 51 | 43 / 43 / 40 | 34 / 33 / 30 | 23 / 23 / 24 |
-| 320 MiB | 147 / 81 / 131 | 120 / 85 / 113 | 78 / 58 / 70 | 59 / 60 / 61 |
+## Taking a key out
 
-Each cell gives nanoseconds per insertion, per query for an absent key and per query for a present key. The two smaller filters fit in the 2 MiB per-core L2 cache, and the third fits in the last-level cache. The largest exceeds the 260 MiB last-level cache that the processor reports.
+Setting a key's bits back to zero may erase a one that another key needs. That key is still in the file, and the filter now says no to it, the one mistake it was never supposed to make.
 
-Queries are independent of one another, so the processor overlaps their cache misses, and the figures are throughput rather than the latency of an isolated lookup. Latency was not measured. It would need a dependent chain of lookups, where each query's key depends on the previous answer, and there the standard layout's $k$ misses could not overlap with those of other queries.
+A [counting filter](https://doi.org/10.1109/90.851975) keeps a small counter in place of each bit, usually of 4 bits, so that removing a key subtracts what adding it added. That is four times the memory, and it's only safe for keys that were really added. Removing one because the filter said maybe can break others.
 
-At 320 MiB the 512-bit blocked layout halves the cost of an insertion and of a present query relative to the standard layout, from 147 to 78 ns and from 131 to 70 ns. It lowers the cost of an absent query by 28%, from 81 to 58 ns, since the standard layout reads only about 2 bits for an absent key.
+RocksDB doesn't need any of this. A table file never changes once it is written, so its filter is built with it and thrown away with it.
 
-Double hashing saves 5 of the 7 hash evaluations. At the two larger sizes it lowers the cost of an insertion or present query by 14 to 22%, but it reads as many cache lines as the standard layout.
+<details>
+<summary>Rates on real keys</summary>
 
-Inside the L2 cache, the standard, double-hashed and 512-bit layouts cost the same within the measurement's spread. There an absent query costs more than a present one, 21 ns compared with 14 ns for the standard layout at 160 KiB. The difference is consistent with a mispredicted branch at the exit of the probe loop, whose position is random for absent keys. The register-blocked layout tests all bits with one comparison and has no such branch, and it costs the same for both kinds of query. At high query rates, Lang et al. find that blocked Bloom filters outperform cuckoo filters.
+Absent keys let through, per million, by filters of the 5,843,219 page names in the first hour of [[algorithms/probabilistic/index|a day of Wikipedia traffic]]. All 55,131,589 names that first appear later in the day were looked up, with five sets of hash functions. *Separate* and *stepping* probe anywhere in the array, with a hash for each probe or with two independent ones and a step.
 
-## Comparing layouts
+<WideTable>
 
-<BloomLab />
+| Bits, probes | Formula | Separate | Stepping | One line | One 64-bit word |
+| --- | --- | --- | --- | --- | --- |
+| 6, 4 | 56,057 | 56,057 | 56,074 | 57,717 | 69,127 |
+| 8, 6 | 21,577 | 21,563 | 21,573 | 23,598 | 37,687 |
+| 10, 7 | 8,194 | 8,192 | 8,189 | 9,682 | 20,960 |
+| 12, 8 | 3,142 | 3,145 | 3,142 | 4,136 | 12,779 |
+| 16, 11 | 459 | 458 | 459 | 885 | 7,000 |
+| 20, 14 | 67.1 | 67.5 | 68.4 | 231 | 4,897 |
+| 24, 17 | 9.8 | 9.7 | 9.5 | 72.3 | 3,993 |
+</WideTable>
 
-The figure has one panel per layout. Filters of $2^{20}$ bits were built in simulation at 10 bits per key, and each layout's false-positive rate is plotted for every $k$ from 1 to 16 against the standard formula, with the exact blocked formula drawn as well for the blocked layouts. The 512-bit blocked points sit on the orange curve, about 18% above the standard curve at $k = 7$, with their minimum at $k = 6$. The 64-bit blocked rate at $k = 7$ is 2.6 times the standard rate.
+The formula is an average over the whole array, so it's slightly low for small filters: one key, two bits and two probes give 5/8, not 9/16. The [exact rate](bloom-experiments/theory.py) for lines of unequal load agrees with both columns on the right to within 0.2%.
 
-LevelDB's sequence shows the effect of its third probe alone. The simulated keys never share a 32-bit hash, so the floor described in [LevelDB's probe sequence](#leveldbs-probe-sequence) is absent and all of the excess comes from the third probe.
+</details>
 
-Below each plot, a filter of 2048 bits is drawn one 64-bit word per row, with the bits that one absent key probes circled. Under the standard layout they scatter across the array; under a blocked layout they stay in one line or one word.
+<details>
+<summary>How the rest was counted</summary>
 
-## Choosing a layout
+**RocksDB.** The rates in the opening are the ones published with the change: 0.225% and about 0.00003%. The curves are my own count with [the loops above](bloom-experiments/rocksdb_loops.c), 100,000 random keys and 200 million absent ones, and end at [2,301 and 0.14 per million](bloom-experiments/rocksdb_loops.json). The old filter makes 30 probes at this size and the new one 23, as in RocksDB. The loops set the same bits as RocksDB's own `bloom_impl.h` for two million hashes.
 
-For a filter that fits in a core's L2 cache, the layouts differ in lookup cost by less than the measurement's spread, except the register-blocked layout. It is 2.6 times faster for absent keys and 1.8 times for present keys, and it needs 27% more space at a 1% rate and 67% more at 0.1%.
+**What gets through the old loop.** Of the 2,301, a step of 0 accounts for 866. When the added keys write their bits at random places of the line instead of in steps, 1,489 are left.
 
-For a filter larger than the cache, the 512-bit blocked layout halves the cost of insertions and present queries for a space overhead of 3% at a 1% rate, 8% at 0.1% and 15% at 0.01%, provided $k$ is chosen for the blocked layout (6 at 10 bits per key) and not as $b \ln 2$. These space comparisons use the exact blocked formula. At the sizes measured, the measured rates exceed the Poisson approximation of Putze et al. by up to 7% for 512-bit blocks and 30% for 64-bit blocks.
+**Timing.** [`speed.c`](bloom-experiments/speed.c), the median of three runs on a shared machine, where runs differed by up to 30%. It measures throughput. The time of a single lookup on its own wasn't measured, and RocksDB itself wasn't timed.
 
-Double hashing from two independent 64-bit hash values cost nothing measurable in accuracy at any size.
+**Formulas** and LevelDB's small filters are in [`checks.py`](bloom-experiments/checks.py), and the values its third probe can take in [`ldb_probe3.c`](bloom-experiments/ldb_probe3.c), which tries all 2<sup>32</sup>.
 
-A filter whose probes derive from one 32-bit hash has a false-positive rate of at least about $n/2^{32}$. For one filter of 5.8 million keys that is 0.14%, the rate of a standard filter with independent 64-bit hashes at 13.7 bits per key.
-
-> [!note]- How this was measured
-> The harness sources and outputs are in the `bloom-experiments` directory, and [`run.sh`](bloom-experiments/run.sh) reproduces every number. It reads `distinct.bin`, the 60,974,808 distinct 64-bit key hashes of the [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]] harness in order of first appearance, whose first 5,843,219 entries are exactly the keys of hour 0.
->
-> - **False-positive rates.** `bloom.c` builds each filter from the hour-0 keys and queries the remaining keys. Mode B runs the seven layouts at $k = \operatorname{round}(b \ln 2)$ (LevelDB's at $\lfloor 0.69\, b \rfloor$) with all 55,131,589 absent keys and 5 trials ([`B.txt`](bloom-experiments/B.txt)); mode A runs the standard layout for $b \in \{2, 4, 6, 8, 10, 12, 16, 20\}$ and $k = 1, \dots, 14$ with 10 million absent keys and 5 trials ([`A.txt`](bloom-experiments/A.txt)); mode D sweeps $k$ for the blocked layouts at 10 and 16 bits per key, 3 trials ([`D.txt`](bloom-experiments/D.txt)). Hash $i$ is `fmix64(x ^ s_i)` with seeds from a SplitMix64 stream, reduced by a 128-bit multiply-high. The blocked layouts take the block from hash 0 and each in-block position from the top 9 or 6 bits of a further hash. The LevelDB layout truncates `fmix64(x ^ s_0)` to 32 bits and follows `util/bloom.cc`.
-> - **Closed forms.** [`theory.py`](bloom-experiments/theory.py) computes the standard formula, Putze's Poisson sum and the exact blocked rate; [`analyze.py`](bloom-experiments/analyze.py) compares them with the runs and writes [`summary.json`](bloom-experiments/summary.json).
-> - **LevelDB's third probe.** [`ldb_probe3.c`](bloom-experiments/ldb_probe3.c) enumerates all $2^{32}$ hash values for each of the first six probes ([`ldb_probe3.txt`](bloom-experiments/ldb_probe3.txt)).
-> - **Counting filter.** Mode C records the counter histogram of 10 builds at 10 cells per key and $k = 7$ ([`C.txt`](bloom-experiments/C.txt)).
-> - **Timing.** [`speed.c`](bloom-experiments/speed.c) uses SplitMix64 outputs as keys (the benchmark keys are themselves 64-bit hashes), $2^{12}$ to $2^{28}$ keys at 10 bits per key, pinned to one core with `taskset`, nothing else running; the cost of generating the keys, 0.6 ns, is included. Its 512-bit layout takes the 7 in-block positions from 9-bit slices of one 64-bit hash ([`speed.txt`](bloom-experiments/speed.txt)).
-> - **Not measured.** Whether RocksDB's in-line probe sequence matches the exact blocked rate as closely as independent positions do. How many keys LevelDB's own filters hold: building LevelDB tables from the benchmark keys and measuring the false-positive rate of their filter blocks would show how much of the excess remains at the number of keys per filter that LevelDB uses.
-> - **Environment.** gcc 13.3 with `-O2 -march=native -fopenmp`, Python 3.13.18 with NumPy 2.5.3, on a 4-core Intel Xeon at 2.10 GHz (48 KiB L1d and 2 MiB L2 per core, 260 MiB L3 reported) with 15 GB of memory.
-> - **The figure.** The figure uses 32-bit arithmetic: key $x$ is mixed once as `fmix32(x + s)` and hash $i$ is `fmix32` of that value XOR a seed. Its probe positions, set-bit counts and false-positive counts for 30 configurations match an independent NumPy implementation exactly ([`figure_ref.py`](bloom-experiments/figure_ref.py)), and its closed forms match `theory.py` to $10^{-9}$.
-
-## Related notes
-
-- [[algorithms/probabilistic/index|Probabilistic data structures]], the series index, with the notation and the benchmark stream
-- [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]], on the hash families whose independence the analyses above assume
-- [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]], whose harness produced the key file used here
-- [[systems/databases/foundations/ch3-storage-and-retrieval#Bloom filters|Bloom filters in LSM storage engines]]
-- [[math/probability/probability-expectation-concentration|Expectation and concentration]]
+</details>
