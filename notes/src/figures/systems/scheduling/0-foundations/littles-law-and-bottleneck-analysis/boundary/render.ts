@@ -78,7 +78,7 @@ export function render(): string {
 <label class="llb-slide"><span>Clients <output data-part="count">${START.clients}</output></span><input type="range" name="clients" min="1" max="${MAX}" value="${START.clients}" disabled></label>
 <fieldset data-part="workers"><legend>I/O workers</legend>${[2, 4].map((n) => radio("llb-workers", n, String(n), n === START.workers)).join("")}</fieldset>
 </div>
-<p class="llb-key">${KEY.map(([k, t]) => `<span><i class="llb-${k}"></i>${t}</span>`).join("")}</p>
+<p class="llb-key">${KEY.map(([k, t]) => `<span><i class="llb-${k}"></i>${t}</span>`).join("")}<span>faded: not in the pile below</span></p>
 <div class="llb-rows"><svg viewBox="0 0 ${SHOWN} ${MAX}" preserveAspectRatio="none" role="img" aria-label="One row for each client over 60 ms" data-part="rows">${rowsSvg(run, START.pick)}</svg><div data-part="room">${roomHtml(START.clients)}</div></div>
 <fieldset class="llb-picks" data-part="picks"><legend>Pile up the time spent inside</legend>${LABELS.map(([p, t]) => radio("llb-pick", p, t, p === START.pick)).join("")}</fieldset>
 <div class="llb-pile"><svg viewBox="0 0 ${SHOWN} ${MAX}" preserveAspectRatio="none" role="img" aria-label="How many are inside the picked part at each moment" data-part="pile">${pileSvg(run, START.pick)}</svg><div data-part="limit">${limitHtml(START)}</div></div>
