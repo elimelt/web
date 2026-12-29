@@ -47,8 +47,10 @@ american = collections.Counter(plane[r["tailnum"]].split(",")[3] for r in rows i
 print("American's flights that match:", sum(american.values()), "Boeing", american["BOEING"], "Airbus", sum(c for k, c in american.items() if "AIRBUS" in k))
 envoy = collections.Counter(tuple(plane[r["tailnum"]].split(",")[i] for i in (0, 3, 4)) for r in rows if r["carrier"] == "MQ" and r["tailnum"] in plane)
 print("Envoy's flights that match:", sum(envoy.values()), envoy.most_common())
-# If American's missing flights were like its matched ones, and every one of the other airlines' but Envoy's an Airbus.
+# If American's missing flights were like its matched ones, and Airbus got every flight of the others but Envoy
+# that found no plane, or one with fewer than ten seats.
 gone = collections.Counter(r["carrier"] for r in lost)
-print("Boeing then", round(first["BOEING"] + gone["AA"] * american["BOEING"] / sum(american.values())), "Airbus at most", first["AIRBUS"] + len(lost) - gone["AA"] - gone["MQ"])
+wrong = sum(seats.get(r["tailnum"], 99) < 10 and r["carrier"] not in ("AA", "MQ") for r in rows)
+print("Boeing then", round(first["BOEING"] + gone["AA"] * american["BOEING"] / sum(american.values())), "Airbus at most", first["AIRBUS"] + len(lost) - gone["AA"] - gone["MQ"] + wrong)
 small = collections.Counter(r["tailnum"] for r in rows if seats.get(r["tailnum"], 99) < 10)
 print("flights matched to planes with under 10 seats:", sum(small.values()), "; most often", [(c, plane[k]) for k, c in small.most_common(3)])
