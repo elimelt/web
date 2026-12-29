@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How the OS drives devices through registers, interrupts, DMA, polling and command queues, and the access-time model of disks and SSDs, with a simulated disk scheduler. On a cloud VM's virtio disk, fio measured about 28,000 IOPS for both random and sequential 4 KiB reads, 259,000 IOPS at high queue depth, and 59 µs per cache flush.
+description: What to do while a disk answers. A spinning disk's wait has room for another program and for choosing which read comes next, a flash drive's for asking more at once, and one of 4 microseconds for nothing but watching. With a simulated disk arm to drag and measurements on a cloud VM's disk.
 sources:
   - title: R. H. Arpaci-Dusseau and A. C. Arpaci-Dusseau, Operating Systems, Three Easy Pieces, chapter 37 (Hard Disk Drives)
     url: https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks
@@ -23,35 +23,14 @@ sources:
   - title: R. H. Arpaci-Dusseau and A. C. Arpaci-Dusseau, Operating Systems, Three Easy Pieces, chapter 44 (Flash-based SSDs)
     url: https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf
     type: book
-  - title: C. Ruemmler and J. Wilkes (1994), An introduction to disk drive modeling, IEEE Computer
-    url: https://pages.cs.wisc.edu/~dusseau/Classes/CS537-F05/Readings/ruemmler94introduction.pdf
-    type: paper
-  - title: B. L. Worthington, G. R. Ganger and Y. N. Patt (1994), Scheduling algorithms for modern disk drives, SIGMETRICS
-    url: https://users.ece.cmu.edu/~ganger/papers/sigmetrics94_abs.html
-    type: paper
   - title: J. Yang, D. B. Minturn and F. Hady (2012), When poll is better than interrupt, FAST
     url: https://usenix.org/event/fast/tech/full_papers/Yang.pdf
     type: paper
-  - title: B. Schroeder, R. Lagisetty and A. Merchant (2016), Flash reliability in production, the expected and the unexpected, FAST
-    url: https://lafibre.info/images/doc/201602_google_etude_fiabilite_ssd.pdf
+  - title: Y. Jun et al. (2024), We ain't afraid of no file fragmentation, FAST
+    url: https://www.usenix.org/system/files/fast24-jun.pdf
     type: paper
-  - title: M. Bjørling, J. Axboe, D. Nellans and P. Bonnet (2013), Linux block IO, introducing multi-queue SSD access on multi-core systems, SYSTOR
-    url: https://pure.itu.dk/en/publications/linux-block-io-introducing-multi-queue-ssd-access-on-multi-core-s/
-    type: paper
-  - title: J. Axboe (2019), Faster IO through io_uring, Kernel Recipes
-    url: https://archives.kernel-recipes.org/wp-content/uploads/2025/01/kernel-recipes-2019-axboe.pdf
-    type: talk
-  - title: Intel, Serial ATA AHCI 1.3.1 specification
-    url: https://www.intel.com/content/www/us/en/io/serial-ata/serial-ata-ahci-spec-rev1-3-1.html
-    type: standard
-  - title: NVM Express frequently asked questions
-    url: https://archive.nvmexpress.org/?p=717
-    type: documentation
-  - title: OASIS, Virtual I/O Device (VIRTIO) Version 1.2
-    url: https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html
-    type: standard
-  - title: fsync(2), Linux manual page
-    url: https://www.man7.org/linux/man-pages/man2/fsync.2.html
+  - title: Explicit volatile write back cache control, Linux 7.4
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/block/writeback_cache_control.rst
     type: documentation
   - title: A. Klein (2022), Hard drive cost per gigabyte, Backblaze
     url: https://www.backblaze.com/blog/hard-drive-cost-per-gigabyte/
@@ -60,154 +39,110 @@ sources:
     type: lecture
 ---
 
-While a disk or SSD serves a request, the CPU can run other code. The kernel hands each transfer to a device controller, which carries it out concurrently, and current storage devices accept many commands at once. Interrupts, DMA, command queues and disk scheduling exist to overlap the CPU with the device and to keep the device busy. These mechanisms belong to the operating system's **I/O system**, the hardware and kernel software that connect the CPU and memory to peripheral devices and operate them on behalf of processes. It comprises device controllers, interconnects and DMA engines in hardware, and device drivers, the block layer and the file systems above it in the kernel.
+Ask a spinning disk for 4 KiB and there is time to run another program. Ask a drive made of DRAM and there is barely time to decide to.
 
-The overlap matters because devices are slow relative to the CPU. On the 4-vCPU cloud VM [[#Measurements on a virtual disk|measured below]], a dependent load from DRAM took 136 ns and a 4 KiB read from the virtual disk took 34.7 µs. A random 4 KiB read from a 7,200 RPM disk takes about 13 ms.
+To see how much time there is, one program on a virtual machine slept through waits of different lengths, and another used the CPU meanwhile. A timer played the device.
 
-## I/O hardware
+<FreeTime />
 
-### Device classes
+Being woken again made the reader about 10 µs late, however long the wait. In 13 ms that disappears. A wait of 4 µs is over before the other program has started. It got nothing, and the reader had its answer after 14 µs instead of 4.
 
-Unix-like kernels group devices by the interface they offer. A **block device** stores fixed-size blocks that can be read or written in any order by block number, so it can hold a file system; disks and SSDs are block devices. A **character device** delivers or accepts a stream of bytes with no addressable position, as a serial port or a terminal does. Linux treats **network interfaces** as a third class, reached through sockets rather than device files.
+Between a program and its disk lie interrupts, DMA, queues, schedulers and caches. Each is a way to use the wait, and the length of the wait decides which of them fit.
 
-### Controllers and how the CPU reaches them
+## Who watches, who carries
 
-A **device controller** is the hardware between the interconnect and the device. It accepts commands, moves data and reports status. A simple controller, such as a UART's, is a handful of registers and a state machine. Storage controllers are computers in their own right. An SSD controller runs firmware that maps logical blocks to flash pages, and an HDD controller schedules commands and caches data in its own DRAM ([OSTEP ch. 37](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks)).
+To a driver, a device is a handful of registers: one to write a command to, one that shows whether the device is busy, and perhaps one that data passes through.<Side>On x86 the registers can sit in an address space of their own, reached with the instructions `in` and `out` (port-mapped), or at ordinary physical addresses that loads and stores reach (memory-mapped). PCI Express devices use the second.</Side> After the command, two jobs are left. Someone has to notice that the device is done, and someone has to move the bytes into memory.
 
-The CPU communicates with a controller through its registers, typically a status register, a command register and one or more data registers. **Port-mapped I/O** places the registers in a separate address space reached with dedicated instructions (`in` and `out` on x86). **Memory-mapped I/O** (MMIO) assigns the registers physical addresses, so ordinary loads and stores reach them, and the kernel maps those addresses uncached. PCI Express devices expose their registers through MMIO windows described by base address registers.
-
-### Interconnects
-
-Early machines attached the CPU, memory and every controller to one shared **system bus**. Like a shared Ethernet segment, the bus is a single medium that carries one transfer at a time. Current systems separate the paths. DRAM attaches to memory controllers integrated in the CPU, and peripherals attach through **PCI Express**, which replaced the shared parallel PCI bus with point-to-point serial links joined by switches. An NVMe SSD sits directly on PCIe lanes. SATA and SAS disks attach to a host bus adapter that is itself a PCIe device, and USB devices attach to a USB host controller on PCIe. Inside a virtual machine the hardware is emulated or paravirtualized. The disk measured below is a [virtio](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html) block device, a PCI device whose request queues reside in guest memory and are served by the hypervisor.
-
-## How the OS drives a device
-
-The OS presents a small set of uniform interfaces (block devices, character devices, sockets) over thousands of device types. Each **device driver** translates the uniform interface into the register protocol of one controller family, and the kernel names each device so that processes can open it (`/dev/vda`, for example).
-
-A driver learns that a transfer has finished, and moves the data, by polling, through interrupts or with DMA.
-
-- **Programmed I/O with polling.** The CPU writes a command, then repeatedly reads the status register until the device reports completion, and moves each word of data itself with loads and stores. The CPU does no other work for the duration.
-- **Interrupt-driven I/O.** The CPU writes a command and continues running other threads. The device raises an interrupt on completion, and the interrupt handler finishes the operation and wakes the waiting thread. Without DMA, the CPU still moves the data.
-- **Direct memory access (DMA).** The driver gives the controller the memory addresses of a buffer, and the controller transfers the whole block between the device and memory without the CPU, then interrupts once. On systems with an IOMMU, the addresses the device uses are I/O virtual addresses that the IOMMU translates and checks, which confines a device to the buffers the kernel mapped for it.
-
-```mermaid
-sequenceDiagram
-    participant P as Process
-    participant OS as Kernel and driver
-    participant D as Controller (DMA)
-
-    P->>OS: read(fd, buf, 4096)
-    OS->>D: place command in submission queue, write doorbell register
-    Note over P,OS: process blocks, and the CPU runs other threads
-    D->>D: transfer block into the DMA buffer
-    D-->>OS: completion entry, then interrupt
-    OS-->>P: wake process, return data
-```
-
-Each method in the list leaves the CPU more time than the one before it, but only when the device is slow relative to an interrupt. An interrupt costs an entry into the handler, a wake-up of the sleeping thread and a context switch, several microseconds in total. When the device completes in a comparable time, polling has lower latency. [Yang, Minturn and Hady (2012)](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) measured a DRAM-based PCIe device completing a 4 KiB read in 4.4 µs with synchronous polling, compared with 7.6 µs through the interrupt-driven path. Linux supports polled completion for NVMe through `io_uring` with `IORING_SETUP_IOPOLL`, and user-space drivers such as SPDK poll exclusively.
-
-### Command queues
-
-A controller that accepts one command at a time leaves the device idle while the next command is prepared. Storage interfaces therefore accept many outstanding commands. AHCI, the SATA host interface, provides 32 command slots per port ([Intel, AHCI 1.3.1](https://www.intel.com/content/www/us/en/io/serial-ata/serial-ata-ahci-spec-rev1-3-1.html)), and SATA's native command queuing lets the drive execute them in an order the drive determines. NVMe supports "65,535 I/O queues each with 65,535 commands" ([NVM Express FAQ](https://archive.nvmexpress.org/?p=717)), so each CPU can own a submission and completion queue pair and submit without locking.
-
-Linux's multi-queue block layer, blk-mq, mirrors this structure with per-CPU software queues mapped onto the device's hardware queues ([Bjørling et al., 2013](https://pure.itu.dk/en/publications/linux-block-io-introducing-multi-queue-ssd-access-on-multi-core-s/)). For applications, `io_uring`, merged in Linux 5.1, shares a submission ring and a completion ring between the process and the kernel. A process can then submit and reap many I/Os per system call ([Axboe, 2019](https://archives.kernel-recipes.org/wp-content/uploads/2025/01/kernel-recipes-2019-axboe.pdf)).
-
-The number of commands outstanding at once is the **queue depth**. By [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]], a closed loop that keeps $Q$ requests outstanding, each taking mean time $W$ from submission to completion, completes $X = Q / W$ requests per second. Throughput rises with queue depth as long as the device serves the additional requests concurrently, so that $W$ grows more slowly than $Q$. Once the device's internal parallelism is exhausted, $W$ grows in proportion to $Q$ and each additional request only waits. The [[#Queue depth|measurements]] show both regimes.
-
-## Secondary storage
-
-**Secondary storage** comprises the devices outside main memory that retain data without power, such as hard disk drives (HDDs) and flash solid-state drives (SSDs). It is addressed in blocks, and the CPU cannot reach it with load and store instructions. The kernel issues commands to a controller, which moves whole blocks between the device and memory. Access latency is three to five orders of magnitude above DRAM's, and the cost per byte is far lower. Backblaze paid about 0.014 US dollars per gigabyte for 16 TB hard drives in November 2022 ([Klein, 2022](https://www.backblaze.com/blog/hard-drive-cost-per-gigabyte/)). In January 2026 a storage vendor put enterprise SSD capacity at 16 times the cost per terabyte of HDD capacity ([Blocks and Files](https://blocksandfiles.com/2026/01/20/vdura-sssds-now-16-times-more-expensive-than-disk-drives/)). Tertiary storage (tape libraries, optical media) costs less per byte still and is reached by mounting a medium, with latencies of seconds to minutes.
-
-### Latency at each level of the hierarchy
-
-Each row is the latency of one access on the 4-vCPU cloud VM used for the [[#Measurements on a virtual disk|disk measurements]], except the last, which is computed for a 7,200 RPM disk from its datasheet parameters. The cache and DRAM rows are dependent loads through a random cyclic permutation of 64-byte lines in a working set of the stated size, an access pattern the hardware prefetchers cannot predict. The other rows are fio measurements.
-
-| Level | Access | Latency |
+| | the CPU moves the bytes (programmed I/O) | the device moves them (**DMA**) |
 | --- | --- | --- |
-| L1 cache | load, 32 KiB working set | 1.8 ns |
-| L2 cache | load, 1 MiB working set | 5.7 ns |
-| L3 cache | load, 16 MiB working set | 35 ns |
-| DRAM | load, 1 GiB working set | 136 ns |
-| Kernel page cache | 4 KiB `pread` of a cached file | 0.90 µs |
-| Virtual disk, recently written blocks | 4 KiB `O_DIRECT` read, queue depth 1 | 34.7 µs |
-| Virtual disk, cache flush | `fdatasync` after an `O_DIRECT` write | 59 µs |
-| Virtual disk, boot-image blocks not yet read | 4 KiB `O_DIRECT` read | median 163 µs, 90th percentile 42 ms |
-| 7,200 RPM HDD (computed) | 4 KiB random read | 13.2 ms |
+| **the CPU keeps looking** (polling) | the whole wait and the whole copy are lost to other work | only the wait is lost |
+| **the device interrupts** | the CPU is free until the data is there, then copies it | the CPU is free but for the command and the interrupt |
 
-The [[systems/performance/microbenchmarks/bandwidth|memory bandwidth]] and [[systems/performance/microbenchmarks/tlb|TLB]] benchmarks measure the upper rows in more detail on a similar VM.
+The bytes are worth giving away on any disk. The old ATA interface let the CPU take [2 bytes every 120 ns](https://github.com/torvalds/linux/blob/v7.4/drivers/ata/libata-pata-timings.c) at best, so copying 4 KiB kept it busy for 246 µs, longer than a flash drive needs for the whole read. With DMA the driver writes down where the buffer is, and the device puts the bytes there itself.<Side>A device that writes to memory could write anywhere. An IOMMU translates and checks the addresses that it uses, so it reaches only the buffers the kernel has opened to it.</Side>
 
-### Logical block addressing
+So the corner at the bottom right is how disks normally work. Watching is the job that depends on the wait, and it comes back at 4 µs. A virtual machine adds a price for touching a register at all, which is why [virtual disks](/systems/operating-systems/virtualization/io) are built to be touched once.
 
-The OS exposes storage at increasing levels of abstraction. **Physical block access** names a block by its location on the medium. **Logical block access** names it by a number from $0$ to $n - 1$, and the controller maps numbers to locations. A **file system** names data by file and byte offset and maps those to logical blocks ([[systems/operating-systems/storage-and-file-systems/file-systems|file systems]]).
+## 13 milliseconds: put the waiting reads in order
 
-Early disk interfaces addressed sectors by cylinder, head and sector (CHS). Logical block addressing (LBA) replaced CHS because physical geometry stopped being uniform. Disks use **zoned recording**, which places more sectors on the longer outer tracks than on inner ones. They also skew sector positions between adjacent tracks, so that a sequential transfer continues across a track switch without a full rotation ([OSTEP ch. 37](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks)). The controller also remaps defective sectors to spares. On an SSD the mapping is entirely indirect, since the flash translation layer places each write of a logical block on a new physical page.
+A disk has to move its arm to the right track and then let the platter turn until the sector is under the head. [OSTEP's example drive](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks) needs 9 ms to move on average. It turns 7,200 times a minute, 8.3 ms a turn, so a random sector is on average half a turn away, 4.2 ms. Reading 4 KiB at 105 MB/s adds 0.04 ms.
 
-### Hard disk drives
+That makes 13.2 ms, or 76 reads a second and 0.3 MB/s. Reading in order, the same drive gives 105 MB/s.<Side>Spinning disks live on because of their price. Backblaze paid [$0.014 per gigabyte](https://www.backblaze.com/blog/hard-drive-cost-per-gigabyte/) in November 2022. Tape is cheaper still, and its wait starts with a robot fetching the cartridge.</Side> Nearly all the time goes into getting there, and with several reads waiting, the drive can save some by choosing which to do next.
 
-An HDD stores data on rotating platters, read and written by heads on an arm that moves radially. To serve a request, the arm **seeks** to the target track, the drive waits for the target sector to rotate under the head (**rotational latency**), and the data is **transferred**:
+Here is the platter unrolled. A dot is a sector that somebody wants, and it comes round once a turn. The curve is the earliest that the arm can be at each track, so whatever passes in the grey is missed. The simplest rule takes the nearest track. Drag the arm, and look for places where that's a mistake.
 
-$$
-T_{I/O} = T_{seek} + T_{rotation} + T_{transfer}.
-$$
+<Platter id="platter" />
 
-For a request at a random position, the expected rotational latency is half a revolution, and the expected seek is the drive's average seek time. OSTEP's example Seagate Barracuda turns at 7,200 RPM (8.33 ms per revolution), with a 9 ms average seek and a 105 MB/s maximum transfer rate. A random 4 KiB read therefore takes $9 + 4.17 + 0.04 \approx 13.2$ ms. That is about 76 reads per second, or 0.31 MB/s, while a 100 MB sequential read approaches the full 105 MB/s ([OSTEP ch. 37](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks)).
+Where the arm starts, it reaches the nearest track in 4.0 ms, 0.6 ms after the sector has gone by, and then waits most of a turn for it. A track further away is served in about half the time. <Try on="platter" do="t1.3">Free the arm 0.7 ms sooner</Try>, and the nearest is right again. With eight reads at random places, it is the wrong one 45% of the time.
 
-Positioning time accounts for the 340-fold difference between random and sequential throughput. A sequential stream seeks and waits for rotation once per track or less often, and a random stream does both on every request.
+<Try on="platter" do="n1">With one read waiting</Try> there is nothing to choose. <Try on="platter" do="n64">With 64</Try>, some sector is nearly always about to pass just beyond the curve. That is what a longer queue buys on a disk: shorter trips.
 
-Seek time is not linear in distance. The arm accelerates, coasts and settles. Short seeks take roughly a constant settle time plus a term proportional to the square root of the distance, and long seeks grow linearly with distance. [Ruemmler and Wilkes (1994)](https://pages.cs.wisc.edu/~dusseau/Classes/CS537-F05/Readings/ruemmler94introduction.pdf) fit an HP C2200A with $3.45 + 0.597\sqrt{d}$ ms below 616 cylinders and $10.8 + 0.012d$ ms above. They also found that a model must include the drive's read cache. With read-ahead into the drive's buffer, sequential reads "proceed at the full disk bandwidth," because the next sectors are already in the buffer when the host requests them.
+The kernel can't do this well itself. Blocks are numbered so that neighbours on the disk mostly have neighbouring numbers, which is enough to guess at tracks.<Side>Early disks were addressed by cylinder, head and sector. Outer tracks now hold more sectors than inner ones and bad sectors are moved elsewhere, so a drive takes a plain block number, from 0 to *n* − 1, and keeps the geometry to itself. That makes it a *block device*. A serial port is a *character device*: its bytes come in order and have no numbers.</Side> But only the drive knows how far the platter has turned. So the kernel hands over a batch, 32 commands at most on [SATA](https://github.com/torvalds/linux/blob/v7.4/include/linux/libata.h), and the drive picks.
 
-The figure simulates one such drive serving 4 KiB random reads, plotting the arm's track over time. Each slanted blue segment is a seek, each dashed orange segment is time spent waiting for the sector to rotate under the head, and each dot is a completed request. At queue depth 1 every policy behaves identically, because there is only one request to choose from. Rotational waiting accounts for 4.2 of the 13.2 ms.
+Here is what each rule makes of 64 waiting reads on the simulated drive:
 
-<DiskQueue policy="fcfs" qd={1} />
+| next read | also called | reads a second | slowest 1% take over |
+| --- | --- | --- | --- |
+| the oldest | FCFS | 76 | 0.9 s |
+| on the nearest track | SSTF | 154 | 1.2 s |
+| next in one direction, then jump back | C-LOOK | 155 | 0.9 s |
+| first to come round | SPTF | 216 | 1.4 s |
 
-Defragmentation reduces positioning time by placing a file's blocks contiguously, so that reading the file requires fewer seeks. It does not reduce read latency on an SSD, whose reads cost the same at any physical address.
+The fastest rule is also the least fair. A read in an awkward place is passed over for as long as easier ones keep coming.<Side>It isn't the best possible order either, because it looks one read ahead. For seven waiting reads, averaged over 300 draws: order of arrival 91 ms, nearest 72, first to come round 67, the best of all 5,040 orders 63.</Side> A sweep gets to every track each time across, so no read waits for more than two. (SCAN, the elevator, also serves reads on the way back.) Linux's `mq-deadline` goes by block number too, but takes a read out of turn once it has waited [half a second](https://github.com/torvalds/linux/blob/v7.4/block/mq-deadline.c).
 
-### Disk scheduling
+## 35 microseconds: ask for more at once
 
-When several requests are queued, the order in which the scheduler serves them determines the positioning time between them.
+Flash has no arm and nothing turns. A chip reads a page in [25 to 75 µs](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf), wherever the page is, so there is little to gain from order. But a drive holds many chips, and one read keeps one of them busy.
 
-- **FCFS** serves requests in arrival order. Positioning time per request stays at its single-request value at any queue depth.
-- **SSTF** (shortest seek time first) serves the request on the nearest track. It shortens seeks, and a request far from the arm can wait indefinitely while nearer requests keep arriving.
-- **SCAN** and **C-LOOK** sweep the arm across the disk and serve requests in track order along the sweep. C-LOOK sweeps in one direction only and then returns to the lowest pending track, which bounds the wait of any request to about two sweeps.
-- **SPTF** (shortest positioning time first) serves the request with the smallest seek plus rotational delay, computed from the arm's position and the platter's current angle. Only the drive has its exact geometry and angular position, so SPTF runs in the drive's firmware ([OSTEP ch. 37](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks)).
+Take the disk above, and a cloud VM's virtual disk that answers in 35 µs. Go from one read at a time to 64 always waiting. Which gains more?
 
-[Worthington, Ganger and Patt (1994)](https://users.ece.cmu.edu/~ganger/papers/sigmetrics94_abs.html) found that algorithms reducing total positioning delay "produce the highest performance provided that they recognize and exploit a prefetching cache," and that among seek-reducing algorithms C-LOOK performs best on workloads with sequential reads. The second copy of the figure opens on SPTF at queue depth 16. In the simulation, raising the depth from 1 to 64 raises throughput from 76 to 153 requests per second under SSTF or C-LOOK, and to 214 under SPTF, because a deeper queue offers the scheduler closer requests. SSTF and C-LOOK shorten only the seek, from 9.0 ms to 2.3 ms at depth 64, and leave the rotational wait at 4.2 ms. SPTF also shortens the rotational wait, to 1.2 ms.
+<QueueGain id="gain" />
 
-The 99th-percentile response time at depth 64 is 866 ms under C-LOOK, compared with 1,211 ms under SSTF and 1,491 ms under SPTF. The two greedy policies can pass over a distant request for many rounds.
+The virtual disk does 7.2 times as many reads, and each takes 9 times as long. The spinning disk manages 2.9 times as many, and each takes 22 times as long. Multiply the two and you get 64 both times. That is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis#little-s-law): what is waiting equals the rate times the time each one spends, so a longer queue is always paid for with one or the other.
 
-<DiskQueue policy="sptf" qd={16} />
+On the plot, up is more work done and right is more waiting. A disk that serves in order of arrival goes only right. The virtual disk goes up at first: <Try on="gain" do="4">four at a time</Try> give nearly three times the reads, for 13 µs more on each. By <Try on="gain" do="256">256</Try>, whatever is behind it is busy, and it too goes mostly right. If somebody is waiting for the answer, stop where the line bends. If only the total matters, go on.
 
-The OS cannot compute rotational positions, so it issues a batch of requests (OSTEP gives 16 as an example) and lets the drive reorder them through command queuing. Linux's block layer offers the `mq-deadline`, `bfq` and `kyber` schedulers, which merge adjacent requests and bound waiting time, and `none`, which passes requests to the device unchanged. The virtual disk measured below uses `none`.
+The queues have to be long and cheap to fill for this. Linux gives an NVMe drive [a queue for each CPU](https://github.com/torvalds/linux/blob/v7.4/drivers/nvme/host/pci.c), if the drive has that many, with room for 1,024 commands, so that CPUs needn't take turns. A program can fill them through `io_uring`, which takes a batch of requests in one system call. [Memory](/systems/performance/microbenchmarks/mlp) works the same way: a core can have a fixed number of misses under way at once, and it pays to use them.
 
-### Solid-state drives
+Order isn't quite irrelevant. Blocks of a file written one after another land on different chips, and can be read together. When other writes come in between, neighbours may share a chip and have to queue for it. That is the main reason why a fragmented file reads more slowly on flash too: [40% more slowly](https://www.usenix.org/system/files/fast24-jun.pdf), for an SQLite database in 10,011 pieces.<Side>Writing makes its own waits. A page can't be written again until its whole block, 128 or 256 KiB, has been erased, which takes 1.5 ms or more. So the controller writes to a fresh page and notes the new place, and later copies what is still valid out of old blocks to erase them. A read that finds its chip busy with that has to wait.</Side>
 
-A flash SSD stores data in NAND flash chips. Flash is read and programmed in pages of a few kilobytes (4 KiB, for example) but erased only in blocks, typically of 128 or 256 KiB. A page cannot be programmed again until its block has been erased. Single-level-cell flash reads a page in about 25 µs, programs one in 200 to 300 µs and erases a block in 1.5 to 2 ms, and cells storing more bits per cell are slower ([OSTEP ch. 44](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf)).
+## 4 microseconds: stay and watch
 
-The **flash translation layer** (FTL) in the controller writes each logical block to the next free page of a block being filled and records the new location in a mapping table. It later reclaims blocks that hold mostly stale pages by copying their live pages elsewhere and erasing them (garbage collection). The copying makes the device write more bytes to flash than the host sent, a ratio called write amplification. The FTL also spreads erasures across blocks (wear leveling), because each block endures a limited number of program-erase cycles.
+At 4 µs, a wait is worth less than the trip to sleep and back. On real hardware, [Yang, Minturn and Hady](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) took a drive made of DRAM and read 4 KiB from it both ways. Watching, the answer came after 4.4 µs. Sleeping, after 7.6 µs, and of that time another program got 2.7. The kernel's work for falling asleep and waking up came to 6.3 µs of CPU, more than watching the whole read.
 
-An SSD contains many flash chips that operate in parallel, and OSTEP notes that "all modern SSDs use multiple chips internally to obtain higher performance." A single small read occupies one chip. The drive reaches its rated random-read throughput only when the host keeps enough requests outstanding to occupy many chips at once. Additional queued requests shorten positioning time on a disk, while on an SSD they occupy idle chips.
+Linux can watch for you: with `IORING_SETUP_IOPOLL`, the thread that wants the answer reads the drive's completion queue until it is there, on queues that never interrupt. (The NVMe driver has none of those until you ask for them, with `poll_queues`.) In between lies `IORING_SETUP_HYBRID_IOPOLL`. It [sleeps for half](https://github.com/torvalds/linux/blob/v7.4/io_uring/rw.c) the shortest time a read has taken so far, and watches for the rest.
 
-A six-year study of Google's fleet found that flash drives have "a significantly lower replacement rate in the field" than hard disks and "a higher rate of uncorrectable errors" ([Schroeder, Lagisetty and Merchant, 2016](https://lafibre.info/images/doc/201602_google_etude_fiabilite_ssd.pdf)).
+Which one is right also depends on who else wants the CPU. If nobody does, watching costs little but power, even for 35 µs. If every CPU is busy, each watched microsecond is taken from someone. And with many reads in flight, one interrupt can report a lot of them, so its cost [shrinks as the queue grows](/systems/operating-systems/virtualization/io).
 
-### Durability and the write cache
+## A write that answers early
 
-Disks and SSDs with a volatile write cache acknowledge a write when the data reaches the cache, before it is on the medium. Data survives a power failure only after the host issues a **cache flush**, or writes with forced unit access (FUA), which bypasses the cache for one command. The `fsync` system call writes a file's modified pages and metadata to the device, and the man page says this "includes writing through or flushing a disk cache if present". `fdatasync` omits metadata not needed to read the data back, such as the modification time, but must still write a changed file size ([fsync(2)](https://www.man7.org/linux/man-pages/man2/fsync.2.html)). On a journaling file system such as ext4, a write that extends a file changes the inode's size, so either call commits a journal transaction in addition to writing the data and flushing.
+A write can skip the wait altogether. Most drives take the block into memory of their own, say it is done, and store it when it suits them. Lose the power before that and the block is gone. So `fsync` ends with a flush: a command that [returns when everything accepted so far is permanent](https://github.com/torvalds/linux/blob/v7.4/Documentation/block/writeback_cache_control.rst).
 
-Databases and consensus protocols wait for these steps on every commit, and the [[#Durability|measurements]] separate their costs. In [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]], forced log writes account for most of the protocol's latency.
+A database waits for one on [every commit](/systems/databases/write-ahead-logging-and-recovery), so a fast `fsync` looks like a good disk. It can also be one that never got to the disk. The kernel counts the flushes it sends to each device, so ask for a thousand and compare:
 
-## Measurements on a virtual disk
+<Listing file="io-experiments/flushes.py" />
 
-The measured disk is the root disk of a 4-vCPU cloud VM, a virtio block device (`/dev/vda`, 256 GB, ext4) with one request queue, the `none` I/O scheduler, a reported write-back cache and no FUA support. The guest cannot observe what serves its requests. The hypervisor may back the disk with a local file on NVMe, a network volume or a copy-on-write layer over a base image, with caching at each layer. The kernel's `rotational` flag reads 1, but that value is the virtio driver's default and says nothing about the medium. The latencies below are incompatible with a spinning disk.
+On the machine used here it prints `0.00 flushes a call, 2 us`. Its file system is mounted with [`nobarrier`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), so `fdatasync` returns without asking the disk for anything. An ext4 with default options, in a file on the same disk, gives `1.00 flushes a call, 27 us`.
 
-A probe made 2,000 random 4 KiB `O_DIRECT` reads of files in `/usr` and `/opt` that had not been read since boot. The median latency was 163 µs, the 90th percentile 41.8 ms and the 99th percentile 62.0 ms. Of the reads, 26.6% took longer than 1 ms, and the slowest took 1.21 s. Reading the same blocks a second time gave a median of 33.6 µs and a 99th percentile of 84 µs.
+Would you trust the second one? Go by the length of the wait again. A spinning disk needs milliseconds to store a block, and the quickest flash chip in [OSTEP's table](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf) 200 µs. Whoever answered in 27 µs had the block in memory.
 
-The base image is evidently fetched from slower storage on first access and served from a faster tier afterwards. All other measurements use an 8 GiB file written in full just before the runs, so they describe the faster tier only.
+This one can be followed down. The flush went to the file that holds the second ext4. That file lies on the first ext4, which drops flushes, and the disk below counted none. A virtual machine's disk is somebody else's file or volume in the same way, except that you can't look underneath.
 
-### Sequential and random reads
+An early answer can be honest. Some drives and disk controllers have a battery or capacitors that keep the memory alive long enough to store it. Only whoever runs the layer below can say which it is. How to save a file so that a power cut can't ruin it, given a flush that is real, is [a subject of its own](/systems/operating-systems/storage-and-file-systems/file-systems).
 
-On this device throughput depends on the request size rather than the access order. At queue depth 1, 4 KiB reads ran at 28,585 IOPS sequentially and 27,608 IOPS at random offsets (medians of three 10 s runs, with ranges of 28,078 to 30,533 and 26,704 to 30,396). The two access patterns are indistinguishable at 4 KiB and 16 KiB, and random reads were faster at 64 KiB and 256 KiB.
+## Reading a disk you can't see
 
-| Block size | Sequential, MiB/s | Random, MiB/s | Mean latency, sequential | Mean latency, random |
+What is behind a virtual disk? Asking the kernel doesn't help. `/sys/block/vda/queue/rotational` says 1 on this machine, a spinning disk, but that is only the [driver's default](https://github.com/torvalds/linux/blob/v7.4/drivers/block/virtio_blk.c). A stopwatch tells you more. An answer in 35 µs can't have waited for an arm.
+
+It can also have several disks behind it. A program read 2,000 random blocks of the system image that nothing had touched since the machine started. Half came within 163 µs. One in four took more than 1 ms, and one in ten more than 42 ms, longer than from a spinning disk. The same blocks a second time: half within 34 µs, and none over 1 ms. So the image sits somewhere slower, and is brought closer when somebody first wants it. On a fresh machine, read everything once before you benchmark, or you measure that other place.
+
+The last thing to measure is size. Reads from 4 KiB to 1 MiB, in order or not, fit one line: 29 µs for asking, plus the bytes at 2 GB/s. Below 60 KB, most of the time goes into asking, and a stream of 4 KiB reads gets 6% of what this disk can deliver. Reading 8 KiB instead costs 2 µs more. Whether the reads came in order made no difference that these runs could show.
+
+<details>
+<summary>How this was measured</summary>
+
+**The disk.** The root disk of a cloud VM with 4 CPUs at 2.1 GHz and Linux 6.18: virtio, one queue, ext4. fio 3.36 read an 8 GiB file that had been written in full, with `io_uring` and `O_DIRECT`, 10 s a run on 18 November 2026. The numbers are medians of three runs: [`run.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/run.sh), [`summary.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/summary.json).
+
+| Block size | In order, MiB/s | Random, MiB/s | Mean time, in order | Mean time, random |
 | --- | --- | --- | --- | --- |
 | 4 KiB | 112 | 108 | 34.6 µs | 35.8 µs |
 | 16 KiB | 394 | 383 | 39.3 µs | 40.4 µs |
@@ -215,75 +150,12 @@ On this device throughput depends on the request size rather than the access ord
 | 256 KiB | 1,578 | 1,770 | 158.0 µs | 140.7 µs |
 | 1 MiB | 1,898 | 1,784 | 525.4 µs | 558.8 µs |
 
-A least-squares fit of mean latency against request size over all ten points gives a fixed cost of 29.1 µs per request plus a transfer rate of 2.05 GB/s. The fixed cost includes the guest's system call and block layer, the virtqueue notification to the hypervisor, the hypervisor's own I/O and the completion interrupt. It dominates below about 64 KiB, so 4 KiB requests reach only 6% of the 1 MiB bandwidth.
+The untouched blocks came from files of at least 1 MiB under `/usr` and `/opt`, in one run, because a second would no longer find them untouched: [`coldread.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread.py).
 
-On the Barracuda modeled above, random 4 KiB reads would run at 0.31 MB/s, compared with the 113 MB/s (108 MiB/s) measured on the virtual disk, a factor of about 360.
+**The waits.** [`wait.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.c) ran five times on 29 December 2026, on a similar VM. The reader and a program of the lowest priority share one CPU. The reader sleeps in `clock_nanosleep`, or in the read. The other program counts its steps, and its time is that count divided by its speed when alone. Below 4 µs it got nothing but an occasional turn of 4 ms from the scheduler, so the plot starts there. The green point is 8,000 random `O_DIRECT` reads. A reader that watched the clock had its answer within 0.1 µs, and the other program got nothing. All medians are in [`wait.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.json).
 
-### Queue depth
+**The flushes.** [`flushes.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.sh) ran the listing three times on each file system, on 29 December 2026: [`flushes.txt`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.txt). The second ext4 was on a loop device.
 
-Raising the queue depth of 4 KiB random reads with `io_uring` raised throughput ninefold before it leveled off.
+**The simulated disk.** [`disk_orders.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/disk_orders.py) has OSTEP's drive: 7,200 RPM, 105 MB/s, and an arm that needs 1 + 15√*d* ms for a fraction *d* of the way across, 9 ms on average. Each finished read is replaced by one at a random place. The drive has no zones, read-ahead or command overhead. The reads in the figure are made up, and the transfer isn't drawn.
 
-| Queue depth | Read IOPS | Read mean latency | Read p99 completion latency | Write IOPS | Write mean latency |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 28,465 | 34.7 µs | 50 µs | 23,861 | 41.4 µs |
-| 4 | 83,162 | 47.7 µs | 92 µs | 62,638 | 63.5 µs |
-| 16 | 141,935 | 112.4 µs | 293 µs | 110,335 | 144.7 µs |
-| 64 | 205,566 | 311.0 µs | 1,073 µs | 123,924 | 516.0 µs |
-| 256 | 258,539 | 989.8 µs | 3,097 µs | 147,056 | 1,793 µs |
-
-At every depth, $Q$ divided by the mean latency reproduces the measured IOPS within 1.5% for reads and within 3% for writes, as Little's law requires. From depth 1 to 4 the mean latency rises by 37% while throughput nearly triples, so the device serves the additional requests in parallel. From 64 to 256 latency rises 3.2-fold for a 26% gain in throughput, and the additional requests mostly wait. Writes level off near 124,000 IOPS from depth 32 to 64 and reach 147,000 at 256, a little over half the read rate.
-
-At depth 256 the fio process used 85% of one vCPU. Four processes at depth 64 each, 256 requests in total, reached 271,485 IOPS, 5% above one process at depth 256, so a single submitting thread does not set the limit. The ceiling of roughly 260,000 to 270,000 IOPS, about 1.1 GB/s at 4 KiB, lies in the device path, in the single virtqueue, the hypervisor's I/O threads or the backing store.
-
-A 60 s run at depth 64, logged once per second, showed no burst followed by throttling. Reads ranged from 167,000 to 253,000 IOPS per second with no downward trend, and writes from 94,000 in the first second to 142,000.
-
-### Durability
-
-Each configuration wrote 4 KiB blocks one at a time for 10 s, three times. "Overwrite" rewrites a 1 GiB region of the already-written file, and "append" extends a new file.
-
-| Configuration | Writes per second | Mean sync call | 99th percentile sync call |
-| --- | --- | --- | --- |
-| buffered write, no sync | 252,118 | | |
-| `O_DIRECT` write, no sync | 28,166 | | |
-| `O_DIRECT` write + `fdatasync`, overwrite | 10,446 | 59.4 µs | 132 µs |
-| buffered write + `fdatasync`, overwrite | 9,865 | 98.0 µs | 212 µs |
-| buffered write + `fsync`, overwrite | 9,893 | 97.7 µs | 206 µs |
-| buffered write + `fsync`, append | 5,852 | 166.9 µs | 367 µs |
-| buffered write + `fdatasync`, append | 4,854 | 202.3 µs | 395 µs |
-
-A buffered write without a sync is a 1.8 µs copy into the page cache, so its rate reflects memory copying alone. With `O_DIRECT` the data is already on the device when `fdatasync` runs. An overwrite changes no metadata that `fdatasync` must write, so the 59.4 µs is one cache flush plus the system call. A buffered overwrite adds the 4 KiB write to the flush, for 98 µs.
-
-`fsync` costs the same as `fdatasync` on an overwrite. The only additional metadata is the modification time, which changes at most once per second at ext4's timestamp granularity here. An append changes the file size, so both calls commit a journal transaction, and each costs 167 to 202 µs. The ranges of the two over three runs overlap (156 to 200 µs for `fsync`, 192 to 219 µs for `fdatasync`), so the difference between them is not established.
-
-The guest cannot determine whether the hypervisor makes data durable before it acknowledges a flush. A 59 µs flush could come from a backing store whose cache is protected against power loss, or equally from a host that acknowledges the flush once the data reaches its own page cache. Measurements of `fsync` inside a VM bound the cost of the guest's part of the durability path and do not show what guarantee the host provides.
-
-> [!note]- How this was measured
-> **Machine.** A cloud VM with 4 vCPUs reported as "Intel(R) Xeon(R) Processor @ 2.10GHz", 15 GiB of RAM and Linux 6.18.44, measured on 2026-11-18. The disk is `/dev/vda`, a virtio block device (virtio device ID 2, PCI vendor 0x1af4), 256 GB, ext4 mounted with `discard`. Its negotiated features, read from `/sys/block/vda/device/features` and decoded with the kernel's `virtio_blk.h` and `virtio_ring.h`, are `SEG_MAX`, `BLK_SIZE`, `FLUSH`, `TOPOLOGY`, `DISCARD`, `RING_EVENT_IDX` and `VERSION_1`; `MQ` is absent, so the device has one queue. `/sys/block/vda/queue` reports `write_cache` = write back, `fua` = 0, scheduler `none` and `nr_requests` = 256.
->
-> **Tools and method.** fio 3.36 (Ubuntu package). The device measurements used `--direct=1` on an 8 GiB file that fio wrote in full before the runs (`filefrag` showed no unwritten extents), `--ioengine=io_uring`, `--time_based --runtime=10 --ramp_time=1`, and three repetitions with seeds 1 to 3, each repetition sweeping every configuration before the next began. Tables report the median of the three runs. Mean latencies are fio's `lat` (submission to completion) and percentiles are its `clat` (completion latency). The durability runs used `--ioengine=psync --iodepth=1` with `--fsync=1` or `--fdatasync=1`; appends used `--fallocate=none` on a new file. The parallel-submitter runs used `--numjobs=1,2,4 --iodepth=64 --group_reporting`. The page-cache row used buffered `psync` 4 KiB random reads of a 1 GiB region read once beforehand.
->
-> **Cold reads.** `coldread.py` chose 2,000 random 4 KiB-aligned offsets in the 384 files of at least 1 MiB under `/usr` and `/opt` on the root file system and read each with `O_DIRECT`, twice. This was a single run, since a repeat would no longer find the blocks unread.
->
-> **Memory latency.** `chase.c`, compiled with `cc -O2`, follows a random cyclic permutation of 64-byte lines in a buffer advised for transparent huge pages, for working sets from 16 KiB to 1 GiB, and reports the median of five passes of 20 million loads. The table uses the 32 KiB, 1 MiB, 16 MiB and 1 GiB results. Latency rose from 35 ns at 16 MiB to 118 ns at 32 MiB, well below the 260 MiB L3 the guest reports; the cause was not investigated.
->
-> **Files.** The harness and results are in the `io-experiments` directory: [`run.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/run.sh) and [`run2.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/run2.sh) (the fio sweeps), [`coldread.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread.py), [`chase.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/chase.c) with its output [`chase-results.txt`](/systems/operating-systems/storage-and-file-systems/io-experiments/chase-results.txt), and [`analyze.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/analyze.py), which reduces fio's JSON output to [`summary.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/summary.json). The cold-read percentiles are in [`coldread-summary.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread-summary.json). To repeat the runs, with `DIR` a directory on the disk under test and the scripts copied into `DIR/h`:
->
-> ```sh
-> fio --name=layout --filename=$DIR/test.dat --size=8G --rw=write --bs=1m --direct=1
-> cc -O2 -o $DIR/h/chase $DIR/h/chase.c
-> $DIR/h/run.sh $DIR $DIR/res && $DIR/h/run2.sh $DIR $DIR/res2
-> (cd $DIR && python3 h/analyze.py .)
-> ```
->
-> **The simulated disk.** The figure's drive uses OSTEP's Barracuda parameters (7,200 RPM, 9 ms average seek, 105 MB/s) and a seek curve of $1 + 15\sqrt{d}$ ms for a fraction $d$ of the full stroke, whose mean over uniformly random pairs of tracks is $1 + 15 \cdot 8/15 = 9$ ms. It models no zones, track skew, read-ahead cache or command overhead. Its throughput agrees within 3% with a separate Python implementation, [`disk_sched_ref.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/disk_sched_ref.py), and its single-request service time matches the 13.2 ms closed form.
-
-> [!note]- Potentially interesting ideas
-> - The cold-read probe indicates that the VM's base image is fetched lazily from slower storage, with a 90th percentile above 40 ms. Repeating it with sequential offsets would show whether the lower tier fetches in large chunks, which would make sequential first-touch reads much cheaper than random ones even though the upper tier shows no such difference.
-> - The simulated drive has no read-ahead cache, which Ruemmler and Wilkes found necessary to model sequential access. Adding a segment cache would let the figure show sequential reads at full bandwidth and test Worthington et al.'s finding that C-LOOK outperforms other seek-reducing policies when a prefetching cache is present.
-
-## Related notes
-
-- [[systems/operating-systems/storage-and-file-systems/file-systems|File systems]], the layer that maps files onto logical blocks.
-- [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law and bottleneck analysis]], the relation between queue depth, latency and throughput used above.
-- [[systems/performance/microbenchmarks/mlp|Memory-level parallelism]], the same relation for outstanding cache misses.
-- [[systems/operating-systems/memory/page-faults|Page faults]], where a major fault waits on this I/O path.
+</details>

@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Notes on Denning's 2005 retrospective on thrashing and the working set model, and on how locality of reference became a general design principle for memory systems."
+description: "Denning's working set, tried out on a simulated machine that thrashes. Why neither a better eviction rule nor a faster disk cures it, and why twelve programs finish sooner when most of them have to wait."
 sources:
   - title: The Locality Principle, Peter J. Denning, Communications of the ACM 48(7), 2005
     url: https://dl.acm.org/doi/10.1145/1070838.1070856
@@ -23,72 +23,126 @@ sources:
   - title: Author's PDF
     url: https://denninginstitute.com/pjd/PUBS/CACMcols/cacmJul05.pdf
     type: paper
+  - title: Linux 7.4 source, mm/workingset.c
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/workingset.c
+    type: code
+  - title: Simulated machine running recorded page references of sort, gzip and bzip2
+    type: experiment
 ---
 
-Early virtual memory systems could collapse under load. Peter J. Denning defines this thrashing as "the collapse of system throughput triggered by making the multiprogramming level too high." Once memory is full of active working sets, each added program takes frames from the others. Every program faults more often, and the processor idles while requests queue at the paging device.
+Nine programs are running, three more are waiting to start, and the processor is idle four fifths of the time. Would you buy a faster disk, look for a better way to choose which page to evict, or stop some of the programs?
 
-Denning recounts in [The Locality Principle](https://dl.acm.org/doi/10.1145/1070838.1070856) (CACM, July 2005) how a regularity found while explaining thrashing became a principle. Programs tend to cluster their references in small subsets of their pages for extended intervals, moving between subsets from time to time. The working set model turned this tendency, locality of reference, into a memory management policy, and it later became a design principle for caches and storage hierarchies.
+You can try all three. The chart shows how the machine got here, by letting in one program after another.
 
-## Thrashing as a load problem
+<LocalityMachine id="machine" />
 
-Denning notes that thrashing "seemed to have nothing to do with the choice of replacement policy." Suppose memory holds 100 frames and each program's working set is 30 pages. Three programs need 90 frames and run with few faults. A fourth raises demand to 120 frames, which no replacement policy fits in 100 frames, and each program then faults on pages another has just evicted.
+The programs are recordings of a real `sort`, `gzip` and `bzip2`, and the machine around them is a simulation. Each program computes for a while, waits for input, and computes again. When one ends, another run of it takes its place. They share one processor, 256 pages of memory, and one disk that brings back missing pages one at a time. When memory is full, the machine starts out evicting the page that was least recently used, the LRU rule.
 
-## Phases and transitions
+## Idle for two reasons
 
-Denning treats a program's memory demand as a measurable property of its own reference behavior, independent of the memory it is given. Spirn and Denning's 1970s measurements found that behavior best described as phases and transitions. In a long phase, references fall within a small locality set. A short transition then moves them to a new set. In Denning's account, loops and modules with private data cluster references in time, and arrays and other data structures cluster them in space.
+A single program keeps this processor busy 29% of the time. It spends most of the rest waiting for its input. More programs fill those gaps, and with four or five the processor works three quarters of the time.
 
-A program therefore spends long stretches touching only a few of its pages, and keeping just those pages resident costs little. Because the set in use changes slowly, the recent past predicts the near future, and every cache relies on that prediction.
+From the sixth on it is idle again, but now the programs are waiting for pages. The disk is busy all the time, and each program that comes in makes its queue longer. From the processor's side the two kinds of idleness look the same. An operating system that takes idleness as a sign of room will <Try on="machine" do="12">let in the other three</Try>, and get less done.
 
-## The working set
+Peter Denning explained this in 1968 and looked back on it in [a paper of 2005](https://denninginstitute.com/pjd/PUBS/CACMcols/cacmJul05.pdf).<Side>It is a retrospective. The evidence is in the earlier studies it cites, and there are no new measurements.</Side> He defines thrashing as "the collapse of system throughput triggered by making the multiprogramming level too high", that is, by running too many programs at once.
 
-The working set $W(t, T)$ is the set of pages a process referenced in the interval of length $T$ preceding time $t$. It measures which pages the current locality holds. Time is the process's virtual time, counted in its own memory references, so time spent descheduled does not shrink the window. Implementations approximate $W$ by periodically reading and resetting page table use bits.
+The definition doesn't mention page faults, and counting them wouldn't tell you. A program that reads a large file once can fault on every page of it without thrashing. In the machine above, nine programs take equally many faults in the same time under every eviction rule, because the disk can serve no more. What collapses is the work done between two faults.
 
-We can follow a phase change through a reference string with $T = 4$:
+## What each remedy buys
 
-```text
-t     1  2  3  4  5  6  7  8  9  10
-page  a  b  a  c  b  a  d  e  d  e
-```
+These are longer runs of the same nine programs, one change at a time:
 
-At $t = 6$ the window holds references 3 to 6, so $W = \{a, b, c\}$. At $t = 8$, $W = \{a, b, d, e\}$, and at $t = 10$, $W = \{d, e\}$. The size grows briefly during the transition. Pages of the old locality stay in the window until $T$ references pass without them.
+| Change | Processor works |
+| --- | ---: |
+| none | 24% |
+| evict the page loaded first (FIFO) | 5% |
+| evict the page needed last | 12% |
+| a disk twice as fast | 43% |
+| a disk ten times as fast | 86% |
+| take four programs out | 80% |
 
-The working set policy keeps each active working set resident and releases a page once it has gone $T$ references without use. Like LRU, it ranks pages by recency. LRU gives a process a fixed number of frames, while the working set policy gives it a number that varies with its recent behavior.
+Taking out four programs does nearly as much as a disk ten times as fast, and costs nothing. A faster disk also only moves the trouble. At twice the speed the machine reaches 91% with five programs, and is down to 32% with twelve.
 
-The figure puts that reference string on a grid of pages against virtual time, followed by a second phase. Painting a cell changes which page that column references, and the bracket on the grid is the window of $W(t, T)$. The table gives faults and space-time for the working set policy, for LRU with a fixed number of frames and for VMIN, described under [[#Assumptions and limits]].
+The third row is odd. That rule <Try on="machine" do="oracle">sees the future</Try>, and for a single program it is [the best there is](/systems/operating-systems/memory/page-faults). Here it does half as well as LRU.
 
-<WorkingSetGrid />
+LRU does better because it is unfair. A program stuck at the disk isn't using its pages, so they become the oldest in memory and are evicted, and it falls further behind. The three `sort`s, which need the fewest pages, get 79% of all the work done, and the three `gzip`s 6%. Without meaning to, LRU has stopped some of the programs.
 
-The scheduler prevents thrashing with feedback on the multiprogramming level. It activates a program only if its working set fits in free memory and deactivates one when the active working sets exceed memory. In Denning's words, "Thrashing would be impossible with a working set policy." The same policy appears as an operating system mechanism in [[systems/operating-systems/memory/paging#working-set-model|virtual memory and paging]].
+The rule that sees the future keeps some pages for everybody, and nobody has enough.<Side>It evicts the page that its own program will need last, counted in that program's references. For several programs sharing a disk, that needn't be the best choice.</Side>
 
-By 1980 the definition had been generalized. Object $x$ is in the locality set at time $t$ if its distance $D(x, t) \le T$. Time since the last reference gives the working set. Spatial distances such as network hops extend the rule to web caches and edge servers.
+Belady had compared the rules in 1966, and LRU was, as Denning sums it up, "consistently the best performer among those tested". But thrashing "seemed to have nothing to do with the choice of replacement policy". In this machine the policy decides how early the collapse comes and how deep it goes. With four programs, FIFO gets 63% out of the processor, LRU 76% and foresight 83%. With nine, none of them gets a quarter.
 
-## Evidence
+## What a program needs
 
-The paper is a retrospective and cites earlier work rather than presenting new measurements. Belady's 1966 study found LRU "consistently the best performer among those tested." Experiments through the 1970s led Denning to conclude that working set management "with a single system-wide window size is as close to optimal as can practically be realized." That result is tied to the workloads measured then.
+Take a memory of 100 pages and programs that each go round the same 30. Three of them fit. A fourth brings the total to 120, and from then on every page you could evict is one that somebody is about to use.
 
-On a modern trace, the fault curve in [[systems/operating-systems/memory/page-faults|How the Operating System Handles Page Faults]] has the predicted shape, with faults dropping steeply once the frames cover the working set.
+The 30 is a fact about the program. You could find it by running the program alone, with all the memory it wants, and noting which pages it touches. No eviction rule changes that number, so none can make four of them fit.
 
-## Assumptions and limits
+Denning called it the program's "intrinsic memory demand" and gave it a definition you can measure. The **working set** $W(t, T)$ is the set of pages the program used in its last $T$ references up to time $t$. Time is the program's own, counted in references, so a program that is made to wait doesn't seem to need less.
 
-The model assumes that pages are reused. A sequential scan of a large file references each page once, so caching it only displaces pages that will be reused. Denning notes that IBM disk controllers use LRU but do not cache records from sequential file accesses.
+Here are ten references and the window $T = 4$ at three times:
 
-The working set overstates demand during transitions, as in the example. Prieve and Fabry's VMIN looks ahead at future references. It has the same fault sequence but a lower space-time cost at transitions.
+<ReferenceWindow />
 
-Use-bit sampling also measures the working set only to the resolution of the sampling interval.
+The program uses three pages, then two others. At $t = 8$ the window covers some of both, and holds four. Denning calls this a transition between two phases. Between transitions, he found, loops, modules and arrays keep a program among the same few pages for a long time. That habit is **locality**. Because of it the recent past is a good forecast, and a working set is much smaller than the whole program.
 
-## Open questions
+The lower bar in the machine is this count, with a window of 50,000 references. On average `sort` uses 25 pages in that time, `gzip` 54 and `bzip2` 58. The first five programs need 216 pages between them, and the sixth makes it 274. Memory has 256, and five is where the chart turns. With foresight it turns there too.
+
+How long the window should be is a choice. Here is how much memory, in MiB, two programs touched on Linux, read from the accessed bits in their [page tables](/systems/operating-systems/memory/paging#protection-bits):
+
+| Program | in 10 ms | in 100 ms | in 1 s | in memory at most |
+| --- | ---: | ---: | ---: | ---: |
+| `cc1 -O2` (GCC) | 14 | 30 | 74 | 180 |
+| `xz -6` | 36 | 65 | 78 | 93 |
+
+A window that is too short forgets pages the program will be back for. One that is too long still counts pages from the phase before.
+
+## Stop letting them in
+
+Now give the machine a fixed amount of work: twelve programs, all there from the start, two million references each. How many should run at a time for the last one to finish soonest?
+
+<ProgramQueue id="queue" />
+
+<Try on="queue" do="4">Four at a time</Try> are done after 35 million references, and all twelve together after 143. Even running them <Try on="queue" do="1">one after another</Try> takes only 81.
+
+But four is the answer for this queue only, and tomorrow's will be different. Denning's rule counts pages, not programs:
+
+- Let the next program in only if its working set fits beside the others.
+- Evict only pages that have fallen out of their own program's window.
+- If there are none, take a whole program out and give its memory to the rest.
+
+"Thrashing would be impossible with a working set policy", he writes, because no program can take a page that another is using.
+
+<Try on="queue" do="fit">Under that rule</Try> the twelve are done at 42 million, without anyone having to know the number four. It looks unfair to those that wait, yet every one of the twelve finishes sooner than it does in the crowd, the last in line included. By the time the crowd finishes its first program, the rule is finishing its last.
+
+The rule still needs a window, but any reasonable one will do. From 20,000 references to a million, this queue finishes between 39 and 49 million. At 1,000 the rule sees so little of each program that it lets in far too many, and takes 494. In 1980 Denning gathered the results of over 200 researchers and concluded that working set management "with a single system-wide window size is as close to optimal as can practically be realized".
+
+## Where the past misleads
+
+**A scan.** Reading a file from end to end touches each page once. The window fills with pages that nobody will use again. Denning mentions that IBM's disk controllers use LRU but leave out records from files being read in sequence.
+
+**A transition.** At $t = 8$ above, the window still held two pages of the finished phase. Prieve and Fabry's VMIN drops a page at once if its next use is more than $T$ away. It takes the same faults as the working set and holds less memory, but it has to know the future.
+
+**A program larger than memory.** If one program alone goes round more pages than there are, nobody is left to take out. The opening comment of [Linux's thrashing detector](https://github.com/torvalds/linux/blob/v7.4/mm/workingset.c#L47-L51) says of that case that "there is nothing that can be done". Linux can at least tell whether it is in that case: when a page comes back, it works out how much more memory would have kept it.
+
+## Near in any sense
+
+By 1980 the definition no longer mentioned pages. An object $x$ belongs to the locality set at time $t$ if its distance $D(x, t) \le T$. With the time since the last use as the distance, this is the working set. With the number of network hops, it says what [a server near the reader](/systems/networks/5-application/CDNs) should hold. [Processor caches](/hardware/computer-architecture/caches-virtual-memory) use both: they keep what was used lately, and fetch what lies beside it.
+
+The cure has travelled as well. A web server that accepts every request under load collapses as this machine does, and it is saved by [refusing work at the door](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload). A Kubernetes [scheduler](/systems/kubernetes/scheduler) lets a pod onto a node only if the memory it asks for fits beside what the others asked for. It goes by what each one declares, though, and never looks at what they use.
+
+## Two questions I still have
 
 - Can an adversary exploit systems designed around the common case of locality, forcing worst-case access patterns to cause a denial of service?
 - Is designing for high-throughput sequential reads at odds with designing for locality, or can one system serve both?
 
-## Sources
+<details>
+<summary>How the machine works, and what was run</summary>
 
-- [The Locality Principle](https://dl.acm.org/doi/10.1145/1070838.1070856), Peter J. Denning, Communications of the ACM 48(7), July 2005
-- [Author's PDF at the Denning Institute](https://denninginstitute.com/pjd/PUBS/CACMcols/cacmJul05.pdf)
-- [The Working Set Model for Program Behavior, CACM 1968](https://doi.org/10.1145/363095.363141)
+- **Time** is counted in references. A page in memory takes 1 and a fault takes 10,000, one at a time in order of arrival. A program computes for 40,000 references, then waits 40,000 to 120,000 for input, and has the processor for at most 2,000 at a stretch. Writing changed pages back is left out. These settings are made up. They set where the collapse comes and how deep it goes.
+- **Programs:** the first 500,000 page references of each [recording made for the page fault note](/systems/operating-systems/memory/page-faults), packed by [`pack_refs.py`](locality-principle-experiments/pack_refs.py). One run is four rounds of the recording. Copies of a program start at different places.
+- **Denning's rule** needs details that are mine. A program that has never run is assumed to need 32 pages, one that has run needs what it needed last, and the one taken out is the last in line.
+- **The table of remedies** and the percentages after it are medians of five runs of 60 million references with different starting places, after a warm-up ([`sweep.ts`](locality-principle-experiments/sweep.ts), [`sweep.json`](locality-principle-experiments/sweep.json)). [`nine.json`](locality-principle-experiments/nine.json) has each program's share of the work and the faults. The first figure shows one shorter run, and its numbers differ by a few points. That every program finishes sooner under the rule held for [five sets of starting places](locality-principle-experiments/schedules_check.json).
+- **Checks:** a [second implementation](locality-principle-experiments/refsim.py), in Python, gives the same finish times and faults on 120 small runs.
+- **The Linux table** gives medians over three runs, on a virtual machine with Linux 6.18. [`wss_sample.c`](../../operating-systems/memory/paging-experiments/wss_sample.c) clears the accessed bits and counts them again after the interval, and [`wss_summary.json`](../../operating-systems/memory/paging-experiments/wss_summary.json) has the results. The programs compiled Lua and compressed Python's library.
 
-## Related notes
-
-- [[systems/operating-systems/memory/paging|Virtual Memory and Paging]]
-- [[systems/research/os-and-virtualization/barrelfish|The Multikernel]]
-- [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]
+</details>

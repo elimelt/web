@@ -1,0 +1,77 @@
+// Markup for the disk walk: what is known of each name, the block to read
+// next, the block just read, and the reads so far as a line over the disk.
+
+import { esc } from "#lib/format.ts";
+import { STEPS, known, remark, view, type Row, type Words } from "./model.ts";
+
+const words = (w: Words): string =>
+  w
+    .map((x) => {
+      if (typeof x === "string") return esc(x);
+      if ("inode" in x) return `<b class="dw-inode">inode ${x.inode}</b>`;
+      return x.to ? `<b class="dw-block">blocks ${x.block} to ${x.to}</b>` : `<b class="dw-block">block ${x.block}</b>`;
+    })
+    .join("");
+
+const hex = (r: Row): string => {
+  const two = r.hex.map((x) => x.toString(16).padStart(2, "0"));
+  let out = "";
+  let at = 0;
+  for (const m of r.marks) {
+    out += `${two.slice(at, m.from).join(" ")} <b class="dw-${m.is}">${two.slice(m.from, m.to).join(" ")}</b> `;
+    at = m.to;
+  }
+  return `${out}${two.slice(at).join(" ")}${r.more ? ` ${r.more}` : ""}`.trim();
+};
+
+export function stepsHtml(reads: number[]): string {
+  const k = known(reads);
+  const now = k.found ? -1 : k.inode.lastIndexOf(true);
+  return STEPS.map((s, i) => {
+    const inode = k.inode[i] ? `inode ${s.inode}` : "inode ?";
+    const block = k.block[i] ? `block ${s.block}` : "block ?";
+    return `<li${i === now ? ' class="dw-now"' : ""}><span class="dw-name">${esc(s.name)}</span><span class="${k.inode[i] ? "dw-inode" : "dw-unknown"}">${inode}</span><span class="${k.block[i] ? "dw-block" : "dw-unknown"}">${block}</span></li>`;
+  }).join("");
+}
+
+export function blockHtml(n: number): string {
+  const v = view(n);
+  const rows = v.rows.map((r) => `<span class="dw-at">${r.at}</span><code>${hex(r)}</code><span class="dw-says">${words(r.says)}</span>`).join("");
+  return `<p class="dw-title"><strong>Block ${n}</strong>, ${esc(v.title)}</p><div class="dw-rows">${rows}</div>`;
+}
+
+export const remarkHtml = (reads: number[]): string => words(remark(reads));
+
+const HEIGHT = 112; // px, for blocks 0 to 100; a higher block sits on the bottom edge
+const SHOWN = 30;
+const LABELLED = 14;
+
+/** The reads from left to right, each as deep as its block lies in the disk. */
+export function trailHtml(reads: number[]): string {
+  const skipped = Math.max(0, reads.length - SHOWN);
+  const shown = reads.slice(skipped);
+  const slots = Math.max(10, shown.length);
+  const x = (i: number) => ((i + 0.5) / slots) * 100;
+  const y = (n: number) => (Math.min(n, 100) / 100) * HEIGHT;
+  const line = shown.map((n, i) => `${x(i).toFixed(2)},${y(n).toFixed(1)}`).join(" ");
+  const points = shown
+    .map((n, i) => {
+      const label = shown.length <= LABELLED || i >= shown.length - 6 ? `<span>${n}</span>` : "";
+      return `<i style="left:${x(i).toFixed(2)}%;top:${y(n).toFixed(1)}px">${label}</i>`;
+    })
+    .join("");
+  return `<svg viewBox="0 0 100 ${HEIGHT}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" points="${line}" /></svg><em>block 0</em><em>block 100</em>${points}`;
+}
+
+export const trailLabel = (reads: number[]): string => `Blocks read so far, in order: ${reads.join(", ")}`;
+
+export function render(): string {
+  const reads = [0];
+  return `<ol class="dw-steps" data-part="steps">${stepsHtml(reads)}</ol>
+<form data-part="form"><label>Read block <input name="n" type="text" inputmode="numeric" maxlength="4" size="4" autocomplete="off" disabled></label><button type="submit" disabled>Read</button><button type="button" name="again" hidden>Start again</button></form>
+<div class="dw-view" data-part="view" aria-live="polite">${blockHtml(0)}</div>
+<p class="dw-remark" data-part="remark" aria-live="polite">${remarkHtml(reads)}</p>
+<noscript><p class="dw-remark">Without scripts this disk can’t be read here. The reads that find the line are 0, 1, 34, 3, 34, 8, 34, 9, 34 and 87.</p></noscript>
+<div class="dw-trail" data-part="trail" role="img" aria-label="${trailLabel(reads)}">${trailHtml(reads)}</div>
+<p class="dw-key">Each dot is a read, placed as deep as its block lies in the disk.</p>`;
+}

@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "Popek and Goldberg's condition for building a virtual machine monitor by trap-and-emulate, the x86 instructions that broke it, and how binary translation, paravirtualization and hardware assistance each run one interrupt-masking sequence. The slowdown of full emulation under QEMU's code generator is measured, and KVM's division of work with QEMU and Firecracker is described."
+description: "Why one ignored x86 instruction breaks the simplest kind of hypervisor, shown by running one, and how binary translation, Xen and hardware support each got around it."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -27,121 +27,182 @@ sources:
   - title: "Barham et al. (2003), Xen and the Art of Virtualization, SOSP"
     url: https://doi.org/10.1145/945445.945462
     type: paper
-  - title: "Kivity et al. (2007), kvm: the Linux Virtual Machine Monitor, Ottawa Linux Symposium"
-    url: https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf
-    type: paper
-  - title: "Agache et al. (2020), Firecracker: Lightweight Virtualization for Serverless Applications, NSDI"
-    url: https://www.usenix.org/system/files/nsdi20-paper-agache.pdf
-    type: paper
   - title: "Intel (2005), Intel Virtualization Technology available on Pentium 4 processors 672 and 662, press release"
     url: https://www.intel.com/pressroom/archive/releases/2005/20051114comp.htm
     type: article
+  - title: "Linux v7.4, arch/x86/kernel/umip.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c
+    type: source
+  - title: "Linux v7.4, arch/x86/include/asm/irqflags.h"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/irqflags.h
+    type: source
+  - title: "Linux v7.4, arch/x86/xen/xen-asm.S"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/xen-asm.S
+    type: source
   - title: "QEMU documentation, Translator Internals (TCG)"
     url: https://www.qemu.org/docs/master/devel/tcg.html
     type: documentation
-  - title: "QEMU documentation, About QEMU: system and user mode emulation"
-    url: https://www.qemu.org/docs/master/about/index.html
-    type: documentation
-  - title: "Linux v5.10, arch/x86/xen/xen-asm.S"
-    url: https://github.com/torvalds/linux/blob/v5.10/arch/x86/xen/xen-asm.S
-    type: source
 ---
 
-Popek and Goldberg ([1974](https://doi.org/10.1145/361011.361073)) defined a **virtual machine monitor** (VMM, or hypervisor) as a program that runs other operating systems, called guests, on an interface that behaves like the bare machine. A VMM in their sense provides equivalence, resource control and efficiency.
+A program on x86 can ask the processor to turn interrupts back on with `popf`. Unless the program is the kernel, the processor ignores the request and tells nobody.
 
-- **Equivalence.** A program running under the VMM behaves as it would on the real machine, apart from timing and the amount of resources available.
-- **Resource control.** The VMM keeps complete control of the machine's resources, so a guest cannot use memory or devices it was not given.
-- **Efficiency.** Most of the guest's instructions execute directly on the processor without the VMM intervening.
+For an ordinary program that does no harm. In a virtual machine it is a disaster, because there the program *is* a kernel, and it believes it was obeyed.
 
-Efficiency is what separates a VMM from an emulator such as QEMU's code generator, which meets the first two properties by interpreting or translating every guest instruction, at a cost on every instruction. A VMM runs the guest on the real processor and intervenes only for the operations that would let the guest observe or change the machine's real configuration.
+## Which instructions stop?
 
-## Trap-and-emulate and the Popek and Goldberg condition
+The simplest hypervisor runs the guest's kernel as if it were an ordinary program, in user mode. Additions, loads and jumps go straight to the processor at full speed. When the guest tries something only a real kernel may do, the processor [stops it and raises an exception](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction). The hypervisor catches that, makes the change in its own record of the guest's machine, and lets the guest go on. This is **trap-and-emulate**.
 
-The classical construction, **trap-and-emulate**, runs the guest operating system in user mode. Ordinary instructions (arithmetic, loads and stores to the guest's memory, branches) run natively. Instructions that touch privileged state, such as loading the page-table base or masking interrupts, trap because the guest is not in kernel mode. The VMM's trap handler then performs the operation on the guest's virtual state. It records that the guest's virtual interrupt flag is clear, for example, or that the guest's page-table base is now some address, and returns. [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]] describes the same dispatch from the kernel's side.
+It is fast because the hypervisor is almost never involved. For the same reason, it knows about the guest only what stopped.
 
-The construction works only if every instruction that matters traps. Popek and Goldberg distinguish **privileged** instructions, which trap in user mode and run in kernel mode, from **sensitive** instructions. A sensitive instruction either changes the machine's resource configuration (control-sensitive) or behaves differently depending on it (behavior-sensitive). Their Theorem 1 states: "For any conventional third generation computer, a virtual machine monitor may be constructed if the set of sensitive instructions for that computer is a subset of the set of privileged instructions."
+Two kinds of instruction have to stop, then: those that change the state of the machine, and those that reveal it. Popek and Goldberg called both kinds **sensitive** in 1974, and the instructions that stop in user mode **privileged**. They [proved](https://doi.org/10.1145/361011.361073) that a hypervisor of this sort can be built if every sensitive instruction is privileged.<Side>They already knew a machine that failed. On the PDP-10, `JRST 1` returned to user mode, and in user mode it did so without stopping.</Side>
 
-A sensitive instruction that does not trap runs natively. It either changes real state that the VMM does not track or shows the guest the real machine instead of the virtual one.
+Is that so on x86? [This program](overview-experiments/probe.c) runs the sensitive instructions as an ordinary Linux process:
 
-The figure applies the theorem to a toy instruction set modelled on x86. Each checkbox decides whether an instruction traps in user mode, and every change runs a short guest kernel on bare metal and under a trap-and-emulate VMM and compares the two after each instruction. The checkboxes start where x86 left them, so the guest diverges until every sensitive instruction traps.
+| Instruction | What a kernel uses it for | In user mode |
+| --- | --- | --- |
+| `cli`, `sti` | turn interrupts off, on | stop |
+| `hlt` | put the processor to sleep | stops |
+| `mov cr3, rax` | change page tables | stops |
+| `popf` | load the flags, the interrupt flag among them | runs, and leaves that one as it was |
+| `pushf` | save the flags | runs, and shows the real interrupt flag |
+| `mov rax, cs` | read a register that includes the privilege level | runs, and says 3 where a kernel expects 0 |
+| `lar`, `lsl`, `verr` | check a memory segment | run, and give a program's answer, not a kernel's |
+| `sgdt`, `sidt`, `sldt`, `str`, `smsw` | find its own tables and settings | stop, and Linux makes up an answer |
 
-<PgVirtualizable />
+The four rows after `cr3` break the condition. The last row did too in 2000, when [Robin and Irvine](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf) counted seventeen offenders on the Pentium.
 
-## Where x86 fell short
+Newer processors can stop those five, and Linux then does a little trap-and-emulate of its own. Our program asked `sgdt` for the address of a kernel table and got `0xfffffffffffe0000`, a constant [written into Linux's source](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c). The program can't tell that it was stopped.
 
-Robin and Irvine ([2000](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf)) checked the Pentium against the condition and found that "seventeen instructions violate" it. The instructions group by the state they expose.
+## The interrupt that never arrives
 
-- **Flag manipulation.** `pushf` pushes the real `EFLAGS`, including the real interrupt flag, so a deprivileged guest kernel reads the host's interrupt state. `popf` executed with insufficient privilege does not fault. Per the paper, "the bits of the EFLAGS register are not changed", and the guest's attempt to re-enable interrupts is dropped silently.
-- **Descriptor-table registers.** `sgdt`, `sidt` and `sldt` store the real table addresses and are legal in user mode. A guest that runs them sees where the VMM put its tables. `smsw` reads the low bits of `CR0`.
-- **Segment state.** Pushing or loading a segment register, and far calls and returns, expose the current privilege level in the low bits of the code segment selector. From these bits a guest kernel can tell that it is not in ring 0.
+To see what `popf` does to a hypervisor, build one. Linux already tells a process when one of its instructions was stopped, by sending it a signal, so a signal handler will do. The guest is a function in the same process, and a timer signal plays the hardware interrupt.
 
-A kernel saves the interrupt flag, masks interrupts around a critical section and restores the saved flag thousands of times a second. The sequence `pushf; pop eax; cli; mov [shared], ebx; push eax; popf` does this once.
+<Listing id="trap" file="overview-experiments/trap.c" lines="18-37" name="trap.c, with the guest and the set-up" />
 
-Under pure trap-and-emulate, `cli` traps and the VMM records virtual IF = 0. The final `popf` should restore IF = 1, but it neither traps nor changes the flag. The VMM never learns that the guest re-enabled interrupts. The guest kernel goes on as if interrupts were enabled, and the VMM, which holds them disabled, delivers none.
+`guest_if` is the hypervisor's record of the guest's interrupt flag. The handler <Try on="trap" do="26-29">updates it</Try> when the guest stops at `cli` or `sti`, then steps past the instruction. It <Try on="trap" do="33-34">hands over an interrupt</Try> only if the record says that the guest has interrupts on.
 
-Three strategies are the historical answers to this problem.
+The guest does what kernels do to protect data that an interrupt handler also uses. While its flag is off, an interrupt that arrives has to wait:
 
-### Binary translation
+```asm
+pushf                  ; save the flags
+pop  rax
+cli                    ; interrupts off
+mov  [shared], rbx     ; the critical section
+push rax
+popf                   ; the flags as they were
+```
 
-VMware Workstation (1999) translated the guest kernel's code before running it. Bugnion et al. ([2012](https://doi.org/10.1145/2382553.2382554)) describe the design as combining "a trap-and-emulate direct execution engine with a system-level dynamic binary translator". Guest user code ran directly, since user-mode code cannot execute the problematic instructions to any effect. Guest kernel code ran from a translation cache.
+Then it waits for the next interrupt, and starts again. The timer fires a hundred times:
 
-The translator copied innocuous instructions unchanged. It replaced each sensitive one with a short sequence that operates on the VMM's copy of the guest state. `popf` became code that updates the virtual interrupt flag in memory and checks for a pending virtual interrupt, and `cli` became a store to the virtual flag with no trap at all.
+```text
+$ ./trap popf
+fired 100, heard 0, inside a critical section 0
+```
 
-Adams and Agesen ([2006](https://doi.org/10.1145/1168857.1168860)) list the translator's properties as binary, dynamic ("Translation happens at runtime, interleaved with execution of the generated code"), on demand, system level, subsetting and adaptive. Adaptation matters for guest page-table pages, which are write-protected under the scheme described in [[systems/operating-systems/virtualization/memory|part 3]]. An instruction that keeps faulting on them is retranslated into code that calls the VMM directly, which takes less time than the fault.
+`cli` stopped, so the record says "off". `popf` didn't stop, so the record still says "off". The guest waits for an interrupt that the hypervisor is holding back until the guest is ready. Only a `sti` could end this, and this guest never runs one.
 
-### Paravirtualization
+Linux no longer uses `popf` for this. Since version 5.12 it [tests the saved flag and runs `sti`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/irqflags.h) if interrupts were on. `sti` does stop, and with it our hypervisor works:
 
-Xen ([Barham et al., 2003](https://doi.org/10.1145/945445.945462)) changed the guest instead, "presenting a virtual machine abstraction that is similar but not identical to the underlying hardware". The guest kernel's source was modified to call the hypervisor through **hypercalls** for page-table updates and other privileged operations. It masked interrupts by writing a flag in a page shared with Xen.
+```text
+$ ./trap sti
+fired 100, heard 100, inside a critical section 0
+```
 
-Linux's Xen code shows the replacement. [`xen-asm.S`](https://github.com/torvalds/linux/blob/v5.10/arch/x86/xen/xen-asm.S) implements interrupt disabling as `movb $1` into the `evtchn_upcall_mask` byte of the shared `vcpu_info` structure. Enabling is a store of 0 followed by a check for pending events, and it makes a hypercall only if an event arrived while masked. No instruction traps in the common case. The guest kernel has to be modified, though, and an unmodified Windows kernel could not run on the original Xen.
+Is x86 repaired, as long as guests avoid `popf`? Critical sections nest: a function that turns interrupts off may call another that does the same. That is why a kernel saves the flag instead of always turning it on at the end. Before you read on, work out what `pushf` saves in the inner one.
 
-### Hardware assistance
+```text
+$ ./trap nested
+fired 100, heard 100, inside a critical section 100
+```
 
-Intel shipped VT-x in November 2005 on the Pentium 4 662 and 672 ([Intel, 2005](https://www.intel.com/pressroom/archive/releases/2005/20051114comp.htm)), and AMD shipped AMD-V in 2006. Both add a second dimension to privilege. The guest kernel runs in ring 0 of a **non-root** (guest) mode, with its own copy of the flags, control registers and descriptor-table registers. `cli`, `popf` and `sgdt` then operate on the guest's state with no VMM involvement. Instructions and events that the VMM chooses to intercept cause a **VM exit** to root mode ([[systems/operating-systems/virtualization/cpu|part 2]]). Under VT-x the interrupt-masking sequence completes with no exit at all.
+It saves "on". The hypervisor never turned the real interrupts off, only its record of the guest's, and `pushf` reads the real flag. So the inner section ends by running `sti`, the hypervisor takes the guest at its word, and every interrupt cuts into the outer section while its data is half changed.<Side>The guest's outer section is long on purpose, so that the timer always fires during it.</Side>
 
-Adams and Agesen compared the first generation of hardware assistance with VMware's translator and found that it "rarely offers performance advantages over existing software techniques". A VM entry took 2,409 cycles on the Pentium 4 and 937 on Core. On `forkwait`, a test that creates processes in a loop, their software VMM took 36.9 s and the hardware VMM 106.4 s. Every guest page-table update and context switch exited under hardware assistance, while the translator handled most of them with inline code.
+An instruction that only *reads* the machine has now done more damage than the one that failed to change it. A guest that hears nothing hangs, which someone will notice. This one goes on with corrupted data.
 
-The comparison reversed after hardware page-table virtualization (EPT and NPT, 2007 to 2008) removed most exits for memory management and exit latencies fell with each processor generation.
+## Three owners for one flag
 
-## The baseline: emulating every instruction
+The way out is to keep the guest's flag somewhere the guest can really change it. Three places have been tried: the hypervisor's memory, a page shared with the guest, and the processor itself.
 
-QEMU's **Tiny Code Generator** (TCG) is a full emulator. It translates each guest basic block into host code and runs the translation. In system mode it also translates every guest memory access through a software TLB, since the guest's page tables are data to it.
+Each lane below runs the same section, from top to bottom, and an interrupt arrives at the dashed line. Move it up until trap-and-emulate does as well as the others. Then move it down past the end.
 
-QEMU has a user mode and a system mode ([QEMU documentation](https://www.qemu.org/docs/master/about/index.html)). User mode (`qemu-x86_64`) runs a single Linux program and forwards its system calls to the host kernel. Only user code is translated, and memory accesses use host addresses directly. System mode (`qemu-system-x86_64`) runs a whole machine, kernel included.
+<FiveWays id="ways" />
 
-Three single-threaded programs each ran five times on the same 18.5 MB input, natively, under user-mode TCG and inside a TCG system guest. Run-to-run spread was under 10%, except for `bzip2` in the system guest (9.2 to 11.4 s), and the table shows medians.
+<Try on="ways" do="2 popf">Until `cli` runs</Try>, trap-and-emulate looks correct. After that it loses every interrupt, <Try on="ways" do="6 popf">even one that arrives when the section is long over</Try>. <Try on="ways" do="3 sti">With `sti`</Try> it hears them all, as long as nothing is nested, but it is entered twice for every section, besides once for the interrupt itself.
 
-| Program | Native | User-mode TCG | System-mode TCG |
-|---|---|---|---|
-| `gzip` | 0.965 s | 1.94 s (2.0×) | 3.00 s (3.1×) |
-| `bzip2` | 1.76 s | 5.35 s (3.0×) | 10.9 s (6.2×) |
-| `sha256sum` | 0.314 s | 1.99 s (6.3×) | 8.43 s (26.8×) |
+That bottom row matters as much. Kernels run such sections all the time, and <Try on="ways" do="none popf">mostly no interrupt comes</Try>. Trap-and-emulate is entered anyway, at every `cli`. The three lanes on the right aren't entered at all, because their guests change a flag that is theirs to change.
 
-Translating the same instructions costs a factor of 2 to 6. For the two compressors, which make many data accesses per instruction translated, the system-mode memory path roughly doubles that factor again.
+### Rewrite the code as it runs
 
-The much larger `sha256sum` slowdown in the system guest may come from a different code path. That guest was started with `-cpu max`, which advertises the SHA instruction extensions, and BusyBox 1.36 includes a SHA-NI implementation, which TCG would run through helper functions. Which path ran was not checked.
+VMware Workstation, in 1999, didn't run the guest's kernel code directly. Shortly before a stretch of kernel code was due, a translator read it and wrote a copy to run instead. Harmless instructions were copied unchanged. The sensitive ones were replaced by code that works on the hypervisor's record.
 
-Trap-and-emulate, binary translation of kernel code only, and hardware assistance all avoid these factors. A KVM guest runs the same `bzip2` at native speed except for the rare exits counted in part 2.
+A small translator made this from the guest's `popf`, for the lane above:
 
-> [!note]- How this was measured
-> - **Machine.** A KVM guest with 4 vCPUs reported as "Intel(R) Xeon(R) Processor @ 2.10GHz" (family 6, model 207), 15 GiB of RAM, Linux 6.18.44. It has no `/dev/kvm`, so QEMU ran with `-accel tcg`. QEMU 8.2.2 and BusyBox 1.36.1 from Ubuntu 24.04.
-> - **Programs.** BusyBox's `gzip -c`, `bzip2 -c` and `sha256sum` on `c.txt`, 18.5 MB of this site's note text concatenated, output to `/dev/null`. Native and user-mode runs used [`bench.sh`](overview-experiments/bench.sh) with `date +%s%N`; the system guest (Ubuntu kernel 6.8.0-155-generic, 1 vCPU, BusyBox initramfs, `-cpu max`) used [`bench-guest.sh`](overview-experiments/bench-guest.sh) timed with `/proc/uptime`, whose resolution is 10 ms. Results are in [`dbt.jsonl`](overview-experiments/dbt.jsonl).
-> - **Not separated.** The system-mode numbers include the guest's own timer interrupts and page faults, which are also emulated. The input sat in the guest's initramfs, so no virtual disk I/O occurred during the runs.
+```asm
+  test  byte [rsp+1], 2     ; is the saved flag on?
+  setnz byte gs:[IF]        ; put it in the record
+  popf                      ; load the other flags
+  pushf
+  cmp   byte gs:[IF], 0
+  je    done
+  cmp   byte gs:[WAITING], 0
+  je    done
+  ...                       ; hand over the interrupt
+done:
+  popf
+```
 
-## How KVM divides the work
+One instruction has become nine, but none of them stops, and the hypervisor's record is right. The guest's own programs needed none of this and ran directly.<Side>Popek and Goldberg had foreseen this too. If only a kernel's instructions misbehave, interpret the kernel and run the programs directly. They called it a hybrid monitor.</Side>
 
-One classification separates **type 1** hypervisors, which run on the bare hardware (Xen, VMware ESXi), from **type 2** hypervisors, which run as programs on a host operating system (VMware Workstation, VirtualBox). KVM fits neither label cleanly. It is a Linux kernel module that makes Linux itself the hypervisor. Kivity et al. put it as "a new execution mode, guest mode is added to Linux, joining the existing kernel mode and user mode" ([2007](https://www.kernel.org/doc/ols/2007/ols2007v1-pages-225-230.pdf)). The Linux scheduler schedules vCPUs, Linux's memory manager backs guest memory, and Linux's drivers reach the hardware.
+### Change the guest
 
-KVM implements the parts that must be fast or must run in the kernel, namely entering and leaving guest mode, the second level of address translation, the interrupt controller and timers, and the instruction emulator for the exits it handles itself.
+[Xen](/systems/research/os-and-virtualization/xen), in 2003, had the guest's source changed so that it does this itself. The flag is a byte of memory that guest and hypervisor share. Linux [still contains its half](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/xen-asm.S): turning interrupts off is `movb $1`, and turning them on is `movb $0` followed by a look at a second byte that says whether something is waiting. If so, the guest calls Xen, <Try on="ways" do="4 popf">the one extra entry</Try> in its lane.
 
-Everything else lives in a user-space process, called the VMM in KVM's terminology. The VMM opens `/dev/kvm`, creates the VM and its vCPUs with `ioctl`s, maps ordinary anonymous memory into the guest's physical address space, and emulates the devices. Each vCPU is a thread of that process that calls `ioctl(KVM_RUN)` in a loop. The call returns when the guest does something KVM leaves to user space, such as accessing an emulated device's registers.
+Nothing has to be translated while the guest runs. But you need the guest's source, so an unmodified Windows was out of reach.
 
-QEMU is the general-purpose VMM. It emulates hundreds of devices, firmware and machine types, and it also provides the TCG emulator measured above. Firecracker ([Agache et al., 2020](https://www.usenix.org/system/files/nsdi20-paper-agache.pdf)) is a VMM written for serverless workloads, with a handful of virtio devices, a serial console and little else. The paper reports that it "boots to application code in less than 125ms" and supports "creation of up to 150 MicroVMs per second per host". Its memory overhead is "less than 5MB per container", measured at around 3 MB compared with about 131 MB for QEMU.
+### Give the processor a second flag
 
-A smaller VMM is also a smaller attack surface, since a guest that compromises a device model gains the VMM process's privileges on the host. The KVM guest that ran the emulation measurements above boots with a command line that names Firecracker.
+Intel's VT-x (2005) and AMD's AMD-V (2006) add a guest mode to the processor. In it, the guest's kernel really runs in kernel mode, with an interrupt flag, control registers and table addresses that belong to the guest. `cli`, `popf` and `pushf` do just what their author meant.
 
-## Related notes
+The hypervisor chooses what makes the processor leave guest mode, which is called a **VM exit**. When an interrupt is waiting and the guest has its flag off, the hypervisor asks for an exit at the moment the flag comes on. [Part 2](/systems/operating-systems/virtualization/cpu) follows such exits through KVM, the hypervisor in the Linux kernel. With a small program like Firecracker to supply the devices, it can [put every pod of a cluster in its own machine](/systems/kubernetes/vms-and-sandboxes).<Side>Hypervisors that run on the bare machine, like Xen, are often called type 1, and those that run as a program on another system, like VMware Workstation, type 2. KVM turns Linux itself into the hypervisor and fits neither.</Side>
 
-- [[systems/operating-systems/virtualization/cpu|Part 2: the CPU]] picks up from the VM exit.
-- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]] covers dual-mode operation and gives a first measured exit cost on another host.
-- [[systems/research/os-and-virtualization/xen|Xen]] summarizes the 2003 paper.
+None of the three made `popf` stop. Popek and Goldberg's condition is enough for building a hypervisor, but it isn't necessary: what a guest can do entirely on its own copy never has to stop.
+
+## Slower than software, at first
+
+In 2006 VMware had both a mature translator and a version that used the new hardware, and [compared them](https://doi.org/10.1145/1168857.1168860):
+
+| | No hypervisor | Translator | First VT-x |
+| --- | ---: | ---: | ---: |
+| a system call, in cycles | 242 | 2,308 | 246 |
+| reading a device port with `in`, in cycles | 3,209 | 216 | 15,826 |
+| starting 40,000 processes in turn, in seconds | 6.0 | 36.9 | 106.4 |
+
+The hardware wins the first row because a guest program can enter the guest's kernel without leaving guest mode. The translator has to step in.
+
+The second row looks impossible: translated code beats the bare machine. But the guest's device exists only in the hypervisor's memory, and the translator can put the code that reads it right where the `in` was. The bare machine has to ask a real, slow chip. Under VT-x, `in` causes an exit, and entering the guest again took up to 2,409 cycles by itself. Drivers written for guests [avoid such reads altogether](/systems/operating-systems/virtualization/io).
+
+Starting a process means writing page tables. The processor couldn't use the guest's tables directly, so the hypervisor kept a corrected copy, and it had to hear of every write. The first VT-x gave the guest its own flag but not its own page tables, and such writes became exits. The translator noticed which instructions kept writing there and replaced them with a direct call.
+
+Hardware came out ahead by doing for page tables what it had done for the flag. Processors from 2007 and 2008 on let the guest [change its own page tables](/systems/operating-systems/virtualization/memory) without an exit, and exits themselves became cheaper.
+
+## Why not emulate everything?
+
+An emulator reads every instruction, so nothing gets past it, `popf` included. It also pays for every instruction. [QEMU's](https://www.qemu.org/docs/master/devel/tcg.html) is a translator too, but it translates all of the guest and its programs. These are the times to compress 18.5 MB of text:
+
+| | On the processor | Program translated | Whole machine translated |
+| --- | ---: | ---: | ---: |
+| `gzip` | 0.96 s | 1.94 s | 3.00 s |
+| `bzip2` | 1.76 s | 5.35 s | 10.9 s |
+
+In the last column every load and store also has to be looked up in the guest's page tables by software. That price is worth paying when there is no choice, such as an Arm guest on an x86 machine. A hypervisor avoids it by letting the guest's instructions run, and then has to be sure of the few that matter.
+
+<details>
+<summary>How these were recorded</summary>
+
+The [experiments folder](overview-experiments/ways.c) has the programs and their output. Everything ran on Linux 6.18.44 on an Intel Xeon at 2.10 GHz, itself a virtual machine without `/dev/kvm`.
+
+- **The table of instructions** is [`probe.txt`](overview-experiments/probe.txt). `mov` from `cr0` and `lgdt` stop as well.
+- **The lanes** follow a model tested against [56 recorded runs](overview-experiments/ways.jsonl). [`ways.c`](overview-experiments/ways.c) contains the trap-and-emulate hypervisor, the translator and a guest changed in Xen's manner. [`ways-kvm.c`](overview-experiments/ways-kvm.c) runs the section as a KVM guest, on Linux 7.4 in an AMD machine emulated by QEMU. A breakpoint, or `hlt` under KVM, marks the moment when the interrupt arrives. The lane without a hypervisor follows the processor's documentation.
+- **The compression times** are medians of five runs with QEMU 8.2.2 and BusyBox 1.36.1 ([script](overview-experiments/bench.sh), [script for the whole machine](overview-experiments/bench-guest.sh), [data](overview-experiments/dbt.jsonl)). The slowest run of a kind took at most a quarter longer than the fastest. The `sha256sum` rows in the data aren't used: the script made it print errors for most of its time.
+
+</details>

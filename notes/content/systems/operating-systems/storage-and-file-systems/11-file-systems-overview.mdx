@@ -12,95 +12,161 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Chapter 11 of OSPP on what a file system must provide and the properties of the nonvolatile storage beneath it, followed by files, directories, links, volumes and the file system API.
+description: Why deleting a file may free no space, and what rm, mv and ln do to each other. Edit two directories as the tables they are, and see which files survive. Follows chapter 11 of Operating Systems, Principles and Practice.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 11"
     url: https://ospp.cs.washington.edu/
     type: textbook
-  - title: "Linux man-pages"
-    url: https://man7.org/linux/man-pages/
+  - title: unlink(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/unlink.2.html
     type: documentation
+  - title: link(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/link.2.html
+    type: documentation
+  - title: rename(2), Linux manual page
+    url: https://man7.org/linux/man-pages/man2/rename.2.html
+    type: documentation
+  - title: fs/namei.c, Linux 7.4
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/namei.c
+    type: source
 ---
 
-A file system is an operating system abstraction that provides persistent, named data. Persistent data survives crashes and power loss until it is deleted. Named data is found by a human-readable path rather than by a device address. A file system is expected to provide these properties at once.
+You delete a 40 MB log to make room. `df` shows exactly as much room as before, and `du` can't find the file that is using it.
 
-- **Reliability**: data survives crashes and partial hardware failures.
-- **Large capacity and low cost**
-- **High performance**
-- **Named data**
-- **Controlled sharing**: the owner of a file decides who may read or modify it.
+```text
+$ df -h --output=used,avail /srv
+ Used Avail
+  53M  6.7M
+$ rm app.log
+$ df -h --output=used,avail /srv
+ Used Avail
+  53M  6.7M
+$ du -sh /srv
+13M	/srv
+```
 
-These goals conflict, since reliability requires extra writes and the cheapest high-capacity devices are the slowest.
+Here is that disk after the `rm`, with a second one mounted on `/mnt`. On the left is the directory. It is a table, and each row has a name and a file number. On the right are the files.
 
-Chapter 11 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) introduces the abstraction, and [[systems/operating-systems/storage-and-file-systems/13-files-and-directories|files and directories]] treats its implementation.
+Every box can be edited, and the command that does the same is shown and run. Put the deleted row back: type `app.log` and `12` in the empty line.
 
-## Nonvolatile Storage
+<NameTable id="table" />
 
-Unlike DRAM, nonvolatile storage is persistent, and it generally has a lower cost per byte and a higher capacity. It is also slower. A random access on a magnetic disk takes about 5 to 10 ms, compared with roughly 100 ns for DRAM, a difference of about 5 orders of magnitude. A flash read takes tens of microseconds, 2 to 3 orders more than DRAM.
+The kernel refuses, though file 12 is still there with all of its 40 MB. `rm` removed a row and nothing else. A file keeps a count of the rows that lead to it, its **link count**, and it is deleted when that count is 0 [and no program has it open](https://man7.org/linux/man-pages/man2/unlink.2.html). `logger` opened this one before you removed the name, and still writes to it.
 
-Nor do these devices allow access to individual words. Data is read and written in fixed-size blocks, 512-byte or 4096-byte sectors on a disk and pages of a few kilobytes on flash. File systems are therefore designed to transfer whole blocks and to minimize the number of device accesses.
+So `df` and `du` are both right. `df` asks the disk how many blocks are in use. `du` walks through the names and adds up what it finds, and no name leads to file 12.
 
-## The File System Abstraction
+## Get the space back
 
-A **file** is a named collection of data in a file system. It consists of the data itself plus metadata describing it (size, owner, permissions, timestamps, and where the data lives on disk).
+First find out who holds the file. `lsof +L1` lists the open files that have fewer than one name:
 
-Files can be *executable*. On Linux, [`execve(2)`](https://man7.org/linux/man-pages/man2/execve.2.html) requires the execute permission bit and reads the first bytes of the file to decide how to run it. An ELF binary begins with the magic number `0x7F 'E' 'L' 'F'`. A script begins with a shebang (`#!`) and an interpreter path, and the kernel runs that interpreter on the script.
+```text
+$ lsof -a +L1 /srv
+COMMAND PID USER   FD   TYPE DEVICE SIZE/OFF NLINK NODE NAME
+logger  812 root    3w   REG    7,1 41943040     0   12 /srv/app.log (deleted)
+```
 
-A traditional file is a single logical stream of bytes. Apple's HFS+ and Microsoft's NTFS support multiple streams (forks) per file. The stream is chosen when the file is opened, and reads and writes then apply to it. NTFS names the stream in the path, as in `notes.txt:summary` ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/fileio/file-streams)).
+`NODE` is the file number, `NLINK` the link count, and `3w` means that process 812 holds the file as [descriptor 3](/systems/operating-systems/kernels-and-processes/handle-tables), for writing. <Try on="table" do="rm app.log ; kill 812">Stop the program</Try>, and the last thing that referred to the file is gone.
 
-A **directory** is a file that maps names to files or to other directories. The hierarchy starts at the **root directory** (`/` on Unix), and a **path** such as `/home/a/notes.txt` names a file by the directories leading to it. An **absolute path** starts at the root, and a **relative path** starts at the process's **current working directory**. A user's **home directory** holds that user's own files.
+If it has to keep running, <Try on="table" do="rm app.log ; : > /proc/812/fd/3">empty the file instead</Try>, with `: > /proc/812/fd/3`. Linux shows every open file of a process under `/proc`, and that path still works when no name does.<Side>Copy the contents to another volume first if you want them: `cp /proc/812/fd/3 /mnt/app.log`. And check that the program opened its log for appending. If not, its next write lands where the last one ended, 40 MB into an empty file.</Side>
 
-### Links
+What neither gives you is the name. Once a file has lost its last one, Linux [won't give it another](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L5944).
 
-The mapping between a name and a file is a **hard link**. A file can have several, none of them privileged. The file system keeps a link count in the file's metadata. [`unlink(2)`](https://man7.org/linux/man-pages/man2/unlink.2.html) removes one name, and the file is freed when the count reaches zero and no process has it open.
+## Two rows, one file
 
-Multiple hard links to one file turn the file system's tree into a directed acyclic graph. Linux keeps the graph acyclic, apart from the `.` and `..` entries, by refusing hard links to directories ([`link(2)`](https://man7.org/linux/man-pages/man2/link.2.html) fails with `EPERM`).
+Nothing stops two rows from having the same number. `ln` adds such a row, called a **hard link**. `ln -s` makes something else, a **symbolic link**.<Side>Windows shortcuts and macOS aliases look similar. A shortcut is an ordinary file that the desktop follows and the kernel doesn't. An alias can still find a file that was moved.</Side> What will the two `cat`s at the end print?
 
-A **symbolic link** maps a name to another file name instead of to the file itself, and opening it restarts name resolution at the stored path. A hard link records a file number that is meaningful only within one volume, so it cannot cross volumes. A symbolic link stores a path, so it can cross volumes, and it dangles if that name is removed.
-
-On ext4, `ls -li` shows the file number (inode) in the first column and the link count in the third:
-
-```console
+```text
 $ echo hello > notes.txt
 $ ln notes.txt shared.txt
 $ ln -s notes.txt link.txt
-$ ls -li
-total 8
-1058998 lrwxrwxrwx 1 root root 9 Dec  1 19:25 link.txt -> notes.txt
-1058997 -rw-r--r-- 2 root root 6 Dec  1 19:25 notes.txt
-1058997 -rw-r--r-- 2 root root 6 Dec  1 19:25 shared.txt
+$ ls -li *.txt
+15 lrwxrwxrwx 1 root root 9 Dec 29 03:19 link.txt -> notes.txt
+13 -rw-r--r-- 2 root root 6 Dec 29 03:19 notes.txt
+13 -rw-r--r-- 2 root root 6 Dec 29 03:19 shared.txt
 $ rm notes.txt
 $ cat shared.txt
-hello
 $ cat link.txt
-cat: link.txt: No such file or directory
 ```
 
-Removing `notes.txt` drops the shared inode's link count to 1. The symbolic link has its own inode, and it now dangles.
+The number in front is the file's, and the one after the permissions is its link count. `shared.txt` prints `hello`. It leads to file 13 just as `notes.txt` did, and nothing marks either name as the original.
 
-In the figure below, names on the left point to inodes on the right, and each command typed at the prompt runs through the same system calls (`link`, `symlink`, `unlink`, `rename`, `open`) against a model of two volumes, the second mounted on `/mnt`. After the commands above, `open shared.txt` followed by `rm shared.txt` leaves an inode with a link count of 0 that `read 3` still reads until `close 3` frees it. `ln /mnt/report.txt r` fails with `EXDEV`, and `ln -s /mnt/report.txt r` succeeds.
+`link.txt` fails with "No such file or directory". It is a file of its own, number 15, and its 9 bytes are the text `notes.txt`. The kernel looks that name up afresh each time. Make a new `notes.txt`, and `link.txt` works again but shows the new file, while `shared.txt` still has the old one.
 
-<LinkGraph />
+That difference decides which one you want. A hard link belongs to a file, a symbolic link to a name:
 
-Windows **shortcuts**, ordinary `.lnk` files that the shell follows, provide a similar feature above the file system. So do macOS **aliases**, which behave like symbolic links but still resolve after the target is moved.
+| What happens to `notes.txt` | Hard link `shared.txt` | Symbolic link `link.txt` |
+| --- | --- | --- |
+| <Try on="table" do="kill 812 ; ln notes.txt shared.txt ; ln -s notes.txt link.txt ; rm notes.txt">it is removed</Try> | still has the text | leads nowhere |
+| <Try on="table" do="kill 812 ; ln notes.txt shared.txt ; ln -s notes.txt link.txt ; mv notes.txt old.txt">it is renamed</Try> | still has the text | leads nowhere |
+| <Try on="table" do="kill 812 ; ln notes.txt shared.txt ; ln -s notes.txt link.txt ; mv clip.mp4 notes.txt">another file takes its name</Try> | keeps the old text | leads to the new file |
+| it is on another volume | refused | works |
+| it is a directory | refused | works |
 
-### Volumes
+The third row catches people out. Append to `notes.txt`, and `shared.txt` has the new line too. But `sed -i` writes a new file and gives it the old name, as any program does that [saves safely](/systems/operating-systems/storage-and-file-systems/file-systems). After <Try on="table" do="kill 812 ; ln notes.txt shared.txt ; sed -i s/hello/goodbye/ notes.txt">one such edit</Try> the two names have parted. For more cases, use the tables at the top: a path in place of the number makes a symbolic link.
 
-A **volume** is a collection of physical storage resources forming one logical storage device. In the simplest case a volume is a single disk. A disk can also be partitioned into multiple volumes, and a single volume can span multiple disks.
+Directories get no hard links from `ln`, because one placed inside itself would keep its own count above 0 for ever. They have a count all the same. On ext4 it is 2 plus the number of directories inside: one for the row in the parent, one for `.`, and one for the `..` of each child.
 
-Each volume holds its own file system. Unix **mounts** a volume on a directory of an already mounted file system ([`mount(2)`](https://man7.org/linux/man-pages/man2/mount.2.html)), and paths beneath that directory resolve into the new volume. Windows usually gives each volume a drive letter such as `C:`.
+## What `mv` moves
 
-## The API
+Rename a row in the table, and the file isn't touched. One call does it, and the size doesn't matter:
 
-Names are created and removed with `create` (on Unix, `open` with `O_CREAT`), `link`, `unlink`, `mkdir` and `rmdir`. To access data, `open` resolves the path and checks permissions once, returning a file descriptor. `read`, `write` and `seek` act on the descriptor at its current offset, and `close` releases it.
+```text
+$ strace mv clip.mp4 film.mp4
+renameat2(…, "clip.mp4", …, "film.mp4", …) = 0
+```
 
-A `write` normally returns once the data is in the kernel's block cache. [`fsync(2)`](https://man7.org/linux/man-pages/man2/fsync.2.html) blocks until the data and metadata are on stable storage.
+A program that has the file open doesn't notice. After <Try on="table" do="mv app.log app.log.1">`mv app.log app.log.1`</Try>, `logger` goes on writing to file 12, now called `app.log.1`. That is why tools that rotate logs also tell the program to open its log again.
 
-Beneath these calls, the file system maps names and offsets to blocks, the block cache holds and prefetches blocks, and device drivers move them to and from the hardware. [[systems/operating-systems/storage-and-file-systems/file-systems#The programming interface|File systems]] compares the Unix and Windows calls.
+Now move the clip to `/mnt`, by writing `/mnt/` in front of its name. That is another **volume**: a disk, a part of one, or several joined together, with a file system of its own. Mounting it makes its files appear under a directory of the first, but it still numbers them itself. There is a file 12 on both, and the one on `/mnt` holds photos.
 
-## Related notes
+So a row on `/mnt` can't lead to a file on `/srv`. The kernel refuses, with an error called `EXDEV`, and `mv` has to find another way:
 
-- [[systems/research/os-and-virtualization/unix-timesharing-system|The Unix Timesharing System]]
-- [[systems/operating-systems/storage-and-file-systems/13-files-and-directories|files and directories]]
-- [[systems/operating-systems/storage-and-file-systems/file-systems|file systems (lecture notes)]]
-- [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|secondary storage]]
+```text
+$ strace mv film.mp4 /mnt/film.mp4
+renameat2(…, "film.mp4", …, "/mnt/film.mp4", …) = -1 EXDEV
+openat(…, "film.mp4", O_RDONLY…) = 3
+openat(…, "/mnt/film.mp4", O_WRONLY|O_CREAT…) = 4
+  96 reads and 96 writes of 128 KB
+unlinkat(…, "film.mp4", 0) = 0
+```
+
+It makes a new file, copies 12 MB, and removes the old row. For a 40 GB file that is 327,680 reads and as many writes, instead of one call. And since the last step is an `rm`, <Try on="table" do="mv app.log /mnt/app.log">moving the log</Try> to another disk frees no more than deleting it did.<Side>Linux compares mounts, not disks. If one directory is mounted in two places, as containers often have it, neither `ln` nor a plain rename works between the two.</Side>
+
+One more result looks like a bug until you see the table. When `a` and `b` are hard links to one file, `rename("a", "b")` [does nothing and reports success](https://man7.org/linux/man-pages/man2/rename.2.html), and both names are still there. The row `b` already has the right number. The `mv` command looks first, and complains that they "are the same file".
+
+## Who may delete a file
+
+The owner, the permissions and the times belong to the file, so a `chmod` through one name shows under all of them. But `rm` changes the directory. What it needs is permission to write there, and the file has no say:
+
+```text
+$ ls -l root.txt
+-rw------- 1 root root 7 Dec 29 03:19 root.txt
+$ cat root.txt
+cat: root.txt: Permission denied
+$ rm -f root.txt; ls | wc -l
+0
+```
+
+This ran as an ordinary user, in a directory of their own.<Side>In a shared directory such as `/tmp` that would be a nuisance, so it has the *sticky bit*. There, only the owner of the file or of the directory may remove a row.</Side>
+
+## What each call touches
+
+[Chapter 11](https://ospp.cs.washington.edu/) of Anderson and Dahlin's book asks five things of a file system. It should be reliable, large and cheap, and fast, find data by name, and let owners decide who may use their files. The calls that programs make for this divide into those that work on names and those that work on a file:
+
+| Calls | Work on | Good to know |
+| --- | --- | --- |
+| `link`, `symlink`, `unlink`, `rename`, `mkdir`, `rmdir` | rows of a directory | each adds or removes a row; `rename` does both in one step |
+| `open` | a path, then a file | walks the path and checks permissions once, and not again |
+| `read`, `write`, `lseek`, `close` | the open file | don't use the name, so it may change or go |
+| `fsync` | the open file | waits until its contents are on the disk, but makes no promise about its row |
+
+`write` returns as soon as the kernel has the bytes in memory. What a power cut can do before they reach the disk, and why the row needs an `fsync` too, is a [subject of its own](/systems/operating-systems/storage-and-file-systems/file-systems). To see the rows as bytes, and get from a number to the text, [walk a real disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories). The design is as old as Unix: its [1974 paper](/systems/research/os-and-virtualization/unix-timesharing-system) already keeps names and numbers in directories, and everything else about a file somewhere else.
+
+<details>
+<summary>How the sessions and the tables were checked</summary>
+
+All output is from [`session.sh`](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview-experiments/session.sh), run on Linux 6.18 with coreutils 9.4 and two ext4 volumes of 64 MB without a journal. [`session.txt`](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview-experiments/session.txt) has it in full. On the page, `strace` lines are shortened, and the reads and writes are counted.
+
+The tables answer from a model. To test it, 60 sessions of `rm`, `mv` and `ln`, 56 of them random, were run on real volumes by [`record.py`](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview-experiments/record.py). After each command the model has to give the same error message, names, link counts, sizes and symbolic link targets, and the same space in use to within 8 KB. New files get the lowest free number here, which ext4 doesn't always do.
+
+</details>

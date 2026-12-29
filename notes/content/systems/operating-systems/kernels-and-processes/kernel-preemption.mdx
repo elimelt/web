@@ -8,214 +8,166 @@ tags:
 date: 2026-12-11
 updated: 2026-12-22
 status: evergreen
-description: Where Linux can take a CPU away from a task running kernel code under the none, voluntary, full, lazy and PREEMPT_RT models, and why Linux 7.0 made lazy preemption the default. A measurement under PREEMPT_NONE shows the wakeup latency that a non-preemptible kernel copy adds.
+description: Where Linux may take the CPU from a task that is running kernel code. One system call, recorded under preempt=none, full and lazy, shows how long a woken task waits and why, and what Linux 7.0 and 7.4 changed.
 sources:
-  - title: "Corbet (2024), The long road to lazy preemption, LWN"
-    url: https://lwn.net/Articles/994322/
-    type: article
-  - title: "Corbet (2023), Revisiting the kernel's preemption models (part 1), LWN"
-    url: https://lwn.net/Articles/944686/
-    type: article
-  - title: "Corbet (2023), Revisiting the kernel's preemption models (part 2), LWN"
-    url: https://lwn.net/Articles/945422/
-    type: article
-  - title: "Corbet (2020), Four short stories about preempt_count(), LWN"
-    url: https://lwn.net/Articles/831678/
-    type: article
-  - title: "Corbet (2025), Extending the time-slice-extension discussion, LWN"
-    url: https://lwn.net/Articles/1038235/
-    type: article
-  - title: "Corbet (2026), PostgreSQL and the end of PREEMPT_NONE, LWN"
-    url: https://lwn.net/Articles/1067029/
-    type: article
-  - title: "Linux kernel documentation, Scheduler preemption models"
-    url: https://docs.kernel.org/next/scheduler/sched-preemption.html
+  - title: "Linux 7.4 documentation, Scheduler preemption"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-preemption.rst
     type: documentation
-  - title: "Linux, kernel/Kconfig.preempt"
-    url: https://github.com/torvalds/linux/blob/master/kernel/Kconfig.preempt
+  - title: "Linux v7.4, kernel/sched/core.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c
     type: source
-  - title: "Linux v6.18, kernel/sched/core.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c
+  - title: "Linux v7.4, kernel/Kconfig.preempt"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/Kconfig.preempt
+    type: source
+  - title: "Linux v7.4, include/linux/preempt.h"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/preempt.h
     type: source
   - title: "Linux v6.18, mm/process_vm_access.c"
     url: https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c
     type: source
-  - title: "Zijlstra (2025), sched: Further restrict the preemption modes, commit 7dadeaa6e851"
-    url: https://github.com/torvalds/linux/commit/7dadeaa6e851
-    type: source
-  - title: "Galbraith (2024), tbench results for the lazy preemption patches, LKML"
-    url: https://lkml.iu.edu/hypermail/linux/kernel/2410.1/00023.html
-    type: mailing-list
-  - title: "Phoronix (2026), Linux 7.0 scheduler updates land time slice extension"
-    url: https://phoronix.com/news/linux-7.0-scheduler
+  - title: "Corbet (2026), PostgreSQL and the end of PREEMPT_NONE, LWN"
+    url: https://lwn.net/Articles/1067029/
     type: article
+  - title: "Dipietro (2026), sched: Restore PREEMPT_NONE as default, patch and discussion"
+    url: https://patchew.org/linux/20260403191942.21410-1-dipiets@amazon.it/
+    type: mailing-list
+  - title: "Dipietro (2026), benchmark results with and without huge pages, LKML"
+    url: https://lkml.iu.edu/2604.1/01725.html
+    type: mailing-list
+  - title: "Freund (2026), on the cause of the PostgreSQL slowdown, LKML"
+    url: https://lkml.iu.edu/2604.0/07184.html
+    type: mailing-list
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-A real-time task on a Linux 6.18 kernel running as `PREEMPT_NONE` slept and woke about once a millisecond. When the other task on its CPU ran a user-space loop, the wakeups were late by a median 18 µs. When that task was copying memory with `process_vm_readv()`, they were late by a median 337 µs.
+A timer fires half a millisecond into a system call and wakes a task. The CPU is busy copying memory for that call, and the woken task wants it. Here is that moment on one Linux 6.18 kernel, booted with three values of `preempt=`: how long the task waited, and what the kernel was running when it gave the CPU up, innermost function first.
 
-The difference comes from kernel preemption, the scheduler's ability to take a CPU away from a task while that task executes kernel code, instead of waiting until the task blocks or returns to user space. Linux offers five **preemption models**, `none`, `voluntary`, `full`, `lazy` and `PREEMPT_RT`, and each states at which points of kernel execution a pending request to reschedule takes effect. They run the same scheduling policy and differ only in how long a woken task can wait for a CPU that is busy in the kernel. That latency is traded against throughput, and against the amount of code needed to keep long kernel paths from stalling the system.
+<PreemptStacks />
 
-User-space code is preemptible under every model. A timer or device interrupt that arrives while a task runs in user mode returns through the kernel, which switches tasks on the way out if a switch is due.
+These microseconds are emulated, here and in the figures below. QEMU ran the kernel and counted each instruction as one nanosecond, which makes a run repeat exactly. The places where the kernel switches are the real ones. The times are not, and a real CPU would also divide them differently among the steps of the call.
 
-## Where the kernel can switch tasks
+## Asked is not switched
 
-When the scheduler decides that the running task should give up its CPU (a higher-priority task woke, or the running task used up its slice), it does not switch on the spot. It calls `resched_curr()`, which sets the flag `TIF_NEED_RESCHED` in the running task's thread-info flags. If the task runs on another CPU, `resched_curr()` also sends that CPU an inter-processor interrupt. The switch happens later, at the first point where the kernel checks the flag and is allowed to act on it. The kernel checks the flag at these points:
+All three kernels decided at once that the woken task should run. The decision only [sets a flag](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L1223) on the task that has the CPU. The switch comes later, when the running code reaches a place that reads the flag and is allowed to act on it.
 
-1. **Return to user space.** Every system call, interrupt and exception that entered from user mode checks the flag before returning, under every model.
-2. **Blocking.** A task that sleeps on a lock, a wait queue or I/O calls `schedule()` itself.
-3. **`cond_resched()`.** An explicit call, placed by hand in long kernel loops, that calls the scheduler if the flag is set.
-4. **Return from an interrupt into kernel code.** The interrupt exit path (`irqentry_exit()`) can call `preempt_schedule_irq()` when the interrupted kernel code was preemptible.
-5. **`preempt_enable()`.** Ending a non-preemptible section can call the scheduler directly.
+While a program runs its own code, that place is close: the timer interrupt returns to the program [through the kernel's exit path](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#kernel-to-user), and that path reads the flag whatever `preempt=` says. Inside a system call the next place can be far away. In 6.18 the setting decides which ones count:
 
-Kernel code is not preemptible everywhere even under full preemption. Each task has a `preempt_count`, a word that is non-zero while preemption is disabled ([Corbet, 2020](https://lwn.net/Articles/831678/)). Its low byte counts nested `preempt_disable()` calls, which `spin_lock()` and per-CPU accesses make implicitly. The next fields count nested softirq, hardirq and NMI contexts. Its most significant bit mirrors the need-resched flag. On x86 that bit is inverted, set when no reschedule is pending. `preempt_enable()` can then decrement the count and test the whole word against zero in one instruction to decide whether to call `preempt_schedule()`.
+| Place that may switch | none | voluntary | full | lazy |
+| --- | :-: | :-: | :-: | :-: |
+| return to user space | yes | yes | yes | yes |
+| the task goes to sleep | yes | yes | yes | yes |
+| `cond_resched()`, a check written into a loop | yes | yes | | |
+| `might_sleep()`, a mark on functions that may block | | yes | | |
+| the end of an interrupt that arrived in kernel code | | | yes | yes |
+| `preempt_enable()`, the end of a protected stretch | | | yes | yes |
 
-## The five models
+The bold line in each stack is the place that let the task in. Under `none` the call went on until it reached a `cond_resched()`. Under `full` the end of the timer interrupt was enough. Under `lazy` it was the end of an interrupt too, but a later one, almost 3 ms on.
 
-The models choose which of points 3 to 5 are active.
+None of this is about which task deserves the CPU. That is the job of [a scheduling policy](/systems/scheduling/1-single-resource/uniprocessor-scheduling), for ordinary tasks [EEVDF](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals), and `preempt=` doesn't change it.
 
-| Model | Preempts kernel code at | Configured by |
-| --- | --- | --- |
-| `none` | `cond_resched()` only | `CONFIG_PREEMPT_NONE` |
-| `voluntary` | `cond_resched()` and every `might_sleep()` site | `CONFIG_PREEMPT_VOLUNTARY` |
-| `full` | interrupt exit and `preempt_enable()` whenever `preempt_count` is 0 | `CONFIG_PREEMPT` |
-| `lazy` | as `full` for RT and deadline tasks; fair-class requests wait for the next tick or the return to user space | `CONFIG_PREEMPT_LAZY` |
-| `PREEMPT_RT` | as `full`, and also inside `spinlock_t` sections, which become sleeping locks | `CONFIG_PREEMPT_RT` |
+## The wait is a sawtooth
 
-`none` was the only model until 2002, when Robert Love's preemptible-kernel patch was merged for 2.5.4 as `CONFIG_PREEMPT`. Under `none`, a kernel path that runs for milliseconds without sleeping holds the CPU for milliseconds. Kernel developers spent two decades adding `cond_resched()` to loops that walk page tables, copy files or tear down address spaces.
+The system call is [`process_vm_readv()`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), which reads another process's memory. It takes 1,024 pages at a time and goes over them three times: to pin them in memory, to copy them, and to release them. Each dot below is one call under `preempt=none`, with the timer 100 µs later than in the call before.
 
-Ingo Molnar's voluntary preemption (Linux 2.6.13, 2005) turned every `might_sleep()` annotation into a `cond_resched()`. `might_sleep()` marks a function that may block, and exists to catch callers that hold a spinlock. Each site is by construction a place where switching tasks is safe. According to its description, the patch added about 0.2% to the kernel's text, where full preemption added 3.5%.
+<PreemptChecks id="checks" />
 
-Since Linux 5.12 (2021), `CONFIG_PREEMPT_DYNAMIC` builds one kernel that can run as `none`, `voluntary` or `full`, chosen with the `preempt=` boot parameter or at run time through `/sys/kernel/debug/sched/preempt` ([Corbet, 2023, part 1](https://lwn.net/Articles/944686/)). It switches between them by patching static calls and static keys. Under `none`, `cond_resched()` calls the scheduler, and `preempt_schedule()` and `irqentry_exit_cond_resched()` return immediately. Under `full` the reverse holds.
+The pin loop reads the flag at every page, and a task woken there runs within 12 µs. The other two loops never read it. A task woken at the start of a copy waits for the whole copy and the release, and one woken later waits for what is left of them. That draws one slanted tooth per batch.
 
-`PREEMPT_RT`, maintained out of tree for 20 years, was merged in Linux 6.12 (November 2024). It converts most `spinlock_t` and `rwlock_t` locks into priority-inheriting `rt_mutex`es and runs most interrupt handlers in kernel threads. Code that holds such a lock can then be preempted. The remaining non-preemptible regions are short: raw spinlocks, which the scheduler and interrupt core keep, and explicit `preempt_disable()` sections.
+The worst wait is therefore the longest stretch without a check, however long the call is and however many checks the rest of it has. On a real Xeon under `none`, where one batch took 728 µs by the wall clock, a task woken at random moments of this call waited [337 µs at the median](kernel-preemption-experiments/summary.json), a little under half a batch.
 
-The figure applies each model's rules to a task, the hog, in the middle of a long `process_vm_readv()` call. The call copies memory in 4 MiB batches, and its only preemption points fall between batches. The batch length is the measured one, and the slider moves the wakeup.
+## Placing the checks by hand
 
-<PreemptTimeline scenario="syscall" caption="RT task wakes while the hog copies memory in process_vm_readv(). The rows are computed from the preemption rules of each model; the batch length, 730 µs, is the median measured for 4 MiB batches." />
+Suppose that wait is your problem and `none` is your kernel. The dashed lines in the listing are places where you can add a check. Try the one that you expect to help most before you read on.
 
-## `cond_resched()` and why it is being removed
+A check <Try on="checks" do="2">between the loops</Try> does little. The longest wait goes from 752 to 663 µs of emulated time, because the copy is most of the stretch. One <Try on="checks" do="1">inside the copy loop</Try> brings it down to 98. What remains is the release loop, which is in another file, [`mm/gup.c`](https://github.com/torvalds/linux/blob/v6.18/mm/gup.c#L401). With <Try on="checks" do="5">a check there as well</Try>, no wait is longer than 11.
 
-Under `none` and `voluntary`, latency depends on where the authors of each long loop placed `cond_resched()` calls. A missing call shows up as a soft-lockup warning or a latency spike on some workload, and someone adds one. The kernel had about 1,400 of them by 2023 ([Corbet, 2023, part 2](https://lwn.net/Articles/945422/)). Under `full` they are dead code, since any preemptible point is already a scheduling point.
+That mends one system call. Linux 6.18 has 1,291 lines with `cond_resched()` in them. Each is one person's judgement that one loop can run long, and nothing says where the next is missing until a task waits there, so the list is never complete.
 
-The issue came up again in 2023 with Ankur Arora's work on clearing huge pages with string instructions. Clearing a 1 GiB page in one `rep stosb` is faster than clearing it in 4 KiB chunks, but a single instruction has no place for a `cond_resched()`. Arora proposed a flag, `TIF_ALLOW_RESCHED`, that would make a marked region preemptible under `none`. Linus Torvalds and Thomas Gleixner argued instead for making every kernel preemptible and removing `cond_resched()` altogether. Gleixner estimated that this would "trade ~3000 lines of unholy hacks for about 100-200 lines" of scheduler code and placed a permanent NAK on new `cond_resched()` calls.
+Under `full` and `lazy` those lines do nothing. The end of any interrupt is already a place to switch, and the author of a new loop has nothing to add.
 
-Throughput was the obstacle, because under `full` every wakeup of a fair-class task can preempt kernel code at once. A task holding a sleeping lock (a mutex) can be switched out while other tasks queue on the lock behind it. The `none` model never preempts kernel code, so lock holders finish their critical sections, and for many server workloads that matters more than latency.
+## Lazy: wait, but not past a tick
 
-## Lazy preemption
+`full` answers within 12 µs and needs no checks. Its weakness is what the interrupted task may be holding. If that is a mutex and the newcomer asks for the same one, the CPU has to switch away again at once. The kernel's documentation gives [this reason](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-preemption.rst), along with the cost of refilling caches, for a model in between.
 
-Lazy preemption, by Peter Zijlstra and Gleixner and merged in Linux 6.13 (January 2025), adds a second flag, `TIF_NEED_RESCHED_LAZY` ([Corbet, 2024](https://lwn.net/Articles/994322/)). The rules are in `kernel/sched/core.c` and `fair.c` as of [Linux 6.18](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c):
+`lazy` has two flags. For a real-time task the scheduler sets the usual one, and the task is let in as under `full`. For an ordinary task it sets a second flag, which only the return to user space obeys. By then the system call has finished and released its locks. If the call is still running at the scheduler's next tick, the tick sets the usual flag, and the end of that same interrupt switches.
 
-- The fair scheduler (EEVDF) requests preemption through `resched_curr_lazy()`, from wakeup preemption, from `update_curr()` when the current task's slice runs out, and from its tick handler. Under `lazy` that sets the lazy flag instead of `TIF_NEED_RESCHED`.
-- The RT and deadline classes call `resched_curr()`, which always sets `TIF_NEED_RESCHED`. A reschedule of the idle task is also always immediate.
-- The return to user space acts on either flag. Interrupt exit into the kernel, `preempt_enable()` and `cond_resched()` act only on `TIF_NEED_RESCHED`.
-- The scheduler tick turns a pending lazy flag into `TIF_NEED_RESCHED`, so a task in a long kernel path is preempted within one tick period (4 ms at `HZ=250`, 1 ms at `HZ=1000`).
+Up to 6.19 a kernel was built as `none` unless somebody chose otherwise, and since 7.0 the choice is `lazy`. In this call, would you expect the change to make an ordinary task wait longer, or less long?
 
-A fair-class task in the kernel is therefore preempted almost as rarely as under `none`, and finishes its critical sections. Its delay is bounded, though, and the bound needs no `cond_resched()`. Gleixner estimated that fewer than 5% of the existing `cond_resched()` calls guard paths where the tick bound would be too long. A further patch in the series, "laziest", which would also have made the tick's promotion lazy, was not merged.
+<PreemptModels id="models" />
 
-<PreemptTimeline scenario="lazy" caption="Fair task wakes while the hog is in a long system call with a cond_resched() every millisecond, with a 4 ms tick (HZ=250). The rows are computed from the preemption rules of each model." />
+It waits about nine times longer, 1,610 µs of emulated time at the median against 172. A tooth under `none` is as long as an unchecked loop. Under `lazy` it is as long as a tick, 4 ms in this kernel and 1 ms in one built with `HZ=1000`. The last tooth is shorter because the call returns before the tick comes.
 
-In this scenario the switch to the fair task happens at a `cond_resched()` under `none` and `voluntary`, at the wakeup under `full`, and at the next tick under `lazy`, unless the hog returns to user space first. With the wakeup moved past a tick, the request waits for the following tick or for the end of the system call.
+In exchange, the limit holds in every loop, including the ones where nobody thought of a check. And this call is an unusually long one. A call that takes 20 µs is over long before the tick, so the wait is at most 20 µs, and the switch comes with no kernel lock held.
 
-## Spinlocks and PREEMPT_RT
+A task that can't wait has to say so. <Try on="models" do="realtime">Make it real-time</Try>, and `lazy` does what `full` does.
 
-No model except `PREEMPT_RT` preempts a task that holds a `spinlock_t`, because `spin_lock()` raises `preempt_count`. The switch happens at the `preempt_enable()` inside `spin_unlock()` under `full` and `lazy`, and at the next explicit point under `none` and `voluntary`. Under `PREEMPT_RT` the lock is an `rt_mutex`, and a woken RT task preempts the holder at once. If the RT task then needs the same lock, priority inheritance runs the holder at the RT task's priority until it releases the lock.
+## Where even full may not switch
 
-<PreemptTimeline scenario="lock" caption="RT task wakes while the hog holds a spinlock_t for 1 ms, far longer than a typical hold time, to make the switch points visible. The rows are computed from the preemption rules of each model." />
+So far `full` has let the task in within 12 µs at every moment of the call. Now <Try on="models" do="realtime off">turn preemption off for the copy</Try>, with `preempt_disable()` before the loop and `preempt_enable()` after it. The teeth come back, under `full` as well.
 
-## A non-preemptible copy under PREEMPT_NONE
+`preempt_disable()` adds one to a counter, [`preempt_count`](https://github.com/torvalds/linux/blob/v7.4/include/linux/preempt.h), and an interrupt that ends in kernel code may switch only if the counter is zero. Otherwise the flag stays set. `preempt_enable()` subtracts one, and when that makes zero it reads the flag itself, which is how each of those waits ended.
 
-The test machine's kernel could run only as `none` (see *What could not be measured here*), so the measurement isolates one quantity on which the models differ, the delay that a non-preemptible stretch of kernel code adds to an RT wakeup.
+Most code raises the counter without naming it. `spin_lock()` does, because [others would spin for as long as the holder is switched out](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#when-there-are-more-threads-than-cores). An interrupt handler does too, in other bits of the same word, so a handler is never switched out halfway.
 
-A cyclictest-like probe ([`lat.c`](kernel-preemption-experiments/lat.c)) ran with `SCHED_FIFO` priority 80. It slept until an absolute deadline drawn uniformly from 0.8 to 1.2 ms after the previous one, and recorded how late it woke. A `SCHED_OTHER` hog ([`hog.c`](kernel-preemption-experiments/hog.c)) ran a system call in a loop on the same CPU. Each case ran 3 times for 10 s, about 10,000 wakeups per run.
+What `full` promises, then, is a wait no longer than the longest stretch with the counter raised. `PREEMPT_RT` shortens those stretches. It turns most spinlocks into locks that sleep, whose holder can be switched out, and lends that holder [the priority of the task it blocks](/systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic).
 
-Most long system calls barely affected the probe, because the paths they run already contain `cond_resched()` calls:
+Twelve of the 94 switches under `full` had this stack, without any added `preempt_disable()`. Why didn't the end of the timer's interrupt let the task in?
 
-| Hog on the probe's CPU | One call takes | Median latency | 99th percentile |
-| --- | --- | --- | --- |
-| nothing (idle) | | 29 µs | 102 µs |
-| user-space loop | | 18 µs | 51 µs |
-| `getpid()` loop | 0.07 ms per 1,000 calls | 25 µs | 61 µs |
-| `fork()` with 1 GiB populated | 11.5 ms | 40 µs | 88 µs |
-| `mmap` and `munmap` of 256 MiB | 69.5 ms | 35 µs | 131 µs |
-| `fallocate` of 1 GiB in a memfd | 112 ms | 25 µs | 93 µs |
-| `mlock` and `munlock` of 1 GiB | 60.5 ms | 44 µs | 113 µs |
-| `process_vm_readv` of 64 MiB in 4 MiB iovecs | 11.6 ms | 337 µs | 801 µs |
+```text
+preempt_schedule
+preempt_schedule_thunk
+_raw_spin_unlock
+follow_page_pte
+__get_user_pages
+```
 
-The idle case is slower than the user-space loop, consistent with the CPU first leaving its idle state.
+<details>
+<summary>What held it back</summary>
 
-Only `process_vm_readv()` delayed the probe by hundreds of microseconds. In [`mm/process_vm_access.c`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), each iovec is handled in batches of at most `PVM_MAX_USER_PAGES` = 1,024 pages (4 MiB). A batch first pins the remote pages with `pin_user_pages_remote()`, whose page loop calls `cond_resched()`, and then copies them with no preemption point. Varying the iovec size varies the length of one non-preemptible stretch, up to the 4 MiB cap.
+`preempt_schedule` is what `preempt_enable()` calls. The pin loop was holding the lock of a page table when the timer fired. The counter wasn't zero, so the end of the interrupt left the flag set. Releasing the lock brought the counter to zero, and the `preempt_enable()` inside the unlock called the scheduler.
 
-A wakeup that lands in the copy phase of a batch waits for the rest of the batch, and one that lands while pages are being pinned waits almost nothing. A model built on that rule takes as inputs
+</details>
 
-- the batch durations, from the measured call times, weighted by length, because a wakeup at a random instant is more likely to land in a long batch;
-- the pinning share, taken as 10%, since a 4 MiB `process_vm_readv()` took 6 to 11% longer than a user-space `memcpy` of the same 4 MiB ([`pincost.c`](kernel-preemption-experiments/pincost.c));
-- the fixed part of the latency, from the 16 KiB runs, whose batches take under 2 µs.
+## What is left in 7.4
 
-Under `full` and `lazy`, an RT wakeup preempts at the interrupt exit whatever the batch size, so the model predicts the 16 KiB distribution for every size.
+Since 7.0, a kernel for x86, arm64, PowerPC, RISC-V, s390 or LoongArch [can only be built as `lazy`, the default, or `full`](https://github.com/torvalds/linux/blob/v7.4/kernel/Kconfig.preempt). Booted with `preempt=none`, 7.4 runs as `lazy`. In such a kernel `cond_resched()` [returns 0 and does nothing else](https://github.com/torvalds/linux/blob/v7.4/include/linux/sched.h#L2153). Yet 1,325 lines still have it, and a few old architectures, which can't preempt the kernel at all, still need them.
 
-<PreemptTimeline scenario="measured" />
+`lazy` has also become less patient. This is the ordinary task again, in the same call:
 
-| iovec size | Batch time | Measured median (runs) | Model median | Measured p99 (runs) | Model p99 |
-| --- | --- | --- | --- | --- | --- |
-| 16 KiB | 1.8 µs | 50 µs (46 to 54) | 51 µs | 86 µs (82 to 88) | 87 µs |
-| 256 KiB | 46 µs | 67 µs (67 to 69) | 68 µs | 116 µs (114 to 130) | 116 µs |
-| 1 MiB | 162 µs | 112 µs (106 to 125) | 116 µs | 229 µs (207 to 240) | 232 µs |
-| 2 MiB | 326 µs | 176 µs (156 to 207) | 182 µs | 400 µs (374 to 409) | 408 µs |
-| 4 MiB | 728 µs | 337 µs (306 to 377) | 341 µs | 801 µs (722 to 822) | 810 µs |
-| 16 MiB | 742 µs | 354 µs (345 to 369) | 349 µs | 757 µs (725 to 797) | 779 µs |
+<PreemptNow />
 
-The model stays within 8% of the measured median and 99th percentile at every size, including 64 KiB (not shown), and the 16 MiB row shows the 4 MiB cap. A 4 MiB copy costs an RT task under `none` about 290 µs at the median and 715 µs at the 99th percentile over what it would wait under `full`, `lazy` or `PREEMPT_RT`. The `voluntary` model adds nothing here, because the copy loop contains no `might_sleep()`.
+On 7.4 no wait is longer than 716 µs of emulated time. Since 7.1 the scheduler on x86, though not on arm64, [also sets a precise timer](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/features.h#L68) for the moment when the running task has used up its slice, and that timer sets the usual flag. An ordinary task now waits for the slice, the tick or the return to user space, whichever comes first. A slice is 0.7 ms on one CPU, as here, and grows to 2.8 ms on eight or more. With the timer turned off (`NO_HRTICK`), 7.4 drew the 4 ms teeth again.
 
-The 16 KiB baseline is slower than the user-space loop (50 µs compared with 18 µs at the median), as are the other hogs that touch much memory (`read` from `/dev/zero`, `mlock`). A plausible cause is that the hog evicts the probe's cache lines and TLB entries between wakeups, but that was not tested.
+The loss of `none` was contested. Days before 7.0 came out, an engineer at Amazon reported that PostgreSQL on a 96-CPU Arm server handled [50,752 transactions a second under `lazy` and 98,566 under `none`](https://patchew.org/linux/20260403191942.21410-1-dipiets@amazon.it/). Its large buffer pool was in 4 KiB pages, and the server [took page faults with a database lock held](https://lkml.iu.edu/2604.0/07184.html). Under `none` a fault ran to its end. Under `lazy` a task could be switched out in the middle of one, while the others waited for its lock.
 
-Every case had a maximum between 2.1 and 10.8 ms, including the idle CPU. The host reported 0 to 110 ms of steal time per 10-s run on the probe's CPU, so the maxima reflect the virtual machine's host more than the guest's preemption model.
+With huge pages [the gap closed](https://lkml.iu.edu/2604.1/01725.html), to 186,665 against 189,934, and [`lazy` stayed the default](https://lwn.net/Articles/1067029/). It is the mutex problem again, with a lock that the kernel can't see. For such locks 7.0 added [a time-slice extension](https://github.com/torvalds/linux/blob/v7.4/Documentation/userspace-api/rseq.rst): a thread marks its critical section, and the kernel may give it 5 µs more to finish.
 
-## What preemption costs in throughput
+## Catch your own
 
-Mike Galbraith ran `tbench` with 8 clients for 30 s on a 4-core i7-4790 against the lazy-preemption patches in October 2024 ([LKML](https://lkml.iu.edu/hypermail/linux/kernel/2410.1/00023.html)). Relative to a kernel statically built as `voluntary` (3,620 MB/s, without CPU vulnerability mitigations):
+The kernel can show you the same thing for a task of yours. This script needs root:
 
-| Kernel | Relative throughput |
+<Listing file="kernel-preemption-experiments/watch.sh" name="watch.sh" />
+
+Each `sched_waking` line is a wake, and the next `sched_switch` line is the task getting the CPU. The time between them is the wait. The stack names the place that ended it, and below that name is the code you waited for:
+
+| On the stack | Place |
 | --- | --- |
-| static `none` | 1.003 |
-| static `full` | 0.952 |
-| dynamic, booted as `none` | 0.980 |
-| dynamic, booted as `voluntary` | 0.965 |
-| dynamic, booted as `full` | 0.960 |
-| dynamic, booted as `lazy` | 0.959 |
-| `PREEMPT_RT`, `full` | 0.649 |
-| `PREEMPT_RT`, `lazy` | 0.824 |
-| static `voluntary` with mitigations on | 0.747 |
+| `__cond_resched` | a check, or a `might_sleep()` under `voluntary` |
+| `preempt_schedule_irq` | the end of an interrupt |
+| `preempt_schedule` | `preempt_enable()`, often inside an unlock |
+| `exit_to_user_mode_loop` | the return to user space |
 
-On a non-RT kernel the model moves this networking benchmark by 2 to 5%, less than enabling the mitigations does. Under `PREEMPT_RT`, lazy preemption recovered about half of the loss, by keeping fair tasks that hold sleeping spinlocks from being preempted.
+<details>
+<summary>How the waits were recorded</summary>
 
-## Linux 7.0: lazy by default
+[`init.c`](kernel-preemption-experiments/init.c) is the only program in a guest with one CPU and a tick of 4 ms. It calls `process_vm_readv()` on 32 MiB of its own memory again and again, each time with a timer set to fire 100 µs later into the call, and a second task sleeps until that timer. [`record.sh`](kernel-preemption-experiments/record.sh) boots it under QEMU with `-icount shift=0`, and [`waits.py`](kernel-preemption-experiments/waits.py) reads the trace into [`waits.json`](kernel-preemption-experiments/waits.json). Three calls at the start of each boot are left out.
 
-Commit [7dadeaa6e851](https://github.com/torvalds/linux/commit/7dadeaa6e851), "sched: Further restrict the preemption modes", by Zijlstra (posted December 2025), went into Linux 7.0, released in April 2026. In [`kernel/Kconfig.preempt`](https://github.com/torvalds/linux/blob/master/kernel/Kconfig.preempt), `PREEMPT_LAZY` becomes the default on every architecture that supports it. `PREEMPT_NONE` is available only on architectures that cannot preempt the kernel at all (`ARCH_NO_PREEMPT`), and `PREEMPT_VOLUNTARY` only on those without lazy support. On arm64, LoongArch, PowerPC, RISC-V, s390 and x86, the remaining choices are `full` and `lazy`.
+The kernel is 6.18, built from [`kernel.config`](kernel-preemption-experiments/kernel.config) with [`checks.patch`](kernel-preemption-experiments/checks.patch), which adds the three checks and the pair around the copy, each switched on by a boot parameter. With all of them off the call takes 9,463 µs under `none`, against 9,439 on an unpatched kernel. 7.4 is unpatched.
 
-Days before the 7.0 release, Salvatore Dipietro of Amazon posted a patch to restore `none` as the default ([Corbet, 2026](https://lwn.net/Articles/1067029/)). On a 96-vCPU Graviton4 instance, PostgreSQL's `pgbench` simple-update test with 1,024 clients ran at 50,752 transactions per second under 7.0, compared with 98,566 under the previous default. That is 0.51 times as fast, with about 55% of CPU time in PostgreSQL's spinlock `s_lock`. Andres Freund traced the effect to the configuration. With a buffer pool of about 100 GB in 4 KiB pages, PostgreSQL took page faults while holding its user-space spinlocks. A holder preempted at the return from the fault left the other backends spinning. With huge pages, as recommended for such pools, the test ran at about 185,000 transactions per second under both models. Zijlstra replied that any revert would be temporary because `none` is going away, and the patch was not applied.
+For `none` and `full` the lines show a real-time task. An ordinary one waited as long there, to within a microsecond, except in one call out of 94 under `none`, where EEVDF didn't ask for a switch until a later tick. To keep such delays rare, the ordinary task asks for a short slice of 0.1 ms.
 
-The [time-slice extension](https://lwn.net/Articles/1038235/), merged in the same release ([Phoronix, 2026](https://phoronix.com/news/linux-7.0-scheduler)), addresses user-space spinlocks. A thread that enables it with `prctl(PR_RSEQ_SLICE_EXTENSION_SET)` marks its critical section in its restartable-sequence area. If a preemption request arrives inside the section, the kernel grants a short extension (30 µs by default) instead of switching. The thread calls `rseq_slice_yield()` when the section ends.
+The real Xeon was a virtual machine that ran 6.18 as `none`, measured with [`run.py`](kernel-preemption-experiments/run.py): three runs of 10 s, about 30,000 wakeups.
 
-The removal of `cond_resched()` has begun. In July 2026 Heiko Carstens posted a series removing the 29 calls in s390-specific code, since `cond_resched()` is a no-op under both models that s390 still offers. In August 2026 Mark Rutland posted a simplification of `PREEMPT_DYNAMIC` that removes its `none` and `voluntary` paths and the static calls behind `cond_resched()` and `might_resched()`.
-
-> [!note]- How this was measured
-> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz, family 6 model 173), 15 GiB of memory, Linux 6.18.44 built with `PREEMPT_DYNAMIC`, `CONFIG_PREEMPT_NONE=y` as the build default and no `preempt=` parameter, so it ran as `none`; `HZ=250`. Ubuntu 24.04.5, gcc 13.3.0 with `-O2`, Python 3.13.
-> - **Isolation.** [`setup.sh`](kernel-preemption-experiments/setup.sh) made CPU 3 an exclusive cgroup v1 cpuset and moved every movable task to CPUs 0 to 2. Per-CPU kernel threads remained on CPU 3. Steal time on CPU 3 is recorded per run in [`summary.json`](kernel-preemption-experiments/summary.json): 0 to 110 ms per 10-s run.
-> - **Runs.** After `gcc -O2 -o lat lat.c` and `gcc -O2 -o hog hog.c` in the experiment directory, `sudo python3 run.py OUTDIR 10 3` starts the hog on CPU 3, waits 1 s, then runs `lat 3 80 10` beside it; 15 cases, 3 rounds, each round running every case in turn. [`analyze.py`](kernel-preemption-experiments/analyze.py) pools the runs, computes the model and writes `summary.json` and the figure's data. Per-run medians and 99th percentiles are the ranges in the tables.
-> - **Pinning share.** [`pincost.c`](kernel-preemption-experiments/pincost.c) times, per 4 MiB chunk of a populated 64 MiB region, a user-space `memcpy` and a `process_vm_readv()` of the same chunk, interleaved, 1,600 chunks per run on CPU 3; the medians in three runs differed by 44 to 71 µs out of 639 to 713 µs ([`pincost.txt`](kernel-preemption-experiments/pincost.txt)). The kernel copies with `copy_to_user()`, not glibc's `memcpy`, so the difference is an estimate of the pinning time, not a measurement of it.
-> - **Figure.** The timeline rows are computed in the browser from the rules in the table of models. The tests check that implementation against an independent Python simulator ([`preempt_sim.py`](kernel-preemption-experiments/preempt_sim.py), 1-µs time steps, 300 random scenarios), and the measured plot's data against `summary.json`.
-
-> [!note]- What could not be measured here
-> Changing the model at run time needs `/sys/kernel/debug/sched/preempt`, which the guest refused (operation not permitted); there was no `/dev/kvm` to boot other kernels and no tracing support, and the egress proxy blocked kernel.org, so no kernel was built. The `voluntary`, `full`, `lazy` and `PREEMPT_RT` curves in the measured figure are therefore model predictions, and the throughput numbers are Galbraith's. On a machine that allows it, the same harness can be rerun under each model with `echo full > /sys/kernel/debug/sched/preempt`; the model predicts that the `process_vm_readv` rows then collapse onto the 16 KiB row.
-
-## Related notes
-
-- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]]: how the CPU enters and leaves the kernel, the paths on which the checks above run.
-- [[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]]: voluntary and involuntary context switches, and their measured cost.
-- [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]]: spinlocks, and why preempting a lock holder is expensive.
-- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|Real-time scheduling]]: the response-time analysis that assumes preemption costs nothing, and priority inheritance.
-- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: the policies that decide which task should run, as opposed to when the switch can happen.
-- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: when EEVDF asks for a switch, and the slice protection, bandwidth limits and deadline server that delay it.
+</details>

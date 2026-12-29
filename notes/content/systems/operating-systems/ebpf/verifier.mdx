@@ -8,167 +8,210 @@ tags:
 date: 2026-12-14
 updated: 2026-12-22
 status: evergreen
-description: "How the Linux eBPF verifier proves a program memory-safe and terminating by walking every path with abstract register states (types, interval bounds and tnums), and how pruning and precision tracking bound that walk. It also covers reference tracking, hardening against speculative execution, where the range analysis has been unsound, and measured verification cost on Linux 6.18 for loops and for programs whose paths multiply."
+description: "Why the Linux kernel refuses eBPF programs that are safe, and how to rewrite one so that it loads. The verifier keeps a note on what each register can hold, and every refusal, every program that is too large and every verifier exploit comes from what those notes say. Checked by loading the same programs on Linux 6.18 and 7.4."
 authors:
   - elimelt
   - claude-opus-5-5
 sources:
-  - title: "Linux kernel documentation, eBPF verifier"
-    url: https://docs.kernel.org/bpf/verifier.html
+  - title: "Linux v7.4, kernel/bpf/verifier.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c
+    type: source
+  - title: "Linux v7.4, kernel/bpf/scev.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/scev.c
+    type: source
+  - title: "Linux v7.4, kernel/bpf/states.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/states.c
+    type: source
+  - title: "Linux v7.4, BPF Design Q&A"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst
     type: documentation
-  - title: "Linux v6.18, kernel/bpf/verifier.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c
-    type: source
-  - title: "Linux v6.18, kernel/bpf/tnum.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/tnum.c
-    type: source
-  - title: "Linux v6.18, kernel/bpf/Kconfig"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/Kconfig
-    type: source
   - title: "Rybczyńska (2019), Bounded loops in BPF for the 5.3 kernel, LWN"
     url: https://lwn.net/Articles/794934/
     type: article
-  - title: "eBPF Docs, Helper function bpf_loop"
-    url: https://docs.ebpf.io/linux/helper-function/bpf_loop/
-    type: documentation
-  - title: "Nakryiko (2023), bpf: add support for open-coded iterator loops, patch series"
-    url: https://lore.kernel.org/all/20230308035416.2591326-7-andrii@kernel.org/T/
-    type: article
-  - title: "Vishwanathan, Shachnai, Narayana and Nagarakatte (2022), Sound, Precise, and Fast Abstract Interpretation with Tristate Numbers, CGO"
-    url: https://arxiv.org/abs/2105.05398
-    type: paper
   - title: "Vishwanathan, Shachnai, Narayana and Nagarakatte (2023), Verifying the Verifier: eBPF Range Analysis Verification, CAV"
     url: https://link.springer.com/chapter/10.1007/978-3-031-37709-9_12
     type: paper
-  - title: "oss-security (2020), CVE-2020-8835: Linux kernel bpf verifier 32-bit bounds"
-    url: https://openwall.com/lists/oss-security/2020/03/30/3
-    type: article
   - title: "oss-security (2021), CVE-2021-3490: Linux kernel eBPF ALU32 bounds tracking for bitwise ops"
     url: https://www.openwall.com/lists/oss-security/2021/05/11/11
     type: article
-  - title: "Gbadamosi et al. (2024), The eBPF Runtime in the Linux Kernel, arXiv:2410.00026"
-    url: https://arxiv.org/abs/2410.00026
-    type: paper
 ---
 
-`invalid access to packet, off=23 size=1, R2(id=0,off=23,r=14)` is the Linux eBPF verifier rejecting an XDP program that checked that 14 bytes of its packet exist and then read byte 23. The rejection happens at load time, before the program has seen a packet. A program is accepted only if the verifier can prove that every execution reads and writes only memory the program was given, uses no uninitialized register or stack slot, calls kernel functions with correctly typed arguments, releases every resource it acquires, and terminates.
+For a byte `x`, `x % 16` and `x & 15` are the same number. Linux 6.18 loads the eBPF program that uses the second and refuses the one that uses the first.
 
-To build that proof the verifier works as an abstract interpreter. It executes the program on abstract register states instead of concrete values, following both sides of every branch it cannot decide. It rejects the program if any path is unsafe, or if the walk exceeds 1,000,000 processed instructions (`BPF_COMPLEXITY_LIMIT_INSNS`).
+Both are safe. An [eBPF program](/systems/operating-systems/ebpf/overview) runs inside the kernel, where a stray write lands in the kernel's own memory, so the kernel checks each one before it runs for the first time. The part that does the checking is the verifier, and 6.18's has no way of seeing that the first program is as harmless as the second.
 
-The check is sound but incomplete. Every accepted program is safe on all inputs, and some safe programs are rejected because the abstract state lost a fact the proof needed.
+## Safe is not the same as accepted
 
-## The abstract state
+This program takes a value from a packet and uses it as an index into 16 bytes on its stack. Two things about it can change: how wide the value is, and what limits it. Beside each line is what the kernel wrote down after it. Pick a program from the sheet, or press *Next program*, and rule on it before the kernels do. (`s>` compares signed numbers.)
 
-For every register and every 8-byte stack slot, `do_check()` in [`verifier.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/verifier.c) keeps a type and, for numbers, two descriptions of the possible values. A first pass, `check_cfg()`, has already rejected unreachable code and jumps outside the program.
+<Rulings id="rulings" />
 
-The type is `scalar` for a number with no pointer provenance, or one of about twenty pointer types. Among the pointer types are `ctx` (the program's context), `pkt` and `pkt_end`, `map_value`, `map_value_or_null` (a lookup result not yet tested), `fp` (the stack) and BTF-typed kernel pointers.
+No unsafe program was loaded.<Side>Two near misses: <Try on="rulings" do="1:gt16">`r1 > 16`</Try> is off by one, and <Try on="rulings" do="8:sgt15">`r1 s> 15`</Try> lets through every value with its top bit set, because that counts as negative.</Side> The mistakes are all in the other direction. Of the 14 safe programs, 6.18 refused eight and 7.4 refused three.
 
-Adding a scalar to a pointer changes its offset and keeps its type. An ALU operation on two pointers is rejected, because its result would be a number derived from kernel addresses. The one exception is subtraction by a loader with `CAP_PERFMON`.
+The notes on the right explain every answer. The verifier doesn't know that `x % 16` equals `x & 15`, or what the program is for. It keeps one note per register, saying which values the register may hold, and works out the next note from the last one and the instruction. At the table it only asks whether the note on `r1` lies within 0 to 15.
 
-A scalar's values are described twice. The first description is an interval, kept as signed and unsigned minimum and maximum, for both the 64-bit register and its low 32 bits. The second is a **tnum** ([`tnum.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/tnum.c)), a pair `(value; mask)` in which each bit clear in `mask` is known to equal that bit of `value`. After `r1 &= 15`, `r1` is `(0x0; 0xf)`, so every bit above the low four is known to be zero.
+Up to Linux 6.19, the rule for `%` and `/` was to forget everything, so 6.18 arrives at the table with a note that says “any number”. Linux 7.0 [works out a range](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c) when the divisor is a constant.
 
-After each instruction the verifier updates both, the interval's bounds and the tnum's known bits, and uses each to tighten the other.
+The programs that 7.4 still refuses fail for the same reason. <Try on="rulings" do="1:sub_self">Subtracting a copy</Try> always leaves 0, but the note on the result is made from two ranges, and 0 to 255 minus 0 to 255 is -255 to 255. The <Try on="rulings" do="1:test_double">test on `2 * r1`</Try> narrows the note on the doubled copy, while the note on `r1` stays as it was.
 
-A packet pointer also carries a verified range. `pkt(off=14,r=34)` points 14 bytes into the packet, and the first 34 bytes are known to exist. Only a comparison with `pkt_end` extends the range, and every packet access must fall inside it.
+## What a note can say
 
-The state gains information at branches. For example, after `if r0 == 0 goto` with `r0` a `map_value_or_null`, `r0` becomes a `map_value` on the fall-through side. After `if r2 > r3 goto`, with `r2` a packet pointer at offset 34 and `r3` the packet end, `find_good_pkt_pointers()` raises the range on the fall-through side to 34 for `r2` and for every other pointer derived from the same packet base.
+In the log, the note after `r1 &= 15` looks like this. You get it by loading the program with log level 2.
 
-## Reading a verifier log
+```text
+9: (57) r1 &= 15
+   ; R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=15,
+               var_off=(0x0; 0xf))
+```
 
-With `log_level=2` the verifier prints every step of its walk. The figure replays that output for five XDP programs, three accepted and two rejected, with the abstract state of every register after each step, and reconstructs effects the log does not print. A helper call clobbers `r1` to `r5`, and a successful `pkt_end` comparison widens the range of every derived packet pointer.
+| In the log | What it says |
+| --- | --- |
+| `scalar()` | A number, and nothing is known about it |
+| `smin`, `smax`, `umin`, `umax` | The smallest and largest value, read as signed and as unsigned. With `32`, the same for the lower half |
+| `var_off=(0x0; 0xf)` | Bit by bit: a 1 in the second number is an unknown bit, and every other bit is as in the first |
+| `id=1` | Registers with the same id hold copies of one value |
+| `pkt(r=14)` | A pointer into the packet, of which 14 bytes are known to exist |
+| `map_value_or_null` | The result of a map lookup, useless until it has been compared with NULL |
 
-<VerifierLog program="bounds_ok" caption="Verifier logs from Linux 6.18 for five XDP programs. Each step is one line of the log; the register table is the abstract state after it. Queued branches are explored after the current path ends, most recent first, as the log shows them." />
+Ranges and bits are both kept because each can say things the other can't: after `x << 1` the last bit is 0, which a smallest and a largest value can't show.
 
-Each rejection points at one instruction. `bounds_missing` is the program that checks 14 bytes and reads byte 23, and its message names both the access and the range. In `null_unchecked` the dereference of a lookup result fails with `R0 invalid mem access 'map_value_or_null'`, and `null_checked` is accepted once the null test is added.
+A test is how a program adds to a note. After `if r1 > 15 goto exit`, the kernel follows both sides, and on the side that stays the note on `r1` ends at 15. Comparing a packet pointer with the packet's end raises `r` in the same way. The test has to be on the register you then use, or on a copy of it: a test on `r6 = r1` narrows `r1` too, and so does one on `r1 + 1`.
 
-In `null_checked`, the line `from 7 to 11: safe` is a queued path cut short by pruning. In `index_masked`, the `mark_precise` lines after the pointer addition are precision tracking. It walks backward through the four instructions that produced the masked index.
+In C, the compiler has a say too. On 6.18, `i % 10` is refused,<Side>`i % 16` isn't, because clang turns it into `i & 15` before the kernel sees it.</Side> and the natural repair is to add a mask that changes nothing. Here are three ways to write it.
 
-## Pruning and precision
+<Listing id="lookup" file="verifier-experiments/lookup.c" lines="13-20" name="lookup.c, compiled with clang 18 -O2" />
 
-Exploring every path of a program with `k` independent branches costs `2^k` walks, so the verifier prunes. At prune points, such as branch targets, it compares the current state with states already explored to completion from the same instruction. If an old state is at least as general, the current path stops, since everything after that point has been shown safe for a superset of its values. `regsafe()` defines "at least as general" register by register: same type, and old bounds and tnum containing the current ones.
+The first two are refused, because they are the same program. Clang knows that `i % 10` is below 16 and <Try on="lookup" do="16">deletes the mask</Try> as useless. It has removed the one instruction that would have convinced the verifier. In the third, <Try on="lookup" do="19">`hide(i)`</Try> is an empty piece of assembly, `asm volatile("" : "+r"(i))`, after which clang assumes nothing about `i`. The mask stays, and 6.18 loads the program.
 
-That test alone would rarely succeed, because a loop counter or checksum differs on every path. The verifier therefore marks a scalar as **precise** only when a safety decision depended on its value, such as its use as a pointer offset, as a size passed to a helper, or in a branch whose outcome the verifier used. During pruning only a precise scalar has to lie within the old state's range, and an imprecise one matches any value. From each such use, `mark_chain_precision()` walks backward and marks every register and stack slot the value was computed from.
+Notes also cover what a program has to give back. A record reserved in a [ring buffer](/systems/operating-systems/ebpf/maps) or a socket looked up gets an id, and every path to the exit must have submitted, discarded or released it. That is why a forgotten record on an error path shows up as a refusal and not as a stuck consumer.
 
-## Loops
+## When the notes say too much
 
-Before Linux 5.3, `check_cfg()` rejected every backward jump, and compilers had to unroll loops. Since 5.3 the verifier accepts a loop by executing it abstractly, one iteration at a time, until the exit condition holds on every path, without any separate loop analysis ([Rybczyńska, 2019](https://lwn.net/Articles/794934/)). Each iteration is charged against the one-million-instruction budget. Linux 5.2 had raised the size limit for privileged programs to that same figure, from 4,096 instructions.
+The verifier goes through the program once for each way its branches can turn out, and 20 tests in a row can turn out in a million ways. Call each time through a walk. To keep their number in hand, the verifier stops a walk when it reaches an instruction that an [earlier walk passed with notes at least as wide](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/states.c), since whatever follows has been checked for more than this.
 
-Later kernels verify a loop body once. `bpf_loop(n, callback, ctx, flags)`, added in Linux 5.17, calls `callback` from kernel code up to `n` times ([eBPF Docs](https://docs.ebpf.io/linux/helper-function/bpf_loop/)). The verifier checks the callback for an arbitrary iteration, and the helper enforces `n <= 2^23` at run time.
+Here is a program that adds up which of a packet's first bytes are above 127.
 
-**Open-coded iterators**, added in Linux 6.4 ([Nakryiko, 2023](https://lore.kernel.org/all/20230308035416.2591326-7-andrii@kernel.org/T/)), keep the body inline. They use kfuncs such as `bpf_iter_num_new()`, `bpf_iter_num_next()` and `bpf_iter_num_destroy()`. At each `next()` call the verifier widens imprecise scalars against the state of the previous iteration (`widen_imprecise_scalars()`), so the state at the loop head stops changing after a few iterations. Termination comes from the iterator's contract that `next()` eventually returns NULL.
+```c
+r5 = 0;
+if (packet[0] > 127) r5 += 1;
+if (packet[1] > 127) r5 += 2;
+if (packet[2] > 127) r5 += 4;
+```
 
-## Verification cost of loops and of precise values
+It ends in one more line. At the left that line stores `r5`, and at the right it uses `r5` as an index into 8 bytes. Every row is a walk, in the order Linux took them. Move the slider.
 
-Generated XDP programs sum `i XOR ifindex` for `i` from 0 to `N`. The loop is written as a C `for` loop with unrolling disabled, as `bpf_loop()` with a callback, or as a numeric open-coded iterator. Each program was loaded 3 times with the statistics log level.
+<Walks id="walks" />
 
-| N | `for` loop: processed | time | `bpf_loop()`: processed | time | iterator: processed | time |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 116 | 0.07 ms | 36 | 0.09 ms | 78 | 0.12 ms |
-| 1,000 | 11,006 | 1.5 ms | 36 | 0.08 ms | 78 | 0.12 ms |
-| 10,000 | 110,006 | 15 ms | 36 | 0.09 ms | 78 | 0.16 ms |
-| 90,000 | 990,006 | 128 ms | 36 | 0.10 ms | 78 | 0.12 ms |
-| 100,000 | rejected at 1,000,001 | 130 ms | 36 | 0.11 ms | 78 | 0.13 ms |
-| 10,000,000 | rejected at 1,000,001 | 129 ms | 36 | 0.11 ms | 78 | 0.13 ms |
+Any number can be stored, so nothing that the first walk checked depended on `r5`. When a later walk arrives with a different `r5`, it can stop. An index does depend on the number. On meeting that line, the verifier goes back over its walk and marks each note that `r5` was made from as *precise* (the log writes `R5=P7`). From then on a walk may stop there only if its `r5` lies inside the old note, and no two walks have the same `r5`.
 
-For N of 10 and above, the `for` loop costs exactly `11N + 6` processed instructions. The 11-instruction body is walked once per iteration. The counter decides the exit branch and is precise as a result, so no iteration's state prunes another. Once `11N + 6` passes the limit, between N = 90,000 and N = 100,000, the program is rejected after 130 ms of verification.
+| Bytes tested | `r5` is stored | `r5` is an index | `r5` is forgotten, then an index |
+| ---: | ---: | ---: | ---: |
+| 3 | 34 | 61 | 43 |
+| 8 | 79 | 1,797 | 85 |
+| 16 | 156 | 458,757 | 159 |
+| 17 | 163 | 917,509 | 169 |
+| 18 | 170 | refused | 179 |
 
-The `bpf_loop()` and iterator versions processed 36 and 78 instructions at every N. The verifier accepted `bpf_loop()` with N = 10,000,000 because that bound is checked at run time, where the helper would return `-E2BIG`.
+These are instructions processed, and the kernel gives up after a million of them. At 18 bytes it reports `BPF program is too large. Processed 1000001 insn` about a program of 66 instructions. Nothing in the message, or in the 18 tests, points at the last line, which caused it. So when a small program is too large, look for a value that differs on every path and is later used as an offset, a length or a loop bound.
 
-A second sweep isolates precision. Each program reads `k` packet bytes. For each byte above 127 it adds a distinct power of two `2^i` to `r3`, so the `k` branches produce `2^k` distinct values. In `paths_precise`, `r3` is then an offset into a global array of `2^k` bytes. In `paths_imprecise`, it is only stored to memory. That one use of `r3` is the only difference between the programs, and at `k = 16` their verification cost differs by a factor of more than 3,000.
+The last column shows a repair. Write `r5` into a map and read it straight back:
 
-| k | `paths_precise`: processed | states (peak) | time | `paths_imprecise`: processed | states (peak) | time |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 134 | 11 | 0.11 ms | 44 | 4 | 0.05 ms |
-| 8 | 2,054 | 25 | 0.56 ms | 78 | 8 | 0.06 ms |
-| 12 | 32,774 | 41 | 8.6 ms | 114 | 11 | 0.08 ms |
-| 16 | 524,294 | 57 | 135 ms | 156 | 16 | 0.11 ms |
-| 17 | rejected at 1,000,001 | 61 | 257 ms | 162 | 17 | 0.11 ms |
-| 21 | rejected at 1,000,001 | 63 | 262 ms | 198 | 20 | 0.13 ms |
+```text
+*(u64 *)(r6 +0) = r5
+r5 = *(u64 *)(r6 +0)
+r5 &= 0x3ffff
+r6 += r5
+```
 
-As a pointer offset, `r3` is precise, and states that differ only in `r3` cannot prune one another. The cost is `2^(k+3) + 6` processed instructions, doubling per branch until the program is rejected at `k = 17`. A "BPF program is too large" rejection can therefore come from a single use that makes a value precise, far from the place where the paths multiply.
+Another CPU could write to that map at any moment, so the note on what comes back is “any number”. It is the same on every path, so the walks stop again, and the mask is enough to prove the index. The kernel accepts the program because it was made to know less.<Side>The other CPU is real, though. The mask keeps the read in bounds whatever happens. Whether the index is still the right one is up to you, for example with a per-CPU map.</Side>
 
-When `r3` is only stored, it stays imprecise. Paths that meet after each branch collapse into one, and the cost grows by about 8 instructions per branch.
+<details>
+<summary>Why not merge the paths into one note?</summary>
 
-## Acquired references and locks
+A textbook abstract interpreter would join `r5 = 0` and `r5 = 1` into “0 to 1” where the branches meet, and its cost would not depend on the number of paths. It would also lose what holds on one branch only. Join a packet pointer with 34 known bytes and the same pointer with 14, and only 14 are left, so the read that the longer check allowed is refused. Following paths keeps those facts, and it lets the log name one path and one instruction for each refusal. [KLEE](/systems/research/klee) chose the same way and meets the same growth, with a constraint solver where the verifier has ranges.
 
-Memory safety also requires that a program release what it acquires. Helpers such as `bpf_ringbuf_reserve()`, `bpf_sk_lookup_tcp()` and `bpf_kptr_xchg()` are acquire functions (`is_acquire_function()`). Their result receives a reference id, and the verifier records the id with the instruction that created it.
+</details>
 
-A release function, such as `bpf_ringbuf_submit()` or `bpf_sk_release()`, removes the id, and every register holding a copy of the pointer becomes invalid. A path that reaches `exit` with an id still held is rejected with `Unreleased reference id=N alloc_insn=M`, which names the acquiring instruction. Error paths are walked like any other, so a ring buffer record cannot be leaked on one.
+<span id="loops"></span>
 
-`bpf_spin_lock()` is tracked the same way, with stricter rules while the lock is held. The only helper call allowed is `bpf_spin_unlock()`, plus a short list of kfuncs. An `exit` before the unlock is rejected with `cannot be used inside bpf_spin_lock-ed region`.
+## Ten million turns, 17 instructions
 
-## Speculative execution
+A loop is a branch that comes back. From Linux 5.3, when [loops were first allowed](https://lwn.net/Articles/794934/), the verifier walked every turn of one until the exit was certain, and each turn counted against the million. Linux 7.4 can often check the body once for all turns. These two functions add up ten million bytes, and 7.4 loads one of them.
 
-A proof about architectural execution says nothing about what the CPU does speculatively. Since Spectre, the verifier also hardens programs against misprediction. It does so for loaders without `CAP_PERFMON`, for which `bpf_bypass_spec_v1()` and `bpf_bypass_spec_v4()` return false; with CPU mitigations disabled at boot, both return true for every loader and no hardening is applied.
+<Listing id="sum" file="verifier-experiments/sum.c" lines="9-23" name="sum.c, clang 18 -O2, N = 10,000,000" />
 
-- **Masking pointer arithmetic.** For each `ptr += reg` or `ptr -= reg` with a variable offset, `sanitize_ptr_alu()` records how far the pointer may legally move in that direction. The fixup pass rewrites the instruction into a branch-free sequence (`sub`, `or`, `neg`, `arsh`, `and` on the scratch register `AX`) that forces the offset to zero if it exceeds that limit. A mispredicted bounds check can then move the pointer only within its object.
-- **Verifying dead branches.** When the verifier proves a conditional branch always goes one way, `sanitize_speculative_path()` still pushes the other side for exploration in speculative mode, with the compared registers reset to unknown. A load on a path the CPU can only reach by misprediction must also stay in bounds.
-- **Store barriers.** For Spectre v4 (speculative store bypass), a stack store that writes a pointer, or overwrites a slot holding anything other than plain data, is marked `nospec_result`. The fixup pass inserts `BPF_ST_NOSPEC` after it, which the x86 JIT emits as `lfence`.
+It loads the second, after processing 17 instructions. The two differ only in <Try on="sum" do="18">where the 0 comes from</Try>.
 
-## When the verifier is wrong
+Before entering a loop, 7.4 [works out how often it can turn](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/scev.c), and then tries to write notes that hold in every turn. For `i` that is easy: it starts at 0, grows by 1, and so stays within 0 to 9,999,999. A register that the loop leaves alone keeps its note.
 
-`verifier.c` alone is 24,787 lines in Linux 6.18, and it runs on input chosen by the program's author. A bug in its bounds tracking is a kernel memory-safety bug, since a program that passes verification can then read and write outside its objects.
+`sum` is neither. It starts as exactly 0 and changes by an amount nobody knows, so no such note can be worked out, and the kernel goes back to walking turn by turn. But a value read from a global, which lives in a map, begins as “any number”. That is already true in every turn.
 
-Manfred Paul found two such bugs that allowed out-of-bounds kernel reads and writes. CVE-2020-8835 was a miscalculation of 32-bit register bounds in Linux 5.5, which the maintainers handled by reverting the patch in stable kernels. The report noted that the functionality was available to unprivileged users unless `kernel.unprivileged_bpf_disabled` was set ([oss-security, 2020](https://openwall.com/lists/oss-security/2020/03/30/3)).
+| What the loop does, ten million times | 6.18 | 7.4 |
+| --- | ---: | ---: |
+| `count += 7` | refused | 7 |
+| `a[i & 4095] = 0` | refused | 11 |
+| `sum += i`, from 0 | refused | refused |
+| `sum += i`, from a value out of a map | refused | 8 |
+| `*m += i`, the sum kept in a map | refused | 8 |
 
-CVE-2021-3490 was the failure of the ALU32 tracking for `AND`, `OR` and `XOR` to update the 32-bit bounds. It was introduced in 5.7 for `AND` and `OR` and in 5.10 for `XOR` ([oss-security, 2021](https://www.openwall.com/lists/oss-security/2021/05/11/11)). In Linux 6.18 that sysctl defaults to 2, which disables unprivileged loading ([Kconfig](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/Kconfig)); [[systems/operating-systems/ebpf/overview#who-may-load-programs|part 1]] gives the settings and the reason.
+The same loops with 1,000 turns load on both kernels, at 3,003 to 6,004 instructions where they are walked. For 7.4 to skip the walk, the loop also needs a single jump back and a count it can compute, and the loader needs `CAP_PERFMON`.
 
-Formal methods now check parts of the analysis. [Vishwanathan et al. (CGO 2022)](https://arxiv.org/abs/2105.05398) proved the tnum addition and subtraction operators sound and optimal, and contributed the tnum multiplication that Linux now uses.
+On an older kernel, hand the loop over. `bpf_loop()` calls a function of yours [up to 8,388,608 times](https://github.com/torvalds/linux/blob/v7.4/include/linux/bpf.h), and the verifier checks that function once: 36 instructions on 6.18, for ten turns or ten million.<Side>It counts turns only when it runs. Ten million is over its limit, so that call loads, and then returns an error.</Side> The iterator loops behind libbpf's `bpf_for` keep the body in place, and took 78.
 
-Their tool Agni ([CAV 2023](https://link.springer.com/chapter/10.1007/978-3-031-37709-9_12)) extracts the range-analysis operators from the kernel source and checks them with an SMT solver. Across 16 kernels from 4.14 to 5.19, it found operators unsound under a general specification in every version. Once inputs are restricted to states the verifier can actually produce, it proved them sound for kernels after 5.13. Multiplication was excluded because its queries timed out. For about 97% of the violations Agni generated a proof-of-concept program, most of them three instructions or fewer.
+<span id="when-the-verifier-is-wrong"></span>
 
-> [!note]- Deep dive: why the verifier does not merge states
-> A textbook abstract interpreter joins states where control flow merges, widening `r3 ∈ {0}` and `r3 ∈ {1}` into `r3 ∈ [0, 1]`, and reaches a fixed point in a number of steps that does not depend on the number of paths. The eBPF verifier explores paths and prunes them instead. A join would lose facts that hold on one branch only: joining a packet pointer with range `r=34` and the same pointer with `r=14` leaves `r=14`, and the access the longer check allowed is then rejected. Path exploration also makes every rejection concrete: the log names one path and one instruction. When pruning fails, the cost of path exploration grows exponentially, as in the `paths_precise` measurements. Open-coded iterators are the partial exception, since the widening at `next()` approximates a loop invariant instead of unrolling.
+## When the notes are wrong
 
-> [!note]- How the logs and sweeps were produced
-> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44, Ubuntu 24.04, clang 18.1.3, libbpf 1.3.
-> - **Figure.** [`vdemo.bpf.c`](verifier-experiments/vdemo.bpf.c) holds the five programs; [`loadinfo.c`](verifier-experiments/loadinfo.c) loads each with `log_level=2` and saves its log. Map addresses in the logs are masked by [`mask_logs.py`](verifier-experiments/mask_logs.py); the masked logs are in `verifier-experiments/verifier-logs/`, for example [`bounds_missing.txt`](verifier-experiments/verifier-logs/bounds_missing.txt). The figure's tests check that its step count equals each log's "processed N insns" line (16, 6, 7, 13 and 10) and that the accepted and rejected programs and the rejection messages match the logs.
-> - **Sweeps.** [`gen.py`](verifier-experiments/gen.py) writes the loop and path programs; [`sweep.py`](verifier-experiments/sweep.py) compiles each, loads it 3 times with `log_level=4` (statistics only) and records processed instructions, peak states and `verification_time` from the log. Times in the tables are medians of the 3 loads; all values are in [`results.json`](verifier-experiments/results.json). The processed-instruction and state counts were identical across the 3 loads.
-> - **Limits.** Only Linux 6.18 was available, so the history of loop support before `bpf_loop()` (5.17) and open-coded iterators (6.4) is given from its sources, not measured.
+A note that says too little or too much costs the programmer some time. A note that is false costs the kernel its protection, because nothing checks these reads and writes again once the program is loaded.
 
-## Related notes
+Suppose some instruction leaves 1 in `r1` while its note says 0. The attacker needs only two more lines:
 
-- [[systems/operating-systems/ebpf/isa-and-jit|Part 2: Instruction set and JIT compiler]]: the instructions the verifier interprets and the rewrites it enables.
-- [[systems/operating-systems/ebpf/maps|Part 4: Maps and the ring buffer]]: the objects behind `map_value` pointers, and the ring buffer's reserve and submit pair, which the verifier tracks as a reference that must be released.
-- [[systems/operating-systems/ebpf/btf-and-core|Part 6: BTF and CO-RE]]: the type information that lets the verifier type kernel pointers.
-- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The kernel abstraction]]: hardware protection, which the verifier replaces with a proof for code that runs inside the kernel.
+| Instruction | The note | The machine |
+| --- | --- | --- |
+| (the faulty rule) | `r1` is 0 | `r1` is 1 |
+| `r1 *= 4096` | `r1` is 0 | `r1` is 4,096 |
+| `r5 += r1` | `r5` is the start of the table | `r5` is 4,096 bytes past it |
+
+The next read or write through `r5` goes wherever the attacker picked. It has happened: [CVE-2021-3490](https://www.openwall.com/lists/oss-security/2021/05/11/11), found by Manfred Paul, was a missing update to the 32-bit range after `AND`, `OR` and `XOR`, and it gave reads and writes outside the program's memory.
+
+The verifier is about 41,000 lines of C in 7.4, run on input its opponent chooses. [Agni](https://link.springer.com/chapter/10.1007/978-3-031-37709-9_12) takes the range rules out of the kernel's source and has a solver look for a false note. Of 16 kernels from 4.14 to 5.19, it could prove only those after 5.13 sound, and even there it had to leave multiplication out. For about 97% of the violations it found, it could also write a program that sets them off.
+
+That is also why the kernel [ships with loading closed to ordinary users](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/Kconfig). With that default, an attacker needs `CAP_BPF` or the like before a false note is of any use.
+
+<span id="speculative-execution"></span>
+
+<details>
+<summary>A proof the processor ignores: speculation</summary>
+
+The notes describe what the program does, and a processor that has mispredicted a branch does something else for a while. A bounds check can be right and [still leak what lies behind it](/systems/security/speculative-execution#spectre-variant-1-bounds-check-bypass). For loaders without `CAP_PERFMON`, unless mitigations are switched off, the verifier therefore adds masks to pointer arithmetic that force a wild offset to 0, and also walks the side of a branch that its notes rule out, since the processor may go there by mistake. [Part 2](/systems/operating-systems/ebpf/isa-and-jit) shows what such rewriting does to the code.
+
+</details>
+
+<details>
+<summary>What your kernel can prove</summary>
+
+| Since | Change |
+| --- | --- |
+| 5.2 | A million processed instructions for privileged loaders, up from a program size of 4,096 |
+| 5.3 | Loops, walked turn by turn |
+| 7.0 | Ranges for `/` and `%` by a constant |
+| 7.2 | One range that can wrap around instead of a signed and an unsigned one; the log still prints `smin`, `umax` and the rest |
+| 7.3 | Refusals that name the reason and the source line, and suggest a fix |
+| 7.4 | Loops checked once where the count can be computed |
+
+The kernel's own documentation [promises](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst) that later versions accept whatever earlier ones did. For anything else it says that “the only way to know that the program is going to be accepted by the verifier is to try to load it”.
+
+</details>
+
+<details>
+<summary>How this was measured</summary>
+
+Every verdict and count comes from loading the program, as root, on two kernels: 6.18.44 on a virtual machine, and 7.4 built with a small configuration and started in QEMU. No times are given, because an emulator's mean nothing. The table lookups, the byte tests and the loops in the table are [written as raw instructions](verifier-experiments/programs.py), so that no compiler stands in between, and [loaded by a small C program](verifier-experiments/vload.c). [Verdicts and counts](verifier-experiments/counts.json) are kept with [the script that runs it all](verifier-experiments/run.sh).
+
+Whether a table lookup is safe was decided without the kernel. The page runs the recorded instructions on every byte, and for eight-byte values on the numbers around each power of two. A test repeats that with 16-bit registers, where all 65,536 values can be tried, and gets the same rulings.
+
+The walks are drawn from the log of 6.18. The kernel saves its notes only at some instructions, so a walk can run a little past the point where it could have stopped. Version 7.4 processed the same number of instructions in all of them.
+
+The counts for `bpf_loop()` and the iterator are from [an earlier run](verifier-experiments/results.json) on 6.18, with sums of `i ^ ifindex`.
+
+</details>

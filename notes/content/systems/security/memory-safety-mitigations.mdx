@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "How a memory-safety violation becomes control of a program, through stack and heap corruption and return-oriented programming, and the mitigations layered against each step, from stack canaries and ASLR to control-flow integrity, shadow stacks and kernel hardening. ASLR entropy per region is measured over 20,000 runs on Linux 6.18, including the 9 bits that libc loses to 2 MiB alignment on ext4."
+description: "One overflowing struct in seven builds, at 73 lengths and two kinds of write: what each mitigation notices, when, and what still gets through. Each one guards a single thing, either with a secret that one leak undoes or with a rule that covers exactly what it names."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -15,23 +15,8 @@ sources:
   - title: "Szekeres, Payer, Wei and Song (2013), SoK: Eternal War in Memory, IEEE Symposium on Security and Privacy"
     url: https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf
     type: paper
-  - title: "Aleph One (1996), Smashing the Stack for Fun and Profit, Phrack 49"
-    url: http://phrack.org/issues/49/14.html
-    type: article
-  - title: "Cowan et al. (1998), StackGuard: Automatic Adaptive Detection and Prevention of Buffer-Overflow Attacks, USENIX Security"
-    url: https://www.usenix.org/legacy/publications/library/proceedings/sec98/cowan.html
-    type: paper
-  - title: "Shacham (2007), The Geometry of Innocent Flesh on the Bone: Return-into-libc without Function Calls (on the x86), CCS"
-    url: https://hovav.net/ucsd/dist/geometry.pdf
-    type: paper
-  - title: "Shacham et al. (2004), On the Effectiveness of Address-Space Randomization, CCS"
-    url: https://hovav.net/ucsd/dist/asrandom.pdf
-    type: paper
   - title: "Bittau et al. (2014), Hacking Blind, IEEE Symposium on Security and Privacy"
     url: https://www.scs.stanford.edu/brop/
-    type: paper
-  - title: "Abadi, Budiu, Erlingsson and Ligatti (2005), Control-Flow Integrity, CCS"
-    url: https://dl.acm.org/doi/10.1145/1102120.1102165
     type: paper
   - title: "Miller (2024), ASLRn't: How memory alignment broke library ASLR"
     url: https://blog.zolutal.io/aslrnt/
@@ -39,132 +24,151 @@ sources:
   - title: "Liu, Ravichandran and Yan (2023), EntryBleed: A Universal KASLR Bypass against KPTI on Linux, HASP"
     url: https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf
     type: paper
-  - title: "Linux kernel documentation, Control-flow Enforcement Technology (CET) Shadow Stack"
-    url: https://docs.kernel.org/arch/x86/shstk.html
-    type: documentation
-  - title: "Microsoft Security Response Center (2019), A proactive approach to more secure code"
-    url: https://www.microsoft.com/en-us/msrc/blog/2019/07/a-proactive-approach-to-more-secure-code
-    type: article
-  - title: "The Chromium Projects, Memory safety"
-    url: https://chromium.org/Home/chromium-security/memory-safety
-    type: documentation
-  - title: "Gruss, Maurice, Fogh, Lipp and Mangard (2016), Prefetch Side-Channel Attacks: Bypassing SMAP and Kernel ASLR, CCS"
-    url: https://gruss.cc/files/prefetch.pdf
-    type: paper
   - title: "Google Security Blog (2024), Eliminating Memory Safety Vulnerabilities at the Source"
     url: https://security.googleblog.com/2024/09/eliminating-memory-safety-vulnerabilities-Android.html
     type: article
-  - title: "Linux kernel source, mm/huge_memory.c (v6.18)"
-    url: https://github.com/torvalds/linux/blob/v6.18/mm/huge_memory.c
+  - title: "glibc 2.39 source, string_fortified.h and cpu-features.c"
+    url: https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h
+    type: source
+  - title: "Linux 7.4 documentation, CET shadow stack"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst
+    type: documentation
+  - title: "Linux 7.4 source, mm/Kconfig (partitioned slab caches)"
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L247
     type: source
 ---
 
-Microsoft reported in 2019 that about 70% of the vulnerabilities it assigns a CVE each year are memory-safety issues. The Chromium project reports about 70% of 912 high or critical severity bugs since 2015. Memory-safety bugs are the largest class of serious vulnerabilities in large C and C++ codebases. Android's share fell from 76% in 2019 to 24% in 2024 as new code moved to memory-safe languages.
+Copy 18 bytes into this 16-byte name and the user's role changes too. Ubuntu's default compiler flags don't notice. Neither does AddressSanitizer.
 
-The mechanisms of parts 1 to 5 assume that the code enforcing a policy runs as written. A memory-safety bug in a privileged program, or in the kernel, lets an attacker change what that code does, and the policy goes with it.
+<Listing id="code" file="memory-safety-mitigations-experiments/over.c" lines="9-24" />
 
-A memory-safety violation is an access through a pointer to memory the pointer was not derived to refer to. Spatial violations access outside the bounds of an object (a buffer overflow, an out-of-bounds index). Temporal violations access an object after its lifetime ended (use after free, double free) or before it was initialized. C and C++ define these accesses as undefined behavior, and compiled code does not check for them. The access reads or writes whatever the address happens to hold, whether a neighboring variable, allocator metadata, a saved return address or a function pointer.
+Every byte in `input` is an `A`, and the role should always print as 0. The function has the same bug twice: a <Try on="code" do="16">copy that runs too long</Try>, as `strcpy` and `memcpy` bugs do, and a <Try on="code" do="18">single store</Try> at an unchecked index.
 
-Szekeres and others describe exploitation as a sequence of steps: corrupt a pointer, use it to read or write, redirect control or data, and execute or abuse what is reached. Each mitigation targets one of these steps.
+## Seven builds, 73 lengths
 
-## Corrupting control flow
+I compiled it seven ways, one of them in Rust, and ran every write that ends between byte 0 and byte 72 of the struct. "Ubuntu's default" is plain `gcc -O2`, which turns on both the stack canary and FORTIFY.
 
-A stack buffer overflow writes past a local array into the rest of the frame. On x86-64 the frame holds the saved frame pointer and the return address above the locals. Overwriting the return address sends the `ret` to an address of the attacker's choosing. Aleph One's 1996 article showed the complete method: place machine code in the buffer and point the return address at it.
+Stay on that row and look for the longest copy that changes the role and gets away with it. Then switch to one byte, and find a write that reaches the return address without the canary noticing.
 
-Heap overflows and use-after-free bugs reach control flow indirectly. They overwrite a function pointer, or a C++ virtual-table pointer, in an object that the program later calls through.
+<WriteMap id="map" />
 
-### Stack canaries
+No C build wins both maps. FORTIFY stops every copy from 21 bytes on, and <Try on="map" do="fortify index 30">not one single-byte write</Try>. UBSan does the opposite: it <Try on="map" do="ubsan index 17">catches every bad index</Try> and lets <Try on="map" do="ubsan copy 38">a copy of 39 bytes</Try> finish as if nothing had happened.
 
-StackGuard (Cowan and others, 1998) places a value, the canary, between the locals and the return address, and checks it before returning. A contiguous overflow that reaches the return address must overwrite the canary, and the check terminates the process.
+## Each one watches one place
 
-GCC's `-fstack-protector-strong` instruments functions that have local arrays or take the address of a local. glibc's canary is a random 64-bit value whose low byte is zero, so string functions that stop at a NUL byte cannot copy past it.
+Every build but the first adds a comparison somewhere. The map shows what each comparison can see.
 
-Canaries do not stop non-contiguous writes, such as an out-of-bounds index that skips the canary, or overwrites of anything other than the return address. A process that forks workers without re-executing also gives every child the same canary. Bittau and others ("Hacking Blind", 2014) recovered a canary one byte at a time by observing which guesses crashed a worker, at most 256 attempts per byte.
+| Build | Compares | When |
+| --- | --- | --- |
+| Stack canary | 8 bytes below the saved registers with their old value | just before `handle` returns |
+| FORTIFY | the length given to `memcpy` with the size of the target | before the copy |
+| UBSan (`bounds`) | an index with the size of its array | before the store |
+| AddressSanitizer | the address with a record of poisoned bytes around each variable | at each load, store and `memcpy` |
+| Rust | an index or a range with the length of its slice | before the store |
 
-### Non-executable memory and code reuse
+The canary's comparison comes last. A <Try on="map" do="canary copy 24">25-byte copy</Try> trips it, but by then the function has printed the wrong role. If that line had asked "is this user an admin?", the abort would come after the answer.
 
-Marking the stack and heap non-executable makes injected code fault on its first instruction fetch. AMD64 page tables gained the NX bit for this in 2003, and PaX had emulated it earlier. Linux maps stacks without execute permission unless a binary asks otherwise, and enforces W^X for its own memory with `CONFIG_STRICT_KERNEL_RWX`.
+It also looks at one place only. <Try on="map" do="distro index 40">One byte at offset 40</Try> lands beyond the canary, in the return address. The run crashes, but no check caused that: the function went where the changed address pointed, and nothing useful was there.
 
-Attackers responded by reusing code that is already executable. Return-into-libc, posted by Solar Designer to Bugtraq in 1997, sets the return address to a library function such as `system` with an attacker-chosen argument.
+A copy that ends in `role`, at bytes 16 to 19, gets past every C build. AddressSanitizer poisons the space around a variable, and `role` is inside the same variable as `name`.
 
-Shacham's 2007 paper generalized it into return-oriented programming. Short instruction sequences ending in `ret`, called gadgets, exist throughout any large binary, including at unintended offsets inside longer x86 instructions. A stack of gadget addresses chains them into a Turing-complete computation.
+FORTIFY could know better. For `memcpy`, glibc [asks the compiler](https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h) how much room is left in the whole struct, 20 bytes. For `strcpy` it asks about the field alone. With the same flags, a `strcpy` of 16 letters and its closing zero is stopped, and a `memcpy` of 20 bytes isn't.<Side>`-fstack-protector-strong` also moves arrays next to the canary, above the other locals. With `role` as a variable of its own at `-O0`, it sat 28 bytes above `name` without the flag and 4 bytes below it with the flag, where an overflow doesn't go. The fields of a struct have to keep their order.</Side>
 
-Every code-reuse attack needs the addresses of the code it reuses. Address-space layout randomization exists to deny them.
+## A canary is a secret
 
-The figure is a model of the frame of a function `vuln` with a 16-byte buffer, high addresses on top. Type an overflow payload, as text or as hex bytes, and it fills the buffer upward through the padding, the canary, the saved frame pointer and the return address. The switches turn on the stack canary, a non-executable stack, a shadow stack and ASLR, and the verdict is what the function's return does. The outcomes under the canary and NX switches are recorded from the [same program](memory-safety-mitigations-experiments/stack-smash-frame/vuln.c) compiled four ways; the shadow-stack case is modelled, since the test machine's CPU exposed no CET.
+At its return, the function doesn't ask whether anyone wrote past the array. It asks whether 8 bytes still hold the right value. A write that puts the right value there passes, and the recording caught this by accident: in 1 of 32 runs, <Try on="map" do="distro index 27">the canary's byte 27</Try> already was an `A`, and the function returned as if untouched.
 
-<StackSmashFrame caption="A byte-level model of an x86-64 stack frame. A payload reaching the return address must overwrite the canary on the way, so the canary aborts any contiguous overflow that reaches it. NX blocks a jump to shellcode on the stack but not a return to existing code, which a shadow stack catches. Canary and NX outcomes are recorded from a gcc-compiled program; the shadow-stack verdict is modelled. Addresses are symbolic." />
+So the protection is worth as much as the value is hard to learn. glibc picks it when a program starts. The lowest byte is always zero, which stops string functions, and the other seven are random, so guessing it in one go takes up to 2<sup>56</sup> tries. But look at who shares it:
 
-A contiguous stack overflow that reaches the return address overwrites the canary first, so the canary stops it whatever the return address is set to. The attacks a canary does not stop reach the return address another way, through a non-contiguous write or a corrupted pointer elsewhere, and then reuse code that is already executable, which NX does not cover. A shadow stack is what closes that path, by checking the return address against a protected copy.
+```text
+parent   9881b1366ba93000
+forked   9881b1366ba93000
+forked   9881b1366ba93000
+exec'd   6051fa231dc25d00
+```
 
+[Fork copies the process](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), and the canary is in the copy. Think of a server that forks a new worker whenever one crashes. Suppose a client can choose where its write ends. It ends the write on the first unknown byte: a worker that survives says the guess was right, and the client moves on to the next byte. How many tries is that at most?
 
-## Address-space layout randomization
+It is 7 × 256, or 1,792. [Hacking Blind](https://www.scs.stanford.edu/brop/) showed in 2014 that real servers, nginx among them, restarted their workers this way. A server that calls `exec` after each fork gives every worker a canary of its own. No server design helps if some other bug lets a client read past the end of a buffer, because then nothing has to be guessed.
 
-ASLR places each region of a process at a randomly chosen base at each `execve`: the executable, the heap, the stack, shared libraries and anonymous mappings, the vDSO. An attacker who has not learned an address has to guess it. PaX implemented ASLR in 2001, and Linux included stack and mmap randomization in 2.6.12 (2005).
+## So is an address
 
-Its strength is measured in bits of entropy per region. It fails when the entropy is low enough to guess, when one leaked address reveals the others, or when a process's layout is reused across attempts.
+A corrupted return address is of use only if it holds the address of something. Address space layout randomization (ASLR) makes addresses a secret as well, drawn at `exec` and shared by forks like the canary. I ran one program 20,000 times and noted eight of its addresses.
 
-On x86-64, Linux 6.18 randomizes the mmap base by `vm.mmap_rnd_bits` bits of page number (28 by default). It randomizes the stack top by 22 bits of pages plus a sub-page offset, and the heap (`brk`) within 1 GiB above the end of the executable. A position-independent executable (PIE) is placed at a randomized base, and a non-PIE executable is linked at a fixed address.
+Suppose it prints a single pointer by mistake, one it got from `mmap`. Which of the others are still hard to guess? Press other rows to leak those instead.
 
-A PIE and a non-PIE build of one program were each run 20,000 times, and each run recorded the address of eight regions. Measured entropy is the base-2 logarithm of the observed range divided by the observed alignment.
+<Leak id="leak" />
 
-| Region | PIE | Non-PIE | Alignment |
-| --- | --- | --- | --- |
-| executable text | 28.0 bits | 0 (fixed at `0x4011f6`) | 4 KiB |
-| heap (`brk`) | 28.0 bits | 18.0 bits | 4 KiB |
-| stack variable, `argv` | 30.0 bits | 30.0 bits | 16 bytes |
-| anonymous `mmap`, vDSO, 64 MiB `malloc` | 28.0 bits | 28.0 bits | 4 KiB |
-| `printf` in libc | 19.0 bits | 19.0 bits | 2 MiB |
+There are eight addresses here and only three draws. The stack has one. The program has one, with a second, smaller one for the distance to its heap. Everything that `mmap` places shares the third, so one pointer from that area gives away most of the rest of it, and nothing outside. Without PIE, the program's own code isn't drawn at all.
 
-The figure draws each region's 48-bit address with each bit shaded by how often it varied across the 20,000 runs. You can choose a region as leaked to see which other addresses follow from it.
+libc is the odd one: it starts with 524 thousand places where the small mapping beside it has 268 million. File systems such as ext4 line up any file mapping of 2 MiB or more [on a 2 MiB boundary](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c#L1278), so that [huge pages](/systems/operating-systems/memory/page-faults#huge-pages) can back it. libc is just over that size, and the alignment costs it 9 of its 28 random bits. The 64 MiB `malloc` pays nearly as much. [Miller](https://blog.zolutal.io/aslrnt/) found this in 2024, in kernels from 5.18 on. It is still there in 7.4.
 
-<AslrBits caption="Measured randomness of each address bit across 20,000 executions on Linux 6.18 (ext4 root filesystem). Select a region to treat its address as leaked: regions at a constant offset from it are then known exactly." />
+The kernel hides its own address the same way, in [at most 512 places](https://github.com/torvalds/linux/blob/v7.4/arch/x86/boot/compressed/kaslr.c#L853), and draws only once per boot. [EntryBleed](https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf) didn't need a bug to read it: on older Intel processors, which need page-table isolation, it timed which address was already in the TLB, in under half a second. [Speculative execution](/systems/security/speculative-execution) has more ways to read what nobody printed.
 
-libc keeps only 19 bits, because of huge-page alignment. The dynamic loader reserves libc's address range with one file-backed `mmap` of 2,174,352 bytes. ext4 sets `get_unmapped_area` to `thp_get_unmapped_area`. For a file mapping of at least 2 MiB, that function pads the request and returns a 2 MiB-aligned address, so that the page cache can map the file with huge pages. Alignment to 2 MiB fixes the low 21 bits of the base, and 28 bits of page-number randomness become 19.
+## Rules don't leak
 
-Miller reported the effect in January 2024 for kernels since 5.18, when commit `1854bc6e2420` extended the alignment from DAX to ordinary file mappings. It is still present in 6.18, for any shared library of 2 MiB or more on ext4, xfs or btrfs.
+[Szekeres and others](https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf) sorted defences into probabilistic and deterministic ones in 2013. The first kind keeps a secret and the second enforces a rule. A secret covers anything that depends on it until it gets out. A rule can be public, and covers only what it names.
 
-A single leaked address also reveals several regions. The vDSO sits at a constant offset from the first anonymous mapping, and the stack variable at a constant offset from `argv`. libc is at one of two offsets from the 64 MiB `malloc`, which is served by `mmap`. All mmap-placed regions derive from one random base, so a leaked heap-chunk address from a large allocation narrows libc to a few candidates.
+| Defence | Protects by | What gets past it |
+| --- | --- | --- |
+| Stack canary | a secret per `exec` | a leak, or a write that skips it |
+| ASLR | a secret per `exec`, or per boot for the kernel | a leak |
+| Memory tagging (Arm MTE) | a 4-bit tag on each 16 bytes, which the pointer must match | about 1 random guess in 16 |
+| Non-executable data | rule: [writable pages don't run](/systems/operating-systems/memory/paging#protection) | code that is already in the program |
+| FORTIFY | rule: known copies fit their target | any other write, or a size the compiler can't see |
+| Typed calls (kCFI) | rule: an indirect call lands on a function of the right type | the wrong function of that type |
+| Shadow stack | rule: a return goes where its call came from | everything but returns |
 
-In a non-PIE binary, the executable's code and every gadget in it sit at a fixed address, enough to build a ROP chain without any leak. The heap of a non-PIE binary keeps 18 bits.
+The kernel's allocator lets you choose between the two for the same job. It can keep different kinds of objects in separate caches, to stop an overflow in one from reaching another. The help text for the random mode says attackers "might circumvent the randomization by retrying attacks across multiple machines". The mode added later picks the cache by type, and ["guarantees that objects of certain types are not placed in the same cache"](https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L283). The text adds that this makes the choice predictable, which costs a rule nothing.
 
-<AslrBits leak="mmap" target="libc" caption="Treating the anonymous mmap address as leaked: the vDSO is known exactly and libc keeps 9 bits of uncertainty, 512 candidate positions." />
+A shadow stack is the rule for the byte at offset 40. The processor [keeps a second copy](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst) of each return address where ordinary stores can't write, and faults when the two differ. No leak helps, because the comparison isn't with a secret. The machine used here has no shadow stack, so I haven't run it.
 
-Entropy translates into attack cost only when each wrong guess has a cost. Shacham and others showed in 2004 that the 16 bits of PaX's mmap randomization on 32-bit x86 could be brute-forced against a forking Apache server in an average of 216 seconds. Each crash killed only a child, and the parent's next child had the same layout. Under the same conditions on 64-bit, 28 bits require 2^27 (about 134 million) attempts on average, and 19 bits require 2^18 (about 262,000).
+Support isn't the same as having it on. Ubuntu's `gcc` marks every program as ready for it, and Linux has had it for user programs since 6.6. The missing piece is glibc, which has to switch it on: in version 2.39, which Ubuntu 24.04 uses, and still in 2.42, the line that would do that by default is [compiled out](https://github.com/bminor/glibc/blob/glibc-2.39/sysdeps/x86/cpu-features.c#L135).
 
-Where retries are not cheap, an attack on 64-bit ASLR relies on an information leak rather than on guessing. A single out-of-bounds read that returns a pointer removes the randomness of its region.
+## When only data is wrong
 
-### Kernel ASLR
+Go back to the copy of 18 bytes. Its addresses were random and its stack wasn't executable, and neither made a difference. A shadow stack and typed calls wouldn't either: no address was used or changed, and the program ran exactly the code it was compiled to run, on a wrong number. This is called a data-only attack.
 
-KASLR randomizes the kernel's own load address. The decompressor (`arch/x86/boot/compressed/kaslr.c`) chooses it at boot within a 1 GiB window at 2 MiB alignment, which gives at most 512 positions, 9 bits. `CONFIG_RANDOMIZE_MEMORY` separately randomizes the bases of the direct map, vmalloc and vmemmap regions.
+What stops it is a rule about the write itself, and that rule needs the size of the target. In C, a pointer doesn't carry one. Move the store into a function that receives `char *name`, and UBSan, which caught every bad index above, [lets byte 16 through](memory-safety-mitigations-experiments/pointer.c). A Rust slice brings its length along wherever it goes.
 
-The kernel is mapped in every process, and its randomization is chosen once per boot. Any address leak, such as a pointer in a log or `/proc` output not covered by `kptr_restrict`, therefore removes it for the whole uptime. A timing side channel does the same.
+A pointer can also outlive its object. Here the write is in bounds, but its object has been freed and the memory handed to someone else:
 
-Prefetch timing (Gruss and others, 2016) and TLB timing distinguish mapped from unmapped kernel pages, and so locate the kernel without any leak. EntryBleed (2022) recovers the base even with kernel page-table isolation enabled. The syscall entry code must remain mapped in user page tables, and its TLB entries can be timed from user space.
+<Listing id="stale" file="memory-safety-mitigations-experiments/stale.c" lines="7-20" />
 
-## Control-flow integrity and shadow stacks
+| Build | Result |
+| --- | --- |
+| No protection, Ubuntu's default, UBSan | `role=1` |
+| AddressSanitizer | stopped: `heap-use-after-free` |
+| [The same in Rust](memory-safety-mitigations-experiments/stale.rs) | doesn't compile: `cannot move out of old because it is borrowed` |
 
-Control-flow integrity, introduced by Abadi and others in 2005, restricts each indirect branch to targets that the program's control-flow graph permits. Coarse-grained forms check only that an indirect call lands on some function entry. Intel's Indirect Branch Tracking requires every indirect `call` or `jmp` target to begin with an `ENDBR64` instruction, and Linux enables it for the kernel with `CONFIG_X86_KERNEL_IBT` (5.18).
+A bounds check has nothing to say about time. Rust's borrow rules do, outside `unsafe` code. Android moved its new code to memory-safe languages, and memory safety's share of its vulnerabilities [fell from 76% in 2019 to 24% in 2024](https://security.googleblog.com/2024/09/eliminating-memory-safety-vulnerabilities-Android.html). For the C and C++ that stays, ask of each flag what the map asks: which write does it see, and when?
 
-Finer-grained forms check the function's type. Clang's kCFI, used by the Linux kernel since 6.1, places a hash of each function's prototype before its entry and checks it at each indirect call site. A forward-edge check limits which functions a corrupted function pointer can reach. It does not prevent calling the wrong function of the right type.
+<details>
+<summary>The same defences inside the kernel</summary>
 
-Return addresses need a separate mechanism, because any return site is a valid target of some `ret`. A shadow stack keeps a second copy of each return address in memory that ordinary stores cannot write, and `ret` faults if the two copies differ. Intel CET shadow stacks are supported for user space since Linux 6.6 (`CONFIG_X86_USER_SHADOW_STACK`), and glibc enables them for binaries marked as compatible. The test VM's kernel had neither kernel IBT nor user shadow stacks configured, and its virtual CPU did not expose CET.
+Options as named in Linux 7.4. The [compiler options](https://github.com/torvalds/linux/blob/v7.4/lib/Kconfig.ubsan#L57) come as a pair for the reason the map shows: the help text of the first says it doesn't cover `memcpy`, and names the second for that.
 
-With both edges protected, an attacker who can write memory but not execute code is limited to data-only attacks. Such an attack changes the values a program computes with (a length, a uid, a pointer to credentials) without changing which code runs. Data-only attacks are the residual case that only memory safety itself removes.
+| Option | Secret or rule | Covers |
+| --- | --- | --- |
+| `UBSAN_BOUNDS` | rule | indexes into arrays of known size |
+| `FORTIFY_SOURCE` | rule | `memcpy` and similar, and it warns when a copy crosses from one field into the next |
+| `STACKPROTECTOR_STRONG` | secret | return addresses, against a run of writes |
+| `RANDOMIZE_KSTACK_OFFSET` | secret, about 5 bits, new at each system call | stack positions |
+| `STRICT_KERNEL_RWX` | rule | writable memory doesn't run, code isn't writable |
+| SMEP and SMAP (processor) | rule | the kernel doesn't run user pages, and reads them only when it says so |
+| `HARDENED_USERCOPY` | rule | copies to and from user space stay inside one object |
+| `X86_KERNEL_IBT`, `CFI` | rule | where indirect calls may land |
+| `SLAB_FREELIST_RANDOM` | secret | the order in which objects are handed out |
 
-## Kernel hardening
+</details>
 
-The kernel applies the same ideas to itself, and adds protections specific to the boundary between user and kernel. The test VM's kernel configuration and CPU enabled each of these.
+<details>
+<summary>How this was measured</summary>
 
-- **SMEP and SMAP**: the CPU faults if kernel mode executes (SMEP) or accesses (SMAP) a user page outside the explicit `copy_from_user` windows. This stopped the technique of corrupting a kernel function pointer to point at shellcode in user memory.
-- **`CONFIG_STRICT_KERNEL_RWX`** and **`CONFIG_STACKPROTECTOR_STRONG`**: W^X and canaries for the kernel.
-- **`CONFIG_RANDOMIZE_KSTACK_OFFSET`**: a random offset applied to the kernel stack at every system call entry, so that a stack layout learned in one call does not hold in the next.
-- **`CONFIG_HARDENED_USERCOPY`**: `copy_to_user` and `copy_from_user` check that the kernel range lies within one heap object, stack frame or whitelisted field. Many overflows become a detected error.
-- **`CONFIG_SLAB_FREELIST_RANDOM`** and **`CONFIG_SLAB_FREELIST_HARDENED`**: randomized allocation order within a slab and obfuscated free-list pointers, which make heap layouts and free-list corruption less predictable.
+GCC 13.3, glibc 2.39 and rustc 1.100 on Ubuntu 24.04 with Linux 6.18, x86-64. [`build.sh`](memory-safety-mitigations-experiments/build.sh) has the flags. [`map.py`](memory-safety-mitigations-experiments/map.py) ran each of the 1,022 combinations 32 times, and a cell shows what happened most. A few single-byte cells varied, all inside the canary or the return address, where a random byte sometimes already was an `A`. The five comparisons in the text, written as a dozen lines of code, predict every cell.
 
-`CONFIG_INIT_ON_ALLOC_DEFAULT_ON` was off. It zeroes every allocation to remove uninitialized-memory leaks, at a cost of a few percent on allocation-heavy workloads.
+The frame belongs to this compiler at `-O2`. Another version may put other things past `role`, and the numbers after 19 will move with them. AddressSanitizer keeps `u` in memory of its own, which is why it goes quiet from byte 64: that is past the end of its poisoned bytes.
 
-These mitigations raise the effort of turning a kernel bug into control, and each has been bypassed in specific exploits. The approaches that remove whole classes of bugs are memory-safe languages for new code (Rust in the Linux kernel since 6.1, Android's move cited above) and hardware that checks pointers. Arm's Memory Tagging Extension assigns 4-bit tags to 16-byte granules and checks them on every access. CHERI replaces pointers with hardware capabilities that carry bounds and permissions.
+The addresses come from [`probe.c`](memory-safety-mitigations-experiments/probe.c), with 28 random bits for `mmap` and an ext4 root. [`leaks.py`](memory-safety-mitigations-experiments/leaks.py) counts places as the range of a distance divided by its spacing. The other results come from [`others.sh`](memory-safety-mitigations-experiments/others.sh), which runs [`canary.c`](memory-safety-mitigations-experiments/canary.c), [`fields.c`](memory-safety-mitigations-experiments/fields.c) (`strcpy` against `memcpy`) and [`locals.c`](memory-safety-mitigations-experiments/locals.c).
 
-> [!note]- How the ASLR samples were collected
-> `probe.c` in `memory-safety-mitigations-experiments/` prints, in one line, the address of `main`, `sbrk(0)`, a stack variable, `argv`, a fresh anonymous `mmap`, `printf` in libc, the vDSO (`getauxval(AT_SYSINFO_EHDR)`) and a 64 MiB `malloc`. It was compiled twice with GCC, as a PIE (`-fPIE -pie`) and not (`-no-pie`), and each binary was run 20,000 times by `sample.sh`; the samples are in `samples_probe_*.txt.gz`. `analyze.py` computes per-bit frequencies and pairwise differences, and the figure's tests recompute every number it shows from the samples. The libc mapping was identified with `strace -e mmap`. Kernel: Linux 6.18.44, `randomize_va_space=2`, `mmap_rnd_bits=28`, root filesystem ext4, transparent huge pages in `madvise` mode, glibc 2.39.
+</details>

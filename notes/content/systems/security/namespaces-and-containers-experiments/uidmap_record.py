@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records what the kernel does with a uid_map, for the UidMapBands figure.
+"""Records what the kernel does with a uid_map, for the uid_map figure.
 
 For each case (a list of map lines and a writer), a child process drops to
 uid/gid 1000 with no supplementary groups, calls unshare(CLONE_NEWUSER), and
@@ -29,7 +29,7 @@ import sys
 CREATOR = 1000
 DIR = "/tmp/uidmap-record"
 # name, host owner (kuid, and the same kgid), mode. Must match FILES in
-# notes/quartz-site/plugins/mdx/src/components/uid-map-bands/model.ts.
+# notes/src/figures/systems/security/namespaces-and-containers/id-map/model.ts.
 FILES = [
     ("/home/u/notes", 1000, 0o600),
     ("/root/key", 0, 0o600),
