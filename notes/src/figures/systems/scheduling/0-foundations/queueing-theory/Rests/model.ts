@@ -22,4 +22,4 @@ export function resize(sizes: readonly number[], i: number, s: number): number[]
   return sizes.map((v, k) => (k === i ? size : MIN + (spare > 1e-9 ? ((v - MIN) / spare) * room : room / (sizes.length - 1))));
 }
 
-export const STATES: Record<string, number[]> = { mixed: [1, 1, 6, 1, 1], equal: [2, 2, 2, 2, 2] };
+export const STATES: Record<string, number[]> = { mixed: [1.6, 0.4, 6, 1.2, 0.8], equal: [2, 2, 2, 2, 2] };

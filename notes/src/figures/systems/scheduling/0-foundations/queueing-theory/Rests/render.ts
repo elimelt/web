@@ -28,16 +28,17 @@ export function plot(sizes: readonly number[]): string {
 export const spot = (sizes: readonly number[], i: number): string => `translate(${f(X0 + starts(sizes)[i] * UNIT)} ${f(BASE - sizes[i] * UNIT)})`;
 
 export const readout = (sizes: readonly number[]): string =>
-  `<span>Average height (dashed) <b>${rest(sizes).toFixed(2)} s</b></span><span>Average wait <b>${wait(sizes).toFixed(2)} s</b></span><span>Server busy <b>10 s of 20</b></span>`;
+  `<span>Average height (dashed) <b>${rest(sizes).toFixed(2)} s</b></span><span>Average wait if such jobs come at random <b>${wait(sizes).toFixed(2)} s</b></span><span>Server busy <b>10 s of 20</b></span>`;
 
 export function render(): string {
   const sizes = STATES.mixed;
+  const grid = [2, 4, 6, 8].map((s) => `<path class="qr-grid" d="M${X0} ${BASE - s * UNIT}H${X0 + SPAN * UNIT}"/><text x="${X0 + SPAN * UNIT}" y="${BASE - s * UNIT - 3}" text-anchor="end">${s} s</text>`).join("");
   const handles = sizes
     .map((s, i) => `<g class="qr-top" data-job="${i}" role="slider" tabindex="0" aria-label="Size of job ${i + 1}" aria-valuemin="0.1" aria-valuemax="9.6" aria-valuenow="${s}" transform="${spot(sizes, i)}"><circle class="qr-hit" r="15"/><circle class="qr-knob" r="4.5"/></g>`)
     .join("");
   return `<p class="qr-read" data-part="read" aria-live="polite">${readout(sizes)}</p>
 <svg viewBox="0 0 360 ${BASE + 34}" data-part="svg" role="group" aria-label="What is left of the job in service, over twenty seconds">
 <text x="${X0}" y="11">what is left of the job in service</text>
-<path class="qr-axis" d="M${X0} ${BASE}H${X0 + SPAN * UNIT}"/><g data-part="plot">${plot(sizes)}</g>${handles}
+${grid}<path class="qr-axis" d="M${X0} ${BASE}H${X0 + SPAN * UNIT}"/><g data-part="plot">${plot(sizes)}</g>${handles}
 <text x="${X0}" y="${BASE + 30}">area of each triangle, size² / 2</text><text x="${X0 + SPAN * UNIT}" y="${BASE + 30}" text-anchor="end">20 s</text></svg>`;
 }
