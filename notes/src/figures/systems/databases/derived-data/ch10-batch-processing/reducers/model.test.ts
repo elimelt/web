@@ -48,4 +48,11 @@ test("the claims in the text", () => {
   assert.equal(Math.max(...loads(hashPlan(16), 16)), 81034);
   assert.ok(Math.abs(Math.max(...loads(pigPlan())) - 71945) <= 1);
   assert.equal((TOTAL + 16) / 8, 42099);
+  // Only United cut, and every piece, largest first, to the least loaded reducer.
+  const load = Array.from({ length: R }, () => 0);
+  const pieces = KEYS.flatMap((k) => (k === "UA" ? [29334, 29333] : [FLIGHTS[k] + 1]));
+  for (const p of pieces.sort((a, b) => b - a)) load[load.indexOf(Math.min(...load))] += p;
+  assert.equal(Math.max(...load), 54636);
+  const five = pigPlan();
+  assert.deepEqual(KEYS.filter((k) => five[k].includes(5)), ["EV", "MQ", "9E"]);
 });
