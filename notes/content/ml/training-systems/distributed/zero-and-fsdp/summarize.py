@@ -20,6 +20,9 @@ FIG = HERE / "replay.json"
 
 CONFIGS = [(r, p) for r in ("true", "false") for p in ("off", "default", "explicit")]
 
+# Recorded later, for the note's table: not in the figure's replay data.
+MORE = [("true", "explicit2"), ("2", "default")]
+
 
 def load(name):
     return json.loads((RUNS / name).read_text())
@@ -62,6 +65,8 @@ def peak_formulas(U, L):
         ("true", "off"): max(2 * Ur + Ub, Ur + 2 * Ub),
         ("true", "default"): max(2 * Ur + Ub, Ur + 2 * Ub),
         ("true", "explicit"): Ur + 3 * Ub,
+        ("true", "explicit2"): Ur + 4 * Ub,
+        ("2", "default"): Ur + (2 + L / 2) * Ub,
         ("false", "off"): Ur + (L + 1) * Ub,
         ("false", "default"): Ur + (L + 1) * Ub,
         ("false", "explicit"): Ur + (L + 1) * Ub,
@@ -71,7 +76,7 @@ def peak_formulas(U, L):
 def main():
     res = {"configs": {}, "byte_checks": {}, "overlap": {}}
     fig = {"units": None, "configs": {}}
-    for r, p in CONFIGS:
+    for r, p in CONFIGS + MORE:
         d = load(f"trace-reshard-{r}-prefetch-{p}.json")
         ranks = d["ranks"]
         same = all(seq(x) == seq(ranks[0]) for x in ranks)
@@ -84,7 +89,7 @@ def main():
         r0 = ranks[0]
         U = unit_bytes(r0)
         L = sum(1 for u in U if u.startswith("blocks."))
-        held = [e["mem"]["unsharded"] + e["mem"]["ag_buf"] for e in r0["events"]]
+        held = [e["mem"]["unsharded"] + e["mem"]["ag_buf"] + e["mem"].get("partial", 0) for e in r0["events"]]
         bwd_i = next(i for i, e in enumerate(r0["events"]) if e["kind"] == "loss")
         coll = collectives(r0)
         ag = [c for c in coll if c[0] == "ag"]
@@ -114,12 +119,23 @@ def main():
         res["configs"][f"reshard={r},prefetch={p}"] = cfg
         assert same and mem_same, (r, p)
         assert cfg["peak_held_bytes"] == cfg["peak_formula_bytes"], (r, p, cfg["peak_held_bytes"], cfg["peak_formula_bytes"])
+        if (r, p) in MORE:
+            continue
         fig["units"] = {u: U[u] for u in ["root"] + [f"blocks.{i}" for i in range(L)]}
         fig["sharded"] = sharded
         fig["configs"][f"{r}-{p}"] = [
             [e["kind"], e["unit"], e.get("prefetch_by") or "", e["mem"]["unsharded"], e["mem"]["ag_buf"], e.get("sent") or 0]
             for e in r0["events"]
         ]
+
+    # Embedding and head inside the root unit, or units of their own (shard_units.py).
+    for units in ("root", "split"):
+        d = load(f"trace-units-{units}-vocab2000.json")
+        held = [[e["mem"]["unsharded"] + e["mem"]["ag_buf"] for e in x["events"]] for x in d["ranks"]]
+        U = unit_bytes(d["ranks"][0])
+        peak = 2 * U["root"] + U["blocks.0"] if units == "root" else U["root"] + 2 * U["head"]
+        assert all(max(h) == peak for h in held), (units, max(held[0]), peak)
+        res.setdefault("units", {})[units] = {"peak_held_bytes": peak, "unit_bytes": U}
 
     # Bytes: every collective in every trace against the per-call formula.
     resid = {"ag": set(), "rs": set(), "ar": set()}
