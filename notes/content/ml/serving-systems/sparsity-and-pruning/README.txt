@@ -23,7 +23,7 @@ python3 ../quantization/convert.py CKPT_PREFIX work/base.npz
 python3 ../quantization/prep_text.py GO_WEBSITE_DIR SHAKESPEARE_TXT work/text
 export MODEL_DIR=work TEXT_DIR=work/text SPM=work/ckpt/spm.model OUT_DIR=work/out
 python3 combined_test.py && python3 patterns_test.py
-python3 combined.py 0 4 && python3 patterns.py 0       # one core, about 1.5 GB
+for s in 0 1 2; do python3 combined.py $s; done && python3 patterns.py 0   # one core, about 1.5 GB
 python3 trade.py && python3 tilt_data.py
 ```
 

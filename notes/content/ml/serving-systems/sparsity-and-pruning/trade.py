@@ -43,13 +43,14 @@ def together(sparsity, bits, label):
 
 
 alone = [r for r in prune["sweep"]["runs"] if r["label"] == "sparsegpt"]
+int4 = [r for r in rnd["calibrated"]["runs"] if r["method"] == "gptq" and r["bits"] == 4]
 int8 = [r for r in rnd["weights"]["runs"] if r["bits"] == 8 and r["gran"] == "channel"]
 trade = {
     "dense": dense,
     # 16-bit values for what is kept, and one bit per weight to say where it is
     "pruned": [point([r], 16 * (1 - r["sparsity"]) + 1, f"{r['sparsity']:.0%}") for r in alone],
-    "rounded": [point(int8, 8, "INT8")] + together(None, 4, "INT4") + together(None, 3, "INT3") + together(None, 2, "INT2"),
-    "both": together("0.5", 6, "50%, INT6") + together("0.5", 4, "50%, INT4") + together("0.75", 4, "75%, INT4"),
+    "rounded": [point(int8, 8, "INT8")] + [point(int4, 4.25, "INT4")] + together(None, 3, "INT3") + together(None, 2, "INT2"),
+    "both": together("0.5", 4, "50%") + together("0.75", 4, "75%"),
 }
 json.dump(trade, open(os.path.join(HERE, "trade.json"), "w"), indent=1)
 for k, v in trade.items():

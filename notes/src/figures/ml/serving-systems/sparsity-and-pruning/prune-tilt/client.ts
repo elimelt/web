@@ -20,7 +20,7 @@ define("prune-tilt", (root) => {
     svg.querySelector('[data-part="kept"]')!.setAttribute("d", dots(layer, c.kept, 1));
     svg.querySelector('[data-part="loud"]')!.setAttribute("class", c.kept[layer.loud] ? "pt-in" : "pt-out");
     const e = ends(degrees, c.level);
-    line.toggleAttribute("hidden", !e);
+    line.style.display = e ? "" : "none";
     if (e) {
       for (const [k, v] of Object.entries({ x1: e[0], y1: e[1], x2: e[2], y2: e[3] })) line.children[0].setAttribute(k, String(v));
       for (const knob of [line.children[1], line.children[2]]) {

@@ -6,8 +6,7 @@ scale and zero point per group of 128 weights:
 
     bits = (1 - s) b + 1 + 32/128        rounding alone: b + 32/128
 
-  4.25 bits   GPTQ INT4    against  SparseGPT 50% + INT6
-  3.25 bits   GPTQ INT3    against  SparseGPT 50% + INT4 (any place, and 2:4)
+  3.25 bits   GPTQ INT3    against  SparseGPT 50% + INT4
   2.25 bits   GPTQ INT2    against  SparseGPT 75% + INT4
 
 SparseGPT rounds as it prunes: each column is masked, the kept weights are
@@ -16,7 +15,7 @@ the reference code (github.com/IST-DASLab/sparsegpt, fasterprune with a
 quantizer). Both sides use the same grid (asymmetric, groups of 128), the same
 statistics X^T X, the same 1% damping and the same text.
 
-usage: python3 combined.py SEED [FIRST_N_CONFIGS]   -> OUT_DIR/combined-SEED.json
+usage: python3 combined.py SEED   -> OUT_DIR/combined-SEED.json
 Environment as in run.py. Set MODEL_DIR to a folder with base.npz; it is
 unpacked once into base/ so that the weights can be memory-mapped.
 """
@@ -94,9 +93,6 @@ CONFIGS = [  # name, sparsity, bits
     ("sparsegpt", "0.5", 4),
     ("gptq", None, 2),
     ("sparsegpt", "0.75", 4),
-    ("gptq", None, 4),
-    ("sparsegpt", "0.5", 6),
-    ("sparsegpt", "2:4", 4),
 ]
 
 
@@ -139,12 +135,12 @@ def prepared(seed):
     return d, m, np.load(os.path.join(folder, "dense.npy")), H
 
 
-def main(seed, configs):
+def main(seed):
     d, m, base, H = prepared(seed)
     res = {"size": "base", "seed": seed, "n_cal": run.N_CAL, "dense": {"eval": run.summarize(base)}, "runs": []}
     print("dense", res["dense"], flush=True)
     nll = {}
-    for label, sparsity, bits in configs:
+    for label, sparsity, bits in CONFIGS:
         t = time.time()
         W, kept, total = {}, 0, 0
         for name in m.W:
@@ -156,7 +152,7 @@ def main(seed, configs):
                "bits_per_weight": bits_per_weight(kept / total, bits, sparsity is not None)}
         x = nll[sparsity, bits] = run.window_nll(m, *d["eval"])
         row["eval"] = run.summarize(x, base)
-        rival = {("0.5", 4): 3, ("2:4", 4): 3, ("0.75", 4): 2, ("0.5", 6): 4}.get((sparsity, bits))
+        rival = {("0.5", 4): 3, ("0.75", 4): 2}.get((sparsity, bits))
         if rival and (None, rival) in nll:  # paired: against rounding alone at the same bytes
             row["over_gptq"] = run.summarize(x, nll[None, rival])
         m.quant = None
@@ -167,4 +163,4 @@ def main(seed, configs):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), CONFIGS[: int(sys.argv[2])] if len(sys.argv) > 2 else CONFIGS)
+    main(int(sys.argv[1]))

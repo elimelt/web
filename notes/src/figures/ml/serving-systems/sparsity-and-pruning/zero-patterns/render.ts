@@ -26,6 +26,6 @@ export const render = (patterns: Pattern[]): string =>
   patterns
     .map(
       (p) =>
-        `<section><h4>${p.name}</h4>${matrix(p)}<dl>${p.facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></section>`,
+        `<section><p class="zp-name">${p.name}</p>${matrix(p)}<dl>${p.facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></section>`,
     )
     .join("");
