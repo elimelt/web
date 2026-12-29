@@ -4,23 +4,28 @@
 import { K, NUMBERS, sums, verdicts, type Verdict } from "./model.ts";
 
 const COL = 50;
-const UNIT = 11;
-const TOP = 20;
+/** Half the width of a button, which stands under the point of its start. */
+const HALF = 18;
+const UNIT = 9;
+const TOP = 16;
 const P = sums(NUMBERS);
 const LAST = NUMBERS.length;
 const MAX = Math.max(...P) + K;
 const FLOOR = TOP + MAX * UNIT;
 const ROW = FLOOR + 46;
-const W = (LAST + 2) * COL;
+const W = (LAST + 1) * COL + 2 * HALF;
 const H = ROW + 16;
 
-const x = (i: number): number => i * COL + COL / 2;
+const x = (i: number): number => i * COL + HALF;
 const y = (p: number): number => FLOOR - p * UNIT;
 const num = (n: number): string => `${n}`.replace("-", "−");
 const list = (a: number[]): string => `<b>${a.map(num).join(", ")}</b>`;
 
 const line = (cls: string, x1: number, y1: number, x2: number, y2: number): string => `<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 const text = (cls: string, tx: number, ty: number, s: string): string => `<text class="${cls}" x="${tx}" y="${ty}">${s}</text>`;
+
+/** The start nearest to a point that lies this fraction of the way across the drawing. */
+export const nearest = (across: number): number => Math.round((across * W - HALF) / COL);
 
 /** The rise of K from start i to the end j, and the window between them. */
 const reach = (i: number, j: number): string =>
@@ -57,14 +62,16 @@ export function render(): string {
   const line5 = P.map((p, i) => `${x(i)},${y(p)}`).join(" ");
   // The label of a low point goes under it, clear of the line.
   const low = (i: number) => i > 0 && i < LAST && P[i] < P[i - 1] && P[i] < P[i + 1];
-  const dots = P.map((p, i) => `<circle class="ws-dot" cx="${x(i)}" cy="${y(p)}" r="4"/>${text("ws-p", x(i) - (i ? 0 : 6), y(p) + (low(i) ? 23 : -13), i ? num(p) : `P = ${p}`)}`).join("");
+  const dots = P.map((p, i) => `<circle class="ws-dot" cx="${x(i)}" cy="${y(p)}" r="4"/>`).join("");
+  // Drawn last, over a gap in whatever dashed line passes there.
+  const values = P.map((p, i) => (low(i) ? `<rect class="ws-gap" x="${x(i) - 7}" y="${y(p) + 11}" width="14" height="15"/>` : "") + text("ws-p", x(i), y(p) + (low(i) ? 23 : -13), i ? num(p) : `P = ${p}`)).join("");
   const ticks = P.map((_, i) => line("ws-tick", x(i), FLOOR + 19, x(i), ROW + 5)).join("");
   const numbers = NUMBERS.map((n, i) => text("ws-num", x(i) + COL / 2, ROW, num(n))).join("");
   const label = `The numbers ${NUMBERS.map(num).join(", ")} and the sum P before and after each: ${P.map(num).join(", ")}.`;
   // The attribute keeps the others out of prints and feeds, which have no style sheet.
   const overlays = all.map((v, i) => `<g class="ws-o ws-o${i} ws-${v.kind}"${i === given ? "" : ' display="none"'}>${overlay(v, i)}</g>`).join("");
-  const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}"><polyline class="ws-path" points="${line5}"/>${ticks}${numbers}${dots}${overlays}</svg>`;
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}"><polyline class="ws-path" points="${line5}"/>${ticks}${numbers}${dots}${overlays}${values}</svg>`;
   const labels = all.map((_, i) => `<label for="ws-${i}">${i}</label>`).join("");
   const replies = all.map((v, i) => `<p class="ws-r ws-r${i}">${reply(v, i)}</p>`).join("");
-  return `${inputs}<div class="ws-plot">${svg}<p class="ws-ask">Can you forget start …?</p><div class="ws-row">${labels}</div></div><div class="ws-say" aria-live="polite">${replies}</div>`;
+  return `${inputs}<div class="ws-plot">${svg}<p class="ws-ask">Can you forget start …?</p><div class="ws-row">${labels}<span></span></div></div><div class="ws-say" aria-live="polite">${replies}</div>`;
 }

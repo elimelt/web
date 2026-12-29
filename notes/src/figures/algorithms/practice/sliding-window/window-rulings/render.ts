@@ -12,10 +12,11 @@ const num = (x: number): string => (Number.isInteger(x) ? `${x}` : x.toFixed(1))
 const show = (x: Item): string => (typeof x === "number" ? num(x) : x);
 const at = (i: number): number => i * PITCH + PITCH / 2;
 
-/** A window as words: its letters, or its numbers. */
-const words = (r: Run, [a, b]: [number, number]): string => {
-  const w = r.items.slice(a, b + 1).map(show);
-  return `<b class="wr-w">${esc(w.join(typeof r.items[0] === "number" ? ", " : ""))}</b>`;
+/** A window in a sentence: its letters, or its numbers. */
+const words = (r: Run, [a, b]: [number, number], mark = ""): string => {
+  const numbers = typeof r.items[0] === "number";
+  const w = r.items.slice(a, b + 1).map(show).join(numbers ? ", " : "");
+  return `<span${w.length < 20 ? ' class="wr-whole"' : ""}>${mark}<b${numbers ? "" : ' class="wr-letters"'}>${esc(w)}</b></span>`;
 };
 
 export function gridSvg(p: Problem, r: Run): string {
@@ -45,14 +46,15 @@ export function answersHtml(p: Problem, r: Run): string {
   const loop = `The loop finds <b>${r.found ?? "nothing"}</b>`;
   if (!r.missed) return p.works ? `${loop}, and so does trying every window.` : `${loop}, which is right for this input.`;
   const why = !r.lost ? "" : p.longest ? ` It dropped that start when the window was ${words(r, r.lost)}.` : ` It never tried that start, because it was still waiting for ${words(r, r.lost)} to pass.`;
-  return `${loop}. The ${p.longest ? "longest" : "shortest"} is <b>${r.best}</b>: ${words(r, r.missed)}.${why}`;
+  return `${loop}. The ${p.longest ? "longest" : "shortest"} is ${words(r, r.missed, '<i class="wr-k-ring"></i>')}, with length <b>${r.best}</b>.${why}`;
 }
 
 function panel(p: Problem): string {
   const r = run(p, parse(p, p.opening) as Item[]);
   const field = `<label class="wr-field" hidden><span>${p.works ? "Try to break it" : "Change it"}</span><input type="text" name="items" value="${esc(p.opening.replace(/-/g, "−"))}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="60"></label>`;
-  const verdict = p.works ? "it works." : "it fails.";
-  const lead = p === PROBLEMS[0] ? `<b>It works.</b>` : `<b><span class="wr-yes">Right, </span><span class="wr-no">No, </span>${verdict}</b>`;
+  const verdict = p.works ? "works." : "fails.";
+  // "It fails." stands when a phrase in the text opened the panel, and where no style sheet is read.
+  const lead = `<b><span class="wr-yes" hidden>Right, it ${verdict}</span><span class="wr-no" hidden>No, it ${verdict}</span><span class="wr-told">It ${verdict}</span></b>`;
   return `<div class="wr-panel"><div class="wr-grid" data-part="grid">${gridSvg(p, r)}</div><div class="wr-say"><p>${lead} ${esc(p.why)}</p><p data-part="answers" aria-live="polite">${answersHtml(p, r)}</p><p class="wr-cell">Number in a cell: ${esc(p.cell)}</p>${field}</div></div>`;
 }
 
@@ -65,7 +67,7 @@ function row(p: Problem, i: number): string {
 
 export function render(): string {
   const list = (longest: boolean) => `<ol>${PROBLEMS.map((p, i) => (p.longest === longest ? row(p, i) : "")).join("")}</ol>`;
-  return `<p class="wr-key"><span>Row: where a window starts. Column: where it ends.</span> <span><i class="wr-k-good"></i>passes the test</span> <span><i class="wr-k-path"></i>looked at by the loop</span> <span><i class="wr-k-ring"></i>the best one, missed</span></p>
+  return `<p class="wr-key"><span>Row: where a window starts. Column: where it ends.</span> <span><i class="wr-k-good"></i>passes the test</span> <span><i class="wr-k-path"></i>looked at by the loop</span></p>
 <p class="wr-group">The longest stretch <span>(first loop)</span></p>${list(true)}
 <p class="wr-group">The shortest stretch <span>(second loop)</span></p>${list(false)}`;
 }

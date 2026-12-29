@@ -27,13 +27,10 @@ define("window-rulings", (root) => {
     field.addEventListener("input", draw);
   }
   return {
-    /** "average" opens that problem, with the true ruling if the reader gave none. */
+    /** "average" opens that problem, without ruling on it for the reader. */
     apply(id) {
       shown = root.querySelector<HTMLElement>(`[data-id="${id}"]`);
-      if (!shown || shown.querySelector("input[type=radio]:checked")) return;
-      const truth = shown.classList.contains("wr-works") ? "works" : "fails";
-      const radio = shown.querySelector<HTMLInputElement>(`input[value="${truth}"]`);
-      if (radio) radio.checked = true;
+      shown?.classList.add("wr-open");
     },
     target: () => shown,
   };

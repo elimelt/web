@@ -1,6 +1,7 @@
 // Browser side: phrases in the text that choose a start, and clicks on the plot.
 
 import { define } from "#lib/figure.ts";
+import { nearest } from "./render.ts";
 
 define("window-starts", (root) => {
   const choose = (i: string | number) => {
@@ -10,7 +11,7 @@ define("window-starts", (root) => {
   const svg = root.querySelector("svg")!;
   svg.addEventListener("click", (e) => {
     const box = svg.getBoundingClientRect();
-    choose(Math.floor(((e.clientX - box.left) / box.width) * 7));
+    choose(nearest((e.clientX - box.left) / box.width));
   });
   return { apply: choose };
 });

@@ -32,15 +32,16 @@ def shortest_at_least(A, K):
     P = [0]
     for x in A:
         P.append(P[-1] + x)
-    starts, best = deque(), inf
+    low, best = deque(), inf
     for r, p in enumerate(P):
         # used: later ends are longer
-        while starts and p - P[starts[0]] >= K:
-            best = min(best, r - starts.popleft())
+        while low and p - P[low[0]] >= K:
+            l = low.popleft()
+            best = min(best, r - l)
         # beaten: r is later, P no higher
-        while starts and P[starts[-1]] >= p:
-            starts.pop()
-        starts.append(r)
+        while low and P[low[-1]] >= p:
+            low.pop()
+        low.append(r)
     return best
 
 
@@ -60,13 +61,15 @@ def longest_sum_at_least(A, S):
     P = [0]
     for x in A:
         P.append(P[-1] + x)
-    starts, best = [], 0
+    low, best = [], 0
     for i, p in enumerate(P):
-        if not starts or p < P[starts[-1]]:
-            starts.append(i)
+        if not low or p < P[low[-1]]:
+            low.append(i)
     for r in reversed(range(len(P))):
-        while starts and P[r] - P[starts[-1]] >= S:
-            best = max(best, r - starts.pop())
+        p = P[r]
+        while low and p - P[low[-1]] >= S:
+            l = low.pop()
+            best = max(best, r - l)
     return best
 
 
