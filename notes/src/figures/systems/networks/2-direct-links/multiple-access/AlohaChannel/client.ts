@@ -18,6 +18,10 @@ define("aloha-channel", (root) => {
   let timer = 0;
 
   const odds = () => ODDS[Number(slider.value)];
+  const say = (text: string) => {
+    // Written only when it changes, so that it is read out once.
+    if (part(root, "say").textContent !== text) part(root, "say").textContent = text;
+  };
   const draw = () => {
     const covered = rule === "you" && !channel.done;
     part(root, "strip").innerHTML = stripSvg(channel);
@@ -41,7 +45,7 @@ define("aloha-channel", (root) => {
     }
     if (channel.done) {
       stop();
-      part(root, "after").textContent = `You left ${channel.stations.length} waiting. With the shared count it is ${play("estimate", SEED).stations.length}, with backoff ${play("backoff", SEED).stations.length}.`;
+      say(`You left ${channel.stations.length} waiting. With the shared count it is ${play("estimate", SEED).stations.length}, with backoff ${play("backoff", SEED).stations.length}.`);
     }
     draw();
   };
@@ -56,16 +60,15 @@ define("aloha-channel", (root) => {
     aims = [];
     // Live, the quiet slots before the crowd are played at once.
     if (rule === "you") advance(LIVE_FROM);
-    part(root, "after").textContent = "";
+    say(SAY[rule]);
   };
   const set = (next: Rule) => {
     rule = next;
     for (const b of rules) b.setAttribute("aria-pressed", String(b.value === rule));
     root.classList.toggle("ac-auto", rule === "estimate" || rule === "backoff");
     slider.disabled = rule === "estimate" || rule === "backoff";
-    part(root, "say").textContent = SAY[rule];
+    root.classList.toggle("ac-you", rule === "you");
     part(root, "aimrow").hidden = rule === "backoff";
-    run.hidden = rule !== "you";
     fresh();
     if (rule !== "you") {
       while (!channel.done) {

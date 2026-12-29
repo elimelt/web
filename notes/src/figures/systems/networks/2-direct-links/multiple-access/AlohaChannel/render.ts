@@ -63,12 +63,11 @@ export const SAY: Record<Rule, string> = {
 export function render(): string {
   const c = play("fixed", SEED);
   const at = ODDS.indexOf(FIXED);
-  return `<div class="ac-rules" role="group" aria-label="Who sets the chance">${RULES.map(([r, name]) => `<button type="button" name="rule" value="${r}" aria-pressed="${r === "fixed"}" disabled>${name}</button>`).join(" ")}</div>
+  return `<div class="ac-top"><div class="ac-rules" role="group" aria-label="Who sets the chance">${RULES.map(([r, name]) => `<button type="button" name="rule" value="${r}" aria-pressed="${r === "fixed"}" disabled>${name}</button>`).join(" ")}</div><span class="ac-play"><button type="button" name="run">Pause</button> <button type="button" name="ten" hidden>Ten slots</button></span></div>
 <div class="ac-set"><label><span>Each waiting station sends</span> <output name="odds">${oddsText(FIXED)}</output><input type="range" name="aim" min="0" max="${ODDS.length - 1}" value="${at}" aria-valuetext="${oddsText(FIXED)}" disabled></label></div>
-<p class="ac-say" data-part="say">${SAY.fixed}</p>
+<p class="ac-say" data-part="say" aria-live="polite">${SAY.fixed}</p>
 <p class="ac-score" data-part="score">${score(c, false)}</p>
 <div class="ac-strip" data-part="strip" role="img" aria-label="240 slots: bars up are delivered frames, bars down are collisions">${stripSvg(c)}</div>
 <div class="ac-below"><div class="ac-crowdbox" data-part="crowd">${crowdSvg(c, c.sounds.map(() => FIXED), false)}</div><span class="ac-scale" style="bottom:${((MARK / TOP) * 100).toFixed(1)}%">${MARK} waiting</span><span class="ac-wake" style="left:${(WAKE.slot / SLOTS) * 100}%">${WAKE.stations} stations wake</span></div>
-<p class="ac-key"><span><i class="ac-crowd"></i><span data-part="crowdkey">${crowdKey(false)}</span></span> <span data-part="aimrow"><i class="ac-aim"></i><span data-part="aimkey">${aimKey("fixed", FIXED)}</span></span></p>
-<p class="ac-live"><button type="button" name="run" hidden>Pause</button><button type="button" name="ten" hidden>Ten slots</button> <span data-part="after" aria-live="polite"></span></p>`;
+<p class="ac-key"><span><i class="ac-crowd"></i><span data-part="crowdkey">${crowdKey(false)}</span></span> <span data-part="aimrow"><i class="ac-aim"></i><span data-part="aimkey">${aimKey("fixed", FIXED)}</span></span></p>`;
 }
