@@ -43,20 +43,20 @@ export function exit(): string {
   return `<rect class="km-exit" x="${left(EXIT) + 1.5}" y="${top(EXIT) + 1.5}" width="${U - 3}" height="${U - 3}"/><text class="km-out" x="${x}" y="${y + 4}">out</text>`;
 }
 
-const tint = (m: Mark, now: number): string => `${m.key ? "km-with" : "km-without"}${m.steps === now ? " km-now" : ""}`;
+const strong = (m: Mark, now: number, done: boolean): string => (m.steps === now && (!done || same(m.cell, EXIT)) ? " km-now" : "");
 
-/** Marked cells: tinted by whether the key was held, the newest ones strongest. */
-export const fills = (list: readonly Mark[], now: number): string =>
+/** Marked cells: tinted by whether the key was held, the newest ones strongest. Once the way out is known, only the exit is. */
+export const fills = (list: readonly Mark[], now: number, done = false): string =>
   list
     .filter((m) => m.steps <= now)
-    .map((m) => `<rect class="km-fill ${tint(m, now)}" x="${left(m.cell)}" y="${top(m.cell)}" width="${U}" height="${U}"/>`)
+    .map((m) => `<rect class="km-fill ${m.key ? "km-with" : "km-without"}${strong(m, now, done)}" x="${left(m.cell)}" y="${top(m.cell)}" width="${U}" height="${U}"/>`)
     .join("");
 
 /** The step that marked each of them. */
-export const numbers = (list: readonly Mark[], now: number): string =>
+export const numbers = (list: readonly Mark[], now: number, done = false): string =>
   list
     .filter((m) => m.steps <= now)
-    .map((m) => `<text class="km-n${m.steps === now ? " km-now" : ""}" x="${mid(m.cell)[0]}" y="${mid(m.cell)[1] + 4.5}">${m.steps}</text>`)
+    .map((m) => `<text class="km-n${strong(m, now, done)}" x="${mid(m.cell)[0]}" y="${mid(m.cell)[1] + 4.5}">${m.steps}</text>`)
     .join("");
 
 /** The route as one line for each half, before and after the key. With `apart` they don't cover each other. */

@@ -17,7 +17,7 @@ export const end = (mode: Mode): number => (mode === "cells" ? cells[0].last : f
 
 export function searchSvg(mode: Mode, now: number, blocked = false): string {
   const s = found(mode, blocked);
-  const done = s.route && now >= s.last;
+  const done = s.route !== null && now >= s.last;
   if (mode === "cells") {
     const holding = now >= 8;
     return `${fills(s.marks, now)}${walls(blocked)}${done ? trail(s.route!) + ring() : exit()}${begin()}${door(false)}${numbers(s.marks, now)}${holding ? "" : keyAt()}`;
@@ -27,7 +27,7 @@ export function searchSvg(mode: Mode, now: number, blocked = false): string {
   const ky = top(KEY) + U / 2;
   const down = HEAD + H + GAP;
   const upper = `<g transform="translate(${GUTTER} ${HEAD})">${fills(part(false), now)}${walls()}${done ? trail(s.route!.slice(0, 9).map((v) => ({ ...v, key: false }))) : ""}${begin()}${exit()}${door(false)}${numbers(part(false), now)}${keyAt()}</g>`;
-  const lower = `<g transform="translate(${GUTTER} ${down + HEAD})">${fills(part(true), now)}${walls()}${done ? trail(s.route!.slice(8)) + ring() : exit()}${door(true)}${numbers(part(true), now)}</g>`;
+  const lower = `<g transform="translate(${GUTTER} ${down + HEAD})">${fills(part(true), now, done)}${walls()}${done ? trail(s.route!.slice(8)) + ring() : exit()}${door(true)}${numbers(part(true), now, done)}</g>`;
   const [x, y0, y1] = [GUTTER + kx, HEAD + ky, down + HEAD + ky];
   const stair = `<path class="km-stair${now >= 8 ? " km-taken" : ""}" d="M${x + 4} ${y0}H16Q8 ${y0} 8 ${y0 + 8}V${y1 - 8}Q8 ${y1} 16 ${y1}H${x + 2}"/><path class="km-head${now >= 8 ? " km-taken" : ""}" d="M${x + 7} ${y1}l-8 -5v10z"/>`;
   return `<text class="km-floor" x="${GUTTER}" y="15">Without the key</text>${upper}<text class="km-floor" x="${GUTTER}" y="${down + 15}">Holding the key</text>${lower}${stair}`;

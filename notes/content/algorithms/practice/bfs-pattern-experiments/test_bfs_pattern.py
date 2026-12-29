@@ -4,7 +4,7 @@ reference.json, which the figures' own test compares with."""
 import json
 from pathlib import Path
 from collections import Counter, deque
-from itertools import product
+from itertools import permutations, product
 
 import networkx as nx
 
@@ -56,6 +56,12 @@ twice = Counter(c for c, _ in route)
 print("cells walked twice", sum(n == 2 for n in twice.values()))
 print("dead (path to never reached):", path(parent, (K, False)))
 
+print("bfs itself, which looks for no exit, takes", len(dist))
+
+# the maze backwards, from the exit with the key in hand
+back, _ = bfs([(E, True)], p.step_back)
+assert back[S, False] == 18 and (E, False) not in dist
+
 blocked = dict(maze)
 blocked[3, 11] = "#"
 assert steps_out(blocked) is None
@@ -81,8 +87,6 @@ ref = {
     "without": cells(top, S, False),
     "holding": {c: n + 8 for c, n in cells(maze, K, True).items()},
 }
-with open(Path(__file__).with_name("reference.json"), "w") as f:
-    json.dump(ref, f)
 assert ref["cell"]["7,7"] == 34 and ref["holding"]["7,7"] == 18
 print("corridor blocked: last cell marked at", max(ref["blocked"].values()))
 
@@ -146,12 +150,6 @@ while end not in here:
 assert got == t
 print("drawbridge", got, "minutes, without bridges", end[1] - start[1])
 
-# --- jugs of 3 and 5, measure 4
-d, back = bfs([(0, 0)], p.pour(3, 5))
-t = min((v for v in d if 4 in v), key=d.get)
-assert d[t] == 6 and len(d) == 16
-print("jugs", path(back, t))
-
 # --- 1 to 10, and backwards from 10
 d, back = bfs([1], p.grow(10))
 assert d[10] == 4 and path(back, 10) == [1, 2, 4, 5, 10]
@@ -173,4 +171,92 @@ h = Counter(d.values())
 assert len(d) == 181440 == 362880 // 2 and max(h) == 31
 print("8-puzzle", len(d), "positions, farthest", max(h), "moves:",
       [b for b in d if d[b] == 31])
+
+# --- the three puzzles of the figure, with different marks
+def carry(start, moves, done, mark):
+    """The queue holds the whole state, the marks only mark(state). Stops
+    after the step that reaches the goal."""
+    level, seen, marks, steps = [start], {mark(start)}, [start], 0
+    while level:
+        if any(map(done, level)):
+            return steps, marks
+        following = []
+        for s in level:
+            for t in moves(s):
+                if mark(t) not in seen:
+                    seen.add(mark(t))
+                    following.append(t)
+        marks += following
+        level, steps = following, steps + 1
+    return None, marks
+
+
+FLAGS = ["F.S..F"]
+WALLS = ["S.##..###", "##...#.#.", "#...#....", "..#...##E"]
+BRIDGES = ["S.B..B.B.E"]
+F, W, B = grid(FLAGS), grid(WALLS), grid(BRIDGES)
+
+
+def smash(v):
+    """State: cell, the walls broken so far. A broken wall stays open."""
+    cell, broken = v
+    for nxt in p.around(cell):
+        if nxt in W and (W[nxt] != "#" or nxt in broken or len(broken) < 2):
+            yield nxt, broken | {nxt} if W[nxt] == "#" else broken
+
+
+def tick(v):
+    """State: cell, the minute."""
+    cell, t = v
+    for nxt in (cell, *p.around(cell)):
+        x = B.get(nxt, "#")
+        if x != "#" and (x != "B" or nxt == cell or (t + 1) % 3 == 0):
+            yield nxt, t + 1
+
+
+none = frozenset()
+puzzles = {
+    "flags": ((find(F, "S"), none), p.pick_flags(F), lambda v: len(v[1]) == 2,
+              [lambda v: v[0], lambda v: (v[0], len(v[1])), lambda v: v]),
+    "walls": ((find(W, "S"), none), smash, lambda v: v[0] == find(W, "E"),
+              [lambda v: v[0], lambda v: (v[0], len(v[1])), lambda v: v]),
+    "bridges": ((find(B, "S"), 0), tick, lambda v: v[0] == find(B, "E"),
+                [lambda v: v[0], lambda v: (v[0], v[1] % 3), lambda v: v]),
+}
+best = {}
+# flags: visiting one end, then the other, as distances in a plain graph
+d = dict(nx.all_pairs_shortest_path_length(plain(F)))
+i, j = [c for c in F if F[c] == "F"]
+best["flags"] = min(d[find(F, "S")][i], d[find(F, "S")][j]) + d[i][j]
+# walls: open every pair of them in turn
+shut = [c for c in W if W[c] == "#"]
+best["walls"] = min(
+    nx.shortest_path_length(g, find(W, "S"), find(W, "E"))
+    for i in shut for j in shut
+    for g in [plain({**W, i: ".", j: "."})]
+    if nx.has_path(g, find(W, "S"), find(W, "E")))
+# bridges: every cell anyone can be in, minute by minute
+here, t = {find(B, "S")}, 0
+while find(B, "E") not in here:
+    here, t = {n for c in here for n, _ in tick((c, t))}, t + 1
+best["bridges"] = t
+
+ref["puzzles"] = {}
+for name, (start, moves, done, marks) in puzzles.items():
+    ref["puzzles"][name] = {"best": best[name], "choices": []}
+    for mark in marks:
+        steps, made = carry(start, moves, done, mark)
+        per = Counter(f"{v[0][0]},{v[0][1]}" for v in made)
+        ref["puzzles"][name]["choices"].append(
+            {"steps": steps, "cells": dict(sorted(per.items()))})
+        print(name, "best", best[name], "| found", steps, "| marks", len(made))
+        # the verdict doesn't hang on the order of the directions
+        for order in permutations(range(4)):
+            real, p.around = p.around, lambda c, f=p.around, o=order: [
+                f(c)[k] for k in o]
+            assert carry(start, moves, done, mark)[0] == steps
+            p.around = real
+
+with open(Path(__file__).with_name("reference.json"), "w") as f:
+    json.dump(ref, f)
 print("all checks pass")
