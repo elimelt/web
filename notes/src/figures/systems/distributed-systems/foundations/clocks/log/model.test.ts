@@ -133,6 +133,14 @@ test("every claim the text makes about the log", () => {
   assert.deepEqual(by("c3").hybrid, { l: 120, c: 2 });
   assert.deepEqual(by("c4").hybrid, { l: 121, c: 0 });
   assert.equal(SERVERS.length, 3);
+  // The hybrid stamp clears dog.jpg, and wouldn't have 7 ms earlier. The vector does both times.
+  const cause = (run: Line[], name: string) => {
+    const [x, y] = ["a3", "c3"].map((id) => run.find((l) => l.id === id)!);
+    return verdicts(x, y).find((v) => v.name === name)!.cause.text;
+  };
+  const early = stamp(LOG.map((e) => (e.id === "a3" ? { ...e, t: e.t - 7 } : e)).sort((a, b) => a.t - b.t), OFFSETS);
+  assert.deepEqual([cause(lines, "Hybrid"), cause(early, "Hybrid")], ["X didn’t cause Y", "Y didn’t cause X"]);
+  assert.deepEqual([cause(lines, "Vector"), cause(early, "Vector")], ["neither could", "neither could"]);
   // The chain that gives "disk full" its 6.
   assert.deepEqual(chain(lines, "a1", "c3"), ["a1", "a2", "b1", "b2", "c2", "c3"]);
   // Backup and dog.jpg: the readings are further apart than two bounds.
@@ -147,6 +155,10 @@ test("a copy of all lines stamped up to a time holds every cause under hybrid st
   const kept = lines.filter((l) => l.clock <= 115).map((l) => l.id);
   assert.ok(kept.includes("c2") && !kept.includes("b2"));
   assert.ok(!whole(lines, (l) => l.clock <= 115));
+  // Hybrid stamps leave out the thumbnail and its request at .115, and hold a disk at .125 that filled at .132.
+  const copy = (t: number) => lines.filter((l) => l.hybrid.l <= t).map((l) => l.id);
+  assert.ok(!copy(115).includes("c2") && !copy(115).includes("b2"));
+  assert.ok(copy(125).includes("c3") && 100 + LOG.find((e) => e.id === "c3")!.t === 132);
   for (const { events, offsets } of [{ events: LOG, offsets: OFFSETS }, ...RUNS]) {
     const run = stamp(events, offsets);
     for (let t = 60; t <= 300; t++) assert.ok(whole(run, (l) => l.hybrid.l <= t));
@@ -157,32 +169,6 @@ test("a clock 3 s fast moves the store's and api's stamps by 3 s, a clock 3 s sl
   const at = (resize: number) => new Map(stamp(LOG, [0, resize, -15]).map((l) => [l.id, l.hybrid.l]));
   assert.deepEqual(["c2", "c3", "c5", "a4"].map((id) => at(3000).get(id)), [3120, 3120, 3120, 3147]);
   for (const id of ["c1", "c2", "c3", "c4", "c5", "a1", "a2", "a3", "a4"]) assert.equal(at(-3000).get(id)! - LOG.find((e) => e.id === id)!.t - 100 <= 0, true);
-});
-
-/** The run of the fold "Why not fewer counts": f of i hears of every e but e of i. */
-function crown(n: number): Event[] {
-  const out: Event[] = Array.from({ length: n }, (_, i) => ({ id: `e${i}`, server: i, t: 1, text: "" }));
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (j !== i) out.push({ id: `s${j}>${i}`, server: j, t: 2, text: "" });
-  for (let i = 0; i < n; i++) {
-    const at = (i + 1) % n;
-    for (let j = 0; j < n; j++) if (j !== i && j !== at) out.push({ id: `r${j}>${i}`, server: at, t: 3, text: "", from: `s${j}>${i}` });
-    out.push({ id: `f${i}`, server: at, t: 4, text: "" });
-  }
-  return out.sort((a, b) => a.t - b.t);
-}
-
-test("the fold's run exists for any number of servers, and two counts can't stamp it for three", () => {
-  for (let n = 2; n <= 6; n++) {
-    const lines = stamp(crown(n), new Array(n).fill(0));
-    const by = new Map(lines.map((l) => [l.id, l]));
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) assert.equal(influence(by.get(`e${i}`)!, by.get(`f${j}`)!), i === j ? "neither" : "before");
-  }
-  // Every way to order the six events in each of two entries.
-  const orders = (xs: number[]): number[][] => (xs.length ? xs.flatMap((x) => orders(xs.filter((y) => y !== x)).map((r) => [x, ...r])) : [[]]);
-  const ranks = orders([0, 1, 2, 3, 4, 5]).filter((r) => [0, 1, 2].every((i) => [0, 1, 2].every((j) => i === j || r[i] < r[3 + j])));
-  // In one entry, at most one e of i can rank above its f of i, so two entries never cover three.
-  for (const r of ranks) assert.ok([0, 1, 2].filter((i) => r[i] > r[3 + i]).length <= 1);
-  assert.ok(ranks.length > 0);
 });
 
 const has = (cmd: string): boolean => {
