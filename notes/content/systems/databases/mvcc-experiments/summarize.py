@@ -25,8 +25,8 @@ print(f"PostgreSQL {d['settings']['server_version']}, {d['rows']:,} rows, {d['ar
       f" snapshot held for {hold:.0f} s of {d['args']['total']:.0f} s; mean ± sd over {d['args']['reps']} runs\n")
 rows = [
     ("updates per second achieved", lambda r, s: r["updates"] / r["elapsed"], "{:.0f}"),
-    ("heap size (MB)", lambda r, s: s["heap_bytes"] / 2**20, "{:.1f}"),
-    ("index size (MB)", lambda r, s: s["index_bytes"] / 2**20, "{:.2f}"),
+    ("heap size (MiB)", lambda r, s: s["heap_bytes"] / 2**20, "{:.1f}"),
+    ("index size (MiB)", lambda r, s: s["index_bytes"] / 2**20, "{:.2f}"),
     ("dead tuples (stats)", lambda r, s: s["dead"], "{:.0f}"),
     ("HOT share of updates (%)", lambda r, s: 100 * s["hot_upd"] / max(1, s["upd"]), "{:.1f}"),
     ("fresh point read: buffers", lambda r, s: s["fresh_read_bufs"], "{:.1f}"),
@@ -52,5 +52,5 @@ for label, t in (("while the snapshot is held", hold - 5), ("at the end, after r
 print("## held condition over time (run 1)")
 r = [r for r in d["runs"] if r["cond"] == "held"][0]
 for s in r["samples"][::3]:
-    print(f"t={s['t']:6.1f}  heap {s['heap_bytes']/2**20:6.1f} MB  dead {s['dead']:7d}  fresh bufs {s['fresh_read_bufs']:5.1f}  "
+    print(f"t={s['t']:6.1f}  heap {s['heap_bytes']/2**20:6.1f} MiB  dead {s['dead']:7d}  fresh bufs {s['fresh_read_bufs']:5.1f}  "
           f"old bufs {s.get('old_read_bufs', float('nan')):5.1f}  seqscan {s['seqscan_ms']:6.1f} ms")
