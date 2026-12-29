@@ -8,7 +8,7 @@ import { ADDABLE, FILES, NAMES, START, added, moved, trace, type Trace } from ".
 const TICKS = NAMES.length * 2;
 const PITCH = 46;
 const BAR = 26;
-const LANE = 9;
+const LANE = 6;
 
 const x = (ticks: number): string => `${((ticks / TICKS) * 100).toFixed(3)}%`;
 const y = (px: number): string => `${px}px`;
@@ -44,6 +44,8 @@ function lands(t: Trace, i: number): number {
 
 export function linesHtml(t: Trace): string {
   let lane = 0;
+  const low = t.looks.filter((l) => !l.loop).length - 1;
+  const step = Math.min(8, 10 / Math.max(1, low));
   return t.looks
     .map((look, i) => {
       const a = leaves(t, i);
@@ -54,7 +56,7 @@ export function linesHtml(t: Trace): string {
       }
       const b = lands(t, i);
       const deepest = Math.max(...Object.values(t.spans).filter((s) => s.open - 1 < a && s.close > b).map((s) => s.depth));
-      const floor = deepest * PITCH + BAR + LANE + 4 * (t.looks.filter((l) => !l.loop).length - 1 - lane++);
+      const floor = deepest * PITCH + BAR + LANE + step * (low - lane++);
       const part = (side: string, left: number, right: number, depth: number) => {
         const top = depth * PITCH + BAR;
         return `<div class="ib-${side}" style="left:${x(left)};width:${x(right - left)};top:${y(top)};height:${y(floor - top)}"></div>`;

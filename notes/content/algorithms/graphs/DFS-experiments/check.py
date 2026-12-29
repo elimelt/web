@@ -145,3 +145,16 @@ print(f"complete graph, 100 vertices, 4,950 edges: dfs_iterative holds up to {st
 wrong = {"a": ["b", "c"], "b": ["a"], "c": []}
 order, _ = search(wrong)
 print("a>b, b>a, a>c closes as", order, "so the first to close is not in the last component, {c}")
+
+# The six files of the note's figures.
+files = {"app": ["db", "web"], "db": ["log"], "log": ["config"], "config": [], "web": ["log", "auth"], "auth": ["db"]}
+loops = list(nx.simple_cycles(nx.DiGraph({**files, "config": ["app"]})))
+print("config importing app makes", len(loops), "cycles; the search spells out", search({**files, "config": ["app"]})[1])
+knot = {**files, "config": ["web"]}
+print("config importing web closes as", search(knot)[0], "with components", components(knot))
+plain = nx.Graph()
+plain.add_nodes_from(files)
+plain.add_edges_from((u, v) for u in files for v in files[u])
+for name, tree in ("depth", nx.dfs_edges), ("breadth", nx.bfs_edges):
+    print(f"directions dropped, {name} first:", " ".join(f"{u}-{v}" for u, v in tree(plain, "app")))
+print("bridges:", list(nx.bridges(plain)))

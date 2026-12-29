@@ -80,7 +80,7 @@ def components_once(graph):
 
 
 def closing_order(graph):
-    """search() without recursion."""
+    """The order of search(), without recursion."""
     seen, order = set(), []
     for root in graph:
         if root in seen:
