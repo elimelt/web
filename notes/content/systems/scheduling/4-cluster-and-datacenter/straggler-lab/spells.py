@@ -2,12 +2,14 @@
 
 Same cluster, jobs and policies as cluster.py's stream mode (12 machines, jobs
 of 24 tasks, Poisson arrivals, a job's copies ahead of later jobs' tasks), plus
-the rule in copy_rule.py. One tick is a hundredth of a normal task. A machine
+the rule in copy_rule.py, twice: "rule" copies ahead of waiting tasks when the
+rule says so, and "idle" only when no task is waiting. One tick is a hundredth of a normal task. A machine
 in a spell runs at a fifth of its speed. Spells take 8% of the time whatever
 their mean length, so every setting loses the same capacity (6.4%).
 
     python3 spells.py replay          the recorded streams, simulated
-    python3 spells.py > spells.json   the sweep, in C: 9 minutes on 3 busy cores
+    python3 spells.py > spells.json   the sweep, in C: 10 minutes on 3 busy cores
+    python3 spells.py idle            one policy's rows again, put into spells.json
 
 On a nearly full cluster a queue takes hundreds of jobs to reach its usual
 length, so the sweep runs 2,000 jobs a stream and leaves out the first 500. It
@@ -72,7 +74,7 @@ def by_rule(jobs, w, now, usual, waiting):
 
 
 def run(policy: str, jobs: list[Job], eps) -> dict:
-    spec = None if policy == "rule" else Speculator(policy, W, min_age=33)
+    spec = None if policy in ("rule", "idle") else Speculator(policy, W, min_age=33)
     busy: list[Attempt | None] = [None] * W
     at = [0] * W
     active: list[Job] = []
@@ -87,8 +89,9 @@ def run(policy: str, jobs: list[Job], eps) -> dict:
             if busy[w] is not None or not active:
                 continue
             task, is_copy = None, False
-            if spec is None and len(speeds) >= 10:
-                task = by_rule(active, w, t, st.median(speeds[-100:]), any(j.pending for j in active))
+            waiting = any(j.pending for j in active)
+            if spec is None and len(speeds) >= 10 and not (waiting and policy == "idle"):
+                task = by_rule(active, w, t, st.median(speeds[-100:]), waiting)
                 is_copy = task is not None
             for j in active if task is None else ():
                 if j.pending:
@@ -167,7 +170,7 @@ def replay():
                   + "  ".join(f"{a:.2f}/{b:.2f}" for a, b in zip(sim, real)))
 
 
-POLICIES = ("none", "backup", "late", "rule")
+POLICIES = ("none", "backup", "late", "rule", "idle")
 
 
 def build(where: str) -> str:
@@ -191,16 +194,16 @@ def run_fast(exe: str, policy: str, jobs: list[Job], eps) -> tuple[list[float], 
 
 def cell(args):
     """One load and spell length: every policy on the same streams."""
-    exe, load, spell, seeds, jobs, skip = args
-    res = {p: [] for p in POLICIES}
+    exe, load, spell, seeds, jobs, skip, policies = args
+    res = {p: [] for p in ("none", *policies)}
     for s in range(seeds):
         js, eps = world(random.Random(s), load, jobs, spell)
-        for p in POLICIES:
+        for p in res:
             times, totals = run_fast(exe, p, js, eps)
             late = len(times) - (len(times) - skip) // 3
             res[p].append({**totals, "mean": st.mean(times[skip:]), "end": st.mean(times[late:])})
     base, out = [r["mean"] for r in res["none"]], []
-    for p in POLICIES[1:]:
+    for p in policies:
         m = [r["mean"] for r in res[p]]
         ratio = sum(m) / sum(base)
         # Standard error of a ratio of means over paired runs.
@@ -213,13 +216,28 @@ def cell(args):
     return out
 
 
-def sweep(seeds: int = 100, jobs: int = 2000, skip: int = 500, workers: int = 3):
+def sweep(policies=POLICIES[1:], seeds: int = 100, jobs: int = 2000, skip: int = 500, workers: int = 3) -> dict:
     with tempfile.TemporaryDirectory() as d, multiprocessing.Pool(workers) as pool:
         exe = build(d)
-        cells = [(exe, load, spell, seeds, jobs, skip) for load in (0.5, 0.7, 0.85) for spell in (0.5, 1, 2, 4, 8, 16, 32)]
+        cells = [(exe, load, spell, seeds, jobs, skip, policies) for load in (0.5, 0.7, 0.85) for spell in (0.5, 1, 2, 4, 8, 16, 32)]
         rows = [r for c in pool.imap(cell, cells) for r in c]
-    json.dump({"seeds": seeds, "jobs": jobs, "skipped": skip, "rows": rows}, sys.stdout, indent=1)
+    return {"seeds": seeds, "jobs": jobs, "skipped": skip, "rows": rows}
+
+
+def again(policy: str):
+    """Runs one policy and puts its rows into spells.json, in the sweep's order."""
+    path = os.path.join(HERE, "spells.json")
+    old, new = json.load(open(path)), sweep((policy,))
+    rows = [r for r in old["rows"] if r["policy"] != policy] + new["rows"]
+    rows.sort(key=lambda r: (r["load"], r["spell"], POLICIES.index(r["policy"])))
+    with open(path, "w") as f:
+        json.dump({**new, "rows": rows}, f, indent=1)
 
 
 if __name__ == "__main__":
-    replay() if sys.argv[1:] == ["replay"] else sweep()
+    if sys.argv[1:] == ["replay"]:
+        replay()
+    elif sys.argv[1:]:
+        again(sys.argv[1])
+    else:
+        json.dump(sweep(), sys.stdout, indent=1)
