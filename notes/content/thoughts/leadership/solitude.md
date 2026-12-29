@@ -1,11 +1,6 @@
 ---
 title: Solitude and Leadership
-category: Thoughts
-tags:
-  - leadership
-  - solitude
-  - reflection
-  - writing
+category: Essays and Practice
 date: 2025-03-05
 updated: 2026-07-31
 status: evergreen

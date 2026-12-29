@@ -3,8 +3,6 @@ title: Optimization
 category: Mathematics
 tags:
   - optimization
-  - convexity
-  - gradient descent
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

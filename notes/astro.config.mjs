@@ -4,7 +4,7 @@ import { unified } from '@astrojs/markdown-remark';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { remarkComponents, remarkNotes } from './src/site/markdown.ts';
-import { hangingIndent } from './src/site/code.ts';
+import { shiki } from './src/site/code.ts';
 import site from './src/site/integration.ts';
 
 export default defineConfig({
@@ -24,10 +24,8 @@ export default defineConfig({
       smartypants: false,
     }),
     shikiConfig: {
-      themes: { light: 'github-light', dark: 'github-dark' },
-      defaultColor: false,
+      ...shiki,
       langAlias: { plaintext: 'text', txt: 'text' },
-      transformers: [hangingIndent],
     },
   },
   server: { port: 3002 },
