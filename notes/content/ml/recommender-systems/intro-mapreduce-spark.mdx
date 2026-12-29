@@ -5,119 +5,92 @@ aliases:
 category: Databases
 tags:
   - batch-processing
-  - fault-tolerance
+  - sharding
 date: 2024-03-26
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How MapReduce and Spark process datasets too large for one machine, and where recommender systems use them for feature generation, joins and large-scale preparation of training data.
+description: Which items are used together is a count over pairs scattered across many machines. Choosing the key that brings them together, what long sessions cost, and the key behind each usual batch job of a recommender.
 sources:
   - title: Dean & Ghemawat (2004), MapReduce - Simplified Data Processing on Large Clusters
     url: https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf
     type: paper
-  - title: Zaharia et al. (2012), Resilient Distributed Datasets - A Fault-Tolerant Abstraction for In-Memory Cluster Computing
-    url: https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
+  - title: Lin (2008), Scalable Language Processing Algorithms for the Masses - A Case Study in Computing Word Co-occurrence Matrices with MapReduce
+    url: https://cs.uwaterloo.ca/~jimmylin/publications/Lin_EMNLP2008.pdf
     type: paper
-  - title: HDFS Architecture
-    url: https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html
-    type: docs
+  - title: goodbooks-10k, six million ratings of ten thousand books
+    url: https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b
+    type: dataset
   - title: Sculley et al. (2015), Hidden Technical Debt in Machine Learning Systems
     url: https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html
     type: paper
 ---
 
-The MapReduce paper of [Dean and Ghemawat (2004)](https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf) and the resilient distributed datasets paper behind Spark ([Zaharia et al. 2012](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia)) describe programming models, with their runtimes, for batch computation over datasets partitioned across a cluster of machines. In both, the program specifies only the transformations to apply. The runtime handles scheduling, data locality and recovery from machine failures.
+A bookshop's page for *1984* should show what else its readers pick up. The plainest way to fill that shelf is to count, for every two books, the sessions that held both. But the log of sessions is spread over many machines, and each of them has seen only some of the times that two books met.
 
-Large recommender systems use such batch systems for log joins, feature aggregation, negative sampling, embedding preparation, and retraining at a scale that does not fit on one machine. Recommender papers often describe the model and omit the batch processing that produced its training table.
+A [MapReduce](https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf) job brings those scattered meetings together by giving each of them a key. Its *map* function reads one session at a time and sends out records, each under a key. All records with the same key go to the same machine, where a *reduce* function sees that group and nothing else. The note on [[systems/databases/derived-data/ch10-batch-processing|batch processing]] follows the records on their way, shows what one very common key does to the slowest machine, and says what Spark changes.
 
-## The Setting
+Here are four real sessions of book ratings. Find a key under which a single group can say how often *1984* and *Animal Farm* came up together.
 
-The data lives on clusters of hundreds or thousands of commodity machines. Failures are routine at that size, so jobs must survive them, and replicating data across machines provides durability. Network bandwidth is the second constraint, so computation is scheduled on or near the machines that hold the data.
+<KeyChoice id="keys" />
 
-Such systems have a storage layer, a distributed file system such as HDFS, and a computation layer, an execution model such as MapReduce or Spark.
+Grouping <Try on="keys" do="book">by book</Try> does count something useful, how popular each book is. With <Try on="keys" do="pair">the pair itself</Try> as the key, every meeting of two books arrives in one group, whichever machine it was logged on, and the reducer only has to add. In the whole data set, *1984* and *Animal Farm* met in 3,804 sessions. The third and fourth Harry Potter books, the most frequent pair, met in 9,988.
 
-## Distributed File Systems
+<Try on="keys" do="row">The last key</Try> works as well, and it finishes the shelf. The group for *1984* has everything that was ever beside it, so its reducer can pick the ten most frequent. Counts by pair need a second job for that, grouped by book.
 
-[HDFS](https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html) is designed for very large files, write-once-read-many access (a closed file changes only by appends and truncates), and high-throughput streaming reads.
+## Pairs or rows
 
-Files are split into blocks, typically 128 MB, and each block is replicated three times by default. One replica goes on the writer's rack and two on another rack, so losing a rack loses no block. A NameNode holds the metadata. Clients ask it for block locations and then read from the DataNodes directly.
+Both jobs are short. The function `run` stands in for the cluster, and its dictionary of groups is what the machines build between them.
 
-Offline recommender jobs are mostly full scans that read logs or fact tables, aggregate them and write a new table. These scans are the streaming access that HDFS is designed for, and small random reads perform poorly on it.
+<Listing id="code" file="intro-mapreduce-spark-shuffle-skew/co_occurrence.py" name="co_occurrence.py, tested against counting by hand" />
 
-## MapReduce
+<Try on="code" do="11-13">`map_rows`</Try> sends one record per book, where <Try on="code" do="4-6">`map_pairs`</Try> sends one per pair. For the whole data set that is 4 million records instead of 22.7 million. The rows are no smaller in total, because each pair still appears in two of them, once for each book.
 
-MapReduce is a programming pattern built around these logical steps:
+Fewer records can matter more than fewer bytes. [Jimmy Lin](https://cs.uwaterloo.ca/~jimmylin/publications/Lin_EMNLP2008.pdf) counted neighbouring words in 2.3 million news articles both ways. His rows came to 48 GB and his pairs to 31 GB, yet the rows took 11 minutes and the pairs 63.
 
-1. map records into key-value pairs
-2. group values by key (the shuffle)
-3. reduce each key's values into an output
+A machine can merge its own records for a key before it sends them. The same word comes by far more often than the same two words, so this left 29 million rows to send and sort, against 1.1 billion pairs. The price is memory, because a reducer has to hold a word's whole row at once.
 
-Because programs are restricted to these steps, the runtime can handle distribution. In Dean and Ghemawat's implementation, each map task runs on a machine holding a replica of its input when possible. It writes its output to local disk, partitioned among $R$ reducers by $\text{hash}(key) \bmod R$. Reducers fetch their partitions, sort by key, and write results to the distributed file system.
+## What a long session sends
 
-If a worker fails, its map tasks are rerun, completed ones included, since their output was on its disk. Finished reduce output already sits in the file system. A **combiner** pre-aggregates each map task's output before the shuffle; for sums and counts it is the reduce function itself.
+A session of $n$ books has $n(n-1)/2$ pairs, and no choice of key makes them fewer. These are 400 sessions that follow each other in the file. The area of each triangle is the number of pair records it sends.
 
-### Example: Co-Occurrence Counts
+<PairTriangles id="areas" />
 
-An item-item co-watch job maps each user session to every unordered pair of distinct items in it, with count 1, shuffles by pair, and sums.
+One person rated 176 books in a sitting, and that session sends more than the other 399 together. Use <Try on="areas" do="20">at most 20 books</Try> of any session, and the total falls from 24,046 records to 6,893, though only 12 sessions lose anything.
 
-```python
-from itertools import combinations
+This stretch was picked because it holds the file's longest session, but the whole file leans the same way: the 2% of sessions with more than 20 books send 60% of the records. Keeping only 20 of their books, drawn at random, removes 44% of all records. For the thousand most-rated books, nine of the ten most frequent companions stay the same on average.
 
-def map_session(items):
-    for a, b in combinations(sorted(set(items)), 2):
-        yield (a, b), 1
+What counts as a session matters even more. If each person's whole history were one session, the same ratings would send 349 million records, 15 times as many.
 
-def reduce_pair(pair, counts):
-    yield pair, sum(counts)
-```
+## What other jobs group by
 
-Sessions $\{A, B, C\}$, $\{A, B\}$ and $\{B, C\}$ yield five map records, which reduce to $(A,B) \to 2$, $(A,C) \to 1$, $(B,C) \to 2$.
+Most of a recommender's other batch work comes down to the same choice: what has to meet, and under which key.
 
-The job has the structure of word count. Unlike word count, a session of $n$ distinct items emits $n(n-1)/2$ pairs, so one session of 1,000 items emits 499,500 records, as many as 83,250 four-item sessions. Pairs of popular items are also hot keys, each sent to a single reducer. A combiner shrinks the shuffle for hot pairs, and capping or subsampling long sessions bounds the quadratic growth.
+| Job | Key | What meets there |
+| --- | --- | --- |
+| Rolling features of a user | user | that user's recent events |
+| Popularity and freshness of items | item | its views, and the date it appeared |
+| Co-occurrence tables and [[ml/recommender-systems/retrieval-and-ranking\|candidate pools]] | pair or item | the items used together |
+| Training examples for retrieval and ranking | impression | what was shown, the features, what the user did |
+| Late conversions or watch time | impression | an old example and its outcome |
+| Negative samples | item | its views, which set how often it is drawn |
+| Item embeddings for a nearest-neighbour index | index shard | the vectors that shard will search |
 
-The figure below runs the job on 400 consecutive sessions from goodbooks-10k, where a session is a run of consecutive ratings by one user in the time-ordered ratings file. The longest session, 176 books, emits 15,400 of the window's 24,046 records, while hashing keeps every reducer within 3% of the mean load. Over the whole file the most frequent pair, the third and fourth Harry Potter books, accounts for 9,988 of 22.7 million records, so it would exceed the mean load only with more than about 2,300 reducers.
+[Sculley et al.](https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html) warn that such preparation can grow into "a jungle of scrapes, joins, and sampling steps", and one mistake there survives even the right key. Group events by user to build the features for an offer shown on Tuesday, and Wednesday's purchase lands in the same group. The reducer has to drop whatever came after the moment it describes. If it doesn't, the job still succeeds, and the model learns to rely on something that nobody can know on Tuesday.
 
-<ShuffleSkew />
+<details>
+<summary>How this was made</summary>
 
-## Spark
+**The data** is [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b), 5,976,479 ratings that its README says are sorted by time. The file marks no sessions, so here a session is a run of consecutive ratings by one person. That gives 842,481 sessions of at least two books, most of them of two or three.
 
-Spark replaces the fixed map-shuffle-reduce pipeline with a DAG of transformations over distributed datasets.
+**The four sessions** start at rows 21418, 903716, 1700561 and 2438930 of `ratings.csv`. They were picked because they are short and share well-known books. A key goes to the machine that Hadoop's default would choose among three, the key's Java hash modulo 3.
 
-The core abstraction is the [resilient distributed dataset](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia) (RDD), an immutable partitioned collection that records its lineage, the transformations that built it from stored data. If a partition is lost, Spark recomputes only that partition.
+**The 400 sessions** surround the longest one in the file. Runs of a single book have no pairs and are left out. The cap was tried with three random draws, which agree to within 0.02 of a book.
 
-Transformations such as `map` and `filter` have narrow dependencies, meaning each parent partition feeds at most one child partition. Spark pipelines them on one node without materializing intermediate results. A join or group-by generally requires a shuffle, which splits the DAG into stages. As in MapReduce, shuffle output is written to disk.
+**Not measured.** Nothing here ran on a cluster. The times are from Lin's paper, on 19 worker machines in 2008.
 
-Spark keeps a dataset in memory only when the program calls `persist()` or `cache()`; otherwise it [recomputes it](https://spark.apache.org/docs/latest/rdd-programming-guide.html#rdd-persistence) for each action. Caching helps iterative algorithms that rescan the same data, where the RDD paper reports Spark up to 20 times faster than Hadoop.
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/intro-mapreduce-spark-shuffle-skew)
 
-## Spark Versus Hadoop MapReduce
-
-Recommender preprocessing is often multi-stage. A pipeline builds a table, joins it to another, filters, bucketizes and resamples, and then repeats. In Hadoop MapReduce each stage is a separate job that writes its full output to the replicated file system for the next to read. Spark runs the pipeline as one DAG, writing to disk only at shuffles and caching reused datasets.
-
-For a single aggregation pass the two do nearly the same work. Feature pipelines, joins and sampling are rarely single-pass, so Spark is generally the better fit for recommender preprocessing.
-
-## Where Recommender Teams Use This
-
-Batch jobs in recommender systems:
-
-- aggregate rolling user features
-- build item popularity and freshness tables, co-occurrence tables and candidate pools
-- compute training examples for retrieval and ranking
-- sample negatives
-- backfill delayed conversions or watch time
-- export item embeddings into an ANN index
-
-[Sculley et al.](https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html) describe ML code as a small fraction of a production ML system, and data preparation as prone to become "a jungle of scrapes, joins, and sampling steps". A mistake there, such as joining a label that arrived after prediction time into a feature, changes what the model learns without touching model code.
-
-## Related notes
-
-- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]
-- [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
-
-## Sources
-
-- [Dean & Ghemawat (2004), MapReduce: Simplified Data Processing on Large Clusters](https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf)
-- [Zaharia et al. (2012), Resilient Distributed Datasets: A Fault-Tolerant Abstraction for In-Memory Cluster Computing](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia)
-- [HDFS Architecture](https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
-- [Sculley et al. (2015), Hidden Technical Debt in Machine Learning Systems](https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html)
+</details>
