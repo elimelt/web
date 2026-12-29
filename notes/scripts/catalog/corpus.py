@@ -19,6 +19,8 @@ CONTENT = ROOT / "content"
 NOTE_SUFFIXES = {".md", ".mdx"}
 
 WIKILINK = re.compile(r"(?<!!)\[\[([^\]|#\\]*)(#[^\]|\\]*)?(?:\\?\|([^\]]*))?\]\]")
+# [words](/path#heading), the other way to link a note. A path with a file ending is a download.
+SITE_LINK = re.compile(r"(?<!!)\[([^\]\[]*)\]\((/[^)\s#]*)(#[^)\s]*)?\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 FENCE = re.compile(r"^\s*(?:>\s*)*(```+|~~~+)")
@@ -31,7 +33,7 @@ SOURCE_SECTION = re.compile(r"^(sources|references|bibliography)\W*$", re.IGNORE
 
 @dataclass(frozen=True)
 class Link:
-    """One wikilink. `place` is prose, list, table, heading, related or sources."""
+    """One link to a note. `place` is prose, list, table, heading, related or sources."""
 
     target: str
     fragment: str
@@ -169,17 +171,18 @@ def load(content: Path = CONTENT) -> Corpus:
 
 
 def scan(note: Note, resolve) -> tuple[list[Link], int]:
-    """Find each wikilink and the kind of text it stands in.
+    """Find each link to a note and the kind of text it stands in.
 
     Positions run over the note's own words. Words in code blocks and in a
     related or sources section do not count, so a long reference list does not
     make every link above it look early.
     """
-    found: list[tuple[re.Match[str], int, str, int]] = []
+    found: list[tuple[str, str, str, int, str, int]] = []
     words = 0
     fence: str | None = None
     section = ""  # "related" or "sources" while inside such a section
     section_level = 0
+    closing = closing_list(note.body)
     for offset, line in enumerate(note.body):
         marker = FENCE.match(line)
         if marker:
@@ -198,26 +201,57 @@ def scan(note: Note, resolve) -> tuple[list[Link], int]:
                     section, section_level = "related", level
                 elif SOURCE_SECTION.match(text):
                     section, section_level = "sources", level
-        place = section or place_of(line, bool(heading))
+        in_closing = closing is not None and offset >= closing
+        place = section or ("related" if in_closing and not heading else place_of(line, bool(heading)))
         # Inline code can hold text that only looks like a link.
         visible = re.sub(r"`[^`]*`", lambda m: "x" * len(m[0]), line)
-        for match in WIKILINK.finditer(visible):
-            before = 0 if section else len(line[: match.start()].split())
-            found.append((match, offset, place, words + before))
-        if not section:
+        listed = bool(section) or in_closing
+        hits = [(m.start(), m[1].strip(), m[2] or "", (m[3] or m[1]).strip()) for m in WIKILINK.finditer(visible)]
+        for m in SITE_LINK.finditer(visible):
+            if is_page(m[2]):
+                hits.append((m.start(), m[2], m[3] or "", m[1].strip()))
+        for start, target, fragment, label in sorted(hits):
+            before = 0 if listed else len(line[:start].split())
+            found.append((target, fragment, label, offset, place, words + before))
+        if not listed:
             words += len(line.split())
 
     links = []
-    for match, offset, place, at in found:
-        target = match[1].strip()
+    for target, fragment, label, offset, place, at in found:
         # [[#Heading]] points inside the note itself.
         resolved = resolve(target) if target else note.id
-        label = (match[3] or target).strip()
         position = 1.0 if place in {"related", "sources"} else at / max(words, 1)
-        links.append(
-            Link(target, match[2] or "", label, note.body_start + offset, place, position, resolved)
-        )
+        links.append(Link(target, fragment, label, note.body_start + offset, place, position, resolved))
     return links, words
+
+
+def is_page(path: str) -> bool:
+    """A site path that names a page. `/tags/x` and files have no note behind them."""
+    return "." not in path.rsplit("/", 1)[-1] and not path.startswith("/tags") and path != "/"
+
+
+def closing_list(body: list[str]) -> int | None:
+    """Where a last section starts that holds only a list of links, whatever its heading says."""
+    start = level = None
+    fence = False
+    for offset, line in enumerate(body):
+        if FENCE.match(line):
+            fence = not fence
+        heading = None if fence else HEADING.match(line)
+        if not heading:
+            continue
+        if SOURCE_SECTION.match(heading[2]):
+            body = body[:offset]
+            break
+        start, level = offset, len(heading[1])
+    if start is None or level is None:
+        return None
+    lines = [line for line in body[start + 1 :] if line.strip()]
+    items = [line for line in lines if LIST_ITEM.match(line)]
+    entries = [line for line in items if place_of(line, False) == "list"]
+    # Lines that continue an entry are indented. Anything else is text of the note.
+    text = [line for line in lines if not LIST_ITEM.match(line) and not line.startswith((" ", "\t"))]
+    return start if len(entries) >= 3 and len(entries) == len(items) and not text else None
 
 
 def place_of(line: str, is_heading: bool) -> str:
@@ -230,5 +264,5 @@ def place_of(line: str, is_heading: bool) -> str:
         # A list item that is a sentence with a link inside it reads as prose.
         # One that opens with the link is an entry in a list of links.
         rest = LIST_ITEM.sub("", text, count=1).lstrip("*_ ")
-        return "list" if rest.startswith("[[") else "prose"
+        return "list" if rest.startswith("[[") or SITE_LINK.match(rest) else "prose"
     return "prose"

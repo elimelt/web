@@ -84,7 +84,7 @@ def check_note(note: Note, taxonomy: Taxonomy, baseline: set[str] = frozenset())
 
     for link in note.links:
         if link.resolved is None:
-            report("error", "broken", f"line {link.line}: [[{link.target}]] reaches no note")
+            report("error", "broken", f"line {link.line}: the link to {link.target} reaches no note")
     if links_wait_at_end(note) and note.id not in baseline:
         waiting = only_in_list(note)
         report(

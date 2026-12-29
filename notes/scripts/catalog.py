@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from collections import Counter, defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 import validate_notes
@@ -217,6 +218,15 @@ def retag(corpus: Corpus, plan_path: Path) -> None:
         print("lead to the list of tags for want of a better target: " + ", ".join(undecided))
 
 
+def site_findings(corpus: Corpus, vocabulary: taxonomy.Taxonomy) -> list[rules.Finding]:
+    """How many notes each tag has. While the whole site is being rewritten, many pull
+    requests change those counts at once, so on that branch they are only warnings."""
+    found = rules.check_corpus(corpus, vocabulary)
+    if os.environ.get("GITHUB_BASE_REF") == "notes/rewrite":
+        return [replace(f, level="warning") for f in found]
+    return found
+
+
 def run_check(corpus: Corpus, names: list[str], prune: bool, build: bool, changed: bool) -> int:
     vocabulary = taxonomy.load()
     baseline = rules.load_baseline()
@@ -236,7 +246,7 @@ def run_check(corpus: Corpus, names: list[str], prune: bool, build: bool, change
     excused = set() if names else baseline
     findings = [f for note in chosen for f in rules.check_note(note, vocabulary, excused)]
     if not names:
-        findings += rules.check_corpus(corpus, vocabulary)
+        findings += site_findings(corpus, vocabulary)
     errors = [f for f in findings if f.level == "error"]
     # A pull request that breaks a rule fails its build. A deploy of main does
     # not, because two pull requests can each pass and only break a rule together.

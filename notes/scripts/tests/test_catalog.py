@@ -68,6 +68,21 @@ class CorpusTests(CatalogCase):
         self.assertLess(links[0].position, 0.2)
         self.assertGreater(links[-1].position, 0.8)
 
+    def test_site_paths_are_links_and_downloads_are_not(self) -> None:
+        self.write("x/b", "Text.")
+        self.write("a", "The [other note](/x/b#part), [a file](/x/run.py), [a tag](/tags/routing), [gone](/x/c).")
+        links = self.load().by_id["a"].links
+        self.assertEqual([(link.target, link.resolved) for link in links], [("/x/b", "x/b"), ("/x/c", None)])
+
+    def test_a_closing_list_counts_as_one_under_any_heading(self) -> None:
+        for name in "bcde":
+            self.write(name, "Text.")
+        items = "- [[b]]: one\n- [[c]]: two\n  goes on\n- [the d](/d)\n"
+        self.write("a", f"Text.\n\n## Topics\n\n{items}\n## Sources\n\n- A book")
+        self.assertEqual({link.place for link in self.load().by_id["a"].links}, {"related"})
+        self.write("a", f"Text.\n\n## Topics\n\n{items}\nThen text that uses [[e]].")
+        self.assertEqual([link.place for link in self.load().by_id["a"].links], ["list"] * 3 + ["prose"])
+
     def test_targets_resolve_by_path_folder_alias_and_unique_name(self) -> None:
         self.write("x/index", "Hub")
         path = self.write("x/Deep", "Text")
