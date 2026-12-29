@@ -4,186 +4,146 @@ aliases:
   - networks/0-foundation/3-performance
 category: Networks
 tags:
-  - bandwidth
-  - throughput
-  - latency
-  - delay
-  - rtt
-  - bandwidth-delay-product
-  - slow-start
-  - transfer-time
+  - performance-modeling
+  - transport-protocols
+  - benchmarks
 date: 2024-01-12
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "The quantities that describe a path and the components of delay, and why a transfer smaller than the bandwidth-delay product is bound by round trips rather than link rate, checked against transfer times measured on Linux TCP over an emulated path."
+description: "Place a transfer on a map of size against bandwidth-delay product and see which upgrade would shorten it, a faster link or a shorter round trip. Checked against transfers timed on Linux."
 sources:
   - title: "Peterson and Davie, Computer Networks: A Systems Approach, §1.5 Performance"
     url: https://book.systemsapproach.org/foundation/performance.html
     type: textbook
-  - title: "CSE 461: Computer Networks, University of Washington"
-    url: https://courses.cs.washington.edu/courses/cse461/
-    type: lecture
-  - title: "Cardwell, Savage and Anderson, Modeling TCP Latency, IEEE INFOCOM 2000"
-    url: https://cseweb.ucsd.edu/~savage/papers/Infocom2000tcp.pdf
-    type: paper
-  - title: "Patterson, Latency Lags Bandwidth, Communications of the ACM 47(10), 2004"
-    url: https://doi.org/10.1145/1022594.1022596
-    type: paper
-  - title: "Singla, Chandrasekaran, Godfrey and Maggs, The Internet at the Speed of Light, HotNets 2014"
-    url: https://doi.org/10.1145/2670518.2673876
-    type: paper
-  - title: "Cheshire, It's the Latency, Stupid (1996)"
-    url: http://www.stuartcheshire.org/rants/latency.html
-    type: article
-  - title: "RFC 5681: TCP Congestion Control"
-    url: https://www.rfc-editor.org/rfc/rfc5681
-    type: spec
   - title: "RFC 6928: Increasing TCP's Initial Window"
     url: https://www.rfc-editor.org/rfc/rfc6928
     type: spec
-  - title: "RFC 7323: TCP Extensions for High Performance"
-    url: https://www.rfc-editor.org/rfc/rfc7323
+  - title: "RFC 5681: TCP Congestion Control, §4.1 Restarting Idle Connections"
+    url: https://www.rfc-editor.org/rfc/rfc5681#section-4.1
     type: spec
-  - title: "Gettys and Nichols, Bufferbloat: Dark Buffers in the Internet, Communications of the ACM 55(1), 2012"
-    url: https://doi.org/10.1145/2063176.2063196
+  - title: "Linux 6.18, net/ipv4/tcp_output.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c
+    type: code
+  - title: "Patterson, Latency Lags Bandwidth, HPEC 2004 keynote"
+    url: https://archive.ll.mit.edu/HPEC/agendas/proc04/invited/patterson_keynote.pdf
+    type: slides
+  - title: "Singla, Chandrasekaran, Godfrey and Maggs, The Internet at the Speed of Light, HotNets 2014"
+    url: https://doi.org/10.1145/2670518.2673876
+    type: paper
+  - title: "Gettys and Nichols, Bufferbloat: Dark Buffers in the Internet, ACM Queue 9(11), 2011"
+    url: https://queue.acm.org/detail.cfm?id=2071893
     type: paper
 ---
 
-A faster link shortens only the time it takes to place a message's bits on the path. The time the first bit needs to cross the path, and the time a reply needs to come back, stay the same.
+Fetch a 1 MB file from a server 100 ms away, there and back, over a 100 Mbit/s link. It takes 0.8 seconds. Now pay for ten times the bandwidth, and fetch it again: 0.8 seconds.
 
-Those two times correspond to the path's two properties. **Bandwidth**, or capacity, is the maximum rate in bits per second at which the path can carry data; for a path of several links it is the rate of the slowest link, the bottleneck. **Latency**, or delay, is the time between a bit leaving the sender and arriving at the receiver, and the **round-trip time** (RTT) is the time from sending a message to receiving an immediate reply. Which of the two dominates a transfer depends on the message's size relative to the [bandwidth-delay product](#bandwidth-delay-product), the amount of data the path holds in flight. Over a 100 ms path, a 1 MiB response on a new TCP connection took almost exactly as long at 1 Gbit/s as at 100 Mbit/s ([measurements](#transfer-times-on-an-emulated-path)).
+The link was hardly in use. At 100 Mbit/s the whole file passes in 83 ms. For the other 725 ms the link carries next to nothing, because one end has sent all it may send and is waiting to hear from the other. That leaves a **throughput** of 10 Mbit/s on a link with a bandwidth of 100.
 
-**Throughput** is the rate a particular transfer achieves. It is at most the bandwidth and often far below it. [Peterson and Davie](https://book.systemsapproach.org/foundation/performance.html) make the same distinction: throughput is "the measured performance of a system", as when a 10 Mbit/s link carries 2 Mbit/s for some application. In signal processing, bandwidth instead means the width of a frequency band in hertz. [[systems/networks/0-foundation/information-theory|Information theory]] relates that quantity to capacity in bits per second.
+Every transfer is made of those two parts, sending and waiting:
 
-## Components of delay
+$$
+T = \text{waiting} + \frac{L}{R}
+$$
 
-The one-way latency of a packet across a single link adds up propagation, transmission, queueing and processing delay.
+The second part is sending: $L$ bits at the rate $R$ of the slowest link on the way. A faster link shortens only that. The waiting comes in **round trips** (RTT), the time from saying something to hearing the reply, and shrinks only if the round trip does or if there are fewer of them.
 
-- **Propagation delay** $D/S$ is the distance $D$ divided by the signal speed $S$. The group index of standard single-mode fiber at 1550 nm is 1.4682 ([Corning SMF-28 Ultra data sheet](https://csmedia.corning.com/media/worldwide/coc/documents/Fiber/product-information-sheets/PI-1424-AEN.pdf)), so light in it travels at $c/1.468$, about 204,000 km/s. Propagation takes 4.9 µs per km of fiber, or 4.9 ms per 1000 km. Copper is comparable; Peterson and Davie use $2.3 \times 10^8$ m/s for copper and $2.0 \times 10^8$ m/s for fiber.
-- **Transmission delay** (serialization) $L/R$ is the time to place $L$ bits onto a link of rate $R$. A 1500-byte packet takes 1.2 ms at 10 Mbit/s, 120 µs at 100 Mbit/s and 12 µs at 1 Gbit/s.
-- **Queueing delay** is the time the packet waits in a buffer behind other packets before transmission. It is zero on an idle path. It can reach seconds when a large buffer in front of a slow link stays full, the condition [Gettys and Nichols](https://doi.org/10.1145/2063176.2063196) named bufferbloat. They report queues "frequently in excess of 600 ms" on DSL upstream links.
-- **Processing delay** is the time a router or host spends examining the packet's header and selecting an output link. Peterson and Davie's decomposition, Latency = Propagation + Transmit + Queue, has no separate term for it.
+The map below sorts transfers by which part they are mostly made of: right of the line it's waiting, left of it sending. The solid dot is this file, and the two rings show where an upgrade would take it. Drag the dot, or type, until the faster link is the better buy.
 
-For a message of $L$ bits sent as one unit across one idle link with one-way propagation delay $d$,
+<TransferMap id="map" />
 
-$$T = d + \frac{L}{R}.$$
+It takes a much larger file or a much slower link. For <Try on="map" do="3 MB, 10 Mbit/s, 100 ms, new">3 MB at 10 Mbit/s</Try>, ten times the rate makes the transfer 2.9 times as fast, and a tenth of the round trip only 1.2 times. Do both, and any transfer is ten times as fast. Whatever one upgrade fails to deliver is left for the other.
 
-[[systems/networks/0-foundation/2-physical-layer#Message latency|The physical layer]] works this formula for a 1 MB message over a 10 Mbit/s link with $d = 50$ ms: 0.8 s of transmission and 0.05 s of propagation.
+<span id="bandwidth-delay-product"></span>
 
-> [!note]- Deep dive: several hops, store-and-forward and packetization
-> A router that stores and forwards receives a whole packet before it begins to transmit it on the next link. Over $h$ links of equal rate $R$, a message sent as one unit of $L$ bits incurs the transmission delay $h$ times:
->
-> $$T_\text{message} = \sum_{i=1}^{h} d_i + h\frac{L}{R}.$$
->
-> Splitting the message into packets of $P$ bits lets the links work in parallel. While the second link forwards packet 1, the first link carries packet 2. The last packet leaves the sender at $L/R$ and then needs $h - 1$ further packet transmissions, so
->
-> $$T_\text{packets} = \sum_{i=1}^{h} d_i + \frac{L}{R} + (h-1)\frac{P}{R},$$
->
-> ignoring headers. For $L = 1$ MB, $P = 1500$ bytes, $h = 4$ and $R = 100$ Mbit/s, the transmission terms fall from 320 ms to 80.4 ms. Each packet carries its own header, so smaller packets reduce the pipelining term and increase header overhead. Cut-through switching begins forwarding once the header has arrived and reduces the per-hop term further ([[systems/networks/0-foundation/2-physical-layer#Cut-through routing|cut-through routing]]).
+## What the path holds
 
-## Bandwidth-delay product
+Three numbers describe a transfer, and the map has only two directions. That works because the rate and the round trip count only as a product, the **bandwidth-delay product**:
 
-The **bandwidth-delay product** (BDP) is the number of bits a path holds in flight when it is kept full:
+$$
+\text{BDP} = R \times RTT
+$$
 
-$$\text{BDP} = R \times RTT.$$
+It's the [volume of the pipe](https://book.systemsapproach.org/foundation/performance.html): how much a sender can put on the path before the first reply can be back. At 100 Mbit/s and 100 ms it's 10 Mbit, or 1.25 MB. The whole 1 MB file would fit, with room to spare.
 
-Computed with the one-way delay instead, the product gives the bits on the wire in one direction. Peterson and Davie define both and use the round-trip version by default. That version is the one that matters to a sender. A bit sent now is acknowledged one RTT later, so the sender must have a full BDP of unacknowledged data outstanding to keep the bottleneck busy.
+The same 125 KB fits into <Try on="map" do="1 MB, 10 Mbit/s, 100 ms, new">10 Mbit/s over 100 ms</Try>, <Try on="map" do="1 MB, 100 Mbit/s, 10 ms, new">100 Mbit/s over 10 ms</Try> and <Try on="map" do="1 MB, 1 Gbit/s, 1 ms, new">1 Gbit/s over 1 ms</Try>. A 1 MB file lands on the same spot each time and takes 12.5 round trips. What differs is how long a round trip is.
 
-| Path | Rate | RTT | BDP |
-| --- | --- | --- | --- |
-| Within a data center | 10 Gbit/s | 0.1 ms | 125 KB |
-| Home broadband to a nearby server | 100 Mbit/s | 20 ms | 250 KB |
-| Same rate across a continent | 100 Mbit/s | 100 ms | 1.25 MB |
-| Gigabit across a continent | 1 Gbit/s | 100 ms | 12.5 MB |
+The border is easiest to work out on a connection that is <Try on="map" do="1 MB, 100 Mbit/s, 100 ms, open">already open and warmed up</Try>, where the request takes one round trip and the answer then arrives in one piece:
 
-A path whose BDP is large is a "long, fat network" (LFN). [RFC 1072](https://www.rfc-editor.org/rfc/rfc1072) gave $10^5$ bits as an example of a product large enough to cause problems for TCP. [RFC 7323 §1.1](https://www.rfc-editor.org/rfc/rfc7323#section-1.1) keeps the term without a threshold.
+$$
+T = RTT + \frac{L}{R}
+$$
 
-The original TCP header limits the window to 65,535 bytes. On a 100 ms path that caps a connection at $65{,}535 \times 8 / 0.1 \text{ s} = 5.2$ Mbit/s, whatever the link rate. The window scale option removes the limit. [[systems/networks/4-transport/flow-control|Flow control]] measures goodput against window size on Linux, and [[systems/networks/1-physical/coding-and-modulation#Bandwidth-delay product|coding and modulation]] gives the product at the level of a single link.
+An answer the size of one BDP takes as long to send as it takes to wait for, so the border is the map's diagonal. To keep the link busy for 90% of the time, an answer has to be nine BDPs long.
 
-## Latency-bound and bandwidth-bound transfers
+Every faster link moves all transfers to the right. From 1978 to 2003 the rate of Ethernet grew 1,000 times and its latency fell [only 16 times](https://archive.ll.mit.edu/HPEC/agendas/proc04/invited/patterson_keynote.pdf). A file can cross the border without changing at all.
 
-A request-response exchange over an open connection takes one round trip plus the time to transmit the response ([Peterson and Davie](https://book.systemsapproach.org/foundation/performance.html)):
+## Why a new connection waits longer
 
-$$T = RTT + \frac{L}{R}, \qquad \text{throughput} = \frac{L}{T}.$$
+On a new connection the border runs higher: on our path a file has to be about seven BDPs long to reach it. One round trip goes to TCP's [handshake](/systems/networks/4-transport/TCP). After that the sender still doesn't know how much the path holds, so it sends [10 packets](https://www.rfc-editor.org/rfc/rfc6928) and stops to listen. Once they are acknowledged it sends 20, then 40, [doubling](/systems/networks/4-transport/TCP) until the path is full.
 
-Writing $x = L / \text{BDP}$ for the response size in units of the bandwidth-delay product, the fraction of the link rate the transfer achieves is
+<Listing id="code" file="performance-lab/transfer.py" name="transfer.py, tested against a packet-by-packet simulation" />
 
-$$\frac{L/T}{R} = \frac{L}{R \cdot RTT + L} = \frac{x}{1 + x}.$$
+Each window is one green sliver in the figure's time strips. While a window is smaller than the BDP, <Try on="code" do="14">the wait for the first acknowledgement</Try> is longer than the sending, and the link idles in between. The time is then a count of round trips, handshake included:
 
-A response exactly one BDP in size achieves half the link rate. Reaching 90% requires $x = 9$, nine BDPs. Below one BDP the round trip dominates, and the transfer is **latency-bound**: increasing $R$ shortens only the smaller term. Above it the transfer is **bandwidth-bound**.
+| Files up to | take |
+| --- | --- |
+| 14 KB | 2 round trips |
+| 43 KB | 3 round trips |
+| 101 KB | 4 round trips |
+| 217 KB | 5 round trips |
+| 449 KB | 6 round trips |
+| 912 KB | 7 round trips |
+| 1.8 MB | 8 round trips |
 
-Peterson and Davie's example is a 1 MB file on a 1 Gbit/s path with a 100 ms RTT. Transmission takes 8 ms, the transfer 108 ms, and the throughput is 74.1 Mbit/s. The same file at 1 Mbit/s takes about 8.1 s, so the 1000-fold faster link shortens the transfer 75-fold.
+The 1 MB file needs eight, which is the 0.8 s. Encryption adds one more with TLS 1.3 and two with TLS 1.2.
 
-TCP adds round trips that the formula omits. A new connection spends one RTT on the three-way handshake before the request can be sent. The sender then starts with a congestion window of 10 segments. [RFC 6928](https://www.rfc-editor.org/rfc/rfc6928) sets the initial window to $\min(10 \cdot \text{MSS}, \max(2 \cdot \text{MSS}, 14600))$ bytes, and Linux defines `TCP_INIT_CWND` as 10. In slow start the window roughly doubles each round trip, so a response needs one further RTT for each doubling until the window covers the BDP. [Cardwell, Savage and Anderson](https://cseweb.ucsd.edu/~savage/papers/Infocom2000tcp.pdf) model this startup phase, together with loss and delayed acknowledgements, and show that it dominates the latency of short transfers.
+## Where Linux leaves the map
 
-## Transfer times on an emulated path
+The small dots on the map are transfers timed between two Linux hosts over an emulated link, each shaded by its result. Most of them vanish into the shade around them: the kernel does what those few lines say.
 
-To test the formulas against the Linux TCP stack, two network namespaces were joined through a relay in user space. The relay holds each packet for its serialization time at a set rate plus a fixed one-way delay. The test kernel has no netem, so `tc` could not shape the path ([measurement record](#measurement-record)).
+<Try on="map" do="100 MB, 1 Gbit/s, 100 ms, open">Large transfers</Try> at 1 Gbit/s and 100 ms stand out, in the column at 12.5 MB. On an open connection 100 MB should take 0.93 s, and took 3.56 s. A sender has to keep a copy of every byte until it is acknowledged, and Linux by default lets that buffer grow [no larger than 4 MB](https://www.kernel.org/doc/html/v6.18/networking/ip-sysctl.html#tcp-variables), bookkeeping included. This path holds 12.5 MB, so the sender runs out of room and waits. With the limit raised to 64 MiB, a 64 MiB transfer went from 2.44 s to 0.66 s. The buffer at the other end can [do the same harm](/systems/networks/4-transport/flow-control).
 
-Rates were 10, 100 and 1000 Mbit/s, round trips 2, 20 and 100 ms, and messages 1 KiB to 64 MiB in factors of four. Each message was sent in each of these modes:
+An open connection also forgets. After a long enough silence, no [acknowledgements are left to pace the sender](/systems/networks/4-transport/ACK-clocking), so TCP [should start small again](https://www.rfc-editor.org/rfc/rfc5681#section-4.1). Linux halves the window once for every retransmission timeout that has passed. At 100 Mbit/s and 100 ms, one second of silence cut it from 1,184 packets to 148, and a 256 KiB answer then took 205 ms instead of 122.<Side>Setting `net.ipv4.tcp_slow_start_after_idle` to 0 turns this off. BBR paces itself, and Linux [exempts it](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L1585-L1597): the same pause cost it half a millisecond.</Side>
 
-- as a burst of UDP datagrams, timed from the first send to the last arrival, which measures the one-way floor $d + L/R$;
-- as the response on a new TCP connection, timed from `connect()` to the last byte;
-- as the response on an open connection that had just carried four BDPs of data (at least 1 MiB), so that its congestion window had grown;
-- as the same response after the open connection had been idle for 1 s.
+<span id="components-of-delay"></span>
 
-The TCP cases were run once with BBR and once with CUBIC as the congestion controller.
+## What a round trip is made of
 
-The UDP bursts arrived within 0.2 to 0.6 ms of $d + L_\text{wire}/R$ on every path, where $L_\text{wire}$ counts 28 bytes of IP and UDP header per datagram. A 16 MiB burst at 100 Mbit/s with a 20 ms round trip took 1377.96 ms, and the formula gives 1377.71 ms. The relay adds well under a millisecond, and the remaining differences belong to TCP.
+Distance comes first. Light in fibre covers about 200 km in a millisecond, so a server 1,000 km away is at least 10 ms away, there and back. Cables take detours, and between real hosts the median ping took [3.2 times](https://www.andrew.cmu.edu/course/15-440-sp15/assets/READINGS/singla2014.pdf) as long as light would need in a straight line through a vacuum. [No link rate changes that](/systems/networks/0-foundation/2-physical-layer).
 
-For TCP the reference is a packet-level model of slow start. On a new connection the request reaches the server 1.5 RTT after `connect()`. The server sends 10 segments of 1448 bytes (52 bytes of header each). Each acknowledgement adds one segment to the window, so the window doubles every round trip, and the transfer ends when the last segment arrives. An open connection is modelled the same way, starting from the congestion window the server reported in `TCP_INFO` when the request arrived. The model was within 5% or 2 ms of the measured median in 117 of 144 cases on new connections, 134 of 144 on open ones and 130 of 144 after idle time. The figure draws all nine paths with CUBIC as the sender, the measured medians over the model's curves, on the same axes in every panel.
+What comes on top is mostly queueing: packets waiting behind other packets at the slowest link. One survey of home connections found upload queues that were [often longer than 600 ms](https://queue.acm.org/detail.cfm?id=2071893) on DSL and mostly longer than a second on cable.
 
-<TransferTime cc="cubic" />
+Here a faster link does shorten the round trip, because the same queue drains sooner. That is why more bandwidth can make everything feel quicker in a busy household and still do nothing for one page on an idle line. To see which case is yours, run `ping` on the idle line and again during a large upload.
 
-A new connection spends two round trips before the first byte arrives, one for the handshake and one for the request and response. With a 100 ms round trip, a 1 KiB response took 201.9 ms on a new connection, 100.9 ms on an open connection and 50.7 ms as a UDP burst. On the 2 ms paths the same response took 5.5 ms, where the model gives 4.0 ms. The endpoints add a fixed 0.5 to 2 ms that the model omits and that only the short round trips reveal.
+## Fewer trips, or shorter ones
 
-On a new connection with a 100 ms round trip, a 1 MiB response took 1328 ms at 10 Mbit/s, 855 ms at 100 Mbit/s and 854 ms at 1 Gbit/s with BBR (1300, 817 and 808 ms with CUBIC). At 10 Mbit/s the response is eight times the BDP, and transmission takes 869 ms of the total. At the two higher rates the response is below the BDP, and the time is eight round trips, one for the handshake and seven for flights of 10, 20, 40, 80, 160, 320 and 95 segments. Going from 100 Mbit/s to 1 Gbit/s changed the time by 1 to 9 ms, and at 1 Gbit/s the transfer achieved 9.8 Mbit/s, 1% of the link.
+Below the border, the upgrades worth having don't come with more bandwidth. Take a 100 KB answer at 100 Mbit/s from a server 100 ms away. These times are computed, not measured:
 
-On an open connection the same 1 MiB response at 100 Mbit/s took 187.4 ms, close to $RTT + L_\text{wire}/R = 186.9$ ms. At 1 Gbit/s it took 109.2 ms (CUBIC), close to Peterson and Davie's 108 ms. The new connection had taken 808 ms for the same transfer.
+| How it is fetched | Round trips | Time |
+| --- | --- | --- |
+| New connection, TLS 1.2 | 6 | 605 ms |
+| The same at 1 Gbit/s | 6 | 601 ms |
+| [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446#section-2), one trip less | 5 | 505 ms |
+| [QUIC](/systems/networks/5-application/quic-http2-http3), one handshake for both | 4 | 405 ms |
+| TLS 1.3 to a [cache](/systems/networks/5-application/CDNs) 10 ms away | 5 | 55 ms |
+| [Connection kept open](/systems/networks/5-application/HTTP), window grown | 1 | 108 ms |
 
-After 1 s of idle time, CUBIC lost part of its window while BBR kept all of it, a difference that follows from a rule in [RFC 5681 §4.1](https://www.rfc-editor.org/rfc/rfc5681#section-4.1) and from how Linux applies it. The RFC recommends that a sender that has not sent for longer than its retransmission timeout (RTO) reduce its window to the restart window, the smaller of the initial window and the current window. Such a sender no longer has acknowledgements to pace its sending.
+The last two do most of the work on the web, and they combine: over an open connection to the nearby cache, the answer takes 18 ms.
 
-Linux implements the rule in [`tcp_cwnd_restart`](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L146-L162) when `net.ipv4.tcp_slow_start_after_idle` is 1, the default. The function halves the window once for each RTO of idle time beyond the first and stops at the restart window. It sets the slow-start threshold to at least three quarters of the old window, so that the window regrows in slow start. The [check](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L1585-L1597) skips the restart for a controller that implements its own `cong_control` hook, as BBR does.
+<details>
+<summary>How this was measured</summary>
 
-At 100 Mbit/s and 100 ms, CUBIC's window was 1184 segments with an RTO of 336 ms. About 1.1 s after its last transmission, three halvings left 148 segments. A 256 KiB response then took 205.4 ms, compared with 122.3 ms with the window intact, and 1 MiB took 335.8 ms instead of 187.4 ms. BBR's idle transfers were within 0.5 ms of its warm ones (122.7 and 187.8 ms). Given the measured window and RTO, the model reproduces CUBIC's idle times within 1 to 4 ms on most paths. A persistent connection keeps its full window across an idle period longer than the RTO only if the sender disables the restart or uses a controller that bypasses it.
+**Link.** Two network namespaces, each with its own Linux TCP, joined by [`linkem.c`](performance-lab/linkem.c). It holds every packet for its transmission time at the set rate and then for half the round trip. The bottleneck queue takes two BDPs, and at least 200 packets. Only the wire is emulated, and nothing else used it.
 
-The 1 Gbit/s, 100 ms path has a BDP of 12.5 MB. That is larger than the default maximum send buffer of 4 MiB (the third value of `net.ipv4.tcp_wmem`), so the sender could not keep a BDP of data in flight. A 64 MiB response on an open connection took 2504 ms with BBR, 214 Mbit/s. With the server's maximum raised to 64 MiB, the same transfer took 656.7 ms (818 Mbit/s), within 1 ms of $RTT + L_\text{wire}/R$, and 16 MiB fell from 688 to 240 ms. The figure's model does not include this limit. [[systems/networks/4-transport/flow-control|Flow control]] measures the corresponding limit at the receiver.
+**The dots.** [`run_map.py`](performance-lab/run_map.py) timed 1 KB to 100 MB at 10, 100 and 1,000 Mbit/s and 1, 10 and 100 ms: five runs of each, medians shown, sizes that would take over 4 s to send left out. New connections are timed from `connect()`, open ones from the request, after four BDPs (at least 1 MiB) on the same connection. The sender ran CUBIC on Linux 6.18. Of the 174 medians, 164 are within 5% or 2 ms of the model. Eight of the other ten are the transfers above 1 MB at 1 Gbit/s and 100 ms. Fewer than 0.2% of packets were dropped on any path. Raw runs are in [`map-runs.json`](performance-lab/map-runs.json).
 
-For responses of 64 KiB to 1 MiB on the 20 and 100 ms paths, BBR's new connections were up to half a round trip slower than CUBIC's. A 64 KiB response at 100 Mbit/s and 100 ms took 444.9 ms with BBR and 404.6 ms with CUBIC. The difference is consistent with BBR pacing its startup at about 2.89 times its estimated rate, which spreads each flight over part of a round trip. CUBIC sends each flight as a burst when the acknowledgements arrive.
+**Send buffer and idle connections.** From an earlier session on the same kernel version: [`run_experiments.py`](performance-lab/run_experiments.py), [`results.json`](performance-lab/results.json) and [`results_sndbuf.json`](performance-lab/results_sndbuf.json). That sweep also has BBR, UDP bursts and 2, 20 and 100 ms paths.
 
-## Why round trips dominate on fast paths
+**The model** is [`transfer.py`](performance-lab/transfer.py). It assumes that nothing is lost, that every packet is acknowledged at once and that all packets are full. It counts 1,500 bytes on the wire for 1,448 bytes of data, which is why 1 MB needs 83 ms and not 80.
 
-Each increase in link rate shortens only the $L/R$ term. As rates grow, more transfers fall below the BDP and become latency-bound.
+**Not measured.** No real network, no competing traffic, no TLS.
 
-[Patterson](https://doi.org/10.1145/1022594.1022596) observed across processors, memory, disks and networks that "bandwidth improves by at least the square of the improvement in latency". For Ethernet, his [keynote figures](https://archive.ll.mit.edu/HPEC/agendas/proc04/invited/patterson_keynote.pdf) run from 10 Mbit/s with 3000 µs latency (802.3, 1978) to 10 Gbit/s with 190 µs (802.3ae, 2003), a 1000-fold gain in bandwidth and a 16-fold gain in latency. [Cheshire](http://www.stuartcheshire.org/rants/latency.html) made the same argument in 1996 for modems. Capacity can be added by running links in parallel, while the latency of a device cannot be reduced after it is built.
-
-Propagation delay has a floor set by the speed of light, and measured paths are well above it. [Singla et al.](https://doi.org/10.1145/2670518.2673876) found that the median minimum ping time between hosts was 3.2 times the round-trip time of light in vacuum along the great-circle path. The median time to fetch the HTML of a popular page was 34 times that floor. The fetch adds DNS resolution, the TCP handshake and the transfer itself, and each takes one or more inflated round trips.
-
-Adding bandwidth does not remove round trips, so the techniques that reduce transfer time for small messages remove round trips or shorten them.
-
-- **Reuse connections.** HTTP persistent connections and connection pools avoid the handshake and keep a congestion window that has already grown, subject to the idle restart [measured on Linux](#transfer-times-on-an-emulated-path).
-- **Combine handshakes.** [TCP Fast Open](https://www.rfc-editor.org/rfc/rfc7413) carries data in the SYN and "saves up to one full round-trip time". TLS 1.3 completes a full handshake in one round trip ([RFC 8446 §2](https://www.rfc-editor.org/rfc/rfc8446#section-2)), where TLS 1.2 needed two. QUIC uses "a combined cryptographic and transport handshake" ([RFC 9000 §7](https://www.rfc-editor.org/rfc/rfc9000#section-7)), so that "most new connections can be established and secured within a single round trip" ([RFC 9001 §1](https://www.rfc-editor.org/rfc/rfc9001#section-1)).
-- **Start with a larger window.** RFC 6928 raised the initial window from at most 4380 bytes ([RFC 3390](https://www.rfc-editor.org/rfc/rfc3390)) to about 14,600 bytes for this reason. A response of ten 1460-byte segments needed three flights (3, 6 and 12 segments) under the old window and needs one under the new.
-- **Shorten the path.** Content delivery networks serve responses from caches near the client, reducing $D$ and with it every round trip.
-
-## Measurement record
-
-> [!note]- Setup, method and raw results
-> - **Code**: [`linkem.c`](performance-lab/linkem.c) is the link emulator, copied from the [[systems/networks/4-transport/flow-control|flow control]] lab; [`endpoint.py`](performance-lab/endpoint.py) is the TCP server, UDP sink and timing client; [`run_experiments.py`](performance-lab/run_experiments.py) is the driver; [`summarize.py`](performance-lab/summarize.py) prints medians against the floor and writes the figure's data; and [`model_reference.py`](performance-lab/model_reference.py) is an independent event-driven simulation of the model that the figure's tests compare against. Run as root from `performance-lab`: `cc -O2 -Wall -o linkem linkem.c`, then `python3 run_experiments.py` for the sweep and `python3 run_experiments.py --wmem-max 67108864 --out results_sndbuf.json` for the send-buffer follow-up. Raw results are in [`results.json`](performance-lab/results.json) and [`results_sndbuf.json`](performance-lab/results_sndbuf.json), and the figure's medians in [`transfer-times.json`](performance-lab/transfer-times.json).
-> - **Path**: each endpoint lives in its own network namespace with a TUN device. `linkem` reads every IP packet from one device, holds it for its serialization time at the set rate plus half the round trip, and writes it into the other, in both directions. Both TCP stacks are the kernel's own; only the wire is emulated. MTU 1500, MSS 1448 with timestamps. The relay sustained 961 Mbit/s of TCP goodput at the 1 Gbit/s setting.
-> - **Queues**: for TCP, two BDPs of drop-tail buffering at the bottleneck, and at least 200 packets. The data direction dropped packets in 7 of the 18 TCP passes, at most 2.3% of them (BBR at 1 Gbit/s and 2 ms) and otherwise under 1.5%; the model assumes no loss. The UDP passes used a 64 MiB queue so that no burst lost a datagram, and every burst arrived complete.
-> - **Sweep**: paths in order of decreasing round trip; for each path a UDP pass, then a BBR pass and a CUBIC pass, each with 5 repetitions of every size and mode. Sizes whose transmission alone would exceed 4 s were skipped, and UDP bursts stopped at 16 MiB. An open connection was first primed with $\max(4\,\text{BDP}, 1\text{ MiB})$ on the same socket; the idle case then slept 1 s. The server logged `TCP_INFO` (window, RTO, smoothed RTT) when each request arrived; the window at the warm request is the figure's starting window for open connections. Transfers were 50 ms apart.
-> - **Send-buffer follow-up**: 1 Gbit/s and 100 ms only, with the server namespace's `tcp_wmem` maximum raised to 64 MiB; warm transfers of 1 to 64 MiB, 3 repetitions, BBR and CUBIC.
-> - **Environment**: Linux 6.18.44 in a KVM guest, Intel Xeon at 2.10 GHz with 4 cores, Python 3.13.18. `tcp_rmem` 4096 131072 33554432, `tcp_wmem` 4096 16384 4194304, `tcp_slow_start_after_idle` 1, default congestion control BBR. The container restarted during the sweep, which resumed from the saved results; the first 16 passes ran on build `6.18.44-fc-v553` and the remaining 11 on `6.18.44-fc-v595`, which `results.json` records for those passes.
-> - **Limits**: one machine, one emulated path at a time, no competing traffic, and no loss except the drops above. The model ignores delayed acknowledgements, pacing and the send-buffer limit. CUBIC's idle transfers at 10 Mbit/s and 100 ms took 24 to 83 ms longer than the model predicts for 64 KiB to 1 MiB, which these measurements do not explain.
-
-## Related notes
-
-- [[systems/networks/0-foundation/2-physical-layer|The physical layer]], for transmission and propagation delay on one link
-- [[systems/networks/1-physical/coding-and-modulation|Coding and modulation]], for the bandwidth-delay product of a link
-- [[systems/networks/4-transport/flow-control|Flow control]], for windows and the BDP measured on Linux
-- [[systems/networks/4-transport/TCP|TCP]], for slow start and congestion control
-- [[systems/networks/0-foundation/information-theory|Information theory]], for the limits on link capacity
+</details>
