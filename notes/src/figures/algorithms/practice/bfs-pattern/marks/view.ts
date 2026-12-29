@@ -46,9 +46,9 @@ export function answerHtml(p: Puzzle, choice: number): string {
   const { steps, total } = search(p, choice);
   const fewest = best(p);
   const vertices = `<span>${total} vertices</span>`;
-  if (steps === fewest) return `<b class="vm-right">${steps} steps, the fewest</b> ${vertices}`;
-  const found = steps === null ? "No way found" : `${steps} steps`;
-  return `<b class="vm-wrong">${found}, but ${fewest} steps are enough</b> ${vertices}`;
+  if (steps === fewest) return `<b class="vm-right">${steps} ${p.unit}, the fewest</b> ${vertices}`;
+  const found = steps === null ? "No way found" : `${steps} ${p.unit}`;
+  return `<b class="vm-wrong">${found}, but ${fewest} ${p.unit} are enough</b> ${vertices}`;
 }
 
 const puzzleHtml = (p: Puzzle): string => {
