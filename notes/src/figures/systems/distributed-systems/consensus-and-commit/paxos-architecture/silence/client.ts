@@ -16,8 +16,14 @@ const STATES: Record<string, Setting> = {
 define("lease-silence", (root) => {
   const box = part(root, "plot");
   let state = clamp(DEFAULT);
-  let drag: { which: Which; layout: string } | null = null;
+  // offset: how far from the handle, in seconds, the pointer took hold, so that a label can be pulled too.
+  let drag: { which: Which; layout: string; offset: number } | null = null;
 
+  const timeAt = (name: string, clientX: number): number | null => {
+    const L = LAYOUTS.find((l) => l.name === name)!;
+    const r = box.querySelector(`[data-layout="${name}"]`)!.getBoundingClientRect();
+    return r.width ? tOf(L, ((clientX - r.left) * L.w) / r.width) : null;
+  };
   const draw = () => {
     const active = document.activeElement?.closest<SVGElement>("lease-silence [data-handle]");
     const focus = active && root.contains(active) ? [active.dataset.handle, active.closest("svg")!.dataset.layout] : null;
@@ -41,15 +47,16 @@ define("lease-silence", (root) => {
     const el = (event.target as Element).closest<SVGElement>("[data-handle]");
     if (!el || event.button) return;
     event.preventDefault();
-    drag = { which: el.dataset.handle as Which, layout: el.closest("svg")!.dataset.layout! };
+    const which = el.dataset.handle as Which;
+    const layout = el.closest("svg")!.dataset.layout!;
+    drag = { which, layout, offset: (timeAt(layout, event.clientX) ?? state[which]) - state[which] };
     box.setPointerCapture(event.pointerId);
     el.focus();
   });
   box.addEventListener("pointermove", (event) => {
     if (!drag) return;
-    const L = LAYOUTS.find((l) => l.name === drag!.layout)!;
-    const r = box.querySelector(`[data-layout="${L.name}"]`)!.getBoundingClientRect();
-    if (r.width) set(drag.which, tOf(L, ((event.clientX - r.left) * L.w) / r.width));
+    const t = timeAt(drag.layout, event.clientX);
+    if (t !== null) set(drag.which, t - drag.offset);
   });
   for (const type of ["pointerup", "pointercancel"]) box.addEventListener(type, () => (drag = null));
   box.addEventListener("keydown", (event) => {
