@@ -1,4 +1,4 @@
-import { LIE, handIn, matching, permutations, type Pair } from "../market.ts";
+import { LIE, ask, begin, handIn, matching, permutations, waiting, type Pair } from "../market.ts";
 import { C, S, pairsText, sidesSvg, type Look } from "../sides.ts";
 
 export const TRUE = LIE.students[0];
@@ -29,9 +29,25 @@ export function status(list: number[]): string {
   return `${truth ? "With its true list" : "With this list"} S1 gets ${C(c)}, really its ${ORDINAL[TRUE.indexOf(c)]} choice.`.replace(truth ? "really " : "\0", "");
 }
 
+/** The asks one after another, in the order handIn makes them. */
+export function asks(list: number[]): string[] {
+  const k = { companies: LIE.companies, students: LIE.students.map((own, s) => (s ? own : list)) };
+  const out: string[] = [];
+  for (let r = begin(k); waiting(r).length; ) {
+    r = ask(k, r, waiting(r)[0]);
+    const { company, student, other, loser } = r.last!;
+    const then = other === null ? "" : loser === company ? `, who keeps ${C(other)}` : `, who drops <b>${C(other)}</b>`;
+    out.push(`${C(company)} asks ${S(student)}${then}`);
+  }
+  return out;
+}
+
+export const askItems = (list: number[]): string => asks(list).map((a) => `<li>${a}</li>`).join("");
+
 export function render(): string {
   return `<div data-part="sides">${sides(TRUE)}</div>
 <p class="ml-ask">S1 hands in</p>
 <div class="ml-options" data-part="options">${options(TRUE, [TRUE.join("")], false)}</div>
-<p class="sm-status" data-part="status" aria-live="polite">${status(TRUE)}</p>`;
+<p class="sm-status" data-part="status" aria-live="polite">${status(TRUE)}</p>
+<ol class="ml-asks" data-part="asks" aria-label="The asks, in order">${askItems(TRUE)}</ol>`;
 }

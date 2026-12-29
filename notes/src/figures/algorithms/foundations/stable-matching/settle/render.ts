@@ -80,5 +80,6 @@ export function render(): string {
 <p class="sm-key">Under each name is its list, favorite first, with the present partner boxed. A dashed line joins two who would rather have each other.</p>
 <div class="sm-actions" data-part="actions">${actions(START, false)}</div>
 <p class="sm-status" data-part="status" aria-live="polite">${status(w)}</p>
+<p class="sm-key ms-past">Pairings so far. Any of them can be opened again.</p>
 <ol class="ms-strip" data-part="strip" aria-label="Pairings so far">${strip(w, false)}</ol>`;
 }
