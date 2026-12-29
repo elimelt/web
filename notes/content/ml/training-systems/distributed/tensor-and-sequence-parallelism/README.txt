@@ -24,7 +24,10 @@ Files
                    logits. sharded_loss_check.py compares it with torch's on four processes.
   split_costs.py   Cheapest messages for the four ways to cut an MLP: 5, 2, 9, 6 units.
   when_to_stop.py  The note's last table: ratio.py at 55% of peak, with 16 H100s leaving
-                   their servers through all 8 adapters. Also the MiB and loss bytes in the text.
+                   their servers through all 8 adapters. Also the loss bytes in the text, and
+                   the share of activations kept on 8 GPUs, checked against the counts on 2 and 4.
+  layernorm_grad_check.py  PyTorch's SequenceParallel leaves LayerNorm's gradient as a Partial, and
+                   the optimizer step adds it up (PyTorch 2.16.0, four processes).
   ratio.py         Compute-to-communication ratio table from datasheet peak rates.
   summarize.py     Collects raw/*.json into results.json and asserts the unit counts.
   raw/             One JSON per run (tp-t<t>-kv<kv>-<seed|float32>.json, dtensor-t<t>.json,
