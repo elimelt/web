@@ -2,14 +2,14 @@
 // with lines to switch on. Tested against append_model.py and read_back.py in
 // the note's gfs-experiments folder, which say what the paper leaves open.
 
-export const CHUNK = 60;
+export const CHUNK = 56;
 export const HALF = CHUNK / 2;
 export const COPIES = ["P", "A", "B"] as const;
-export const RECORDS: [string, string][] = [["a1", "rainbow"], ["b1", "sunspot"], ["a2", "comet"], ["b2", "owl"], ["a3", "tides"]];
+export const RECORDS: [string, string][] = [["a1", "rainbow"], ["b1", "sunspot"], ["a2", "owl"], ["b2", "comet"], ["a3", "tides"]];
 
 /** A disk that fails once, while it writes this offset of the file. */
 export type Fault = [copy: number, at: number];
-export const START: Fault[] = [[2, 24]];
+export const START: Fault[] = [[2, 22]];
 
 /** One mutation: the record's id or "pad", which try it is, its bytes, and the copies that failed. */
 export type Entry = [id: string, attempt: number, start: number, end: number, failed: number[]];
@@ -31,7 +31,7 @@ export function checksum(body: string): string {
   return ((c ^ 0xffffffff) & 0xffff).toString(16).padStart(4, "0");
 }
 
-export const pack = (id: string, word: string): string => `${id.length + word.length}${checksum(id + word)}${id}${word}`;
+export const pack = (id: string, word: string): string => `${id.length + word.length}${checksum(word + id)}${word}${id}`;
 
 export function appendAll(faults: Fault[], retry = true): Run {
   const left = new Set(faults.map(([r, o]) => `${r}:${o}`));
@@ -89,9 +89,9 @@ export function read(data: string, on: ReadonlySet<Line>): Found[] {
       i++;
       continue;
     }
-    const key = on.has("id") ? body.slice(0, 2) : i;
+    const key = on.has("id") ? body.slice(-2) : i;
     if (on.has("last")) found.delete(key);
-    found.set(key, { word: body.slice(2), at: found.get(key)?.at ?? i });
+    found.set(key, { word: body.slice(0, -2), at: found.get(key)?.at ?? i });
     i += 5 + n;
   }
   return [...found.values()];

@@ -7,7 +7,7 @@ define("gfs-read-back", (root) => {
   const output = part(root, "output");
   const box = (name: string) => part<HTMLInputElement>(root, name);
   let faults: Fault[] = [...START];
-  let focus: Fault = [2, 24];
+  let focus: Fault = START[0];
 
   const cell = ([r, at]: Fault) => file.querySelector<HTMLElement>(`[data-r="${r}"][data-at="${at}"]`);
   const draw = (hold = false) => {

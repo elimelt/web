@@ -34,16 +34,25 @@ test("the program on the page is the tested file", () => {
 });
 
 test("the states the text describes", () => {
-  const twice = "rainbow sunspot comet sunspot owl tides";
-  assert.deepEqual(words("none").reads, [twice, twice, "rainbow sun.... comet sunspot owl tides"]);
-  assert.deepEqual(words("check").reads, [twice, twice, "rainbow comet sunspot owl tides"]);
-  const first = "rainbow sunspot comet owl tides", last = "rainbow comet sunspot owl tides";
+  const twice = "rainbow sunspot owl sunspot comet tides";
+  assert.deepEqual(words("none").reads, [twice, twice, "rainbow sun.... owl sunspot comet tides"]);
+  assert.deepEqual(words("check").reads, [twice, twice, "rainbow owl sunspot comet tides"]);
+  const first = "rainbow sunspot owl comet tides", last = "rainbow owl sunspot comet tides";
+  assert.deepEqual(words("id").reads, [first, first, "rainbow sun.... owl sunspot comet tides"]);
   assert.deepEqual(words("check+id").reads, [first, first, last]);
   assert.equal(words("check+id").tone, "mixed");
   assert.deepEqual(words("check+id+last").reads, [last, last, last]);
   assert.equal(words("check+id+last").tone, "good");
-  assert.deepEqual(words("check+id+last+quit").reads, [first, first, "rainbow comet owl tides"]);
+  assert.deepEqual(words("check+id+last+quit").reads, [first, first, "rainbow owl comet tides"]);
   assert.equal(words("check+id+last+quit").tone, "bad");
+});
+
+test("only the checksum and the id together answer the page's question", () => {
+  const words = RECORDS.map(([, w]) => w).sort().join();
+  const { copies } = appendAll(START);
+  const enough = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => LINES.filter((_, i) => k & (1 << i)))
+    .filter((on) => copies.every((c) => read(c, new Set(on)).map((f) => f.word).sort().join() === words));
+  assert.deepEqual(enough, [["check", "id"], ["check", "id", "last"]]);
 });
 
 test("with retries the full program returns every word once, in one order, whatever fails", () => {

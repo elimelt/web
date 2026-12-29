@@ -7,14 +7,15 @@ the place where the note's claims about readers are checked.
     python3 append_model.py            checks the claims, prints the counts
     python3 append_model.py --fixture  prints append_runs.json for the figure's test
 
-A chunk is 60 bytes instead of 64 MB. The primary takes requests one at a time.
+A chunk is 56 bytes instead of 64 MB. The primary takes requests one at a time.
 A record that doesn't fit makes every copy fill the chunk up, and goes to the
 next one. A disk that fails has written the bytes before the failure. If it is
-the primary's, nothing is forwarded. The offset is used up either way. The
+the primary's, nothing is forwarded (section 3.1, step 7). The offset is used up either way. The
 writer tries again after the next request of the other writer. Bytes that a copy
 never wrote read as zero, as a hole in a Linux file does.
 """
 import hashlib
+import inspect
 import itertools
 import json
 import random
@@ -23,9 +24,9 @@ import sys
 import append_faults_model as old
 from read_back import checksum, pack, read
 
-CHUNK = 60
-RECORDS = [("a1", "rainbow"), ("b1", "sunspot"), ("a2", "comet"), ("b2", "owl"), ("a3", "tides")]
-START = [(2, 24)]
+CHUNK = 56
+RECORDS = [("a1", "rainbow"), ("b1", "sunspot"), ("a2", "owl"), ("b2", "comet"), ("a3", "tides")]
+START = [(2, 22)]
 
 
 def append_all(records, faults, retry=True, chunk=CHUNK):
@@ -67,15 +68,13 @@ def append_all(records, faults, retry=True, chunk=CHUNK):
 
 LINES = {
     "check": ["        if checksum(body) != crc:", "            i += 1", "            continue"],
-    "id": ["        key = body[:2]"],
+    "id": ["        key = body[-2:]"],
     "last": ["        found.pop(key, None)"],
 }
 
 
 def reader(*on):
     """read() from read_back.py without the lines that aren't switched on."""
-    import inspect
-
     text = inspect.getsource(read)
     for name, lines in LINES.items():
         block = "\n".join(lines) + "\n"
@@ -110,15 +109,44 @@ def fixture():
     return {"sets": ["+".join(s) for s in SETS], "runs": out}
 
 
+def enough(faults):
+    """For each choice of lines: every word once from every copy, and one order."""
+    words = sorted(w.encode() for _, w in RECORDS)
+    copies, _ = append_all(RECORDS, faults)
+    out = {}
+    for s in SETS:
+        got = [reader(*s)(c) for c in copies]
+        out["+".join(s)] = (all(sorted(g) == words for g in got), len({tuple(g) for g in got}) == 1)
+    return out
+
+
 def check():
+    # the page's puzzle: which lines return every word once from every copy
+    result = enough(START)
+    assert [s for s, (once, _) in result.items() if once] == ["check+id", "check+id+last"]
+    assert not result["check+id"][1] and result["check+id+last"][1]
+    print("the file on the page, by the lines switched on:")
+    for s, (once, order) in result.items():
+        print(f"  {s or 'none':14} every word once: {'yes' if once else 'no':3}  one order: {'yes' if order else 'no'}")
+
+    skip = inspect.getsource(read).replace("            i += 1\n            continue\n        key", "            i += 5 + n\n            continue\n        key")
+    assert skip != inspect.getsource(read)
+    scope = {"checksum": checksum}
+    exec(skip, scope)
+    skip = scope["read"]
+
     words = sorted(w.encode() for _, w in RECORDS)
     one, two = [], []
     spots = [(r, o) for r in range(3) for o in range(2 * CHUNK)]
-    orders_differ = same = pairs = 0
+    orders_differ = same = pairs = fail = same_skip = 0
     first, last = reader("check", "id"), reader(*ALL)
     for faults in itertools.chain(([s] for s in spots), itertools.combinations(spots, 2)):
         copies, log = append_all(RECORDS, faults)
         pairs += 1
+        if not any(e[4] for e in log):
+            continue  # the byte is padding or was never written
+        fail += 1
+        same_skip += all(skip(c) == last(c) for c in copies)
         got = [first(c) for c in copies]
         assert all(sorted(g) == words for g in got), faults
         orders_differ += len({tuple(g) for g in got}) > 1
@@ -131,9 +159,10 @@ def check():
         for rid, _, a, b, _ in done:  # acknowledged: whole, same offset, all copies
             assert len({c[a:b] for c in copies}) == 1
             assert copies[0][a:b] == pack(rid, dict(RECORDS)[rid])
-    print(f"{pairs} files with one or two failed writes")
-    print(f"  every word once from every copy, first copy of a record kept: {pairs}; copies in different orders: {orders_differ}")
+    print(f"{pairs} choices of one or two bytes; a write fails in {fail}")
+    print(f"  every word once from every copy, first copy of a record kept: {fail}; copies in different orders: {orders_differ}")
     print(f"  every word once, last copy kept, same order everywhere: {same}")
+    print(f"  same words when the reader skips a bad record by its length: {same_skip}")
 
     ghosts = 0
     for s in spots:  # writers that don't try again

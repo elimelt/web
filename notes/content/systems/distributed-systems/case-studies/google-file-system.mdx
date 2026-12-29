@@ -16,7 +16,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "A successful append in GFS (SOSP 2003) promises that the record is in the file at least once, and little else. Three copies of a file after a disk failure, the program that has to read them, and what the file system saved by leaving the work to it."
+description: "A successful append in GFS (SOSP 2003) promises that the record is in the file at least once, and little else. Three copies of a file after a disk failure, a short program that reads them correctly, and what the file system saved by leaving the work to it."
 sources:
   - title: "Ghemawat, Gobioff and Leung (2003), The Google File System, SOSP"
     url: https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf
@@ -32,43 +32,39 @@ sources:
     type: article
 ---
 
-Append a record to a file in the Google File System, wait for the reply that it worked, and you know one thing: the record is in the file, whole, at least once. It may be there twice. A piece of it may be there as well, and the three copies of the file need not hold the same pieces.
+Append a record to a file in the Google File System, wait for the reply that it worked, and you know one thing: the record is in the file, whole, at least once. It may be there twice. Each of the three copies of the file may also hold a different piece of a try that failed, or nothing of it.
 
-The [2003 paper](https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf) promises so little on purpose, to “vastly simplify the file system without imposing an onerous burden on the applications”. That burden is small enough to print.
+The [2003 paper](https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf) promises so little on purpose, to “vastly simplify the file system without imposing an onerous burden on the applications”. The Python program below carries that burden.
 
-In the file below, two writers have appended five words. It is cut into *chunks*, and each chunk is stored on three machines, P, A and B. Real chunks are 64 MB; these are 60 bytes. A record is its length, four digits of checksum, an id and a word. While *sunspot* was being written, the disk of B failed.
+The file that it reads holds five words, appended by two writers. It is cut into *chunks*, and each chunk is stored on three machines, P, A and B. Real chunks are 64 MB; these are 56 bytes. A record is its length, four digits of checksum, a word and an id. The disk of B failed once, partway through *sunspot*, and has worked since.
 
-Three pieces of the reading program are switched off. Which of them does it need to return every word once, whichever copy it reads?
+Three pieces of the program are switched off. Which of them does it need to return every word once, whichever copy it reads?
 
 <ReadBack id="file" />
 
 ## What each line repairs
 
-<Try on="file" do="check">The checksum</Try> gets rid of the torn record on B. The program then moves on by one byte, not by the record's length, because the length is part of what has just failed the check.
+It needs two of them, the checksum and the id. <Try on="file" do="check">The checksum</Try> gets rid of the torn record on B, whose id was never written.
 
-P and A still return *sunspot* twice, and both records are perfect. The two had written it when B failed. All the writer heard was that the append had failed, so it sent the record again, and an append always goes to a new offset.
+P and A still return *sunspot* twice, and both records are perfect. The writer heard only that its append had failed, so it sent the record again, and an append always goes to a new offset. Only <Try on="file" do="check+id">the id</Try> shows that two good records are one record sent twice.
 
-Only <Try on="file" do="check+id">the id</Try> shows that two good records are one record sent twice. GFS can't drop the second by itself, since a program may append the same bytes twice and mean it.
+Every copy now returns each word once, but P has *sunspot* before *owl* and B has it after. On P the program met the failed try first, and a Python dict keeps a key in the place where it first came in. B never had a whole first try.
 
-Every copy now returns each word once, but P has *sunspot* before *comet* and B has it after. On P the program met the failed try first. B never had a whole one, so there it found only the second.
+The later record is the one to go by. A writer that keeps trying stops after the try that succeeded, and that try put the record at the same offset on every copy. The third piece of the program removes the earlier entry before it adds the new one. <Try on="file" do="check+id+last">Keeping the last of the repeats</Try> gives one order everywhere, and did so in all 45,291 cases where a failure at one or two bytes of these chunks spoiled a write.<Side>A program that follows a file while it grows can't do this, because it doesn't know whether a record will come again. It has to take the first, and with it the order of the copy it happens to read.</Side>
 
-The later record is the one to go by. A writer stops after the try that succeeded, and that try put the record at the same offset on every copy. So <Try on="file" do="check+id+last">keeping the last of the repeats</Try> gives one order everywhere. It did for all 64,980 ways to make disks fail at one or two bytes of these two chunks.<Side>A program that follows a file while it grows can't do this, because it doesn't know whether a record will come again. It has to take the first, and with it the order of the copy it happens to read.</Side>
-
-One case is beyond any reader. Suppose that <Try on="file" do="check+id+last+quit">the writer crashes</Try> after its first try. P and A hold a good *sunspot* for ever and B doesn't, so the answer depends on which machine is asked. The paper calls such a stretch of the file *inconsistent*. A checksum proves that a record is whole. It can't prove that anyone was told it was saved, which is the doubt that [[systems/distributed-systems/foundations/RPC|a lost reply]] always leaves.
+No reader can repair a record whose writer gave up. Suppose that <Try on="file" do="check+id+last+quit">the writer crashes</Try> after its first try. P and A hold a good *sunspot* for ever and B doesn't, so the answer depends on which machine is asked. The paper calls such a stretch of the file *inconsistent*. A checksum proves that a record is whole. It can't prove that anyone was told it was saved.
 
 ## What a cleaner file would cost
 
-To make the copies equal after a failure, someone has to take *sunspot* back from P and A, or bring it to B, and keep readers away until that is done. Three machines would have to agree on the fate of every append, and go on agreeing when one of them stops halfway. That is [[systems/distributed-systems/consensus-and-commit/two-phase-commit|a commit protocol]] for each record.
+To make the copies equal after a failure, someone has to take *sunspot* back from P and A, or bring it to B. The three machines could settle the fate of each append before any reader sees it, with [[systems/distributed-systems/consensus-and-commit/two-phase-commit|a commit protocol]] that costs another round of messages for every record. Or P could send the bytes to B again, for the same offset, until they are there. Readers would have to be kept from that stretch meanwhile, and someone would have to decide when to give up on B.
 
-GFS reports the failure and moves on. Nothing is undone, and no server remembers which requests it has already seen.
+GFS reports the failure and moves on. The readers' share was partly there anyway: ids are “often needed anyway to name corresponding application entities such as web documents” (section 2.7.2). Google put the checksums and the skipping into a library that its programs shared, and left duplicates to each program, since only some of them mind.
 
-The readers' share was partly there anyway: ids are “often needed anyway to name corresponding application entities such as web documents” (section 2.7.2). Google put the checksums and the skipping into a library that its programs shared. Dropping duplicates was left to each program, since only some of them mind.
-
-The servers pay something too. Since healthy copies may differ, a server can't find a damaged one by comparing it with the others. Each keeps a 32-bit checksum for every 64 KB it stores and verifies the blocks of every read before it sends them (section 5.2).
+Since healthy copies may differ, a server can't find a damaged one by comparing it with the others. Each server therefore checks its own blocks of 64 KB against stored checksums before it sends them (section 5.2).
 
 ## Two writers in one place
 
-An ordinary write names its offset, and there the promise is weaker still. A write that crosses from one chunk into the next is sent as two writes, and each chunk puts the writes it receives in an order of its own. Here two programs write the same range at the same time:
+An ordinary write names its offset, and there the promise is weaker still. A write that crosses from one chunk into the next is sent as two writes, and each chunk puts the writes it receives in an order of its own. Two programs write the same range at the same time:
 
 ```text
                     chunk 7     chunk 8
@@ -78,65 +74,59 @@ second program      2222222222  2222222222
 every copy, after   2222222222  1111111111
 ```
 
-Chunk 7 happened to apply the second program's write last, and chunk 8 the first's. Both programs are told that they succeeded, and all three copies agree on a file that neither of them wrote. The paper calls this *consistent but undefined*, and here a checksum can only report that the data is gone.
+Chunk 7 happened to apply the second program's write last, and chunk 8 the first's. Both programs are told that they succeeded, and all three copies agree on a file that neither of them wrote. The paper calls this *consistent but undefined*. If each write was one long record, both records are now broken, and no copy has a whole one to offer.
 
-A record append can't end this way, because GFS picks the offset and never lets a record cross into the next chunk. When a record doesn't fit, the rest of the chunk is filled with padding on every copy, as at the end of chunk 1 above. A record may be at most a quarter of a chunk, so that padding never wastes more than that.
+A record append can't end this way, because GFS picks the offset and never lets a record cross into the next chunk. When a record doesn't fit, the rest of the chunk is filled with padding on every copy, as at the end of chunk 1 in the figure. A record may be at most a quarter of a chunk, which limits what padding can waste.
 
 ## Who decides the order
 
-A single *master* keeps every file name and the location of every chunk in memory. Reads and writes would soon overwhelm it, so clients ask it only where a chunk is, remember the answer, and go to the chunk's servers for the data.
+A single *master* keeps every file name and the location of every chunk in memory. It logs each change to the names on several machines before it answers, so that another master can be started from the log. Moving the data as well would soon overwhelm one machine, so clients ask the master only where a chunk is, remember the answer, and go to the chunk's servers for the data.
 
-Writes to one chunk also need one order. The master lends that decision to one of the three servers, the *primary*, with a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] of 60 seconds that is extended while writing goes on. P is the primary above. It picks the offset, writes, and tells the others to write at the same place. If the master loses touch with a primary, it waits until the lease has run out before it names another, so a chunk never has two.
+Writes to one chunk also need one order. The master lends that decision to one of the three servers, the *primary*, with a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] of 60 seconds that is extended while writing goes on. In the figure P is the primary. It picks the offset, writes, and tells the others to write at the same place. If the master loses touch with a primary, it waits until the lease has run out before it names another. As long as their clocks run at about the same speed, a chunk never has two.
 
-A server that was down has missed writes, and its copy looks fine. For that reason the master raises the chunk's version number with every new lease, and a copy with an old number is no longer handed out.
+A server that was down has missed writes, and its copy looks fine. The master therefore raises the chunk's version number with every new lease and tells the servers that are up. The one that was down comes back with the old number, and the master no longer sends clients to it.
+
+A client that remembers the old copy may still read it, until what it remembers expires or it opens the file again. Even a record that was reported saved can be missing there. Because most files only grow, such a reader usually finds that the chunk ends too early, and asks the master again (section 2.7.1).
 
 ## Passing a megabyte along
 
-The order comes from the primary, but the data doesn't have to. A client sends it once, to the nearest of the three servers, which passes it to the next while it is still arriving. The paper puts the time for $B$ bytes and $R$ replicas at $B/T + RL$, for links of speed $T$ and delay $L$: about 80 ms for 1 MB at 100 Mbit/s.
+The order comes from the primary, but the data doesn't have to. A client sends it once, to the nearest of the three servers, which passes it to the next while it is still arriving. The paper gives the ideal time for $B$ bytes and $R$ replicas as $B/T + RL$, for links of speed $T$ and delay $L$. For 1 MB at 100 Mbit/s that is about 80 ms.
 
-How close a real chain comes depends on how much a server collects before it passes anything on.
+How close the chain comes to the ideal depends on how much a server collects before it passes anything on.
 
 <PushChain id="push" />
 
-A server that <Try on="push" do="whole">waits for the whole megabyte</Try> makes the chain as slow as <Try on="push" do="star">a client that sends three copies</Try> over its own link. With <Try on="push" do="64">pieces of 64 KiB</Try> most of that is gone, because each extra server adds the time of one piece, $s/T$:
+A server that <Try on="push" do="whole">waits for the whole megabyte</Try> makes the chain as slow as <Try on="push" do="star">a client that sends three copies</Try> over its own link. With <Try on="push" do="64">pieces of 64 KiB</Try> most of that is gone, because each extra server adds only the time of one piece, $s/T$:
 
 $$
 \frac{B}{T} + (R-1)\,\frac{s}{T} + RL
 $$
 
-The paper leaves out the middle term and doesn't give its piece size. In its own benchmark one client wrote 6.3 MB/s over a link that carries 12.5, and the authors blame delays in passing data from one replica to the next (section 6.1.2).
+The paper doesn't give its piece size. In its benchmark one client wrote 6.3 MB/s, which is about 160 ms for a megabyte, twice the ideal. The formula would give that for pieces of half a megabyte. The authors blame their network stack, which delayed the data between one replica and the next (section 6.1.2).
 
 ## What the paper counted
 
-If programs overwrote their files, the weak promise for ordinary writes would hurt. Section 6.3.3 counts how often they do. In a research cluster, overwrites were under 0.0001% of the bytes written, and in a production cluster 0.05%. Most of even those were clients trying a failed write again.
+The weak promise for ordinary writes would hurt programs that overwrite their files. Section 6.3.3 counts how often that happened. In a research cluster, overwrites were under 0.0001% of the bytes written, and in a production cluster 0.05%. Most of even those were clients trying a failed write again.
 
-This shows that Google's programs lived with the model, not that others would. The authors say so themselves: Google controlled both sides, so the programs were tuned for the file system and the file system for the programs. The number that a reader's author would want is missing. Padding and duplicates are “typically dwarfed by the amount of user data”, and that is all the paper says of them.
+Record appends were not the bulk of the traffic. For each byte appended as a record, ordinary writes carried 3.7 in the production cluster and 108 in the research cluster.
 
-Its own Table 2 fits one design assumption badly. Files were expected to be “typically 100 MB or larger”. One research cluster held 18 TB in 735,000 files, or about 25 MB each.<Side>The table gives 55 TB of disk, which counts all three copies. The other cluster had 52 TB in 737,000 files, about 71 MB each. Neither filled its chunks, which held 18 and 34 MB on average.</Side> The master's memory grows with the number of files and chunks, whatever is in them, so small files use it up without storing much.
+One number is missing: how much of a file a reader has to throw away. Padding and duplicates are “typically dwarfed by the amount of user data”, and the paper doesn't say by how much.
 
 ## One writer, many masters
 
-[HDFS](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/site/markdown/HdfsDesign.md) took over the big blocks, the single master and the chain, and left out appending by many programs at once. Its files have “strictly one writer at any time”, so there are no rival writes to put in order.
+The largest GFS cluster in the paper held hundreds of terabytes, and Google went on to [tens of petabytes](https://cacm.acm.org/opinion/gfs-evolution-on-fast-forward). Its successor, Colossus, has many servers in place of the master and keeps the metadata in [[systems/distributed-systems/case-studies/bigtable|Bigtable]], which Google says let it grow [over 100 times larger](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system) than the largest GFS clusters.
 
-Google kept growing past the single master. GFS was planned for “hundreds of terabytes and a few million files”, and storage went on to [tens of petabytes](https://cacm.acm.org/opinion/gfs-evolution-on-fast-forward). Its successor, Colossus, spreads the master's work over many servers and keeps the metadata in [[systems/distributed-systems/case-studies/bigtable|Bigtable]], which Google says let it grow [over 100 times larger](https://cloud.google.com/blog/products/storage-data-transfer/a-peek-behind-colossus-googles-file-system) than the largest GFS clusters. Bigtable was itself written to store its data in GFS.
+[HDFS](https://github.com/apache/hadoop/blob/trunk/hadoop-hdfs-project/hadoop-hdfs/src/site/markdown/HdfsDesign.md) took over the big blocks, the single master and the chain, and left out appending by many programs at once. Its files have “strictly one writer at any time”, which leaves no rival writes to put in order.
+
+Repeated records are not peculiar to GFS. Any program that sends a record again because it [[systems/distributed-systems/foundations/RPC|heard no reply]] may store it twice, whatever lies underneath. Its readers can sort that out only if the id was put into the record when it was written. Without one, a repeat looks the same as two events that happened to be equal.
 
 <details>
 <summary>How the file and the times were made</summary>
 
-**The file** is a simulation of section 3.3 of the paper. [append_model.py](/systems/distributed-systems/case-studies/gfs-experiments/append_model.py) and the figure are two separate programs, compared on 1,124 runs, and the program in the figure is [read_back.py](/systems/distributed-systems/case-studies/gfs-experiments/read_back.py). The paper leaves some things open. Here a failing disk has written the bytes before the failure, a failure on P is never passed on to A and B, bytes never written read as zero, padding is zeros, and a writer tries again after the other writer's next request. A checksum of 16 bits is enough for five words. A real file needs a longer one.
+**The file** is a simulation of section 3.3 of the paper. [append_model.py](/systems/distributed-systems/case-studies/gfs-experiments/append_model.py) and the figure are two separate programs, compared on 1,076 runs, and the program in the figure is [read_back.py](/systems/distributed-systems/case-studies/gfs-experiments/read_back.py). A write that fails on P is not passed on to A and B, as section 3.1 has it. The paper leaves some things open. Here a failing disk has written the bytes before the failure, the offset of a failed try isn't used again, bytes never written read as zero, padding is zeros, and a writer tries again after the other writer's next request. A real file needs a longer checksum than these 16 bits.
 
-**The times** were recorded for the version of this note of 22 December 2026, with [push.py](/systems/distributed-systems/case-studies/gfs-experiments/push.py): a client and three replicas, each a process of its own, connected by TCP on one machine (4 virtual Xeon CPUs at 2.3 GHz, Linux 6.18.44, Python 3.13.18). Every link was slowed to 100 Mbit/s by the sending program, without added delay. Each time is the median of 30 pushes of 1,000,000 bytes, and all lie 0.1 to 2.2 ms above the formula.
+After a bad checksum the program moves on by one byte, in case the length itself is damaged. In this model it never is, and skipping by the length returns the same words in all 45,291 cases.
 
-| Pieces | Formula, ms | Recorded, ms |
-| --- | --- | --- |
-| 1 KiB | 80.2 | 81.5 |
-| 4 KiB | 80.7 | 81.5 |
-| 16 KiB | 82.6 | 83.5 |
-| 64 KiB | 90.5 | 91.1 |
-| 256 KiB | 121.9 | 122.8 |
-| the whole megabyte | 240.0 | 242.2 |
-| client sends all three | 240.0 | 240.1 |
-
-With 64 KiB pieces, one to five replicas took 80.1, 85.6, 91.1, 96.5 and 102.0 ms, so each one adds about the 5.2 ms of a piece. A delay of 0.5 or 1 ms per link added 1.6 or 3.1 ms. A second sweep on a busy machine came within 0.6 ms, apart from the two rows with delay, which were run again and agreed. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/gfs-experiments)
+**The times** are calculated. [push.py](/systems/distributed-systems/case-studies/gfs-experiments/push.py) also sends the megabyte through real TCP connections, between processes on one machine (4 virtual Xeon CPUs at 2.3 GHz, Linux 6.18.44, Python 3.13.18, 22 December 2026). It holds every piece back for the time that a link of 100 Mbit/s would need, which is the formula's own rule, so it can't test the formula against a network. Its medians of 30 pushes lie 0.1 to 2.2 ms above the formula, which is the overhead of the program and the machine. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/gfs-experiments)
 
 </details>
