@@ -7,7 +7,7 @@ const COL = 50;
 /** Half the width of a button, which stands under the point of its start. */
 const HALF = 18;
 const UNIT = 9;
-const TOP = 16;
+const TOP = 20;
 const P = sums(NUMBERS);
 const LAST = NUMBERS.length;
 const MAX = Math.max(...P) + K;
