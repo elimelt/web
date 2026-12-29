@@ -6,12 +6,11 @@ import { arrivals, BYTES, finish, RATE, WAYS } from "./model.ts";
 const file = new URL("../../../../../../../content/systems/distributed-systems/case-studies/gfs-experiments/results.jsonl", import.meta.url);
 const rows = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
-test("recorded medians are those of results.jsonl, 0.1 to 2.2 ms above the model", () => {
+test("push.py, which paces its links by the same rule, is 0.1 to 2.2 ms above the model", () => {
   for (const w of WAYS) {
     const ms: number[] = rows.filter((r) => r.topology === w.topology && r.piece === w.piece && r.replicas === 3 && r.latency_ms === 0).flatMap((r) => r.elapsed_ms).sort((a: number, b: number) => a - b);
     assert.equal(ms.length, 30, w.key);
-    assert.ok(Math.abs((ms[14] + ms[15]) / 2 - w.recorded) < 0.011, w.key);
-    const over = w.recorded - finish(w);
+    const over = (ms[14] + ms[15]) / 2 - finish(w);
     assert.ok(over > 0.1 && over < 2.2, `${w.key} ${over}`);
   }
 });

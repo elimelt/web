@@ -19,9 +19,9 @@ export const PROGRAM: [Line | "", string][] = [
   ["check", "        if checksum(body) != crc:"],
   ["check", "            i += 1"],
   ["check", "            continue"],
-  ["id", "        key = body[:2]"],
+  ["id", "        key = body[-2:]"],
   ["last", "        found.pop(key, None)"],
-  ["", "        found[key] = body[2:]"],
+  ["", "        found[key] = body[:-2]"],
   ["", "        i += 5 + n"],
   ["", "    return list(found.values())"],
 ];
@@ -41,7 +41,7 @@ export function cellName(run: Run, faults: State["faults"], r: number, at: numbe
 
 // One half of a chunk is one SVG, so that a phone can put the halves one under the other.
 const X = 15; // where the first cell begins
-const W = 11.2;
+const W = 12;
 const TOP = 16;
 const ROW = 20;
 
@@ -54,7 +54,7 @@ function halfSvg(run: Run, faults: State["faults"], from: number): string {
       const parts = end > cut ? [[start, cut], [cut, end]] : [[start, end]];
       const [a, b] = parts.reduce((x, y) => (y[1] - y[0] > x[1] - x[0] ? y : x));
       if (a < from || a >= from + HALF) return "";
-      const text = id === "pad" ? (b - a > 5 ? "padding" : "") : failed.length ? `failed on ${COPIES[failed[0]]}` : attempt > 1 ? "tried again" : "";
+      const text = id === "pad" ? (b - a > 3 ? "padding" : "") : failed.length ? `failed on ${COPIES[failed[0]]}` : attempt > 1 ? "tried again" : "";
       return text && `<text class="rb-label" x="${x(a) + 1}" y="11">${text}</text>`;
     })
     .join("");
@@ -74,7 +74,7 @@ function halfSvg(run: Run, faults: State["faults"], from: number): string {
       const at = from + i;
       const c = run.copies[r][at];
       const e = entryAt(run.log, at);
-      const text = c === undefined ? "" : `<text class="${c === "\0" || at - e![2] < 5 ? "rb-dim" : ""}" x="${(x(at) + W / 2).toFixed(1)}" y="${y + 13.5}">${c === "\0" ? "·" : esc(c)}</text>`;
+      const text = c === undefined ? "" : `<text class="${c === "\0" || at - e![2] < 5 || at >= e![3] - 2 ? "rb-dim" : ""}" x="${(x(at) + W / 2).toFixed(1)}" y="${y + 13.5}">${c === "\0" ? "·" : esc(c)}</text>`;
       const first = e && e[0] !== "pad" && at === e[2] && c !== undefined ? `<path class="rb-first" d="M${x(at)} ${y}v${ROW - 2}"/>` : "";
       const fault = faults.some(([q, o]) => q === r && o === at) ? `<path class="rb-fault" d="M${x(at) + 1} ${y - 1}v${ROW}"/>` : "";
       return `<g class="rb-cell" role="gridcell" data-r="${r}" data-at="${at}" tabindex="-1"><rect class="rb-hit" x="${x(at)}" y="${y}" width="${W}" height="${ROW - 2}"/>${text}${first}${fault}</g>`;

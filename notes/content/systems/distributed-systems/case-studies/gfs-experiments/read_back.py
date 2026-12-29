@@ -1,7 +1,7 @@
 """Reads one copy of a GFS file written by record appends.
 
 A record is a length digit, four hex digits of checksum, and
-the bytes they cover: a two-byte id, then the word.
+the bytes they cover: the word, then a two-byte id.
 """
 import zlib
 
@@ -11,7 +11,7 @@ def checksum(body):
 
 
 def pack(id, word):
-    body = (id + word).encode()
+    body = (word + id).encode()
     return b"%d" % len(body) + checksum(body) + body
 
 
@@ -29,8 +29,8 @@ def read(data):
         if checksum(body) != crc:
             i += 1
             continue
-        key = body[:2]
+        key = body[-2:]
         found.pop(key, None)
-        found[key] = body[2:]
+        found[key] = body[:-2]
         i += 5 + n
     return list(found.values())

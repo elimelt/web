@@ -1,4 +1,4 @@
-import { arrivals, finish, WAYS, type Way } from "./model.ts";
+import { arrivals, finish, START, WAYS, type Way } from "./model.ts";
 
 const SPAN = 260;
 const pct = (ms: number) => ((ms / SPAN) * 100).toFixed(2);
@@ -13,11 +13,11 @@ export function plotHtml(way: Way): string {
     .join("");
   const ticks = [0, 80, 160, 240].map((t) => `<span style="left:${pct(t)}%">${t}${t ? "" : " ms"}</span>`).join("");
   return `${rows}<div class="pc-row pc-axis"><span></span><div class="pc-track">${ticks}</div></div>
-<p class="pc-says">All three have it after ${Math.round(finish(way))} ms. Recorded: <b>${way.recorded.toFixed(0)} ms</b>.</p>`;
+<p class="pc-says">All three have it after ${Math.round(finish(way))} ms.</p>`;
 }
 
 export function render(): string {
-  const options = WAYS.map((w, i) => `<label><input type="radio" name="pc-way" value="${w.key}"${i ? "" : " checked"} disabled> ${w.label}</label>`).join("");
+  const options = WAYS.map((w) => `<label><input type="radio" name="pc-way" value="${w.key}"${w.key === START ? " checked" : ""} disabled> ${w.label}</label>`).join("");
   return `<fieldset><legend>Each replica passes the megabyte on</legend>${options}</fieldset>
-<div data-part="plot" aria-live="polite">${plotHtml(WAYS[0])}</div>`;
+<div data-part="plot" aria-live="polite">${plotHtml(WAYS.find((w) => w.key === START)!)}</div>`;
 }
