@@ -4,24 +4,15 @@ aliases:
   - networks/2-direct-links/errors
 category: Networks
 tags:
-  - error-detection
-  - error-correction
-  - redundancy
-  - codewords
-  - hamming-distance
-  - parity
-  - checksum
-  - crc
-  - hamming-code
-  - secded
-  - fec
+  - coding-theory
+  - link-layer
 date: 2024-01-26
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How parity, the Internet checksum, CRCs and Hamming codes use added check bits to detect or correct corrupted bits, what Hamming distance guarantees about each, and which errors each code missed on real captured frames.
+description: Damage a real packet header so that its checksum doesn't notice, then try the same against a CRC and a Hamming code. What each one misses, why, and how a receiver can repair a bit instead of only rejecting it.
 sources:
   - title: "RFC 1071: Computing the Internet Checksum"
     url: https://www.rfc-editor.org/rfc/rfc1071
@@ -29,265 +20,176 @@ sources:
   - title: "RFC 1624: Computation of the Internet Checksum via Incremental Update"
     url: https://www.rfc-editor.org/rfc/rfc1624
     type: rfc
-  - title: "Hamming (1950), Error Detecting and Error Correcting Codes"
-    url: https://doi.org/10.1002/j.1538-7305.1950.tb00463.x
-    type: paper
   - title: "Stone and Partridge (2000), When the CRC and TCP Checksum Disagree"
     url: https://doi.org/10.1145/347059.347561
     type: paper
-  - title: "Koopman (2002), 32-Bit Cyclic Redundancy Codes for Internet Applications"
-    url: https://users.ece.cmu.edu/~koopman/networks/dsn02/dsn02_koopman.pdf
-    type: paper
-  - title: "Maxino and Koopman (2009), The Effectiveness of Checksums for Embedded Control Networks"
-    url: https://users.ece.cmu.edu/~koopman/pubs/maxino09_checksums.pdf
+  - title: "Hamming (1950), Error Detecting and Error Correcting Codes"
+    url: https://doi.org/10.1002/j.1538-7305.1950.tb00463.x
     type: paper
   - title: "Koopman, CRC polynomial zoo"
     url: https://users.ece.cmu.edu/~koopman/crc/
     type: dataset
+  - title: "ATM Forum, ATM Physical Medium Dependent Interface (af-uni-0010.002)"
+    url: https://sunsite.icm.edu.pl/packages/normos/atm/af-uni-0010.002/011_047.pdf
+    type: docs
   - title: "Computer Networks: A Systems Approach (Peterson and Davie)"
     url: https://book.systemsapproach.org/direct/error.html
     type: textbook
 ---
 
-Noise, interference and weak signals flip bits on the wire (see [[systems/networks/1-physical/coding-and-modulation|coding and modulation]]), and bugs in network cards, router memory and drivers corrupt bits that were transmitted correctly.
+One bit of this IPv4 header flipped on its way, and the packet is now addressed to somebody else. It was sent to 172.16.5.10. It arrives for 172.16.5.11.
 
-A receiver can notice the damage only if the sender added redundant check bits, computed from the data. With an error-detecting code, the receiver determines that bits were corrupted. **Detection** discards the corrupted frame and leaves recovery to [[systems/networks/2-direct-links/retransmission|retransmission]]. An error-correcting code adds enough redundancy for the receiver to determine what was sent and repair the frame in place, which is **correction**. Both kinds are designed so that the errors a channel produces seldom transform one valid transmission into another.
+The receiver notices. The sender filled the 16 check bits, in <Key c="blue">blue</Key>, so that the header's ten 16-bit numbers add up to `0xffff`, and these add up to one more.<Side>A carry out of the top bit is added back in at the bottom, so one more than `0xffff` is `0x0001`. This is called ones' complement addition.</Side> Flip another bit, so that the receiver accepts the wrong address.
 
-## Codewords and redundancy
+<ErrorsHeader id="sum" rule="sum" start="astray" />
 
-A sender takes $D$ data bits, computes $R$ check bits from them, and sends the $n = D + R$ bits together as a **codeword**. The receiver recomputes the check bits from the data it got and compares.
+Turning on a bit in the last column adds 1 to the total, and turning one off takes 1 away. Three other bits in that column were on, and losing any of them hides the damage. Make the packet <Try on="sum" do="length">one byte shorter</Try>, for example, and the wrong address is accepted.
 
-Only $2^D$ of the $2^n$ possible $n$-bit strings are codewords, one per data pattern. If corruption turned a codeword into a uniformly random string, the chance of landing on another codeword would be
+The same works in every column. Two random flips share a column about one time in 16, and half of those pull in opposite directions, so roughly 1 pair in 32 gets through. Larger damage can pass too: <Try on="sum" do="swap">exchange the two addresses</Try>, and the total stays the same, because a sum doesn't depend on the order of its numbers.
 
-$$
-\frac{2^D}{2^{D+R}} = 2^{-R},
-$$
+This is the [Internet checksum](https://www.rfc-editor.org/rfc/rfc1071), which IP, TCP and UDP all use. The receiver's side of it is short:
 
-so each check bit halves the probability that a random string is accepted. Errors on real links are not uniformly random. They tend to be a few flipped bits, often close together. An effective code places its codewords far apart along the error patterns that real channels produce.
+<Listing id="sum-code" file="error-detection-harness/checks.py" lines="4-9" />
 
-A simple code sends every bit twice, $1 \to 11$ and $0 \to 00$. A single flip breaks a pair and is detected. Two flips in the same pair turn $11$ into $00$, a valid pair, and go undetected. The code doubles the message length and guarantees detection of single-bit errors only.
+## A check never sees the damage
 
-## Hamming distance
+The receiver can't compare the header with the one that was sent. It can only test a rule that the sender made sure of, here that the total is `0xffff`. The words that obey the rule are called **codewords**, and damage goes unnoticed exactly when it turns one codeword into another.<Side>None of this stops a person. Whoever changes the header on purpose can fill in new check bits as well. Preventing that takes a secret key.</Side>
 
-The **Hamming distance** $d(x, y)$ between two bit strings is the number of positions where they differ, which is the number of flips that turn one into the other. The distance of a code is the smallest distance between two different codewords:
+So a code is only as strong as the shortest way between two of its codewords, counted in flipped bits. That count is the code's **Hamming distance**. You have just measured one. A single flip changes the total by a power of two and is always noticed, but two flips can be enough, so the checksum has distance 2.
 
-$$
-d_{\min} = \min_{x, y \in C,\ x \neq y} d(x, y).
-$$
+A **parity bit**, which makes the number of ones even, has distance 2 as well. The checksum's other 15 bits buy better odds, not more distance: parity accepts every pair of flips, the checksum 1 in 32.
 
-- A code with $d_{\min} = t + 1$ detects every error of up to $t$ flips, because $t$ flips cannot reach another codeword.
-- A code with $d_{\min} = 2t + 1$ corrects every error of up to $t$ flips by decoding to the nearest codeword, which is still the original, since every other codeword is at least $t + 1$ flips away.
+With 16 check bits, whatever the rule, about 1 word in 65,536 is a codeword. A header turned to pure noise will pass that often. What a better rule can do is place the codewords, so that the damage links really cause, a few flips or a short burst of them, doesn't lead from one to the next.
 
-A given distance can be used for detection or for correction, and the two guarantees do not hold simultaneously. A distance-3 code detects 2 flips *or* corrects 1. If the receiver corrects, a 2-flip error can lie nearer to another codeword and is "corrected" into the wrong data. The code that sends every bit twice has distance 2, so it detects one flip and corrects none.
+## Dividing instead of adding
 
-> [!example] A distance-3 code
-> The code $\{000, 111\}$ repeats each bit three times, and its distance is 3. If $001$ is received, the nearest codeword is $000$, one flip away, and the error is corrected. If $011$ is received, two flips away from $000$, a receiver that only detects recognizes an error, but a receiver that corrects chooses $111$, which is wrong. Three flips turn one codeword into the other and go undetected.
+Keep the header and its 16 check bits, but fill them by another rule. Read all 160 bits as one long binary number, and require that G, which is 1 0001 0000 0010 0001, divides it with no remainder. The division never borrows: to subtract is to XOR. This is a **cyclic redundancy check**, or CRC.<Side>In the usual description the bits are coefficients of a polynomial modulo 2, and this G is $x^{16}+x^{12}+x^5+1$, which [PPP](https://www.rfc-editor.org/rfc/rfc1662) uses. Protocols normally put the check bits last. Any 16 neighbouring places will do, and exactly one filling of them divides evenly.</Side>
 
-## Parity
+Without carries or borrows, each flipped bit adds its own remainder, whatever the other bits are. The header as sent leaves none. What the receiver finds is therefore the remainder of the damage alone.
 
-A single **parity bit** is the XOR of all the data bits, so every codeword has an even number of 1s. Any odd number of flips makes the count odd and is detected, and any even number cancels and goes undetected. Its distance is 2.
+Here are the two flips that fooled the sum. To get them accepted, bring the remainder to zero.
 
-Parity can be computed with XOR gates alone. It appears per byte on older serial links and memory buses. It is also the building block of CRCs and Hamming codes, both of which are sets of parity checks over chosen subsets of bits.
+<ErrorsHeader id="crc" rule="crc" start="length" />
 
-## The Internet checksum
+The last word is a way in. The division ends there, so each of its bits changes only the remainder bit right below it. <Try on="crc" do="forced">Flip the ones that show a 1</Try> and nothing is left, at a cost of 12 flips in all.
 
-IP, TCP, UDP and ICMP use a 16-bit checksum defined in [RFC 1071](https://www.rfc-editor.org/rfc/rfc1071). The sender treats the data as a sequence of 16-bit words and adds them in **ones' complement** arithmetic. In that arithmetic a carry out of the top bit is added back in at the bottom (the "end-around carry"). The sender transmits the bitwise complement of the sum. The receiver adds every word, checksum included, and if nothing changed the result is all ones, `0xFFFF`.
+Four are enough if they fall <Try on="crc" do="shape">in the shape of G</Try>, because G divided by G leaves nothing. Set the tap to that shape and lay down as many as you like, overlapping or not. Every combination gets in. Nothing else does, because the multiples of G are exactly the sums of shifted copies of G. Even the 12 flips above are that shape, laid down 47 times.
 
-In a real IPv4 header captured from a TCP connection, one bit of the TTL has flipped in transit. The figure's last column accumulates the words one at a time, and clicking any bit flips it.
+What a CRC guarantees can be read off the shape:
 
-<ChecksumSum scenario="flip" />
+- **Bursts.** Nothing cancels the first bit of the first copy or the last bit of the last one, and a single copy already spans 17 bits. Damage within 16 neighbouring bits is always noticed.
+- **Odd counts.** This G has four ones. Overlapping copies cancel ones two at a time, so the number left is always even, and an odd number of flips is always noticed.
+- **Pairs.** Copies of this G can cancel down to just two ones, but only two that are at least 32,767 bits apart. In anything shorter, two flips are always noticed.
 
-A single flip changes one word by $\pm 2^i$, which always changes the ones' complement sum. Every single flip is detected, and the checksum has distance 2. In Python:
+That leaves four as the fewest flips that can pass. The same 16 bits that gave the checksum distance 2 give the CRC distance 4.
 
-```python
-def ones_complement_sum(data: bytes) -> int:
-    if len(data) % 2:
-        data += b"\x00"                  # pad an odd length with a zero byte
-    total = 0
-    for i in range(0, len(data), 2):
-        total += (data[i] << 8) | data[i + 1]
-    while total > 0xFFFF:                # end-around carry
-        total = (total & 0xFFFF) + (total >> 16)
-    return total
+In code, the division brings down one bit at a time and subtracts G whenever the number is long enough:
 
-def internet_checksum(data: bytes) -> int:
-    """Sender: complement of the sum, taken with the checksum field zeroed."""
-    return ~ones_complement_sum(data) & 0xFFFF
+<Listing id="crc-code" file="error-detection-harness/checks.py" lines="15-21" />
 
-def checksum_ok(data_with_checksum: bytes) -> bool:
-    """Receiver: everything, checksum included, sums to all ones."""
-    return ones_complement_sum(data_with_checksum) == 0xFFFF
+Ethernet runs the same loop with a G of 33 bits, on up to 1,514 bytes, or 12,112 bits, of data. Its CRC-32 notices every burst of up to 32 bits, and every error of up to three flips [until the data passes 91,607 bits](https://users.ece.cmu.edu/~koopman/crc/crc32.html).
+
+<details>
+<summary>A division by hand</summary>
+
+The message 11010011 with G = 1011, a G of four bits, so there are three check bits. The sender appended 011. Each step lines G up under the leftmost 1 and XORs.
+
+```text
+11010011011
+1011
+ 1100011011
+ 1011
+  111011011
+  1011
+   10111011
+   1011
+    0001011
+       1011
+        000
 ```
 
-It is tested against RFC 1071's worked example and the checksums real senders wrote into 299 captured IPv4 headers ([`codes.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/error-detection-harness/codes.py), [`test_codes.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/error-detection-harness/test_codes.py)).
+To find the check bits, the sender runs the same division with 000 appended and puts the remainder in their place.
 
-### What it misses
+</details>
 
-The checksum depends only on the sum of the words. Two flips in the same bit column of different words, one $0 \to 1$ and one $1 \to 0$, add $+2^i$ and $-2^i$ and cancel. In the captured header, such a pair turns the destination address 172.16.5.10 into 172.16.5.11 and changes the identification field, and the header still passes.
+<details>
+<summary>What Ethernet adds to the plain division</summary>
 
-<ChecksumSum scenario="cancel" />
+None of this changes which errors within a frame are noticed.
 
-Two random flips cancel when both land in the same one of the 16 columns (about 1 in 16) with opposite values (about 1 in 2). That happens roughly 3% of the time, and the [measurement on real frames](#what-each-code-misses-on-real-frames) found 2.99%.
+- **Bit order.** Ethernet sends each byte's lowest bit first, and the division follows the wire. Software therefore shifts right and uses G reversed, `0xEDB88320`.
+- **A start value of all ones.** Starting from zero, zero bytes in front of a message would leave no trace.
+- **An inverted remainder.** Otherwise a frame followed by extra zeros would still divide evenly.
 
-Reordering words does not change the sum either. Swapping any two 16-bit words, such as the source and destination addresses, always passes. A word changing from `0x0000` to `0xFFFF` also passes, because those are the two ones' complement representations of zero. That 16-bit burst is why the checksum's burst guarantee stops at 15 bits ([Maxino and Koopman, 2009](https://users.ece.cmu.edu/~koopman/pubs/maxino09_checksums.pdf)).
+Ethernet's G has 15 ones, an odd number, so unlike the G above it doesn't notice every odd number of flips.
 
-> [!note]- Why ones' complement, and why it persists
-> [RFC 1071](https://www.rfc-editor.org/rfc/rfc1071) chose ones' complement addition for properties that suited the software of the time. The sum is byte-order independent, so a little-endian machine can add words in its native order and swap once at the end. Adding 32- or 64-bit words and folding gives the same 16-bit result. A router that decrements the TTL can patch the checksum from the old and new word values without re-adding the header. [RFC 1624](https://www.rfc-editor.org/rfc/rfc1624) gives the exact formula, fixing a corner case with the two zeros in RFC 1141.
->
-> The checksum remains in use because the link CRC below it covers the wire, and what it guards against is corruption *inside* hosts and routers. [Stone and Partridge (2000)](https://doi.org/10.1145/347059.347561) found that between 1 packet in 1,100 and 1 in 32,000 failed the TCP checksum although every link CRC had passed. The causes were mostly faulty network cards, host software, router memory and DMA errors. They estimated that the checksum then lets through between 1 in 16 million and 1 in 10 billion packets. File transfer and storage add their own end-to-end checks for that reason.
->
-> IPv6 dropped the header checksum and made the UDP checksum mandatory ([RFC 8200](https://www.rfc-editor.org/rfc/rfc8200#section-8.1)). SCTP replaced Adler-32 with CRC-32C because Adler-32 detects errors poorly in small packets ([RFC 3309](https://www.rfc-editor.org/rfc/rfc3309)).
+</details>
 
-## Cyclic redundancy checks
+## What gets past on real frames
 
-A CRC treats the message bits as the coefficients of a polynomial over $\mathbb{Z}_2$. In that field addition and subtraction are both XOR, and nothing carries. Sender and receiver agree on a **generator polynomial** $G(x)$ of degree $k$. The sender appends $k$ check bits chosen so that the whole codeword is divisible by $G(x)$. The receiver divides what arrived by $G(x)$ and accepts only a zero remainder.
+The same rules, now over 328 Ethernet frames captured from real connections. Each frame was protected by one code and then damaged at random, a million times per cell. The numbers count how many damaged frames were accepted.
 
-The check bits come from long division:
+| Damage | Checksum | CRC-16 | CRC-32 |
+| :-- | --: | --: | --: |
+| 1 flip | 0 | 0 | 0 |
+| 2 flips | 29,914 | 0 | 0 |
+| 3 flips | 2,796 | 0 | 0 |
+| 4 flips | 2,898 | 22 | 0 |
+| burst of 16 bits | 2 | 0 | 0 |
+| burst of 17 bits | 30 | 32 | 0 |
+| bursts of 24 to 128 bits | 6 to 19 | 9 to 21 | 0 |
 
-1. Append $k$ zeros to the message (multiply it by $x^k$).
-2. Divide by the generator, with XOR in place of subtraction.
-3. Replace the zeros with the $k$-bit remainder.
+In the long bursts the two 16-bit codes do equally well. Damage that long is as good as noise, and 1 in 65,536 is 15 in a million. The CRC does better in the upper rows, where distance counts.<Side>The checksum notices every burst of up to 15 bits. One of 16 can turn a `0x0000` into `0xffff`, which are both zero in its arithmetic.</Side>
 
-For the 8-bit message 11010011 and the generator 1011, which is $x^3 + x + 1$, the division runs as follows:
+Its misses at 17 bits have one cause: a burst of that length passes only if it is G itself, one of the 32,768 patterns that begin and end with a flip. That predicts 31 in a million.
 
-<CrcDivide scenario="send" />
+## Why IP still adds
 
-The receiver runs the same division on all 11 bits, and a codeword leaves remainder 000. With three adjacent bits flipped in transit, the remainder is not zero:
+Ethernet already wraps every IP packet in a CRC-32. But a router takes the packet out of one frame and sends it on in another, with a new CRC. If a bit flips in the router's memory in between, the new CRC is computed over the damaged packet, and vouches for it.
 
-<CrcDivide scenario="burst" />
+So the weaker sum catches what the stronger CRC never had a chance to see. [Stone and Partridge](https://doi.org/10.1145/347059.347561) found that between 1 packet in 1,100 and 1 in 32,000 failed the TCP checksum after crossing links with CRCs. The likely causes they found included network cards, router memory and bugs in the hosts' own software.
 
-### Error patterns a CRC detects
+A sum is also easy to update. Every router lowers the header's time to live, and can [correct the checksum](https://www.rfc-editor.org/rfc/rfc1624) from the old and new value without reading the rest. IPv6 dropped even that work: its header has no checksum, and the one in [UDP](/systems/networks/4-transport/UDP) or TCP covers the addresses.
 
-A corrupted codeword is the original plus an error pattern $E(x)$. The original divides evenly, so the receiver's remainder is the remainder of $E(x)$ alone. **An error passes exactly when $E(x)$ is a multiple of $G(x)$**, whatever the data was. Each guarantee comes from choosing $G(x)$ so that the error patterns real links produce are not multiples of it.
+One wrong pair in 32 is still a lot to let through. A program that can't afford a wrong byte adds [its own check, from end to end](/systems/research/networking/end-to-end-arguments-in-sys-design).
 
-- Every burst of length $k$ or less is caught. A burst confined to $k$ adjacent bits is $x^i B(x)$ with $\deg B < k$ and $B$ nonzero. If $G$ has a constant term it shares no factor with $x^i$, and it cannot divide $B(x)$, whose degree is smaller. The burst figure flips 3 bits against a degree-3 generator.
-- Every odd number of flips is caught if $x + 1$ divides $G$, because then every multiple of $G$ has an even number of terms. The generator $x + 1$ by itself is exactly the parity bit.
-- Every single and double flip is caught as long as no $x^j + 1$, for $j$ up to the codeword length, is a multiple of $G$.
+## From noticing to repairing
 
-Errors that are multiples of $G$ go undetected. The pattern 1011 shifted into the middle of the codeword is one:
+If codewords are at least three flips apart, a word with one flipped bit is one flip from the codeword that was sent and at least two from every other. The receiver can go back to the nearest one, and nobody has to send anything again.
 
-<CrcDivide scenario="missed" />
+The CRC above could do this. Each of the header's 160 bits leaves a different remainder, so a table can name the flipped one. ATM networks [were allowed to](https://sunsite.icm.edu.pl/packages/normos/atm/af-uni-0010.002/011_047.pdf), with 8 check bits behind 32 bits of header. [Hamming's code](https://doi.org/10.1002/j.1538-7305.1950.tb00463.x) from 1950 needs no table, because what it computes is the position itself.
 
-Ethernet's CRC-32 (generator `0x04C11DB7`) catches every burst of up to 32 bits. By [Koopman's exhaustive search](https://users.ece.cmu.edu/~koopman/crc/crc32.html), it also catches every error of up to 3 flips in up to 91,607 data bits, 4 flips in up to 2,974 and 5 flips in up to 268. A full-size frame puts 12,112 bits under the CRC, so the 3-flip guarantee applies. The polynomial is not divisible by $x + 1$, and it does not catch every odd number of flips. The 16-bit CCITT generator `0x1021` does have $x + 1$ as a factor. It catches every error of up to 3 flips in up to 32,751 data bits ([CRC zoo](https://users.ece.cmu.edu/~koopman/crc/crc16.html)).
+Number the places in the word. The rule is that the numbers of all places holding a 1 XOR to zero. If place 11 then flips, 11 joins that XOR or drops out of it, and either way the result is 11.
 
-In software a CRC is a shift register. This function computes Ethernet's CRC one bit at a time. Production code handles a byte or more per step with lookup tables, or uses the CPU's carry-less multiply instruction.
+<Listing id="ham-code" file="error-detection-harness/checks.py" lines="24-43" />
 
-```python
-def crc32_ieee(data: bytes) -> int:
-    reg = 0xFFFFFFFF                      # start with all ones
-    for byte in data:
-        reg ^= byte
-        for _ in range(8):                # 0xEDB88320 is 0x04C11DB7 bit-reversed
-            reg = (reg >> 1) ^ (0xEDB88320 if reg & 1 else 0)
-    return reg ^ 0xFFFFFFFF               # and complement the result
-```
+The result has four bits, worth 1, 2, 4 and 8, and each is a parity check on a group of eight places. The one worth 2, for example, covers the places whose number includes a 2: 2, 3, 6, 7, 10, 11, 14 and 15. Places 1, 2, 4 and 8 belong to a single group each, so <Try on="ham-code" do="41-43">the sender puts its check bits there</Try> and evens out one group at a time.
 
-It matches Python's `zlib.crc32` and the published check value `0xCBF43926` for the ASCII string `123456789`.
+That leaves 11 places for data, which here hold the number 1950. Place 11 has flipped, and the receiver repairs it. Now flip a second bit.
 
-> [!note]- Deployed CRCs and plain polynomial division
-> None of the ways Ethernet's CRC departs from plain division changes which errors are caught.
->
-> - **Reflection.** Ethernet sends each byte least significant bit first, so implementations shift right with the bit-reversed generator `0xEDB88320`. The burst guarantee then holds for bits in the order they travel on the wire.
-> - **Preset to all ones.** With a zero register, leading zero bytes do not change the CRC, so `00 00 41` and `41` would check the same.
-> - **Inverted output.** The sender complements the remainder, so zeros appended after the CRC no longer leave a valid frame.
->
-> With these changes the CRC is affine in the data, so for frames of one length the receiver's result still depends only on the error pattern, as in plain division.
+<ErrorsHamming id="fix" start="11" />
 
-## What each code misses on real frames
+The receiver repairs a bit that was fine, and three are now wrong. It did what it should: with codewords three flips apart, a word two flips from the right codeword is one flip from a wrong one.
 
-The guarantees say nothing about errors beyond them. To compare the codes there, 328 real Ethernet frames, 60 to 1,514 bytes and 107 KB in all, were protected with each of four codes and then damaged. The frames come from TLS, HTTP/2 and QUIC captures in Wireshark's test suite. Each frame was protected by an even parity bit, the Internet checksum, a 16-bit CRC (generator `0x1021`) or Ethernet's CRC-32. The damage was $k$ random bits flipped, a **burst** of length $b$, or two different 16-bit words swapped. In a burst the first and last bits flip, and each bit between flips with probability 1/2. Each cell counts the corrupted frames the receiver accepted per million tries (5 seeds of 200,000), with the range across seeds in parentheses.
+One more check tells the two cases apart. Let place 0 make the count of all ones even. One flip makes the count odd, and <Try on="fix" do="6,11/parity">two leave it even</Try>, so the receiver knows that a repair would be a guess. The distance is now 4, enough to repair one flip and report two. ECC memory modules have room for such a code: [8 check bits](https://lenovopress.lenovo.com/lp1618-introduction-to-ddr5-memory) for every 64 bits of data on DDR4, and for every 32 on DDR5.
 
-| Error | Parity | Internet checksum | CRC-16 | CRC-32 |
-| :-- | --: | --: | --: | --: |
-| 1 bit | 0 | 0 | 0 | 0 |
-| 2 bits | all | 29,914 (29,605–30,100) | 0 | 0 |
-| 3 bits | 0 | 2,796 (2,555–3,115) | 0 | 0 |
-| 4 bits | all | 2,898 (2,710–3,080) | 22 (10–30) | 0 |
-| 5 bits | 0 | 842 (775–960) | 0 | 0 |
-| 6 bits | all | 581 (530–655) | 47 (15–65) | 0 |
-| burst of 8 or 15 | half | 0 | 0 | 0 |
-| burst of 16 | half | 2 (0–5) | 0 | 0 |
-| burst of 17 | half | 30 (15–50) | 32 (20–45) | 0 |
-| bursts of 24 to 128 | half | 6 to 19 | 9 to 21 | 0 |
-| two words swapped | all | all | 2 of 97,702 | 0 of 97,754 |
+## When repair is worth its bits
 
-On long bursts the checksum and the CRC-16 both accept about 1 in 65,536 (15 per million) corrupted frames, the rate expected of any 16-bit check. Their difference lies in small errors. The CRC caught every error of up to 3 flips and every burst of up to 16 bits, while the checksum accepted 3% of 2-flip errors and every word swap. Where the CRC-16 did miss, it missed at the predicted rate: a degree-$k$ CRC should pass bursts of length $k + 1$ at a rate of $2^{-(k-1)}$, 31 per million for the CRC-16, and it passed 32. The checksum's first misses came at bursts of 16, one bit beyond its guarantee.
+Noticing is cheap. Ethernet spends 32 bits on up to 12,112, and a rejected frame costs one [retransmission](/systems/networks/2-direct-links/retransmission) by whoever wants the data. Repair costs bits in every word, damaged or not, and pays when damage is common or when nobody can send again: a memory chip or a scratched disc has only the one copy.
 
-CRC-32 missed nothing in 16 million bit-flip trials or in the swaps. With zero misses in a million tries, the 95% upper bound per row is 3 per million.
+Links that need both use both. [Wi-Fi](/systems/networks/2-direct-links/wireless) repairs what it can as the signal arrives and still ends each frame with a CRC, because a repair can go wrong without a sign, as yours just did. How many bits a repair must cost at least is a property of the channel, and [Shannon's](/systems/networks/0-foundation/information-theory) to answer.
 
-The data itself made little difference. Rerunning the checksum on random bytes of the same lengths, 3.12% of 2-flip errors passed, compared with 2.99% on real frames.
+<details>
+<summary>How this was made</summary>
 
-> [!note]- How this was measured
-> - **Frames.** `rsasnakeoil2.pcap`, `http2-data-reassembly.pcap`, `http2_follow_multistream.pcapng` and `quic-with-secrets.pcapng` from Wireshark's `test/captures` at commit `6815438e`. Frames over 1,514 bytes (recorded before the network card segmented them) are left out.
-> - **Errors.** Positions cover the whole codeword, check field included, in Ethernet's transmit order. Each trial picks a frame with probability proportional to its length.
-> - **Codes.** The CRC-16 is the reflected form of `0x1021` (CRC-16/KERMIT) and the CRC-32 is `zlib.crc32`, both appended low byte first; the checksum is appended big-endian.
-> - **Checking.** Parity and CRCs are linear, so the harness precomputes each bit position's effect. 47,096 trials, including every miss in the first chunk of each run, were re-checked with the plain receivers.
-> - **Runs.** 191 s on one core of an Intel Xeon at 2.30 GHz, Python 3.13.18, NumPy 2.5.3. To reproduce, run `python3 test_codes.py` then `python3 experiment.py` in [`error-detection-harness/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/error-detection-harness).
+**The header** is frame 4 of `http2-data-reassembly.pcap` from [Wireshark's test captures](https://github.com/wireshark/wireshark/tree/6815438ec3f069454764c9806228cf5705ecb849/test/captures), with its original checksum. No real protocol puts a CRC in that field; the page does, to compare the two rules on equal terms.
 
-## Hamming codes
+**The frames** are 60 to 1,514 bytes long, 107 KB in all, from four captures of TLS, HTTP/2 and QUIC there. Each trial picks a frame in proportion to its length. Flips fall anywhere, check bits included. A burst flips its first and last bit, and each bit between with probability ½. The CRC-16 uses the G of this page, in Ethernet's bit order.
 
-Correcting single errors requires distance 3, one more than detecting them. [Hamming (1950)](https://doi.org/10.1002/j.1538-7305.1950.tb00463.x) constructed codes that reach distance 3 with the fewest check bits.
+**Spread.** Each number adds up five runs of 200,000. For two flips the runs ranged from 29,605 to 30,100 per million. No misses in a million means a true rate below 3 in a million, with 95% confidence. Swapping two 16-bit words passed the checksum every time, the CRC-16 in 2 of 97,702 tries and the CRC-32 in none of 97,754.
 
-The codeword's positions are numbered from 1. Check bits occupy the powers of two (1, 2, 4, 8, ...), and data bits fill the rest. Check bit $p$ is the parity of every position whose binary index has bit $p$ set. So $p_1$ covers 1, 3, 5, 7, ..., $p_2$ covers 2, 3, 6, 7, ..., and $p_4$ covers 4 to 7, then 12 to 15, and so on. Each position is covered by a different set of checks, the set its binary index spells out.
+**The distances** were found by searching all multiples of each G with up to five ones, and agree with [Koopman's tables](https://users.ece.cmu.edu/~koopman/crc/).
 
-If position $i$ flipped, exactly the checks in the binary index of $i$ fail, so the sum of the failing checks' positions, the **syndrome**, gives $i$. A zero syndrome means no single flip occurred.
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/error-detection-harness)
 
-With $k$ check bits there are $2^k - 1$ positions, so the code carries $2^k - k - 1$ data bits: 4 with 3 check bits (Hamming(7,4)), 57 with 6, 120 with 7.
-
-In Hamming(7,4) carrying 1011, suppose position 6 flips in transit. Checks $p_2$ and $p_4$ fail, $2 + 4 = 6$, and the decoder flips position 6 back:
-
-<HammingStep scenario="one" />
-
-The distance is only 3, so two flips make the same decoder miscorrect. If positions 3 and 6 flip, the failing checks add up to $3 \oplus 6 = 5$, a position that was correct. The decoder "corrects" it and outputs data that is wrong in two places, with no sign of an error:
-
-<HammingStep scenario="two" />
-
-One more parity bit over the whole codeword, at position 0, raises the distance to 4. A single flip makes the overall parity odd, and the syndrome gives its position. Two flips leave the overall parity even with a nonzero syndrome. A single flip cannot produce that combination, so the decoder reports an error instead of miscorrecting. This is **SECDED** (single error correction, double error detection). ECC memory uses it, and an ECC DIMM stores 8 check bits with every 64 data bits, a (72, 64) code.
-
-<HammingStep scenario="secded" />
-
-The encoder and the syndrome take a few lines of Python each.
-
-```python
-def hamming_encode(data: list[int]) -> list[int]:
-    k = 0
-    while (1 << k) < len(data) + k + 1:     # smallest k with 2^k >= n + k + 1
-        k += 1
-    n = len(data) + k
-    code = [0] * (n + 1)                    # 1-based; code[0] unused
-    bits = iter(data)
-    for pos in range(1, n + 1):
-        if pos & (pos - 1):                 # not a power of two: a data bit
-            code[pos] = next(bits)
-    for i in range(k):
-        p = 1 << i
-        code[p] = sum(code[q] for q in range(1, n + 1) if q & p and q != p) & 1
-    return code[1:]
-
-def hamming_syndrome(word: list[int]) -> int:
-    """XOR of the positions that hold a 1: zero for a codeword, else the flipped bit."""
-    s = 0
-    for pos, bit in enumerate(word, start=1):
-        if bit:
-            s ^= pos
-    return s
-```
-
-The tests check every single-flip correction against brute-force nearest-codeword decoding, and check that Hamming(7,4) miscorrects every double flip while SECDED detects every one.
-
-## Where detection and correction are used
-
-Detection has low overhead. A 12,000-bit Ethernet frame carries 32 check bits, and a damaged frame costs one retransmission. Correction needs more check bits and computation, and it is worthwhile when errors are frequent or when retransmission is slow or impossible. Deployed systems use both, at different layers.
-
-At the physical layer, Wi-Fi uses convolutional codes and, since 802.11n, LDPC codes. 5G NR uses LDPC codes for user data and polar codes for most control information ([3GPP TS 38.212](https://www.etsi.org/deliver/etsi_ts/138200_138299/138212/16.02.00_60/ts_138212v160200p.pdf)). 100 Gb/s Ethernet over backplane and copper adds the Reed-Solomon code RS(528, 514), and 200 and 400 Gb/s Ethernet use RS(544, 514). Whatever these codes cannot correct is left for the link layer to detect. Ethernet, Wi-Fi, PPP and HDLC frames end in a CRC (see [[systems/networks/2-direct-links/framing|framing]]), and a frame that fails it is dropped; on Wi-Fi the sender then gets no acknowledgment and retransmits. Above the links, IP, TCP and UDP checksums catch corruption inside hosts and routers, and applications that cannot tolerate corruption add stronger checks of their own.
-
-In storage, ECC memory uses SECDED. CDs and DVDs use Reed-Solomon codes, interleaved so that a scratch becomes small errors spread over many codewords. Hard disks moved from Reed-Solomon to LDPC codes, and flash uses BCH and LDPC codes.
-
-The redundancy a noisy channel requires in principle is the subject of [[systems/networks/0-foundation/information-theory|information theory]].
-
-## Related notes
-
-- [[systems/networks/2-direct-links/retransmission|Retransmission]]
-- [[systems/networks/2-direct-links/framing|Framing]]
-- [[systems/networks/1-physical/coding-and-modulation|Coding and modulation]]
-- [[systems/networks/4-transport/UDP|UDP]] and [[systems/networks/4-transport/TCP|TCP]]
+</details>
