@@ -63,3 +63,28 @@ test("what the text says of the map", () => {
   const one = estimates(8, 2 ** 20, true);
   assert.deepEqual(one.map((e) => [e.algo, e.proto, Math.round(e.steps + e.bytes)]), [["Ring", "LL", 28], ["NVLS", "Simple", 29], ["Tree", "LL128", 45]]);
 });
+
+test("the border worked out from delays and bandwidths lies where the map has it", () => {
+  const simple = (g: number, a: string) => data.rows.find((r) => r.gpus === g && r.algo === a && r.proto === "Simple")!;
+  const border = (g: number) => {
+    const [ring, tree] = [simple(g, "Ring"), simple(g, "Tree")];
+    return { extra: (ring.lat * 1.4 - tree.lat) / 1e3, perGB: 1 / tree.bw - 1 / ring.bw, ring, tree };
+  };
+  const size = (g: number) => border(g).extra / border(g).perGB / 1e3;
+  const b = border(128);
+  assert.deepEqual([b.ring.lat * 1.4, b.tree.lat, b.ring.bw, b.tree.bw].map(Math.round), [1666, 176, 194, 144]);
+  assert.ok(Math.abs(size(128) - 0.84) < 0.005 && Math.abs(size(1024) - 7.6) < 0.05, `${size(128)} ${size(1024)} GB`);
+  // From 128 GPUs up the sum falls into the map's gap; below, the tree's corrections move the border down.
+  for (const g of GPUS.filter((n) => n > 8)) {
+    const last = SIZES.filter((s) => estimates(g, s, false)[0].algo === "Tree").at(-1)! / 1e9;
+    assert.ok(size(g) > last && (g < 128 || last === SIZES.at(-1)! / 1e9 || size(g) < last * 4), `${g}: ${size(g)} GB, last tree ${last}`);
+  }
+});
+
+test("an AllReduce for every token", () => {
+  const us = (s: number) => { const [e] = estimates(8, s, false); return [e.algo, e.proto, e.steps, e.steps + e.bytes] as const; };
+  const [a, p, d, many] = us(2 ** 20);
+  const one = us(2 ** 14)[3];
+  assert.deepEqual([a, p, d], ["Ring", "LL", 15]);
+  assert.deepEqual([many * 0.16, one, one * 0.16].map((v) => v.toFixed(1)), ["4.5", "15.2", "2.4"]);
+});

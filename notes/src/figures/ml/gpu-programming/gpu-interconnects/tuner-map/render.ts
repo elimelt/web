@@ -55,7 +55,7 @@ export function render(): string {
     })
     .join("");
   const axis = SIZES.map((s) => `<span class="tm-size">${short(s)}</span>`).join("");
-  return `<p class="tm-title">Fastest AllReduce by NCCL's estimate: <b>R</b>ing, <b>T</b>ree or <b>S</b>witch</p>
+  return `<p class="tm-title">Fastest AllReduce by NCCL's estimate: <b>R</b>ing<span data-part="or"> or <b>T</b>ree</span>. Press a cell for its times.</p>
 <div class="tm-map" style="--cols:${SIZES.length}">${rows}<span class="tm-gpus">GPUs</span>${axis}</div>
 <p class="tm-axis">bytes per GPU</p>
 <label class="tm-switch"><input type="checkbox" name="switch" disabled> Let the NVLink switch do the adding</label>

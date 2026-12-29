@@ -19,6 +19,7 @@ define("nccl-tuner-map", (root) => {
       b.setAttribute("aria-pressed", String(x.on));
       b.tabIndex = x.on ? 0 : -1;
     });
+    part(root, "or").innerHTML = st.useSwitch ? ", <b>T</b>ree or <b>S</b>witch" : " or <b>T</b>ree";
     part(root, "detail").innerHTML = detail(st);
   };
   const go = (r: number, c: number) => {

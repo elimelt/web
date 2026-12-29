@@ -13,8 +13,8 @@ const X = [40, 98, 262, 320];
 const Y = [70, 164];
 const at = (g: number): [number, number] => [X[machine(g) * 2 + (g % 2)], Y[Math.floor((g % 4) / 2)]];
 /** The cable's two lanes: from A to B, and back. */
-const LANE = 20;
-const laneTop = [95, 119];
+const LANE = 26;
+const laneTop = [88, 120];
 
 const f = (v: number): string => v.toFixed(1).replace(/\.0$/, "");
 
@@ -35,7 +35,9 @@ const head = (x: number, y: number, dx: number, dy: number): string => {
 export function drawing(order: number[]): string {
   const hops = hopsOf(order);
   const crossing = [0, 1].map((m) => hops.filter(([a, b]) => machine(a) === m && machine(b) !== m).length);
-  const used = [0, 0];
+  // Lanes from top to bottom in the order of the GPUs they join, which leaves the fewest lines crossing.
+  const height = ([a, b]: [number, number]) => at(a)[1] + at(b)[1] + (at(a)[1] - at(b)[1]) / 8;
+  const lane = new Map([0, 1].flatMap((m) => hops.filter(([a, b]) => machine(a) === m && machine(b) !== m).sort((p, q) => height(p) - height(q)).map(([a], i) => [a, i] as const)));
   const lines: string[] = [];
   const bands: string[] = [];
   for (const [a, b] of hops) {
@@ -56,7 +58,7 @@ export function drawing(order: number[]): string {
       lines.push(`<path class="rr-hop" d="M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(ex)} ${f(ey)}"/>${head(ex, ey, ex - cx, ey - cy)}`);
     } else {
       const share = LANE / crossing[m];
-      const y = laneTop[m] + share * (used[m]++ + 0.5);
+      const y = laneTop[m] + share * (lane.get(a)! + 0.5);
       const dir = m === 0 ? 1 : -1;
       const sx = ax + dir * R * 0.7;
       const sy = ay + Math.sign(y - ay) * R * 0.7;
