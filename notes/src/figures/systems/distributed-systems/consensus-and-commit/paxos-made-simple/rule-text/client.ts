@@ -29,6 +29,7 @@ define("rule-text", (root) => {
       for (const p of picks) p.value = set.get(p.name) ?? String(base[p.name as keyof Rules]);
       draw();
     },
-    target: () => part(root, "run"),
+    // The sentence, where the phrases have changed. The run is right under it.
+    target: () => part(root, "rules"),
   };
 });

@@ -100,22 +100,33 @@ test("the printed Python reaches the states this model reaches", () => {
   assert.match(full, /^490096 states\n0 with two values chosen\n$/);
 });
 
-test("the two runs told in words are the ones the figures open with", () => {
+test("the runs told in words are the ones drawn", () => {
   assert.equal(recorded(START.ask).run, "a11 a21 a12 a22 i1x c11 c21 i2y c12 c22");
-  assert.equal(recorded(START.all).run, "a11 a21 a12 a22 i1x i2y c12 c32 c31 a23 a33 i3x c13 c23");
-  const end = replay(recorded(START.all).run.split(" "), START.all).at(-1)!;
+  const last: Rules = { ...PAXOS, report: "last" };
+  assert.equal(recorded(last).run, "a11 a21 a12 a22 i1x i2y c12 c32 c31 a23 a33 i3x c13 c23");
+  const end = replay(recorded(last).run.split(" "), last).at(-1)!;
   assert.deepEqual([end.acc[1].answers[3], end.acc[2].answers[3], end.acc[2].answers[2]], [0, 1, -1]); // A2 nothing, A3 1x, and A3 was never asked about 2
   assert.equal(recorded({ ...PAXOS, value: "some" }).run, "a11 a21 a12 a22 i1x c31 i2y c12 c22 a13 a33 i3x c13 c23");
   // Asking all three without a promise: two steps longer.
   assert.equal(recorded({ ...BASE.ask, wait: 3 }).length, 12);
+  assert.equal(recorded({ ...PAXOS, wait: 3, refuse: "nothing", need: 3 }).run, "a11 a21 a31 a12 a22 a32 i1x c11 c21 c31 i2y c12 c22 c32");
+  // Paxos as the figure opens on it: two proposals chosen, both with x.
+  assert.equal(recorded(START.all).run, "a11 a21 i1x c11 c21 a12 a22 i2x c12 c22");
+});
+
+test("six of the nine changes to one phrase break Paxos, and so does every setting without a promise", () => {
+  const offered = { wait: [1, 2, 3], report: ["highest", "last"], refuse: ["answered", "both", "nothing"], value: ["any", "some", "highest"], need: [1, 2, 3] };
+  const changes = Object.entries(offered).flatMap(([k, all]) => all.filter((v) => v !== PAXOS[k as keyof Rules]).map((v) => ({ ...PAXOS, [k]: v }) as Rules));
+  assert.equal(changes.length, 9);
+  assert.equal(changes.filter((r) => recorded(r).length !== null).length, 6);
+  assert.ok(three.every(({ r, length }) => r.refuse !== "nothing" || length !== null));
 });
 
 test("the opening leaves the reason to the reader, and the key has only what is drawn", () => {
-  for (const mode of ["ask", "all"] as const) {
-    assert.match(render(mode), /Two values are chosen, in 1[04] steps\.<\/b><\/p>/);
-    assert.match(verdictHtml(START[mode]), /<\/b> A\d /);
-  }
-  assert.match(keyHtml(START.all), /goes wrong/);
+  assert.match(render("ask"), /Two values are chosen, in 10 steps\.<\/b><\/p>/);
+  assert.match(verdictHtml(START.ask), /<\/b> A1 and A2 answered/);
+  assert.match(render("all"), /No run chooses two values\.<\/b> The search went through all 490,096 states/);
+  assert.match(keyHtml(START.ask), /goes wrong/);
   assert.doesNotMatch(keyHtml(PAXOS), /goes wrong/);
   assert.doesNotMatch(keyHtml({ ...BASE.ask, wait: 0 }), /answer/);
 });

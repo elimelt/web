@@ -24,17 +24,21 @@ def steps(issued, accepted, answers):
         mine = [(n, v) for b, n, v in accepted if b == a]
         kept = max(mine, default=NOTHING)
         for n in NUMBERS:
-            if n > promised:   # answer, and so promise
+            # Answer, and so promise.
+            if n > promised:
                 new = {(a, n, kept)}
                 yield issued, accepted, answers | new
         for n, v in issued:
-            if n >= promised:  # accept: P1a
+            # Accept: P1a.
+            if n >= promised:
                 new = {(a, n, v)}
                 yield issued, accepted | new, answers
     for n in NUMBERS - {n for n, _ in issued}:
         for v in VALUES:
-            if follows(n, v, answers):  # issue
-                yield issued | {(n, v)}, accepted, answers
+            # Issue.
+            if follows(n, v, answers):
+                new = {(n, v)}
+                yield issued | new, accepted, answers
 
 
 def follows(n, v, answers):
@@ -42,8 +46,10 @@ def follows(n, v, answers):
         reports = [report for a, m, report in answers
                    if m == n and a in S]
         if len(reports) == len(S):
-            top = max(reports)      # highest number
-            if top[1] in ("", v):   # "": none reported
+            # The highest report.
+            top = max(reports)
+            # "": nobody reported any.
+            if top[1] in ("", v):
                 return True
     return False
 
