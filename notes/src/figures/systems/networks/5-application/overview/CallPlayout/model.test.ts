@@ -55,8 +55,8 @@ test("the numbers the text quotes", () => {
   assert.deepEqual([slowest(20), slowest(100)], [51, 181]);
   // Nothing arrives in less than half the round trip.
   for (const proto of ["tcp", "udp"] as const) {
-    assert.equal(verdict(180, proto, 75), "nothing is heard");
-    assert.equal(verdict(100, proto, 50), "nothing is heard");
+    assert.equal(verdict(180, proto, 75), "<b>nothing is heard</b>");
+    assert.equal(verdict(100, proto, 50), "<b>nothing is heard</b>");
   }
   // The same in every run, not only the one that is shown.
   for (const r of data.runs) {

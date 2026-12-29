@@ -22,8 +22,12 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
   const right = LEFT + SHOWN * STEP;
   const x = (i: number) => LEFT + (i + 0.5) * STEP;
   const ticks = [0, 100, 200, 300].map((ms) => `<path class="cp-tick" d="M${LEFT} ${f(y(ms))}H${f(right)}"/><text class="cp-ms" x="${LEFT - 5}" y="${f(y(ms) + 4)}" text-anchor="end">${ms}</text>`).join("");
+  const gone = all.map((d, i) => {
+    if (d !== null) return "";
+    return `<path class="cp-gone" d="M${f(x(i) - 4)} ${TOP + 2}l8 8m0 -8l-8 8"/><text class="cp-ms cp-over" x="${f(x(i) + 9)}" y="${TOP + 10}">never came</text>`;
+  }).join("");
   const marks = all.map((d, i) => {
-    if (d === null) return `<path class="cp-gone" d="M${f(x(i) - 4)} ${TOP + 2}l8 8m0 -8l-8 8"/><text class="cp-ms" x="${f(x(i) + 9)}" y="${TOP + 10}">never came</text>`;
+    if (d === null) return "";
     return `<circle class="${heard(d, wait) ? "cp-heard" : "cp-late"}" cx="${f(x(i))}" cy="${f(y(d))}" r="3.4"/>`;
   }).join("");
   // A held packet: a small mark where it arrived, and a line up to when the program got it.
@@ -34,10 +38,10 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
     const [first, last] = [held[0], held.at(-1)!];
     const ms = last.read + (first.read - last.read) * 0.65;
     const at = first.i + (first.read - ms) / EVERY;
-    return `<text class="cp-ms" x="${f(x(at) + 9)}" y="${f(y(ms) + 1)}">arrived, but held back</text>`;
+    return `<text class="cp-ms cp-over" x="${f(x(at) + 10)}" y="${f(y(ms) + 1)}">arrived, but held back</text>`;
   })() : "";
   const strip = all.map((d, i) => `<rect class="${heard(d, wait) ? "cp-heard" : "cp-hole"}" x="${f(LEFT + i * STEP)}" y="${TOP + H + 18}" width="${f(STEP - 1)}" height="13"/>`).join("");
-  return `<svg class="cp-plot" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}${label}${marks}${strip}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/><path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
+  return `<svg class="cp-plot" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}${marks}${strip}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/>${label}${gone}<path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
 }
 
 function aria(rtt: number, proto: Proto, wait: number): string {
@@ -49,7 +53,7 @@ function aria(rtt: number, proto: Proto, wait: number): string {
 export function verdict(rtt: number, proto: Proto, wait: number): string {
   const n = missed(rtt, proto, wait);
   const all = delays(rtt, proto).length;
-  if (n === all) return "nothing is heard";
+  if (n === all) return "<b>nothing is heard</b>";
   return n ? `<b>${n * EVERY} ms</b> not heard` : "everything is heard";
 }
 
