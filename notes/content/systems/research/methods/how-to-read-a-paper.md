@@ -3,12 +3,9 @@ title: How to Read a Paper
 aliases:
   - systems-research/how-to-read-a-paper
   - systems/research/how-to-read-a-paper
-category: Systems Research
+category: Essays and Practice
 tags:
-  - meta
-  - research
-  - paper
-  - review
+  - research-methods
 date: 2025-01-06
 updated: 2026-12-22
 authors:
