@@ -169,7 +169,7 @@ export function render(): string {
   const tables = (kind: string, title: string): string => `<section class="st-tables"><h4 class="st-title">${title}: ${slot(`${kind}-count`, "span")}</h4>${slot(`${kind}-tables`, "div", "st-grid")}</section>`;
   const switches = ROUTERS.map((r) => `<button class="st-button" type="button" role="switch" data-switch="${r}" aria-checked="${v.now.on.has(r)}" aria-label="Router ${r}" disabled>${r} <span>${v.now.on.has(r) ? "on" : "off"}</span></button>`).join("");
   return `<div class="st-controls"><div class="st-switches">${switches}</div><button class="st-button" type="button" name="call" disabled>Set up broken circuits again</button></div>
-<p class="st-key">${FLOWS.map((f) => `<span class="st-${f}"><i></i>${NAME[f]}</span>`).join("")}<span class="st-k-new">just written</span><s>of a dead circuit</s></p>
+<p class="st-key">${FLOWS.map((f) => `<span class="st-${f}"><i></i>${NAME[f]}</span>`).join("")}<span class="st-k-new">just written</span><s>dead circuit</s></p>
 <div class="st-pair">
 ${net("datagram", "Datagrams", "packets carry the destination")}
 ${net("circuit", "Circuits", "packets carry a label")}
