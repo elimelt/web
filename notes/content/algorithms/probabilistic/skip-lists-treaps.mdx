@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Skip lists and treaps take their shape from random levels or priorities instead of the order of insertion. The exact expected search cost of each is derived and checked, with search costs, heights and running times measured on up to 10 million pageview key hashes against std::map and a sorted array."
+description: "Skip lists and treaps draw a random number for each key and take their shape from those numbers, never from the order of arrival. Why no order of insertion can unbalance them, how deep a key ends up, and how someone who sees the numbers can ruin a skip list by deleting keys, but not a treap."
 sources:
   - title: Pugh (1990), Skip lists, a probabilistic alternative to balanced trees
     url: https://doi.org/10.1145/78973.78977
@@ -18,123 +18,129 @@ sources:
   - title: Seidel and Aragon (1996), Randomized search trees
     url: https://doi.org/10.1007/BF01940876
     type: paper
-  - title: LevelDB 1.20 skip list (db/skiplist.h)
-    url: https://cdn.jsdelivr.net/npm/leveldown@6.1.1/deps/leveldb/leveldb-1.20/db/skiplist.h
+  - title: Pugh (1990), Concurrent maintenance of skip lists
+    url: https://15721.courses.cs.cmu.edu/spring2016/papers/pugh-skiplists1990.pdf
+    type: paper
+  - title: Tarjan, Levy and Timmel, Zip trees
+    url: https://arxiv.org/abs/1806.06726
+    type: paper
+  - title: AT Protocol specification, Repository
+    url: https://atproto.com/specs/repository
+    type: docs
+  - title: LevelDB skip list (db/skiplist.h)
+    url: https://github.com/google/leveldb/blob/main/db/skiplist.h
     type: code
   - title: Redis pull request 3889, Change skip list P value to 1/e
     url: https://github.com/redis/redis/pull/3889
     type: code
 ---
 
-LevelDB keeps its [[systems/databases/foundations/ch3-storage-and-retrieval|memtable]] in a skip list, and Redis keeps its sorted sets in one. LevelDB's [[systems/operating-systems/concurrency/memory-ordering|readers traverse the list without locks]] while one writer inserts. A skip list allows this because an insertion only links a new node into each of its levels, from the bottom up.
+A plain binary search tree that receives its keys in sorted order turns into a linked list. A skip list or a treap that receives the same keys is as well balanced as ever, because neither takes its shape from the order.
 
-Those levels are sorted linked lists, stacked so that each is a sample of the one below, and Pugh (1990) introduced the structure as a simpler alternative to balanced trees. Every key is in the bottom list, level 1. Each key is independently given a height $\ell \ge 1$ with $\Pr[\ell > i] = p^i$ and appears in levels $1, \dots, \ell$, so level $i$ holds about $n p^{i-1}$ keys. A search starts at the top level of a header node. It moves right while the next key on the current level is smaller than the target, and drops one level when it is not.
+Both draw a random number for each key when it comes in, and the numbers alone decide who stands where. In a [skip list](https://doi.org/10.1145/78973.78977) the number is a height: flip a coin until it comes up tails, and count the flips. The key joins that many of a stack of sorted linked lists, so each list holds about half the keys of the one below. A search runs along the top list while the next key is smaller than the one it wants, and drops one list down when it isn't.
 
-Seidel and Aragon (1996) introduced treaps, under the name randomized search trees, and analyzed their expected depth, their rotations and the cost of split and join. A treap is a binary search tree on the keys that is also a max-heap on independent random priorities attached to them, so every node's priority exceeds its children's and the priorities decide which key is the root of every subtree. The tree has the shape that inserting the keys in decreasing order of priority would give, a random binary search tree whatever order the keys actually arrive in.
+In a [treap](https://doi.org/10.1007/BF01940876) the number is a priority, any random fraction. The keys form a binary search tree in which every parent has a higher priority than its children.
 
-Neither structure stores balance information in its nodes. Each replaces the rebalancing rules of AVL or red-black trees with a random choice made once per key. A skip-list insertion splices one node into $\ell$ lists, and a treap insertion is a binary-search-tree insertion followed by rotations that restore the heap order.
+## Two drawings of one structure
 
-The expected search cost of either structure is $O(\log n)$ for every input sequence, with the expectation taken over the structure's own random choices. No input order, sorted or adversarial, produces a deep structure more often than any other, as long as the adversary does not see the random choices.
+<TwoDrawings id="two" />
 
-## The data
+Follow the orange search from the top left. On each level the list looks at the next key and either moves to it or drops. The tree looks at 55, 13, 30, 37 and 42 as well, in the same order, because a key that is taller than its surroundings is met first in both.
 
-The keys are the 64-bit hashes of the benchmark's (project, page) keys used by the [[algorithms/probabilistic/index|earlier notes of the series]], the 60,974,808 distinct values in order of first appearance. The experiments use the first $10^5$, $10^6$ or $10^7$ of them. Because the keys are hashes, their order of first appearance is a random permutation of their sorted order.
+A skip list is therefore a tree already, one whose priorities are coin-flip heights.<Side>Stored with two pointers per key instead of a tower, this tree is called a [zip tree](https://arxiv.org/abs/1806.06726).</Side> Two things set it apart from a treap. The list asks about 55 three times, once on each level that 55 blocks. And heights are often equal, as with 30 and 37, while two random fractions practically never are. Those ties turn out to be the weak spot.
 
-A second run inserts the same keys in sorted order. That order makes an unbalanced binary search tree degenerate into a list, and it leaves the expected shape of a skip list or treap unchanged.
+## The order is not an argument
 
-## Skip lists
+Here is the shape of either structure as a function. It takes the keys and what was drawn for each. For a treap, read *priority* where it says height. There is no parameter for the order in which the keys arrived, so nothing about that order can matter.
 
-A key's height is $1 + G$, where $G$ counts successes of a coin with probability $p$ before the first failure. The expected height is $1/(1 - p)$, so a skip list holds $n/(1-p)$ forward pointers in expectation, $2n$ for $p = 1/2$ and $1.33n$ for $p = 1/4$. The number of levels is the largest height, about $\log_{1/p} n$. Implementations cap it at a constant, such as 12 in LevelDB with $p = 1/4$. The cap bounds the levels, but not the search cost for sets larger than the cap's design size.
+<Listing id="shape" file="search-structure-experiments/treap.py" lines="8-19" name="treap.py" />
 
-The cost of a search follows from looking at its path backwards (Pugh 1990). Seen from the target, the path climbs one level each time it reaches a key taller than the current level, which happens with probability $p$ at each step, and otherwise moves left. The expected cost of climbing to level $L(n) = \log_{1/p} n$ is at most $L(n)/p$. Crossing the levels above it costs at most $1/(1-p)$. Pugh bounds the expected number of comparisons by
+A real structure doesn't rebuild itself from scratch. It has to insert one key and end up with exactly the tree that `shape` would give. Cut the old tree in two at the new key, then join the three pieces, always putting the <Try on="insert" do="37-39">higher root on top</Try>.<Side>Seidel and Aragon insert at the bottom and rotate the key up instead. Without ties the tree comes out the same, after fewer than two rotations on average.</Side>
 
-$$
-\frac{L(n)}{p} + \frac{1}{1-p} + 1 ,
-$$
+<Listing id="insert" file="search-structure-experiments/treap.py" lines="22-45" name="treap.py, tested against shape on 2,000 random histories" />
 
-which is $42.86$ for $n = 10^6$ and $p = 1/2$.
+Deleting a key joins its two subtrees, and again leaves what `shape` gives for the remaining keys. Insert a key and delete it, and the tree is the one you had before. No history leaves a mark.
 
-The exact expectation can be written down for any counting convention. We count every key comparison: one for each move to the right, one that ends each level whose next pointer exists, and a final equality test. The search for the $m$-th smallest of $n$ keys then makes
+An enemy who picks the keys and the order but can't see the draws is therefore powerless: whatever they do, the keys that are left have a random shape. Bad luck is still possible, but nobody can arrange it, and it is mild. In ten treaps of a million keys each, where the average key sat at depth 26, the deepest sat at 54.
 
-$$
-\mathbb{E}[C_m] = 1 + \sum_{i \ge 0} \left[ \frac{1-p}{p} \left(1 - \left(1 - p^{i+1}\right)^{m-1}\right) + 1 - \left(1 - p^{i}\right)^{n-m+1} \right]
-$$
+## How deep a key sits
 
-comparisons. A key $j < m$ is moved to on level $i + 1$ exactly when its height is $i + 1$ and no key between it and the target is taller, which gives the first term. Level $i + 1$ ends with a comparison exactly when some key at or after the target is taller than $i$, which gives the second.
+How many keys will a search in a treap pass on its way to key $m$? Ask instead about one other key $j$: when does it end up above $m$?
 
-| $n$ | $p$ | Expected comparisons | Measured mean (range over seeds) | Largest for one key | Levels |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| $10^6$ | 1/2 | 39.64 | 39.60 (38.34 to 41.17) | 70 to 75 | 19 to 25 |
-| $10^6$ | 1/4 | 38.64 | 38.61 (36.55 to 42.55) | 92 to 107 | 10 to 12 |
-| $10^7$ | 1/2 | 46.29 | 45.87 (45.11 to 46.60) | 85 to 89 | 22 to 25 |
+Look at the stretch of keys from $j$ to $m$, both included. While `shape` picks tops outside the stretch, all of it goes to the same side. The first top inside it is the stretch's highest draw. If that is $j$, then $m$ ends up below $j$. If it is $m$, then $j$ ends up below $m$. Any other key sends the two to different sides for good.
 
-Each $n = 10^6$ row is 10 skip lists with different seeds, and the $n = 10^7$ row is 3; the mean is over all keys of each list. The measured means agree with the expectation to within the spread between seeds, which comes mostly from the few keys at the top levels.
+So $j$ is above $m$ exactly when it has the highest of the $d+1$ draws in the stretch, where $d = |j-m|$. Every one of them is equally likely to be the highest, which gives a chance of $1/(d+1)$: one in 2 for a neighbor, one in 100 for a key 99 places away.
 
-The two values of $p$ give nearly the same mean. The leading term $L(n)/p = \ln n / (p \ln(1/p))$ is $2.885 \ln n$ for both. But $p = 1/4$ uses a third fewer pointers and has a wider distribution, and its worst key took 92 to 107 comparisons, compared with 70 to 75 for $p = 1/2$. Pugh recommended $p = 1/4$ unless the variability of running times is a primary concern, in which case $p = 1/2$.
-
-Redis's sorted sets use $p = 1/4$ with at most 32 levels. A 2017 pull request proposed $p = 1/e$, which minimizes $L(n)/p$ at $e \ln n$ comparisons (2.718 instead of 2.885) for 1.58 pointers per key.
-
-## Treaps
-
-In a random binary search tree on keys $1, \dots, n$, key $j$ is an ancestor of key $m$ exactly when $j$ has the largest priority among the keys between $j$ and $m$ inclusive. That event has probability $1/(|j - m| + 1)$. By [[math/probability/probability-expectation-concentration|linearity of expectation]], summing over $j$, the depth of the $m$-th key, with the root at depth 1, has expectation
+[[math/probability/probability-expectation-concentration|Adding up these chances]] over all $j$, and 1 for $m$ itself, gives the expected depth. With $H_k = 1 + 1/2 + \dots + 1/k$, the mean over all $n$ keys is
 
 $$
-\mathbb{E}[D_m] = H_m + H_{n - m + 1} - 1,
+2\left(1 + \tfrac{1}{n}\right) H_n - 3 \;\approx\; 2 \ln n - 1.85 .
 $$
 
-where $H_k = 1 + 1/2 + \dots + 1/k$. The mean depth over all keys is $2(1 + 1/n) H_n - 3 \approx 2 \ln n - 1.85$. A successful search compares the target with every key on its path, so its cost is the depth. The expected number of rotations per insertion or deletion is less than 2 (Seidel and Aragon 1996), independent of $n$.
+For a million keys that is 25.8, and ten treaps built from [[algorithms/probabilistic/index#The shared benchmark|a million hashed page names]] averaged 25.77. A perfectly balanced tree would need 19.0.
 
-| $n$ | Expected mean depth | Measured mean (range) | Height |
-| ---: | ---: | ---: | ---: |
-| $10^6$ | 25.79 | 25.77 (25.22 to 26.37) | 48 to 54 |
-| $10^7$ | 30.39 | 30.33 (29.37 to 31.35) | 57 to 65 |
+| A million keys | Comparisons | Different keys read |
+| :--- | ---: | ---: |
+| Perfectly balanced tree | 19.0 | 19.0 |
+| Treap | 25.8 | 25.8 |
+| Skip list, half the keys go up a level | 39.6 | 28.7 |
+| Skip list, a quarter go up | 38.6 | 35.1 |
 
-The $10^6$ row is 10 treaps and the $10^7$ row is 3. A treap's search makes about two thirds as many comparisons as a skip list's with $p = 1/2$. A skip list compares the target with $1/p$ keys per level, including the one that ends the level, and the treap's $2 \ln n$ is $1.386 \lg n$, where the skip list's is $2 \lg n$.
+The two skip lists differ in the coin: in the second, only one key in four goes up a level. Both read more keys than the treap, because ties make the tree deeper, and then they ask about some of them again. The difference between the two columns is comparisons with a key already read, like the second and third look at 55 above.
 
-<SkiplistTreap />
+## Deleting the tall ones
 
-## Running time
+Now let the enemy see the draws, and let them delete. Fewer keys ought to be quicker to search. Below, 128 random keys are gone from each structure, and both got a little faster. Can you make either one slower?
 
-Each entry is nanoseconds per operation, the median of 3 repetitions on one core. A lookup is a successful search for a key drawn at random from the set. Building is inserting every key into an empty structure, or, for the sorted array, copying and sorting the keys. The treap, std::map and sorted array ran once alongside each value of $p$, so their cells give both runs. The first table is lookup time and the second is build time per key.
+<Skyline id="sky" />
 
-| Keys | Insertion order | Skip list, $p = 1/2$ | Skip list, $p = 1/4$ | Treap | std::map | Sorted array |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
-| $10^6$ | random | 1,006 | 1,435 | 876, 1,028 | 1,054, 1,038 | 221, 226 |
-| $10^6$ | sorted | 773 | 886 | 756, 759 | 1,114, 1,133 | 221, 232 |
-| $10^7$ | random | 2,321 | 3,657 | 2,558, 2,572 | 2,144, 2,024 | 444, 428 |
-| $10^7$ | sorted | 1,710 | 2,423 | 1,867, 1,803 | 2,205, 2,035 | 407, 419 |
+Delete <Try on="sky" do="highest 128">the 128 highest</Try> and the skip list is flat. Only keys of height 1 remain, and they are all tied. With nothing to choose between them, `shape` takes the smallest, then the next smallest, and the tree is a linked list: 65.5 comparisons on average, up from 15.8, for half as many keys.
 
-| Keys | Insertion order | Skip list, $p = 1/2$ | Skip list, $p = 1/4$ | Treap | std::map | Sorted array |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
-| $10^6$ | random | 1,007 | 1,350 | 948, 922 | 815, 871 | 211, 216 |
-| $10^6$ | sorted | 128 | 118 | 56, 55 | 217, 225 | 29, 30 |
-| $10^7$ | random | 2,368 | 3,130 | 2,435, 2,308 | 1,865, 1,816 | 340, 300 |
-| $10^7$ | sorted | 126 | 123 | 74, 72 | 429, 368 | 37, 36 |
+The treap lost its 128 highest too, and needs fewer comparisons than before. Cutting off the top of its skyline leaves one just as jagged, because the remaining priorities are still all different and still in random order. Heights are small whole numbers, half of them the same, and once the large ones are gone nothing is left to tell the others apart.
 
-The two treap runs at $10^6$ keys in random order executed identical code and differ by 17% in lookup time. That sets the scale of the noise on this machine, and smaller differences are not meaningful here.
+It gets worse with size, and long before half the keys are gone. In a skip list of 20,000 keys, deleting the tallest 6% raises the average from 28 comparisons to about 640.
 
-With keys inserted in random order, every pointer structure took 4.0 to 8.5 times as long per lookup as binary search on the sorted array. Binary search makes about $\lg n$ comparisons (20 or 23) in one contiguous block of memory.
+A treap has an attack too, but a costlier one. Keep only keys whose priorities rise from left to right, and each stands on top of the one before it. In a treap of 100,000 keys the longest such run has only about 620, so deleting alone wrecks only a small remainder. Someone who can also delete a key and put it back, drawing afresh each time, can build whatever they like.
 
-Neither count of the search predicted its time. A treap search made about two thirds of the comparisons of a skip-list search with $p = 1/2$ and read fewer distinct nodes, yet its lookups were no faster. At $10^6$ keys it read 25.8 distinct nodes where the skip list read 32.4 to 33.7, counting a node once when a level ends at it and the next level starts by reading it again. The skip list with $p = 1/4$ made slightly fewer comparisons than with $p = 1/2$ and read 14% more distinct nodes at $10^6$ keys (37.6 compared with 33.0 on average over 3 seeds) and 10% more at $10^7$. Its lookups took 43% longer at $10^6$ keys and 58% longer at $10^7$. Cache misses were not measured, so these runs do not separate the causes.
+The proofs of both structures therefore assume that the draws are secret. Pugh [names this very attack](https://15721.courses.cs.cmu.edu/spring2016/papers/pugh-skiplists1990.pdf), "deleting all elements that were not level 1", and rules out a user who can see the levels.
 
-Both the skip list and the treap allocate nodes in insertion order. After sorted insertion, nodes adjacent in key order are adjacent in memory, and their lookups were 14 to 38% faster than after random insertion; std::map's were not. Sorted insertion also made building fast. Each insertion's search path runs along the most recently inserted nodes, which are likely still in cache.
+## Heights anyone can compute
 
-In random order, inserting a key into the skip list or treap cost about as much as looking one up. At $10^7$ keys std::map built in 21 to 23% less time than the treap and the skip list with $p = 1/2$.
+Some systems give the secret away on purpose. If the height comes from a hash of the key, `shape` depends on the keys alone, and every machine that holds the same keys holds the same tree.
 
-Pugh's (1990) table of normalized search times gives $p = 1/4$ the same value as $p = 1/2$, since $L(n)/p$ is the same for both, with 1.33 pointers per node instead of 2. On this machine and at these sizes $p = 1/4$ searched more slowly, and the choice of $p$ is worth measuring on the hardware that will run it.
+Bluesky's AT Protocol stores each user's records this way. A key's level is the number of [leading zero bits of its SHA-256 hash, halved](https://atproto.com/specs/repository) and rounded down. Each node also carries a hash of everything below it, so two servers can compare one hash at the root and descend only where they differ.
 
-After random insertion, neither randomized structure looked up keys faster than std::map's red-black tree beyond the noise, and the treap was slower at $10^7$ keys. The case for a skip list rests instead on concurrency and on the simplicity of insertion, as in LevelDB's memtable, and the case for a treap on split, join and order-statistic operations, which follow directly from the heap order. In all three pointer structures, each step of a search loads a node whose [[systems/performance/microbenchmarks/README|address depends on the previous load]].
+The price is that nobody even needs to delete. Anyone can hash candidate keys at home and send only the ones that land on the level they want. Three keys in four land on the lowest, so a flat set is cheap to collect. The specification warns of exactly this.
 
-> [!note]- How this was measured
-> The harness sources and outputs are in the `search-structure-experiments` directory, and [`run.sh`](search-structure-experiments/run.sh) reproduces every number from `distinct.bin`, the key hashes written by the [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]] harness.
->
-> - **Structures.** [`bench.cc`](search-structure-experiments/bench.cc) implements a skip list as in Pugh (1990), with heights capped at 40 and drawn from xoshiro256\*\*, and a treap with recursive insertion and rotations on 64-bit priorities. The shape runs count comparisons for a search of every key and record each structure's levels or depths, with seeds 1 to 10 (skip list) and 1001 to 1010 (treap). [`theory9.py`](search-structure-experiments/theory9.py) evaluates the expectations.
-> - **Timing.** [`bench.cc`](search-structure-experiments/bench.cc) inserts the first $N$ keys, in order of first appearance or sorted, into each structure and looks up 2,000,000 keys drawn uniformly with replacement from them. Each run repeats both steps 3 times with fresh seeds and reports the median, pinned to one core with `taskset` with no other work running ([`time.txt`](search-structure-experiments/time.txt)). The skip list allocates each node with `malloc`; the treap takes its nodes, in insertion order, from one preallocated array; std::map is `std::map<uint64_t, uint64_t>`; the sorted array uses `std::sort` and `std::binary_search`. The counts of distinct nodes read are in [`nodes.txt`](search-structure-experiments/nodes.txt).
-> - **The figure.** [`make_fig9.py`](search-structure-experiments/make_fig9.py) draws the 2,000 titles. The figure builds both structures with a Mulberry32 generator, and its tests compare its levels, search steps, costs and depths for 5 seeds key by key against an independent Python implementation that builds both structures with explicit nodes, pointers and rotations ([`figure_ref.py`](search-structure-experiments/figure_ref.py)), and check that costs averaged over 400 seeds converge to the exact expectations.
-> - **Environment.** g++ 13.3 with `-O2 -march=native`, on a 4-core Intel Xeon at 2.10 GHz with 15 GB of memory.
+If only your own machines have to agree on the tree, mix a secret into the hash. Seidel and Aragon suggest a randomly chosen hash function in place of stored priorities, which also saves the space for them.
 
-> [!note]- Potentially interesting ideas
-> - **Cache-conscious variants.** Storing several keys per skip-list node, or laying a treap out in a cache-oblivious order, would show how much of the gap to the sorted array comes from memory latency.
-> - **Concurrency.** LevelDB's skip list allows reads during one writer's insertions without locks. Measuring read throughput with a concurrent writer against a locked balanced tree would test the reason most often given for using skip lists.
-> - **Tail of the search cost.** Measuring the whole distribution of a single search's cost, at several sizes, would show how its tail depends on $p$.
-> - **Treap operations.** Split and join by key, and order statistics with subtree sizes, are where treaps differ from skip lists; timing them against a balanced tree's would complete the comparison.
+## Which one to use
+
+Take a skip list when many threads read while one writes. LevelDB keeps its [[systems/databases/foundations/ch3-storage-and-retrieval|memtable]] in one, and its readers [[systems/operating-systems/concurrency/memory-ordering|take no lock]].
+
+An insertion goes through the lists [from the bottom up](https://github.com/google/leveldb/blob/main/db/skiplist.h). In each, it points the new node at its successor and only then links it in. A reader who meets the new node can therefore always go on from it, and never misses a key that was there before. Changing a tree in place is harder to order like that: while a node is being moved, a reader can lose sight of everything below it.
+
+Take a treap when you cut and merge whole ranges. Taking out every key from 1,000 to 2,000 is two splits, and closing the gap is one join, each about as long as a search path. If each node also counts the keys below it, the same tree answers "which is the 500th?"
+
+For plain lookups from one thread, take neither. In my runs at a million and ten million keys, neither beat C++'s `std::map`, a red-black tree, by more than the noise. Binary search in a sorted array was 4 to 8.5 times faster than any of the three. In all of them [[systems/performance/microbenchmarks/README|each step waits for the last]], but the array's last steps fall close together in memory.
+
+Tall or short towers? LevelDB and Redis, which keeps its sorted sets in a skip list, let only a quarter of the keys go up a level.<Side>A 2017 pull request [proposed 1/e to Redis](https://github.com/redis/redis/pull/3889), the fraction that minimizes comparisons. It was closed without being merged.</Side> That takes 1.33 pointers per key instead of 2, for nearly the same number of comparisons. But more of them are with a key not read yet, 35.1 instead of 28.7 at a million keys, and in my runs the lookups took 43% to 58% longer.
+
+<details>
+<summary>The recorded timings</summary>
+
+Nanoseconds per successful lookup of a random key, after inserting the keys in random order. Each is the median of 3 repetitions on one core of a 4-core Xeon at 2.10 GHz, compiled with g++ 13.3. They were recorded in November 2026 and not run again since.
+
+| | A million keys | Ten million |
+| :--- | ---: | ---: |
+| Skip list, 1/2 go up | 1,006 | 2,321 |
+| Skip list, 1/4 go up | 1,435 | 3,657 |
+| Treap, two runs | 876 and 1,028 | 2,558 and 2,572 |
+| `std::map`, two runs | 1,054 and 1,038 | 2,144 and 2,024 |
+| Sorted array, two runs | 221 and 226 | 444 and 428 |
+
+The two treap runs at a million keys used identical code and differ by 17%, so smaller differences mean nothing. Cache misses were not counted.
+
+[`bench.cc`](search-structure-experiments/bench.cc) holds the structures and [`time.txt`](search-structure-experiments/time.txt) the output. The counts in the text come from [`search_counts.py`](search-structure-experiments/search_counts.py), which computes the expectations exactly and checks them against lists built with pointers. The figure's keys and draws are made up, by a seeded generator.
+
+</details>
