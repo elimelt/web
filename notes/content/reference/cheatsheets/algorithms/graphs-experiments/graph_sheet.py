@@ -3,6 +3,7 @@
 
 def kruskal(n, edges):
     # edges: (cost, u, v)
+    # vertices: 0 to n - 1
     sets = UnionFind(n)
     return [e for e in sorted(edges)
             if sets.union(e[1], e[2])]

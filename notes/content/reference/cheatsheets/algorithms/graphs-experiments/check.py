@@ -1,9 +1,10 @@
 """Checks every entry of the graph cheatsheet by brute force on small graphs.
 
-Needs networkx. Run: python3 check.py   (about half a minute)
+Needs networkx. Run: python3 check.py   (well under a minute)
 """
 import random
 from collections import Counter, deque
+from heapq import heappop, heappush
 from itertools import combinations, permutations
 from math import log2
 
@@ -166,7 +167,88 @@ for _ in range(3000):
     on_cycle = {v for c in nx.strongly_connected_components(D) if len(c) > 1 for v in c}
     after = on_cycle | {w for v in on_cycle for w in nx.descendants(D, v)}
     assert set(range(n)) - set(order) == after
+    # Strongly connected components: again on reversed edges, last finished first
+    finished, seen = [], set()
+
+    def leave(u, adj, out):
+        seen.add(u)
+        for v in adj[u]:
+            if v not in seen:
+                leave(v, adj, out)
+        out.append(u)
+
+    for s in D:
+        if s not in seen:
+            leave(s, adj, finished)
+    seen, groups, back = set(), [], {u: list(D.predecessors(u)) for u in D}
+    for s in reversed(finished):
+        if s not in seen:
+            groups.append([])
+            leave(s, back, groups[-1])
+    assert sorted(map(sorted, groups)) == sorted(map(sorted, nx.strongly_connected_components(D)))
 print("search trees, 3,000 undirected and 3,000 directed graphs")
+
+# From one start, directed DFS can miss a cycle: 0 -> 1, and 2 <-> 3 out of reach
+assert not nx.is_directed_acyclic_graph(D := graph(4, [(0, 1), (2, 3), (3, 2)], nx.DiGraph))
+assert set(nx.descendants(D, 0)) == {1}
+# An edge to an earlier BFS layer without a cycle: 0 -> 1 -> 2 -> 3 and 0 -> 3
+D = graph(4, [(0, 1), (1, 2), (2, 3), (0, 3)], nx.DiGraph)
+layer = bfs(D, 0)[1]
+assert layer[3] < layer[2] and nx.is_directed_acyclic_graph(D)
+
+
+# ---- "I want to": Bellman-Ford's extra round, Prim's loop with distances, the cut behind a flow
+def reduced(n, W, s=0):
+    """Distances after n - 1 rounds, and whether one more round lowers any."""
+    dist = [float("inf")] * n
+    dist[s] = 0
+    for _ in range(n - 1):
+        for (u, v), c in W.items():
+            dist[v] = min(dist[v], dist[u] + c)
+    return dist, any(dist[u] + c < dist[v] for (u, v), c in W.items())
+
+
+def prim_with_distances(adj, start=0):
+    seen, tree, heap = {}, [], [(0, start, start)]
+    while heap:
+        d, v, u = heappop(heap)
+        if v in seen:
+            continue
+        seen[v] = d
+        if v != start:
+            tree.append((u, v))
+        for c, w in adj[v]:
+            if w not in seen:
+                heappush(heap, (d + c, w, v))
+    return seen, tree
+
+
+for _ in range(2000):
+    n = rng.randint(2, 6)
+    D = nx.gnp_random_graph(n, rng.random(), seed=rng.randrange(10**9), directed=True)
+    W = {e: rng.randint(-3, 9) for e in D.edges}
+    near = {0} | nx.descendants(D, 0)
+    below = [c for c in nx.simple_cycles(D.subgraph(near)) if sum(W[e] for e in zip(c, c[1:] + c[:1])) < 0]
+    dist, lower = reduced(n, W)
+    assert lower == bool(below)
+    if not below:
+        for v in near - {0}:
+            assert dist[v] == min(sum(W[e] for e in zip(p, p[1:])) for p in nx.all_simple_paths(D, 0, v))
+    W = {e: rng.randint(0, 9) for e in D.edges}
+    dist, _ = reduced(n, W)
+    seen, tree = prim_with_distances([[(W[u, v], v) for v in D[u]] for u in range(n)])
+    assert seen == {v: dist[v] for v in near} and {v for _, v in tree} == near - {0}
+    # Undirected costs, so one arc each way
+    G = nx.Graph()
+    G.add_nodes_from(range(n))
+    G.add_edges_from((u, v, {"capacity": c}) for (u, v), c in W.items())
+    R = nx.algorithms.flow.edmonds_karp(G, 0, n - 1)
+    left = nx.Graph.to_directed(graph(n, []))
+    left.add_edges_from((u, v) for u, v, d in R.edges(data=True) if d["flow"] < d["capacity"])
+    S = {0} | nx.descendants(left, 0)
+    price = lambda S: sum(G[u][v]["capacity"] for u, v in crossing(G.edges, S))
+    assert price(S) == R.graph["flow_value"] == min(price(S) for S in cuts(n) if 0 in S and n - 1 not in S)
+print("2,000 graphs with costs: Bellman-Ford, Dijkstra, cheapest cut")
 
 
 # ---- "Cheapest way to connect everything"
@@ -203,6 +285,12 @@ while tried["graphs"] < 2500:
         as_cheap = joined(n, W, e, lambda d: d <= e[0])
         assert any(e in t for t in best) == (not cheaper)
         assert all(e in t for t in best) == (not as_cheap)
+    # Cheapest set of edges that connects everything, tree or not
+    if len(W) <= 10:
+        least = min(sum(c for c, *_ in s) for k in range(n - 1, len(W) + 1) for s in combinations(W, k)
+                    if nx.is_connected(graph(n, [(u, v) for _, u, v in s])))
+        for T in best:
+            assert sum(c for c, *_ in T | {e for e in W if e[0] < 0}) == least
     if not ties:
         assert len(best) == 1
         T = best[0]
@@ -226,7 +314,7 @@ print(tried["graphs"], "connected graphs with costs, half of them with ties: spa
 assert kruskal(4, [(1, 0, 1), (2, 2, 3)]) == [(1, 0, 1), (2, 2, 3)]
 assert prim([[(1, 1)], [(1, 0)], [(2, 3)], [(2, 2)]]) == [(1, 0, 1)]
 
-# Directed, from r = 0: always taking the cheapest arrow out gives 5, the best is 3
+# Directed, from r = 0: arrows r-a 2, r-b 3, b-a 0. Taking the cheapest arrow out gives 5, the best is 3
 arrows = {(0, 1): 2, (0, 2): 3, (2, 1): 0}
 assert sum(c for c, *_ in prim([[(2, 1), (3, 2)], [], [(0, 1)]])) == 5
 assert nx.minimum_spanning_arborescence(
