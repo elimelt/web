@@ -19,3 +19,6 @@ taskset -c 3 ./speed > "$here/speed.txt"         # timing, one core, nothing els
 for f in pageviews-20260304-*.gz; do echo "#H"; zcat "$f"; done | ./sample > sample.txt
 python3 "$here/encode.py" sample.txt             # stream.u16.gz and meta.json
 python3 "$here/figure_ref.py"                    # figure-check.json and initial.json
+# The code printed in the note, and the figure with the 1% line.
+python3 "$here/check_counters.py"
+python3 "$here/check_floor.py" > "$here/check_floor.txt"
