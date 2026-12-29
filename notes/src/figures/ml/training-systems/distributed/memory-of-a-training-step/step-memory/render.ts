@@ -77,7 +77,7 @@ export function render(): string {
 <p class="sm-says" data-part="says" aria-live="polite">${says(s)}</p>
 <div class="sm-plot"><svg viewBox="0 0 1000 ${TOP}" preserveAspectRatio="none" aria-hidden="true" data-part="areas">${areas(s)}</svg>
 <div class="sm-grid">${grid}</div><span class="sm-floor">weights and Adam’s two moments, always ${FLOOR.toFixed(0)} MiB</span>
-${[FORWARD_ENDS, UPDATE_STARTS].map((x) => `<span class="sm-edge" style="left:${pct(x)}"></span>`).join("")}
+${[FORWARD_ENDS, UPDATE_STARTS].map((x) => `<span class="sm-edge" style="left:${pct(x)};bottom:${pct(FLOOR / TOP)}"></span>`).join("")}
 <div class="sm-marks" data-part="marks">${marksHtml(s, [s.batch])}</div><div class="sm-marks sm-all">${marksHtml(s, BATCHES)}</div></div>
 <div class="sm-bands">${bands.map(([name, from, to]) => `<span style="width:${pct(to - from)}">${name}</span>`).join("")}</div>
 <p class="sm-key">In memory at the fullest moment, in MiB</p>
