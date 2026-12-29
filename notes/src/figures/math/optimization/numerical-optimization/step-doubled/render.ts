@@ -24,5 +24,5 @@ export function render(): string {
       h,
       body: `${rules}<path class="oc-rule" d="M${x(SWITCH)} 0V${b.base}"/>${names}${text(l, 32, "Largest curvature")}<path class="oc-main" d="${line(data.curvature as [number, number][], x, y)}"/>${limit}${red}${text(l, b.top - 12, "Loss")}<path class="oc-band" d="${band}"/>${axis}`,
     };
-  }, "Gradient descent on a small network. With step 0.2 the largest curvature climbs from 3 to 10, which is 2 divided by the step, and stays. At step 15,000 the step doubles to 0.4: the loss jumps from 0.0002 to 3, falls again, and the curvature settles at 5.");
+  }, "Gradient descent on a small network. With step 0.2 the largest curvature climbs from 4.7 to 10, which is 2 divided by the step, reaches it around step 6,000 and stays. At step 15,000 the step doubles to 0.4: the loss jumps from 0.0005 to 3, falls again, and the curvature settles at 5.");
 }
