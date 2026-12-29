@@ -13,4 +13,11 @@ export const share = (late: number): number => limit(late) / limit(0);
 /** From stale-limit.json: the largest rate at which all five seeds learned, by updates late. */
 export const RUNS: [number, number][] = [[0, 0.42045], [1, 0.21022], [2, 0.17678], [3, 0.10511], [5, 0.07433], [7, 0.05256], [11, 0.03125], [15, 0.0221]];
 
+/**
+ * How far a gradient without a bound may move the weights, against one of n
+ * that are averaged into a step: the first is n - 1 updates late, the second
+ * counts for 1/n.
+ */
+export const againstStep = (n: number): number => n * share(n - 1);
+
 export const runShare = (rate: number): number => rate / RUNS[0][1];

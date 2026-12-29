@@ -7,6 +7,8 @@ export const keyOf = (g: { worker: number; step: number }): string => `${g.worke
 const pct = (t: number): string => `${((t / WINDOW) * 100).toFixed(2)}%`;
 const times = (n: number): string => `${n} time${n === 1 ? "" : "s"}`;
 
+/** Gaps shorter than this would be a dot or two of the dashed line. */
+const DRAWN_GAP = 0.35;
 /** Gaps shorter than this are only the spread of ordinary steps. */
 const NAMED_GAP = 1.6;
 
@@ -24,7 +26,7 @@ export function lanesHtml(s: State, p: Picture, focus = "1:2", live = false): st
   const held = p.shown.some((g) => keyOf(g) === focus) ? focus : keyOf(p.shown[0]);
   return Array.from({ length: WORKERS }, (_, w) => {
     const gaps = p.waits
-      .filter((x) => x.worker === w)
+      .filter((x) => x.worker === w && x.to - x.from > DRAWN_GAP)
       .map((x) => `<span class="lt-wait" style="left:${pct(x.from)};width:${pct(x.to - x.from)}">${x.to - x.from > NAMED_GAP ? "waits" : ""}</span>`);
     const blocks = p.shown.filter((g) => g.worker === w).map((g) => block(s, g, held, live));
     return `<div class="lt-row"><span class="lt-name">${w + 1}</span><div class="lt-lane">${gaps.join("")}${blocks.join("")}</div></div>`;
@@ -46,5 +48,5 @@ export function render(s: State = START): string {
 <div class="lt-lanes" data-part="lanes">${lanesHtml(s, p)}</div>
 <div class="lt-axis" aria-hidden="true"><span>worker</span><span>time</span></div>
 <p class="lt-score" data-part="score" aria-live="polite">${scoreHtml(p)}</p>
-<p class="lt-key">A simulation with made-up step lengths. The number in a block is how many updates the server applied between that worker's read and its own gradient. Drag a block to stretch it, or press it to make it ${STALL} times as long.</p>`;
+<p class="lt-key">A simulation with made-up step lengths. The number in a block is how many updates late its gradient arrived; blocks cut off at the end have none. Drag a block to stretch it, or press it to make it ${STALL} times as long. A thick lower edge marks a stretched block.</p>`;
 }

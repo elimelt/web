@@ -8,9 +8,15 @@ not times.
   python3 stale.py delay > stale-delay.json   every gradient is d updates late
   python3 stale.py limit > stale-limit.json   the largest rate, to a quarter of a
       doubling, at which SGD still learns with every seed
+  python3 stale.py limit-adam > stale-limit-adam.json   the same for Adam, to a
+      factor of two
   python3 stale.py race  > stale-race.json    the order and the delays of a
       parameter server with one worker twice as slow, from sim_ref.py's
       model of ps_bench.py; accuracy after equal simulated time
+  python3 stale.py reach > stale-reach.json   the same race looked at often, for
+      the time that each rule needs to reach a given accuracy
+  python3 stale.py alone > stale-alone.json   one worker whose gradients are all
+      on time and applied one by one, for comparison with the above
 
 The four Fashion-MNIST files are downloaded to $FMNIST (/tmp/fmnist).
 Set OMP_NUM_THREADS=1 and OPENBLAS_NUM_THREADS=1.
@@ -208,6 +214,71 @@ def main_limit():
     return rows
 
 
+def main_limit_adam():
+    """Steps down from 0.128 by halves until all seeds learn."""
+    rows = []
+    for delay in (0, 1, 3, 7, 15):
+        rate = 0.128
+        while True:
+            acc = []
+            for s in SEEDS:
+                acc.append(round(late("adam", rate, delay, s), 4))
+                if acc[-1] < 0.5:
+                    break
+            rows.append({"delay": delay, "rate": rate, "acc": acc, "learns": min(acc) >= 0.5})
+            print(rows[-1], file=sys.stderr, flush=True)
+            if min(acc) >= 0.5:
+                break
+            rate /= 2
+    return rows
+
+
+# For `reach`: rates around the best of `race`, by (optimizer, bound, n).
+REACH_RATES = {
+    ("sgd", 0, 4): [0.04, 0.08, 0.16],
+    ("sgd", math.inf, 4): [0.02, 0.04, 0.08],
+    ("sgd", 0, 16): [0.08, 0.16, 0.32],
+    ("sgd", math.inf, 16): [0.005, 0.01, 0.02],
+    ("adam", 0, 4): [0.001, 0.002, 0.004, 0.008],
+    ("adam", math.inf, 4): [0.00025, 0.0005, 0.001],
+    ("adam", 0, 16): [0.002, 0.004, 0.008],
+    ("adam", math.inf, 16): [0.00003125, 0.0000625, 0.000125, 0.00025],
+}
+
+
+def main_reach():
+    rows, marks = [], [250 * k for k in range(1, 33)]
+    for (name, bound, n), rates in REACH_RATES.items():
+        for rate in rates:
+            got = [race(name, rate, n, bound, s, marks[-1], marks) for s in range(1, 6)]
+            rows.append({"optimizer": name, "n": n, "rate": rate,
+                         "bound": None if bound == math.inf else bound,
+                         "marks_ms": marks, "acc": [[round(a, 4) for a in g[0]] for g in got],
+                         "gradients": [g[1] for g in got]})
+            print(name, n, bound, rate, rows[-1]["gradients"], file=sys.stderr, flush=True)
+    return rows
+
+
+def main_alone():
+    rows, marks = [], list(range(50, 3001, 50))
+    for name, rates in (("sgd", [0.04, 0.08, 0.16]), ("adam", [0.00025, 0.0005, 0.001])):
+        for rate in rates:
+            runs = []
+            for seed in range(1, 6):
+                rng = np.random.default_rng(seed)
+                theta, opt = init(rng), Optimizer(name, rate)
+                out = []
+                for k in range(1, marks[-1] + 1):
+                    i = rng.integers(0, len(Y), BATCH)
+                    theta = theta + opt.step(gradient(theta, X[i], Y[i]))
+                    if k % 50 == 0:
+                        out.append(round(accuracy(theta), 4))
+                runs.append(out)
+            rows.append({"optimizer": name, "rate": rate, "marks_gradients": marks, "acc": runs})
+            print(name, rate, runs[0][-1], file=sys.stderr, flush=True)
+    return rows
+
+
 def race_row(n, name, bound, rate):
     marks = [1000, 2000, 4000, 8000]
     got = [race(name, rate, n, bound, s, marks[-1], marks) for s in (1, 2, 3)]
@@ -231,5 +302,6 @@ def main_race():
 
 if __name__ == "__main__":
     np.seterr(all="ignore")
-    rows = {"delay": main_delay, "limit": main_limit, "race": main_race}[sys.argv[1]]()
+    rows = {"delay": main_delay, "limit": main_limit, "limit-adam": main_limit_adam,
+            "race": main_race, "reach": main_reach, "alone": main_alone}[sys.argv[1]]()
     print("[" + ",\n ".join(json.dumps(r) for r in rows) + "]")
