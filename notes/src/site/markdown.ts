@@ -1,8 +1,8 @@
 // The writing conventions on top of plain Markdown: [[links]], checked links,
 // callouts, Mermaid fences, and component tags found by name.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { CONTENT, ROOT, corpus, headingId, resolve } from "./corpus.ts";
+import { CONTENT, ROOT, corpus, fileUrl, headingId, resolve } from "./corpus.ts";
 import { notebook } from "./notebook.ts";
 
 type Node = {
@@ -82,7 +82,7 @@ export function remarkNotes() {
           if (embed) {
             const to = resolve(raw, file);
             if ("error" in to) mistake(file, node, `the image ${to.error}`);
-            else out.push({ type: "image", url: to.url, alt: words ?? "" } as Node);
+            else out.push({ type: "image", url: to.url, alt: words ?? "", data: { hProperties: { ...pngSize(to.url), loading: "lazy", decoding: "async" } } } as Node);
           } else out.push(link(raw, hash, words, file, node));
           last = m.index + m[0].length;
         }
@@ -102,6 +102,10 @@ export function remarkNotes() {
         }
       }
       if (["link", "image", "definition"].includes(node.type) && node.url) node.url = checked(node.url, file, node);
+      if (node.type === "image") {
+        const size = pngSize(node.url!);
+        node.data = { ...node.data, hProperties: { ...size, loading: "lazy", decoding: "async" } };
+      }
       if (node.type === "code" && node.lang === "mermaid" && parent) {
         parent.children![i] = {
           type: "mermaid",
@@ -124,6 +128,14 @@ export function remarkNotes() {
       }
     });
   };
+}
+
+/** Width and height of one of the site's own PNGs, so the text below doesn't jump when it arrives. */
+function pngSize(url: string): { width: number; height: number } | undefined {
+  const rel = url.endsWith(".png") ? corpus().files.find((f) => fileUrl(f) === url) : undefined;
+  if (!rel) return;
+  const head = readFileSync(path.join(CONTENT, rel)).subarray(0, 24);
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
 }
 
 function checked(url: string, file: string, node: Node): string {
