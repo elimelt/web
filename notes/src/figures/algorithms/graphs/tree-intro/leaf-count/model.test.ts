@@ -21,7 +21,9 @@ test("the formula counts the leaves of all 1,296 trees on six vertices", () => {
     if (edges.length !== 5 || totals(edges.map(([u, v]) => DOTS[u] + DOTS[v])).pieces > 1) continue;
     trees += 1;
     const d = degrees(6, edges);
-    assert.equal(d.filter((x) => x === 1).length, leaves(d));
+    const count = d.filter((x) => x === 1).length;
+    assert.equal(count, leaves(d));
+    assert.ok(count >= 2 + d.filter((x) => x >= 3).length);
   }
   assert.equal(trees, 1296);
 });

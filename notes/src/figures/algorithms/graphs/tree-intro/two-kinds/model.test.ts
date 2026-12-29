@@ -58,6 +58,13 @@ test("the order changes which lines are closers, not how many", () => {
   };
 });
 
+test("the joiners alone leave the same pieces and no loop", () => {
+  for (let mask = 0; mask < 1 << PAIRS.length; mask++) {
+    const joiners = ledger(graph(mask)).filter((x) => x.joins).map((x) => x.line);
+    assert.deepEqual(reference(joiners), { pieces: totals(graph(mask)).pieces, loop: false });
+  }
+});
+
 test("two closers can make three cycles", () => {
   const lines = parse("ab bc ac cd ad");
   assert.equal(totals(lines).closers, 2);
