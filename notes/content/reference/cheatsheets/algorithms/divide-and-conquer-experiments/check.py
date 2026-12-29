@@ -8,7 +8,7 @@ import random
 import re
 
 import snippets
-from snippets import first_true, mom, power, root, select, sort_count
+from snippets import first_true, mom, root, select, sort_count
 
 random.seed(1)
 
@@ -21,24 +21,20 @@ for _ in range(3000):
     above = first_true(0, n, lambda i: s[i] > t)
     assert at_least == bisect.bisect_left(s, t)
     assert above == bisect.bisect_right(s, t)
-    # last index <= t, and how many t there are
+    # last index <= t
     assert above - 1 == max((i for i in range(n) if s[i] <= t), default=-1)
-    assert above - at_least == s.count(t)
-    # the library call the note prints
-    ok = lambda i: s[i] >= t
-    lo, hi = sorted(random.choices(range(n + 1), k=2))
-    assert lo + bisect.bisect_left(range(lo, hi), True, key=ok) == first_true(lo, hi, ok)
+    # nothing passes the test: the hi that was passed in
+    assert first_true(0, n, lambda i: s[i] >= 99) == n
     k = random.randint(1, n)
     assert select(A, k) == s[k - 1] == select(A, k, mom)
     pairs = sum(A[i] > A[j] for i in range(n) for j in range(i + 1, n))
     assert sort_count(A) == (s, pairs)
-    x, e = random.randint(-9, 9), random.randint(0, 60)
-    assert power(x, e) == x**e
     c, eps = random.uniform(-50, 50), 10 ** random.uniform(-9, 0)
     assert 0 <= math.cbrt(c) - root(lambda x: x**3 - c, -5, 5, eps) <= eps + 1e-12
     m = random.randrange(10**6)
-    assert first_true(0, m + 2, lambda r: r * r > m) - 1 == math.isqrt(m)
-print("snippets agree with bisect, sorted, brute force and **")
+    assert first_true(0, m + 1, lambda r: r * r > m) - 1 == math.isqrt(m)
+print("snippets agree with bisect, sorted and brute force")
+assert [first_true(0, m + 1, lambda r: r * r > m) - 1 for m in range(5)] == [0, 1, 1, 1, 2]
 
 # Smallest capacity that ships weights in order within some days.
 def days(w, cap):
@@ -51,7 +47,7 @@ def days(w, cap):
 for _ in range(500):
     w = [random.randint(1, 9) for _ in range(random.randint(1, 8))]
     D = random.randint(1, 5)
-    got = first_true(max(w), sum(w), lambda c: days(w, c) <= D)
+    got = first_true(max(w), sum(w) + 1, lambda c: days(w, c) <= D)
     assert got == next(c for c in range(max(w), sum(w) + 1) if days(w, c) <= D)
 
 # root: number of evaluations, result, and the guard
@@ -69,8 +65,10 @@ for step in range(10_000):  # the loop without its guard
     m = (a + b) / 2
     a, b = (m, b) if m <= 1e12 + 1 / 3 else (a, m)
 print(f"without the guard, eps 1e-6 at 10^12: still {b - a:.1e} wide after 10,000 steps")
-got = root(lambda x: x - (1e12 + 1 / 3), 1e12, 1e12 + 1, 1e-6)
-assert abs(got - (1e12 + 1 / 3)) <= math.ulp(1e12)
+target = 1e12 + 1 / 3
+for eps in (1e-6, math.ulp(1e12)):  # the gap itself is too small as well
+    got = root(lambda x: x - target, 1e12, 1e12 + 1, eps)
+    assert got <= target <= math.nextafter(got, math.inf)
 
 assert abs(root(lambda x: 1 / x, -1, 2, 1e-9)) < 1e-9  # a change of sign without a root
 
@@ -116,20 +114,12 @@ def rewritten(old, new, name):
 strict = rewritten("L[i] <= r", "L[i] < r", "sort_count")
 assert strict([1, 1])[1] == 1 and sort_count([1, 1])[1] == 0
 print("sort_count([1, 1]) with < for <=:", strict([1, 1])[1])
-# equals kept with the larger ones: a list of equal keys never shrinks
+# elements equal to the pivot kept in `more`: a list of equal keys never shrinks
 S = [7] * 50
-w = random.choice(S)
-assert [x for x in S if not x < w] == S
+assert [x for x in S if x >= random.choice(S)] == S
 # lo = mid with mid rounded down
 lo, hi = 0, 1
 assert (lo + hi) // 2 == lo
-
-def multiplications(n, calls):
-    if n == 0:
-        return 0
-    return calls * multiplications(n // 2, calls) + (2 if n % 2 else 1)
-print("power, n = 1000:", multiplications(1000, 1), "multiplications, or",
-      multiplications(1000, 2), "when it calls itself twice")
 
 def fib_calls(n):
     return 1 if n < 2 else 1 + fib_calls(n - 1) + fib_calls(n - 2)

@@ -65,10 +65,3 @@ def sort_count(A):
         count += len(L) - i
         out.append(r)
     return out + L[i:], count
-
-
-def power(x, n):
-    if n == 0:
-        return 1
-    h = power(x, n // 2)
-    return h * h * x if n % 2 else h * h

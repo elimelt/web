@@ -28,7 +28,7 @@ const plainSup = (s: string): string => (s === "n" ? "ⁿ" : /^\d$/.test(s) ? SM
 export const growthText = (g: Growth): string => growth(g, plainSup);
 export const growthHtml = (g: Growth): string => growth(g, (s) => `<sup>${s}</sup>`);
 
-export const resultHtml = (a: Answer): string => `T(n) = Θ(${growthHtml(a.growth)})`;
+export const resultHtml = (a: Answer): string => `T(n) = ${a.upper ? "O" : "Θ"}(${growthHtml(a.growth)})`;
 
 /** Σ aᵢ cᵢ^k written out, then its value. */
 export function shareText(a: Answer): string {
@@ -45,6 +45,13 @@ export function shareText(a: Answer): string {
 }
 
 export function whyHtml(a: Answer): string {
+  const why = reason(a);
+  if (a.r.upper === "all") return `${why} The line says at most, so the answer is O.`;
+  if (a.r.upper !== "work") return why;
+  return `${why} ${a.upper ? "The work is only known to be at most this, so the answer is O." : "The leaves alone cost that much, so the O changes nothing."}`;
+}
+
+function reason(a: Answer): string {
   const { growth: g, r } = a;
   if (a.verdict === "root") {
     if (r.k > 0) return "The next call works on √n, which is so much smaller that the top call decides alone.";
@@ -67,8 +74,7 @@ export function whyHtml(a: Answer): string {
   const [only] = r.calls;
   const lone = r.calls.length === 1 && only.call.kind === "share" ? 1 / only.call.c : 0;
   const lead2 = `${lead} Over 1, so each level costs more than the one above, and the leaves decide.`;
-  if (lone && !g.k) return lead2;
-  if (lone && whole(lone)) return `${lead2} ${three(g.k)} is log<sub>${Math.round(lone)}</sub> ${fraction(only.a)}.`;
+  if (lone && whole(lone)) return `${lead2} There are n<sup>log<sub>${Math.round(lone)}</sub> ${fraction(only.a)}</sup> of them, and log<sub>${Math.round(lone)}</sub> ${fraction(only.a)} is ${three(g.k)}.`;
   const p = r.calls.map(({ a: n, call }) => `${n === 1 ? "" : `${fraction(n)} × `}(${call.kind === "share" ? fraction(call.c) : ""})<sup>p</sup>`).join(" + ");
   return `${lead2} The exponent is the p with ${p} = 1.`;
 }
