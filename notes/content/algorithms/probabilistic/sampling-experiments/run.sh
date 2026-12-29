@@ -1,8 +1,11 @@
 #!/bin/bash
-# Reproduces every number in the stream-sampling note. Run it in a directory
-# that holds the 24 hourly pageview files of 4 March 2026
-# (pageviews-20260304-HH0000.gz) and stream.bin from ../sketch-experiments/run.sh
-# (the same records in the same order, with a 64-bit key hash per record).
+# The older runs over the whole day; the stream-sampling note takes its errors
+# for the whole day from them ("all", priority, in analysis.json). Its other
+# numbers come from runs.py and test_sample.py, which need no downloads. Run
+# this one in a directory that holds the 24 hourly pageview files of
+# 4 March 2026 (pageviews-20260304-HH0000.gz) and stream.bin from
+# ../sketch-experiments/run.sh (the same records in the same order, with a
+# 64-bit key hash per record).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cc -O2 -o pvrec "$here/pvrec.c"

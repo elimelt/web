@@ -85,7 +85,8 @@ static void dump(const char *path, uint64_t *v, size_t n) {
 }
 static uint64_t rnd(uint64_t n) { return ((uint64_t)random() << 31 ^ random()) % n; }
 
-// Wakeup latency of a periodic task that shares one CPU with CPU-bound hogs.
+// Wakeup latency of a periodic task that shares one CPU with CPU-bound hogs,
+// and the time from its target to the end of its work.
 static int slicelat(int cpu, int nhogs, uint64_t slice, uint64_t period,
                     uint64_t work, int secs, const char *out) {
   pid_t hogs[64];
@@ -95,21 +96,26 @@ static int slicelat(int cpu, int nhogs, uint64_t slice, uint64_t period,
   prctl(PR_SET_TIMERSLACK, 1);
   usleep(300000);
   size_t cap = secs * 1000000000ull / period + 16, n = 0;
-  uint64_t *lat = malloc(cap * sizeof *lat);
+  uint64_t *lat = malloc(cap * sizeof *lat), *fin = malloc(cap * sizeof *fin);
   uint64_t end = mono() + secs * 1000000000ull, t = mono();
   while (n < cap) {
     t += period + rnd(period / 2);  // random phase relative to the tick
     if (t > end) break;
     sleep_until(t);
-    lat[n++] = mono() - t;
+    lat[n] = mono() - t;
     spin_cpu(work);
+    fin[n++] = mono() - t;
   }
   for (int i = 0; i < nhogs; i++) kill(hogs[i], SIGKILL), waitpid(hogs[i], 0, 0);
   char tag[128];
   snprintf(tag, sizeof tag, "slicelat hogs=%d slice_us=%llu", nhogs,
            (unsigned long long)slice / 1000);
+  double sum = 0;
+  for (size_t i = 0; i < n; i++) sum += fin[i];
   summarize(tag, lat, n);
   if (out) dump(out, lat, n);
+  summarize("  work done", fin, n);
+  printf("  work done mean=%.1f (us)\n", sum / n / 1e3);
   return 0;
 }
 
