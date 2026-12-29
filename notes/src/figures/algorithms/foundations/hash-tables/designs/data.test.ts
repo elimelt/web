@@ -10,7 +10,7 @@ const mean = (scheme: string, metric: string) => {
   return mine.reduce((a, b) => a + b, 0) / 5;
 };
 
-test("the counts at 7/8 full are those in the text and the table", () => {
+test("the counts at 7/8 full are those in the text", () => {
   assert.equal(Math.round(mean("lp", "miss_mean")), 33);
   assert.equal(Math.round(mean("rh", "miss_mean")), 5);
   assert.equal(mean("sw", "miss_groups").toFixed(1), "2.0");
