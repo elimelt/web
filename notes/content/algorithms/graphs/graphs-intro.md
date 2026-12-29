@@ -5,11 +5,7 @@ aliases:
 category: Algorithms
 tags:
   - graphs
-  - graph fundamentals
-  - graph representation
-  - graph properties
-  - data structures
-  - acyclic graphs
+  - data-structures
 date: 2024-04-03
 updated: 2026-12-22
 authors:

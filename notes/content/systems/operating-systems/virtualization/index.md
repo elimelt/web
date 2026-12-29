@@ -1,12 +1,8 @@
 ---
 title: Virtualization and Hypervisors
-category: Operating Systems
+category: Virtualization and Containers
 tags:
-  - operating systems
   - virtualization
-  - hypervisors
-  - kvm
-  - qemu
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
