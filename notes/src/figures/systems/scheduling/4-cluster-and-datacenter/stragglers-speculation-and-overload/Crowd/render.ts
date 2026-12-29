@@ -25,10 +25,10 @@ function svg(k: Look, slowdown: number, follow: boolean): string {
   const box = (i: number, from: number, to: number, cls: string) =>
     `<rect class="${cls}" x="${f(k.x0 + i * k.step)}" y="${f(y(to))}" width="${f(w)}" height="${f((to - from) * k.perMin)}"/>`;
   const bars = o.rows.map((r, i) => (r.copy === "none" ? box(i, 0, r.end, "cr-run") : box(i, 0, line, "cr-run") + box(i, line, r.end, r.copy === "won" ? "cr-won" : "cr-lost"))).join("");
-  const axis = [0, 20, 40, 60].map((m) => `<path class="cr-grid" d="M${k.x0} ${f(y(m))}H${right}"/><text x="${k.x0 - 6}" y="${f(y(m) + 4)}" text-anchor="end">${m}</text>`).join("");
+  const axis = [0, 20, 40, 60, 80].map((m) => `<path class="cr-grid" d="M${k.x0} ${f(y(m))}H${right}"/><text x="${k.x0 - 6}" y="${f(y(m) + 4)}" text-anchor="end">${m}</text>`).join("");
   const big = `${o.copies} ${o.copies === 1 ? "copy" : "copies"} at minute ${Math.round(line)}`;
   return `<svg class="cr-${k.w > 400 ? "wide" : "narrow"}" viewBox="0 0 ${k.w} ${k.h}" role="img" aria-label="${big}, ${o.won} of them finish first, machine time ${signed(extra(o))}, the stage ends after ${Math.round(o.end)} minutes">
-${axis}<text x="0" y="${f(y(60) - 9)}">min</text>${bars}<path class="cr-line" d="M${k.x0} ${f(y(line))}H${right}"/>
+${axis}<text x="0" y="${f(y(70) + 4)}">min</text>${bars}<path class="cr-line" d="M${k.x0} ${f(y(line))}H${right}"/>
 <text class="cr-big" x="${k.x0 + 8}" y="${f(y(70))}">${big}</text>
 <text class="cr-more" x="${k.x0 + 8}" y="${f(y(62.5))}">${o.won} finish first, machine time ${signed(extra(o))}</text></svg>`;
 }
