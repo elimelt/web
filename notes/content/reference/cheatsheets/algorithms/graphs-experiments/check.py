@@ -75,7 +75,7 @@ for n in range(1, 6):
 print(count, "undirected graphs: counting, trees, two sides, cuts")
 
 
-# ---- "What an extra edge tells you"
+# ---- "What a non-tree edge tells you"
 def bfs(adj, s):
     parent, layer, queue = {s: None}, {s: 0}, deque([s])
     while queue:
@@ -223,6 +223,15 @@ def prim_with_distances(adj, start=0):
     return seen, tree
 
 
+def in_topological_order(D, W, s=0):
+    dist = [float("inf")] * len(D)
+    dist[s] = 0
+    for u in nx.topological_sort(D):
+        for v in D[u]:
+            dist[v] = min(dist[v], dist[u] + W[u, v])
+    return dist
+
+
 for _ in range(2000):
     n = rng.randint(2, 6)
     D = nx.gnp_random_graph(n, rng.random(), seed=rng.randrange(10**9), directed=True)
@@ -231,6 +240,8 @@ for _ in range(2000):
     below = [c for c in nx.simple_cycles(D.subgraph(near)) if sum(W[e] for e in zip(c, c[1:] + c[:1])) < 0]
     dist, lower = reduced(n, W)
     assert lower == bool(below)
+    if nx.is_directed_acyclic_graph(D):
+        assert in_topological_order(D, W) == dist
     if not below:
         for v in near - {0}:
             assert dist[v] == min(sum(W[e] for e in zip(p, p[1:])) for p in nx.all_simple_paths(D, 0, v))

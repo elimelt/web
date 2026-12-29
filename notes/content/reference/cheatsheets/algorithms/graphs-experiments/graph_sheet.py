@@ -22,9 +22,9 @@ def prim(adj, start=0):
         seen.add(v)
         if v != start:
             tree.append((c, u, v))
-        for c, w in adj[v]:
+        for d, w in adj[v]:
             if w not in seen:
-                heappush(heap, (c, w, v))
+                heappush(heap, (d, w, v))
     return tree
 
 
