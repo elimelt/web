@@ -61,8 +61,10 @@ def schedules(keys):
     return [list_schedule(n, succ, npred, times[run], WORKERS, keys[run]) for run in range(3)]
 
 
-def median_end(keys):
-    return statistics.median(end for end, _, _ in schedules(keys)) / 1000
+def ends(keys):
+    """The median end in seconds, then the end in each of the three builds."""
+    each = [end / 1000 for end, _, _ in schedules(keys)]
+    return f"{statistics.median(each):5.2f}  [{', '.join(f'{end:.2f}' for end in each)}]"
 
 
 def main():
@@ -81,11 +83,12 @@ def main():
         runs = schedules(keys)
         assert sorted(end for end, _, _ in runs)[1] == runs[DRAWN][0]
         late = ", ".join(f"{long_ones[v]} {runs[DRAWN][1][v] / 1000:.1f}" for v in long_ones)
-        print(f"{median_end(keys):5.2f}  {name}   {[round(end / 1000, 2) for end, _, _ in runs]}   starts: {late}")
+        print(f"{ends(keys)}  {name}   starts: {late}")
+    # One long command in front can help in one build and hurt in another; all four help in each.
     for name, keys in (("in the file", in_file), ("chain in commands", by_commands)):
         for v in long_ones:
-            print(f"{median_end(to_front(keys, [v])):5.2f}  {name}, but {long_ones[v]} first ({commands[v]} commands)")
-        print(f"{median_end(to_front(keys, list(long_ones))):5.2f}  {name}, but all four first")
+            print(f"{ends(to_front(keys, [v]))}  {name}, but {long_ones[v]} first ({commands[v]} commands)")
+        print(f"{ends(to_front(keys, list(long_ones)))}  {name}, but all four first")
 
 
 def draw():
