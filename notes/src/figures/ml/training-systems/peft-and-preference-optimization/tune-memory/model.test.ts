@@ -30,11 +30,8 @@ test("the text's numbers", () => {
   near(t("ppo adapters 4bit"), 7.1);
   near(t("dpo adapters 4bit"), 6.4);
   near(2 * adapter(16) / 1e9, 0.084, 0.0005);
-  near(16 * adapter(256) / 1e9, 10.7);
-  near(100 * adapter(256) / PARAMS, 8, 0.5);
-  // A thousand customers with an adapter each; the base when what stays unrounded is cast to 32 bits.
+  // A thousand customers with an adapter each.
   near(full16 + 1000 * 2 * adapter(16) / 1e9, 100, 0.1);
-  near(base4 + 2 * REST / 1e9, 7.8);
 });
 
 test("no switch ever adds memory, and trained state is 16 bytes a weight", () => {

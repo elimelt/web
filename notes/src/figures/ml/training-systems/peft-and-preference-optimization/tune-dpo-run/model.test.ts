@@ -30,8 +30,6 @@ test("the text's numbers", () => {
   assert.deepEqual([0, 20, 120].map((s) => r(100 * Math.exp(at(plain, "fit", s)))), [25, 12, 1]);
   assert.deepEqual([at(plain, "fit", 10), at(one, "fit", 120), at(floor, "fit", 120)].map((v) => r(100 * Math.exp(v))), [18, 18, 20]);
   assert.deepEqual([at(plain, "happy", 10), at(plain, "good", 10)].map(r), [66, -7]);
-  const last = plain.steps.length - 1;
-  assert.deepEqual([r(plain.good_trained_on[last][0]), r(plain.bad_trained_on[last][0])], [-76, -143]);
 });
 
 test("the loss over whole sets of pairs, and the ties at the start, as the text gives them", () => {
@@ -41,7 +39,6 @@ test("the loss over whole sets of pairs, and the ties at the start, as the text 
   assert.equal(last[2].toFixed(2), "0.49");
   assert.ok(Math.abs(100 - last[3] - 20) < 2);
   const tied = (line: RegExp) => [...read("overlap.txt").matchAll(line)].reduce((n, m) => n + Number(m[1]), 0);
-  assert.equal(tied(/^start.*temperature 0\.5,.*positive in (\d+) of 60/gm), 106);
   assert.equal(tied(/^step +0: positive in (\d+) of 60/gm), 30);
   assert.equal(tied(/^step +20: positive in (\d+) of 60/gm), 59);
 });

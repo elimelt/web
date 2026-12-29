@@ -48,9 +48,6 @@ sources:
   - title: TRL v1.9.0, DPOTrainer
     url: https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py
     type: code
-  - title: PEFT v0.18.0, prepare_model_for_kbit_training
-    url: https://github.com/huggingface/peft/blob/v0.18.0/src/peft/utils/other.py
-    type: code
   - title: Llama 3 architecture arguments (meta-llama/llama-models, sku_list.py)
     url: https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py
     type: code
@@ -99,7 +96,7 @@ Only the adapters bring it under the 80 GB of an H100. <Try on="memory" do="dpo"
 
 With <Try on="memory" do="adapters">adapters</Try>, every role is the same base plus an adapter of its own, and four models take 17.5 GB.<Side>The adapters drawn have rank 16, on all seven matrices of each layer: four of the attention and three of the MLP, the feed-forward part.</Side> The reference doesn't need even that, since it is the base itself. Dropping two of the four models <Try on="memory" do="dpo adapters">now saves less than 1 GB</Try>. What DPO still saves is the work of training a reward model and generating answers.
 
-What is left is nearly all frozen base, and storing that <Try on="memory" do="dpo adapters 4bit">in 4 bits</Try> brings the total to 6.4 GB.
+Nearly all of the remaining memory is the frozen base, and storing it <Try on="memory" do="dpo adapters 4bit">in 4 bits</Try> brings the total to 6.4 GB.
 
 ## Preferences without a second model
 
@@ -132,9 +129,7 @@ Solve it for the reward: $r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text
 
 <Listing id="loss" lines="25-31" file="peft-and-preference-optimization-experiments/dpo/adapter.py" name="adapter.py, continued" />
 
-<Try on="loss" do="27-29">The reference is the same function called again</Try> with the switch off.
-
-That is right only if “off” means the model as it was when *this* training began. If DPO goes on training an adapter that already learned from example answers, switching it off goes back one model too far. Either merge that adapter into $W$ and start a new one, or keep a frozen copy of it as the reference, for another 84 MB, as Hugging Face's TRL library [does](https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py#L649-L670).
+<Try on="loss" do="27-29">The reference is the same function called again</Try> with the switch off. That is right only if “off” means the model as it was when *this* training began. If DPO goes on training an adapter that already learned from example answers, switching it off goes back one model too far. Either merge that adapter into $W$ and start a new one, or keep a frozen copy of it as the reference, for another 84 MB, as Hugging Face's TRL library [does](https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py#L649-L670).
 
 ## The loss falls, and the good answers get rarer
 
@@ -144,37 +139,39 @@ After 120 steps the loss over those pairs has gone from 0.69 to 0.01. The chart 
 
 <TuneDpoRun id="run" />
 
-They become less likely too, and a fall of 10 already means 22,000 times less likely. The loss can't tell, because it sees only the gap. On the pairs it was trained on, a fall of 76 beside a fall of 143 counts exactly as much as a rise of 67 beside no change.
+They become less likely too, and a fall of 10 already means 22,000 times less likely. The loss can't tell, because it sees only the gap. A pair whose answers fell by 93 and 123, as at the end of the chart, counts exactly as much as one whose preferred answer rose by 30 while the rejected one stayed the same.
 
-The answers fall together because training ties them to each other. At the start, a step that lowers the rejected answer also lowers the preferred one in half of the held-out pairs; after 20 steps, in 59 of 60. Both are ordinary stories, which the model is leaving behind.<Side>From the gradients of both answers in one run. The start is even because the model wrote the answers itself, at temperature 1. Of 120 pairs written at 0.5, 106 were tied before the first step.</Side>
+Training soon stops telling the two apart. At the start, a step that lowers the rejected answer also lowers the preferred one in half of the held-out pairs; after 20 steps, in 59 of 60. Both are ordinary stories, and the model is learning to write something else.<Side>From the gradients of both answers, in one run.</Side>
 
-The probability has to go somewhere, and here it went to text that is in neither. One trained model wrote:
+The probability went to text that is in neither. One trained model wrote:
 
 > One day, Jack lost a hat. Bob saw lououd lo Hoomittleittleittlew was Timmy. Timmy was very happy. …
 
-Somebody is happy, so by the measure it was trained on this is a success. Such stories have become common, while the very ones that were preferred have become rare. Nearly all of the gain came early: by step 20 the share of happy stories had gone from 10% to 80%. The next hundred steps added 3 points and ruined the language.
+Somebody is happy, so by the measure it was trained on this is a success. Nearly all of the gain came early: by step 20 the share of happy stories had gone from 10% to 80%. The next hundred steps added 3 points and ruined the language.
 
-The training loss showed none of this. On the held-out pairs the loss ended at 0.49, with a fifth of them still the wrong way round. So record it there, together with $\Delta(y_w)$, read samples, and stop early. Two changes to the loss help as well. With a $\beta$ of 1 instead of 0.1, a tenth of the gap satisfies it. Or give it a floor: [Pal et al.](https://arxiv.org/abs/2402.13228) add a penalty when a preferred answer falls below where it started.
+The training loss showed none of this. On the held-out pairs the same loss ended at 0.49, with a fifth of them still in the wrong order. So watch the held-out loss and $\Delta(y_w)$, read samples, and stop early.
 
-| | Happy stories | Preferred answers | Typical token |
-| --- | ---: | ---: | ---: |
-| Before training | 10% | 0 | 25% |
-| $\beta = 0.1$, step 10 | 66% | −7 | 18% |
-| $\beta = 0.1$, step 120 | 83% | −93 | 1% |
-| $\beta = 1$, step 120 | 68% | −6 | 18% |
-| With a floor, step 120 | 69% | −7 | 20% |
+Two changes to the loss help as well. This run used a $\beta$ of 0.1; with a $\beta$ of 1, a tenth of the gap gives the same loss. Or give the loss a floor: [Pal et al.](https://arxiv.org/abs/2402.13228) add a penalty when a preferred answer falls below where it started.
 
-The middle column is the change on held-out pairs, and the last is the probability that the old model gives to a typical token of the new stories. Neither change did much better than stopping the first run at step 10. What they buy is that you needn't know when to stop.
+| | Happy stories | Preferred answers |
+| --- | ---: | ---: |
+| Before training | 10% | 0 |
+| $\beta = 0.1$, step 10 | 66% | −7 |
+| $\beta = 0.1$, step 120 | 83% | −93 |
+| $\beta = 1$, step 120 | 68% | −6 |
+| With a floor, step 120 | 69% | −7 |
+
+The last column is the change in log-probability on held-out pairs. Neither change did much better than stopping the first run at step 10, but with them you needn't know when to stop.
 
 It happens to larger models too. [Razin et al.](https://arxiv.org/abs/2410.08847) trained Llama 3 8B Instruct with DPO to refuse unsafe requests, and its refusal rate fell from 74% to 33%. They trace this to pairs whose two answers are too much alike, and training on only the 5% least alike prevented it.
 
 ## QLoRA: quantized frozen base
 
-With adapters, nearly all the memory holds a frozen base, which is only ever read. Any form that reads back nearly right will do. [QLoRA](https://arxiv.org/abs/2305.14314) stores it in 4 bits, as the nearest of 16 levels that [lie closest together where most weights are](/ml/serving-systems/quantization), and turns it back into 16 bits each time a layer uses it.
+The frozen base is only ever read, so it can be stored in any form that gives back nearly the same weights. [QLoRA](https://arxiv.org/abs/2305.14314) stores it in 4 bits, as the nearest of 16 levels that [lie closest together where most weights are](/ml/serving-systems/quantization), and turns it back into 16 bits each time a layer uses it.
 
 A trained weight can't be kept that way. One training step moves it by far less than the distance between levels, so rounding would undo the step. $A$ and $B$ stay in 16 bits. They learn with the rounded base in place, and so can make up for some of its error. If you merge them into the unrounded $W$ afterwards, evaluate again: that is a slightly different model from the one you trained.
 
-The base shrinks from 16.1 GB to 5.7 and not to 4, mostly because the token embedding and the output layer usually stay in 16 bits. In Llama 3 8B those two take 2.1 GB.<Side>The [function that prepares such a model](https://github.com/huggingface/peft/blob/v0.18.0/src/peft/utils/other.py) in Hugging Face's PEFT library casts those two to 32 bits, which makes it 7.8 GB.</Side>
+The base shrinks from 16.1 GB to 5.7 and not to 4, mostly because the token embedding and the output layer usually stay in 16 bits.
 
 ## How small can the difference be?
 
@@ -186,9 +183,9 @@ An image classifier is small enough to try both. This one learned five kinds of 
 
 At rank 8 the adapter gets 76.5% right and the cut-down fine-tune 65.9%, which is worse than training nothing but a new output layer. Yet eight directions are enough: keep the cut, retrain only the output layer, and accuracy rises to 75.1%.
 
-What broke is the fit between the parts. The output layer had learned to read the whole change, and the cut removed 44% of it in one hidden layer and 33% in the other. With LoRA, it learned around the narrow change from the start.
+The output layer had learned to read the whole change, and the cut took part of it away. With LoRA, it learned around the narrow change from the start.
 
-So the only way to know whether LoRA is enough is to train the adapter. [Biderman et al.](https://arxiv.org/abs/2405.09673) did so with Llama 2 7B, at ranks up to 256. On instructions about code, the widest adapter matched full fine-tuning. After 20 billion tokens of new code it fell behind, with 22% on a set of programming problems against 26%. [Later experiments](https://thinkingmachines.ai/blog/lora) also saw LoRA keep up until there was more in the data than the adapter could hold.<Side>Rank 256 isn't thin. On Llama 3 8B it means 671 million weights, 8% of the model, and 10.7 GB in training.</Side>
+So cutting down a full fine-tune can't tell you whether LoRA is enough. Training the adapter can. [Biderman et al.](https://arxiv.org/abs/2405.09673) did so with Llama 2 7B, at ranks up to 256. On instructions about code, the widest adapter matched full fine-tuning. After 20 billion tokens of new code it fell behind, solving 22% of a set of programming problems against 26%. [Later experiments](https://thinkingmachines.ai/blog/lora) also saw LoRA keep up until there was more in the data than the adapter could hold.
 
 Where the adapters sit matters as well. Both studies found that adapters on the attention matrices alone do worse, and QLoRA's authors needed them on every linear layer of a block to match full fine-tuning. Start with all seven matrices, then raise the rank.
 
@@ -205,7 +202,7 @@ That is more than an H100 holds, but [S-LoRA](https://arxiv.org/abs/2311.03285) 
 
 **Training.** Rank 4 on the attention matrices of all 5 layers, 8,960 trained weights beside 260,032 frozen. Adam at a learning rate of 0.003, 16 pairs a step. Four seeds, each with its own pairs, adapters and samples. With a model this tiny and a learning rate this high, the numbers show the effect and not its usual size.
 
-**Measures.** Changes in log-probability are for whole answers, in natural logarithms. The share of happy stories comes from 768 new stories per seed and checkpoint. A typical token is the geometric mean over all tokens of those stories. The floor subtracts $5 \max(0, -\Delta(y_w))$ from the gap. That is a weaker penalty than the paper's, and it was not tuned.
+**Measures.** Changes in log-probability are for whole answers, in natural logarithms. The share of happy stories comes from 768 new stories per seed and checkpoint. The old model gives a typical token of its own stories a probability of 25%, and one of the stories written after step 120 only 1% (geometric means). The floor subtracts $5 \max(0, -\Delta(y_w))$ from the gap. That is a weaker penalty than the paper's, and it was not tuned.
 
 **Checks.** The model gives the same logits as a separate NumPy version, and the printed loss equals the paper's formula with a real second model as the reference. After training, the outputs with the switch off equal the first ones bit for bit.
 
@@ -214,7 +211,7 @@ That is more than an H100 holds, but [S-LoRA](https://arxiv.org/abs/2311.03285) 
 <details>
 <summary>How the rank experiment was made</summary>
 
-**Network and data.** Two hidden layers of 256 ReLU units on Fashion-MNIST. It learned trousers, sandals, sneakers, bags and ankle boots, then T-shirts, pullovers, dresses, coats and shirts from 10,000 images. Accuracy is on 5,000 test images. Every method also gets a new output layer. Learning rates were chosen per method and rank on held-out images. The 44% and 33% are shares of the sum of squares. With the output layer retrained, the cut change stays within 2.5 points of LoRA at every rank. Run in NumPy in December 2026.
+**Network and data.** Two hidden layers of 256 ReLU units on Fashion-MNIST. It learned trousers, sandals, sneakers, bags and ankle boots, then T-shirts, pullovers, dresses, coats and shirts from 10,000 images. Accuracy is on 5,000 test images. Every method also gets a new output layer. Learning rates were chosen per method and rank on held-out images. With the output layer retrained, the cut change stays within 2.5 points of LoRA at every rank. Run in NumPy in December 2026.
 
 </details>
 
