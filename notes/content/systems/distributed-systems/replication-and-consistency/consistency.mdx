@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Linearizability, sequential consistency, causal memory, PRAM, session guarantees, serializability and Lamport's register semantics, defined from their primary sources and separated by single-register histories that a checker for each model classifies. The availability and latency results that bound each model are included, and the same checkers classify etcd 3.7.3 reads."
+description: "Take what the clients of a replicated store saw and try to explain it with a single copy. Linearizable, sequential and causal are three rules for what counts as an explanation, tried here by hand on runs recorded from etcd, with what each one costs and which one a program needs."
 sources:
   - title: Herlihy and Wing (1990), Linearizability - A Correctness Condition for Concurrent Objects
     url: https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf
@@ -25,29 +25,23 @@ sources:
   - title: Lamport (1986), On Interprocess Communication
     url: https://lamport.azurewebsites.net/pubs/interprocess.pdf
     type: paper
-  - title: Ahamad, Neiger, Burns, Kohli and Hutto (1995), Causal Memory - Definitions, Implementation, and Programming
-    url: https://doi.org/10.1007/BF01784241
-    type: paper
+  - title: Jepsen, Causal Consistency
+    url: https://jepsen.io/consistency/models/causal
+    type: docs
   - title: Terry, Demers, Petersen, Spreitzer, Theimer and Welch (1994), Session Guarantees for Weakly Consistent Replicated Data
-    url: https://doi.org/10.1109/PDIS.1994.331722
+    url: https://www.cs.cornell.edu/courses/cs734/2000FA/cached%20papers/SessionGuaranteesPDIS_1.html
     type: paper
   - title: Viotti and Vukolić (2016), Consistency in Non-Transactional Distributed Storage Systems
     url: https://arxiv.org/abs/1512.00168
     type: paper
-  - title: Attiya and Welch (1994), Sequential Consistency versus Linearizability
-    url: https://people.engr.tamu.edu/j-welch/papers/tocs94.pdf
-    type: paper
   - title: Mahajan, Alvisi and Dahlin (2011), Consistency, Availability, and Convergence, UTCS TR-11-22
     url: https://cs.utexas.edu/~dahlin/papers/cac-tr.pdf
     type: paper
-  - title: Adve and Gharachorloo (1996), Shared Memory Consistency Models - A Tutorial
-    url: https://pages.cs.wisc.edu/~markhill/restricted/consistency_tutorial_tr.pdf
+  - title: Lloyd, Freedman, Kaminsky and Andersen (2011), Don't Settle for Eventual - Scalable Causal Consistency for Wide-Area Storage with COPS
+    url: https://www.sigops.org/s/conferences/sosp/2011/current/2011-Cascais/28-lloyd-online.pdf
     type: paper
   - title: Lowe (2017), Testing for Linearizability
     url: https://www.cs.ox.ac.uk/people/gavin.lowe/LinearizabiltyTesting/paper.pdf
-    type: paper
-  - title: Horn and Kroening (2015), Faster Linearizability Checking via P-Compositionality
-    url: https://arxiv.org/abs/1504.00204
     type: paper
   - title: etcd API guarantees (v3.7)
     url: https://etcd.io/docs/v3.7/learning/api_guarantees
@@ -57,263 +51,172 @@ sources:
     type: docs
 ---
 
-A client writes 1 to a register, and the write returns. Another client then reads the register and gets 0, the initial value. Linearizability forbids this history, and sequential consistency permits it.
+Ana, Ben and Cleo keep one shared line that says where they are meeting. It says *café*. Within the same 50 milliseconds Cleo sets it to *pier*, Ana sets it to *park*, and Ben looks twice.
 
-A **consistency model** is a set of such histories, the sequences of operation invocations and responses that a shared object or data store is permitted to exhibit. A system satisfies the model if every history it can produce belongs to the set. The model specifies the object's interface, independent of how replication or caching implements it, and so serves as the contract between the programmer and the implementer. A history that a weaker model admits and a stronger one rejects, such as the stale read above, is an **anomaly**.
+Each of them knows when they asked and when the answer came, and that span is a bar in the picture. The store did its work at some instant in between. Nobody saw which, so the knobs are guesses. Drag them along their bars until every read is right.
 
-Each operation has an invocation time and a response time. Two operations whose intervals overlap are **concurrent**, and an operation that responds before another is invoked **precedes** it in real time. Stronger models admit fewer histories because an explanation of a history must respect more orders. Linearizability requires real-time precedence, sequential consistency the program order of each process, and causal memory only the causal order among operations.
+<Timeline id="checked" run="checked" caption="Squares set the place, rings read it. Four of the 24 operations of a run recorded on three etcd servers, 10 ms apart each way. The names and places are ours." />
 
-[Viotti and Vukolić (2016)](https://arxiv.org/abs/1512.00168) survey more than fifty non-transactional models, and the [Jepsen hierarchy](https://jepsen.io/consistency) maps how the common ones contain each other. Database isolation levels reuse some of the same names for multi-operation transactions; see [[systems/databases/transactions-serializability-isolation|Transactions, Serializability, and Isolation Levels]].
+Cleo's change fits between Ben's first look and Ana's change, or after Ben's second look. One fit is enough. If every operation can have happened at one instant within its bar, nothing in this run tells the store from a single copy that does one thing at a time.
 
-## The models at a glance
+A run that can be explained this way is [linearizable](https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf), and a store is linearizable if it never produces any other kind. Such a rule about the runs a store may produce is a consistency model. The next two ask for less.<Side>A client that [[systems/distributed-systems/foundations/RPC|gave up waiting]] can't tell whether its change was made. Its bar has no right end: an explanation may put the change anywhere later, or leave it out.</Side>
 
-| Model | Order respected | One total order? |
-|---|---|---|
-| Linearizability | real time | yes |
-| Sequential consistency | program order | yes |
-| Causal memory | causal order | no, one per process |
-| PRAM | each process's writes | no, one per process |
-| Serializability | none | yes, of transactions |
-| Strict serializability | real time | yes, of transactions |
-| Eventual consistency | none | no |
+## Answers from the copy at hand
 
-| Model | Scope | Available under partition |
-|---|---|---|
-| Linearizability | single objects; local | no ([Gilbert and Lynch 2002](https://doi.org/10.1145/564585.564601)) |
-| Sequential consistency | single operations; not local | no ([Jepsen](https://jepsen.io/consistency/models/sequential)) |
-| Causal memory | all objects | sticky ([Jepsen](https://jepsen.io/consistency/models/causal)) |
-| PRAM | all objects | sticky ([Jepsen](https://jepsen.io/consistency/models/pram)) |
-| Serializability | multi-object transactions | no ([Jepsen](https://jepsen.io/consistency/models/serializable)) |
-| Strict serializability | multi-object transactions | no |
-| Eventual consistency | any | yes |
+The store is etcd, and each of its three servers, called members, holds a copy. One, the leader, puts every change into one log, and the others [[systems/databases/distributed-data/ch5-replication|apply that log a little later]]. In the run above, a member made sure that its copy was up to date before it answered a read.
 
-A model is available under partition if every request to a non-failed replica can complete while the network drops all messages between replicas. "Sticky" means available provided each client keeps talking to the same replica (the sticky availability of Bailis et al. 2014).
+In the next run, members answer from the copy they have, and each client always asks the same member. Such a read takes a fraction of a millisecond, so only the two changes have room to move.
 
-Serializability imposes no real-time order and no per-process order, whatever its name suggests. A transaction that starts after another commits may serialize before it, and only strict serializability forbids that.
+<Timeline id="local" run="local" rules="clock own" caption="Five of the 24 operations of another recorded run. If these can’t be explained, the whole run can’t." />
 
-Linearizability is defined per object, and [Herlihy and Wing (1990)](https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf) prove it **local**: a history is linearizable if and only if its restriction to each object is. Locality says nothing about operations that span objects. A store that is linearizable on every key can still exhibit non-serializable multi-key behavior, such as the write skew described in [[systems/databases/mvcc-snapshot-isolation|MVCC and Snapshot Isolation]]. Herlihy and Wing also show that sequential consistency is not local, since two objects can each be sequentially consistent while the combined history is not.
+One read stays wrong wherever you put them. Cleo saw *pier* at 37 ms, so Ben's change came before that. Ana still saw *park* at 45 ms, which puts her own change after Ben's. Then the place is *park* from there on, and Ben can't have seen *pier* at 53.
 
-## Histories that separate the models
+## Letting go of the clock
 
-All the histories below concern one read/write register, initially 0, with unique written values. `w(1)` writes 1, and `r→1` is a read that returned 1. Beside each history, a figure runs checkers for linearizability, sequential consistency and causal memory in the browser. Its bars and reads can be edited, and the checkers rerun on every change.
+Now <Try on="local" do="own">let the instants leave their bars</Try>, as long as each client's operations stay in the order that client did them. With the two changes in the order of etcd's log, as the figure now has them, moving one knob is enough. Which one?
 
-**Sequentially consistent, not linearizable.** A read invoked after a write responded returns the initial value:
+It is <Try on="local" do="own solved">Ana's read</Try>, which goes back to a moment before Ben's change. What is left is still one sequence that all three agree on.
 
-```plaintext
-P1:  |-- w(1) --|
-P2:                |-- r→0 --|
-```
+Lamport asked for [exactly this](https://lamport.azurewebsites.net/pubs/multi.pdf) of multiprocessors in 1979 and called it sequential consistency. Today's processors [[systems/operating-systems/concurrency/memory-ordering|give less]] unless a program asks for more.
 
-[Herlihy and Wing](https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf) call a history linearizable if some total order of its operations is a legal sequential execution of the object and respects real-time precedence. Equivalently, each operation appears to take effect at a single point between its invocation and its response. The write precedes the read in real time, so any such order puts the write first, and the read would return 1. The history is sequentially consistent, because the order `r→0, w(1)` respects each process's program order. A read served by a replica that has not yet applied the write produces this history.
+Ana's read really did come from the past. Cleo's member had applied Ben's change by 37 ms, and Ana's hadn't at 45.
 
-<HistoryChecker preset="stale" />
+Every run of this kind can be explained that way. Keep the changes in the log's order, and put each read right after the last change that its member had applied. A client who stays with one member only ever moves forward through the log. And a member confirms a change after applying it, so the client's own changes are never missing.
 
-**New value, then old.** Two reads overlap one long write. The first returns the new value, and the second, invoked after the first responded, returns the old one. Each read alone is permitted, since a read concurrent with a write may return either value. No single order of the three operations explains both. The history is sequentially consistent and not linearizable; it is the figure's "New, then old" history. [Lamport (1986)](https://lamport.azurewebsites.net/pubs/interprocess.pdf) calls a register that permits this inversion *regular* and one that forbids it *atomic* (see [register semantics](#lamports-register-semantics)). The [etcd experiment](#measured-linearizable-and-serializable-reads-in-etcd) recorded it across replicas.
+From what the store shows them, the three can't tell that Ana's read was late. But suppose Cleo sees *pier* and texts Ana, who then looks and finds *park*. The store knows nothing of the text, so a rule about each client's own order can't cover it, and a rule about the clock can.
 
-**Causal, not sequentially consistent.** Two processes each write and later read:
+## A timeline each
 
-```plaintext
-P1:  |-- w(1) --|          |-- r→2 --|
-P2:    |-- w(2) --|          |-- r→1 --|
-```
+So far each client kept to one member. Now let every request, change or look, go to the next member in turn. Ben sets *park* and then sees *pier*. Cleo sets *pier* and then sees *park*.
 
-[Lamport (1979)](https://lamport.azurewebsites.net/pubs/multi.pdf) defines sequential consistency: "the result of any execution is the same as if the operations of all the processors were executed in some sequential order, and the operations of each individual processor appear in this sequence in the order specified by its program." P1 read 2 after writing 1, so in any sequential order w(1) comes before w(2). By the same argument P2 forces w(2) before w(1), and no sequential order exists. Each process can explain what it saw by its own order of the two concurrent writes, which causal memory permits. With two registers this is the independent-reads-of-independent-writes pattern (IRIW): P1 writes x, P2 writes y, and two readers observe the writes in opposite orders.
+<Timeline id="anywhere" run="anywhere" rules="own each" caption="Four of the 24 operations of a third recorded run." />
 
-<HistoryChecker preset="orders" />
+No single order holds both: Ben's needs *park* first and Cleo's needs *pier* first. Yet neither of them saw anything that contradicts itself. So give <Try on="anywhere" do="each">each of them a timeline</Try>, with their own operations and everybody's changes. On Cleo's, one of the changes still has to move.
 
-**Eventual, not causal.** P2 reads 1 and then writes 2, so w(1) causally precedes w(2). P3 then reads 2 followed by 1:
+Some order has to survive, or anything could be explained. Think of a job that stores its result under one key and then sets *done* under another. Somebody sees *done* and looks for the result. Which order has to be kept for them to find it?
 
-```plaintext
-P1:  |-- w(1) --|
-P2:               |-- r→1 --| |-- w(2) --|
-P3:                                        |-- r→2 --| |-- r→1 --|
-```
+It takes three links: from the result to *done*, because the job did them in that order; from *done* to the look that saw it; and from that look to the same client's next one.
 
-Causal memory requires every process to observe causally ordered writes in that order, and P3 observes them in reverse. Eventual consistency permits the history. With two keys this is the reply-before-post anomaly: P2 reads a post and writes a reply, and P3 sees the reply but not the post.
+So every timeline has to keep each client's own order, a change before the reads that saw it, and whatever follows by chaining the two. Between messages the same relation is called [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|happened-before]].
 
-<HistoryChecker preset="causal" />
+A store is [causally consistent](https://jepsen.io/consistency/models/causal) if every client can always be given such a timeline, with this order kept and every read right. Ben and Cleo each made their change without having seen the other's, so no chain orders the two, and each may see them in either order.
 
-**Serializable, not strictly serializable.** T2 writes x and commits at 10:00. T1 starts at 10:05, reads the value of x from before T2, and writes y. The serial order "T1 then T2" explains the reads. The execution is serializable even though T1 started after T2 committed. Strict serializability adds the real-time constraint and forbids it. Reads from a lagging snapshot produce this pattern.
+It doesn't make clients agree. <Try on="anywhere" do="each solved">Ben's timeline ends at the pier and Cleo's at the park</Try>, and the rule lets that stand for good. Stores that offer causal consistency therefore add a rule that settles such conflicts [the same way at every replica](https://www.sigops.org/s/conferences/sosp/2011/current/2011-Cascais/28-lloyd-online.pdf), as [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]] do.
 
-> [!note]- Deep dive: how the figure decides each model
-> Deciding linearizability is NP-complete in general, and so is deciding sequential consistency, even when every read's writer is known ([Gibbons and Korach 1997](https://doi.org/10.1137/S0097539794279614)). Practical checkers search.
->
-> - **Linearizability.** Wing and Gong's algorithm repeatedly applies an operation that is minimal in real-time order to a sequential model of the object, and backtracks when a read disagrees. [Lowe (2017)](https://www.cs.ox.ac.uk/people/gavin.lowe/LinearizabiltyTesting/paper.pdf) caches each configuration ("the state of the sequential object and the set of operations linearized so far") so equivalent ones are explored once; [Porcupine](https://github.com/anishathalye/porcupine) implements this, after first splitting a history into independently checkable parts ([Horn and Kroening 2015](https://arxiv.org/abs/1504.00204)). The figure implements the cached search.
-> - **Sequential consistency of one register.** The state is how far each process has advanced and the register's value, so a memoized search over at most $\prod_p (n_p + 1) \cdot (W + 1)$ configurations decides it ($n_p$ operations of process $p$, $W$ writes). This is polynomial for a fixed number of processes.
-> - **Causal memory.** The checker computes the causal order (defined under [causal memory](#causal-memory)) and searches, for each process, for a legal serialization of its operations and all writes that respects it.
-> - **Explanations.** When a model rejects a history, the figure outlines a minimal sub-history it still rejects, found by deleting a write with the reads of its value for as long as the rest stays rejected.
->
-> The Python checkers agree with brute-force enumeration on 4,000 random histories and with Porcupine on those and 421 larger ones; the TypeScript checkers agree with the Python ones.
+Most runs with roaming clients fail even this, 392 of 500, and nearly always because a client missed its own change. In one, Ben sets *park*, gets his answer, asks another member 0.9 ms later and sees *café*. His own timeline has no room for that.
 
-## Why the model matters
+## One search, three rules
 
-A producer stores a result and then sets a flag; a consumer waits for the flag and then reads the result:
+Written as a program, the puzzle needs only an order. The instants can be filled in afterwards, inside the bars, as long as no operation comes before one that had ended when it began.
 
-```python
-def produce(key, flag, command):
-    storage.put(key, application.execute(command))
-    storage.put(flag, True)
+Take <Try on="code" do="11-13">an operation that nothing left has to precede</Try>. If it is a read, <Try on="code" do="14-15">it must agree</Try> with the place as it stands. Order the rest in the same way, and if that can't be done, start with another operation instead.
 
-def consume(key, flag):
-    while storage.get(flag) is not True:
-        pass
-    return storage.get(key)
-```
+<Listing id="code" file="consistency-experiments/explain.py" lines="1-30" />
 
-Under linearizability the consumer reads the result. The put to `key` precedes the put to `flag` in real time, and the consumer's final get follows the get that returned `True`. Sequential consistency also suffices, by program order alone.
+<Try on="code" do="23-24">With the clock</Try>, one operation comes before another if it ended before the other began. <Try on="code" do="26-30">Without it</Try>, that holds only between operations of the same client. For causal consistency the search runs once per client, over that client's operations and everybody's changes, and `before` follows the links.
 
-Causal memory suffices too. `put(key)` precedes `put(flag)` in program order, `put(flag)` writes into the consumer's read of `flag`, and that read precedes `get(key)`. So `put(key)` causally precedes `get(key)`. None of the three models needs a multi-key transaction for this protocol.
+Given the first figure's run, as a tuple because the cache needs one, the search finds the second of the two fits.
 
-Under eventual consistency the consumer can observe the flag before the result and read a missing or stale value.
+<Listing file="consistency-experiments/first_run.py" />
 
-## Lamport's register semantics
+<details>
+<summary>The causal search</summary>
 
-[Lamport (1986)](https://lamport.azurewebsites.net/pubs/interprocess.pdf) classifies single-writer registers by what a read may return when it overlaps a write:
+<Listing file="consistency-experiments/explain.py" lines="32-50" />
 
-- **Safe**: a read not concurrent with any write obtains the most recently written value. A read that overlaps a write may obtain any value the register can hold.
-- **Regular**: safe, and a read that overlaps a write obtains either the old value or the value being written.
-- **Atomic**: safe, and "reads and writes behave as if they occur in some definite order." For a register, this is linearizability.
+</details>
 
-In the timeline below, $w(v_1)$ completes before $r_1$ starts, and $w(v_2)$ overlaps $r_2$ and $r_3$, with $r_2$ responding before $r_3$ is invoked.
+Testing a run is [NP-complete in general](https://www.cs.ox.ac.uk/people/gavin.lowe/LinearizabiltyTesting/paper.pdf). <Try on="code" do="6">Remembering what has failed</Try> keeps every run here under 3,000 steps, and without it some take over 300,000.
 
-```plaintext
-            r1           r2     r3
-          |----|       |----| |----|
-   w(v1)                w(v2)
-|------|             |---------|
-```
+[Porcupine](https://github.com/anishathalye/porcupine) does the first of the searches fast enough to test a real store, one key at a time. That is allowed because a store is linearizable as soon as [every key is](https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf), which is also why [[systems/distributed-systems/scaling/sharding|shards]] can keep the rule without talking to each other.
 
-| Semantics | Constraints on the reads |
-|-----------|----------------------|
-| safe      | $r_1 \to v_1$; $r_2$ and $r_3$ may return any value |
-| regular   | $r_1 \to v_1 \land (r_2 \to v_1 \lor r_2 \to v_2) \land (r_3 \to v_1 \lor r_3 \to v_2)$ |
-| atomic    | regular, and $r_2 \to v_2 \implies r_3 \to v_2$ |
+## What the check costs
 
-The last clause of the atomic row excludes the new-then-old inversion.
+For each way of reading there are 500 runs, and the table counts those that each rule explains. Five of the nine counts needed no experiment.
 
-## Linearizability
+| A client reads from | Time of a read, ms | Linearizable | Sequential | Causal |
+| --- | --- | --- | --- | --- |
+| a copy checked with the leader | 44 | 500 | 500 | 500 |
+| its own member | 0.4 | 365 | 500 | 500 |
+| the next member in turn | 0.4 | 72 | 96 | 108 |
 
-A linearizable object behaves as if a single copy executed each operation at one instant within its interval. A linearizable read cannot be answered from a replica's local state alone. The replica must first establish that no write it has not applied has completed elsewhere.
+Checked reads are linearizable, and reads from one member sequential. What a rule explains, every looser one does too.
 
-A Raft leader must "check whether it has been deposed before processing a read-only request," because a newer leader may have committed writes with a majority that excludes it. Raft has "the leader exchange heartbeat messages with a majority of the cluster" before it answers ([Ongaro and Ousterhout 2014](https://raft.github.io/raft.pdf), §8). A new leader first commits a no-op entry so that it knows which entries are committed. A lease can replace the heartbeat round, but "would rely on timing for safety (it assumes bounded clock skew)" ([[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|leases and fencing]]).
+The check is two round trips, 40 of the 44 ms. The member [asks the leader](https://github.com/etcd-io/etcd/blob/v3.7.3/server/etcdserver/read/read.go) how far the log goes. The leader may have been replaced without knowing it, so it first [asks a majority](https://raft.github.io/raft.pdf) whether it still leads. The member then waits until its own copy has got that far, and reads from it. Ben's reads in the first figure took half as long because his member was the leader.
 
-etcd serves linearizable reads through the Raft library's `ReadIndex` call (`server/etcdserver/read/read.go`). The call records the commit index, confirms leadership, and waits until the member has applied that index. etcd's serializable reads skip this step and are answered from the contacted member's applied state, which "may access stale data with respect to quorum" ([etcd API guarantees](https://etcd.io/docs/v3.7/learning/api_guarantees)).
+Some of that time can be saved. A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] saves the second trip: a majority promises to elect nobody else for a while, and clocks have to say when that ends. Settling for sequential saves both, as long as the client can stay with one member.
 
-Locality simplifies sharding. When each shard's replica group provides linearizable single-key operations, the whole store does, with no coordination between shards. Operations that touch several shards need a commit protocol such as [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]] and a serializable concurrency control. A client that pipelines requests, issuing one before the previous one responds, makes them concurrent, and linearizability then permits any order among them.
+A slow network costs time. A split one costs answers: the side without a majority can finish neither a check nor a change. So a linearizable store has to [[systems/distributed-systems/consensus-and-commit/managing-critical-state|turn somebody away]], as the CAP theorem says. [So does a sequential one](https://jepsen.io/consistency/models/sequential): its reads can stay local, but its changes still need one order.
 
-## Weaker models
+Causal order survives a split. A replica only has to hold back a change until it has the ones that come before it, so it can go on answering the clients that stay with it. [Hardly anything stronger](https://cs.utexas.edu/~dahlin/papers/cac-tr.pdf) does, if replicas are to catch up with each other later.
 
-### Sequential consistency
+## How much to ask for
 
-Sequential consistency keeps a single total order of all operations but requires only that it respect each process's program order, not real time. A reader may therefore lag behind other processes indefinitely. [Attiya and Welch (1994)](https://people.engr.tamu.edu/j-welch/papers/tocs94.pdf) compare the two models for registers when message delays lie in $[d - u, d]$. With perfectly synchronized clocks they cost the same. The worst-case read time plus the worst-case write time must be at least $d$, and either one alone can be zero. When clocks are only approximately synchronized, a sequentially consistent register can still answer reads (or writes) locally, by delivering every write through atomic broadcast. A linearizable one then needs reads of at least $u/4$ and writes of at least $u/2$.
+Start from a complaint. On the right is the weakest rule here that prevents it.
 
-Serializability lies on a different axis, since it concerns multi-operation transactions over many objects and imposes no real-time or per-process order. Adding the real-time constraint gives strict serializability, which Spanner calls external consistency, "or equivalently, linearizability" of transactions ([Corbett et al. 2012](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf)).
+| Somebody says | What rules it out |
+| --- | --- |
+| I saved my profile and the page shows the old one | read your writes |
+| I reloaded and a comment was gone | monotonic reads |
+| Here is a reply to a post I can't see | causal |
+| Two of us saw bids on two lots arrive in opposite orders | sequential |
+| Cleo told me it had changed, and I looked, and it hadn't | linearizable |
+| We both booked the last seat | none of these |
 
-### Snapshot reads
+The first two are [session guarantees](https://www.cs.cornell.edu/courses/cs734/2000FA/cached%20papers/SessionGuaranteesPDIS_1.html), promises to one client at a time. It is enough that the client stays with one replica, or [[systems/databases/distributed-data/ch5-replication|carries the version it last saw]] and reads only from replicas that have got that far. Had Cleo put that version in her text, Ana could have done the same.
 
-"A snapshot read is a read in the past that executes without locking" ([Corbett et al. 2012](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf), §4.1). In Spanner the client either specifies its timestamp or bounds its staleness. A read-only transaction whose reads all come from one snapshot serializes at that snapshot's point in the commit order. It is serializable but not strictly serializable. A replica that has applied a prefix of a replicated log holds such a snapshot, so a read executed entirely at one lagging replica is consistent but stale. Snapshot isolation, for read-write transactions, is a different property and permits write skew ([Berenson et al. 1995](https://arxiv.org/abs/cs/0701157)).
+The last one is not about stale reads. Both rightly saw a free seat, and both wrote. A read and a write have to become one operation, such as a compare-and-swap, or one [[systems/databases/transactions-serializability-isolation|transaction]].
 
-### Causal memory
+*Serializable* sounds like linearizable, but it asks for one order of whole transactions, and [nothing about the clock](https://jepsen.io/consistency/models/serializable) or even each client's own order.<Side>In etcd, `serializable` is the option for quick local reads, those of the second run.</Side> Linearizable keeps the clock but covers only single operations. *Strict serializable* is both, and would have prevented all six complaints.
 
-Causal order is the transitive closure of program order and the writes-into relation, in which a write precedes each read that returns its value ([Ahamad et al. 1995](https://doi.org/10.1007/BF01784241)). In a causal memory, each process sees its own operations and all writes in some legal order that respects causal order. Different processes may see concurrent writes in different orders, as in the "Two orders of concurrent writes" history.
+<details>
+<summary>Other names for these rules</summary>
 
-Linearizability implies sequential consistency, which implies causal memory: restricting a sequential order to one process's operations and all writes gives such a serialization. Implementations attach dependency metadata, such as vector clocks, to writes. A replica delays applying a write until its causal predecessors have been applied. The metadata grows with the number of replicas or tracked dependencies.
+| Name | What it asks |
+| --- | --- |
+| Atomic register | linearizable, for one register |
+| [Regular register](https://lamport.azurewebsites.net/pubs/interprocess.pdf) | with one writer: a read that overlaps a write returns the old or the new value, so two reads in a row may see new and then old |
+| External consistency | strict serializable, in Spanner's papers |
+| PRAM, or FIFO | everybody sees each client's writes in the order they were made; [the same as](https://arxiv.org/abs/1512.00168) read your writes, monotonic reads and monotonic writes together |
+| Processor consistency | PRAM, and all agree on the order of writes to any one key |
+| Causal+ | causal, and replicas settle conflicts alike |
+| Real-time causal | causal, and never against the clock: the most that survives a split |
+| Eventual | once writes stop, replicas come to agree; nothing about what is seen before that |
 
-### PRAM and processor consistency
+</details>
 
-**PRAM** (pipelined RAM, Lipton and Sandberg 1988) requires only that every process observe the writes of each other process in the order that process issued them. **Processor consistency** (Goodman 1989) adds, in [Viotti and Vukolić's](https://arxiv.org/abs/1512.00168) formulation, that "if there are two write operations to the same object, all processes observe these operations in the same order." The two-register IRIW history is processor consistent. Its one-register version above is not, because both writes go to the same register.
+<details>
+<summary>The runs at other delays</summary>
 
-Hardware memory models sit in the same family. On a relaxed multiprocessor, a **fence** (memory barrier) orders the processor's memory operations before it ahead of those after it. A program regains sequentially consistent results when fences restore the program order its correctness depends on ([Adve and Gharachorloo 1996](https://pages.cs.wisc.edu/~markhill/restricted/consistency_tutorial_tr.pdf)). These models carry no real-time order, so fencing every operation yields sequential consistency, not linearizability.
+Of 500 runs each, those that a rule explains, and the median time of a read. The delay is that of one message, one way.
 
-### Session guarantees
+| Reads, delay | Time, ms | Linearizable | Sequential | Causal |
+| --- | --- | --- | --- | --- |
+| checked, 0 ms | 1.1 | 500 | 500 | 500 |
+| checked, 2 ms | 11.6 | 500 | 500 | 500 |
+| checked, 10 ms | 44.1 | 500 | 500 | 500 |
+| own member, 0 ms | 0.4 | 381 | 500 | 500 |
+| own member, 2 ms | 0.4 | 266 | 500 | 500 |
+| own member, 10 ms | 0.4 | 365 | 500 | 500 |
+| next member, 0 ms | 0.4 | 377 | 435 | 444 |
+| next member, 2 ms | 0.4 | 95 | 124 | 155 |
+| next member, 10 ms | 0.4 | 72 | 96 | 108 |
 
-[Terry et al. (1994)](https://doi.org/10.1109/PDIS.1994.331722), from the Bayou project, define guarantees that constrain only what one session observes:
+These are counts for one busy key and three quick clients. They say which rules a setting breaks, not how often yours would. Why a client's own member does worst at 2 ms we haven't worked out.
 
-- **Read your writes**: a read reflects every earlier write of the same session. A typical violation: a user saves a profile edit, refreshes, and sees the old profile, because the write went to the primary and the read to a stale replica.
-- **Monotonic reads**: a read reflects every write that an earlier read of the session reflected.
-- **Monotonic writes**: a session's writes are applied at every replica in the order the session issued them.
-- **Writes follow reads**: a write is ordered, at every replica, after every write that an earlier read of the session reflected. This is the per-session part of the reply-before-post guarantee.
+A change took about 44.5 ms at the 10 ms delay however the reads were done, because it goes to the leader, which needs a majority to store it.
 
-The first three together are equivalent to PRAM (Brzeziński, Sobaniec and Wawrzyniak 2003, cited by [Viotti and Vukolić](https://arxiv.org/abs/1512.00168)), and causal consistency entails all four ([Brzeziński, Sobaniec and Wawrzyniak 2004](https://dblp.org/rec/conf/pdp/BrzezinskiSW04.html)). They can be implemented by routing a session to one replica. Alternatively, the client carries the version of the latest write it has read or written and skips replicas that have not reached it. Azure Cosmos DB's session consistency level works the second way, with a session token per client.
+</details>
 
-## Measured: linearizable and serializable reads in etcd
+<details>
+<summary>How the runs were recorded</summary>
 
-etcd 3.7.3 replicates a key-value store with Raft; writes always go through Raft. The experiment ran three-member clusters on one machine with three clients. Each client issued 8 operations on one key per history, each a write of a unique value or a read with equal probability, and the checkers above classified every recorded history. The client configurations were:
+Three etcd 3.7.3 members shared two cores of one cloud machine, with a proxy between them that delayed every byte, or none at all for the runs at 0 ms. In each run three clients did 8 operations each on one key, at random a write of a new value or a read, with a pause of up to 2 ms before each. Every setting had five fresh clusters and 100 runs on each. No write failed or timed out, so the program never has to leave one out.
 
-- **linearizable, sticky**: each client talks only to its own member, with etcd's default linearizable reads;
-- **serializable, sticky**: the same, with serializable reads, answered from that member's applied state;
-- **serializable, spread**: every client is given all three endpoints, so the etcd client spreads its requests across members.
+In the third setting etcd's Go client was given all three members, and within a run 99.9% of its requests, reads and writes alike, went to the member after the last one.
 
-Each ran with 0, 2 and 10 ms of added one-way delay on all member-to-member traffic, on five fresh clusters, 100 histories per cluster. Counts are histories out of 100, averaged over the five clusters; between clusters a count varied by at most 19. A read is stale if some write that responded before the read was invoked has a higher etcd revision.
+The three clients ran in one process and read one clock, so their bars can be compared. A bar runs from just before the call to just after it. So it contains the time in which the server acted, and can only make a run easier to explain.
 
-| Reads, clients, delay | Linearizable | Sequential only |
-|---|---|---|
-| linearizable, sticky, all three delays | 100 | 0 |
-| serializable, sticky, 0 ms | 76.2 | 23.8 |
-| serializable, sticky, 2 ms | 53.2 | 46.8 |
-| serializable, sticky, 10 ms | 73.0 | 27.0 |
-| serializable, spread, 0 ms | 75.4 | 11.6 |
-| serializable, spread, 2 ms | 19.0 | 5.8 |
-| serializable, spread, 10 ms | 14.4 | 4.8 |
+The program above was compared with a second checker on all 4,500 runs and with a trial of every order on 1,500 small random ones. On the first rule, the only one it tests, Porcupine agrees on all the runs too. [Data, scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/consistency-experiments).
 
-| Reads, clients, delay | Causal only | Not causal | Stale reads |
-|---|---|---|---|
-| linearizable, sticky, all three delays | 0 | 0 | 0% |
-| serializable, sticky, 0 ms | 0 | 0 | 2.7% |
-| serializable, sticky, 2 ms | 0 | 0 | 8.8% |
-| serializable, sticky, 10 ms | 0 | 0 | 10.7% |
-| serializable, spread, 0 ms | 1.8 | 11.2 | 3.4% |
-| serializable, spread, 2 ms | 6.2 | 69.0 | 19.4% |
-| serializable, spread, 10 ms | 2.4 | 78.4 | 27.0% |
-
-"Sequential only" counts histories that are sequentially consistent and not linearizable, and "Causal only" those that are causal and not sequentially consistent. The median serializable read took 0.35 to 0.41 ms at every delay. A linearizable read took 1.11, 11.63 and 44.09 ms at 0, 2 and 10 ms.
-
-No history with linearizable reads was rejected. etcd documents that guarantee, so the result also serves as a check on the checkers.
-
-With sticky serializable reads, 24 to 47 of every 100 histories were not linearizable. The share is highest at 2 ms, and the cause was not investigated. Every one of these histories was sequentially consistent, as follows from how etcd serves them. A member's applied state is a prefix of the committed log. A member responds to a write only after applying it, and members apply entries in log order. The reads of a client that stays on one member therefore observe non-decreasing prefixes that include its own writes. Ordering all operations by log position, with each read after the last entry its member had applied, gives a sequential order that respects every client's program order.
-
-The minimal rejected sub-histories have two to five operations. Some are a read of the initial value after a write, others a read of an already overwritten value. The rest are two or three reads that together fix the order of two concurrent writes, which one of the reads then contradicts. One of the last kind comes from history 8 of cluster `ser-sticky-d10-s1` (10 ms between members):
-
-```plaintext
-P1  w(101)   [ 0.342, 43.976] ms   member m1, revision 104
-P2  w(202)   [ 3.527, 48.272] ms   member m2, revision 105
-P3  r→202    [36.889, 37.124] ms   member m3, revision 105
-P1  r→101    [45.765, 45.947] ms   member m1, revision 104
-P2  r→202    [53.351, 53.579] ms   member m2, revision 105
-```
-
-Without P2's last read the history would be linearizable, with w(202) taking effect before w(101). That read orders w(101) first, as the log does. P1's read, invoked after P3's read had returned 202, is then stale: member m1 had not yet applied revision 105, which m3 had applied about 9 ms earlier. This is the new-then-old inversion across members.
-
-<HistoryChecker preset="etcd" />
-
-Spreading the same serializable reads across members removes the per-client prefix property. At 2 and 10 ms of delay, 69.0 and 78.4 of every 100 histories were not even causal. The smallest rejections of causal memory are violations of read your writes. In one, a client wrote 102 at member m1 (revision 22), and its next read, sent to m2, returned the initial value at revision 20.
-
-> [!note]- How this was measured
-> Code, raw histories (`data/`) and output (`results.txt`) are in [consistency-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/consistency-experiments).
->
-> - **Machine:** a shared 4-vCPU Intel Xeon cloud VM on Linux 6.18, with every etcd member, the delay proxy and the recorder pinned to two CPUs. Recorder: Go 1.26, `go.etcd.io/etcd/client/v3` v3.7.3, Porcupine v1.3.1; checkers on Python 3.13.
-> - **Store:** the etcd v3.7.3 release binary, three members on loopback with default timeouts and a fresh data directory per cluster. `delayproxy.py` delays every byte on each member's peer port.
-> - **Workload** (`./experiment.sh`): before each history the key is reset to 0 and every member polled until it has applied the reset. Each operation is preceded by a uniform 0 to 2 ms pause. Intervals come from Go's monotonic clock around each call, so each contains the operation's true interval, which can only make a history easier to linearize. No write failed or timed out.
-> - **Classification:** `python3 classify.py --porcupine recorder/recorder data/*.jsonl.gz`, then `latency.py`. Porcupine agreed on all 4,500 histories. `validate.py` runs the checker validation and writes the fixtures for the figure's test.
-
-## Why stronger models cost coordination
-
-[Gilbert and Lynch (2002)](https://doi.org/10.1145/564585.564601) prove that no implementation of an atomic read/write object in an asynchronous network guarantees a response from every non-failed node when messages can be lost, so linearizability is unavailable under partition. Without partitions its cost is latency. A linearizable read takes a round of messages to a majority (Raft's heartbeat check, quorum reads) or relies on a lease and bounded clock drift, as the etcd read latencies show.
-
-Sequential consistency is also unavailable under partition ([Jepsen](https://jepsen.io/consistency/models/sequential)). Attiya and Welch's implementations order writes by atomic broadcast, which is equivalent to consensus.
-
-Causal consistency comes close to the strongest model that remains available. [Mahajan, Alvisi and Dahlin (2011)](https://cs.utexas.edu/~dahlin/papers/cac-tr.pdf) prove that "no consistency semantics stronger than real time causal consistency can be implemented" by a storage system that is always available and one-way convergent, in an asynchronous network where messages may be lost. They also prove that real-time causal consistency itself is achievable. That model adds to causal consistency the requirement that an operation which ends before another begins is not ordered after it.
-
-Eventual consistency requires no coordination and leaves the handling of anomalies to the application. [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]] make convergence a property of the data type.
-
-Given these costs, mixed-consistency systems provide linearizable operations for the few paths that require them (uniqueness, counters that gate real resources, leader election through [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|leases and fencing]]), session or causal guarantees for user-facing reads, and eventual consistency for bulk data. They choose the model per operation, as etcd's per-request serializable option does.
-
-## Related notes
-
-- [[systems/distributed-systems/foundations/clocks|clocks]]
-- [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|ordering events in distributed systems]]
-- [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|distributed cache coherence]]
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|managing critical state]]
-- [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs and conflict-free replication]]
-- [[systems/databases/transactions-serializability-isolation|transactions, serializability, and isolation levels]]
-- [[ml/training-systems/distributed-ml-runtimes|distributed ML runtime architecture]] (staleness in asynchronous parameter servers)
+</details>
