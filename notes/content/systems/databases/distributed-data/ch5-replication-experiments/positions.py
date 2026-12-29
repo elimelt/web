@@ -1,0 +1,289 @@
+"""What a position does and doesn't tell you, shown on real PostgreSQL servers.
+
+Four things are checked, each with assertions, and two are printed as the
+transcripts the note shows (positions-sync.txt, positions-reuse.txt):
+
+  session   session.py against a leader and two followers whose replay is
+            paused and resumed: no read misses the session's own write or an
+            earlier read, and without the position both happen
+  sync      synchronous_commit = on returns while the follower, which has
+            flushed the commit, can't show it yet
+  reuse     after a failover, new writes take the positions of lost ones, so
+            a bare position is satisfied by a server that never had the write
+  formats   what one UPDATE looks like in the write-ahead log and decoded
+            into rows (printed to positions-formats.txt)
+
+Nothing here is a timing. Needs PostgreSQL 16 and no Python packages, and runs
+as an unprivileged user:
+
+    python3 positions.py /tmp/some-empty-dir OUTPUT_DIR
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+from session import Session
+
+BIN = os.environ.get("PGBIN", "/usr/lib/postgresql/16/bin")
+BASE, OUT = map(os.path.abspath, sys.argv[1:3])
+PORT = {"leader": 7461, "near": 7462, "far": 7463}
+
+
+def run(*args, **kw):
+    r = subprocess.run(args, capture_output=True, text=True, **kw)
+    if r.returncode:
+        sys.exit(f"{' '.join(args)}\n{r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def pg(name, *args):
+    return run(f"{BIN}/{name}", *args)
+
+
+def machine(node, *how):
+    """A function that runs one SQL text on a server and returns its rows."""
+    def sql(text):
+        return run(f"{BIN}/psql", "-XAt", *(how or ["-q"]), "-v", "ON_ERROR_STOP=1", "-h", BASE,
+                   "-p", str(PORT[node]), "-U", "postgres", "-c", text).splitlines()
+    return sql
+
+
+def start(node):
+    pg("pg_ctl", "-D", f"{BASE}/{node}", "-l", f"{BASE}/{node}.log", "-w", "start")
+
+
+def stop(node, mode="fast"):
+    subprocess.run([f"{BIN}/pg_ctl", "-D", f"{BASE}/{node}", "-m", mode, "-w", "stop"], capture_output=True)
+
+
+def build():
+    shutil.rmtree(BASE, ignore_errors=True)
+    os.makedirs(BASE, mode=0o700)
+    pg("initdb", "-D", f"{BASE}/leader", "-U", "postgres", "--auth=trust", "-N")
+    with open(f"{BASE}/leader/postgresql.conf", "a") as f:
+        f.write(f"""
+listen_addresses = ''
+unix_socket_directories = '{BASE}'
+port = {PORT['leader']}
+shared_buffers = 16MB
+max_connections = 20
+wal_level = logical
+wal_keep_size = 64MB
+autovacuum = off
+checkpoint_timeout = 1h
+synchronous_commit = local
+""")
+    start("leader")
+    for node in ("near", "far"):
+        pg("pg_basebackup", "-D", f"{BASE}/{node}", "-R", "-X", "stream", "-c", "fast",
+           "-d", f"host={BASE} port={PORT['leader']} user=postgres application_name={node}")
+        with open(f"{BASE}/{node}/postgresql.conf", "a") as f:
+            f.write(f"port = {PORT[node]}\n")
+        start(node)
+
+
+def until(test, what, seconds=30):
+    end = time.monotonic() + seconds
+    while not test():
+        if time.monotonic() > end:
+            sys.exit(f"gave up waiting until {what}")
+        time.sleep(0.01)
+
+
+def caught_up(leader, *followers):
+    # Another process can add to the log, so compare with a position taken once.
+    at = leader("select pg_current_wal_lsn()")[0]
+    for f in followers:
+        until(lambda: f(f"select pg_last_wal_replay_lsn() >= '{at}'")[0] == "t", "a follower caught up")
+
+
+class Transcript:
+    """Runs statements and keeps them with their answers, as psql would show them."""
+
+    def __init__(self):
+        self.lines = []
+
+    def say(self, text):
+        self.lines += [f"-- {text}"]
+
+    def ask(self, name, sql, *how):
+        """`sql` is one line or several; `how` are more options for psql."""
+        rows = machine(name, "-F", "  ", *how)(sql)
+        first, *rest = sql.splitlines()
+        self.lines += [f"{name}> {first}", *(f"{' ' * len(name)}> {x}" for x in rest)]
+        self.lines += [f"  {r}" for r in rows] or ["  (0 rows)"]
+        return rows
+
+    def save(self, name):
+        with open(f"{OUT}/{name}", "w") as f:
+            f.write("\n".join(self.lines) + "\n")
+
+
+def session_check():
+    leader, near, far = machine("leader"), machine("near"), machine("far")
+    leader("create table thread (id int primary key, body text)")
+    caught_up(leader, near, far)
+    count = "select count(*) from thread"
+
+    # Without a position: near and far both paused, the new row is on neither.
+    for f in (near, far):
+        f("select pg_wal_replay_pause()")
+        until(lambda: f("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+    leader("insert into thread values (1, 'seen at the bakery')")
+    assert near(count) == ["0"], "a plain read should miss the write"
+    near("select pg_wal_replay_resume()")
+    caught_up(leader, near)
+    assert (near(count), far(count)) == (["1"], ["0"]), "a second read should go backwards"
+
+    # With one: a paused follower is waited for, then given up on.
+    s = Session(leader, patience=0.3)
+    assert s.read(near, count) == ["1"] and s.seen > 0
+    asked = []
+
+    def watched(sql):
+        asked.append(sql)
+        return leader(sql)
+
+    s.leader = watched
+    assert s.read(far, count) == ["1"] and count in asked, "the leader should have answered"
+    s.leader = leader
+    s.write("insert into thread values (2, 'going there now')")
+    assert s.read(near, count) == ["2"] and s.read(far, count) == ["2"]
+    far("select pg_wal_replay_resume()")
+    caught_up(leader, near, far)
+    s.leader = lambda sql: sys.exit("the leader was asked for a read it need not serve")
+    assert s.read(far, count) == ["2"]
+    print("session: ok")
+
+
+def sync_check():
+    leader, near = machine("leader"), machine("near")
+    leader("alter system set synchronous_standby_names = 'near'")
+    leader("select pg_reload_conf()")
+    until(lambda: leader("select sync_state from pg_stat_replication where application_name = 'near'") == ["sync"], "near is synchronous")
+    caught_up(leader, near)
+    # Replay is stopped by hand; a long query on the follower stops it the same way.
+    near("select pg_wal_replay_pause()")
+    until(lambda: near("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+    t = Transcript()
+    t.say("near is synchronous; its replay is paused by hand")
+    leader("alter database postgres set synchronous_commit = on")
+    t.ask("leader", "insert into thread values (3, 'found her');")
+    assert t.ask("near", "select body from thread where id = 3;") == []
+    row = t.ask("leader",
+                "select sent_lsn, write_lsn, flush_lsn, replay_lsn\nfrom pg_stat_replication\nwhere application_name = 'near';", "-x")
+    at = dict(r.split("  ") for r in row)
+    assert at["sent_lsn"] == at["write_lsn"] == at["flush_lsn"] != at["replay_lsn"]
+    near("select pg_wal_replay_resume()")
+    caught_up(leader, near)
+    assert near("select body from thread where id = 3") == ["found her"]
+    t.save("positions-sync.txt")
+
+    # Flushed is enough to survive: a paused follower replays the rest when promoted.
+    # far becomes a leader of its own here, and isn't used again.
+    far = machine("far")
+    leader("alter system set synchronous_standby_names = 'far'")
+    leader("select pg_reload_conf()")
+    until(lambda: leader("select sync_state from pg_stat_replication where application_name = 'far'") == ["sync"], "far is synchronous")
+    caught_up(leader, far)
+    far("select pg_wal_replay_pause()")
+    until(lambda: far("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+    leader("insert into thread values (4, 'she is home')")
+    assert far("select body from thread where id = 4") == []
+    far("select pg_promote()")
+    assert far("select body from thread where id = 4") == ["she is home"]
+
+    leader("alter system reset synchronous_standby_names")
+    leader("select pg_reload_conf()")
+    until(lambda: leader("show synchronous_standby_names") == [""], "no commit waits any more")
+    leader("alter database postgres reset synchronous_commit")
+    print("sync: ok")
+
+
+def formats_check():
+    leader = machine("leader")
+    leader("create table cats (id int primary key, name text, seen time)")
+    leader("insert into cats values (7, 'Misty', null)")
+    leader("select pg_create_logical_replication_slot('rows', 'test_decoding')")
+    leader("checkpoint")  # so that the next change carries a full copy of its page
+    leader("update cats set seen = now() where id = 7")
+    a = leader("select pg_current_wal_lsn()")[0]
+    leader("update cats set seen = now() where id = 7")
+    b = leader("select pg_current_wal_lsn()")[0]
+    rows = leader("select data from pg_logical_slot_get_changes('rows', null, null)")
+    leader("select pg_drop_replication_slot('rows')")
+    wal = pg("pg_waldump", "-p", f"{BASE}/leader/pg_wal", "-s", a, "-e", b, "-b")
+    heap = re.search(r"rmgr: Heap .*desc: (\w+).*old_off: (\d+).*new_off: (\d+)", wal)
+    block = re.search(r"blkref #0: (.*)", wal).group(1)
+    commit = re.search(r"rmgr: Transaction .*desc: (COMMIT)", wal).group(1)
+    row = next(x for x in rows[::-1] if x.startswith("table"))
+    cols = re.search(r"UPDATE: (id\S+) (name\S+) (seen.*)", row).groups()
+    with open(f"{OUT}/positions-formats.txt", "w") as f:
+        f.write(f"""-- the statement
+  update cats set seen = now() where id = 7;
+-- the write-ahead log, from pg_waldump
+  {heap[1]} old_off: {heap[2]}, new_off: {heap[3]}
+    {block}
+  {commit}
+-- the same change as a row, from test_decoding
+  table public.cats: UPDATE:
+""" + "".join(f"    {c}\n" for c in cols) + "  COMMIT\n")
+    print("formats: ok")
+
+
+def reuse_check():
+    leader, near = machine("leader"), machine("near")
+    caught_up(leader, near)
+    leader("create table msg (n int primary key, body text)")
+    leader("insert into msg values (1, 'red collar?')")
+    caught_up(leader, near)
+    # The follower is cut off, so the last insert is confirmed and never sent.
+    near("alter system set primary_conninfo = ''")
+    near("select pg_reload_conf()")
+    until(lambda: near("select count(*) from pg_stat_wal_receiver") == ["0"], "near is cut off")
+    t = Transcript()
+    t.say("near has lost its connection to the leader")
+    t.ask("leader", "insert into msg values (2, 'in our garden!');")
+    token = t.ask("leader", "select pg_current_wal_lsn();")[0]
+    stop("leader", "immediate")
+    t.say("the leader dies, and near is promoted")
+    near("select pg_promote()")
+    until(lambda: near("select pg_is_in_recovery()") == ["f"], "near leads")
+    first = near(f"select pg_current_wal_lsn() >= '{token}'")
+    n, passed = 2, []
+    while near(f"select pg_current_wal_lsn() >= '{token}'") != ["t"]:
+        near(f"insert into msg values ({n}, 'any news?')")
+        n += 1
+        assert n < 100000
+    t.say(f"near takes {n - 2} new message{'s' if n != 3 else ''}, then:")
+    ok = t.ask("near", f"select pg_current_wal_lsn() >= '{token}';")
+    got = t.ask("near", "select * from msg;")
+    assert first == ["f"] and ok == ["t"]
+    assert got == ["1  red collar?", "2  any news?"], got
+    hist = [x for x in open(f"{BASE}/near/pg_wal/00000002.history").read().split("\n") if x]
+    t.say("the history file it wrote when promoted")
+    t.lines += [f"  {x.replace(chr(9), '  ')}" for x in hist]
+    end = hist[-1].split("\t")[1]
+    lost = near(f"select '{token}'::pg_lsn > '{end}'::pg_lsn")
+    assert lost == ["t"], "the history shows that the token's position was never reached on timeline 1"
+    t.save("positions-reuse.txt")
+    print("reuse: ok", {"token": token, "first": first, "switch": end, "inserts": n - 2})
+
+
+def main():
+    try:
+        build()
+        print(run(f"{BIN}/postgres", "--version").strip())
+        session_check()
+        sync_check()
+        formats_check()
+        reuse_check()
+    finally:
+        for node in ("far", "near", "leader"):
+            stop(node, "immediate")
+
+
+main()
