@@ -3,7 +3,8 @@
 
 def search(graph):
     """The closing order, and the first cycle met."""
-    state, path, order, cycle = {}, [], [], []
+    state, path = {}, []
+    order, cycle = [], []
 
     def visit(u):
         state[u] = "open"
@@ -12,7 +13,8 @@ def search(graph):
             if v not in state:
                 visit(v)
             elif state[v] == "open" and not cycle:
-                cycle.extend(path[path.index(v):] + [v])
+                i = path.index(v)
+                cycle.extend(path[i:] + [v])
         path.pop()
         state[u] = "closed"
         order.append(u)
@@ -74,7 +76,8 @@ def components(graph):
 def components_once(graph):
     """Tarjan (1972): one search and a second stack."""
     index, low = {}, {}
-    waiting, on_stack, parts = [], set(), []
+    waiting, on_stack = [], set()
+    parts = []
 
     def visit(u):
         index[u] = low[u] = len(index)

@@ -3,7 +3,7 @@
 
 import { define, part } from "#lib/figure.ts";
 import { FILES, added, trace } from "./model.ts";
-import { barStyle, chartHeight, linesHtml, readoutHtml } from "./render.ts";
+import { barStyle, linesHtml, readoutHtml } from "./render.ts";
 
 define("dfs-import-bars", (root) => {
   const menus = [...root.querySelectorAll<HTMLSelectElement>("select")];
@@ -14,15 +14,25 @@ define("dfs-import-bars", (root) => {
     for (const menu of menus) {
       menu.disabled = false;
       menu.value = graph && [...menu.options].some((o) => o.value === state) ? state : "";
-      menu.classList.toggle("ib-added", menu.value !== "");
+      const chosen = menu.value !== "";
+      menu.options[0].text = chosen ? "take it out" : "add…";
+      menu.parentElement!.classList.toggle("ib-added", chosen);
+      menu.previousElementSibling!.textContent = chosen ? menu.selectedOptions[0].text : "add…";
     }
     for (const bar of root.querySelectorAll<HTMLElement>("[data-module]")) bar.setAttribute("style", barStyle(t, bar.dataset.module!));
-    part(root, "chart").style.height = chartHeight(t);
     part(root, "lines").innerHTML = linesHtml(t);
     part(root, "readout").innerHTML = readoutHtml(t, graph ? state : "");
   };
 
   for (const menu of menus) menu.addEventListener("change", () => show(menu.value));
+  part(root, "readout").addEventListener("click", (event) => {
+    const undo = (event.target as Element).closest<HTMLElement>("[data-undo]");
+    if (!undo) return;
+    const from = menus.find((menu) => menu.value === undo.dataset.undo);
+    show("");
+    from?.focus({ preventScroll: true });
+  });
   show("");
-  return { apply: show, target: () => part(root, "chart") };
+  // The files show what was added, so bring all of it into view if it fits.
+  return { apply: show, target: () => (root.offsetHeight < innerHeight ? root : part(root, "chart")) };
 });
