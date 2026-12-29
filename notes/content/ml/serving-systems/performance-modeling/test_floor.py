@@ -93,9 +93,7 @@ def printed():
     ref.append(f"| Most tokens/s, per GPU | {a['rate']:.0f} | {b['rate']:,.0f} |")
     for name, m in (("A100", F.A100), ("H100", F.H100)):
         ref.append(f"| {m[0] / 1e12:.0f} | {m[1] / 1e12:g} | {m[0] / m[1]:.0f} | {F.ridge_rows(8192, 2, *m):.0f} |")
-    d = steps[2048, "nvlink", 312]
-    ref += [f"equal at {r['break_even']['280']:.0f} tokens", f"compute takes {ms(d['compute'])}",
-            f"{round(d['rate'], -1):,.0f} tokens/s", f"equal at {r['break_even']['312']:.0f}."]
+    ref += [f"equal at {r['break_even']['280']:.0f} tokens", f"equal at {r['break_even']['312']:.0f}."]
     cpu = {c["rows"]: c for c in r["cpu"]}
     gpu = {g["tokens"]: g for g in r["gpu"]}
     card = steps[2048, "nic", 280]
@@ -107,8 +105,10 @@ def printed():
             f"at {r['ridge_rows']['h100']:.0f} tokens", f"need {gpu[1024]['us']:.0f} µs",
             f"at least {ms(card['network'])}", f"Up to {r['break_even']['280']:.0f} tokens",
             f"products take {ms(b['compute'])}, reading the keys and values {b['memory'] - 8.75:.0f}, and the exchanges {b['network']:.0f}",
-            f"about {round(b['in_turn'], -1):.0f} ms, or {b['max'] / b['in_turn']:.0%} of the ceiling",
-            f"{a['compute']:.0f} + {a['memory'] - 8.75:.0f} + {a['network']:.0f} = {ms(a['in_turn'])}, or {256 / a['in_turn'] / (2048 / b['max']):.0%}"]
+            f"about {round(b['in_turn'], -1):.0f} ms where the floor is {b['max']:.0f}, or {b['max'] / b['in_turn']:.0%} of the ceiling",
+            f"comes to {256 / a['in_turn'] / (2048 / b['max']):.0%}",
+            f"the other would take {sum(1e3 * w / p for w, p in zip(F.product(16, 16384, 4), F.XEON)):.0f}",
+            f"{a['compute']:.0f} + {a['memory'] - 8.75:.0f} + {a['network']:.0f} = {ms(a['in_turn'])}"]
     sweep = {s["intensity"]: s for s in r["sweep"]}
     note += [f"{sweep[128.0]['share']:.0%} of its", f"{sweep[8.0]['share']:.0%} near balance",
              f"it got {sweep[1.0]['share']:.0%}", f"have given {sweep[1.0]['share_in_turn']:.0%}",

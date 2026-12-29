@@ -36,12 +36,12 @@ Lower bounds on running time from arithmetic, memory and network. [Performance m
 | Quantity | Value |
 | --- | --- |
 | Time | at least the larger of FLOPs / peak and bytes / bandwidth |
-| Time if the two take turns | their sum, at most twice the bound |
+| Time if the two take turns | their sum, an estimate and at most twice the bound |
 | Rate, FLOP/s | at most the smaller of peak and $I$ × bandwidth |
 | Intensity $I$, FLOP/byte | FLOPs / bytes moved to or from memory |
 | Ridge point, FLOP/byte | peak / bandwidth |
 
-Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds always hold, provided that peak and bandwidth are the highest that this data type, instruction and mix of reads and writes can reach. Code gets to them only if memory and arithmetic work at the same time.
+Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds hold if peak and bandwidth are the highest that this data type, instruction and mix of reads and writes can reach. Code gets to them only if memory and arithmetic work at the same time.
 
 ## Intensity
 
@@ -52,12 +52,12 @@ $S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is
 | Elementwise $a + b$ with the result stored | ${1 / (3S)}$ | 0.17 |
 | Dot product | ${1 / S}$ | 0.5 |
 | One row (one token) times a large matrix | ${2 / S}$ | 1 |
-| $M$ rows (tokens) times a $K \times N$ matrix, exact | $\dfrac{2MKN}{S(MK + KN + MN)}$ | set ${S = 2}$ |
+| $M$ rows (tokens) times a $K \times N$ matrix, exact, with ${q = 1 + M/K + M/N}$ | ${2M / (qS)}$ | ${M / q}$ |
 | $M$ rows, short form for $K$ and $N$ much larger than $M$ | ${2M / S}$ | $M$ |
 | Decode attention, one new token per request, $g$ query heads per key head | ${2g / S}$ | $g$ |
 
 - On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because the line that is written gets read first.
-- For a square matrix the exact value is the short form divided by ${1 + 2M/K}$, so the short form is 25% too high at ${M = K/8}$.
+- For a square matrix the short form is 25% too high at ${M = K/8}$.
 - Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel](/ml/serving-systems/attention-kernels) reads once for all.
 
 ## Ridge points
@@ -84,7 +84,7 @@ One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.or
 | **Compute time**, if attention's own arithmetic is small beside that of the weight matrices | ${2BP / \text{Compute}}$ |
 | **Network time**, for two ring AllReduces per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
 | **Highest rate**, tokens/s of all GPUs together. Divide by $N$ for one GPU. Reached only if compute time is the largest. | ${\text{Compute} / (2P)}$ |
-| **Batch at which memory and compute time are equal**, in tokens | highest rate × memory time |
+| **Batch at which memory and compute time are equal**, in tokens, if memory time doesn't change with the batch | highest rate × memory time |
 
 For requests with $p$ prompt tokens and $d$ output tokens on average, at a rate of $R$ tokens/s, bound or measured:
 
@@ -107,8 +107,8 @@ $P$ is 70 billion, $D$ 8192, $L$ 80 and $S$ 2. NanoFlow's figures per GPU are 80
 | Limited by | memory | compute |
 | Most tokens/s, per GPU | 800 | 2,000 |
 
-Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s instead of 280, compute takes 115 ms at 2,048 tokens, the ceiling is 2,230 tokens/s per GPU and the two are equal at 713.
+Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s they are equal at 713.
 
-## Left out
+## What the formulas leave out
 
 Time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, the fixed delay of each network exchange, and the latency of any one request.
