@@ -36,5 +36,7 @@ define("bigtable-read", (root) => {
       s.open = -1;
       draw();
     },
+    /** From its top, the figure shows the address, the filters and all the files. */
+    target: () => input.parentElement,
   };
 });

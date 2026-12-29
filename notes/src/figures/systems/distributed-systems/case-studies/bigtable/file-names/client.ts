@@ -2,7 +2,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import type { Op } from "../webtable/files.ts";
-import { act, drawingHtml, opening, opsHtml, rowsHtml, stepsHtml } from "./render.ts";
+import { act, can, drawingHtml, opening, rowsHtml, stepHtml } from "./render.ts";
 
 define("bigtable-files", (root) => {
   let s = opening();
@@ -11,10 +11,9 @@ define("bigtable-files", (root) => {
   const draw = () => {
     rows.innerHTML = rowsHtml(s);
     part(root, "drawing").innerHTML = drawingHtml(s);
-    part(root, "steps").innerHTML = stepsHtml(s);
-    const held = (document.activeElement as HTMLElement | null)?.dataset?.op;
-    ops.innerHTML = opsHtml(s, true);
-    if (held) (ops.querySelector<HTMLElement>(`[data-op="${held}"]:not(:disabled)`) ?? ops.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+    part(root, "step").innerHTML = stepHtml(s);
+    // Not disabled: a button that can do nothing more keeps the focus.
+    for (const b of ops.querySelectorAll<HTMLElement>("[data-op]")) b.setAttribute("aria-disabled", String(!can(s, b.dataset.op as Op)));
   };
   const choose = (id: number, focus = false) => {
     s = { ...s, chosen: id };

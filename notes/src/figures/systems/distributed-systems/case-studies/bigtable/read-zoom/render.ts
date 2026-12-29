@@ -61,18 +61,21 @@ function filesHtml(t: Tablet, r: Read, open: number): string {
   return `<div class="bz-file"><span>memory</span><span class="bz-track bz-memory">${memory}${line}</span><em>${inMemory}</em></div>${rows.join("")}`;
 }
 
-const cellHtml = (c: Cell, row: string): string =>
-  `<li class="${c.row === row ? "bz-hit" : ""}"><code>${esc(c.row)}</code><span>${esc(c.words)}</span><small>${esc(c.note.split("/").at(-1)!)}</small></li>`;
+/** The last part of a note's name, and for an index the folder too, since there are many. */
+export const short = (note: string): string => note.split("/").slice(note.endsWith("/index") ? -2 : -1).join("/");
+
+const cellHtml = (c: Cell, i: number, all: readonly Cell[], row: string): string =>
+  `<li class="${c.row === row ? "bz-hit" : ""}${c.row === all[i - 1]?.row ? " bz-same" : ""}"><code>${esc(c.row)}</code><small>${esc(short(c.note))}</small><span>${esc(c.words)}</span></li>`;
 
 function blockHtml(t: Tablet, r: Read, open: number): string {
-  if (open < 0) return "";
+  if (open < 0) return `<p class="bz-head">The answer came from memory alone.</p>`;
   const got = r.files[open];
   const f = t.files[open];
   const cells = got.blocks.flatMap((b) => f.blocks[b].cells);
   const bytes = got.blocks.reduce((n, b) => n + f.blocks[b].bytes, 0);
   const wanted = got.cells.reduce((n, c) => n + c.bytes, 0);
   const what = got.blocks.length > 1 ? `Blocks ${got.blocks.map((b) => b + 1).join(" and ")}` : `Block ${got.blocks[0] + 1}`;
-  return `<p class="bz-head">${what} of ${f.name}: <b>${count(bytes)}</b> bytes fetched, <b>${count(wanted)}</b> about this page</p><ol class="bz-cells">${cells.map((c) => cellHtml(c, r.row)).join("")}</ol>`;
+  return `<p class="bz-head">${what} of ${f.name}: <b>${count(bytes)}</b> bytes fetched, <b>${count(wanted)}</b> about this page</p><ol class="bz-cells">${cells.map((c, i) => cellHtml(c, i, cells, r.row)).join("")}</ol>`;
 }
 
 const shape = (left: number): string =>
@@ -102,6 +105,6 @@ export function render(): string {
   const s = start();
   return `<p class="bz-ask"><label for="bz-address">Who links to</label> <input id="bz-address" type="text" name="address" value="${DEFAULT}" list="bz-pages" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" disabled></p>
 <datalist id="bz-pages">${SUGGEST.map((d) => `<option value="${d}"></option>`).join("")}</datalist>
-<div data-part="body">${bodyHtml(s)}</div>
-<label class="bz-check"><input type="checkbox" name="filters" checked disabled> ask each file's Bloom filter first</label>`;
+<label class="bz-check"><input type="checkbox" name="filters" checked disabled> ask each file's Bloom filter first</label>
+<div data-part="body">${bodyHtml(s)}</div>`;
 }
