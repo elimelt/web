@@ -60,7 +60,7 @@ export class Cafe {
     if (!old || old.text !== text) this.pages.set(path, { text, tag: `"v${++this.version}"`, by });
   }
 
-  private find(path: string): [text: string | null, tag: string | null, methods: string] {
+  find(path: string): [text: string | null, tag: string | null, methods: string] {
     if (path === "/orders") return [this.orders.map((o, i) => `${i + 1}. ${o}\n`).join(""), `"o${this.orders.length}"`, "GET, HEAD, POST, OPTIONS"];
     if (path.startsWith("/orders/")) {
       const n = path.slice(8);
@@ -141,7 +141,8 @@ export function parse(input: string): { request: Request; rest: string } | numbe
   const text = new TextDecoder();
   const body = text.decode(tail.slice(0, length)).replace(/\r\n/g, "\n");
   const last = parts[2] === "HTTP/1.0" || (headers.connection ?? "").toLowerCase().includes("close");
-  return { request: { method: parts[0], path: parts[1], headers, body, last, length: "content-length" in headers ? length : null }, rest: text.decode(tail.slice(length)) };
+  const path = parts[1].replace(/^https?:\/\/[^/?]+/i, "") || "/"; // a full URL is fine too
+  return { request: { method: parts[0], path, headers, body, last, length: "content-length" in headers ? length : null }, rest: text.decode(tail.slice(length)) };
 }
 
 export function message([status, fields, content]: Said, method: string, date: string): string {
@@ -155,7 +156,7 @@ export interface Step {
   request: Request | null; // null: it couldn't be read as one
   said: Said;
   text: string;
-  before: Page | null; // the page it was about, before
+  before: Page | null; // what it was about, before: a page or the list of orders
   repeated: boolean; // the answer was kept from an earlier request with this key
   raw: string; // what was left to read when it began
 }
@@ -176,7 +177,8 @@ export function converse(cafe: Cafe, sent: string, date: string): { steps: Step[
       return { steps, waiting: null, closed: true };
     }
     const { method, path, headers, body, last } = got.request;
-    const before = cafe.pages.get(path) ?? null;
+    const [text, tag] = cafe.find(path);
+    const before = text === null ? null : { text, tag: tag!, by: cafe.pages.get(path)?.by ?? "" };
     const repeated = cafe.keys.has(headers["idempotency-key"] ?? "");
     const [status, fields, content] = cafe.handle(method, path, headers, body);
     const said: Said = [status, last ? [...fields, ["Connection", "close"]] : fields, content];
@@ -198,11 +200,17 @@ export interface Exchange {
   changed: boolean; // did the server's side change?
 }
 
+/** Something that happened on the server without a request of the reader's. */
+export interface Event {
+  said: string;
+}
+
 export interface State {
   cafe: Cafe;
   draft: string; // what is in the box, with plain line ends
   seen: string; // the menu's tag in the last reply that arrived
   log: Exchange[];
+  past: (Exchange | Event)[]; // the log, with Ana's changes in their place
   note: string; // something that happened without a request
 }
 
@@ -237,7 +245,7 @@ export function wire(draft: string): string {
 
 const fingerprint = (c: Cafe): string => JSON.stringify([[...c.pages].map(([k, p]) => [k, p.text, p.tag]), c.orders]);
 
-export const start = (): State => ({ cafe: new Cafe(), draft: DRAFTS.get(), seen: '"v1"', log: [], note: "" });
+export const start = (): State => ({ cafe: new Cafe(), draft: DRAFTS.get(), seen: '"v1"', log: [], past: [], note: "" });
 
 export function write(s: State, d: Draft): void {
   s.draft = DRAFTS[d](s.seen);
@@ -247,7 +255,9 @@ export function send(s: State, fate: Fate, date: string): void {
   const line = s.draft.trimStart().split("\n")[0].replace(/ HTTP\/\S+$/, "");
   const before = fingerprint(s.cafe);
   const { steps, waiting } = fate === "request lost" ? { steps: [], waiting: null } : converse(s.cafe, wire(s.draft), date);
-  s.log.push({ line, fate, steps, waiting, changed: fingerprint(s.cafe) !== before });
+  const exchange = { line, fate, steps, waiting, changed: fingerprint(s.cafe) !== before };
+  s.log.push(exchange);
+  s.past.push(exchange);
   s.note = "";
   if (fate !== "ok") return;
   for (const { request, said } of steps) {
@@ -260,6 +270,7 @@ export function ana(s: State): void {
   const now = s.cafe.pages.get("/menu")?.text;
   const next = ANA[(ANA.indexOf(now ?? "") + 1) % ANA.length];
   s.cafe.put("/menu", next, "Ana");
+  s.past.push({ said: `Ana: ${next.trim().replace("\n", ", ")}` });
   s.note = "Ana replaced /menu. Nobody tells you.";
 }
 

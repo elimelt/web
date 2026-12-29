@@ -136,6 +136,11 @@ test("every odd request gets a reason", () => {
     ["GET /<script>alert(1)</script> HTTP/1.1\nHost: a\n\n", /&lt;script/],
     ["PUT /menu HTTP/1.1\nHost: a\nIf-Match: W/\"v1\"\nContent-Length: 0\n\n", /weak/],
     ["PUT /menu HTTP/1.1\nHost: a\nIf-None-Match: *\nContent-Length: 0\n\n", /no such page/],
+    ['POST /orders HTTP/1.1\nHost: a\nIf-Match: "o5"\nContent-Length: 0\n\n', /only if <code>\/orders<\/code> was still &quot;o5&quot;\. It is &quot;o0&quot;/],
+    ['PUT /lunch HTTP/1.1\nHost: a\nIf-Match: "v1"\nContent-Length: 0\n\n', /There is none/],
+    ["GET /menu HTTP/0.9\nHost: a\n\n", /speaks only HTTP\/1\.1/],
+    ["GET /menu HTTP/1.2\nHost: a\n\n", /speaks only HTTP\/1\.1/],
+    ["GET http://cafe.example/menu HTTP/1.1\nHost: a\n\n", /Reading changes nothing/],
   ];
   for (const [draft, want] of cases) {
     const s = start();
@@ -147,4 +152,25 @@ test("every odd request gets a reason", () => {
   const s = start();
   for (let i = 0; i < 6; i++) ana(s);
   assert.equal(s.cafe.pages.get("/menu")!.tag, '"v7"');
+});
+
+test("the history shows Ana's change where it happened", () => {
+  const log = parts(play("overwrite Ana", DATE)).log.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  assert.equal(log, "|GET /menu |200|Ana: soup 7, bread 3|PUT /menu |204|");
+});
+
+test("a page other than the menu is called by its name", () => {
+  const s = start();
+  for (const text of ["pie 9", "pie 8"]) {
+    s.draft = `PUT /lunch HTTP/1.1\nHost: a\nContent-Length: 5\n\n${text}`;
+    send(s, "ok", DATE);
+  }
+  assert.equal(parts(s).why, "<code>/lunch</code> is now what you sent.");
+});
+
+test("a guarded PUT that goes through isn't blamed for Ana's price", () => {
+  const s = play("ask after Ana", DATE);
+  write(s, "guard");
+  send(s, "ok", DATE);
+  assert.match(parts(s).why, /still the version you named/);
 });

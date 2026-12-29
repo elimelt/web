@@ -8,7 +8,7 @@ export const PRESETS: [value: string, label: string][] = [
   ["max-age=3600", "max-age=3600"],
   ["no-cache", "no-cache"],
   ["no-store", "no-store"],
-  ["", "no header at all"],
+  ["", "no Cache-Control"],
 ];
 export const OPENING = { field: "max-age=3600", change: 720 };
 
@@ -16,8 +16,9 @@ export const clock = (m: number): string => `${Math.floor(m / 60)}:${String(m % 
 const pos = (m: number): string => (((m - OPEN) / (CLOSE - OPEN)) * 100).toFixed(2);
 
 export function span(minutes: number): string {
-  if (minutes < 1) return `${Math.round(minutes * 60)} seconds`;
-  if (minutes < 120) return `${Math.round(minutes)} minutes`;
+  const n = (x: number, unit: string) => `${x} ${unit}${x === 1 ? "" : "s"}`;
+  if (minutes < 1) return n(Math.round(minutes * 60), "second");
+  if (minutes < 120) return n(Math.round(minutes), "minute");
   if (minutes < 60 * 48) return `${+(minutes / 60).toFixed(1)} hours`;
   return `${Math.round(minutes / 1440).toLocaleString("en-US")} days`;
 }
@@ -48,8 +49,9 @@ export function sayHtml(d: Day): string {
     : life === 0
       ? "The copy is kept, and checked before every use."
       : guessed
-        ? `The page last changed 10 days ago, so the browser guesses that it will hold for a tenth of that, ${span(life)}.`
+        ? `Last-Modified says that the page last changed 10 days ago. The browser guesses that it will hold for a tenth of that, ${span(life)}.`
         : `The copy may be shown for ${span(life)} without asking.`;
+  if (d.open) return `${rule} The old price was still showing at the last view of the day, <b>${span(d.worst)}</b> after the change.`;
   return d.worst ? `${rule} The old price was last shown <b>${span(d.worst)}</b> after the change.` : `${rule} Nobody saw an old price.`;
 }
 

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { day, policy, VIEWS } from "./model.ts";
+import { sayHtml, span } from "./render.ts";
 
 let up = import.meta.dirname;
 while (!existsSync(path.join(up, "content"))) up = path.dirname(up);
@@ -37,4 +38,12 @@ test("the views the text counts", () => {
   assert.deepEqual(count("max-age=3600"), [2, 7, 6, 2, 42]);
   assert.deepEqual(count("no-cache"), [2, 13, 0, 0, 0]);
   assert.deepEqual(count("no-store"), [15, 0, 0, 0, 0]);
+});
+
+test("says when the old price outlasts the day", () => {
+  assert.match(sayHtml(day("", 720)), /tenth of that, 24 hours\. The old price was still showing at the last view/);
+  assert.match(sayHtml(day("max-age=31536000", 720)), /365 days .* still showing at the last view/);
+  assert.match(sayHtml(day("max-age=3600", 720)), /last shown <b>42 minutes<\/b> after/);
+  assert.match(sayHtml(day("no-cache", 720)), /Nobody saw/);
+  assert.deepEqual([1 / 60, 1, 2].map(span), ["1 second", "1 minute", "2 minutes"]);
 });

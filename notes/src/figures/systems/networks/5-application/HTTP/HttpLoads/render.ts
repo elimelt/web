@@ -25,7 +25,8 @@ export const SPAN = 40;
 export const load = (rtt: Rtt, kind: Kind): Load => (data as unknown as Record<Rtt, Record<Kind, Load>>)[rtt][kind];
 
 export const seconds = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`);
-export const trips = (ms: number, rtt: Rtt): string => `${Math.round(ms / Number(rtt))} round trips`;
+/** A load's time in units of the round trip. It includes the sending, so it isn't a count. */
+export const trips = (ms: number, rtt: Rtt): string => `${Math.round(ms / Number(rtt))} round trips long`;
 
 export function bars(rtt: Rtt, kind: Kind): string {
   const { rows } = load(rtt, kind);
@@ -60,5 +61,6 @@ export function render(rtt: Rtt = "100"): string {
   return `<div class="hl-top"><div class="hl-pick" role="radiogroup" aria-label="Round trip"><span>Round trip</span>${picks}</div><button type="button" name="play" disabled>Load the page, at true speed</button></div>
 <ol class="hl-rows" data-part="rows">${rowsHtml(rtt)}</ol>
 <div class="hl-axis" aria-hidden="true">${axis}</div>
-<p class="hl-key"><span><i class="hl-open"></i> connecting</span><span><i class="hl-wait"></i> waiting for the reply</span><span><i class="hl-recv"></i> receiving it</span><span class="hl-unit">across: round trips</span></p>`;
+<p class="hl-unit">time, in round trips</p>
+<p class="hl-key"><span><i class="hl-open"></i> connecting</span><span><i class="hl-wait"></i> waiting for the reply</span><span><i class="hl-recv"></i> from its first byte to its last</span></p>`;
 }

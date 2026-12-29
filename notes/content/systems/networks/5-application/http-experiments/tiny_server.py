@@ -9,6 +9,7 @@ protocol follows RFC 9110 and RFC 9112; the section numbers are beside the
 code. record.py talks to it over TCP and stores what it answers, and the
 figure on the page is tested against those answers.
 """
+import re
 import socket
 import sys
 import threading
@@ -152,7 +153,8 @@ def parse(data):
         return None
     body = rest[:int(length)].decode("utf-8", "replace").replace("\r\n", "\n")
     last = parts[2] == "HTTP/1.0" or "close" in headers.get("connection", "").lower()  # 9112 9.3
-    return (parts[0], parts[1], headers, body, last), rest[int(length):]
+    path = re.sub(r"^https?://[^/?]+", "", parts[1], flags=re.I) or "/"  # 9112 3.2.2: a full URL is fine too
+    return (parts[0], path, headers, body, last), rest[int(length):]
 
 
 def message(status, fields, content, method="GET", date=None):

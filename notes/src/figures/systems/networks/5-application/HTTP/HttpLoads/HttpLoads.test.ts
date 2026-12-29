@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { bars, KINDS, load, RTTS, trips } from "./render.ts";
+import { bars, KINDS, load, RTTS, seconds, trips } from "./render.ts";
 
 let up = import.meta.dirname;
 while (!existsSync(path.join(up, "content"))) up = path.dirname(up);
@@ -37,4 +37,10 @@ test("the round trips the text gives", () => {
   assert.deepEqual(n("50"), [94, 34, 18, 10, 8]);
   assert.deepEqual(n("10"), [99, 40, 20, 12, 11]);
   assert.match(bars("100", "h2-1"), /hl-recv/);
+});
+
+test("times the text gives are the figure's", () => {
+  const ms = (rtt: "10" | "100") => KINDS.map(([k]) => seconds(load(rtt, k).ms));
+  assert.deepEqual(ms("100"), ["9.39 s", "3.37 s", "1.82 s", "1.02 s", "814 ms"]);
+  assert.deepEqual(ms("10"), ["990 ms", "395 ms", "198 ms", "118 ms", "109 ms"]);
 });

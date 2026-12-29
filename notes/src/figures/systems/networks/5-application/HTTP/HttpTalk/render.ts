@@ -27,6 +27,10 @@ function whyBad(raw: string): string {
   return "Content-Length has to be one whole number.";
 }
 
+/** What a target is called in a sentence. */
+const thing = (path: string) => (path === "/menu" ? "the menu" : quote(path));
+const cap = (t: string) => t.replace(/^t/, "T");
+
 function whyRefused(step: Step, log: readonly Exchange[]): string {
   const { request, before } = step;
   const h = request!.headers;
@@ -34,7 +38,7 @@ function whyRefused(step: Step, log: readonly Exchange[]): string {
   if (!before) return "You asked for this only if a certain version was still there. There is none, and nothing was done.";
   if (/W\//.test(h["if-match"])) return "A weak tag (W/) never satisfies If-Match, which needs the very same bytes.";
   const own = before.by === "you" && log.some((e) => e.fate === "reply lost" && e.changed);
-  return `You asked for this only if the menu was still ${esc(h["if-match"])}. It is ${esc(before.tag)}, so nothing was done.${own ? " The change you ran into is your own." : ""}`;
+  return `You asked for this only if ${thing(request!.path)} was still ${esc(h["if-match"])}. It is ${esc(before.tag)}, so nothing was done.${own ? " The change you ran into is your own." : ""}`;
 }
 
 /** Why the server said this, for one exchange. log holds the exchanges before it. */
@@ -55,15 +59,16 @@ export function why(e: Exchange, log: readonly Exchange[] = []): string {
     if (e.steps.length > 1) out.push(`${e.steps.length} replies: what follows one request is read as the next.`);
     if (status === 200) {
       const asked = request!.headers["if-none-match"];
-      out.push(asked && before ? `Your copy was ${esc(asked)}. The menu is now ${esc(before.tag)}, so you get all of it.` : m === "HEAD" ? "The same headers as for GET, without the text." : "Reading changes nothing on the server.");
+      out.push(asked && before ? `Your copy was ${esc(asked)}. ${cap(thing(request!.path))} is now ${esc(before.tag)}, so you get all of it.` : m === "HEAD" ? "The same headers as for GET, without the text." : "Reading changes nothing on the server.");
     } else if (status === 304) out.push(`Your copy is still the current one, so its ${size(before?.text ?? "") || "few"} bytes are not sent again.`);
     else if (status === 204 && m === "OPTIONS") out.push("Allow lists what can be done here.");
     else if (m === "PUT" && (status === 204 || status === 201)) {
       if (request!.length === null) out.push("Without a Content-Length the server takes the text to be empty, and stores that.");
       else if (status === 201) out.push(`There was no page at ${path}. Now there is.`);
-      else if (!e.changed) out.push("The menu already said this. Sending it again changed nothing.");
+      else if (!e.changed) out.push(`${cap(thing(request!.path))} already said this. Sending it again changed nothing.`);
+      else if ("if-match" in request!.headers) out.push(`${cap(thing(request!.path))} was still the version you named, so it is now what you sent.`);
       else if (before?.by === "Ana") out.push("Ana’s new price is gone, and nobody was told.");
-      else out.push("The menu is now what you sent.");
+      else out.push(`${cap(thing(request!.path))} is now what you sent.`);
     } else if (status === 204) out.push(`${path} is gone.`);
     else if (status === 201 && step.repeated) out.push("The server had seen this key. It repeated its first answer and added nothing.");
     else if (status === 201) {
@@ -80,7 +85,7 @@ export function why(e: Exchange, log: readonly Exchange[] = []): string {
     else if (status === 413) out.push("This small server takes bodies of up to 400 bytes.");
     else if (status === 422) out.push("This key was used for a different order.");
     else if (status === 501) out.push(m !== m.toUpperCase() ? "Methods are case-sensitive, so the server doesn’t know this one." : "The server doesn’t know this method.");
-    else if (status === 505) out.push("From version 2 on, HTTP is no longer sent as text like this.");
+    else if (status === 505) out.push(/HTTP\/([2-9]|\d\d)/.test(step.raw.split("\r\n")[0]) ? "From version 2 on, HTTP is no longer sent as text like this." : "This small server speaks only HTTP/1.1 and HTTP/1.0.");
     else if (status === 507) out.push("This small server holds four pages.");
   }
   if (e.waiting !== null) {
@@ -122,7 +127,7 @@ export interface Parts {
 export function parts(s: State): Parts {
   const last = s.log.at(-1);
   const said = s.note ? esc(s.note) : last ? why(last, s.log.slice(0, -1)) : "Nothing sent yet.";
-  const log = s.log.slice(-4).map((e) => `<li>${esc(e.line.slice(0, 32))} <b class="${e.fate === "ok" ? "" : "ht-lost"}">${outcome(e)}</b></li>`);
+  const log = s.past.slice(-4).map((e) => "said" in e ? `<li class="ht-ana">${esc(e.said)}</li>` : `<li>${esc(e.line.slice(0, 32))} <b class="${e.fate === "ok" ? "" : "ht-lost"}">${outcome(e)}</b></li>`);
   return { reply: reply(last), why: said, holds: holds(s), log: log.join("") };
 }
 

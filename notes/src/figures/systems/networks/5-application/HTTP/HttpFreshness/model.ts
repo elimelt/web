@@ -41,6 +41,7 @@ export interface Day {
   /** Stretches in which the copy is shown without asking. */
   fresh: [from: number, to: number][];
   worst: number; // the longest after the change that the old page was still shown, minutes
+  open: boolean; // the day's last view still showed the old page
 }
 
 export function day(field: string, change: number): Day {
@@ -64,5 +65,5 @@ export function day(field: string, change: number): Day {
     views.push({ at, how, version: shown, old: shown < version });
     if (shown < version) worst = at - change;
   }
-  return { policy: first!, views, fresh, worst };
+  return { policy: first!, views, fresh, worst, open: views.at(-1)!.old };
 }

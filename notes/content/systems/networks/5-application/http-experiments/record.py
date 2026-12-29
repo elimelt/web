@@ -47,6 +47,8 @@ CASES = {
     "pages are limited": [req(f"PUT /p{i}", "x") for i in range(5)] + [req("PUT /p0", "y")],
     "no host": [req("GET /menu", host=False), GET],
     "two hosts": [req("GET /menu", Host="other.example")],
+    "a full url": [req("GET http://cafe.example/menu"), req("GET HTTP://cafe.example/orders"), req("GET http://cafe.example"), req("GET /http://cafe.example/menu")],
+    "other versions": ["GET /menu HTTP/0.9\r\nHost: a\r\n\r\n", "GET /menu HTTP/1.2\r\nHost: a\r\n\r\n"],
     "1.0 needs no host": ["GET /menu HTTP/1.0\r\n\r\n", GET],
     "2.0 as text": ["GET /menu HTTP/2.0\r\nHost: a\r\n\r\n"],
     "close": [req("GET /menu", Connection="close"), GET],
