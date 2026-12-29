@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import results from "../../../../../../../content/systems/distributed-systems/scaling/sharding-experiments/results.json" with { type: "json" };
-import { COPIES, MOST, TOP, ring, table } from "./model.ts";
+import costs from "../../../../../../../content/systems/distributed-systems/scaling/sharding-experiments/move-costs.json" with { type: "json" };
+import data from "../../../../../../../content/systems/distributed-systems/scaling/sharding-experiments/shard-table-data.json" with { type: "json" };
+import { COPIES, MOST, TOP, table } from "./model.ts";
+
+const ring = data.useful_ring;
 
 test("the curves agree with the recorded experiment at 32 servers", () => {
   const recorded = results.e3.table.find((t) => t.entries === 2048)!;
@@ -25,6 +29,11 @@ test("the numbers in the text", () => {
   assert.equal(table(1)[31].toFixed(1), "28.2");
   assert.equal(table(1)[MOST - 1].toFixed(1), "31.5");
   assert.equal(ring[31].toFixed(1), "11.4");
+  // Mending the table shard by shard against filling it afresh, the hottest key copied.
+  const { mended, fresh } = costs.mended;
+  assert.ok(Math.abs(fresh.work - table(1)[31]) < 0.001);
+  assert.deepEqual([mended.shards_moved, Math.round(mended.keys_moved * 100), Math.round(mended.work)], [139, 7, 27]);
+  assert.equal(Math.round(fresh.keys_moved * 100), 97);
   assert.equal((TOP[0] * 100).toFixed(1), "5.9");
   assert.equal((TOP[1] * 100).toFixed(1), "3.2");
 });

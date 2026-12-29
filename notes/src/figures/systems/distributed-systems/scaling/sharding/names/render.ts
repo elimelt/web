@@ -28,5 +28,5 @@ export function noteHtml(name: string): string {
 export function render(): string {
   return `<p class="sn-join"><span>cache-1 to cache-8 are joined by</span> <input name="name" value="cache-9" maxlength="40" size="14" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Name of the new server" disabled> <span class="sn-note" data-part="note" aria-live="polite"></span></p>
 <div data-part="rows">${rowsHtml("cache-9")}</div>
-<p class="sn-key">Each strip is the range of hashes from 0 to 2³². <span class="sn-swatch">taken over by the new server</span></p>`;
+<p class="sn-key">Each strip is the range of hashes from 0 to 2³², cut at the old servers' points (too many to draw in the last). <span class="sn-swatch">taken over by the new server</span></p>`;
 }

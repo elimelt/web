@@ -25,7 +25,7 @@ test("no three shards, or fewer, get every server within 1.05", () => {
 test("the numbers in the text", () => {
   assert.equal(busiest([]).toFixed(2), "1.70");
   assert.equal(busiest(BY_COUNT).toFixed(2), "1.32");
-  assert.equal((hand(BY_COUNT).copied / KEYS).toFixed(2), "0.20");
-  assert.equal((hand(FEWEST).copied / KEYS).toFixed(2), "0.10");
+  assert.equal((hand(BY_COUNT).moved / KEYS).toFixed(2), "0.20");
+  assert.equal((hand(FEWEST).moved / KEYS).toFixed(2), "0.10");
   assert.equal(((SHARDS[38].requests / REQUESTS) * 100).toFixed(1), "10.6");
 });
