@@ -15,6 +15,12 @@ const H = TOP + END * UNIT + 6;
 const y = (t: number): number => TOP + t * UNIT;
 
 const line = (a: [number, number], b: [number, number], cls: string): string => `<line x1="${a[0]}" y1="${y(a[1])}" x2="${b[0]}" y2="${y(b[1])}" class="${cls}"/>`;
+/** A message: its line, and a head where it arrives. */
+const message = (a: [number, number], b: [number, number], cls: string): string => {
+  const [x, yy] = [b[0], y(b[1])];
+  const tilt = (Math.atan2(yy - y(a[1]), x - a[0]) * 180) / Math.PI;
+  return `${line(a, b, cls)}<path d="M0 0L-9 -4L-9 4Z" transform="translate(${x} ${yy}) rotate(${tilt.toFixed(1)})" class="lt-tip ${cls}"/>`;
+};
 const left = (t: number, text: string, cls = ""): string => `<text x="${X0 - 14}" y="${y(t) + 4}" text-anchor="end" class="${cls}">${text}</text>`;
 const right = (t: number, text: string, cls = ""): string => `<text x="${X1 + 14}" y="${y(t) + 4}" class="${cls}">${text}</text>`;
 const along = (a: [number, number], b: [number, number], at: number, text: string, cls = ""): string => {
@@ -37,9 +43,9 @@ export function drawing(travel: number, waits: boolean): string {
     // permissions for data: core 1 reads its old copy until the message lands; core 0 writes from the moment it does
     `<rect x="${X1 - 2}" y="${y(0)}" width="4" height="${y(r.lands) - y(0)}" class="lt-read"/>`,
     `<rect x="${X0 - 7}" y="${y(r.writesData)}" width="14" height="${(r.got ? y(r.loadsData + 2) : y(END)) - y(r.writesData)}" class="lt-write"/>`,
-    line(...inv, "lt-inv"),
+    message(...inv, "lt-inv"),
     along(...inv, 0.6, "drop data", "lt-red"),
-    line(...flag, "lt-msg"),
+    message(...flag, "lt-msg"),
     left(r.writesData - (waits ? 0.35 : 0.3), "data = 1"),
     left(r.writesFlag + (waits ? 0.35 : 0.3), "flag = 1"),
     right(0, "has data = 0", "lt-soft"),
@@ -52,11 +58,11 @@ export function drawing(travel: number, waits: boolean): string {
   }
   if (r.acked !== null) {
     const ack: [[number, number], [number, number]] = [[X1, r.lands], [X0, r.acked]];
-    parts.push(line(...ack, "lt-inv lt-dash"), along(...ack, 0.5, "ack", "lt-red"));
+    parts.push(message(...ack, "lt-inv lt-dash"), along(...ack, 0.5, "ack", "lt-red"));
   }
   if (stale) parts.push(right(r.loadsData + 0.4, "reads data = 0", "lt-red lt-strong"), right(Math.max(r.lands, r.loadsData + 1.55), "copy gone", "lt-soft"));
   else {
-    parts.push(line([X1, r.loadsData], [X0, r.loadsData + 2], "lt-msg"), line([X0, r.loadsData + 2], [X1, r.readsData], "lt-msg"), right(r.readsData, "reads data = 1", "lt-strong"));
+    parts.push(message([X1, r.loadsData], [X0, r.loadsData + 2], "lt-msg"), message([X0, r.loadsData + 2], [X1, r.readsData], "lt-msg"), right(r.readsData, "reads data = 1", "lt-strong"));
     if (Math.abs(r.lands - r.readsFlag) >= 1) parts.push(right(r.lands, "copy gone", "lt-soft"));
   }
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label(travel, waits)}">${parts.join("")}</svg>`;

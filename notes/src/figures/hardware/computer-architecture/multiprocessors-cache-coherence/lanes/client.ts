@@ -2,15 +2,14 @@
 // pointing at a beat, or tabbing to it, says why it waits.
 
 import { define, part } from "#lib/figure.ts";
-import { parse, press, type Trace } from "./model.ts";
-import { OPENING, OPENING_BEAT, lanesHtml, sayHtml } from "./render.ts";
+import { press } from "./model.ts";
+import { OPENING, lanesHtml, opened, sayHtml } from "./render.ts";
 
 define("coherence-lanes", (root) => {
   const grid = part(root, "grid");
   const say = part(root, "say");
   const box = part<HTMLInputElement>(root, "withE");
-  let trace: Trace = parse(OPENING).trace;
-  let beat = OPENING_BEAT;
+  let { trace, beat } = opened(root.dataset.start ?? OPENING);
 
   const draw = () => {
     const at = document.activeElement as HTMLElement | null;
@@ -46,11 +45,9 @@ define("coherence-lanes", (root) => {
   return {
     /** A trace such as "0l0s-1l", with "!" at the end for no E and "@4" for the beat to explain. */
     apply(state) {
-      const [text, at] = state.split("@");
-      const next = parse(text);
-      trace = next.trace;
+      const next = opened(state);
+      ({ trace, beat } = next);
       box.checked = next.withE;
-      beat = at ? Number(at) - 1 : 0;
       draw();
     },
   };

@@ -30,7 +30,7 @@ function drawing(g: Geometry, cls: string): string {
   };
 
   y = 14;
-  out += `<text class="fg-run" x="${x(0)}" y="${y}">first run</text><text class="fg-run" x="${x(8)}" y="${y}">second run</text>`;
+  out += `<text class="fg-run" x="${x(0)}" y="${y}">first run${g.above ? ', trip' : ''}</text><text class="fg-run" x="${x(8)}" y="${y}">second run</text>`;
   y += 19;
   if (!g.above) out += `<text class="fg-name" x="${g.left - 12}" y="${y}" text-anchor="end">trip</text>`;
   for (let i = 0; i < 16; i++) out += `<text class="fg-trip" x="${x(i) + g.cell / 2}" y="${y}">${(i % 8) + 1}</text>`;

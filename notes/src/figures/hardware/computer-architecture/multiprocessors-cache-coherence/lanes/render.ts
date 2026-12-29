@@ -4,8 +4,13 @@
 
 import { parse, run, type State, type Trace } from "./model.ts";
 
-export const OPENING = "0l0s1l1s0l0s1l1s";
-export const OPENING_BEAT = 3;
+export const OPENING = "0l0s1l1s0l0s1l1s@4";
+
+/** "0l0s-1l!@4" is a trace, "!" for no E, and the beat to explain. */
+export function opened(state: string): { trace: Trace; withE: boolean; beat: number } {
+  const [text, at] = state.split("@");
+  return { ...parse(text!), beat: at ? Number(at) - 1 : 0 };
+}
 
 const cell = (trace: Trace, steps: ReturnType<typeof run>, core: 0 | 1, i: number, live: boolean): string => {
   const a = trace[i];
@@ -39,12 +44,12 @@ export function sayHtml(trace: Trace, withE: boolean, beat: number): string {
   return `<p class="ln-count">${count}</p><p class="ln-why">${s ? `<b>Beat ${beat + 1}.</b> ${s.why}` : `<b>Beat ${beat + 1}.</b> Nothing happens.`}</p>`;
 }
 
-export function render(): string {
-  const { trace, withE } = parse(OPENING);
+export function render(start = OPENING): string {
+  const { trace, withE, beat } = opened(start);
   return `<p class="ln-name">core 0</p>
-<div class="ln-grid" data-part="grid">${lanesHtml(trace, withE, OPENING_BEAT, false)}</div>
+<div class="ln-grid" data-part="grid">${lanesHtml(trace, withE, beat, false)}</div>
 <p class="ln-name">core 1</p>
-<div class="ln-foot"><div data-part="say" aria-live="polite">${sayHtml(trace, withE, OPENING_BEAT)}</div>
-<label class="ln-e"><input type="checkbox" name="withE" checked disabled> E: a lone reader may write</label></div>
-<p class="ln-key"><span class="ln-band ln-S"></span> may read <span class="ln-band ln-M"></span> may write <i class="ln-wire"></i> leaves the core and waits. Press a word or a dot to change it.</p>`;
+<div class="ln-foot"><div data-part="say" aria-live="polite">${sayHtml(trace, withE, beat)}</div>
+<label class="ln-e"><input type="checkbox" name="withE"${withE ? " checked" : ""} disabled> E: a lone reader may write</label></div>
+<p class="ln-key"><span class="ln-band ln-S"></span> may read <span class="ln-band ln-E"></span><span class="ln-band ln-M"></span> may write <i class="ln-wire"></i> leaves the core and waits. Press a word or a dot to change it.</p>`;
 }

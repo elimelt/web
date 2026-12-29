@@ -45,7 +45,7 @@ export function simulate(b: number, warps: number, cycles: number): Cycle[] {
 
   for (let t = 0; t < cycles; t++) {
     const now = reading ? reads(src, reading.pending) : [];
-    const left = reading ? reading.pending.filter((j) => !now.includes(j)) : [];
+    const left: number[] = reading ? reading.pending.filter((j) => !now.includes(j)) : [];
     const portsFree = left.length === 0;
     const latchFree = latch === null || portsFree;
 
