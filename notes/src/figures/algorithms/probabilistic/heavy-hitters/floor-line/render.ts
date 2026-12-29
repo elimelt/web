@@ -27,7 +27,7 @@ export function tallHtml(s: States, m: number): string {
 
 export function sayHtml(s: States, m: number): string {
   const r = report(s.sizes[m], SHARE * s.views);
-  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages that truly reach 1%, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar stands at ${count(r.floor)}.`;
+  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages that truly reach 1%, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar stands at ${count(r.floor)}, ${r.floor < SHARE * s.views ? "below" : "above"} the line.`;
 }
 
 export function render(s: States): string {
@@ -37,5 +37,5 @@ export function render(s: States): string {
 <span class="fl-line" style="bottom:${((line / TOP) * 100).toFixed(2)}%"><span>1% of the views: ${count(Math.ceil(line))}</span></span></div>
 <div class="fl-size"><input type="range" name="size" min="${FEWEST}" max="${MOST}" value="${START}" aria-label="Number of counters" disabled></div>
 <p data-part="say" aria-live="polite">${sayHtml(s, START)}</p>
-<p class="fl-key"><i class="fl-heavy"></i> truly at 1% or more <i></i> other pages <i class="fl-pale fl-heavy"></i><i class="fl-pale"></i> taken over</p>`;
+<p class="fl-key"><i class="fl-heavy"></i> truly at 1% or more <i></i> other pages <i class="fl-pale fl-heavy"></i><i class="fl-pale"></i> taken over, now on top</p>`;
 }
