@@ -26,3 +26,6 @@ export const position = (m: Machine, t: number): number => THREAD.filter((e) => 
 
 /** When a machine reaches a position. */
 export const reaches = (m: Machine, n: number): number => (n ? THREAD[n - 1].at + LAG[m] : -Infinity);
+
+/** A message in quotation marks, with a full stop unless it brings its own mark. */
+export const quoted = (text: string): string => `“${text}”${/[?!]$/.test(text) ? "" : "."}`;

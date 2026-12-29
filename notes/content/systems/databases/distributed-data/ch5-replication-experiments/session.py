@@ -15,20 +15,19 @@ class Session:
         self.patience = patience
         self.seen = 0
 
-    def advance(self, position):
-        self.seen = max(self.seen, int(position))
+    def ask(self, machine, sql, position):
+        rows = machine(sql)
+        got = int(machine(f"select {position}")[0])
+        self.seen = max(self.seen, got)
+        return rows
 
     def write(self, sql):
-        self.leader(sql)
-        self.advance(self.leader(f"select {HERE}")[0])
+        return self.ask(self.leader, sql, HERE)
 
     def read(self, follower, sql):
-        done = f"select {DONE}"
         give_up = time.monotonic() + self.patience
-        while int(follower(done)[0]) < self.seen:
+        while int(follower(f"select {DONE}")[0]) < self.seen:
             if time.monotonic() > give_up:
-                return self.leader(sql)
+                return self.ask(self.leader, sql, HERE)
             time.sleep(0.002)
-        rows = follower(sql)
-        self.advance(follower(done)[0])
-        return rows
+        return self.ask(follower, sql, DONE)

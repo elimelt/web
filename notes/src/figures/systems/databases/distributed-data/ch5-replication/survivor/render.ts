@@ -2,7 +2,7 @@
 // what a browser that carries position 9 gets from the new leader.
 
 import { esc } from "#lib/format.ts";
-import { THREAD } from "../thread.ts";
+import { THREAD, quoted } from "../thread.ts";
 import { ARRIVE, TOKEN, type Follower, after } from "./model.ts";
 
 const FIRST = 5;
@@ -25,7 +25,7 @@ export function logsHtml(f: Follower, k: number): string {
 export function answersHtml(f: Follower, k: number): string {
   const s = after(f, k);
   const end = s.log[s.log.length - 1];
-  const bare = s.bare === "waits" ? `waits, because the log ends at ${s.log.length}.` : `gets a page that ends with “${esc(end)}”. <b>“${esc(THREAD[TOKEN - 1].text)}” is gone, and nothing says so.</b>`;
+  const bare = s.bare === "waits" ? `waits, because the log ends at ${s.log.length}.` : `gets a page that ends with ${esc(quoted(end))} <b>“${esc(THREAD[TOKEN - 1].text)}” is gone, and nothing says so.</b>`;
   return `<p><span><code>${TOKEN}</code></span><span>${bare}</span></p><p><span><code>${TOKEN}, timeline 1</code></span><span>is told that timeline 1 ended at ${s.shared}, so what it saw at ${TOKEN} is lost.</span></p>`;
 }
 

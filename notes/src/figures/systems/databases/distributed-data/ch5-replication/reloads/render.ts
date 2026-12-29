@@ -2,7 +2,7 @@
 // numbered cells filled up to the position that answered.
 
 import { esc } from "#lib/format.ts";
-import { MACHINES, THREAD, YOURS, position } from "../thread.ts";
+import { MACHINES, THREAD, YOURS, position, quoted } from "../thread.ts";
 import { type Load, OPENING, last, session } from "./model.ts";
 
 const list = (ns: number[]): string => (ns.length < 2 ? `${ns[0]}` : `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`);
@@ -41,7 +41,7 @@ const row = (i: number, l: Load, carry: boolean): string => {
 <span class="rr-when">Page at ${seconds(l.asked)}</span>
 <span class="rr-pick" role="radiogroup" aria-label="Who answers the page at ${seconds(l.asked)}">${chips(i, l, true)}</span>
 ${tape(l.written, l.read, l.missing)}
-<span class="rr-says">${waited}Ends with “${esc(last(l.read))}”${wrong ? ` <b>${wrong}</b>` : ""}</span>
+<span class="rr-says">${waited}Ends with ${esc(quoted(last(l.read)))}${wrong ? ` <b>${wrong}</b>` : ""}</span>
 </div>`;
 };
 

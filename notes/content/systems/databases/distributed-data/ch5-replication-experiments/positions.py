@@ -114,6 +114,8 @@ class Transcript:
         rows = machine(name, "-F", "  ", *how)(sql)
         first, *rest = sql.splitlines()
         self.lines += [f"{name}> {first}", *(f"{' ' * len(name)}> {x}" for x in rest)]
+        if "-x" in how:
+            rows = [f"{k:<11}{v}" for k, v in (r.split("  ") for r in rows)]
         self.lines += [f"  {r}" for r in rows] or ["  (0 rows)"]
         return rows
 
@@ -152,10 +154,18 @@ def session_check():
     s.leader = leader
     s.write("insert into thread values (2, 'going there now')")
     assert s.read(near, count) == ["2"] and s.read(far, count) == ["2"]
+    # A read that the leader answered counts as seen too: near is held back, somebody
+    # else writes, the leader shows it, and near may not answer without it.
+    near("select pg_wal_replay_pause()")
+    until(lambda: near("select pg_get_wal_replay_pause_state()")[0] == "paused", "replay paused")
+    leader("insert into thread values (9, 'any news?')")
+    assert s.read(far, count) == ["3"], "far is still paused, so the leader answers"
+    assert near(count) == ["2"] and s.read(near, count) == ["3"]
+    near("select pg_wal_replay_resume()")
     far("select pg_wal_replay_resume()")
     caught_up(leader, near, far)
     s.leader = lambda sql: sys.exit("the leader was asked for a read it need not serve")
-    assert s.read(far, count) == ["2"]
+    assert s.read(far, count) == ["3"]
     print("session: ok")
 
 
@@ -175,7 +185,7 @@ def sync_check():
     assert t.ask("near", "select body from thread where id = 3;") == []
     row = t.ask("leader",
                 "select sent_lsn, write_lsn, flush_lsn, replay_lsn\nfrom pg_stat_replication\nwhere application_name = 'near';", "-x")
-    at = dict(r.split("  ") for r in row)
+    at = dict(r.split() for r in row)
     assert at["sent_lsn"] == at["write_lsn"] == at["flush_lsn"] != at["replay_lsn"]
     near("select pg_wal_replay_resume()")
     caught_up(leader, near)
