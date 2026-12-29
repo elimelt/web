@@ -2,7 +2,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { steps, type Change } from "./model.ts";
-import { barsHtml, choices, drawing, stepsHtml } from "./render.ts";
+import { CHANGES, barsHtml, choices, drawing, stepsHtml } from "./render.ts";
 
 define("switching-repair", (root) => {
   let change: Change = "plug";
@@ -16,8 +16,28 @@ define("switching-repair", (root) => {
     if (focus) root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
   };
 
+  /** Keep room for the longest list of steps, so that nothing below moves when the change does. */
+  const reserve = () => {
+    const list = part(root, "steps");
+    const trial = list.cloneNode() as HTMLElement;
+    trial.style.cssText = `position: absolute; visibility: hidden; width: ${list.clientWidth}px`;
+    list.after(trial);
+    const heights = CHANGES.map(([c]) => {
+      trial.innerHTML = stepsHtml(c, 0, false);
+      return trial.offsetHeight;
+    });
+    trial.remove();
+    list.style.minHeight = `${Math.max(...heights)}px`;
+  };
+
   enable(root);
   draw();
+  let width = 0;
+  new ResizeObserver(() => {
+    if (root.clientWidth === width) return;
+    width = root.clientWidth;
+    reserve();
+  }).observe(root);
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button");
     if (!b) return;

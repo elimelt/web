@@ -60,7 +60,7 @@ export function controls(rows: Row[]): string {
     spare: row("Spare cable", button("in", "in", "Plug the spare cable in") + button("out", "out", "Pull the spare cable out")),
     wait: "",
   };
-  const last = (rows.includes("wait") ? button("wait", "wait five minutes", "Let five quiet minutes pass") : "") + button("again", "start again", "Go back to how this figure began");
+  const last = (rows.includes("wait") ? button("wait", "wait 5 minutes", "Let five quiet minutes pass") : "") + button("again", "start again", "Go back to how this figure began");
   return send + rows.map((r) => more[r]).join("") + row("Or", last);
 }
 
@@ -73,7 +73,7 @@ export interface Options {
 export function render({ start, rows }: Options): string {
   const lan = play(start);
   return `<div class="sl-lan"><div data-part="drawing">${drawing(lan)}</div>
-<p class="sl-key"><span><i class="sl-k-sent"></i> from the sender</span> <span><i class="sl-k-knew"></i> the switch had the address</span> <span><i class="sl-k-flood"></i> it flooded</span></p></div>
+<p class="sl-key"><span><i class="sl-k-sent"></i> from the sender</span> <span><i class="sl-k-knew"></i> in the table</span> <span><i class="sl-k-flood"></i> flooded</span></p></div>
 <div class="sl-side">
 <div class="sl-events">${controls(rows)}</div>
 <ol class="sl-log" data-part="log">${logHtml(lan)}</ol>
