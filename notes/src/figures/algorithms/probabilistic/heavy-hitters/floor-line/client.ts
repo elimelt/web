@@ -1,6 +1,6 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import type { States } from "./model.ts";
-import { barsHtml, sayHtml, tallHtml } from "./render.ts";
+import { barsHtml, listedHtml, sayHtml, tallHtml } from "./render.ts";
 import states from "./states.json" with { type: "json" };
 
 define("heavy-floor-line", (root) => {
@@ -10,6 +10,8 @@ define("heavy-floor-line", (root) => {
     const m = Number(size.value);
     part(root, "bars").innerHTML = barsHtml(s, m);
     part(root, "tall").textContent = tallHtml(s, m);
+    part(root, "listed").innerHTML = listedHtml(s, m);
+    part(root, "name").textContent = `${m} counters`;
     part(root, "say").innerHTML = sayHtml(s, m);
     size.setAttribute("aria-valuetext", `${m} counters`);
   };

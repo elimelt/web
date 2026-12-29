@@ -4,6 +4,7 @@
 
 import { TWINS, floorOf, play, takeOver } from "../card-game/model.ts";
 
+export const TWO_DS = "The two Ds last";
 const times = (n: number): string => (n === 1 ? "1 throw" : `${n} throws`);
 
 export function cardsHtml(order: string, upto: number): string {
@@ -30,7 +31,8 @@ export function sameHtml(order: string): string {
 }
 
 export function render(): string {
-  return `<p class="tp-order"><span data-part="whose">These cards</span> <span data-part="cards">${cardsHtml(TWINS, TWINS.length)}</span></p>
+  return `<p class="tp-order"><span data-part="whose">${TWO_DS}</span><button type="button" data-part="swap" hidden>Show my last game</button></p>
+<div class="tp-cards" data-part="cards">${cardsHtml(TWINS, TWINS.length)}</div>
 <div class="tp-bars" data-part="bars">${barsHtml(TWINS)}</div>
 <p class="tp-key"><i class="tp-own"></i> counted under its own name <i class="tp-taken"></i> taken over</p>
 <p class="tp-same" data-part="same" aria-live="polite">${sameHtml(TWINS)}</p>`;

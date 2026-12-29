@@ -4,7 +4,8 @@
 /** Share a page needs to be reported. */
 export const SHARE = 0.01;
 export const FEWEST = 36;
-export const MOST = 128;
+/** 1 / SHARE: from here on no page at the line can be missed, whatever the stream. */
+export const MOST = 100;
 
 export interface Counter {
   page: number;

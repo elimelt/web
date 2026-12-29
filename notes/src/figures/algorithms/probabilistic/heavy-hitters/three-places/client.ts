@@ -1,21 +1,28 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { TWINS } from "../card-game/model.ts";
-import { barsHtml, cardsHtml, sameHtml } from "./render.ts";
+import { TWO_DS, barsHtml, cardsHtml, sameHtml } from "./render.ts";
 
 define("heavy-three-places", (root) => {
   let order = TWINS;
   let upto = order.length;
+  /** The last game the reader finished, and whether it is the one shown. */
+  let own = "";
+  let mine = false;
+  const swap = part<HTMLButtonElement>(root, "swap");
   const cards = part(root, "cards");
 
   const draw = () => {
     cards.innerHTML = cardsHtml(order, upto);
     part(root, "bars").innerHTML = barsHtml(order.slice(0, upto));
     part(root, "same").innerHTML = sameHtml(order.slice(0, upto));
+    part(root, "whose").textContent = mine ? "Your last game" : TWO_DS;
+    swap.textContent = mine ? "Show the two Ds last" : "Show my last game";
+    swap.hidden = !own;
   };
-  const show = (next: string, whose: string, to = next.length) => {
+  const show = (next: string, to = next.length) => {
+    mine = next === own;
     order = next;
     upto = to;
-    part(root, "whose").textContent = whose;
     draw();
   };
   const step = (to: number) => {
@@ -34,13 +41,19 @@ define("heavy-three-places", (root) => {
     event.preventDefault();
     step(upto + by);
   });
-  document.addEventListener("heavy-game", (event) => show((event as CustomEvent<string>).detail, "Your last game"));
+  swap.addEventListener("click", () => show(mine ? TWINS : own));
+  // The text below speaks of the two Ds, so a finished game waits to be asked for.
+  document.addEventListener("heavy-game", (event) => {
+    own = (event as CustomEvent<string>).detail;
+    if (mine) show(own);
+    else draw();
+  });
   enable(root);
   return {
     /** "ABC 2" shows the table after the second of these cards; "ABC" after the last. */
     apply(state) {
       const [next, to] = state.split(" ");
-      show(next, "These cards", to ? Number(to) : undefined);
+      show(next, to ? Number(to) : undefined);
     },
   };
 });

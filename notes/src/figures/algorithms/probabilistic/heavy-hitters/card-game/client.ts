@@ -24,14 +24,18 @@ define("heavy-card-game", (root) => {
     part(root, "table").innerHTML = tableHtml(order);
     part(root, "thrown").innerHTML = thrownHtml(order);
     part(root, "say").innerHTML = sayHtml(hand, order);
-    if (n.every((x) => !x)) document.dispatchEvent(new CustomEvent("heavy-game", { detail: order }));
+    return n;
   };
 
   buttons.forEach((b, i) =>
     b.addEventListener("click", () => {
       if (!left(hand, order + LETTERS[i])) return;
       order += LETTERS[i];
-      draw();
+      const n = draw();
+      // The last card of a letter is gone: the focus goes to a letter that can still be played.
+      if (!n[i] && document.activeElement === b) (buttons.find((_, j) => n[j]) ?? again).focus();
+      // Only a game the reader has played counts as theirs, not one set from the text.
+      if (n.every((x) => !x)) document.dispatchEvent(new CustomEvent("heavy-game", { detail: order }));
     }),
   );
   back.addEventListener("click", () => {
