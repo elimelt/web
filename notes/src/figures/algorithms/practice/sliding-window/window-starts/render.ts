@@ -61,7 +61,8 @@ export function render(): string {
   const ticks = P.map((_, i) => line("ws-tick", x(i), FLOOR + 19, x(i), ROW + 5)).join("");
   const numbers = NUMBERS.map((n, i) => text("ws-num", x(i) + COL / 2, ROW, num(n))).join("");
   const label = `The numbers ${NUMBERS.map(num).join(", ")} and the sum P before and after each: ${P.map(num).join(", ")}.`;
-  const overlays = all.map((v, i) => `<g class="ws-o ws-o${i} ws-${v.kind}">${overlay(v, i)}</g>`).join("");
+  // The attribute keeps the others out of prints and feeds, which have no style sheet.
+  const overlays = all.map((v, i) => `<g class="ws-o ws-o${i} ws-${v.kind}"${i === given ? "" : ' display="none"'}>${overlay(v, i)}</g>`).join("");
   const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}"><polyline class="ws-path" points="${line5}"/>${ticks}${numbers}${dots}${overlays}</svg>`;
   const labels = all.map((_, i) => `<label for="ws-${i}">${i}</label>`).join("");
   const replies = all.map((v, i) => `<p class="ws-r ws-r${i}">${reply(v, i)}</p>`).join("");

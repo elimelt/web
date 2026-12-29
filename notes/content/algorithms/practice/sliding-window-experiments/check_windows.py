@@ -8,7 +8,9 @@ from functools import reduce
 from math import inf
 from operator import or_
 
-from windows import longest_without_repeat, shortest_at_least, window_max
+from windows import (at_most, count_sum_exactly, longest_sum_at_least, longest_sum_exactly,
+                     longest_with_changes, longest_within, longest_without_repeat,
+                     shortest_at_least, shortest_sum, shortest_sum_exactly, window_max)
 
 rng = random.Random(5)
 
@@ -25,19 +27,6 @@ def shortest(A, ok):
     return min((len(w) for w in windows(A) if ok(w)), default=None)
 
 
-def plain_loop_at_least(A, K):
-    """The two-pointer loop for the shortest window with sum >= K: right only without negatives."""
-    l = s = 0
-    best = None
-    for r, x in enumerate(A):
-        s += x
-        while l <= r and s >= K:
-            best = r - l + 1 if best is None else min(best, r - l + 1)
-            s -= A[l]
-            l += 1
-    return best
-
-
 def without_beaten(A, K):
     """shortest_at_least without its second inner loop."""
     P = [0]
@@ -49,98 +38,6 @@ def without_beaten(A, K):
             n = r - starts.popleft()
             best = n if best is None else min(best, n)
         starts.append(r)
-    return best
-
-
-def longest_sum_exactly(A, S):
-    """First position of every prefix sum, in a hash table."""
-    first, p, best = {0: 0}, 0, 0
-    for r, x in enumerate(A, 1):
-        p += x
-        if p - S in first:
-            best = max(best, r - first[p - S])
-        first.setdefault(p, r)
-    return best
-
-
-def shortest_sum_exactly(A, S):
-    """The same table with the latest position of every prefix sum."""
-    last, p, best = {0: 0}, 0, None
-    for r, x in enumerate(A, 1):
-        p += x
-        if p - S in last:
-            n = r - last[p - S]
-            best = n if best is None else min(best, n)
-        last[p] = r
-    return best
-
-
-def longest_at_least(A, S):
-    """Longest window with sum >= S, in O(n), negative numbers allowed.
-
-    A start is beaten by an earlier one whose prefix sum is no higher, so the
-    candidates are the strict new minima. Starts and ends are matched from the
-    right: a start that fits the current end can only do worse with an earlier one."""
-    P = [0]
-    for x in A:
-        P.append(P[-1] + x)
-    starts = []
-    for i, p in enumerate(P):
-        if not starts or p < P[starts[-1]]:
-            starts.append(i)
-    best = 0
-    for r in range(len(P) - 1, -1, -1):
-        while starts and P[r] - P[starts[-1]] >= S:
-            best = max(best, r - starts.pop())
-    return best
-
-
-def at_most(A, m):
-    """(windows with at most m distinct values, length of the longest one)"""
-    c, l, n, best = Counter(), 0, 0, 0
-    for r, x in enumerate(A):
-        c[x] += 1
-        while len(c) > m:
-            c[A[l]] -= 1
-            if not c[A[l]]:
-                del c[A[l]]
-            l += 1
-        n += r - l + 1
-        best = max(best, r - l + 1)
-    return n, best
-
-
-def longest_within(A, d):
-    """max - min <= d with two deques, one for the largest and one for the smallest."""
-    hi, lo, l, best = deque(), deque(), 0, 0
-    for r, x in enumerate(A):
-        while hi and A[hi[-1]] <= x:
-            hi.pop()
-        while lo and A[lo[-1]] >= x:
-            lo.pop()
-        hi.append(r)
-        lo.append(r)
-        while A[hi[0]] - A[lo[0]] > d:
-            l += 1
-            if hi[0] < l:
-                hi.popleft()
-            if lo[0] < l:
-                lo.popleft()
-        best = max(best, r - l + 1)
-    return best
-
-
-def longest_with_changes(s, k):
-    """Longest window that is all one letter once k are changed. `most` is the highest
-    count seen so far in any window, and is never lowered when a letter leaves."""
-    c, most, l, best = Counter(), 0, 0, 0
-    for r, x in enumerate(s):
-        c[x] += 1
-        most = max(most, c[x])
-        while r - l + 1 - most > k:
-            c[s[l]] -= 1
-            l += 1
-        best = max(best, r - l + 1)
     return best
 
 
@@ -209,12 +106,17 @@ for _ in range(20000):
     want = shortest(A, lambda w: sum(w) >= K)
     assert shortest_at_least(A, K) == (inf if want is None else want)
     wrong += without_beaten(A, K) != want
+    # The plain loop is right without negative numbers.
+    B = [abs(x) for x in A]
+    want = shortest(B, lambda w: sum(w) >= K)
+    assert shortest_sum(B, K) == (inf if want is None else want)
     S, t, d = rng.randint(-3, 4), rng.randint(-2, 3), rng.randint(0, 5)
     assert longest_sum_exactly(A, S) == longest(A, lambda w: sum(w) == S)
     assert shortest_sum_exactly(A, S) == shortest(A, lambda w: sum(w) == S)
-    assert longest_at_least(A, S) == longest(A, lambda w: sum(w) >= S)
-    assert longest_at_least([x - t for x in A], 0) == longest(A, lambda w: sum(w) >= t * len(w))
-    assert longest_at_least([-x for x in A], -S) == longest(A, lambda w: sum(w) <= S)
+    assert count_sum_exactly(A, S) == sum(sum(w) == S for w in windows(A))
+    assert longest_sum_at_least(A, S) == longest(A, lambda w: sum(w) >= S)
+    assert longest_sum_at_least([x - t for x in A], 0) == longest(A, lambda w: sum(w) >= t * len(w))
+    assert longest_sum_at_least([-x for x in A], -S) == longest(A, lambda w: sum(w) <= S)
     assert longest_within(A, d) == longest(A, lambda w: max(w) - min(w) <= d)
     k = rng.randint(1, n)
     assert window_max(A, k) == [max(A[i:i + k]) for i in range(n - k + 1)]
@@ -248,6 +150,6 @@ for _ in range(20000):
 
 A = [5, -4, 3, 4]
 print("all agree on 20,000 random inputs; without the second rule, wrong on", wrong)
-print(A, "K = 7: plain loop", plain_loop_at_least(A, 7), "| without the second rule",
+print(A, "K = 7: plain loop", shortest_sum(A, 7), "| without the second rule",
       without_beaten(A, 7), "| both rules", shortest_at_least(A, 7))
 print("maxima of 3:", window_max([4, 2, 12, 3, 8, 5, 1, 9, 7, 6], 3))
