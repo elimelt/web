@@ -2,14 +2,14 @@
 
 Run beside the note: python3 analyze_mlp_bench.py
 Prints a Markdown table per page size and writes mlp_bench-summary.json, which
-the MlpTimeline figure's test compares with the numbers the figure overlays.
+the figures' tests compare with the numbers they draw.
 
-For k chains the program reports t_k, elapsed ns per completed access. With one
-chain every access is a full miss, so L = t_1 is the unloaded latency. Achieved
-concurrency is L / t_k, the number of misses that would have to overlap at the
-unloaded latency to give t_k (Little's law: outstanding = throughput x latency).
-While k is below the fill-buffer count each chain has exactly one miss in
-flight, so the loaded latency per miss is k * t_k.
+For k chains the program reports t_k, elapsed ns per completed access. The
+column "concurrency L/t" is t_1 / t_k. It is the speedup over one chain, and it
+counts misses in flight only if a lone chain's miss is as long as the others.
+With 4 KB pages it isn't: 8 chains give 10.2. The note counts from k * t_k
+instead, the time per miss while every chain has a buffer: see
+mlp-experiments/turns.py.
 """
 
 import json
