@@ -10,7 +10,7 @@ export const START: { how: How; count: number } = { how: "random", count: 128 };
 const UP = 70;
 const PER = 1.1;
 const TALL = Math.max(...draws.heights);
-const ROOM = { list: 146, treap: 34 };
+const ROOM = { list: 146, treap: 46 };
 const full = { list: list(draws, "random", 0).mean, treap: treap(draws, "random", 0).mean };
 
 const bars = (side: Side, scale: number, there: boolean): string =>
@@ -19,7 +19,9 @@ const bars = (side: Side, scale: number, there: boolean): string =>
 export function skylineSvg(kind: "list" | "treap", side: Side): string {
   const scale = kind === "list" ? UP / TALL : UP;
   const below = `M0 ${UP}${side.cost.map((c) => `V${(UP + c * PER).toFixed(1)}h1`).join("")}V${UP}z`;
-  return `<path class="sk-gone" fill="${PAINT.faint}" d="${bars(side, scale, false)}" /><path class="sk-there" fill="${PAINT.ink}" d="${bars(side, scale, true)}" /><path class="sk-cost" fill="${PAINT.search}" d="${below}" />`;
+  const y = (k: number) => (UP - side.drawn[k] * scale).toFixed(1);
+  const steps = side.stairs.map((k, i) => (i ? `H${k}V${y(k)}` : `M${k} ${y(k)}`)).join("") + (side.stairs.length ? `H${side.stairs[side.stairs.length - 1] + 1}` : "");
+  return `<path class="sk-gone" fill="${PAINT.faint}" d="${bars(side, scale, false)}" /><path class="sk-there" fill="${PAINT.ink}" d="${bars(side, scale, true)}" /><path class="sk-cost" fill="${PAINT.search}" d="${below}" /><path class="sk-steps" fill="none" stroke="${PAINT.ink}" vector-effect="non-scaling-stroke" d="${steps}" />`;
 }
 
 export const meanHtml = (kind: "list" | "treap", side: Side, count: number): string =>
@@ -33,7 +35,7 @@ export function both(how: How, count: number): { list: Side; treap: Side } {
 
 function panel(kind: "list" | "treap", side: Side, name: string, drawn: string): string {
   const h = UP + ROOM[kind];
-  const marks = [50, 100].filter((c) => c * PER < ROOM[kind]);
+  const marks = [25, 50, 100].filter((c) => c * PER < ROOM[kind]);
   const lines = marks.map((c) => `<span class="sk-mark" style="top:${UP + c * PER}px">${c}</span>`).join("");
   return `<div class="sk-panel">
 <p class="sk-name"><span>${name}</span> <span data-part="${kind}-mean" aria-live="polite">${meanHtml(kind, side, START.count)}</span></p>
@@ -45,7 +47,7 @@ function panel(kind: "list" | "treap", side: Side, name: string, drawn: string):
 export function render(): string {
   const s = both(START.how, START.count);
   const option = (how: How, words: string) => `<label><input type="radio" name="how" value="${how}"${how === START.how ? " checked" : ""} disabled> ${words}</label>`;
-  return `<div class="sk-controls"><fieldset><legend>Delete</legend>${option("random", "any keys")}${option("lowest", "the lowest")}${option("highest", "the highest")}</fieldset>
+  return `<div class="sk-controls"><fieldset><legend>Delete</legend>${option("random", "any keys")}${option("highest", "the highest")}${option("staircase", "the highest, but leave a staircase")}</fieldset>
 <label class="sk-count"><input type="range" name="count" min="0" max="${MOST}" step="4" value="${START.count}" aria-label="Number of keys deleted" disabled> <output data-part="count">${countText(START.count)}</output></label></div>
 ${panel("list", s.list, "Skip list", "height drawn")}
 ${panel("treap", s.treap, "Treap", "priority drawn")}`;

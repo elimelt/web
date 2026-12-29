@@ -34,6 +34,7 @@ def join(low, high):
     """One tree again; all of low is below all of high."""
     if low is None or high is None:
         return low or high
+    # >=, not >: of two equally high, the smaller key wins
     if low.height >= high.height:
         return low._replace(right=join(low.right, high))
     return high._replace(left=join(low, high.left))

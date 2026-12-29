@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { N, SEED, draw, list, listCosts, listSearch, mean, random, treap, treeOf } from "./model.ts";
+import { N, SEED, draw, list, listCosts, listSearch, longestRise, mean, random, treap, treeOf } from "./model.ts";
 import { HEIGHTS, KEYS, TARGET } from "./two-drawings/render.ts";
 
 /** A skip list with nodes and pointers, keys inserted in any order. */
@@ -109,13 +109,42 @@ test("a search of the list reads the keys on the tree's path", () => {
   assert.equal(drawn.length + 1, 8);
 });
 
+test("the staircase is a longest rising run", () => {
+  for (let seed = 1; seed <= 150; seed++) {
+    const { heights, priorities } = draw(seed, 1 + (seed % 11));
+    for (const xs of [heights, priorities]) {
+      let best = 0;
+      for (let set = 0; set < 1 << xs.length; set++) {
+        const some = xs.filter((_, i) => (set >> i) & 1);
+        if (some.every((x, i) => !i || some[i - 1] < x)) best = Math.max(best, some.length);
+      }
+      const run = longestRise(xs);
+      assert.equal(run.length, best);
+      assert.ok(run.every((i, at) => !at || (run[at - 1] < i && xs[run[at - 1]] < xs[i])));
+    }
+  }
+  assert.deepEqual(longestRise([]), []);
+});
+
+test("sparing a staircase deletes as many keys as asked, and only high ones", () => {
+  for (const n of [0, 4, 60, 128, 192]) {
+    const { there, stairs: marked } = treap(draw(SEED), "staircase", n);
+    const { priorities } = draw(SEED);
+    assert.equal(there.filter((t) => !t).length, n);
+    assert.ok(marked.every((k, i) => there[k] && (!i || (marked[i - 1] < k && priorities[marked[i - 1]] < priorities[k]))));
+    // Every key left above the lowest deleted one is a step.
+    const floor = Math.min(...priorities.filter((_, k) => !there[k]));
+    priorities.forEach((p, k) => assert.ok(!there[k] || p < floor || marked.includes(k)));
+  }
+});
+
 test("what the note says about the figure", () => {
   const d = draw(SEED);
   assert.equal(d.heights.filter((h) => h > 1).length, 128);
-  const at = (how: "random" | "lowest" | "highest", n: number) => [list(d, how, n).mean.toFixed(1), treap(d, how, n).mean.toFixed(1)];
+  const at = (how: "random" | "highest" | "staircase", n: number) => [list(d, how, n).mean.toFixed(1), treap(d, how, n).mean.toFixed(1)];
   assert.deepEqual(at("random", 0), ["15.8", "9.3"]);
   assert.deepEqual(at("random", 128), ["13.6", "8.1"]);
-  assert.deepEqual(at("lowest", 128), ["15.0", "7.9"]);
   assert.deepEqual(at("highest", 128), ["65.5", "7.7"]);
+  assert.deepEqual(at("staircase", 128), ["23.2", "14.4"]);
   assert.equal(list(d, "highest", 192).there.filter(Boolean).length, N - 192);
 });

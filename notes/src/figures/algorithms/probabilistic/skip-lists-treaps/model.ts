@@ -97,7 +97,8 @@ export const MOST = 192;
 /** Picked so that half the keys have height 1 and the means are near those of many draws. */
 export const SEED = 5349;
 
-export type How = "random" | "lowest" | "highest";
+/** "staircase" is the highest as well, but leaves the longest run of them whose numbers rise from left to right. */
+export type How = "random" | "highest" | "staircase";
 export interface Side {
   drawn: number[];
   /** Whether each key is still there. */
@@ -105,6 +106,8 @@ export interface Side {
   /** Comparisons to find each key; a deleted key has those of the next one left. */
   cost: number[];
   mean: number;
+  /** The keys that were spared as a staircase. */
+  stairs: number[];
 }
 
 export interface Draws {
@@ -123,16 +126,45 @@ export function draw(seed: number, n = N): Draws {
   return { heights, priorities: Array.from({ length: n }, r), luck: Array.from({ length: n }, r) };
 }
 
-/** Deletes `count` keys: any, or those with the lowest or highest numbers, equals in random order. */
+/** Places of one longest run of numbers that rise from left to right. */
+export function longestRise(xs: number[]): number[] {
+  // ends[l]: where a run of l + 1 numbers can end lowest.
+  const ends: number[] = [];
+  const before: number[] = [];
+  xs.forEach((x, i) => {
+    let l = 0;
+    while (l < ends.length && xs[ends[l]] < x) l++;
+    before[i] = l ? ends[l - 1] : -1;
+    ends[l] = i;
+  });
+  const run: number[] = [];
+  for (let i = ends[ends.length - 1] ?? -1; i >= 0; i = before[i]) run.push(i);
+  return run.reverse();
+}
+
+/** The `count` highest keys but for a staircase: of the m highest, all outside the longest rise, for the m that fits. */
+function sparing(drawn: number[], highestFirst: number[], count: number): { gone: Set<number>; stairs: number[] } {
+  let found = { gone: new Set<number>(), stairs: [] as number[] };
+  for (let m = count; m <= drawn.length; m++) {
+    const high = highestFirst.slice(0, m).sort((a, b) => a - b);
+    const stairs = longestRise(high.map((k) => drawn[k])).map((i) => high[i]);
+    // One key more is one more deleted or one more stair, so every count comes up.
+    if (m - stairs.length > count) break;
+    found = { gone: new Set(high.filter((k) => !stairs.includes(k))), stairs };
+  }
+  return found;
+}
+
+/** Deletes `count` keys, equals in random order. */
 function without(drawn: number[], luck: number[], how: How, count: number, costs: (left: number[]) => number[]): Side {
-  const sign = { random: 0, lowest: 1, highest: -1 }[how];
+  const sign = how === "random" ? 0 : -1;
   const order = drawn.map((_, k) => k).sort((a, b) => sign * (drawn[a] - drawn[b]) || luck[a] - luck[b]);
-  const gone = new Set(order.slice(0, count));
+  const { gone, stairs } = how === "staircase" ? sparing(drawn, order, count) : { gone: new Set(order.slice(0, count)), stairs: [] };
   const there = drawn.map((_, k) => !gone.has(k));
   const found = costs(drawn.filter((_, k) => there[k]));
   let next = 0;
   const cost = there.map((t) => found[Math.min(t ? next++ : next, found.length - 1)] ?? 0);
-  return { drawn, there, cost, mean: mean(found) };
+  return { drawn, there, cost, mean: mean(found), stairs };
 }
 
 export const list = (d: Draws, how: How, count: number): Side => without(d.heights, d.luck, how, count, listCosts);
