@@ -9,7 +9,7 @@ const WORDS: Record<string, number> = { short: 0, nothing: Infinity, "1k": 1000,
 define("three-boxes", (root) => {
   const slider = part<HTMLInputElement>(root, "load");
   const lids = part<HTMLButtonElement>(root, "lids");
-  let state: State = START;
+  let state: State = { ...START, open: root.hasAttribute("data-open") };
 
   const set = (next: State): void => {
     state = next;

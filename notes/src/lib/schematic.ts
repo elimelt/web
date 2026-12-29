@@ -289,6 +289,8 @@ export interface ProbeOptions {
   end: "+" | "−";
   /** Degrees the handle leans: 0 is to the right, 90 down. */
   lean?: number;
+  /** How far the lead runs on along the handle, and how far it comes down into the jack. */
+  reach?: [number, number];
   /** Where its lead goes, usually jacks(at)["+"]. */
   to?: Point;
   role?: Role;
@@ -301,9 +303,10 @@ export function probe(at: Point, o: ProbeOptions): string {
   const tail: Point = [at[0] + PROBE * Math.cos(t), at[1] + PROBE * Math.sin(t)];
   let lead = "";
   if (o.to) {
-    const reach = Math.max(18, length(tail, o.to) * 0.45);
-    const from: Point = [tail[0] + reach * Math.cos(t), tail[1] + reach * Math.sin(t)];
-    lead = `<path class="sch-lead" d="M${r2(tail[0])} ${r2(tail[1])}C${r2(from[0])} ${r2(from[1])} ${r2(o.to[0])} ${r2(o.to[1] - reach)} ${r2(o.to[0])} ${r2(o.to[1])}" stroke-width="2.2" opacity="0.75"/>`;
+    const even = Math.max(18, length(tail, o.to) * 0.45);
+    const [out, down] = o.reach ?? [even, even];
+    const from: Point = [tail[0] + out * Math.cos(t), tail[1] + out * Math.sin(t)];
+    lead = `<path class="sch-lead" d="M${r2(tail[0])} ${r2(tail[1])}C${r2(from[0])} ${r2(from[1])} ${r2(o.to[0])} ${r2(o.to[1] - down)} ${r2(o.to[0])} ${r2(o.to[1])}" stroke-width="2.2" opacity="0.75"/>`;
   }
   const plus = o.end === "+";
   const sign = stroke(line([35, -2.6], [35, 2.6]) + (plus ? line([32.4, 0], [37.6, 0]) : ""), 1.5).replace("/>", ` style="stroke:${plus ? "var(--paper)" : "currentColor"}"/>`);

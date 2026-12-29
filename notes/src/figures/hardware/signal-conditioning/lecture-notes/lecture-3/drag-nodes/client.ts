@@ -32,7 +32,7 @@ define("drag-nodes", (root) => {
     return [((event.clientX - box.left) / box.width) * w, ((event.clientY - box.top) / box.height) * h];
   };
   drawing.addEventListener("pointerdown", (event) => {
-    const dot = (event.target as Element).closest("[data-dot]");
+    const dot = (event.target as Element).closest<SVGElement>("[data-dot]");
     if (!dot) return;
     run++;
     held = dot.getAttribute("data-dot")!;
@@ -40,6 +40,7 @@ define("drag-nodes", (root) => {
     offset = [layout[held][0] - x, layout[held][1] - y];
     drawing.setPointerCapture(event.pointerId);
     event.preventDefault();
+    dot.focus({ preventScroll: true });
     draw();
   });
   drawing.addEventListener("pointermove", (event) => {

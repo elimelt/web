@@ -56,7 +56,13 @@ export const WIRES: Wire[] = [
   ["0", [X.load, Y.part + half], [X.load, Y.bottom]],
 ];
 
-export interface Tip { node: Node; at: Point; lean: number }
+export interface Tip {
+  node: Node;
+  at: Point;
+  lean: number;
+  /** How far the lead runs on along the handle, and how far it comes down into the meter. */
+  reach?: [number, number];
+}
 
 /** How a probe leans at a point, so that its handle stays off the labels. */
 function lean([x, y]: Point): number {
@@ -86,7 +92,7 @@ export const ACROSS: Record<Volt | "switch", [Tip, Tip]> = {
   v1: [tip("A", [90, Y.top]), tip("B", [146, Y.top])],
   v2: [tip("B", [X.r2, Y.part - 28]), tip("0", [X.r2, Y.part + 28])],
   vL: [tip("D", [X.load, Y.part - 28]), tip("0", [X.load, Y.part + 28])],
-  switch: [{ ...tip("B", [228, Y.top]), lean: 158 }, { ...tip("D", [284, Y.top]), lean: 88 }],
+  switch: [{ ...tip("B", [228, Y.top]), lean: 158 }, { ...tip("D", [284, Y.top]), lean: 88, reach: [188, 74] }],
 };
 /** One place on each node, for the arrow keys. */
 export const HOMES: Tip[] = [tip("A", [X.source, Y.top]), tip("B", [X.r2, Y.top]), tip("D", [X.load, Y.top]), tip("0", [X.r2, Y.bottom])];
@@ -119,6 +125,8 @@ export const START: State = {
   cut: null,
 };
 export const EVERY: Reading[] = ["v1", "v2", "vL", "i1", "i2", "iL"];
+/** Everything read, and the switch not closed yet. */
+export const ALL_OPEN: State = { ...START, taken: new Set(EVERY) };
 
 const PAIR: [Volt, Node, Node][] = [["v1", "A", "B"], ["v2", "B", "0"], ["vL", "D", "0"]];
 /** Notes the reading the probes stand on, whichever way round they are. */

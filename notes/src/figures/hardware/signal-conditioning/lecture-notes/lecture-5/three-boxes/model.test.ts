@@ -40,3 +40,8 @@ test("every state draws, and a load is kept once", () => {
   assert.equal(hang(hang(START, 0), 0).tried.length, 2);
   assert.equal(milliwatts(0.0123), "12.3 mW");
 });
+
+test("two figures on a page have sliders of their own", () => {
+  const [a, b] = [render(START, "a"), render(START, "b")];
+  for (const [html, id] of [[a, "a"], [b, "b"]]) assert.ok(html.includes(`for="tb-load-${id}"`) && html.includes(`id="tb-load-${id}"`));
+});

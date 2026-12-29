@@ -1,12 +1,13 @@
 // Browser side: tap a part or a wire to read it, drag a probe, work the switch.
 
 import { define, eachFrame, part } from "#lib/figure.ts";
-import { ACROSS, EVERY, HOMES, START, note, snap, type Amp, type State, type Volt } from "./model.ts";
+import { ACROSS, ALL_OPEN, EVERY, HOMES, START, note, snap, type Amp, type State, type Volt } from "./model.ts";
 import { schematic, spoken, table } from "./render.ts";
 
 define("circuit-probes", (root) => {
   const drawing = part(root, "drawing");
-  let state: State = START;
+  const first = root.hasAttribute("data-all") ? ALL_OPEN : START;
+  let state: State = first;
   let held: "plus" | "minus" | null = null;
 
   const draw = eachFrame(() => {
@@ -29,7 +30,7 @@ define("circuit-probes", (root) => {
     else if (what === "open") set({ closed: false });
     else if (what === "closed") set({ closed: true, seenClosed: true });
     else if (what === "every") set({ taken: new Set(EVERY) });
-    else if (what === "start") state = START, draw();
+    else if (what === "start") state = first, draw();
     else if (what[0] === "i") set({ cut: what as Amp });
     else {
       const [plus, minus] = ACROSS[what as Volt | "switch"] ?? ACROSS[what.replace("across-", "") as "switch"];
@@ -65,7 +66,7 @@ define("circuit-probes", (root) => {
     return [((event.clientX - box.left) / box.width) * w, ((event.clientY - box.top) / box.height) * h];
   };
   drawing.addEventListener("pointerdown", (event) => {
-    const p = (event.target as Element).closest("[data-probe]");
+    const p = (event.target as Element).closest<SVGElement>("[data-probe]");
     if (!p) return;
     held = p.getAttribute("data-probe") === "+" ? "plus" : "minus";
     const [x, y] = point(event);
@@ -73,6 +74,7 @@ define("circuit-probes", (root) => {
     offset = [at[0] - x, at[1] - y];
     drawing.setPointerCapture(event.pointerId);
     event.preventDefault();
+    p.focus({ preventScroll: true });
   });
   drawing.addEventListener("pointermove", (event) => {
     if (!held) return;

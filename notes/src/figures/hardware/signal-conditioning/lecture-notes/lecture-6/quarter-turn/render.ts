@@ -70,7 +70,7 @@ export function turning(deg: number): string {
     text([O[0], ROWS.current + 18], "0", { role: "dim", size: 12 }),
     // A minus and a plus, drawn as lines: text() can't set a lone "+".
     `<path d="M${O[0] - RADIUS} ${ROWS.current + 18}h7M${O[0] + RADIUS - 7} ${ROWS.current + 18}h7m-3.5 -3.5v7" style="stroke:var(--ink-3)" stroke-width="1.2"/>`,
-    `<g class="qt-tip" data-part="tip"><circle cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="22" fill="transparent" stroke="none"/><circle cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="6" style="fill:var(--accent);stroke:var(--paper)" stroke-width="1.6"/></g>`,
+    `<g class="qt-tip" data-part="tip" role="img" aria-label="The tip, to drag"><circle cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="22" fill="transparent" stroke="none"/><circle cx="${tip[0].toFixed(1)}" cy="${tip[1].toFixed(1)}" r="6" style="fill:var(--accent);stroke:var(--paper)" stroke-width="1.6"/></g>`,
   );
 }
 

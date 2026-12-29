@@ -113,9 +113,10 @@ export const spoken = (s: State): string => {
   return `With ${name(s.load)}, all three read ${volts(r.volts)} and ${amps(r.amps)}.${s.open ? ` Heat inside: ${BOXES.map((b) => `${b} ${milliwatts(read(b, s.load).inside)}`).join(", ")}.` : ""}`;
 };
 
-export const render = (s: State = START): string => `<div data-part="boxes">${boxes(s)}</div>
-<div class="tb-side"><div class="tb-load"><label for="tb-load">Across the terminals: <output data-part="name">${name(s.load)}</output></label>
-<div class="tb-slide"><button type="button" data-load="short" disabled>a short</button><input id="tb-load" data-part="load" type="range" min="0" max="${LOADS.length - 1}" step="1" value="${LOADS.indexOf(s.load)}" aria-valuetext="${name(s.load)}" disabled><button type="button" data-load="nothing" disabled>nothing</button></div></div>
+/** Two on one page need two names for their sliders. */
+export const render = (s: State = START, id = "boxes"): string => `<div data-part="boxes">${boxes(s)}</div>
+<div class="tb-side"><div class="tb-load"><label for="tb-load-${id}">Across the terminals: <output data-part="name">${name(s.load)}</output></label>
+<div class="tb-slide"><button type="button" data-load="short" disabled>a short</button><input id="tb-load-${id}" data-part="load" type="range" min="0" max="${LOADS.length - 1}" step="1" value="${LOADS.indexOf(s.load)}" aria-valuetext="${name(s.load)}" disabled><button type="button" data-load="nothing" disabled>nothing</button></div></div>
 <div data-part="plot">${plot(s)}</div>
 <div class="tb-foot"><p class="tb-key">${key()}</p><button type="button" data-part="lids" disabled>${s.open ? "Close the lids" : "Open the lids"}</button></div></div>
 <p class="tb-spoken" data-part="spoken" aria-live="polite"></p>`;

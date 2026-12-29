@@ -2,7 +2,7 @@
 // written on it, the meter, and the three checks for both switch positions.
 
 import { current, dot, drawing, jacks, meter, PROBE, probe, resistor, source, switchPart, text, wire, type Point, type Role } from "#lib/schematic.ts";
-import { CUTS, OHMS, START, SUPPLY, X, Y, checks, display, known, watts, type Amp, type PartName, type Reading, type State, type Volt } from "./model.ts";
+import { CUTS, EVERY, OHMS, START, SUPPLY, X, Y, checks, display, known, watts, type Amp, type PartName, type Reading, type State, type Volt } from "./model.ts";
 
 const METER_AT: Point = [132, 312];
 const NAMES: Record<Reading, string> = {
@@ -48,8 +48,8 @@ function column(s: State, part: "r2" | "load", x: number, v: Volt, i: Amp): stri
     resistor([x, Y.part - 25], [x, Y.part + 25]) +
     wire([x, Y.part + 25], [x, Y.bottom]) +
     current([x, 98], [x, 116]) +
-    button(i, NAMES[i], [x - 14, 58, 66, 62], reading(s, i, [x + 12, 107])) +
-    button(v, NAMES[v], [x - 14, 126, 66, 72], text([at, Y.part - 26], name, { anchor: "start" }) + text([at, Y.part - 9], `${OHMS[part]} Ω`, { anchor: "start" }) + reading(s, v, [at, Y.part + 9])) +
+    button(i, NAMES[i], [x - 14, 58, 76, 62], reading(s, i, [x + 12, 107])) +
+    button(v, NAMES[v], [x - 14, 126, 82, 72], text([at, Y.part - 26], name, { anchor: "start" }) + text([at, Y.part - 9], `${OHMS[part]} Ω`, { anchor: "start" }) + reading(s, v, [at, Y.part + 9])) +
     heat(s, part, [at, Y.part + 27])
   );
 }
@@ -67,8 +67,8 @@ export function schematic(s: State): string {
     const to = (r: number): string => `${(x + r * Math.cos(t)).toFixed(1)} ${(y + r * Math.sin(t)).toFixed(1)}`;
     return `<path d="M${to(16)}L${to(PROBE)}" stroke="transparent" stroke-width="26"/>`;
   };
-  const hand = (end: "+" | "−", at: Point, lean: number): string =>
-    `<g class="pr-probe" role="button" tabindex="0" data-probe="${end}" aria-label="${end === "+" ? "Plus" : "Minus"} probe: arrow keys move it to the next node">${probe(at, { end, lean, to: jack[end], role })}${grip(at, lean)}</g>`;
+  const hand = (end: "+" | "−", at: Point, lean: number, reach?: [number, number]): string =>
+    `<g class="pr-probe" role="button" tabindex="0" data-probe="${end}" aria-label="${end === "+" ? "Plus" : "Minus"} probe: arrow keys move it to the next node">${probe(at, { end, lean, to: jack[end], reach, role })}${grip(at, lean)}</g>`;
   const label =
     `A ${SUPPLY} V source feeds R1, 1 ohm, then R2, 10 ohms. A switch can connect a 10 ohm load across R2; it is ${s.closed ? "closed" : "open"}. The meter reads ${number(shown, unit)} ${unit === "V" ? "volts" : "amps"}.`;
   return drawing(
@@ -79,7 +79,7 @@ export function schematic(s: State): string {
     text([X.source + 24, Y.part - 9], `${SUPPLY} V`, { role: "volts", anchor: "start" }),
     heat(s, "supply", [X.source + 24, Y.part + 9]),
     current([X.source, 218], [X.source, 200]),
-    button("i1", NAMES.i1, [X.source - 14, 184, 66, 44], reading(s, "i1", [X.source + 12, 209])),
+    button("i1", NAMES.i1, [X.source - 14, 184, 76, 44], reading(s, "i1", [X.source + 12, 209])),
     button("i1", NAMES.i1, [X.source + 14, 222, 70, 28]).replace('tabindex="0"', 'tabindex="-1" aria-hidden="true"'),
     wire([X.source, Y.part - 25], [X.source, Y.top], [90, Y.top]),
     glow(s, "r1", [105, Y.top], [131, Y.top]),
@@ -95,7 +95,7 @@ export function schematic(s: State): string {
     button("switch", s.closed ? "Open the switch" : "Close the switch", [212, 0, 80, 62], `<g class="pr-word">${text([252, s.closed ? 26 : 16], s.closed ? "open it" : "close it", { size: 13.5 })}</g>`),
     gap,
     meter(METER_AT, `${number(shown, unit)} ${unit}`, { role }),
-    hand("−", minusAt, minusLean),
+    hand("−", minusAt, minusLean, s.cut ? undefined : s.minus.reach),
     hand("+", plusAt, plusLean),
   ).replace('role="img"', 'role="group"');
 }
@@ -133,6 +133,6 @@ export function spoken(s: State): string {
 }
 
 export const render = (s: State = START): string =>
-  `<div class="pr-draw"><div data-part="drawing">${schematic(s)}</div><p class="pr-hint">Tap a <b>?</b> or any part to read it, or drag a probe.</p></div>
+  `<div class="pr-draw"><div data-part="drawing">${schematic(s)}</div><p class="pr-hint">${s.taken.size === EVERY.length ? "Close the switch, tap any part to read it, or drag a probe." : "Tap a <b>?</b> or any part to read it, or drag a probe."}</p></div>
 <div class="pr-checks" data-part="checks">${table(s)}</div><p class="pr-spoken" data-part="spoken" aria-live="polite"></p>`;
 

@@ -58,7 +58,7 @@ export function triangle(hertz: number): string {
     tint("r", arrow(K, P, 2.8)),
     label("c", outside(O, K)),
     label("r", outside(K, P)),
-    `<g class="rt-corner" data-part="corner"><circle cx="${K[0].toFixed(1)}" cy="${K[1].toFixed(1)}" r="22" fill="transparent" stroke="none"/><circle cx="${K[0].toFixed(1)}" cy="${K[1].toFixed(1)}" r="6" style="fill:var(--accent);stroke:var(--paper)" stroke-width="1.6"/></g>`,
+    `<g class="rt-corner" data-part="corner" role="img" aria-label="The corner, to drag"><circle cx="${K[0].toFixed(1)}" cy="${K[1].toFixed(1)}" r="22" fill="transparent" stroke="none"/><circle cx="${K[0].toFixed(1)}" cy="${K[1].toFixed(1)}" r="6" style="fill:var(--accent);stroke:var(--paper)" stroke-width="1.6"/></g>`,
   );
 }
 
@@ -85,9 +85,10 @@ export function curves(hertz: number): string {
     ticks,
     curve("c"),
     curve("r"),
-    word("c", [PLOT.left + 5, y(1) + 17], "capacitor", { size: 13, anchor: "start" }),
-    word("r", [PLOT.right, y(1) + 17], "resistor", { size: 13, anchor: "end" }),
     `<path d="M${at.toFixed(1)} ${T - 8}V${B}" style="stroke:var(--accent)" stroke-width="1.4"/><circle cx="${at.toFixed(1)}" cy="${T - 10}" r="5.5" style="fill:var(--accent)" stroke="none"/>`,
+    // After the cursor's line, so that the line never runs through a word.
+    word("c", [PLOT.left + 5, y(1) + 17], "capacitor", { size: 13, halo: true, anchor: "start" }),
+    word("r", [PLOT.right, y(1) + 17], "resistor", { size: 13, halo: true, anchor: "end" }),
     dots,
     text([Math.min(PLOT.right - 26, Math.max(PLOT.left + 22, at)), T - 25], name(hertz), { bold: true, size: 14.5 }),
   );
