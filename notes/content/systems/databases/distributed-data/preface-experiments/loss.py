@@ -6,10 +6,11 @@ def spread(machines, off, pieces):
     return 1 - (1 - p) ** pieces
 
 def grouped(machines, off):
-    """Machines in fixed groups of three."""
+    """Fixed groups of three machines."""
     g = machines // 3
-    # ways to pick the dead that leave no group empty:
-    # t groups lose two machines, off - 2t lose one
+    # Ways to pick the dead so that each group
+    # keeps a machine: t groups lose two of three,
+    # off - 2t lose one. Either has 3 choices.
     safe = sum(
         comb(g, t) * comb(g - t, off - 2 * t)
         * 3 ** (off - t)
