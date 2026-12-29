@@ -60,7 +60,7 @@ for trial in range(20_000):
     assert all(count[x] - taken[x] <= true[x] <= count[x] and taken[x] <= floor for x in count)
     assert all(true[x] <= floor for x in letters if x not in count)
     top = sorted(true.values(), reverse=True)
-    assert all(floor <= (n - sum(top[:j])) / (k + 1 - j) for j in range(k + 1))  # the margin note's bound
+    assert all(floor <= (n - sum(top[:j])) / (k + 1 - j) for j in range(k + 1))  # few heavy names, lower floor
     cut = rng.randint(0, n)
     both = merge(misra_gries(stream[:cut], k), misra_gries(stream[cut:], k), k)
     lost = (n - sum(both.values())) / (k + 1)

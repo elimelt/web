@@ -37,6 +37,8 @@ test("three places without throws, cut at the floor, are two places with throws"
       for (const c of counters) {
         const truth = [...o].filter((x) => x === c.letter).length;
         assert.ok(c.count - c.inherited <= truth && truth <= c.count);
+        // The pale part of a bar never sticks out over the floor.
+        assert.ok(c.inherited <= floor);
       }
     }
   }
@@ -53,6 +55,11 @@ test("the states the text names", () => {
   assert.match(sameHtml(TWINS), /3 throws, the table holds <b>A 2<\/b> and <b>D 2/);
   assert.match(barsHtml(TWINS), /5, of which 3 taken over/);
   assert.match(barsHtml(""), /floor 0/);
+  // The ninth card raises the last counter on the floor, which is a throw.
+  const stands = (n: number) => takeOver(TWINS.slice(0, n)).map((c) => c.letter + c.count).join(" ");
+  assert.deepEqual([stands(8), stands(9)], ["A3 B3 C2", "A3 B3 C3"]);
+  assert.deepEqual([8, 9].map((n) => play(TWINS.slice(0, n)).thrown.length), [2, 3]);
+  assert.equal(takeOver(TWINS).find((c) => c.letter === "A")!.inherited, 0);
 });
 
 test("too many of a letter, or another letter, can't be played", () => {

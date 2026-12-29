@@ -12,9 +12,9 @@ define("heavy-three-places", (root) => {
     part(root, "bars").innerHTML = barsHtml(order.slice(0, upto));
     part(root, "same").innerHTML = sameHtml(order.slice(0, upto));
   };
-  const show = (next: string, whose: string) => {
+  const show = (next: string, whose: string, to = next.length) => {
     order = next;
-    upto = order.length;
+    upto = to;
     part(root, "whose").textContent = whose;
     draw();
   };
@@ -36,5 +36,11 @@ define("heavy-three-places", (root) => {
   });
   document.addEventListener("heavy-game", (event) => show((event as CustomEvent<string>).detail, "Your last game"));
   enable(root);
-  return { apply: (state) => show(state, "These cards") };
+  return {
+    /** "ABC 2" shows the table after the second of these cards; "ABC" after the last. */
+    apply(state) {
+      const [next, to] = state.split(" ");
+      show(next, "These cards", to ? Number(to) : undefined);
+    },
+  };
 });

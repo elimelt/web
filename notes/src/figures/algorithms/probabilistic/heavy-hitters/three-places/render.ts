@@ -1,5 +1,6 @@
 // One game twice: Space-Saving with three counters as bars, cut at the
-// smallest, against what the two places of the card table hold.
+// smallest, against what the two places of the card table hold. The part taken
+// over comes first in a bar, as it did in the count, and never passes the floor.
 
 import { TWINS, floorOf, play, takeOver } from "../card-game/model.ts";
 
@@ -15,8 +16,7 @@ export function barsHtml(order: string): string {
   const rows = Array.from({ length: 3 }, (_, i) => {
     const c = counters[i];
     if (!c) return `<li><b class="tp-letter"></b></li>`;
-    const own = c.count - c.inherited;
-    const cells = Array.from({ length: c.count }, (_, j) => `<i class="${j < own ? "tp-own" : "tp-taken"}${c.letter === "A" ? " tp-a" : ""}"></i>`).join("");
+    const cells = Array.from({ length: c.count }, (_, j) => `<i class="${j < c.inherited ? "tp-taken" : "tp-own"}${c.letter === "A" ? " tp-a" : ""}"></i>`).join("");
     const words = c.inherited ? `${c.count}, of which ${c.inherited} taken over` : `${c.count}`;
     return `<li><b class="tp-letter">${c.letter}</b><span class="tp-bar" role="img" aria-label="${c.letter}: ${words}">${cells}</span><span class="tp-count">${words}</span></li>`;
   }).join("");

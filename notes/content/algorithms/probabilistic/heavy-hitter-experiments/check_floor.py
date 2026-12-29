@@ -45,8 +45,8 @@ for m in range(36, 129):
     certain = [x for x in listed if count[x] - taken[x] >= line]
     assert all(count[x] - taken[x] <= true[x] <= count[x] for x in count) and all(true[x] >= line for x in certain)
     print(m, min(count.values()), len(listed), len(certain), sum(true[x] >= line for x in listed))
-    if m == 64:
-        extra = f"# at 64: {sum(true[x] == 1 for x in listed)} listed pages have one view, {sum(true[x] < 20 for x in listed)} have fewer than 20"
+    if m == 67:
+        extra = f"# at 67: {sum(true[x] == 1 for x in listed)} listed pages have one view"
 print(extra)
 top = np.sort(true)[::-1]
-print("# at 64, views outside the top j over 64 - j counters, least:", min((round((total - top[:j].sum()) / (64 - j)), j) for j in range(64)))
+print(f"# the two largest pages have {top[:2].sum() / total:.1%} of the views")

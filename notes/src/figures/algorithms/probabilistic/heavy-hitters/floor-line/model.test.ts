@@ -22,9 +22,11 @@ test("floor and counts match the Python run at every size", () => {
 
 test("the numbers in the text", () => {
   const at = (m: number) => report(states.sizes[m], SHARE * states.views);
+  assert.deepEqual(at(36), { floor: 2868, listed: 36, certain: 2, found: 5 });
   assert.deepEqual(at(64), { floor: 1551, listed: 64, certain: 4, found: 7 });
   assert.deepEqual(at(67), { floor: 1476, listed: 67, certain: 5, found: 7 });
   assert.deepEqual(at(68), { floor: 1453, listed: 11, certain: 5, found: 7 });
+  assert.deepEqual(at(73), { floor: 1342, listed: 7, certain: 7, found: 7 });
   assert.deepEqual(at(100), { floor: 936, listed: 7, certain: 7, found: 7 });
   assert.equal(states.heavy, 7);
   for (const rows of Object.values(states.sizes)) assert.equal(rows.filter(([n]) => n > TOP).length, 2);
