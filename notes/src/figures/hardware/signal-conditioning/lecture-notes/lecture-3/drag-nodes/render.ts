@@ -116,7 +116,7 @@ export function says(name: NetName, layout: Layout, moved = false): string {
     if (!ohms(NETS[name], layout)) return "The two ends are joined: a short, and no resistor matters.";
     const five = NETS.bridge.resistors[4];
     const across = name === "bridge" && layout[five.a].join() === layout[five.b].join();
-    return across ? "p and q are one dot now, and the 150 Ω has both ends on it: it does nothing." : "Two dots that weren’t joined are joined now: another circuit.";
+    return across ? "p and q are one dot now, and the 150 Ω does nothing." : "Two dots that weren’t joined are joined now: another circuit.";
   }
   if (how === "same") return "These dots were joined already, so nothing changes.";
   if (moved) return `Moved, and still ${reading(name, layout)}.`;
