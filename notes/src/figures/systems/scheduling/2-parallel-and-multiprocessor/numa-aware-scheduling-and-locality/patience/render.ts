@@ -16,6 +16,8 @@ export const START: State = { wait: 3, low: Infinity, linux: false };
 /** When the first and the second pass over the memory end, at the earliest. */
 export const LINUX = [scanPass(TERMS.gb), scanPass(TERMS.gb) + secondPass(TERMS.gb)];
 
+/** Two places below 1 s, so that a reader who divides gets the ratio shown. */
+const exact = (v: number): string => (v < 1 ? v.toFixed(2) : secs(v));
 const times = (v: number): string => (Number.isFinite(v) ? `${v < 10 ? v.toFixed(1) : Math.round(v)}&times;` : "any number of times");
 
 function chart(s: State, size: "wide" | "narrow"): string {
@@ -43,7 +45,7 @@ export function parts(s: State): Record<string, string> {
   const ratio = worst(TERMS, w);
   return {
     chart: chart(s, "wide") + chart(s, "narrow"),
-    say: `<p>Stay away for <b>${w} s</b>, then copy.</p><p>The worst moment for the home core to become free is right after that. Then you have lost <b class="pt-copy">${secs(ruleLoses(TERMS, w, w))} s</b>, and <b class="pt-knew">${secs(knowingLoses(TERMS, w))} s</b> would have been enough.</p>`,
+    say: `<p>Stay away for <b>${w} s</b>, then copy.</p><p>The worst moment for the home core to become free is right after that. Then you have lost <b class="pt-copy">${exact(ruleLoses(TERMS, w, w))} s</b>, and <b class="pt-knew">${exact(knowingLoses(TERMS, w))} s</b> would have been enough.</p>`,
     ratio: `<b>${times(ratio)}</b> the loss of someone who knew<span>${Number.isFinite(s.low) ? `lowest you have found: ${times(s.low)}` : ""}</span>`,
   };
 }
