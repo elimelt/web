@@ -20,23 +20,52 @@ export type Fn = (env: Env) => number;
 
 export class ParseError extends Error {}
 
-/** C integer division and remainder: truncate toward zero. */
-const div = (a: number, b: number): number => {
+/**
+ * A subexpression and its C type. CUDA's thread and block indices are
+ * unsigned int, the rest is int, and an operation with an unsigned side is
+ * unsigned: (threadIdx.x - 1) % 1024 is 1023 in thread 0.
+ */
+interface Typed {
+  f: Fn;
+  unsigned: boolean;
+}
+
+const some = (b: number): number => {
   if (b === 0) throw new RangeError("division by zero");
-  return Math.trunc(a / b);
-};
-const rem = (a: number, b: number): number => {
-  if (b === 0) throw new RangeError("division by zero");
-  return a % b;
+  return b;
 };
 
-/** Parses an integer expression over VARS with + - * / % and parentheses. */
+function binary(op: string, l: Typed, r: Typed): Typed {
+  const unsigned = l.unsigned || r.unsigned;
+  const a = l.f;
+  const b = r.f;
+  if (unsigned) {
+    const fs: Record<string, Fn> = {
+      "+": (env) => (a(env) + b(env)) >>> 0,
+      "-": (env) => (a(env) - b(env)) >>> 0,
+      "*": (env) => Math.imul(a(env), b(env)) >>> 0,
+      "/": (env) => Math.trunc((a(env) >>> 0) / some(b(env) >>> 0)),
+      "%": (env) => (a(env) >>> 0) % some(b(env) >>> 0),
+    };
+    return { f: fs[op], unsigned };
+  }
+  const fs: Record<string, Fn> = {
+    "+": (env) => (a(env) + b(env)) | 0,
+    "-": (env) => (a(env) - b(env)) | 0,
+    "*": (env) => Math.imul(a(env), b(env)),
+    "/": (env) => (a(env) / some(b(env))) | 0,
+    "%": (env) => (a(env) % some(b(env))) | 0,
+  };
+  return { f: fs[op], unsigned };
+}
+
+/** Parses an expression over VARS with + - * / % and parentheses. The value is what an int holds after `int x = ...`. */
 export function parse(src: string, allowed: readonly string[] = VARS): Fn {
   const toks = src.match(/\s*([A-Za-z_][A-Za-z_0-9]*(?:\.[xy])?|\d+|[-+*/%()]|\S)/g)?.map((t) => t.trim()) ?? [];
   let i = 0;
   const peek = () => toks[i];
   const next = () => toks[i++];
-  const atom = (): Fn => {
+  const atom = (): Typed => {
     const t = next();
     if (t === undefined) throw new ParseError("expression ends early");
     if (t === "(") {
@@ -45,44 +74,34 @@ export function parse(src: string, allowed: readonly string[] = VARS): Fn {
       return e;
     }
     if (t === "-") {
-      const e = atom();
-      return (env) => -e(env);
+      return binary("-", { f: () => 0, unsigned: false }, atom());
     }
     if (/^\d+$/.test(t)) {
       const v = Number(t);
-      return () => v;
+      if (v > 0x7fffffff) throw new ParseError(`${t} doesn’t fit an int`);
+      return { f: () => v, unsigned: false };
     }
     if (allowed.includes(t)) {
       const name = t as Var;
-      return (env) => env[name];
+      return { f: (env) => env[name], unsigned: t.includes(".") };
     }
     if (/^[A-Za-z_]/.test(t)) throw new ParseError(`unknown name ${t}`);
     throw new ParseError(`unexpected ${t}`);
   };
-  const product = (): Fn => {
+  const product = (): Typed => {
     let left = atom();
-    while (peek() === "*" || peek() === "/" || peek() === "%") {
-      const op = next();
-      const a = left;
-      const b = atom();
-      left = op === "*" ? (env) => a(env) * b(env) : op === "/" ? (env) => div(a(env), b(env)) : (env) => rem(a(env), b(env));
-    }
+    while (peek() === "*" || peek() === "/" || peek() === "%") left = binary(next(), left, atom());
     return left;
   };
-  const sum = (): Fn => {
+  const sum = (): Typed => {
     let left = product();
-    while (peek() === "+" || peek() === "-") {
-      const op = next();
-      const a = left;
-      const b = product();
-      left = op === "+" ? (env) => a(env) + b(env) : (env) => a(env) - b(env);
-    }
+    while (peek() === "+" || peek() === "-") left = binary(next(), left, product());
     return left;
   };
   if (!toks.length) throw new ParseError("empty");
-  const f = sum();
+  const { f } = sum();
   if (i < toks.length) throw new ParseError(`unexpected ${toks[i]}`);
-  return f;
+  return (env) => f(env) | 0;
 }
 
 // ---- The kernel -------------------------------------------------------------

@@ -28,5 +28,5 @@ export function render(width = 32): string {
 <p class="tb-axis"><span>bank 0</span><span>bank 31</span></p>
 <div class="tb-picture" data-part="picture">${pictureHtml(width)}</div>
 <p class="tb-verdict" data-part="verdict" aria-live="polite">${verdictHtml(width)}</p>
-<p class="tb-key"><i class="tb-col"></i> the tile’s first column <i class="tb-pad"></i> padding</p>`;
+<p class="tb-key"><i class="tb-col"></i> the tile’s first column <span data-part="pad"${width === 32 ? " hidden" : ""}><i class="tb-pad"></i> padding</span></p>`;
 }

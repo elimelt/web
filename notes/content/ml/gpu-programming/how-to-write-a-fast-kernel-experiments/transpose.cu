@@ -45,11 +45,10 @@ __global__ void transpose_patch(const float* input, float* output,
 
 // dim3 grid((cols + 31) / 32, (rows + 31) / 32);
 // dim3 block(32, 8);
-// transpose_tiled<<<grid, block>>>(input, output, rows, cols);
-
-__global__ void transpose_tiled(const float* input,
-                                float* output,
-                                int rows, int cols) {
+// transpose_tiled<<<grid, block>>>(in, out, rows, cols);
+__global__ void transpose_tiled(
+    const float* input, float* output,
+    int rows, int cols) {
   __shared__ float tile[32][33];
   int left = blockIdx.x * 32, top = blockIdx.y * 32;
   int x = threadIdx.x;

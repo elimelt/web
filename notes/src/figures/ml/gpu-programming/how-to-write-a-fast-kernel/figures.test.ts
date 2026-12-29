@@ -15,6 +15,21 @@ const counts = readFileSync(new URL("results/counts.txt", FOLDER), "utf8");
 const source = readFileSync(new URL("transpose.cu", FOLDER), "utf8");
 const fixture = JSON.parse(readFileSync(new URL("./workbench/fixture.json", import.meta.url), "utf8"));
 
+const UNSIGNED: Array<[string, number]> = [
+  ["(threadIdx.x - 1) % blockDim.x", 1023],
+  ["threadIdx.x - 1", -1],
+  ["(threadIdx.x - 1) / 2", 2147483647],
+  ["-threadIdx.x - 1", -1],
+  ["(j - 5) / 2", -1],
+  ["(j - 5) % 2", 0],
+  ["(j - 5) / 2 * blockIdx.x", -5],
+  ["(j - 5) % blockDim.x", 1022],
+  ["-blockIdx.x / 3", 1431655763],
+  ["N * N * blockDim.x", 0],
+  ["blockIdx.x * 1000003 * 4099 % 8191", 7916],
+  ["(j - N) / blockIdx.x", 858991821],
+];
+
 /** Cost of one line of one kernel at 8192 x 8192, from counts.txt. */
 function recorded(kernel: string, line: string): number {
   const block = counts.split(/\n(?=transpose_)/).find((b) => b.startsWith(`${kernel} 8192 x 8192: 0 wrong`));
@@ -104,6 +119,23 @@ test("what a reader may type: empty, broken, division by zero, long", () => {
   assert.match(run({ row: "blockIdx.x", col: "threadIdx.x * 9 + j" }).fault, /outside/);
 });
 
+test("CUDA's indices are unsigned, N and j are not", () => {
+  // Expected values printed by g++ with unsigned int for the three indices.
+  const env = { "threadIdx.x": 0, "blockIdx.x": 5, "blockDim.x": 1024, N: 8192, j: 3 };
+  for (const [expr, value] of UNSIGNED) assert.equal(parse(expr)(env), value, expr);
+  // A rotation by one thread is a transpose, though it subtracts below zero.
+  assert.equal(fault(compile({ row: "blockIdx.x", col: "j * blockDim.x + (threadIdx.x - 1) % blockDim.x" })), "");
+  assert.throws(() => parse("4294967296"), /fit an int/);
+});
+
+test("one block's writes: a float in each of 8192 sectors, or 32 full sectors with 32 x 8 blocks", () => {
+  const at = (cells: Array<[number, number]>) => sectors(cells.map(([row, col]) => col * N + row));
+  const row = at(Array.from({ length: N }, (_, col) => [1, col]));
+  assert.deepEqual([row.length, row[0].filter(Boolean).length], [8192, 1]);
+  const block = at(Array.from({ length: 256 }, (_, i) => [i >> 5, i & 31]));
+  assert.deepEqual([block.length, block.every((s) => s.every(Boolean))], [32, true]);
+});
+
 test("strides: 4, 8, 32 and 32 sectors at 1, 2, 8 and 100 floats", () => {
   const at = (stride: number) => sectors(Array.from({ length: 32 }, (_, i) => i * stride)).length;
   assert.deepEqual([1, 2, 8, 100].map(at), [4, 8, 32, 32]);
@@ -120,12 +152,20 @@ test("passes over the tile: the source at widths 32 and 33, and gcd(width, 32)",
 });
 
 test("shapes: 4 + 32, 32 + 4, 8 + 4, and nothing below 12", () => {
-  assert.deepEqual(SHAPES.map((s) => [s.at.length, cover(s.at).reads, cover(s.at).writes]), [[32, 4, 32], [32, 32, 4], [32, 8, 4]]);
+  assert.deepEqual(SHAPES.map((s) => [s.at.length, cover(s.at).reads.length, cover(s.at).writes.length]), [[32, 4, 32], [32, 32, 4], [32, 8, 4]]);
+  for (const s of SHAPES)
+    for (const [r, c] of s.at) {
+      assert.ok(cover(s.at).reads.some(([y, x]) => y === r && x <= c && c < x + 8));
+      assert.ok(cover(s.at).writes.some(([y, x]) => x === c && y <= r && r < y + 8));
+    }
   assert.equal(fewest(32), 12);
+  // The margin note: 11 sectors in one square, and the least for two squares.
+  assert.equal(Math.max(...Array.from({ length: 10 }, (_, i) => (i + 1) * (10 - i))), 30);
+  assert.equal(Math.min(...Array.from({ length: 31 }, (_, i) => fewest(i + 1) + fewest(31 - i))), 14);
 });
 
 test("the build-time figure is the slow kernel, finished", () => {
   const html = render();
-  assert.match(html, /134,217,728<\/b> sectors for the whole matrix, 8 times as many/);
+  assert.match(html, /134,217,728<\/b> sectors requested for the whole matrix, 8 times as many/);
   assert.match(html, /A correct transpose/);
 });

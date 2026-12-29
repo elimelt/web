@@ -1,7 +1,7 @@
 // Browser side: every edit runs the kernel again.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { KERNELS, run, type Source } from "./model.ts";
+import { KERNELS, parse, run, type Source } from "./model.ts";
 import { panelsHtml, verdictHtml } from "./render.ts";
 
 define("fast-kernel-bench", (root) => {
@@ -16,10 +16,26 @@ define("fast-kernel-bench", (root) => {
       if (t.scrollHeight) t.style.height = `${t.scrollHeight}px`;
     }
   };
+  /** Marks the line that doesn't compile, and says which it is. */
+  const broken = (): string => {
+    let first = "";
+    for (const t of [row, col]) {
+      let bad = false;
+      try {
+        parse(t.value);
+      } catch {
+        bad = true;
+      }
+      t.setAttribute("aria-invalid", String(bad));
+      if (bad) first ||= t.name;
+    }
+    return first;
+  };
   const draw = eachFrame(() => {
     fit();
     const src: Source = { row: row.value, col: col.value };
     again.hidden = src.row === KERNELS.slow.row && src.col === KERNELS.slow.col;
+    const line = broken();
     try {
       const r = run(src);
       part(root, "panels").innerHTML = panelsHtml(r);
@@ -27,7 +43,8 @@ define("fast-kernel-bench", (root) => {
       root.classList.remove("fk-stale");
     } catch (e) {
       const why = document.createElement("p");
-      why.textContent = `This doesn’t compile yet: ${e instanceof Error ? e.message : e}.`;
+      why.className = "fk-bad";
+      why.textContent = `${line ? `The line for ${line} doesn’t compile yet` : "This can’t run"}: ${e instanceof Error ? e.message : e}.`;
       verdict.replaceChildren(why);
       root.classList.add("fk-stale");
     }

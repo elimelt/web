@@ -11,17 +11,12 @@ export const SHAPES: Array<{ name: string; at: At }> = [
   { name: "8 rows by 4", at: Array.from({ length: 32 }, (_, i) => [8 + (i % 8), 8 + Math.floor(i / 8)]) },
 ];
 
-export function cover(at: At): { reads: number; writes: number; readOnly: At; writeOnly: At } {
-  const inShape = new Set(at.map(([r, c]) => r * SIDE + c));
-  const reads = new Set(at.map(([r, c]) => r * SIDE + (c >> 3)));
-  const writes = new Set(at.map(([r, c]) => (r >> 3) * SIDE + c));
-  const all = Array.from({ length: SIDE * SIDE }, (_, i): [number, number] => [Math.floor(i / SIDE), i % SIDE]).filter(([r, c]) => !inShape.has(r * SIDE + c));
-  return {
-    reads: reads.size,
-    writes: writes.size,
-    readOnly: all.filter(([r, c]) => reads.has(r * SIDE + (c >> 3))),
-    writeOnly: all.filter(([r, c]) => writes.has((r >> 3) * SIDE + c) && !reads.has(r * SIDE + (c >> 3))),
-  };
+/** The first element, as (row, column) of the input, of every sector that is read and written. */
+export function cover(at: At): { reads: At; writes: At } {
+  const reads = new Set(at.map(([r, c]) => r * SIDE + c - (c % 8)));
+  const writes = new Set(at.map(([r, c]) => (r - (r % 8)) * SIDE + c));
+  const list = (s: Set<number>): At => [...s].sort((a, b) => a - b).map((i) => [Math.floor(i / SIDE), i % SIDE]);
+  return { reads: list(reads), writes: list(writes) };
 }
 
 /**
