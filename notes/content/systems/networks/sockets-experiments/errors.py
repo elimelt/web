@@ -177,6 +177,12 @@ def main():
     c, s = pair()
     c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 0, 50000))
     out["send, SO_SNDTIMEO passed"] = name(lambda: [c.send(bytes(65536)) for _ in range(1000)])
+    # A full accept queue leaves the handshake without an answer.
+    l, addr = listener(backlog=0)
+    waiting = socket.create_connection(addr)
+    c = socket.socket()
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 0, 50000))
+    out["connect, SO_SNDTIMEO passed"] = name(lambda: c.connect(addr))
     # A signal whose handler was set without SA_RESTART. Python's own recv would try again.
     signal.signal(signal.SIGALRM, lambda *_: None)
     c, s = pair()
