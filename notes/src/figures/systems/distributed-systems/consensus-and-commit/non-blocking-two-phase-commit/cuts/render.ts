@@ -31,7 +31,7 @@ const apart = (side: string): string => [...side].join(" ");
 
 export function gridHtml(p: Pick, all: Moment[], live: boolean): string {
   const spans = PHASES[p.proto].map((kind) => [kind, all.filter((m) => m.last?.kind === kind).length] as const);
-  const head = `<div class="cc-row cc-head"><span class="cc-side"></span><span class="cc-start"></span>${spans.map(([kind, n]) => `<span style="grid-column: span ${n}">${HEADS[kind]}</span>`).join("")}</div>`;
+  const head = `<div class="cc-row cc-head"><span class="cc-start">start</span>${spans.map(([kind, n]) => `<span style="grid-column: span ${n}">${HEADS[kind]}</span>`).join("")}</div>`;
   const rows = SIDES.map((side, row) => {
     const cells = all.map((m, column) => {
       const [k, rest] = m.cuts[row];
