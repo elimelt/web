@@ -2,28 +2,39 @@ from collections import Counter, defaultdict
 from itertools import combinations
 
 def map_pairs(books):
-    for a, b in combinations(sorted(set(books)), 2):
-        yield (a, b), 1
+    books = sorted(set(books))
+    for pair in combinations(books, 2):
+        yield pair, 1
 
-def reduce_pair(pair, ones):
-    yield pair, sum(ones)
+def add_pair(pair, counts):
+    yield pair, sum(counts)
 
 def map_rows(books):
     for book in set(books):
         others = set(books) - {book}
         if others:
-            yield book, others
+            yield book, Counter(others)
 
-def reduce_row(book, companions):
-    together = Counter()
-    for others in companions:
-        together.update(others)
-    yield book, together.most_common(10)
+def add_rows(book, rows):
+    yield book, sum(rows, Counter())
 
-def run(mapper, reducer, sessions):
+def top_ten(book, rows):
+    row = sum(rows, Counter())
+    yield book, row.most_common(10)
+
+def group(records):
     groups = defaultdict(list)
-    for books in sessions:
-        for key, value in mapper(books):
-            groups[key].append(value)
-    for key, values in groups.items():
+    for key, value in records:
+        groups[key].append(value)
+    return groups.items()
+
+def run(machines, mapper, combiner, reducer):
+    sent = []
+    for sessions in machines:
+        records = []
+        for books in sessions:
+            records += mapper(books)
+        for key, values in group(records):
+            sent += combiner(key, values)
+    for key, values in group(sent):
         yield from reducer(key, values)
