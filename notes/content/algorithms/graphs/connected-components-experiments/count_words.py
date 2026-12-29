@@ -1,9 +1,9 @@
 """Counts for the page, on the five-letter word graph. No timing; seeds are fixed.
 
-  python3 count_words.py words_alpha.txt > results/count_words.txt
+  python3 count_words.py five-letter-words.txt > results/count_words.txt
 
-The word list is dwyl/english-words at commit 20f5cc9; five-letter-words.txt
-holds the words that count. Takes about a minute. seeds.py runs more seeds.
+five-letter-words.source.txt says where the list comes from and what was left
+out of it. Takes about a minute. seeds.py runs more seeds.
 """
 import random
 import sys
