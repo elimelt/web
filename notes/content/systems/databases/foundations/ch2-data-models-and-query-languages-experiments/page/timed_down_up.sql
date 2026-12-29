@@ -1,4 +1,4 @@
--- MIXED in bench.py: down from one end, then up
+-- from :a down to the people, then up to :b
 WITH RECURSIVE
 in_a(vertex_id) AS MATERIALIZED (
     SELECT vertex_id FROM vertices WHERE name = :a

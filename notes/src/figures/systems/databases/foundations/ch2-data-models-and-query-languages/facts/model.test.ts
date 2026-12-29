@@ -81,6 +81,15 @@ test("300 random queries on random facts with cycles agree with trying every wor
   }
 });
 
+test("the Cypher on the page, read as paths over the facts, finds whom the SQL finds", () => {
+  const { cypher, printed } = reference();
+  const clause = /MATCH \((\w+)\)-\[:(\w+)\]->\(\)\s+-\[:(\w+)\*0\.\.\]->\(\{name: '([^']+)'\}\)\s*/g;
+  assert.equal(cypher.replace(clause, "").trim(), "RETURN who.username");
+  const lines = [...cypher.matchAll(clause)].map(([, who, first, then, name]) => `?${who} ${first}/${then}* ${name.replace(" ", "_")}`.toLowerCase());
+  assert.equal(lines.length, 2);
+  assert.deepEqual(rows(FACTS, lines.join("\n")), printed.born_lives);
+});
+
 test("bad and heavy input is answered in words", () => {
   for (const q of ["", "a b", "?x (p|q) ?y", "?x p** ?y", Array(9).fill("?a ?b ?c").join("\n")]) assert.throws(() => ask(FACTS, q), QueryError);
   assert.throws(() => ask(FACTS, "?a ?b ?c\n?d ?e ?f\n?g ?h ?i\n?j ?k ?l\n?m ?n nothing"), QueryError);
