@@ -10,8 +10,10 @@ Usage: python3 orders.py > orders.json     (python3 -m unittest orders checks)
 """
 import json
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
-from lookaside import Cache
+from lookaside import WAIT, Cache
 
 K = "lamp"
 OLD, NEW, NEWER = 40, 35, 30
@@ -54,7 +56,7 @@ def page(w, name, g="G", r="R", s="S"):
         price, token = w.cache.get(K, w.now)
         if price is not None:
             return
-        if token is None and isinstance(w.cache, Cache):
+        if token == WAIT:
             w.waiting[name] = w.changes
             continue
         w.waiting.pop(name, None)
@@ -145,9 +147,13 @@ CASES = {
     "token": ((True, False), {"page": page, "shop": shop}),
     "replica": ((True, True), {"page": page, "shop": shop, "copy": copy}),
     "log": ((True, True), {"page": page, "shop": only_write, "copy": lambda w, n: copy(w, n, True)}),
-    # Not in the figures; their counts are.
+    # Not in the figures.
     "two shops that set": ((False, False), two_shops(True)),
     "two shops that delete": ((False, False), two_shops(False)),
+    "log, and the shop deletes too": (
+        (True, True),
+        {"page": page, "shop": lambda w, n: shop(w, n, letters="Wd"), "copy": lambda w, n: copy(w, n, True)},
+    ),
     "plain, replica": ((False, True), {"page": page, "shop": shop, "copy": copy}),
     "token, shop dies": ((True, False), {"page": page, "shop": only_write}),
     "token, two pages, two shops": (
@@ -181,21 +187,59 @@ class Orders(unittest.TestCase):
         self.assertEqual(got["token"], (10, 0))
         self.assertEqual(got["replica"], (40, 2))
         self.assertEqual(got["log"], (20, 0))
+        self.assertEqual(got["log, and the shop deletes too"][1], 0)
         self.assertEqual(got["two shops that set"], (6, 2))
         self.assertEqual(got["two shops that delete"], (6, 0))
         self.assertEqual(got["token, two pages, two shops"][1], 0)
 
     def test_one_at_a_time_and_expiry(self):
         c = Cache()
-        self.assertEqual(c.get(K, 1), (None, 1))
-        self.assertEqual(c.get(K, 2), (None, None))
-        self.assertEqual(c.get(K, 11), (None, 2))  # the first holder is gone
-        self.assertFalse(c.set(K, OLD, 1))
-        self.assertTrue(c.set(K, NEW, 2))
-        self.assertFalse(c.set(K, OLD, 2))
+        price, first = c.get(K, 1)
+        self.assertIsNone(price)
+        self.assertEqual(c.get(K, 2), (None, WAIT))
+        _, second = c.get(K, 11)  # the first holder is gone
+        self.assertNotIn(second, (None, WAIT, first))
+        self.assertFalse(c.set(K, OLD, first))
+        self.assertTrue(c.set(K, NEW, second))
+        self.assertFalse(c.set(K, OLD, second))
         self.assertEqual(c.get(K, 12), (NEW, None))
         c.delete(K)
         self.assertFalse(c.set(K, OLD, None))
+        self.assertFalse(c.set(K, OLD, WAIT))
+
+    def test_a_token_from_before_a_restart_is_refused(self):
+        _, old = Cache().get(K, 1)
+        c = Cache()  # restarted, and empty
+        c.get(K, 2)
+        c.delete(K)
+        c.get(K, 3)
+        self.assertFalse(c.set(K, OLD, old))
+
+    def test_the_printed_page_waits_and_does_not_read_the_database(self):
+        """page.py is what the note shows. Another page holds the token."""
+        for holder_fills in (True, False):
+            c, clock, reads = Cache(), [1.0], []
+            _, theirs = c.get(K, clock[0])
+
+            def sleep(seconds):
+                clock[0] += seconds
+                if holder_fills and clock[0] > 1.35:
+                    c.set(K, NEW, theirs)
+
+            def read(key):
+                reads.append(key)
+                return NEW
+
+            names = {
+                "cache": SimpleNamespace(get=lambda k: c.get(k, clock[0]), set=c.set),
+                "db": SimpleNamespace(read=read), "sleep": sleep, "k": K, "WAIT": WAIT,
+            }
+            exec(Path(__file__).with_name("page.py").read_text(), names)
+            self.assertEqual(names["p"], NEW)
+            self.assertEqual(c.value[K], NEW)
+            # A holder that never comes back costs ten seconds, then one read.
+            self.assertEqual(len(reads), 0 if holder_fills else 1)
+            self.assertAlmostEqual(clock[0], 1.4 if holder_fills else 11, delta=0.11)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,6 @@ sources:
   - title: Nishtala et al. (2013), Scaling Memcache at Facebook, NSDI
     url: https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf
     type: paper
-  - title: nfs(5) Linux manual page
-    url: https://man7.org/linux/man-pages/man5/nfs.5.html
-    type: docs
   - title: "RFC 8767: Serving Stale Data to Improve DNS Resiliency"
     url: https://www.rfc-editor.org/rfc/rfc8767
     type: spec
@@ -41,98 +38,86 @@ Only two programs ever touched the price. One shows a page: it asks the cache, a
 
 The page <Try on="orders" do="plain GR">read 40 from the database</Try> and was then held up. Meanwhile the shop <Try on="orders" do="plain GRWD">wrote 35 and sent its delete</Try>, which found the cache empty. After that came the page's last line, and it <Try on="orders" do="plain GRWDS">put the 40 into the cache</Try>.
 
-This arrangement is called a [look-aside cache](/systems/distributed-systems/scaling/scaling-web-services), because the programs look in the cache and the cache itself never talks to the database. It is how Facebook ran memcache, and the engineers there called the accident a [stale set](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf). The old price stays until the next delete of the same key, which for a lamp may be months away.
+This is a [look-aside cache](/systems/distributed-systems/scaling/scaling-web-services): the programs look in it, and the cache itself never talks to the database. Facebook ran memcache this way, and its engineers called the accident a [stale set](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf). The old price stays until the next delete of the same key, which for a lamp may be months away, or until the cache needs the room.
 
-One order in ten doesn't mean one time in ten, since the page has to be slow at exactly the wrong moment. With real programs it still happens. In a test with Redis and PostgreSQL, 16 readers and 2 writers, about 2,700 of every million reads returned a price that had already been deleted, the latest of them 1.8 seconds after the delete.
+One order in ten doesn't mean one time in ten, since the page has to be slow at exactly the wrong moment. Yet it happens: in five runs of a test with Redis and PostgreSQL, between 600 and 5,500 of every million reads returned a price that had already been deleted.
 
-### Two repairs that don't help
+### Repairs that fall short
 
 Would it help to delete first and write second? <Try on="orders" do="first">Swap the shop's two lines</Try> and run a few orders before reading on.
 
-<Try on="orders" do="first all">Six of the ten</Try> now leave 40 behind. A page that finds the cache empty after the delete reads a database that hasn't changed yet, and no second delete is coming to clean up. The delete has to come after the write, so that whatever was cached before the write is gone.
+<Try on="orders" do="first all">Six of the ten</Try> now leave 40 behind. A page that finds the cache empty after the delete reads a database that hasn't changed yet, and no second delete is coming to clean up.
 
-The shop could also skip the delete and store 35 in the cache itself. That fails without any page at all. If two shops write 35 and then 30, but their messages to the cache arrive the other way round, the database ends at 30 and the cache at 35. This happens in 2 of the 6 orders of those four lines. Deletes give the same result whichever comes last.
+A common patch is to delete after the write and once more a second later. That catches the pages that were late by less than a second, and no others.
+
+The shop could also skip the delete and store 35 in the cache itself. That fails without any page at all, unless the cache can compare version numbers. If two shops write 35 and then 30, but their messages to the cache arrive the other way round, the database ends at 30 and the cache at 35. Two deletes give the same result whichever comes last.
 
 ## The copy in the page's hand
 
-The delete did remove every copy that the cache knew about. The one that did the damage wasn't in the cache yet. It was in the page's variable `p`, and nobody had a record of it.
+The delete did remove every copy that the cache knew about. The one that did the damage was still in the page's variable `p`, and nobody had a record of it.
 
-So Facebook made the cache keep that record. When a page asks for a price that isn't there, the cache gives it a token, a number it remembers for this key, and the page has to <Try on="code" do="21-22">show the token</Try> when it brings the price. A delete <Try on="code" do="29">throws the token away</Try>, and with it the right to fill.
+So Facebook made the cache keep one. When a page asks for a price that isn't there, the cache gives it a token, a number it remembers for this key, and the page has to <Try on="code" do="23-26">show the token</Try> when it brings the price. A delete <Try on="code" do="33">throws the token away</Try>, and with it the right to fill.
 
 <Listing id="code" file="distributed-cache-coherence-experiments/lookaside.py" name="lookaside.py, run in every order by orders.py" />
 
-The paper calls this token a lease. While it is valid, <Try on="code" do="14-15">other pages are told to wait</Try> a moment and ask again, which solves a second problem. When a popular price is deleted, every page that misses would go to the database at once.<Side>Facebook's servers give out one token per key every 10 seconds, as the listing does. For the keys that suffered most from such rushes, that lowered the peak from 17,000 database queries a second to 1,300 ([§3.2.1](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)).</Side>
+While one page holds a token, <Try on="code" do="15-17">the others are told to wait</Try> a moment and ask again. That solves a second problem: when a popular price is deleted, every page that misses would otherwise go to the database at once.<Side>For the keys that suffered most from such rushes, this lowered Facebook's peak from 17,000 database queries a second to 1,300 ([§3.2.1](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). The paper calls the token a lease, a word that this note keeps for the older idea below.</Side> A token runs out after 10 seconds, because the page that holds it may have died, and the others would wait forever.
 
-In the Redis test, each write to one popular key cost this many database reads:
+The Redis test shows both effects. With 32 readers after one popular key, each write cost the database 22.8 reads without tokens and 1.0 with them. And when the five runs that had returned deleted prices were repeated with tokens, not one read did so any more.
 
-| Pages asking at once | No tokens | One token at a time |
-| --- | --- | --- |
-| 4 | 3.9 | 1.0 |
-| 16 | 12.8 | 1.0 |
-| 32 | 22.8 | 1.0 |
-
-And no read in that test returned a deleted price any more. Below, the order that failed has just run again with tokens.
+Below, the order that failed has just run again. The page's program now has a loop for the waiting, which a single page never enters.
 
 <CacheOrders id="tokens" with="tokens" />
 
-Now suppose that pages read from <Try on="tokens" do="replica">a replica</Try>, a second database that receives every change a little later. The tokens still work as designed, and 2 orders of 40 leave the old price in the cache for good. Look for one of them.
+Now suppose that pages read from <Try on="tokens" do="replica">a replica</Try>, a second database that receives every change a little later. The tokens work as before, and yet two of all forty orders leave the old price in the cache. Look for one of them.
 
-In <Try on="tokens" do="replica WDGRSC">both of them</Try> the delete is over before the page even asks. The page gets a fresh token, which no delete is left to cancel, and reads a replica that still says 40. A token records who is filling the cache. It can't tell how old the thing is that they are filling it with.
+In <Try on="tokens" do="replica WDGRSC">both</Try> the delete is over before the page even asks. The page gets a fresh token, which no delete is left to cancel, and reads a replica that still says 40. A token records who is filling the cache, not how old the price is that they bring.
 
-The delete came too early, so Facebook moved it. The key to delete is written into the database's log together with the change, and beside every database a small program reads that log and sends the deletes. At a replica <Try on="tokens" do="log all">the delete now comes after the new price</Try>, and none of the 20 orders goes wrong.
+The delete has to come after the new price has reached the replica. A database already writes each change to a log, from which its replicas copy it. At Facebook the keys to delete are part of the statement that makes the change, so they are in that log too, and beside every database a small program reads the log and sends the deletes ([§4.1](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). At a replica <Try on="tokens" do="log all">the delete then follows the new price</Try>, and none of the 20 orders goes wrong.
 
-That also covers a shop program that dies between its two lines. With the delete in the program, the new price is stored and nobody is left to tell the cache. With the delete in the log, it is sent whatever became of the program.
+This also covers a shop program that dies between its two lines. Its own delete is never sent, but the one in the log is. Facebook's web servers still send a delete to the caches nearest to them, so that whoever changed something sees the change at once.
 
 ## Waiting until every copy is back
 
-Even without an accident there is a moment when both prices are about: after the shop's write and before its delete, any page that finds the cache full shows 40. For the price of a lamp that is fine. If the cached thing is the owner of a lock, it isn't, and then the write has to wait until no old copy can be used.
+Even without an accident, any page that finds the cache full after the shop's write and before the delete shows 40. For a lamp that is fine. If the cache says who owns a lock, two programs could both believe that it is theirs. Then the write has to wait until no old copy can be used.
 
-[Gray and Cheriton](https://www.andrew.cmu.edu/course/15-440/assets/READINGS/gray1989.pdf) worked out how in 1989, for files. The server lists who holds a copy, and before it changes anything it asks each of them to give the copy up. Since a holder might be unreachable, every copy comes with a time limit, the original meaning of *lease*. A cache may answer from its copy until the limit and has to ask the server again after that.
+[Gray and Cheriton](https://www.andrew.cmu.edu/course/15-440/assets/READINGS/gray1989.pdf) worked out how in 1989, for files on one server that many machines cache. The server keeps a list of who holds a copy, and before it changes anything it asks each holder to give the copy up. Since a holder might be unreachable, a copy is only lent for a limited time, which is the original meaning of *lease*. A cache may answer from its copy until the time is up, and then has to ask the server again.
 
-Here three caches hold leases of 10 seconds, and cache 2 loses its connection just as a new price arrives. Find a term at which few reads go to the server and the write doesn't wait long.
+Here three caches hold leases of 10 seconds on a price at such a server. Cache 2 loses its connection just as a new price arrives. Which term would you choose, if the server should get few questions and a write shouldn't wait long?
 
 <LeaseTerm id="lease" />
 
-A holder that can be reached gives up its copy at once. For cache 2 the server can do nothing but wait until the lease has run out, up to a whole term. Until then cache 2 is right to say 40, because the write hasn't happened yet.
+A holder that can be reached gives up its copy at once. For cache 2 the server can do nothing but wait until the lease has run out. That takes up to a whole term, depending on when cache 2 last asked. Until then cache 2 is right to say 40, because the write hasn't happened yet.
 
-The other two suffer as well. While a write is waiting the server grants no new leases, as otherwise a steady stream of readers could put the write off forever. So caches 1 and 3 ask for every single read, and with a dead holder a longer term can mean *more* questions.
+The other two suffer as well. While a write is waiting the server grants no new leases, so that none of them can put it off further, and caches 1 and 3 have to ask for every single read. That is why <Try on="lease" do="20 30 2">a term of 20 seconds</Try> sends *more* reads to the server in this minute than one of 10: the write waits for 18 seconds instead of 5.
 
-With <Try on="lease" do="10 30 0">all three reachable</Try>, longer terms save less and less. A cache that sees $R$ reads a second asks once per term $t$ and then answers the next $Rt$ reads itself, so the share that reaches the server is
+While <Try on="lease" do="10 30 0">every cache can be reached</Try>, longer terms do save questions, but less and less. A cache that sees $R$ reads a second asks once per term $t$ and then answers the next $Rt$ reads itself, so the share that reaches the server is
 
 $$
 \frac{1}{1 + Rt}
 $$
 
-The reads above come at the rate that Gray and Cheriton measured for files, 0.864 a second. Then 2 seconds bring the share down to 37%, 10 seconds to 10%, and 30 seconds to 4%. By their model, at 10 seconds the whole load of the server is 4.5% above what leases without an end would give, and a crashed machine holds up a write for 10 seconds at most.<Side>The holder judges the limit by its own clock. If that clock is slow, or the server's is fast, the server thinks a lease has ended that is still in use. [Leases and clocks](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) has the margin to allow for.</Side>
+The reads above come at the rate that Gray and Cheriton measured for files, 0.864 a second. A term of 10 seconds then leaves 10% of the reads to the server, and 30 seconds leave 4%. The average wait for a lost cache grows from 4.5 to 14 seconds in exchange, which is why the paper settles on short terms of around 10 seconds.<Side>The holder judges the limit by its own clock. If that clock is slow, or the server's is fast, the server thinks a lease has ended that is still in use. [Leases and clocks](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) has the margin to allow for.</Side>
 
-That price goes up with the number of holders. If each is unreachable one time in a thousand, independently of the others, a write to something held by 10 caches waits 1% of the time. Held by 1,000, it waits 63% of the time.
+The more holders, the likelier the wait. If each has one chance in a thousand of being out of reach when the write comes, independently of the others, a write to something held by 10 caches waits 1% of the time. With 1,000 holders it waits 63% of the time.
 
-Leases can cover writing too. NFS version 4 lends a client a file under a [*delegation*](https://man7.org/linux/man-pages/man5/nfs.5.html), and while no one else wants the file, its changes can stay at the client. Then the only new copy is the borrower's, and it is lost if the borrower is. The caches of a [multiprocessor](/hardware/computer-architecture/multiprocessors-cache-coherence) work this way all the time, which is safe there because a core rarely dies without the rest of the machine.
+Keeping copies in step like this is called cache coherence. The cores of a [multiprocessor](/hardware/computer-architecture/multiprocessors-cache-coherence) also withdraw all other copies before they write, but without a time limit, because a core rarely dies without the rest of the machine.
 
 ## Copies that nobody lists
 
-A DNS server has no idea who has looked up a name. It can't call an address back, so all it can do is put a time limit on each answer. Whoever moves a site has to lower that limit beforehand, and early enough for the answers with the old limit to run out.
+A delete is a message, and some arrive late. Where Facebook's main database was, 99.99% got through within a second, and one in 100,000 still hadn't after an hour. In the regions with replicas, one in 1,000 took longer than a second ([§7.3](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). If entries also expire after a day, one whose delete got lost is wrong for a day at most.
 
-A time limit is worth having behind every other scheme too. In Facebook's main region 99.99% of the deletes got through within a second, and one in 100,000 still hadn't after an hour ([§7.3](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). If entries also expire after a day, one that was never deleted is wrong for a day at most. If they don't, it stays wrong until someone complains.
+A DNS server has no idea who has looked up a name and can't call an address back, so a time limit on each answer is all it has. Whoever moves a site has to lower that limit beforehand, and early enough for the answers with the old limit to run out.
 
-| | Who knows of the copies | How long the old value can be read | What a write waits for |
-| --- | --- | --- | --- |
-| Look-aside, delete after write | the cache knows its own, not the page's | without end, if a slow page fills last | nothing |
-| With tokens | the cache, and it knows who is filling | until the delete arrives, or without end from a late replica | nothing |
-| Leases | the server | not at all, once the write is done | every holder, or the end of its lease |
-| NFS version 3 | nobody | 3 to 60 seconds, less if the file is reopened | nothing |
-| DNS | nobody | the limit sent with the answer | nothing |
-
-The limit in a DNS answer is a 32-bit number of seconds, so a slip of the keyboard can ask the whole internet to keep an address for 136 years. Nobody could take that back, and so [RFC 8767](https://www.rfc-editor.org/rfc/rfc8767) recommends that the machines keeping the copies believe no more than seven days of it.
+The limit is a 32-bit number of seconds, so a slip of the keyboard can ask the whole internet to keep an address for 136 years. [RFC 8767](https://www.rfc-editor.org/rfc/rfc8767) recommends that the machines keeping the copies believe no more than seven days of it. The same document lets them go the other way: when the limit is over and nobody answers at the source, they may keep handing out the old address, for one to three days by its suggestion.
 
 <details>
 <summary>How this was made</summary>
 
-**The orders.** `orders.py` runs the programs as Python generators that stop before each operation on the database, the replica or the cache, and restarts them for every order there is. It also ran two pages and two shops against the printed cache: 18,524 orders, and in none does the cache end with a price the database doesn't have. The figures' own model is a separate program, and a test compares the two for every order that a figure can show.
+**The orders.** `orders.py` runs the programs as Python generators that stop before each operation on the database, the replica or the cache, and restarts them for every order there is. It also ran two pages and two shops against the printed cache: 18,524 orders, and in none does the cache end with a price the database doesn't have. The page's program with tokens is run as printed, against a cache whose token another page holds: it waits, and doesn't read the database. The figures' own model is a separate program, and a test compares the two for every order that a figure can show.
 
-**The leases.** The reads are random, drawn once at 0.864 per second and cache. Messages take no time, and cache 2 is cut off from the moment the write arrives. A second program that handles one event after another gives the same answers at every setting tested.
+**The leases.** The reads are random, drawn once at 0.864 per second and cache, and each cache begins the minute somewhere within a lease. How long one write waits depends on that draw, and it jumps as the term changes. Cache 2's draw was picked from 400 because its waits come near the averages at most terms. The averages come from a formula, checked against 6,000 random draws. Messages take no time, and a cache is cut off from the moment the write arrives. A second program that handles one event after another gives the same answers at every setting tested.
 
-**The Redis test** is from December 2026: Redis 7.0.15 in front of PostgreSQL 16.15 on a 4-core Intel Xeon virtual machine at 2.3 GHz that was shared with other jobs, all of it on two of the cores. For the old prices, 16 readers picked from 10,000 keys by popularity (Zipf, exponent 0.99) and 2 writers aimed at 500 writes a second, in five runs of 15 seconds. Between 605 and 5,527 reads per million were wrong, counting only reads that began after the delete had finished. A later write to the same key ended each case. For the popular key, one writer made 20 writes a second, in three runs of 10 seconds. Tokens without the waiting left 19.3 database reads per write at 32 readers.
+**The Redis test** is from December 2026: Redis 7.0.15 in front of PostgreSQL 16.15 on a 4-core Intel Xeon virtual machine at 2.3 GHz that was shared with other jobs, all of it on two of the cores. For the old prices, 16 readers picked from 10,000 keys by popularity (Zipf, exponent 0.99) and 2 writers aimed at 500 writes a second, in five runs of 15 seconds. Three of the plain runs missed that rate and made 324 to 430, and one run with tokens made only 92. Without tokens, 605 to 5,527 reads per million were wrong, counting only reads that began after the delete had finished, the latest of them 1.8 seconds after it. A later write to the same key ended each case. For the popular key, one writer made 20 writes a second, in three runs of 10 seconds. Without tokens a write cost 3.9 database reads with 4 readers, 12.8 with 16 and 22.8 with 32, and with tokens 1.0 each time. Tokens without the waiting left 19.3 at 32 readers.
 
 [Programs, tests and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments)
 

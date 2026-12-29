@@ -1,7 +1,9 @@
 // Gray and Cheriton's leases on one item: three caches read it, one write
 // changes it. A cache that reads without a valid lease asks the server and gets
 // the price with a new lease. A write needs the approval of every holder; one
-// that can't be reached is waited out. Messages take no time here.
+// that can't be reached is waited out. Messages take no time here. The caches
+// have been reading for a long time when the minute begins, so each is
+// somewhere within a lease of its own.
 
 export const SPAN = 60; // seconds drawn
 /** Reads per second and cache, as in the trace behind the 1989 paper. */
@@ -44,13 +46,21 @@ export function arrivals(seed: number, span = SPAN, rate = RATE): number[] {
   for (let t = -Math.log(1 - next()) / rate; t < span; t += -Math.log(1 - next()) / rate) out.push(t);
   return out;
 }
-export const READS: number[][] = [11, 12, 13].map((s) => arrivals(s));
+export const READS: number[][] = [11, 74, 13].map((s) => arrivals(s));
+/** How far each cache is through its round of lease and gap when the minute begins, from 0 to 1. */
+export const PHASE: number[] = [0.3, 0.8, 0.55];
+
+/** The lease a cache holds at 0. A round is one term and then, on average, 1 / RATE until the next read. */
+export function held(term: number, phase: number, rate = RATE): Lease[] {
+  const past = phase * (term + 1 / rate);
+  return past < term ? [{ from: -past, to: term - past, old: true }] : [];
+}
 
 /** `cut[i]`: cache i can't be reached from the moment the write arrives. */
-export function run(term: number, write: number, cut: readonly boolean[], reads: number[][] = READS): Run {
+export function run(term: number, write: number, cut: readonly boolean[], reads: number[][] = READS, phase: number[] = PHASE): Run {
   // A cache alone, up to the write: which leases does it hold?
-  const before = reads.map((times) => {
-    const leases: Lease[] = [];
+  const before = reads.map((times, i) => {
+    const leases = held(term, phase[i]);
     for (const t of times) {
       if (t >= write) break;
       if (!leases.length || t >= leases.at(-1)!.to) leases.push({ from: t, to: t + term, old: true });
@@ -88,3 +98,13 @@ export function run(term: number, write: number, cut: readonly boolean[], reads:
 
 /** The share of reads that reach the server when nobody writes: one per term plus the wait for the next read. */
 export const share = (term: number, rate = RATE): number => 1 / (1 + rate * term);
+
+/**
+ * How long a write waits on average for `n` caches that are cut off. Each holds
+ * a lease with probability 1 - share, and then any remaining time up to a term
+ * is equally likely; the write waits for the longest.
+ */
+export function meanWait(term: number, n: number, rate = RATE): number {
+  const p = 1 - share(term, rate);
+  return p === 0 ? 0 : term * (1 - (1 - (1 - p) ** (n + 1)) / (p * (n + 1)));
+}

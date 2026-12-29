@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { allOrders, clean, finished, isWrong, NEW, OLD, play, PROGRAMS, ready, start, type Program } from "./model.ts";
+import { code } from "./render.ts";
 
 const root = new URL("../../../../../../../", import.meta.url);
 const python = JSON.parse(readFileSync(new URL("content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments/orders.json", root), "utf8"));
+const pagePy = readFileSync(new URL("content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments/page.py", root), "utf8");
 const programs = Object.keys(PROGRAMS) as Program[];
 
 test("every order ends as the Python programs end", () => {
@@ -41,4 +43,9 @@ test("orders from outside are cut where they stop making sense", () => {
   assert.ok(play("token", "GRWDS").refused);
   assert.equal(start("plain").db, OLD);
   assert.equal(play("plain", "WD").db, NEW);
+});
+
+test("the page with tokens is the program that orders.py runs", () => {
+  const lines = code("token")[0][2].map(([, text]) => text);
+  assert.equal(`${lines.join("\n")}\n`, pagePy);
 });

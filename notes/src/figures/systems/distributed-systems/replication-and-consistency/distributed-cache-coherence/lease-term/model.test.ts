@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, MAX_TERM, RATE, READS, run, share, SPAN } from "./model.ts";
+import { arrivals, held, MAX_TERM, meanWait, PHASE, RATE, READS, run, share, SPAN } from "./model.ts";
 
 const cuts = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [!!(n & 1), !!(n & 2), !!(n & 4)]);
 
@@ -8,7 +8,7 @@ const cuts = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [!!(n & 1), !!(n & 2), !!(n & 4
 function events(term: number, write: number, cut: boolean[]) {
   type E = { t: number; i: number };
   const queue: E[] = READS.flatMap((ts, i) => ts.map((t) => ({ t, i }))).sort((a, b) => a.t - b.t);
-  const until = [0, 0, 0];
+  const until = PHASE.map((u) => Math.max(0, term - u * (term + 1 / RATE)));
   const holds = [false, false, false]; // whether the copy is the new price
   let pending = false;
   let price = false;
@@ -78,4 +78,33 @@ test("over a long time the share of reads that ask is 1 / (1 + rate x term)", ()
   assert.equal(Math.round(share(30) * 100), 4);
   assert.equal(Math.round(share(2) * 100), 37);
   assert.equal(RATE, 0.864);
+});
+
+test("the minute begins as any other moment does, and the mean wait is the one of many draws", () => {
+  const n = 6000;
+  const seeds = arrivals(99, n * 4, 1).slice(0, 3 * n).map((t) => t % 1); // phases, evenly spread
+  for (const term of [5, 10, 30]) {
+    for (const write of [0, 30]) {
+      const sum = [0, 0, 0];
+      for (let k = 0; k < n; k++) {
+        const reads = [0, 1, 2].map((i) => arrivals(1000 + 3 * k + i, write + 1));
+        const phase = seeds.slice(3 * k, 3 * k + 3);
+        for (const c of [1, 2, 3]) sum[c - 1] += run(term, write, [true, c > 1, c > 2], reads, phase).done - write;
+      }
+      for (const c of [1, 2, 3]) assert.ok(Math.abs(sum[c - 1] / n / meanWait(term, c) - 1) < 0.04, `${term} ${write} ${c}: ${sum[c - 1] / n} ${meanWait(term, c)}`);
+    }
+  }
+  assert.equal(meanWait(10, 0), 0);
+  assert.equal(meanWait(0, 2), 0);
+  assert.equal(held(0, 0.5).length, 0);
+});
+
+test("what the text says of the figure", () => {
+  const at = (term: number) => {
+    const r = run(term, 30, [false, true, false]);
+    return [Math.round((r.asked / r.total) * 100), Number((r.done - 30).toFixed(1)), Number(meanWait(term, 1).toFixed(1))];
+  };
+  assert.deepEqual(at(10), [15, 5.4, 4.5]);
+  assert.deepEqual(at(20), [21, 18.3, 9.5]);
+  assert.equal(meanWait(30, 1).toFixed(1), "14.4");
 });

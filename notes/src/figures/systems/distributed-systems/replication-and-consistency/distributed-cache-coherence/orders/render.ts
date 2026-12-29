@@ -19,12 +19,25 @@ export const CHOICES: Partial<Record<Program, string>> = { token: "one database"
 type Line = [Step | "", string];
 export function code(p: Program): [Actor, string, Line[]][] {
   const t = usesTokens(p);
-  const page: Line[] = [
-    ["G", t ? "p, t = cache.get(k)" : "p = cache.get(k)"],
-    ["", "if p is None:"],
-    ["R", `  p = ${hasReplica(p) ? "replica" : "db"}.read(k)`],
-    ["S", t ? "  cache.set(k, p, t)" : "  cache.set(k, p)"],
-  ];
+  const read = `  p = ${hasReplica(p) ? "replica" : "db"}.read(k)`;
+  // With tokens this is page.py in the experiments folder. The loop has no
+  // step: with one page nobody else can be holding the token.
+  const page: Line[] = t
+    ? [
+        ["G", "p, t = cache.get(k)"],
+        ["", "while t == WAIT:"],
+        ["", "  sleep(0.1)"],
+        ["", "  p, t = cache.get(k)"],
+        ["", "if p is None:"],
+        ["R", read],
+        ["S", "  cache.set(k, p, t)"],
+      ]
+    : [
+        ["G", "p = cache.get(k)"],
+        ["", "if p is None:"],
+        ["R", read],
+        ["S", "  cache.set(k, p)"],
+      ];
   const text: Record<string, string> = { W: `db.write(k, ${NEW})`, D: "cache.delete(k)", C: `replica gets ${NEW}` };
   const lines = (a: Actor): Line[] => PROGRAMS[p][a]!.map((s) => [s, text[s]]);
   const out: [Actor, string, Line[]][] = [
@@ -65,7 +78,7 @@ export function stateHtml(v: View): string {
   const cells: [string, string][] = [["Database", tag(s.db, "")]];
   if (hasReplica(v.program)) cells.push(["Replica", tag(s.replica, "")]);
   cells.push(["Cache", tag(s.cache, "empty")]);
-  if (usesTokens(v.program)) cells.push(["Token out", `<b class="co-none">${s.token === null ? "none" : `no. ${s.token}`}</b>`]);
+  if (usesTokens(v.program)) cells.push(["Token out", `<b class="co-none">${s.token === null ? "none" : "one"}</b>`]);
   cells.push(["The page's <code>p</code>", tag(s.price, "nothing yet")]);
   return cells.map(([k, b]) => `<div><span>${k}</span>${b}</div>`).join("");
 }
@@ -79,7 +92,7 @@ export function sentence(v: View): string {
   const before = play(p, order.slice(0, -1));
   const step = order.at(-1) as Step;
   const did = {
-    G: usesTokens(p) ? "The cache has no price. It gives the page token 1." : "The cache has no price.",
+    G: usesTokens(p) ? "The cache has no price. It gives the page a token." : "The cache has no price.",
     R: `The page is holding ${s.price}.`,
     S: s.refused ? `The cache refuses the page's ${s.price}, because its token was thrown away.` : `The cache takes the page's ${s.price}.`,
     W: `The database says ${NEW}.`,
@@ -121,6 +134,8 @@ export function countHtml(v: View): string {
 export const choicesHtml = (v: View, live: boolean): string =>
   (v.choices ?? []).map((c) => `<button type="button" name="program" value="${c}" aria-pressed="${c === v.program}" ${live ? "" : "disabled"}>${CHOICES[c]}</button>`).join("");
 
+export const thirdLane = (v: View): string => (PROGRAMS[v.program].copy ? ", the shop's below it and the replica's at the bottom" : " and the shop's below it");
+
 export function render(v: View): string {
   const d = "disabled";
   return `${v.choices ? `<div class="co-choices" role="group" aria-label="Where pages read, and who deletes">${choicesHtml(v, false)}</div>` : ""}
@@ -130,5 +145,5 @@ export function render(v: View): string {
 <div class="co-moves"><button type="button" class="co-small" name="back" ${d}>Step back</button> <button type="button" class="co-small" name="again" ${d}>Start again</button></div>
 <div class="co-foot"><span data-part="count">${countHtml(v)}</span> <button type="button" class="co-small" name="all" ${d}>Show them all</button></div>
 <div class="co-strips" data-part="strips" data-lanes="${Object.keys(PROGRAMS[v.program]).length}">${stripsHtml(v)}</div>
-<p class="co-key">One strip per order, read from left to right, with the page's steps on the top line. The number is what the cache holds at the end.</p>`;
+<p class="co-key">One strip per order, read from left to right, with the page's steps on the top line<span data-part="third">${thirdLane(v)}</span>. Under it stands what the cache holds at the end.</p>`;
 }
