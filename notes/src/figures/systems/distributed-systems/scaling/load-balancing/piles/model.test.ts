@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { atLeast, counts, join } from "./model.ts";
-import { summary } from "./render.ts";
+import { render, summary } from "./render.ts";
 
 const GO = new URL("../../../../../../../content/systems/distributed-systems/scaling/load-balancing-experiments/sim/bins.json", import.meta.url);
 const go = JSON.parse(readFileSync(GO, "utf8")) as { N: number; M: number; D: number; Left: boolean; MeanMax: number; Profile: number[] }[];
@@ -54,4 +54,9 @@ test("shares of servers in the text: the limit equations, the exact law and a mi
   // Each level is less than the square of the one below.
   for (let i = 1; i < 6; i++) assert.ok(two[i + 1] < two[i] ** 2);
   assert.deepEqual([one[4], two[4]].map((x) => Math.round(x * 1e6)), [18988, 6]);
+});
+
+test("the slider reaches both amounts the text names, and they read as it says", () => {
+  assert.match(render(), /min="100" max="1000" step="100" value="1000"/);
+  assert.deepEqual([0, 1].map((i) => [summary(i, 1000).most, summary(i, 100).most]), [[19, 4], [12, 3]]);
 });

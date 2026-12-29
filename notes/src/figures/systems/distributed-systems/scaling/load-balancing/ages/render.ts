@@ -29,7 +29,7 @@ export function servers(s: State): string {
   const bottom = TOP + ROWS * ROW;
   const ticks = [0, 20, 40, 60].map((t) => `<text x="${x(t).toFixed(1)}" y="${bottom + 13}" text-anchor="${t === 60 ? "end" : t ? "middle" : "start"}">${t === 60 ? "60 service times" : t}</text>`).join("");
   // Copies closer together than this would only draw a comb.
-  const marks = AGES[s.age] >= 5 ? copies.map((t) => `<path d="M${x(t).toFixed(1)} ${TOP - 5}V${bottom}"/>`).join("") : "";
+  const marks = AGES[s.age] >= 5 && COMPARE[s.compare] > 1 ? copies.map((t) => `<path d="M${x(t).toFixed(1)} ${TOP - 5}V${bottom}"/>`).join("") : "";
   return `<svg viewBox="0 0 ${W} ${bottom + 17}" role="img" aria-label="Requests held by ${ROWS} of the ${data.n} servers over ${SPAN} service times">
 <g class="ag-held">${lines.map((d, i) => `<path class="ag-h${i}" d="${d.join("")}"/>`).join("")}</g>
 <g class="ag-copies">${marks}</g>
@@ -93,7 +93,7 @@ export const compareText = (i: number): string => (COMPARE[i] === 1 ? "1 (no cho
 export const ageText = (i: number): string => (AGES[i] ? `${AGES[i]} service time${AGES[i] === 1 ? "" : "s"}` : "always current");
 
 export function render(): string {
-  const key = STEPS.map((s, i) => `<span><i class="ag-k${i}"></i>${i === 0 ? "1 request" : i === STEPS.length - 1 ? `${s} or more` : i === 1 ? "2 to 3" : `${s} to ${STEPS[i + 1] - 1}`}</span>`).join("");
+  const key = STEPS.map((s, i) => `<span><svg class="ag-chip" viewBox="0 0 10 10" aria-hidden="true"><path class="ag-h${i}" d="M0 5h10"/></svg>${i === 0 ? "1 request" : i === STEPS.length - 1 ? `${s} or more` : i === 1 ? "2 to 3" : `${s} to ${STEPS[i + 1] - 1}`}</span>`).join("");
   return `<div class="ag-two"><div class="ag-left"><p class="ag-title">What the servers hold</p><div data-part="servers">${servers(START)}</div><p class="ag-key">${key}</p></div>
 <div class="ag-right"><p class="ag-title">Mean time from arrival to answer, in service times</p><div data-part="curves" class="ag-curves">${curves(START)}</div>
 <label><span>Servers compared</span><input type="range" name="compare" min="0" max="${COMPARE.length - 1}" value="${START.compare}" aria-valuetext="${compareText(START.compare)}" disabled><output data-part="compare-out">${compareText(START.compare)}</output></label>

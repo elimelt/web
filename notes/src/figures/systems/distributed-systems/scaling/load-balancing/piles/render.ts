@@ -9,7 +9,8 @@ export const RUNS = [
   { looks: 1, seed: 372, name: "a random server" },
   { looks: 2, seed: 9, name: "the emptier of two random servers" },
 ];
-export const START = 1000;
+export const START = MOST;
+const STEP = 100;
 const joined = RUNS.map((r) => join(r.looks, r.seed));
 
 const COL = 3.4;
@@ -40,5 +41,5 @@ export function render(): string {
     (r, i) => `<div class="pl-panel pl-${r.looks}"><p class="pl-head"><span>Each takes ${r.name}</span><span data-part="caption${i}">${caption(i, START)}</span></p><div data-part="sky${i}">${skyline(i, START)}</div></div>`,
   ).join("");
   return `<div class="pl-panels">${panels}</div>
-<label class="pl-send"><span><b data-part="sent">${count(START)}</b> requests sent, an even share is <span data-part="fair">${START / SERVERS}</span> <i class="pl-dash"></i></span><input type="range" name="many" min="${START}" max="${MOST}" step="${START}" value="${START}" aria-label="Requests sent" disabled></label>`;
+<label class="pl-send"><span><b data-part="sent">${count(START)}</b> requests sent, an even share is <span data-part="fair">${START / SERVERS}</span> <i class="pl-dash"></i></span><input type="range" name="many" min="${STEP}" max="${MOST}" step="${STEP}" value="${START}" aria-label="Requests sent" disabled></label>`;
 }
