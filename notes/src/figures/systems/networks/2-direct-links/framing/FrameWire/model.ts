@@ -29,7 +29,7 @@ export interface Message {
 }
 
 const text = (s: string): Message => ({ name: s, bytes: [...s].map((c) => c.charCodeAt(0)) });
-export const MESSAGES: Message[] = [text("cd ~"), text("{a}"), { name: "5 0 0 42", bytes: [5, 0, 0, 42] }, text("bye")];
+export const MESSAGES: Message[] = [text("cd ~"), text("{a}"), { name: "05 00 00 2A", bytes: [5, 0, 0, 42] }, text("bye")];
 
 export const hex = (v: number): string => v.toString(16).toUpperCase().padStart(2, "0");
 
