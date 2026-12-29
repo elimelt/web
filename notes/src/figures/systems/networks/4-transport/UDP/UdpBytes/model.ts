@@ -43,12 +43,15 @@ export const fill = (p: Packet): Packet => put(p, SUM, checksum(p));
 export const HOST = "198.51.100.53";
 export const SOCKETS = [
   { name: "the name server", port: 53, peer: null },
-  { name: "its own question to another server", port: 41873, peer: { addr: "203.0.113.9", port: 53 } },
+  { name: "a program waiting for one answer", port: 41873, peer: { addr: "203.0.113.9", port: 53 } },
 ] as const;
 
+export type Fault = "source" | "length" | "checksum";
 export interface Outcome {
   /** Why it ended where it did. */
-  why: "delivered" | "elsewhere" | "source" | "length" | "checksum" | "nobody";
+  why: "delivered" | "elsewhere" | "nowhere" | Fault | "nobody";
+  /** What another machine finds wrong with it, if it went there. */
+  fault: Fault | null;
   /** Index in SOCKETS. */
   to: number | null;
   /** What the program reads. */
@@ -59,26 +62,37 @@ export interface Outcome {
   unchecked: boolean;
 }
 
-/** Addresses no packet can come from: loopback, multicast, 0.0.0.0, broadcast, the host itself. */
-const impossible = (a: string): boolean => {
-  const first = Number(a.split(".")[0]);
-  return first === 127 || (first >= 224 && first < 240) || a === "0.0.0.0" || a === "255.255.255.255" || a === HOST;
+/** Addresses no packet can come from: loopback, multicast, 0.0.0.0, broadcast, the receiver itself. */
+const impossible = (p: Packet): boolean => {
+  const a = address(p, SRC), first = p[SRC];
+  return first === 127 || (first >= 224 && first < 240) || a === "0.0.0.0" || a === "255.255.255.255" || a === address(p, DST);
 };
+/** Addresses that belong to no single machine: 0.*, loopback, multicast, reserved, broadcast. */
+const nobodys = (p: Packet): boolean => p[DST] === 0 || p[DST] === 127 || p[DST] >= 224;
+
+/** What any receiver checks, in Linux's order. */
+export function fault(p: Packet): Fault | null {
+  if (impossible(p)) return "source";
+  if (!body(p)) return "length";
+  return word(p, SUM) !== 0 && total(p) !== 0xffff ? "checksum" : null;
+}
 
 export function receive(p: Packet): Outcome {
   const unchecked = word(p, SUM) === 0;
-  const end = (why: Outcome["why"], more: Partial<Outcome> = {}): Outcome => ({ why, to: null, data: [], icmp: false, unchecked, ...more });
-  if (address(p, DST) !== HOST) return end("elsewhere");
-  if (impossible(address(p, SRC))) return end("source");
-  const b = body(p);
-  if (!b) return end("length");
-  if (!unchecked && total(p) !== 0xffff) return end("checksum");
+  const end = (why: Outcome["why"], more: Partial<Outcome> = {}): Outcome => ({ why, fault: null, to: null, data: [], icmp: false, unchecked, ...more });
+  if (nobodys(p)) return end("nowhere");
+  const f = fault(p);
+  if (address(p, DST) !== HOST) return end("elsewhere", { fault: f });
+  if (f) return end(f);
   const to = SOCKETS.findIndex((s) => s.port === word(p, DPORT) && (!s.peer || (s.peer.addr === address(p, SRC) && s.peer.port === word(p, SPORT))));
-  return to < 0 ? end("nobody", { icmp: true }) : end("delivered", { to, data: b.slice(8) });
+  return to < 0 ? end("nobody", { icmp: true }) : end("delivered", { to, data: body(p)!.slice(8) });
 }
 
-/** The name a DNS question asks for, or null if the bytes don't hold one. */
+/** The name a DNS query asks for, or null if the bytes aren't a query with one question. */
 export function question(data: Packet): string | null {
+  const query = (data[2] & 0xf8) === 0;
+  const counts = data.slice(4, 12).join();
+  if (!query || counts !== "0,1,0,0,0,0,0,0") return null;
   const parts: string[] = [];
   let at = 12;
   while (data[at]) {
@@ -92,7 +106,7 @@ export function question(data: Packet): string | null {
   return parts.length && data.length >= at + 5 ? parts.join(".") : null;
 }
 
-/** "sender" fills the checksum in after every edit, "wire" leaves it. */
+/** "sender" fills the checksum in after every edit, "wire" leaves the one that was sent. */
 export type Hand = "sender" | "wire";
 export interface State { hand: Hand; packet: Packet }
 
@@ -101,6 +115,8 @@ const STATES: Record<string, () => State> = {
   sent: () => ({ hand: "sender", packet: sent() }),
   port: () => ({ hand: "sender", packet: fill(put(sent(), DPORT, 54)) }),
   damage: () => ({ hand: "wire", packet: put(sent(), DPORT, 54) }),
+  swapped: () => ({ hand: "wire", packet: put(put(sent(), DATA + 14, 0x6d70), DATA + 16, 0x7861) }),
+  astray: () => ({ hand: "wire", packet: put(sent(), DST + 2, 0x6436) }),
   moved: () => ({ hand: "wire", packet: put(sent(), SRC + 2, 0x020b) }),
   blank: () => ({ hand: "wire", packet: put(name(sent()), SUM, 0) }),
   forged: () => ({ hand: "sender", packet: fill(put(put(sent(), SRC, 0xcb00), SRC + 2, 0x7142)) }),
@@ -112,4 +128,8 @@ export const edit = (s: State, at: number, v: number): State => {
   const packet = put(s.packet, at, v);
   return { ...s, packet: s.hand === "sender" ? fill(packet) : packet };
 };
-export const take = (s: State, hand: Hand): State => ({ hand, packet: hand === "sender" ? fill(s.packet) : s.packet });
+/** The same edits, made by the other hand. */
+export const take = (s: State, hand: Hand): State => {
+  if (hand === s.hand) return s;
+  return { hand, packet: hand === "sender" ? fill(s.packet) : put(s.packet, SUM, word(sent(), SUM)) };
+};

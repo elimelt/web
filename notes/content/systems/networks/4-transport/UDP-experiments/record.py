@@ -106,6 +106,8 @@ def cases(src, udp, seed=1):
     yield make(src=other)
     yield make(sport=0)
     yield make(dport=0)
+    # two words change places, and the sum stays the same
+    yield make(data=data.replace(b"xamp", b"mpxa"), check=h[3])
     for n in (0, 7, 8, 9, 20, 21, 36, 38, 0xFFFF):
         yield make(length=n)
         yield make(length=n, check=0)

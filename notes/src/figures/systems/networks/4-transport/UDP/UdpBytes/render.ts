@@ -26,7 +26,8 @@ export function captions(p: Packet): Record<number, string> {
     [LEN]: String(word(p, LEN)),
     [SUM]: sum === 0 ? "none" : sum === checksum(p) ? "right" : "wrong",
   };
-  for (const at of WORDS) if (at >= DATA) out[at] = char(p[at]) + (at + 1 < p.length ? char(p[at + 1]) : "");
+  for (const at of WORDS) if (at === DATA) out[at] = "number";
+  else if (at > DATA) out[at] = char(p[at]) + (at + 1 < p.length ? char(p[at + 1]) : "");
   return out;
 }
 
@@ -37,7 +38,7 @@ export function verdict(p: Packet, r: Outcome): string {
     const asks = r.to === 0 ? question(r.data) : null;
     const short = r.data.length < p.length - DATA ? ` Length ends the data after ${bytes(r.data.length)}.` : "";
     const zero = r.unchecked ? " A checksum of zero means that there is none, so nothing was checked." : "";
-    const what = asks ? `The name server is asked for <span class="ub-name">${esc(asks)}</span>.` : r.to === 0 ? `The name server gets ${bytes(r.data.length)}, which aren't a question it can read.` : "It passes for the reply that this socket was waiting for.";
+    const what = asks ? `The name server is asked for <span class="ub-name">${esc(asks)}</span>.` : r.to === 0 ? `The name server gets ${bytes(r.data.length)}, which aren’t a question it can read.` : "It passes for the reply that this socket was waiting for.";
     return `<b class="ub-in">Delivered.</b> ${what}${short}${zero}`;
   }
   if (r.why === "checksum") return `<b>Dropped.</b> The checksum should be ${hex(checksum(p))} and is ${hex(word(p, SUM))}. ${silent}`;
@@ -47,16 +48,16 @@ export function verdict(p: Packet, r: Outcome): string {
     const mine = SOCKETS.find((s) => s.port === port && s.peer);
     return mine?.peer ? `<b>Refused.</b> The socket on port ${port} takes nothing but what comes from ${mine.peer.addr}, port ${mine.peer.port}.` : `<b>Refused.</b> No socket has port ${port}.`;
   }
-  const sum = word(p, SUM);
-  return `<b>Gone to another machine.</b> ${address(p, DST)} ${sum !== 0 && sum !== checksum(p) ? `finds the checksum wrong and drops it. ${silent}` : "gets it, and nothing in it looks wrong."}`;
+  if (r.why === "nowhere") return `<b>Lost.</b> ${address(p, DST)} isn’t the address of any one machine. ${silent}`;
+  return `<b>Gone to another machine.</b> ${address(p, DST)} ${r.fault ? `finds the ${r.fault === "source" ? "source address" : r.fault} wrong and drops it. ${silent}` : "gets it, and nothing in it looks wrong."}`;
 }
 
 /** What goes back, and to whom. */
 export function back(p: Packet, r: Outcome): string {
   const to = address(p, SRC), port = word(p, SPORT);
   if (r.icmp) return `“port unreachable”, by ICMP, to ${to}`;
-  if (r.to === 0 && question(r.data)) return port ? `the answer, to ${to}, port ${port}` : "nothing, since port 0 means no replies";
-  return r.why === "elsewhere" && (word(p, SUM) === 0 || word(p, SUM) === checksum(p)) ? "not known here" : "nothing";
+  if (r.to === 0) return !port ? "nothing, since port 0 means no replies" : question(r.data) ? `the answer, to ${to}, port ${port}` : "up to the name server";
+  return r.why === "elsewhere" && !r.fault ? "not known here" : "nothing";
 }
 
 const box = (p: Packet, at: number, label: string, hand: Hand): string => {
@@ -70,7 +71,7 @@ export function render(s: State): string {
   const p = s.packet, r = receive(p), c = captions(p);
   const pair = (at: number, name: string) => `<div class="ub-word ub-pair">${box(p, at, `${name} address, first half`, s.hand)}${box(p, at + 2, `${name} address, second half`, s.hand)}${cap(at, c[at], name)}</div>`;
   const one = (at: number, name: string) => `<div class="ub-word">${box(p, at, name, s.hand)}${cap(at, c[at], name)}</div>`;
-  const data = WORDS.filter((at) => at >= DATA).map((at) => `<div class="ub-word ub-data">${box(p, at, `data from byte ${at - DATA}`, s.hand)}${cap(at, c[at])}</div>`).join("");
+  const data = WORDS.filter((at) => at >= DATA).map((at) => `<div class="ub-word ${at === DATA ? "ub-number" : "ub-data"}">${box(p, at, at === DATA ? "the question’s number" : `data from byte ${at - DATA}`, s.hand)}${cap(at, c[at])}</div>`).join("");
   const hand = (value: Hand, text: string) => `<label><input type="radio" name="ub-hand" value="${value}"${s.hand === value ? " checked" : ""} disabled> ${text}</label>`;
   const sockets = SOCKETS.map((k, i) => `<li data-socket="${i}"${r.to === i ? ' class="ub-got"' : ""}><b>${k.port}</b><span>${k.name}<i>${k.peer ? `only from ${k.peer.addr}, port ${k.peer.port}` : "from anyone"}</i></span></li>`).join("");
   return `<div class="ub-bytes" data-part="bytes">
