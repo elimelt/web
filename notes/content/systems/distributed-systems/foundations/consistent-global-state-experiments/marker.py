@@ -12,6 +12,8 @@ class Process:
         self.awaited = set()
 
     def record(self):
+        if self.saved is not None:
+            return
         self.saved = self.balance
         self.channels = {who: [] for who in self.inputs}
         self.awaited = set(self.inputs)
@@ -24,8 +26,7 @@ class Process:
 
     def receive(self, who, message):
         if message is MARKER:
-            if self.saved is None:
-                self.record()
+            self.record()
             self.awaited.discard(who)
         else:
             self.balance += message

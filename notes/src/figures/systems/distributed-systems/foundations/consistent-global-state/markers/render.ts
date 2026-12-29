@@ -27,10 +27,11 @@ export function viewOf(s: Snapshot, mix = 0): View {
   const [bent, pulled] = [places(s.cut, false), places(s.cut, true)];
   const n = s.cut[0] + s.cut[1] + s.cut[2] - 0.5;
   const line = mixAll(s.at.map(placeAt), [n, n, n], mix);
+  const first = s.at.map((t, p) => (p === s.start.p ? null : s.markers.find((m) => m.to === p && m.got === t)));
   const markers = s.markers.map((m) => {
     const before = EVENTS[m.to].filter((e) => e.t < m.got).length;
     const got = before > s.cut[m.to] ? Math.max(n, pulled[m.to][before - 1] + 0.5) : n;
-    return { from: m.from, to: m.to, x1: line[m.from], x2: placeAt(m.got) * (1 - mix) + got * mix };
+    return { from: m.from, to: m.to, first: m === first[m.to], x1: line[m.from], x2: placeAt(m.got) * (1 - mix) + got * mix };
   });
   const { missed, twice } = mistakes(s);
   const state = stateAt(s.cut);

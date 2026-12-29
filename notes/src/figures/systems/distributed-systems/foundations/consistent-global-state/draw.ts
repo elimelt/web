@@ -29,7 +29,8 @@ function tag([x, y]: number[], text: string, cls: string): string {
   return `<rect class="cg-patch" x="${n1(x - w / 2)}" y="${n1(y - 8)}" width="${w}" height="15" rx="3"/><text class="${cls}" x="${n1(x)}" y="${n1(y + 4)}">${text}</text>`;
 }
 
-export interface MarkerLine { from: number; to: number; x1: number; x2: number }
+/** first: this marker made its receiver write down its balance. */
+export interface MarkerLine { from: number; to: number; x1: number; x2: number; first: boolean }
 export interface View {
   cut: Cut;
   state: State;
@@ -64,7 +65,7 @@ export function drawing(z: Size, v: View): string {
     tags.push({ id: i, cls, ends: [x1, y1, x2, y2] });
   }
   out.push(`<polyline class="cg-cut${orphan.size ? " cg-bad" : ""}" points="${edge.join(" ")}"/>`);
-  for (const k of v.markers ?? []) out.push(arrow(X(z, k.x1), Y(z, k.from), X(z, k.x2), Y(z, k.to), "cg-marker", 1));
+  for (const k of v.markers ?? []) out.push(arrow(X(z, k.x1), Y(z, k.from), X(z, k.x2), Y(z, k.to), k.first ? "cg-marker cg-first" : "cg-marker", 1));
   // The numbers that matter choose their spots first; the rest avoid them, or stay away.
   const taken: number[][] = [];
   const texts = tags.reverse().map(({ id, cls, ends: [x1, y1, x2, y2] }) => {

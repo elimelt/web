@@ -32,7 +32,7 @@ function lives(z: Size, c: Choice, path: State[] | null): string {
       `<rect class="rg-down" x="${at(p, 1)}" y="${y[p] - 7}" width="${at(p, 3) - at(p, 1)}" height="14"/>`,
     );
     // Above the upper line and below the lower one, clear of the messages.
-    for (const [k, word] of [[1, "down"], [3, "up"]] as const) out.push(`<text class="rg-word" x="${at(p, k)}" y="${p ? y[p] + 26 : y[p] - 15}">${word}</text>`);
+    for (const [k, word] of [[1, "down"], [2, "patched"], [3, "up"]] as const) out.push(`<text class="rg-word" x="${at(p, k)}" y="${p ? y[p] + 26 : y[p] - 15}">${word}</text>`);
   }
   for (const w of WAITS.filter((w) => c.rules.includes(w.id))) {
     const [x1, x2] = [at(w.from[0], w.from[1]), at(w.to[0], w.to[1])];

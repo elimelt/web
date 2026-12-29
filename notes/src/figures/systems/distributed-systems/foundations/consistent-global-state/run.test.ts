@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EVENTS, MESSAGES, ORDER, RECORDED, RECORDED_MARKERS, TOTAL, amount, happened, places, stateAt, type Cut } from "./run.ts";
 import { RECORDED_START, mistakes, snapshot } from "./markers/model.ts";
-import { SLOTS, take, timeOf } from "./markers/render.ts";
+import { SLOTS, take, timeOf, viewOf } from "./markers/render.ts";
 import { ASKED, viewAt } from "./cut/render.ts";
 import trace from "../../../../../../content/systems/distributed-systems/foundations/consistent-global-state-experiments/figure-trace.json" with { type: "json" };
 
@@ -93,6 +93,37 @@ test("without their place in line the sum goes wrong, by what was missed and wha
   }
   assert.equal(wrong, 37);
   assert.equal(EVENTS.flat().length, 24);
+});
+
+test("one marker is drawn as the first at each process that did not begin, and it is the earliest", () => {
+  for (const inOrder of [true, false]) {
+    for (const p of [0, 1, 2]) {
+      for (let slot = 0; slot <= SLOTS; slot++) {
+        const s = take({ p, slot, inOrder });
+        const first = viewOf(s).markers!.filter((m) => m.first);
+        assert.deepEqual(first.map((m) => m.to).sort(), [0, 1, 2].filter((q) => q !== p));
+        for (const f of first) {
+          const got = s.markers.filter((m) => m.to === f.to);
+          assert.equal(s.markers.find((m) => m.from === f.from && m.to === f.to)!.got, Math.min(...got.map((m) => m.got)));
+        }
+      }
+    }
+  }
+});
+
+test("a late marker spoils the list, or the balance if it would have been the first", () => {
+  const kinds = { missed: 0, list: 0, balance: 0 };
+  for (const p of [0, 1, 2]) {
+    for (let slot = 0; slot <= SLOTS; slot++) {
+      const s = take({ p, slot, inOrder: false });
+      if (s.total === TOTAL) continue;
+      const { missed, twice } = mistakes(s);
+      if (stateAt(s.cut).orphans.length) kinds.balance++;
+      else if (twice.length) kinds.list++;
+      else if (missed.length) kinds.missed++;
+    }
+  }
+  assert.deepEqual(kinds, { missed: 32, list: 4, balance: 1 });
 });
 
 test("the printed marker.py is right in order and wrong out of order", () => {
