@@ -97,7 +97,7 @@ export function run(a: Cut, b: Cut, pass: Pass, x: Inputs = inputs()): Run {
   const B = gpus((i) => piece(x.B, b, i));
 
   const x0: Tile = { name: "X", held: "copy", parts: gpus(() => x.X), cols: WIDTH };
-  const x1 = convert(x0, needs(a), "X");
+  const x1 = convert(x0, needs(a), "X for A");
   const u: Tile = { name: "XA", held: leaves(a), parts: gpus((i) => matmul(x1.tile.parts[i], A[i])), cols: INNER };
   const u1 = convert(u, needs(b), "XA");
   const y: Tile = { ...u1.tile, name: "Y = GeLU(XA)", parts: u1.tile.parts.map((p) => map(p, gelu)) };

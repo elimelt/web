@@ -149,7 +149,7 @@ These are <Try on="loss" do="8-9">a maximum</Try>, <Try on="loss" do="10-12">a s
 
 **Dropout** has to keep a copy a copy, so where GPUs hold copies they must all draw the same mask. Where they hold slices, such as different heads, they must draw different ones. Megatron-LM keeps two random generators for this, [one seeded alike everywhere and one per GPU](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/random.py).
 
-What if you use only the second kind? In a small model on four processes, hidden states that should have been equal differed by up to 2.7, and the gradients of the copied weights no longer agreed. All four processes still reported the same loss to the last bit, because the loss is itself put together by AllReduces. To catch this bug, compare the weights and not the losses.
+What if you use only the second kind? In a small model on four processes, hidden states that should have been equal differed by up to 2.7, where a typical value is 0.6, and the gradients of the copied weights no longer agreed. All four processes still reported the same loss to the last bit, because the loss is itself put together by AllReduces. To catch this bug, compare the weights and not the losses.
 
 ## What is left whole
 
@@ -164,12 +164,12 @@ The backward pass is different. The gradient of $A$ is $X^\top$ times the gradie
 | | Units forward | Units backward | Kept for the MLP's backward pass |
 | --- | --- | --- | --- |
 | Tensor parallelism alone | 4 | 4 | 40% |
-| With sequence parallelism, gathered $X$ kept (PyTorch) | 4 | 4 | 32% |
-| With sequence parallelism, slice kept (Megatron-LM) | 4 | 6 | 25% |
+| With sequence parallelism, gathered $X$ kept (as in PyTorch) | 4 | 4 | 32% |
+| With sequence parallelism, slice kept (as in Megatron-LM) | 4 | 6 | 25% |
 
 The units are for a whole layer. The last column was counted on four processes, as a share of what a single one keeps.
 
-[Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py) takes the smaller memory and pays with two more gathers.<Side>[Its paper](https://arxiv.org/abs/2205.05198) says that sequence parallelism adds no communication, which is true of the forward pass. It also describes the extra gather, which runs while the gradient of $X$ is being computed.</Side> For Llama 3 70B on 8 GPUs, with sequences of 8,192 tokens, that is 1,120 MiB sent per layer, GPU and sequence instead of 896. The choice could be made layer by layer, for instance by how full each stage of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) is. I know of no measurement of that.
+[Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py) takes the smaller memory and pays with two more gathers.<Side>[Its paper](https://arxiv.org/abs/2205.05198) says that sequence parallelism adds no communication, which is true of the forward pass. It also describes the extra gather, which runs while the gradient of $X$ is being computed.</Side> For Llama 3 70B on 8 GPUs, with sequences of 8,192 tokens, that is 1,120 MiB sent per layer, GPU and sequence instead of 896. The choice could be made layer by layer, for instance by how full each stage of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) is. That is untested.
 
 One more thing has become part of a sum: the gradient of LayerNorm's own weights. They are copies, but each GPU has now seen only its own tokens. They need an AllReduce before the optimizer runs. It is a tiny message, and if it is forgotten, the copies drift apart without any error.
 
@@ -185,14 +185,14 @@ $B$ is the bandwidth of the link, $F$ the speed at which a GPU multiplies matric
 
 The $t-1$ is there because each added GPU takes work off the others but doesn't shorten their messages. For Llama 3 70B at 8,192 tokens, with GPUs at 55% of their peak speed and nothing computed while a message is under way:
 
-| GPUs | H100, time spent sending | worth | GB200, time spent sending | worth |
+| GPUs | H100, time sending | H100, speed-up | GB200, time sending | GB200, speed-up |
 | --- | --- | --- | --- | --- |
-| 2 | 4% | 1.9 GPUs | 5% | 1.9 GPUs |
+| 2 | 4% | 1.9 | 5% | 1.9 |
 | 4 | 11% | 3.6 | 13% | 3.5 |
 | 8 | 22% | 6.2 | 26% | 5.9 |
 | 16 | 40% | 9.6 | 43% | 9.1 |
 
-Going from 8 to 16 doubles the GPUs and makes the layer only 1.5 times as fast. The usual explanation is that 16 H100s no longer fit in one server, but in this model that is a small part of it. Two servers are joined by 8 network adapters of 50 GB/s, and a group that fills both servers can use them all. That is 400 GB/s, against 450 over NVLink.<Side>In practice a little less: Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s for AllReduces over 4 to 128 such servers.</Side> In a GB200 rack, NVLink joins 72 GPUs, and 16 of them do no better.
+Going from 8 to 16 doubles the GPUs and makes the layer only 1.5 times as fast. It is tempting to blame the network, because 16 H100s no longer fit in one server. But two servers are joined by 8 network adapters of 50 GB/s, and a group that fills both servers can use them all. That is 400 GB/s, against 450 over NVLink inside a server.<Side>In practice a little less: Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s for AllReduces over 4 to 128 such servers.</Side> In a GB200 rack, NVLink joins 72 GPUs, and 16 of them do no better.
 
 The other 8 GPUs are better used for something that sends less, such as more layers of a pipeline or another copy of the model. [Llama 3 405B](https://arxiv.org/abs/2407.21783) was trained on up to 16,384 GPUs, and each layer was split over 8 in every configuration that the paper lists. [[ml/training-systems/distributed/composing-parallelism|How to divide the rest]] is a question of its own.
 
