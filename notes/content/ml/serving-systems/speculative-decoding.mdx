@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Speculative decoding produces several tokens per target-model pass without changing the output distribution. Its acceptance rule is proved exact and replayed from small trained models, alongside measured acceptance and speedup, the loss of speedup at large batch sizes, and the sources of drafts.
+description: How a small model's guesses make a large one write faster without changing what it writes. Bend the guesses and try to break the output, then work out how many to make and when they stop paying.
 sources:
   - title: Leviathan, Kalman, and Matias (2022), Fast Inference from Transformers via Speculative Decoding
     url: https://arxiv.org/abs/2211.17192
@@ -21,35 +21,20 @@ sources:
   - title: Chen et al. (2023), Accelerating Large Language Model Decoding with Speculative Sampling
     url: https://arxiv.org/abs/2302.01318
     type: paper
-  - title: "Cai et al. (2024), Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads"
-    url: https://arxiv.org/abs/2401.10774
-    type: paper
   - title: "Miao et al. (2023), SpecInfer: Accelerating Generative Large Language Model Serving with Tree-based Speculative Inference and Verification"
     url: https://arxiv.org/abs/2305.09781
     type: paper
-  - title: "Li et al. (2024), EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty"
-    url: https://arxiv.org/abs/2401.15077
-    type: paper
-  - title: "Li et al. (2024), EAGLE-2: Faster Inference of Language Models with Dynamic Draft Trees"
-    url: https://arxiv.org/abs/2406.16858
+  - title: "Cai et al. (2024), Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads"
+    url: https://arxiv.org/abs/2401.10774
     type: paper
   - title: "Li et al. (2025), EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test"
     url: https://arxiv.org/abs/2503.01840
     type: paper
-  - title: "Chen et al. (2024), Sequoia: Scalable, Robust, and Hardware-aware Speculative Decoding"
-    url: https://arxiv.org/abs/2402.12374
-    type: paper
-  - title: Fu et al. (2024), Break the Sequential Dependency of LLM Inference Using Lookahead Decoding
-    url: https://arxiv.org/abs/2402.02057
-    type: paper
   - title: "Elhoushi et al. (2024), LayerSkip: Enabling Early Exit Inference and Self-Speculative Decoding"
     url: https://arxiv.org/abs/2404.16710
     type: paper
-  - title: DeepSeek-AI (2024), DeepSeek-V3 Technical Report
-    url: https://arxiv.org/abs/2412.19437
-    type: paper
-  - title: "Liu et al. (2024), Optimizing Speculative Decoding for Serving Large Language Models Using Goodput (SmartSpec)"
-    url: https://arxiv.org/abs/2406.14066
+  - title: "DeepSeek-AI (2025), Insights into DeepSeek-V3"
+    url: https://arxiv.org/abs/2505.09343
     type: paper
   - title: "Chen et al. (2024), MagicDec: Breaking the Latency-Throughput Tradeoff for Long Context Generation with Speculative Decoding"
     url: https://arxiv.org/abs/2408.11049
@@ -57,191 +42,156 @@ sources:
   - title: vLLM team (2024), How Speculative Decoding Boosts vLLM Performance by up to 2.8x
     url: https://vllm.ai/blog/2024-10-17-spec-decode
     type: article
-  - title: Leviathan, Kalman, and Matias (2024), Looking back at speculative decoding
-    url: https://research.google/blog/looking-back-at-speculative-decoding/
-    type: article
+  - title: vLLM v0.35.0, speculative decoding
+    url: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/README.md
+    type: docs
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
 ---
 
-In the first round of a recorded run on Python code, a small draft model proposed four tokens. The target model, eight times the draft's size, scored all four in one forward pass and gave each a probability of 0.99 or more. All four were kept, and the same pass supplied a fifth token, so one target pass produced five tokens.
+<SpecTranscript />
 
-Speculative decoding generalizes that round into an exact method for faster autoregressive generation. A low-cost draft proposes several tokens, and the target scores all of them in one forward pass. A rejection-sampling rule accepts a prefix of the proposals and replaces the first rejected one. The output has exactly the target's distribution, and each target pass can yield several tokens.
+Two models wrote this. The small one guessed four tokens at a time, and the one eight times its size only checked the guesses, in 32 passes instead of 100. The result is distributed exactly as if the large one had written it alone.
 
-The measurements and figures use a small draft model and a target eight times its size, both trained on Python source code and Shakespeare for the purpose. The lecture material follows CSE 599K "LLM Serving Systems" (University of Washington, Spring 2025), taught by Prof. Baris Kasikci with TA Kan Zhu.
+The text imitates a table of character codes in Python's standard library, and the two models split it unevenly. Of the 23 hexadecimal digits, the small one got 6 right. Of the other 77 tokens, the arrows and spaces and the word `CONTROL`, it supplied 62.
 
-## Why one pass can check many tokens
+## Checking is cheaper than writing
 
-Decoding one token streams every weight from memory and does two FLOPs per parameter, so a 16-bit weight read gives one FLOP per byte. An H100 needs about 295 FLOPs per byte to be compute bound ([[ml/serving-systems/performance-modeling#The H100|Performance Modeling]]). Its tensor cores sit mostly idle during decode, and a pass that pushes eight tokens through the same weights takes about as long as a pass that pushes one.
+To write a token, a model reads all of its weights from memory, and on a GPU serving one request [the reading takes far longer than the arithmetic](/ml/serving-systems/performance-modeling). Five tokens sent through together share one reading, so they take little longer than one.
 
-A transformer forward pass over a sequence returns next-token logits at every position, because causal attention lets position $i$ see only positions up to $i$ ([[ml/serving-systems/transformers|Transformers]]). Given a prefix followed by five guessed tokens, one target pass returns the target's distribution after each guess. If the guesses are correct, one pass replaces five sequential steps.
+A model writing alone can't use that, because it needs the first word before it can begin the second. Guesses remove the wait. Under [causal attention](/ml/serving-systems/transformers#self-attention), what a model computes at a word depends only on that word and the ones before it. One pass over a prompt and four guesses therefore gives five answers: what the model would say after the prompt, and what it would say after each guess.
 
-The guesses come from a source much less expensive than the target. In the original formulation it is a small model trained on the same data. Leviathan et al. compare the method with [speculative execution in CPUs](https://research.google/blog/looking-back-at-speculative-decoding/), which discards all work past a mispredicted branch ([[systems/performance/microbenchmarks/branch|the branch benchmark]]). Speculative decoding keeps the correct prefix of a wrong guess and replaces the first wrong token in the same pass.
+The model doing the checking is called the *target*, and the source of guesses the *draft*. When the target rejects a guess, the ones after it go too, because their answers assumed it.
 
-## One round
+## Try to change what comes out
 
-Notation follows [Chen et al. (2023)](https://arxiv.org/abs/2302.01318): $p$ is the draft model's next-token distribution and $q$ the target's. [Leviathan et al. (2022)](https://arxiv.org/abs/2211.17192) swap the two letters. A round with draft length $\gamma$ proceeds as follows.
+If the target always wrote its likeliest word, checking would be easy: a guess stays if it is that word. But a model that [samples](/ml/nlp/decoding-strategies) has only chances. In the transcript, the draft once gave `8` a chance of 0.72 where the target gave it 0.29. Keep every such guess, and `8` appears far too often.
 
-1. **Draft.** Run the draft model $\gamma$ times autoregressively, sampling $x_1, \dots, x_\gamma$ and keeping each distribution $p_1, \dots, p_\gamma$.
-2. **Verify.** Run the target once over the prefix plus $x_1, \dots, x_\gamma$. This gives $q_1, \dots, q_{\gamma+1}$: the target's distribution at each draft's slot and at the slot after the last draft.
-3. **Accept left to right.** Keep $x_i$ with probability $\min\left(1, q_i(x_i)/p_i(x_i)\right)$. A draft to which the target assigns at least the draft model's probability is always kept.
-4. **Fix the first rejection.** At the first rejected position $i$, discard $x_i$ and every draft after it, since the target's later distributions assumed $x_i$. Sample a replacement from the residual distribution
+So the target keeps that one with a chance of 0.29 / 0.72 = 0.41. A guess that it finds at least as likely as the draft did, it always keeps.
 
-$$r_i(x) = \frac{\max\left(q_i(x) - p_i(x),\, 0\right)}{\sum_y \max\left(q_i(y) - p_i(y),\, 0\right)}.$$
+What should it write when it rejects a guess? It has its own chances at hand, and drawing a word from them looks safe. Below, that has been done for one word, 20,000 times. Both models' chances are made up. Drag the draft's bars and change the rule, and see when the target's own mix of words comes out.
 
-5. **Or take a free token.** If all $\gamma$ drafts survive, sample one more token from $q_{\gamma+1}$, which the verify pass already computed.
+<SpecBend id="bend" />
 
-A round emits between 1 and $\gamma + 1$ tokens for one target pass. Afterwards, each model's KV cache ([[ml/serving-systems/transformers#kv-cache|Transformers]]) is truncated back to the last kept token. The implementation used for the measurements is [`measure.py`](speculative-decoding/measure.py) (`spec_decode`, about 50 lines), on top of a small GPT in [`gpt.py`](speculative-decoding/gpt.py).
+Drawing again from the target gives too few *doors*: 28% instead of 42%. With <Try on="bend" do="again close">a draft close to the target</Try>, the same mistake moves *door* by only three points. The text reads well and nothing fails, so a bug like this is hard to notice.
 
-The figure replays rounds recorded from the trained models with $\gamma = 4$ at temperature 1, with each model's own probabilities and the run's own decisions. Step through the rounds (the arrow keys work once the figure has focus) and click a token to see both distributions at that position. At a rejection, the green bars are the residual the replacement was drawn from.
+Filling what is short works for any draft you can make. It even works for <Try on="bend" do="left fridge">one that always says *fridge*</Try>, the target's rarest word. That draft changes nothing but the speed, since only 4% of its guesses are kept.
 
-<SpecDecodeReplay />
+## Why it can't change
 
-The code prompt is a slice of a standard-library character-encoding table, lines like `'\x8a'  #  0x2A -> CONTROL`. Round 1 is the one in which the target gives all four drafts probability 0.99 or more and the verify pass adds a fifth token. In round 5 the draft proposes the hex digit `8` with probability 0.72 and the target gives it 0.29, so `8` survives with probability 0.41. The uniform draw was 0.70, above 0.41, so `8` is rejected and `2` is drawn from the residual.
+Take one word $x$, with chance $d(x)$ in the draft and $t(x)$ in the target. As a kept guess it comes out with chance $\min(d, t)$, the smaller of the two. That is the blue bar, and it is the same under every rule.
 
-In round 7 of the Shakespeare replay, ` sh` and `out` are kept although both models give each less than 1%, because the rule compares the two probabilities with each other. Across the replays, rounds tend to keep all of their drafts or none of them. Of the 32 code rounds, 12 keep all and 9 keep none, and of the 36 Shakespeare rounds, 8 and 10. Predictable stretches come in runs, which the formula in [How many tokens per pass](#how-many-tokens-per-pass) does not model.
+What $x$ still lacks is the gap between its blue bar and the mark. All the gaps together are as wide as what the blue bars leave of 100%, and that is exactly how often a guess is rejected. So if each replacement is drawn in proportion to the gaps, every word ends at its mark:
 
-## Why the output distribution is exactly the target's
+$$
+\underbrace{\min(d, t)}_{\text{kept guess}} + \underbrace{\max(t - d,\, 0)}_{\text{replacement}} = t(x)
+$$
 
-Fix one position with distributions $p$ and $q$. The round emits token $x$ there in one of two ways. Either the draft proposed $x$ and it was kept, or some draft was rejected and $x$ came from the residual:
+Drawing from the target instead gives a second share to words that the kept guesses had already covered.
 
-$$P(x) = p(x)\min\left(1, \frac{q(x)}{p(x)}\right) + P(\text{reject})\, r(x).$$
+The argument asks one thing of a draft: that it drew its guess with the chances it reports. If it looked the guess up somewhere, all its chance is on that word, $d(x) = 1$, and the guess is kept with chance $t(x)$.<Side>vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/speculative.py#L686-L692) even with a draft model. The draft always says its likeliest word, and its other chances need not be stored. In the figure, a draft like that is kept at most 42% of the time.</Side>
 
-The first term is $\min(p(x), q(x))$. The rejection probability is $\sum_y p(y)\left(1 - \min(1, q(y)/p(y))\right) = 1 - \sum_y \min(p(y), q(y))$. The residual's normalizer is $\sum_y \max(q(y) - p(y), 0)$, which also equals $1 - \sum_y \min(p(y), q(y))$. The two cancel, and the second term is $\max(q(x) - p(x), 0)$. Since $\min(a, b) + \max(b - a, 0) = b$,
+<Listing id="code" file="speculative-decoding/check_round.py" lines="6-18" name="check_round.py, tested against every text of three words" />
 
-$$P(x) = q(x).$$
+<Try on="code" do="14-16">A rejection</Try> ends the round with the target's replacement. If every guess survives, the pass has also computed what comes after the last one, so <Try on="code" do="17">one more word is free</Try>. A round never writes fewer words than plain decoding would.
 
-The next position works the same way, conditioned on the token just emitted, which $q_{i+1}$ already is. The free token is drawn from $q_{\gamma+1}$ directly. By induction every emitted token has the target's conditional distribution, as both [Leviathan et al.](https://arxiv.org/abs/2211.17192) and [Chen et al.](https://arxiv.org/abs/2302.01318) prove. The draft model affects only the speed.
+How good a draft is comes down to one number: the sum of the blue bars, or $\sum_x \min(d(x), t(x))$, the *overlap* of the two models. It is the share of guesses kept. For the two models above it averages 0.58 on Python they hadn't seen, but at one position in ten it is 0.3 or less, and at one in eight it is over 0.9.
 
-Greedy decoding is the limit in which $p$ and $q$ put all their mass on their argmax. A draft survives when it equals the target's argmax, and a rejection is replaced by the target's argmax. The output should then match plain greedy decoding token for token.
+## How long to guess
 
-Both claims were checked on the trained models. All 672 greedy runs of the speed experiment (2 texts, 16 prompts, 7 draft lengths, 3 repeats, 128 tokens each) matched plain greedy decoding token for token.
+The fourth guess counts only if the three before it survived. If each is kept with chance $\alpha$, a pass that checks $\gamma$ guesses writes on average
 
-For sampling, the test drew 3,000 four-token continuations with speculative sampling ($\gamma = 3$) and 3,000 with plain sampling for each of six held-out prompts. A chi-square test compared the token counts at each position, 24 tests in all. A second plain sampler with its own seeds shows how often the test fires by chance. A broken speculative sampler, which draws the replacement from $q$ instead of the residual, shows that the test detects a real error.
+$$
+1 + \alpha + \alpha^2 + \dots + \alpha^{\gamma}
+$$
 
-| Sampler compared with plain sampling | Tests with $p < 0.05$ | Tests with $p < 0.01$ | Smallest $p$ |
+tokens. With $\alpha = 0.8$ and four guesses that is 3.36. If a guess costs 5% of a target pass, the round takes as long as 1.2 passes, and writing is 2.8 times as fast.
+
+| Guesses per pass | $\alpha = 0.5$ | $\alpha = 0.8$ | $\alpha = 0.95$ |
 | --- | ---: | ---: | ---: |
-| Speculative sampling | 2 of 24 | 0 | 0.021 |
-| Plain sampling, other seeds (control) | 1 of 24 | 0 | 0.041 |
-| Speculative, replacement drawn from $q$ (bug) | 21 of 24 | 18 | $10^{-26}$ |
+| 1 | 1.43× | 1.71× | 1.86× |
+| 2 | 1.59× | 2.22× | 2.59× |
+| 4 | 1.61× | 2.80× | 3.77× |
+| 8 | 1.43× | 3.09× | 5.28× |
+| 16 | 1.11× | 2.72× | 6.47× |
 
-Speculative sampling behaves like the control. Drawing the replacement from $q$ double-counts the tokens to which the draft already assigned mass.
+Every guess costs the same, and each is less likely to count than the one before. At $\alpha = 0.8$, the eighth adds 0.17 tokens. In the 5% of a pass that it takes, decoding at 3.09 tokens per pass would write 0.15, so it just pays. The ninth would add 0.13.
 
-> [!note]- Floating point and "identical outputs"
-> Exactness is a statement about real numbers. In a real system the verify pass multiplies a $(\gamma + 1)$-row matrix where plain decoding multiplies a one-row matrix, and kernels may choose different reduction orders for different shapes. When two tokens' logits tie to within rounding, the two paths can disagree on the argmax, after which the outputs diverge. The trained models run in float32 on a CPU with different matrix shapes on the two paths, yet none of the 86,016 greedy tokens above diverged. That shows these models had no near-ties on these prompts, not that divergence cannot occur.
+The price matters as much as the overlap. On the CPU where I ran the two models, a guess cost 23% of a target pass, because calls this small are mostly overhead. The best result was 1.17 times as fast, and eight guesses at a time were slower than none.
 
-## How many tokens per pass
+Real text is also lumpier than a fixed $\alpha$. In the transcript, 12 of the 32 passes kept all four guesses and 9 kept none.
 
-Leviathan et al. define the acceptance rate at a position as the probability that a draft is accepted there. It equals the overlap of the two distributions:
+## On a busy server
 
-$$\beta = \sum_x p(x)\min\left(1, \frac{q(x)}{p(x)}\right) = \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q),$$
+Checking is cheap only while the arithmetic units wait for memory. A busy server gives them other work: it [batches requests](/ml/serving-systems/batching), and many of them share each reading of the weights. Every guess then takes time that another request could have used, and a rejected one gives nothing back.
 
-where TV is total variation distance. Suppose every position had the same acceptance rate $\alpha$, independent of the others. The number of kept drafts would then be a geometric count cut off at $\gamma$, and the expected number of tokens per target pass would be
+Throughput against the same server without guesses, [measured by the SGLang team](https://arxiv.org/abs/2503.01840) with an 8B Llama on one H100:
 
-$$E[\text{tokens}] = 1 + \alpha + \alpha^2 + \dots + \alpha^\gamma = \frac{1 - \alpha^{\gamma+1}}{1 - \alpha}.$$
+| Requests at once | 2 | 8 | 16 | 24 | 32 | 64 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EAGLE | 1.40× | 1.23× | 1.02× | 0.93× | 0.94× | 0.99× |
+| EAGLE-3 | 1.81× | 1.62× | 1.48× | 1.39× | 1.32× | 1.38× |
 
-Let a draft step cost $c$ target steps. Theorem 3.8 of Leviathan et al. takes a verify pass to cost one target step. A round then costs $\gamma c + 1$, and the speedup over plain decoding is
+EAGLE-3 is a later draft of the same family, and more of its guesses are kept. In 2024 vLLM [reported](https://vllm.ai/blog/2024-10-17-spec-decode) up to 2.8 times the speed at one request per second, and 1.4 to 1.8 times slower output at high rates.
 
-$$S(\gamma) = \frac{1 - \alpha^{\gamma+1}}{(1 - \alpha)(\gamma c + 1)}.$$
+The simple remedy is to guess less as the batch grows, down to nothing, and vLLM [has a table for that](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/dynamic_speculative_decoding.md). A newer option [ranks all the guesses in a batch](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/adaptive_verification.md) by the chance that each one and all before it survive, which is $\alpha^i$ with an estimate for every position. It checks only as many as pay for their time, so one request may get eight guesses checked while another gets one.<Side>Long prompts help too. Each request's own [K,V](/ml/serving-systems/memory-management) has to be read in every pass, which keeps the GPU waiting for memory even in a large batch. [MagicDec](https://arxiv.org/abs/2408.11049) reports up to 2.51× at batches of 32 to 256, with a draft that reads [only part of the K,V](/ml/serving-systems/sparsity-and-pruning#kv-cache-sparsity).</Side>
 
-Each extra draft adds at most $\alpha^\gamma$ tokens and always adds $c$ to the cost, so for fixed $\alpha$ and $c$ there is an optimal $\gamma$. A round whose first draft is rejected costs $\gamma c + 1$ target steps for one token. A poorly matched draft can therefore make decoding slower than no speculation.
+## Where guesses come from
 
-For example, take $\alpha = 0.8$, $\gamma = 4$ and $c = 0.05$. A round yields $(1 - 0.8^5)/0.2 = 3.36$ tokens for $1.2$ target steps, a speedup of 2.8×. With $\alpha = 0.5$ the same round yields 1.94 tokens, a speedup of 1.6×.
+Since a draft can't spoil the output, anything may guess. It should be cheap and often agree with the target, and it needn't be a second model.
 
-### Acceptance and speedup on the trained models
+| Source | What it needs | Reported gain |
+| --- | --- | --- |
+| A small model | Usually the same vocabulary, and memory of its own | [2.6 to 3.4×](https://arxiv.org/abs/2211.17192), T5 translating |
+| Copying: find the last few tokens earlier in the text and guess what followed | Output that repeats its input | [2 to 4×](https://github.com/apoorvumang/prompt-lookup-decoding), summaries and answers from documents |
+| A small network fed by the target's inner layers (EAGLE-3) | Training for each target | [3.5 to 5.5×](https://arxiv.org/abs/2503.01840), averages for four models |
+| An extra output trained into the target (DeepSeek-V3) | To be planned before pretraining | [1.8×](https://arxiv.org/abs/2505.09343), one guess per pass |
+| The target's own first layers (LayerSkip) | Special training of the target | [up to 2.16×](https://arxiv.org/abs/2404.16710), summaries |
 
-| Text | Greedy (argmax agrees) | Temperature 1 ($\sum_x \min(p, q)$) |
+The gains come from different models, machines and texts, so they don't rank the rows. Copying is the one to try first when answers repeat their input, as in code edits and summaries: it needs no training, and no memory beyond the text itself.
+
+All five leave the output alone if the check is the one above. Some checks don't. [Medusa](https://arxiv.org/abs/2401.10774), which adds guessing heads to the target, by default keeps any word that the target finds plausible enough. vLLM has an [option called FLy](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/fly.md) that forgives some rejections and says so. Both are faster, and both write something other than the target would.
+
+<details>
+<summary>Several guesses for one position</summary>
+
+A draft can offer its two or three best words at each position, which makes a tree of texts. The target checks the whole tree in one pass, with an [attention mask](/ml/serving-systems/attention-kernels) that lets each word see the prompt and its own ancestors only.
+
+Under one parent, the guesses are tried in turn. Each rejected one lowers the marks to what is still short, and the next is checked against those. The output stays exact, and in [SpecInfer's measurements](https://arxiv.org/abs/2305.09781) 1.2 to 1.3 times as many tokens survive as when the target draws a word first and looks for it in the tree. Every branch is another row of arithmetic, so trees suit an idle GPU best.
+
+</details>
+
+<details>
+<summary>Exact, but not to the last bit</summary>
+
+The proof is about real numbers. Checking five tokens and writing one use matrices of different shapes, a GPU may add up their products in a different order, and the last bits can differ. If two words are nearly tied, that can change which one is written, and the texts part there. Neither version is wrong. In the runs below, 672 greedy texts of 128 tokens each came out identical with and without guesses.
+
+</details>
+
+<details>
+<summary>The same test on the two real models</summary>
+
+For six prompts, I drew 3,000 four-token texts with guesses and 3,000 without, and compared how often each token occurred at each position with a chi-square test. That is 24 tests, of which about one should fall under $p = 0.05$ by luck.
+
+| Compared with plain sampling | Tests under $p = 0.05$ | Smallest $p$ |
 | --- | ---: | ---: |
-| Python code | 0.54 | 0.58 |
-| Shakespeare | 0.46 | 0.57 |
+| Guesses, filling what is short | 2 of 24 | 0.021 |
+| Plain sampling again, other seeds | 1 of 24 | 0.041 |
+| Guesses, drawing again from the target | 21 of 24 | $10^{-26}$ |
 
-Each mean per-position acceptance rate averages 12,288 positions from 48 held-out windows, scored with both models reading the true text. Individual positions spread widely around it. On code at temperature 1, 10% of positions have $\alpha$ below 0.30 and 13% above 0.9. The means are below the 0.53 to 0.82 that Leviathan et al. report for T5 drafts. The 4.2-million-parameter target often spreads its probability over several next tokens, and a draft an eighth of its size predicts that distribution poorly.
+</details>
 
-Full decoding runs (16 held-out prompts per text, 128 new tokens, three repeats per draft length) test the formula. The next figure gives tokens per target pass and wall-clock speedup over plain decoding at batch 1, for temperature 1 and for greedy decoding. Its table keeps the measured tokens per pass and substitutes forward-pass costs measured at each batch size ([Batch size and speedup](#batch-size-and-speedup)).
+<details>
+<summary>How this was made</summary>
 
-<SpecDecodeSpeedup />
+**The subject** follows a lecture of CSE 599K, LLM Serving Systems, by Baris Kasikci with Kan Zhu (University of Washington, spring 2025).
 
-At temperature 1, with $\alpha$ from held-out text, measured and predicted tokens per pass agree within the error bars up to $\gamma = 4$ on both texts (code: 2.25 ± 0.05 measured, 2.21 predicted). Longer drafts measure a few percent high, because acceptances cluster.
+**The models** are transformers of 4.2 and 0.51 million parameters, trained for 3,500 steps on Python's standard library and Shakespeare. The transcript is a recorded run on held-out code at temperature 1. The timings are from December 2026, one request at a time, PyTorch 2.15 on 4 CPU threads: 16 prompts per kind of text, 128 new tokens, three repeats, medians.
 
-Under greedy decoding, held-out $\alpha$ underestimates tokens per pass. Code at $\gamma = 4$ gives 2.89 tokens per pass where the formula predicts 2.08. A small model decoding greedily falls into loops (one code prompt ends in `curses.curses.curses…`), and both models predict such loops well. In greedy code output, 52% of the 4-token sequences repeat an earlier one, compared with 14% in held-out code. With $\gamma = 1$ the draft was kept 72% of the time, and with $\alpha = 0.72$ the formula gives 2.88, matching the measurement. The rate that sets tokens per pass is the one on the text being generated, which for served traffic may differ from any held-out sample.
+**The formula** and its speedup are Theorem 3.8 of [Leviathan et al.](https://arxiv.org/abs/2211.17192), who found the method independently of [Chen et al.](https://arxiv.org/abs/2302.01318). The papers write the two models as $p$ and $q$, and disagree on which is which.
 
-On this CPU the best wall-clock speedup is 1.17× (code, greedy, $\gamma = 2$). At temperature 1 the best is 1.04× at $\gamma = 1$, and longer drafts are slower than plain decoding, down to 0.53× at $\gamma = 8$.
+**Not measured.** Nothing here ran on a GPU. The gains in the last two sections are the papers' and projects' own.
 
-Theorem 3.8 sets aside costs that are large on this CPU. A draft step costs $c = 0.23$ target steps (Leviathan et al. had $c < 0.05$), although the draft has an eighth of the parameters, because passes this small are dominated by fixed per-call overhead. Appending 5 tokens also costs 1.35× as much as appending 1. The line predicted from measured pass costs closes part of the gap. The rest is the Python loop's per-round work, such as drawing uniforms and rolling back two caches.
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/speculative-decoding)
 
-Speculation needs a draft that is inexpensive in wall-clock time as well as in parameters, and a verify pass that costs about as much as a single-token pass. Both conditions hold when a GPU serves a large target at small batch with a draft a hundred times smaller.
-
-> [!note]- Measurement record
-> - **Code:** [`train.py`](speculative-decoding/train.py) builds the corpus and trains both models, [`gpt.py`](speculative-decoding/gpt.py) is the model with a KV cache that can roll back, and [`measure.py`](speculative-decoding/measure.py) runs every experiment and writes [`results.json`](speculative-decoding/results.json) and the replay's [`trace.json`](speculative-decoding/trace.json). From `notes/`: `python3 content/ml/serving-systems/speculative-decoding/train.py prepare --shakespeare <path>`, then `train.py train target --steps 3500 --lr 1e-3`, `train.py train draft --steps 3500 --lr 2e-3`, and `measure.py`.
-> - **Data:** the CPython 3.13 standard library's `.py` files with tests excluded (537 files, about 2.9M training tokens) and [tinyshakespeare](https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt) (0.38M training tokens). Files whose path hashes to 0 mod 10 and the last 10% of the Shakespeare text are held out; every prompt and every $\alpha$ comes from held-out text. Byte-level BPE tokenizer with 4,096 tokens, trained on the training split.
-> - **Models:** decoder-only transformers with a 256-token context. Target: 4 layers, width 256, 4 heads, 4.2M parameters. Draft: 1 layer, width 96, 2 heads, 0.51M parameters. Both trained 3,500 steps of 32 sequences (a quarter Shakespeare) with AdamW, warmup then cosine decay. Held-out loss: target 2.68 on code and 3.80 on Shakespeare, draft 3.09 and 4.06.
-> - **Speed runs:** 16 prompts of 64 tokens per text, 128 new tokens, 3 repeats, $\gamma \in \{1, \dots, 6, 8\}$, each paired with plain decoding of the same prompt and seed. Speedup is the median of the per-run ratios, with quartiles as the bars. Tokens per pass is averaged per run, with ±2 standard errors across the 48 runs.
-> - **Environment:** PyTorch 2.15 on 4 CPU threads, x86-64, Python 3.13, float32. Forward-pass costs are medians of 15 calls. Two full runs of `measure.py` gave identical tokens per pass and greedy results (they are seeded) and speedups within about 0.05×; the cost table varied more, by up to a third in single cells at batch 16 and above.
-> - **Not measured:** a GPU, a large target, and end-to-end decoding at batch sizes above 1.
-
-## Batch size and speedup
-
-The near-zero cost of verification assumes a memory-bound target pass. A server batches $B$ requests, and verifying $\gamma$ drafts for each sends $B(\gamma + 1)$ tokens through every weight matrix. On an H100 the dense layers turn compute bound near 295 rows ([[ml/serving-systems/performance-modeling#Matrix multiplication and the batch dimension|Performance Modeling]]).
-
-Below that point, extra draft tokens add little time to the weight reads. Above it, every draft token, rejected ones included, adds compute time, and at high load compute is the exhausted resource. Attention reads each request's KV cache once per pass whatever $\gamma$ is, which matters for long contexts.
-
-The CPU used for the measurements shows the same effect at much smaller batches, because it has far less spare arithmetic throughput. Each cell is the time of one forward pass that appends $k$ tokens per sequence at position 128.
-
-| Batch | Target, 1 token | Target, 5 tokens | Target, 9 tokens | Draft, 1 token |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.92 ms | 1.24 ms (1.35×) | 1.51 ms (1.65×) | 0.21 ms |
-| 4 | 1.28 ms | 2.14 ms (1.67×) | 2.67 ms (2.09×) | 0.29 ms |
-| 16 | 2.32 ms | 4.84 ms (2.09×) | 5.19 ms (2.24×) | 0.45 ms |
-| 64 | 5.94 ms | 10.19 ms (1.71×) | 15.60 ms (2.62×) | 0.70 ms |
-
-Appending 9 tokens instead of 1 costs 1.65× as much at batch 1 and 2.6× at batch 64. The CPU does not go on to lose its speedup, because the draft also becomes relatively less expensive as the batch grows ($c$ falls from 0.23 to 0.12). The speedup predicted from these costs, tabulated in the figure under [Acceptance and speedup on the trained models](#acceptance-and-speedup-on-the-trained-models), therefore holds or rises with batch on this CPU. On a GPU the draft's cost scales like the target's, which removes that offset.
-
-Published GPU measurements show the loss of speedup directly.
-
-- In [EAGLE-3](https://arxiv.org/abs/2503.01840) (Table 3; LLaMA-3.1-8B, SGLang, H100), EAGLE-1's throughput gain falls from 1.40× at batch 2 to 1.02× at batch 16 and below 1× from batch 24 on. EAGLE-3 falls from 1.81× to 1.38× at batch 64.
-- The [vLLM team](https://vllm.ai/blog/2024-10-17-spec-decode) measured Llama 3 70B on 4 H100s. At one query per second they saw up to 1.5× with a draft model and 2.8× with n-gram drafting, and at high request rates slowdowns of up to 1.8×.
-- [SmartSpec](https://arxiv.org/abs/2406.14066) chooses $\gamma$ per step, down to zero, by estimating goodput (generated tokens per second) from the current batch and the measured acceptance rate.
-
-Long context is the exception. With a long KV cache per request, attention reads dominate the pass and grow with batch size, so the pass stays memory bound even at large batches. [MagicDec](https://arxiv.org/abs/2408.11049) exploits this with a draft that attends over a sparse subset of the KV cache. It reports up to 2.51× for Llama 3.1 8B at batch sizes from 32 to 256.
-
-## Where drafts come from
-
-The algorithm requires a low-cost source of guesses and the distribution they were sampled from.
-
-**A separate small model.** This is the original setting. [Leviathan et al.](https://arxiv.org/abs/2211.17192) speed up T5-XXL (11B) by 2.3 to 3.4× with a T5-small draft (their Table 2). T5-large is accepted more often (82% compared with 75% on translation at temperature 0), but its cost $c$ grows faster and it gives half the speedup. [Chen et al.](https://arxiv.org/abs/2302.01318) speed up Chinchilla 70B with a 4B draft by 1.92× on XSum and 2.46× on HumanEval. A separate draft has to share the target's tokenizer, and it is a second model to deploy, shard and keep in memory.
-
-**Extra heads on the target.** [Medusa](https://arxiv.org/abs/2401.10774) adds decoding heads to the target's last hidden state, with head $k$ predicting the token $k + 1$ positions ahead. Each head is one feed-forward layer with a residual connection, so drafting costs almost nothing. Training only the heads gives over 2.2×, and fine-tuning the backbone with them gives 2.3 to 3.6×. Medusa's default rule, typical acceptance, keeps a candidate whose target probability exceeds an entropy-dependent threshold. That rule does not preserve the target's distribution, and the paper offers the rejection rule above as the exact option.
-
-**Feature-level drafting.** [EAGLE](https://arxiv.org/abs/2401.15077) drafts from the target's second-to-last-layer features. A one-layer head takes the feature at each position plus the embedding of the token sampled there and predicts the next feature. The target's LM head turns that feature into a token distribution. With exact sampling, EAGLE reaches 2.7 to 3.5× on LLaMA2-Chat 70B. [EAGLE-2](https://arxiv.org/abs/2406.16858) shapes the draft tree per context from the draft's confidence. [EAGLE-3](https://arxiv.org/abs/2503.01840) predicts tokens directly from fused low-, middle- and high-layer features and trains the draft on its own multi-step outputs, reaching a mean of 4.12× on LLaMA-3.3-70B at temperature 0.
-
-**Multi-token prediction.** [DeepSeek-V3](https://arxiv.org/abs/2412.19437) is pretrained with an extra module that predicts one additional token, which can serve as a draft. DeepSeek's [follow-up paper](https://arxiv.org/abs/2505.09343) reports that this token is accepted 80 to 90% of the time, raising generation throughput 1.8×.
-
-**The target as its own draft.** [LayerSkip](https://arxiv.org/abs/2404.16710) trains with layer dropout and an early-exit loss. It drafts with the first few layers and verifies with the rest, for up to 2.16× on CNN/DM summarization.
-
-**No model at all.** Many outputs copy spans of their input: code edits, answers grounded in retrieved documents, summaries. [Prompt lookup decoding](https://github.com/apoorvumang/prompt-lookup-decoding) finds the last few generated tokens earlier in the prompt and proposes whatever followed them there. Its author reports 2 to 4× on input-grounded tasks with greedy decoding. A lookup draft has no distribution, so under sampling it is treated as a point mass, $p(x_i) = 1$, and the rule keeps $x_i$ with probability $q(x_i)$. [Lookahead decoding](https://arxiv.org/abs/2402.02057) generates its own n-gram candidates by Jacobi iteration inside the target's pass.
-
-### Token trees
-
-In a single draft chain, every draft after the first rejection is discarded. Suppose the draft's top two candidates at a position hold most of the target's mass between them. Checking both raises the chance that the position passes. Tree methods verify a tree of candidate continuations in one target pass.
-
-> [!note]- Deep dive: tree attention and verifying a tree
-> The tree is flattened into a sequence of nodes, and the target runs over all of them at once with an attention mask that lets each node attend to the prefix and to its own ancestors in the tree, and to nothing else. Sibling branches cannot see each other, and each node's output distribution is what the target would produce for that branch alone. Position IDs follow depth, so siblings share a position. [SpecInfer](https://arxiv.org/abs/2305.09781) calls this a topology-aware causal mask and [Medusa](https://arxiv.org/abs/2401.10774) calls it tree attention.
->
-> Verification walks down from the root, choosing among each node's children. With one child per node this is the single-chain rule. With several, SpecInfer's multi-step speculative sampling tries the children one at a time, each against the residual left by the previous rejections. That keeps the target distribution exact (their Theorem 4.2) and rejects no more often than sampling a single child (Theorem 4.3). In their measurements it verifies 1.2 to 1.3× more tokens per step than naive tree sampling.
->
-> Which tree to build is an optimization with a budget, since every node is a row in the verify pass. Medusa found that a sparse 64-node tree outperforms a dense 256-node one. [Sequoia](https://arxiv.org/abs/2402.12374) assumes the acceptance probability depends only on a child's rank among its siblings. It finds the tree of each size that maximizes expected accepted tokens by dynamic programming and picks the size from the hardware's cost curve, reporting up to 4.04× on Llama2-7B on an A100. EAGLE-2 instead shapes the tree per context from the draft's confidence scores.
->
-> The batch-size argument applies with greater force to trees. A 64-node tree at batch 8 is 512 rows per pass, past the H100's compute-bound point before a single token is accepted.
-
-## In production
-
-Speculative decoding is built into vLLM, SGLang and TensorRT-LLM. Google reports using it in [AI Overviews in Search](https://research.google/blog/looking-back-at-speculative-decoding/) to produce results faster at the same quality. It gives the largest gains for interactive traffic at low to moderate load, for predictable text such as code and edits, and for long contexts. Servers that run near capacity turn it off or choose the draft length per step.
-
-## Related notes
-
-- [[ml/serving-systems/batching|Batching]], for the load-dependent side of the tradeoff.
-- [[ml/serving-systems/performance-modeling|Performance Modeling]] and the [[ml/serving-systems/roofline-reference|Roofline reference]], for when a pass is memory or compute bound.
-- [[ml/serving-systems/transformers|Transformers]], for the KV cache and the per-position logits the verify pass uses.
-- [[ml/serving-systems/memory-management|Memory Management]], for the KV-cache budget that drafts and trees also draw on.
-- [[ml/nlp/decoding-strategies|Decoding strategies]], for the sampling policies the acceptance rule has to respect.
-- [[ml/serving-systems/quantization|Quantization]], another way to cut the bytes read per token.
+</details>
