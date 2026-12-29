@@ -2,11 +2,12 @@ import socket
 import sys
 from select import POLLERR, poll
 
+UDP = socket.SOCK_DGRAM
 IP = socket.IPPROTO_IP
 IP_RECVERR = 11  # from linux/in.h
 
 def probe(dst, ttl, port, wait=1):
-    s = socket.socket(type=socket.SOCK_DGRAM)
+    s = socket.socket(type=UDP)
     s.setsockopt(IP, socket.IP_TTL, ttl)
     s.setsockopt(IP, IP_RECVERR, 1)
     s.sendto(bytes(32), (dst, port))
@@ -18,12 +19,13 @@ def probe(dst, ttl, port, wait=1):
         0, 512, socket.MSG_ERRQUEUE)
     err = info[0][2]
     # who answered, and the message's type
-    return socket.inet_ntoa(err[20:24]), err[5]
+    who = socket.inet_ntoa(err[20:24])
+    return who, err[5]
 
 def traceroute(dst, port=33434):
     for ttl in range(1, 31):
-        router, kind = probe(dst, ttl, port)
-        print(ttl, router or "*")
+        who, kind = probe(dst, ttl, port)
+        print(ttl, who or "*")
         if kind == 3:  # unreachable
             break
         port += 1

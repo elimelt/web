@@ -58,10 +58,14 @@ export function logHtml(shots: Shot[]): string {
   return rows.join("");
 }
 
-/** Where a size sits on the slider, whose thumb is 16 px wide. */
-const place = (size: number): string => `calc(8px + (100% - 16px) * ${((size - MIN) / (MAX - MIN)).toFixed(4)})`;
-export const marksHtml = (known: Known): string =>
-  known.sizes.map(([size, fits]) => `<i class="${fits ? "ib-in" : "ib-dead"}" style="left:${place(size)}">${fits ? "✓" : "✗"}</i>`).join("");
+/** Where a size sits on the slider. */
+const place = (size: number): string => `${((100 * (size - MIN)) / (MAX - MIN)).toFixed(2)}%`;
+/** A thin stroke for each size sent, and two bars: up to the largest that fits, and from the smallest that doesn't. */
+export function marksHtml(known: Known): string {
+  const [fits, not] = bracket(known.sizes);
+  const strokes = known.sizes.map(([size, ok]) => `<i class="${ok ? "ib-in" : "ib-dead"}" style="left:${place(size)}"></i>`).join("");
+  return `${fits === null ? "" : `<b class="ib-in" style="left:0;width:${place(fits)}"><span>✓</span></b>`}${not === null ? "" : `<b class="ib-dead" style="left:${place(not)};right:0"><span>✗</span></b>`}${strokes}`;
+}
 
 export function bracketText(known: Known, last?: Probe): string {
   if (last?.df && last.ttl < HOPS) return `No mark: with TTL ${last.ttl} no probe arrives, whatever its size.`;
