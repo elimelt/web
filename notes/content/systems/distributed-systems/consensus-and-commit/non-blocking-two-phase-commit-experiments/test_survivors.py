@@ -102,6 +102,9 @@ def late_message():
 
 def main():
     late_message()
+    # B and C ready, K committed, and A, now down, has only voted yes: after a
+    # restart A may not conclude from its yes that nobody has committed.
+    assert ("commit", "yes", "ready", "ready") in pasts(THREE_PHASE, (2, 3))
     for cls, rules in ((TwoPC, TWO_PHASE), (ThreePC, THREE_PHASE)):
         reached, states = by_messages(cls)
         cases = 0

@@ -112,9 +112,9 @@ function finish(world: World, side: string): Side {
     if (dbs.length >= 2) {
       const stored = new Set([...dbs].flatMap((d) => [...w.db.get(d)!.stored]));
       const missing = DBS.filter((d) => !stored.has(d)).join("");
-      if (!missing) return { outcome: "commit", why: `${list(dbs)} hold all three votes between them.` };
+      if (!missing) return { outcome: "commit", why: `${list(dbs)} hold all three votes between them, and store each one again under a new number.` };
       const votes = missing.length === 1 ? `${missing}’s vote` : `the votes of ${list(missing)}`;
-      return { outcome: "abort", why: `K can’t have counted ${votes}, since ${dbs.length === 2 ? "neither" : "none"} of them holds ${missing.length === 1 ? "it" : "them"}, and from now on they refuse ${missing.length === 1 ? "it" : "them"}.` };
+      return { outcome: "abort", why: `K can’t have counted ${votes}, since ${dbs.length === 2 ? "neither" : "none"} of them holds ${missing.length === 1 ? "it" : "them"}, and they store an abort in ${missing.length === 1 ? "its" : "their"} place.` };
     }
     if (has("new")) return { outcome: "abort", why: `${has("new")} hasn’t voted.` };
     return { outcome: "wait", why: dbs ? `${dbs} has voted, and the other two databases may be deciding without it.` : "K can reach no database." };
