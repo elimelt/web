@@ -32,7 +32,7 @@ public class Replay {
           v[p].receive(vs[from]);
           h[p].receive(ls[from], cs[from], now);
           // send() would tick again, so read the clock itself.
-          vs[e] = read(v[p], n);
+          vs[e] = v[p].clock.clone();
         } else {
           vs[e] = v[p].send();
           h[p].tick(now);
@@ -48,16 +48,5 @@ public class Replay {
       }
     }
     System.out.print(out);
-  }
-
-  /** The clock's current value, which the class keeps private. */
-  private static int[] read(VectorClock v, int n) {
-    try {
-      java.lang.reflect.Field f = VectorClock.class.getDeclaredField("clock");
-      f.setAccessible(true);
-      return ((int[]) f.get(v)).clone();
-    } catch (ReflectiveOperationException e) {
-      throw new IllegalStateException(e);
-    }
   }
 }

@@ -133,7 +133,7 @@ export function pairHtml(a: string, b: string, live: boolean): string {
 export function verdictHtml(a: string, b: string): string {
   const [first, second] = [byId.get(a)!, byId.get(b)!];
   const real = truth(first, second);
-  const cell = (v: { text: string; is: string }) => `<td class="lg-${v.is}">${v.text}${v.is === "wrong" ? "<i> wrong</i>" : ""}</td>`;
+  const cell = (v: { text: string; is: string }) => `<td class="lg-${v.is}">${v.text}${v.is === "wrong" ? "<i> (wrong)</i>" : ""}</td>`;
   return `<table><thead><tr><th scope="col"><span class="lg-hide">Stamp</span></th><th scope="col">Which came first?</th><th scope="col">Could one have caused the other?</th></tr></thead>
 <tbody><tr class="lg-real"><th scope="row">In fact</th><td>${real.first}</td><td>${real.cause}</td></tr>${verdicts(first, second)
     .map((v) => `<tr><th scope="row">${v.name}<small>${v.x}<br>${v.y}</small></th>${cell(v.first)}${cell(v.cause)}</tr>`)

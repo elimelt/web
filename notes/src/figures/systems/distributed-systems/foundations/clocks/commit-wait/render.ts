@@ -29,7 +29,7 @@ export function say(wait: number): string {
 
 export const START = 3;
 
-export const render = (): string => `<p class="cw-key"><span><i class="cw-k-now"></i>the true time</span> <span><i class="cw-k-bar"></i>TrueTime’s answer then</span> <span><i class="cw-k-stamp"></i>timestamp</span></p>
+export const render = (): string => `<p class="cw-key"><span><i class="cw-k-now"></i>the true time</span> <span><i class="cw-k-bar"></i>TrueTime’s interval</span> <span><i class="cw-k-stamp"></i>timestamp</span></p>
 <div data-part="drawing">${drawing(START)}</div>
 <label class="cw-slide"><span>The first transaction waits <output data-part="length">${START} ms</output></span><input type="range" name="wait" min="0" max="${EPS * 2 + 3}" step="1" value="${START}" disabled></label>
 <p class="cw-say" data-part="say" aria-live="polite">${say(START)}</p>`;

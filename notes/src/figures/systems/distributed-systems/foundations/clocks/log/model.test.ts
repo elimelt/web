@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { BOUND, LOG, OFFSETS, SERVERS, backwards, chain, compareVectors, influence, merged, stamp, verdicts, type Event } from "./model.ts";
+import { BOUND, LOG, OFFSETS, SERVERS, backwards, chain, compareVectors, influence, merged, stamp, verdicts, type Event, type Line } from "./model.ts";
 
 function rng(seed: number): () => number {
   let s = seed >>> 0;
@@ -133,6 +133,30 @@ test("every claim the text makes about the log", () => {
   assert.deepEqual(by("c3").hybrid, { l: 120, c: 2 });
   assert.deepEqual(by("c4").hybrid, { l: 121, c: 0 });
   assert.equal(SERVERS.length, 3);
+  // The chain that gives "disk full" its 6.
+  assert.deepEqual(chain(lines, "a1", "c3"), ["a1", "a2", "b1", "b2", "c2", "c3"]);
+  // Backup and dog.jpg: the readings are further apart than two bounds.
+  assert.equal(by("a3").clock - by("c1").clock, 32);
+  const row = (name: string) => verdicts(by("c1"), by("a3")).find((v) => v.name === name)!;
+  assert.deepEqual([row("Clock ± 15 ms").first.is, row("Hybrid").first.is, row("Vector").first.is], ["right", "right", "silent"]);
+});
+
+test("a copy of all lines stamped up to a time holds every cause under hybrid stamps, and not under the servers' clocks", () => {
+  const whole = (lines: Line[], inside: (l: Line) => boolean) => lines.filter(inside).every((l) => [...l.past].every((id) => inside(lines.find((o) => o.id === id)!)));
+  const lines = stamp(LOG, OFFSETS);
+  const kept = lines.filter((l) => l.clock <= 115).map((l) => l.id);
+  assert.ok(kept.includes("c2") && !kept.includes("b2"));
+  assert.ok(!whole(lines, (l) => l.clock <= 115));
+  for (const { events, offsets } of [{ events: LOG, offsets: OFFSETS }, ...RUNS]) {
+    const run = stamp(events, offsets);
+    for (let t = 60; t <= 300; t++) assert.ok(whole(run, (l) => l.hybrid.l <= t));
+  }
+});
+
+test("a clock 3 s fast moves the store's and api's stamps by 3 s, a clock 3 s slow puts nobody ahead of the true time", () => {
+  const at = (resize: number) => new Map(stamp(LOG, [0, resize, -15]).map((l) => [l.id, l.hybrid.l]));
+  assert.deepEqual(["c2", "c3", "c5", "a4"].map((id) => at(3000).get(id)), [3120, 3120, 3120, 3147]);
+  for (const id of ["c1", "c2", "c3", "c4", "c5", "a1", "a2", "a3", "a4"]) assert.equal(at(-3000).get(id)! - LOG.find((e) => e.id === id)!.t - 100 <= 0, true);
 });
 
 /** The run of the fold "Why not fewer counts": f of i hears of every e but e of i. */
