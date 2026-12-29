@@ -1,4 +1,5 @@
-"""The two schedulers printed in the note. check_link_sharing.py tests them."""
+"""The two schedulers printed in the note. check_link_sharing.py tests them.
+They are written to be read: advance looks through all busy flows each time."""
 from collections import deque
 from heapq import heappop, heappush
 
@@ -14,6 +15,7 @@ class FairQueue:
         # flows on the fluid link
         self.busy = set()
         self.waiting = []
+        self.count = 0
 
     def advance(self, t):
         while self.busy:
@@ -34,10 +36,13 @@ class FairQueue:
         start = max(self.last.get(flow, 0), self.clock)
         self.last[flow] = start + size
         self.busy.add(flow)
-        heappush(self.waiting, (start + size, packet))
+        # of equal numbers, the first to come goes first
+        self.count += 1
+        entry = (self.last[flow], self.count, packet)
+        heappush(self.waiting, entry)
 
     def send(self):
-        return heappop(self.waiting)[1]
+        return heappop(self.waiting)[2]
 
 
 class RoundRobin:
