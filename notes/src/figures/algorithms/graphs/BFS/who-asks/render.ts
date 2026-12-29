@@ -12,7 +12,7 @@ const away = (i: number, start: Start): string => (i === 0 ? city(start) : i ===
 function choice(l: Level, i: number, side: Side, picked: boolean, known: boolean): string {
   const mine = side === "reached";
   const n = mine ? l.reads : l.finds;
-  const amount = mine || known || l.most === 0 ? count(n) : `at most ${count(l.most)}`;
+  const amount = mine || l.most === 0 ? count(n) : known ? `${count(n)}<small> of ${count(l.most)}</small>` : `at most ${count(l.most)}`;
   const bar = mine
     ? `<i class="wa-bar" style="width:${width(n)}"></i>`
     : l.most === 0
@@ -32,8 +32,8 @@ export function rows(start: Start, sides: Side[], known: boolean[]): string {
 export function verdict(start: Start, sides: Side[]): string {
   const ls = levels(start);
   const n = cost(ls, sides), rule = cost(ls, published(ls)), least = cost(ls, best(ls));
-  const tail = n === least ? "No choice of sides reads fewer." : n === rule ? "This is what the published rule reads." : `The published rule reads ${count(rule)}.`;
-  return `<b>${count(n)}</b> entries read. ${tail}`;
+  if (n === least) return `<b>${count(n)}</b> entries read. No choice of sides reads fewer.`;
+  return `<b>${count(n)}</b> entries read${n === rule ? " by the rule of the 2012 paper" : ""}. The best choice reads ${count(least)}.`;
 }
 
 export function render(): string {

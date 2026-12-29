@@ -16,7 +16,7 @@ export function readout(mark: Mark, v: number): string {
   const { left, added } = search(mark);
   if (v === 0) return "The search starts here, so this cell is in the queue from the beginning.";
   const by = added[v];
-  const says = `It leaves the queue <b>${times(left[v])}</b>.`;
+  const says = `Row ${Math.floor(v / SIZE) + 1}, column ${(v % SIZE) + 1} leaves the queue <b>${times(left[v])}</b>.`;
   if (mark === "joining") return `${says} ${where(by[0][0], v).replace("the", "The")} was visited first and marked it.`;
   if (by.length === 1) {
     const [u, k] = by[0];
