@@ -61,14 +61,15 @@ function drawing(net: Net, circuits: boolean): string {
   }).join("");
   const hosts = HOSTS.map((h) => `<circle class="st-host" cx="${AT[h][0]}" cy="${AT[h][1]}" r="13"/><text class="st-letter" x="${AT[h][0]}" y="${AT[h][1] + 4.5}">${h}</text>`).join("");
   const alt = trips.map(({ f, through, arrives, stop }) => (arrives ? `${NAME[f]} goes by ${through.filter(isRouter).join(", ")}` : `${NAME[f]} stops at ${stop}`)).join(". ");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${circuits ? "Circuits" : "Datagrams"}: ${alt}.">${cables}${lines.join("")}${tags.join("")}${boxes}${hosts}${marks}</svg>`;
+  return `<svg class="st-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${circuits ? "Circuits" : "Datagrams"}: ${alt}.">${cables}${lines.join("")}${tags.join("")}${boxes}${hosts}${marks}</svg>`;
 }
 
 const blank = (n: number): string => '<tr aria-hidden="true"><td colspan="2">&nbsp;</td></tr>'.repeat(Math.max(0, n));
 
-function table(r: Router, heads: [string, string], rows: string[], on: boolean): string {
-  const body = rows.length ? rows.join("") + blank(4 - rows.length) : `<tr><td colspan="2" class="st-none">${on ? "empty" : "off"}</td></tr>${blank(3)}`;
-  return `<table${on ? "" : ' class="st-dark"'}><caption>${r}</caption><thead><tr><th>${heads[0]}</th><th>${heads[1]}</th></tr></thead><tbody>${body}</tbody></table>`;
+/** `most` is the fullest this table gets, so that nothing below it moves. */
+function table(r: Router, heads: [string, string], rows: string[], on: boolean, most: number): string {
+  const body = rows.length ? rows.join("") + blank(most - rows.length) : `<tr><td colspan="2" class="st-none">${on ? "empty" : "off"}</td></tr>${blank(most - 1)}`;
+  return `<table class="st-table${on ? "" : " st-dark"}"><caption>${r}</caption><thead><tr><th>${heads[0]}</th><th>${heads[1]}</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 function datagramTables(before: Net, now: Net): string {
@@ -81,7 +82,7 @@ function datagramTables(before: Net, now: Net): string {
           return `<tr${cls}><td>${h}</td><td>${known.get(h) ?? "no way"}</td></tr>`;
         })
       : [];
-    return table(r, ["to", "by"], rows, now.on.has(r));
+    return table(r, ["to", "by"], rows, now.on.has(r), HOSTS.length);
   }).join("");
 }
 
@@ -93,7 +94,7 @@ function circuitTables(before: Net, now: Net): string {
       const cls = [`st-of st-${x.flow}`, fresh.includes(x) ? "st-new" : "", cut.includes(x) ? "st-stale" : ""].filter(Boolean).join(" ");
       return `<tr class="${cls}"><td>${x.from} <b>${x.label}</b></td><td>${x.to} <b>${x.next}</b></td></tr>`;
     });
-    return table(r, ["in", "out"], rows, now.on.has(r));
+    return table(r, ["in", "out"], rows, now.on.has(r), FLOWS.length);
   }).join("");
 }
 
@@ -164,10 +165,10 @@ export function render(): string {
   const v = view(OPENING);
   const p = parts(v);
   const slot = (name: string, tag = "div", cls = ""): string => `<${tag} data-part="${name}"${cls ? ` class="${cls}"` : ""}>${p[name]}</${tag}>`;
-  const net = (kind: string, title: string, carries: string): string => `<section class="st-net"><h4>${title}: <span>${carries}</span></h4>${slot(`${kind}-net`)}${slot(`${kind}-say`, "p", "st-say")}</section>`;
-  const tables = (kind: string, title: string): string => `<section class="st-tables"><h4>${title}: ${slot(`${kind}-count`, "span")}</h4>${slot(`${kind}-tables`, "div", "st-grid")}</section>`;
-  const switches = ROUTERS.map((r) => `<button type="button" role="switch" data-switch="${r}" aria-checked="${v.now.on.has(r)}" aria-label="Router ${r}" disabled>${r} <span>${v.now.on.has(r) ? "on" : "off"}</span></button>`).join("");
-  return `<div class="st-controls"><div class="st-switches">${switches}</div><button type="button" name="call" disabled>Set up broken circuits again</button></div>
+  const net = (kind: string, title: string, carries: string): string => `<section class="st-net"><h4 class="st-title">${title}: <span>${carries}</span></h4>${slot(`${kind}-net`)}${slot(`${kind}-say`, "p", "st-say")}</section>`;
+  const tables = (kind: string, title: string): string => `<section class="st-tables"><h4 class="st-title">${title}: ${slot(`${kind}-count`, "span")}</h4>${slot(`${kind}-tables`, "div", "st-grid")}</section>`;
+  const switches = ROUTERS.map((r) => `<button class="st-button" type="button" role="switch" data-switch="${r}" aria-checked="${v.now.on.has(r)}" aria-label="Router ${r}" disabled>${r} <span>${v.now.on.has(r) ? "on" : "off"}</span></button>`).join("");
+  return `<div class="st-controls"><div class="st-switches">${switches}</div><button class="st-button" type="button" name="call" disabled>Set up broken circuits again</button></div>
 <p class="st-key">${FLOWS.map((f) => `<span class="st-${f}"><i></i>${NAME[f]}</span>`).join("")}<span class="st-k-new">just written</span><s>of a dead circuit</s></p>
 <div class="st-pair">
 ${net("datagram", "Datagrams", "packets carry the destination")}
