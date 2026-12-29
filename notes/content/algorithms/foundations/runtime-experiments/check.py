@@ -61,7 +61,7 @@ def strides_closed(n):
 
 assert all(strides_closed(n) == count(strides, n) for n in range(1, 200))
 print("strides doubles by", [(n, round(strides_closed(2 * n) / strides_closed(n), 3)) for n in (1024, 10**6, 10**9)])
-print("strides / (n ln n) at 10^6:", round(strides_closed(10**6) / (10**6 * math.log(10**6)), 3))
+print("strides is n ln n plus this many n:", [(n, round(strides_closed(n) / n - math.log(n), 3)) for n in (1024, 10**6, 10**9)])
 
 
 # calls repeats itself: how many calls are left if each argument is worked out once.
@@ -125,8 +125,6 @@ print("n log n doubles by", [round(2 * lgf(2 * n) / lgf(n), 2) for n in (10**3, 
 print("at 500 items: n^2", 500**2, "100 n log2 n", round(100 * 500 * lgf(500)))
 assert all(n * n < 100 * n * lgf(n) for n in range(2, 997))
 print("n^2 is below 100 n log2 n up to n =", max(n for n in range(2, 5000) if n * n < 100 * n * lgf(n)))
-print("2^n is below n^10 for n = 2 to", max(n for n in range(2, 500) if 2**n < n**10))
-assert all(2**n < n**10 for n in range(2, 59))
 
 
 # Largest n that fits in a budget of steps.
