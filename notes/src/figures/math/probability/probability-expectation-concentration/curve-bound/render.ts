@@ -103,7 +103,7 @@ ${plot("low", "How likely each number of failures is, and each number's share of
 </div>
 <p class="cb-result" aria-live="polite"><span>At 100 or more: at most</span> <output name="bound">${v.boundText}</output> <span data-part="verdict">${v.verdict}</span></p>
 <div class="cb-scale" aria-hidden="true"><i class="cb-void" style="left:${onScale(1)}%"></i><i class="cb-gap" data-part="gap" style="left:${onScale(EXACT)}%;width:${v.bound - onScale(EXACT)}%"></i><i class="cb-true" style="left:${onScale(EXACT)}%"></i><i class="cb-mark" data-part="mark" style="left:${v.bound}%"></i></div>
-<div class="cb-ticks cb-powers" aria-hidden="true">${powers}</div>
+<div class="cb-ticks cb-powers" aria-hidden="true">${powers}<span style="left:${(onScale(1) + 100) / 2}%">says nothing</span></div>
 <p class="cb-under"><i class="cb-true"></i> true value, ${power(EXACT)}</p>`;
 }
 

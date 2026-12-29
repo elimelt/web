@@ -48,13 +48,15 @@ for k in (0.25, 0.5, 1, 1.5, 2):
 print("best exponential / exact", average(curve("exponential", best))[0] / exact)
 print("(x/100)^k, best k", min((math.exp(logsumexp(logp[1:] + k * np.log(x[1:] / A))), k) for k in range(1, 200)))
 print("Hoeffding", math.exp(-2 * 50**2 / N))
-print("Bernstein, b = 0.95", math.exp(-50**2 / (2 * (var + 0.95 * 50 / 3))))
+print("Bernstein, b = 1", math.exp(-50**2 / (2 * (var + 50 / 3))))
 print("normal approximation", norm.sf(50 / math.sqrt(var)), "ratio", exact / norm.sf(50 / math.sqrt(var)))
-print("e^(2s 20), what 120 failures count for", math.exp(2 * best * 20))
+weight, chance = math.exp(1.5 * 90), math.exp(logp[190])
+print(f"190 failures at s = 1.5: count for {weight:.3g}, chance {chance:.3g}, add {weight * chance:.0f} to the bound of {average(curve('exponential', 1.5))[0]:.0f}")
 
 print("\nTen times the traffic, alert at 1,000 of 10,000")
 print("Markov 0.5, Chebyshev", 10 * var / 500**2, "Chernoff log10", -10000 * kl(0.1, 0.05) / math.log(10))
-print("One shared cause, all 1,000 fail with probability 0.05: variance", 1000**2 * 0.05 * 0.95, "Chebyshev", 1000**2 * 0.05 * 0.95 / 50**2)
+print("One shared cause, all 1,000 fail with probability 0.05: true value over the parabola's bound", 0.05 / 0.019,
+      "over the exponential's", 0.05 / average(curve("exponential", best))[0])
 
 print("\nSamples for a mean in [0, 1] within 0.01")
 for conf, e in ((0.95, 0.01), (0.999, 0.01), (0.95, 0.005)):
@@ -68,14 +70,30 @@ def off(n, p, e):
 
 
 bad = [n for n in range(9000, 18446) if off(n, 0.5, 0.01) > 0.05]
-print("fair coin: last n that misses 95%", max(bad), "; at 18,445 off with probability", off(18445, 0.5, 0.01))
+print("fair coin: last n that misses 95%", max(bad), "; at 9,604 off with probability", off(9604, 0.5, 0.01), "; at 18,445 off with probability", off(18445, 0.5, 0.01))
 print("rate at most 1%, within 0.2 points: Hoeffding", math.ceil(math.log(40) / 2 / 0.002**2),
       "Bernstein", math.ceil(math.log(40) * 2 * (0.0099 + 0.002 / 3) / 0.002**2))
+print("two arms, difference within 0.01 at 95%: Hoeffding, samples in each arm", math.ceil(math.log(40) / 0.01**2))
+win, lose = 0.025, 0.015
+paired = win + lose - (win - lose) ** 2
+print("same queries, one wins 2.5% and loses 1.5%: variance of the difference", paired, "; two separate rates near 1/2:", 0.5, "ratio", 0.5 / paired)
 
 rng = np.random.default_rng(0)
 means = np.concatenate([rng.random((20_000, 500)).mean(axis=1) for _ in range(10)])
 print("\n200,000 averages of 500 uniforms, off by 0.05 or more:", int((abs(means - 0.5) >= 0.05).sum()),
       "; Hoeffding allows", 200_000 * 2 * math.exp(-2 * 500 * 0.05**2))
+
+
+def fullest_of_two(rng, keys, shards):
+    """Load of the fullest shard when each key goes to the emptier of two random ones."""
+    load = [0] * shards
+    for a, b in rng.integers(0, shards, (keys, 2)).tolist():
+        load[a if load[a] <= load[b] else b] += 1
+    return max(load)
+
+
+print("\nk = 16,384: ln k", math.log(16384), "; 81,326 keys with a choice of two shards, fullest / average in 20 simulated runs:",
+      sorted(round(fullest_of_two(rng, 81_326, 16_384) * 16_384 / 81_326, 2) for _ in range(20)))
 
 cases = [("line", v) for v in (0, 0.4, 1)] + [("parabola", v) for v in (0, 20, 49.05, 50, 60, 95)] \
     + [("exponential", v) for v in (0, 0.05, 0.3, 0.75, 1, 1.5)]
