@@ -8,7 +8,7 @@ const log = (name: string) => readFileSync(new URL(name, logs), "utf8").trimEnd(
 
 test("the page's run, moment by moment, as Icarus printed it", () => {
   const run = simulate(PAGE, { until: 29 });
-  const lines = log("mux.log").filter((l) => l.includes("SEL="));
+  const lines = log("mux.txt").filter((l) => l.includes("SEL="));
   const mine = [...new Set(run.edges.map((e) => e.t))].sort((a, b) => a - b).map((t) => {
     const v = (s: Sig): Bit => run.at(s, t);
     return `${String(t).padStart(2)} SEL=${v("SEL")} I=${v("I")} J=${v("J")} SELN=${v("SELN")} w=${v("w2")}${v("w1")}${v("w0")} VN=${v("VN")} V=${v("V")}`;
@@ -17,7 +17,7 @@ test("the page's run, moment by moment, as Icarus printed it", () => {
 });
 
 test("730 settings of the delays, with and without the extra gate, as Icarus ran them", () => {
-  const lines = log("delays.log");
+  const lines = log("delays.txt");
   assert.equal(lines.length, 730);
   let fall = 0, rise = 0;
   for (const line of lines) {
@@ -63,7 +63,7 @@ test("both edges of the pulse go back to the same edge of SEL, over 4 gates and 
 });
 
 test("the 56 changes of input, and which of them make V move too often", () => {
-  const lines = log("changes.log").filter((l) => /^[01]{3} /.test(l));
+  const lines = log("changes.txt").filter((l) => /^[01]{3} /.test(l));
   assert.equal(lines.length, 56);
   const set = (b: string): Inputs => ({ SEL: +b[0], I: +b[1], J: +b[2] }) as Inputs;
   for (const line of lines) {

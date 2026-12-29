@@ -9,5 +9,5 @@ for b in mux changes; do
     vvp "$t/$b" > $b.log
 done
 iverilog -g2012 -o "$t/delays" delays_tb.sv
-vvp "$t/delays" | sort > delays.log
+vvp "$t/delays" | sort > delays.txt
 rm -r "$t"
