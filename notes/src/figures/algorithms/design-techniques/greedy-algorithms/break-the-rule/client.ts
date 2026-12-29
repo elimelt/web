@@ -37,11 +37,8 @@ define("greedy-break", (root) => {
     part(root, "key").innerHTML = keyHtml(v);
     for (const el of rules) {
       const id = el.dataset.rule as Rule;
-      const lost = v.score[id] < v.most;
       el.querySelector("small")!.textContent = scoreText(v.score[id], v.most);
-      el.classList.toggle("gb-loses", lost);
-      // A rule that has lost once is wrong, whatever it does next.
-      if (lost) el.classList.add("gb-beaten");
+      el.classList.toggle("gb-loses", v.score[id] < v.most);
       el.querySelector("input")!.checked = id === rule;
     }
   };
@@ -108,6 +105,10 @@ define("greedy-break", (root) => {
     else if (event.key === "Delete" || event.key === "Backspace") remove(i);
     else return;
     event.preventDefault();
+  });
+  part(root, "reset").addEventListener("click", () => {
+    jobs = parse(pinned ? PINNED : OPENING).jobs;
+    draw();
   });
   root.addEventListener("change", (event) => {
     rule = (event.target as HTMLInputElement).value as Rule;

@@ -1,4 +1,4 @@
-from itertools import combinations_with_replacement
+from itertools import combinations_with_replacement as multisets
 
 def greedy(jobs, rule):
     kept = []
@@ -8,10 +8,11 @@ def greedy(jobs, rule):
     return len(kept)
 
 def break_it(rule, most, end):
-    cells = [(s, f) for f in range(1, end + 1)
+    cells = [(s, f)
+             for f in range(1, end + 1)
              for s in range(f)]
     for n in range(1, most + 1):
-        for jobs in combinations_with_replacement(cells, n):
+        for jobs in multisets(cells, n):
             if greedy(jobs, rule) < best(jobs):
                 return jobs
 

@@ -23,5 +23,6 @@ export function sumsHtml(jobs: Job[]): string {
 }
 
 export const render = (): string => `<div class="gp-day" data-part="day">${dayHtml(parse(OPENING), false)}</div>
+<div class="gp-axis" aria-hidden="true">${Array.from({ length: HOURS / 2 + 1 }, (_, i) => `<span style="left:${pct(2 * i)}">${2 * i}</span>`).join("")}</div>
 <p class="gp-sums" data-part="sums" aria-live="polite">${sumsHtml(parse(OPENING))}</p>
 <p class="gp-key">The number on a job is its value.</p>`;

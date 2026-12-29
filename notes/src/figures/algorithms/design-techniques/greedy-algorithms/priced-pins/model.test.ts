@@ -35,7 +35,7 @@ test("the states the page shows are the ones it describes", () => {
   assert.deepEqual([kept, total], [[0, 3], 9]);
   const note = readFileSync(new URL("../../../../../../content/algorithms/design-techniques/greedy-algorithms.mdx", import.meta.url), "utf8");
   const states = [...note.matchAll(/<Try on="prices" do="([^"]+)"/g)].map((m) => solve(parse(m[1])));
-  assert.deepEqual(states.map((s) => [s.kept, s.total]), [[[1], 10], [[0, 2], 4], [[0, 3], 9], [[0, 2, 4], 3]]);
+  assert.deepEqual(states.map((s) => [s.kept, s.total]), [[[1], 10], [[0, 2], 4], [[0, 3], 9], [[0, 3], 9], [[0, 2, 4], 3]]);
   // Pins at one moment would be drawn on top of each other.
   for (const s of [...states, { pins }]) assert.equal(new Set(s.pins.map((p) => p.at)).size, s.pins.length);
 });
