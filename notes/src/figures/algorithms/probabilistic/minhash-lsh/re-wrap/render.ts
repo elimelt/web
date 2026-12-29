@@ -4,13 +4,13 @@ import { COINS, WIDTHS, chance, fullBands, measured, pair, bandsOf, type PairId 
 
 export const START = { width: 16, high: "1599" as PairId, low: "799" as PairId };
 
-const TALL = 32; // rows before a new column starts, so that every width fits the same box
-const GAP = 1.5;
+const TALL = 24; // rows before a new column starts, so that every width fits the same box
+const GAP = 0.75;
 const U = 10;
 const f = (x: number): string => String(Math.round(x * 10) / 10);
 export const two = (J: number): string => J.toFixed(2);
 
-/** 256 coins in bands of r, flowing into further columns past 32 rows. */
+/** 256 coins in bands of r, flowing into further columns past 24 rows. */
 export function coinsSvg(id: PairId, r: number): string {
   const { coins } = pair(id);
   const full = new Set(fullBands(coins, r));
@@ -67,7 +67,7 @@ export function render(): string {
   const block = (id: PairId, name: string): string =>
     `<div class="rw-block"><p class="rw-head"><b>J = <output name="${name}-J">${two(pair(id).J)}</output></b> <span><output name="${name}-heads">${heads(id)}</output> heads of ${COINS}</span></p>
 <p class="rw-verdict" data-part="${name}-verdict">${verdict(id, r)}</p>
-<svg viewBox="0 0 200 320" data-part="${name}" role="img" aria-label="${verdict(id, r)}">${coinsSvg(id, r)}</svg></div>`;
+<svg viewBox="0 0 208 240" data-part="${name}" role="img" aria-label="${verdict(id, r)}">${coinsSvg(id, r)}</svg></div>`;
   return `<label class="rw-width"><span>Coins in a band <output name="r">${r}</output></span><input type="range" name="width" min="1" max="${WIDTHS}" step="1" value="${r}" disabled><span class="rw-count"><output name="b">${bandsOf(r)}</output></span></label>
 <div class="rw-blocks">${block(high, "high")}${block(low, "low")}
 <div class="rw-curve"><p class="rw-head"><b>Chance of at least one full band</b></p><svg viewBox="0 0 ${W} ${H}" data-part="curve" role="img" aria-label="${curveLabel(low, r)}">${curveSvg(low, r)}</svg>
