@@ -67,6 +67,6 @@ export function render(): string {
   return `<fieldset class="ct-rule"><legend>The three copies of a piece go on</legend><div class="ct-options">${options}</div></fieldset>
 <div class="ct-body">
 <div class="ct-left"><svg class="ct-rack" viewBox="0 0 200 200" role="group" aria-label="Nine machines">${rack}</svg><p class="ct-read" data-part="read" aria-live="polite">${readout(placement, off)}</p></div>
-<div class="ct-right"><svg class="ct-maps" viewBox="0 0 407 237" data-part="maps" role="group" aria-label="All 84 ways to lose three machines. Arrow keys move between them">${maps}</svg><p class="ct-score" data-part="score" aria-live="polite">${score(placement)}</p></div>
+<div class="ct-right"><svg class="ct-maps" viewBox="0 0 407 237" preserveAspectRatio="xMinYMid" data-part="maps" role="group" aria-label="All 84 ways to lose three machines. Arrow keys move between them">${maps}</svg><p class="ct-score" data-part="score" aria-live="polite">${score(placement)}</p></div>
 </div>`;
 }
