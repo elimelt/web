@@ -14,157 +14,114 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Lamport's Paxos Made Simple, which derives Paxos from the safety requirements of consensus and then treats learners, progress and the construction of a replicated state machine from many Paxos instances.
+description: How Lamport's paper gets from "only one value is chosen" to the rules of Paxos, with a search that finds the shortest run in which each weaker rule fails.
 sources:
   - title: Paxos Made Simple (Lamport, 2001)
     url: https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
     type: paper
+  - title: Impossibility of Distributed Consensus with One Faulty Process (Fischer, Lynch and Paterson, 1985)
+    url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
+    type: paper
+  - title: "Flexible Paxos: Quorum intersection revisited (Howard, Malkhi and Spiegelman, 2016)"
+    url: https://arxiv.org/abs/1608.06696
+    type: paper
+  - title: "The Bug in Paxos Made Simple (Brooker, 2021)"
+    url: https://brooker.co.za/blog/2021/11/16/paxos.html
+    type: article
+  - title: "PConProof.tla, a formal specification of Paxos (Lamport)"
+    url: https://lamport.azurewebsites.net/tla/PConProof.tla
+    type: code
 ---
 
-Suppose a set of processes can each propose a value, and the system must choose one of the proposals and never two. [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) (Lamport, 2001) derives the Paxos algorithm from that requirement. It strengthens a chain of constraints until each one can be enforced by a local rule of a proposer or an acceptor.
+The abstract of [*Paxos Made Simple*](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) is one sentence long: “The Paxos algorithm, when presented in plain English, is very simple.” The introduction goes further. Leslie Lamport writes that the algorithm “follows almost unavoidably from the properties we want it to satisfy”.
 
-[[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] presents the same protocol operationally, with step-through figures of its executions.
+The property that matters is that a group of machines never chooses two different values. The paper rewrites that requirement, a few words at a time, until every machine can keep its part of it alone. Here a search follows the rewriting and looks for the shortest run of events that defeats each version. To learn the finished protocol by running it, start with the [[systems/distributed-systems/consensus-and-commit/paxos-intro|introduction to Paxos]].
 
-## The problem
+## One acceptance each is too few
 
-The paper states the safety requirements of consensus as follows:
+*Proposers* suggest values, and *acceptors* accept them. A value is *chosen* once a majority of the acceptors has accepted it, so the group can go on without the few that fail. Messages may arrive late, twice or never, and a machine may stop and come back.
 
-- Only a value that has been proposed may be chosen.
-- Only a single value is chosen.
-- A process never learns that a value has been chosen unless it actually has been.
+If every acceptor accepted the first value it was sent and no other, two values could never both be chosen, because any two majorities share a member. But take three acceptors. A1 accepts x, A2 accepts y, and A3 accepts something and stops. What was chosen depends on A3, which no longer answers, and the other two have used up their only acceptance.
 
-The setting is asynchronous and non-Byzantine. Agents run at arbitrary speed, fail by stopping, and may restart. Messages can take arbitrarily long to arrive and can be lost or duplicated, but are never corrupted. Because every agent may fail after a value is chosen and then restart, some information must survive a restart on stable storage.
+So acceptors have to be able to accept more than once. To keep that orderly, the paper numbers the proposals, never giving two of them the same number.<Side>Each proposer draws from numbers of its own, such as 1, 4, 7 for the first of three, and writes down which it has used. If two proposals could share a number, [the search behind the old version of this page](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/paxos-made-simple-paxos-rule-breaker) found two values chosen in 8 steps.</Side> A value is now chosen when a majority has accepted *one proposal* that carries it. Below, 2y stands for proposal 2 with value y.
 
-## Choosing a value
+An acceptor still has to accept the first proposal it receives, since that may be the only one ever made. The paper calls this requirement P1.
 
-Paxos has three roles: *proposers* propose values, *acceptors* accept proposals, and *learners* find out which value was chosen. A single process can play several roles.
+## Nobody can see that a value is chosen
 
-A value is chosen when a single proposal with that value has been accepted by a majority of acceptors. The safety argument rests on the fact that any two majorities share an acceptor.
+Two proposals may now both be chosen, provided they carry the same value. The paper states that as P2, then changes one word twice.
 
-### P1: An acceptor must accept the first proposal it receives
+| | Once a proposal with value v is chosen, v is also the value of every higher-numbered proposal that is … | Who would have to see to it |
+| --- | --- | --- |
+| P2 | chosen | the group |
+| P2a | accepted | each acceptor |
+| P2b | issued | each proposer |
 
-P1 ensures that a value is chosen when a single proposer proposes a single value and nothing fails. With several proposers, P1 allows every acceptor to accept some value while no value has a majority. If two values are each accepted by half the acceptors, the failure of one acceptor can make it impossible to tell which was chosen. For P1 and the majority rule to hold together, an acceptor must be allowed to accept more than one proposal. Proposals are assigned distinct numbers, and a proposal is a (number, value) pair.
+Each row is stricter than the one above, because a proposal has to be issued before anyone accepts it, and accepted before it is chosen.
 
-### P2: If a proposal with value $v$ is chosen, then every higher-numbered proposal that is chosen has value $v$
+P2a would let acceptors refuse whatever clashes with the chosen value, if they knew that value. Suppose A1 and A2 have accepted 1x, and A3, which has heard nothing, receives 2y. A3 ought to refuse. But if A1 and A2 have accepted nothing, then 2y may be the only proposal there is, and by P1 A3 must accept it. A3 has no means of telling these two situations apart.
 
-P2 allows several proposals to be chosen but requires them to carry the same value. Only one value is then chosen. The rest of the derivation strengthens P2 into a property that can be implemented.
+Even the acceptor that completes a majority doesn't know it has done so. “Chosen” is a fact about several machines at once, and none of them holds it. A proposer knows no more than A3 does, but it can ask before it speaks. That is why P2b leaves the matter to proposers.
 
-#### P2a: If a proposal with value $v$ is chosen, then every higher-numbered proposal accepted by any acceptor has value $v$
+## What to ask first
 
-A proposal is chosen only if it is accepted, so P2a implies P2. But P2a conflicts with P1. Suppose a value has been chosen while some acceptor $c$ has received no proposal at all. A proposer that has not heard of the chosen value then issues a higher-numbered proposal with a different value. P1 requires $c$ to accept that proposal, which violates P2a. The constraint is therefore moved to the proposers.
+Below, you decide how many acceptors a proposer hears from and what it does with their reports. For each choice, a search has tried every order in which the steps can happen, and the figure draws the shortest run in which two values are chosen. Look for a choice that has none.
 
-#### P2b: If a proposal with value $v$ is chosen, then every higher-numbered proposal issued by any proposer has value $v$
+<RuleText id="ask" mode="ask" />
 
-An acceptor can accept only a proposal that some proposer issued, so P2b implies P2a. A proposer cannot observe whether a value has been chosen. P2b is implemented instead through a condition on what the proposer has learned before it issues a proposal.
+There isn't one. Hearing from <Try on="ask" do="wait=3 value=highest">all three and following the highest number</Try> makes the run longer, 12 steps where asking nobody takes 6, and it still ends with two values. In each of these runs the acceptors told the truth. They answered for proposal 2 while they had accepted nothing, and accepted 1x afterwards.
 
-#### P2c: For any $v$ and $n$, if a proposal with value $v$ and number $n$ is issued, there is a set $S$ consisting of a majority of acceptors such that either (a) no acceptor in $S$ has accepted any proposal numbered less than $n$, or (b) $v$ is the value of the highest-numbered proposal among all proposals numbered less than $n$ accepted by the acceptors in $S$
+## Making an answer last
 
-Maintaining P2c as an invariant gives the full chain
+What the proposer went by was right at that moment, and it has to stay right. The paper's condition is P2c: proposal n may carry v only if there is a majority in which either nobody has accepted a proposal numbered below n, or v is the value of the highest-numbered one they have accepted. To be sure of that, the proposer needs to know every such proposal that its majority “has been or will be” accepting.
 
-$$
-\text{P2c} \implies \text{P2b} \implies \text{P2a} \implies \text{P2}.
-$$
+It can't know what they will accept, but it can ask them not to. Together with the report, each acceptor promises to accept nothing numbered below n from then on. For an acceptor that comes to one rule, P1a: accept proposal n unless you have answered for a higher number. It includes P1, since an acceptor that has answered nobody accepts whatever comes.
 
-We prove the first implication by induction on proposal numbers. Suppose $(m, v)$ is chosen, so every acceptor in some majority $C$ has accepted it. Assume every proposal numbered $m$ through $n - 1$ has value $v$. A proposal numbered $n$ is issued with some majority $S$, which contains at least one acceptor of $C$. That acceptor has accepted a proposal numbered at least $m$, so case (a) of P2c does not hold. The highest-numbered proposal below $n$ accepted in $S$ is then numbered between $m$ and $n - 1$. By the induction hypothesis its value is $v$, and case (b) forces the new proposal to carry $v$.
+Now P2b can be proved. Suppose proposal m, with value v, gets chosen by a majority C, and suppose some higher-numbered proposals carry other values. Of those, take the one issued first, and call its number n.
 
-Case (b) takes the value of the *highest-numbered* reported proposal, and a lower-numbered one can be unsafe. With acceptors A1, A2 and A3, suppose A1 accepted $(1, x)$ and nothing else, while A2 and A3 accepted $(2, y)$, so $y$ is chosen. A proposer for $n = 3$ that hears from A1 and A2 receives reports of $(1, x)$ and $(2, y)$, and taking $y$ is safe. Had it proposed $x$, A1 and A2 could accept $(3, x)$, and a second value would be chosen.
+1. Its proposer had answers from a majority S, and S shares an acceptor with C. That acceptor accepted m *before* it answered for n, because afterwards it would have refused. So it reported m or something higher.
+2. The highest report that the proposer got is therefore m or higher. It was issued before n was, and n is the first to stray, so it carries v.
+3. By P2c, proposal n carries that value too. But n was picked for having another one, so no such proposal exists.
 
-### Issuing a proposal
+Written as a program, the rules are three kinds of step. An acceptor <Try on="code" do="26-29">answers and promises</Try>, an acceptor <Try on="code" do="30-33">accepts</Try>, or a proposer <Try on="code" do="34-37">issues</Try>.
 
-To keep P2c invariant, a proposer that wants to issue proposal $n$ must learn the highest-numbered proposal below $n$ that has been or will be accepted by each acceptor in some majority. Past acceptances can be reported, but future ones cannot be predicted. The proposer prevents them instead. Its *prepare* request asks each acceptor to promise never again to accept a proposal numbered less than $n$. [Phase 1](#phase-1) and [phase 2](#phase-2) state the protocol.
+<Listing id="code" file="paxos-made-simple-experiments/rules.py" lines="20-47" name="rules.py, which visits every state these steps can reach" />
 
-A proposer can abandon a proposal at any point, provided it never reuses its number. Different proposers draw numbers from disjoint sets (for example, a counter paired with the proposer's identifier), and each proposer keeps the highest number it has tried on stable storage.
+With three acceptors, two values and up to three proposals, these steps reach 490,096 states, and in none of them are two values chosen.
 
-### Acceptor behavior
+P2c doesn't forbid more than it has to, either. If A1 reports 1x and A2 reports nothing, then x may already be chosen, by A1 and A3. The same holds for every pair of answers that rules out a value: there are 126 such cases, and in each one the search found a state with the same two answers in which the other value *is* chosen. Carrying any other value could add a second choice in all of them.
 
-An acceptor can ignore any request without compromising safety. It may always respond to a *prepare* request, and it may accept a proposal under one rule.
+What the rules never do is make anything happen. Each `if` holds a step back, and two proposers with ever higher numbers can hold each other back [[systems/distributed-systems/consensus-and-commit/paxos-intro|for as long as you like]]. No better rule would cure that. [Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf) had proved in 1985 that without clocks or chance, every protocol for this can fail to finish if even one machine may stop. The paper's remedy is to elect one proposer with the help of [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|timeouts]]. A mistaken election costs time and can't cost agreement, because nothing in the proof mentions it.
 
-#### P1a: An acceptor can accept a proposal numbered $n$ iff it has not responded to a *prepare* request numbered greater than $n$
+## Change any phrase
 
-P1a subsumes P1. An acceptor needs to remember only the highest-numbered proposal it has accepted and the highest-numbered *prepare* request it has responded to. Because P2c must hold across failures, both are kept on stable storage, and a response is recorded there before it is sent. An acceptor that forgot its promise after a restart could accept a proposal it had promised to reject.
+Here is the whole of Paxos in a paragraph, with five phrases open to change. It starts out as the paper has it, so the run shown is a harmless one. Proposal 2 had to repeat x, which is also how anyone who missed the news can find out what was chosen.
 
-### The two phases
+<RuleText id="all" />
 
-#### Phase 1
+Going by <Try on="all" do="value=some">just any reported value</Try> fails because a report may be a leftover. In that run 1x reached a single acceptor and got no further, and y was chosen without it. When two reports disagree, the lower one can't have been chosen: if it had, P2c would have given the higher one the same value.
 
-- (a) A proposer selects a proposal number $n$ and sends a *prepare* request with number $n$ to a majority of acceptors.
-- (b) If an acceptor receives a *prepare* request with number $n$ greater than that of any *prepare* request to which it has already responded, it responds with a promise not to accept any more proposals numbered less than $n$, along with the highest-numbered proposal (if any) it has accepted.
+Having each acceptor report <Try on="all" do="report=last">the last proposal it accepted</Try> looks as if it should change nothing. If acceptors refuse low numbers, surely the last one is the highest? But an acceptor refuses only what is below a number it has *answered* for. In this run A3 accepts 2y without ever having been asked about 2, so when 1x arrives late, A3 is free to accept it.
 
-#### Phase 2
+The paper does say “highest-numbered”, in half a sentence that is easy to read past, and code that keeps one variable for the accepted proposal overwrites 2y with 1x. Marc Brooker [wrote Paxos that way](https://brooker.co.za/blog/2021/11/16/paxos.html) on purpose and had a model checker find the second value. The usual cure is to let an acceptance count as a promise too. Then <Try on="all" do="report=last refuse=both">the last is always the highest</Try>, and Lamport's own [formal specification](https://lamport.azurewebsites.net/tla/PConProof.tla) does it that way.
 
-- (a) If the proposer receives responses to its *prepare* request from a majority of acceptors, it sends an *accept* request to each of those acceptors with number $n$ and value $v$, where $v$ is the value of the highest-numbered proposal among the responses, or any value if the responses reported no proposals.
-- (b) If an acceptor receives an *accept* request numbered $n$, it accepts the proposal unless it has already responded to a *prepare* request with a number greater than $n$.
+## Where “almost” comes in
 
-```mermaid
-sequenceDiagram
-    participant P as Proposer
-    participant A1 as Acceptor 1
-    participant A2 as Acceptor 2
-    participant A3 as Acceptor 3
+One thing in Paxos could have been avoided. The proof uses majorities once, where S has to share an acceptor with C. Nothing in it needs two groups like S to overlap, or two like C.
 
-    Note over P,A3: Phase 1: prepare
+So the number of answers and the number of acceptances can be traded against each other, as long as they add up to more than there are acceptors. Of three acceptors, a proposer can wait for <Try on="all" do="wait=3 need=1">all three answers and then need only one acceptance</Try>. <Try on="all" do="wait=2 need=1">Two and one</Try> is too few. Howard, Malkhi and Spiegelman [pointed this out in 2016](https://arxiv.org/abs/1608.06696), fifteen years after the paper.
 
-    P->>A1: prepare(n)
-    P->>A2: prepare(n)
-    P->>A3: prepare(n)
+It pays because the two halves aren't needed equally often. The question and the promise mention a number and no value, so a leader that decides one command after another can ask once, for all the commands to come. After that, each command costs only acceptances. With ten acceptors, a leader can have every command chosen by 3 of them, and carry on with seven down. The bill comes when the leader itself is lost. Its successor needs answers from 8, and by then no more than two may be missing.
 
-    Note right of A1: Check: is n > highest promised?<br/>If yes, promise not to accept < n
+<details>
+<summary>How the search works, and what it leaves out</summary>
 
-    A1-->>P: promise(n, accepted: none)
-    A2-->>P: promise(n, accepted: (m, v))
-    Note right of A2: Reports highest accepted proposal < n
-    A3-->>P: promise(n, accepted: none)
+**The model.** Three acceptors, proposals 1 to 3, values x and y. A step is an acceptor answering, a proposal being issued, or an acceptor accepting it. Anything sent can arrive at any later step or never, which covers delay, loss and repetition, and a machine that stops is one that takes no more steps. A machine that comes back must still know what it answered and accepted, so both go to disk before the reply is sent. As in the paper, an acceptor answers only for numbers above all it has answered for. It reports the highest-numbered proposal it holds, even one above n, and the proof covers that.
 
-    Note over P,A1: Majority responded. Pick v from<br/>the highest-numbered accepted<br/>proposal, or choose freely.
+**The figures.** A breadth-first search in Go ran every combination of the phrases, 165 in all, and recorded the length of the shortest failing run and the number of states. A second program in TypeScript replays every run, repeats the search for the 138 settings with fewer than 400,000 states, and picks the run that needs the fewest columns to draw. Three of the counts also match those of the earlier checker linked above.
 
-    Note over P,A3: Phase 2: accept
+**Beyond three proposals.** Every setting that survives three proposals was run again with four, and survives those too. The exception is waiting for a single answer while all three must accept, which has too many states to hold. The proof has no such limit, and covers any number of acceptors and proposals.
 
-    P->>A1: accept(n, v)
-    P->>A2: accept(n, v)
-    P->>A3: accept(n, v)
+[Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/paxos-made-simple-experiments)
 
-    Note right of A1: Check: have I promised > n?<br/>If no, accept the proposal.
-
-    A1-->>P: accepted(n, v)
-    A2-->>P: accepted(n, v)
-    A3-->>P: accepted(n, v)
-
-    Note over P,A1: Majority accepted.<br/>Value v is now chosen.
-```
-
-As an optimization, an acceptor that ignores a request because it has promised a higher number can tell the proposer, which then abandons the proposal. Correctness does not depend on this.
-
-The figure below model-checks the protocol with two proposers, three acceptors, three ballots and two values, under message loss, duplication and reordering. With every rule in force, none of the 173,824 reachable states has two values chosen. Clearing a rule reruns the search and draws the shortest run that chooses two values; without P2c (b), it is the run in the example under P2c, in which the proposer of ballot 3 adopts $(1, a)$ over $(2, b)$.
-
-<PaxosRuleBreaker />
-
-## Learning a chosen value
-
-Each acceptor can notify every learner whenever it accepts a proposal. That takes one message per acceptor-learner pair. Alternatively, acceptors notify a set of *distinguished* learners, which inform the others when a value is chosen. This adds a message delay. A larger distinguished set tolerates more failures and sends more messages.
-
-Because messages can be lost, a value can be chosen without any learner finding out. A learner can then have a proposer issue a new proposal, which by P2b carries the chosen value.
-
-## Progress
-
-Two proposers can prevent each other from completing, with no message lost and no process failed. Proposer p completes phase 1 for $n_1$. Proposer q then completes phase 1 for $n_2 > n_1$, so the acceptors ignore the accept requests of p. Then p completes phase 1 for $n_3 > n_2$, and so on. [[systems/distributed-systems/consensus-and-commit/paxos-intro#progress-and-duelling-proposers|Paxos introduction]] steps through this schedule.
-
-Progress therefore requires a single *distinguished* proposer, the only one that tries to issue proposals. If it can communicate with a majority of acceptors and uses a number greater than any already used, its proposal is accepted. By [FLP](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf), a reliable algorithm for electing it must use randomness or real time, such as timeouts (see [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]). Safety does not depend on the election: two proposers that both believe they are distinguished can delay progress but cannot cause two values to be chosen.
-
-## Implementing a state machine
-
-Clients issue commands to a cluster of servers, each a deterministic state machine. Servers that execute the same commands in the same order pass through the same states. A separate instance of Paxos runs for each position in the command sequence, and the value chosen by instance $i$ is the $i$th command. One server is elected leader and acts as the distinguished proposer in every instance. Clients send it commands, and it decides each command's position. If another server also believes itself leader, an instance may fail to decide, but it never chooses two commands.
-
-A leader need not run phase 1 for every command. In the paper's example, a newly elected leader knows commands 1 to 134, 138 and 139 from its role as a learner. It runs phase 1 with one proposal number for instances 135 to 137 and every instance above 139. This takes one short message, because an acceptor reports more than an acknowledgment only for instances in which it has accepted a proposal. Suppose the replies fix the values of 135 and 140 and leave the rest free. The leader runs phase 2 for 135 and 140 with the reported values. For 136 and 137 it proposes a *no-op* command, which leaves the state unchanged, so that 138 to 140 can be executed. Commands from 141 onward need only phase 2, which the paper notes has the minimum cost of any algorithm for reaching agreement in the presence of faults.
-
-Gaps like 136 and 137 arise when a leader proposes several commands ahead and fails before all are chosen. If a leader may propose commands $i + 1$ through $i + \alpha$ once commands $1$ through $i$ are chosen, a gap of up to $\alpha - 1$ commands can arise.
-
-## Sources
-
-- [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf)
-- [Impossibility of Distributed Consensus with One Faulty Process](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)
-
-## Related notes
-
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]]
-- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Paxos architecture]]
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
+</details>
