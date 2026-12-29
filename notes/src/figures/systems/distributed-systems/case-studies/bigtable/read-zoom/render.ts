@@ -35,11 +35,11 @@ function verdict(f: FileRead): string {
   return f.cells.length ? plural(f.cells.length, "cell") : "read for nothing";
 }
 
-/** The file whose block is worth showing: the asked-for one, else the first with an answer, else the first read. */
+/** The file whose block is worth showing: the asked-for one, else the one with most of the answer, else the first read. */
 export function shown(r: Read, open: number): number {
   if (r.files[open]?.blocks.length) return open;
-  const hit = r.files.findIndex((f) => f.cells.length);
-  return hit >= 0 ? hit : r.files.findIndex((f) => f.blocks.length);
+  const most = Math.max(...r.files.map((f) => f.cells.length));
+  return r.files.findIndex((f) => (most ? f.cells.length === most : f.blocks.length));
 }
 
 function filesHtml(t: Tablet, r: Read, open: number): string {

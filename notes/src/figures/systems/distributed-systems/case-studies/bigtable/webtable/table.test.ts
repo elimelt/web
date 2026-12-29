@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { look, tabletsOf } from "../row-order/model.ts";
 import { act, opening } from "../file-names/render.ts";
+import { shown } from "../read-zoom/render.ts";
 import { apply, canDo, inEntry, start, type Op } from "./files.ts";
 import { BLOCK, CELLS, ROWS, address, build, makeFilter, mayHold, read, rowName } from "./table.ts";
 
@@ -102,4 +103,15 @@ test("a merged half leaves the old files to the other half", () => {
   s = act(s, "merge");
   assert.equal(s.store.dead.length, 0);
   assert.match(s.steps.at(-1)!.text, /Another row still names f1, f2 and f3/);
+});
+
+test("the block shown is the one with most of the answer, unless another file is asked for", () => {
+  const r = read(table, rowName("arxiv.org/abs/1706.03762"), true);
+  assert.deepEqual([r.blocks, r.bytes, r.wanted], [2, 1922, 675]);
+  assert.deepEqual(r.files.map((f) => f.cells.length), [0, 1, 5, 0, 0]);
+  assert.equal(shown(r, -1), 2);
+  assert.equal(shown(r, 1), 1);
+  assert.equal(shown(read(table, "org.arxiv/abs/9999.99999", true), -1), -1);
+  // No answer without filters: the first file that was read.
+  assert.equal(shown(read(table, "org.arxiv/abs/1706.0376x", false), -1), 0);
 });
