@@ -30,7 +30,6 @@ export const MEDIA: Record<Key, Medium> = {
   multi: { name: "Multi-mode fibre", at: "850 nm", loss: line(PER_KM.multi) },
   single: { name: "Single-mode fibre", at: "1550 nm", loss: line(PER_KM.single) },
 };
-export const ORDER: Key[] = ["radio", "cat6a", "cat5e", "coax", "multi", "single"];
 
 /** Metres after which `db` are lost. */
 export function reach(loss: (d: number) => number, db: number): number {
