@@ -156,7 +156,12 @@ c = float(1 - cos2(0, years))
 print("years: angle %.4f degrees, kappa %.2g, centred %.3g, at 0,1,2 %.3g" % (
     math.degrees(math.asin(math.sqrt(c))), np.linalg.cond(A),
     np.linalg.cond(A - [0, 2021]), np.linalg.cond(A - [0, 2020])))
-print("  rounds to 1%%: %.3g" % (math.log(0.01) / math.log1p(-c)))
+print("  moves to 1%%: %.3g" % (2 * math.log(0.01) / math.log1p(-c)))
+unit = lambda M: M / np.linalg.norm(M, axis=0)
+print("  columns scaled to length 1: kappa %.0f, centred %.3g, 2/angle %.0f" % (
+    np.linalg.cond(unit(A)), np.linalg.cond(unit(A - [0, 2021])),
+    2 / math.asin(math.sqrt(c))))
+assert abs(np.linalg.norm(A[:, 1]) / np.linalg.norm(A[:, 0]) - 2021) < 0.01
 print("  fit", fit(A, b)[0], "lstsq", lstsq(A, b), "normal", normal(A, b))
 
 # Cubic in the year: what lstsq reports.
@@ -172,6 +177,15 @@ for name, u in (("raw", t), ("centred", t - 2012)):
 A = np.column_stack([np.ones(3), T, T]).astype(float)
 print("t twice:", np.linalg.lstsq(A, np.array(B, float), rcond=None)[0:3:2])
 
+# fit has no check for a column that is a mix of the others.
+g, big = np.random.default_rng(3), []
+for _ in range(500):
+    A = g.normal(size=(20, 3))
+    A = np.column_stack([A, A[:, 0] + A[:, 1]])
+    big.append(abs(fit(A, g.normal(size=20))[0]).max())
+print("dependent columns: largest coefficient from fit, median %.0e, least %.0e" % (
+    np.median(big), min(big)))
+
 # Two sensors that nearly agree: the fit holds, the coefficients don't.
 g = np.random.default_rng(1)
 s1 = g.normal(20, 5, 200)
@@ -184,3 +198,7 @@ for seed in range(3):
           "worst fitted value off by %.2f" % abs(A @ x - s1 - s2).max())
 print("  kappa, centred and scaled: %.0f" % np.linalg.cond(
     np.column_stack([np.ones(200), *((s - s.mean()) / s.std() for s in (s1, s2))])))
+D = A[:, 1:] - A[:, 1:].mean(0)
+print("  first coefficient varies by %.1f from one noise draw to the next" %
+      math.sqrt(np.linalg.inv(D.T @ D)[0, 0]))
+print("  ridge, penalty 1:", np.linalg.solve(D.T @ D + np.eye(2), D.T @ y).round(2))
