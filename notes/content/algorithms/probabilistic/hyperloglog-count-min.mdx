@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: One loop over a small hashed table counts how many different items a stream holds or how often one of them came, depending on whether its cells take a maximum or a sum. With a puzzle on 16 registers, a run on Redis, and Count-Min tables of five shapes measured on an hour of Wikipedia.
+description: One loop over a small hashed table counts how many different items a stream holds or how often one of them came, depending on whether its cells take a maximum or a sum. With a puzzle on 16 registers, a run on Redis, and a hundred Count-Min tables measured on an hour of Wikipedia.
 sources:
   - title: Flajolet, Fusy, Gandouet and Meunier (2007), HyperLogLog, the analysis of a near-optimal cardinality estimation algorithm
     url: https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf
@@ -42,32 +42,32 @@ sources:
     type: dataset
 ---
 
-Two questions about a day of web traffic look alike: how many different pages were read, and how often was this one read? One loop over a small table answers either, and only the operator inside it changes.
+Two questions about a day of web traffic look alike: how many different pages were read, and how often was this one read? One loop over a small table answers either, depending on whether the table's cells keep a maximum or a sum.
 
 ## One loop
 
-Every item is hashed. Some bits of the hash pick a cell, and the cell combines what it holds with a value made from the same hash.
+Every item is hashed. Some bits of the hash pick a cell, and the cell combines what it holds with a value, which can be made from the other bits.
 
 <Listing id="loop" file="sketch-experiments/one_loop.py" lines="3-19" name="one_loop.py, first part" />
 
-The table never grows and never stores a name, so an answer read from it can only be an estimate. What it estimates depends on the last two arguments. `max` with `rank` counts different items, and `+` with 1 counts how often each one came:
+The table never grows and never stores a name, so an answer read from it can only be an estimate. Of what, depends on the last two arguments. `max` with `rank` counts different items, and `+` with 1 counts how often each one came:
 
 ```python
 pages = sketch(day, 1, 16384, rank, max)
 views = sketch(day, 4, 1024, lambda v: 1, operator.add)
 ```
 
-## A list of 16 names that counts as 118
+## Sixteen names that pass for 118
 
 Take `max` first. The value is the hash's <Try on="loop" do="17-19">rank</Try>, one more than the number of zero bits it starts with. Half of all names get rank 1, a quarter get 2, and only one in a thousand gets more than 10. This is HyperLogLog, and its cells are called registers.
 
-Below, the names of the 118 chemical elements have gone through 16 registers. The ten lightest elements are crossed out already. How many more can go before a register drops?
+Below, the names of the 118 chemical elements, from Hydrogen to Oganesson, have gone through 16 registers. The ten lightest are crossed out already. How many more can go before a register drops?
 
 <NamesPuzzle id="names" />
 
-You can cross out 102 of them. A register keeps the highest rank it was shown and nothing else, so <Try on="names" do="witnesses">one name for each</Try> is enough to set all 16, and the rest might as well never have come.
+Another 92 can go, if you pick the right ones. A register keeps the highest rank it was shown and nothing else, so <Try on="names" do="witnesses">one name for each</Try> is enough to set all 16.
 
-A repeat is the easiest case of this. A name that comes back brings the rank it brought before, and the maximum of a number and itself is that number. The table can't tell a page read once from a page read a million times, which is exactly right when the question is how many different pages there were.
+A repeat goes unnoticed for the same reason: a name that comes back brings the rank it brought before. The table can't tell a page read once from a page read a million times, which is exactly right when the question is how many different pages there were.
 
 Redis has the same structure with 16,384 registers. These are three keys on a real server:
 
@@ -77,21 +77,34 @@ Redis has the same structure with 16,384 registers. These are three keys on a re
 | one of them for each register | 16,384 | 10,053,318 |
 | some that all have rank 1 in the first register | 1,000 | 1 |
 
-The first two keys hold the same 12,288 bytes of registers. The third shows what the estimate rests on: names have to fall into the table [as if at random](/algorithms/probabilistic/hashing-for-sketches). Redis's hash is public and fixed, so somebody who chooses the names can choose the count.<Side>[Paterson and Raynal](https://eprint.iacr.org/2021/1139) push the count exponentially below the truth this way, for Ertl's formula in Redis too, and show how to prevent it.</Side>
+The first two keys hold the same 12 KiB of registers. An exact count would have to remember every name, and even at 8 bytes of hash for each, ten million names take 80 MB.
+
+The third key shows what the estimate rests on: names have to fall into the table [as if at random](/algorithms/probabilistic/hashing-for-sketches). Redis's hash is public and fixed, so somebody who chooses the names can choose the count.<Side>[Paterson and Raynal](https://eprint.iacr.org/2021/1139) push the count exponentially below the truth this way, for Ertl's formula in Redis too, and show how to prevent it.</Side>
 
 ## Reading the registers
 
+Each register holds a guess. If it ends at $c$, it has probably seen about $2^c$ names, because only one name in $2^c$ ranks higher than that.
+
+Add up the 16 guesses in the figure, though, and you get 512 for 118 names. Half of that comes from the register with the 8, which saw 15 names. One of them, meitnerium, happened to rank very high.
+
 <Listing id="read" file="sketch-experiments/one_loop.py" lines="21-23" name="one_loop.py, second part" />
 
-A register that ends at $c$ has seen something like $2^c$ names, since one name in $2^c$ ranks higher than that. The formula averages this guess over the registers and multiplies by $m$, for all of them together. The 0.7213 takes out a steady overshoot.
+So <Try on="read" do="23">the code</Try> adds up $2^{-c}$ instead, and divides $m^2$ by the sum. The register with the 8 now contributes 1/256 to it, next to nothing, and the 512 becomes 159.
 
-But one lucky name is enough to spoil a guess. In the figure, the register with the 8 saw 15 names and not 256, and meitnerium alone brought it so high.
+That is still too high, because most guesses are: of 8 names, two times in three at least one ranks above 3, and the register then guesses 16 or more. A constant takes this out. It is 0.7213 for many registers and 0.673 for only 16, which turns the 159 into 107.
 
-That is why <Try on="read" do="23">the code</Try> averages $2^{-c}$ and turns the result over at the end. A register that got lucky then adds almost nothing, and the low ones decide. They are the ones to trust: a single name can push a register up, but it stays low only if every name that fell there did.
+Which single name would you cross out to move the estimate most? <Try on="names" do="-Mt">Meitnerium</Try> leaves it at 107. The answer is <Try on="names" do="-Er">erbium</Try>: its register falls from 2 to 1, and the estimate drops to 92.
 
-Take out <Try on="names" do="-Mt">meitnerium</Try> and the estimate stays at 107. Take out <Try on="names" do="-Er">erbium</Try>, whose register then falls from 2 to 1, and it drops to 92.
+The low registers now carry the weight, and they are the safer ones to lean on. One name is enough to push a register far too high, but it ends far too low only if all of its names rank low.
 
-The typical error is $1.04/\sqrt{m}$ for $m$ registers, whatever the number of names. For 16 registers that's 26%, so 107 for 118 was a good draw. Redis's 16,384 come to 0.8%, and at 6 bits each they take 12 KiB. Halving the error takes four times as many.
+With $m$ registers the standard error is $1.04/\sqrt{m}$, whether there are a million names or a billion. For Redis's 16,384 that is 0.8%, and halving it takes four times as many registers. With fewer than two or three names to a register, the formula itself fails and reads far too high.
+
+<details>
+<summary>What to do when there are few names</summary>
+
+An empty table would count as $0.72m$ names. Below about $2.5m$, [Flajolet et al.](https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf) count the $V$ registers that are still 0 and answer $m \ln(m/V)$, as the figure does. Redis uses [Ertl's formula](https://arxiv.org/abs/1702.01284), which needs no switch between two estimates.
+
+</details>
 
 <details>
 <summary>Where 0.7213 and 1.04 come from</summary>
@@ -107,64 +120,67 @@ The sum over all registers is therefore about $m^2/(2n\ln 2)$. Solve for $n$ and
 
 The two averages also say how much one term varies: its variance is $3\ln 2 - 1$ times its squared mean. Averaging $m$ registers divides that by $m$, so the sum has a relative error of $\sqrt{3\ln 2 - 1}/\sqrt m = 1.04/\sqrt m$.
 
-The estimate is a constant divided by this sum, and it has the same relative error, because $1/(1+x) \approx 1 - x$ when $x$ is small: a sum that is 1% too high gives an estimate 1% too low. Replacing a function by its tangent like this, to carry an error through it, is the [delta method](https://web.stanford.edu/class/archive/stats/stats200/stats200.1172/Lecture17.pdf). It needs $x$ to be small. With 16 registers it isn't quite, and the exact constant is 1.106 instead of 1.04. [Flajolet et al.](https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf) prove all of this without the shortcuts.
-
-</details>
-
-<details>
-<summary>When there are few names</summary>
-
-With fewer than about $2.5m$ names, many registers are still 0 and the formula reads too high: an empty table would count as $0.72m$ names. Flajolet et al. count the $V$ empty registers there instead and answer $m \ln(m/V)$, as the figure does. Redis uses [Ertl's formula](https://arxiv.org/abs/1702.01284), which needs no switch between two estimates.
+The estimate is a constant divided by this sum, and a sum that is 1% too high gives an estimate about 1% too low. This is the [delta method](https://web.stanford.edu/class/archive/stats/stats200/stats200.1172/Lecture17.pdf), and it needs the errors to be small. With 16 registers they aren't quite, and the constant is 1.106 instead of 1.04. [Flajolet et al.](https://algo.inria.fr/flajolet/Publications/FlFuGaMe07.pdf) prove all of this without the shortcuts.
 
 </details>
 
 ## Add instead
 
-Now let every view add 1 to its page's cell. A page that is read twice counts twice, as it should, but every other page that falls into the cell adds to it too.
+Now let every view add 1 to its page's cell. A page that is read twice counts twice, as it should, but the other pages in that cell are added to it.
 
-So a cell can be too high and never too low. Give each item a cell in several rows, with a different hash in each, and the smallest of its cells is the closest to the truth. This is the Count-Min sketch.
+A cell can therefore be too high and never too low. Give each item a cell in several rows, with a different hash in each, and the smallest of its cells is the closest to the truth. This is the Count-Min sketch.
 
 <Listing id="count" file="sketch-experiments/one_loop.py" lines="25-27" name="one_loop.py, third part" />
 
-How much too high? In one hour, English Wikipedia had 3,762,677 views of 1,370,576 pages. Spread over a row of 1,024 cells, that is about 3,700 views to a cell, whichever page you ask for. The error follows the size of the whole stream and not of the item. It hardly touches the Main Page, with 216,595 views, and it is the whole answer for the two pages in three that were read once.
+How much too high? In one hour, the desktop site of English Wikipedia had 3,762,677 views of 1,370,576 pages. Spread over a row of 1,024 cells, that is about 3,700 views to a cell, whichever page you ask for.
 
-A table of this kind is for finding out how large the large ones are. It can't list them, since it holds no names, and that takes [a few more tricks](/algorithms/probabilistic/heavy-hitters).
+That is a small error for the Main Page, which had 216,595 views. But two pages in three were read just once, and for them the answer is all error. So Count-Min can say how large the large counts are. It can't say which pages have them, since it holds no names; for that you need [a list of candidates beside it](/algorithms/probabilistic/heavy-hitters).
 
 ## Rows are insurance
 
-You have 4,096 counters for that hour. Would you lay them out as one long row, or as several short ones? Decide which is better for a typical page, and which for the unluckiest.
+You have 4,096 counters for that hour. They could be one long row or several short ones. Here every shape was built 20 times, each time with new random hashes, and asked for all the pages.
 
 <TableShapes id="shapes" />
 
-A single row gives the best typical answer. The stream is spread over 4,096 cells, 919 views to each on average. Cut the same counters into 4 rows and each cell collects four times as much, and since all four of a page's cells are about equally full, taking the smallest wins little of that back.
+A single row is best for a typical page. Cut the counters into 4 rows, and each row has to hold the whole stream in a quarter of the cells, which get four times as full. A page's four cells are about equally full, and taking the smallest wins little of that back.
 
-The worst answer is another matter. With one row, some 330 pages share a cell with the Main Page, and each of them seems to have been read 217,000 times. With four rows a page is that unlucky only if it meets the Main Page in all four, and none was: the worst error is 5,600. After that there is nothing left to insure against, and further rows only make the cells fuller.
+Now look at the two rows of 2,048. In 13 of the tables the worst answer is at most 24,000 too high, in the other 7 it is 218,000 too high, and nothing lies between. What happened in those 7?
 
-The guarantee has the same two parts. The excess in a cell averages $N/w$ for a stream of $N$ in rows of width $w$, so by [Markov's inequality](/math/probability/probability-expectation-concentration) it is more than $e$ times that with a probability of at most $1/e$. The smallest of $d$ cells is that bad only if every one is:
+Some page shared a cell with the Main Page in both rows. With one row there is no escaping that: about 330 pages fall into the Main Page's cell in every table, and each seems to have been read 217,000 times.
+
+With two rows, a page has one chance in $2048^2$ of meeting the Main Page in both. For 1.37 million pages, that makes about one such page in every three tables. With four rows it is one in 800,000 tables. After that there is nothing left to insure against, and further rows only make the cells fuller.
+
+If a wildly wrong answer now and then does no harm, take one row. If it does, say because a customer whose count passes a limit gets blocked, take about four and accept a typical answer that is worse.
+
+There is a guarantee that doesn't depend on Wikipedia. For any stream of $N$ in rows of width $w$, the excess in a cell averages at most $N/w$. By [Markov's inequality](/math/probability/probability-expectation-concentration) it is more than $e$ times that with a probability of at most $1/e$, and the smallest of $d$ cells is that bad only if every one is:
 
 $$
 \Pr\bigl[\text{too high by more than } eN/w\bigr] \le e^{-d}
 $$
 
-Width buys accuracy, and rows buy the chance of getting it. Four rows leave at most 1.8%, for any stream. This one kept well within that, with not one page of 1.4 million over the line.<Side>One row is not always best for the typical page. With 64 times as many counters, two rows do as well on average, because by then much of the excess comes from meeting a few large pages.</Side>
+The width sets how large an error you accept, and the rows how often an answer may exceed it: with four, 1.8% of the time at most. The one condition is that whoever makes the stream doesn't know the hashes.
 
 ## Ignore repeats or undo them
 
-Say that events are delivered at least once, so some of them arrive twice. HyperLogLog is unmoved, and Count-Min counts them twice. Then a user asks to be forgotten. In Count-Min, run the loop over that user's events once more with $-$ for $+$. A register that says 5 has no such way back: it doesn't know how many names brought a 5, or what it would hold without them.
+Say that events are delivered at least once, so some of them arrive twice. HyperLogLog is unmoved, and Count-Min counts them twice.
 
-No better operator would give you both. If a repeat is ignored, then
+Then a user asks to be forgotten. If you still have that user's events, Count-Min can do it: run the loop over them once more with $-$ for $+$. A register that says 5 has no such way back. It doesn't know how many names brought a 5, or what it would hold without them.
+
+Could a better operator do both? Call it $\oplus$, and put $a$ twice into a cell that holds $x$. If repeats are ignored, the second $a$ changes nothing:
 
 $$
-a \oplus a = a.
+x \oplus a \oplus a = x \oplus a.
 $$
 
-If $a$ can also be undone, undo it once on each side. What is left is $a$ on the left and nothing on the right, so $a$ never left a mark at all.<Side>This is about one cell. Other sketches [do count different items](https://doi.org/10.1145/1807085.1807094) when some are removed again. They keep more than this one table.</Side>
+If $a$ can also be undone, undo it once on each side. That leaves $x \oplus a = x$, so the first $a$ changed nothing either. A cell that allows both can't record anything.<Side>This is about one cell. Other sketches [do count different items](https://doi.org/10.1145/1807085.1807094) when some are removed again. They keep more than this one table.</Side>
 
-The operator also decides which tables may be joined. Keep one HyperLogLog for each hour, and the maximum of the 24, register by register, is the very table that the whole day would have made. That matters for a question like this one: on all Wikimedia sites, the different pages of each hour add up to 161 million over a day, but the day had only 61 million, since a page read at nine is often read again at ten.
+The operator also decides how tables are joined, if they have the same shape and the same hashes. Keep one HyperLogLog for each hour, and the maximum of the 24, register by register, is the very table that the whole day would have made.
+
+Adding up the 24 counts would be wrong. On all Wikimedia sites, the different pages of each hour come to 161 million over a day, but the day had only 61 million, since a page read at nine is often read again at ten.
 
 Count-Min tables are joined by adding them, cell by cell, and that is right only if no view is in two of them.
 
-Other operators in the same loop give other sketches, and each falls on one side or the other. MinHash keeps the smallest hash itself, in rows of a single cell that starts at the largest value instead of 0. Count Sketch lets a second hash decide whether an item adds or subtracts, so that the others in its cell tend to cancel out.
+Other sketches fit the same loop. In a Count Sketch, one more bit of the hash decides whether an item adds or subtracts, so that the others in its cell tend to cancel out, and the answer is the median of the rows.
 
 | Operator | Sketch | Question | It can |
 | --- | --- | --- | --- |
@@ -177,12 +193,12 @@ Other operators in the same loop give other sketches, and each falls on one side
 <details>
 <summary>How this was measured</summary>
 
-**The elements** go through Redis's hash, MurmurHash64A with seed `0xadc83b19`, as capitalised English names. Its low 4 bits pick the register. The hash was not chosen to make the estimate good.
+**The elements** go through Redis's hash, MurmurHash64A with seed `0xadc83b19`. Its low 4 bits pick the register. With 16 registers the standard error is 28%, and 107 for 118 is a lucky 9%.
 
-**The Redis run** used version 7.0.15 on 29 December 2026: [script](sketch-experiments/redis_witness.sh), [output](sketch-experiments/redis_witness.txt).
+**The Redis run** used version 7.0.15: [script](sketch-experiments/redis_witness.sh), [output](sketch-experiments/redis_witness.txt).
 
-**The page views** are from the [Wikimedia pageview files](https://dumps.wikimedia.org/other/pageviews/readme.html) of 4 March 2026. The five tables use the hour ending 13:00 UTC on the desktop site, ask for every page, and average four draws of random hash functions ([shape.py](sketch-experiments/shape.py)). The worst error varies most from draw to draw. The counts for the day are in [meta.txt](sketch-experiments/meta.txt) and [hashq.txt](sketch-experiments/hashq.txt), where a wiki's desktop and mobile versions of a page count as two.
+**The page views** are from the [Wikimedia pageview files](https://dumps.wikimedia.org/other/pageviews/readme.html) of 4 March 2026. The hundred tables use the hour ending 13:00 UTC ([shape.py](sketch-experiments/shape.py)). A typical error is the median page's. The counts for the day are in [meta.txt](sketch-experiments/meta.txt) and [hashq.txt](sketch-experiments/hashq.txt), where a wiki's desktop and mobile versions of a page count as two.
 
-**one_loop.py** hashes with BLAKE2 to stay short, and is slow. Its [test](sketch-experiments/one_loop_test.py) checks the claims about repeats, joining and undoing, and the error over 300 streams with 256 registers: 6.2%, where the formula says 6.5%.
+**one_loop.py** has a [test](sketch-experiments/one_loop_test.py) for the claims about repeats, joining and undoing, and for the error: 6.2% over 300 streams with 256 registers, where the formula says 6.5%.
 
 </details>

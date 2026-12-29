@@ -31,6 +31,16 @@ test("what the note says about the names", () => {
   assert.equal(Math.max(...FULL), 8);
   assert.equal(PLACES[ELEMENTS.findIndex(([s]) => s === "Mt")].rank, 8);
   assert.equal(without("Mt"), 107);
+  // No other single name moves the estimate as far as erbium.
+  const moved = ELEMENTS.map(([symbol]) => 107 - without(symbol));
+  assert.equal(moved.filter((d) => d >= 15).length, 1);
+  // Adding up the guesses 2^c gives 512, half of it from the 8, which saw 15 names; erbium's register saw 4.
+  assert.equal(FULL.reduce((sum, c) => sum + 2 ** c, 0), 512);
+  const beside = (symbol: string) => PLACES.filter((p) => p.register === PLACES[ELEMENTS.findIndex(([s]) => s === symbol)].register).length;
+  assert.deepEqual([beside("Mt"), beside("Er")], [15, 4]);
+  // m² over the sum of 2^-c, and what the constant leaves of it.
+  const raw = 256 / FULL.reduce((sum, c) => sum + 2 ** -c, 0);
+  assert.equal(Math.round(raw), 159);
 });
 
 test("the periodic table has one name per place", () => {

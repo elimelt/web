@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PAGES, SHAPES, VIEWS, across } from "./model.ts";
+import { LARGEST, PAGES, SHAPES, TABLES, VIEWS, across, met, piles } from "./model.ts";
 
 const file = new URL("../../../../../../content/algorithms/probabilistic/sketch-experiments/en13_counts.txt", import.meta.url);
 
@@ -36,15 +36,31 @@ test("shape.json agrees with a second Count-Min, written here", () => {
     const over = best.map((b, i) => b - views[i]).sort();
     assert.ok(over[0] >= 0, "never too low");
     const near = (got: number, want: number, share: number) => assert.ok(Math.abs(got / want - 1) < share, `${s.rows} rows: ${got}, shape.json ${want}`);
-    near(over[PAGES >> 1], s.median, 0.03);
-    near(over[Math.floor(PAGES * 0.99)], s.p99, 0.08);
-    // The worst of 1.4 million pages varies much more from hash to hash.
-    if (s.rows !== 2) near(over[PAGES - 1], s.worst, 0.35);
+    near(over[PAGES >> 1], s.typical, 0.03);
+    // Another draw of hashes: its worst page is like that of one of the 20 tables.
+    const worst = over[PAGES - 1];
+    assert.ok(s.worst.some((w) => Math.abs(worst / w - 1) < 0.2), `${s.rows} rows: worst ${worst}`);
   }
 });
 
-test("more rows: a worse typical answer and a better worst one", () => {
-  for (let i = 1; i < SHAPES.length; i++) assert.ok(SHAPES[i].median > SHAPES[i - 1].median);
-  assert.equal(Math.min(...SHAPES.map((s) => s.worst)), SHAPES[2].worst);
-  for (const s of SHAPES) assert.ok(across(s.median) > 0 && across(s.worst) < 100);
+test("what the note says about the shapes", () => {
+  for (let i = 1; i < SHAPES.length; i++) assert.ok(SHAPES[i].typical > 1.9 * SHAPES[i - 1].typical);
+  assert.deepEqual(SHAPES.map(met), [20, 7, 0, 0, 0]);
+  // Pages that meet the Main Page in all rows, on average: 330, a third, one table in 800,000.
+  const meet = SHAPES.map((s) => PAGES / s.width ** s.rows);
+  assert.ok(Math.abs(meet[0] - 335) < 1 && Math.abs(meet[1] - 0.327) < 0.001 && Math.abs(1 / meet[2] - 802_000) < 1000);
+  // Two rows: a gap between the tables where that happened and the others.
+  const two = SHAPES[1].worst;
+  assert.ok(two[12] < 24_000 && two[13] > LARGEST && two[19] < LARGEST + 2_000);
+  assert.ok(SHAPES[2].worst[0] > 4_700 && SHAPES[2].worst[19] < 7_800);
+  assert.ok(SHAPES[3].worst[0] > 7_000 && SHAPES[4].worst[0] > 13_000);
+  // Four rows, all 20 tables: no answer beyond e N / w.
+  assert.equal(SHAPES[2].over, 0);
+});
+
+test("the drawing: every table has a ring, and all is on the axis", () => {
+  for (const s of SHAPES) {
+    assert.equal(piles(s.worst).reduce((sum, p) => sum + p.size, 0), TABLES);
+    assert.ok(across(s.typical) > 5 && across(s.worst.at(-1)!) < 95);
+  }
 });

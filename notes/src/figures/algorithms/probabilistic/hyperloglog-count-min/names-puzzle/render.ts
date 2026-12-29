@@ -21,7 +21,8 @@ export function tableHtml(left: Set<number>, live: boolean): string {
 
 export function registersHtml(left: Set<number>, point?: number): string {
   const held = registers(left);
-  return held
+  const ranks = Array.from({ length: TOP }, (_, k) => `<span class="np-level">${TOP - k}</span>`).join("");
+  return `<span class="np-axis">${ranks}</span>${held
     .map((rank, r) => {
       const levels = Array.from({ length: TOP }, (_, k) => TOP - k)
         .map((level) => {
@@ -34,7 +35,7 @@ export function registersHtml(left: Set<number>, point?: number): string {
         .join("");
       return `<span class="np-reg">${levels}<b class="${rank < FULL[r] ? "np-low" : ""}">${rank}</b></span>`;
     })
-    .join("");
+    .join("")}`;
 }
 
 export function scoreHtml(left: Set<number>): string {
@@ -49,7 +50,7 @@ export function scoreHtml(left: Set<number>): string {
   return `${names}. No register has moved, and the estimate is still ${says}.`;
 }
 
-export const KEY = "Each dot is a name, in the register its hash picked and at the height of its rank.";
+export const KEY = "Each dot is a name, in the register its hash picked and at the height of its rank. The blue ones set their register. Hollow ones are crossed out.";
 
 /** What happened to one name, in words. */
 export function nameHtml(i: number): string {
