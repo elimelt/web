@@ -17,8 +17,8 @@ export function tableHtml(left: Set<number>, live: boolean): string {
   return ELEMENTS.map(([symbol, name], i) => {
     const { row, column } = cell(i);
     const state = left.has(i) ? "" : missed(i, held) ? " np-out np-missed" : " np-out";
-    return `<span class="np-el${state}" data-i="${i}" role="checkbox" aria-checked="${left.has(i)}" aria-label="${name}"${live ? ` tabindex="${i ? -1 : 0}"` : ""} style="grid-area:${row}/${column}">${symbol}</span>`;
-  }).join("");
+    return `<span class="np-el${state}" data-i="${i}" role="checkbox" aria-checked="${left.has(i)}" aria-label="${name}"${live ? ` tabindex="${i ? -1 : 0}"` : ""} style="--row:${row};--column:${column}">${symbol}</span>`;
+  }).join("") + (live ? `<button type="button" class="np-reset" data-part="reset" aria-label="Bring back all but the ten lightest">Reset</button>` : "");
 }
 
 export function registersHtml(left: Set<number>, point?: number): string {
@@ -53,7 +53,7 @@ export function scoreHtml(left: Set<number>): string {
   return `${names}. No register has moved, and the estimate is still ${says}.`;
 }
 
-export const KEY = "Each dot is a name, in the register its hash picked and at the height of its rank. The blue ones set their register. Hollow ones are crossed out.";
+export const KEY = "Each dot is a name, in the register its hash picked and at the height of its rank. The top ones set their register. Hollow ones are crossed out.";
 
 /** What happened to one name, in words. */
 export function nameHtml(i: number): string {

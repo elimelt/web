@@ -1,21 +1,24 @@
 from hashlib import blake2b
 
 def h(r, x):
-    """64 random-looking bits, new ones for each row r."""
-    d = blake2b(x.encode(), digest_size=8, salt=bytes([r]))
-    return int.from_bytes(d.digest(), "big")
+    """64 bits, different for each row."""
+    d = blake2b(x.encode(), digest_size=8,
+                salt=bytes([r])).digest()
+    return int.from_bytes(d, "big")
 
-def sketch(stream, rows, width, value, combine):
+def sketch(stream, rows, width,
+           value, combine):
     T = [[0] * width for _ in range(rows)]
     for x in stream:
-        for r in range(rows):
+        for r, row in enumerate(T):
             v = h(r, x)
             j = v % width
-            T[r][j] = combine(T[r][j], value(v))
+            row[j] = combine(row[j],
+                             value(v))
     return T
 
 def rank(v):
-    """Zero bits at the start of v, plus one."""
+    """Leading zeros of v, plus one."""
     return 65 - v.bit_length()
 
 def distinct(T, alpha=0.7213):

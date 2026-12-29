@@ -13,29 +13,28 @@ export const describe = (s: Shape): string => {
   return `${name(s)}: the typical page is ${count(s.typical)} views too high. Of ${TABLES} tables, the worst page is too high by ${parts.join(" and by ")}.`;
 };
 
-/** The table itself, drawn so that every one has the same area. */
-const drawing = (s: Shape): string => `<span class="ts-table" style="width:${pc((s.width / 4096) * 100)};height:${s.rows * 4}px"></span>`;
+/** The table itself, one stripe for each row, so that every one has the same area. */
+const drawing = (s: Shape): string => `<span class="ts-table"><span style="width:${pc((s.width / 4096) * 100)}">${"<i></i>".repeat(s.rows)}</span></span>`;
 
-/** A pile of rings, one for each table, in columns of at most ten. */
+/** A pile of rings, one for each table, in columns of at most ten that stand on one line. */
 function pile({ at, size }: { at: number; size: number }): string {
   const columns = Math.ceil(size / HIGH);
   return Array.from({ length: size }, (_, i) => {
     const column = i % columns;
-    const inColumn = Math.ceil((size - column) / columns);
     const x = (column - (columns - 1) / 2) * STEP;
-    const y = (Math.floor(i / columns) - (inColumn - 1) / 2) * STEP;
-    return `<i class="ts-worst" style="left:calc(${pc(at)} + ${x}px);top:calc(50% + ${y}px)"></i>`;
+    const y = Math.floor(i / columns) * -STEP;
+    return `<i class="ts-worst" style="left:calc(${pc(at)} + ${x}px);top:calc(var(--foot) + ${y}px)"></i>`;
   }).join("");
 }
 
 function row(s: Shape, first: boolean): string {
   const high = met(s);
-  const mid = (w: number[]) => w.reduce((sum, x) => sum + across(x), 0) / w.length;
-  const label = (at: number, text: string) => `<em style="left:${pc(at)}">${text}</em>`;
+  // To the left of the rings it is about.
+  const label = (w: number[], text: string) => `<em class="ts-rings" style="right:${pc(100 - across(w[0]))}">${text}</em>`;
   const said = first
-    ? label(across(s.typical), "typical page") + label(mid(s.worst), "worst page")
+    ? `<em style="left:${pc(across(s.typical))}">typical page</em>` + label(s.worst, "worst page")
     : high
-      ? label(mid(s.worst.slice(0, -high)), `${TABLES - high} tables`) + label(mid(s.worst.slice(-high)), `${high} tables`)
+      ? label(s.worst, `${TABLES - high} tables`) + label(s.worst.slice(-high), `${high} tables`)
       : "";
   return `<div class="ts-row"><div class="ts-shape"><b>${name(s)}</b>${drawing(s)}</div>
 <div class="ts-plot">${TICKS.map((t) => `<i class="ts-grid" style="left:${pc(across(t))}"></i>`).join("")}${piles(s.worst).map(pile).join("")}<i class="ts-typical" style="left:${pc(across(s.typical))}"></i>${said}

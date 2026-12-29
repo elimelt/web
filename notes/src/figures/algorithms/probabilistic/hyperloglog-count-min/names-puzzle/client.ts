@@ -6,6 +6,9 @@ import { ALL, ELEMENTS, WITNESSES, cell, registers } from "./model.ts";
 import { KEY, START, nameHtml, registersHtml, scoreHtml, tableHtml } from "./render.ts";
 
 const PLACE = ALL.map(cell);
+/** On a phone the names stand in order, ten to a row (style.css). */
+const narrow = matchMedia("(max-width: 640px)");
+const placeOf = (i: number) => (narrow.matches ? { row: Math.floor(i / 10) + 1, column: (i % 10) + 1 } : PLACE[i]);
 
 define("names-puzzle", (root) => {
   const table = part(root, "table");
@@ -22,7 +25,7 @@ define("names-puzzle", (root) => {
     // The names stay the same elements, so focus and a drag carry on.
     const fresh = document.createElement("div");
     fresh.innerHTML = tableHtml(left, true);
-    [...fresh.children].forEach((el, i) => {
+    fresh.querySelectorAll("[data-i]").forEach((el, i) => {
       names[i].className = el.className;
       names[i].setAttribute("aria-checked", el.getAttribute("aria-checked")!);
     });
@@ -46,6 +49,12 @@ define("names-puzzle", (root) => {
     point = i;
     draw();
   };
+
+  part(root, "reset").addEventListener("click", () => {
+    left = new Set(START);
+    point = undefined;
+    draw();
+  });
 
   table.addEventListener("pointerdown", (event) => {
     const i = at(event.target);
@@ -81,12 +90,12 @@ define("names-puzzle", (root) => {
       const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key];
       if (!step) return;
       // Skip the gaps of the periodic table: go to the next name that way.
-      let { row, column } = PLACE[i];
+      let { row, column } = placeOf(i);
       let next = -1;
-      while (next < 0 && row > 0 && row < 10 && column > 0 && column < 19) {
+      while (next < 0 && row > 0 && row < 13 && column > 0 && column < 19) {
         row += step[0];
         column += step[1];
-        next = PLACE.findIndex((p) => p.row === row && p.column === column);
+        next = ALL.findIndex((k) => placeOf(k).row === row && placeOf(k).column === column);
       }
       if (next >= 0) focus(next);
     }
