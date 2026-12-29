@@ -9,7 +9,7 @@ tags:
 date: 2026-07-31
 updated: 2026-12-22
 status: evergreen
-description: How YouTube's 2016 recommender narrowed millions of videos to hundreds with a sampled-softmax model served by approximate nearest-neighbor search, then ranked them with a watch-time-weighted objective.
+description: "YouTube's 2016 paper read as five ways a model could score well without recommending better, and what the authors did about each. Then how a yes/no classifier comes to answer in minutes, and where that goes wrong."
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -18,140 +18,135 @@ sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
     type: paper
+  - title: "Yi et al. (2019), Sampling-Bias-Corrected Neural Modeling for Large Corpus Item Recommendations"
+    url: https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/
+    type: paper
+  - title: "Zhao et al. (2019), Recommending What Video to Watch Next: A Multitask Ranking System"
+    url: https://research.google/pubs/recommending-what-video-to-watch-next-a-multitask-ranking-system/
+    type: paper
+  - title: goodbooks-10k at commit 6dd165b
+    url: https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b
+    type: dataset
 ---
 
-YouTube's homepage recommender, as [Covington, Adams, and Sargin (2016)](https://research.google.com/pubs/archive/45530.pdf) describe it, narrows a corpus of millions of videos to a few hundred candidates and then to a few dozen recommendations. A sampled-softmax model served with approximate nearest-neighbor search makes the first reduction. A separate neural ranker makes the second, using hundreds of features and a watch-time-weighted objective. The paper is a case study of the production system as of 2016, and YouTube's current architecture may differ from it.
+A user has just searched for Taylor Swift. Asked to predict the next video they'll watch, a good model answers with the search results they are already looking at. It will often be right, and its homepage would be useless.
 
-| Stage | Input scale | Model and objective | Serving output |
-| --- | ---: | --- | --- |
-| Candidate generation | Millions of videos | Feed-forward network trained to predict the next watch with sampled softmax | Hundreds of candidates retrieved by approximate nearest-neighbor search |
-| Ranking | Hundreds of candidates | Feed-forward network with rich user-video features and watch-time-weighted logistic loss | A few dozen ordered recommendations |
+YouTube's engineers ran into this and wrote down what they did about it, in [a paper from 2016](https://research.google.com/pubs/archive/45530.pdf). Many of the paper's choices look arbitrary until you ask of each one how a model could have scored well without it.
 
-## Two Stages
+## Watch time is the goal, the next watch is the task
 
-Scoring millions of videos with the most accurate model would exceed the latency budget of a homepage request. A model of lower computational cost therefore selects the candidates, and the more expensive ranker scores only those, a division that [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]] treats in general. The split also lets the ranker blend in candidates from other sources, as the paper's system diagram shows.
+YouTube ordered its homepage, roughly, by the watch time it expected from showing each video. No log can say how long people would have watched had the page been better. What a log does say is what each of them watched next, and predicting that became the training task.
 
-```mermaid
-flowchart TD
-    C["Video corpus<br/>millions of videos"] -->|"sampled softmax training,<br/>ANN serving"| CG["Candidate generation<br/>coarse personalization"]
-    OS["Other candidate sources"] --> RK
-    CG -->|"hundreds of candidates"| RK["Ranking<br/>hundreds of features,<br/>watch-time-weighted logistic regression"]
-    RK -->|"dozens shown"| UI["Homepage recommendations"]
+It is the task of the first of two models. This one [picks a few hundred candidates](/ml/recommender-systems/retrieval-and-ranking) out of millions of videos, and a second one puts them in order. The first sees what a user has watched and searched for, and has to name the next video among a million.<Side>In training it competes against a few thousand sampled videos instead of all of them. At serving time it's a search for the nearest vectors, as in [two-tower retrieval](/ml/recommender-systems/two-tower-retrieval).</Side>
 
-    style C fill:#e3f2fd,stroke:#1565c0
-    style UI fill:#e8f5e9,stroke:#2e7d32
-```
+Such a stand-in is good for as long as a better score means better recommendations. Training looks only at the score, and it will take any route there. Below are five that would have been open here, each followed by the way it was closed. Try to find the fix before you read it.
 
-> [!quote] Why ranking gets richer features
-> "During ranking, we have access to many more features describing the video and the user's relationship to the video because only a few hundred videos are being scored rather than the millions scored in candidate generation."
-> — [Covington, Adams, and Sargin (2016)](https://research.google.com/pubs/archive/45530.pdf), section 4
+## Five ways to cheat
 
-## Candidate Generation
+### Repeat the last search
 
-Candidate generation is posed as extreme multiclass classification. Given a user $U$ and context $C$, the model predicts which video $i$ from the corpus $V$ will be watched at time $t$:
+Someone who has just searched is likely to watch one of the results. A model that sees the latest query can name them without having learned anything about the user. As a homepage, the authors say, the last search page performs very poorly.
 
-$$
-P(w_t = i \mid U, C) = \frac{e^{v_i \cdot u}}{\sum_{j \in V} e^{v_j \cdot u}}
-$$
+They kept the searches and took away their order. The recent queries are cut into words and pairs of words, and the vectors of all of them are averaged. *Taylor Swift* still counts, as one interest among others, but nothing says that it came last.
 
-where $u$ is an embedding of the user and context produced by the network, and $v_j$ is a learned output embedding for video $j$.
+### Copy the old recommender
 
-Training normalizes over the positive and several thousand sampled negatives instead of the full catalog, and it corrects for the sampling with importance weighting. The authors report a speedup of more than 100 times over a full softmax. Hierarchical softmax did not reach comparable accuracy.
+Much of what people watch is what the homepage offered them. A model trained on that scores well by repeating its predecessor's choices, and a video that was never offered [never gets a chance to prove itself](/ml/recommender-systems/bias-and-marketplace-effects).
 
-Serving needs only the ranking of $v_j \cdot u$, not calibrated probabilities, so scoring reduces to nearest-neighbor search in dot-product space. The paper reports that A/B results were not particularly sensitive to which approximate search algorithm was used. The model is trained as a classifier and deployed as an embedding retriever, the same arrangement as [[ml/recommender-systems/two-tower-retrieval|two-tower retrieval]].
+The training data is therefore every watch, wherever it began, including those of videos embedded on other sites. When something spreads by another road, the model hears of it and can pass it on.
 
-### Candidate Model Architecture
+### Please the heaviest users
 
-The user embedding $u$ comes from a feed-forward network over these inputs:
+A few people watch all day. With one training example per watch, getting better for them can pay more than getting better for everybody else. Every user therefore gives the same number of examples, however much they watch.
 
-- watch history as a variable-length bag of video IDs, each embedded and then averaged; averaging performed better than sum or component-wise max
-- search history as a bag of query unigrams and bigrams, embedded and averaged the same way
-- geographic region and device, embedded and concatenated
-- gender, logged-in state and age as real values normalized to $[0,1]$
-- example age, described [[#Freshness and Example Age|below]]
+### Peek at what comes later
 
-The paper's main experiment uses a vocabulary of **1M videos** and **1M search tokens**, **256-dimensional** embeddings, and at most **50 recent watches** and **50 recent searches** per user. The hidden layers form a tower that narrows with depth and ends at the 256-dimensional softmax space:
+A common way to train and test a recommender hides one item from somewhere in a user's history and asks for it given the rest. Below are books that one real reader liked, in the order they rated them, with one hidden.
 
-- depth 0: a linear layer from the concatenated inputs to 256 dimensions
-- depth 1: `256 ReLU`
-- depth 2: `512 ReLU -> 256 ReLU`
-- depth 3: `1024 ReLU -> 512 ReLU -> 256 ReLU`
-- depth 4: `2048 ReLU -> 1024 ReLU -> 512 ReLU -> 256 ReLU`
+<HiddenBook id="hidden" />
 
-Averaging makes the input an unordered bag, so the model receives no information about the order of a user's watches or searches. For search tokens the authors discard order deliberately ([[#Choosing the Surrogate Task]]). [[ml/recommender-systems/sequential-recommendation|Sequential recommendation]] models the order that this design leaves out.
+It's *Twilight*, and the three sequels gave it away. A simple model, which adds up how similar a book is to each of ten others, does as you did. Given five books from either side, it puts *Twilight* first of 10,000. Given the ten that came before, it puts it 63rd.
 
-## Choosing the Surrogate Task
+Over 50,000 hidden books, the right one is among its first ten 28% of the time with both sides and 18% with only what came before. The model is the same in both cases. Only the question got easier, most of all where one of the next five books is by the same author: there the share goes from 34% to 67%, and elsewhere from 12% to 14%.
 
-Homepage recommendation has no natural labels. The only observations are what users watched after seeing a page that an earlier policy generated. The authors therefore train on a surrogate task, predicting a future watch, and make several choices about how examples are built.
+A homepage never has the other side. YouTube's model is therefore asked for a user's next watch and gets only what came before it. It did better in live tests. The authors point out that watching has a direction: series are seen in order, and people move from a genre's hits to its corners.
 
-- **All watches.** Examples come from every YouTube watch, including videos embedded on other sites, not only watches of recommended videos. A model trained only on the recommender's own output would be biased toward exploitation, and new content would have difficulty surfacing.
-- **Equal weight per user.** Each user contributes a fixed number of examples, so a small set of highly active users does not dominate the loss.
-- **Predict the next watch.** Video consumption is asymmetric. Episodes of a series are watched in order, and users often move from popular videos in a genre to niche ones. The model is given only actions before the label watch and predicts that watch. This outperformed the common practice of holding out a random watch and predicting it from history on both sides, which leaks future information.
-- **Withhold information.** If a user has just searched for a query, a classifier given the latest search can predict the next watch by reproducing that search results page. This improves the surrogate metric, but the authors found that reproducing the last search page as homepage recommendations performs very poorly. Representing searches as an unordered bag of tokens hides which query produced the label.
+### Remember old favourites
 
-## Freshness and Example Age
+The examples span several weeks, and a video's popularity can come and go within days. Say a video uploaded yesterday took 3 of every 100 watches that day. Over a window of four weeks that is about 1 in 1,000, and that is what a model with no sense of time learns: right for the window, wrong for today.
 
-Training examples span a window of several weeks, and the popularity of a newly uploaded video changes sharply during that window. A model trained without a time feature predicts approximately the average likelihood of each video over the training window, which underestimates recent uploads.
+The fix is to tell it the age of each training example: how long before the end of the window that watch took place. (The age of the example, and not of the video, is what goes in.) The model can then learn how a video's share rose and fell. On the homepage the age is set to zero, which asks what is being watched now.
 
-The paper adds the age of each training example as a feature:
+## Turning clicks into minutes
+
+The second model has only a few hundred videos to order, and its log holds something closer to the goal: every video shown, whether it was clicked, and for how long it was then watched. Ordering by clicks would favour clickbait. This model has to predict watch time.
+
+It is still a yes/no classifier. The one change is in its training data, where a click counts as many times as the seconds watched, and a video passed over counts once.
+
+<Listing id="code" file="deep-neural-networks-for-youtube-recommendations-experiments/watch_time.py" lines="6-27" name="watch_time.py" />
+
+What such a classifier learns, as odds, is the weight of the yeses over the weight of the noes. With every row <Try on="code" do="22">counted once</Try>, that is 50 over 950. With <Try on="code" do="23-24">seconds as weights</Try> it is 10,000 over 950, so the same classifier answers 10.5, and the unit is seconds. The average it stands for is 10,000 seconds over all 1,000 impressions, which is 10.<Side>There is one video here. With features, the network gives such an answer for every combination of user and video it can tell apart.</Side>
+
+For a video shown $N$ times and clicked $k$ times, with watch times $T_i$, a click rate $P$ and an average watch time per impression $E[T]$:
 
 $$
-\text{example age} = t_{\max} - t_N
+\frac{\sum_i T_i}{N-k} \;=\; \frac{E[T]}{1-P}
 $$
 
-where $t_{\max}$ is the latest time observed in the training data and $t_N$ is the time of the example. At serving time the feature is set to zero, or slightly negative, so the model scores videos as of the end of the training window. For one example video, the paper shows that the model with this feature reproduces the spike in popularity after upload that the data contain.
+When clicks are rare, $1-P$ is close to 1 and the odds are close to the average. At YouTube, the authors say, they were rare. Below are two made-up videos: A gets watched, B is clickbait. Move the sliders until the classifier puts first the video that gives *less* watch time.
 
-## Ranking for Watch Time
+<Minutes id="minutes" />
 
-The ranker scores each candidate impression separately. The paper reports **hundreds of features**, split roughly evenly between categorical and continuous. They include the impression video ID, the IDs of recently watched videos and the time since the user last watched a video on the same topic. Another counts how many times the video has already been shown to the user, which lets the model demote videos the user has repeatedly passed over.
+You need a video that is clicked often. <Try on="minutes" do="2x300 14x40">Here is one</Try>: A earns 30 seconds per impression and B only 28, but 14 of B's 20 impressions were clicked. Its total is divided by the other six and comes out as 93. In a feed where videos start by themselves nearly every impression is a click, and there is hardly anything left to divide by.
 
-### Ranking Model Architecture
+The repair takes one more row for every click. <Try on="minutes" do="2x300 14x40 second">Count it once as a non-click too</Try>, and the noes add up to $N$ instead of $N-k$. The odds are then the average itself. The paper doesn't do this, and with rare clicks it had little need to.
 
-The ranker follows the same design as the candidate generator.
+## What the numbers show
 
-- Categorical features are **univalent**, such as the impression video ID, or **multivalent**, such as the bag of recently watched video IDs; multivalent features are averaged.
-- Each ID space has its own embedding table, with dimension growing roughly with the **logarithm of vocabulary size**. Very large ID spaces are truncated to the top $N$ values by frequency in clicked impressions, and out-of-vocabulary values map to the zero embedding.
-- Features in the same ID space **share embeddings**. A single video-ID table serves the impression video, the last watched video and the video that seeded the recommendation. Each feature still enters the network separately, so the upper layers can learn a different use for each.
+The ranking models were compared on the next day's pages. Take a clicked and an unclicked video from the same page. If the model scores the unclicked one higher, the watch time of the other counts as misplaced. The loss is the misplaced share of all watch time, so tossing a coin would lose 50%.
 
-Each continuous feature $x$ is normalized to $\tilde{x} \in [0,1)$ by its empirical cumulative distribution, so that $\tilde{x}$ is roughly uniform. The distribution is approximated by interpolating between quantiles of the feature's values. The network also receives $\tilde{x}^2$ and $\sqrt{\tilde{x}}$, and removing those powers from the best model increases the loss by **0.2%**. The best hidden-layer configuration in the paper's Table 1 is `1024 ReLU -> 512 ReLU -> 256 ReLU`.
+| Hidden layers | Loss |
+| --- | --- |
+| none | 41.6% |
+| 256 | 36.9% |
+| 512 | 36.7% |
+| 1024 | 35.8% |
+| 512, 256 | 35.2% |
+| 1024, 512 | 34.7% |
+| 1024, 512, 256 | 34.6% |
 
-### Weighted Logistic Regression
+One small hidden layer gains 4.7 points, and all the growth after it 2.3. The largest network here was the best that fitted the servers' time budget. Give clicks and non-clicks the same weight in it, and the loss goes up by 4.1%.<Side>Whether that means 4.1 points or 4.1% of 34.6% isn't said.</Side>
 
-The ranker predicts expected watch time per impression instead of click probability. It is trained with logistic loss in which clicked impressions are weighted by their watch time $T_i$ and unclicked impressions receive unit weight. With $N$ impressions of which $k$ are clicked, the odds that the model learns are
+All of this is about the ranker, on pages that an earlier system had filled. For three of the five fixes the paper reports live tests: equal weight for every user “improved live metrics”, predicting the next watch did “much better”, and the age of examples raised watch time on new uploads “dramatically”. None of them comes with a number. The one plot about new videos shows a single video, picked by the authors.
 
-$$
-\frac{\sum_i T_i}{N - k} = \frac{E[T]}{1 - P} \approx E[T](1 + P),
-$$
+They also warn that live results are “not always correlated with offline experiments”, which is a good reason to read the table as evidence about the table's own loss.
 
-where $E[T] = \sum_i T_i / N$ is the expected watch time per impression and $P = k/N$ is the click-through rate. Because $P$ is small, the odds are close to $E[T]$. At serving time the output layer uses $e^{Wx + b}$, the odds, as the score.
+## Since 2016
 
-Take 1,000 impressions with 50 clicks and 200 seconds of watch time per click. Then $E[T] = 10{,}000 / 1{,}000 = 10$ s, and the learned odds are $10{,}000 / 950 \approx 10.5$ s, which is $E[T]$ multiplied by $1/(1-P) \approx 1.05$. A video with the same click-through rate but 20 seconds of watch time per click would score one tenth as high. A click-probability model would score the two equally.
+The first model learned one vector for each video ID, so it could say nothing about a video it hadn't been trained on. [A system YouTube described in 2019](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) computes the vector from the video's content instead.
 
-In the figure below, video A is that example scaled to 20 impressions, and video B is clicked three times as often for 20 seconds per click. Click-through rate ranks B first and the fitted odds rank A first. Clicking more of a video's impressions raises the ratio of its odds to $E[T]$, which is $1/(1-P)$.
+[Another paper from that year](https://research.google/pubs/recommending-what-video-to-watch-next-a-multitask-ranking-system/) replaces the ranker's one goal with several, such as watching and liking. It also closes a sixth route. The log that a ranker learns from says where on the page each video stood. What could a model do with that, and what would you do about it?
 
-<WatchTimeOdds />
+People click what is at the top, so a model can score well by crediting a video for its place. The 2019 ranker has a small separate part that sees the position and explains as much of the click as it can, which leaves the main model to explain the rest.
 
-> [!quote] The paper's argument against CTR
-> "Ranking by click-through rate often promotes deceptive videos that the user does not complete ("clickbait") whereas watch time better captures engagement."
-> — [Covington, Adams, and Sargin (2016)](https://research.google.com/pubs/archive/45530.pdf), section 4
+<details>
+<summary>Sizes and inputs</summary>
 
-## Experimental Results
+**First model.** A million videos and a million search words, each with a vector of 256 numbers. The last 50 watches are averaged into one vector and the last 50 searches into another, because averaging did better than the sum or the maximum. Region, device, gender, logged-in state and age are added. The largest tower has layers of 2048, 1024, 512 and 256.
 
-Ranking models are compared by **weighted, per-user loss** on next-day holdout data. For each user, every pair of a clicked and an unclicked impression from the same page is scored. When the unclicked one scores higher, the clicked impression's watch time counts as mispredicted. The metric is mispredicted watch time as a fraction of total watch time.
+**Second model.** Hundreds of features. The ones that matter most describe what the user has done before with this video, its channel or its topic. Another counts how often the video has been shown already, so that one passed over sinks on the next page.
 
-The model with no hidden layers has a loss of **41.6%**, and the best configuration, `1024 -> 512 -> 256`, reaches **34.6%**. Training with positive and negative examples weighted equally increases the loss by **4.1%**.
+Numbers are replaced by their [quantiles](/algorithms/probabilistic/quantile-sketches), which spreads them evenly between 0 and 1. The square and square root of each go in too, and without them the loss rises by 0.2%.
 
-In candidate generation, the depth-0 model behaves as a linear factorization and performs very similarly to YouTube's predecessor matrix-factorization system. Adding search history, example age and the other features raises holdout mean average precision (MAP), and deeper towers raise it further. The authors attribute the gain from depth to the network modeling interactions between the added features.
+</details>
 
-## Related Notes
+<details>
+<summary>How the hidden books were measured</summary>
 
-- [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]]
-- [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]]
-- [[ml/recommender-systems/sequential-recommendation|Sequential Recommendation]]
-- [[ml/recommender-systems/ranking-objectives|Ranking Objectives]]
-- [[ml/recommender-systems/wide-and-deep|Wide and Deep]]
-- [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|Practical Lessons from Predicting Clicks on Ads at Facebook]]
+The books are from [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b), which lists each reader's ratings in the order they were given. Only ratings of 4 and 5 stars count. For each of 10,000 readers one liked book is hidden, with at least ten before it and ten after. The similarity of two books is the cosine of the sets of other readers who liked them, and each book speaks for its 100 nearest.
 
-## Sources
+That was repeated five times with other readers and other gaps. The hit rate lay between 28.1% and 29.1% with both sides, and between 17.3% and 18.2% with ten books before. The reader shown was picked because the gap is easy to fill.
 
-- [Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations](https://research.google.com/pubs/archive/45530.pdf)
+[Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/deep-neural-networks-for-youtube-recommendations-experiments)
+
+</details>
