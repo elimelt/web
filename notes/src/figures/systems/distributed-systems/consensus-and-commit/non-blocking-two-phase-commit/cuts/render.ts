@@ -58,7 +58,7 @@ export function tallyHtml(all: Moment[]): string {
   const a = cells.filter(split).length;
   const b = cells.filter(waits).length;
   const two = a ? `${a} end in two answers` : "none ends in two answers";
-  return `Of these ${cells.length} cuts, ${two}. ${b ? `In ${b} of them a side has to wait.` : "Nobody ever waits."}`;
+  return `From one column to the next, one more message arrives, A’s before B’s before C’s. Of these ${cells.length} cuts, ${two}. ${b ? `In ${b} of them a side has to wait.` : "Nobody ever waits."}`;
 }
 
 export function render(): string {

@@ -15,7 +15,9 @@ side for dead:
   paxos  Paxos Commit with an acceptor in each database, so F = 1. A database
          sends its vote to all three acceptors. An acceptor that has stored
          all three tells K. A side with two acceptors finishes every vote:
-         yes if one of its acceptors stored it, otherwise abort.
+         yes if one of its acceptors stored it, otherwise abort. Both of its
+         acceptors must store that first (test_takeover.py says why), which
+         they can, because no message inside a side is lost.
 
 Outcome of a side: commit, abort or wait. It waits if some process there is
 undecided. All orders of delivery are explored. `--json` prints the outcomes
