@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
+import { billboards, pilot, sum } from "./render.ts";
+
+// The sweep recorded these totals in one pass; opening.py scored each token anew.
+const rows = gunzipSync(readFileSync(new URL("../../../../../../content/ml/nlp/decoding-strategies-experiments/results.jsonl.gz", import.meta.url)))
+  .toString().trim().split("\n").map((l) => JSON.parse(l));
+const at = (line: number, k: number) => rows.find((r) => r.line === line && r.k === k);
+const close = (a: number, b: number, e = 5e-3) => assert.ok(Math.abs(a - b) < e, `${a} and ${b}`);
+
+test("the totals are those the sweep recorded", () => {
+  close(sum(pilot.cut.logp), at(462, 100).raw.logp);
+  close(sum(pilot.full.logp), at(462, 1).raw.logp);
+  close(sum(pilot.blank.logp), at(462, 1).lp_empty);
+  close(sum(billboards.copy.logp), at(818, 100).norm.logp);
+  close(sum(billboards.full.logp), at(818, 5).norm.logp);
+  assert.equal(pilot.cut.text, at(462, 100).raw.text);
+  assert.equal(billboards.copy.text, at(818, 100).norm.text);
+});
+
+test("what the text says of places in the beam", () => {
+  assert.ok(pilot.cut.place!.slice(0, 12).every((p) => p === 1));
+  assert.equal(pilot.cut.place!.at(-1), 58);
+  assert.equal(billboards.copy.pieces.indexOf("▁has"), 5);
+  assert.equal(billboards.copy.place![5], 24);
+  assert.equal(billboards.copy.place!.at(-1), 1);
+  close(Math.exp(sum(pilot.cut.logp) - sum(pilot.full.logp)), 8.3, 0.1);
+});
