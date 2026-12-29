@@ -2,8 +2,9 @@
 
 A program called "web" listens on TCP port 443 and holds two connections from
 203.0.113.5. A program called "h3" has UDP port 443. The script saves what ss
-prints (sockets.txt), then sends one packet after another from a second
-network namespace and notes who read it (answers.json).
+prints, rearranged and without the states (sockets.txt), then sends one packet
+after another from a second network namespace and notes who read it
+(answers.json).
 
 Run as root:  python3 record.py
 """
@@ -84,6 +85,18 @@ def tcp(src, port, to=443):
     return s
 
 
+def table():
+    """What ss prints, a line for each socket, listening ones first."""
+    rows = []
+    for line in sh(f"ip netns exec {SERVER} ss -Htunap").splitlines():
+        proto, state, _, _, here, there, who = line.split()
+        rows.append((proto, state, here, there, who.split('"')[1]))
+    rows.sort(key=lambda r: (r[0] != "udp", r[1] != "LISTEN", r[3]))
+    fmt = "{:<4}{:<6}{:<15}{}"
+    lines = [fmt.format("who", "proto", "local", "peer")]
+    return lines + [fmt.format(who, proto, here, there) for proto, _, here, there, who in rows]
+
+
 def main():
     sh(f"ip netns add {SERVER}; ip netns add {CLIENT}")
     sh(f"ip -n {SERVER} link add v0 type veth peer name v1 netns {CLIENT}")
@@ -101,21 +114,14 @@ def main():
     first, second = tcp(NEAR, 50000), tcp(NEAR, 50001)
     heard(web, h3)
 
-    rows = []
-    for line in sh(f"ip netns exec {SERVER} ss -Htunap").splitlines():
-        proto, state, _, _, here, there, who = line.split()
-        rows.append((proto, state, here, there, who.split('"')[1]))
-    rows.sort(key=lambda r: (r[0] != "udp", r[1] != "LISTEN", r[3]))
-    fmt = "{:<5}{:<5}{:<16}{}"
-    lines = [fmt.format("who", "", "local", "peer")]
-    lines += [fmt.format(who, proto, here, there) for proto, _, here, there, who in rows]
-    (HERE / "sockets.txt").write_text("\n".join(lines) + "\n")
+    (HERE / "sockets.txt").write_text("\n".join(table()) + "\n")
 
     answers = {"kernel": platform.release()}
     second.send(b"x")
     answers[f"tcp {NEAR}:50001 > 443"] = heard(web, h3)
     third = tcp(FAR, 50001)
     answers[f"tcp {FAR}:50001 > 443, first packet"] = heard(web, h3)
+    answers["line added"] = [line for line in table() if f"{FAR}:50001" in line]
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     u.bind((NEAR, 50001))
     u.sendto(b"x", (HOST, 443))
