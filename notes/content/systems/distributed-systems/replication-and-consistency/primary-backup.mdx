@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "When a backup may take over from a primary. You are the view service and see only pings, then two servers that hear of the change at different times. Measured in PostgreSQL: writes that were acknowledged and are gone."
+description: "When a backup may take over from a primary, and what has to stop the old primary first. You decide from ping logs as the view service, then set who hears of the change when. Measured in PostgreSQL: acknowledged writes that are gone."
 sources:
   - title: "6.824 Lab 2: Primary/Backup Key/Value Service (MIT, 2014)"
     url: https://css.csail.mit.edu/6.824/2014/labs/lab-2.html
@@ -26,13 +26,13 @@ sources:
   - title: The Design of a Practical System for Fault-Tolerant Virtual Machines (Scales et al., 2010)
     url: https://pdos.csail.mit.edu/6.824/papers/vm-ft.pdf
     type: paper
-  - title: Chain Replication for Supporting High Throughput and Availability (van Renesse and Schneider, 2004)
-    url: https://www.usenix.org/legacy/event/osdi04/tech/full_papers/renesse/renesse.pdf
-    type: paper
-  - title: PostgreSQL 16 source, syncrep.c and xlogrecovery.c
+  - title: PostgreSQL 16 source, syncrep.c, xlogrecovery.c and spi.c
     url: https://github.com/postgres/postgres/tree/REL_16_STABLE/src/backend
     type: code
-  - title: Patroni documentation, replication modes and dynamic configuration
+  - title: "PostgreSQL 16 documentation: synchronous_commit"
+    url: https://www.postgresql.org/docs/16/runtime-config-wal.html
+    type: docs
+  - title: Patroni documentation, dynamic configuration, replication modes and watchdog
     url: https://github.com/patroni/patroni/tree/master/docs
     type: docs
 ---
@@ -41,159 +41,95 @@ S3 is healthy, it answers every ping, and it is the only server left. Whether it
 
 Three servers stand behind one key/value store. The **primary** receives every read and write, puts them in order, sends each to the **backup**, and answers the client once the backup has it too. The third server is idle, ready to become the next backup. A separate **view service** decides who is what, and numbers its decisions: view 1, view 2.
 
-Say you are the view service. You can't see a crash or look into a server. All you get is a ping a second from each one, with the number of the last view it has taken up. A server that has just started sends 0. For S1, taking up view 2 means copying its whole store to S3, the new backup, and it accepts no writes until S3 has everything.
+Say you are the view service. All you get is a ping a second from each server, with the number of the last view it has taken up. A server that has just started sends 0. For S1, taking up view 2 means copying its whole store to S3, the new backup, and it accepts no writes until S3 has everything. In which of these logs would you replace S1?
 
 <PingLog id="log" />
 
 ## What S1's 2 vouches for
 
-In log A, S1 has sent a 2. That one digit says that S3 holds a full copy, and also that every write accepted since then has gone through S3. <Try on="log" do="a:promote">S3 can take over</Try>, and clients notice a pause and nothing else.
+In log A, S1 has sent a 2. That digit says that S3 holds a full copy, and that every write since then has gone through S3. <Try on="log" do="a:promote">S3 can take over</Try>, and clients notice a pause and nothing else.
 
-In log B, S1 never got past 1. S3's own 2 is no help, because it only means that S3 has heard that it is the backup. <Try on="log" do="b:promote">Promote it</Try> and clients are sent to a server that doesn't have their data. The last complete copy, on S1, is overwritten when S1 comes back and is made S3's backup.
+In log B, S1 never got past 1. S3's own 2 is no help, because it only means that S3 has heard that it is the backup. <Try on="log" do="b:promote">Promote it</Try> and clients are sent to a server that doesn't have their data. If S1 then comes back, it becomes S3's backup, and its copy, the last complete one, is overwritten.
 
-So a view service leaves a view only after the primary of that view has acknowledged it. The price is that it can get stuck. In log B it has to <Try on="log" do="b:wait">leave a healthy server idle and wait</Try>, and if S1 never returns, it waits until a person decides to give the data up.
+So a view service leaves a view only after the primary of that view has acknowledged it, and can get stuck. In log B it has to <Try on="log" do="b:wait">leave a healthy server idle and wait</Try>, and if S1 never returns, it waits until a person decides to give the data up.
 
-Log C is the other way round: S1 is answering, and has to go. The 0 says that it crashed and started again between two pings, with an empty memory. <Try on="log" do="c:wait">Keep it</Try>, and a second later its pings look like everyone else's, while it answers from an empty store.<Side>All stores here are in memory, as in the [MIT course lab](https://css.csail.mit.edu/6.824/2014/labs/lab-2.html) this protocol comes from. The lab has every server ping with 0 after a restart for this reason.</Side>
+In log C, S1 is answering and has to go. The 0 says that it crashed and started again between two pings, with an empty memory. <Try on="log" do="c:wait">Keep it</Try>, and a second later its pings look like everyone else's, while it answers from an empty store.<Side>All stores here are in memory, as in the [MIT course lab](https://css.csail.mit.edu/6.824/2014/labs/lab-2.html) this protocol comes from. The lab has every server ping with 0 after a restart for this reason.</Side>
 
 ## A primary that hasn't heard
 
-Look at the writes in <Try on="log" do="a:promote">log A</Try> after S2 dies. S1 is fine and accepts nothing until S3 has replaced S2. It could carry on alone, except that it can't tell a dead backup from one that has been made the primary in its place.
+In log A, no write was accepted <Try on="log" do="a:promote">in seconds 3 to 5</Try>, from the death of S2 until S3 had its copy. S1 was healthy then and had all the data, but it mustn't carry on alone. A backup that doesn't answer may be dead, or it may have been made the primary in S1's place, because S1 has lost its connection to the view service. Then S1 can't be told of view 2, while clients go on sending it work.
 
-That second case happens when it is S1's connection to the view service that breaks, and not S1. Its pings stop, so view 2 is announced, and S1 can't be told. Clients that still think it is the primary go on sending it work.
-
-What stops S1 is the server that it has to ask. S2 agrees to S1's requests as long as it knows only view 1, and refuses them once it has heard of view 2. In the figure, view 2 is announced at second 0. You set when each of the others hears of it, and S3 has somehow been given a full copy of the store.
+What stops S1 in that case is S2, which agrees to its requests as long as it knows only view 1, and refuses them once it has heard of view 2. Below, view 2 is announced at second 0, and you set when S2 and S3 hear of it. In the first pair of bars, view 2 makes S2 the primary. In the second pair it makes S3 the primary, and S3 has a full copy, so missing data can't be the objection.
 
 <Handover id="over" />
 
-If S2 takes over, S1 loses its backup at the very moment S2 starts to serve, <Try on="over" do="9 2">however late the news comes</Try>, because one server does both. If S3 takes over, those are two events on two machines. With <Try on="over" do="8 1">S3 told first</Try>, S1 and S3 both accept writes and tell their clients that all is well, which is called **split brain**.
+If S2 takes over, S1 loses its backup at the very moment S2 starts to serve, <Try on="over" do="S2 9 2">however late the news comes</Try>, because the server that refuses S1 is the one that replaces it. If S3 takes over, the refusal and the start happen on two machines. With <Try on="over" do="S3 8 1">S3 told first</Try>, S1 and S3 both accept writes and tell their clients that all is well, which is called **split brain**.
 
-A full copy of the data is therefore not enough. Whoever takes over also has to be able to stop the old primary, wherever it is and whatever it believes, and only its backup can do that.
+A full copy of the data is therefore not enough. Before anyone takes over, something has to keep the old primary from finishing another request, wherever it is and whatever it believes. In this protocol only its backup is in a position to do that.
 
-That is also why reads go to the backup, although they change nothing. If <Try on="over" do="3 3 alone">S1 answers reads by itself</Try>, it can hand out old values for as long as it is cut off. A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] saves the trip: the view service promises to promote nobody before a set time, and until then S1 can read alone.
+That is also why reads go to the backup, although they change nothing. If <Try on="over" do="S2 3 3 alone">S1 answers reads by itself</Try>, it can hand out old values for as long as it is cut off.
 
-## Two servers where Raft wants three
+## Stopping it without the backup
 
-Two copies are enough to survive one crash, and $f+1$ to survive $f$. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] needs three servers and $2f+1$, because its servers also have to settle among themselves who leads. Primary-backup hands that question to the view service, which can crash like anything else. The usual answer is to run the view service, and only that, as a [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Paxos group]], since it has something to decide only when a view changes.
+A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] spares reads the trip to the backup. The view service promises to promote nobody before a set time, and until then S1 answers reads alone. It has to stop a little early, by as much as its clock may differ from the view service's.
 
-The arrangement extends to more than two copies. In [[systems/databases/distributed-data/ch5-replication|chain replication]] the servers stand in a row, updates enter at the head, and the tail handles queries and sends all replies.
+VMware's [fault-tolerant virtual machines](https://pdos.csail.mit.edu/6.824/papers/vm-ft.pdf), in the design published in 2010, use a shared disk and no view service. When the primary and its twin lose touch, each tries to set the same flag on the disk. The one that succeeds goes on alone, and the other halts itself.
 
-VMware's [fault-tolerant virtual machines](https://pdos.csail.mit.edu/6.824/papers/vm-ft.pdf) replicate a whole computer this way, and have no view service. The primary records whatever its twin couldn't work out by itself, such as the moment of an interrupt or the time read from a clock, and the backup replays the record.<Side>This covers virtual machines with one processor. With more, the paper says, "nearly every access to shared memory can be a non-deterministic operation".</Side> Nothing leaves the primary for the network until the backup has confirmed the record up to that point.
+## What a third server buys Raft
 
-When the two lose touch, each tries to set the same flag on the disk they share, with an atomic test-and-set. The first one goes on alone. The other finds the flag set and halts itself.
+With a view service, two copies are enough to survive one crash. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] needs three, because its servers elect the leader themselves, by majority. A majority is also enough to save a write, so Raft's writes go on while one follower is silent, whereas a silent S2 holds up every write until it has been replaced.
+
+The view service can crash too. S1 and S2 carry on without it, but nobody can be replaced until it is back. Running it as a [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Paxos group]], several servers that decide by majority, brings three servers back, but small ones: they store the view and none of the data.
 
 <span id="measurement-postgresql-streaming-replication"></span>
 
 ## PostgreSQL leaves it to you
 
-Clients whose requests time out ask the view service for the view and resend. A resent operation may already have been applied, if the old primary forwarded it and failed before replying. Servers therefore filter duplicates by client ID and sequence number ([[systems/distributed-systems/foundations/RPC|at-most-once]] semantics), and the duplicate table is replicated with the data.
+A PostgreSQL standby replays the primary's log, and `pg_ctl promote` turns it into a primary. Nothing tells the old one, and it asks the standby only if two settings say so:
 
-I tried both failures on version 16, with eight clients inserting rows and a link that takes 1 ms each way. In the crash, the primary and the link die at once. In the split, only the link dies, the standby is promoted, and the clients write to the old primary for 3 more seconds. The last two columns count rows that a client was told were saved and that the new primary doesn't have.
+- `synchronous_standby_names` says which standbys count. **It is empty by default.**
+- `synchronous_commit` says how far a commit has to get. Its default is `on`, which waits for a named standby's disk. With none named, it waits [for the local disk only](https://www.postgresql.org/docs/16/runtime-config-wal.html), the same as `local`.
 
-<LeaseFailover preset="crash" />
+I tried two failures on version 16, with eight clients inserting rows. In the crash, the primary dies. In the split, only the link between the servers dies, the standby is promoted, and the clients go on writing to the old primary. A row counts as lost if a client was told that it was saved and the new primary doesn't have it.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant VS as View service
-    participant P as Primary (view i)
-    participant B as Backup (view i)
-    participant S as Idle server
-
-    C->>P: put(k, v)
-    Note over P: Primary crashes
-    Note over VS,P: P missed n pings.<br/>View i+1: B primary,<br/>S backup.
-
-    B->>VS: ping(i)
-    VS-->>B: view i+1
-    S->>VS: ping
-    VS-->>S: view i+1
-
-    B->>S: state transfer
-    S-->>B: ack (state initialized)
-    B->>VS: ping(i+1) (acknowledges view)
-
-    Note over C: put times out
-    C->>VS: query current view
-    VS-->>C: view i+1 (primary = B)
-    C->>B: put(k, v) (resend)
-```
-
-## Split brain
-
-A primary that is partitioned from the view service, but still running, may be replaced. Two servers then each hold a view in which they are primary, a condition called split brain. The [[#Rules]] ensure that at most one of them can complete operations.
-
-Suppose view 1 has primary S1 and backup S2, and S1 is partitioned from the view service but not from client C or from S2. The view service declares view 2 with S2 as primary. C still holds view 1 and sends `put(x, 5)` to S1. By rule 2, S1 forwards it to S2, which is in view 2 and rejects it by rule 3. C eventually resends to S2.
-
-Reads are forwarded for the same reason. If S1 answered `get(x)` alone, C could read a value that S2 has since overwritten.
-
-VM-FT has no view service. A VM must win an atomic test-and-set on shared storage before going live, and the loser halts itself.
-
-### Leases
-
-A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] lets the primary answer reads without forwarding them. The view service grants the primary a lease of term $L$ in each ping response. The primary serves only while the lease, counted from when it sent the ping, is valid. The view service promotes the backup only after the last lease it granted has expired by its own clock. Because the grant arrives after the ping was sent, the old primary stops first, provided clock drift is bounded. [[systems/distributed-systems/case-studies/google-file-system|GFS]] grants 60 s chunk leases. On losing contact with a primary, it waits for that primary's lease to expire before granting another.
-
-In the second simulation, a partition cuts S1 and client A off from the view service, S2 and client B, and the primary answers reads itself instead of forwarding them. Without a lease this breaks the forwarding rule. S1 answers A's reads after S2 has accepted B's writes, so the reads are stale, as reads from Dynamo's [[systems/distributed-systems/case-studies/dynamo-db|partial quorums]] can be. With the lease, S1 stops serving before S2 is promoted.
-
-The lease does not make asynchronous replication durable. Writes that S1 acknowledged but never shipped to S2 are lost.
-
-<LeaseFailover preset="partition" />
-
-## Rules
-
-1. The primary in view $i + 1$ must have been the backup or the primary in view $i$ (except in the first view).
-2. The primary must wait for the backup to accept and execute each operation before replying to the client (if a backup exists).
-3. The backup must accept forwarded requests only if its view is current.
-4. A non-primary must reject client requests.
-5. Every operation must happen entirely before or entirely after any state transfer.
-
-## Measurement: PostgreSQL streaming replication
-
-In PostgreSQL's streaming replication a standby replays the primary's write-ahead log (WAL), and `pg_ctl promote` makes it a primary. There is no view service. Promotion and fencing are left to external tools.
-
-`synchronous_commit` sets how much of rule 2 a commit observes ([`xact.h`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/include/access/xact.h)). `local` waits only for the primary's own WAL flush, which is asynchronous replication. `remote_write` also waits for the standby to write the WAL to its operating system, `on` for the standby to flush it, and `remote_apply` for the standby to replay it.
-
-For commit latency, a primary and one synchronous standby (PostgreSQL 16.15) ran on one machine, with replication passing through a proxy that delays each direction by 1 ms. One client made 1,000 single-row inserts per setting. Each value is the median over five clusters of one run's median or 99th percentile latency.
-
-| Setting | Commit waits for | Median (ms) | p99 (ms) |
+| A commit waits for | One client's commit | Lost in a crash | Lost in a split |
 | --- | --- | --- | --- |
-| own disk (`local`) | 0.29 ms | 0 to 24 | 21,281 to 71,042 |
-| standby has it in memory (`remote_write`) | 3.26 ms | 0 | not run |
-| standby has it on disk (`on`) | 3.21 ms | 0 | 0 |
-| the same, but clients give up after 1 s | | not run | 21 to 59 |
+| own disk (`local`, or `on` with no standby named) | 0.29 ms | 0 to 24 | 7,000 to 9,400 a second |
+| disk of the named standby (`on`) | 3.21 ms | 0 | 0 |
+| the same, but clients give up after 1 s | not run | not run | about 7 a second |
 
-With `local`, the median crash cost 8 rows, about what these clients insert in the millisecond that the link takes. In the split there is no such limit, and the loss grows until someone switches the old primary off.
+A crash costs what was still on its way to the standby. In a split the loss grows until someone switches the old primary off.
 
-With `on`, the old primary did what S1 does in the figure: every commit waited for a standby that would never answer. The crash left a smaller problem behind. Up to 7 rows were on the new primary though no client had been told so, and a client that sends such a row again inserts it twice unless the servers [[systems/distributed-systems/foundations/RPC|recognise the repeat]]. That memory of past requests has to be replicated along with the data.
+With the standby named, the old primary's commits stopped as S1's writes do in the figure. Its reads went on, because PostgreSQL never asks a standby about those, so they can return old values.
+
+[Patroni](https://github.com/patroni/patroni/blob/master/docs/dynamic_configuration.rst) supplies the missing view service. The primary holds a lease in a store such as etcd, and Patroni shuts it down when the lease can't be renewed. If Patroni itself has crashed, a [watchdog](https://github.com/patroni/patroni/blob/master/docs/watchdog.rst) device can reset the machine.
+
+With `synchronous_mode`, Patroni also sets `synchronous_standby_names`, and only the last primary or the synchronous standby may [promote itself](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst).
 
 ## Giving up on a commit
 
-The last row of the table is odd. The setting is the safe one, and rows are lost all the same, because the clients stopped waiting. Below, `s1` is the old primary, cut off from `s2`, which has been promoted. The `^C` is a client that has waited long enough.
+The last row of the table has the safe settings, and rows are lost all the same, because the clients stopped waiting. Below, `s1` is the old primary, cut off from `s2`, which has been promoted. The `^C` is a client that has waited long enough.
 
 <Listing id="cancel" file="primary-backup-experiments/results/cancelled_commit.txt" name="Recorded by cancelled_commit.py on PostgreSQL 16.16" />
 
-The answer is <Try on="cancel" do="8">`INSERT 0 1`</Try>, the same as for any insert that worked. Row 10 is on `s1` and not on `s2`. `s1` had put the commit into its own log before it began to wait, so by the time of the `^C` [the waiting was all that could be cancelled](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/replication/syncrep.c). A database driver with a query timeout sends the same request without anyone at a keyboard, and what it gets back is a success with a warning attached.
+The answer is <Try on="cancel" do="8">`INSERT 0 1`</Try>, the same as for any insert that worked, and yet row 10 is on `s1` and not on `s2`. `s1` had put the commit into its own log before it began to wait, so by the time of the `^C` [the waiting was all that could be cancelled](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/replication/syncrep.c).
 
-<details>
-<summary>What Patroni adds, and five seconds that aren't its fault</summary>
-
-[Patroni](https://github.com/patroni/patroni/blob/master/docs/dynamic_configuration.rst) supplies the missing view service. The leader holds a key with a time limit (`ttl`, 30 s by default) in a store such as etcd, and demotes itself when it can't renew it for longer than `retry_timeout` (10 s). It requires `loop_wait + 2 * retry_timeout <= ttl`, which keeps the demotion ahead of the key's expiry. Its [documentation](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst) warns of the cancelled commit too, even with `synchronous_mode_strict`.
-
-`statement_timeout` doesn't cause the loss: PostgreSQL [switches it off](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/tcop/postgres.c) before the commit begins. A cancel request from the client does.
-
-Promotion took 30 to 45 ms in all 30 crash trials, and in 9 of the 15 split trials. In the other 6 it took 5.0 s. In [`xlogrecovery.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlogrecovery.c), a standby whose last attempt to stream failed less than `wal_retrieve_retry_interval` (5 s) ago sleeps out the rest of that time before it looks at the request to promote, and here the link had been cut a moment earlier.
-
-</details>
+A client library that enforces a timeout by cancelling the query sends the same request, and Patroni's documentation [warns of it](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst) even for its strict mode. The statement succeeds, so a program that only checks for errors counts the row as saved. The warning is the only sign that it may not be.
 
 <details>
 <summary>How this was measured and modelled</summary>
 
-**PostgreSQL.** Version 16.15, two servers on one shared virtual machine (4 vCPUs of an Intel Xeon at 2.3 GHz, 15 GB, Linux 6.18.44), measured in December 2026 while other work used half of the processors. The standby streams through a proxy that holds every chunk for 1 ms in each direction. Commit times are for one client: 1,000 inserts per setting on each of five clusters, the middle of the five medians. The five ranged from 3.03 to 3.28 ms with `on`, and from 3.05 to 3.31 with `remote_write`, so the table doesn't separate the two. `remote_apply`, which waits for the replay as well, took 3.34 ms, and a `select 1` through the proxy 2.45.
+**PostgreSQL.** Version 16.15, two servers on one shared virtual machine (4 vCPUs of an Intel Xeon at 2.3 GHz, 15 GB, Linux 6.18.44), measured in December 2026 while other work used half of the processors. `synchronous_standby_names` named the standby throughout, also for `local`. The standby streams through a proxy that holds every chunk for 1 ms in each direction.
 
-Crashes: ten trials per setting, 2 to 3 seconds into the run, by freezing every process of the primary, dropping what the proxy held and killing the server. Splits: five trials per setting. A person or a tool would first have to notice the failure; here the standby was promoted at once.
+Commit times are for one client: 1,000 inserts per setting on each of five clusters, the middle of the five medians. Two more settings of `synchronous_commit` took about as long as `on`: `remote_write`, which waits until the standby has the commit in memory (3.26 ms), and `remote_apply`, which waits for the replay as well (3.34 ms). `remote_write` lost nothing in ten crashes either, but would if the standby's operating system crashed too.
 
-`remote_write` would lose rows if the standby's operating system crashed as well.
+Crashes: ten trials per setting, 2 to 3 seconds into the run, by freezing every process of the primary, dropping what the proxy held and killing the server. The median loss with `local` was 8 rows. With `on`, up to 7 rows were on the new primary that no client had been told about. A client that sends such a write again has it done twice, unless the servers [[systems/distributed-systems/foundations/RPC|recognise the repeat]].
 
-**The ping logs** are runs of a small model of the protocol: three servers, one write a second, a copy that is slower in log B. Its test tries 29,400 combinations of two faults. As long as one server of the current view still had all the data, a view service that follows the rules never put a primary in charge that lacked an acknowledged write. One that doesn't wait for the acknowledgement did in 1,104 cases, one that promotes the idle server in 9,168, and one that overlooks a 0 in 4,612.
+Splits: five trials per setting. The standby was promoted at once, and the clients wrote for 3 seconds after the promotion had finished. It took about 40 ms in 9 of the 15 trials and 5.0 s in the other 6, so the clients had 3 or 8 seconds in all: 21,281 to 28,411 rows lost in 3 seconds and 71,042 in 8 with `local`, 21 to 23 and 57 to 59 when clients gave up. In the slow trials the standby had accepted the request, and [then slept out](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlogrecovery.c) the 5 seconds between attempts to reach the primary (`wal_retrieve_retry_interval`).
+
+**Settings.** On 16.16, with the link cut, [a second script](primary-backup-experiments/results/settings.txt) checked that an insert returns at once with both settings at their defaults, and waits once the standby is named. The server's own `statement_timeout` doesn't end that wait for a plain insert, but does for a `commit` inside a `DO` block, with the same warning as above.
+
+**The ping logs** are runs of a small model of the protocol: three servers, one write a second, a copy that is slower in log B. Its test tries 14,700 pairs of faults on two different servers, each at two copying speeds. As long as one server of the current view still had all the data, a view service that follows the rules never put a primary in charge that lacked an acknowledged write. One that doesn't wait for the acknowledgement did in 1,104 of the 29,400 runs, one that promotes the idle server in 9,168, and one that overlooks a 0 in 4,612.
 
 **The handover** follows three servers that act on the newest view they have heard of, checked against a second program that asks each of them ten times a second.
 

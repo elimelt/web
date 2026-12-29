@@ -56,7 +56,7 @@ def main():
     print(ask("p", "show server_version").split("\n")[2].strip(), file=sys.stderr)
     print(f"s1=> {sql};\n^C", end="")
     for line in said.split("\n"):
-        print(textwrap.fill(line, 58, subsequent_indent=" " * 10))
+        print(textwrap.fill(line, 44, subsequent_indent="  "))
     for which, name in (("p", "s1"), ("s", "s2")):
         got = int(re.search(r"\n\s*(\d+)\n", ask(which, "select max(id) from orders"))[1])
         print(f"{name}=> select max(id) from orders;\n{got}")

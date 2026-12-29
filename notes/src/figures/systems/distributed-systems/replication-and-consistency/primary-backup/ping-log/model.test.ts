@@ -33,8 +33,8 @@ test("what each choice costs, as the text says", () => {
 test("while the backup is dead and no new one is ready, nothing is acknowledged", () => {
   for (const l of ["a", "b"] as const) {
     const r = play(l, "none");
-    assert.deepEqual(r.acks.slice(2, 4), [false, false]);
-    assert.equal(r.acks[5], l === "a");
+    // Log A: nothing in seconds 3 to 5, as the text says, and a write again in second 6.
+    assert.deepEqual(r.acks.slice(1, 6), [true, false, false, false, l === "a"]);
   }
 });
 
