@@ -18,6 +18,7 @@ model, of one TCP sender crossing a drop-tail bottleneck:
 
 Writes summaries the figure's tests compare against:
   python3 cwnd_reference.py > reference.json
+  python3 cwnd_reference.py steer > steer_reference.json   # the path on the page
 """
 import collections
 import heapq
@@ -30,11 +31,12 @@ C, BETA = 0.4, 0.7
 ALPHA = 3 * (1 - BETA) / (1 + BETA)
 
 
-def simulate(algo, rtt_ms, rate_mbps=100, buffer_bdp=0.5, seconds=30.0, iw=10):
+def simulate(algo, rtt_ms, rate_mbps=100, buffer_bdp=0.5, seconds=30.0, iw=10, rate_at=None, buf=None):
     rate = rate_mbps * 1e6 / PKT_BITS
+    rate_at = rate_at or (lambda t: rate)
     base = rtt_ms / 1000
     bdp = rate * base
-    buf = max(1, round(buffer_bdp * bdp))
+    buf = buf or max(1, round(buffer_bdp * bdp))
     ev = []  # (time, order, kind, seq)
     order = 0
 
@@ -57,6 +59,7 @@ def simulate(algo, rtt_ms, rate_mbps=100, buffer_bdp=0.5, seconds=30.0, iw=10):
     w_max, epoch, k, w_est = 0.0, -1.0, 0.0, 0.0
     events = 0
     delivered = 0
+    lost = 0
     samples = []          # (t, cwnd)
     min_rtt = base
 
@@ -72,14 +75,15 @@ def simulate(algo, rtt_ms, rate_mbps=100, buffer_bdp=0.5, seconds=30.0, iw=10):
         cwnd = ssthresh
 
     def transmit(t, seq):
-        nonlocal queue_len, link_free, xmit
+        nonlocal queue_len, link_free, xmit, lost
         xmit += 1
         in_flight[xmit] = (seq, t)
         if queue_len >= buf:
+            lost += 1
             return  # dropped at the bottleneck
         queue_len += 1
         start = max(t, link_free)
-        link_free = start + 1 / rate
+        link_free = start + 1 / rate_at(t)
         push(link_free, "depart", xmit)
 
     def pipe():
@@ -165,11 +169,15 @@ def simulate(algo, rtt_ms, rate_mbps=100, buffer_bdp=0.5, seconds=30.0, iw=10):
     return {
         "algo": algo, "rtt_ms": rtt_ms, "rate_mbps": rate_mbps, "buffer_bdp": buffer_bdp, "seconds": seconds,
         "utilization": delivered * PKT_BITS / seconds / (rate_mbps * 1e6),
-        "mean_cwnd": area / span, "congestion_events": events,
+        "mean_cwnd": area / span, "congestion_events": events, "delivered": delivered, "lost": lost,
     }
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:] == ["steer"]:
+    halved = lambda t: 2000 if 25 <= t < 40 else 4000
+    runs = [simulate(a, 100, 48, seconds=60.0, rate_at=halved, buf=150) for a in ("reno", "cubic")]
+    json.dump({"generator": "cwnd_reference.py steer", "runs": runs}, sys.stdout, indent=1)
+elif __name__ == "__main__":
     out = []
     for algo in ("reno", "cubic"):
         for rtt in (10, 20, 40, 80):
