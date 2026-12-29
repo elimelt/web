@@ -121,7 +121,7 @@ def per_call(points):
 
 
 src = open(closest_pair.__file__).read()
-stop = "if strip[j][1] - q[1] >= best:"
+stop = "if s[1] - q[1] >= best:"
 assert stop in src
 space = {}
 exec(src.replace(stop, "if False:"), space)

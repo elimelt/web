@@ -8,7 +8,7 @@ import { CUTS, DIGITS, MS, cell, piece, products } from "./model.ts";
 const FINEST = 7;
 export const START = 2;
 /** The first cut is strongest, as in the square of pairs. */
-const shade = (depth: number): string => Math.max(0.4, 0.92 * 0.82 ** depth).toFixed(2);
+const shade = (depth: number): string => Math.max(0.5, 0.92 * 0.82 ** depth).toFixed(2);
 
 export function squareSvg(k: number): string {
   const d = Math.min(k, FINEST);
@@ -21,7 +21,7 @@ export function squareSvg(k: number): string {
       if (kept) paths[parted] += `M${c * size} ${r * size}h${size}v${size}h-${size}z`;
     }
   }
-  const pale = Math.sqrt(products(k) / products(d)).toFixed(2);
+  const pale = ((products(k) / products(d)) ** 0.25).toFixed(2);
   const lines = d < 5 ? "" : ' stroke-width="0"';
   return `<g opacity="${pale}"${lines}>${paths.map((p, i) => (p ? `<path class="${i === d ? "ca-within" : "ca-cross"}" opacity="${i === d ? 1 : shade(i)}" d="${p}"/>` : "")).join("")}</g>`;
 }
@@ -60,5 +60,5 @@ export function render(): string {
 <div class="ca-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Digit products and measured time against the size at which cutting stops, as shares of the uncut product"><g data-part="plot">${plotSvg(START, START)}</g></svg>
 <input type="range" name="cuts" min="0" max="${CUTS}" value="${START}" aria-label="Number of cuts" aria-valuetext="${cutText(START)}" disabled></div></div>
 <p class="ca-read" data-part="readout" aria-live="polite">${readoutHtml(START)}</p>
-<p class="ca-key">Left: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. The next cut takes a white quarter out of it, as out of any other piece. Right: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
+<p class="ca-key">Blocks: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. The next cut leaves a quarter of it empty, as of any other piece. Curves: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
 }

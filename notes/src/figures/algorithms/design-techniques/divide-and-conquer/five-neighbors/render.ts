@@ -27,7 +27,7 @@ export function boxSvg(points: Pt[], live: boolean, squares = false): string {
     .map((p, i) => {
       const [x, y] = px(p);
       const cls = i === 0 ? "fn-p" : p.x < 0 ? "fn-same" : "fn-across";
-      return `<g class="fn-dot ${cls}" data-i="${i}" transform="translate(${f(x)} ${f(y)})"${live ? ' tabindex="0" role="button"' : ""} aria-label="${name(p, i)}"><circle class="fn-grip" r="34"/><circle r="${R}"/>${i ? "" : '<text x="20" y="-14">p</text>'}</g>`;
+      return `<g class="fn-dot ${cls}" data-i="${i}" transform="translate(${f(x)} ${f(y)})"${live ? ' tabindex="0" role="button"' : ""} aria-label="${name(p, i)}"><circle class="fn-grip" r="34"/>${live ? '<circle class="fn-ring" r="21"/>' : ""}<circle r="${R}"/>${i ? "" : '<text x="24" y="-18">p</text>'}</g>`;
     })
     .join("");
   const widths = [[-20, S / 2 + 8], [S / 2, S + 31], [1.5 * S, S + 31]].map(([x, y]) => `<text class="fn-size" x="${x}" y="${y}">δ</text>`).join("");
@@ -39,7 +39,7 @@ ${squares ? `<path class="fn-squares" d="M0 ${S / 2}H${2 * S}M${S / 2} 0V${S}M${
 export function statusHtml(points: Pt[]): string {
   const above = points.length - 1;
   const free = room(points).length > 0;
-  const say = above === 5 ? "Nobody gets a sixth in." : free ? "There is room for another in the white." : "No white left, unless you move one.";
+  const say = above === 5 ? "Nobody gets a sixth in." : free ? "There is still room for another." : "No room left, unless you move one.";
   return `<b>${word(above)}</b> above p. ${say}`;
 }
 

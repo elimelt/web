@@ -6,7 +6,6 @@ import { levels } from "./model.ts";
 const CUTS = 3;
 const ROOT = 42;
 const ROW = 26;
-const GAP = 30;
 const TOTALS = ["<i>n</i>", "<i>n</i> log <i>n</i>", "<i>n</i><sup>1.585</sup>", "<i>n</i><sup>2</sup>"];
 /** Which level sets the total: the first, all of them, or the last. */
 const leads = (a: number, i: number): boolean => a === 2 || (a < 2 ? i === 0 : i === CUTS);
@@ -27,9 +26,7 @@ function tree(a: number): string {
 }
 
 export function render(): string {
-  const total = widths.reduce((t, w) => t + w, 0);
-  const columns = widths.map((w) => `minmax(0, ${((w / total) * 100).toFixed(2)}fr)`).join(" ");
-  const cells = [1, 2, 3, 4].map((a) => `<div>${tree(a)}<p><span><b>${a}</b> <small>${a > 1 ? "pieces" : "piece"}</small></span><span>${TOTALS[a - 1]}</span></p></div>`).join("");
-  return `<div class="lw-row" style="grid-template-columns:${columns};--gap:${((GAP / total) * 100).toFixed(1)}%">${cells}</div>
+  const cells = [1, 2, 3, 4].map((a) => `<div style="--w:${widths[a - 1]}">${tree(a)}<p><span><b>${a}</b> <small>${a > 1 ? "pieces" : "piece"}</small></span><span>${TOTALS[a - 1]}</span></p></div>`).join("");
+  return `<div class="lw-row">${cells}</div>
 <p class="lw-key">The first four levels. A box is one call, as wide as its work. The solid rows set the total, written below.</p>`;
 }
