@@ -40,7 +40,7 @@ def pays(number, lost_replies, calls=1):
                 ids.append(id)
                 return space["pay"](id, who, amount)
 
-            real, tiny_rpc.socket = tiny_rpc.socket, type("S", (), {"socket": Lossy, "SOCK_DGRAM": socket.SOCK_DGRAM})
+            real, tiny_rpc.socket = tiny_rpc.socket, Lossy
             try:
                 tiny_rpc.serve({"pay": pay})
             finally:
@@ -49,7 +49,7 @@ def pays(number, lost_replies, calls=1):
         server = threading.Thread(target=serve)
         server.start()
         ready.wait()
-        tiny_rpc.socket = socket
+        tiny_rpc.socket = socket.socket
         answers = []
         for _ in range(calls):
             try:
