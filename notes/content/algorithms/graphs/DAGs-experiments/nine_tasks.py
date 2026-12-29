@@ -81,6 +81,11 @@ def main():
     assert schedule(five, h5, 2, longest_first(five, h5))[1] == 10
     assert schedule(none, h5, 2, longest_first(none, h5))[1] == 11
 
+    # Three workers, six tasks of one hour and one of three: the long one last or first.
+    seven, h7 = {v: [] for v in range(7)}, {v: 1 for v in range(6)} | {6: 3}
+    assert schedule(seven, h7, 3, [0, 1, 2, 3, 4, 5, 6])[1] == 5
+    assert schedule(seven, h7, 3, [6, 0, 1, 2, 3, 4, 5])[1] == 3
+
     # Random graphs: order() is valid, raises on cycles, and Graham's bound holds.
     rng = random.Random(1)
     for _ in range(20000):

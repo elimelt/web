@@ -1,6 +1,7 @@
-"""The four numbers and the late compile in the note's section on Ninja.
+"""What the note says about zstd's build, and the schedules it draws.
 
-    python3 -I ninja_rules.py
+    python3 -I ninja_rules.py            the numbers
+    python3 -I ninja_rules.py --draw     zstd-schedules.json, for the figure
 
 List schedules of zstd's 124 build commands on 8 workers, from the command
 times recorded in raw/zstd-graph.json (three builds, December 2026). It is a
@@ -16,38 +17,89 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from listsched import bottom_level, list_schedule, topo
 
+WORKERS = 8
+DRAWN = 1  # the second build: its times are the median of the three under every rule
+LONG = {
+    "lib/CMakeFiles/libzstd_shared.dir/src-zstd/lib/compress/zstd_lazy.c.o": "zstd_lazy",
+    "lib/CMakeFiles/libzstd_static.dir/src-zstd/lib/compress/zstd_lazy.c.o": "zstd_lazy",
+    "fuzzer.c.o": "fuzzer",
+    "zstreamtest.c.o": "zstreamtest",
+}
+
 graph = json.load(open(os.path.join(HERE, "raw", "zstd-graph.json")))
 tasks = graph["tasks"]
 n = len(tasks)
-succ, npred = [[] for _ in tasks], [0] * n
+succ, pred = [[] for _ in tasks], [[] for _ in tasks]
 for a, b in graph["deps"]:
     succ[a].append(b)
-    npred[b] += 1
+    pred[b].append(a)
+npred = [len(p) for p in pred]
 seq = topo(n, succ, npred)
 real = [t["rule"] != "phony" for t in tasks]
 commands = bottom_level(seq, succ, [int(r) for r in real])
-fuzzer = next(i for i, t in enumerate(tasks) if t["output"].endswith("tests/fuzzer.c.o"))
+times = [[t["ms"][run] for t in tasks] for run in range(3)]
+seconds = [bottom_level(seq, succ, ms) for ms in times]
+long_ones = {next(i for i, t in enumerate(tasks) if t["output"].endswith(end)): name for end, name in LONG.items()}
 
-rows = []
-for run in range(3):
-    ms = [t["ms"][run] for t in tasks]
-    chain = bottom_level(seq, succ, ms)
-    keys = {
-        "file order": list(range(n)),
-        "most commands to come": [(-commands[v], v) for v in range(n)],
-        "most seconds to come": [(-chain[v], v) for v in range(n)],
-    }
-    row = {"no order is faster": max(sum(ms) / 8, max(chain)) / 1000}
-    for name, key in keys.items():
-        end, start, _ = list_schedule(n, succ, npred, ms, 8, key)
-        row[name] = end / 1000
-        row[f"{name}, fuzzer.c starts"] = start[fuzzer] / 1000
-        last = max(range(n), key=lambda v: start[v] + ms[v])
-        print(run + 1, name, "ends with", tasks[last]["output"])
-    row["fuzzer.c takes"] = ms[fuzzer] / 1000
-    row["slower commands"] = sum(x > ms[fuzzer] for x in ms)
-    row["seconds from the start of fuzzer.c to the end of its chain"] = chain[fuzzer] / 1000
-    rows.append(row)
-print(sum(real), "commands; chain from fuzzer.c:", commands[fuzzer], "commands")
-for name in rows[0]:
-    print(f"{statistics.median(r[name] for r in rows):8.2f}  {name}   {[round(r[name], 2) for r in rows]}")
+in_file = [[(v,) for v in range(n)]] * 3
+by_commands = [[(-commands[v], v) for v in range(n)]] * 3
+by_seconds = [[(-chain[v], v) for v in range(n)] for chain in seconds]
+
+
+def to_front(keys, chosen):
+    """The same priorities with some commands, and the phony statements they wait for, ahead of everything."""
+    front, todo = set(chosen), list(chosen)
+    while todo:
+        for u in pred[todo.pop()]:
+            assert not real[u]
+            front.add(u)
+            todo.append(u)
+    return [[(v not in front, *key[v]) for v in range(n)] for key in keys]
+
+
+def schedules(keys):
+    return [list_schedule(n, succ, npred, times[run], WORKERS, keys[run]) for run in range(3)]
+
+
+def median_end(keys):
+    return statistics.median(end for end, _, _ in schedules(keys)) / 1000
+
+
+def main():
+    print(sum(real), "commands,", sum(ms[v] < 500 for ms in times[DRAWN:DRAWN + 1] for v in range(n) if real[v]), "of them under 0.5 s")
+    for run in range(3):
+        # In every build these four are the longest commands and head the longest chains.
+        for of in (times[run], seconds[run]):
+            assert set(sorted((v for v in range(n) if real[v]), key=lambda v: -of[v])[:4]) == set(long_ones)
+        rest = max(times[run][v] for v in range(n) if v not in long_ones)
+        print(f"build {run + 1}:", ", ".join(f"{name} {times[run][v] / 1000:.2f}" for v, name in long_ones.items()), f"s, the next {rest / 1000:.2f} s")
+    low = [max(sum(times[run]) / WORKERS, max(seconds[run])) for run in range(3)]
+    print(f"{statistics.median(low) / 1000:5.2f}  the work divided by {WORKERS}, longer than any chain")
+    assert all(sum(times[run]) / WORKERS > max(seconds[run]) for run in range(3))
+
+    for name, keys in (("in the file", in_file), ("chain in commands", by_commands), ("chain in seconds", by_seconds)):
+        runs = schedules(keys)
+        assert sorted(end for end, _, _ in runs)[1] == runs[DRAWN][0]
+        late = ", ".join(f"{long_ones[v]} {runs[DRAWN][1][v] / 1000:.1f}" for v in long_ones)
+        print(f"{median_end(keys):5.2f}  {name}   {[round(end / 1000, 2) for end, _, _ in runs]}   starts: {late}")
+    for name, keys in (("in the file", in_file), ("chain in commands", by_commands)):
+        for v in long_ones:
+            print(f"{median_end(to_front(keys, [v])):5.2f}  {name}, but {long_ones[v]} first ({commands[v]} commands)")
+        print(f"{median_end(to_front(keys, list(long_ones))):5.2f}  {name}, but all four first")
+
+
+def draw():
+    """For each rule the end in ms and [worker, start, ms] of every command, then the four long ones by name."""
+    out = {}
+    for name, keys in (("file", in_file), ("commands", by_commands), ("seconds", by_seconds)):
+        end, start, worker = schedules(keys)[DRAWN]
+        bar = lambda v: [worker[v], start[v], times[DRAWN][v]]
+        out[name] = {
+            "end": end,
+            "bars": [bar(v) for v in range(n) if real[v] and v not in long_ones],
+            "long": [[long_ones[v], *bar(v)] for v in long_ones],
+        }
+    print("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v, separators=(',', ':'))}" for k, v in out.items()) + "\n}")
+
+
+draw() if "--draw" in sys.argv else main()
