@@ -1,4 +1,4 @@
-"""Prints the tables of the note from stale-delay.json and stale-race.json."""
+"""Prints the tables of the note and the numbers around them."""
 import json
 
 
@@ -35,3 +35,40 @@ for n in (4, 16):
                   " ".join(f"{t // 1000}s {mean([a[i] for a in best['acc']]):.1f}" for i, t in enumerate(best["marks_ms"])),
                   f"({min(last):.1f} to {max(last):.1f})  gradients {round(sum(best['gradients']) / 3)}",
                   f"updates {best['updates'][0]} late {best['mean_delay'][0]}")
+
+
+def crossing(curve, marks, target):
+    """Where a curve first reaches target, by a straight line between marks."""
+    before, at = 10.0, 0
+    for y, x in zip(curve, marks):
+        if y >= target:
+            return at + (x - at) * (target - before) / (y - before)
+        before, at = y, x
+
+
+def columns(runs):
+    return [mean(c) for c in zip(*runs)]
+
+
+print("gradients and simulated seconds until the mean of five seeds reaches an")
+print("accuracy, at the rate that gets there first")
+rows, alone = json.load(open("stale-reach.json")), json.load(open("stale-alone.json"))
+for name in ("sgd", "adam"):
+    for target in (75, 78):
+        got = [(crossing(columns(r["acc"]), r["marks_gradients"], target), r["rate"])
+               for r in alone if r["optimizer"] == name]
+        g, rate = min(x for x in got if x[0])
+        print(f"  {name:5} {target}%  one worker, on time   {g:6.0f}          rate {rate:g}")
+        for n in (4, 16):
+            for bound in (0, None):
+                got = []
+                for r in rows:
+                    if (r["n"], r["optimizer"], r["bound"]) == (n, name, bound):
+                        t = crossing(columns(r["acc"]), r["marks_ms"], target)
+                        if t:
+                            got.append((t / 1000, sum(r["gradients"]) / 5 * t / r["marks_ms"][-1], r["rate"]))
+                t, g, rate = min(got)
+                print(f"  {name:5} {target}%  {n:2} workers {'in step ' if bound == 0 else 'no bound'}   {g:6.0f}  {t:4.1f} s  rate {rate:g}")
+
+print("largest rate at which Adam learns with every seed, by updates late")
+print(" ", {r["delay"]: r["rate"] for r in json.load(open("stale-limit-adam.json")) if r["learns"]})

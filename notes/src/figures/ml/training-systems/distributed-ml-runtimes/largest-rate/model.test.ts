@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { RUNS, limit, runShare, share } from "./model.ts";
+import { RUNS, againstStep, limit, runShare, share } from "./model.ts";
 
 /** Follows the delayed descent itself and says whether it settles. */
 function settles(rate: number, late: number): boolean {
@@ -33,4 +33,15 @@ test("numbers in the text", () => {
   assert.equal(Math.round(runShare(RUNS[3][1]) * 100), 25);
   assert.equal(Math.round(share(15) * 100), 5);
   assert.equal(Math.round(runShare(RUNS[7][1]) * 100), 5);
+});
+
+test("a late gradient against one of an averaged step", () => {
+  assert.equal(Math.round(againstStep(4) * 100), 89);
+  assert.equal(Math.round(againstStep(16) * 100), 81);
+  assert.ok(Math.abs(againstStep(1e6) - Math.PI / 4) < 1e-6);
+  for (let n = 2; n < 5000; n++) assert.ok(againstStep(n) > Math.PI / 4);
+});
+
+test("the dots are at most 36% above the curve", () => {
+  for (const [late, rate] of RUNS) assert.ok(runShare(rate) / share(late) < 1.37, `${late}`);
 });

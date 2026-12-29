@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Where a training system keeps the model's weights decides who waits for a slow machine and what is lost when one dies. A time line of four workers to slow down, what a late gradient costs in learning rate and accuracy, and who chose which design.
+description: Where a training system keeps the model's weights decides who waits for a slow machine and what is lost when one dies. A time line of four workers to slow down, what a late gradient costs with SGD and with Adam, and who chose which design.
 sources:
   - title: "Dean et al. (2012), Large Scale Distributed Deep Networks (DistBelief)"
     url: https://proceedings.neurips.cc/paper_files/paper/2012/file/6aca97005c68f1206823815f66102863-Paper.pdf
@@ -51,6 +51,12 @@ sources:
   - title: "Liu et al. (2022), Monolith: Real Time Recommendation System With Collisionless Embedding Table"
     url: https://arxiv.org/abs/2209.07663
     type: paper
+  - title: "Douillard et al. (2023), DiLoCo: Distributed Low-Communication Training of Language Models"
+    url: https://arxiv.org/abs/2311.08105
+    type: paper
+  - title: "Douillard et al. (2026), Decoupled DiLoCo for Resilient Distributed Pre-training"
+    url: https://arxiv.org/abs/2604.21428
+    type: paper
   - title: Fashion-MNIST
     url: https://github.com/zalandoresearch/fashion-mnist
     type: dataset
@@ -58,7 +64,7 @@ sources:
 
 One of four machines is slow for a moment. In one design the other three stop. In another they carry on, with weights that are already out of date.
 
-The four are training one model together. Its weights are on a fifth machine, the parameter server. Again and again, each worker reads the weights, computes a gradient on its own share of the data and sends it back. Here worker 2 stalls on its third gradient. The server averages the four gradients of a step into one update, so nobody can start the next step before worker 2 is done.
+The four are training one model together. Its weights are on a fifth machine, the parameter server. Over and over, each worker reads the weights, computes a gradient on its own share of the data and sends it back. Here worker 2 stalls on its third gradient. The server averages the four gradients of a step into one update, so nobody can start the next step before worker 2 is done.
 
 <LateTimeline id="run" />
 
@@ -66,96 +72,88 @@ The four are training one model together. Its weights are on a fifth machine, th
 
 Let the workers get <Try on="run" do="stall 1">one step ahead</Try> of the slowest, and they fill part of the stall with work. With <Try on="run" do="stall 3">three steps</Try> they barely notice it.
 
-What they give up is in the numbers on the blocks. The server now applies each gradient as soon as it arrives, so by then the others have usually changed the weights it was computed from. Most gradients are two to four updates late, about one for each other worker. The one that stalled is nine late.
+The price is in the numbers on the blocks. The server now applies each gradient on arrival, and by then the others have usually changed the weights it was computed from. Most gradients are two to four updates late, and the one that stalled is nine late.
 
-A little slack seems to solve the problem. Now make <Try on="run" do="slow 3">worker 4 slow for good</Try>, still with three steps of slack, and follow the other three to the end.
+That was a single stall. Now make <Try on="run" do="slow 3">worker 4 slow for good</Try>, still with three steps of slack, and follow the other three to the end.
 
 ## A bound on being late
 
-They run freely for six or seven steps. By then they are three ahead, and from there on they wait at every step, just as they would have <Try on="run" do="slow 0">without any slack</Try>. A bound covers a stall. Against a machine that is always slow, it only puts off the waiting.
+The fast workers run freely for six or seven steps. Then they are three ahead of worker 4, and from there on they wait at every step, as they would have <Try on="run" do="slow 0">without any slack</Try>. A bound covers a stall, but with a machine that is always slow it only puts off the waiting.
 
 The rule is called *stale synchronous parallel*, SSP ([Ho et al., 2013](https://proceedings.nips.cc/paper_files/paper/2013/file/b7bb35b9c6ca2aee2df08cf09d7016c2-Paper.pdf)).<Side>It also limits how late a gradient can be. With a bound of $s$ steps and $N$ workers, each of the others can send at most $2s+1$ gradients while one is being computed, so none is more than $(2s+1)(N-1)$ updates late.</Side> A bound of zero is ordinary synchronous training.
 
-Only <Try on="run" do="slow none">no bound at all</Try> keeps the fast workers busy. The server then gets 49 gradients in the time drawn, against 28 in step. A server built from real processes shows the same: with one of four workers twice as slow, it applied 93 gradients a second in step, 97 with a bound of three and 165 with none.
+Only <Try on="run" do="slow none">no bound at all</Try> keeps the fast workers busy. The server then gets 49 gradients in the time drawn, against 28 in step. A server built from real processes shows the same: 93 gradients a second in step, 97 with a bound of three and 165 with none.
 
 ## The price of an old gradient
 
-A gradient points downhill from the weights it was computed on. By the time a late one arrives, the weights may have crossed the valley floor, and it pushes them further up the other side. The next few gradients, just as old, do the same. If the steps are small enough, the weights are still on the same slope when the gradient arrives, and being late does little harm.
+A gradient points downhill from the weights it was computed on. By the time a late one arrives, the weights may have crossed the valley floor, and it pushes them further up the other side. If the steps are small enough, the weights are still on the same slope when it arrives, and being late does little harm.
 
-So lateness limits the learning rate. The simplest valley is a quadratic. With a curvature of 1, gradient descent works there up to a learning rate of 2. Before you look at the curve, guess the largest rate that works when every gradient is three updates late.
+So lateness limits the learning rate. The simplest valley is a quadratic. With a curvature of 1 (the slope grows by 1 for each unit you move), gradient descent works there up to a learning rate of 2. Guess the largest rate that works when every gradient is three updates late.
 
 <LargestRate id="rate" />
 
-It is 0.45, less than a quarter. One update late already halves it, and for long delays, twice the delay means half the limit.<Side>For a delay of $d$ updates the limit is $2\sin\frac{\pi}{4d+2}$, divided by the curvature ([Giladi et al., 2019](https://arxiv.org/abs/1909.12340), equation 6).</Side> The dots are a three-layer network learning to classify Fashion-MNIST with plain SGD. Its loss is no quadratic, yet it follows the curve closely.
+It is 0.45, less than a quarter. One update late already halves the limit.<Side>For a delay of $d$ updates the limit is $2\sin\frac{\pi}{4d+2}$, divided by the curvature ([Giladi et al., 2019](https://arxiv.org/abs/1909.12340), equation 6).</Side> The dots are a three-layer network learning to sort the pictures of Fashion-MNIST with plain gradient descent on small batches (SGD). Its loss is no quadratic, but its limits are at most 36% above the curve.
 
-On a server without a bound, a gradient is on average $N-1$ updates late with $N$ workers. Sixteen workers means fifteen late, and a twentieth of the learning rate.
+Without a bound, a gradient is on average $N-1$ updates late with $N$ workers. Sixteen workers make it fifteen, which leaves a twentieth of the rate that one worker alone could use. At the lone worker's best rate the network ends up guessing.
 
-Leave the rate alone, and training can fail altogether. This is the same network after 1,000 updates, at the rate that was best with no delay. In brackets is its accuracy when the rate is tuned again for the delay. Guessing would get 10%.
+But training in step pays nearly the same. It averages sixteen gradients into one update, so each of them moves the weights by a sixteenth of the rate. At the largest rates the quadratic allows, a gradient that is fifteen late still moves them 81% as far.<Side>With $N$ workers it is $N\sin\frac{\pi}{4N-2}$: 89% for four, and never below $\pi/4$, or 79%.</Side>
 
-| | On time | 3 late | 7 late | 15 late |
-| --- | --- | --- | --- | --- |
-| SGD | 82% | 77% (78%) | 30% (76%) | 11% (70%) |
-| Momentum 0.9 | 82% | 76% (78%) | 19% (74%) | 10% (68%) |
-| Adam | 83% | 81% (81%) | 75% (76%) | 68% (73%) |
+So the extra gradients should pay for themselves. The table shows how many gradients the network needs to get 75% of the test images right, and how long a simulated server with one slow worker takes to deliver them. Every cell has its own best rate.
 
-Lower the rate as gradients get later, then, and with SGD think about lowering the momentum too.<Side>Giladi et al. trained ResNet-50 on ImageNet with gradients 32 updates late. Without momentum the gap to synchronous training shrank from 4.33 to 1.69 points.</Side> Adam loses least here, perhaps because it divides each step by the recent size of the gradients, so that a growing swing can't lengthen its own steps.<Side>[Dai et al.](https://arxiv.org/abs/1810.03264) found the opposite: SGD tolerant, Adam and momentum fragile. They fixed SGD's rate at 0.01 and Adam's at 0.001. At those rates our network agrees with them: fifteen late, SGD loses 8 points and Adam 20. An SGD rate of 0.01 is far below the limit.</Side>
+| Workers | SGD | Adam |
+| --- | --- | --- |
+| 1, alone | 210 | 170 |
+| 4, in step | 450 in 4.6 s | 150 in 1.5 s |
+| 4, no bound | 490 in 2.9 s | 330 in 1.9 s |
+| 16, in step | 1,270 in 3.3 s | 380 in 1.0 s |
+| 16, no bound | 1,530 in 2.0 s | 1,120 in 1.5 s |
 
-Smaller steps mean that each gradient does less. Is it still worth having more of them? Here the server and its slow worker are simulated for eight seconds, and the same network trains on the gradients in the order they arrive. Each cell has its own best rate.
+With SGD, going ahead wins. It uses 10 to 20% more gradients, but they come almost twice as fast, so it needs about 60% of the time.
 
-| | Gradients used | SGD | Adam |
-| --- | --- | --- | --- |
-| 4 workers, in step | 779 | 77% | 82% |
-| 4 workers, no bound | 1,365 | 78% | 82% |
-| 16 workers, in step | 3,043 | 80% | 85% |
-| 16 workers, no bound | 6,025 | 82% | 84% |
+Adam turns the result around, and the worker alone, which is never late, shows why. Against it, being fifteen late takes about seven times as many gradients with either optimizer. Averaging sixteen takes six times as many with SGD, but only twice as many with Adam. The likely reason is that Adam divides each step by the recent size of the gradients, noise included. Averaging takes noise out, so more of each step goes in a useful direction.
 
-Almost twice as many gradients buy two points with SGD and nothing with Adam, and two points is less than the seeds differ by. Going ahead did no harm, but the training was nowhere near 1.8 times as fast.
-
-Google had believed in going ahead: DistBelief, its system of 2012, trained this way. In 2016 its researchers [compared the two](https://arxiv.org/abs/1604.00981) on an Inception network at full size. Synchronous training ended about half a point more accurate. With 53 workers it took three hours longer, with 106 it was six hours faster, and with 212 eighteen hours.
-
-Their synchronous version had one more trick. It starts a few workers more than it needs, takes the first gradients to arrive and throws the rest away. Nobody waits for the slowest, and no late gradient is ever used.
+Google made the comparison at full size. DistBelief, its system of 2012, had no bound. [In 2016](https://arxiv.org/abs/1604.00981) its researchers trained Inception, an image classifier, both ways, with RMSProp, which scales its steps as Adam does. Training in step ended about half a point more accurate. It took three hours longer than going ahead with 53 workers, but six hours less with 106 and eighteen hours less with 212. It also had spare workers: each step takes the first gradients to arrive and drops the last few, so nobody waits for the slowest.
 
 ## Where the true copy lives
 
-A worker can go ahead only if there is one copy of the weights, kept somewhere, that early and late gradients can both be added to. The common frameworks for training large dense models no longer keep one.
+A server can use every gradient the moment it arrives, because it holds the one copy of the weights that all of them are added to. Large models in which every batch needs every weight are now mostly trained without such a server.
 
 <WeightHomes id="homes" />
 
-The reason was the server's network links. Every gradient of every worker has to pass through them. At Uber, TensorFlow with parameter servers “lost about half of our resources due to communication overhead when training on 128 GPUs” ([Horovod, 2018](https://arxiv.org/abs/1802.05799)). Horovod passes the gradients around a ring of workers instead, where [each link carries less than twice the gradient](/ml/training-systems/distributed-training), however many workers there are.
+One server's links are soon full, since every gradient of every worker passes through them. Many servers can share the load, but they are extra machines, their number has to be tuned, and every worker talks to all of them. At Uber, TensorFlow with parameter servers “lost about half of our resources due to communication overhead when training on 128 GPUs” ([Horovod, 2018](https://arxiv.org/abs/1802.05799)). Horovod passes the gradients around a ring of workers instead, where [each link carries less than twice the gradient](/ml/training-systems/distributed-training), however many workers there are.
 
-In the ring every worker holds all the weights. The copies start equal, and they stay equal because each worker adds the same average. A worker that went ahead with its own gradient would be training a different model. So nobody can go ahead, and one stalled GPU stops all of them, as in the first picture. [ZeRO and FSDP](/ml/training-systems/parallelism) cut the weights into pieces, one for each worker. Every worker needs every piece in every step, so they wait for each other too.
+The copies in the ring stay equal because each worker adds the same average. A worker that added its own gradient early would be training a different model, so one stalled GPU stops all of them, as in the first picture. [ZeRO-3 and FSDP](/ml/training-systems/parallelism) cut the weights into pieces, but every worker needs every piece in every step, so they wait for each other too.
 
-Embedding tables are different. In a recommendation model they can hold trillions of numbers, too many for any one machine, and a batch looks up only a few rows. So each row has one home, and workers exchange just the rows they use. When [Li et al.](https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf) trained a sparse model on 100 workers, each needed 7.8% of the weights.
+Copies can also be allowed to differ for a while. In [DiLoCo](https://arxiv.org/abs/2311.08105) each worker, which may be a whole cluster, trains its own copy for hundreds of steps before the changes are averaged. A [version from 2026](https://arxiv.org/abs/2604.21428) goes on without the workers that are slow or dead.
 
-That home needn't be a server. ByteDance's [Monolith](https://arxiv.org/abs/2209.07663) of 2022 still keeps its tables on parameter servers. Facebook [described in 2021](https://arxiv.org/abs/2104.05158) how it gave them up for tables spread over the GPUs and updated in step. One of its reasons was the accuracy lost to late updates.
+Embedding tables, which hold a row of numbers for every user or product, are different. They can be too big for any one machine, but a batch looks up only a few rows. So each row has one home, and the links carry only the rows in use. When [Li et al.](https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf) trained such a sparse model on 100 workers, each needed 7.8% of the weights.
+
+That home can be a server or a GPU. ByteDance's [Monolith](https://arxiv.org/abs/2209.07663), which keeps learning from what users do, has its tables on parameter servers. Facebook [gave them up](https://arxiv.org/abs/2104.05158) for tables spread over the GPUs and updated in step, partly because late updates had cost accuracy.
 
 ## Who writes the messages
 
-DistBelief's server was a fixed program. To try momentum, its authors [had to change the server's C++](https://arxiv.org/abs/1605.08695). TensorFlow did away with the special server. The weights became one node in a graph of operations, and an update another. Wherever the graph crosses from one device to the next, the runtime puts in a send and a receive. A parameter server, or a step with spare workers, is then a graph that any user can write.
+The server in DistBelief was a fixed program. To try a new update rule, its authors [had to change the server's C++](https://arxiv.org/abs/1605.08695). In TensorFlow the weights became one node in a graph of operations, and an update another. The runtime puts in a send and a receive wherever the graph crosses between devices, and a parameter server is then a graph that any user can write.
 
-Horovod went the other way and offers little more than one message, the averaged gradient, added to an ordinary single-GPU program. That is enough as long as every worker holds the whole model.
-
-Once a layer's matrices are cut up, messages turn up inside the layer. Say two GPUs each hold half the columns of $W$ and half of $x$. Each can compute only part of every sum in $Wx$, and somebody has to notice that the parts must be added. In [Megatron-LM](https://arxiv.org/abs/1909.08053) the authors noticed, and wrote an AllReduce there. In [GSPMD](https://arxiv.org/abs/2105.04663) the user states how a few tensors are cut, seven per Transformer layer in the paper's example. The compiler works out the rest and puts in the AllReduce. Which cut is best remains the user's decision.
+Horovod adds little more than one message, the averaged gradient, to an ordinary single-GPU program. That is enough until a layer's matrices are cut up, because then messages turn up inside the layer. Say two GPUs each hold half the columns of $W$ and half of $x$. Each can compute only part of every sum in $Wx$, so the parts must be added. The authors of [Megatron-LM](https://arxiv.org/abs/1909.08053) wrote that message, an AllReduce, into the layer by hand. In [GSPMD](https://arxiv.org/abs/2105.04663) the user states how a few tensors are cut, and the compiler works out the rest and puts in the AllReduce.
 
 ## When one of them dies
 
 A dead worker is a very slow one, except that whatever it held is gone too.
 
-| Weights | Used by | Who waits for a slow worker | When a worker dies |
-| --- | --- | --- | --- |
-| On a server, no bound | DistBelief | nobody | The others go on. The gradient it was computing is lost. |
-| On a server, bound of $s$ | SSP systems | the fast ones, once $s$ steps ahead | The others go on for up to $s$ steps, then stop until it is replaced or no longer counted. |
-| A copy in every worker | Horovod, PyTorch DDP | everybody | No weights are lost, but the step can't finish. The survivors can go on once they have [formed a new group](/ml/training-systems/distributed/composing-parallelism). |
-| One copy, cut up among workers | ZeRO, FSDP, tensor parallelism | everybody | A piece of the weights is gone, unless another group has a copy. All go back to the [last checkpoint](/ml/training-systems/distributed-training). |
+| Weights | Who waits for a slow worker | When a worker dies |
+| --- | --- | --- |
+| On a server, no bound (DistBelief) | Nobody | Its last gradient is lost. The others go on. |
+| On a server, bound of $s$ (0 is in step) | The others, once $s$ steps ahead | They stop there too, until it is replaced or no longer counted. |
+| A copy in every worker (Horovod, PyTorch DDP) | Everybody | No weights are lost. The others go on once they have [formed a new group](/ml/training-systems/distributed/composing-parallelism). |
+| Copies averaged now and then (DiLoCo) | Everybody, at the end of a round | Its changes since the last average are lost. |
+| One copy, cut up among workers (ZeRO-3, FSDP, tensor parallelism) | Everybody | A piece of the weights is lost. All go back to the [last checkpoint](/ml/training-systems/distributed-training). |
 
-With a server, the machine to worry about is the server. Li et al. keep copies of each server's part on its neighbours. Monolith saves its servers once a day and accepts that a failed one loses up to a day of updates, having found that yesterday's embeddings work almost as well.
-
-A synchronous job on thousands of GPUs therefore depends on every one of them in every step. [How to live with stragglers](/systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload) is a subject of its own.
+With a server, the machine to worry about is the server. Li et al. keep copies of each server's part on its neighbours. Monolith saves its servers once a day, having found that yesterday's embeddings work almost as well. A job in step on thousands of GPUs depends on every one of them, dead or merely [slow](/systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload).
 
 <details>
 <summary>Measured on a server of real processes</summary>
 
-One server process and four workers train a small network (64-32-10) on scikit-learn's handwritten digits. After each real gradient a worker sleeps, about 20 ms with a spread of 25%, in place of a GPU's work. A stall is a step four times as long, with a chance of 5%. The slow worker takes twice as long every time. Each cell is the number of gradients applied per second over 600 gradients, the mean of three seeds, which differ by at most 8.
+One server process and four workers train a small network (64-32-10) on scikit-learn's handwritten digits. After each gradient a worker sleeps, about 20 ms with a spread of 25%, in place of a GPU's work. A stall is a step four times as long, with a chance of 5%. The slow worker takes twice as long every time. Each cell is the number of gradients applied per second over 600 gradients, the mean of three seeds, which differ by at most 8.
 
 | Bound | Ordinary spread | Stalls | One slow worker |
 | --- | --- | --- | --- |
@@ -164,15 +162,11 @@ One server process and four workers train a small network (64-32-10) on scikit-l
 | 3 | 185 | 146 | 97 |
 | none | 188 | 162 | 165 |
 
-With no bound, gradients were 3.0 updates late on average in all three columns, and at most 18. The slow worker supplied 85 to 87 of the 600 gradients instead of 150, so its share of the data counted for less.
-
-Accuracy was 96 to 98% under every rule. Being three updates late did no visible harm, most likely because the steps were small: the server divided each gradient by four.
-
-With 16 workers and stalls, a bound of 3 applied 2.05 times as many gradients per second as working in step, and no bound 2.61 times as many.
+With no bound, gradients were 3.0 updates late on average, and at most 18. The slow worker supplied 85 to 87 of the 600 gradients instead of 150, so its data counted for less. Accuracy was 96 to 98% under every rule, most likely because the server divided each gradient by four, which kept the steps small.
 
 The machine was a 4-vCPU Intel Xeon VM at 2.3 GHz (Linux 6.18, Python 3.13, NumPy 2.5), in December 2026. Server and workers shared two of the vCPUs. No GPU or real network was involved.
 
-The [Python model](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/sim_ref.py) of the time line replays the same step lengths and underestimates the measured times by 2.5 to 7.1%, because it leaves out computing and messages. The figure's own model is tested against it.
+The [Python model](https://github.com/elimelt/web/blob/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments/sim_ref.py) of the time line replays the same step lengths, and its times are 2.5 to 7.1% short because it leaves out computing and messages. The figure's own model is tested against it.
 
 </details>
 
@@ -181,9 +175,19 @@ The [Python model](https://github.com/elimelt/web/blob/main/notes/content/ml/tra
 
 The network has layers of 784, 64, 64 and 10, and trains on [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) in batches of 32. Accuracy is on the 10,000 test images. One process runs everything, so these are accuracies and not times.
 
-**Fixed delay.** Each gradient is computed on the weights of $d$ updates before, for 1,000 updates and five seeds. Rates were tried in factors of two. For the dots in the plot, the rate goes down in quarters of a doubling until all five seeds end above 50%.
+**Fixed delay.** Each gradient is computed on the weights of $d$ updates before, for 1,000 updates and five seeds. Rates were tried in factors of two. The table has the accuracy at the rate that was best on time, and in brackets at the best rate for the delay.
 
-**Simulated server.** The order and lateness of the gradients come from the Python model above, with one worker twice as slow. Each worker draws from its own part of the data. A bound of 0 averages one gradient of each worker into an update, and the other rules apply every gradient by itself. The model has no cost for messages, so the server takes in thousands of updates of the whole model for free. There are three seeds, and at the end they differ by up to 6 points.
+| | On time | 3 late | 7 late | 15 late |
+| --- | --- | --- | --- | --- |
+| SGD | 82% | 77% (78%) | 30% (76%) | 11% (70%) |
+| Momentum 0.9 | 82% | 76% (78%) | 19% (74%) | 10% (68%) |
+| Adam | 83% | 81% (81%) | 75% (76%) | 68% (73%) |
+
+For the dots in the plot, the rate goes down in quarters of a doubling until all five seeds end above 50%. By the same test, in factors of two, Adam's largest rate falls from 0.032 on time to 0.001 at fifteen late, about as steeply as SGD's. Adam loses least in the table because its best rate, 0.0005, is so far below that limit.
+
+[Dai et al.](https://arxiv.org/abs/1810.03264) found SGD tolerant of delay and Adam fragile, at fixed rates of 0.01 and 0.001. At those rates this network agrees: fifteen late, SGD loses 8 points and Adam 20.
+
+**Simulated server.** The order and lateness of the gradients come from the Python model above, with one worker twice as slow. Each worker draws from its own part of the data. In step, one gradient of each worker is averaged into an update. Without a bound, every gradient is applied by itself. Accuracy is taken every quarter of a simulated second, and the time is when the mean of five seeds first reaches 75%. The worker alone is checked every 50 gradients. Resampling the seeds puts the time without a bound at 0.46 to 0.84 of the time in step for SGD, and at 1.2 to 1.7 for Adam. At 78% the order is the same. Messages cost nothing here, which favours no bound.
 
 [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/training-systems/distributed-ml-runtimes-experiments): `ps_bench.py` and `run_all.sh` for the server, `stale.py` and `stale_summary.py` for the late gradients.
 
