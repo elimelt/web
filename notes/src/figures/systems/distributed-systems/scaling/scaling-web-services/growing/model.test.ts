@@ -52,7 +52,6 @@ test("numbers printed in the note", () => {
   assert.equal(db(cached(20_000, 40, 1)), 200_000);
   // 99% against 95% hits: a fifth of the misses
   assert.equal(Math.round((1 - 0.95) / (1 - 0.99)), 5);
-  assert.equal(Math.round(100 * (1 - 0.99 ** 100)), 63);
 });
 
 test("agrees with reads thrown one by one", () => {

@@ -105,7 +105,7 @@ export const drawings = {
   cached: () =>
     pair(
       ["Without a cache", tiers(split(2000), "Four front ends send 20,000 reads a second to the database, which can serve 20,000.")],
-      ["With one, at ten times the traffic", tiers(cached(PAGES, 4), "Forty front ends send 200,000 reads a second to four cache servers. 10,000 of them miss and reach the database, which can serve 20,000.")],
+      ["With a cache, at ten times the traffic", tiers(cached(PAGES, 4), "Forty front ends send 200,000 reads a second to four cache servers. 10,000 of them miss and reach the database, which can serve 20,000.")],
     ) + key(ONLY, AGAIN, NOTHING) + `<p class="ws-key">A band is as wide as the reads it carries, and the database as wide as the reads it can serve.</p>`,
   edge,
   flooded: () =>
