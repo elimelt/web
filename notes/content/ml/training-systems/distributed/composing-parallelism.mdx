@@ -42,9 +42,9 @@ sources:
     type: documentation
 ---
 
-16,384 = 8 × 16 × 16 × 8. That is how Llama 3 405B's GPUs were divided for its longest sequences: 8 share each layer, 16 share each sequence, 16 share the stack of layers, and there are 8 copies of the whole arrangement.<Side>Table 4 of [the Llama 3 report](https://arxiv.org/abs/2407.21783). In its terms: tensor, context, pipeline and data parallelism.</Side>
+16,384 = 8 × 16 × 16 × 8. That is how Llama 3 405B's GPUs were divided for its longest sequences: 8 share each layer, 16 share each sequence, 16 share the stack of layers, and there are 8 copies of the whole arrangement.<Side>Table 4 of [the Llama 3 report](https://arxiv.org/abs/2407.21783). In its terms: tensor, context, pipeline and data parallelism.</Side>
 
-For sequences of 8,192 tokens, the same report divides as many GPUs differently: 8 × 1 × 16 × 128. Why would longer sequences need another division?
+For sequences of 8,192 tokens, the same report divides as many GPUs differently: 8 × 1 × 16 × 128. Why would longer sequences need another division?
 
 ## Divide 16,384
 
@@ -62,7 +62,7 @@ Call the GPUs that work on the same sequence at the same moment a team. Two kind
 
 The other two kinds make more teams. Each of the $p$ stages of a [[ml/training-systems/distributed/pipeline-schedules|pipeline]] needs a sequence of its own to work on while the others are busy with theirs, and so does each of the $d$ [[ml/training-systems/distributed/data-parallelism|copies]].
 
-At 131,072 tokens apiece, 16 million tokens are only 128 sequences. The division 8 × 1 × 16 × 128 makes 2,048 teams of 8, so 15 of every 16 have nothing to do. All 16,384 GPUs are busy only if at least 128 work on each sequence.
+At 131,072 tokens apiece, 16 million tokens are only 128 sequences. The division 8 × 1 × 16 × 128 makes 2,048 teams of 8, so 15 of every 16 have nothing to do. All 16,384 GPUs are busy only if at least 128 work on each sequence.
 
 Cutting each sequence in 16 makes teams of that size. The report gives another reason for the cut, which is memory. Without it, giving all 2,048 teams work would take 2,048 whole sequences in a step. The fullest GPU would then hold the activations of 16 of them, the results that its backward pass will use, and need 751 GB instead of 73.
 
@@ -76,7 +76,9 @@ The depth hardly matters here, since $1 - 1/p$ is 0.88 for 8 stages and 0.94 for
 
 This also explains a loss that the report puts down to the smaller batch per copy. At 8,192 tokens, going from 8,192 to 16,384 GPUs left 2,048 sequences for 2,048 teams instead of 1,024, and each GPU got less done: 41% of peak instead of 43%. A larger batch would have helped, but past some size it [[ml/training-systems/distributed/data-parallelism|no longer shortens training]].
 
-## Eight for the matrices, sixteen for the tokens
+<a id="eight-for-the-matrices-sixteen-for-the-tokens"></a>
+
+## The heaviest messages stay inside a machine
 
 A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. GPUs in a team stop and wait for each other's messages, and the two kinds send very different amounts. For one GPU in one step of Meta's division, the model counts:
 
@@ -154,9 +156,9 @@ The dimension that varies fastest gets the eight consecutive ranks of a machine.
 | [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/f6961651e0c3ffe3c3fdf6e3913fd4668bcc0576/megatron/core/parallel_state.py) | pp, dp, ep, cp, tp (written `tp-cp-ep-dp-pp`, fastest first) |
 | Llama 3, Section 3.3.2 | dp, pp, cp, tp |
 
-PyTorch's `init_device_mesh` lets the last dimension vary fastest, and Megatron-LM's `order` the first. In a mesh of 64 ranks with shape (pp, dp, cp, tp) = (2, 2, 2, 8), rank 0 shares a layer with ranks 0 to 7, a sequence with rank 8, its stage's weights with ranks 8, 16 and 24, and the stack of layers with rank 32.
+PyTorch's `init_device_mesh` lets the last dimension vary fastest, and Megatron‑LM's `order` the first. In a mesh of 64 ranks with shape (pp, dp, cp, tp) = (2, 2, 2, 8), rank 0 shares a layer with ranks 0 to 7, a sequence with rank 8, its stage's weights with ranks 8, 16 and 24, and the stack of layers with rank 32.
 
-[`mesh_layout.py`](composing-parallelism/mesh_layout.py) builds this mesh in PyTorch and finds the same groups as with Megatron-LM's formula. In Llama 3's order, ranks 16 and 32 swap roles, because data parallelism "can tolerate longer network latency".
+[`mesh_layout.py`](composing-parallelism/mesh_layout.py) builds this mesh in PyTorch and finds the same groups as with Megatron‑LM's formula. In Llama 3's order, ranks 16 and 32 swap roles, because data parallelism "can tolerate longer network latency".
 
 </details>
 
@@ -165,15 +167,15 @@ PyTorch's `init_device_mesh` lets the last dimension vary fastest, and Megatron-
 
 [`planner.py`](composing-parallelism/planner.py) holds every formula, and [`divisions.py`](composing-parallelism/divisions.py) prints every modelled number on this page.
 
-**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients and 12 of optimizer state for each parameter of the stage, divided by $t$. The gradients take 4 because Meta adds them up over microbatches in 32 bits. The optimizer's 12 are also divided by $c \cdot d$. Activations are the inputs of the matrix products and what FlashAttention keeps, 43,584 bytes per token and layer at $t = 8$ ([[ml/training-systems/distributed/memory-of-a-training-step|how to count them]]), times the microbatches held at once. Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ of them, and never more than $m$.
+**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients and 12 of optimizer state for each parameter of the stage, divided by $t$. The gradients take 4 because Meta adds them up over microbatches in 32 bits. The optimizer's 12 are also divided by $c \cdot d$. Activations are the inputs of the matrix products and what FlashAttention keeps, 43,584 bytes per token and layer at $t = 8$, times the microbatches held at once. Over the 8 GPUs that is 21 bytes per hidden unit, against the 38 that PyTorch saves by default ([[ml/training-systems/distributed/memory-of-a-training-step|how to count those]]). Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ of them, and never more than $m$.
 
-The report says that Meta trained on 8,192 tokens without activation checkpointing, after freeing tensors it wouldn't need again. The model comes to 75 GB there. If it kept everything PyTorch saves by default, it would need 119 GB.
+The report says that Meta trained on 8,192 tokens without activation checkpointing, after freeing tensors it wouldn't need again. The model comes to 75 GB there. If it kept everything PyTorch saves by default, it would need 119 GB. An 80 GB card holds about 85 of these GB, but the figure draws the line at 80, because the model leaves out what the allocator and the libraries take.
 
 **Computing**: 6 operations per parameter of a matrix product and token, plus attention as in [PaLM's Appendix B](https://arxiv.org/abs/2204.02311), at 0.55 × 989 TFLOP/s. PaLM's formula counts the full square of attention scores, though only half of it is used.
 
-**Messages**: bytes divided by bandwidth, plus a fixed delay for every step of a ring.
+**Messages**: bytes divided by bandwidth, plus a fixed delay for every hop around a ring.
 
-| | Bandwidth, one way | Delay per step |
+| | Bandwidth, one way | Delay per hop |
 | --- | ---: | ---: |
 | NVLink, H100 | 450 GB/s | 3.4 µs |
 | Network, for each GPU the group has in a machine | 50 GB/s | 14 µs |

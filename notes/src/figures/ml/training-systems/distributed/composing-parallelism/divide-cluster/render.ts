@@ -41,7 +41,7 @@ const seg = (cls: string, share: number): string => `<i class="${cls}" style="wi
 export function memoryHtml(d: Division): string {
   const shown = Math.min(1, d.memory / WIDE);
   const state = d.memory > WIDE ? shown * (d.state / d.memory) : d.state / WIDE;
-  return `<span class="dc-bar" role="img" aria-label="${gb(d.state)} of weights, gradients and optimizer state, ${gb(d.activations)} of activations, on a GPU with ${CAPACITY} GB"><span class="dc-fill">${seg("dc-state", state)}${seg("dc-act", shown - state)}</span><u style="left:${pct(CAPACITY / WIDE)}"></u>${scale(["0", `${CAPACITY} GB, all it has`, d.memory > WIDE ? `${WIDE}+` : String(WIDE)])}</span><span class="dc-read">${gb(d.memory)}${d.fits ? "" : " <em>too much</em>"}</span>`;
+  return `<span class="dc-bar" role="img" aria-label="${gb(d.state)} of weights, gradients and optimizer state, ${gb(d.activations)} of activations, on a GPU with ${CAPACITY} GB"><span class="dc-fill">${seg("dc-state", state)}${seg("dc-act", shown - state)}</span><u style="left:${pct(CAPACITY / WIDE)}"></u>${scale(["0", `${CAPACITY} GB, the limit`, d.memory > WIDE ? `${WIDE}+` : String(WIDE)])}</span><span class="dc-read">${gb(d.memory)}${d.fits ? "" : " <em>too much</em>"}</span>`;
 }
 
 export function stepHtml(d: Division): string {
