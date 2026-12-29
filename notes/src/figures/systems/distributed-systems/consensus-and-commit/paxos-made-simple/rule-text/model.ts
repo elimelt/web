@@ -129,7 +129,7 @@ export function columns(run: string[]): Column[] {
 export type Why =
   | { kind: "unasked" }
   | { kind: "missed"; asked: number[]; by: number[] }
-  | { kind: "late"; a: number }
+  | { kind: "late"; who: number[] }
   | { kind: "last"; a: number; told: number }
   | { kind: "ignored"; a: number; told: number }
   | { kind: "lower"; a: number; told: number; other: number; low: number };
@@ -152,8 +152,8 @@ export function explain(run: string[], r: Rules): { m: number; v: Value; n: numb
   const both = set.filter((a) => first.by.includes(a));
   if (!both.length) return { ...base, why: { kind: "missed", asked: set, by: first.by } };
   const at = (a: number): State => states[run.indexOf(`a${a + 1}${n}`)];
-  const early = both.find((a) => !at(a).acc[a].accepted[first.n]);
-  if (early !== undefined) return { ...base, why: { kind: "late", a: early } };
+  const early = both.filter((a) => !at(a).acc[a].accepted[first.n]);
+  if (early.length) return { ...base, why: { kind: "late", who: early } };
   const a = both[0];
   const told = end.acc[a].answers[n];
   if (end.issued[told] !== first.v) return { ...base, why: { kind: "last", a, told } };

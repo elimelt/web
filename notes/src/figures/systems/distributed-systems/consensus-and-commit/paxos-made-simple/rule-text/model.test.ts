@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { chosen, columns, explain, keyOf, PAXOS, replay, twoValues, type Rules } from "./model.ts";
-import { recorded, runSvg, verdictHtml } from "./render.ts";
+import { BASE, keyHtml, recorded, render, runSvg, START, verdictHtml } from "./render.ts";
 import runs from "./runs.json" with { type: "json" };
 import { search } from "./search.ts";
 
@@ -95,7 +95,27 @@ test("the three runs the text describes", () => {
 
 test("the printed Python reaches the states this model reaches", () => {
   const out = execFileSync("python3", [new URL("paxos-made-simple-experiments/rules.py", NOTE).pathname, "2"], { encoding: "utf8" });
-  assert.equal(out, "7160 states\n0 with two values chosen\n30 times P2c forbids a value on two answers; 0 of them without need\n");
+  assert.equal(out, "7160 states\n0 with two values chosen\n");
   const full = readFileSync(new URL("paxos-made-simple-experiments/rules-results.txt", NOTE), "utf8");
-  assert.match(full, /^490096 states\n0 with two values chosen\n126 times .* 0 of them/);
+  assert.match(full, /^490096 states\n0 with two values chosen\n$/);
+});
+
+test("the two runs told in words are the ones the figures open with", () => {
+  assert.equal(recorded(START.ask).run, "a11 a21 a12 a22 i1x c11 c21 i2y c12 c22");
+  assert.equal(recorded(START.all).run, "a11 a21 a12 a22 i1x i2y c12 c32 c31 a23 a33 i3x c13 c23");
+  const end = replay(recorded(START.all).run.split(" "), START.all).at(-1)!;
+  assert.deepEqual([end.acc[1].answers[3], end.acc[2].answers[3], end.acc[2].answers[2]], [0, 1, -1]); // A2 nothing, A3 1x, and A3 was never asked about 2
+  assert.equal(recorded({ ...PAXOS, value: "some" }).run, "a11 a21 a12 a22 i1x c31 i2y c12 c22 a13 a33 i3x c13 c23");
+  // Asking all three without a promise: two steps longer.
+  assert.equal(recorded({ ...BASE.ask, wait: 3 }).length, 12);
+});
+
+test("the opening leaves the reason to the reader, and the key has only what is drawn", () => {
+  for (const mode of ["ask", "all"] as const) {
+    assert.match(render(mode), /Two values are chosen, in 1[04] steps\.<\/b><\/p>/);
+    assert.match(verdictHtml(START[mode]), /<\/b> A\d /);
+  }
+  assert.match(keyHtml(START.all), /goes wrong/);
+  assert.doesNotMatch(keyHtml(PAXOS), /goes wrong/);
+  assert.doesNotMatch(keyHtml({ ...BASE.ask, wait: 0 }), /answer/);
 });

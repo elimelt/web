@@ -14,10 +14,10 @@ export interface Recorded {
 export const recorded = (r: Rules): Recorded => (runs as Record<string, Recorded>)[keyOf(r)];
 
 export type Mode = "ask" | "all";
-export const START: Record<Mode, Rules> = {
-  ask: { ...PAXOS, wait: 0, value: "any", refuse: "nothing" },
-  all: PAXOS,
-};
+/** What holds of the phrases that a state named in the text leaves out. */
+export const BASE: Record<Mode, Rules> = { ask: { ...PAXOS, refuse: "nothing" }, all: PAXOS };
+/** What the page opens with: in both, rules that look right and aren't. */
+export const START: Record<Mode, Rules> = { ask: BASE.ask, all: { ...PAXOS, report: "last" } };
 
 type Options = [value: string, words: string][];
 const COUNT = ["no", "one", "two", "three"];
@@ -28,7 +28,7 @@ const VALUE: Options = [
 ];
 const REFUSE: Options = [
   ["answered", "nothing numbered below n"],
-  ["both", "nothing below n or its own highest"],
+  ["both", "nothing below n or its last acceptance"],
   ["nothing", "anything"],
 ];
 const REPORT: Options = [
@@ -48,7 +48,7 @@ export function rulesHtml(mode: Mode): string {
   if (mode === "ask") {
     return `Before issuing a proposal, wait for ${pick("wait", "Answers to wait for", count(0), r)} acceptors to say what they have accepted. Give the proposal ${value}. If they report nothing, any value will do.`;
   }
-  return `Before issuing proposal <i>n</i>, wait for answers from ${pick("wait", "Answers to wait for", count(1), r)} of the three acceptors. Each reports ${pick("report", "What an acceptor reports", REPORT, r)} it has accepted, and from then on accepts ${pick("refuse", "What an acceptor still accepts", REFUSE, r)}. Give proposal <i>n</i> ${value}. If they report nothing, any value will do. It is chosen once ${pick("need", "Acceptances that choose a proposal", count(1), r)} acceptors have accepted it.`;
+  return `Before issuing proposal <i>n</i>, wait for answers from ${pick("wait", "Answers to wait for", count(1), r)} of the three acceptors. Each reports ${pick("report", "What an acceptor reports", REPORT, r)} it has accepted, and from then on, even after a restart, accepts ${pick("refuse", "What an acceptor still accepts", REFUSE, r)}. Give proposal <i>n</i> ${value}. If they report nothing, any value will do. It is chosen once ${pick("need", "Acceptances that choose a proposal", count(1), r)} acceptors have accepted it.`;
 }
 
 const LEFT = 30;
@@ -90,7 +90,7 @@ export function runSvg(r: Rules): string {
       if (c.kind === "a") {
         const m = end.acc[a].answers[c.n];
         const told = m ? `${m}${end.issued[m]}` : "–";
-        const guilty = wrong?.n === c.n && (("a" in wrong.why && wrong.why.a === a) || (wrong.why.kind === "missed" && wrong.why.asked.includes(a)));
+        const guilty = wrong?.n === c.n && (("a" in wrong.why && wrong.why.a === a) || (wrong.why.kind === "late" && wrong.why.who.includes(a)) || (wrong.why.kind === "missed" && wrong.why.asked.includes(a)));
         parts.push(box(`rt-answer${guilty ? " rt-wrong" : ""}`, x(i), y(a), told));
         said.push(`A${a + 1} answers for ${c.n}, reporting ${m ? told : "nothing"}`);
       } else {
@@ -123,7 +123,7 @@ function reason(r: Rules): string {
     case "missed":
       return `${now} went by the answer${why.asked.length > 1 ? "s" : ""} of ${names(why.asked)}, and ${old} was chosen by ${names(why.by)}. No acceptor is in both groups.`;
     case "late":
-      return `A${why.a + 1} answered for proposal ${n} first and accepted ${old} afterwards, so its answer had left ${old} out.`;
+      return `${names(why.who)} answered for proposal ${n} first and accepted ${old} afterwards, so ${why.who.length > 1 ? "their answers" : "its answer"} had left ${old} out.`;
     case "last":
       return `A${why.a + 1} accepted ${old} and then ${why.told}${w}, which has the lower number, and reported only the later one.`;
     case "ignored":
@@ -133,19 +133,27 @@ function reason(r: Rules): string {
   }
 }
 
-export function verdictHtml(r: Rules): string {
+/** With `told` false, the reason is left for the reader to find. */
+export function verdictHtml(r: Rules, told = true): string {
   const { length, states } = recorded(r);
-  if (length !== null) return `<b class="rt-bad">Two values are chosen, in ${length} steps.</b> ${reason(r)}`;
+  if (length !== null) return `<b class="rt-bad">Two values are chosen, in ${length} steps.</b>${told ? ` ${reason(r)}` : ""}`;
   const lead = `<b class="rt-good">No run chooses two values.</b> The search went through all ${states.toLocaleString("en-US")} states.`;
   if (r.wait === 3) return `${lead} But when one acceptor is down, a new proposal can't get its answers.`;
   if (r.need === 3) return `${lead} But when one acceptor is down, nothing can be chosen.`;
   return `${lead} Any two acceptors can still choose when the third is down.`;
 }
 
+/** Only the signs that the run uses. */
+export function keyHtml(r: Rules): string {
+  const asked = r.wait ? '<span><i class="rt-k-ask">2?</i> question ahead of proposal 2</span> <span><i class="rt-k-answer">–</i> <i class="rt-k-answer">1x</i> answer: has accepted nothing, or 1x</span> ' : "";
+  const wrong = recorded(r).length === null ? "" : ' <span><i class="rt-k-wrong">2y</i> where it goes wrong</span>';
+  return `<span>Left to right in time.</span> ${asked}<span><i class="rt-k-v">1x</i> issued (top row) or accepted</span>${wrong}`;
+}
+
 export function render(mode: Mode): string {
   const r = START[mode];
   return `<p class="rt-rules">${rulesHtml(mode)}</p>
 <div class="rt-run" data-part="run">${runSvg(r)}</div>
-<p class="rt-key"><span>Left to right in time.</span> <span><i class="rt-k-ask">2?</i> asked before proposal 2</span> <span><i class="rt-k-answer">1x</i> answer: has accepted 1x</span> <span><i class="rt-k-v">1x</i> issued (top row) or accepted</span></p>
-<p class="rt-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r)}</p>`;
+<p class="rt-key" data-part="key">${keyHtml(r)}</p>
+<p class="rt-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r, false)}</p>`;
 }
