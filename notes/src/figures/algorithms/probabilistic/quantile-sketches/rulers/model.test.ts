@@ -43,6 +43,7 @@ test("what the text says about the figure", () => {
   const reads = (p: number, ruler: "position" | "value") => draw(askFor(p)).rulers[ruler];
   assert.equal(reads(99.5, "position").answer, "9,334");
   assert.equal(reads(99.9, "position").answer, "9,334");
+  assert.equal(draw(0).rulers.value.answer, "1.1"); // 8.6% above 1, so not "1"
   assert.equal(reads(99.5, "value").inValue, "2.0% too high");
   assert.equal(sorted[Math.ceil((59 * n) / MARKS)], 6266);
   const marks = (ruler: "position" | "value", from: number, to: number) => data[ruler].filter(([v]) => v >= from && v <= to).length;

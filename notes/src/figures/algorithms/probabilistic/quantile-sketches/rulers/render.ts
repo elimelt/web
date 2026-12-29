@@ -37,7 +37,7 @@ export function draw(i: number): Drawn {
       mark: a.mark,
       from: pc(Math.min(x, m)),
       width: pc(Math.abs(x - m)),
-      answer: count(Math.round(a.value)),
+      answer: a.value < 10 && a.value % 1 ? a.value.toFixed(1) : count(Math.round(a.value)),
       inValue: off(a.inValue, 1),
       inPosition: off(a.inPosition, 2),
     };
