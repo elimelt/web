@@ -12,7 +12,7 @@ export function rowsHtml(once: boolean): string {
   }).join("");
 }
 
-export const render = (): string => `<p class="ab-head">Read from memory for each token written, by number of requests in the batch</p>
+export const render = (): string => `<p class="ab-head"><span>Requests in the batch</span> <span>Read from memory for each token written</span></p>
 <ol class="ab-rows" data-part="rows">${rowsHtml(false)}</ol>
 <div class="ab-foot"><span class="ab-key"><span><i class="ab-weights"></i> model weights</span> <span><i class="ab-shared"></i> K,V of the shared prompt</span> <span><i class="ab-own"></i> K,V of the request’s own text</span></span>
-<label><input type="checkbox" name="once" disabled> read the shared prompt once for all</label></div>`;
+<label><input type="checkbox" name="once" disabled> read the shared prompt once</label></div>`;

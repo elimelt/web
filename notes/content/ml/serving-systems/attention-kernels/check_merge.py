@@ -72,6 +72,8 @@ out["arithmetic"] = {
     "h100_flop_per_byte": 989 / 3.35,
     "mla_flop": 128 * (2 * 576 + 2 * 512), "mla_bytes": 576 * 2,
     "mla_flop_per_byte": 128 * (2 * 576 + 2 * 512) / 1152, "mla_flop_per_byte_8_gpus": 16 * (2 * 576 + 2 * 512) / 1152,
+    "h100_flop_per_byte_at_55_percent": 0.55 * 989 / 3.35,
+    "matmul_share_if_in_turn": 1 / (1 + (1 / 3.9) / (4 * 128 / 989)),
     "exp_over_matmul_time_h100_d128": (1 / 3.9) / (4 * 128 / 989),
     "llama3_8b_weight_gb_read_per_step": 2 * read / gb, "llama3_8b_kv_bytes_per_token": kv,
     "gb_read_per_generated_token": bytes_per_token,
@@ -79,5 +81,39 @@ out["arithmetic"] = {
     "t5_tiles_that_raise_it_256x": r["rises_over_tau"] / r["block_steps"],
     "t5_rescales_skipped": 1 - r["rises_over_tau"] / r["max_rises"],
 }
+# What a 16-bit total costs. Weights and values are rounded to the format, each
+# piece's output too, and the logarithm of its total either is or isn't. Random
+# cuts of the row in the figure; median error of 200 tries.
+def bf16(x):
+    b = np.ascontiguousarray(x, dtype=np.float32).view(np.uint32)
+    return ((b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000).astype(np.uint32).view(np.float32)
+
+
+def fp16(x):
+    return np.asarray(x, np.float16).astype(np.float32)
+
+
+s, v, ref = load(ROWS["typical"])
+s, v = s.astype(np.float32), v.astype(np.float32)
+rounded = {}
+for name, cast in (("fp16", fp16), ("bf16", bf16)):
+    for total in ("32-bit total", "16-bit total"):
+        for k in (1, 4, 16):
+            errors = []
+            for _ in range(200):
+                cuts = np.sort(rng.choice(np.arange(1, len(s)), k - 1, replace=False))
+                outs, logs = [], []
+                for p in np.split(np.arange(len(s)), cuts):
+                    w = np.exp(s[p] - s[p].max())
+                    outs.append(cast(cast(w) @ cast(v[p]) / w.sum()))
+                    logs.append(s[p].max() + np.log(w.sum()))
+                logs = np.array(logs, np.float32)
+                if total == "16-bit total":
+                    logs = cast(logs)
+                share = np.exp(logs - logs.max())
+                o = share @ np.array(outs) / share.sum()
+                errors.append(np.linalg.norm(o - ref) / np.linalg.norm(ref))
+            rounded[f"{name}, {total}, {k} pieces"] = float(np.median(errors))
+out["rounded_totals"] = rounded
 (HERE / "merge-check.json").write_text(json.dumps(out, indent=1) + "\n")
 print(json.dumps(out, indent=1))
