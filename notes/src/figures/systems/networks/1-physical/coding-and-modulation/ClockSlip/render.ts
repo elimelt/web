@@ -11,6 +11,9 @@ const NAME: Record<CodeId, [string, string]> = {
   scrambled: ["Scrambled, sent as NRZ", "XOR with a fixed sequence"],
 };
 
+/** What the small print above a wave is. */
+const PRINT: Partial<Record<CodeId, string>> = { "4b5b": "the five-bit words", scrambled: "after the flips" };
+
 const pc = (x: number): string => `${Math.round(x * 1000) / 10}%`;
 
 export const clockText = (clock: number): string => (clock ? `${Math.abs(clock)}% ${clock > 0 ? "fast" : "slow"}` : "exact");
@@ -31,7 +34,7 @@ export function row(code: CodeId, bits: number[], clock: number): string {
   const twice = new Set(r.twice);
   const dots = r.looks.map((l) => `<s class="${l.level ? "cs-high" : "cs-low"}${twice.has(l.symbol) ? " cs-odd" : ""}" style="left:${pc(l.at / n)}"></s>`).join("");
   const under = codeBits(code, bits);
-  const line = code === "4b5b" || code === "scrambled" ? `<div class="cs-line" style="--n:${n}">${under.map((b) => `<span>${b}</span>`).join("")}</div>` : "";
+  const line = PRINT[code] ? `<div class="cs-print">${PRINT[code]}</div><div class="cs-line" style="--n:${n}">${under.map((b) => `<span>${b}</span>`).join("")}</div>` : "";
   const perBit = n / bits.length;
   const read = r.read.map(({ bit, at }) => {
     const was = bits[Math.min(bits.length - 1, Math.floor(at / perBit))];

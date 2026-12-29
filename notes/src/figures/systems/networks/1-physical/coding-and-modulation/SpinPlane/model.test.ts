@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Q, SIZES, chance, draws, half, receive, side } from "./model.ts";
+import { misread, plane } from "./render.ts";
 
 // The tail by plain integration, sharing nothing with Q.
 const tail = (x: number) => {
@@ -50,4 +51,13 @@ test("the text's numbers", () => {
   assert.deepEqual([wrong(16, 16, 0), wrong(64, 16, 0), wrong(64, 22, 0)], [11, 389, 12]);
   assert.ok(wrong(16, 24, 0) === 0 && wrong(16, 24, 360) > 1200);
   assert.ok(Math.abs(half(64) / half(16) - 0.5) < 0.02);
+});
+
+test("every symbol is drawn, and as many diamonds as the count says", () => {
+  for (const m of SIZES) for (const snr of [4, 16, 32]) for (const turn of [0, 360]) {
+    const svg = plane({ m, snr, turn });
+    const marks = (name: string) => (svg.match(new RegExp(`${name}" d="([^"]*)"`))![1].match(/M/g) ?? []).length;
+    assert.equal(marks("sp-right") + marks("sp-wrong"), 1500);
+    assert.equal(marks("sp-wrong"), Number(misread({ m, snr, turn }).match(/<b>([\d,]+)/)![1].replace(",", "")));
+  }
 });

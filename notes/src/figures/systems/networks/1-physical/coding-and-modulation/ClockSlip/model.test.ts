@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BITS, encode, parse, run, sonet, type CodeId } from "./model.ts";
+import { rows } from "./render.ts";
 
 const CODES: CodeId[] = ["nrz", "nrzi", "manchester", "4b5b", "scrambled"];
 const word = (v: number, n = BITS) => Array.from({ length: n }, (_, i) => (v >> (n - 1 - i)) & 1);
@@ -57,6 +58,20 @@ test("what the text says of the figure's states", () => {
   assert.equal(attack.flat[1], 24);
   assert.ok(!attack.ok);
   for (const c of ["nrz", "nrzi", "manchester", "4b5b"] as const) assert.ok(run(c, sonet(24), 0.05).ok, c);
-  const first = parse("011000000000000011010111");
-  assert.deepEqual(CODES.map((c) => run(c, first, 0.05).ok), [false, false, true, true, true]);
+  // The figure opens with nothing broken, so that breaking it is left to the reader.
+  const first = parse("011010001101001110100101");
+  assert.deepEqual(CODES.map((c) => run(c, first, 0.05).ok), [true, true, true, true, true]);
+  assert.ok(run("scrambled", ones, 0.05).ok);
+});
+
+test("the limits the text gives for 4B/5B and Manchester are where they start to fail", () => {
+  const breaks = (c: CodeId, e: number) => Array.from({ length: 4096 }, (_, v) => [...word(v, 12), ...word(v, 12)]).some((b) => !run(c, b, e).ok);
+  assert.deepEqual([breaks("4b5b", 0.124), breaks("4b5b", 0.126)], [false, true]);
+  assert.deepEqual([breaks("manchester", 0.249), breaks("manchester", 0.251)], [false, true]);
+});
+
+test("the small print above a wave says what it is", () => {
+  const html = rows(CODES, parse("0"), 5);
+  assert.equal(html.split('class="cs-line"').length, 3);
+  assert.equal(html.split('class="cs-print"').length, 3);
 });

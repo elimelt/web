@@ -7,6 +7,8 @@ import { N, NAMES, SIZES, chance, draws, half, receive, side, type Size } from "
 const REACH = 1.75;
 const PX = 200;
 const px = (v: number): number => Math.round((v / REACH) * PX);
+/** A symbol thrown outside the drawing is put on its edge, so that all of them show. */
+const inside = (v: number): number => Math.max(3 - PX, Math.min(PX - 3, px(v)));
 
 export interface State { m: Size; snr: number; turn: number }
 export const START: State = { m: 16, snr: 16, turn: 0 };
@@ -16,8 +18,7 @@ const ds = draws();
 export function plane({ m, snr, turn }: State): string {
   const dots = { right: "", wrong: "" };
   for (const p of receive(m, snr, turn, ds)) {
-    if (Math.max(Math.abs(p.x), Math.abs(p.y)) >= REACH) continue;
-    const [x, y] = [px(p.x), px(-p.y)];
+    const [x, y] = [inside(p.x), inside(-p.y)];
     // A misread is a diamond, so its colour isn't the only sign.
     if (p.wrong) dots.wrong += `M${x} ${y - 3}l3 3-3 3-3-3z`;
     else dots.right += `M${x - 1} ${y - 1}h2v2h-2z`;
@@ -32,7 +33,8 @@ const count = (n: number): string => n.toLocaleString("en-US");
 export function misread({ m, snr, turn }: State): string {
   const wrong = receive(m, snr, turn, ds).filter((p) => p.wrong).length;
   const want = chance(m, snr) * N;
-  const says = turn ? "The formula has no drift in it." : `The formula expects ${want < 0.1 ? "none" : want < 10 ? want.toFixed(1) : count(Math.round(want))}.`;
+  const mean = want < 0.1 ? "none" : want < 10 ? want.toFixed(1) : count(Math.round(want));
+  const says = `Expected on average${turn ? " without drift" : ""}: ${mean}.`;
   return `<b>${count(wrong)}</b> of ${count(N)} symbols misread. <span>${says}</span>`;
 }
 
