@@ -1,7 +1,7 @@
 """Tries the rules of the linear algebra cheatsheet on random real matrices.
 
 A run that passes is a test, not a proof. Row reduction is exact (fractions), the rest is NumPy and SciPy.
-Definitions, and the adjoint, dual and inner product lines, are not covered.
+Definitions, the Jordan form and the inner product line are not covered.
 
     python3 check.py        # a few seconds; exit status 1 if any rule fails
 """
@@ -132,6 +132,8 @@ def rules():
         P, Q = integers(n, 4, 2), integers(4, n, 3)
         check("rank AB, rank A + B", rank(P @ Q) <= min(rank(P), rank(Q)) and rank(P + Q.T) <= rank(P) + rank(Q))
 
+        k = P.shape[1]
+        check("rank AB from below", rank(P @ Q) >= rank(P) + rank(Q) - k)
         E = A.copy(); E[[0, 1]] = E[[1, 0]]
         check("swap flips det", np.isclose(det(E), -d))
         E = A.copy(); E[0] *= c
@@ -181,8 +183,12 @@ def false_rules():
     check("Cayley-Hamilton, page's example", close(E @ E - 7 * E + 10 * I, 0))
     J = np.array([[0.9, 10], [0, 0.9]])
     check("dies out after growing", norm(np.linalg.matrix_power(J, 9), 2) > 38 > 1e-6 > norm(np.linalg.matrix_power(J, 299), 2))
+    check("x' = Ax dies out after growing", norm(sla.expm(np.array([[-1, 50], [0, -1]])), 2) > 18
+          and norm(sla.expm(40 * np.array([[-1, 50], [0, -1]])), 2) < 1e-6)
+    check("different eigenvalues, none real", close(eig(np.array([[0, -1], [1, 0]])).real, 0))
     M = np.array([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]])
     Q, R = np.linalg.qr(M)
+    check("Q of dependent columns is no basis of C(A)", rank(np.c_[M, Q]) == 2 > rank(M))
     check("QR of a rank 1 matrix", close(Q @ R, M) and close(Q.T @ Q, I) and not close(Q @ Q.T, eye(3)))
 
 
@@ -192,6 +198,8 @@ def geometry_and_bases():
         x = np.cross(a, b)
         cosine = a @ b / (norm(a) * norm(b))
         check("length of the cross product", np.isclose(norm(x), norm(a) * norm(b) * np.sqrt(1 - cosine**2)))
+        check("cross product by components",
+              close(x, [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]))
         check("cross product", close([x @ a, x @ b], 0) and close(np.cross(b, a), -x))
         check("triple product", np.isclose(a @ np.cross(b, c), det(np.c_[a, b, c])))
         check("Cauchy-Schwarz, triangle", abs(a @ b) <= norm(a) * norm(b) and norm(a + b) <= norm(a) + norm(b))
@@ -256,9 +264,11 @@ def kinds_and_eigenvalues():
         lam = eig(M)
         check("sum and product", np.isclose(lam.sum(), trace(M)) and np.isclose(np.prod(lam), det(M)))
         check("conjugate pairs", same_set(lam, lam.conj()))
+        check("cA", same_set(-2 * lam, eig(-2 * M)))
         check("A + cI, A^2, A^-1, A^T, e^A", same_set(lam + 3, eig(M + 3 * eye(n))) and same_set(lam**2, eig(M @ M))
               and same_set(1 / lam, eig(inv(M))) and same_set(lam, eig(M.T)) and same_set(np.exp(lam), eig(sla.expm(M))))
         X, Y = rng.normal(size=(n, n + 2)), rng.normal(size=(n + 2, n))
+        check("AB and BA, same size", same_set(eig(M @ S), eig(S @ M)))
         check("AB and BA", same_set(eig(X @ Y), sorted(eig(Y @ X), key=abs)[2:]))
         check("similar", same_set(lam, eig(solve(G, M @ G))))
         coefficients = np.poly(M)
@@ -304,6 +314,63 @@ def factorizations_and_maps():
         A, B, C, D = rng.normal(size=(4, 2, 2))
         check("Kronecker", close(np.kron(A, B) @ np.kron(C, D), np.kron(A @ C, B @ D))
               and close((A @ C @ B).flatten("F"), np.kron(B.T, A) @ C.flatten("F")))
+        check("vec with rows stacked", close((A @ C @ B).ravel(), np.kron(A, B.T) @ C.ravel()))
+
+
+def svd_bases_and_least_squares():
+    for _ in range(150):
+        m, n = (int(x) for x in rng.integers(2, 6, 2))
+        A = integers(m, n, int(rng.integers(1, min(m, n) + 1))).astype(float)
+        U, s, Vt = np.linalg.svd(A)
+        V, r = Vt.T, rank(A)
+        check("the SVD holds bases of the four subspaces", close(A @ V[:, r:], 0) and close(A.T @ U[:, r:], 0)
+              and rank(np.c_[A, U[:, :r]]) == r and rank(np.r_[A, V[:, :r].T]) == r)
+        check("u_i = A v_i / s_i", close(A @ V[:, :r] / s[:r], U[:, :r]))
+        A, b = rng.normal(size=(6, 3)), rng.normal(size=6)
+        Q, R = np.linalg.qr(A)
+        check("Rx = Q^T b is least squares", close(solve(R, Q.T @ b), np.linalg.lstsq(A, b, rcond=None)[0]))
+        check("condition number of A^T A", np.isclose(np.linalg.cond(A.T @ A), np.linalg.cond(A) ** 2))
+
+
+def complex_matrices():
+    """The page's last paragraph: A^H for A^T everywhere, except in three rules."""
+    def draw(*shape):
+        return rng.normal(size=shape) + 1j * rng.normal(size=shape)
+
+    H = lambda A: A.conj().T
+    for _ in range(150):
+        A, b, M, B, X = draw(5, 3), draw(5), draw(3, 3), draw(3, 3), draw(3, 3)
+        x = inv(H(A) @ A) @ H(A) @ b
+        check("C: least squares", close(x, np.linalg.lstsq(A, b, rcond=None)[0]))
+        Q, R = np.linalg.qr(A)
+        check("C: projection and QR", close(Q @ H(Q) @ b, A @ x) and close(H(Q) @ Q, eye(3)) and close(solve(R, H(Q) @ b), x))
+        w = []
+        for v in A.T:
+            w.append(v - sum((u.conj() @ v) / (u.conj() @ u) * u for u in w))
+        G = H(np.array(w).T) @ np.array(w).T
+        check("C: Gram-Schmidt", close(G, np.diag(np.diag(G))))
+        low = draw(5, 2) @ draw(2, 3)
+        check("C: four subspaces", close(H(sla.null_space(low)) @ H(low), 0) and rank(np.c_[H(low), sla.null_space(low)]) == 3
+              and close(H(low) @ sla.null_space(H(low)), 0) and rank(np.c_[low, sla.null_space(H(low))]) == 5)
+        check("C: products, inverse, trace", close(H(M @ B), H(B) @ H(M)) and close(inv(H(M)), H(inv(M)))
+              and np.isclose(b[:3].conj() @ M @ b[2:], trace(M @ np.outer(b[2:], b[:3].conj()))))
+        S = M + H(M)
+        lam, V = np.linalg.eigh(S)
+        ray = (b[:3].conj() @ S @ b[:3]) / (b[:3].conj() @ b[:3])
+        check("C: Hermitian", close(V @ np.diag(lam) @ H(V), S) and close(ray.imag, 0) and lam[0] <= ray.real <= lam[-1])
+        L = np.linalg.cholesky(H(A) @ A)
+        check("C: A^H A, Cholesky", close(L @ H(L), H(A) @ A))
+        W = np.linalg.qr(M)[0]
+        check("C: unitary", np.isclose(abs(det(W)), 1) and close(abs(eig(W)), 1))
+        U, s, Vh = np.linalg.svd(A, full_matrices=False)
+        check("C: SVD, Frobenius norm", close(s**2, np.linalg.eigvalsh(H(A) @ A)[::-1])
+              and close(H(Vh) @ np.diag(1 / s) @ H(U), np.linalg.pinv(A)) and np.isclose(norm(A) ** 2, trace(H(A) @ A).real))
+        u, v = b[:3], b[2:]
+        q = 1 + v.conj() @ inv(M) @ u
+        check("C: rank-one update", np.isclose(det(M + np.outer(u, v.conj())), q * det(M)))
+        check("C: three rules keep A^T", np.isclose(det(M.T), det(M)) and same_set(eig(M.T), eig(M))
+              and close((M @ X @ B).flatten("F"), np.kron(B.T, M) @ X.flatten("F")))
+        check("C: and fail with A^H", not np.isclose(det(H(M)), det(M)) and not same_set(eig(H(M)), eig(M)))
 
 
 def work(n):
@@ -315,7 +382,8 @@ def work(n):
 
 if __name__ == "__main__":
     with np.errstate(over="ignore"):
-        for part in (pivots_systems_subspaces, rules, false_rules, geometry_and_bases, kinds_and_eigenvalues, factorizations_and_maps):
+        for part in (pivots_systems_subspaces, rules, false_rules, geometry_and_bases, kinds_and_eigenvalues, factorizations_and_maps,
+                     svd_bases_and_least_squares, complex_matrices):
             part()
     lu, cholesky = work(1000)
     check("Cholesky takes half the arithmetic of LU", abs(cholesky / lu - 0.5) < 0.01)
