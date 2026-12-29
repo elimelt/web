@@ -56,6 +56,6 @@ ${tape(YOURS, YOURS, [])}
 <span class="rr-says">“${esc(last(YOURS))}” is message ${YOURS}.</span>
 </div>
 <div data-part="rows">${rows}</div>
-<p class="rr-key" aria-hidden="true"><span><span class="rr-tape"><i class="rr-read"></i></span>on the page</span><span><span class="rr-tape"><i class="rr-gone"></i></span>seen before, missing now</span><span><span class="rr-tape"><i class="rr-behind"></i></span>on the leader, new to you</span></p>
+<p class="rr-key" aria-hidden="true"><span><span class="rr-tape"><i class="rr-read"></i></span>on the page</span> <span><span class="rr-tape"><i class="rr-gone"></i></span>seen before, missing now</span> <span><span class="rr-tape"><i class="rr-behind"></i></span>on the leader, new to you</span></p>
 <label class="rr-carry"><input type="checkbox" name="carry" disabled> Send along the furthest position this browser has seen, and have the machine wait until it is there</label>`;
 }
