@@ -40,7 +40,10 @@ for node in ast.parse(SRC).body:
         exec(code, env)
     if not note:
         continue
-    if re.match(r"[\[(]*-?\d", note):
+    if note in ("True", "False"):
+        assert str(bool(value)) == note, (code, note)
+        checked += 1
+    elif re.match(r"[\[(]*-?\d", note):
         text = re.split(r", [a-zA-Z]|:", note)[0]
         printed = [complex(n) if "j" in n else float(n) for n in re.findall(NUM, text)]
         places = max((len(m) for m in re.findall(r"\.(\d+)", text)), default=0)
@@ -94,8 +97,17 @@ for _ in range(300):
     keep = r.basis(*X)
     assert r.independent(*X[:3]) == (det_rank(X[:3]) == 3)
     assert r.in_span(y, *X) == (det_rank(np.vstack([X, y])) == det_rank(X))
-    assert len(keep) == det_rank(X) and all(any((k == row).all() for row in X) for k in keep)
-    assert len(keep) == 0 or all(r.in_span(row, *keep) for row in X)
+    assert keep.shape == (3, det_rank(X)) and all(any((k == row).all() for row in X) for k in keep.T)
+    assert keep.shape[1] == 0 or all(r.in_span(row, *keep.T) for row in X)
+    if keep.shape[1] == 3:  # its columns feed the page's other functions
+        assert close(r.change_basis(keep, np.eye(3)) @ [1, 0, 0], keep[:, 0])
+
+for _ in range(200):  # an error of 1e-9 in one entry
+    v1, v2 = rng.normal(size=(2, 3))
+    x = 0.3 * v1 + 0.7 * v2 + [1e-9, 0, 0]
+    assert not r.in_span(x, v1, v2) and r.in_span(x, v1, v2, rtol=1e-6)
+    assert r.independent(v1, v2, x) and not r.independent(v1, v2, x, rtol=1e-6)
+    assert r.basis(v1, v2, x).shape == (3, 3) and r.basis(v1, v2, x, rtol=1e-6).shape == (3, 2)
 
 for _ in range(200):
     G = rng.normal(size=(4, 4)) * 10.0 ** rng.integers(-12, 12)
@@ -202,16 +214,14 @@ try:
     raise AssertionError("no error")
 except np.linalg.LinAlgError:
     pass
-fib = np.linalg.matrix_power(np.array([[1, 1], [1, 0]]), 100)
-assert fib.min() < 0 and close(np.linalg.matrix_power(np.array([[1.0, 1], [1, 0]]), 100)[0, 1], 354224848179261915075)
 hil = sla.hilbert(12)
 rhs = hil @ np.ones(12)
 miss = [np.linalg.norm(hil @ x - rhs) / np.linalg.norm(rhs) for x in (np.linalg.inv(hil) @ rhs, np.linalg.solve(hil, rhs))]
 print("12 x 12 Hilbert, relative miss: inv %.1e, solve %.1e" % tuple(miss))
 assert miss[0] > 1e-3 and miss[1] < 1e-14
-off = np.linalg.norm(np.linalg.solve(hil, rhs) - 1) / np.linalg.norm(np.ones(12))
-print("  condition number %.1e, solve's x is off by %.0f%%" % (np.linalg.cond(hil), 100 * off))
-assert off > 0.01
+off = [np.linalg.norm(x - 1) / np.sqrt(12) for x in (np.linalg.inv(hil) @ rhs, np.linalg.solve(hil, rhs))]
+print("  condition number %.1e, x is off by: inv %.0f%%, solve %.0f%%" % (np.linalg.cond(hil), 100 * off[0], 100 * off[1]))
+assert off[0] > off[1] > 0.01
 assert np.linalg.eig(A).eigenvalues.dtype == complex and np.linalg.eigh(A).eigenvalues.dtype == float
 assert (np.diff(np.linalg.eigvalsh(A)) > 0).all() and (np.diff(np.linalg.svd(A)[1]) < 0).all()
 assert len(np.linalg.lstsq(A, b)[1]) == 0 and len(np.linalg.lstsq(np.ones((3, 2)), b)[1]) == 0

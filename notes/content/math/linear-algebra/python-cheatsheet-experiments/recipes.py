@@ -115,25 +115,31 @@ U, s, Vh = np.linalg.svd(M, full_matrices=False)
 
 
 # --- span
-def independent(*vs):
-    rank = np.linalg.matrix_rank(np.array(vs))
+def independent(*vs, rtol=None):
+    rank = np.linalg.matrix_rank(vs, rtol=rtol)
     return rank == len(vs)
 
 
-def in_span(x, *vs):
+def in_span(x, *vs, rtol=None):
     rank = np.linalg.matrix_rank
     more = np.array([*vs, x])
-    return rank(more) == rank(more[:-1])
+    return (rank(more, rtol=rtol)
+            == rank(more[:-1], rtol=rtol))
 
 
-def basis(*vs):
-    """Keep the vectors that add a direction."""
-    kept = []
+def basis(*vs, rtol=None):
+    """Drops each vector that adds no direction.
+    Returns the others as columns."""
+    kept = np.empty((len(vs[0]), 0))
     for v in vs:
-        if independent(*kept, v):
-            kept.append(v)
-    return np.array(kept)
+        more = np.column_stack([kept, v])
+        if independent(*more.T, rtol=rtol):
+            kept = more
+    return kept
 
+
+in_span([3, 5], [1, 2])  # False
+basis([1, 2], [2, 4])    # [[1.] [2.]]
 
 # --- spaces
 F = np.array([[1.0, 2, 3], [2, 4, 6]])
@@ -204,11 +210,18 @@ def shear(k):
     return np.array([[1, k], [0, 1]])
 
 
+project([1, 2, 4], M)  # [0.83 2.33 3.83]
+
+
 # --- change
 def change_basis(B, C):
     """The matrix that turns B-coordinates into
     C-coordinates. Basis vectors are columns."""
     return np.linalg.solve(C, B)
+
+
+D = np.column_stack([[1, 1], [1, -1]])
+change_basis(np.eye(2), D) @ [3, 1]  # [2. 1.]
 
 
 # --- affine
