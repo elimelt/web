@@ -13,6 +13,14 @@ def ceiling(price, budget=1.0):
     x = bought(price)
     return carried(x) + price * (budget - x.sum())
 
+def proved(x, price, budget, short):
+    if price <= 0 or x.min() < 0:
+        return False
+    # Rounding may overshoot the budget by a hair.
+    if x.sum() > budget * (1 + 1e-12):
+        return False
+    return ceiling(price, budget) - carried(x) < short
+
 def divide(budget=1.0, short=1e-6):
     # The first price sells enough, the second sells nothing.
     low = 1 / (noise.min() + budget)
@@ -22,7 +30,7 @@ def divide(budget=1.0, short=1e-6):
         x = bought(price)
         sold = x.sum()
         x = x * budget / sold
-        if ceiling(price, budget) - carried(x) < short:
+        if proved(x, price, budget, short):
             return x, price
         if sold > budget:
             low = price

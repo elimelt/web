@@ -11,7 +11,7 @@ import numpy as np
 from scipy.optimize import linprog, minimize
 
 import water_filling
-from water_filling import bought, carried, ceiling, divide, noise
+from water_filling import bought, carried, ceiling, divide, noise, proved
 
 near = lambda a, b, tol=5e-4: abs(a - b) <= tol
 
@@ -66,10 +66,38 @@ for b in (0.5, 1.1, 2, 3):
     assert v - best <= price * (b - 1)
 
 # The listing: what it returns carries its own proof.
-for b in (0.01, 0.5, 1, 2, 3, 10):
+for b in (0.001, 0.01, 0.5, 1, 2, 3, 10, 1000):
     x, p = divide(b)
     assert near(x.sum(), b, 1e-12) and (x >= 0).all() and ceiling(p, b) - carried(x) < 1e-6
     assert near(solve(b)[1], carried(x), 2e-6)
+
+# The test alone, on whatever it is handed: what passes is allowed and near the best.
+assert proved(np.array([0.65, 0.35, 0, 0]), price, 1, 1e-6)
+assert not proved(bought(0.95), 0.95, 1, 0.1)  # sells more than there is
+assert not proved(np.array([1.2, -0.2, 0, 0]), 1.0, 1, 1)
+assert not proved(np.array([0.65, 0.35, 0, 0]), -1.0, 1, 1)
+passed = 0
+for k in range(20_000):
+    x = best_x * rng.uniform(0.9, 1.1) + rng.normal(0, 0.03, 4) * [1, 1, 0.2, 0.2]
+    if proved(x, rng.uniform(-0.5, 2), 1, 0.02):
+        passed += 1
+        assert x.min() >= 0 and x.sum() <= 1 + 1e-9 and carried(x) > best - 0.02
+print(f"20,000 random divisions with random prices: {passed} pass the test, all allowed and within 0.02 of the best")
+assert passed > 20
+
+# A price for a division that came without one: the most that a little more power earns.
+assert proved(np.array([0.65, 0.35, 0, 0]), (1 / (noise + [0.65, 0.35, 0, 0])).max(), 1, 1e-12)
+
+# Averaging the best divisions of two budgets keeps to the average budget and
+# carries at least the average, so the curve of the best total never sags.
+half, more = divide(0.5)[0], divide(1.5)[0]
+print(f"average of the best for 0.5 and 1.5 carries {carried((half + more) / 2):.4f}, "
+      f"the totals average {(carried(half) + carried(more)) / 2:.4f}")
+for a in np.linspace(0.05, 3, 25):
+    for b in np.linspace(0.05, 3, 25):
+        x = (divide(a)[0] + divide(b)[0]) / 2
+        assert near(x.sum(), (a + b) / 2, 1e-9)
+        assert (carried(divide(a)[0]) + carried(divide(b)[0])) / 2 <= carried(x) + 1e-9 <= solve((a + b) / 2)[1] + 1e-5
 
 tried = []
 water_filling.ceiling = lambda *a: tried.append(a) or ceiling(*a)
@@ -89,7 +117,12 @@ assert near(v.min(), relaxed)
 # Largest x^2 on [-1, 2]: x = -1 with price 2 passes all four conditions.
 x = np.linspace(-1, 2, 300_001)
 priced = x**2 + 2 * (x + 1)
+assert (-3) ** 2 > (x**2).max()  # without the left end, whose price at x = 2 is 0
 print(f"x^2: 1 at -1, {(x**2).max():.0f} at best; the priced score at -1 is {priced[0]:.0f}, its smallest value {priced.min():.0f}")
+
+# A convex problem with a gap: e^-x with x^2/y <= 0, y > 0. Only x = 0 is allowed,
+# worth 1, but along y = x^3 the priced value falls to 0 at any price.
+assert np.exp(-1e4) + 100 * 1e4**2 / 1e4**3 < 0.011
 
 # Smallest x with x^2 <= 0: the floor -1/(4p) nears 0 and never gets there.
 t = np.linspace(-3, 3, 600_001)
@@ -100,5 +133,6 @@ Path(__file__).with_name("reference.json").write_text(json.dumps({
     "best": {"x": [0.65, 0.35, 0, 0], "carried": best, "price": price},
     "prices": prices,
     "splits": [{"x": x, "carried": float(sum(np.log(1 + xi / a) for xi, a in zip(x, noise)))} for x in splits],
+    "budgets": {str(b): solve(b)[1] for b in (0.25, 0.5, 1, 1.1, 1.5, 2, 3)},
     "jobs": {"lowest": relaxed, "best": 5},
 }, indent=1) + "\n")
