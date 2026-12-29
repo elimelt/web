@@ -4,22 +4,15 @@ aliases:
   - networks/1-physical/coding-and-modulation
 category: Networks
 tags:
-  - nrz
-  - nrzi
-  - rz
-  - clock-recovery
-  - manchester-encoding
-  - 4b5b
-  - scrambling
-  - keying
-  - bandwidth-delay-product
+  - physical-layer
+  - coding-theory
 date: 2024-02-03
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How line codes from NRZ to 4B/5B and scrambling give a receiver the transitions it recovers a clock from, how ASK, FSK and PSK put bits on a carrier, and how a link's latency and bandwidth-delay product follow from its rate and length.
+description: Send bits to a receiver whose clock is slightly wrong, find the data that makes it lose count under five line codes, then pack a radio symbol tighter until noise or a drifting carrier breaks it.
 sources:
   - title: "Computer Networks: A Systems Approach (Peterson and Davie), §2.2 Encoding"
     url: https://book.systemsapproach.org/direct/encoding.html
@@ -27,103 +20,116 @@ sources:
   - title: UW CSE 461 Computer Networks
     url: https://courses.cs.washington.edu/courses/cse461/
     type: course
-  - title: "IEEE 802.3 Standard for Ethernet (clauses 7 and 49)"
-    url: https://standards.ieee.org/ieee/802.3/10422/
+  - title: "RFC 2615, PPP over SONET/SDH"
+    url: https://datatracker.ietf.org/doc/html/rfc2615
     type: spec
+  - title: "Manchester and Krishnaswamy (1998), the internet draft on scrambling PPP over SONET/SDH"
+    url: https://www.ietf.org/proceedings/43/I-D/draft-ietf-pppext-pppsonet-scrambler-00.txt
+    type: spec
+  - title: "Frequency offset estimation and correction in the IEEE 802.11a WLAN (VTC 2004)"
+    url: https://openofdm.readthedocs.io/en/latest/_downloads/vtc04_freq_offset.pdf
+    type: paper
 ---
 
-FDDI and 100 Mbps Ethernet signal at 125 Mbaud, a quarter faster than their data rate. The extra symbols guarantee transitions in the signal, and the receiver uses the transitions to keep its clock aligned with the sender's. Without them it cannot sample each bit at the right instant, and that requirement shapes most line codes.
+A wire holds the same voltage for 1.2 milliseconds. How many bits was that?
 
-Line codes belong to **coding**, which places bits directly on a wire as signal levels. Over a radio band a link uses **modulation** instead, conveying bits by varying the amplitude, frequency or phase of a carrier wave.
+If the sender puts ten million bits a second on the wire, it was 12,000: the 1,500 bytes that fill an Ethernet frame, all zero. The receiver has to get that number from its own clock, and no two clocks run at quite the same speed. Below, the receiver's runs 5% fast. Each dot is one look at the wire.
 
-## Coding
+<ClockSlip id="wire" codes="nrz" bits="000000000000000000000000" />
 
-A **signal element** (symbol) is one interval during which the signal holds a level, and the **baud rate** is the number of elements per second. It equals the bit rate only when each element carries one bit.
+It reads 25 bits where 24 were sent. Turn a few of the zeros into ones, and the same bad clock gets every bit right.
 
-### Non-return-to-zero (NRZ)
-
-NRZ represents a 1 by a high voltage and a 0 by a low voltage, one element per bit. Long runs of the same bit disturb the receiver.
-
-- **Clock drift**: the receiver's clock runs slightly faster or slower than the sender's and is corrected at each transition. Without transitions the error accumulates. Clocks that differ by 100 parts per million drift half a bit apart in 5,000 bits, and the receiver then samples at the wrong instants.
-- **Baseline wander**: the receiver keeps a running average of the signal to set the threshold between 1s and 0s. A long run shifts the average toward one level, and the receiver begins to misread bits.
-
-### Clock recovery
-
-**NRZI** (NRZ inverted) signals a 1 by a transition at the start of the bit and a 0 by holding the level. Runs of 1s now have transitions; runs of 0s still do not.
-
-**Manchester** encoding sends the XOR of the NRZ data and the clock, so every bit has a transition at its midpoint. In IEEE 802.3, used by 10 Mbps Ethernet, a 1 rises and a 0 falls. Because each bit is high for half its time, Manchester removes baseline wander, but it takes two signal elements per bit and so doubles the baud rate.
-
-**Return-to-zero** (RZ) coding returns the signal to zero in the second half of each bit. In unipolar RZ a 0 is no pulse, so runs of 0s lack transitions. Bipolar RZ sends a 0 as a negative pulse, using a third level. Like Manchester, RZ needs twice the bandwidth of NRZ.
-
-### Designing codes
-
-More generally, a code maps bit sequences to longer ones chosen for their clock-recovery and noise properties. In 4B/5B, let $S$ be the 16 four-bit sequences and $C$ the 32 five-bit sequences. The code is a one-to-one function $f: S \to C$:
+What helps is the <Key c="blue">edge</Key>, the moment the level changes. On this wire the level can change only where a new bit starts, so the receiver starts its count again from that moment. Drift builds up only between edges, and does no harm until it reaches half a bit. If the clocks differ by a fraction $\varepsilon$, the wire can stay flat for
 
 $$
-f(0000) = 11110 \\
-f(0001) = 01001 \\
-f(0010) = 10100 \\
-\vdots
+n < \frac{1}{2\varepsilon}
 $$
 
-Each data codeword has at most one leading 0 and two trailing 0s, so concatenated codewords never contain more than three 0s in a row. The code bits are sent with NRZI, which makes every 1 a transition, and runs of 1s need no limit. The overhead is 5 code bits per 4 data bits, which is why FDDI and 100 Mbps Ethernet signal at 125 Mbaud. Unused codewords serve as control symbols, such as 11111 for an idle line.
+bits. At 5% that is 10. Real clocks are far better: Ethernet [allows each one 100 parts per million](https://docs.amd.com/r/en-US/pg047-gig-eth-pcs-pma/Requirement-for-the-Receive-Elastic-Buffer) of error, so two may differ by 200, which gives 2,500 bits. The frame of zeros is still almost five times too long.
 
-<LineCodeWaves />
+## Putting edges where the data has none
 
-### Scrambling
+The wire above uses the plainest **line code**, high for 1 and low for 0, called NRZ. Its edges are whatever the data happens to contain. Four others try to do better:
 
-A scrambler XORs the data with a pseudorandom sequence that the receiver regenerates and removes. It adds no bits, and it makes long runs improbable rather than impossible. 10 Gbps Ethernet scrambles each 64-bit block and prepends a 2-bit header, always 01 or 10. The header guarantees a transition every 66 bits (64B/66B, 3% overhead).
+- **NRZI** sends a 1 as a change of level and a 0 as no change.
+- **Manchester** sends two levels for each bit, low then high for a 1 and high then low for a 0.<Side>That is Ethernet's convention. [Peterson and Davie](https://book.systemsapproach.org/direct/encoding.html) draw it the other way up.</Side>
+- **4B/5B** looks up every four bits in a table of five-bit words, none of which starts with more than one 0 or ends with more than two. The words are then sent as NRZI.
+- **Scrambling** flips some of the bits, chosen by a fixed sequence that looks random and that both ends know.
 
-## Modulation
+All five now send the same data. How many of them can you break?
 
-**Modulation** transmits a digital signal over an analog channel, such as a radio band, by varying a sinusoidal carrier. The original signal is the **baseband** and the modulated signal is the **passband**. **Keying** is the digital form of modulation and has the role on a carrier that coding has on a wire.
+<ClockSlip id="codes" codes="nrz nrzi manchester 4b5b scrambled" bits="011000000000000011010111" />
 
-### Amplitude shift keying (ASK)
+Three of the five break. NRZI survives <Try on="codes" do="111111111111111111111111@5">all ones</Try>, which break NRZ, but <Try on="codes" do="000000000000000000000000@5">all zeros</Try> break both.
 
-The amplitude of the carrier encodes the bit, high amplitude for 1 and low for 0. Like NRZ, ASK has no transitions during a long run of one bit, and noise and attenuation alter the amplitude it decodes.
+No data breaks Manchester or 4B/5B, even with the clock 12% off. Manchester has an edge in the middle of every bit. In 4B/5B there are never more than three 0s in a row, so the level changes at least once in every four **symbols**, the stretches for which the sender holds a level.
 
-### Frequency shift keying (FSK)
+They pay for this in symbols. Manchester needs 20 million a second to carry 10 Mbit/s, as 10 Mbit/s Ethernet did. 4B/5B needs 125 million to carry 100 Mbit/s, as FDDI and Ethernet over fibre did.<Side>Only 16 of the 32 five-bit words stand for data. Some of the rest mark an idle line or the [start and end of a frame](/systems/networks/2-direct-links/framing), which data can then never imitate.</Side>
 
-The frequency of the carrier encodes the bit, high frequency for 1 and low for 0. FSK resists noise better than ASK because noise and attenuation disturb amplitude more than frequency.
+Scrambling costs no symbols at all, and it handles both zeros and ones. To break it, send zeros and read the bits printed on its line. Those are the sequence itself. Now <Try on="codes" do="sequence@5">send them as data</Try>: the sequence cancels itself, and the wire goes flat.
 
-### Phase shift keying (PSK)
+## A packet made to break it
 
-The phase of the carrier encodes the bit, for example 0 degrees for 1 and 180 degrees for 0. Four phases (QPSK) carry 2 bits per symbol. QAM varies phase and amplitude together and carries up to 10 bits per symbol in Wi-Fi 6. Closer-spaced symbols need a higher signal-to-noise ratio, a limit that [[systems/networks/0-foundation/information-theory|information theory]] quantifies.
+The sequence in the figure is the one that SONET, the fibre system of the telephone companies, starts again in every frame. It repeats every 127 bits. In the 1990s routers began to put internet packets straight onto SONET, and anyone could fill a packet with that sequence.
 
-## Link model
+An attacker couldn't choose where in the sequence a packet would land, but one landing in 127 was the right one. On a 155 Mbit/s line that flattened [up to 2,080 bits](https://www.ietf.org/proceedings/43/I-D/draft-ietf-pppext-pppsonet-scrambler-00.txt), and a clock circuit typically keeps time for only about 80 without an edge. The engineers who reported this estimated that 21 packets would do it on average, sent from anywhere on the internet.
 
-- **Transmitter**: converts the digital signal to an analog signal.
-- **Channel**: the medium the signal crosses. See [[systems/networks/1-physical/media|media]].
-- **Receiver**: converts the analog signal back to digital.
+[The repair](https://datatracker.ietf.org/doc/html/rfc2615) was a second scrambler in which the flips depend on the bits already sent, so there is no fixed sequence to copy. 10 Gigabit Ethernet scrambles [the same way](https://intel.com/content/www/us/en/docs/programmable/683054/20-1/scrambler.html):
 
-A channel is described by its **rate** (bandwidth) in bits per second and its **delay**, the time a signal takes to cross it, which is proportional to distance.
+<Listing id="code" file="coding-and-modulation-experiments/scrambler.py" name="scrambler.py, with its tests beside it" />
 
-### Latency
+The receiver takes <Try on="code" do="13">the earlier bits</Try> from the line, so nobody has to tell it where a sequence starts. If it begins with the wrong state, it is right again after 58 bits. An attacker, on the other hand, would have to know the 58 bits that went out just before the packet. The price is that one bit misread on the line comes out as three wrong bits, which [the frame's checksum](/systems/networks/2-direct-links/errors) has to catch.
 
-Latency adds the **transmission delay**, the time to put an $M$-bit frame on a link of rate $R$ bits/s, to the **propagation delay**, the time to cross a distance $d$ at signal speed $v$:
+Even so, a scrambler only makes a long flat stretch improbable. 10 Gigabit Ethernet therefore puts two unscrambled bits, 01 or 10, before every 64 scrambled ones. That guarantees an edge in every 66 symbols and adds 3%.
+
+| Line code | Symbols per bit | Longest flat stretch | Data that breaks it |
+| --- | --- | --- | --- |
+| NRZ | 1 | no limit | long runs |
+| NRZI | 1 | no limit | long runs of 0 |
+| Manchester | 2 | 2 symbols | none |
+| 4B/5B with NRZI | 1.25 | 4 symbols | none |
+| [8b/10b](https://en.wikipedia.org/wiki/8b/10b_encoding), Gigabit Ethernet on fibre | 1.25 | 5 symbols | none |
+| Scrambling, fixed sequence | 1 | no limit | the sequence itself |
+| 64B/66B, 10 Gigabit Ethernet | 1.03 | 66 symbols | none |
+
+Edges aren't the only thing a flat wire loses. Many receivers tell high from low by comparing with [the signal's recent average](https://book.systemsapproach.org/direct/encoding.html), and a long high stretch pulls that average up towards itself. Manchester avoids this, because each bit is high for exactly half its time. 8b/10b was designed to: it costs the same as 4B/5B, and over any 20 symbols or more it also keeps the numbers of highs and lows within two of each other.
+
+## When the wire is air
+
+A radio can't hold a level. An antenna works well only near the frequency it was built for, and everyone else's signals need frequencies too. So the sender takes a steady wave, the **carrier**, and for each symbol sets its strength and its phase.
+
+Draw strength as distance from the centre and phase as the angle, and every symbol is a point.<Side>Two points on opposite sides are BPSK, four in a square QPSK, and larger grids QAM. Bluetooth's basic rate changes the wave's frequency instead (FSK), which this picture can't show.</Side> With 16 points to choose from, each symbol carries four bits. Noise pushes each symbol off its point, and the receiver picks the nearest.
+
+Here are 1,500 received symbols. Guess how many will be misread with 64 points in place of 16, at the same power and the same noise.
+
+<SpinPlane id="plane" />
+
+With 16 points it is 11, and with <Try on="plane" do="64 16 0">64 points</Try> it is 389. The points have to share the same power, so neighbours stand half as far apart, and that buys only two more bits per symbol. To get the distance back takes about four times the power, which is 6 dB: at 22 dB instead of 16, <Try on="plane" do="64 22 0">64 points</Try> are as safe as 16 were.
+
+This is why Wi-Fi uses up to [4,096 points](https://arxiv.org/pdf/2309.15951) beside the access point and falls back to four or two across the house. Wires can make the same trade: four voltages in place of two carry two bits per symbol, with a third of the distance between them. How many bits a given noise leaves room for is a question for [information theory](/systems/networks/0-foundation/information-theory).
+
+Then there is the clock. The receiver measures phase against a wave of its own making, and if that wave runs slightly fast or slow, the whole picture turns. After <Try on="plane" do="16 24 360">one full turn</Try> the 16 points have become three rings. The strength of each symbol is still there, and its phase is lost.
+
+In Wi-Fi each radio's oscillator [may be off by 20 parts per million](https://openofdm.readthedocs.io/en/latest/_downloads/vtc04_freq_offset.pdf). At 5.2 GHz, two of them can differ by 208 kHz, which turns the picture by 0.8 of a circle in every 4 µs symbol. So Wi-Fi opens each frame with symbols the receiver already knows and measures the turn from those. In its original 20 MHz form it also keeps [4 of its 52 subcarriers](https://helpfiles.keysight.com/csg/89600b/webhelp/Subsystems/wlan-ofdm/Content/ofdm_80211-overview.htm) on known values, to follow what drift is left.
+
+Bluetooth's [faster modes](https://onlinedocs.microchip.com/oxy/GUID-414904F5-364E-4377-B959-9226AD29D6A9-en-US-7/GUID-A4D61C19-6D7D-4FBB-A3D2-94DF11827F4B.html) do what NRZI does, and put the data in the change of phase from one symbol to the next. A slow turn hardly shows between neighbours, so the receiver never needs to know which way is up.
+
+<details>
+<summary>How the figures and numbers were made</summary>
+
+**The wire** is a model. The receiver samples at the middle of each tick of its own clock and restarts the tick at every edge, and it begins in step with the sender. Real receivers steer a clock gradually, and also cope with edges that arrive a little early or late. No clock is 5% off: the figure needs that to fail within 24 bits. The tests send every possible three 4-bit groups in a row through Manchester and 4B/5B at both ends of the slider, and none fails.
+
+**The scrambler attack** was run [as a script](/systems/networks/1-physical/coding-and-modulation-experiments/attack.py) on one 2,080-bit row, not on SONET equipment. The row went flat at 1 of the 127 alignments, and at the others no stretch was longer than 7. With RFC 2615's scrambler in front, 10,160 tries gave nothing longer than 24.
+
+**The radio symbols** are simulated with Gaussian noise. The formula for $M$ points in a square grid, with symbol energy $E_s$ and noise density $N_0$, is
 
 $$
-D_{\text{transmission}} = \frac{M}{R}, \qquad D_{\text{propagation}} = \frac{d}{v}, \qquad L = \frac{M}{R} + \frac{d}{v}
+\begin{aligned}
+P &= 1 - (1 - p)^2 \\
+p &= 2\left(1 - \tfrac{1}{\sqrt{M}}\right) Q\!\left(\sqrt{\tfrac{3}{M-1}\tfrac{E_s}{N_0}}\right)
+\end{aligned}
 $$
 
-In copper and fiber $v$ is roughly two thirds of the speed of light, $2 \times 10^8$ m/s. A 1500-byte frame on a 100 Mbps link 5,000 km long takes 0.12 ms to transmit and 25 ms to propagate.
+where $Q$ is the upper tail of the normal distribution. A test compares it with 200,000 simulated symbols at 30 settings. Real links run with more misreads than this figure suggests, and repair them with an error-correcting code.
 
-### Bandwidth-delay product
-
-The **bandwidth-delay product** is the number of bits in transit on a link that is kept full:
-
-$$
-BD = R \cdot D_{\text{propagation}}
-$$
-
-The 5,000 km link holds $10^8 \cdot 0.025 = 2.5$ Mbit. An acknowledgement arrives one round trip after its frame is sent, so a sender must keep about $2BD$ bits unacknowledged to fill the link. That quantity sets the window of [[systems/networks/2-direct-links/retransmission|retransmission]] protocols. [[systems/networks/0-foundation/3-performance#Bandwidth-delay product|Performance]] defines the product over the round-trip time.
-
-> [!example] A long fat network
-> Take the 100 Mbps link with 25 ms propagation delay ($BD = 2.5$ Mbit, about 312 KB). A protocol that sends one 1500-byte frame and then waits a full 50 ms round trip for the reply transfers 12,000 bits per 50 ms. That is about 240 kbps, under 0.3% of the link. Keeping the link full requires $2BD = 5$ Mbit, about 417 frames, unacknowledged at once.
-
-## Related notes
-
-- [[systems/networks/1-physical/media|media]]
-- [[systems/networks/0-foundation/2-physical-layer|the physical layer]]
-- [[systems/networks/0-foundation/3-performance|performance]]
-- [[systems/networks/2-direct-links/errors|error detection]]
+</details>
