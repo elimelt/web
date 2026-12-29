@@ -42,6 +42,10 @@ def api_addr(i):
     return f"127.0.88.{i}"
 
 
+# Keep the client off any configured proxy: every daemon is on this machine.
+LOCAL = {**os.environ, "no_proxy": ",".join(api_addr(i) for i in range(1, 9)), "NO_PROXY": ",".join(api_addr(i) for i in range(1, 9))}
+
+
 def config(topo, me, policy):
     lines = [
         "[global.config]",
@@ -160,7 +164,7 @@ class Log:
 
 
 def cli(gobgp, node, *args):
-    out = subprocess.run([gobgp, "-u", api_addr(node), "-p", str(PORT), *args], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([gobgp, "-u", api_addr(node), "-p", str(PORT), *args], capture_output=True, text=True, timeout=20, env=LOCAL)
     if out.returncode != 0:
         raise RuntimeError(out.stderr)
     return out.stdout

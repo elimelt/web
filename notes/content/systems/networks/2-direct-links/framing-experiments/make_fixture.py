@@ -1,5 +1,5 @@
-"""Writes the reference vectors the frame-stuffing figure is tested against
-(quartz-site/plugins/mdx/test/frame-stuffing.fixture.json).
+"""Writes the reference vectors that the note's figures are tested against
+(src/figures/systems/networks/2-direct-links/framing/reference.json).
 
 COBS encodings come from the `cobs` package on PyPI; PPP and HDLC from
 schemes.py (itself checked against RFC 1662's examples by test_schemes.py);
@@ -48,7 +48,7 @@ def main():
             "hdlc": "".join(map(str, hdlc_stuff(d))) if len(d) <= 64 else None,
             "fcs16": pppfcs16(0xFFFF, d),
         })
-    out = Path(__file__).resolve().parents[5] / "quartz-site/plugins/mdx/test/frame-stuffing.fixture.json"
+    out = Path(__file__).resolve().parents[5] / "src/figures/systems/networks/2-direct-links/framing/reference.json"
     out.write_text(json.dumps({"source": "notes/content/systems/networks/2-direct-links/framing-experiments/make_fixture.py", "cases": cases}) + "\n")
     print(out, len(cases), out.stat().st_size)
 
