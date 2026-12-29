@@ -13,6 +13,11 @@ export const RUNS = 20;
 /** Width in px of a lane on a phone, and in the column of a wide page. */
 const [NARROW, WIDE] = [300, 576];
 
+/** Height in rem that the rows share, however many there are, so that nothing below them moves. */
+const ROOM = 9.8;
+/** A lane is no taller than this, and leaves this much above it. */
+const [TALLEST, GAP] = [1.7, 0.2];
+
 /** Room a label needs at 12.8 px, with a little to spare. */
 export const need = (text: string): number => 6 + [...text].reduce((w, c) => w + (c === " " ? 3.6 : c === "i" || c === "r" || c === "t" ? 5 : 7.8), 0);
 
@@ -25,6 +30,8 @@ function label(b: Belief, text: string): string {
 const pct = (t: number) => `${((Math.min(t, END) / END) * 100).toFixed(2)}%`;
 
 export function rowsHtml(h: Hunt): string {
+  const row = ROOM / h.lanes.length;
+  const lane = Math.min(TALLEST, row - GAP);
   return h.lanes.map(({ net, beliefs }) => {
     const boxes = beliefs.filter((b) => b.to > b.from && b.to < Infinity).map((b) => {
       const text = !b.via ? "none" : b.via.length ? b.via.join(" ") : "direct";
@@ -33,12 +40,12 @@ export function rowsHtml(h: Hunt): string {
     }).join("");
     const last = beliefs.at(-1)!;
     const said = beliefs.map((b) => (b.via ? (b.via.length ? `through ${b.via.join(", ")}` : "direct") : "none")).join("; ");
-    return `<div class="bg-row"><span class="bg-net">${net}</span><span class="bg-lane" role="img" aria-label="Network ${net}, routes in turn: ${said}">${boxes}<span class="bg-end" style="left:${pct(last.from)}"></span></span></div>`;
+    return `<div class="bg-row" style="height:${row.toFixed(3)}rem;padding-top:${(row - lane).toFixed(3)}rem;line-height:${lane.toFixed(3)}rem"><span class="bg-net">${net}</span><span class="bg-lane" style="height:${lane.toFixed(3)}rem" role="img" aria-label="Network ${net}, routes in turn: ${said}">${boxes}<span class="bg-end" style="left:${pct(last.from)}"></span></span></div>`;
   }).join("");
 }
 
 export function axisHtml(): string {
-  const ticks = [0, 50, 100, 150].map((ms) => `<span style="left:${pct(ms / 1000)}">${ms ? ms : "you withdraw"}${ms === 150 ? " ms" : ""}</span>`).join("");
+  const ticks = [0, 50, 100, 150].map((ms) => `<span style="left:${pct(ms / 1000)}">${ms ? ms : "you withdraw"}${ms === 50 ? " ms" : ""}</span>`).join("");
   return `<div class="bg-axis" aria-hidden="true">${ticks}</div>`;
 }
 

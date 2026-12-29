@@ -158,5 +158,5 @@ export function render(): string {
 <div class="bo-side"><fieldset class="bo-from"><legend>You heard the route from</legend>${from}</fieldset>
 <ul class="bo-rows" data-part="rows">${rowsHtml(o, false)}</ul>
 <p class="bo-total" data-part="total" aria-live="polite">${totalHtml(o)}</p></div>
-<p class="bo-note">Solid links are bought from the network above, dotted ones are free. The square owns the prefix, and bands are traffic towards it: <span class="bo-k bo-around">goes without you</span> <span class="bo-k bo-paid">through you, paid for</span> <span class="bo-k bo-unpaid">through you, unpaid</span></p>`;
+<p class="bo-note">Solid links are bought from the network above, dotted ones are free. The square owns the prefix, and bands are traffic towards it:<span class="bo-keys"><span class="bo-k bo-around">goes without you</span> <span class="bo-k bo-paid">through you, paid for</span> <span class="bo-k bo-unpaid">through you, unpaid</span></span></p>`;
 }
