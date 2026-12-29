@@ -23,7 +23,7 @@ export function questionHtml(s: State): string {
   if (s.questions.length > 1) why = `To ask about ${bare(s.questions[0])}, you need this first.`;
   else if (s.questions.length && s.sent.length && s.sent.at(-1)!.name !== name && meaning(s.sent.at(-1)!.reply) !== "alias") why = `Back to this. You now know where ${bare(s.sent.at(-1)!.name)} is.`;
   else if (s.questions.length && name !== s.job) why = `${bare(s.job)} is another name for it.`;
-  return `Where is <span class="dq-name">${bare(name)}</span>?${why ? `<small>${why}</small>` : ""}`;
+  return `Where is <span class="dq-name">${bare(name)}</span>?${why ? `<small class="dq-why">${why}</small>` : ""}`;
 }
 
 function sentence(q: Sent): string {
@@ -57,7 +57,7 @@ function recordsHtml(q: Sent): string {
   const row = ([name, ttl, type, data]: Rec) => {
     // Of an SOA record only what this note uses.
     const text = type === "SOA" ? `${data.split(" ")[0]} … ${data.split(" ").at(-1)}` : data;
-    return `<tr><td>${name}</td><td>${ttl}</td><td>${type}</td><td>${text}</td></tr>`;
+    return `<tr>${[name, ttl, type, text].map((x) => `<td class="dq-cell">${x}</td>`).join("")}</tr>`;
   };
   const rows = SECTIONS.flatMap((s) => q.reply[s].map(row)).join("");
   return rows ? `<table class="dq-records"><tbody>${rows}</tbody></table>` : `<p class="dq-records dq-none">status ${q.reply.rcode}, no records</p>`;
@@ -78,13 +78,13 @@ export function cacheHtml(s: State, live: boolean): string {
     const wanted = s.questions.includes(z.server);
     const what = z.address ?? (wanted ? "being looked up" : "address unknown");
     const act = !asking || wanted ? "" : z.address ? "ask" : "find it";
-    return `<li><button type="button" name="zone" value="${z.zone}"${!live || !act ? " disabled" : ""}><span class="dq-row"><b>${bare(z.zone)}</b><span class="dq-what">${what}</span><span class="dq-left">${left(s, z.until)}</span><span class="dq-act">${act}</span></span></button></li>`;
+    return `<li class="dq-item"><button type="button" class="dq-ask" name="zone" value="${z.zone}"${!live || !act ? " disabled" : ""}><span class="dq-row"><b class="dq-key">${bare(z.zone)}</b><span class="dq-what">${what}</span><span class="dq-left">${left(s, z.until)}</span><span class="dq-act">${act}</span></span></button></li>`;
   });
   const as = answers(s).map((k) => {
     const what = k.type === "A" ? k.data : k.type === "CNAME" ? `see ${bare(k.data)}` : "no address";
-    return `<li class="dq-fact"><span class="dq-row"><b>${bare(k.name)}</b><span class="dq-what">${what}</span><span class="dq-left">${left(s, k.until)}</span><span class="dq-act"></span></span></li>`;
+    return `<li class="dq-item dq-fact"><span class="dq-row"><b class="dq-key">${bare(k.name)}</b><span class="dq-what">${what}</span><span class="dq-left">${left(s, k.until)}</span><span class="dq-act"></span></span></li>`;
   });
-  return `<ul>${zs.join("")}</ul>${as.length ? `<ul>${as.join("")}</ul>` : ""}`;
+  return `<ul class="dq-list">${zs.join("")}</ul>${as.length ? `<ul class="dq-list">${as.join("")}</ul>` : ""}`;
 }
 
 const queries = (n: number) => `${n} ${n === 1 ? "query" : "queries"}`;
@@ -100,16 +100,16 @@ export function scoreHtml(s: State): string {
 
 export function render(): string {
   const s = opening();
-  const names = JOBS.map((j) => `<button type="button" name="job" value="${j}" disabled>${bare(j)}</button>`).join("");
+  const names = JOBS.map((j) => `<button type="button" class="dq-button" name="job" value="${j}" disabled>${bare(j)}</button>`).join("");
   return `<p class="dq-question" data-part="question">${questionHtml(s)}</p>
 <div class="dq-columns">
 <div class="dq-reply"><div data-part="reply" aria-live="polite">${replyHtml(s)}</div></div>
-<div class="dq-cache"><p class="dq-head"><span data-part="head">What you know. Whom do you ask?</span><span>keeps for</span></p><div data-part="cache">${cacheHtml(s, false)}</div></div>
+<div class="dq-cache"><p class="dq-head"><span data-part="head">What you know. Whom do you ask?</span><span class="dq-good">good for</span></p><div data-part="cache">${cacheHtml(s, false)}</div></div>
 </div>
-<p class="dq-score"><span data-part="score" aria-live="polite">${scoreHtml(s)}</span><button type="button" name="step" data-part="step" disabled>Show the next step</button></p>
-<div class="dq-more" data-part="more" hidden><p><span class="dq-label">Now find</span> ${names}</p>
-<p><span class="dq-label">or first wait</span> <button type="button" name="wait" value="600" disabled>10 minutes</button><button type="button" name="wait" value="7200" disabled>2 hours</button><button type="button" name="wait" value="172800" disabled>2 days</button></p></div>
-<p class="dq-note">The replies were recorded from NSD, a name server, on a small DNS built for this note. Each zone here has one server; real ones have several.</p>`;
+<p class="dq-score"><span data-part="score" aria-live="polite">${scoreHtml(s)}</span><button type="button" class="dq-button" name="step" data-part="step" disabled>Show the next step</button></p>
+<div class="dq-more" data-part="more" hidden><p class="dq-line"><span class="dq-label">Now find</span> ${names}</p>
+<p class="dq-line"><span class="dq-label">or first wait</span> <button type="button" class="dq-button" name="wait" value="600" disabled>10 minutes</button><button type="button" class="dq-button" name="wait" value="7200" disabled>2 hours</button><button type="button" class="dq-button" name="wait" value="172800" disabled>2 days</button></p></div>
+<p class="dq-note">Replies recorded from NSD, a name server, on a small DNS built for this note. Real zones have several servers; these have one.</p>`;
 }
 
 export { next };

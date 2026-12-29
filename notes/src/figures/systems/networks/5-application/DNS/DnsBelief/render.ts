@@ -10,7 +10,7 @@ export function laterHtml(keep: boolean[]): string {
     .map((l) => {
       const wrong = l.address === LIAR;
       const how = l.queries === 0 ? "from your cache" : wrong ? "you asked the liar, believing it runs com" : l.queries === 1 ? "after asking again" : `after ${l.queries} queries`;
-      return `<li class="${wrong ? "db-wrong" : "db-right"}"><span class="db-mark" aria-hidden="true">${wrong ? "✕" : "✓"}</span><span><b>${bare(l.name)}</b> <span class="db-where">${l.address}${wrong ? ", the liar’s own machine" : ""}</span><small>${how}</small></span></li>`;
+      return `<li class="db-user ${wrong ? "db-wrong" : "db-right"}"><span class="db-mark" aria-hidden="true">${wrong ? "✕" : "✓"}</span><span><b>${bare(l.name)}</b> <span class="db-where">${l.address}${wrong ? ", the liar’s own machine" : ""}</span><small class="db-how">${how}</small></span></li>`;
     })
     .join("");
 }
@@ -26,10 +26,10 @@ export function render(): string {
   const keep = RECORDS.map(() => true);
   const rows = RECORDS.map(
     ([name, , type, data], i) =>
-      `<label><input type="checkbox" name="keep" value="${i}" checked disabled><span><b>${bare(name)}</b> <span class="db-data">${type === "NS" ? "is run by" : "is at"} ${bare(data)}</span></span></label>`,
+      `<label class="db-record"><input type="checkbox" class="db-keep" name="keep" value="${i}" checked disabled><span class="db-text"><b>${bare(name)}</b> <span class="db-data">${type === "NS" ? "is run by" : "is at"} ${bare(data)}</span></span></label>`,
   ).join("");
-  return `<div class="db-columns"><fieldset><legend>The reply of 198.51.100.77. Keep:</legend>${rows}</fieldset>
-<div><p class="db-head">Later, three users look up</p><ul data-part="later">${laterHtml(keep)}</ul></div></div>
+  return `<div class="db-columns"><fieldset class="db-reply"><legend class="db-head">The reply of 198.51.100.77. Keep:</legend>${rows}</fieldset>
+<div><p class="db-head">Later, three users look up</p><ul class="db-later" data-part="later">${laterHtml(keep)}</ul></div></div>
 <p class="db-verdict" data-part="verdict" aria-live="polite">${verdictHtml(keep)}</p>
 <p class="db-note">You knew nothing under com before. Each lookup starts from what you kept here.</p>`;
 }
