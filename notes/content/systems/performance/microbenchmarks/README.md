@@ -5,14 +5,8 @@ aliases:
   - systems/operating-systems/benchmarks/README
 category: Performance Engineering
 tags:
-  - memory
-  - dram
-  - sram
-  - cache
-  - latency
-  - benchmarks
-  - pointer-chasing
   - memory-hierarchy
+  - benchmarks
 date: 2025-12-29
 updated: 2026-12-22
 authors:

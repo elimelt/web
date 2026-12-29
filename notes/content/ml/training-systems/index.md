@@ -2,9 +2,7 @@
 title: Training Systems
 category: Machine Learning Systems
 tags:
-  - distributed training
-  - parallelism
-  - fine-tuning
+  - distributed-training
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
