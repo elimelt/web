@@ -77,6 +77,7 @@ test("once P2 has the lease, the group's side is the same whenever P1 wakes", ()
 });
 
 test("the sentences of the note", () => {
+  assert.equal(simulate({ silent: 6.5, wake: NEVER }).gap, 10.5);
   const gaps = settings.filter((s) => s.wake === NEVER).map((s) => simulate(s).gap);
   assert.equal(Math.max(...gaps), 10.5);
   assert.equal(Math.min(...gaps), 8.5);
