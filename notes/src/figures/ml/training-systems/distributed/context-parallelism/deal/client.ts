@@ -19,7 +19,8 @@ define("cp-deal", (root) => {
     const radios = [...root.querySelectorAll<HTMLInputElement>('[name="deal"]')];
     const draw = () => {
       const boundary = Number(where.value);
-      const o = outcome(dealt(radios.find((r) => r.checked)!.value as Deal, boundary), boundary);
+      const kind = radios.find((r) => r.checked)!.value as Deal;
+      const o = outcome(dealt(kind, boundary), boundary, kind);
       where.setAttribute("aria-valuetext", docsLabel(boundary));
       part(root, "where").textContent = docsLabel(boundary);
       part(root, "labels").innerHTML = rowLabels(o);

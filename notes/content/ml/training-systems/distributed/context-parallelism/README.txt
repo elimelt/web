@@ -14,7 +14,8 @@ cp_timing.py         wall time of a tiled causal ring forward under three layout
                      (run under /tmp/dt-bench.lock)
 cp_deals.py          who computes what when a 64-token sequence is dealt to 4 GPUs:
                      all 105 pairings, four deals with two documents (the reference
-                     for the note's figure), and the arithmetic for Llama 3 405B
+                     for the note's figures), and the arithmetic for Llama 3 405B,
+                     Ulysses past the key heads and the torchtitan run
 cp_figure_fixture.py NumPy reference for the RingAttention figure of the note's
                      first version
 cp_summarize.py      collects raw/*.json into results.json

@@ -4,7 +4,8 @@
 
 Counts every allowed (query, key) pair from an explicit mask, so nothing here
 shares a formula with the figure it checks. Also prints the arithmetic for
-Llama 3 405B and the tokens per GPU a ring needs to hide its traffic.
+Llama 3 405B, the tokens per GPU a ring needs to hide its traffic, and what
+the torchtitan post's speeds at a million tokens imply.
 """
 
 import argparse
@@ -92,6 +93,32 @@ def thresholds():
     return out
 
 
+def ulysses_over_gather(gpus, query_heads, key_heads):
+    """Received bytes. Past the key heads, each is sent whole to several GPUs."""
+    q = query_heads / gpus
+    k = key_heads / gpus if gpus <= key_heads else 1
+    return (q + k) / key_heads
+
+
+def million_tokens():
+    """Llama 3 8B on 32 H100s, from the tokens per second per GPU that the
+    torchtitan post gives: does the ring's traffic explain its loss?"""
+    s, gpus, layers, h, params, kv_heads, dh = 2**20, 32, 32, 4096, 8.03e9, 8, 128
+    peak, net = 989e12, 50e9
+    tps = {"gather": 150, "ring": 70}
+    pairs = 12 * layers * h * s  # per token, forward and backward, whole square
+    kv = (gpus - 1) / gpus * s * kv_heads * dh * 2 * 2  # 16-bit K and V
+    grads = s * kv_heads * dh * 2 * 4  # FP32, all the way round
+    step = {k: s / gpus / v for k, v in tps.items()}
+    return {
+        "mfu_whole_square": {k: v * (6 * params + pairs) / peak for k, v in tps.items()},
+        "mfu_unmasked_half": {k: v * (6 * params + pairs / 2) / peak for k, v in tps.items()},
+        "step_s": step,
+        "lost_per_layer_s": (step["ring"] - step["gather"]) / layers,
+        "ring_traffic_per_layer_s": (2 * kv + grads) / net,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -115,7 +142,9 @@ def main():
         print(docs, row, "best pairing", round(best, 3))
 
     out = {"pairings": len(all_pairings), "fair": fair, "deals": table, "llama3_405b": llama(), "ring_thresholds": thresholds()}
-    print(json.dumps({k: out[k] for k in ("llama3_405b", "ring_thresholds")}, indent=1))
+    out["ulysses_over_gather"] = {"8B on 4": ulysses_over_gather(4, 32, 8), "8B on 8": ulysses_over_gather(8, 32, 8), "8B on 16": ulysses_over_gather(16, 32, 8), "405B, 8 by 16": ulysses_over_gather(16, 16, 1)}
+    out["million_tokens"] = million_tokens()
+    print(json.dumps({k: out[k] for k in ("llama3_405b", "ring_thresholds", "ulysses_over_gather", "million_tokens")}, indent=1))
     with open(args.out, "w") as f:
         json.dump(out, f, indent=1)
 
