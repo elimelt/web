@@ -35,9 +35,9 @@ export const VIEWS: Record<string, View> = {
     path: { ...long([0.3, 0.65]), packets: 8, header: HEADER },
     rates: [1e9],
     unit: km,
-    max: 9,
+    max: 9.5, // room for the name under the dashed line
     tick: 2,
-    height: 342,
+    height: 361,
     can: { packets: true },
     against: { path: (p) => ({ ...p, packets: 1 }), label: "sent whole" },
     label: "Packets",
