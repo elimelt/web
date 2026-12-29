@@ -12,15 +12,9 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How returning ACKs make a sliding window sender space its segments at the bottleneck's packet time, the standing queue a large window leaves at the bottleneck, when the clock fails, and why this pacing does not protect an overloaded receiver.
+description: Set the window of a sender and watch where its packets are on a path with one slow link. See how acknowledgements give the sender that link's rhythm, why a window that is too large only makes packets wait, and what happens when the acknowledgements come in a bunch.
 sources:
-  - title: "CSE 461: Computer Networks, University of Washington"
-    url: https://courses.cs.washington.edu/courses/cse461/
-    type: lecture
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
-    type: textbook
-  - title: "Jacobson and Karels (1988), Congestion Avoidance and Control"
+  - title: "Jacobson (1988), Congestion Avoidance and Control, with Karels, revised"
     url: https://ee.lbl.gov/papers/congavoid.pdf
     type: paper
   - title: "Zhang, Shenker and Clark (1991), Observations on the Dynamics of a Congestion Control Algorithm: The Effects of Two-Way Traffic"
@@ -29,78 +23,87 @@ sources:
   - title: "RFC 5681: TCP Congestion Control"
     url: https://www.rfc-editor.org/rfc/rfc5681
     type: spec
+  - title: "RFC 8289: Controlled Delay Active Queue Management"
+    url: https://www.rfc-editor.org/rfc/rfc8289
+    type: spec
+  - title: "RFC 9002: QUIC Loss Detection and Congestion Control"
+    url: https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    type: spec
+  - title: "Cardwell, Cheng, Gunn, Yeganeh and Jacobson (2016), BBR: Congestion-Based Congestion Control"
+    url: https://queue.acm.org/detail.cfm?id=3022184
+    type: paper
+  - title: "CSE 461: Computer Networks, University of Washington"
+    url: https://courses.cs.washington.edu/courses/cse461/
+    type: lecture
 ---
 
-A sender on a 1 Gb/s link transmits a 1500-byte segment in 12 µs. If its path crosses a 10 Mb/s bottleneck, then after its first window it sends one segment every 1.2 ms, the bottleneck's packet time, although it never measures the bottleneck. The returning acknowledgments set that pace, and the mechanism is called the ACK clock.
+Somewhere on the way to a server is a link that needs 1.2 ms for each packet. A Linux machine with a far faster link of its own starts sending a file across it. Its first ten packets leave at once. From then on, one leaves every 1.2 ms.
 
-A sliding window sender releases a new segment only when an acknowledgment arrives, and so it comes to space its segments at the packet time of the slowest link on its path. [Jacobson and Karels (1988)](https://ee.lbl.gov/papers/congavoid.pdf) call such a protocol "self clocking".
+Nobody told the sender that number, and it doesn't try to match it. It follows one rule: keep a fixed number of packets on the way, its **window**. For every packet that is acknowledged, it may send one more.
 
-## How the bottleneck sets the spacing
+Here is such a path, 300 times slower than real. A thick pipe is a fast link and the thin one is slow, so the same packet is short in one and long in the other. The black bars coming back are the acknowledgements (ACKs).
 
-Suppose the sender is attached to a fast link and the path crosses a slow link downstream. The first window leaves back to back and arrives at the slow link faster than the link can forward it. It queues there and leaves spaced at the slow link's packet time.
+<AckClock id="path" />
 
-The receiver generates ACKs with that same spacing. An ACK is smaller than a data segment, so a gap wide enough for a segment on the bottleneck is wide enough for its ACK, and the spacing survives the return path (Jacobson and Karels, Fig. 1). When those ACKs arrive, the sender releases new segments one per ACK, already spaced to match the bottleneck. The bottleneck spreads out the first burst once, and the ACK clock reproduces that spacing at the sender for the rest of the transfer.
+Follow the gaps. The slow link lets one packet out every 1.2 ms. On the fast link behind it they could follow each other more closely, but nothing makes them catch up, so they reach the receiver 1.2 ms apart.
 
-```mermaid
-sequenceDiagram
-    participant S as Sender (fast link)
-    participant Q as Bottleneck router
-    participant R as Receiver
+The receiver answers each one, and the ACKs come home 1.2 ms apart too. Where there was time for a packet, there is [time for its much smaller ACK](https://ee.lbl.gov/papers/congavoid.pdf), so the slow link doesn't change the gaps on the way back.
 
-    Note over S,Q: First window leaves back to back
-    S->>Q: segments 1, 2, 3 in a burst
-    Note over Q: Queue drains at the slow link rate
-    Q->>R: segment 1
-    Q->>R: segment 2 (spaced out)
-    Q->>R: segment 3 (spaced out)
-    R-->>S: ACK 1
-    Note over S: Each ACK releases one new segment
-    S->>Q: segment 4
-    R-->>S: ACK 2
-    S->>Q: segment 5
-    Note over S,R: Sender now transmits at the bottleneck spacing
-```
+Each ACK lets one packet go, and the sender has the slow link's rhythm. This is the **ACK clock**. Jacobson and Karels, who drew such a picture in 1988, called a protocol that works this way *self-clocking*.
 
-Each ACK for new data advances the [[algorithms/practice/sliding-window|sliding window]] and lets one new segment enter the network. Jacobson and Karels describe this as "conservation of packets": in equilibrium, a new packet enters only when an old one leaves. ACKs return at the rate at which the bottleneck link delivers data, so the network sets the sender's timing.
+The window of 6 still leaves the slow link idle 40% of the time. Raise it until the link is always busy, and then go on raising it.
 
-The clock counts data acknowledged, not ACK packets. A receiver using delayed ACKs acknowledges every second full-sized segment ([RFC 5681 §4.2](https://www.rfc-editor.org/rfc/rfc5681#section-4.2)), and each such ACK releases two segments. During slow start each ACK also grows the window, releasing one extra segment. Transmissions remain tied to ACK arrivals in both cases.
+## Past ten, they only wait
 
-## Window and rate
+This path holds <Try on="path" do="10">ten packets</Try>, because ten times 1.2 ms make up the 12 ms that one needs to go there and its ACK to come back. That amount is the path's [bandwidth-delay product](/systems/networks/0-foundation/3-performance). Up to there, every packet you add to the window fills a part of the idle time.
 
-While the ACK clock sets the spacing of segments, the window sets how many are in flight, so the sender's average rate is $\min(W/\mathrm{RTT},\ C)$, where $W$ is the window in bits and $C$ is the bottleneck capacity. Only a window at least as large as the bandwidth-delay product, $C$ times the round-trip propagation delay, keeps the bottleneck busy.
+With <Try on="path" do="14">a window of 14</Try>, four packets <Key c="orange">wait at the slow link</Key>. They stay for as long as the transfer lasts. A packet leaves the queue every 1.2 ms, but its ACK then lets one new packet go, and that one joins the queue. This is a [standing queue](https://www.rfc-editor.org/rfc/rfc8289#section-3). It adds 4.8 ms to every round trip and gains nothing.<Side>The same holds for any system with a [fixed number of jobs](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) in it: once its slowest part is always busy, more jobs only wait longer.</Side>
 
-### Worked example
+Linux on the same path does what the picture says:
 
-Take the sender above, with 1500-byte segments (12,000 bits), a 10 Mb/s bottleneck and a 40 ms round-trip propagation delay. A segment takes 12 µs to transmit on the sender's 1 Gb/s link and 1.2 ms on the bottleneck. After the first window, ACKs arrive 1.2 ms apart and so do new segments. That is 12,000 bits per 1.2 ms, or 10 Mb/s.
+| Window | Packets leave | Hole in each trip | Round trip | Throughput |
+| --- | --- | --- | --- | --- |
+| 3 | 1.2 ms apart | 9.7 ms | 12.0 ms | 3.0 Mbit/s |
+| 6 | 1.2 | 6.0 | 12.0 | 6.0 |
+| 10 | 1.2 | none | 12.0 | 10.0 |
+| 16 | 1.2 | none | 19.2 | 10.0 |
+| 30 | 1.2 | none | 36.0 | 10.0 |
 
-The bandwidth-delay product is $10\ \text{Mb/s} \times 40\ \text{ms} = 400$ kbit, about 33 segments. With a window of 10 segments the sender sends 10 segments spaced 1.2 ms apart and then waits for the first ACK. It averages about 120 kbit per 40 ms, or 3 Mb/s.
+The spacing is the same in every row. The window decides how many packets are under way, and the clock how far apart they leave.
 
-With a window of 40 segments the bottleneck never idles. The roughly 7 segments beyond the bandwidth-delay product sit in the bottleneck queue and add about 8 ms of queueing delay.
+## The link slows down
 
-When the window exceeds the bandwidth-delay product, the excess is the standing queue at the bottleneck. The ACK clock keeps arrivals evenly spaced, so bursts do not push the queue above that level and cause loss. TCP congestion control relies on this behavior.
+Now let <Try on="path" do="half">the slow link drop to half its rate</Try>, with a window of 10. No packet is lost and no message is sent. But each packet now takes 2.4 ms on the link, so the ACKs come every 2.4 ms, and so do the sender's packets. On Linux the first long gap began 10 ms after the link had slowed down.
 
-## When the clock fails
+The clock corrected the speed and left the amount alone. Ten packets are still under way on a path that now holds five or six, so the rest wait, and a round trip takes 24 ms. Taking them back is the job of [congestion control](/systems/networks/4-transport/TCP), which changes the window.
 
-At the start of a connection and after an idle period there are no ACKs to time new segments. [RFC 5681](https://www.rfc-editor.org/rfc/rfc5681#section-3.1) uses slow start to start the clock and, after idle, to restart it (§4.1).
+Idle time stays as well. With <Try on="path" do="6">a window of 6</Try>, the hole behind the sixth packet comes round again on every trip. A slow link can push packets apart, but nothing on the way pushes them together. Only a larger window fills the hole.
 
-ACKs that share a congested reverse path with data can queue behind data packets in a group and leave spaced at the transmission time of an ACK. [Zhang, Shenker and Clark (1991)](https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf) call this ACK compression. The closely spaced ACKs release closely spaced data, and the bottleneck queue fluctuates rapidly.
+And the clock follows links, not programs. An ACK reports that a packet arrived, even if the program it was meant for has stopped reading. How much room is left there is [another number in the ACK](/systems/networks/4-transport/flow-control).
 
-The simulation below runs the worked example with a fixed window. Click an ACK on its way back to hold it at the router, then a later ACK to hold the run between them. When the run is released, the sender transmits one segment per ACK at its own link rate, the bottleneck queue grows by the size of the burst, and the bottleneck spaces those segments 1.2 ms apart again, so the following round trips return to the clocked pattern.
+## When the ACKs come in a bunch
 
-<AckClockLadder />
+The rhythm lives in the gaps between ACKs, and the way back can spoil them. <Try on="path" do="hold">Hold the ACKs up</Try> for 6 ms and let them go together. The sender takes each one for permission. Packets that should have left over 6 ms go out back to back, at the speed of its own link, and pile up at the slow one.
 
-After a retransmission timeout no ACKs are arriving at all, and the [[systems/networks/4-transport/TCP|TCP]] sender restarts from slow start.
+It heals by itself. The slow link spaces the burst out again, and one round trip after it the packets leave 1.2 ms apart.
 
-## Problem at the receiver
+It isn't free, though. The link stood idle while the ACKs were stuck. With a window of 14, the four waiting packets would have covered most of that time. And the burst needs room: if the queue before the slow link is short, part of it is lost.
 
-An ACK reports that data arrived, not that the application has read it. Consider a receiver with a fixed pool of buffers. The application is expected to call `recv` to drain them, but nothing requires it to.
+This happens where ACKs share a queue with data going the other way. They wait behind the large packets, close up, and leave [one ACK's length apart](https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf) instead of one packet's. Zhang, Shenker and Clark named it *ACK compression* in 1991. Cellular, Wi-Fi and cable networks also [hold ACKs back and send several together](https://queue.acm.org/detail.cfm?id=3022184).
 
-If the application stops reading, the buffers fill with segments the network delivered successfully, and every subsequent segment is dropped at the receiver. The sender then retransmits data that was never lost in the network.
+A milder bunching is normal. Most receivers acknowledge [every second packet](https://www.rfc-editor.org/rfc/rfc5681#section-4.2), so each ACK lets two go at once, and on Linux the packets then left in pairs. A window of 10 reached only 9 Mbit/s on this path, because each ACK had to wait for the second packet of its pair.
 
-Preventing this requires an explicit report from the receiver of the buffer space it has left. TCP carries this report as the receive window, described in [[systems/networks/4-transport/flow-control|flow control]].
+At the start of a connection, [after a pause](https://www.rfc-editor.org/rfc/rfc5681#section-4.1) and after a timeout, there are no ACKs at all. A sender with a large window would put all of it on the path in one burst. [Slow start](/systems/networks/4-transport/TCP) begins with a few packets instead and lets two go for each ACK, so they reach the slow link at most twice as fast as it can pass them on.
 
-## Related notes
+The other way out is a timer. **Pacing** sends the packets evenly, whenever the ACKs come. QUIC senders [must pace or limit their bursts](https://www.rfc-editor.org/rfc/rfc9002#section-7.7) in another way, and the suggested pace is the window spread over the measured round trip. [BBR](https://queue.acm.org/detail.cfm?id=3022184) paces every packet at the rate it has seen the slow link deliver. Both have to work out a number that the ACK clock doesn't need.
 
-- [[systems/networks/4-transport/flow-control|flow control]]
-- [[systems/networks/4-transport/TCP|TCP]]
-- [[algorithms/practice/sliding-window|Sliding Window Pattern]]
+<details>
+<summary>How this was made</summary>
+
+**The figure** is a simulation. All packets have 1,500 bytes, the fast links carry 50 Mbit/s, the slow one 10, and no queue is ever full. The window is fixed, and there is one ACK of 40 bytes per packet.
+
+**The Linux runs** went over the same path, played by [a small program](/systems/networks/4-transport/ACK-clocking-experiments/wire.py) between two network namespaces on Linux 6.18. [record.py](/systems/networks/4-transport/ACK-clocking-experiments/record.py) fixes the congestion window through the route, turns segmentation offload off, and lets tcpdump note when packets leave the sender. The receiver was set to acknowledge every packet, except in the runs with Linux's default. Each number is the median of three runs, and those differed by less than 1%. [All results](/systems/networks/4-transport/ACK-clocking-experiments/results.json). The figure's tests compare it with these runs.
+
+Not measured: a real slow link, and other traffic on the path.
+
+</details>
