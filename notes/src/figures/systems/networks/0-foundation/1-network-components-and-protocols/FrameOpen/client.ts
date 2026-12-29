@@ -1,6 +1,6 @@
 import { define, part } from "#lib/figure.ts";
 import { FRAMES } from "../frames.ts";
-import { hand, parse, settle, type Id, type State } from "./model.ts";
+import { FIRST, hand, parse, settle, type Id, type State } from "./model.ts";
 import { START, body, layersOf, said } from "./render.ts";
 
 define("frame-open", (root) => {
@@ -17,7 +17,7 @@ define("frame-open", (root) => {
     if (!b) return;
     const { frame, id } = b.dataset;
     const inBody = part(root, "body").contains(b);
-    if (frame) s = { frame: Number(frame), open: 1 };
+    if (frame) s = { frame: Number(frame), open: FIRST[Number(frame)] };
     else {
       const layers = layersOf(s);
       const ok = hand(layers, FRAMES[s.frame], s.open - 1, id as Id).ok;

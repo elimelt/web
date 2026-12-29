@@ -39,6 +39,7 @@ const mac = (b: number[], at: number): string => b.slice(at, at + 6).map((x) => 
 const ip = (b: number[], at: number): string => b.slice(at, at + 4).join(".");
 const text = (b: number[]): string => String.fromCharCode(...b);
 const n = (x: number): string => x.toLocaleString("en-US");
+const hex = (b: number[]): string => b.map((x) => x.toString(16).padStart(2, "0")).join(" ");
 const bytesOf = (x: number): string => `${n(x)} ${x === 1 ? "byte" : "bytes"}`;
 
 export function sum(b: number[]): number {
@@ -64,7 +65,7 @@ export const READERS: Record<Id, Reader> = {
     next: { at: 12, length: 2, value: u16(b, 12), table: "ethertype" },
   }),
   arp: (b) => {
-    if (b[4] !== 6 || b[5] !== 4) return no(`ARP expects the length of an Ethernet address here, 6. It finds ${b[4]}.`, [[4, 1]], [4, 1]);
+    if (b[4] !== 6 || b[5] !== 4) return no(`ARP expects the length of an Ethernet address here, 6. It finds ${b[4]} (${hex([b[4]])}).`, [[4, 1]], [4, 1]);
     return { ok: true, says: `Who has ${ip(b, 24)}? Tell ${ip(b, 14)}.`, read: [], header: 28, end: 28 };
   },
   ipv4: (b) => {
@@ -86,7 +87,7 @@ export const READERS: Record<Id, Reader> = {
   },
   udp: (b, around) => {
     const end = u16(b, 4);
-    if (end < 8 || end > b.length) return no(`UDP ${ports(b)} Then it expects the length of the message. It finds ${bytesOf(end)}, and there are ${b.length}.`, [[0, 6]], [4, 2]);
+    if (end < 8 || end > b.length) return no(`UDP ${ports(b)} Then it expects the length of the message. It finds ${bytesOf(end)} (${hex(b.slice(4, 6))}), and there are ${b.length}.`, [[0, 6]], [4, 2]);
     if (u16(b, 6) && sum([...pseudo(around, 17, end), ...b.slice(0, end)]) !== 0xffff) return no(`UDP ${ports(b)} Then its checksum comes out wrong.`, [[0, 4], [6, 2]], [6, 2]);
     return { ok: true, says: `For port ${u16(b, 2)}, from port ${u16(b, 0)}.`, read: [[0, 4]], header: 8, end, next: { at: 2, length: 2, value: u16(b, 2), table: "udp" } };
   },
@@ -164,6 +165,9 @@ export function settle(layers: Layer[], open: number): number {
   while (open < layers.length && layers[open - 1].reading.always) open++;
   return open;
 }
+
+/** Headers that are open when a frame is picked: a question that an earlier frame has asked is not asked again. */
+export const FIRST = [1, 2, 2, 3, 1];
 
 /** "4 2 tcp": frame 4, two layers open, and TCP was tried on the rest. "4 all" opens everything. */
 export function parse(text: string, frames: number[][]): State {

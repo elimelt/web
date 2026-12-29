@@ -6,6 +6,7 @@ with a frame whose number names the wrong reader, or nobody.
 
 Needs root, iproute2 and tcpdump. Makes four network namespaces and removes
 them. Writes frames.json beside itself:  sudo python3 record.py
+To send the frames already in frames.json again:  sudo python3 record.py again
 """
 import json, os, pathlib, platform, socket, struct, subprocess, sys, time
 
@@ -144,7 +145,28 @@ def rekey(frame, at, value):
     return bytes(f)
 
 
-def main():
+def record(R, S, go):
+    """The five frames as the server got them, and the first as it left the client."""
+    kinds = {"dns": lambda b: b[23] == 17 and b[36:38] == b"\0\x35", "web": lambda b: b[23] == 6 and HTTP[:3] in b, "ping": lambda b: b[23] == 1, "tunnel": lambda b: b[23] == 17 and b[36:38] == struct.pack(">H", 4789) and b[62:64] == b"\x08\0"}
+    frames, first = {}, None
+    for what, is_it in kinds.items():
+        got = watch([S, R], lambda: go(what))
+        pick = lambda w, way: next(bytes.fromhex(h) for d, h in got[w] if d == way and h[24:28] == "0800" and is_it(bytes.fromhex(h)))
+        frames[what] = pick(R, "in")
+        if what == "dns":
+            first = pick(S, "out")
+    sh("ip -n ncpR neigh flush all; ip -n ncpD neigh flush all")
+    got = watch([R], lambda: go("dns"))
+    frames["arp"] = next(bytes.fromhex(h) for d, h in got[R] if d == "in" and h[24:28] == "0806")
+    return frames, first
+
+
+def is_answer(h):
+    """Anything the server sends but its own question for the router's card address."""
+    return not (h[24:28] == "0806" and h[40:44] == "0001")
+
+
+def main(again=False):
     remove()
     server = None
     try:
@@ -152,18 +174,12 @@ def main():
         server = inside("ncpD", "serve"); server.stdout.readline()
         R, S = ("ncpD", "eth0"), ("ncpC", "eth0")
         go = lambda what: inside("ncpC", "send", what).wait()
-        kinds = {"dns": lambda b: b[23] == 17 and b[36:38] == b"\0\x35", "web": lambda b: b[23] == 6 and HTTP[:3] in b, "ping": lambda b: b[23] == 1, "tunnel": lambda b: b[23] == 17 and b[36:38] == struct.pack(">H", 4789) and b[62:64] == b"\x08\0"}
-        go("dns"); go("tunnel")
-        frames, first = {}, None
-        for what, is_it in kinds.items():
-            got = watch([S, R], lambda: go(what))
-            pick = lambda w, way: next(bytes.fromhex(h) for d, h in got[w] if d == way and h[24:28] == "0800" and is_it(bytes.fromhex(h)))
-            frames[what] = pick(R, "in")
-            if what == "dns":
-                first = pick(S, "out")
-        sh("ip -n ncpR neigh flush all; ip -n ncpD neigh flush all")
-        got = watch([R], lambda: go("dns"))
-        frames["arp"] = next(bytes.fromhex(h) for d, h in got[R] if d == "in" and h[24:28] == "0806")
+        go("dns"); go("web"); go("tunnel")
+        if again:
+            old = json.loads(OUT.read_text())
+            frames = {k: bytes.fromhex(v) for k, v in old["frames"].items()}
+        else:
+            frames, first = record(R, S, go)
 
         # Hand each frame to another reader, or to nobody, by changing one number.
         ip4 = {"dns": 23, "web": 23, "ping": 23, "tunnel": 23}
@@ -191,9 +207,9 @@ def main():
             before = counters()
             got = watch([R], lambda: inside("ncpR", "inject", "right", f.hex()).wait(), 0.5)
             after = counters()
-            sent = [h for d, h in got[R] if d == "out" and h[24:28] == "0800"]
+            sent = [h for d, h in got[R] if d == "out" and is_answer(h)]
             handed.append({"frame": what, "to": to, "counted": {k: after[k] - before[k] for k in after if after[k] != before[k] and not k.startswith("Ip" + "Ext")}, "answers": sent})
-        OUT.write_text(json.dumps({
+        OUT.write_text(json.dumps(old | {"handed": handed} if again else {
             "recorded": time.strftime("%Y-%m-%d"), "kernel": platform.release(), "iproute2": sh("ip -V").split("iproute2-")[1].split(",")[0].strip(),
             "frames": {k: v.hex() for k, v in frames.items()}, "dns_first_cable": first.hex(), "handed": handed}, indent=1) + "\n")
         print(OUT.read_text())
@@ -203,7 +219,9 @@ def main():
         remove()
 
 
-if len(sys.argv) > 1:
+if sys.argv[1:] == ["again"]:
+    main(again=True)
+elif len(sys.argv) > 1:
     globals()[sys.argv[1]](*sys.argv[2:])
 else:
     main()

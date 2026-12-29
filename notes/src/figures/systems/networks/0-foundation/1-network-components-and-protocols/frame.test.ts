@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FIRST_CABLE, FRAMES } from "./frames.ts";
-import { TABLES, hand, open, parse, type Id } from "./FrameOpen/model.ts";
+import { FIRST, TABLES, hand, open, parse, type Id } from "./FrameOpen/model.ts";
 
 const at = "../../../../../../content/systems/networks/0-foundation/1-network-components-and-protocols-experiments/frames.json";
 const rec = JSON.parse(readFileSync(new URL(at, import.meta.url), "utf8"));
@@ -87,4 +87,24 @@ test("states named in the text", () => {
   assert.deepEqual(parse("1 2 tcp", FRAMES), { frame: 0, open: 2, wrong: "tcp" });
   assert.equal(parse("4 all", FRAMES).open, 8);
   assert.equal(parse("4 4", FRAMES).open, 5);
+  // TCP's header length falls on a byte of the DNS question, and that byte is 0.
+  assert.equal(hand(open(FRAMES[0]), FRAMES[0], 1, "tcp").bad![0], 12);
+  assert.equal(FRAMES[0][34 + 12], 0);
+});
+
+test("a frame opens where it asks something no earlier frame asked", () => {
+  const asked = new Set<string>();
+  FRAMES.forEach((f, i) => {
+    const layers = open(f);
+    const keys = layers.map((l) => l.reading.next && `${l.reading.next.table} ${l.reading.next.value}`);
+    keys.slice(0, FIRST[i] - 1).forEach((k) => assert.ok(k && asked.has(k), `frame ${i + 1}: ${k}`));
+    assert.ok(!asked.has(keys[FIRST[i] - 1]!), `frame ${i + 1} opens on an old question`);
+    keys.forEach((k) => k && asked.add(k));
+  });
+});
+
+test("a number quoted from the bytes is given as it stands there too", () => {
+  const says = (frame: number, k: number, id: Id) => hand(open(FRAMES[frame]), FRAMES[frame], k, id).says;
+  assert.match(says(0, 0, "arp"), /finds 91 \(5b\)/);
+  assert.match(says(1, 1, "udp"), /\([0-9a-f]{2} [0-9a-f]{2}\)/);
 });

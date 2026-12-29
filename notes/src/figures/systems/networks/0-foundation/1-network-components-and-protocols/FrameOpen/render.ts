@@ -78,7 +78,7 @@ export function body(s: State): string {
   const mark = (i: number): string => (r && inside(i, r.bad) ? "fo-bad" : r && r.read.some((x) => inside(i, x)) ? "fo-read" : "");
   const key = frame.slice(l.start + next.at, l.start + next.at + next.length).map(hex).join(" ");
   const who = TABLES[next.table].map(([, id]) => `<button type="button" data-id="${id}"${id === s.wrong ? ' class="fo-tried"' : ""}>${NAME[id]}</button>`).join("");
-  return `<ol class="fo-rows">${rows}<li class="fo-rest"><span class="fo-name">${rest.length} bytes left</span><code>${bytes(rest, mark)}</code></li></ol>
+  return `<ol class="fo-rows">${rows}<li class="fo-rest"><span class="fo-name">${rest.length} bytes left, in hex</span><code>${bytes(rest, mark)}</code></li></ol>
 <p class="fo-ask"><b class="fo-key" style="--fo: var(--c-${KIND[l.id]})">${key}</b> ${ASK[next.table](next.value)}</p><div class="fo-who">${who}</div>`;
 }
 
