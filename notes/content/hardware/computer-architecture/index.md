@@ -2,11 +2,7 @@
 title: Computer Architecture
 category: Computer Architecture
 tags:
-  - computer-architecture
   - microarchitecture
-  - isa
-  - rtl
-  - benchmarking
 date: 2026-08-01
 updated: 2026-12-22
 authors:

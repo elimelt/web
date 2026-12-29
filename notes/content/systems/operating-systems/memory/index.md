@@ -2,10 +2,7 @@
 title: Memory Management
 category: Operating Systems
 tags:
-  - operating systems
   - virtual-memory
-  - paging
-  - tlb
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
