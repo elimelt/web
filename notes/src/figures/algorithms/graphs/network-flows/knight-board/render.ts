@@ -21,7 +21,7 @@ export function boardSvg(v: View, live: boolean): string {
     const has = v.knights.includes(i);
     const by = attackers(v.knights, i);
     const [x, y] = mid(i);
-    const what = has ? "knight" : by.length ? `attacked by ${by.length}` : "free";
+    const what = has ? "knight" : by.length ? `attacked by ${by.length}` : "safe";
     return `<g class="kb-cell${dark(i) ? " kb-dark" : ""}${has ? " kb-has" : by.length ? " kb-hit" : " kb-free"}"${live ? ` data-cell="${i}" tabindex="0" role="button" aria-label="Row ${row(i) + 1}, column ${col(i) + 1}: ${what}"` : ""}><rect x="${x - U / 2}" y="${y - U / 2}" width="${U}" height="${U}"/>${!has && by.length ? `<circle class="kb-spot" cx="${x}" cy="${y}" r="3.5"/>` : ""}</g>`;
   }).join("");
   // Knights stand on top of the pairs, so both can be seen.
@@ -34,7 +34,7 @@ export function boardSvg(v: View, live: boolean): string {
 export function noteHtml(v: View): string {
   const k = v.knights.length;
   const left = free(v.knights).length;
-  const more = v.refused !== null ? "A knight attacks that cell." : left ? `${left} free cell${left > 1 ? "s" : ""}.` : "No free cell is left.";
+  const more = v.refused !== null ? "A knight attacks that cell." : left ? `${left} more cell${left > 1 ? "s are" : " is"} safe.` : "Every empty cell is attacked.";
   return `<b>${k}</b> knight${k === 1 ? "" : "s"}. ${more}`;
 }
 
