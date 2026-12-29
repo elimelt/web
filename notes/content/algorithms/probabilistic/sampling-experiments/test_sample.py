@@ -70,6 +70,23 @@ for k in (1, 2, 5):
         assert abs(right[i] / 1e5 - k / 10) < 0.01
         assert abs(wrong[i] / 1e5 - ((k - 1) / 9 if i < k else k / 9)) < 0.01
 
+# Two reservoirs pooled by their counts: every pair out of 3 + 7 is equally likely.
+def pool(samples, counts, k):
+    samples, counts, out = [list(x) for x in samples], list(counts), []
+    for _ in range(k):
+        m = random.choices(range(len(counts)), counts)[0]
+        out.append(samples[m].pop(random.randrange(len(samples[m]))))
+        counts[m] -= 1
+    return out
+
+pairs = Counter()
+for _ in range(180_000):
+    parts = s.reservoir(range(3), 2), s.reservoir(range(3, 10), 2)
+    pairs[tuple(sorted(pool(parts, (3, 7), 2)))] += 1
+assert len(pairs) == comb(10, 2)
+assert all(abs(c / 180_000 * comb(10, 2) - 1) < 0.07 for c in pairs.values()), pairs
+print("two reservoirs pooled: 45 pairs, each between", *(round(f(pairs.values()) / 4000, 3) for f in (min, max)), "of its fair share")
+
 # One percent of 100,000 events by 2,000 users, chosen by chance and by user.
 r = random.Random(5)
 [r.paretovariate(1.1) for _ in range(20_000)], [r.random() for _ in range(20_000)]
