@@ -6,32 +6,31 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: Index of the graph notes, from definitions and trees through BFS, DFS, connectivity, bipartiteness and DAGs to network flow.
+description: "What to read first among the graph notes, and the question each one answers, from counting the ends of edges to finding the most that can flow through a network."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Breadth-first and depth-first search each run in O(|V| + |E|), and connected components, bipartiteness and cycles are read off the layers and trees they produce. These are questions about undirected graphs, sets of vertices joined in pairs by edges. Directed graphs enter with DAGs and topological order. Network flow is the one topic beyond linear-time search, with polynomial-time maximum-flow algorithms and the problems that reduce to them.
+Most of these notes search a graph once and read an answer off the marks or the order. Network flow has to search again and again. Below, an arrow means that one note helps with the next.
 
-The definitions and the edge count of a tree precede BFS and DFS, and the applications depend on the proofs about both searches. [[algorithms/practice/bfs-pattern|The BFS pattern]] restates BFS as a template for problems on implicit graphs, and the [[reference/cheatsheets/algorithms/graphs|graph theory cheatsheet]] collects the definitions.
+[[algorithms/graphs/graphs-intro|Undirected graphs]] → [[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/DFS|Depth-first search]] → [[algorithms/graphs/DAGs|DAGs]]
 
-## Definitions
+[[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/connected-components|Connected components]]
 
-- [[algorithms/graphs/graphs-intro|Introduction to Undirected Graphs and Their Properties]]: the degree-sum formula, the parity of odd-degree vertices, edge-count bounds, and adjacency matrix and adjacency list storage.
-- [[algorithms/graphs/tree-intro|Tree Properties and Proof of Edge Count]]: an inductive proof that a tree on n vertices has n − 1 edges, a bound on leaves, and why any two of connected, acyclic and n − 1 edges imply the third.
+[[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/bipartite-graphs|Bipartite graphs]] → [[algorithms/graphs/network-flows|Network flow]]
 
-## Search
+[[algorithms/graphs/tree-intro|Trees]] fit in anywhere after the first.
 
-- [[algorithms/graphs/BFS|Breadth First Search Algorithm Implementation and Analysis]]: pseudocode and Python, the O(|V| + |E|) analysis, and proofs that BFS levels equal shortest-path distances.
-- [[algorithms/graphs/DFS|Depth First Search Algorithm and Tree Properties]]: recursive and iterative implementations, the proof that every non-tree edge of an undirected DFS tree joins a vertex to an ancestor, and cycle detection.
+## The question each one answers
 
-## Applications of search
+- **Undirected graphs.** Should the program keep lists or a table? Counting the two ends of every edge decides it, and also explains why your friends have more friends than you.
+- **Trees.** Why can five lines connect six dots, or make a loop, but never do both? Most facts about trees are the same count.
+- **Breadth-first search.** What is the shortest way from here to everywhere, and why can one misplaced line make the search visit a single cell 48,620 times?
+- **Depth-first search.** What does a search know at the moment it is done with a vertex? Enough to find a cycle, an order to build things in, and the parts that can't be pulled apart.
+- **Connected components.** Which things hang together, and how do you keep up while new links are still arriving? That second half is union-find.
+- **Bipartite graphs.** Can two colors do? If not, there is an odd cycle to show for it. Matching is in the folds at the end.
+- **DAGs.** What can start next, and how can a fourth worker make the whole job take longer?
+- **Network flow.** How much can get through, and what proves that no more can? The same proof cuts a figure out of a photo or fits knights on a chessboard.
 
-- [[algorithms/graphs/connected-components|Finding Connected Components in Undirected Graphs Using BFS/DFS]]: a component labeling in O(|V| + |E|) that answers path-existence queries in O(1).
-- [[algorithms/graphs/bipartite-graphs|Bipartite Graphs: Properties, Proofs, and Detection Algorithm]]: bipartiteness as the absence of odd cycles, and a BFS-layer test that returns the two sides or an odd cycle.
-- [[algorithms/graphs/DAGs|Topological Ordering and Properties of Directed Acyclic Graphs]]: acyclicity as the existence of a topological order, and Kahn's algorithm and reverse DFS finishing order.
-
-## Network flow
-
-- [[algorithms/graphs/network-flows|Network Flow Algorithms and Applications in Graph Theory]]: the max-flow min-cut theorem, Ford-Fulkerson, Edmonds-Karp, Dinic and push-relabel, an interactive Edmonds-Karp stepper, measurements on DIMACS generator families and image-segmentation instances, and reductions from matching, vertex cover and disjoint paths.
+Half-remembered lemmas and minimum spanning trees are in the [[reference/cheatsheets/algorithms/graphs|graph cheatsheet]], and puzzles that turn out to be graphs in the [[algorithms/practice/bfs-pattern|BFS pattern]].

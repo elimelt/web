@@ -4,25 +4,28 @@ category: Algorithms
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the introductory algorithms notes, on proof by induction, asymptotic notation, stable matching and hash tables."
+description: "Four puzzles, about a false proof, two programs, eight people who can't settle and an address book that loses a name, each with the note that solves it."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Analyzing an algorithm means proving it correct and bounding its running time. The correctness proofs in the algorithms notes are most often inductions, on the input size or on the number of steps taken, and the bounds are stated in asymptotic notation. The proofs in [[algorithms/graphs/tree-intro|trees]] and [[algorithms/design-techniques/divide-and-conquer|divide and conquer]] are inductive, and every running time in [[algorithms/index|algorithms]] is stated with O, Ω or Θ.
+Four puzzles, and the note that solves each. Try them before you follow the link.
 
-Stable matching is the first complete example of both, an algorithm with proofs of termination, correctness and optimality and a bound on the number of iterations. Hash tables follow, the first data structure whose cost is an expectation over the hash function.
+1. *If every vertex of a graph has an edge, the graph is connected.* That is false, yet there is a tidy proof of it by induction. Where does such a proof go wrong?
 
-## Proof and analysis
+   [[algorithms/foundations/induction|Proof by induction]] finds the sentence, and shows why claiming more can make a proof easier.
 
-- [[algorithms/foundations/induction|Mathematical Induction and Pigeonhole Principle Proofs]]: base case, inductive hypothesis and inductive step, worked on the sum of the first n integers and the pigeonhole principle, and strong induction applied to the correctness of merge sort.
-- [[algorithms/foundations/runtime|Measuring Algorithm Efficiency with Asymptotic Notation]]: definitions of O, Ω and Θ with a worked example, the relative growth of logarithmic, polynomial and exponential functions, and efficiency defined as polynomial worst-case running time.
+2. Two programs both take 2,047 steps, one on an input of 1,024 and the other on an input of 10. Now double both inputs. Which one would you rather be waiting for?
 
-## A first algorithm
+   [[algorithms/foundations/runtime|Running time and asymptotic notation]] has the two programs and three more, and then O, Ω and Θ, each with what it leaves out.
 
-- [[algorithms/foundations/stable-matching|Stable Matching Algorithms and Proofs in Computer Science]]: the Gale-Shapley algorithm, proofs of termination and stability, the theorem that every proposer gets its best valid partner, incentives to misreport, behavior on random preferences, and the residency match.
+3. Four companies and four students are paired up, and any two who like each other better than their partners may leave together. Does everyone settle down in the end?
 
-## A first data structure
+   [[algorithms/foundations/stable-matching|Stable matching]] shows that they may not, and gives a rule that always gets there. It also says which side the rule favors, and who can gain by lying to it.
 
-- [[algorithms/foundations/hash-tables|Hash Tables: Chaining, Open Addressing, and SIMD Probing]]: separate chaining, linear probing and its clustering, double hashing, deletion with tombstones or backward shift, Robin Hood and SwissTable, with probe counts and lookup times measured against Knuth's formulas.
+4. You erase *apple* from an address book, and now *avocado* can't be found, though it is still in the book. What did you erase besides the name?
+
+   [[algorithms/foundations/hash-tables|Hash tables]] answers that, and the later designs, up to the SwissTable that is in use today, turn out to be ways of putting it back.
+
+Start with the first two, because the rest of the [[algorithms/index|algorithms notes]] use induction and O without explaining them. The other two can wait until you need them. Hash tables come before the [[algorithms/probabilistic/index|filters and sketches]].
