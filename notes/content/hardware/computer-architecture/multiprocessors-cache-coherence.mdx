@@ -13,260 +13,175 @@ authors:
   - gpt-6
   - claude-opus-5-5
 status: draft
-description: "Coherence and consistency as separate properties, with MESI traced through gem5's directory protocol source alongside MOESI and MESIF. Access latency by coherence state and the cost of a contended atomic are measured on a Granite Rapids VM, and RVWMO's preserved program order is applied to two litmus tests."
+description: "Caches pass around permission to use a line, and an access waits when its core lacks the permission it needs. Two lanes to edit, prices measured on a Xeon, what E, O and F save, and what goes wrong when a store doesn't wait for its acks."
 sources:
-  - title: RVWMO Memory Consistency Model (RISC-V unprivileged ISA manual)
-    url: https://github.com/riscv/riscv-isa-manual/blob/main/src/unpriv/rvwmo.adoc
-    type: spec
-  - title: "gem5: MESI_Two_Level-L1cache.sm"
-    url: https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm
+  - title: "gem5 v25.1.0.1: MESI_Two_Level-L1cache.sm"
+    url: https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm
     type: source
-  - title: "gem5: MESI_Two_Level-L2cache.sm"
-    url: https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm
+  - title: "gem5 v25.1.0.1: MESI_Two_Level-L2cache.sm"
+    url: https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm
     type: source
-  - title: "Nagarajan, Sorin, Hill, Wood (2020), A Primer on Memory Consistency and Cache Coherence, 2nd ed."
-    url: https://doi.org/10.1007/978-3-031-01764-3
-    type: book
   - title: "Goodman, Hum (2009), MESIF: A Two-Hop Cache Coherency Protocol for Point-to-Point Interconnects"
     url: https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf
     type: paper
-  - title: "AMD64 Architecture Programmer's Manual, Vol. 2, section 7.2: Memory Coherency and Protocol"
-    url: https://www.amd.com/content/dam/amd/en/documents/processor-tech-docs/programmer-references/24593.pdf
-    type: spec
+  - title: "Alglave, Maranget, Tautschnig (2014), Herding Cats"
+    url: https://arxiv.org/abs/1308.6810
+    type: paper
+  - title: "Nagarajan, Sorin, Hill, Wood (2020), A Primer on Memory Consistency and Cache Coherence, 2nd ed."
+    url: https://doi.org/10.1007/978-3-031-01764-3
+    type: book
   - title: "Molka, Hackenberg, Schöne, Müller (2009), Memory Performance and Cache Coherency Effects on an Intel Nehalem Multiprocessor System, PACT"
     url: https://doi.org/10.1109/PACT.2009.22
     type: paper
   - title: Measurements on an Intel Xeon (Granite Rapids) KVM guest, December 2026
     type: experiment
+  - title: Measurements on an Intel Xeon (Emerald Rapids) KVM guest, December 2026
+    type: experiment
 ---
 
-With a private cache per core, one memory location can have several copies at once, and a write by one core leaves the other copies stale. **Cache coherence** is the property that, for each memory location, all cores observe the writes to that location in a single order.
+A core can have a line in its own cache and still wait as long to write it as if it had to fetch the line from another core. The bytes are there. What's missing is the right to change them.
 
-That guarantee covers one location at a time. The order in which one core's accesses to *different* locations become visible to others is the subject of the **memory consistency model**, which specifies the orderings of loads and stores to multiple locations that a program may observe. A machine can be fully coherent and still allow two cores to disagree about the order in which two different variables were written. In the [[#Litmus test: store buffering (SB)|store-buffering test]], one core stores 1 to `x` and then loads `y`, another stores 1 to `y` and then loads `x`, and on a coherent machine both loads can return 0.
+On the server measured below, an atomic add to such a line took 123 ns, against 5 ns when the core already had that right. Caches hand [[hardware/computer-architecture/caches-virtual-memory|lines]] to each other, and each line comes with a permission. Follow the permission, and you can take any mix of loads and stores and say which of them wait.
 
-## Coherence: single-location agreement
+## One writer or many readers
 
-Hennessy and Patterson state coherence as conditions on each location X.
+If one core changes its copy of a line while another core keeps reading an old one, the two disagree about what memory holds. Hardware rules this out line by line: either one core may write the line, or any number may read it.<Side>The [*Primer*](https://doi.org/10.1007/978-3-031-01764-3) by Nagarajan and others calls this the single-writer, multiple-reader invariant, SWMR.</Side> A core that wants to write must first take everyone else's copy away.<Side>Between machines, a holder may have crashed and can't be asked, so the permission is lent [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|for a limited time]] instead.</Side>
 
-1. A read of X by core P after P's own write of X, with no other core's write in between, returns the value P wrote.
-2. A read of X by core B returns the value of an earlier write by core A if the two are sufficiently separated in time and no other write intervenes.
-3. Writes to X are **serialized**, so all cores see them in the same order.
+Each cache notes its permission as one of four letters, which give the protocol its name, MESI. For two cores that makes sixteen pairs, and the rule leaves eight.
 
-Protocols enforce them through the **single-writer, multiple-reader (SWMR)** invariant of [Nagarajan, Sorin, Hill and Wood's *Primer*](https://doi.org/10.1007/978-3-031-01764-3). At any moment a line has either one core that may read and write it or any number of cores that may only read it. A core that gains access receives the value left by the last writer, and a write begins by revoking every other core's access.
+<Pairs />
 
-### Directory MESI, traced through gem5
+## Who waits
 
-**MESI** gives each cached line one of four states: **M**odified (dirty, sole owner, may write without a coherence request), **E**xclusive (clean, sole owner, may also write without one), **S**hared (clean, possibly cached elsewhere, must request ownership before writing) and **I**nvalid (not present). Without E (the **MSI** protocol), a core that reads a line no other core holds and then writes it needs a second request, for ownership. With E the write needs none.
+Two cores take turns on one line. In each turn a core loads a number and then stores a new one, as `x = x + 1` does. Red words are accesses that have to leave the core.
 
-A **directory** records, per line, which caches hold a copy. It forwards each request to the owner, or sends invalidations only to the caches that hold the line.
+<Lanes id="lanes" />
 
-In gem5's `MESI_Two_Level` protocol the directory is the shared, inclusive L2, whose entries keep a sharer list and an exclusive owner. Each L1 sends requests to the L2 bank the address maps to. The diagram shows the stable L1 transitions.
+Only the second access is free. After that a turn costs two trips. The load brings the line, but only to read, since the other core keeps a copy. The store then finds its data in the cache and has to go out again, to get that copy dropped.
 
-```mermaid
-stateDiagram-v2
-    [*] --> I
-    I --> S: Load, GETS, other L1s hold the line
-    I --> E: Load, GETS, no other L1 holds it
-    I --> M: Store, GETX, after all acks
-    S --> M: Store, UPGRADE, after all acks
-    S --> I: Inv, or silent eviction
-    E --> M: Store, no request
-    E --> S: Fwd_GETS, data to requester and L2
-    E --> I: Fwd_GETX, Inv, or eviction (PUTX)
-    M --> S: Fwd_GETS, data to requester and L2
-    M --> I: Fwd_GETX, Inv, or eviction (PUTX)
-```
+An atomic add asks for the right to write at once, so it counts as a store here, and <Try on="lanes" do="0s-1s-0s-1s-@3">a turn costs one trip</Try>.
 
-The SLICC source declares them with the transient states used while a request is in flight:
+Now try to make all eight accesses wait, with E left on. One way uses only stores. In another, one of the cores never stores.
+
+In the second way <Try on="lanes" do="0s1l0s1l0s1l0s1l@3">one core stores and the other loads</Try>, over and over. That is a flag which one thread keeps changing and another keeps checking. Each change costs both of them a trip: the writer has to get the copy dropped, and the reader has to fetch the new value. If the reader checks again before the next change, it finds its copy still there and doesn't wait.
+
+An access can wait without holding up its thread. A core can leave a plain store in its store buffer and carry on, which [[systems/performance/microbenchmarks/false_sharing|hides the trip in some loops]]. A load whose value is needed next gives it no such way out, and on x86 neither does an atomic add.
+
+## Two variables, one line
+
+The first way is <Try on="lanes" do="0s1s0s1s0s1s0s1s@3">the two cores storing in turn</Try>. The figure never says which variable they store to, and the hardware doesn't ask, because permission covers a whole line. Two threads that each update a counter of their own still take the line from each other if both counters lie in the same 64 bytes. This is [[systems/performance/microbenchmarks/false_sharing|false sharing]], and giving each counter its own line ends it.
+
+## What a trip costs
+
+These are single accesses on a Xeon, each to a line that had just been put in the state on the left. One of the bars makes no sense if all that matters is where the bytes are. Which one?
+
+<Prices />
+
+It is the add to a line that both cores have. It takes 123 ns, about as long as fetching the line from the other core, although the data is already here. The wait is for the other core to drop its copy.
+
+Now compare the loads of a line that the other core changed and one that it only read. Both take 119 ns. E allows its holder to write without telling anyone, so nobody else can know that the line is unchanged. A copy in the L3 could answer in half the time, but it might be out of date, so the request has to go to the core.<Side>For the Xeon this is inferred from the equal times. In gem5's protocol it can be read in the source: the shared cache has [one state](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm#L74) for both cases, "assume L2 copy stale", and forwards every request.</Side>
+
+Two threads that add to [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|one shared counter]] pay such a trip whenever the line changes hands. One thread alone needed 4.6 ns per increment. Two together needed 21 ns, counting the increments of both, so the pair got less done than one thread had.
+
+### Load, add, compare-and-swap
+
+Many programs do it another way: load the counter, add one, and store the sum with a compare-and-swap (CAS), which fails if the counter has changed meanwhile. In the lanes that is a load and then a store, so a turn costs two trips where `fetch_add` needs one. Does it take twice as long?
+
+| ns per change of owner | First machine | Second, a generation older |
+| --- | --- | --- |
+| `fetch_add` | 93 | 63 |
+| load, then CAS | 179 | 75 |
+| CAS that guesses from its last value, no load | not timed | 64 |
+| `prefetchw`, load, CAS | not timed | 76 |
+
+On the first machine it nearly does. On the second the loop loses only 12 ns, far less than a trip. The loads alone account for that: one thread with nobody to wait for spends 11 ns on them in the same number of increments.
+
+The last two rows look for the second trip in other ways. Leaving out the load saves those 12 ns and no more. Asking for the right to write before the load, with `prefetchw`, saves nothing. On this machine there seems to be no second trip.
+
+A protocol can avoid it by handing a changed line to its reader with the right to write included, as [Goodman and Hum's MESIF](https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf) does. That pays when the reader writes next, as it does here. The timings can't say whether this Xeon works that way.
+
+Failed attempts add little. The loop that never loads fails about once per change of owner, because its first guess is then out of date, yet its turns are as short as those of `fetch_add`. On x86 even a failed CAS brings the line over with the right to write, and the next attempt stays in the core.
+
+For a plain counter, use `fetch_add`. It took 21 ns per increment against 49 on the first machine, and 18 against 31 or more on the second, partly because it fits more increments into each turn.
+
+## What E, O and F are each for
+
+M, S and I alone would keep the rule. Each further letter saves something in one pattern of use.
+
+| State | Pattern | Without it | With it |
+| --- | --- | --- | --- |
+| **E**, alone and unchanged | load a line nobody else has, then store to it | 2 trips | 1 trip |
+| **O**, changed but shared | one core stores, another loads, ten times over | 10 write-backs | none until eviction |
+| **F**, the sharer who answers | eight cores load the same line in turn | memory answers 7 loads | memory answers 1 |
+
+E is there for data that only one thread uses. <Try on="alone" do="0l0s0l0s0l0s0l0s@2">One core alone</Try> waits once, and <Try on="alone" do="0l0s0l0s0l0s0l0s!@2">without E</Try> it waits a second time, for a right that nobody else held. In a line that two cores pass back and forth, E saves the first turn's trip and then nothing.
+
+<Lanes id="alone" start="0l0s0l0s0l0s0l0s@2" />
+
+O and F would change nothing in the lanes. They settle who answers for a line that several caches hold.
+
+Take a line that one core has changed and another now reads. In MESI both end up in S, and S promises that the copy below them, in memory or a shared cache, is up to date. So the change has to be written back first. With O the first core shares the line and goes on owing that write. Protocols with this state are called MOESI.
+
+F marks the one sharer that answers the next load, where plain MESI would leave that to memory. It pays where another core's cache answers sooner than memory does, as it does above, with 119 ns against 159. A shared cache that has the line is quicker than either.
+
+## Finding the other copies
+
+To take copies away, somebody has to know where they are. One answer, called snooping, is to ask every cache, every time. That needs no records, but each cache then has to look up everyone's requests, and the work grows with every core added.
+
+The other is a directory: for each line a list of its holders, kept at the line's home, the one place in the shared cache or beside memory where all requests for it go. A plain list has a bit per core: for 64 cores that is 64 bits next to a 64-byte line, an eighth more storage.
+
+In gem5's protocol, a store to a shared line then waits for three [[hardware/computer-architecture/interconnects-noc-dma|messages]] in a row, from the core to the home, from the home to all sharers at once, and from the sharers back to the core. Each sharer's reply is an acknowledgement, or ack.
+
+The list may name a core that no longer has the line. In gem5 a core that evicts a line in S [tells nobody](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1251), so the home asks it to drop the line anyway, and the next store waits for its ack. The opposite mistake, a copy that isn't on the list, would survive the next store and break the rule.
+
+<details>
+<summary>What if two sharers both try to write at once?</summary>
+
+Both send a request to upgrade, and the home takes one first. The loser then gets a message to drop the very line it is waiting to write. In gem5 it does so while it waits, and moves from SM (has the data, wants to write) to IM (has nothing, wants to write):
 
 ```text
-state_declaration(State, desc="Cache states", default="L1Cache_State_I") {
-  // Base states
-  NP, AccessPermission:Invalid, desc="Not present in either cache";
-  I, AccessPermission:Invalid, desc="a L1 cache entry Idle";
-  S, AccessPermission:Read_Only, desc="a L1 cache entry Shared";
-  E, AccessPermission:Read_Only, desc="a L1 cache entry Exclusive";
-  M, AccessPermission:Read_Write, desc="a L1 cache entry Modified", format="!b";
-
-  // Transient States
-  IS, AccessPermission:Busy, desc="L1 idle, issued GETS, have not seen response yet";
-  IM, AccessPermission:Busy, desc="L1 idle, issued GETX, have not seen response yet";
-  SM, AccessPermission:Read_Only, desc="L1 idle, issued GETX, have not seen response yet";
-```
-
-(from [gem5 `MESI_Two_Level-L1cache.sm`](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm))
-
-### A write to a shared line
-
-Suppose cores 0, 1 and 2 hold a line in S and core 0 stores to it.
-
-1. Core 0 moves from S to SM and sends `UPGRADE` to the L2. In SM the line keeps its read permission.
-2. The L2 moves from SS (shared) to the blocking state SS_MB, sends `INV` to cores 1 and 2, and sends core 0 an acknowledgement that tells it to expect two invalidation acks.
-3. Cores 1 and 2 move from S to I and send `ACK` directly to core 0.
-4. When the count of outstanding acks reaches zero, core 0 moves from SM to M, performs the store, and sends `Exclusive_Unblock` to the L2, which records core 0 as owner (state MT).
-
-Of the transaction's seven messages, the store waits for three in sequence: core 0 to the L2, the L2 to the sharers, and the sharers back to core 0. In SS_MB the L2 stalls every other request to the line (`zz_stallAndWaitL1RequestQueue`) until the unblock arrives, and that stall serializes writes.
-
-The figure's directory protocol, with message names close to the *Primer*'s, counts six messages for the write. In it each operation completes before the next begins, so it needs no unblock.
-
-<MesiStepper preset="upgrade" />
-
-Transient states handle messages that arrive mid-transaction. Suppose core 1's `UPGRADE` reaches the L2 first. Core 0, still in SM, receives an `INV`, acknowledges it and moves to IM (`transition(SM, Inv, IM)`). The L2 then treats core 0's `UPGRADE` as a `GETX` and returns data with ownership.
-
-When another core requests a line that this core owns, the L1 applies these transitions from M:
-
-```text
-transition(M, Fwd_GETX, I) {
+transition(SM, Inv, IM) {
   forward_eviction_to_cpu;
-  d_sendDataToRequestor;
-  l_popRequestQueue;
-}
-transition(M, {Fwd_GETS, Fwd_GET_INSTR}, S) {
-  d_sendDataToRequestor;
-  d2_sendDataToL2;
+  fi_sendInvAck;
   l_popRequestQueue;
 }
 ```
 
-(from [gem5 `MESI_Two_Level-L1cache.sm`](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm))
+This is [line 1526 of the L1's protocol](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1526) in version 25.1.0.1. When the home reaches the loser's request, the loser is no longer on the list, so the home [treats the upgrade as a full request](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm#L285) and has the data sent along.
 
-On a forwarded write request the dirty data goes directly to the new owner, and the L2 copy stays stale, as its MT state records. On a forwarded read request the owner keeps a clean shared copy and also sends the data to the L2 (`d2_sendDataToL2`). The L2 must hold the current value once no L1 owns the line. The transitions from E are the same.
+</details>
 
-A line in S is evicted without a message, and the L2's sharer list can then name caches that no longer hold the line, and a later write still invalidates them and waits for their acks. A line in E or M is evicted with a `PUTX`, and the L2's owner field stays exact. The `PUTX` carries data only when the line is dirty.
+## What the acks are for
 
-### MOESI and MESIF
+Suppose a store didn't wait for the acks. The core would change the line as soon as the home agreed, while an old copy might still be read somewhere. The rule would be broken for a moment. Which program would notice?
 
-MOESI and MESIF each add a fifth state that makes one cache the responder for a line several caches hold.
+No program with a single variable, as far as a search could find. Take the wait out of a small model of the protocol, run 261 short programs on one variable, and try every order of events: none gives a result that one plain memory couldn't. A core that reads its old copy looks just like a core that read a little earlier.
 
-**MOESI**, used by AMD64 processors ([AMD64 APM Vol. 2, section 7.2](https://www.amd.com/content/dam/amd/en/documents/processor-tech-docs/programmer-references/24593.pdf)), adds **O**wned, a dirty line that other caches may also hold in S. A read of a Modified line moves the owner to O and leaves memory stale. The dirty data reaches memory when the O copy is evicted, instead of on every read that follows a write.
+It takes a second variable to show that the read came too late. Core 0 writes `data`, then sets `flag`. Core 1 waits for the flag, then reads `data`. The drawing leaves out the home.
 
-**MESIF** ([Goodman and Hum, 2009](https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf)) was designed for point-to-point interconnects such as Intel's QuickPath. It adds **F**orward, a clean shared copy held by exactly one cache, which answers the next read. The reader receives the line in F and the previous holder drops to S. Under MESI a read of a line held only in S is served by memory or the shared cache even when another core holds a copy.
+<LateMessage id="late" />
 
-<MesiStepper preset="producer" />
+Tick the box and try to get the old value back. At any speed, <Try on="late" do="7 waits">the flag now comes after the old copy is gone</Try>.
 
-The figure's MESIF writes a Modified line back when another core reads it, as its MESI does; in Goodman and Hum's basic protocol such a read instead moves the line to the reader, as a read-for-ownership would.
+So the wait isn't there for the sake of one variable. It lets a program use one variable to say something about another. Coherence itself promises only that the accesses to each location, taken alone, fit into one order.<Side>[Herding Cats](https://arxiv.org/abs/1308.6810) writes both promises as formulas that differ only in this: per location for coherence, over all locations for sequential consistency.</Side> What a program may see across locations is the machine's memory consistency model.
 
-### Snooping vs. directory
+Waiting for acks doesn't settle that alone. With its store still in the store buffer, a core can go on to its next load before it has asked for the line at all. Which orders survive that, and how a program gets the others back, is the subject of [[systems/operating-systems/concurrency/memory-ordering|memory ordering]].
 
-A **snooping** protocol broadcasts every request to every cache, and each cache checks its tags and invalidates its copy or supplies data. It stores no sharer state, and a shared bus provides the total order of requests that write serialization needs. Every cache examines every request, however, so broadcast bandwidth and tag lookups grow with core count.
+<details>
+<summary>How this was measured and checked</summary>
 
-A **directory** sends messages only to the caches involved, at the cost of directory storage and an extra hop. Many multicore designs combine the two. A snoop filter, or the sharer bits of an inclusive shared cache such as gem5's L2, limits which caches a request reaches. The messages travel on the [[hardware/computer-architecture/interconnects-noc-dma|on-chip interconnect]], with requests and responses on separate virtual networks.
+**First machine.** A KVM guest with 4 vCPUs on an Intel Xeon at 2.30 GHz, family 6 model 173 (Granite Rapids), 48 KiB L1d and 2 MiB L2 per core, Linux 6.18.44, GCC 13.3.0 at `-O2` ([machine.txt](multiprocessors-cache-coherence-experiments/machine.txt)). Two threads were pinned to vCPUs 2 and 3, and other jobs ran on the other two. The guest can't see which physical cores it gets.
 
-### What a coherence miss costs
+**One access.** [`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) follows the method of [Molka and others](https://doi.org/10.1109/PACT.2009.22). A random cycle of 128 lines is put in one state, then walked once with dependent loads, or with `lock xadd` of 0. Each run takes the median of 1,000 rounds, and the page shows the median of 15 runs. "Shared L3" means after `cldemote`, "memory" after `clflush`.
 
-[`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) measures one access as a function of the line's coherence state, after the method of [Molka et al. (PACT 2009)](https://doi.org/10.1109/PACT.2009.22). Thread A, on vCPU 2, walks a random cycle of 128 lines with dependent accesses. Before every round, A and thread B, on vCPU 3, put every line in one state:
+Between runs the times moved by up to 2.7 times, mostly together, probably because the host moved the guest. Loads of a line changed by the other core took 76 to 182 ns, and of one it had only read 75 to 179; within a run the second was 0.91 to 1.00 times the first. The add with copies in both cores was 0.79 to 1.09 times the add to a line changed by the other core. ([Raw results](multiprocessors-cache-coherence-experiments/results.jsonl), [summary](multiprocessors-cache-coherence-experiments/summary.json).)
 
-- A writes the lines (M in A);
-- B writes them (M in B);
-- A flushes them with `clflush` and B reads them (E in B);
-- or A then reads them too (S in both).
+**The counter.** 200 trials of 20,000 increments per thread. Each increment records the value it saw, which gives the exact order of all increments and so every change of owner. With `fetch_add` the line changed hands every 4.0 increments. The time per change includes those local increments. It is still less than the 129 ns of a single fetch, probably because one core's request is already on its way while the other uses the line. Run medians ranged from 66 to 399 ns for `fetch_add` and 121 to 217 for the CAS loop; the 399 comes from a run in which the threads hardly overlapped. The raw results also hold a ping-pong between the two cores, 92 ns per handoff. A handoff is a store and a load that both leave their core and overlap, so that isn't the price of one trip.
 
-The access is a plain load or a `lock xadd` of 0, a read-modify-write that needs ownership. Moving A's Modified lines toward the L3 with `cldemote` gives the L3 row, and flushing them the memory row. Each value is the median over 15 runs of each run's median round.
+**Second machine.** A 4-vCPU KVM guest on an Intel Xeon at 2.10 GHz, model 207 (Emerald Rapids), with nothing else running ([machine-2.txt](multiprocessors-cache-coherence-experiments/machine-2.txt)). [`coherence_lat2.c`](multiprocessors-cache-coherence-experiments/coherence_lat2.c) adds the two CAS variants. Medians of five runs ([raw results](multiprocessors-cache-coherence-experiments/cas-variants.jsonl)); run medians were 60 to 65, 73 to 80, 63 to 67 and 74 to 80 ns in the order of the table. The three loops failed 0.18, 0.47 and 0.20 times per increment, and the one without a load made 2.2 increments per change of owner, so it failed about once per change. Alone, `fetch_add` took 6.2 ns per increment and the CAS loop 11.1. The difference, over the 2.3 increments that the loop makes per turn, is 11 ns.
 
-| State of the line before the access | Load, ns | `lock xadd`, ns |
-|---|---|---|
-| M in the accessing core | 1.6 | 5.0 |
-| Moved to L3 with `cldemote` | 56 | not measured |
-| E in the other core | 119 | 109 |
-| M in the other core | 119 | 129 |
-| S in both cores | hit | 123 |
-| Flushed to memory | 159 | 181 |
+**The figures.** The lanes are tested on every trace of up to five accesses against [a simulator](multiprocessors-cache-coherence-experiments/mesi_reference.py) that passes single messages, and the table of extra states is [counted with it](multiprocessors-cache-coherence-experiments/trips.py). They run one access at a time, so they count trips and don't predict times, because on real cores trips overlap.
 
-Absolute values moved between runs by up to a factor of 2.7, in step for every state of a run (ranges in the method section at the end), so comparisons within a run are the robust result.
+**The search.** [`protocol_check.py`](multiprocessors-cache-coherence-experiments/protocol_check.py) tries every interleaving of a protocol with M, S and I, in-order cores, a home that handles one request per line at a time, and a network that may reorder messages. It has no evictions, no E and no store buffers. The 261 programs are every mix of loads and stores for two threads of up to three accesses and three threads of up to two, plus two writers with two readers. When the home was made to send stale data, 55 of the 261 gave a wrong result, so the search can fail. With the wait, no program did ([results](multiprocessors-cache-coherence-experiments/protocol-check.json)).
 
-Reading a line held in E by the other core cost 0.91 to 1.00 times as much as reading it in M (median 0.97). A core may write an E line without a request. The home agent has no record of whether the E copy is still clean, so it must snoop the holder in either case. Molka et al. measured the same penalty on Nehalem.
-
-An upgrade from S, with the data already local, cost 0.79 to 1.09 times a `lock xadd` that fetched the line from the other core's M copy (median 0.93). Both wait for a round trip through the home agent and the other core. A transfer from the other core cost 2.2 times an L3 hit (median of per-run ratios; 1.5 to 4.3) and was faster than memory in all 15 runs.
-
-On the same two vCPUs, one thread completed a `lock xadd` increment of a counter every 4.6 ns. Two threads on one counter completed one every 21.1 ns in aggregate (medians over 15 runs of 200 trials each).
-
-Because each `fetch_add` returns the previous value, the logged values reconstruct the global order of increments and every change of the incrementing thread, and each such change is an ownership transfer. The line changed owner every 4.0 increments (median), and 69% of the uninterrupted sequences by one thread were three increments long. A core that receives the line completes a few increments before the other core's request takes it away. Time divided by transfers gives 93 ns per transfer, close to the 92 ns one-way handoff of a ping-pong between the same vCPUs.
-
-A compare-and-swap loop took 7.95 ns per increment alone and 49 ns with two threads, with 0.19 failed `cmpxchg` per increment. Each failure means the other core incremented the counter between this core's load and its `cmpxchg`.
-
-## Consistency: cross-location ordering, via RVWMO
-
-RVWMO defines a total **global memory order** over every hart's loads and stores, constrained by **preserved program order (PPO)**. An operation $a$ that precedes $b$ in one hart's program order must also precede it in the global order if any of thirteen rules holds.
-
-The rules cover overlapping addresses (for example, $b$ is a store to an address that $a$ also accesses) and explicit synchronization (fences and acquire or release annotations). They also cover syntactic dependencies, where an address dependency orders any later access and a data or control dependency orders only a later store, and pipeline dependencies. PPO does **not** order a store before a later load to a different address without a fence or annotation. Store buffers rely on that relaxation. The [[systems/operating-systems/concurrency/memory-ordering|memory-ordering note]] runs the same tests on x86 hardware and through C11 atomics.
-
-### Litmus test: store buffering (SB)
-
-In the following test on two harts, `x` and `y` both start at 0, and `t0` contains 1 on both harts.
-
-```text
-Hart 0:               Hart 1:
-sw t0, 0(x_addr)      sw t0, 0(y_addr)
-lw a0, 0(y_addr)      lw a1, 0(x_addr)
-```
-
-Under RVWMO, `a0 = 0, a1 = 0` is a **legal** outcome, because no PPO rule orders either hart's store before its load. Each store can wait in its hart's store buffer while the following load reads 0 from memory. x86-TSO permits the same outcome; store-to-later-load is the one reordering TSO allows.
-
-Store-to-load forwarding plays no part, since each load reads an address its own hart did not write ([[systems/performance/microbenchmarks/store_fwd|forwarding measured]]).
-
-Inserting `fence w, r` (or the stronger `fence rw, rw`) between each hart's store and load forbids the outcome. We can check this from the rules. PPO rule 4 places each store before its own hart's load in the global order. The load value axiom says a load returns the latest store to that byte among those preceding it in global order or in program order. If `a0 = 0`, the axiom puts hart 0's load before hart 1's store to `y`. The order is then store `x`, load `y`, store `y`, load `x`, and hart 1's load returns 1.
-
-### Litmus test: message passing (MP)
-
-Here `data` and `flag` start at 0, and `t0` contains 1 on hart 0.
-
-```text
-Hart 0:                    Hart 1:
-sw t0, 0(data_addr)        lw a0, 0(flag_addr)   # spin until a0 == 1
-fence w, w                 fence r, r
-sw t0, 0(flag_addr)        lw a1, 0(data_addr)
-```
-
-The fences make it **illegal** for hart 1 to observe `flag == 1` and `data == 0`. By PPO rule 4, `fence w, w` orders the two stores and `fence r, r` the two loads in the global order. If the load of `flag` returns 1, the load value axiom places the store to `flag` before it. The global order is then store `data`, store `flag`, load `flag`, load `data`, so the load of `data` returns 1. Removing either fence permits `flag == 1, data == 0`, so both the publisher and the subscriber must supply ordering.
-
-## False sharing
-
-Coherence tracks ownership per line, and two cores that write different variables in one line transfer it between them, as the two threads on one counter do above. Each write by a core other than the last writer misses with a `GETX`, which the directory forwards to the previous writer (`M, Fwd_GETX -> I`).
-
-The simulation below places two threads' counters and a `limit` that both threads read on three cache lines. Dragging a field to another slot changes which lines both threads touch. The transfer counts come from a MESI model of the two threads' access stream, and the time estimate charges each transfer the 92 ns handoff measured in [[hardware/computer-architecture/multiprocessors-cache-coherence#What a coherence miss costs|What a coherence miss costs]]. Packed into one line, the fields cost a transfer at every change of thread; with each thread's counters and `limit` on separate lines, every access after warm-up hits in L1.
-
-<FalseSharingLayout />
-
-The [[systems/performance/microbenchmarks/false_sharing|false-sharing benchmark]] measures packed and padded per-thread counters. `perf c2c` locates such lines by their HITM events, loads that hit a Modified line in another core's cache.
-
-## Edge cases and limits
-
-Coherence provides no atomicity across two locations. On a fully coherent machine a thread can observe half of a two-word update, and preventing that takes the consistency model or a lock.
-
-RCsc and RCpc annotations differ on a release followed by an acquire. PPO rules 5 and 6 make annotations one-directional: an acquire is ordered before every later access of its hart, and a release after every earlier one. Rule 7 orders a release before a later acquire only when both are RCsc. An SB test written with a store-release and a load-acquire therefore forbids `a0 = a1 = 0` with RCsc annotations and permits it with RCpc ones. RISC-V's `aq` and `rl` bits on AMOs and LR/SC are RCsc; RCpc annotations appear only implicitly, on every access under the Ztso extension.
-
-A directory that tracks full sharer bit-vectors costs $O(\text{cores})$ bits per line, so its storage grows with core count. Coarser encodings (limited pointers, coarse vectors) reduce storage at the cost of precision. They can cause spurious invalidations when the encoding cannot represent the exact sharer set, and silent S evictions cause the same with an exact encoding.
-
-> [!note]- How this was measured
-> - Machine: KVM guest with 4 vCPUs reported as an Intel Xeon at 2.30 GHz, family 6 model 173 (Granite Rapids), one thread per core, one NUMA node; 48 KiB L1d and 2 MiB L2 per core, L3 reported as 504 MiB ([`machine.txt`](multiprocessors-cache-coherence-experiments/machine.txt)). Linux 6.18.44, GCC 13.3.0, `gcc -O2 -pthread`.
-> - Threads pin themselves with `sched_setaffinity` to vCPUs 2 and 3, which the shared machine reserves for timed runs under a lock; other jobs ran on vCPUs 0 and 1. The guest cannot see which physical cores back its vCPUs or the uncore frequency. Every state's latency moved together between runs (M in the other core 76 to 182 ns, L3 30 to 82 ns, memory 131 to 189 ns), which suggests that the host's placement of the vCPUs or the mesh frequency changed between processes. The ping-pong handoff ranged from 61 to 115 ns over the same runs.
-> - State latency: 128 lines 256 bytes apart in a 4 KiB-aligned buffer, linked in one random cycle (Sattolo's algorithm). Each configuration runs 50 warm-up and 1,000 measured rounds; each round prepares the states, then times one walk of 128 accesses with `clock_gettime`. Configurations run in a random order in each process. Ranges of the run medians, in ns: loads, M in the accessing core 1.4 to 1.7, E in the other core 75 to 179; `lock xadd`, M in the accessing core 4.4 to 5.3, S in both 76 to 177, E in the other core 80 to 187, M in the other core 83 to 190, memory 156 to 206.
-> - Contended counter: 200 trials of 20,000 increments per thread after 5 warm-up trials; threads are created per trial and released together by a flag. Ranges of run medians: one thread 4.5 to 5.3 ns, two threads 13.6 to 27.2 ns; increments per ownership change 3.6 to 12.8 and ns per transfer 66 to 399 (in some trials one thread finished before the other started, which inflates both); compare-and-swap with two threads 34 to 65 ns and 0.13 to 0.28 failures per increment.
-> - 15 runs of every experiment, in two invocations of `run.sh` (7 and 8 runs). Raw output: [`results.jsonl`](multiprocessors-cache-coherence-experiments/results.jsonl); medians and ranges: [`summary.json`](multiprocessors-cache-coherence-experiments/summary.json).
-> - The figure's model is tested against [`mesi_reference.py`](multiprocessors-cache-coherence-experiments/mesi_reference.py), a separately written simulator in which the directory and each cache react to one queued message at a time.
->
-> ```bash
-> cd multiprocessors-cache-coherence-experiments
-> flock /tmp/locks/bench.lock taskset -c 2,3 ./run.sh   # appends to results.jsonl, writes summary.json
-> ```
-
-## Sources
-
-- [RVWMO Memory Consistency Model](https://github.com/riscv/riscv-isa-manual/blob/main/src/unpriv/rvwmo.adoc)
-- [gem5: MESI_Two_Level-L1cache.sm](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm)
-- [gem5: MESI_Two_Level-L2cache.sm](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm)
-- Nagarajan, Sorin, Hill and Wood, [*A Primer on Memory Consistency and Cache Coherence*](https://doi.org/10.1007/978-3-031-01764-3), 2nd ed., 2020
-- Hennessy and Patterson, *Computer Architecture: A Quantitative Approach*, thread-level parallelism chapter
-- Goodman and Hum, [MESIF: A Two-Hop Cache Coherency Protocol for Point-to-Point Interconnects](https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf), 2009
-- [AMD64 Architecture Programmer's Manual, Vol. 2](https://www.amd.com/content/dam/amd/en/documents/processor-tech-docs/programmer-references/24593.pdf), section 7.2
-- Molka, Hackenberg, Schöne and Müller, [Memory Performance and Cache Coherency Effects on an Intel Nehalem Multiprocessor System](https://doi.org/10.1109/PACT.2009.22), PACT 2009
-
-## Related notes
-
-- [[systems/operating-systems/concurrency/memory-ordering|memory ordering, litmus tests and atomics]]
-- [[systems/performance/microbenchmarks/false_sharing|false sharing benchmarks]]
-- [[systems/performance/microbenchmarks/store_fwd|store-to-load forwarding benchmarks]]
-- [[systems/distributed-systems/replication-and-consistency/consistency|distributed systems consistency models]]
-- [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|distributed cache coherence]]
-- [[hardware/computer-architecture/caches-virtual-memory|caches, virtual memory, and memory systems]]
-- [[hardware/computer-architecture/interconnects-noc-dma|interconnects, NoCs, DMA, and memory controllers]]
+</details>

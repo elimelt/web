@@ -1,100 +1,92 @@
-"""Broadcast storm in a looped LAN of Linux bridges with STP off.
+"""One broadcast frame in a loop of three Linux bridges, spanning tree off.
 
-Host A sends one broadcast frame. The bridges flood it around the loops with
-no hop limit; the script samples the hosts' receive counters every 10 ms for
---dur seconds, then sets every inter-switch link down to end the storm.
+A sends a single frame. For one second the script samples how many copies each
+host has been given and where s1 thinks A is, then pulls the spare cable and
+waits to see the copies stop. The tables are left as the storm left them, so B then
+sends A a frame, A says something, and B tries again. Five runs. The copies are
+forwarded by the CPU that sent the first one, so that CPU (2) does nothing else and
+sampling runs on CPU 3.
 
-The sending and the softirq forwarding it starts run on CPU 2; sampling runs
-on CPU 3. Run it under the shared benchmark lock:
-
-    flock /tmp/locks/bench.lock taskset -c 2,3 unshare -nm --propagation private \
-        sh -c 'mount -t sysfs sysfs /sys && python3 storm.py --topo diamond --out raw/storm-diamond.json'
+In five more runs the frame that circles is one to C, whom no switch has heard yet.
+After 0.2 s C sends one frame to A, and the script sees whether the circling goes on.
 """
 
-import argparse
 import json
 import os
 import time
 
-from lan import Lan
-from topology import HOSTS, LINKS, SWITCHES
-
-TOPOS = {
-    "diamond": (SWITCHES, LINKS, HOSTS),
-    "triangle": (
-        {"S1": 4096, "S2": 8192, "S3": 12288},
-        [("S1", "S2", 4), ("S1", "S3", 4), ("S2", "S3", 4)],
-        {"A": "S3", "B": "S2", "C": "S1"},
-    ),
-}
+from lan import SYS, HOMES, Lan, host_end, read
 
 
-def softnet_drops(cpu):
-    with open("/proc/net/softnet_stat") as f:
-        rows = f.read().split("\n")
-    return int(rows[cpu].split()[1], 16)
+def copies(h):
+    return int(read(f"{SYS}/{host_end(*HOMES[h])}/statistics/rx_packets"))
 
 
-def one_run(topo, dur):
-    switches, links, hosts = TOPOS[topo]
-    lan = Lan(switches, links, hosts, stp=False)
-    lan.up()
-    time.sleep(1.0)  # carrier up everywhere
-    hifs = {h: f"h{h}".lower() for h in hosts}
-    base = {h: lan.rx_packets(i) for h, i in hifs.items()}
-    s1 = sorted(switches)[0]
-    a_mac = lan.host_mac["A"].hex(":")
-    drops0 = softnet_drops(2)
+def given(lan, src, dst, to):
+    """Copies that a host gets of one frame sent now."""
+    before = copies(to)
+    lan.send(src, dst)
+    time.sleep(0.1)
+    return copies(to) - before
+
+
+def broadcast():
+    lan = Lan(stp=False, spare=True)
+    time.sleep(1)
+    base = {h: copies(h) for h in "ABC"}
     os.sched_setaffinity(0, {2})
-    lan.send("A", None, 0, broadcast=True)
+    lan.send("A", "*")
     t0 = time.monotonic()
     os.sched_setaffinity(0, {3})
-    samples = []
-    fdb_ports = []
-    while True:
-        now = time.monotonic() - t0
-        if now >= dur:
-            break
-        samples.append([round(now, 4)] + [lan.rx_packets(hifs[h]) - base[h] for h in sorted(hosts)])
-        e = lan.fdb(s1).get(a_mac)
-        fdb_ports.append(e[0] if e else 0)
-        time.sleep(0.010)
-    for a, b, _ in links:
-        lan.set_link(a, b, False)
-    t_stop = time.monotonic() - t0
+    where = {}
+    while time.monotonic() - t0 < 1:
+        p = lan.tables()["s1"].get("A")
+        where[p] = where.get(p, 0) + 1
+        time.sleep(0.01)
+    n = {h: copies(h) - base[h] for h in "ABC"}
+    seconds = time.monotonic() - t0
+    lan.cable("s1-s3", False)
+    time.sleep(0.3)
+    after = {h: copies(h) for h in "ABC"}
     time.sleep(0.5)
-    final = {h: lan.rx_packets(i) - base[h] for h, i in hifs.items()}
-    drops = softnet_drops(2) - drops0
-    for s in switches:
-        lan.ip.link("del", index=lan.idx(s.lower()))
-    for ps in lan.link_ports.values():
-        lan.ip.link("del", index=lan.idx(ps[0]))
-    for h in hosts:
-        lan.ip.link("del", index=lan.idx(hifs[h]))
-    changes = sum(1 for x, y in zip(fdb_ports, fdb_ports[1:]) if x != y)
+    stopped = after == {h: copies(h) for h in "ABC"}
+    left = lan.tables()["s1"].get("A")
+    lost = given(lan, "B", "A", "A")
+    lan.send("A", "*")
+    time.sleep(0.1)
+    found = given(lan, "B", "A", "A")
+    lan.close()
+    os.sched_setaffinity(0, range(os.cpu_count()))
     return {
-        "hosts": sorted(hosts),
-        "samples": samples,
-        "t_stop": round(t_stop, 4),
-        "final": final,
-        "softnet_drops_cpu2": drops,
-        "fdb_A_at_S1_port_changes": changes,
-        "fdb_A_at_S1_ports_seen": sorted(set(fdb_ports)),
-        "fdb_samples": len(fdb_ports),
+        "copies_per_second": {h: round(x / seconds) for h, x in n.items()},
+        "A_seen_by_s1_on_port": where,
+        "stopped_when_pulled": stopped,
+        "after_the_pull": {"s1_has_A_on_port": left, "A_gets_from_B": lost, "A_gets_from_B_once_A_spoke": found},
     }
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--topo", choices=sorted(TOPOS), required=True)
-    ap.add_argument("--reps", type=int, default=5)
-    ap.add_argument("--dur", type=float, default=1.0)
-    ap.add_argument("--out", required=True)
-    args = ap.parse_args()
-    runs = [one_run(args.topo, args.dur) for _ in range(args.reps)]
-    with open(args.out, "w") as f:
-        json.dump({"topo": args.topo, "dur": args.dur, "runs": runs}, f)
+def unknown():
+    lan = Lan(stp=False, spare=True)
+    time.sleep(1)
+    base = copies("B")
+    os.sched_setaffinity(0, {2})
+    lan.send("A", "C")
+    os.sched_setaffinity(0, {3})
+    time.sleep(0.2)
+    circled = copies("B") - base
+    lan.send("C", "A")
+    time.sleep(0.05)
+    base = copies("B")
+    time.sleep(0.2)
+    after = copies("B") - base
+    lan.close()
+    os.sched_setaffinity(0, range(os.cpu_count()))
+    return {"copies_at_B_before_C_spoke": circled, "copies_at_B_after": after}
 
 
 if __name__ == "__main__":
-    main()
+    runs = {"broadcast": [broadcast() for _ in range(5)], "to_unknown_C": [unknown() for _ in range(5)]}
+    with open("storm.json", "w") as f:
+        json.dump(runs, f, indent=1)
+    for r in runs["broadcast"] + runs["to_unknown_C"]:
+        print(r)
