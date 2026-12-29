@@ -1,8 +1,9 @@
-from collections import Counter, defaultdict, deque
+from collections import Counter, deque
+from collections import defaultdict
 
 
 def max_flow(arrows, s, t):
-    """arrows: (from, to, capacity) triples."""
+    """An arrow is (from, to, capacity)."""
     room = defaultdict(Counter)
     for u, v, capacity in arrows:
         room[u][v] += capacity
@@ -10,22 +11,23 @@ def max_flow(arrows, s, t):
 
     sent = 0
     while True:
-        came_from = {s: None}
+        prev = {s: None}
         queue = deque([s])
-        while queue and t not in came_from:
+        while queue and t not in prev:
             u = queue.popleft()
-            for v in room[u]:
-                if room[u][v] > 0 and v not in came_from:
-                    came_from[v] = u
+            for v, free in room[u].items():
+                if free and v not in prev:
+                    prev[v] = u
                     queue.append(v)
-        if t not in came_from:
-            return sent, set(came_from)
+        if t not in prev:
+            return sent, set(prev)
 
         path, v = [], t
         while v != s:
-            path.append((came_from[v], v))
-            v = came_from[v]
-        amount = min(room[u][v] for u, v in path)
+            path.append((prev[v], v))
+            v = prev[v]
+        amount = min(room[u][v]
+                     for u, v in path)
         for u, v in path:
             room[u][v] -= amount
             room[v][u] += amount

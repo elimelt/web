@@ -22,7 +22,7 @@ export function boardSvg(v: View, live: boolean): string {
     const by = attackers(v.knights, i);
     const [x, y] = mid(i);
     const what = has ? "knight" : by.length ? `attacked by ${by.length}` : "safe";
-    return `<g class="kb-cell${dark(i) ? " kb-dark" : ""}${has ? " kb-has" : by.length ? " kb-hit" : " kb-free"}"${live ? ` data-cell="${i}" tabindex="0" role="button" aria-label="Row ${row(i) + 1}, column ${col(i) + 1}: ${what}"` : ""}><rect x="${x - U / 2}" y="${y - U / 2}" width="${U}" height="${U}"/>${!has && by.length ? `<circle class="kb-spot" cx="${x}" cy="${y}" r="3.5"/>` : ""}</g>`;
+    return `<g class="kb-cell${dark(i) ? " kb-dark" : ""}${has ? " kb-has" : by.length ? " kb-hit" : " kb-free"}"${live ? ` data-cell="${i}" tabindex="0" role="button" aria-label="Row ${row(i) + 1}, column ${col(i) + 1}: ${what}"` : ""}><rect x="${x - U / 2}" y="${y - U / 2}" width="${U}" height="${U}"/>${!has && by.length ? `<path class="kb-no" d="M${x - 5} ${y - 5}l10 10M${x + 5} ${y - 5}l-10 10"/>` : ""}</g>`;
   }).join("");
   // Knights stand on top of the pairs, so both can be seen.
   const knights = v.knights.map((i) => `<path class="kb-knight" transform="translate(${mid(i)[0] - 21} ${mid(i)[1] - 25}) scale(1.85)" d="${KNIGHT}"/>`).join("");

@@ -10,7 +10,6 @@ export interface View {
   inside: string[] | null;
   /** Whether arrows may be walked backwards, with the search drawing the wall. */
   back: boolean;
-  tried: number[];
   note: string;
 }
 
@@ -49,7 +48,7 @@ const BORDERS: [string, string, P, P][] = [
   ["d", "t", K, [446, H]],
 ];
 /** Where each number stands, off its pipe. */
-const LABEL: Record<string, P> = { sa: [92, 98], sb: [92, 236], ab: [232, 142], ac: [252, 38], ad: [293, 212], bd: [318, 290], ct: [462, 92], dt: [462, 240] };
+const LABEL: Record<string, P> = { sa: [92, 98], sb: [92, 236], ab: [232, 142], ac: [252, 38], ad: [342, 178], bd: [318, 290], ct: [462, 92], dt: [462, 240] };
 
 const n = (x: number) => Number(x.toFixed(1));
 const pts = (ps: P[]) => ps.map((p) => p.map(n).join(",")).join(" ");
@@ -85,7 +84,7 @@ export function sceneSvg(v: View, live: boolean): string {
     const d = `M${a.map(n)}L${stop.map(n)}`;
     const tail: P = [a[0] + along[0] * 2, a[1] + along[1] * 2];
     // Flow can be taken back: a second, hollow head at the arrow's start.
-    const reverse = v.back && f > 0 ? `<polygon class="sq-back" points="${head(tail, [-along[0], -along[1]], side, half + 3.5, 12)}"/>` : "";
+    const reverse = v.back && f > 0 ? `<polygon class="sq-back" points="${head(tail, [-along[0], -along[1]], side, half + 5.5, 18)}"/>` : "";
     const [x, y] = LABEL[arrow.from + arrow.to];
     const label = `${arrow.from} to ${arrow.to}, carries ${f} of ${arrow.cap}`;
     return `<g class="sq-arrow${fits ? " sq-fits" : ""}${on(i) ? " sq-on" : ""}${crosses ? " sq-out" : ""}" data-arrow="${i}"${live ? ` tabindex="0" role="button" aria-label="Arrow ${label}"` : ""}>
@@ -105,7 +104,7 @@ export function sceneSvg(v: View, live: boolean): string {
 
   const w = v.inside && wall(v.flow, inside);
   const label = `Flow network. Flow ${value(v.flow)}.${w ? ` Wall around ${inside.join(", ")} lets ${w.limit} through.` : ""}`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${label}">${land}<g class="sq-wall">${border}</g>${pipes}${dots}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${label}">${land}${pipes}<g class="sq-wall">${border}</g>${dots}</svg>`;
 }
 
 const at = (x: number) => `${n((x / TOP) * 100)}%`;
@@ -113,8 +112,7 @@ const at = (x: number) => `${n((x / TOP) * 100)}%`;
 export function scaleHtml(v: View): string {
   const f = value(v.flow);
   const limit = v.inside && wall(v.flow, v.inside).limit;
-  const tried = v.tried.filter((x) => x !== limit).map((x) => `<i class="sq-tried" style="left:${at(x)}"></i>`).join("");
-  return `<div class="sq-track"><i class="sq-fill" style="width:${at(f)}"></i>${limit !== null ? `<i class="sq-gap" style="left:${at(f)};width:${at(limit - f)}"></i>` : ""}${tried}${limit !== null ? `<i class="sq-post" style="left:${at(limit)}"></i>` : ""}</div>
+  return `<div class="sq-track"><i class="sq-fill" style="width:${at(f)}"></i>${limit !== null ? `<i class="sq-gap" style="left:${at(f)};width:${at(limit - f)}"></i>` : ""}${limit !== null ? `<i class="sq-post" style="left:${at(limit)}"></i>` : ""}</div>
 <span class="sq-below${f ? "" : " sq-zero"}" style="left:${at(f)}"><b>${f}</b> sent</span>${limit !== null ? `<span class="sq-above" style="left:${at(limit)}"><b>${limit}</b> at most</span>` : ""}`;
 }
 
@@ -140,9 +138,10 @@ export function stuckNote(flow: number[], back: boolean, inside: string[] | null
 export function opening(pushes: string[], walls: string, back: boolean): View {
   const flow = pushes.length ? pushAll(pushes) : NET.map(() => 0);
   const got = reached(flow, true);
-  const inside = back ? (got.includes("t") ? null : got) : DOTS.filter((d) => d === "s" || walls.includes(d));
-  const note = pushes.length ? stuckNote(flow, back, inside) || `Sent along ${names([...pushes[pushes.length - 1]])}: ${value(flow)}.` : "Nothing sent yet.";
-  return { flow, path: [], inside, back, tried: [], note };
+  // Going back, the search draws the wall, unless the text names one.
+  const inside = back && !walls ? (got.includes("t") ? null : got) : DOTS.filter((d) => d === "s" || walls.includes(d));
+  const note = pushes.length ? stuckNote(flow, back, inside) || (pushes.length > 1 ? `${value(flow)} sent along ${pushes.length} paths.` : `Sent along ${names([...pushes[0]])}: ${value(flow)}.`) : "Nothing sent yet.";
+  return { flow, path: [], inside, back, note };
 }
 
 export function render(pushes = "", back = false): string {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DOTS, NET, NONE, narrowest, next, push, pushAll, reached, route, tip, value, wall, type Step } from "./model.ts";
+import { opening, wallNote } from "./render.ts";
 
 const MIDDLE = ["a", "b", "c", "d"];
 const walls = Array.from({ length: 16 }, (_, m) => ["s", ...MIDDLE.filter((_, k) => (m >> k) & 1)]);
@@ -97,4 +98,11 @@ test("the states the text names", () => {
   assert.ok(!reached(eleven, false).includes("t"));
   assert.deepEqual(wall(eleven, ["s", "b"]), { caps: [7, 5], limit: 12, out: 12, back: 1 });
   assert.equal(narrowest(eleven, route("sbadt")), 1);
+});
+
+test("the figure that goes back shows the 11 with the wall the text names, and one more path", () => {
+  const v = opening(["sact", "sabdt", "sbdt"], "sb", true);
+  assert.equal(wallNote(v), "Wall around <i>s</i> <i>b</i>: 7 + 5 = 12 at most. Now 12 out, 1 back in.");
+  assert.equal(value(push(v.flow, route("sbadt"))), 12);
+  assert.equal(opening(["sadt"], "", true).inside, null);
 });

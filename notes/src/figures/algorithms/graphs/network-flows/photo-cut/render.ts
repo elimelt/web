@@ -49,5 +49,6 @@ export function render(): string {
   return `<svg class="pc-photo" viewBox="0 0 ${IMG.w} ${IMG.h}" role="application" aria-label="Photograph of an astronaut's head, 48 by 48 pixels. Drag to paint. With the keyboard, arrow keys move the brush and Space paints." data-part="photo"><image href="data:image/png;base64,${data.png}" width="${IMG.w}" height="${IMG.h}" preserveAspectRatio="none"/><g data-part="layers">${layers(seeds, s, null)}</g></svg>
 <div class="pc-side"><label class="pc-price">Highest price of separating two neighbours: <output data-part="shown">${LAMBDA}</output><input type="range" name="price" min="0" max="${MAX}" step="1" value="${LAMBDA}" disabled></label>
 <p class="pc-count" data-part="count" aria-live="polite">${countHtml(s)}</p>
-<fieldset class="pc-brush"><legend>Paint</legend>${brush(1, "object")}${brush(2, "background")}${brush(0, "erase")}</fieldset></div>`;
+<fieldset class="pc-brush"><legend>Paint</legend>${brush(1, "object")}${brush(2, "background")}${brush(0, "erase")}</fieldset>
+<button type="button" name="undo" disabled>Undo stroke</button></div>`;
 }

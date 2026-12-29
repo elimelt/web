@@ -2,7 +2,7 @@
 // it reaches t; dots are clicked to move them in or out of the wall.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { DOTS, narrowest, next, push, reached, route, tip, value, visited, wall, type Step } from "./model.ts";
+import { DOTS, narrowest, next, push, reached, route, tip, value, visited, type Step } from "./model.ts";
 import { opening, pathNote, scaleHtml, sceneSvg, stuckNote, wallNote } from "./render.ts";
 
 define("flow-squeeze", (root) => {
@@ -19,10 +19,6 @@ define("flow-squeeze", (root) => {
     part(root, "path").innerHTML = pathNote(view);
     part(root, "wall").innerHTML = wallNote(view);
     if (key) scene.querySelector<SVGElement>(key)?.focus();
-  };
-  const setWall = (inside: string[]) => {
-    if (view.inside) view.tried = [...new Set([...view.tried, wall(view.flow, view.inside).limit])];
-    view.inside = inside;
   };
   const send = (path: Step[]) => {
     const amount = narrowest(view.flow, path);
@@ -57,7 +53,7 @@ define("flow-squeeze", (root) => {
   };
   const onDot = (d: string) => {
     const inside = view.inside ?? ["s"];
-    setWall(DOTS.filter((x) => (x === d ? !inside.includes(x) : inside.includes(x))));
+    view.inside = DOTS.filter((x) => (x === d ? !inside.includes(x) : inside.includes(x)));
     if (!view.path.length) view.note = stuckNote(view.flow, back, view.inside) || view.note;
   };
   const act = (event: Event) => {
@@ -80,7 +76,7 @@ define("flow-squeeze", (root) => {
     draw();
   });
   return {
-    /** "sact sbdt / sb": the pushes from nothing, then the wall. "+sbdact" adds a push. "/ sb" moves only the wall. */
+    /** "sact sbdt / sb": the pushes from nothing, then the wall. "+sbdact" adds a push. "/ sb" moves only the wall, and drops a path that was half laid. */
     apply(state) {
       const [pushes, walls] = state.split("/").map((x) => x.trim());
       if (pushes.startsWith("+")) {
@@ -88,10 +84,10 @@ define("flow-squeeze", (root) => {
         view = opening(begin, "", back);
         send(path);
       } else if (pushes) {
-        const tried = view.tried;
-        view = { ...opening(pushes.split(" "), walls ?? "", back), tried };
+        view = opening(pushes.split(" "), walls ?? "", back);
       } else {
-        setWall(DOTS.filter((d) => walls.includes(d)));
+        view.path = [];
+        view.inside = DOTS.filter((d) => walls.includes(d));
         view.note = stuckNote(view.flow, back, view.inside) || view.note;
       }
       draw();
