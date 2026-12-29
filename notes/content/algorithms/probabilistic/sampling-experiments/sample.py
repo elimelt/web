@@ -32,7 +32,7 @@ def weighted(record, w):
 
 def total(t, kept, wanted):
     return sum(max(w, 1 / t)
-               for _, w, record in kept if wanted(record))
+               for _, w, r in kept if wanted(r))
 
 
 def reservoir(stream, k):
