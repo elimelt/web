@@ -61,7 +61,7 @@ export function svg(L: Layout, run: Run, live = false): string {
   for (const t of run.writes1) p.push(write(L, t, Y.p1, "si-w1"));
   p.push(band(L, run.silent, run.wake, Y.p1, "si-silence"));
   const wideEnough = xOf(L, run.wake) - xOf(L, run.silent);
-  if (wideEnough > 50) p.push(`<text class="si-in" x="${f((xOf(L, run.silent) + xOf(L, run.wake)) / 2)}" y="${Y.p1 + 4}">silent</text>`);
+  if (wideEnough > 50) p.push(`<text class="si-in" x="${f(xOf(L, run.silent) + 9)}" y="${Y.p1 + 4}">silent</text>`);
 
   p.push(`<text class="si-name" x="${L.x0}" y="${Y.group - 19}">The group${wide ? ": whose lease it is, with a dot per vote" : ", a dot per vote"}</text>`);
   p.push(band(L, 0, run.grant ?? END, Y.group, "si-one"));
@@ -77,7 +77,7 @@ export function svg(L: Layout, run: Run, live = false): string {
   const g1 = run.silent + run.gap;
   p.push(`<path class="si-gap" d="M${x(run.silent)} ${Y.p2 - 9}v8M${x(run.silent)} ${Y.p2 - 5}H${x(g1)}M${x(g1)} ${Y.p2 - 9}v8"/>`);
   // A short gap at the start would put the text over P2's name.
-  p.push(patch(Math.max((xOf(L, run.silent) + xOf(L, g1)) / 2, L.x0 + (wide ? 82 : 58)), Y.p2 + 12, wide ? `no primary, ${f(run.gap)} s` : `${f(run.gap)} s gap`, "si-gap-text", "middle"));
+  p.push(patch(Math.max((xOf(L, run.silent) + xOf(L, g1)) / 2, L.x0 + (wide ? 82 : 58)), Y.p2 + 12, wide ? `nobody serves, ${f(run.gap)} s` : `${f(run.gap)} s gap`, "si-gap-text", "middle"));
 
   if (run.held !== null) {
     const late = isLate(run);
@@ -104,5 +104,5 @@ export function render(): string {
   const run = simulate(DEFAULT);
   return `<div class="si-plot" data-part="plot">${plot(run)}</div>
 <p class="si-read" data-part="read" aria-live="polite">${readout(run)}</p>
-<p class="si-key">A model: a 10 s lease renewed every 3 s, a margin of 1 s on both sides, one write a second, messages that take no time.</p>`;
+<p class="si-key">A model: a 10 s lease renewed every 3 s, which P1 counts as 9 s and the group as 11 s, one write a second, messages that take no time.</p>`;
 }
