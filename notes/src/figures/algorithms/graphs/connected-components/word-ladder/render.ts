@@ -19,12 +19,12 @@ const input = (which: "from" | "to", word: string): string =>
 export function homeHtml(end: End): string {
   if (end.word.length < 5) return "five letters";
   if (!end.name) return "not in the list";
-  if (end.size === 1) return "alone in its component";
-  return `component <b>${esc(end.name)}</b>, ${count(end.size!)} words`;
+  if (end.size === 1) return "alone, no word is one letter away";
+  return `one of ${count(end.size!)} words, the first is <b>${esc(end.name)}</b>`;
 }
 
 export function wayHtml({ ends, way }: Answer): string {
-  if (!way) return ends.every((e) => e.name) ? `<p class="wl-none">No way across: the components differ.</p>` : `<p class="wl-none">&nbsp;</p>`;
+  if (!way) return ends.every((e) => e.name) ? `<p class="wl-none">No way across, in any number of steps.</p>` : `<p class="wl-none">&nbsp;</p>`;
   const steps = way.length - 1;
   const words = way.map((w, i) => {
     const at = i ? [...w].findIndex((c, k) => c !== way[i - 1][k]) : -1;

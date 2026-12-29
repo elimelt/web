@@ -2,7 +2,8 @@
 
   python3 count_words.py words_alpha.txt > results/count_words.txt
 
-The word list is dwyl/english-words at commit 20f5cc9. Takes about a minute.
+The word list is dwyl/english-words at commit 20f5cc9; five-letter-words.txt
+holds the words that count. Takes about a minute. seeds.py runs more seeds.
 """
 import random
 import sys
@@ -100,7 +101,7 @@ def run(rule, order, seed=0):
             a, b = b, a
         parent[a] = b
         renamed += size[a]
-        alone += min(size[a], size[b]) == 1
+        alone += min(size[a], size[b]) == 1 < max(size[a], size[b])
         onto += size[b] == 1 < size[a]
         size[b] += size[a]
     depths = []
@@ -113,7 +114,7 @@ def run(rule, order, seed=0):
     assert renamed == sum(depths)
     joins = sum(p != v for v, p in enumerate(parent))
     print(f"{rule:<21} seed {seed}: {steps / 2 / m:9.2f} steps per find, height {max(depths):>5}, "
-          f"joins {joins}, cycles {m - joins}, renames in all {renamed}, with a single word {alone}, larger set put under it {onto}")
+          f"joins {joins}, cycles {m - joins}, renames in all {renamed}, a single word and a larger set {alone}, the larger put under {onto}")
 
 
 print("\nsorted edges")
