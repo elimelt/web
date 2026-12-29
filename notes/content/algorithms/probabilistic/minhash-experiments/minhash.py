@@ -19,7 +19,7 @@ def mix(z):  # splitmix64: scrambles 64 bits
 
 
 def signature(phrases, k=256, seed=0):
-    # a page of under five words has no phrases: skip it
+    # fails without phrases: drop pages under five words
     digests = [hashlib.blake2b(p.encode(), digest_size=8)
                .digest() for p in phrases]
     h = np.frombuffer(b"".join(digests), "<u8")

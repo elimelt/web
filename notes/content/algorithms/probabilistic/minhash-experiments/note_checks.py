@@ -102,7 +102,8 @@ assert largest_band(256, 0.75) == 7 and 256 // 7 == 36
 says("one band of 8 at 0.8", 0.8**8, 0.17)
 says("32 bands of 8 at 0.8", chance(0.8, 32, 8), 0.997, 3)
 for what, J, bands, r, text in (("0.4", 0.4, 32, 8, 0.02), ("0.6", 0.6, 32, 8, 0.42), ("0.75", 0.75, 32, 8, 0.97),
-                               ("0.5", 0.5, 32, 8, 0.12), ("0.75", 0.75, 36, 7, 0.99), ("0.5", 0.5, 36, 7, 0.25),
+                               ("0.5", 0.5, 32, 8, 0.12), ("0.75", 0.75, 36, 7, 0.99), ("0.6", 0.6, 36, 7, 0.64),
+                               ("0.4", 0.4, 64, 4, 0.81), ("0.75", 0.75, 64, 4, 1.0), ("0.05", 0.05, 128, 2, 0.27),
                                ("0.6", 0.6, 85, 12, 0.17), ("0.6", 0.6, 450, 20, 0.02), ("0.6", 0.6, 14, 8, 0.21),
                                ("0.8", 0.8, 14, 8, 0.92), ("0.8", 0.8, 450, 20, 0.99), ("0.75", 0.75, 14, 8, 0.77)):
     says(f"{bands} bands of {r} at {what}", chance(J, bands, r), text)
@@ -114,8 +115,10 @@ for bands, r in ((32, 8), (14, 8), (450, 20)):
 meta, crawl = (json.load(open(f"{DIR}/{n}.json")) for n in ("meta", "analysis"))
 full = meta["full"]["32x8"]
 print("crawl, 32 x 8:", full, "missed", meta["pairsGe08"] - full["candGe08"], "of", meta["pairsGe08"], "| all pairs", meta["allPairs"])
-small = meta["full"]["64x4"]
-print("crawl, 64 x 4:", small["candidates"] / full["candidates"] - 1, "more candidates, missed", meta["pairsGe08"] - small["candGe08"])
+at = crawl["pairs_ge"]
+says("thousands of pairs between 0.3 and 0.8", (at["0.3"] - at["0.8"]) / 1000, 82, 0)
+n = int(crawl["median_set"])
+print("exact index at 0.8: the rarest", n - -(-n * 8 // 10) + 1, "of", n, "phrases")
 # The largest cluster is joined by pairs at 0.8 or more, though not each two of its pages need be one.
 # At most: all of them. At least: what is left if every other cluster is complete, and as uneven as it can be.
 c = crawl["clusters08"]
