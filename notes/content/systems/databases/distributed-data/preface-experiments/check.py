@@ -1,18 +1,20 @@
 """Brute force behind the note on part II's preface, and the reference for its figure's test.
 
-1. The figure: places 168 pieces one by one on 9 machines under four rules and, for each of
+1. The figure: places 504 pieces one by one on 9 machines under four rules and, for each of
    the 512 sets of machines that can be off, counts pieces by copies left. Written without
    the figure's model.
-2. loss.py: compares both functions with full enumeration on small clusters.
+2. loss.py: compares it with full enumeration on small clusters where every piece draws its own three machines,
+   and with the exact chance for fixed groups, which can't all be lost independently.
 3. Machines that fail one at a time and are repaired: the mean time to the first loss under
    each rule, from the chain of all sets of up to three machines that can be off.
-4. The large cluster's average loss per power cut, which has to agree for both placements, and
-   how many groups it takes for every two machines to share one.
+4. The large cluster: average loss per power cut, and a simulated 74% for groups in which every two machines meet.
+5. place.py: no group has two machines in one rack, and how many helpers a machine gets.
 
 Run: python3 check.py          (prints one JSON object, fails if a check fails)
 """
 import io
 import json
+import random
 from contextlib import redirect_stdout
 from fractions import Fraction
 from itertools import combinations, product
@@ -20,6 +22,8 @@ from math import comb, isclose
 
 with redirect_stdout(io.StringIO()) as printed:
     import loss
+with redirect_stdout(io.StringIO()):
+    import place
 
 NAMES = "ABCDEFGHI"
 # Written out by hand from the picture, on purpose.
@@ -28,8 +32,8 @@ COLS = ["ADG", "BEH", "CFI"]
 DIAG = ["AEI", "BFG", "CDH", "AFH", "BDI", "CEG"]
 RULES = {
     "row": ROWS,
-    "rowcol": ROWS + COLS,
     "line": ROWS + COLS + DIAG,
+    "rack": COLS + DIAG,
     "any": ["".join(t) for t in combinations(NAMES, 3)],
 }
 
@@ -37,8 +41,8 @@ RULES = {
 def figure():
     out = {}
     for rule, triples in RULES.items():
-        pieces = [triples[i % len(triples)] for i in range(168)]
-        assert all(sum(m in p for p in pieces) == 56 for m in NAMES)
+        pieces = [triples[i % len(triples)] for i in range(504)]
+        assert all(sum(m in p for p in pieces) == 168 for m in NAMES)
         sets = {}
         for mask in range(512):
             off = {NAMES[i] for i in range(9) if mask >> i & 1}
@@ -115,6 +119,14 @@ def losses_against_lines():
     return out
 
 
+def fixed_groups(machines, off):
+    """Exact chance that some group is wholly off, all machines cut into threes. Of the ways to pick those that are off
+    so that each group keeps a machine, t groups lose two of three and off - 2t lose one; either has 3 choices."""
+    g = machines // 3
+    safe = sum(comb(g, t) * comb(g - t, off - 2 * t) * 3 ** (off - t) for t in range(min(g, off // 2) + 1))
+    return 1 - safe / comb(machines, off)
+
+
 def small_clusters():
     n = 0
     for machines in (6, 9, 12):
@@ -122,7 +134,7 @@ def small_clusters():
         for off in range(3, machines + 1):
             sets = [set(s) for s in combinations(range(machines), off)]
             bad = sum(any(g <= s for g in groups) for s in sets)
-            assert isclose(loss.grouped(machines, off), bad / len(sets), abs_tol=1e-12)
+            assert isclose(fixed_groups(machines, off), bad / len(sets), abs_tol=1e-12)
             n += 1
     for machines, pieces in ((5, 3), (6, 3), (7, 2), (9, 2)):
         triples = [set(t) for t in combinations(range(machines), 3)]
@@ -130,30 +142,80 @@ def small_clusters():
             dead = set(range(off))  # by symmetry, any set of this size
             fatal = [t <= dead for t in triples]
             bad = sum(any(c) for c in product(fatal, repeat=pieces))
-            assert isclose(loss.spread(machines, off, pieces), bad / len(triples) ** pieces, abs_tol=1e-12)
+            assert isclose(loss.any_lost(machines, off, pieces), bad / len(triples) ** pieces, abs_tol=1e-12)
             n += 1
     return n
 
 
+def every_pair(n=3003, off=30, cuts=4000):
+    """Bose's construction, for n = 6t + 3, puts every two machines in exactly one group of three. 3,000 has no such
+    plan, so this takes 3,003. How often does a random set of machines that are off hold a whole group?"""
+    q = n // 3  # odd; machine (x, level) with x mod q
+    half = (q + 1) // 2
+
+    def third(a, b):
+        (x, i), (y, j) = a, b
+        if x == y:
+            return x, 3 - i - j
+        if i == j:
+            return (x + y) * half % q, (i + 1) % 3
+        if (j - i) % 3 == 1:  # b is the one level up: x + other = 2y
+            z = (2 * y - x) % q
+        else:
+            (x, i), (y, j) = b, a
+            z = (2 * y - x) % q
+        return z, i
+
+    rng = random.Random(1)
+    for _ in range(2000):  # it is a plan: the third of any two machines leads back to either
+        a, b = ((m % q, m // q) for m in rng.sample(range(n), 2))
+        c = third(a, b)
+        assert c not in (a, b) and third(a, c) == b and third(b, c) == a
+    bad = 0
+    for _ in range(cuts):
+        dead = {(m % q, m // q) for m in rng.sample(range(n), off)}
+        bad += any(third(a, b) in dead for a, b in combinations(sorted(dead), 2))
+    return bad / cuts
+
+
+def placement():
+    """What place.py gives, for the 75 racks of 40 that it is run with."""
+    rack = {m: i for i, r in enumerate(place.racks) for m in r}
+    assert len(rack) == 3000 and len(place.groups) == 5000
+    assert all(len({rack[m] for m in g}) == 3 for g in place.groups)
+    others = {m: set() for m in rack}
+    for g in place.groups:
+        for m in g:
+            others[m] |= set(g) - {m}
+    assert place.place() in place.groups
+    return {
+        "helpers": sum(map(len, others.values())) / 3000,
+        "any_three_in_one_rack": 10_000_000 * 75 * comb(40, 3) / comb(3000, 3),
+    }
+
+
 def large_cluster(machines=3000, off=30, pieces=10_000_000):
     p = Fraction(comb(off, 3), comb(machines, 3))
+    exact = fixed_groups(machines, off)
+    assert isclose(exact, loss.any_lost(machines, off, machines // 3), rel_tol=1e-3)
     return {
         "machines": machines,
         "off": off,
         "pieces": pieces,
         "copies_per_machine": pieces * 3 // machines,
-        "spread": loss.spread(machines, off, pieces),
-        "grouped": loss.grouped(machines, off),
-        "one_in": 1 / loss.grouped(machines, off),
+        "spread": loss.any_lost(machines, off, pieces),
+        "grouped": exact,
+        "one_in": 1 / exact,
         "groups": machines // 3,
         "pieces_per_group": pieces // (machines // 3),
         "five_shuffles_at_most": 5 * float(machines // 3 * p),  # union bound over 5,000 groups
         "groups_for_every_pair": comb(machines, 2) / 3,  # at least
         "mean_groups_lost_with_every_pair": float(p * comb(machines, 2) / 3),
-        "mean_lost": float(p * pieces),  # the same for both, by linearity
+        "mean_lost": float(p * pieces),  # the same however the pieces are placed
+        "every_pair_simulated": every_pair(),
     }
 
 
 if __name__ == "__main__":
     fewest_for_all_helpers()
-    print(json.dumps({"figure": figure(), "checked": small_clusters(), "one_at_a_time": losses_against_lines(), "large": large_cluster(), "printed": printed.getvalue().split()}))
+    print(json.dumps({"figure": figure(), "checked": small_clusters(), "one_at_a_time": losses_against_lines(), "large": large_cluster(), "place": placement(), "printed": printed.getvalue().split()}))
