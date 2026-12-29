@@ -28,6 +28,9 @@ sources:
   - title: Bandwidth optimal all-reduce algorithms for clusters of workstations
     url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
     type: paper
+  - title: Advancing performance with NVIDIA SHARP in-network computing
+    url: https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing
+    type: docs
   - title: "A first order approximation to the optimum checkpoint interval"
     url: https://doi.org/10.1145/361147.361115
     type: paper
@@ -42,42 +45,46 @@ sources:
     type: paper
 ---
 
-Training Llama 3.1 405B took [30.84 million GPU-hours](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md). At the speed on the GPU's data sheet, its arithmetic would have needed 10.7 million.
+Training Llama 3.1 405B took [30.84 million GPU-hours](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md). At the speed on the GPU's data sheet, its arithmetic would have needed about 12 million.
 
 <TrainingHours />
 
-The GPUs of such a job work in lockstep. Each computes a gradient from its own part of a batch, and none can start the next step before all the gradients are added up. One slow cable, one slow GPU or one dead one therefore holds up all the others, and at its largest this job had 16,384.
+The GPUs of such a job work in lockstep. Groups of them each hold one copy of the model and compute a gradient from their own part of a batch, and nobody starts the next step before all the gradients are added up. One slow cable or one dead GPU therefore holds up all the others, and at its largest this job had 16,384.
 
-## Twenty million GPU-hours
+## Where nineteen million went
 
-An H100 is sold as 989 TFLOP/s in BF16. [Meta's paper](https://arxiv.org/abs/2407.21783) puts the pre-training at $3.8 \times 10^{25}$ FLOPs and the speed of each of the 16,384 GPUs at 400 TFLOP/s. Had every step run at that speed, the steps would have taken 26.4 million GPU-hours, two and a half times what their arithmetic needs. The difference is the <Key c="orange">orange part</Key>.<Side>$3.8 \times 10^{25}$ is six FLOPs for each of 405 billion parameters and 15.6 trillion tokens, which leaves out attention. Counting that too would move about two million hours out of the red part.</Side>
+An H100 is sold as 989 TFLOP/s in BF16, its 16-bit number format. [Meta's paper](https://arxiv.org/abs/2407.21783) gives 400 for the 16,384 GPUs at work. At that speed the training steps take about 29 million GPU-hours. What this adds to the 12 million is the <Key c="orange">orange part</Key>.<Side>Meta's $3.8 \times 10^{25}$ FLOPs leave out attention, and its 400 TFLOP/s most likely counts it. So the bar adds 8% to the FLOPs.</Side>
 
-Meta doesn't break the orange part down. A [[ml/training-systems/distributed/composing-parallelism|model of the run]] puts roughly half of it down to matrix multiplications that don't reach the data sheet's speed even on a GPU that waits for nothing. The rest is waiting: for a pipeline to fill, for messages, for a slower GPU.
+If matrix multiplications reach 55% of the data sheet's speed on a GPU that waits for nothing, which is [[ml/training-systems/distributed/composing-parallelism|an assumption]], that explains about half of it. The rest is waiting: for the stages of a pipeline to fill, for messages, for a slower GPU.
 
-The <Key c="red">red part</Key> is what is left when all the steps have been paid for: saves, crashes, restarts and work done twice. It is the least certain of the three, because the model card doesn't say whether its hours cover anything besides pre-training.
+The <Key c="red">red part</Key> is what remains of the total: saves, crashes, restarts and work done twice. At 2 million hours it is 7%, which fits the "higher than 90% effective training time" that Meta reports. It is also the least certain. Meta lists speeds from 380 to 430 TFLOP/s and doesn't say how long the job ran at each, so the remainder could be anything from 1 to 4 million.
 
-Four ratios describe such losses, and each is blind to something.
+Four ratios measure such losses.
 
-| Measure | Divides | By | Example |
-| --- | --- | --- | --- |
-| MFU, model FLOPs utilization | FLOPs the model needs, per second | the data sheet's speed | Llama 3 405B: 41% |
-| HFU, hardware FLOPs utilization | the same, plus FLOPs done again to save memory | the data sheet's speed | PaLM: 57.8%, with an MFU of 46.2% |
-| Goodput | time spent on steps whose result was kept | all the time | Llama 3 405B: over 90% |
-| Scaling efficiency | speed per GPU in a large job | speed per GPU in a small one | Llama 3 405B from 8,192 to 16,384 GPUs: 93% |
+| Measure | What it compares | Example |
+| --- | --- | --- |
+| MFU, model FLOPs utilization | FLOPs the model needs with FLOPs on the data sheet | Llama 3 405B: 41% |
+| HFU, hardware FLOPs utilization | the same, counting FLOPs done again to save memory | PaLM: 57.8%, with an MFU of 46.2% |
+| Goodput | time on steps whose result was kept with all the time | Llama 3 405B: over 90% |
+| Scaling efficiency | speed per GPU in a large job with that in a small one | Llama 3 405B, 16,384 GPUs with 8,192: 93% |
 
-MFU is normally worked out from the length of a step, so a job that crashes every hour can still report 41%. Goodput counts the crashes and misses how slow the steps are. HFU goes up when a GPU [[ml/training-systems/distributed/memory-of-a-training-step|recomputes activations]] it had no room to keep, though the model learns nothing more from that, so the [PaLM paper](https://arxiv.org/abs/2204.02311) argues for comparing runs by MFU. It puts GPT-3 at 21.3%.
+MFU is normally worked out from the length of a step, so a job that crashes every hour can still report 41%. Goodput counts the crashes and misses how slow the steps are. Scaling efficiency misses whatever the small job wastes too. Llama 3's 7% loss there comes, Meta says, from a smaller batch for each copy of the model.
+
+HFU rises when a GPU [[ml/training-systems/distributed/memory-of-a-training-step|recomputes activations]] it had no room to keep, though the model learns nothing more from that, so the [PaLM paper](https://arxiv.org/abs/2204.02311) compares runs by MFU.
 
 ## Gradient AllReduce: parameter server and ring
 
-At the end of a step every copy of the model holds its own gradient, and every copy needs the sum of them all. That exchange is an AllReduce. The obvious way to do it is to send all the gradients to one machine, which adds them and sends the sum back.
+At the end of a step every copy of the model holds its own gradient and needs the sum of them all. That exchange is an AllReduce. One way is to send all the gradients to one machine, which adds them and sends the sum back.
 
-Below, the first of five workers does that job. Beside it, the same five cut their gradients into slices and pass those around a ring. Before you add a sixth worker, guess what it costs each side.
+The other is a ring. With $N$ workers, each gradient is cut into $N$ slices, and a worker only ever passes slices to the next one. In $N-1$ steps a slice visits everyone and picks up each worker's part. In $N-1$ more the finished sum goes round to all. The slices start at different workers, so every link is always busy.
+
+Before you add a sixth worker, guess what it costs each side.
 
 <TrainingRace id="race" />
 
-<Try on="race" do="6 end">The sixth worker</Try> gives the server one more gradient to receive and one more copy of the sum to send, all through the same port, and everyone waits for that port: 5.37 seconds instead of 4.29. In the ring a worker still talks to two neighbours only, and each slice is a little smaller than before. The time hardly moves, from 0.86 to 0.89.
+<Try on="race" do="6 end">The sixth worker</Try> gives the server's one port another gradient to receive and another copy of the sum to send: 5.37 seconds instead of 4.29. The ring needs two more steps, but with smaller slices, and the time hardly moves, from 0.86 to 0.89.
 
-Take $N$ workers with $M$ bytes each, a port that moves $B$ bytes a second each way, and a delay $\alpha$ for every step that has to wait for the one before:
+Take $M$ bytes of gradient per worker, a port that moves $B$ bytes a second each way, and a delay $\alpha$ for every step that has to wait for the one before:
 
 $$
 T_\text{server} = 2\alpha + 2(N-1)\frac{M}{B}
@@ -87,74 +94,74 @@ $$
 T_\text{ring} = 2(N-1)\,\alpha + \frac{2(N-1)}{N}\cdot\frac{M}{B}
 $$
 
-For the bytes the ring never needs more than $2M/B$, however many workers there are, and [no AllReduce can manage with fewer](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) unless it compresses them. It pays in steps, $2(N-1)$ of them in a row. For a small message those cost more than the bytes, and the server is faster. In a large group the two are equal near $M = \alpha B$, which is what a port could have sent during the delay of one step.
+For the bytes the ring never needs more than $2M/B$, however many workers there are. If the workers do the adding, [no AllReduce can manage with fewer](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) without compressing them. Network switches that add, such as [NVIDIA's SHARP](https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing), halve it.
 
-Real processes behave the same way. In December 2026 six of them, each held to 1 Gb/s, added up 64 MiB in 0.94 s around the ring and in 5.44 s through a server. With 4 KiB the server won, at 0.8 ms against 2.3.
+The ring pays in delays, $2(N-1)$ of them in a row. For a small message those cost more than the bytes, and the server is faster. In a large group the two are equal near $M = \alpha B$, what a port could have sent during one delay.
 
-In Llama 3's run each GPU held 3.2 billion of the parameters. That makes 12.7 GB of gradients to add up with 127 other GPUs, about every six seconds. Through a 50 GB/s port a ring needs half a second for it, and a single server would need a minute.<Side>The split is 8 GPUs of tensor parallelism times 16 pipeline stages, with gradients in FP32. Meta [[ml/training-systems/distributed/zero-and-fsdp|shards the optimizer]] too, so the ring's two halves are used apart: ReduceScatter adds the gradients up, and AllGather hands round the new weights.</Side> Most of that half second can also be [[ml/training-systems/distributed/data-parallelism|hidden behind the backward pass]].
+Six Python processes on one machine, each held to 1 Gb/s, added up 64 MiB in 0.94 s around the ring and in 5.44 s through a server. With 4 KiB the server won, at 0.8 ms against 2.3.
 
-A parameter server can escape its own port by spreading the parameters over many machines, as [[ml/training-systems/distributed-ml-runtimes|the real ones]] did. And when the links aren't all equal, [[ml/gpu-programming/gpu-interconnects|a tree or two nested rings]] can beat one ring.
+Llama 3's 16,384 GPUs held 128 copies of the model, each spread over 128 GPUs. So each GPU had 12.7 GB of gradients to add up with its counterparts in the other copies, about every seven seconds. Through a 50 GB/s port a ring needs at most half a second for that, and a server that first collects everything needs a minute.<Side>Gradients in FP32. Meta [[ml/training-systems/distributed/zero-and-fsdp|shards the optimizer]], so the second round hands out new weights instead, which may be smaller.</Side> Most of the half second can be [[ml/training-systems/distributed/data-parallelism|hidden behind the backward pass]].
+
+[[ml/training-systems/distributed-ml-runtimes|Real parameter servers]] spread the parameters over many machines, and with them the load on the ports. Where some links are slower than others, [[ml/gpu-programming/gpu-interconnects|a tree or two nested rings]] can beat one ring, because fewer steps wait for a slow link.
 
 ## The slowest of 16,384
 
-Make the network instant, and a sum still isn't finished before its last gradient arrives. Suppose the time a GPU takes for a step varies at random by 2%.<Side>A made-up figure: a normal distribution with a standard deviation of 2%, independent for every GPU and step.</Side> A step on eight GPUs then takes 2.8% longer than the average GPU needs, and one on 16,384 takes 7.9% longer, because among so many there is always one having a very bad step.
+Even on an instant network a sum isn't finished before its last gradient arrives. Suppose the time a GPU takes for a step varies at random by 2%.<Side>Made up: a normal distribution, independent for every GPU and step.</Side> A step on eight GPUs then takes 2.8% longer than the average GPU needs, and one on 16,384 takes 7.9% longer, because among so many there is always one having a very bad step.
 
-A GPU that is slow all the time does more harm. If one runs at 90% of its speed, all of them do, and the job loses as much as if 1,638 GPUs had been switched off.
+A GPU that is slow all the time does more harm. If one runs at 90% of its speed, whether through a fault, a late data loader or heat, all of them do. The job loses as much as if 1,638 GPUs had been switched off.
 
-Such a GPU is hard to find, because it still gives correct results. Meta writes that a straggler often looks like slow communication. The other GPUs sit in the AllReduce until it arrives, so their profiles blame the network. The slow one arrives last and waits least, and that gives it away.
-
-What makes a GPU slow may be a fault, a data loader that hasn't got the next batch ready, or the weather: Meta saw throughput move by 1 to 2% in the course of a day, as the midday heat changed the GPUs' clock speeds. [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Other parallel jobs]] can start a second copy of a late task. A training step has no such copy to start, unless spare GPUs hold the same state.
+Such a GPU still gives correct results. The others sit in the AllReduce until it arrives, so their profiles blame the network. The slow one waits least, and that gives it away.
 
 <a id="data-loading-checkpointing-and-fault-tolerance"></a>
 ## A failure every three hours
 
-In 54 days of the Llama 3 run, 419 unexpected interruptions stopped the job, one every 3.1 hours. About 78% of them were hardware faults. When one GPU dies, the next AllReduce never completes. Everyone stops, loads the last checkpoint and repeats what came after it.
+In 54 days of the Llama 3 run, 419 unexpected interruptions stopped the job, one every 3.1 hours. About 78% were confirmed or suspected hardware faults. When one GPU dies, the next AllReduce never completes. Everyone stops, loads the last checkpoint, a saved copy of the job's state, and repeats what came after it.
 
-Say that saving a checkpoint stops the GPUs for a minute. Here the job saves every four hours. Drag until it loses as little as you can.
+Say that saving a checkpoint stops the GPUs for a minute. This job saves every four hours. Drag until it loses as little as you can.
 
 <TrainingSaves id="saves" />
 
 Saving <Try on="saves" do="19 1 curve">every 19 minutes</Try> loses 10%, and no other setting does noticeably better. <Try on="saves" do="5 1 curve">Every five minutes</Try> loses 18%, and nearly all of that is the saving itself.
 
-A save of $C$ minutes in every $T$ costs a share $C/T$ of the time. A failure throws away half an interval on average, and with one failure every $\mu$ minutes that costs a share $T/2\mu$. The sum is least where the two are equal:
+Let a save take $C$ minutes, with $T$ minutes of work between saves and $\mu$ minutes between failures on average. While $T$ is much longer than $C$ and much shorter than $\mu$, the saves cost a share $C/T$ of the time. A failure throws away half an interval on average, which costs a share $T/2\mu$. The sum is least where the two are equal:
 
 $$
 T = \sqrt{2C\mu}
 $$
 
-There it comes to $\sqrt{2C/\mu}$.
+At that interval the job still loses a share of about $\sqrt{2C/\mu}$, or 10% here. [John Young](https://doi.org/10.1145/361147.361115) published this in 1974, and it gives a rule for a running job: if more time goes into repeated work than into saves, save more often.
 
-[John Young](https://doi.org/10.1145/361147.361115) published this in 1974. The formula gives a rule for a running job: if more time goes into repeated work than into saves, save more often. It also says what the best interval can't do. With one-minute saves and failures 186 minutes apart, about 10% is gone whatever you choose.
+Only shorter saves or fewer failures bring the loss below 10%. A <Try on="saves" do="6 0 curve">five-second save</Try> brings it to 3%, and it isn't out of reach. The weights of 405 billion parameters, with the two running averages that the Adam optimizer keeps for each, are 4.9 TB in FP32. Meta's storage takes 2 TB/s, so 2.4 seconds would do for all of it.
 
-Only shorter saves or fewer failures get below that. A <Try on="saves" do="6 0 curve">five-second save</Try> brings the loss to 3%, and it isn't out of reach. The weights and Adam's two moments for 405 billion parameters are 4.9 TB in FP32, and Meta's storage takes 2 TB/s, or 2.4 seconds for all of it.
+PyTorch's [`async_save`](https://github.com/pytorch/pytorch/blob/v2.12.0/torch/distributed/checkpoint/state_dict_saver.py) goes further: by default it stops the job only to copy the state to CPU memory, and writes it out while training goes on. A crash before the writing is finished falls back on the save before.
 
-PyTorch's [`async_save`](https://github.com/pytorch/pytorch/blob/v2.12.0/torch/distributed/checkpoint/state_dict_saver.py) goes further: it stops the job only to copy the state to CPU memory, and writes it out while training goes on. Such a save counts once it is completely written. A crash before that falls back on the one before.
-
-Each failure also costs the time to notice it, restart and load. Ten minutes a time is another 5%, however often you save. Meta reports over 90% with all of this included, so by Young's formula its saves must have stopped the GPUs for less than a minute.
+Each failure also costs the time to notice it, restart and load. Ten minutes a time is another 5%, however often you save.
 
 ### What has to be in it
 
-A restarted job should go on as if nothing had happened. It needs more than the weights: the optimizer's moments, the step number that sets the learning rate, the state of the random number generators, and the position of the data loader, without which it would read some tokens twice or never.
+To go on as if nothing had happened, a job needs the weights, the optimizer's averages, the step number that sets the learning rate, the state of the random number generators, and the position of the data loader, without which it would read some tokens twice or never.
 
-Gathering all that on one GPU before writing would be slow, so each GPU writes the shard it holds. The restarted job may have a different number of GPUs. PyTorch's [Distributed Checkpoint](https://github.com/pytorch/pytorch/blob/v2.12.0/docs/source/distributed.checkpoint.md) records which shard is which and cuts them anew on loading. Megatron-LM's older format, one file for each tensor and pipeline rank, has to be merged or converted first.
+Each GPU writes the shard it holds, because gathering everything on one would be slow. The restarted job may have a different number of GPUs, so PyTorch's [Distributed Checkpoint](https://github.com/pytorch/pytorch/blob/v2.12.0/docs/source/distributed.checkpoint.md) records which shard is which and cuts them anew on loading.
 
 ### Going on without the dead GPU
 
-Loading a checkpoint everywhere is necessary only when the lost state exists nowhere else. That is so when the optimizer is sharded over all the GPUs. If the job also keeps whole replicas, a twin of the dead GPU holds the same shard, and [torchft](https://github.com/meta-pytorch/torchft) lets the replica that lost a GPU recover from a healthy one while the rest continue. [ReCycle](https://arxiv.org/abs/2405.14009) goes without a replacement: the GPUs with the same pipeline stage in other replicas take over the dead one's microbatches.
+When the optimizer is sharded over all the GPUs, as in Meta's run, each shard exists once and a dead GPU's shard has to come from storage. If each copy of the model keeps its own optimizer state, a healthy copy can supply it. [torchft](https://github.com/meta-pytorch/torchft) restores a broken copy that way while the rest continue. [ReCycle](https://arxiv.org/abs/2405.14009) doesn't replace the GPU at all: its counterparts in the other copies take over its share of the batch.
 
 ## Estimate your own run
 
 A token costs about [[ml/deep-learning/modeling-architecture-and-data|six FLOPs per parameter]], two in the forward pass and four in the backward. A model with $P$ parameters, trained on $D$ tokens by $G$ GPUs that are sold at $F$ FLOP/s each, takes
 
 $$
-\frac{6\,P\,D}{G\,F \cdot \text{MFU} \cdot \text{goodput}} \text{ seconds.}
+\frac{6\,P\,D}{G\,F \cdot \text{MFU} \cdot \text{goodput}} \text{ seconds,}
 $$
 
-Say a 13B model trains on 64 H100s and the log shows 200,000 tokens a second. That is 15.6 PFLOP/s of useful work from GPUs sold as 63.3, an MFU of 25%. At that rate, and with a goodput of 90%, two trillion tokens take four months. How long would they take at <Try on="run" do="mfu 40">40% MFU</Try>?
+and a day has 86,400 of them. Say a 13B model trains on 64 H100s and the log shows 203,000 tokens a second. That is 15.8 PFLOP/s from GPUs sold as 63.3, an MFU of 25%. With a goodput of 90%, two trillion tokens take four months. How long would they take at <Try on="run" do="mfu 40">40% MFU</Try>?
 
 <TrainingEstimate id="run" />
 
-Better kernels, a shorter pipeline or fewer waits would save 48 of the 127 days, if they brought the speed to 325,000 tokens a second. Raising goodput from 90% to 95% saves seven. In a job of <Try on="run" do="llama">Llama 3's size</Try>, one point of either is worth hundreds of thousands of GPU-hours.
+Time goes as one over each ratio, so the lower one has more to give: here one more point of MFU saves five days, and one of goodput a day and a half.
+
+With <Try on="run" do="llama">Llama 3's numbers</Try>, 400 of 989 TFLOP/s and 93% goodput, the formula gives 28 million GPU-hours, 8% less than Meta paid. The gap is attention, which six FLOPs per parameter leave out and a published MFU may count.
 
 <details>
 <summary>How the AllReduce was measured</summary>
@@ -173,12 +180,12 @@ The ring runs further above its formula as $N$ grows, probably because each of i
 
 With pacing switched off, four processes summed 64 MiB in 0.155 s (ring) and 0.167 s (server). On one host all bytes cross the same memory, and the argument about ports no longer applies.
 
-- **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) starts $N$ processes with `multiprocessing` (fork) and connects every pair with a loopback TCP socket (`TCP_NODELAY`). Buffers are `float32` NumPy arrays of small integers, so every sum is exact, and every run checks that every worker ends with the elementwise sum; all runs did. The ring uses the same chunk indices as the figure's model: in ReduceScatter step $s$ worker $r$ sends chunk ${(r-s) \bmod N},$ and in AllGather step $s$ chunk ${(r+1-s) \bmod N}.$ Each step's send runs on a helper thread while the main thread receives. The parameter server is worker 0, which receives from all other workers concurrently, sums, and sends to all of them concurrently.
-- **Pacing.** Each process has one egress and one ingress token bucket of ${B = 125 \times 10^6}$ bytes/s, shared by all of its threads. Data moves in 64 KiB slices, and a bucket may run one slice ahead, so a busy link averages exactly $B$ and a message under one slice passes at once. Receivers that read slowly hold back their senders through TCP flow control.
-- **Timing.** A barrier precedes every run. A run's time is the latest finish minus the earliest start over all processes, read from `time.perf_counter` (system-wide `CLOCK_MONOTONIC`). Each configuration has 2 warm-up runs and 7 measured runs; messages of 4 KiB to 64 MiB in steps of 4, $N$ from 2 to 6.
-- **Commands.** In `distributed-training-experiments/`: `./run_all.sh`, which runs `allreduce_bench.py --n N --rate 125e6 --runs 7 --warmup 2` for each $N$ and once with `--rate 0` (unpaced), each under `flock` and `taskset -c 2,3`, then [`summarize.py`](distributed-training-experiments/summarize.py) into [`summary.json`](distributed-training-experiments/summary.json). Raw runs are in the `ring-ps-n*.csv` files. [`ring_reference.py`](distributed-training-experiments/ring_reference.py) replays the same chunk schedule on small integers in one process; the figure's tests compare every intermediate state of its model with it.
+- **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) starts $N$ processes and connects every pair with a TCP socket. Buffers hold small integers as `float32`, so every sum is exact, and every run checked that every worker ended with it. In step $s$ of the ring's first round worker $r$ sends chunk ${(r-s) \bmod N},$ and in the second ${(r+1-s) \bmod N}.$ Worker 0 is the server. It receives from all the others at once, sums, and sends to all at once.
+- **Pacing.** Each process has one token bucket of ${125 \times 10^6}$ bytes/s for each direction, shared by its threads. Data moves in 64 KiB slices, and a message under one slice passes at once.
+- **Timing.** From the earliest start to the latest finish over all processes, after a barrier. Two warm-up runs, then 7 measured, for messages of 4 KiB to 64 MiB and $N$ from 2 to 6.
+- **Commands.** `./run_all.sh` in `distributed-training-experiments/` runs it for each $N$ and once unpaced, then [`summarize.py`](distributed-training-experiments/summarize.py) into [`summary.json`](distributed-training-experiments/summary.json). Raw runs are in the `ring-ps-n*.csv` files. [`ring_reference.py`](distributed-training-experiments/ring_reference.py) replays the schedule in one process, and the figure's tests compare every state with it.
 - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. All processes shared vCPUs 2 and 3, and other jobs ran on vCPUs 0 and 1.
-- **Not measured.** GPUs, NCCL, RDMA, real NICs and switches, tree or hierarchical algorithms, pipelined (sliced) ring steps, and overlap with computation. The paced links stand in for NICs; the loopback path itself is faster than ${B}.$
+- **Not measured.** GPUs, NCCL, RDMA, real network cards and switches, trees or nested rings, and overlap with computation.
 
 The other computed numbers in this note come from [`run_account.py`](distributed-training-experiments/run_account.py).
 

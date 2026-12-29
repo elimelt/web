@@ -12,18 +12,21 @@ PEAK = 989e12  # H100, dense BF16, FLOP/s
 HOURS = 30.84 * M  # model card, Llama 3.1 405B
 FLOPS = 3.8e25  # paper, Sec. 1
 print("6 x parameters x tokens %.3g" % (6 * 405e9 * 15.6e12))
+# FLOPS leaves out attention. Table 4's 400 TFLOP/s a GPU stands beside an MFU
+# "(Chowdhery et al.)", a paper that counts attention, so it is added here:
+# 12 x layers x width x context FLOPs a token (PaLM, Appendix B).
+attention = 12 * 126 * 16384 * 8192
+FLOPS *= 1 + attention / (6 * 405e9)
+print("attention adds %.1f%%" % (100 * attention / (6 * 405e9)))
 at_peak = FLOPS / PEAK / 3600
 at_400 = FLOPS / 400e12 / 3600
 print("M GPU-hours: at peak %.2f, at 400 TFLOP/s %.2f" % (at_peak / M, at_400 / M))
 print("lost inside steps %.2f, around them %.2f (%.0f%%), all %.2f" % (
     (at_400 - at_peak) / M, (HOURS - at_400) / M, 100 - 100 * at_400 / HOURS, (HOURS - at_peak) / M))
-print("share of all paid FLOPs %.1f%%, days on 16,384 GPUs %.1f" % (
-    100 * at_peak / HOURS, HOURS / 16384 / 24))
-# Attention at 8,192 tokens adds 2.03e11 to 2.44e12 FLOPs a token (composing-parallelism).
-with_attention = at_400 * (1 + 2.03e11 / 2.44e12)
-print("with attention at 400: %.2f, left %.2f (%.1f%%)" % (
-    with_attention / M, (HOURS - with_attention) / M, 100 - 100 * with_attention / HOURS))
-print("kernels at 0.55 of peak: %.1f, so %.1f of the loss" % (at_peak / .55 / M, at_peak * (1 / .55 - 1) / M))
+for speed in (380, 400, 430):  # the three set-ups of Table 4
+    left = HOURS - FLOPS / (speed * 1e12) / 3600
+    print("all of it at %d TFLOP/s: %.1f left over, %.0f%%" % (speed, left / M, 100 * left / HOURS))
+print("kernels at 0.55 of peak explain %.1f of the loss inside steps" % (at_peak * (1 / .55 - 1) / M))
 
 # One gradient AllReduce of the 16,384-GPU configuration: 8 tensor x 16 pipeline x 128 data.
 share = 405e9 / (8 * 16)
@@ -31,7 +34,7 @@ grad = 4 * share  # FP32
 wire = 50e9
 print("gradient %.1f GB; ring %.2f s, server %.0f s" % (
     grad / 1e9, 2 * 127 / 128 * grad / wire, 2 * 127 * grad / wire))
-print("one step %.1f s" % (2048 * 8192 * 6 * 405e9 / (16384 * 400e12)))
+print("one step %.1f s" % (2048 * 8192 * (6 * 405e9 + attention) / (16384 * 400e12)))
 
 # Expected slowest of N, step times normal with 2% spread.
 rng = random.Random(0)
@@ -62,6 +65,7 @@ print("10%% of 54 days on 16,384: %.1fM GPU-hours" % (54 * 24 * 16384 * .1 / M))
 # The 13B example.
 flop = 6 * 13e9
 peak = 64 * PEAK
-print("13B at 200,000 tokens/s: %.1f%% MFU; 40%% is %.0f tokens/s" % (100 * 2e5 * flop / peak, .4 * peak / flop))
-for mfu in (.25, .4):
-    print("2T tokens at %.0f%% MFU, 90%% of the time: %.0f days" % (100 * mfu, 2e12 * flop / (peak * mfu * .9) / 86400))
+print("13B at 203,000 tokens/s: %.1f%% MFU" % (100 * 2.03e5 * flop / peak))
+for mfu, good in ((.25, .9), (.26, .9), (.25, .91), (.4, .9)):
+    print("2T tokens at %.0f%% MFU, %.0f%% goodput: %.1f days" % (100 * mfu, 100 * good, 2e12 * flop / (peak * mfu * good) / 86400))
+print("the formula for Llama 3 at 400/989 and 93%%: %.1f M GPU-hours" % (6 * 405e9 * 15.6e12 / (400e12 * .93) / 3600 / M))

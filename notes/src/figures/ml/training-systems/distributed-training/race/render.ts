@@ -13,9 +13,10 @@ export const seconds = (t: number): string => `${(t * SECONDS).toFixed(2)} s`;
 
 function doing(algo: Algo, n: number, t: number): string {
   if (t >= total(algo, n) - 1e-9) return "done";
-  const half = t < total(algo, n) / 2;
-  if (algo === "ps") return half ? "server adds up" : "server sends the sum";
-  return half ? "adding up" : "passing the sums on";
+  if (t >= total(algo, n) / 2) return algo === "ps" ? "sending the sum" : "passing the sums on";
+  const { level } = at(algo, n, t);
+  const summed = level[0].filter((_, c) => level.some((row) => row[c] > 0.999)).length;
+  return `adding up, ${summed} of ${n} slices summed`;
 }
 
 export function panelHtml(algo: Algo, n: number, t: number): string {
@@ -27,16 +28,19 @@ export function panelHtml(algo: Algo, n: number, t: number): string {
       return `<div class="tr-row"><span class="tr-who">${algo === "ps" && w === 0 ? "server" : w + 1}</span><span class="tr-cells">${boxes}</span><span class="tr-port">${port}</span></div>`;
     })
     .join("");
-  return `<p class="tr-head"><b>${NAMES[algo]}</b> <span>${doing(algo, n, t)}</span></p>${rows}`;
+  // Room for six workers, so that a sixth doesn't move the text below.
+  const spare = `<div class="tr-row tr-spare"><span class="tr-cells"><i></i></span></div>`.repeat(MOST - n);
+  return `<p class="tr-head"><b>${NAMES[algo]}</b> <span>${doing(algo, n, t)}</span></p>
+<div class="tr-row tr-cols" aria-hidden="true"><span></span><span>its slices</span><span>bytes in, out</span></div>${rows}${spare}`;
 }
 
 export function finishHtml(n: number): string {
   return (["ps", "ring"] as const)
-    .map((a) => `<div class="tr-end"><i style="width:${pct(total(a, n) / END)}"></i><span>${a === "ps" ? "server" : "ring"} ${seconds(total(a, n))}</span></div>`)
+    .map((a) => `<div class="tr-end"><span>${a === "ps" ? "server" : "ring"}, done after ${seconds(total(a, n))}</span><i style="width:${pct(total(a, n) / END)}"></i></div>`)
     .join("");
 }
 
-export const clockText = (t: number): string => seconds(t);
+export const clockText = (t: number): string => `now: ${seconds(t)}`;
 
 export function spoken(n: number, t: number): string {
   return `${seconds(t)}. Server: ${doing("ps", n, t)}. Ring: ${doing("ring", n, t)}.`;
@@ -49,5 +53,5 @@ export function render(): string {
 <input class="tr-time" type="range" name="time" min="0" max="${END}" step="${TICK}" value="${t}" aria-label="Time since the gradients were ready" aria-valuetext="${spoken(FIRST, t)}" disabled>
 <div class="tr-ends" data-part="ends">${finishHtml(FIRST)}</div>
 <div class="tr-panels"><div data-part="ps">${panelHtml("ps", FIRST, t)}</div><div data-part="ring">${panelHtml("ring", FIRST, t)}</div></div>
-<p class="tr-note">Each box is a slice of one worker's gradient. It fills as other workers' slices are added, and turns solid at the full sum. Orange: bytes into the worker's port (upper line) and out of it. Computed for 64 MiB and 1 Gb/s ports.</p>`;
+<p class="tr-note">Each box is a slice of one worker's gradient. It fills as the other workers' parts are added, and is solid at the full sum. Orange: bytes through the worker's port so far, in above out, all on one scale. Computed for 64 MiB and 1 Gb/s ports.</p>`;
 }
