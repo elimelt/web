@@ -1,6 +1,6 @@
 import { type Terms, breakEven, copyCost } from "../lost/model.ts";
 import { FRAMES, type Frame, X, Y, axes, label, line, n1, secs } from "../lost/plot.ts";
-import { knowingLoses, ruleLoses, scanPass, worst } from "./model.ts";
+import { knowingLoses, ruleLoses, scanPass, secondPass, worst } from "./model.ts";
 
 export const TERMS: Terms = { f: 0.5, r: 1.8, gb: 16, speed: 3.7 };
 export const X_MAX = 40;
@@ -9,12 +9,12 @@ export interface State {
   wait: number;
   /** The lowest worst case found so far. */
   low: number;
-  /** Marks when Linux takes its second look at the pages. */
+  /** Marks when Linux moves the pages, by its source. */
   linux: boolean;
 }
 export const START: State = { wait: 3, low: Infinity, linux: false };
-/** When the first and the second pass over the memory end, at the fastest. */
-export const LINUX = [scanPass(TERMS.gb), 2 * scanPass(TERMS.gb)];
+/** When the first and the second pass over the memory end, at the earliest. */
+export const LINUX = [scanPass(TERMS.gb), scanPass(TERMS.gb) + secondPass(TERMS.gb)];
 
 const times = (v: number): string => (Number.isFinite(v) ? `${v < 10 ? v.toFixed(1) : Math.round(v)}&times;` : "any number of times");
 
@@ -28,7 +28,7 @@ function chart(s: State, size: "wide" | "narrow"): string {
   const right = w < X_MAX * 0.55;
   const band = s.linux
     ? `<rect class="pt-linux" x="${n1(X(f, LINUX[0]))}" width="${n1(X(f, LINUX[1]) - X(f, LINUX[0]))}" y="${f.top}" height="${f.h - f.top - f.bottom}" />` +
-      label("pt-linux-words", X(f, LINUX[0]) + 6, Y(f, 18.6), size === "wide" ? "Linux, second pass at the earliest" : "Linux, second pass", "start")
+      label("pt-linux-words", X(f, LINUX[0]) + 6, Y(f, 18.6), "Linux moves the pages", "start")
     : "";
   return `<svg class="np-${size}" viewBox="0 0 ${f.w} ${f.h}" aria-hidden="true">${axes(f, "seconds the home core stays busy")}${band}
 ${line(f, "pt-knew", [[0, 0], [b, knowingLoses(TERMS, b)], [X_MAX, knowingLoses(TERMS, X_MAX)]])}${label("pt-knew", X(f, X_MAX), Y(f, knowingLoses(TERMS, X_MAX)) + 18, "if you had known")}

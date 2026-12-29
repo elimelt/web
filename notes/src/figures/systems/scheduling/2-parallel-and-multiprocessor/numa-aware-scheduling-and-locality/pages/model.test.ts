@@ -54,3 +54,13 @@ test("tiny steps, each to the slowest thread that can still speed up, end in the
     v.forEach((x, i) => near(x, got.speed[i], 0.05));
   }
 });
+
+test("spreading wins only when the threads want more than a controller or the link carries", () => {
+  const at = (want: number) => [flow(PLACES.one, "all", want).total, flow(PLACES.turns, "all", want).total];
+  near(at(10)[0], 40 + 40 / 1.4);
+  near(at(10)[1], 80 / 1.2);
+  // One node: four threads of w and four of 7.5, held by the link. Spread: eight of w / 1.2.
+  near(at(11.25)[0], at(11.25)[1]);
+  for (const w of [5, 8, 11]) assert.ok(at(w)[0] > at(w)[1]);
+  for (const w of [12, 15, 20]) assert.ok(at(w)[0] < at(w)[1]);
+});

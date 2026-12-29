@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { breakEven } from "../lost/model.ts";
-import { knowingLoses, ruleLoses, scanPass, worst } from "./model.ts";
+import { knowingLoses, ruleLoses, scanPass, secondPass, worst } from "./model.ts";
 
 const terms = [{ f: 0.5, r: 1.8, gb: 8, speed: 1 }, { f: 0.2, r: 2, gb: 1, speed: 2 }];
 
@@ -28,5 +28,6 @@ test("copying at the break-even is the best rule, and at most doubles the loss",
 test("a scan pass takes a second at least, and is held to 2,560 MB a second", () => {
   assert.equal(scanPass(0.1), 1);
   assert.equal(scanPass(16), 6.4);
+  assert.equal(scanPass(16) + secondPass(16), 19.200000000000003);
   for (const gb of [4, 16, 64, 100]) assert.ok(Math.abs(scanPass(gb) - (gb * 1024) / 2560) < 1e-9);
 });

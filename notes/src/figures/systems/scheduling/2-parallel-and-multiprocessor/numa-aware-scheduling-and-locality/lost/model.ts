@@ -11,6 +11,8 @@ export interface Terms {
   gb: number;
   /** GB copied per second. */
   speed: number;
+  /** Another core does the copying, and the thread runs on. Otherwise it copies and does nothing else. */
+  other?: boolean;
 }
 
 /** How many times longer a second of work takes with all misses remote. */
@@ -22,8 +24,16 @@ export const awayRate = (t: Terms): number => 1 - 1 / slowdown(t.f, t.r);
 /** Work lost per second while two threads share the home core. */
 export const STAY = 1 / 2;
 
-/** Work lost while the memory is copied. The thread waits for the copy. */
-export const copyCost = (t: Terms): number => t.gb / t.speed;
+/**
+ * Work lost while the memory is copied. A thread that copies loses all of that
+ * time. One that runs on loses less with every page that arrives: with a share
+ * q still remote it runs at 1 / (1 + kq), k = s - 1, and q falls from 1 to 0.
+ */
+export function copyCost(t: Terms): number {
+  const k = slowdown(t.f, t.r) - 1;
+  const time = t.gb / t.speed;
+  return !t.other ? time : k < 1e-9 ? 0 : time * (1 - Math.log1p(k) / k);
+}
 
 export type Plan = "stay" | "away" | "copy";
 export const lost = (t: Terms, plan: Plan, L: number): number =>

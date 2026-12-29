@@ -10,7 +10,7 @@ import { slowdown } from "../lost/model.ts";
 
 export const THREADS = 8;
 export const BLOCKS = 16;
-/** GB/s: what a thread reads from local memory with nothing in its way. */
+/** GB/s: what a thread reads from local memory with nothing in its way, unless the reader sets another. */
 export const WANT = 15;
 /** Each controller, and the link in each direction. Pond's two-socket Xeon (section 6.1). */
 export const CONTROLLER = 80;
@@ -38,7 +38,7 @@ const onNode1 = (home: number[], reads: Reads, i: number): number => {
   return mine.reduce((s, n) => s + n, 0) / mine.length;
 };
 
-export function flow(home: number[], reads: Reads): Result {
+export function flow(home: number[], reads: Reads, want = WANT): Result {
   const caps = [CONTROLLER, CONTROLLER, LINK, LINK];
   // use[i][k]: how much of part k a GB/s of thread i takes.
   const use = Array.from({ length: THREADS }, (_, i) => {
@@ -46,7 +46,7 @@ export function flow(home: number[], reads: Reads): Result {
     return nodeOf(i) === 0 ? [1 - q, q, q, 0] : [1 - q, q, 0, 1 - q];
   });
   /** Fastest a thread can go with this share of its misses remote. */
-  const limit = use.map((u) => WANT / slowdown(0.5 * (u[2] + u[3]), 1.8));
+  const limit = use.map((u) => want / slowdown(0.5 * (u[2] + u[3]), 1.8));
   const speed = new Array<number>(THREADS).fill(0);
   let open = speed.map((_, i) => i);
   while (open.length) {
