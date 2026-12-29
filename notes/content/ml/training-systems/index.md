@@ -6,37 +6,24 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Notes on training large models across many devices and on adapting them afterwards, from data, tensor and pipeline parallelism and ML runtimes to parameter-efficient fine-tuning."
+description: "Which note answers which question about training a large model: how to divide a step among GPUs, where the GPU-hours go, what a slow or dead machine costs, and how to adapt a model without keeping a second copy."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-The parameters, gradients, optimizer state and activations of a large model's training step do not fit in one GPU's memory, so the step is partitioned across many devices. Data parallelism replicates the model and splits the batch, tensor parallelism splits each layer's weight matrices, and pipeline parallelism splits the layers into stages. Sharded data parallelism, as in ZeRO and FSDP, partitions the replicated state across the data-parallel workers. Each strategy trades memory per device against communication volume.
+Training a large model takes many GPUs that all wait for one another. These notes ask what to divide among them, what the waiting costs, and what it takes to change the model afterwards.
 
-[[ml/training-systems/distributed-training|Distributed training]] is the overview, from one synchronous step to the designs of GPipe, Megatron-LM, ZeRO and FSDP. The [[ml/training-systems/distributed/index|distributed training series]] follows each strategy into its implementation. [[ml/training-systems/parallelism|Parallelism]] treats the strategies quantitatively, with simulated pipeline schedules and sharding measured on four CPU processes. [[ml/training-systems/distributed-ml-runtimes|Distributed ML runtimes]] describes the runtime layer beneath the frameworks, and [[ml/training-systems/peft-and-preference-optimization|PEFT and preference optimization]] treats the adaptation of a trained model. The collectives the strategies use are derived in [[ml/gpu-programming/gpu-interconnects|GPU interconnects]]. Inference has its own notes, under [[ml/serving-systems/index|serving systems]].
+**How can one training step be divided?** Start with [[ml/training-systems/parallelism|Parallelism in Large-Model Training]]. It names five things to cut and compares what each cut sends with how long a GPU waits for it.
 
-## Distributed training series
+**I've chosen a cut. How does it work inside?** [[ml/training-systems/distributed/index|Distributed Training, One Cut at a Time]] has a note for each, sorted by what goes wrong.
 
-The [[ml/training-systems/distributed/index|distributed training]] series starts from the memory of one training step. Each later part follows one axis of parallelism to its implementation, its costs and its limits, with measurements on four PyTorch processes.
+**Where do the GPU-hours of a long run go?** [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]] accounts for Llama 3.1 405B's 31 million. You can work out how often to save a checkpoint and how long a run of your own would take.
 
-1. [[ml/training-systems/distributed/memory-of-a-training-step|Memory in a Training Step]]
-2. [[ml/training-systems/distributed/data-parallelism|Data Parallelism and DDP]]
-3. [[ml/training-systems/distributed/zero-and-fsdp|ZeRO and FSDP Internals]]
-4. [[ml/training-systems/distributed/tensor-and-sequence-parallelism|Tensor and Sequence Parallelism]]
-5. [[ml/training-systems/distributed/context-parallelism|Context Parallelism for Long Sequences]]
-6. [[ml/training-systems/distributed/pipeline-schedules|Pipeline Schedules Beyond 1F1B]]
-7. [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]]
+**What if one machine is slow, or dies?** That depends on where the weights are kept. [[ml/training-systems/distributed-ml-runtimes|Distributed Machine Learning Runtime Architecture]] compares the designs, and shows when a late gradient is better than waiting.
 
-## Training at scale
+**How do I teach a trained model something new without storing a second one?** With an adapter that can be switched off. [[ml/training-systems/peft-and-preference-optimization|PEFT and Preference Optimization]] counts the memory that saves, and shows what DPO's training loss hides. It needs none of the notes above.
 
-- [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]]: one synchronous training step, memory budgeting, GPipe, Megatron-LM, ZeRO and DeepSpeed, FSDP, overlap of communication with computation, throughput metrics, and fault tolerance.
-- [[ml/training-systems/parallelism|Parallelism in LLM Serving Systems]]: data, tensor and pipeline parallelism, simulated GPipe, 1F1B and interleaved schedules with their bubbles and in-flight activations, activation memory under tensor and sequence parallelism, and ZeRO and FSDP sharding measured on four CPU processes.
+Three notes elsewhere help. [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]] explains what the messages cost, [[ml/serving-systems/performance-modeling|Performance Modeling]] how to find the least time a computation can take, and [[ml/serving-systems/attention-kernels|Attention Kernels]] why attention can be computed in pieces, which splitting a sequence relies on. Running the finished model is the subject of [[ml/serving-systems/index|Serving Systems]].
 
-## Runtimes
-
-- [[ml/training-systems/distributed-ml-runtimes|Distributed Machine Learning Runtime Architecture]]: parameter servers, dataflow-graph runtimes with device placement, and collective-based runtimes, compared by communication pattern, staleness and fault recovery.
-
-## Adaptation
-
-- [[ml/training-systems/peft-and-preference-optimization|PEFT and Preference Optimization]]: supervised fine-tuning, RLHF and DPO, a worked memory comparison of full fine-tuning, LoRA and QLoRA, and serving many adapters.
+The experiments ran on CPUs, with small models and at most six processes. What is said about GPUs is calculated or comes from the sources cited.
