@@ -41,6 +41,7 @@ def edit(i, j, v):
 S, p = edit(1, 1, 5)
 assert p == [0, 1, 2] and sum(x != y for r, s in zip(R, S) for x, y in zip(r, s)) == 8
 assert [row[3] for row in S] == [3, 0, -1] and [row[4] for row in S] == [4, 0, 1]
+assert show(S) == [["1", "0", "0", "3", "4"], ["0", "1", "0", "0", "0"], ["0", "0", "1", "-1", "1"]]
 S, p = edit(2, 4, 7)
 assert p == [0, 2, 4] and show(S)[2] == ["0", "0", "0", "0", "1"]
 

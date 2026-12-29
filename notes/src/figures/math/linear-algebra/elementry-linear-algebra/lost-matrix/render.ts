@@ -52,13 +52,13 @@ export function verdict(c: number, typed: Q[]): string {
   const { right, recipe } = read(c, typed);
   if (right) return "";
   const col = `Column ${c + 1}`;
-  if (recipe === "pivot") return `${col} is no mix of ${name(0)} and ${name(2)} as typed, so in <i>R</i> it would get a leading 1 of its own.`;
+  if (recipe === "pivot") return `${col} as typed is no ${c < 2 ? `multiple of ${name(0)}` : `mix of ${name(0)} and ${name(2)}`}, so in <i>R</i> it would get a leading 1 of its own.`;
   const at = (of: number) => recipe.find((t) => t.of === of)?.times;
   const [a, b] = KEPT.map((of) => (at(of) ? show(at(of)!) : "0"));
   return `${col} as typed is ${recipeHtml(recipe)}. In <i>R</i> it would read (${a}, ${b}, 0), not (${column(REDUCED.R, c).map(show).join(", ")}).`;
 }
 
-export const ASK = "Type the three missing columns.";
+export const ASK = "Type the three missing columns. For the first, ask how column 2 of <i>R</i> is related to column 1.";
 
 export function render(): string {
   const cols = LOST[0].map((_, c) => {

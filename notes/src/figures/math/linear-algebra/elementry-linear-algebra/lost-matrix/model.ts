@@ -75,11 +75,12 @@ export const RECIPES = recipes(REDUCED.R, REDUCED.pivots);
 
 export const column = (M: Q[][], c: number): Q[] => M.map((row) => row[c]);
 
-/** What a typed column is, seen from the two that were kept. */
+/** What a typed column is, seen from the kept columns to its left. */
 export function read(c: number, typed: Q[]): { right: boolean; recipe: Recipe } {
-  const { R, pivots } = rref(typed.map((x, i) => [LOST[i][KEPT[0]], LOST[i][KEPT[1]], x]));
-  const made = recipes(R, pivots)[2];
-  const recipe = made === "pivot" ? made : made.map((t) => ({ of: KEPT[t.of], times: t.times }));
+  const left = KEPT.filter((k) => k < c);
+  const { R, pivots } = rref(typed.map((x, i) => [...left.map((k) => LOST[i][k]), x]));
+  const made = recipes(R, pivots)[left.length];
+  const recipe = made === "pivot" ? made : made.map((t) => ({ of: left[t.of], times: t.times }));
   return { right: typed.every((x, i) => eq(x, LOST[i][c])), recipe };
 }
 

@@ -54,6 +54,19 @@ test("typed columns are read correctly", () => {
   assert.deepEqual(read(3, [q(0), q(0), q(0)]).recipe, []);
 });
 
+test("a wrong column is described as the whole matrix would reduce", () => {
+  let pivots = 0;
+  for (const c of MISSING)
+    for (let k = 0; k < 343; k++) {
+      const typed = [k % 7, Math.floor(k / 7) % 7, Math.floor(k / 49)].map((x) => q(x - 2));
+      const { recipe } = read(c, typed);
+      const whole = compare(LOST.map((row, i) => row.map((x, j) => (j === c ? typed[i] : x))));
+      assert.ok(sameRecipe(recipe, whole.made[c]));
+      if (recipe === "pivot") pivots++;
+    }
+  assert.ok(pivots > 0 && pivots < 1029);
+});
+
 test("entries", () => {
   assert.equal(show(parse(" −3/6 ")!), "−1/2");
   assert.equal(show(parse("0.25")!), "1/4");

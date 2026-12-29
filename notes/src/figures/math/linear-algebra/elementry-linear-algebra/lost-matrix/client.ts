@@ -84,7 +84,7 @@ define("lost-matrix", (root) => {
     }
     lower(REDUCED.R, REDUCED.pivots, RECIPES);
     puzzle();
-    say.textContent = ASK;
+    say.innerHTML = ASK;
   };
 
   enable(root);
