@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { C, FIRST_PATH, MAX_WINDOW, QUEUE, SECONDS, Sender, TICK, TRIP, cubic, newPath, rate, score, type Driver } from "./model.ts";
-import { HOW, coach, render } from "./render.ts";
+import { HOW, LONGEST, coach, render } from "./render.ts";
 
 const ref = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/4-transport/tcp-lab/steer_reference.json", import.meta.url), "utf8"));
 const run = (d: Driver) => new Sender(d).run(SECONDS);
@@ -100,6 +100,7 @@ test("paths the reader may get: they fit the drawing, and the top of it is alway
     s.aim = MAX_WINDOW;
     s.run(SECONDS);
     assert.ok(s.lost > 50_000 && score(s).share > 0.98, `${s.lost}`);
+    assert.ok(s.points.every((q) => q.trip <= LONGEST), "a round trip above the drawing");
     for (const d of ["reno", "cubic"] as const) assert.ok(score(new Sender(d, rate(p)).run(SECONDS)).share > 0.7);
   }
 });

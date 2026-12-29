@@ -8,7 +8,7 @@ export const W = 600;
 export const H = 260;
 export const H2 = 56;
 /** Longest round trip drawn, in seconds. */
-const LONGEST = 0.2;
+export const LONGEST = 0.25;
 
 const f = (x: number): string => x.toFixed(1);
 export const x = (t: number): number => (t / SECONDS) * W;
@@ -64,7 +64,7 @@ export function render(): string {
 <div class="st-plot" data-part="plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Window over 60 seconds, against what the path holds"><g data-part="path">${pathSvg(FIRST_PATH)}</g><g data-part="trace">${traceSvg(reno.points)}</g></svg>
 <div class="st-hand" data-part="hand" hidden></div>
 <div class="st-names" data-part="names" aria-hidden="true">${["fits on the path", "waits in the queue", "is dropped"].map((w, i) => `<span style="top:${nameTops(FIRST_PATH)[i]}">${w}</span>`).join("")}</div></div>
-<div class="st-ticks st-trip-ticks" aria-hidden="true"><span style="top:0">200</span><span style="top:100%">100</span></div>
+<div class="st-ticks st-trip-ticks" aria-hidden="true"><span style="top:${f(((LONGEST - 0.2) / (LONGEST - TRIP)) * 100)}%">200</span><span style="top:100%">100</span></div>
 <div class="st-trip"><svg viewBox="0 0 ${W} ${H2}" preserveAspectRatio="none" role="img" aria-label="Round trip time over the same minute"><g data-part="trip">${tripSvg(reno.points)}</g></svg><span class="st-trip-name">round trip, ms</span></div>
 <div class="st-seconds" aria-hidden="true">${seconds}</div></div>
 <p class="st-say" data-part="say" aria-live="polite">${pathWords(FIRST_PATH)} Red marks are lost packets.</p>

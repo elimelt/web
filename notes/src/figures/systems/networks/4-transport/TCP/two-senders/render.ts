@@ -19,7 +19,7 @@ const dot = ([a, b]: Point, c: string, r: number): string => `<circle class="${c
 
 export function walkSvg(s: State): string {
   const { path, end } = walk(s.start, s.up, s.down);
-  return `<path class="tw-path" d="${path.map(([a, b], i) => `${i ? "L" : "M"}${f(px(a))},${f(SIZE - px(b))}`).join("")}"/>${dot(end, "tw-end", 6)}${dot(s.start, "tw-start", 7)}`;
+  return `<path class="tw-path" clip-path="url(#tw-clip)" d="${path.map(([a, b], i) => `${i ? "L" : "M"}${f(px(a))},${f(SIZE - px(b))}`).join("")}"/>${dot(end, "tw-end", 6)}${dot(s.start, "tw-start", 7)}`;
 }
 
 /** Both shares of what is sent in the last round, which add to 100. */
@@ -39,7 +39,7 @@ const radio = (name: string, value: string, words: string, on: boolean): string 
 export function render(id = "tw"): string {
   const s = FIRST;
   return `<div class="tw-plot"><svg viewBox="-34 -8 342 342" data-part="svg" role="img" aria-label="Your rate across, the stranger's rate up">
-<path class="tw-over" d="M0,0H${SIZE}V${SIZE}Z"/><path class="tw-axis" d="M0,0V${SIZE}H${SIZE}"/><path class="tw-full" d="M0,0L${SIZE},${SIZE}"/><path class="tw-fair" d="M0,${SIZE}L${SIZE},0"/>
+<clipPath id="tw-clip"><rect width="${SIZE}" height="${SIZE + 2}"/></clipPath><path class="tw-over" d="M0,0H${SIZE}V${SIZE}Z"/><path class="tw-axis" d="M0,0V${SIZE}H${SIZE}"/><path class="tw-full" d="M0,0L${SIZE},${SIZE}"/><path class="tw-fair" d="M0,${SIZE}L${SIZE},0"/>
 <text class="tw-label" transform="translate(72 72) rotate(45)" text-anchor="middle" y="-7">together they fill the link</text>
 <text class="tw-label" transform="translate(${SIZE - 58} 48) rotate(-45)" text-anchor="middle" y="-7">equal shares</text>
 <text class="tw-label" x="${SIZE / 2}" y="${SIZE + 24}" text-anchor="middle">your rate</text><text class="tw-label" transform="translate(-14 ${SIZE / 2}) rotate(-90)" text-anchor="middle">the stranger's rate</text>
