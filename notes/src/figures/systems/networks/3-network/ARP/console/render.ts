@@ -44,11 +44,11 @@ function tableHtml(seg: Segment, h: Host): string {
         .map((e) => {
           const owner = seg.owner(e.ip);
           const wrong = e.mac != null && owner != null && e.mac !== mac(owner) && e.state !== "FAILED";
-          return `<tr${wrong ? ' class="arp-wrong"' : ""}><td>${e.ip}</td><td>${e.mac ? dash(e.mac) : "\u2014"}</td><td><span class="arp-st arp-st-${e.state.toLowerCase()}">${e.state.toLowerCase()}</span></td><td class="arp-when">${clock(seg, h, e)}</td></tr>`;
+          return `<tr${wrong ? ' class="arp-wrong"' : ""}><td class="arp-td">${e.ip}</td><td class="arp-td arp-card">${e.mac ? dash(e.mac) : "\u2014"}</td><td class="arp-td"><span class="arp-st arp-st-${e.state.toLowerCase()}">${e.state.toLowerCase()}</span></td><td class="arp-td arp-when">${clock(seg, h, e)}</td></tr>`;
         })
         .join("")
-    : `<tr class="arp-empty"><td colspan="4">empty</td></tr>`;
-  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}"><p class="arp-who"><b>${NAME[h]}</b> <span>${seg.nodes[h].on ? IP[h] : "off"}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table><tbody>${body}</tbody></table></div>`;
+    : `<tr><td class="arp-td arp-empty" colspan="4">empty</td></tr>`;
+  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}${h === "laptop" || h === "printer" ? " arp-two" : ""}"><p class="arp-who"><b class="arp-name">${NAME[h]}</b> <span class="arp-ip">${seg.nodes[h].on ? IP[h] : "off"}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table class="arp-table"><tbody>${body}</tbody></table></div>`;
 }
 
 export function tablesHtml(seg: Segment): string {
@@ -100,14 +100,14 @@ export interface Props {
 export function render(props: Props = {}): string {
   const script = typeof props.script === "string" ? props.script : DEFAULT;
   const { seg, lines } = start(script);
-  const chips = EXAMPLES.map((c) => `<button type="button" data-cmd="${esc(c)}" disabled>${esc(c)}</button>`).join("");
+  const chips = EXAMPLES.map((c) => `<button class="arp-chip" type="button" data-cmd="${esc(c)}" disabled>${esc(c)}</button>`).join("");
   return [
     `<div class="arp-console" data-script="${esc(script)}">`,
     `<div class="arp-tables" data-part="tables">${tablesHtml(seg)}</div>`,
     `<div class="arp-term">`,
     `<div class="arp-log" data-part="log" role="log" aria-live="polite">${logHtml(lines)}</div>`,
-    `<form class="arp-form"><span class="arp-prompt" aria-hidden="true">$</span><input type="text" name="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="console command" placeholder="laptop ping printer" disabled><button type="submit" name="run" disabled>run</button><button type="button" name="reset" disabled>reset</button></form>`,
-    `<div class="arp-chips"><span>try</span>${chips}</div>`,
+    `<form class="arp-form"><span class="arp-prompt" aria-hidden="true">$</span><input class="arp-in" type="text" name="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="console command" placeholder="laptop ping printer" disabled><button class="arp-btn arp-run" type="submit" name="run" disabled>run</button><button class="arp-btn" type="button" name="reset" disabled>reset</button></form>`,
+    `<div class="arp-chips"><span class="arp-try">try</span>${chips}</div>`,
     `</div>`,
     `</div>`,
   ].join("");

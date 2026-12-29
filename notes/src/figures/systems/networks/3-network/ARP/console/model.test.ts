@@ -182,7 +182,7 @@ test("the router does not ask for itself, a stale row says stale once, an off ho
   assert.match(seg.command("router ping 8.8.8.8")!, /other card/);
   assert.equal(seg.frames.length, 0);
   assert.equal(tablesHtml(play("laptop ping printer; wait 46")).match(/stale/g)!.length, 4); // class and word, laptop and printer
-  assert.match(tablesHtml(play("printer off")), /<b>printer<\/b> <span>off/);
+  assert.match(tablesHtml(play("printer off")), /printer<\/b> <span[^>]*>off/);
 });
 
 test("a broadcast reply only makes an entry STALE; a unicast one to the asker makes it REACHABLE", () => {

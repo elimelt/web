@@ -215,7 +215,7 @@ export class Segment {
     let next: NudState = state;
     if (valid) {
       if (m !== e.mac && !override) {
-        this.note(`${n.id} keeps ${e.ip} at ${dash(e.mac!)}: a different address arrived inside the 1 s lock time.`);
+        this.note(`${n.id} keeps ${e.ip} at ${dash(e.mac!)}: a different card arrived within a second of the last change.`);
         return;
       }
       if (m === e.mac && state === "STALE") next = old; // an unchanged address does not disturb a settled entry

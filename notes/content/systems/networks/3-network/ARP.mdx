@@ -55,7 +55,7 @@ One ping later, its empty table of neighbors holds a row: `10.0.0.9` is at the n
 
 ## A frame needs a name the packet doesn't carry
 
-A ping is an IP packet, and its header already says `10.0.0.9`. Ethernet carries that packet inside a frame, though, and a frame is addressed to a card by its six-byte MAC address. The IP address says where the packet ends up. The MAC address says which card on this wire takes it next.
+A ping is an IP packet, and its header already says `10.0.0.9`. But Ethernet carries the packet inside a frame, and a frame is addressed to a card, by its six-byte MAC address. The IP address says where the packet ends up. The MAC address says which card on this wire takes it next.
 
 For the printer those are the same machine, but for anything beyond the wire they aren't. The laptop's [routing table](/systems/networks/3-network/internetworking) says that `10.0.0.0/24` is on the link and that everything else goes through the router at `10.0.0.1`. A ping to a distant server therefore needs the router's card:
 
@@ -66,7 +66,7 @@ laptop$ ip neigh show 10.0.0.1
 10.0.0.1 dev eth0 lladdr 02:00:00:00:00:01 REACHABLE
 ```
 
-The laptop never asked about `198.51.100.7`. ARP resolves only the next hop, which is always on the link.<Side>A router can be set to answer for addresses behind it, which is called proxy ARP. The asker can't tell.</Side>
+The laptop never asked about `198.51.100.7`. ARP resolves only the next hop, which is always on the link.<Side>A router can be set to answer for addresses behind it, which is called proxy ARP.</Side>
 
 ## The table fills with whoever speaks
 
@@ -92,9 +92,11 @@ Requests and replies have the same layout, and both say who sent them: the sende
 1. If the table has a row for the sender's IP address, put the sender's card in it.
 2. If it has none, add one only when the message is a request for this host's own address.
 
-The printer was asked, so it added the laptop: whoever asks for you is [probably about to talk to you](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/arp.c#L808-L823). The router and a fourth host heard the same broadcast, but they had no row for the laptop and weren't the ones asked. They kept nothing. The laptop had opened a blank row for the printer when it asked, and the reply filled it by the first rule.
+The printer was asked, so it added the laptop: whoever asks for you is [probably about to talk to you](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/arp.c#L808-L823). The router and a fourth host heard the broadcast too, but had no row for the laptop and weren't asked, so they kept nothing. The laptop had opened a blank row for the printer when it asked, and the reply filled it by the first rule.
 
-Both rules take the sender's word for who it is. This is the function that built the ARP messages for the experiments here, and it puts whatever address it is given into the <Try on="code" do="18">sender's fields</Try>:
+The laptop's row for the printer says `REACHABLE`, because it asked and was answered, which shows that the printer's card works in both directions. The printer has only heard a claim, so its row says `DELAY`. It answers the ping with that row at once, and if no proof has come five seconds later, it sends the laptop a probe, an ARP request addressed straight to the stored card.<Side>An ARP reply is proof, and so is a TCP acknowledgment. The answer to a single ping isn't.</Side>
+
+Both rules take the sender's word for who it is. The function that built the ARP messages for the experiments here puts whatever address it is given into the <Try on="code" do="18">sender's fields</Try>:
 
 <Listing id="code" file="ARP-experiments/arp.py" lines="11-20" name="arp.py: an Ethernet header and the 28 bytes of an ARP message" />
 
@@ -106,30 +108,28 @@ The console below runs the four hosts on a model of Linux's neighbor code, and o
 
 The laptop has a row for `10.0.0.1`, so by the first rule the stranger's card replaces the router's. The next packet for the server still carries the address `198.51.100.7`, but its frame goes to the stranger. This is ARP spoofing.
 
-The stranger here drops what it gets, which is only an outage. One that passes the packets on to the router can read them while every connection keeps working. To see the answers too, it tells the router the same lie about the laptop. What it still can't do is read or alter what TLS protects.
+The stranger here drops what it gets, which is only an outage. One that passes the packets on to the router can read whatever TLS doesn't encrypt, while every connection keeps working. To see the answers too, it tells the router the same lie about the laptop.
 
-Send that forged reply <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger reply 10.0.0.1 is-at stranger to printer">to the printer</Try> instead and nothing changes, because the printer has no row for the router and never asked for one. That is little protection, since the second rule is still open. A <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger ask printer claiming 10.0.0.1">request for the printer's address</Try> that claims to come from `10.0.0.1` creates the row, with the stranger's card in it. It is a broadcast, so the laptop overhears it and is fooled as well.
+Send that forged reply <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger reply 10.0.0.1 is-at stranger to printer">to the printer</Try> instead and nothing changes, because the printer has no row for the router. But the second rule is open to anyone: a <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger ask printer claiming 10.0.0.1">request for the printer's address</Try> that claims to come from `10.0.0.1` creates the row, with the stranger's card in it. The request is a broadcast, so it fools the laptop as well.
 
-A single lie doesn't last, though. Let <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger reply 10.0.0.1 is-at stranger to laptop; wait 4">a few seconds pass</Try> after the forgery and the laptop's row is right again. The router had sent the laptop a request of its own, which carried its real card, and the first rule let the truth in as readily as the lie. A spoofer has to keep repeating itself.
+A single lie doesn't last, though. Let <Try on="arp" do="laptop ping printer; laptop ping 198.51.100.7; stranger reply 10.0.0.1 is-at stranger to laptop; wait 4">a few seconds pass</Try> after the forgery and the laptop's row is right again. The router's own row for the laptop was unproven, so it sent a probe. That request carried the router's real card, and the first rule let the truth in as readily as the lie. A spoofer has to keep repeating itself.
 
-Linux does hold out for one second. After a row changes, a reply that names a different card is ignored for that long, so the first of several answers counts. The kernel's comment says this ["chooses the fastest router"](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/arp.c#L919-L923), and the fastest need not be the router: if <Try on="arp" do="laptop ping 198.51.100.7 & stranger reply 10.0.0.1 is-at stranger to laptop">the stranger answers first</Try>, the real answer is the one refused. A forged request to the laptop isn't held up at all.
+Linux does set one limit. For a second after a row changes, it [ignores a reply](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/arp.c#L919-L923) that names a different card, so that two answers to one question don't undo each other. That protects whoever is first. If <Try on="arp" do="laptop ping 198.51.100.7 & stranger reply 10.0.0.1 is-at stranger to laptop">the stranger answers first</Try>, the router's answer is the one refused.
 
 Refusing every change of card would break something useful. A standby machine that takes over an address broadcasts an [announcement](https://datatracker.ietf.org/doc/html/rfc5227), a request with that address as both sender and target, so that its neighbors stop sending to the old card at once. A forged announcement looks the same.
 
 ## When a neighbor falls silent
 
-In the first transcripts the laptop's row says `REACHABLE` and the printer's says `DELAY`. The laptop had asked and been answered, which shows that the card works in both directions. The printer had only heard a claim. It used that claim to answer the ping, and gave the laptop five seconds to prove itself.<Side>An ARP reply is proof, and so is a TCP acknowledgment. The answer to a single ping isn't.</Side> After that the printer asks, in a request sent straight to the stored card. The request with which the router undid the lie was one of these.
+Proof is good for 15 to 45 seconds, a time Linux draws at random. Then the row turns from `REACHABLE` to `STALE` and waits until there is a packet to send. That packet goes to the old card at once, and the row goes to `DELAY`, as the printer's did.
 
-An answer is good for 15 to 45 seconds, a time Linux draws at random. Then the row turns `STALE`, and stays that way until there is something to send.<Side>Linux doesn't clear out old rows while the table has fewer than 128.</Side>
+Now <Try on="arp" do="laptop ping printer; wait 50; printer off; laptop ping printer; laptop ping printer; wait 5">switch the printer off and use the stale row</Try>. The laptop sends to a dead card for the five seconds of `DELAY`, and for three more while its three probes go unanswered. The program that sent the packets is told nothing. Then the row becomes `FAILED`, and the next packet starts over with a broadcast.
 
-Now <Try on="arp" do="laptop ping printer; wait 50; printer off; laptop ping printer; laptop ping printer; wait 5">switch the printer off and use the stale row</Try>. The packets still go to the old card, for five seconds while the laptop waits for proof and three more while it sends three requests a second apart. The sender is told nothing. Only after those eight seconds does the row become `FAILED`, and the next packet starts over with a broadcast.
-
-An address that <Try on="arp" do="laptop ping 10.0.0.77; wait 4">nobody has</Try> fails sooner, after three broadcasts in three seconds. No card is known there, so the packets wait in a queue instead of vanishing, and the sender hears that the host is unreachable.
+An address that <Try on="arp" do="laptop ping 10.0.0.77; wait 4">nobody has</Try> fails sooner, after three broadcasts in three seconds. With no old card to send to, the packets wait in a queue, and the sender hears that the host is unreachable.
 
 ## The defences sit outside ARP
 
-To reject a false claim, a host has to know the true pair from somewhere else, and an ARP message has no field for evidence. Each defence brings the evidence in from outside. An administrator can type the pair in as a permanent row, which Linux won't let ARP overwrite. That is manageable for one router and hopeless for a building.
+To reject a false claim, a host has to know the true pair from somewhere else, and an ARP message has no field for evidence. An administrator can type the pair in as a permanent row, which Linux won't let ARP overwrite, but that has to be done on every machine and again whenever a card is replaced.
 
 A managed switch can do the comparing instead. With [Dynamic ARP Inspection](https://www.cisco.com/c/en/us/support/docs/switches/lan-switch-software/222274-troubleshoot-dynamic-arp-inspection-dai.html) it has watched [DHCP](/systems/networks/3-network/DHCP) hand out the addresses, and it drops an ARP message from an untrusted port if the sender's pair isn't among them. A machine whose address was set by hand has no such record, so someone has to list it.
 
-IPv6 replaced ARP with [Neighbor Discovery](https://datatracker.ietf.org/doc/html/rfc4861), which asks a multicast group derived from the address instead of every host. Linux treats its messages [by the same two rules](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/ndisc.c#L1063-L1084), so a false claim gets in the same way. [SEND](https://datatracker.ietf.org/doc/html/rfc3971) adds signatures, but [RFC 9099](https://datatracker.ietf.org/doc/html/rfc9099) finds no support for it in widely deployed devices, so there too the checking is left to the switch.
+IPv6 replaced ARP with [Neighbor Discovery](https://datatracker.ietf.org/doc/html/rfc4861), which asks a multicast group derived from the address instead of every host. The trust is the same: Linux fills its table [by the same two rules](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/ndisc.c#L1063-L1084). [SEND](https://datatracker.ietf.org/doc/html/rfc3971) adds signatures, but [RFC 9099](https://datatracker.ietf.org/doc/html/rfc9099) finds no support for it in widely deployed devices. There too, the checking is left to the switch.
