@@ -2,12 +2,14 @@
 // arithmetic and the network would each take, against the tokens in the batch.
 
 import { GPUS, longest, step, type Link, type Step } from "../model.ts";
-import { axes, both, f, line, linear, svg, text, whole, type Layout } from "../plot.ts";
+import { axes, both, f, label, line, linear, svg, text, whole, type Layout } from "../plot.ts";
 
-const WIDE: Layout = { name: "wide", w: 656, h: 340, left: 58, right: 92, top: 12, bottom: 44 };
-const PHONE: Layout = { name: "phone", w: 356, h: 330, left: 52, right: 14, top: 12, bottom: 44 };
+const WIDE: Layout = { name: "wide", w: 656, h: 350, left: 58, right: 92, top: 24, bottom: 44 };
+const PHONE: Layout = { name: "phone", w: 356, h: 340, left: 52, right: 14, top: 24, bottom: 44 };
 const MOST = 2560;
 const TALL = 200;
+/** Tokens at which reading and arithmetic take equally long. */
+const EQUAL = 640;
 export const TOKENS = 256;
 const NAMES: Record<keyof Step, string> = { memory: "memory", compute: "arithmetic", network: "network" };
 
@@ -19,20 +21,29 @@ export function lines(which: string, tokens: number, link: Link): string {
   const l = which === "wide" ? WIDE : PHONE;
   const [sx, sy] = [x(l), y(l)];
   const small = which === "phone";
+  const top = longest(step(tokens, link));
   const end = step(MOST, link);
   const now = step(tokens, link);
-  const drawn = (Object.keys(NAMES) as (keyof Step)[])
+  const lineOf: string[] = [];
+  const names = (Object.keys(NAMES) as (keyof Step)[])
     .map((k) => {
       const ms = 1e3 * end[k];
       const from = k === "memory" ? ms : 0;
       const stop = ms > TALL ? (MOST * TALL) / ms : MOST;
       const last = Math.min(ms, TALL);
-      const label = ms > TALL ? text(sx(stop) - 8, sy(TALL) + 14, NAMES[k], k, "end") : small ? text(sx(MOST) - 2, sy(last) - (k === "compute" ? 12 : k === "memory" ? 7 : -27), NAMES[k], k, "end") : text(sx(MOST) + 8, sy(last) + (k === "memory" ? -3 : k === "network" ? 14 : 4), NAMES[k], k);
-      return `${line([[sx(0), sy(from)], [sx(stop), sy(last)]], k)}${label}`;
+      lineOf.push(line([[sx(0), sy(from)], [sx(stop), sy(last)]], k));
+      if (ms > TALL) return label(sx(stop) - 24, sy(TALL) + 22, NAMES[k], k, "end");
+      if (small) return label(sx(MOST) - 2, sy(last) + { compute: -14, memory: -8, network: 24 }[k], NAMES[k], k, "end");
+      return text(sx(MOST) + 8, sy(last) + { compute: 4, memory: -4, network: 17 }[k], NAMES[k], k);
     })
     .join("");
-  const dots = (Object.keys(NAMES) as (keyof Step)[]).map((k) => (1e3 * now[k] > TALL ? "" : `<circle class="on-${k}${k === longest(now) ? " longest" : ""}" cx="${f(sx(tokens))}" cy="${f(sy(1e3 * now[k]))}" r="${k === longest(now) ? 6.5 : 4}"/>`)).join("");
-  return `<path class="now" d="M${f(sx(tokens))} ${l.top}V${l.h - l.bottom}"/>${drawn}${dots}`;
+  const equal = link === "nvlink" ? `<circle class="equal" cx="${f(sx(EQUAL))}" cy="${f(sy(40))}" r="4"/>${label(sx(EQUAL) - 4, sy(40) - 12, small ? "640 tokens" : "equal at 640", "", "end")}` : "";
+  // Where the slowest is off the scale, an arrow at the edge gives its time.
+  const ms = 1e3 * now[top];
+  const left = tokens > MOST / 2;
+  const off = ms > TALL ? `<path class="on-${top} off" d="M${f(sx(tokens))} ${f(sy(TALL) - 13)}l8 13h-16z"/>${label(sx(tokens) + (left ? -13 : 13), sy(TALL) - 4, `${whole(ms)} ms`, top, left ? "end" : "start")}` : "";
+  const dots = (Object.keys(NAMES) as (keyof Step)[]).map((k) => (1e3 * now[k] > TALL ? "" : `<circle class="on-${k}${k === top ? " longest" : ""}" cx="${f(sx(tokens))}" cy="${f(sy(1e3 * now[k]))}" r="${k === top ? 6.5 : 4}"/>`)).join("");
+  return `<path class="now" d="M${f(sx(tokens))} ${l.top}V${l.h - l.bottom}"/>${lineOf.join("")}${equal}${names}${dots}${off}`;
 }
 
 const draw = (l: Layout): string =>

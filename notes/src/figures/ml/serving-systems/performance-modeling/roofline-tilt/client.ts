@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { whole } from "../plot.ts";
-import { place, say, toTokens } from "./render.ts";
+import { named, place, say, toTokens } from "./render.ts";
 
 define("roofline-tilt", (root) => {
   const slider = part<HTMLInputElement>(root, "slider");
@@ -12,7 +12,10 @@ define("roofline-tilt", (root) => {
     part<HTMLOutputElement>(root, "tokens").value = words;
     slider.setAttribute("aria-valuetext", words);
     part(root, "said").innerHTML = say(tokens);
-    for (const g of root.querySelectorAll<SVGElement>(".at")) g.setAttribute("transform", place(g.dataset.layout!, tokens));
+    for (const g of root.querySelectorAll<SVGElement>(".at")) {
+      g.setAttribute("transform", place(g.dataset.layout!, tokens));
+      g.querySelector(".name")!.innerHTML = named(g.dataset.layout!, tokens);
+    }
   };
   enable(root);
   slider.addEventListener("input", eachFrame(draw));

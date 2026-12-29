@@ -62,6 +62,20 @@ def test_network_by_ring():
     assert near(F.step(tokens)["network"], total / (gpus * 300e9))
 
 
+def test_in_turn():
+    """Adds up the operations of an iteration one by one, 80 layers of 4
+    products, one attention and two exchanges."""
+    for tokens in (256, 2048):
+        t = 0.0
+        for _ in range(80):
+            for _ in range(4):
+                read, work = 140e9 / 8 / 320 / 2e12, 2 * tokens * 70e9 / 8 / 320 / 280e12
+                t += max(read, work)
+            t += (80e9 - 140e9 / 8) / 80 / 2e12
+            t += 2 * 2 * 7 * tokens * 8192 * 2 / (8 * 300e9)
+        assert near(F.in_turn(tokens), t)
+
+
 def test_saved():
     assert json.loads((HERE / "floors.json").read_text()) == json.loads(json.dumps(F.report()))
 
@@ -71,6 +85,8 @@ def printed():
     r = F.report()
     ms = lambda t: f"{t:.0f} ms"
     steps = {(s["tokens"], s["link"], s["peak"]): s for s in r["steps"]}
+    for s in steps.values():
+        s["max"] = max(s[k] for k in ("memory", "compute", "network"))
     a, b = steps[256, "nvlink", 280], steps[2048, "nvlink", 280]
     ref = [f"| {n} | {ms(a[k])} | {ms(b[k])} |" for n, k in
            (("Memory", "memory"), ("Compute", "compute"), ("Network", "network"))]
@@ -88,14 +104,16 @@ def printed():
             f"{cpu[2]['numpy']:.0f}, {cpu[4]['numpy']:.0f} and {ms(cpu[8]['numpy'])}",
             f"from {cpu[16]['hand']:.0f} to {ms(cpu[32]['hand'])}",
             f"at least {gpu[1]['us']:.1f} µs", f"256 tokens</Try> {gpu[256]['us']:.1f}",
-            f"at {r['ridge_rows']['h100']:.0f} tokens", f"take {gpu[1024]['us']:.0f} µs",
-            f"takes {ms(card['network'])}", f"Up to {r['break_even']['280']:.0f} tokens",
-            " + ".join(f"{b[k]:.0f}" for k in ("memory", "compute", "network")) +
-            f" = {1e3 * sum(F.step(2048).values()):.0f} ms",
-            f"which is {b['rate_one_after_another'] / b['rate']:.0%} of the ceiling",
-            f"sum gives {a['rate_one_after_another'] / b['rate']:.0%}"]
-    share = {s["intensity"]: s["share"] for s in r["sweep"]}
-    note += [f"at {share[0.5]:.0%} of", f"at {share[128.0]:.0%} with", f"reached {share[8.0]:.0%}"]
+            f"at {r['ridge_rows']['h100']:.0f} tokens", f"need {gpu[1024]['us']:.0f} µs",
+            f"at least {ms(card['network'])}", f"Up to {r['break_even']['280']:.0f} tokens",
+            f"products take {ms(b['compute'])}, reading the keys and values {b['memory'] - 8.75:.0f}, and the exchanges {b['network']:.0f}",
+            f"about {round(b['in_turn'], -1):.0f} ms, or {b['max'] / b['in_turn']:.0%} of the ceiling",
+            f"{a['compute']:.0f} + {a['memory'] - 8.75:.0f} + {a['network']:.0f} = {ms(a['in_turn'])}, or {256 / a['in_turn'] / (2048 / b['max']):.0%}"]
+    sweep = {s["intensity"]: s for s in r["sweep"]}
+    note += [f"{sweep[128.0]['share']:.0%} of its", f"{sweep[8.0]['share']:.0%} near balance",
+             f"it got {sweep[1.0]['share']:.0%}", f"have given {sweep[1.0]['share_in_turn']:.0%}",
+             f"at {r['ridge']['xeon_stream']:.0f} FLOP per byte", f"figure's {int(r['ridge']['xeon_read'])} comes",
+             f"so {r['ridge']['h100'] / r['ridge']['xeon_read']:.0f} times more arithmetic"]
     seen = json.loads((HERE / "results/stacks.json").read_text())["seen"]
     for rows in ("2", "16", "1024"):
         c, k = (next(v for f, v in seen[rows].items() if part in f) for part in ("itcopy", "sgemm_kernel"))
@@ -105,7 +123,7 @@ def printed():
 
 def test_notes():
     for name, wanted in printed().items():
-        text = next(p for p in (HERE.parent / name, HERE.parent / (name + "x")) if p.exists()).read_text()
+        text = next(p for p in (HERE.parent / name, HERE.parent / (name + "x")) if p.exists()).read_text().replace("\u00a0", " ")
         for w in wanted:
             assert w in text, f"{name} lacks: {w}"
 

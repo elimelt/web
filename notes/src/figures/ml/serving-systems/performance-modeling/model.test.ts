@@ -48,3 +48,9 @@ test("operations and bytes, counted one at a time", () => {
   assert.equal(flops(rows, n), ops);
   assert.equal(moved(rows, n, size), touched.size * size);
 });
+
+test("the marked crossing of memory and arithmetic", () => {
+  const s = step(640, "nvlink");
+  near(s.memory, s.compute);
+  near(want.break_even["280"], 640);
+});

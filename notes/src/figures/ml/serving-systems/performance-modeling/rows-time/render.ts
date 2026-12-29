@@ -2,7 +2,7 @@
 // reader's guess for 16 rows, which hides the answer until it is made.
 
 import { HAND, NUMPY, XEON, XEON_N, floor, ridgeRows, type Run } from "../model.ts";
-import { axes, both, f, line, log, svg, text, whole, type Layout } from "../plot.ts";
+import { axes, both, f, label, line, log, svg, text, whole, type Layout } from "../plot.ts";
 
 const WIDE: Layout = { name: "wide", w: 656, h: 380, left: 58, right: 14, top: 14, bottom: 44 };
 const PHONE: Layout = { name: "phone", w: 356, h: 360, left: 50, right: 10, top: 14, bottom: 44 };
@@ -25,8 +25,13 @@ export const guessAt = (which: string, ms: number): string => {
 const mark = (l: Layout, r: Run, cls: "hand" | "numpy"): string => {
   const [cx, cy] = [x(l)(r.rows), y(l)(r.ms)];
   const spread = `<path class="spread" d="M${f(cx)} ${f(y(l)(r.low))}V${f(y(l)(r.high))}"/>`;
-  return `<g class="${cls}">${spread}${cls === "hand" ? `<circle cx="${f(cx)}" cy="${f(cy)}" r="5"/>` : `<rect x="${f(cx - 4.5)}" y="${f(cy - 4.5)}" width="9" height="9"/>`}</g>`;
+  return `<g class="${cls}">${spread}${cls === "hand" ? `<circle class="hand" cx="${f(cx)}" cy="${f(cy)}" r="5"/>` : `<rect class="numpy" x="${f(cx - 4.5)}" y="${f(cy - 4.5)}" width="9" height="9"/>`}</g>`;
 };
+
+/** The picture in words, before and after the guess. */
+export const ASKING = "Time against rows. Only one run is shown: hand-written code took 24 ms for one row. The guess for 16 rows is marked.";
+export const ANSWER =
+  "Time for 1 to 1,024 rows. The least possible time is 21 ms up to 35 rows and 619 ms at 1,024. Hand-written code took 24 ms for one row and 46 for 16, NumPy 26 and 157.";
 
 const draw = (l: Layout): string => {
   const [sx, sy] = [x(l), y(l)];
@@ -36,7 +41,7 @@ const draw = (l: Layout): string => {
   const small = l.name === "phone";
   return svg(
     l,
-    "Time for 1 to 1,024 rows. The least possible time is 21 ms up to 35 rows and 619 ms at 1,024. Hand-written code took 24 ms for one row and 46 for 16, NumPy 26 and 157.",
+    ANSWER,
     `${axes(l, sx, sy, [[1, "1"], [4, "4"], [16, "16"], [64, "64"], [256, "256"], [1024, "1,024"]], [[10, "10 ms"], [30, "30"], [100, "100"], [300, "300"], [1000, "1 s"]], "rows multiplied by the matrix in one call")}
 <g class="answer"><g class="series least">${line([1, 2, 4, 8, 16, 32, turn].map(least), "memory")}${line(slope, "compute")}
 ${text(sx(1), sy(21.1) + 20, small ? "least possible: fetching" : "least possible: fetching the matrix", "memory")}${text(sx(small ? 1100 : 1050), sy(small ? 58 : 48), small ? "arithmetic" : "least possible: arithmetic", "compute", "end")}</g>
@@ -44,7 +49,7 @@ ${text(sx(1), sy(21.1) + 20, small ? "least possible: fetching" : "least possibl
 <g class="series library">${NUMPY.map((r) => mark(l, r, "numpy")).join("")}${text(sx(2), sy(143) - 14, "NumPy", "numpy", "start")}</g></g>
 <g class="series hand-written">${mark(l, HAND[0], "hand")}</g>
 <g class="ask">${text(sx(1) + 12, sy(24.1) + 4, "one row: 24 ms", "hand")}</g>
-<g class="guess" data-layout="${l.name}" transform="${guessAt(l.name, GUESS)}"><path d="M0 -8L8 0L0 8L-8 0Z"/>${text(-13, 4, "your guess", "", "end")}</g>`,
+<g class="guess" data-layout="${l.name}" transform="${guessAt(l.name, GUESS)}"><path d="M0 -8L8 0L0 8L-8 0Z"/>${label(-13, 4, "your guess", "", "end")}</g>`,
   );
 };
 
