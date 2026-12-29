@@ -40,7 +40,10 @@ for node in ast.parse(SRC).body:
         exec(code, env)
     if not note:
         continue
-    if re.match(r"[\[(]*-?\d", note):
+    if note in ("True", "False"):
+        assert str(bool(value)) == note, (code, note)
+        checked += 1
+    elif re.match(r"[\[(]*-?\d", note):
         text = re.split(r", [a-zA-Z]|:", note)[0]
         printed = [complex(n) if "j" in n else float(n) for n in re.findall(NUM, text)]
         places = max((len(m) for m in re.findall(r"\.(\d+)", text)), default=0)
@@ -62,13 +65,13 @@ assert close(r.U * r.s @ r.Vh, M) and r.U.shape == (3, 2)
 assert close(np.array([1j]) @ np.array([1j]), -1)
 assert close(np.linalg.norm(r.G, 2), np.linalg.svd(r.G)[1][0])
 assert close(np.linalg.matrix_power(A, 5), A @ A @ A @ A @ A)
-assert close(A @ r.X, np.column_stack([b, 2 * b])) and close(r.T @ r.y, b)
+assert close(A @ r.xs, np.column_stack([b, 2 * b])) and close(r.T @ r.y, b)
 for x in (np.linalg.solve(A, b), sla.solve(A, b), sla.lu_solve(r.lu, b), sla.cho_solve(r.c, b)):
     assert close(A @ x, b)
 assert close(M.T @ (M @ r.z - [1, 2, 4]), 0) and r.rank == 2
 assert close(np.exp(np.linalg.slogdet(A)[1]), 18)
 assert np.linalg.cond(0.1 * np.eye(400)) < 1.0001 and close(np.linalg.slogdet(0.1 * np.eye(400))[1], 400 * np.log(0.1))
-assert close(r.B @ sla.null_space(r.B), 0)
+assert close(r.F @ sla.null_space(r.F), 0)
 
 # 2. The functions
 rng = np.random.default_rng(1)
@@ -94,8 +97,17 @@ for _ in range(300):
     keep = r.basis(*X)
     assert r.independent(*X[:3]) == (det_rank(X[:3]) == 3)
     assert r.in_span(y, *X) == (det_rank(np.vstack([X, y])) == det_rank(X))
-    assert len(keep) == det_rank(X) and all(any((k == row).all() for row in X) for k in keep)
-    assert len(keep) == 0 or all(r.in_span(row, *keep) for row in X)
+    assert keep.shape == (3, det_rank(X)) and all(any((k == row).all() for row in X) for k in keep.T)
+    assert keep.shape[1] == 0 or all(r.in_span(row, *keep.T) for row in X)
+    if keep.shape[1] == 3:  # its columns feed the page's other functions
+        assert close(r.change_basis(keep, np.eye(3)) @ [1, 0, 0], keep[:, 0])
+
+for _ in range(200):  # an error of 1e-9 in one entry
+    v1, v2 = rng.normal(size=(2, 3))
+    x = 0.3 * v1 + 0.7 * v2 + [1e-9, 0, 0]
+    assert not r.in_span(x, v1, v2) and r.in_span(x, v1, v2, rtol=1e-6)
+    assert r.independent(v1, v2, x) and not r.independent(v1, v2, x, rtol=1e-6)
+    assert r.basis(v1, v2, x).shape == (3, 3) and r.basis(v1, v2, x, rtol=1e-6).shape == (3, 2)
 
 for _ in range(200):
     G = rng.normal(size=(4, 4)) * 10.0 ** rng.integers(-12, 12)
@@ -133,6 +145,37 @@ for _ in range(200):
     assert close(r.apply(r.pinhole(2) @ r.affine(A3, t), X), 2 * moved / moved[:, 2:])
 assert close(r.shear(2) @ [5, 1], [7, 1])
 
+# Singular matrices that Cholesky often lets through, and definite ones close to singular
+passed = 0
+for _ in range(1000):
+    X = rng.normal(size=(50, 3)) * 10.0 ** rng.integers(-6, 6)
+    X[:, 2] = X[:, 0] + X[:, 1]
+    cov = np.cov(X.T)
+    assert not r.is_pos_def(cov)
+    try:
+        np.linalg.cholesky(cov)
+        passed += 1
+    except np.linalg.LinAlgError:
+        pass
+print("singular covariances that cholesky accepts:", passed, "of 1000")
+thin = np.array([[.1, .3], [.3, .9]])
+np.linalg.cholesky(thin)  # no error
+assert np.linalg.matrix_rank(thin) == 1 and not r.is_pos_def(thin)
+assert r.is_pos_def(sla.hilbert(8)) and r.is_pos_def(np.diag([1, 1e-11])) and not r.is_pos_def(np.diag([1, 1e-13]))
+assert not r.is_pos_def(np.zeros((2, 2))) and not r.is_pos_def(-np.eye(2))
+
+# Calls that the page only names in a sentence
+from scipy.spatial.transform import Rotation
+
+for _ in range(50):
+    axis, p, a = rng.normal(size=3), rng.normal(size=3), rng.uniform(-3, 3)
+    axis /= np.linalg.norm(axis)
+    spun = p * np.cos(a) + np.cross(axis, p) * np.sin(a) + axis * (axis @ p) * (1 - np.cos(a))
+    assert close(Rotation.from_rotvec(a * axis).as_matrix() @ p, spun)
+assert close(np.linalg.pinv(M) @ [1, 2, 4], r.z)
+assert close(r.apply(r.affine(np.eye(3), t), X), X + t)
+assert close(r.apply(r.pinhole(2), [1, 1, -4]), [-0.5, -0.5, 2])  # behind the camera, still drawn
+
 # 3. The silent failures
 K = rng.normal(size=(4, 4))
 vals, vecs = np.linalg.eigh(K + K.T)
@@ -166,11 +209,19 @@ try:
     raise AssertionError("no error")
 except np.linalg.LinAlgError:
     pass
+try:
+    sla.solve(np.array([[1.0, 2], [2, 4]]), [1, 2])
+    raise AssertionError("no error")
+except np.linalg.LinAlgError:
+    pass
 hil = sla.hilbert(12)
 rhs = hil @ np.ones(12)
 miss = [np.linalg.norm(hil @ x - rhs) / np.linalg.norm(rhs) for x in (np.linalg.inv(hil) @ rhs, np.linalg.solve(hil, rhs))]
 print("12 x 12 Hilbert, relative miss: inv %.1e, solve %.1e" % tuple(miss))
 assert miss[0] > 1e-3 and miss[1] < 1e-14
+off = [np.linalg.norm(x - 1) / np.sqrt(12) for x in (np.linalg.inv(hil) @ rhs, np.linalg.solve(hil, rhs))]
+print("  condition number %.1e, x is off by: inv %.0f%%, solve %.0f%%" % (np.linalg.cond(hil), 100 * off[0], 100 * off[1]))
+assert off[0] > off[1] > 0.01
 assert np.linalg.eig(A).eigenvalues.dtype == complex and np.linalg.eigh(A).eigenvalues.dtype == float
 assert (np.diff(np.linalg.eigvalsh(A)) > 0).all() and (np.diff(np.linalg.svd(A)[1]) < 0).all()
 assert len(np.linalg.lstsq(A, b)[1]) == 0 and len(np.linalg.lstsq(np.ones((3, 2)), b)[1]) == 0
@@ -185,10 +236,23 @@ try:
 except ValueError:
     pass
 assert not r.independent([1, 0], [0, 1e-20])
+assert not r.in_span([0, 1e17], [1, 0], [0, 1]) and r.in_span([0, 1], [1, 0], [0, 1])
+assert stack.mT.shape == (3, 3, 3) and close(r.xs.T, r.xs.mT)
 assert np.linalg.cond(np.linalg.eig(np.array([[1.0, 1], [0, 1]]))[1]) > 1e15
 assert np.isclose(np.dot([1e-5, 0], [1e-5, 0]), 0) and not r.perpendicular([1e-5, 0], [1e-5, 0])
 c, s = np.cos(1e-8), np.sin(1e-8)
 assert np.arccos(np.dot([1, 0], [c, s])) == 0 and close(r.angle(np.array([1, 0]), np.array([c, s])), 1e-8, atol=0)
+got = {"0": 0, "nan": 0, "other": 0}
+for _ in range(1000):
+    u, p = rng.normal(size=(2, 3))
+    p -= p @ u / (u @ u) * u
+    w = u * c + p * s * np.linalg.norm(u) / np.linalg.norm(p)
+    assert close(r.angle(u, w), 1e-8, rtol=1e-6, atol=0)
+    with np.errstate(invalid="ignore"):
+        a = np.arccos(u @ w / np.linalg.norm(u) / np.linalg.norm(w))
+    got["nan" if np.isnan(a) else "0" if a == 0 else "other"] += 1
+print("arccos for an angle of 1e-8, 1000 pairs:", got)
+assert got["0"] and got["nan"]
 try:
     np.cross([1, 0], [0, 1])
     raise AssertionError("no error")

@@ -1,4 +1,5 @@
 """The cheatsheet's snippets, run by test_recipes.py."""
+# --- imports
 import numpy as np
 import scipy.linalg as sla
 
@@ -66,10 +67,11 @@ x = np.linalg.solve(A, b)  # A @ x = b
 x = sla.solve(A, b)
 
 # Several b at once, as columns
-B = np.column_stack([b, 2 * b])
-X = np.linalg.solve(A, B)
+bs = np.column_stack([b, 2 * b])
+xs = np.linalg.solve(A, bs)
 
-# The same A again, with a b that comes later
+# The same A, a new b each time: factor once,
+# then repeat only lu_solve
 lu = sla.lu_factor(A)
 x = sla.lu_solve(lu, b)
 
@@ -113,31 +115,37 @@ U, s, Vh = np.linalg.svd(M, full_matrices=False)
 
 
 # --- span
-def independent(*vs):
-    rank = np.linalg.matrix_rank(np.array(vs))
+def independent(*vs, rtol=None):
+    rank = np.linalg.matrix_rank(vs, rtol=rtol)
     return rank == len(vs)
 
 
-def in_span(x, *vs):
+def in_span(x, *vs, rtol=None):
     rank = np.linalg.matrix_rank
     more = np.array([*vs, x])
-    return rank(more) == rank(more[:-1])
+    return (rank(more, rtol=rtol)
+            == rank(more[:-1], rtol=rtol))
 
 
-def basis(*vs):
-    """Keep the vectors that add a direction."""
-    kept = []
+def basis(*vs, rtol=None):
+    """Drops each vector that adds no direction.
+    Returns the others as columns."""
+    kept = np.empty((len(vs[0]), 0))
     for v in vs:
-        if independent(*kept, v):
-            kept.append(v)
-    return np.array(kept)
+        more = np.column_stack([kept, v])
+        if independent(*more.T, rtol=rtol):
+            kept = more
+    return kept
 
+
+in_span([3, 5], [1, 2])  # False
+basis([1, 2], [2, 4])    # [[1.] [2.]]
 
 # --- spaces
-B = np.array([[1.0, 2, 3], [2, 4, 6]])
-sla.orth(B).shape        # (2, 1), column space
-sla.orth(B.T).shape      # (3, 1), row space
-sla.null_space(B).shape  # (3, 2), nullity 2
+F = np.array([[1.0, 2, 3], [2, 4, 6]])
+sla.orth(F).shape        # (2, 1), column space
+sla.orth(F.T).shape      # (3, 1), row space
+sla.null_space(F).shape  # (3, 2), nullity 2
 
 
 # --- is
@@ -160,14 +168,12 @@ def is_rotation(Q):
             and np.linalg.det(Q) > 0)
 
 
-def is_pos_def(A):
+def is_pos_def(A, tol=1e-12):
+    """Real, symmetric, all eigenvalues > 0."""
     if not is_symmetric(A):
         return False
-    try:
-        np.linalg.cholesky(A)
-        return True
-    except np.linalg.LinAlgError:
-        return False
+    lam = np.linalg.eigvalsh(A)  # ascending
+    return lam[0] > tol * lam[-1]
 
 
 def perpendicular(u, v, tol=1e-10):
@@ -193,15 +199,18 @@ def mirror(n):
     return np.eye(len(n)) - 2 * onto(n)
 
 
-def rotation(t):
-    """Counterclockwise by t radians."""
-    c, s = np.cos(t), np.sin(t)
+def rotation(theta):
+    """Counterclockwise by theta radians."""
+    c, s = np.cos(theta), np.sin(theta)
     return np.array([[c, -s], [s, c]])
 
 
 def shear(k):
     """(x, y) -> (x + k y, y)"""
     return np.array([[1, k], [0, 1]])
+
+
+project([1, 2, 4], M)  # [0.83 2.33 3.83]
 
 
 # --- change
@@ -211,26 +220,30 @@ def change_basis(B, C):
     return np.linalg.solve(C, B)
 
 
+D = np.column_stack([[1, 1], [1, -1]])
+change_basis(np.eye(2), D) @ [3, 1]  # [2. 1.]
+
+
 # --- affine
 def affine(A, t):
     """x -> A x + t, as one matrix."""
     n = len(t)
-    M = np.eye(n + 1)
-    M[:n, :n] = A
-    M[:n, n] = t
-    return M
+    H = np.eye(n + 1)
+    H[:n, :n] = A
+    H[:n, n] = t
+    return H
 
 
 def pinhole(d):
     """(x, y, z) -> (d x / z, d y / z, d)"""
-    M = np.eye(4)
-    M[3] = [0, 0, 1 / d, 0]
-    return M
+    H = np.eye(4)
+    H[3] = [0, 0, 1 / d, 0]
+    return H
 
 
-def apply(M, x):
+def apply(H, x):
     """Move one point, or points in rows."""
     x = np.asarray(x, dtype=float)
     one = np.ones(x.shape[:-1] + (1,))
-    y = np.concatenate([x, one], axis=-1) @ M.T
+    y = np.concatenate([x, one], axis=-1) @ H.T
     return y[..., :-1] / y[..., -1:]
