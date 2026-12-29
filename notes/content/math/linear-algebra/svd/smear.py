@@ -6,7 +6,7 @@
                                  640 x 640 picture F
 
 The photo is the site owner's own, frontend/public/assets/album/thumbs/IMG_8913.webp in this
-repository, in grey, averaged over 5 x 5 blocks. No timing here, so any machine gives the same.
+repository, in grey, averaged over 5 x 5 blocks.
 """
 import os
 
@@ -72,6 +72,8 @@ true_share = np.sqrt(((exact @ U) ** 2).mean(0))
 noise = np.sqrt((((B - exact) @ U) ** 2).mean(0))
 best = int(np.argmin(off)) + 1
 ridge = min((rms(B @ ((Vt.T * (s / (s**2 + l * l))) @ U.T).T - X), l) for l in np.logspace(-4, 0, 161))
+# the rule for the file alone: a dot below sqrt(2) times the rounding error is mostly rounding
+file_cut = next(k for k in range(N) if share[k] < np.sqrt(2 / 12))
 last = lambda e: next(k + 1 for k in range(N) if max(e[k:]) < 0.5)
 
 out = {
@@ -84,9 +86,10 @@ out = {
     "smear_changes_photo_rms": rms(B - X),
     "rounding_rms": rms(B - exact),
     "best_k": best,
+    "parts_kept_by_the_file_alone": file_cut,
     "smear_done_within_half_a_level_from_k": last(worst),
     "rounding_exceeds_picture_from_k": next(k + 1 for k in range(N) if noise[k] > true_share[k]),
-    "all_parts_without_rounding_rms": rms(exact @ np.linalg.inv(A).T - X),
+    "all_parts_without_rounding_rms": rms(exact @ ((Vt.T / s) @ U.T).T - X),
     "ridge_best": {"rms": ridge[0], "lambda": float(ridge[1])},
     "checksum_of_smeared": int((B * np.arange(1, N * N + 1).reshape(N, N) % 1000003).sum()),
 }

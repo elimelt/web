@@ -38,9 +38,9 @@ export function render(): string {
   const plain: Vec[] = [[1, 0], [0, 1]];
   const times = (v: Vec, k: number): Vec => [v[0] * k, v[1] * k];
   const before = `<path class="se-shape" d="${curve([[1, 0], [0, 1]])}"/>${plain.map((v) => arrow(v, "se-plain")).join("")}
-${arrow(one.v, "se-one")}${arrow(two.v, "se-two")}${label(times(one.v, 1.17), "v₁")}${label(times(two.v, 1.17), "v₂")}`;
+${arrow(one.v, "se-one")}${arrow(two.v, "se-two")}${label(times(one.v, 1.17), "v₁")}${label(times(two.v, 1.17), "v₂")}${label([0.7, -0.15], "(1, 0)", "se-quiet")}${label([0.05, 1.13], "(0, 1)", "se-quiet")}`;
   const after = `<path class="se-shape" d="${curve(SHEAR)}"/>${plain.map((v) => arrow(apply(v), "se-plain")).join("")}
-${arrow(apply(one.v), "se-one")}${arrow(apply(two.v), "se-two")}${label([1.62, 1.0], `${one.s.toFixed(2)} u₁`)}${label([-0.52, 0.66], `${two.s.toFixed(2)} u₂`)}`;
+${arrow(apply(one.v), "se-one")}${arrow(apply(two.v), "se-two")}${label([1.62, 1.0], `${one.s.toFixed(2)} u₁`)}${label([-0.52, 0.66], `${two.s.toFixed(2)} u₂`)}${label([1.22, -0.12], "(1, 0)", "se-quiet")}${label([0.92, 1.15], "(1, 1)", "se-quiet")}`;
   return `<div><svg viewBox="-125 -115 250 230" role="img" aria-label="A unit circle with two perpendicular arrows, v1 and v2, and in grey the two axes">${before}</svg><p>before</p></div>
 <div><svg viewBox="-160 -115 356 230" role="img" aria-label="The circle has become an ellipse. v1 and v2 are now its long and short half axes, still perpendicular; the grey pair is 45 degrees apart">${after}</svg><p>after the shear</p></div>`;
 }

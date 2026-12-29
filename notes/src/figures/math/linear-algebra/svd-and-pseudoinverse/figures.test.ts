@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { apply, pairs } from "./ellipse/render.ts";
-import { LEVERS, SAMPLE } from "./levers/render.ts";
-import { START } from "./parts/render.ts";
-import { meet } from "./share/render.ts";
+import { SAMPLE, UNDO } from "./levers/render.ts";
+import { FULL, N, PHOTO, SIGMA, build, rms, sharesOf, undo, worst } from "./parts/model.ts";
+import { ERROR_FLOOR, START } from "./parts/render.ts";
+import { beforeRounding, drowned } from "./share/render.ts";
 
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 
@@ -21,10 +22,30 @@ test("the shear stretches by the golden ratio and its inverse, along perpendicul
   }
 });
 
-test("the picture sinks under the rounding error at the best cut", () => assert.ok(meet === START));
+test("the file alone gives a cut as good as the best one, to two digits", () => {
+  assert.equal(drowned, 57);
+  assert.equal(rms(undo(drowned - 1), PHOTO).toFixed(1), rms(undo(START), PHOTO).toFixed(1));
+  assert.equal(beforeRounding.findIndex((s) => s < ERROR_FLOOR) + 1, 57);
+  assert.ok(SIGMA[START - 1] > 0.022 && SIGMA[START] < 0.022);
+});
+
+test("all parts return the unrounded smear to the photo, to a thousandth of a grey level", () => {
+  const back = build(sharesOf(FULL), N, (i) => 1 / SIGMA[i]);
+  assert.ok(worst(back, PHOTO) < 0.001);
+});
+
+test("flattening the shear onto its long axis moves no point of the circle further than sigma 2", () => {
+  const [one, two] = pairs();
+  let most = 0;
+  for (let i = 0; i < 360; i++) {
+    const to = apply([Math.cos((i * Math.PI) / 180), Math.sin((i * Math.PI) / 180)]);
+    most = Math.max(most, Math.abs(to[0] * -one.u[1] + to[1] * one.u[0]));
+  }
+  assert.ok(most <= two.s + 1e-12 && most > 0.999 * two.s);
+});
 
 test("ridge is near 1/sigma for large values and near 0 for small ones", () => {
-  const ridge = LEVERS.find((l) => l.rule.includes("λ"))!;
+  const ridge = UNDO.find((l) => l.rule.includes("λ"))!;
   assert.ok(ridge.to(SAMPLE[0], 0) > 0.9 / SAMPLE[0]);
   assert.ok(ridge.to(0.001, 7) < 0.01);
 });

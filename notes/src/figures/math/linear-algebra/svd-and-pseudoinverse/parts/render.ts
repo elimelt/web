@@ -37,8 +37,8 @@ export const level = (x: number): string => (x < 0.01 ? "0.01" : x < 100 ? Strin
 /** The same, never below x, for "no more than". */
 const atMost = (x: number): string => {
   if (x < 0.01) return level(x);
-  const unit = 10 ** (Math.floor(Math.log10(x)) - 1);
-  return level(Math.ceil(x / unit) * unit);
+  const unit = 10 ** (Math.floor(Math.log10(x)) - (x < 1 ? 0 : 1));
+  return level(Math.ceil(x / unit - 1e-9) * unit);
 };
 const factor = (x: number): string => {
   if (x >= 0.001 && x < 1e4) return count(Number(x.toPrecision(2)));
@@ -78,7 +78,7 @@ export function render(): string {
 <div><p class="sp-head"><b>Smeared</b> by the first <output data-part="k-smeared">${START}</output> parts</p>
 <img data-part="smeared" src="${address(now.smeared)}" width="${N}" height="${N}" alt="A rat behind a keyboard, smeared sideways">
 <p class="sp-foot"><output data-part="note-smeared">${now.smearedNote}</output></p></div>
-<div><p class="sp-head"><b>Smear undone</b> by the same <output data-part="k-undone">${START}</output></p>
+<div><p class="sp-head"><b>The saved smear undone</b> by the same <output data-part="k-undone">${START}</output></p>
 <img data-part="undone" src="${address(now.undone)}" width="${N}" height="${N}" alt="The smeared picture after undoing: the keys of the keyboard are separate again">
 <p class="sp-foot"><output data-part="note-undone">${now.undoneNote}</output></p></div>
 </div>
