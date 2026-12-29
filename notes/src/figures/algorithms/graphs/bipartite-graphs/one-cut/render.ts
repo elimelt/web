@@ -45,7 +45,7 @@ export function statusHtml(p: Painting): string {
   const n = p.clash.length;
   if (!n) return `<span class="oc-done">Without <b>${spell(p.cut!)}</b> no edge joins equal colors. Two colors are enough.</span>`;
   const which = `${list(p.clash)} ${n > 1 ? "join" : "joins"} equal colors`;
-  return p.cut ? `Without <b>${spell(p.cut)}</b>, ${which.replace(" join", " still join")}.` : `Painted from <b>${p.start}</b>, ${which}.`;
+  return p.cut ? `Without <b>${spell(p.cut)}</b>, ${which.replace(" join", " still join")}.` : `Painted from <b>${p.start}</b>: ${which}.`;
 }
 
 /** One failed cut: the line, and the cycle that was still there. */
