@@ -2,7 +2,7 @@
 run-slice lengths, and the largest deviation of A's cumulative CPU time from
 its weighted share of the CPU time both processes received (lag).
 
-Usage: python3 analyze.py raw/index.json > summary.json
+Usage: python3 analyze.py raw/index.json > results.json
 """
 import json, os, statistics, sys
 

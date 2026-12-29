@@ -1,5 +1,6 @@
 """Writes figure_fixtures.json: runs of dvsync.py (the Python reference) that
-test/dv-count.test.mjs compares with the figure's TypeScript model.
+src/figures/systems/networks/3-network/routing/two-maps/model.test.ts and the old
+test/dv-count.test.mjs compare with the figures' TypeScript models.
 
     python3 figure_reference.py
 """
