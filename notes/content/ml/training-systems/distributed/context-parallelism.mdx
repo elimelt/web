@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Context parallelism splits one long training sequence over several GPUs. A token's attention work grows with the text before it, so the way the tokens are dealt out decides how long everyone waits, and what travels between the GPUs decides which masks and how many GPUs are possible.
+description: Context parallelism splits one long training sequence over several GPUs. Attention work grows with a token's place in its document, so the way the tokens are dealt out decides how long everyone waits. Ring, gather and Ulysses then differ in what they send.
 sources:
   - title: "Grattafiori et al. (2024), The Llama 3 Herd of Models"
     url: https://arxiv.org/abs/2407.21783
@@ -37,9 +37,6 @@ sources:
   - title: ring-flash-attention
     url: https://github.com/zhuzilin/ring-flash-attention
     type: code
-  - title: Megatron Bridge, hierarchical context parallel
-    url: https://docs.nvidia.com/nemo/megatron-bridge/latest/training/hierarchical-context-parallel.html
-    type: docs
 ---
 
 The last token of a 131,072-token sequence looks back at all the others, and the first only at itself. Give each of four GPUs a quarter of the sequence, and one of them does almost half of the attention.
@@ -56,9 +53,9 @@ Below is the attention of a 64-token sequence, one row per token. Its eight slic
 
 There are 105 ways to deal eight slices in pairs, and only one is fair: <Try on="deal" do="ABCDDCBA">first with last</Try>, second with second to last, and so on. Every slice has the same amount more to do than the one before it. Go one slice up from the beginning and one down from the end, and what the first gains the second loses.
 
-With $2N$ slices this works for any number of GPUs. Without it, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as a fair split, which on 8 GPUs leaves attention 53% of its possible speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% on 8 H800s with the slices in order, and 90% with first and last paired.
+With $2N$ slices this works for any number of GPUs. With one slice each, in order, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as a fair split. On 8 GPUs that leaves attention 53% of its possible speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% on 8 H800s with the slices in order, and 90% with first and last paired.
 
-Tokens that move take their true positions along, for the [rotary encoding](/ml/serving-systems/transformers#rotary-positional-encoding) of queries and keys.
+The [rotary encoding](/ml/serving-systems/transformers#rotary-positional-encoding) of queries and keys must still use each token's position in the original sequence.
 
 ## Two documents
 
@@ -70,7 +67,7 @@ This time it is worse than <Try on="docs" do="40 quarters">plain quarters</Try>,
 
 One repair is to <Try on="docs" do="40 docs">deal out each document by itself</Try>. PyTorch has a [load balancer](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/distributed/tensor/experimental/_context_parallel/_load_balancer.py#L176) for this. It wants every document padded to a multiple of $2N$ tokens.
 
-The other is to deal <Try on="docs" do="40 cards">token by token</Try>, A, B, C, D, A, B and so on, which needs to know nothing about documents. In each round D's token looks at three more tokens than A's. That lead stays at three while the work of a round grows, so in long documents it stops mattering.<Side>This is [striped attention](https://arxiv.org/abs/2311.09431). A count of pairs hides one cost. Attention kernels work in square tiles of many tokens and skip only tiles that are masked entirely. Dealt this way, every block of keys has a diagonal of half-masked tiles. The implementation above reached 83% with it, against 90%.</Side>
+The other is to deal <Try on="docs" do="40 cards">token by token</Try>, A, B, C, D, A, B and so on, which needs to know nothing about documents. Every time round, D's token looks at three more tokens than A's. The lead stays at three while the tokens look at more and more, so in long documents it stops mattering.<Side>This is [striped attention](https://arxiv.org/abs/2311.09431). It has a cost that the bars don't show. Attention kernels skip only square tiles of tokens that are masked entirely, and dealt this way, every block of keys has a diagonal of half-masked tiles. The implementation above reached 83% with it, against 90%.</Side>
 
 For real documents I took the notes of this site, one byte per token, packed into sequences of 65,536. If the GPUs wait for each other once, at the end, the time against a fair split is:
 
@@ -85,9 +82,9 @@ For real documents I took the notes of this site, one byte per token, packed int
 
 Each token's query must meet the keys and values of all tokens before it, and most of those are on other GPUs. They can come in parts, because attention over some of the keys gives a partial output that [[ml/serving-systems/attention-kernels|merges exactly]] with the partial outputs over the rest.
 
-In **ring attention**, every GPU works on the keys and values it has while it passes them to the next GPU and receives another's. After $N - 1$ passes every query has met every key, and no GPU ever held more than two GPUs' worth of them. But a GPU gets its next keys only once its neighbour has started on them, so a busy GPU also delays the ones after it. For the real documents above, dealt first with last to 16 GPUs, the time rises from 1.64 to 1.93 times a fair split.
+In **ring attention**, every GPU works on the keys and values it has while it passes them to the next GPU and receives another's. After $N - 1$ passes every query has met every key, and no GPU ever held more than two GPUs' worth of them. But a GPU can't get its next keys before its neighbour has started on them, so one busy GPU holds up those behind it. For the real documents above, dealt first with last to 16 GPUs, the time rises from 1.64 to 1.93 times a fair split.
 
-**Gathering** sends the same bytes in one operation. Every GPU first receives, and finds room for, all of the layer's keys and values. Then each computes its rows of the triangle by itself, and they wait for the busiest one once, at the end.<Side>[Gathering a few heads at a time](https://github.com/zhuzilin/ring-flash-attention/blob/main/ring_flash_attn/llama3_flash_attn_varlen.py) takes less room, and the next can arrive during computing.</Side>
+**Gathering** sends the same bytes in one operation. Every GPU first receives, and finds room for, all of the layer's keys and values. Then each computes its rows of the triangle by itself, and they wait for the busiest one once, at the end.
 
 **Ulysses** splits the heads instead. A layer has many attention heads, and each computes the whole triangle with queries, keys and values of its own. So before attention, the GPUs exchange pieces until each has all of the tokens for $1/N$ of the heads, and afterwards they send the outputs back. Every GPU has equal work, whatever the mask, so there is nothing to deal out fairly.
 
@@ -95,31 +92,31 @@ The figure shows what one of four GPUs receives when a layer has 16 query heads.
 
 <CpTravel id="travel" />
 
-With <Try on="travel" do="4">four query heads per key head</Try>, the order has turned round. Sharing leaves fewer keys and values, which are all that a ring or a gather sends. Ulysses also sends queries and outputs, which stay as large as they were. With $g$ query heads per key head, the bytes that a GPU receives compare as
+With <Try on="travel" do="4">four query heads per key head</Try>, Ulysses needs more pieces than a gather, 30 against 24. Sharing leaves fewer keys and values, which are all that a ring or a gather sends. Ulysses also sends queries and outputs, which stay as large as they were. With $g$ query heads per key head, the bytes that a GPU receives compare as
 
 $$
 \frac{\text{Ulysses}}{\text{ring or gather}} = \frac{g + 1}{N},
 $$
 
-so Ulysses sends less on more than $g + 1$ GPUs. In Llama 3 8B, $g$ is 4: on four GPUs Ulysses sends 5/4 of what a gather does, and on eight 5/8. Beyond eight, the model's eight key heads no longer go round. [DeepSpeed](https://github.com/deepspeedai/DeepSpeed/blob/v0.16.0/deepspeed/sequence/layer.py#L158) stops there. [Others](https://github.com/volcengine/verl/blob/v0.6.0/verl/models/transformers/monkey_patch.py#L88) send the same key head to several GPUs, and can go on to 32, the number of query heads.
+so Ulysses sends less on more than $g + 1$ GPUs. In Llama 3 8B, $g$ is 4: on four GPUs Ulysses sends 5/4 of what a gather does, and on eight 5/8.
 
-Megatron's [hierarchical context parallelism](https://docs.nvidia.com/nemo/megatron-bridge/latest/training/hierarchical-context-parallel.html) runs Ulysses inside each machine and a ring between machines, so the heads need to go round only one machine's GPUs.
+Ulysses also runs out of heads. This model has eight key heads, so on more than eight GPUs there isn't one for each. [DeepSpeed](https://github.com/deepspeedai/DeepSpeed/blob/v0.16.0/deepspeed/sequence/layer.py#L158) refuses to go further. [Others](https://github.com/volcengine/verl/blob/v0.6.0/verl/models/transformers/monkey_patch.py#L88) send the same key head to several GPUs, which works up to 32, the number of query heads.
 
 ## Llama 3's choice
 
 For its longest sequences, [Llama 3 405B](https://arxiv.org/abs/2407.21783) split the heads of each layer over 8 GPUs, which is [[ml/training-systems/distributed/tensor-and-sequence-parallelism|tensor parallelism]], and each sequence of 131,072 tokens over 16 such groups (Table 4). The model has eight key heads, so every GPU had a single one left. Ulysses would have had to send it whole to all 16 GPUs, as a gather does, and the queries and outputs on top: twice the bytes.
 
-A ring could have hidden its traffic behind the computing, as each GPU had 8,192 tokens to work on. The authors gathered instead, and everyone waits while the keys and values arrive.
+In a ring, the keys and values could have arrived while the GPUs computed. Each GPU had 8,192 tokens to work on, more than three times what that takes (the first fold below has the condition). The authors gathered instead, so everyone waits until all of them are there.
 
-The wait is short. If each group of 8 fills a machine, every GPU has a 50 GB/s network adapter to itself, and the 60 MiB it receives per layer take 1.3 ms. At 55% of an H100's peak speed the layer's forward pass takes 20 ms, so the gather adds about 6% to it. With a key head for every query head, 16 times as much would arrive, and the forward pass would take twice as long.<Side>Computed here from the model's published sizes; the paper calls the overhead negligible and gives no figure. [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]] works out what 16 GPUs per sequence gained.</Side>
+The wait is short. If each group of 8 fills a machine, every GPU has a 50 GB/s network adapter to itself, and the 60 MiB it receives per layer take 1.3 ms. At 55% of an H100's peak speed the layer's forward pass takes 20 ms, so the gather adds about 6% to it. Shared key heads make it cheap: with one for every query head, the wait would be 16 times as long and double the forward pass.<Side>Computed here from the model's published sizes; the paper calls the overhead negligible and gives no figure. [[ml/training-systems/distributed/composing-parallelism|Composing Parallelism]] works out what 16 GPUs per sequence gained.</Side>
 
-Gathering buys freedom in the masks, the paper's first reason (Section 3.3.2). With all keys present, a GPU can apply any mask to its own rows. In a ring, the mask has to be cut up to match whichever keys are passing.<Side>Not every implementation uses the freedom. PyTorch's ordinary attention path still computes block by block, and with first and last paired it takes only a causal mask. Document masks need FlexAttention.</Side>
-
-The gather doesn't make the work equal, though. Llama 3 pairs first with last over the whole sequence, which is fair for one long document and usually isn't for several.
+Gathering buys freedom in the masks, the paper's first reason (Section 3.3.2). With all keys present, a GPU can apply any mask to its own rows. In a ring, the mask has to be cut up to match whichever keys are passing.
 
 PyTorch [gathers by default](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/distributed/tensor/experimental/_context_parallel/_attention.py#L77) too, and its developers [measured both ways](https://discuss.pytorch.org/t/distributed-w-torchtitan-breaking-barriers-training-long-context-llms-with-1m-sequence-length-in-pytorch-using-context-parallel/215082) with Llama 3 8B. With 262,144 tokens on the 8 GPUs of one machine the ring was ahead, at 36% of peak speed against 33%. With a million tokens on 32 GPUs it had 12% against the gather's 26%.<Side>These percentages count the masked half of attention as work done. Without it they are about half as large.</Side>
 
-The developers point to the 31 transfers a ring needs where a gather needs one. That can't be all of it: by their own speeds the ring lost almost 8 seconds per layer in every training step, and its whole traffic would take 0.3 seconds at 50 GB/s. The post doesn't say what took the rest.
+The developers point to the 31 transfers a ring needs where a gather needs one. At 50 GB/s the bytes themselves would explain only a small part of the gap.
+
+A gather doesn't make the work equal, though. Llama 3 pairs first with last over the whole sequence, which is fair for one long document and usually isn't for several.
 
 <details>
 <summary>When a ring hides its traffic</summary>
@@ -168,7 +165,7 @@ where $o_i$ is the finished output, $\partial o_i$ its gradient, and $L_i$ the l
 
 After a gather, the backward pass needs everyone's keys and values too. Either they are kept, 64 MiB per layer for Llama 3 405B, or they are gathered a second time, as PyTorch does. One reduce-scatter then adds up the gradients and leaves each GPU with those of its own tokens.
 
-PyTorch keeps the gradient sums in FP32 by default, twice the size of 16-bit keys and values, and instead of a reduce-scatter [passes them round the ring](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/distributed/tensor/experimental/_context_parallel/_attention.py#L523) even when the forward pass gathered.
+PyTorch instead [passes the gradient sums round the ring](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/distributed/tensor/experimental/_context_parallel/_attention.py#L523) even when the forward pass gathered.
 
 </details>
 
@@ -177,12 +174,12 @@ PyTorch keeps the gradient sums in FP32 by default, twice the size of 16-bit key
 
 The code is in [`context-parallelism/`](context-parallelism/README.txt). No GPU was used.
 
-**Exactness.** Four processes ran the ring (forward and backward), the gather and Ulysses on 1,024 tokens, with 8 query heads and 4 key heads of size 16, under causal and document masks. Outputs and the gradients of Q, K and V differ from attention in a single process by at most $2 \times 10^{-14}$ in FP64, and Ulysses by nothing at all. Rerun with PyTorch 2.16.0 in December 2026.
+**Exactness.** Four processes ran the ring (forward and backward), the gather and Ulysses on 1,024 tokens, with 8 query heads and 4 key heads of size 16, under causal and document masks. Outputs and the gradients of Q, K and V differ from attention in a single process by at most $2 \times 10^{-14}$ in FP64, and Ulysses by nothing at all. Run with PyTorch 2.16.0 in December 2026.
 
-**Bytes.** Each process received 786,432 bytes in the forward pass with a ring or a gather and 589,824 with Ulysses. Those are 24 and 18 pieces of 32,768 bytes, half of what the figure draws for two query heads per key head, as the run had half the heads.
+**Bytes.** Each process received 786,432 bytes in the forward pass with a ring or a gather and 589,824 with Ulysses. That is half of what the figure draws for two query heads per key head, as the run had half the heads.
 
-**Real documents.** [`cp_work.py`](context-parallelism/cp_work.py) packed the 318 Markdown files of this site at commit `dc2da9f` into 70 sequences of 65,536 tokens, one byte per token. The median document has 14,470 tokens. It counts the unmasked pairs of every GPU. The table has the busiest GPU's pairs over the mean, which is how long a gather waits. The 1.93 for a ring comes from simulating one in which transfers take no time and each GPU has room for one block besides the one it works on. If everyone waited for the busiest GPU at every step, it would be 2.50. Padding for the deal by document is under 0.2%.
+**Real documents.** [`cp_work.py`](context-parallelism/cp_work.py) packed the 318 Markdown files of this site at commit `dc2da9f` into 70 sequences of 65,536 tokens, one byte per token. The median document has 14,470 tokens. The table has the busiest GPU's unmasked pairs over the mean. The 1.93 for a ring comes from simulating one in which transfers take no time and each GPU has room for one block besides the one it works on. If everyone waited for the busiest GPU at every step, it would be 2.50. Padding for the deal by document is under 0.2%.
 
-**The figures.** [`cp_deals.py`](context-parallelism/cp_deals.py) counts pairs from explicit masks, for all 105 pairings and for the four deals at every boundary, and the figure is tested against its output. It also does the arithmetic for Llama 3 405B, for Ulysses past the key heads, and for the PyTorch run: 1,048,576 tokens on 32 GPUs at 70 and 150 tokens per second and GPU are 468 and 218 seconds per step, over 32 layers.
+**The figures.** [`cp_deals.py`](context-parallelism/cp_deals.py) counts pairs from explicit masks, for all 105 pairings and for the four deals at every boundary, and the figure is tested against its output. It also does the arithmetic for Llama 3 405B, for Ulysses past the key heads, and for the PyTorch run: 1,048,576 tokens on 32 GPUs at 70 and 150 tokens per second and GPU are 468 and 218 seconds per step. Over 32 layers the ring lost 7.8 seconds in each, and its whole traffic would take 0.34 seconds at 50 GB/s.
 
 </details>
