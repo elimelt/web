@@ -36,6 +36,8 @@ def fnv1a32(b):
 
 def python_hash(path, seed):
     # CPython's str hash is SipHash-1-3 keyed by PYTHONHASHSEED; one process per seed.
+    # As run for the note: -I makes Python ignore PYTHONHASHSEED, so every process drew
+    # its own random key. Drop -I to get runs that can be repeated.
     code = (
         "import sys;ks=[l.rstrip('\\n') for l in open(sys.argv[1],encoding='utf-8',errors='surrogateescape')];"
         "print(' '.join(str(hash(x)&0xFFFFFFFFFFFFFFFF) for x in ks))"
