@@ -15,7 +15,12 @@ export const EXAMPLES = [
   "printer off",
   "wait 40",
 ];
+// Cards that the examples fill keep room for their rows, so the transcript stays put.
+const ROOM: Partial<Record<Host, string>> = { laptop: " arp-three", printer: " arp-two" };
 const NAME: Record<Host, string> = { laptop: "laptop", printer: "printer", router: "router", stranger: "stranger" };
+
+/** A card's short name never breaks after its dots. */
+const said = (s: string): string => esc(s).replace(/\u2026[0-9a-f:]+/g, '<span class="arp-short">$&</span>');
 
 const secs = (ms: number) => (ms / 1000).toFixed(3);
 
@@ -48,7 +53,7 @@ function tableHtml(seg: Segment, h: Host): string {
         })
         .join("")
     : `<tr><td class="arp-td arp-empty" colspan="4">empty</td></tr>`;
-  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}${h === "laptop" || h === "printer" ? " arp-two" : ""}"><p class="arp-who"><b class="arp-name">${NAME[h]}</b> <span class="arp-ip">${seg.nodes[h].on ? IP[h] : "off"}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table class="arp-table"><tbody>${body}</tbody></table></div>`;
+  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}${ROOM[h] ?? ""}"><p class="arp-who"><b class="arp-name">${NAME[h]}</b> <span class="arp-ip">${seg.nodes[h].on ? IP[h] : "off"}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table class="arp-table"><tbody>${body}</tbody></table></div>`;
 }
 
 export function tablesHtml(seg: Segment): string {
@@ -59,7 +64,7 @@ export function tablesHtml(seg: Segment): string {
 function frameLine(f: Frame): string {
   const to = f.to === "all" ? "ff:ff:ff" : dash(mac(f.to));
   const kind = f.arp ? "arp" : "ip";
-  return `<span class="arp-t">${secs(f.t)}</span> <span class="arp-l-${kind}">${esc(NAME[f.from])} \u2192 ${esc(to)}</span>  ${esc(f.text)}`;
+  return `<span class="arp-t">${secs(f.t)}</span> <span class="arp-l-${kind}">${esc(NAME[f.from])} \u2192 ${esc(to)}</span>  ${said(f.text)}`;
 }
 
 export interface Line {
@@ -81,7 +86,7 @@ export function exec(seg: Segment, lines: Line[], text: string): void {
   lines.push({ kind: "cmd", html: esc(text.trim()) });
   const err = seg.command(text);
   for (const x of seg.log.slice(from))
-    lines.push("from" in x ? { kind: "frame", html: frameLine(x) } : { kind: "note", html: `<span class="arp-t">${secs(x.t)}</span> ${esc(x.text)}` });
+    lines.push("from" in x ? { kind: "frame", html: frameLine(x) } : { kind: "note", html: `<span class="arp-t">${secs(x.t)}</span> ${said(x.text)}` });
   if (err) lines.push({ kind: "error", html: esc(err) });
   else if (seg.log.length === from) lines.push({ kind: "note", html: `<span class="arp-t">${secs(seg.now)}</span> nothing sent` });
 }

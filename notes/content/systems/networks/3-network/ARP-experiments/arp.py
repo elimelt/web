@@ -10,14 +10,15 @@ REQUEST, REPLY = 1, 2
 
 def frame(to, op, smac, sip, tmac, tip):
     ip = socket.inet_aton
-    ethernet = to + smac + struct.pack("!H", 0x0806)
+    ethernet = to + smac + struct.pack(
+        "!H", 0x0806)
     return ethernet + struct.pack(
         "!HHBBH6s4s6s4s",
-        1, 0x0800,       # Ethernet, IPv4
-        6, 4,            # bytes in each address
+        1, 0x0800,      # Ethernet, IPv4
+        6, 4,           # address lengths
         op,
-        smac, ip(sip),   # who claims to speak
-        tmac, ip(tip))   # who is meant
+        smac, ip(sip),  # claimed sender
+        tmac, ip(tip))  # who is meant
 
 
 def ask(dev, my_ip, ip):
