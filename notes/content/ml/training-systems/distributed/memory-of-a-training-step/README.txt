@@ -73,6 +73,7 @@ Added on 29 December 2026 (counts only)
                       block has 41.08 bytes per token and hidden unit here and
                       41.33 in saved-tensors.json.
   placements.py       Peak of the 16-layer model for 40 placements of cuts.
-                      Writes placements.json, which the second figure loads.
+                      Writes placements.json. The rule it checks is behind
+                      the note's 80- and 32-layer numbers.
   cuts_by_depth.py    Best cuts against one saved input per layer, by depth,
                       without the loss and with all of it.
