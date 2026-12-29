@@ -76,7 +76,8 @@ print("rate at most 1%, within 0.2 points: Hoeffding", math.ceil(math.log(40) / 
 print("two arms, difference within 0.01 at 95%: Hoeffding, samples in each arm", math.ceil(math.log(40) / 0.01**2))
 win, lose = 0.025, 0.015
 paired = win + lose - (win - lose) ** 2
-print("same queries, one wins 2.5% and loses 1.5%: variance of the difference", paired, "; two separate rates near 1/2:", 0.5, "ratio", 0.5 / paired)
+print("same queries, one wins 2.5% and loses 1.5%: variance of the difference", paired, "; within 0.01 at 95%: Hoeffding, range 2,", math.ceil(math.log(40) * 2 / 0.01**2),
+      "; Bernstein, variance at most 0.04, b = 2,", math.ceil(math.log(40) * 2 * (0.04 + 2 * 0.01 / 3) / 0.01**2))
 
 rng = np.random.default_rng(0)
 means = np.concatenate([rng.random((20_000, 500)).mean(axis=1) for _ in range(10)])
@@ -94,6 +95,20 @@ def fullest_of_two(rng, keys, shards):
 
 print("\nk = 16,384: ln k", math.log(16384), "; 81,326 keys with a choice of two shards, fullest / average in 20 simulated runs:",
       sorted(round(fullest_of_two(rng, 81_326, 16_384) * 16_384 / 81_326, 2) for _ in range(20)))
+
+
+
+def chernoff_level(keys, shards, target):
+    """Load over the average at which one shard's Chernoff bound falls to target."""
+    p, lo, hi = 1 / shards, 1.0, shards / 2
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if keys * kl(mid * p, p) > -math.log(target) else (mid, hi)
+    return hi
+
+
+for k in (16, 256, 16_384):
+    print(f"{k} shards, Chernoff's level at 5%: a given shard {chernoff_level(81_326, k, 0.05):.3f}, the fullest {chernoff_level(81_326, k, 0.05 / k):.3f}")
 
 cases = [("line", v) for v in (0, 0.4, 1)] + [("parabola", v) for v in (0, 20, 49.05, 50, 60, 95)] \
     + [("exponential", v) for v in (0, 0.05, 0.3, 0.75, 1, 1.5)]
