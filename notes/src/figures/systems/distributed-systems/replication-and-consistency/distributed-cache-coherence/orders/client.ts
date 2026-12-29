@@ -2,7 +2,7 @@
 
 import { define, part } from "#lib/figure.ts";
 import { actorOf, allOrders, clean, finished, isWrong, ready, type Program, type Step } from "./model.ts";
-import { choicesHtml, codeHtml, countHtml, sentence, stateHtml, stripsHtml } from "./render.ts";
+import { choicesHtml, codeHtml, countHtml, sentence, stateHtml, stripsHtml, thirdLane } from "./render.ts";
 import { initial } from "./view.ts";
 
 define("cache-orders", (root) => {
@@ -18,6 +18,7 @@ define("cache-orders", (root) => {
     const strips = part(root, "strips");
     strips.innerHTML = stripsHtml(v);
     strips.dataset.lanes = v.program === "replica" || v.program === "log" ? "3" : "2";
+    part(root, "third").textContent = thirdLane(v);
     part(root, "count").innerHTML = countHtml(v);
     part<HTMLButtonElement>(root, "back").disabled = part<HTMLButtonElement>(root, "again").disabled = v.evidence || !v.order;
     part<HTMLButtonElement>(root, "all").disabled = v.seen.size === allOrders(v.program).length;

@@ -1,7 +1,7 @@
 // Markup: one lane per cache with its reads as ticks and its leases as bars,
 // and the write as a band from the moment it arrives to the moment it is done.
 
-import { CACHES, SPAN, run, type Run } from "./model.ts";
+import { CACHES, meanWait, SPAN, run, share, type Run } from "./model.ts";
 
 export interface View {
   term: number;
@@ -10,8 +10,8 @@ export interface View {
 }
 export const START: View = { term: 10, write: 30, cut: [false, true, false] };
 
-const at = (t: number): string => `${((Math.min(t, SPAN) / SPAN) * 100).toFixed(2)}%`;
-const wide = (from: number, to: number): string => `${((Math.max(0, Math.min(to, SPAN) - from) / SPAN) * 100).toFixed(2)}%`;
+const at = (t: number): string => `${((Math.max(0, Math.min(t, SPAN)) / SPAN) * 100).toFixed(2)}%`;
+const wide = (from: number, to: number): string => `${((Math.max(0, Math.min(to, SPAN) - Math.max(0, from)) / SPAN) * 100).toFixed(2)}%`;
 const secs = (t: number): string => `${t.toFixed(1)} s`;
 const age = (old: boolean): string => (old ? "lt-old" : "lt-new");
 
@@ -32,7 +32,15 @@ export function markHtml(v: View, r: Run): string {
 
 export function resultHtml(v: View, r: Run): string {
   const wait = r.done - v.write;
-  return `<b>${r.asked}</b> of ${r.total} answered reads went to the server (${Math.round((r.asked / r.total) * 100)}%). The write waited <b>${wait < 0.05 ? "0 s" : secs(wait)}</b>.`;
+  const n = v.cut.filter(Boolean).length;
+  const mean = meanWait(v.term, n);
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const row = (name: string, asks: string, waits: string) => `<tr><th scope="row">${name}</th><td>${asks}</td><td>${waits}</td></tr>`;
+  return `<table><thead><tr><td></td><th scope="col">Reads that ask the server</th><th scope="col">The write waits</th></tr></thead><tbody>${row(
+    "In this minute",
+    `<b>${pct(r.asked / r.total)}</b> (${r.asked} of ${r.total})`,
+    `<b>${wait < 0.05 ? "0 s" : secs(wait)}</b>`,
+  )}${row("On average", `<b>${pct(share(v.term))}</b> while no write waits`, n && v.term ? `<b>${secs(mean)}</b>, ${v.term} s at most` : "<b>0 s</b>")}</tbody></table>`;
 }
 
 export const laneLabel = (v: View, r: Run, i: number): string => {
@@ -51,6 +59,6 @@ export function render(v: View = START): string {
 ${lanes}
 <div class="lt-row lt-axis" aria-hidden="true"><span class="lt-name"></span><div><span>0</span><span>20</span><span>40</span><span>60 s</span></div></div>
 <div class="lt-sliders"><label>Lease term <output data-part="termsay">${v.term} s</output><input type="range" name="term" min="0" max="60" value="${v.term}" disabled></label><label>The write arrives at <output data-part="writesay">${v.write} s</output><input type="range" name="write" min="0" max="60" value="${v.write}" disabled></label></div>
-<p class="lt-result" data-part="result" aria-live="polite">${resultHtml(v, r)}</p>
-<p class="lt-key"><i class="lt-k-ask"></i> a read that asks the server <i class="lt-k-hit"></i> a read from the cache <i class="lt-k-lease"></i> a lease <i class="lt-k-lost"></i> no answer <span class="lt-k-price"><b class="lt-old">orange</b> is the old price, <b class="lt-new">blue</b> the new one</span></p>`;
+<div class="lt-result" data-part="result" aria-live="polite">${resultHtml(v, r)}</div>
+<p class="lt-key"><span><i class="lt-k-ask"></i>a read that asks the server</span> <span><i class="lt-k-hit"></i>a read from the cache</span> <span><i class="lt-k-lease"></i>a lease</span> <span><i class="lt-k-wait"></i>the write waits</span> <span><i class="lt-k-lost"></i>no answer</span> <span><b class="lt-old">orange</b> is the old price, <b class="lt-new">blue</b> the new one</span></p>`;
 }
