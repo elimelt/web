@@ -77,6 +77,23 @@ export function productAt(size: number, s: number, fresh: boolean): number {
   return 10 ** lo;
 }
 
+/**
+ * The bandwidth-delay product at which ten times the rate and a tenth of the
+ * round trip make a transfer of this size equally fast. Below it the faster
+ * link gains more, above it the shorter round trip.
+ */
+export function balanceAt(size: number, fresh: boolean): number {
+  let lo = 0;
+  let hi = 14;
+  for (let i = 0; i < 44; i++) {
+    const mid = (lo + hi) / 2;
+    const t = { size, rate: 8 * 10 ** mid, rtt: 1, fresh };
+    if (trip(faster(t)).time < trip(nearer(t)).time) lo = mid;
+    else hi = mid;
+  }
+  return 10 ** lo;
+}
+
 // ---------- reading and writing quantities ----------
 
 export type Unit = [name: string, value: number];
