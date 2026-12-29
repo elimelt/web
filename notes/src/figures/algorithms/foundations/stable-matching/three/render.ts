@@ -8,13 +8,13 @@ const TITLES = {
   students: ["Companies ask", "Also stable", "Students ask"],
 };
 
-/** The three stable matchings, read in one side's lists; the run's refusals crossed out. */
+/** The three stable matchings, read in one side's lists; in the companies', their run's refusals are crossed out. */
 export function render(side: "companies" | "students"): string {
-  const no = finish(NINE).refused;
+  const no = side === "companies" ? finish(NINE).refused : [];
   const looks = (m: number[]): Look[] =>
     side === "companies"
       ? NINE.companies.map((l, c) => ({ name: C(c), list: l.map(S), boxed: S(m[c]), crossed: no.filter((p) => p[0] === c).map((p) => S(p[1])) }))
-      : NINE.students.map((l, s) => ({ name: S(s), list: l.map(C), boxed: C(companyOf(m, s)), crossed: no.filter((p) => p[1] === s).map((p) => C(p[0])) }));
+      : NINE.students.map((l, s) => ({ name: S(s), list: l.map(C), boxed: C(companyOf(m, s)), crossed: [] }));
   const all = stable(NINE);
   const drawn = all
     .map((m, k) => {
@@ -25,5 +25,6 @@ export function render(side: "companies" | "students"): string {
     })
     .join("");
   const label = all.map((m, k) => `${TITLES[side][k]}: ${m.map((s, c) => `${C(c)} with ${S(s)}`).join(", ")}`).join(". ");
-  return `<svg class="sm-sides mt-${side}" viewBox="0 0 ${W} ${46 + 3 * ROW}" role="img" aria-label="${label}. Crossed out, refused in the run: ${no.map(([c, s]) => `${C(c)} by ${S(s)}`).join(", ")}.">${drawn}</svg>`;
+  const crossed = no.length ? ` Crossed out, refused in the run: ${no.map(([c, s]) => `${C(c)} by ${S(s)}`).join(", ")}.` : "";
+  return `<svg class="sm-sides mt-${side}" viewBox="0 0 ${W} ${46 + 3 * ROW}" role="img" aria-label="${label}.${crossed}">${drawn}</svg>`;
 }
