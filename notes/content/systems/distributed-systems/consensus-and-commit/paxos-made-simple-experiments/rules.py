@@ -33,16 +33,16 @@ def steps(issued, accepted, answers):
                 yield issued, accepted | new, answers
     for n in NUMBERS - {n for n, _ in issued}:
         for v in VALUES:
-            if p2c(n, v, answers):  # issue: P2c
+            if follows(n, v, answers):  # issue
                 yield issued | {(n, v)}, accepted, answers
 
 
-def p2c(n, v, answers):
+def follows(n, v, answers):
     for S in MAJORITIES:
         reports = [report for a, m, report in answers
                    if m == n and a in S]
         if len(reports) == len(S):
-            top = max(reports)      # the highest number
+            top = max(reports)      # highest number
             if top[1] in ("", v):   # "": none reported
                 return True
     return False
@@ -64,32 +64,7 @@ def reach():
     return seen
 
 
-def too_strict(seen):
-    """Is there a pair of answers that makes P2c forbid a value for no reason?
-
-    For each pair of answers that some state holds for a proposal n not yet
-    issued, and each value P2c then forbids, look for such a state with the
-    same two answers where the other value is already chosen. Returns how many
-    (answers, value) were looked at, and those with no such state.
-    """
-    forbidden, needed = set(), set()
-    for issued, accepted, answers in seen:
-        got = chosen(accepted)
-        for n in NUMBERS - {n for n, _ in issued}:
-            for S in MAJORITIES:
-                pair = frozenset(t for t in answers if t[1] == n and t[0] in S)
-                if len(pair) == 2:
-                    top = max(report for _, _, report in pair)[1]
-                    if top:
-                        forbidden.add((pair, *set(VALUES) - {top}))
-                        if top in got:
-                            needed.add((pair, *set(VALUES) - {top}))
-    return len(forbidden), forbidden - needed
-
-
 if __name__ == "__main__":
     seen = reach()
     print(len(seen), "states")
     print(sum(len(chosen(accepted)) > 1 for _, accepted, _ in seen), "with two values chosen")
-    looked, spare = too_strict(seen)
-    print(looked, "times P2c forbids a value on two answers;", len(spare), "of them without need")
