@@ -50,7 +50,7 @@ export function rowsHtml(s: State): string {
     .map((d, i) => {
       const next = land(e[i], s.next, d.h);
       const worse = Math.abs(next) > Math.abs(e[i]) ? ' class="vs-worse"' : "";
-      return `<div class="vs-row" style="--dir:var(--c-${COLOR[i]})"><p class="vs-head"><span class="vs-name">${d.name}</span> <span class="vs-h">curvature ${d.h}</span> <span class="vs-e">error <b>${num(e[i])}</b></span> <span class="vs-to">next error <span${worse}>${num(next)}</span></span></p>${slice(s, i)}</div>`;
+      return `<div class="vs-row" style="--dir:var(--c-${COLOR[i]})"><p class="vs-head"><span class="vs-name">${d.name}</span> <span class="vs-h">curvature ${d.h}</span> <span class="vs-e"><i class="vs-dot" aria-hidden="true"></i>error <b>${num(e[i])}</b></span> <span class="vs-to"><i class="vs-dot vs-ring" aria-hidden="true"></i>next error <span${worse}>${num(next)}</span></span></p>${slice(s, i)}</div>`;
     })
     .join("");
 }

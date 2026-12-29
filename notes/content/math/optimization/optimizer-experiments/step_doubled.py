@@ -5,7 +5,7 @@ https://arxiv.org/abs/2103.00065, on a network small enough for any machine.
 tanh network 2-24-24-1, squared loss, 40 points of a made-up target.
 
 python3 step_doubled.py            prints a summary for seeds 0 to 3
-python3 step_doubled.py OUT.json   also writes seed 0, for the figure
+python3 step_doubled.py OUT.json   also writes seed 2, for the figure
 """
 import json
 import sys
@@ -74,16 +74,19 @@ def train(net, step_at, every=100, near=()):
 if __name__ == "__main__":
     for seed in range(4):
         net = Net(seed)
-        near = {*range(0, 300, 10), *range(SWITCH, SWITCH + 300, 5)} if seed == 0 else ()
+        near = {*range(0, 300, 10), *range(SWITCH, SWITCH + 300, 5)} if seed == 2 else ()
         curvature, losses, checks = train(net, lambda k: 0.2 if k < SWITCH else 0.4, near=near)
         at = dict(curvature)
         print(f"seed {seed}: curvature {at[0]:.2f} at first, {at[SWITCH]:.2f} at step {SWITCH}, {at[STEPS]:.2f} at the end")
         print(f"  loss {losses[0]:.4f} at first, {losses[SWITCH]:.5f} at step {SWITCH}, "
               f"then up to {losses[SWITCH:].max():.2f} at step {SWITCH + losses[SWITCH:].argmax()}, {losses[-1]:.5f} at the end")
+        first = next(k for k, s in curvature if s >= 9.9)
+        held = [s for k, s in curvature if first <= k <= SWITCH]
+        print(f"  curvature first above 9.9 at step {first}, then between {min(held):.2f} and {max(held):.2f} until step {SWITCH}")
         print("  steps that raised the loss: %d of the first half, %d of the second"
               % ((np.diff(losses[:SWITCH + 1]) > 0).sum(), (np.diff(losses[SWITCH:]) > 0).sum()))
         print("  power iteration against the whole Hessian, largest difference %.4f" % max(abs(a - b) for _, a, b in checks))
-        if seed == 0 and len(sys.argv) > 1:
+        if seed == 2 and len(sys.argv) > 1:
             bins = [losses[i:i + 100] for i in range(0, STEPS, 100)]
             json.dump({
                 "curvature": [[k, round(float(s), 3)] for k, s in curvature],

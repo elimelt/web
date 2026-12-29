@@ -74,14 +74,21 @@ for name, A in (("raw", ones(X)), ("standardized", ones(std(X)))):
             if f(w) - low <= tol:
                 return k
     print("  gap 1e-8, step 1/L:", until(1e-8, 1 / L), "  step 40/L:", until(1e-8, 40 / L))
-    w, a, fw, k = np.zeros(p), 1.0, f(np.zeros(p)), 0
+    w = np.zeros(p)
+    for k in range(4):
+        q = 1 / (1 + np.exp(-A @ w))
+        print(f"  step 40/L = {40 / L:.1f}, after {k}: loss {f(w):.2f}, top curvature {top(w):.3f}, limit {2 / top(w):.1f}, "
+              f"{np.mean((q < 0.01) | (q > 0.99)):.0%} of examples predicted with 99% certainty")
+        w = w - 40 / L * grad(w)
+    w, a, fw, k, tries = np.zeros(p), 1.0, f(np.zeros(p)), 0, 0
     while fw - low > 1e-8:  # line search: try twice the last step, halve until the loss falls enough
         g, a = grad(w), 2 * a
+        tries += 1
         while f(w - a * g) > fw - 1e-4 * a * g @ g:
-            a /= 2
+            a, tries = a / 2, tries + 1
         w, k = w - a * g, k + 1
         fw = f(w)
-    print("  gap 1e-8, with a line search:", k)
+    print("  gap 1e-8, with a line search:", k, "steps,", tries, "losses tried")
     for m in (47, 48):
         w = np.zeros(p)
         for k in range(20_000):
