@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { A, LEAST, N, SHAPES, SIDE, judge, listOf } from "./model.ts";
+import { A, LEAST, N, SHAPES, SIDE, col, judge, listOf, row } from "./model.ts";
 
 const everyPairMeets = (shape: number[]) => {
   const lists = Array.from({ length: N }, (_, m) => new Set(listOf(shape, m)));
@@ -43,11 +43,16 @@ test("row fails, row and column and the six work, and nothing shorter does", () 
   assert.equal(six, 960);
 });
 
-test("six dead machines can stop the lists of six, five can't; one dead row stops row and column", () => {
+test("six dead machines can stop the lists of six, five can't; row and column fall to five, never to four", () => {
   const all = Array.from({ length: N }, (_, m) => m);
   const stops = (shape: number[], dead: number[]) => all.every((m) => listOf(shape, m).some((v) => dead.includes(v)));
   assert.ok(stops(SHAPES.six, SHAPES.six));
   assert.ok(stops(SHAPES.cross, SHAPES.row));
-  for (const five of choose(all, 5)) assert.ok(!stops(SHAPES.six, five));
+  for (const five of choose(all, 5)) {
+    assert.ok(!stops(SHAPES.six, five));
+    // With row and column, the dead stop everyone when they touch every row or every column.
+    assert.equal(stops(SHAPES.cross, five), [row, col].some((of) => new Set(five.map(of)).size === SIDE));
+  }
+  for (const four of choose(all, 4)) assert.ok(!stops(SHAPES.cross, four));
   assert.equal(SIDE, 5);
 });

@@ -15,7 +15,7 @@ class RicartAgrawala:
             self.send(m, "request", self.clock)
 
     def receive(self, sender, kind, stamp):
-        self.clock = max(self.clock, stamp)
+        self.clock = max(self.clock, stamp) + 1
         if kind == "reply":
             self.missing.remove(sender)
         elif self.mine and self.mine < (stamp, sender):

@@ -29,3 +29,13 @@ test("with votes taken back everyone writes, for 42 to 50 messages", () => {
   assert.ok(m.every((o) => o.messages === 42 + 2 * o.back.length));
   assert.ok(PAIRS.every((p) => p.length === 2));
 });
+
+test("a vote goes back only to an earlier request, from a machine that knows it is behind", () => {
+  for (const r of data.rows) {
+    const o = withTakingBack(r.first.split("") as Name[]);
+    assert.equal(o.gave.reduce((n, g) => n + g.votes, 0), o.back.length);
+    // A, B and C asked in that order, so an earlier letter is an earlier request.
+    for (const g of o.gave) assert.ok(g.to.every((n) => n < g.name) && g.told < g.name);
+  }
+  assert.deepEqual(withTakingBack(START).gave, [{ name: "C", votes: 2, to: ["A"], told: "B" }]);
+});
