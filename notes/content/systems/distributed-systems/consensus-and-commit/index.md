@@ -2,10 +2,8 @@
 title: Consensus and Atomic Commit
 category: Distributed Systems
 tags:
-  - distributed systems
   - consensus
-  - paxos
-  - two-phase commit
+  - transactions
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

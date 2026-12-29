@@ -1,11 +1,8 @@
 ---
 title: System Design Principles
-category: Systems Research
+category: Software Engineering
 tags:
-  - systems research
-  - design
-  - locality
-  - papers
+  - system-design
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

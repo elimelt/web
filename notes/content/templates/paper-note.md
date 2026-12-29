@@ -1,6 +1,6 @@
 ---
 title: Replace with paper title
-category: Systems Research
+category: Replace with category
 tags:
   - paper-notes
 date: 2026-07-31
@@ -55,7 +55,3 @@ controls, or deployment constraints.
 ## Sources
 
 - [Paper title](https://example.com)
-
-## Related notes
-
-- [[path/to/related-note|related note]]
