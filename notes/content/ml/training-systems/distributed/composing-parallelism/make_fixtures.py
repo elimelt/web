@@ -1,6 +1,7 @@
 """Writes planner-fixtures.json: planner.py's outputs on a seeded random grid
 of configurations plus the published ones, which the browser figure's
-TypeScript port (components/parallel-planner/model.ts) must reproduce.
+TypeScript port must reproduce
+(src/figures/ml/training-systems/distributed/composing-parallelism/divide-cluster/planner.ts).
 
 Run: python make_fixtures.py
 """
@@ -56,7 +57,8 @@ def grid(n=90, seed=7):
                    world=world, tp=tp, cp=cp, pp=pp, ep=ep, seq=seq, global_batch=gb, micro_batch=mb,
                    zero=rng.choice([0, 1, 2, 3]), recompute=rng.choice(["none", "selective", "full"]),
                    schedule=sched, v=rng.choice([1, 2, 4]), order=rng.choice(["dp-pp", "pp-dp"]),
-                   efficiency=rng.choice([0.4, 0.55, 0.7]), overlap_ep=rng.random() < 0.3)
+                   efficiency=rng.choice([0.4, 0.55, 0.7]), overlap_ep=rng.random() < 0.3,
+                   tp_style=rng.choice(["megatron", "megatron", "dtensor"]), shard=rng.choice([0, 0, 2, 8]))
         out.append(cfg)
     return out
 
