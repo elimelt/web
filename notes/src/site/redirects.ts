@@ -41,10 +41,19 @@ export function redirects(): Map<string, string> {
       for (const from of p.endsWith("/") ? [p, p.slice(0, -1), `${p}index.html`] : [p, `${p}.html`]) if (from) add(from, `/${n.slug}`);
     }
   }
+  // Addresses are lower case. Files with capitals were once served as they are.
+  for (const n of corpus().notes) {
+    const name = `/${n.file.replace(/\.mdx?$/, "")}`;
+    if (name === name.toLowerCase()) continue;
+    add(name, `/${n.slug}`);
+    add(`${name}.html`, `/${n.slug}`);
+  }
+  const gone = retired();
   for (const tag of lines(path.join(ROOT, ".notes/legacy-tags.txt"))) {
-    if (is(`/tags/${tag}`)) continue;
+    // A tag that is gone leaves a page that forwards, and Pages finds it with or without .html.
+    if (is(`/tags/${tag}`) || gone.has(tag)) continue;
     const slug = tagSlug(tag);
-    const to = all.has(`/tags/${slug}`) ? `/tags/${slug}` : retired().get(slug) ?? "/tags/";
+    const to = all.has(`/tags/${slug}`) ? `/tags/${slug}` : gone.get(slug) ?? "/tags/";
     add(`/tags/${tag}.html`, to);
     if (tag !== slug) add(`/tags/${tag}`, to);
   }

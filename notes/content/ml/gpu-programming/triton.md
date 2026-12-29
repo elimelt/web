@@ -6,8 +6,7 @@ aliases:
 category: Machine Learning Systems
 tags:
   - gpu
-  - triton
-  - cuda
+  - parallel-programming
 date: 2025-04-02
 updated: 2026-12-22
 authors:

@@ -2,10 +2,8 @@
 title: Replication and Consistency
 category: Distributed Systems
 tags:
-  - distributed systems
   - replication
   - consistency
-  - crdts
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

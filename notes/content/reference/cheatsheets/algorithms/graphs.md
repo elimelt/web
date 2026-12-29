@@ -2,17 +2,10 @@
 title: Graph Theory
 aliases:
   - cheatsheets/algorithms/graphs
-category: Reference
+category: Algorithms
 tags:
   - graphs
-  - trees
-  - bfs
-  - dfs
-  - bipartite graphs
-  - topological sorting
-  - minimum-spanning-tree
-  - disjoint-sets
-  - acyclic graphs
+  - cheatsheet
 date: 2024-04-27
 updated: 2026-12-22
 authors:
