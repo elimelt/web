@@ -17,7 +17,11 @@ define("five-programs", (root) => {
     const said = GUESSES.find((g) => g.id === guess);
     const mark = row.querySelector<HTMLElement>(".fp-guess")!;
     mark.hidden = !said || guess === right;
-    if (said) mark.style.width = `${length(said.factor(Number(row.dataset.atN)))}%`;
+    if (said) {
+      const width = length(said.factor(Number(row.dataset.atN)));
+      mark.style.width = `${width}%`;
+      mark.classList.toggle("fp-beyond", width === 100);
+    }
     const count = row.querySelectorAll(".fp-count")[1].textContent;
     const wrong = said && guess !== right ? `, not ${said.label}` : "";
     row.querySelector(".fp-said")!.textContent = `${count} steps${wrong}. ${row.querySelector(".fp-why")!.textContent}`;
