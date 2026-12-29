@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { WIDTHS, chance, fullBands, isPair, measured, pair, bandsOf } from "./model.ts";
+import { fit } from "./render.ts";
 import reference from "./reference.json" with { type: "json" };
 
 const ids = Object.keys(reference.full).filter(isPair);
@@ -49,4 +50,11 @@ test("what the text says about widths", () => {
   assert.deepEqual(widths("799"), [1, 2, 3, 4]);
   assert.ok(!widths("1202").includes(8) && widths("1200").includes(8));
   assert.equal(pair("1599" as never).coins.replaceAll("0", "").length, 195);
+});
+
+test("every size of band fits the same box, in coins of about one size", () => {
+  for (let r = 1; r <= WIDTHS; r++) {
+    const [columns, side] = fit(r);
+    assert.ok(side >= 16 && side < 26, `${r}: ${columns} columns, ${side} coins to a side`);
+  }
 });

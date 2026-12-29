@@ -6,6 +6,7 @@ import { START, coinsSvg, curveLabel, curveSvg, heads, two, verdict } from "./re
 
 define("minhash-rewrap", (root) => {
   const slider = part<HTMLInputElement>(root, "width");
+  const back = part<HTMLButtonElement>(root, "back");
   let low: PairId = START.low;
   const draw = eachFrame(() => {
     const r = Number(slider.value);
@@ -20,6 +21,7 @@ define("minhash-rewrap", (root) => {
       svg.setAttribute("aria-label", verdict(id, r));
       part(root, `${name}-verdict`).textContent = verdict(id, r);
     }
+    back.hidden = low === START.low;
     const curve = root.querySelector('svg[data-part="curve"]')!;
     curve.innerHTML = curveSvg(low, r);
     curve.setAttribute("aria-label", curveLabel(low, r));
@@ -28,6 +30,11 @@ define("minhash-rewrap", (root) => {
   // A browser may restore the slider of an earlier visit.
   draw();
   slider.addEventListener("input", draw);
+  back.addEventListener("click", () => {
+    low = START.low;
+    slider.focus({ preventScroll: true }); // the button is about to go
+    draw();
+  });
   return {
     /** "8" sets the band size; "1202:8" the second pair as well. */
     apply(state) {

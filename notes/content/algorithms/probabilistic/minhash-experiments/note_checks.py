@@ -114,7 +114,11 @@ meta, crawl = (json.load(open(f"{DIR}/{n}.json")) for n in ("meta", "analysis"))
 full = meta["full"]["32x8"]
 print("crawl, 32 x 8:", full, "missed", meta["pairsGe08"] - full["candGe08"], "of", meta["pairsGe08"], "| all pairs", meta["allPairs"])
 at = crawl["pairs_ge"]
-says("thousands of pairs between 0.3 and 0.8", (at["0.3"] - at["0.8"]) / 1000, 82, 0)
+print("pairs between 0.3 and 0.8:", at["0.3"] - at["0.8"])
+some, more = (meta["full"][s]["candidates"] for s in ("32x8", "64x4"))
+says("millions of candidates from 32 bands of 8", some / 1e6, 1.12)
+says("millions of candidates from 64 bands of 4", more / 1e6, 1.16)
+says("more of them", more / some - 1, 0.03)
 n = int(crawl["median_set"])
 print("exact index at 0.8: the rarest", n - -(-n * 8 // 10) + 1, "of", n, "phrases")
 # The largest cluster is joined by pairs at 0.8 or more, though not each two of its pages need be one.
