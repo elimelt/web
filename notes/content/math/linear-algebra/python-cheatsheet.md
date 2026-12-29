@@ -4,11 +4,8 @@ aliases:
   - linear-algebra/python-cheatsheet
 category: Mathematics
 tags:
-  - linear algebra
-  - numpy
-  - matplotlib
-  - matrices
-  - vectors
+  - linear-algebra
+  - cheatsheet
 date: 2024-12-08
 updated: 2026-12-22
 authors:

@@ -1,9 +1,6 @@
 ---
 title: Java
 category: Software Engineering
-tags:
-  - java
-  - jvm
 date: 2026-12-07
 updated: 2026-12-22
 status: evergreen
