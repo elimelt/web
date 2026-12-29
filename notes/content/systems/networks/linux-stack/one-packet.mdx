@@ -1,0 +1,131 @@
+---
+title: One packet, end to end
+category: Networks
+tags:
+  - linux
+  - interrupts
+  - benchmarks
+date: 2026-12-29
+authors:
+  - elimelt
+status: evergreen
+description: Follow one recorded packet from the network card's interrupt to the return of recv, tell the microseconds spent on the packet from those spent on waking the program, and move the program until most of the waking is gone.
+sources:
+  - title: "Peter et al., Arrakis: The Operating System is the Control Plane, OSDI 2014"
+    url: https://homes.cs.washington.edu/~drkp/papers/arrakis-osdi14.pdf
+    type: paper
+  - title: "Linux v6.18, net/core/dev.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c
+    type: source
+  - title: "Linux v6.18, net/ipv4/udp.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/udp.c
+    type: source
+  - title: "Linux v6.18, kernel/sched/core.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c
+    type: source
+  - title: "Linux v6.18, drivers/net/virtio_net.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c
+    type: source
+  - title: "Linux v6.18, CPU idle time management"
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/pm/cpuidle.rst
+    type: docs
+---
+
+<OnePacketLine id="line" />
+
+The packet is an answer from a name server, 72 bytes long. The program that asked for it was asleep in `recv` on CPU 1, and this network card interrupts CPU 2. Each time is a stamp that the kernel left while the packet went by, and the drawing is to scale.<Side>Linux 6.18 in a virtual machine. It is one real packet out of the middle tenth of 800, the one closest to the medians.</Side>
+
+The packet lay in the program's queue 4.3 µs after the interrupt. Once the program ran, it had read the packet within 2.8 µs. The 25.0 µs in between went into getting the program to run.
+
+## What the packet needs
+
+**0 µs, the interrupt.** The card has already written the packet to memory, into a buffer that the driver had lent it through a ring. The interrupt says only that something has arrived. Its handler doesn't look at the packet either. It [switches the card's further interrupts off, notes that the card wants attention](https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c#L751) and returns within a microsecond.
+
+The interrupt also settles where everything up to the queue will happen. The card's receive queue has one interrupt, the interrupt goes to CPU 2 because `/proc/irq/52/smp_affinity` says so, and that CPU does everything the protocols need, whichever program the packet is for.<Side>A card with several receive queues has an interrupt for each, and spreads its flows over them.</Side>
+
+**1.3 µs, the softirq.** Interrupt handlers have to be short, because other interrupts wait while one runs. So the handler left the real work to a *softirq*, which Linux runs right after the handler, with interrupts allowed again. [`net_rx_action`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L7745) asks the driver for packets until there are none left or it has had its share.
+
+**2.7 µs, a buffer with a name.** The driver has taken the packet out of the ring and wrapped it in an `sk_buff`, the form in which the rest of the kernel knows it. If a neighbour from the same TCP stream had arrived with it, the two could be merged here and travel on as one. This packet is alone.
+
+**3.6 µs, IP and UDP.** IP checks the header and sees that the packet is for this machine. UDP [finds the socket by its addresses and ports](/systems/networks/4-transport/udp) and [appends the packet to the socket's queue](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/udp.c#L1699).
+
+**4.3 µs, in the queue.** Everything the protocols have to do is done. What is left is to copy 44 bytes to the program, and the program isn't there to take them.
+
+## What the program needs
+
+CPU 1 had nothing to run, so it had halted. A halted CPU executes nothing, not even a look at whether there is something to do. It has to be interrupted.
+
+UDP calls [`sock_def_readable`](https://github.com/torvalds/linux/blob/v6.18/net/core/sock.c#L3542), which wakes whoever sleeps on the socket. To wake a thread is to put it on the list of threads that some CPU should run, and the program belongs to CPU 1. So CPU 2 leaves it a note and [sends it an interrupt](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c#L3844), called an inter-processor interrupt or IPI.
+
+The IPI left at 5.4 µs and arrived at 26.3. CPU 1 came out of its idle loop, read the note, picked the program as the thread to run and switched to it at 29.3. Only then did `recv` find the packet, copy it and return.
+
+None of these steps depends on what is in the packet, or on how many wait in the queue. A second packet arriving during the wait would have needed no wakeup of its own: one wakeup tells the program to look, and it finds them all.
+
+## Where should the program wait?
+
+Two CPUs are on offer. CPU 1 is free. CPU 2 is the one that gets interrupted and has to run the softirq as well. The program can sleep on either. That CPU can be left to halt, or be kept awake by something else, here a loop that gives way to anyone. Or the program doesn't sleep at all and *spins*: it calls `recv` again and again, with a flag that makes it return at once when there is nothing.
+
+Decide where you'd put it, and then look.
+
+<OnePacketPlaces id="places" />
+
+Wherever the program waits, the first blue stretch hardly changes. The packet needs the same work in all six rows, about 3.7 to 4.7 µs at the median.
+
+**CPU 2 beats the free CPU.** When the program sleeps on the CPU that runs the softirq, no other CPU has to be told. The softirq puts the program on its own CPU's list and ends, and the CPU switches to the program. That takes 2.2 µs instead of 22.3.
+
+**Keeping CPU 1 awake doesn't spare it the interrupt.** It is running another thread now, and something has to make it stop and choose again. The wait only shrinks from 22.3 µs to 16.9.
+
+More is gained on <Try on="places" do="90">the slow packets</Try>. With CPU 1 halted, one answer in ten takes longer than 170 µs. With CPU 1 awake that mark is at 38. Nearly all of the difference lies between the sending of the IPI and its arrival. A halted virtual CPU gives its core back to the host, and may have to wait to get it again. In the other rows the blue grows instead: CPU 2 was slower at the same work, and the stamps don't show why.
+
+**Spinning needs no wakeup at all**, and on either CPU it is the fastest way. But on CPU 1 it wins only 1.7 µs over a program that sleeps on CPU 2, and for that it keeps a CPU at full load even when nothing arrives.
+
+All this holds for one packet at a time. When packets come so fast that the softirq needs most of CPU 2, a program there gets what the softirq leaves, and the free CPU can be the better place. That wasn't measured here.
+
+## What a virtual machine adds
+
+On this machine a virtual CPU can neither halt nor send an IPI by itself. Both leave the virtual machine for the hypervisor. `CPUID`, an instruction that always makes this trip and otherwise does next to nothing, takes 6.8 µs here. From waking the program to being done, CPU 2 was busy for 9 µs when the program slept on CPU 1, and for less than 1 when it slept on CPU 2. So the wakeup is dearer here than on a real machine, and the microseconds above shouldn't be carried elsewhere.
+
+What does carry over is which steps there are, and that waking an idle CPU outweighs the work on a small packet. The authors of [Arrakis](https://homes.cs.washington.edu/~drkp/papers/arrakis-osdi14.pdf) (2014, Table 1) stamped UDP packets through Linux on a 2.2 GHz Xeon:
+
+| | here | their server |
+| --- | --- | --- |
+| Packet through the kernel, reader's CPU idle | 4.5 µs | 1.24 µs |
+| Getting the reader to run, its CPU idle | 22.3 µs | 2.40 µs |
+| The same, reader already running | – | 0.17 µs |
+
+On their server the wakeup of an idle CPU cost about twice as much as the packet's way up through the stack. Here it costs five times as much.
+
+A real CPU has a cheaper way to sleep, which this virtual machine isn't offered. On Intel servers Linux idles with [`MWAIT`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/mwait.h#L100), which stops the CPU until somebody writes to one particular address. The waker then [writes there and sends no IPI](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c#L3828).
+
+What remains is the time to come out of the sleep, and that depends on how deep it was. For Intel's Sapphire Rapids servers [the kernel reckons](https://github.com/torvalds/linux/blob/v6.18/drivers/idle/intel_idle.c#L1021) with 1 µs for the lightest state and up to 290 µs for the deepest. A program can forbid the deep ones by writing the latency it will put up with to [`/dev/cpu_dma_latency`](https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/pm/cpuidle.rst) and keeping the file open.
+
+## Stamp your own
+
+Every stamp is a small eBPF program on a [tracepoint](/systems/operating-systems/ebpf/hooks) that the kernel already has at that spot. These three mark the end of the packet's part and the start of the program's:
+
+<Listing id="code" file="one-packet-experiments/path.bpf.c" lines="111-135" name="path.bpf.c" />
+
+`stamp` writes the time and the CPU to a buffer shared with the program that asks the questions. The filters matter more than the clock: `reader` and `port` keep out other people's packets.
+
+The stamps cost time as well, and it lies in the numbers above. With only the first one left in, the median from the interrupt to the answer was 5.4 µs instead of 6.5 for the program spinning on CPU 1, 6.3 instead of 8.3 for the one asleep on CPU 2, and 29.0 instead of 32.0 for the one asleep on CPU 1.
+
+They also begin with the interrupt. What happened to the packet before, on the wire, in the card and in the hypervisor, they can't show.
+
+<details>
+<summary>Machine, method and medians</summary>
+
+A virtual machine with 4 virtual CPUs (Intel Xeon, 2.3 GHz), Linux 6.18.44, one virtio network card with one receive queue. One DNS question every 33 ms, each asked after the last was answered, so that no two packets are under way at once. The ways of waiting took turns in 16 rounds, in alternating order, with nothing else running on purpose. Program, stamps and data are in [`one-packet-experiments`](one-packet-experiments/README.txt).
+
+| The program | in the queue after | until it runs | `recv` returns at | slowest tenth from | rounds’ medians |
+| --- | --- | --- | --- | --- | --- |
+| Sleeps on CPU 1 | 4.5 | 22.3 | 32.0 | 170.4 | 23.8–52.5 |
+| Sleeps on CPU 1, kept awake | 4.6 | 16.9 | 23.9 | 38.3 | 20.5–39.3 |
+| Sleeps on CPU 1, beside a busy program | 4.6 | 17.0 | 24.2 | 41.3 | 20.6–44.2 |
+| Spins on CPU 1 | 4.7 | – | 6.5 | 18.0 | 3.6–20.4 |
+| Sleeps on CPU 2 | 4.1 | 2.2 | 8.3 | 24.7 | 4.7–24.3 |
+| Sleeps on CPU 2, kept awake | 3.7 | 1.9 | 7.4 | 23.5 | 4.8–14.8 |
+| Spins on CPU 2 | 4.0 | – | 5.6 | 19.6 | 3.5–22.0 |
+
+Times are medians in microseconds since the interrupt, except that “until it runs” counts from the arrival in the queue. The last column shows how far they moved from round to round, so the digits mean little by themselves. The order does: in each of the 16 rounds, CPU 2 beat CPU 1 for a sleeping program, whether CPU 1 was kept awake or not, and spinning on CPU 1 beat sleeping on CPU 2. The loop that keeps a CPU awake runs in the scheduling class `SCHED_IDLE`, below every other program. An ordinary busy program in its place made little difference.
+
+</details>
