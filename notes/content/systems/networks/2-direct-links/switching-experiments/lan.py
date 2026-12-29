@@ -1,158 +1,145 @@
-"""Build a switched LAN out of Linux bridges and veth pairs in the current
-network namespace, and read its state from sysfs.
+"""The note's LAN, built from Linux bridges and veth pairs with iproute2.
 
-Run every experiment inside a fresh network and mount namespace, with sysfs
-remounted so /sys/class/net shows that namespace's devices only:
+Three bridges s1, s2, s3 in a line, and a spare cable between s1 and s3. Every
+bridge has four ports: 1 and 2 are sockets for hosts, 3 and 4 hold cables.
 
-    unshare -nm --propagation private sh -c \
-        'mount -t sysfs sysfs /sys && python3 stp_runs.py ...'
+    s1: 3 to s2, 4 to s3      s2: 3 to s1, 4 to s3      s3: 3 to s2, 4 to s1
 
-Nothing here touches the host's own interfaces; the namespace and every
-device in it disappear when the process exits.
+A host is the far end of a socket's veth pair, up and carrying the host's
+address. An empty socket has its far end down, so the bridge port has no carrier.
+
+Always run inside a fresh network and mount namespace (see run.sh): nothing
+here is visible to, or can touch, the machine's own interfaces.
 """
 
+import json
 import os
 import socket
 import struct
+import subprocess
 import time
-
-from pyroute2 import IPRoute
 
 SYS = "/sys/class/net"
 ETH_TYPE = 0x88B5  # IEEE 802 local experimental ethertype
-STATE_NAMES = {0: "disabled", 1: "listening", 2: "learning", 3: "forwarding", 4: "blocking"}
+STATES = ["disabled", "listening", "learning", "forwarding", "blocking"]
+SWITCHES = {"s1": 4096, "s2": 8192, "s3": 12288}  # priority, so s1 has the lowest ID
+CABLES = {  # name: (one port, the other port)
+    "s1-s2": (("s1", 3), ("s2", 3)),
+    "s2-s3": (("s2", 4), ("s3", 3)),
+    "s1-s3": (("s1", 4), ("s3", 4)),
+}
+HOMES = {"A": ("s1", 1), "B": ("s2", 1), "C": ("s3", 1)}
+COST = 1  # so a distance is a number of cables
+MAC = {h: bytes([2, 0, 0, 0, 0, 10 + i]) for i, h in enumerate("ABC")}
+NAME = {m.hex(":"): h for h, m in MAC.items()}
 
 
-def wr(path, val):
+def port(sw, n):
+    return f"{sw}p{n}"
+
+
+def host_end(sw, n):
+    return f"{sw}h{n}"
+
+
+def ip(*lines):
+    subprocess.run(["ip", "-batch", "-"], input="\n".join(lines) + "\n", text=True, check=True)
+
+
+def write(path, value):
     with open(path, "w") as f:
-        f.write(str(val))
+        f.write(str(value))
 
 
-def rd(path):
+def read(path):
     with open(path) as f:
         return f.read().strip()
 
 
-def check_namespace():
-    """Refuse to run where the host's interfaces are visible."""
-    names = set(os.listdir(SYS))
-    if names - {"lo"}:
-        raise SystemExit(f"not a fresh network namespace (sees {sorted(names)})")
-
-
-def mac(i):
-    return bytes([0x02, 0, 0, 0, 0, i])
-
-
-def mac_str(b):
-    return ":".join(f"{x:02x}" for x in b)
-
-
 class Lan:
-    """switches: {name: priority}; links: [(a, b, cost)]; hosts: {host: switch}."""
-
-    def __init__(self, switches, links, hosts, stp=True, ageing=None):
-        check_namespace()
-        for k in ("all", "default"):  # no IPv6 neighbour discovery noise, if IPv6 exists
+    def __init__(self, stp, spare):
+        """stp: run the kernel's spanning tree. spare: the s1-s3 cable starts plugged in."""
+        if set(os.listdir(SYS)) - {"lo", "bonding_masters"}:
+            raise SystemExit("not a fresh network namespace")
+        for k in ("all", "default"):
             if os.path.exists(f"/proc/sys/net/ipv6/conf/{k}"):
-                wr(f"/proc/sys/net/ipv6/conf/{k}/disable_ipv6", 1)
-        self.ip = IPRoute()
-        self.switches = dict(switches)
-        self.links = list(links)
-        self.hosts = dict(hosts)
-        self.ports = {s: [] for s in switches}  # switch -> [port ifname]
-        self.link_ports = {}  # (a, b) -> (port on a, port on b)
-        ip = self.ip
-        for s, prio in switches.items():
-            br = s.lower()
-            ip.link("add", ifname=br, kind="bridge")
-            wr(f"{SYS}/{br}/bridge/stp_state", 1 if stp else 0)
-            wr(f"{SYS}/{br}/bridge/priority", prio)
-            if ageing is not None:
-                wr(f"{SYS}/{br}/bridge/ageing_time", ageing)
-        for a, b, cost in links:
-            pa, pb = f"{a}{b}".lower(), f"{b}{a}".lower()
-            ip.link("add", ifname=pa, kind="veth", peer=pb)
-            self._enslave(a, pa, cost)
-            self._enslave(b, pb, cost)
-            self.link_ports[(a, b)] = (pa, pb)
-        for i, (h, s) in enumerate(sorted(hosts.items())):
-            hif, pif = f"h{h}".lower(), f"{s}h{h}".lower()
-            ip.link("add", ifname=hif, kind="veth", peer=pif)
-            ip.link("set", index=self.idx(hif), address=mac_str(mac(0x0A + i)))
-            self._enslave(s, pif, None)
-        self.host_mac = {h: mac(0x0A + i) for i, h in enumerate(sorted(hosts))}
-        self.socks = {}
+                write(f"/proc/sys/net/ipv6/conf/{k}/disable_ipv6", 1)
+        cmds = [f"link add {s} type bridge stp_state {int(stp)} priority {p} mcast_snooping 0" for s, p in SWITCHES.items()]
+        peer = {}
+        for (a, i), (b, j) in CABLES.values():
+            cmds.append(f"link add {port(a, i)} type veth peer name {port(b, j)}")
+        for s in SWITCHES:
+            for n in (1, 2):
+                cmds.append(f"link add {port(s, n)} type veth peer name {host_end(s, n)}")
+        # joined in order, so the kernel gives them the numbers 1 to 4
+        cmds += [f"link set {port(s, n)} master {s}" for s in SWITCHES for n in (1, 2, 3, 4)]
+        ip(*cmds)
+        for s in SWITCHES:
+            for n in (1, 2, 3, 4):
+                assert int(read(f"{SYS}/{port(s, n)}/brport/port_no"), 16) == n
+                write(f"{SYS}/{port(s, n)}/brport/path_cost", COST)
+        self.at, self.sock = {}, {}
+        up = [port(s, n) for s in SWITCHES for n in (1, 2, 3, 4) if (s, n) != ("s1", 4)]
+        ip(*[f"link set {d} up" for d in list(SWITCHES) + up])
+        self.spare = False
+        for h, home in HOMES.items():
+            self.plug(h, home)
+        if spare:
+            self.cable("s1-s3", True)
+        self.t0 = time.monotonic()
 
-    def idx(self, name):
-        return self.ip.link_lookup(ifname=name)[0]
+    def plug(self, h, home):
+        dev = host_end(*home)
+        ip(f"link set {dev} address {MAC[h].hex(':')}", f"link set {dev} up")
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_TYPE))
+        s.bind((dev, ETH_TYPE))
+        s.setblocking(False)
+        self.at[h], self.sock[h] = home, s
 
-    def _enslave(self, s, port, cost):
-        self.ip.link("set", index=self.idx(port), master=self.idx(s.lower()))
-        self.ports[s].append(port)
-        if cost is not None:
-            wr(f"{SYS}/{s.lower()}/brif/{port}/path_cost", cost)
+    def move(self, h, home):
+        ip(f"link set {host_end(*self.at[h])} down")
+        self.sock[h].close()
+        self.plug(h, home)
 
-    def up(self):
-        """Bring every device up; return the time just after the last one."""
-        names = [s.lower() for s in self.switches]
-        for ports in self.ports.values():
-            names += ports
-        names += [f"h{h}".lower() for h in self.hosts]
-        for n in names:
-            self.ip.link("set", index=self.idx(n), state="up")
-        for h in self.hosts:
-            sk = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_TYPE))
-            sk.bind((f"h{h}".lower(), ETH_TYPE))
-            sk.setblocking(False)
-            self.socks[h] = sk
-        return time.monotonic()
+    def cable(self, name, up):
+        (a, i), _ = CABLES[name]
+        ip(f"link set {port(a, i)} {'up' if up else 'down'}")
 
-    def set_link(self, a, b, up):
-        pa, _ = self.link_ports[(a, b)]
-        self.ip.link("set", index=self.idx(pa), state="up" if up else "down")
+    def send(self, src, dst, signed=None, seq=0):
+        """dst: a host or '*'. signed: another host whose address goes in as the source."""
+        to = b"\xff" * 6 if dst == "*" else MAC[dst]
+        self.sock[src].send(to + MAC[signed or src] + struct.pack("!HI", ETH_TYPE, seq) + bytes(42))
 
-    def port_states(self):
-        out = {}
-        for s, ports in self.ports.items():
-            for p in ports:
-                out[p] = int(rd(f"{SYS}/{s.lower()}/brif/{p}/state"))
-        return out
-
-    def bridge_attr(self, s, attr):
-        return rd(f"{SYS}/{s.lower()}/bridge/{attr}")
-
-    def fdb(self, s):
-        """Learned (non-local) entries: {mac: (port_no, age in s)}."""
-        with open(f"{SYS}/{s.lower()}/brforward", "rb") as f:
-            raw = f.read()
-        out = {}
-        for off in range(0, len(raw) - len(raw) % 16, 16):
-            m, port_no, is_local, age, port_hi = struct.unpack_from("6sBBIB", raw, off)
-            if not is_local:
-                out[mac_str(m)] = ((port_hi << 8) | port_no, age / 100.0)
-        return out
-
-    def port_no(self, s, port):
-        return int(rd(f"{SYS}/{s.lower()}/brif/{port}/port_no"), 16)
-
-    def send(self, src, dst, seq, broadcast=False):
-        d = b"\xff" * 6 if broadcast else self.host_mac[dst]
-        frame = d + self.host_mac[src] + struct.pack("!H", ETH_TYPE) + struct.pack("!I", seq) + bytes(42)
-        self.socks[src].send(frame)
-
-    def recv_all(self, h):
-        """Drain host h's socket: list of (src mac, seq)."""
+    def received(self, h):
+        """Sources and numbers of the frames h has been given since the last call."""
         got = []
         while True:
             try:
-                data = self.socks[h].recv(2048)
+                data = self.sock[h].recv(2048)
             except BlockingIOError:
                 return got
-            got.append((mac_str(data[6:12]), struct.unpack("!I", data[14:18])[0]))
+            except OSError as e:  # the socket reports once that its interface went down
+                if e.errno != 100:
+                    raise
+                continue
+            got.append((NAME.get(data[6:12].hex(":")), struct.unpack("!I", data[14:18])[0]))
 
-    def rx_packets(self, ifname):
-        return int(rd(f"{SYS}/{ifname}/statistics/rx_packets"))
+    def tables(self):
+        """What each bridge has learned: {bridge: {host: port number}}."""
+        out = {}
+        for s in SWITCHES:
+            rows = json.loads(subprocess.run(["bridge", "-j", "fdb", "show", "br", s, "dynamic"], capture_output=True, text=True, check=True).stdout or "[]")
+            out[s] = {NAME[r["mac"]]: int(r["ifname"][-1]) for r in rows if r.get("mac") in NAME}
+        return out
 
-    def tx_packets(self, ifname):
-        return int(rd(f"{SYS}/{ifname}/statistics/tx_packets"))
+    def forget(self):
+        for s in SWITCHES:
+            subprocess.run(["bridge", "fdb", "flush", "dev", s, "dynamic"], check=True)
+
+    def states(self):
+        return {port(s, n): STATES[int(read(f"{SYS}/{port(s, n)}/brport/state"))] for s in SWITCHES for n in (3, 4)}
+
+    def close(self):
+        for s in self.sock.values():
+            s.close()
+        ip(*[f"link del {s}" for s in SWITCHES], *[f"link del {port(*a)}" for a, _ in CABLES.values()], *[f"link del {port(s, n)}" for s in SWITCHES for n in (1, 2)])
