@@ -5,7 +5,8 @@ Adj-RIB-In, reruns the decision process and, for each neighbor, works out the
 route it should now advertise. A changed route is sent at once, or, while the
 neighbor's MinRouteAdvertisementInterval (MRAI) timer runs, when the timer
 expires. MRAI covers withdrawals as well as announcements (RFC 4271, as
-draft-ietf-idr-mrai-dep notes). Messages on one session arrive in order after
+draft-ietf-idr-mrai-dep notes), unless the simulator is told to let
+withdrawals go at once, as RFC 1771 did. Messages on one session arrive in order after
 a delay drawn from a seeded mulberry32 generator.
 
 Decision process: highest LOCAL_PREF (customer 200 > peer 150 > provider 100
@@ -51,10 +52,11 @@ def rel_table(topo):
 
 
 class Sim:
-    def __init__(self, topo, policy, mrai, seed):
+    def __init__(self, topo, policy, mrai, seed, withdraw_at_once=False):
         self.topo = topo
         self.policy = policy
         self.mrai = mrai
+        self.withdraw_at_once = withdraw_at_once
         self.rng = Mulberry32(seed)
         self.rel = rel_table(topo)
         self.nbrs = {n: sorted(self.rel[n]) for n in topo["nodes"]}
@@ -113,7 +115,7 @@ class Sim:
         t = max(self.now + d, self.last_arrival.get((me, m), 0.0))
         self.last_arrival[(me, m)] = t
         self.push(t, "msg", (me, m, route))
-        if self.mrai > 0:
+        if self.mrai > 0 and not (route is None and self.withdraw_at_once):
             self.timer[me][m] = self.now + self.mrai
             self.push(self.now + self.mrai, "timer", (me, m))
 
@@ -123,7 +125,7 @@ class Sim:
             want = self.export(me, m)
             if want == self.rib_out[me][m]:
                 continue
-            if self.timer[me][m] is not None:
+            if self.timer[me][m] is not None and not (want is None and self.withdraw_at_once):
                 continue  # held until the MRAI timer expires
             self.send(me, m, want)
 
@@ -180,10 +182,10 @@ class Sim:
                 self.rib_in[me][n] = (route, t - t0)
 
 
-def scenario(topo, policy, event, mrai, seed):
+def scenario(topo, policy, event, mrai, seed, withdraw_at_once=False):
     """Run 'announce' from an empty network, or 'withdraw' from the state the
     announcement converged to. Returns the event records and the totals."""
-    sim = Sim(topo, policy, mrai, seed)
+    sim = Sim(topo, policy, mrai, seed, withdraw_at_once)
     if event == "withdraw":
         sim.originate(True)
         sim.run_to_quiet()
