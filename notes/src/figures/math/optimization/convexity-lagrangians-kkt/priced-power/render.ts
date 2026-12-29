@@ -36,7 +36,8 @@ export function scale(s: State): string {
     })
     .join("");
   const top = ceiling(s.price);
-  return `<i class="pp-carried" style="width:${along(c)}"><span>carried ${c.toFixed(3)}</span></i>${pieces}<i class="pp-ceiling" style="left:${along(top)}"><span>ceiling ${top.toFixed(3)}</span></i>`;
+  // On a phone, the words need about 27% of the width and the number 13%; the sentence below has both.
+  return `<i class="pp-carried" style="width:${along(c)}">${c / WIDE > 0.27 ? `<span>carried ${c.toFixed(3)}</span>` : c / WIDE > 0.13 ? `<span>${c.toFixed(3)}</span>` : ""}</i>${pieces}<i class="pp-ceiling" style="left:${along(top)}"><span>ceiling ${top.toFixed(3)}</span></i>`;
 }
 
 export function render(s: State = START): string {
