@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { clique, hunt, simulate } from "./model.ts";
-import { END, FEWEST, MOST, RUNS, rowsHtml, scoreHtml } from "./render.ts";
+import { END, FEWEST, MOST, RUNS, need, rowsHtml, scoreHtml } from "./render.ts";
 
 const at = (name: string) => JSON.parse(readFileSync(new URL(`../../../../../../../content/systems/networks/3-network/BGP-experiments/${name}`, import.meta.url), "utf8"));
 
@@ -63,12 +63,25 @@ test("the medians in the text and table", () => {
   // From 22 to 29 ms networks 1 and 2 each go through the other.
   const holds = (net: number, ms: number) => run.lanes[net - 1].beliefs.find((b) => b.from * 1000 <= ms && ms < b.to * 1000)!.via;
   for (const ms of [22.5, 25, 28]) assert.deepEqual([holds(1, ms)![0], holds(2, ms)![0]], [2, 1]);
+  // At 42 ms network 2 has nothing left and says so; 1 goes on to two paths through 2.
+  assert.equal(holds(2, 42), null);
+  assert.deepEqual(holds(1, 43), [3, 2]);
   assert.deepEqual(holds(1, 47), [4, 3, 2]);
   assert.equal(holds(2, 47), null);
   assert.equal(holds(1, 12)!.length, 0);
   assert.deepEqual(holds(1, 14), [2]);
 });
 
+test("no label is wider than its box, and gaps are named", () => {
+  for (let n = FEWEST; n <= MOST; n++) for (let seed = 1; seed <= RUNS; seed++) {
+    const html = rowsHtml(hunt(n, false, seed));
+    for (const [, width, cls, text] of html.matchAll(/width:([\d.]+)%"><i( class="bg-roomy")?>([^<]+)</g)) {
+      assert.ok((Number(width) / 100) * (cls ? 576 : 300) >= need(text) - 0.1, `${n} ${seed} ${text}`);
+    }
+  }
+  assert.match(rowsHtml(hunt(4, false, 1)), /bg-none"[^>]*><i[^>]*>none</);
+});
+
 test("markup holds no holes", () => {
-  for (const rule of [false, true]) for (let n = FEWEST; n <= MOST; n++) assert.doesNotMatch(rowsHtml(hunt(n, rule, 3)) + scoreHtml(hunt(n, rule, 3)), /undefined|NaN|null|Infinity/);
+  for (const rule of [false, true]) for (let n = FEWEST; n <= MOST; n++) assert.doesNotMatch(rowsHtml(hunt(n, rule, 3)) + scoreHtml(hunt(n, rule, 3), 3), /undefined|NaN|null|Infinity/);
 });

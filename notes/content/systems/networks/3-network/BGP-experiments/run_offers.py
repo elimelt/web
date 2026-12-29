@@ -4,7 +4,8 @@ Eight gobgpd processes form the figure's small Internet. For every route the
 reader can hear (from provider A, peer P or customer C) and every set of
 neighbours to tell, the prefix is announced at its owner and each network's
 best path is read back. Then "you" runs you.toml, the policy printed in the
-note, once as printed and once with its export policy taken out.
+note, as it stands and with parts of it taken out, and is sent routes that it
+should refuse.
 
     unshare -n sh -c 'ip link set lo up; ip addr add 192.0.2.0/24 dev lo;
       python3 run_offers.py --gobgpd PATH --gobgp PATH --out results/offers.json'
@@ -20,7 +21,8 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PREFIX = "203.0.113.0/24"
+# Where the route comes from decides which prefix it is: C may only announce its own.
+PREFIX = {"A": "203.0.113.0/24", "P": "203.0.113.0/24", "C": "198.51.100.0/24", "you": "192.0.2.0/24"}
 PORT = 8705
 # In the figure's order, so that a tie goes to the same network (lowest router ID).
 NETS = ["A", "E", "B", "P", "you", "C", "X", "Z"]
@@ -86,17 +88,19 @@ def cli(gobgp, net, *args):
     return r.stdout
 
 
-def best(gobgp, net):
+def best(gobgp, net, prefix):
     rib = json.loads(cli(gobgp, net, "global", "rib", "-a", "ipv4", "-j") or "{}")
     name = {v: k for k, v in ASN.items()}
-    for path in rib.get(PREFIX, []):
+    for path in rib.get(prefix, []):
         if path.get("best"):
             return [name[x] for a in path["attrs"] if a["type"] == 2 for seg in a.get("as_paths", []) for x in seg.get("asns", [])]
     return None
 
 
-def world(args, source, your_policy, owner=None, marks=("65000:1",)):
+def world(args, source, your_policy, owner=None, marks=("65000:1",), also=None):
+    """`also` names a second network that announces the same prefix."""
     owner = owner or OWNER[source]
+    prefix = PREFIX[source]
     work = tempfile.mkdtemp(prefix="offers-")
     procs = []
     try:
@@ -116,11 +120,12 @@ def world(args, source, your_policy, owner=None, marks=("65000:1",)):
         else:
             raise RuntimeError("sessions did not come up")
         # The owner's own prefix carries its customers' mark, so it may go to everybody.
-        cli(args.gobgp, owner, "global", "rib", "add", "-a", "ipv4", PREFIX, "community", ",".join(marks))
+        for net in filter(None, (owner, also)):
+            cli(args.gobgp, net, "global", "rib", "add", "-a", "ipv4", prefix, *(["community", ",".join(marks)] if marks else []))
         last, since = None, time.time()
         while time.time() - since < 1.0:
             time.sleep(0.1)
-            now = {n: best(args.gobgp, n) for n in NETS}
+            now = {n: best(args.gobgp, n, prefix) for n in NETS}
             if now != last:
                 last, since = now, time.time()
         return last
@@ -149,13 +154,16 @@ def main():
                 rows.append({"source": source, "told": list(told), "uses": world(args, source, policy("you", told))})
                 print(json.dumps(rows[-1]), flush=True)
     config = [{"source": s, "policy": name, "uses": world(args, s, text)} for name, text in (("as printed", printed), ("no export policy", leaky)) for s in OWNER]
-    # One line lost: the second export statement no longer asks for the mark.
-    unmarked = printed.replace('match-community-set.community-set = "marked"\n', "")
+    # One line lost: the second export statement no longer asks for the tag.
+    unmarked = printed.replace('conditions.bgp-conditions.match-community-set.community-set = "for-everyone"\n', "")
     assert unmarked != printed
     config.append({"source": "A", "policy": "line deleted", "uses": world(args, "A", unmarked)})
-    # Your own prefix, added with the mark, and a provider that sends you a route with your mark on it.
-    config.append({"source": "you", "policy": "as printed", "uses": world(args, None, printed, "you", ("64500:1",))})
-    config.append({"source": "A", "policy": "forged mark", "uses": world(args, None, printed, "A", ("65000:1", "64500:1"))})
+    # Your own prefix, added with the tag and without it.
+    config.append({"source": "you", "policy": "as printed", "uses": world(args, "you", printed, "you", ("64500:1",))})
+    config.append({"source": "you", "policy": "own prefix without the tag", "uses": world(args, "you", printed, "you", ())})
+    # A provider that sends you a route with your tag on it, and C announcing X's prefix.
+    config.append({"source": "A", "policy": "forged tag", "uses": world(args, "A", printed, "A", ("65000:1", "64500:1"))})
+    config.append({"source": "A", "policy": "C claims X's prefix", "uses": world(args, "A", printed, also="C")})
     version = subprocess.run([args.gobgpd, "--version"], capture_output=True, text=True).stdout.strip()
     with open(args.out, "w") as f:
         json.dump({"gobgpd": version, "states": rows, "config": config}, f, indent=1)

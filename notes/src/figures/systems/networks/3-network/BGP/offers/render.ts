@@ -7,7 +7,7 @@ export const SOURCES: Source[] = ["A", "P", "C"];
 export const START: { source: Source; told: Neighbour[] } = { source: "A", told: ["C"] };
 
 const XY: Record<Net, [number, number]> = { E: [48, 62], A: [168, 62], B: [330, 62], P: [48, 186], you: [222, 186], C: [222, 292], X: [104, 124], Z: [48, 292] };
-const CAPTION: Partial<Record<Net, string>> = { E: "P’s provider", A: "your provider", B: "your provider", P: "your peer", C: "your customer" };
+const CAPTION: Partial<Record<Net, string>> = { E: "P’s provider", A: "your provider", B: "your provider", P: "your peer", C: "your customer", X: "A’s customer", Z: "P’s customer" };
 const R = 17;
 /** Width of a band per Gb/s, the same in every state. */
 const BAND = 0.22;
@@ -93,9 +93,9 @@ export function mapHtml(o: Outcome): string {
   const nodes = (["E", "A", "B", "P", "you", "C", owner] as Net[]).filter((n, i, all) => all.indexOf(n) === i).map((n) => {
     const [x, y] = XY[n];
     const isOwner = n === owner;
-    const caption = isOwner && n !== "C" ? "" : CAPTION[n];
+    const caption = CAPTION[n];
     // A's caption goes under its link to B, clear of the bow over the top.
-    const [cx, cy, anchor] = n === "P" ? [x + 14, y + R + 12, "start"] : n === "C" ? [x + R + 7, y + 4, "start"] : n === "A" ? [x + 24, y + 20, "start"] : [x, y - R - 7, "middle"];
+    const [cx, cy, anchor] = n === "P" ? [x + 14, y + R + 12, "start"] : n === "C" || n === "Z" ? [x + R + 7, y + 4, "start"] : n === "X" ? [x, y + R + 14, "middle"] : n === "A" ? [x + 24, y + 20, "start"] : [x, y - R - 7, "middle"];
     return `<g class="bo-node${n === "you" ? " bo-you" : ""}${isOwner ? " bo-owner" : ""}">${
       isOwner ? `<rect x="${x - R}" y="${y - R}" width="${2 * R}" height="${2 * R}" rx="4"/>` : `<circle cx="${x}" cy="${y}" r="${n === "you" ? R + 4 : R}"/>`
     }<text x="${x}" y="${y + 5}" text-anchor="middle">${n}</text>${caption ? `<text class="bo-caption" x="${cx}" y="${cy}" text-anchor="${anchor}">${caption}</text>` : ""}</g>`;
@@ -106,7 +106,7 @@ export function mapHtml(o: Outcome): string {
 
 function aria(o: Outcome): string {
   const each = NEIGHBOURS.filter((n) => o.enters[n]).map((n) => `${o.enters[n]} from ${n}`);
-  return `Map of networks. ${each.length ? `Through you, in gigabits per second: ${each.join(", ")}, all going on to ${o.source}` : "Nobody's traffic passes through you"}.`;
+  return `Map of networks. ${each.length ? `Sent through you, in gigabits per second: ${each.join(", ")}, all going on to ${o.source}` : "Nobody sends traffic through you"}.`;
 }
 
 const KIND: Record<Rel, string> = { provider: "provider", peer: "peer", customer: "customer" };
@@ -147,8 +147,8 @@ export function rowsHtml(o: Outcome, live: boolean): string {
 export function totalHtml(o: Outcome): string {
   const load = { A: o.enters.A + (o.source === "A" ? o.through : 0), B: o.enters.B };
   const over = (["A", "B"] as const).filter((n) => load[n] > UPLINK);
-  const full = over.length ? ` <span class="bo-over">Your link${over.length > 1 ? "s" : ""} to ${over.join(" and ")} can carry ${UPLINK}.</span>` : "";
-  return `<b>${o.through} Gb/s</b> pass through you, and a customer pays for <b>${o.paidFor}</b>.${full}`;
+  const full = over.length ? ` <span class="bo-over">Your link${over.length > 1 ? "s" : ""} to ${over.join(" and ")} can carry ${UPLINK}, and the rest is lost.</span>` : "";
+  return `<b>${o.through} Gb/s</b> ${o.through === 1 ? "is" : "are"} sent through you, and a customer pays for <b>${o.paidFor}</b>.${full}`;
 }
 
 export function render(): string {
@@ -158,5 +158,5 @@ export function render(): string {
 <div class="bo-side"><fieldset class="bo-from"><legend>You heard the route from</legend>${from}</fieldset>
 <ul class="bo-rows" data-part="rows">${rowsHtml(o, false)}</ul>
 <p class="bo-total" data-part="total" aria-live="polite">${totalHtml(o)}</p></div>
-<p class="bo-note">Solid links are bought from the network above, dotted ones are free. Bands are traffic towards the square: <span class="bo-k bo-around">goes without you</span> <span class="bo-k bo-paid">through you, paid for</span> <span class="bo-k bo-unpaid">through you, unpaid</span></p>`;
+<p class="bo-note">Solid links are bought from the network above, dotted ones are free. The square owns the prefix, and bands are traffic towards it: <span class="bo-k bo-around">goes without you</span> <span class="bo-k bo-paid">through you, paid for</span> <span class="bo-k bo-unpaid">through you, unpaid</span></p>`;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { DEMAND, NEIGHBOURS, OWNER, better, mayTell, offers, outcome, relation, right, settle, type Neighbour, type Net, type Path, type Source } from "./model.ts";
+import { DEMAND, NEIGHBOURS, OWNER, UPLINK, better, mayTell, offers, outcome, relation, right, settle, type Neighbour, type Net, type Path, type Source } from "./model.ts";
 import { bands, effect, mapHtml, money, rowsHtml, totalHtml } from "./render.ts";
 
 const data = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/3-network/BGP-experiments/results/offers.json", import.meta.url), "utf8"));
@@ -24,9 +24,15 @@ test("the printed policy tells exactly the neighbours the rule names, and withou
   assert.ok(data.config.some((c: { policy: string }) => c.policy === "line deleted"));
   const own = data.config.find((c: { source: string }) => c.source === "you").uses;
   for (const n of NEIGHBOURS) assert.deepEqual(own[n], ["you"], "your own prefix reaches every neighbour");
-  const forged = data.config.find((c: { policy: string }) => c.policy === "forged mark").uses;
+  const forged = data.config.find((c: { policy: string }) => c.policy === "forged tag").uses;
   assert.deepEqual(forged.C, ["you", "A"]);
-  for (const n of ["B", "P"]) assert.ok(!forged[n].includes("you"), "a provider can't use your mark");
+  for (const n of ["B", "P"]) assert.ok(!forged[n].includes("you"), "a provider can't use your tag");
+  const run = (policy: string) => data.config.find((c: { policy: string }) => c.policy === policy).uses;
+  const untagged = run("own prefix without the tag");
+  assert.deepEqual(untagged.C, ["you"]);
+  for (const n of ["A", "B", "P", "E", "X", "Z"]) assert.equal(untagged[n], null, "without the tag only C hears of your own prefix");
+  const claimed = run("C claims X's prefix");
+  for (const n of ["you", "B", "P"] as const) assert.deepEqual(claimed[n], settle("A", ["C"]).uses[n], "C can't claim X's prefix");
 });
 
 test("the result is stable: nobody is offered anything better than what they use", () => {
@@ -78,4 +84,13 @@ test("the text's numbers", () => {
   assert.deepEqual(right("A"), ["C"]);
   assert.deepEqual(right("P"), ["C"]);
   assert.deepEqual(right("C"), ["A", "B", "P"]);
+});
+
+test("the map names every network, and says so when a link is too small", () => {
+  for (const { source, told } of states) {
+    const o = outcome(source, told);
+    if (source !== "C") assert.match(mapHtml(o), new RegExp(`${source}’s customer`));
+    const over = (source === "A" && o.through > UPLINK) || o.enters.A > UPLINK || o.enters.B > UPLINK;
+    assert.equal(totalHtml(o).includes("the rest is lost"), over, `${source} ${told}`);
+  }
 });

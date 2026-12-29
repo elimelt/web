@@ -11,7 +11,7 @@ define("bgp-ghosts", (root) => {
   const draw = () => {
     const h = hunt(Number(others.value), rule.checked, seed);
     part(root, "rows").innerHTML = rowsHtml(h);
-    part(root, "score").innerHTML = scoreHtml(h);
+    part(root, "score").innerHTML = scoreHtml(h, seed);
     part(root, "count").textContent = others.value;
   };
   others.addEventListener("input", draw);
