@@ -3,7 +3,8 @@
 Writes the six small modules to a folder, adds one import at the end of one
 of them, runs `python3 -X importtime -c 'import app'`, and keeps the names in
 the order they are printed, which is the order they close in, with the depth
-the indent shows. Then runs the two circular imports quoted in the note.
+the indent shows. Then runs the circular imports of the note: from either
+file, and from an app.py beside them that imports both, in either order.
 
     python3 -I imports.py > imports.json
 """
@@ -31,6 +32,7 @@ def python(files, *args):
             with open(f"{folder}/{name}.py", "w") as f:
                 f.write(source)
         env = {**os.environ, "PYTHONPATH": folder, "PYTHONDONTWRITEBYTECODE": "1"}
+        args = [a.replace("FOLDER", folder) for a in args]
         run = subprocess.run([sys.executable, *args], cwd="/", env=env, capture_output=True, text=True)
         return run.returncode, run.stderr.replace(folder, "")
 
@@ -58,5 +60,7 @@ if __name__ == "__main__":
         "states": {name: trace(graph) for name, graph in states()},
         "import config": python(knot, "-c", "import config"),
         "import log": python(knot, "-c", "import log"),
+        "app.py: log, config": python({**knot, "app": "import log\nimport config\n"}, "FOLDER/app.py"),
+        "app.py: config, log": python({**knot, "app": "import config\nimport log\n"}, "FOLDER/app.py"),
     }
     print(json.dumps(out, indent=1))

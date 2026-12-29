@@ -23,16 +23,37 @@ def search(graph):
     return order, cycle
 
 
-def dfs_iterative(G, src, vis, f=print):
+def dfs_iterative(graph, src, seen, f=print):
     stack = [src]
     while stack:
-        curr = stack.pop()
-        if curr in vis:
+        u = stack.pop()
+        if u in seen:
             continue
-        vis.add(curr)
-        f(curr)
-        for v in G[curr]:
+        seen.add(u)
+        f(u)
+        for v in graph[u]:
             stack.append(v)
+
+
+def closing_order(graph):
+    """The order of search(), without recursion."""
+    seen, order = set(), []
+    for root in graph:
+        if root in seen:
+            continue
+        seen.add(root)
+        stack = [(root, iter(graph[root]))]
+        while stack:
+            u, rest = stack[-1]
+            for v in rest:
+                if v not in seen:
+                    seen.add(v)
+                    stack.append((v, iter(graph[v])))
+                    break
+            else:
+                stack.pop()
+                order.append(u)
+    return order
 
 
 def components(graph):
@@ -41,9 +62,8 @@ def components(graph):
         for v in graph[u]:
             back[v].append(u)
 
-    order, _ = search(graph)
     seen, parts = set(), []
-    for u in reversed(order):
+    for u in reversed(closing_order(graph)):
         if u not in seen:
             part = []
             dfs_iterative(back, u, seen, part.append)
@@ -77,24 +97,3 @@ def components_once(graph):
         if u not in index:
             visit(u)
     return parts
-
-
-def closing_order(graph):
-    """The order of search(), without recursion."""
-    seen, order = set(), []
-    for root in graph:
-        if root in seen:
-            continue
-        seen.add(root)
-        stack = [(root, iter(graph[root]))]
-        while stack:
-            u, rest = stack[-1]
-            for v in rest:
-                if v not in seen:
-                    seen.add(v)
-                    stack.append((v, iter(graph[v])))
-                    break
-            else:
-                stack.pop()
-                order.append(u)
-    return order

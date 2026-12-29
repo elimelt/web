@@ -3,6 +3,7 @@
     python3 check.py | tee check.txt
 """
 
+import inspect
 import random
 
 import networkx as nx
@@ -58,6 +59,13 @@ for _ in range(3000):
     # Tarjan's parts come out with every imported part before its importers.
     at = {v: i for i, part in enumerate(components_once(g)) for v in part}
     assert all(at[v] <= at[u] for u, v in edges)
+    # Only an import inside a component can meet an open module, whatever the
+    # start, and every start that gets into a cycle meets one.
+    for start in g:
+        o1, c1 = times({start: g[start], **g})
+        met = [(a, b) for a, b in edges if o1[b] < o1[a] and c1[a] < c1[b]]
+        assert all(at[a] == at[b] for a, b in met)
+        assert all(any(at[a] == i for a, _ in met) for i, part in enumerate(components_once(g)) if len(part) > 1)
     # An edge added at the end of u's list moves nothing iff v opened before u closed.
     u, v = random.sample(range(n), 2)
     if v not in g[u]:
@@ -93,6 +101,21 @@ def lemma_holds(g, parent):
 
     return all(u in above(v) or v in above(u) for u in g for v in g[u])
 
+
+# search() with the two lines that the note adds for undirected graphs.
+LOOP = "        for v in graph[u]:\n"
+SKIP = "            if v in path[-2:]:\n                continue\n"
+undirected = {}
+exec(inspect.getsource(search).replace(LOOP, LOOP + SKIP), undirected)
+for seed in range(2000):
+    nxg = nx.gnp_random_graph(8, 0.18, seed=seed)
+    cycle = undirected["search"]({u: list(nxg[u]) for u in nxg})[1]
+    assert (cycle == []) == nx.is_forest(nxg)
+    assert not cycle or (len(cycle) > 3 and len(set(cycle)) == len(cycle) - 1 and nx.is_path(nxg, cycle))
+line = {0: [1], 1: [0, 2], 2: [1]}
+print("path 0-1-2: search as printed finds", search(line)[1], "and with the added lines", undirected["search"](line)[1])
+chain = {u: [u + 1] for u in range(3000)} | {3000: []}
+print("a chain of 3,001 vertices has", len(components(chain)), "components")
 
 count = {"push": 0, "pop": 0}
 total = 0

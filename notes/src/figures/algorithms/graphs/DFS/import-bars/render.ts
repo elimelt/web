@@ -67,15 +67,15 @@ export function linesHtml(t: Trace): string {
     .join("");
 }
 
-const arrow = (u: string, v: string): string => `<span class="ib-edge">${u} → ${v}</span>`;
+const arrow = (u: string, v: string): string => `<code class="ib-edge">${u} → ${v}</code>`;
 
 export function readoutHtml(t: Trace, state: string): string {
   const closed = t.looks.filter((l) => !l.loop);
   const open = t.looks.filter((l) => l.loop);
   const change = !state ? "" : moved(t).length ? " The bars moved." : " No bar moved.";
   return `<p><b>Closing order</b><span>${t.order.join(", ")}.${change}</span></p>
-<p class="ib-to-closed"><b>Already closed</b><span>${closed.length ? closed.map((l) => arrow(l.from, l.to)).join(" ") : "none"}</span></p>
-<p class="ib-to-open"><b>Still open</b><span>${open.length ? open.map((l) => `${arrow(l.from, l.to)} <span class="ib-loop">(cycle: ${[...l.loop!, l.to].join(" → ")})</span>`).join("<br>") : "none"}</span></p>`;
+<p class="ib-to-closed"><b>Imports of a closed module</b><span>${closed.length ? closed.map((l) => arrow(l.from, l.to)).join(" ") : "none"}</span></p>
+<p class="ib-to-open"><b>Imports of an open module</b><span>${open.length ? open.map((l) => `${arrow(l.from, l.to)} <span class="ib-loop">(cycle: ${[...l.loop!, l.to].join(" → ")})</span>`).join("<br>") : "none"}</span></p>`;
 }
 
 function fileHtml(m: string): string {
