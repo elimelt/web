@@ -7,7 +7,7 @@ import { aliveHtml, areas, marksHtml, says } from "./render.ts";
 
 define("step-memory", (root) => {
   const state: State = { ...START };
-  const seen: Record<Kind, Set<number>> = { loop: new Set([START.batch]), foreach: new Set(), fused: new Set() };
+  const seen: Record<Kind, Set<number>> = { foreach: new Set([START.batch]), fused: new Set() };
   const radio = (name: string, value: string | number) => root.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
 
   const draw = () => {
@@ -29,9 +29,9 @@ define("step-memory", (root) => {
     draw();
   });
   return {
-    /** "4 loop": a batch size and a form of Adam. */
+    /** "4 fused": a batch size and a form of Adam. */
     apply(to) {
-      const [batch, kind = "loop"] = to.split(" ");
+      const [batch, kind = START.kind] = to.split(" ");
       state.batch = Number(batch);
       state.kind = kind as Kind;
       draw();

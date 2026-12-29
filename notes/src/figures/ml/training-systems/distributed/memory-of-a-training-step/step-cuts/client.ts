@@ -13,6 +13,7 @@ define("step-cuts", (root) => {
   const draw = () => {
     part(root, "columns").innerHTML = columnsHtml(cuts);
     part(root, "layers").innerHTML = layersHtml(cuts);
+    part(root, "kept").hidden = cuts.at(-1) === LAYERS;
     part(root, "says").innerHTML = saysHtml(cuts);
     handles.forEach((h, i) => {
       h.style.left = `${(cuts[i] / LAYERS) * 100}%`;

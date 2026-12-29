@@ -4,7 +4,7 @@
 import { EVEN, INPUT, LAYER, LAYERS, MiB, fullest, lowest, runs, type Run } from "./model.ts";
 
 const BEST = fullest(lowest(4)).bytes;
-/** Layers a column has room for. A higher one is cut off, with an arrow. */
+/** Layers a column has room for. A higher one is drawn torn off at the top. */
 const ROOM = 7;
 const pct = (n: number): string => `${((n / LAYERS) * 100).toFixed(3)}%`;
 const span = (r: Run): string => (r.layers === 1 ? `layer ${r.from} is` : `layers ${r.from} to ${r.from + r.layers - 1} are`);
@@ -14,7 +14,7 @@ export function columnsHtml(cuts: number[]): string {
   return runs(cuts)
     .map((r) => {
       const max = r.bytes === top.bytes;
-      return `<div class="sc-column${r.rebuilt ? " sc-rebuilt" : " sc-kept"}${max ? " sc-max" : ""}" style="left:${pct(r.from - 1)};width:${pct(r.layers)};--inputs:${((r.inputs * INPUT) / LAYER).toFixed(4)}"><b>${(r.bytes / MiB).toFixed(max ? 1 : 0)}${r.layers > ROOM ? " ↑" : ""}</b><i class="sc-inputs"></i>${"<i></i>".repeat(Math.min(r.layers, ROOM))}</div>`;
+      return `<div class="sc-column${r.rebuilt ? " sc-rebuilt" : " sc-kept"}${max ? " sc-max" : ""}${r.layers > ROOM ? " sc-torn" : ""}${r.layers === 1 ? " sc-thin" : ""}" style="left:${pct(r.from - 1)};width:${pct(r.layers)};--inputs:${((r.inputs * INPUT) / LAYER).toFixed(4)}"><b>${(r.bytes / MiB).toFixed(1)}</b><i class="sc-inputs"></i>${"<i></i>".repeat(Math.min(r.layers, ROOM))}</div>`;
     })
     .join("");
 }
@@ -41,7 +41,8 @@ export function saysHtml(cuts: number[]): string {
 }
 
 export function render(): string {
-  return `<p class="sc-key"><span><i class="sc-rebuilt"></i>a layer, rebuilt</span><span><i class="sc-kept"></i>a layer, kept from the forward pass</span><span><i class="sc-inputs"></i>saved inputs</span></p>
+  return `<p class="sc-title">MiB in memory while a run’s layers are needed</p>
+<p class="sc-key"><span><i class="sc-rebuilt"></i>a layer, rebuilt</span><span><i class="sc-inputs"></i>saved inputs</span><span data-part="kept" hidden><i class="sc-kept"></i>a layer, kept</span></p>
 <div class="sc-box"><div class="sc-columns" data-part="columns">${columnsHtml(EVEN)}</div>
 <div class="sc-row" data-part="row"><div class="sc-layers-row" data-part="layers">${layersHtml(EVEN)}</div><div data-part="cuts">${cutsHtml(EVEN, false)}</div></div></div>
 <p class="sc-says" data-part="says" aria-live="polite">${saysHtml(EVEN)}</p>`;
