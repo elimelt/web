@@ -9,7 +9,8 @@ test("parameter counts against Meta's published total and a layer by layer sum",
   for (let l = 0; l < 32; l++) for (const [a, b] of [[4096, 4096], [1024, 4096], [1024, 4096], [4096, 4096], [14336, 4096], [14336, 4096], [4096, 14336], [4096, 1], [4096, 1]]) sum += a * b;
   assert.equal(PARAMS, sum + 4096 + 128256 * 4096);
   assert.equal(BLOCKS + REST, PARAMS);
-  assert.equal(adapter(16), 13_631_488);
+  assert.equal(adapter(16), 41_943_040);
+  assert.equal(adapter(256), 671_088_640);
 });
 
 test("the text's numbers", () => {
@@ -24,10 +25,16 @@ test("the text's numbers", () => {
   near(t("ppo"), 289.1);
   near(t("dpo"), 144.5);
   near(t("ppo 4bit"), 268.4);
-  near(t("ppo adapters"), 16.5);
-  near(t("dpo adapters"), 16.3);
-  near(t("ppo adapters 4bit"), 6.2);
-  near(t("dpo adapters 4bit"), 5.9);
+  near(t("ppo adapters"), 17.5);
+  near(t("dpo adapters"), 16.7);
+  near(t("ppo adapters 4bit"), 7.1);
+  near(t("dpo adapters 4bit"), 6.4);
+  near(2 * adapter(16) / 1e9, 0.084, 0.0005);
+  near(16 * adapter(256) / 1e9, 10.7);
+  near(100 * adapter(256) / PARAMS, 8, 0.5);
+  // A thousand customers with an adapter each; the base when what stays unrounded is cast to 32 bits.
+  near(full16 + 1000 * 2 * adapter(16) / 1e9, 100, 0.1);
+  near(base4 + 2 * REST / 1e9, 7.8);
 });
 
 test("no switch ever adds memory, and trained state is 16 bytes a weight", () => {

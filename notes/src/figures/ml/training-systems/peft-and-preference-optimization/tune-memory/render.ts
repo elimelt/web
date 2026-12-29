@@ -31,8 +31,8 @@ export const totalHtml = (s: Setup): string => `<b>${gb(total(s))}</b> before ac
 const box = (name: string, text: string): string => `<label><input type="checkbox" name="${name}" disabled> ${text}</label>`;
 
 export function render(): string {
-  return `<div class="tm-top"><p class="tm-total" data-part="total" aria-live="polite">${totalHtml(START)}</p>
-<div class="tm-switches">${box("dpo", "DPO instead of PPO")}${box("four", "frozen weights in 4 bits")}${box("adapters", "train adapters only")}</div></div>
+  return `<div class="tm-switches">${box("dpo", "DPO instead of PPO")}${box("four", "frozen weights in 4 bits")}${box("adapters", "train adapters only")}</div>
+<p class="tm-total" data-part="total" aria-live="polite">${totalHtml(START)}</p>
 <div data-part="copies">${copiesHtml(START)}</div>
 <p class="tm-key"><i class="tm-frozen"></i> frozen <i class="tm-trained"></i> trained. A full line is ${full16.toFixed(0)} GB, so five of them fill an 80 GB GPU. Activations are missing here. They depend on the batch and come on top.</p>`;
 }

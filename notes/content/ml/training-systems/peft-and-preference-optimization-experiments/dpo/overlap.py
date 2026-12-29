@@ -5,6 +5,7 @@
 Trains as run.py does (seed 0, beta 0.1). At a few steps, for each of 60 held-out pairs, takes the gradient of the
 log-probability of either answer with respect to the adapter, and prints how often moving against the rejected
 answer's gradient also lowers the preferred answer (their dot product is positive), and the mean cosine.
+Before that, the same at step 0 for pairs sampled at other temperatures, so not from the model's own distribution.
 """
 import sys
 import torch
@@ -26,13 +27,23 @@ def grad(rows, i):
     return torch.cat([x.flatten() for x in g])
 
 
+def tied(pairs):
+    c = []
+    for i in range(min(60, len(pairs[0][0]))):
+        a, b = grad(pairs[0], i), grad(pairs[1], i)
+        c.append((a @ b / a.norm() / b.norm()).item())
+    return f"positive in {sum(x > 0 for x in c)} of {len(c)} pairs, mean cosine {sum(c) / len(c):.2f}"
+
+
+for m.temp in (0.5, 0.75, 1.0, 1.5):
+    for seed in (1, 2):
+        pairs = make_pairs(m, openings[1], torch.Generator().manual_seed(seed))
+        print(f"start, answers sampled at temperature {m.temp}, seed {seed}: {tied(pairs)}", flush=True)
+m.temp = 1.0
+
 for step in range(41):
     if step in (0, 5, 10, 20, 40):
-        c = []
-        for i in range(60):
-            a, b = grad(held[0], i), grad(held[1], i)
-            c.append((a @ b / a.norm() / b.norm()).item())
-        print(f"step {step:3}: positive in {sum(x > 0 for x in c)} of {len(c)} pairs, mean cosine {sum(c) / len(c):.2f}", flush=True)
+        print(f"step {step:3}: {tied(held)}", flush=True)
     i = torch.randperm(len(train[0][0]), generator=gen)[:BATCH]
     opt.zero_grad()
     dpo_loss(m.log_prob, take(train[0], i), take(train[1], i), 0.1).backward()

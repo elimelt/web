@@ -16,7 +16,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: An adapter with a switch keeps the old model and the new one in a single copy of the weights, and that decides what fine-tuning, preference training and serving cost in memory. DPO run on a small real model shows what its loss doesn't.
+description: An adapter with a switch keeps the old model and the new one in a single copy of the weights, and that decides what fine-tuning, preference training and serving cost in memory. DPO run on a tiny real model shows what its training loss hides.
 sources:
   - title: "Hu et al. (2021), LoRA: Low-Rank Adaptation of Large Language Models"
     url: https://arxiv.org/abs/2106.09685
@@ -33,20 +33,23 @@ sources:
   - title: "Razin et al. (2024), Unintentional Unalignment: Likelihood Displacement in Direct Preference Optimization"
     url: https://arxiv.org/abs/2410.08847
     type: paper
-  - title: "Azar et al. (2023), A General Theoretical Paradigm to Understand Learning from Human Preferences"
-    url: https://arxiv.org/abs/2310.12036
-    type: paper
   - title: "Dettmers et al. (2023), QLoRA: Efficient Finetuning of Quantized LLMs"
     url: https://arxiv.org/abs/2305.14314
     type: paper
   - title: "Biderman et al. (2024), LoRA Learns Less and Forgets Less"
     url: https://arxiv.org/abs/2405.09673
     type: paper
+  - title: Schulman et al. (2025), LoRA Without Regret
+    url: https://thinkingmachines.ai/blog/lora
+    type: article
   - title: "Sheng et al. (2023), S-LoRA: Serving Thousands of Concurrent LoRA Adapters"
     url: https://arxiv.org/abs/2311.03285
     type: paper
   - title: TRL v1.9.0, DPOTrainer
     url: https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py
+    type: code
+  - title: PEFT v0.18.0, prepare_model_for_kbit_training
+    url: https://github.com/huggingface/peft/blob/v0.18.0/src/peft/utils/other.py
     type: code
   - title: Llama 3 architecture arguments (meta-llama/llama-models, sku_list.py)
     url: https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py
@@ -62,159 +65,156 @@ sources:
     type: code
 ---
 
-Preference training needs to know what the model would have said before training began. The usual way is to keep a second copy of it. With an adapter nothing has to be kept: switch the adapter off, and the old model answers.
+Preference training moves a model towards the answers people like and must keep it from drifting far from what it was. So it needs to know what the model would have said before training began. The usual way is to keep a second copy. With an adapter nothing has to be kept: switch the adapter off, and the old model answers.
 
 ## A model and a switch
 
-[LoRA](https://arxiv.org/abs/2106.09685) never touches a model's weight matrix $W$. It gives the matrix two thin companions, $A$ and $B$, and trains only those. The layer then computes
+[LoRA](https://arxiv.org/abs/2106.09685), low-rank adaptation, is the best known form of parameter-efficient fine-tuning (PEFT). It leaves a model's weight matrix $W$ alone, gives it two thin companions, $A$ and $B$, and trains only those. The layer then computes
 
 $$
 h = W x + \tfrac{\alpha}{r}\, B A x
 $$
 
-$A$ squeezes the input down to $r$ numbers and $B$ expands them again. For a 4,096 × 4,096 matrix and $r = 16$, the pair holds 131,072 weights where $W$ has 16.8 million. The number $r$ is called the rank, and $\alpha$ is a constant that scales the result.<Side>Dividing by $r$ weakens each direction as the rank grows. [rsLoRA](https://arxiv.org/abs/2312.03732) divides by $\sqrt{r}$ instead, so that high ranks still learn.</Side>
+$A$ squeezes the input down to $r$ numbers, the rank, and $B$ expands them again; $\alpha$ is a constant. For a 4,096 × 4,096 matrix and $r = 16$, the pair holds 131,072 weights where $W$ has 16.8 million.
 
-<Listing id="code" file="peft-and-preference-optimization-experiments/dpo/adapter.py" name="adapter.py, used for the training run below" />
+<Listing id="code" lines="5-22" file="peft-and-preference-optimization-experiments/dpo/adapter.py" name="adapter.py, used for the training run below" />
 
-<Try on="code" do="14">$B$ starts at zero</Try>, so the adapted model begins as an exact copy of the old one. Training never changes $W$. However long it runs, <Try on="code" do="19-20">turning the switch off</Try> gives back the old model, to the last bit.
+<Try on="code" do="14-15">$B$ starts at zero</Try>, so the adapted model begins as an exact copy of the old one. However long training runs, it never changes $W$, and <Try on="code" do="20-21">turning the switch off</Try> gives back the old model to the last bit.
 
-After training, the product $BA$ can be added into $W$ for good. The model then runs exactly as fast as before, but the switch is gone.
+Afterwards the product $BA$ can be added into $W$ for good. The model then runs as fast as before, but the switch is gone.
 
 ## What has to be in memory
 
-Say people have compared pairs of answers and marked the one they prefer. The recipe behind [InstructGPT](https://arxiv.org/abs/2203.02155) trains a reward model to predict those judgments. Then the model in training, called the policy, writes answers and learns from their scores by reinforcement learning, with an algorithm called PPO.
+Say people have marked the better of two answers, many times over. The recipe behind [InstructGPT](https://arxiv.org/abs/2203.02155) trains a reward model to predict those judgments. The model in training, called the policy, then writes answers and learns from their scores with PPO (proximal policy optimization), a form of reinforcement learning.
 
-That takes four models at once. Besides the policy and the reward model, there is a value model, which estimates the reward to come and steadies the learning. And there is the reference, the policy as it was at the start. Drifting away from it costs reward, because a policy that is free to go anywhere finds nonsense that the reward model happens to like.
+That takes two more models: a value model, which estimates the reward to come and steadies the learning, and the reference, the policy as it was at the start. Drifting away from the reference costs reward, because a policy that may go anywhere finds nonsense that the reward model happens to like.<Side>[GRPO](https://arxiv.org/abs/2402.03300), a newer variant, needs no value model: it compares each answer with others to the same prompt.</Side>
 
-[DPO](https://arxiv.org/abs/2305.18290) learns from the pairs directly. It needs only the policy and the reference.
+[Direct preference optimization](https://arxiv.org/abs/2305.18290), DPO, learns from the pairs themselves and needs only the policy and the reference.
 
-A frozen weight takes 2 bytes. A trained one takes [16](/ml/training-systems/distributed/memory-of-a-training-step), with its gradient and Adam's state. Here are the four models, each a Llama 3 8B, and three ways to save. If you could have only one of them, which would you take?
+A frozen weight takes 2 bytes. A trained one takes [16](/ml/training-systems/distributed/memory-of-a-training-step): 2 for itself, 2 for its gradient, and 12 for the optimizer Adam, which keeps two running averages and a more exact copy of the weight. Here are the four models, each a Llama 3 8B. Of the three ways to save, which one would you take first?
 
 <TuneMemory id="memory" />
 
-Only the adapters bring it under the 80 GB of an H100. <Try on="memory" do="dpo">DPO alone</Try> halves the total, but the policy is still trained in full, and that is 128 GB by itself. <Try on="memory" do="4bit">Four bits alone</Try> save little, because only frozen weights can be stored that way.
+Only the adapters bring it under the 80 GB of an H100. <Try on="memory" do="dpo">DPO alone</Try> halves the total, but a policy trained in full is 128 GB by itself. <Try on="memory" do="4bit">Four bits alone</Try> save little, because that works only for frozen weights.
 
-With <Try on="memory" do="adapters">adapters</Try>, every role is the same base plus a sliver, and four models take 16.5 GB.<Side>Hugging Face's TRL library [did this for PPO](https://github.com/huggingface/trl/blob/v0.11.4/docs/source/multi_adapter_rl.mdx) and marked it experimental. The adapters drawn have rank 16, on the four attention matrices of each layer. The value and reward models could also be smaller than the policy.</Side> The reference isn't even a sliver. Dropping two of the four models <Try on="memory" do="dpo adapters">now saves only a quarter of a gigabyte</Try>. What DPO still saves is work: no reward model to train, and no answers to generate while training.
+With <Try on="memory" do="adapters">adapters</Try>, every role is the same base plus an adapter of its own, and four models take 17.5 GB.<Side>The adapters drawn have rank 16, on all seven matrices of each layer: four of the attention and three of the MLP, the feed-forward part.</Side> The reference doesn't need even that, since it is the base itself. Dropping two of the four models <Try on="memory" do="dpo adapters">now saves less than 1 GB</Try>. What DPO still saves is the work of training a reward model and generating answers.
 
-What is left is nearly all one frozen base, and <Try on="memory" do="dpo adapters 4bit">4-bit storage</Try> then cuts that to a third. From here on, the activations decide how large a batch fits, and [[ml/training-systems/distributed/memory-of-a-training-step|recomputing them]] is the next thing to try.
+What is left is nearly all frozen base, and storing that <Try on="memory" do="dpo adapters 4bit">in 4 bits</Try> brings the total to 6.4 GB.
 
 ## Preferences without a second model
 
-Take a prompt $x$ and an answer $y$. Let $\Delta(y)$ be how much the answer's log-probability has changed since the start:
+For a prompt $x$ and an answer $y$, let $\Delta(y)$ be how much the answer's log-probability has changed since the start:
 
 $$
 \Delta(y) = \log \pi(y \mid x) - \log \pi_{\text{ref}}(y \mid x)
 $$
 
-DPO wants the preferred answer $y_w$ to have gained more than the rejected $y_l$. It puts the difference through the [logistic loss that rankers use](/ml/recommender-systems/ranking-objectives#pairwise-objectives):
+DPO wants the preferred answer $y_w$ to have gained more than the rejected $y_l$. Its loss falls towards 0 as the gap between them grows:
 
 $$
 \mathcal{L} = -\log \sigma\big(\beta\,(\Delta(y_w) - \Delta(y_l))\big)
 $$
 
-With a small $\beta$, the difference has to grow larger before the loss is satisfied, so the policy may move further from the reference.
+Here $\sigma$ is the logistic function, as in [pairwise ranking](/ml/recommender-systems/ranking-objectives#pairwise-objectives). A small $\beta$ asks for a larger gap, so the policy may move further from the reference.
 
 <details>
 <summary>Why this is the same goal as the reward model's</summary>
 
-The reinforcement learning maximizes the reward $r(x, y)$ minus $\beta$ times the KL divergence of $\pi$ from $\pi_{\text{ref}}$. The best policy for that is known in closed form:
+The reinforcement learning maximizes the reward $r(x, y)$ minus $\beta$ times the KL divergence, a measure of how far $\pi$ has moved from $\pi_{\text{ref}}$. The best policy for that is known in closed form:
 
 $$
 \pi^*(y \mid x) = \frac{1}{Z(x)}\, \pi_{\text{ref}}(y \mid x)\, e^{r(x,y)/\beta}
 $$
 
-Solve it for the reward: $r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x)$. So a policy implies the reward it would be best for. The Bradley-Terry model says that people prefer $y_w$ with probability $\sigma(r(x, y_w) - r(x, y_l))$. In that difference $Z(x)$ cancels, and the log of the probability is the loss above, up to its sign.
+Solve it for the reward: $r(x, y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x)$. So a policy implies the reward it would be best for. The Bradley-Terry model of comparisons says that people prefer $y_w$ with probability $\sigma(r(x, y_w) - r(x, y_l))$. In that difference $Z(x)$ cancels, and minus the log of the probability is the loss above.
 
 </details>
 
-In the listing, <Try on="code" do="26-28">the reference is the same function called again</Try> with the switch off.<Side>The pairs don't change, so their reference values can also be computed once, before training. TRL has an option for it. PPO can't do this, since it keeps writing new answers.</Side>
+<Listing id="loss" lines="25-31" file="peft-and-preference-optimization-experiments/dpo/adapter.py" name="adapter.py, continued" />
 
-That is right only if “off” means the model as it was when *this* training began. Suppose an adapter was first trained on example answers, and DPO goes on training the same one. Switching it off now goes back one model too far. Either merge the first adapter into $W$ and start a new one, or keep a frozen copy of the adapter to serve as the reference. TRL [makes that copy](https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py#L649-L670) when it is handed an adapter that already exists. It costs 27 MB.
+<Try on="loss" do="27-29">The reference is the same function called again</Try> with the switch off.
 
-## The loss reaches zero, and the good answers get rarer
+That is right only if “off” means the model as it was when *this* training began. If DPO goes on training an adapter that already learned from example answers, switching it off goes back one model too far. Either merge that adapter into $W$ and start a new one, or keep a frozen copy of it as the reference, for another 84 MB, as Hugging Face's TRL library [does](https://github.com/huggingface/trl/blob/v1.9.0/trl/trainer/dpo_trainer.py#L649-L670).
 
-Now the listing trains a real, if tiny, model: [stories260K](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K), which writes children's stories. It wrote 32 continuations for each of 96 openings such as “One day, Lily found a ball.” A continuation counts as preferred if somebody in it is happy or smiles. That gave about 200 pairs.
+## The loss falls, and the good answers get rarer
 
-After 100 steps the loss is below 0.01. The chart shows pairs from other openings, which it wasn't trained on. The rejected answers become less likely, as they should. What do the preferred ones do?
+Now this loss trains a real, if tiny, model: [stories260K](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K), which writes children's stories. It continued openings such as “One day, Lily found a ball”, and a continuation counts as preferred if somebody in it is happy or smiles. That gave about 200 pairs.
+
+After 120 steps the loss over those pairs has gone from 0.69 to 0.01. The chart shows pairs from openings it wasn't trained on. Their rejected answers become less likely, as they should. What do the preferred ones do?
 
 <TuneDpoRun id="run" />
 
-They become less likely too, and by a lot: a fall of 10 already means 22,000 times. The loss sees only the difference. A fall of 93 beside a fall of 123 satisfies it exactly as well as a rise of 30 beside no change.
+They become less likely too, and a fall of 10 already means 22,000 times less likely. The loss can't tell, because it sees only the gap. On the pairs it was trained on, a fall of 76 beside a fall of 143 counts exactly as much as a rise of 67 beside no change.
 
-Falling is the easier way to make a difference, because a log-probability can't rise above 0 and can fall without limit. And the two answers don't stay independent. At the start, a step that lowers the rejected answer is as likely to raise the preferred one as to lower it. After 20 steps, it lowers the preferred one in 59 of 60 held-out pairs. Both are ordinary stories, and by then the model is moving away from ordinary stories.<Side>From the gradients of both answers in one run. Their mean cosine goes from 0.00 to 0.24.</Side>
+The answers fall together because training ties them to each other. At the start, a step that lowers the rejected answer also lowers the preferred one in half of the held-out pairs; after 20 steps, in 59 of 60. Both are ordinary stories, which the model is leaving behind.<Side>From the gradients of both answers in one run. The start is even because the model wrote the answers itself, at temperature 1. Of 120 pairs written at 0.5, 106 were tied before the first step.</Side>
 
-The probability has to go somewhere, and here it went to text that is in neither. In one run, the trained model wrote:
+The probability has to go somewhere, and here it went to text that is in neither. One trained model wrote:
 
-> One day, Jack lost a hat. Bob saw lououd lo Hoomittleittleittlew was Timmy. Timmy was very happy.
+> One day, Jack lost a hat. Bob saw lououd lo Hoomittleittleittlew was Timmy. Timmy was very happy. …
 
-Somebody is happy, so by the measure it was trained on this is a success. But nearly all of that success came early. By step 20, the share of happy endings had gone from 10% to 80%. The next hundred steps added 3 points and ruined the language. In the eyes of the old model, a typical token of these stories had a probability of 25% at the start, 12% at step 20 and 1% at the end.
+Somebody is happy, so by the measure it was trained on this is a success. Such stories have become common, while the very ones that were preferred have become rare. Nearly all of the gain came early: by step 20 the share of happy stories had gone from 10% to 80%. The next hundred steps added 3 points and ruined the language.
 
-So look at more than the loss: record $\Delta(y_w)$ on held-out pairs, read samples, and stop early. Three other things limit the damage.
+The training loss showed none of this. On the held-out pairs the loss ended at 0.49, with a fifth of them still the wrong way round. So record it there, together with $\Delta(y_w)$, read samples, and stop early. Two changes to the loss help as well. With a $\beta$ of 1 instead of 0.1, a tenth of the gap satisfies it. Or give it a floor: [Pal et al.](https://arxiv.org/abs/2402.13228) add a penalty when a preferred answer falls below where it started.
 
-- **A larger $\beta$.** At 1 instead of 0.1, a tenth of the difference satisfies the loss. The preferred answers ended 6 lower instead of 93, with 68% happy endings. It isn't a guarantee: if one answer always wins its comparisons, the best policy under this loss never gives the other one, [whatever $\beta$ is](https://arxiv.org/abs/2310.12036).
-- **A floor.** [Pal et al.](https://arxiv.org/abs/2402.13228) add a penalty when a preferred answer falls below where it started. With a penalty of that kind, the ones trained on rose by 4 where they had fallen by 76. Held-out ones still fell, by 7, and 69% of endings were happy.
-- **Pairs that differ more.** [Razin et al.](https://arxiv.org/abs/2410.08847) trained Llama 3 8B Instruct with DPO to refuse unsafe requests, and its refusal rate fell from 74% to 33%. They trace this to pairs whose two answers are too much alike, and leaving those pairs out helped more than adding an ordinary training term for the preferred answer.
+| | Happy stories | Preferred answers | Typical token |
+| --- | ---: | ---: | ---: |
+| Before training | 10% | 0 | 25% |
+| $\beta = 0.1$, step 10 | 66% | −7 | 18% |
+| $\beta = 0.1$, step 120 | 83% | −93 | 1% |
+| $\beta = 1$, step 120 | 68% | −6 | 18% |
+| With a floor, step 120 | 69% | −7 | 20% |
+
+The middle column is the change on held-out pairs, and the last is the probability that the old model gives to a typical token of the new stories. Neither change did much better than stopping the first run at step 10. What they buy is that you needn't know when to stop.
+
+It happens to larger models too. [Razin et al.](https://arxiv.org/abs/2410.08847) trained Llama 3 8B Instruct with DPO to refuse unsafe requests, and its refusal rate fell from 74% to 33%. They trace this to pairs whose two answers are too much alike, and training on only the 5% least alike prevented it.
 
 ## QLoRA: quantized frozen base
 
-A frozen weight is only ever read. It can therefore be stored in any form that reads back nearly right. [QLoRA](https://arxiv.org/abs/2305.14314) stores it in 4 bits, as one of 16 levels [placed where a bell curve has its values](/ml/serving-systems/quantization), and turns it back into 16 bits each time a layer uses it.
+With adapters, nearly all the memory holds a frozen base, which is only ever read. Any form that reads back nearly right will do. [QLoRA](https://arxiv.org/abs/2305.14314) stores it in 4 bits, as the nearest of 16 levels that [lie closest together where most weights are](/ml/serving-systems/quantization), and turns it back into 16 bits each time a layer uses it.
 
-A trained weight can't be kept that way. One training step moves it by far less than the distance to the next level, so rounding would undo every step. $A$ and $B$ stay in 16 bits. They also learn with the rounded base in place, and so can make up for some of its error. In DPO the switch still works: policy and reference then share the same rounding.
+A trained weight can't be kept that way. One training step moves it by far less than the distance between levels, so rounding would undo the step. $A$ and $B$ stay in 16 bits. They learn with the rounded base in place, and so can make up for some of its error. If you merge them into the unrounded $W$ afterwards, evaluate again: that is a slightly different model from the one you trained.
 
-Four bits don't make the model four times smaller. Each block of 64 weights needs a scale, which brings the cost to 4.127 bits. And the token embedding and the output layer usually stay in 16 bits. In Llama 3 8B those two take 2.1 GB, beside 3.6 GB for everything else. The base shrinks from 16.1 GB to 5.7.<Side>The scales are quantized as well: 8 bits each, with a 32-bit scale of their own for every 256.</Side>
+The base shrinks from 16.1 GB to 5.7 and not to 4, mostly because the token embedding and the output layer usually stay in 16 bits. In Llama 3 8B those two take 2.1 GB.<Side>The [function that prepares such a model](https://github.com/huggingface/peft/blob/v0.18.0/src/peft/utils/other.py) in Hugging Face's PEFT library casts those two to 32 bits, which makes it 7.8 GB.</Side>
 
 ## How small can the difference be?
 
-All of this assumes that a change of low rank is enough. One could test that on a full fine-tune: subtract the old weights from the new, and keep only the [best rank-8 part](/math/linear-algebra/svd-and-pseudoinverse#best-low-rank-approximation) of the change. Would a LoRA adapter of rank 8, trained from the start, come out about the same?
+One base can play every role only if a change of low rank is enough. A full fine-tune seems to offer a test: subtract the old weights from the new and keep the [best rank-8 part](/math/linear-algebra/svd-and-pseudoinverse#best-low-rank-approximation) of the change. Would a LoRA adapter of rank 8, trained from the start, come out about the same?
 
-This image classifier is small enough to try both. It learned to tell five kinds of clothes, shoes and bags apart, and was then moved to five others.
+An image classifier is small enough to try both. This one learned five kinds of clothes, shoes and bags, and was then moved to five others.
 
 <TuneRanks id="ranks" />
 
-At rank 8 the adapter gets 76.5% right and the cut-down fine-tune 65.9%, which is worse than leaving the hidden layers alone. Eight directions aren't too few, though. Retrain only the output layer after the cut, and accuracy is back at 75.1%.
+At rank 8 the adapter gets 76.5% right and the cut-down fine-tune 65.9%, which is worse than training nothing but a new output layer. Yet eight directions are enough: keep the cut, retrain only the output layer, and accuracy rises to 75.1%.
 
-What broke is the fit between the parts. The output layer had learned to read the whole change, and the cut removed 44% of it in one hidden layer and 33% in the other. With LoRA, everything that learns has learned around the narrow change from the start.<Side>The 44% and 33% are shares of the sum of squares.</Side>
+What broke is the fit between the parts. The output layer had learned to read the whole change, and the cut removed 44% of it in one hidden layer and 33% in the other. With LoRA, it learned around the narrow change from the start.
 
-So a full fine-tune whose change has a high rank doesn't show that LoRA would fail. To know that, you have to train the adapter. [Biderman et al.](https://arxiv.org/abs/2405.09673) did so with Llama 2 7B. After 20 billion tokens of new code, their best adapter scored 22% on a set of programming problems and full fine-tuning 26%. On instructions about code, an adapter of rank 256 matched full fine-tuning. The adapters also forgot less of what the model could do before.
+So the only way to know whether LoRA is enough is to train the adapter. [Biderman et al.](https://arxiv.org/abs/2405.09673) did so with Llama 2 7B, at ranks up to 256. On instructions about code, the widest adapter matched full fine-tuning. After 20 billion tokens of new code it fell behind, with 22% on a set of programming problems against 26%. [Later experiments](https://thinkingmachines.ai/blog/lora) also saw LoRA keep up until there was more in the data than the adapter could hold.<Side>Rank 256 isn't thin. On Llama 3 8B it means 671 million weights, 8% of the model, and 10.7 GB in training.</Side>
 
-An adapter suits a new behaviour: a format, a tone, a preference. It is a poor fit for a large body of new knowledge. Where it falls short, first put adapters on the MLP's matrices too and raise the rank. On all seven matrices of a Llama 3 8B layer, rank 16 makes 41.9 million trained weights, and they still take only 0.67 GB.
+Where the adapters sit matters as well. Both studies found that adapters on the attention matrices alone do worse, and QLoRA's authors needed them on every linear layer of a block to match full fine-tuning. Start with all seven matrices, then raise the rank.
 
 ## A thousand adapters, one base
 
-A thousand customers with a full fine-tune each need a thousand copies of the model, 16 TB for an 8B. As adapters, they need one copy and a thousand times 27 MB, 43 GB in all.
+A thousand customers with a full fine-tune each need a thousand copies of the model, 16 TB for an 8B. As adapters of rank 16, they need one copy and a thousand times 84 MB, 100 GB in all.
 
-Their requests can even share a batch, if the adapters aren't merged. The large product $Wx$ is computed for everyone together, and each request adds its own $BAx$. [S-LoRA](https://arxiv.org/abs/2311.03285) keeps the adapters in the CPU's memory and copies over those that the current batch uses. On one A100 with a 7B model, going from 5 adapters to 2,000 lowered its throughput from 8.05 requests a second to 7.61.<Side>Rank 8 throughout. What a batch can't share is [stored prefixes](/ml/serving-systems/prefix-caching): keys and values computed with one adapter are wrong for another.</Side>
+That is more than an H100 holds, but [S-LoRA](https://arxiv.org/abs/2311.03285) keeps the adapters in the CPU's memory and copies over only those that the current batch needs. Requests for different adapters can share a batch, as long as the adapters aren't merged: the large product $Wx$ is computed for everyone together, and each request adds its own $BAx$. On an A100 with a 7B model, 5 adapters gave 8.05 requests a second and 2,000 gave 7.61.<Side>All of rank 8. What customers can't share is [stored prefixes](/ml/serving-systems/prefix-caching): keys and values computed with one adapter are wrong for another.</Side>
 
 <details>
 <summary>How the DPO run was made</summary>
 
-**Pairs.** The openings combine 8 names with 12 events. Another 4 names and 12 events make 48 held-out openings. The model wrote 32 continuations of 48 tokens for each. Those containing “happy” or “smil” are preferred, and an opening gives up to three pairs: 192 to 225 for training and 98 to 110 held out, depending on the seed.
+**Pairs.** The openings combine 8 names with 12 events. Another 4 names and 12 events make 48 held-out openings. The model wrote 32 continuations of 48 tokens for each. Those containing “happy” or “smil” are preferred. An opening gives up to three pairs, in all 192 to 225 for training and 98 to 110 held out.
 
-**Training.** Rank 4 on the four attention matrices of all 5 layers, 8,960 trained weights beside 260,032 frozen. Adam at a learning rate of 0.003, 16 pairs a step, 120 steps. Four seeds, each with pairs, adapters and samples of its own. The share of happy endings comes from 768 new stories per seed and checkpoint, with a standard error of at most 2 points. The learning rate is high and the model tiny, so read the numbers as an example of the effect and not of its usual size.
+**Training.** Rank 4 on the attention matrices of all 5 layers, 8,960 trained weights beside 260,032 frozen. Adam at a learning rate of 0.003, 16 pairs a step. Four seeds, each with its own pairs, adapters and samples. With a model this tiny and a learning rate this high, the numbers show the effect and not its usual size.
 
-| After 120 steps | $\beta = 0.1$ | $\beta = 1$ | $\beta = 0.1$, with a floor |
-| --- | ---: | ---: | ---: |
-| Preferred, trained on | −76 | −2 | +4 |
-| Rejected, trained on | −143 | −13 | −17 |
-| Preferred, held out | −93 | −6 | −7 |
-| Rejected, held out | −123 | −9 | −10 |
-| Happy endings | 83% | 68% | 69% |
-| Typical token's probability under the old model | 1.3% | 18% | 20% |
+**Measures.** Changes in log-probability are for whole answers, in natural logarithms. The share of happy stories comes from 768 new stories per seed and checkpoint. A typical token is the geometric mean over all tokens of those stories. The floor subtracts $5 \max(0, -\Delta(y_w))$ from the gap. That is a weaker penalty than the paper's, and it was not tuned.
 
-A typical token is the geometric mean over all tokens of the new stories. The floor subtracts $5 \max(0, -\Delta(y_w))$ from the difference inside the loss. The factor 5 was not tuned.
-
-**Checks.** The model gives the same logits as a separate NumPy version of it. The printed loss equals the paper's formula with a real second model as the reference. After training, the outputs with the switch off equal those at the start bit for bit.
+**Checks.** The model gives the same logits as a separate NumPy version, and the printed loss equals the paper's formula with a real second model as the reference. After training, the outputs with the switch off equal the first ones bit for bit.
 
 </details>
 
 <details>
 <summary>How the rank experiment was made</summary>
 
-**Network and data.** Two hidden layers of 256 ReLU units on Fashion-MNIST. It learned trousers, sandals, sneakers, bags and ankle boots (97% correct), then T-shirts, pullovers, dresses, coats and shirts from 10,000 images. Accuracy is on 5,000 test images. Every method also gets a new output layer. Learning rates were chosen per method and rank on held-out images; five seeds.
-
-**The change made by full training.** Its stable rank, $\lVert\Delta W\rVert_F^2 / \sigma_1^2$, is 7.0 in the first layer and 5.5 in the second. The input directions of the rank-8 adapter overlap with its strongest eight by 0.43 and 0.13, on a scale where 1 is the same subspace and random ones give 0.01 and 0.03. With the output layer retrained, the cut change stays within 2.5 points of LoRA at every rank, a little below it up to rank 8.
-
-**When.** Run in NumPy on a cloud machine in December 2026.
+**Network and data.** Two hidden layers of 256 ReLU units on Fashion-MNIST. It learned trousers, sandals, sneakers, bags and ankle boots, then T-shirts, pullovers, dresses, coats and shirts from 10,000 images. Accuracy is on 5,000 test images. Every method also gets a new output layer. Learning rates were chosen per method and rank on held-out images. The 44% and 33% are shares of the sum of squares. With the output layer retrained, the cut change stays within 2.5 points of LoRA at every rank. Run in NumPy in December 2026.
 
 </details>
 
