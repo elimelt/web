@@ -8,7 +8,7 @@ def home(table, key):
 
 def walk(table, key):
     i = home(table, key)
-    while table[i] is not None and table[i] != key:
+    while table[i] not in (None, key):
         i = (i + 1) % len(table)
     return i
 
@@ -22,12 +22,15 @@ def put(table, key):
 
 
 def remove(table, key):
-    gap = i = walk(table, key)
+    n = len(table)
+    gap = walk(table, key)
     if table[gap] is None:
         return
-    while table[i := (i + 1) % len(table)] is not None:
-        walked = (i - home(table, table[i])) % len(table)
-        if walked >= (i - gap) % len(table):
+    i = (gap + 1) % n
+    while table[i] is not None:
+        start = home(table, table[i])
+        if (i - start) % n >= (i - gap) % n:
             table[gap] = table[i]
             gap = i
+        i = (i + 1) % n
     table[gap] = None

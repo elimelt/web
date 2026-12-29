@@ -31,7 +31,7 @@ test("the strip: 35 of 40 slots taken, and marks only in the run of 18", () => {
 });
 
 // A whole table of 64 slots: does the rule keep every key within reach?
-function lostKeys(rule: (strip: boolean[], slot: number) => boolean): number {
+function lostKeys(rule: (strip: boolean[], slot: number) => boolean, markIsTaken = true): number {
   const m = 64;
   const slots: (number | null | "mark")[] = Array(m).fill(null);
   const homes = new Map<number, number>();
@@ -55,7 +55,7 @@ function lostKeys(rule: (strip: boolean[], slot: number) => boolean): number {
       const key = [...homes.keys()][random(homes.size)];
       const at = slots.indexOf(key);
       // Three copies in a row, so that runs go on past the end of the table.
-      const taken = slots.map((s) => s !== null);
+      const taken = slots.map((s) => s !== null && (markIsTaken || s !== "mark"));
       slots[at] = rule([...taken, ...taken, ...taken], m + at) ? null : "mark";
       homes.delete(key);
     }
@@ -68,6 +68,8 @@ function lostKeys(rule: (strip: boolean[], slot: number) => boolean): number {
 test("with the rule no key is ever lost, and without marks some are", () => {
   assert.equal(lostKeys(mayBeBlank), 0);
   assert.ok(lostKeys(() => true) > 0);
+  // A run goes on past a mark; ending it there would lose keys.
+  assert.ok(lostKeys(mayBeBlank, false) > 0);
 });
 
 test("the lengths printed over the strip", () => {

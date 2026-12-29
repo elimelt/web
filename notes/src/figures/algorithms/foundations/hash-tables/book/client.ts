@@ -12,6 +12,8 @@ define("hash-book", (root) => {
   const draw = (problem = "") => {
     rows.innerHTML = rowsHtml(state, true);
     part(root, "status").innerHTML = statusHtml(state, problem);
+    if (problem) word.setAttribute("aria-invalid", "true");
+    else word.removeAttribute("aria-invalid");
   };
   const write = (name: string) => {
     const problem = refuse(state, name);
@@ -47,6 +49,9 @@ define("hash-book", (root) => {
   rows.addEventListener("pointerleave", () => point(null));
   rows.addEventListener("focusin", (event) => point(lineOf(event)));
   rows.addEventListener("focusout", () => point(null));
+  word.addEventListener("input", () => {
+    if (word.hasAttribute("aria-invalid")) draw();
+  });
   part(root, "form").addEventListener("submit", (event) => {
     event.preventDefault();
     write(word.value.trim().toLowerCase());

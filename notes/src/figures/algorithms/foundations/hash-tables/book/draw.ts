@@ -21,7 +21,7 @@ export function tracksSvg(tracks: Track[], cut: (t: Track) => number | null = ()
   const lanes = Math.max(0, ...tracks.map((t) => t.lane)) + 1;
   const out = tracks.map((t) => {
     const x = laneX(t.lane, lanes);
-    const [y0, y1] = [middle(t.from) + 4, middle(t.to) - 4];
+    const [y0, y1] = [middle(t.from) + 7, middle(t.to) - 6];
     const end = `H1${ARROW(y1)}`;
     const wraps = t.to < t.from;
     const stop = cut(t);

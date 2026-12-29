@@ -31,10 +31,7 @@ export function rowsHtml(s: State, live: boolean): string {
     let note = "";
     if (name !== null) {
       cell = `<button type="button" class="hb-name" data-line="${i}" aria-label="Erase ${esc(name)}"${live ? "" : " disabled"}>${esc(name)}</button>`;
-      if (gone.has(i)) {
-        const at = where(book, name);
-        note = book[at] === name ? `never reached: found on ${letter(at)}` : `not found: search ends at ${letter(at)}`;
-      }
+      if (gone.has(i)) note = `search ends at ${letter(where(book, name))}`;
     } else if (s.erased !== null && FULL.indexOf(s.erased) === i) {
       note = `<button type="button" class="hb-back" data-back${live ? "" : " disabled"}>put ${esc(s.erased)} back</button>`;
     }
@@ -47,7 +44,7 @@ export function rowsHtml(s: State, live: boolean): string {
 }
 
 export function statusHtml(s: State, problem = ""): string {
-  if (problem) return esc(problem);
+  if (problem) return `<span class="hb-bad">${esc(problem)}</span>`;
   const book = bookOf(s);
   const names = [...new Set(lost(book).map((i) => book[i]!))];
   const twice = names.filter((n) => book[where(book, n)] === n);
@@ -63,9 +60,13 @@ export function statusHtml(s: State, problem = ""): string {
   return parts.join(" ");
 }
 
+/** What fits on a line. */
+const LONGEST = 11;
+
 /** Why a name can't be written in, or an empty string. */
 export function refuse(s: State, name: string): string {
   if (!/^[a-p][a-z]*$/.test(name)) return "A name here is letters only and starts with A to P.";
+  if (name.length > LONGEST) return `A line has room for ${LONGEST} letters.`;
   if (put(bookOf(s), name) === null) return `All ${SIZE} lines are taken.`;
   return "";
 }
@@ -75,6 +76,6 @@ export const START: State = { erased: "apple", added: [] };
 export function render(): string {
   return `<div class="hb-sheet" data-part="rows">${rowsHtml(START, false)}</div>
 <div class="hb-panel"><p class="hb-status" data-part="status" aria-live="polite">${statusHtml(START)}</p>
-<form class="hb-form" data-part="form"><label>Write in a name <input name="word" type="text" value="apricot" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label> <button type="submit" disabled>Write</button></form>
+<form class="hb-form" data-part="form"><label>Write in a name <input name="word" type="text" value="apricot" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label> <button type="submit" disabled>Write</button></form>
 <p class="hb-key">An arrow runs from the line a name belongs on to the one it got.</p></div>`;
 }

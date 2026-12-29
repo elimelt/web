@@ -1,30 +1,30 @@
-// Browser side: a click on a key erases that one instead. The arrow keys go
-// from key to key, so that the strip is one stop for Tab and not 35.
+// Browser side: the slider under the strip, or a click on a slot, erases another key.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { STRIP } from "./model.ts";
-import { START, statusText, stripHtml } from "./render.ts";
+import { START, spoken, statusText, stripHtml } from "./render.ts";
 
 define("hash-windows", (root) => {
   const strip = part(root, "strip");
+  const slider = part<HTMLInputElement>(root, "slider");
   let slot = START;
   const erase = (to: number) => {
-    slot = to;
-    strip.innerHTML = stripHtml(slot, true);
+    if (STRIP[to]) slot = to;
+    slider.value = String(slot);
+    slider.setAttribute("aria-valuetext", spoken(slot));
+    strip.innerHTML = stripHtml(slot);
     part(root, "status").innerHTML = statusText(slot);
-    strip.querySelector<HTMLElement>(`[data-slot="${slot}"]`)?.focus({ preventScroll: true });
   };
+  slider.addEventListener("input", () => {
+    let to = Number(slider.value);
+    // A blank slot has no key to erase: go on to the next one that has.
+    const step = Math.sign(to - slot);
+    while (step && STRIP[to] === false) to += step;
+    erase(to);
+  });
   strip.addEventListener("click", (event) => {
     const to = (event.target as Element).closest<HTMLElement>("[data-slot]")?.dataset.slot;
     if (to) erase(Number(to));
-  });
-  strip.addEventListener("keydown", (event) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    let to = slot + step;
-    while (to in STRIP && !STRIP[to]) to += step;
-    if (STRIP[to]) erase(to);
   });
   enable(root);
   return {};
