@@ -38,6 +38,6 @@ function plot(size: string, w: number, h: number, right: number): string {
 }
 
 export function render(): string {
-  return `<p class="fp-title">Bits per key beyond the one per halving</p>${plot("wide", 656, 360, 86)}${plot("narrow", 350, 330, 86)}
+  return `<p class="fp-title">Bits per key beyond the one per halving, with cuckoo 95% and quotient 90% full</p>${plot("wide", 656, 360, 86)}${plot("narrow", 350, 330, 86)}
 <p class="fp-key"><i class="fp-shared"></i> keys share cells, fixed set <i class="fp-own"></i> each key has a slot, can be deleted <i class="fp-bloom"></i> Bloom</p>`;
 }

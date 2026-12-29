@@ -68,6 +68,13 @@ def main():
             out.append(left)
         print("letters set", first, "strangers that pass", [len(x) for x in out], out)
 
+    # A quotient filter of eight slots for the same words: 3 bits of the hash name the slot, 4 are stored.
+    at = 0
+    for h, w in sorted((fnv(w) >> 25, w) for w in W):
+        at = max(at, h >> 4)
+        print(f"quotient {w} home {h >> 4:03b} rest {h & 15:04b} slot {at}")
+        at += 1
+
     # Three random cells per key, many keys: cells per key needed.
     peel = min(x / (3 * (1 - math.exp(-x)) ** 2) for x in (i / 1e5 for i in range(1000, 500000)))
     lo, hi = 1.3, 5

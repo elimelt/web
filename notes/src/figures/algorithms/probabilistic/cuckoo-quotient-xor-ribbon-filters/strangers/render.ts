@@ -7,7 +7,7 @@ export function rowsHtml(first: string): string {
   return sieve(first)
     .map(
       ({ at, asked, passed }, i) =>
-        `<div class="fs-row"><div class="fs-cells"><span aria-hidden="true">${LETTERS.map((c) => `<i class="${at[c] ? "fs-one" : ""}"></i>`).join("")}</span><small>${NAMES[i]}</small></div><p>${asked
+        `<div class="fs-row"><div class="fs-cells"><span aria-hidden="true">${LETTERS.map((c) => `<i class="${at[c] ? "fs-one" : ""}">${c}</i>`).join("")}</span><small>${NAMES[i]}</small></div><p>${asked
           .map((w) => (passed.includes(w) ? `<b>${w}</b>` : `<s>${w}</s>`))
           .join(" ")}</p><strong>${passed.length}<small> pass</small></strong></div>`,
     )

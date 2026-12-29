@@ -5,7 +5,8 @@
 # hashes of the benchmark in order of first appearance; the first 5,843,219 are
 # the keys of hour 0.
 # The page also uses puzzle_check.py, xor_filter_test.py and price.py, which need
-# no data and print to the .txt beside them.
+# no data and print to the .txt beside them, and probes.c (slots read by quotient
+# lookups for present and absent keys).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 gcc -O2 -march=native -o selftest "$here/selftest.c" -lm

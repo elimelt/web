@@ -15,4 +15,17 @@ def cross(f):
         if f(m)<bloom(m): lo=m
         else: hi=m
     return lo
+print('cross semisort, 95% full, 7.6 fingerprints met',cross(lambda e:(lg(1/e)+lg(7.6)-1)/.95))
 print('cross cuckoo',cross(cuckoo),'semisort Fan',cross(lambda e:(lg(1/e)+2)/.955),'qf .9',cross(qf),'qf.75',cross(lambda e:qf(e,.75)),'cqf',cross(lambda e:qf(e,.95,2.125)))
+# The smallest filter that lets through at most 1%, with whole bits in each fingerprint.
+def whole(rate, room): return next((f, rate(f), room(f)) for f in range(1, 40) if rate(f) <= .01)
+print('at most 1%: fingerprint bits, rate, bits per key')
+for name, rate, room in (
+    ('ribbon', lambda f: 2**-f, lambda f: 1.07*f),
+    ('fuse', lambda f: 2**-f, lambda f: 1.125*f),
+    ('xor', lambda f: 2**-f, lambda f: 1.23*f),
+    ('cuckoo, 95% full', lambda f: 8*.95/2**f, lambda f: f/.95),
+    ('quotient, 90% full', lambda f: .9/2**f, lambda f: (f+3)/.9),
+    ('cuckoo, 5,843,219 keys in 2^23 slots', lambda f: 8*5843219/2**23/2**f, lambda f: f*2**23/5843219),
+): print(f'  {name}: {whole(rate, room)[0]} {whole(rate, room)[1]:.3%} {whole(rate, room)[2]:.2f}')
+print(f'  Bloom: 1% {bloom(.01):.2f}')

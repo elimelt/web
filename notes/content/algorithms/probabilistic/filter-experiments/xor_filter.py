@@ -1,5 +1,5 @@
 def build(cells_of, bit_of, keys):
-    """Return cell -> value, or the keys that got stuck."""
+    """Return cell -> value, or the stuck keys. No key twice."""
     users = {}
     for k in keys:
         for c in cells_of(k):

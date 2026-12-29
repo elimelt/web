@@ -22,6 +22,13 @@ export function cells(design: Design, key: number): number[] {
   return Array.from({ length: RUN }, (_, i) => start + i).filter((_, i) => i === 0 || draw(key, 8 + i, 2));
 }
 
+/** Keys per cell, averaged over each segment. */
+export function load(design: Design): number[] {
+  const n = new Array(CELLS / SEGMENT).fill(0);
+  for (const c of rows(design).flat()) n[Math.floor(c / SEGMENT)] += 1 / SEGMENT;
+  return n;
+}
+
 /** One row per key, sorted by the first cell. */
 export function rows(design: Design): number[][] {
   return Array.from({ length: KEYS }, (_, k) => cells(design, k)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);

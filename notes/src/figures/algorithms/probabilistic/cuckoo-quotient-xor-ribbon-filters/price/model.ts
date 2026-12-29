@@ -20,6 +20,15 @@ export const xor = (halvings: number): number => 1.23 * halvings;
 export const fuse = (halvings: number): number => 1.125 * halvings;
 export const ribbon = (halvings: number): number => 1.07 * halvings;
 
+/** Bits per key of the smallest filter that lets through at most `rate`, when a fingerprint has whole bits. */
+export function whole(kind: "ribbon" | "fuse" | "xor" | "cuckoo" | "quotient", rate: number, load = kind === "quotient" ? 0.9 : 0.95): number {
+  const chances = kind === "cuckoo" ? 8 * load : kind === "quotient" ? load : 1;
+  const bits = Math.ceil(lg(chances / rate));
+  if (kind === "cuckoo") return bits / load;
+  if (kind === "quotient") return (bits + 3) / load;
+  return { ribbon, fuse, xor }[kind](bits);
+}
+
 /** The number of halvings at which f stops being larger than g. */
 export function crossing(f: (h: number) => number, g: (h: number) => number, from = 2, to = 40): number {
   for (let i = 0; i < 60; i++) {

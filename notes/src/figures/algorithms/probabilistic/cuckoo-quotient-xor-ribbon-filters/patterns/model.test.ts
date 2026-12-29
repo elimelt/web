@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CELLS, KEYS, RUN, SEGMENT, rows } from "./model.ts";
+import { CELLS, KEYS, RUN, SEGMENT, load, rows } from "./model.ts";
 
 const span = (r: number[]) => r.at(-1)! - r[0];
 
@@ -18,9 +18,9 @@ test("each design's rows obey its rule", () => {
 });
 
 test("the ends of the fuse layout are used less than its middle", () => {
-  const n = new Array(CELLS).fill(0);
-  for (const c of rows("fuse").flat()) n[c]++;
-  const mean = (a: number, b: number) => n.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
-  assert.ok(mean(0, SEGMENT) < 0.6 * mean(2 * SEGMENT, CELLS - 2 * SEGMENT));
-  assert.ok(mean(CELLS - SEGMENT, CELLS) < 0.6 * mean(2 * SEGMENT, CELLS - 2 * SEGMENT));
+  const n = load("fuse");
+  const middle = n.slice(2, -2);
+  assert.ok(Math.abs(n.reduce((a, b) => a + b) * SEGMENT - 3 * KEYS) < 1e-9);
+  assert.ok(n[0] < 0.5 * Math.min(...middle) + 0.5 && n.at(-1)! < Math.min(...middle));
+  assert.ok(Math.max(n[0], n.at(-1)!) < Math.min(...load("xor")));
 });
