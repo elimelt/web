@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 t=$(mktemp -d)
 for b in mux changes; do
     iverilog -g2012 -o "$t/$b" mux.sv ${b}_tb.sv
-    vvp "$t/$b" > $b.log
+    vvp "$t/$b" > $b.txt
 done
 iverilog -g2012 -o "$t/delays" delays_tb.sv
 vvp "$t/delays" | sort > delays.txt
