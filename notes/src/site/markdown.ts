@@ -1,8 +1,9 @@
 // The writing conventions on top of plain Markdown: [[links]], checked links,
 // callouts, Mermaid fences, and component tags found by name.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { CONTENT, ROOT, headingId, resolve } from "./corpus.ts";
+import { CONTENT, ROOT, corpus, headingId, resolve } from "./corpus.ts";
+import { notebook } from "./notebook.ts";
 
 type Node = {
   type: string;
@@ -19,17 +20,17 @@ type Node = {
 type VFile = { path?: string; history?: string[]; value: unknown };
 
 const SRC = path.join(ROOT, "src");
-const strict = process.env.NOTES_LINKS !== "warn";
+/** Mistakes found in the notes. The build lists them all, then stops (integration.ts). */
 export const problems: string[] = [];
 
-/** Reports a mistake in a note with its place, and stops a real build. */
 function mistake(file: string, node: Node | undefined, why: string): void {
-  const line = node?.position?.start.line;
+  // A .md file arrives here without its frontmatter, a .mdx file with it.
+  const skipped = file.endsWith(".md") ? (corpus().notes.find((n) => n.file === file)?.line ?? 1) - 1 : 0;
+  const line = node?.position && node.position.start.line + skipped;
   const message = `content/${file}${line ? `:${line}` : ""}: ${why}`;
-  if (strict && process.env.NODE_ENV === "production") throw new Error(message);
   if (!problems.includes(message)) {
     problems.push(message);
-    console.warn(message);
+    console.error(message);
   }
 }
 
@@ -62,7 +63,7 @@ function link(raw: string, hash: string | undefined, words: string | undefined, 
   const to = resolve(raw, file);
   if ("error" in to) {
     mistake(file, node, `the link ${to.error}`);
-    return text(words ?? raw);
+    return { type: "link", url: `/${raw}`, children: [text(words ?? raw)] };
   }
   return { type: "link", url: to.url + id, children: [text(words ?? to.note?.front.title ?? raw)] };
 }
@@ -98,6 +99,15 @@ export function remarkNotes() {
         };
       }
       if (node.type === "blockquote") callout(node);
+      // A link to a notebook on a line of its own shows the notebook, folded.
+      const only = node.type === "paragraph" && node.children?.length === 1 ? node.children[0] : undefined;
+      if (parent && only?.type === "link" && /^[^:]*\.ipynb$/.test(only.url ?? "")) {
+        const to = resolve(only.url!, file);
+        if ("url" in to) {
+          parent.children![i] = notebook(to.url, only.children!) as Node;
+          return i + 1;
+        }
+      }
     });
   };
 }
@@ -221,5 +231,3 @@ const importNode = (name: string, from: string): Node => ({
     },
   },
 });
-
-export const readContent = (rel: string): string => readFileSync(path.join(CONTENT, rel), "utf8");

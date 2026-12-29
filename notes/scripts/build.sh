@@ -11,4 +11,5 @@ fi
 node scripts/legacy.mjs
 npm test
 npx astro build --silent
+node scripts/after.mjs
 node scripts/check-output.mjs

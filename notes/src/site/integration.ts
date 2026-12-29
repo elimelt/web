@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AstroIntegration } from "astro";
 import { CONTENT, ROOT, corpus, fileUrl } from "./corpus.ts";
+import { problems } from "./markdown.ts";
 import { folders } from "./site.ts";
 
 const TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".pdf": "application/pdf", ".json": "application/json", ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
@@ -24,6 +25,7 @@ export default (): AstroIntegration => ({
       });
     },
     "astro:build:done": ({ dir, logger }) => {
+      if (problems.length && process.env.NOTES_LINKS !== "warn") throw new Error(`${problems.length} mistake(s) in the notes:\n${problems.join("\n")}`);
       const out = fileURLToPath(dir);
       const { files } = corpus();
       // Astro writes the page of folder a as a.html; its address is /a/.

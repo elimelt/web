@@ -165,7 +165,6 @@ There is no single right way to run the interview, and you might not need to tou
 ## Related
 
 - [[reference/slides/system-design|Patterns for Scalability and Reliability in Systems]]
-- [[reference/slides/getting-a-return-offer|How to Get a Return Offer]]
 - [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|Fundamentals of Data-Intensive Application Design and Scalability]]
 - [[systems/databases/foundations/ch2-data-models-and-query-languages|Data Models and Relationships in Database Systems]]
 - [[systems/databases/derived-data/ch10-batch-processing|Batch Processing Systems and MapReduce Fundamentals]]
