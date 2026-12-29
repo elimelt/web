@@ -42,6 +42,6 @@ test("the two n are what they are called", () => {
 });
 
 test("says the default in words", () => {
-  assert.match(say({ size: 1024, warps: 4, even: true }, 5), /20–23 and 532–535/);
+  assert.match(say({ size: 1024, warps: 4, even: true }, 5).replace(/<[^>]+>/g, ""), /20–23 and 532–535/);
   assert.match(say({ size: 128, warps: 4, even: true }, 5), /element <b>5<\/b>/);
 });

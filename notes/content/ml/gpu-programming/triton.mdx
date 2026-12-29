@@ -34,90 +34,97 @@ sources:
     type: docs
 ---
 
-A CUDA kernel is written for one thread. A Triton kernel is written for a block of data, and the compiler decides which thread takes which element. Below is the same addition in both, line against line.
+A CUDA kernel is written for one thread. A Triton kernel is written for a block of data, and the compiler decides which thread takes which element. Below is the same addition in both, line against line, with CUDA blocks of 256 threads and Triton blocks of 1,024 elements.
 
 <AddTwice />
 
 ## One addition, twice
 
-In CUDA, `i` is one number, the index of the one element this thread adds. In Triton, `i` is a whole array of 1,024 indices, and `mask`, `x` and `y` are arrays of that length too. No line of the Triton kernel mentions a thread.
+In CUDA, `i` is the index of the one element this thread adds. In Triton, `i` is an array of 1,024 indices, and `mask`, `x` and `y` are as long. `tl.program_id` is Triton's `blockIdx`, but nothing in the kernel corresponds to `threadIdx`.
 
-Both launches count blocks. For 100 million elements, CUDA gets 390,625 blocks of 256 threads, one thread per element. Triton gets 97,657 blocks of 1,024 elements. The last one has only 256 elements left to add, and `mask` switches off its other 768 loads and stores. In CUDA, `if (i < n)` does the same for threads that end up past the end.<Side>Here none do, because 100 million is a multiple of 256.</Side>
+The grid is the number of blocks. For 100 million elements Triton needs 97,657, and the last has only 256 elements left to add. `mask` switches off the other 768, as `if (i < n)` does in CUDA for a thread past the end.
 
-The block sizes differ in kind. CUDA's is an argument of the launch, and the compiled kernel works with any. Triton's is a `tl.constexpr`: its value has to be known when the kernel is compiled, because that is when the block's elements are given to threads and registers. Another block size is another kernel.
+CUDA's block size is an argument of the launch. Triton's is a `tl.constexpr`, a constant that the compiler must know, because it assigns the block's elements to threads and registers. It has to be a power of two, and each value gives a different kernel.
 
 ## Which thread gets which element
 
-Unless you ask for something else, Triton runs a block on 4 [warps](/ml/gpu-programming/gpu-basics) of 32 threads. That makes 8 of the 1,024 elements for each of the 128 threads. Which 8 would you give to thread 5?
+Unless you ask for something else, Triton runs a block on 4 [warps](/ml/gpu-programming/gpu-basics) of 32 threads, which execute each instruction together. That makes 8 of the 1,024 elements for each thread. Which 8 would you give to thread 5?
 
 <BlockSplit id="split" />
 
-The obvious answer is 40 to 47. The compiler gives it 20 to 23 and 532 to 535 instead, because a thread can load at most 16 bytes, or four floats, with one instruction. With this split, each load that a warp executes fetches 128 neighbouring floats, one unbroken run of 512 bytes. After every thread has had four, the next four go round.
+The obvious answer is 40 to 47. The compiler gives it 20 to 23 and 532 to 535 instead, because on an H100 one instruction can load at most 16 bytes, or four floats, into a thread. Once every thread has four, the next four go round.
 
-Now <Try on="split" do="1024 4 odd 5">add one element to the arrays</Try>. Thread 5 keeps its elements but needs four times as many loads, in every block and not only in the last. The reason is the mask. When `n` is a multiple of 16, any four neighbours of this split are either all inside the array or all outside, and one test covers one wide load. At 100,000,001 a group of four can straddle the end, so every element gets its own test and its own load.
+Now <Try on="split" do="1024 4 odd 5">add one element to the arrays</Try>. Thread 5 keeps its elements but needs four times as many loads, and the reason is the mask. While `n` is a multiple of four, each group of four is either all inside the array or all outside, and one test covers one wide load. At 100,000,001 the array ends inside a group. All blocks run the same code, so in all of them every element gets its own test and load.
 
-You never told Triton any of this. At each launch it looks at the arguments, notes which integers and addresses are multiples of 16, and compiles a kernel that relies on it. An address can fail the check too. The slice `a[1:]` starts 4 bytes past such a multiple, and it is loaded one float at a time whatever `n` is.
+Triton finds this out at the launch. It checks which integers and addresses are multiples of 16, and compiles one kernel for each combination it meets. There is no test for four, so 100,000,004 loses the wide loads too, and so does the slice `a[1:]` at any `n`, because its address is 4 bytes past a multiple of 16.
 
-A CUDA kernel does only what it says. The one above loads single floats, and to get wide loads you would write them, with the type `float4`.
+The CUDA kernel loads single floats, because each thread has one element. For wide loads you would give it four neighbours, most easily as the type `float4`, which also promises the compiler that they are aligned.
 
 ## What the block size buys
 
-A bigger block gives each thread more elements, and there is no loop in the result: the compiler writes the additions out one after another. This is what it produced for an H100, with 4 warps and 100 million elements. The last column counts what all 32 threads of a warp have asked for when they reach the first addition.
+A bigger block gives each thread more elements, and the compiler writes their additions out one after another, without a loop. This is what it produced for an H100, with 4 warps and 100 million elements. The last column is what a warp's 32 threads have asked for when they reach their first addition.
 
 <BlockSizes />
 
-This kernel does one addition per 12 bytes moved, so its time goes to memory. A load takes [hundreds of cycles](/ml/gpu-programming/gpu-basics), but a warp doesn't stop at a load. It stops at the first instruction that needs the result, here an addition, and until then it can ask for more.
+A load takes [hundreds of cycles](/ml/gpu-programming/gpu-basics), but a warp doesn't stop at a load. It stops at the first instruction that needs the result, here an addition, and can ask for more until then. From 2,048 elements on, the compiler puts the first additions before the last loads, so the last column stops doubling.
 
-To keep its memory busy, an H100 needs a little over 2,000 bytes on their way for each of its warp schedulers.<Side>3.35 TB/s, shared by 528 schedulers, times a wait of 330 to 370 ns. Loads and stores both count.</Side> At a block size of 1,024, one warp asks for that much by itself. At 128, a warp moves only 384 bytes before it is finished, stores included. It takes about six of them at a time, and the GPU has to start 781,250 small blocks instead of 97,657.
+How much is enough? An H100's memory delivers 3.35 TB/s and takes about 350 ns to answer, so it stays busy only with some 1.2 MB on their way. That is a little over 2,000 bytes for each of the GPU's 528 warp schedulers, the units that pick which warp runs next.
 
-Registers set the limit, because everything loaded has to sit in one. Put 4,096 elements on a single warp, and each thread needs 230 of the 255 registers it may have. At 8,192 they no longer fit, and the compiler adds stores and loads that move values out to memory and back.
+At a block size of 1,024, one warp asks for about that much before it first waits. At 128, a warp moves only 384 bytes from start to finish, so a scheduler needs six at a time. It has room for 16, so by this count even the smallest block keeps the memory busy. The price is overhead: a thread runs 22 instructions for its one element, against 41 for eight at 1,024.
 
-These are counts from compiled code. No GPU was used, so which size is fastest is for you to measure.
+Registers set the upper limit. The kernel does all its loads before its first store, so a thread has to hold at least one number for every element it owns. With `num_warps=1`, a block of 4,096 gives each thread 128 elements, and the thread uses 230 of the 255 registers it may have. A block of 8,192 gives it 256, which can't fit, and the compiler has to move values out to memory and back.
+
+So start at 1,024, as Triton's own tutorial does, and time the sizes on either side. These are counts from compiled code, and no GPU was used.
 
 ## Launching and timing
 
-Neither launch waits for the GPU. `add_kernel[grid](...)` and `addition<<<grid, block>>>(...)` both queue the work and return, so a clock on the CPU around them measures the queueing. Have the GPU take the times instead:
+Neither launch waits for the GPU. `add_kernel[grid](...)` and `addition<<<grid, block>>>(...)` both queue the work and return, so a clock on the CPU measures the queueing. Have the GPU take the times instead:
 
 <Listing id="time" file="triton-experiments/add.py" lines="24-39" name="add.py, the whole file" />
 
-<Try on="time" do="30-35">An event</Try> is queued like a kernel and records the time when the GPU reaches it. <Try on="time" do="36">`synchronize`</Try> is still needed, because the CPU would otherwise ask for times that haven't been taken yet.
+<Try on="time" do="30-35">An event</Try> is queued like a kernel, and the GPU records the time when it gets there. <Try on="time" do="36">`synchronize`</Try> is still needed, or the CPU asks for times that haven't been taken yet.
 
-The <Try on="time" do="27-28">call before the timed ones</Try> checks the result, and it also gets compilation out of the way. Triton compiles a kernel the first time it meets a combination of types, block size and facts about the arguments. Warm up with the real arguments, then: a first call with a different `n` may leave the kernel you are timing still to be compiled.
+The <Try on="time" do="27-28">call before the timed ones</Try> checks the result and gets compilation out of the way. Make it with the real arguments, because another `n` may lead to another kernel. Triton keeps compiled kernels on disk for the program's next run.
 
-`add` asks for a new output tensor every time, which costs little, because PyTorch keeps freed GPU memory and hands it out again.
-
-What to compare the result with is the bandwidth of the memory. Each call moves 1.2 GB, which takes an H100 at least 0.36 ms at its peak of 3.35 TB/s. How close a kernel should get is a question for the [[ml/serving-systems/roofline-reference|roofline]].
+Compare the result with the bandwidth of the memory, which is the [[ml/serving-systems/roofline-reference|limit for a kernel]] with one addition per 12 bytes. Each call moves 1.2 GB, and at 3.35 TB/s that takes an H100 at least 0.36 ms.
 
 ## When to assign the threads yourself
 
-Write CUDA when it matters which thread does what and the compiler doesn't choose as you would. A [[ml/gpu-programming/how-to-write-a-fast-kernel|fast transpose]], for instance, pads its shared memory by one column to keep 32 threads out of each other's way. In Triton you can't say that, because shared memory never appears in the program. CUDA also fits when the kernel has to live in a C++ program.
+Write CUDA when it matters which thread does what and the compiler doesn't choose as you would. A [[ml/gpu-programming/how-to-write-a-fast-kernel|fast transpose]], for instance, pads each row of its shared memory, the fast memory that a block's threads have in common, so that a warp's 32 threads don't all have to take turns at one memory bank. In Triton you can't ask for that, since shared memory never appears in the program. CUDA also fits when the kernel has to live in a C++ program.
 
-There is a step in between. [Gluon](https://github.com/triton-lang/triton/blob/v3.9.0/python/tutorials/gluon/01-intro.py) ships with Triton and has the same Python syntax and compiler, but leaves layouts, shared memory and data movement to you.
+In between is [Gluon](https://github.com/triton-lang/triton/blob/v3.9.0/python/tutorials/gluon/01-intro.py), an experimental module of Triton with the same Python syntax and compiler. It leaves layouts, shared memory and data movement to you.
 
 ## CUDA calls to look up
 
-What a CUDA program needs around its kernel. PyTorch does most of this for a Triton one.
+Around a Triton kernel, PyTorch does most of this for you.
+
+<TritonCalls>
 
 | Call | What it does | When it returns |
 | --- | --- | --- |
 | `cudaMalloc`, `cudaFree` | allocate and free GPU memory, which isn't cleared | `cudaFree` may wait for the GPU |
 | `cudaMallocHost` | allocates pinned CPU memory, which the GPU can access directly | |
-| `cudaMemcpy` to the GPU | copies, after earlier work in the stream | when your buffer may be reused; from `malloc` memory, the data may still be on its way |
-| `cudaMemcpy` to the CPU | copies, after earlier work in the stream | when the data is there |
+| `cudaMemcpy` | copies, after earlier work in the stream | to the CPU, when the data is there; to the GPU, when your buffer may be reused, though data from `malloc` memory may still be on its way |
 | `cudaMemcpyAsync` | queues a copy | at once with pinned memory; may wait with `malloc` memory |
 | `cudaMemset` | fills GPU memory | at once |
 | `f<<<grid, block>>>(...)` | queues a kernel, at most 1,024 threads per block | at once |
 | `cudaDeviceSynchronize` | waits for all queued work | when it is done |
-| `cudaEventRecord`, `cudaEventElapsedTime` | the same events as in the listing above | recording returns at once |
+| `cudaEventRecord` | queues an event, as in the listing above | at once |
 | `cudaGetLastError` | the last error of this CPU thread, which it then clears | at once |
 
-An error in the launch itself, such as a block that is too large, shows up in `cudaGetLastError` right after it. An error while the kernel runs, such as a bad address, shows up only once you synchronize.
+</TritonCalls>
+
+A launch that fails, say because the block is too large, shows up in `cudaGetLastError` right after it. A bad address in the running kernel shows up only once you synchronize.
+
+<TritonCalls>
 
 | In the kernel's source | Meaning |
 | --- | --- |
-| `__global__ void f(...)` | a kernel, launched from the CPU. Arguments are copied, pointers too, and must point to memory the GPU can reach |
+| `__global__ void f(...)` | a kernel, launched from the CPU. Its arguments are copied, and pointers must be to memory the GPU can reach |
 | `__device__` | a function that only GPU code can call |
-| `__syncthreads()` | waits for all threads of the block. Waiting for other blocks is possible only in a kernel launched with `cudaLaunchCooperativeKernel` |
+| `__syncthreads()` | waits for all threads of the block. Waiting for all other blocks takes a kernel launched with `cudaLaunchCooperativeKernel`. From Hopper on, a launch can also group a few blocks into a cluster, and those can wait for each other |
+
+</TritonCalls>
 
 <details>
 <summary>The whole CUDA program</summary>
@@ -131,9 +138,9 @@ Build and run it with `nvcc addition.cu -o addition && ./addition`.
 <details>
 <summary>How the counts were made</summary>
 
-Triton 3.9.0 and nvcc 13.5.79 compile without a GPU. Each kernel was compiled for an H100 with what Triton's own launcher derives from arguments like those above, for 21 combinations of block size and warps. Loads and registers were read from the machine code.
+Triton 3.9.0 and nvcc 13.5.79 compiled for an H100 without a GPU, given what Triton's launcher derives from such arguments, for 21 combinations of block size and warps. The counts are from the machine code.
 
-To see which thread touches what, the compiler's assembly (PTX) was run on the CPU by a small interpreter, all blocks of a short array at a time. For every setting, and for the CUDA kernel, the result had to equal `a + b`, with each element stored once and nothing outside the arrays touched. The split shown is the one for this kernel and 32-bit floats. Other operations, matrix products above all, get other layouts.
+To see which thread touches what, a small interpreter ran the compiler's assembly (PTX) on the CPU. Each time the result had to equal `a + b`, with each element stored once and nothing outside the arrays touched. The split is for this kernel and 32-bit floats. Matrix products, for instance, get other layouts.
 
 [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/triton-experiments)
 

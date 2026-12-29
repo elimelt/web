@@ -61,6 +61,7 @@ define("triton-block-split", (root) => {
   strip.addEventListener("pointerdown", point);
 
   return {
+    target: () => root.querySelector(".tb-shown"),
     /** "1024 4 odd 5": block size, warps, whether n is a multiple of 16, thread. */
     apply(state) {
       const [s, w, e, t] = state.split(" ");
