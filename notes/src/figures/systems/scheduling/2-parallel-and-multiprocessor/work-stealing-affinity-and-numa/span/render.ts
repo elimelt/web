@@ -4,7 +4,7 @@
 import { count } from "#lib/format.ts";
 import { deepest, shapes } from "../draw.ts";
 import { size } from "../steal.ts";
-import { CUTS, PIECES, WORKERS, once, sweep, tree, type Rule } from "./model.ts";
+import { CUTS, PIECES, RUNS, WORKERS, mean, once, sweep, tree, type Rule } from "./model.ts";
 
 const W = 344;
 const H = 170;
@@ -21,7 +21,7 @@ export function sayHtml(pieces: number, cut: number, rule: Rule = "oldest"): str
   const r = once(pieces, cut, rule);
   const s = size(tree(pieces, cut));
   const how = rule === "newest" ? ", thieves taking the newest" : "";
-  return `<span>${count(pieces)} pieces, cut ${ratio(cut)}, ${deepest(tree(pieces, cut)) + 1} levels deep${how}: <b>${count(r.steals.length)}</b> steals in <b>${count(r.attempts)}</b> tries.</span> <span class="sp-sum">${count(s.work)} calls and joins + ${count(r.attempts)} tries = ${WORKERS} workers × ${count(r.ticks)} ticks</span>`;
+  return `<span>${count(pieces)} pieces, cut ${ratio(cut)}, ${deepest(tree(pieces, cut)) + 1} levels deep${how}. This run took <b>${count(r.steals.length)}</b> steals in <b>${count(r.attempts)}</b> tries.</span> <span class="sp-sum">${count(s.work)} calls and joins + ${count(r.attempts)} tries = ${WORKERS} workers × ${count(r.ticks)} ticks</span>`;
 }
 
 /** `seen` holds the programs whose number is shown, as "row col". */
@@ -30,7 +30,7 @@ export function tableHtml(seen: Set<string>, now: string | null, live: boolean):
   const rows = CUTS.map((cut, i) => {
     const cells = PIECES.map((p, j) => {
       const key = `${i} ${j}`;
-      const known = seen.has(key) ? count(once(p, cut).attempts) : "?";
+      const known = seen.has(key) ? count(Math.round(mean(p, cut).attempts)) : "?";
       return `<td><button type="button" data-at="${key}" aria-pressed="${key === now}"${live ? "" : " disabled"} aria-label="${count(p)} pieces, cut ${ratio(cut)}: ${known === "?" ? "run it" : `${known} tries`}">${known}</button></td>`;
     }).join("");
     return `<tr><th scope="row">${ratio(cut)}</th>${cells}</tr>`;
@@ -43,29 +43,28 @@ export function render(): string {
   return `<div data-part="tree">${treeSvg(64, 0.5)}</div>
 <p class="sp-say" data-part="say" aria-live="polite">${sayHtml(64, 0.5)}</p>
 <div data-part="table">${tableHtml(new Set(["0 0"]), "0 0", false)}</div>
-<p class="sp-key">Tries by four workers, ${["blue", "orange", "green", "purple"].map((c, i) => `<i class="sp-k${i}"></i><span class="sp-sr">${c}</span>`).join("")} in one run of each program. A try that finds nothing counts too.</p>
+<p class="sp-key">The table counts tries, with or without a find, as the mean of ${RUNS} runs. The tree is one of them, coloured by worker: ${["blue", "orange", "green", "purple"].map((c, i) => `<i class="sp-k${i}"></i><span class="sp-sr">${c}</span>`).join("")}</p>
 <noscript>${tableHtml(all, null, false)}</noscript>`;
 }
 
 /** Two log-log plots of the mean number of tries, against work and against span. */
 export function chartsHtml(): string {
   const points = sweep();
-  const w = 310, h = 230, left = 34, right = 58, top = 14, bottom = 34;
+  const w = 340, h = 262, left = 34, right = 56, top = 24, bottom = 50;
   const y = (v: number) => top + (h - top - bottom) * (1 - Math.log(v / 20) / Math.log(600 / 20));
-  const panel = (title: string, of: (p: (typeof points)[number]) => number, lo: number, hi: number, ticks: number[], names: boolean) => {
-    const x = (v: number) => left + (w - left - (names ? right : 14)) * (Math.log(v / lo) / Math.log(hi / lo));
-    const grid = [30, 100, 300].map((v) => `<path class="sp-grid" d="M${left} ${y(v).toFixed(1)}H${w - (names ? right : 14)}"/><text class="sp-y" x="${left - 6}" y="${(y(v) + 4).toFixed(1)}">${v}</text>`).join("");
-    const base = `<path class="sp-axis" d="M${left} ${h - bottom}H${w - (names ? right : 14)}"/>${ticks.map((v) => `<text class="sp-x" x="${x(v).toFixed(1)}" y="${h - bottom + 16}">${count(v)}</text>`).join("")}`;
+  const panel = (title: string, axis: string, of: (p: (typeof points)[number]) => number, lo: number, hi: number, ticks: number[]) => {
+    const x = (v: number) => left + (w - left - right) * (Math.log(v / lo) / Math.log(hi / lo));
+    const grid = [30, 100, 300].map((v) => `<path class="sp-grid" d="M${left} ${y(v).toFixed(1)}H${w - right}"/><text class="sp-y" x="${left - 6}" y="${(y(v) + 4).toFixed(1)}">${v}</text>`).join("");
+    const base = `<path class="sp-axis" d="M${left} ${h - bottom}H${w - right}"/><text x="0" y="12">tries</text><text class="sp-x" x="${(left + w - right) / 2}" y="${h - 14}">${axis}</text>${ticks.map((v) => `<text class="sp-x" x="${x(v).toFixed(1)}" y="${h - bottom + 16}">${count(v)}</text>`).join("")}`;
     const marks = CUTS.map((cut, i) => {
       const own = points.filter((p) => p.cut === cut);
-      const line = names ? `<path class="sp-line" d="M${own.map((p) => `${x(of(p)).toFixed(1)} ${y(p.attempts).toFixed(1)}`).join("L")}"/>` : "";
+      const line = `<path class="sp-line" d="M${own.map((p) => `${x(of(p)).toFixed(1)} ${y(p.attempts).toFixed(1)}`).join("L")}"/>`;
       const end = own.at(-1)!;
-      const label = names ? `<text class="sp-name" x="${(x(of(end)) + 8).toFixed(1)}" y="${(y(end.attempts) + 4).toFixed(1)}">${ratio(cut)}</text>` : "";
-      return line + own.map((p) => mark(i, x(of(p)), y(p.attempts))).join("") + label;
+      return `${line}${own.map((p) => mark(i, x(of(p)), y(p.attempts))).join("")}<text class="sp-name" x="${(x(of(end)) + 8).toFixed(1)}" y="${(y(end.attempts) + 7).toFixed(1)}">${ratio(cut)}</text>`;
     }).join("");
     return `<figure><figcaption>${title}</figcaption><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${title}">${grid}${base}${marks}</svg></figure>`;
   };
-  return panel("Tries against work", (p) => p.work, 170, 13500, [300, 1000, 3000, 10000], true) + panel("The same tries against span", (p) => p.span, 10, 500, [20, 50, 100, 200, 400], false);
+  return panel("Tries against work", "calls and joins in all, log scale", (p) => p.work, 170, 13500, [300, 1000, 3000, 10000]) + panel("The same tries against span", "calls and joins on the longest chain, log scale", (p) => p.span, 11, 450, [20, 50, 100, 200, 400]);
 }
 
 /** A shape per cut, since the colours stand for workers elsewhere. */

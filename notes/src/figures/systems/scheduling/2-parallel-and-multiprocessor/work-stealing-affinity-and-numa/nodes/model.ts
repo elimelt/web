@@ -24,14 +24,14 @@ export const LEAVES = TREE.lo.map((_, c) => c).filter((c) => TREE.first[c] < 0);
 export interface Setting {
   /** Each half of the program begins on the node that has its memory. */
   start: boolean;
-  /** Three attempts of four go to the worker's own node. */
+  /** All attempts but one in `every` go to the worker's own node. */
   near: boolean;
 }
 
-export function once({ start, near }: Setting, seed: number): Run {
+export function once({ start, near }: Setting, seed: number, every = 4): Run {
   const tries = new Array<number>(8).fill(0);
   const victim = (w: number, random: () => number): number => {
-    const across = tries[w]++ % 4 === 3;
+    const across = tries[w]++ % every === every - 1;
     const base = (across ? 1 - node(w) : node(w)) * 4;
     if (across) return base + Math.floor(random() * 4);
     const v = base + Math.floor(random() * 3);
@@ -44,10 +44,10 @@ export function once({ start, near }: Setting, seed: number): Run {
 /** The share of the pieces that were read from the other node. */
 export const across = (r: Run): number => LEAVES.filter((c) => node(r.by[c]) !== home(c)).length / PIECES;
 
-export function mean(s: Setting, runs = 200): { across: number; ticks: number } {
+export function mean(s: Setting, runs = 200, every = 4): { across: number; ticks: number } {
   let a = 0, t = 0;
   for (let k = 1; k <= runs; k++) {
-    const r = once(s, k);
+    const r = once(s, k, every);
     a += across(r);
     t += r.ticks;
   }

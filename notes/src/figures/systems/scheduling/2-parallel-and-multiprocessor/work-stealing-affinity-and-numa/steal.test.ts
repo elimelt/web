@@ -105,12 +105,25 @@ test("the text on the thief", () => {
 });
 
 test("the text on size and span", () => {
-  assert.deepEqual(span.PIECES.map((p) => span.once(p, 0.5).attempts), [14, 14, 14, 14]);
-  assert.deepEqual(span.PIECES.map((p) => span.once(p, 0.97).attempts), [282, 286, 282, 406]);
-  assert.equal(span.once(4096, 0.9).steals.length, 56);
-  assert.equal(span.once(4096, 0.9, "newest").steals.length, 1192);
-  const c = span.sweep().map((p) => p.attempts / (span.WORKERS * p.span));
+  const tries = (pieces: number, cut: number) => span.mean(pieces, cut).attempts;
+  assert.ok(Math.abs(tries(4096, 0.5) / tries(64, 0.5) - 4 / 3) < 0.04);
+  assert.ok(Math.abs(tries(64, 0.97) / tries(64, 0.5) - 10.9) < 0.3);
+  assert.ok(Math.abs(span.mean(4096, 0.9).steals - 50) < 3);
+  assert.ok(span.mean(4096, 0.9, "newest").steals > 1100);
+  const all = span.sweep();
+  const c = all.map((p) => p.attempts / (span.WORKERS * p.span));
   assert.ok(Math.min(...c) > 0.2 && Math.max(...c) < 0.7);
+  // The widest gaps: between programs of one size, and between programs of nearly one span.
+  const gap = (near: (a: span.Point, b: span.Point) => boolean) => Math.max(...all.flatMap((a) => all.filter((b) => near(a, b)).map((b) => a.attempts / b.attempts)));
+  assert.equal(Math.round(gap((a, b) => a.work === b.work)), 12);
+  assert.ok(Math.abs(gap((a, b) => Math.abs(Math.log(a.span / b.span)) < 0.1) - 2.6) < 0.05);
+  for (const cut of [0.3, 0.1, 0.03]) {
+    for (const pieces of [64, 1024, 4096]) {
+      const larger = span.mean(pieces, cut);
+      const share = larger.attempts / (span.WORKERS * larger.span);
+      assert.ok(share > 0.75 && share < 1, `${pieces} ${cut}: ${share}`);
+    }
+  }
   const rows = read("ws-sim-sweep.json");
   const at = (n: number) => rows.find((r: { n: number; P: number }) => r.n === n && r.P === 64);
   assert.equal(Math.round(at(24).speedup_median), 63);
@@ -124,6 +137,13 @@ test("the text on two nodes", () => {
   assert.deepEqual([share(false, false), share(true, false), share(false, true), share(true, true)], [40, 50, 40, 20]);
   const ticks = (near: boolean, start: boolean) => nodes.mean({ near, start }, 200).ticks;
   assert.equal(Math.round(100 * (1 - ticks(true, true) / ticks(false, false))), 11);
+  assert.equal(Math.round(100 * (ticks(true, false) / ticks(false, false) - 1)), 5);
+  const rare = nodes.mean({ near: true, start: true }, 200, 16);
+  assert.ok(rare.across < 0.005);
+  assert.equal(Math.round(100 * (1 - rare.ticks / ticks(false, false))), 24);
+  let newest = 0;
+  for (let s = 1; s <= 200; s++) newest += nodes.across(run({ tree: nodes.TREE, workers: 8, seed: s, pick: (d) => d.length - 1, cost: (c, w) => (nodes.home(c) === nodes.node(w) ? nodes.NEAR : nodes.FAR) })) / 200;
+  assert.equal(Math.round(100 * newest), 41);
   let kept = 0;
   for (let s = 1; s <= 200; s++) {
     const r = nodes.once({ near: true, start: false }, s);
@@ -143,7 +163,7 @@ test("the text on a second run over the same array", () => {
     }
     return Math.round((100 * same) / 199 / nodes.PIECES);
   };
-  assert.deepEqual([again(4), again(8)], [33, 15]);
+  assert.equal(again(8), 15);
 });
 
 test("the text on the machine", () => {
@@ -153,5 +173,6 @@ test("the text on the machine", () => {
   assert.equal(ms("ws", 2).steals_median, 15);
   assert.deepEqual([ms("central", 1), ms("central", 2), ms("ws", 1), ms("ws", 2)].map((r) => Math.round(r.median_s * 1000)), [106, 913, 52, 26]);
   assert.equal(ms("ws", 2, 42, 16).steals_median, 17);
-  assert.ok(Math.abs(ms("ws", 2, 42, 16).speedup_vs_seq - 2.01) < 0.01);
+  assert.equal(ms("ws", 2, 42, 16).median_s.toFixed(2), "0.18");
+  assert.equal(ms("seq", 1, 42, 0).median_s.toFixed(2), "0.36");
 });
