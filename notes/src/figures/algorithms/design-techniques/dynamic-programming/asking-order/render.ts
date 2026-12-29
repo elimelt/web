@@ -1,4 +1,4 @@
-// Markup: the nine people from top to bottom in the order they are asked, and
+// Markup: the nine people from top to bottom in the order they are answered, and
 // beside them one strip per leftover, blue at everyone who is still open.
 
 import { esc } from "#lib/format.ts";
@@ -7,7 +7,7 @@ import { FEWEST, FROM, MOST, REQUESTS, TO, clock, leftovers, routes, type Leftov
 const pct = (t: number): string => `${(((t - FROM) / (TO - FROM)) * 100).toFixed(2)}%`;
 
 export const placeLabel = (q: Request, i: number): string =>
-  `${q.name}, ${clock(q.start)} to ${clock(q.end)}, offers ${q.price}. Asked ${i + 1} of ${REQUESTS.length}. Arrow keys move it.`;
+  `${q.name}, ${clock(q.start)} to ${clock(q.end)}, offers ${q.price}. Place ${i + 1} of ${REQUESTS.length}. Arrow keys move it.`;
 
 export function peopleHtml(order: Request[], live: boolean): string {
   return order
@@ -49,7 +49,7 @@ export function scoreHtml(all: Leftover[]): string {
 /** How the answers can lead to one group: at most two ways written out. */
 export function detailText(order: Request[], l: Leftover): string {
   const all = routes(order, l.open);
-  if (!all[0]) return "Nobody has been asked yet.";
+  if (!all[0]) return "Nobody has been answered yet.";
   if (all.length === 1) return `Only one way leads to this group: “${all[0]}”.`;
   return `${all.length} ways lead to this group${all.length === 2 ? ":" : ", such as"} “${all[0]}” and “${all[1]}”.`;
 }

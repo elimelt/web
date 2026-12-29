@@ -35,9 +35,9 @@ export const MOST = 43;
 export const clash = (a: Request, b: Request): boolean => a.start < b.end && b.start < a.end;
 
 export interface Leftover {
-  /** Bit i: the person asked i-th is still open. */
+  /** Bit i: the i-th person is still open. */
   open: number;
-  /** The place of the next person to ask, or n when nobody is left. */
+  /** The place of the next person to answer, or n when nobody is left. */
   next: number;
   /** How many ways of answering lead here. */
   ways: number;
