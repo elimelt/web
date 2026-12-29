@@ -21,4 +21,4 @@ function plan(split: boolean, name: string, verdict: string): string {
 }
 
 export const render = (): string =>
-  `<div class="mpd-pair" role="img" aria-label="With one queue, A and B hold both processors for 2 ms and C, which needs 10 of its 11 ms, ends at 12. With A and B on one processor and C on the other, C ends at 10.">${plan(false, "One queue, earliest deadline first.", "C is a millisecond late.")}${plan(true, "C kept on a processor of its own.", "Nothing is late.")}</div>`;
+  `<div class="mpd-pair" role="img" aria-label="With one queue, A and B hold both processors for 2 ms and C, which needs 10 of its 11 ms, ends at 12. With A and B on one processor and C on the other, C ends at 10.">${plan(false, "One queue, earliest deadline first.", "C is <span class=\"mpd-red\">a millisecond late</span>.")}${plan(true, "C kept on a processor of its own.", "Nothing is late.")}</div>`;
