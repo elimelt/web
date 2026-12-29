@@ -56,5 +56,13 @@ else:
         one_line = bits_needed(rate, lambda b, k: fpr_blocked_exact(b, k, 512))
         print(f"{rate:.2%}: floor {math.log2(1 / rate):.1f}, anywhere {bits_needed(rate, fpr_std):.1f}, one line {one_line:.1f} bits per key")
     after = [1e6] + [left(50, 23, i) for i in range(1, 24)]
+    print("one line, 50 bits, per million:", ", ".join(f"{k} probes {1e6 * fpr_blocked_exact(50, k, 512):.3f}" for k in range(16, 36)))
+    rng = np.random.default_rng(1)
+    h, bits = rng.integers(0, 2**32, 200000, dtype=np.uint64), []
+    for _ in range(30):
+        bits.append(h >> np.uint64(23))
+        h = h * np.uint64(0x9E3779B9) % 2**32
+    different = (np.diff(np.sort(np.array(bits), 0), axis=0) != 0).sum(0) + 1
+    print(f"new loop, 30 probes: {different.mean():.1f} different bits, {512 * (1 - (511 / 512) ** 30):.1f} for random draws")
     print("one line, 50 bits, 23 probes, left after each:", " ".join(f"{v:.6g}" for v in after))
     print("share that each probe lets through:", " ".join(f"{b / a:.2f}" for a, b in zip(after, after[1:])))

@@ -10,9 +10,9 @@ export const perMillion = (left: number[]): number[] => [1e6, ...left.map((v) =>
 const n = (v: number): string => (v < 1 ? v.toFixed(2) : Math.round(v).toLocaleString("en-US"));
 
 export function render(): string {
-  const lines = (["independent", "new", "old"] as const).map((f) => curve(S, perMillion(data[f].left), `tf-${f}`)).join("");
+  const lines = ([["independent", "#999"], ["new", "#2b63b8"], ["old", "#c65d21"]] as const).map(([f, plain]) => curve(S, perMillion(data[f].left), `tf-${f}`, plain)).join("");
   const labels = `<b class="tf-name tf-at-old">old: ${n(perMillion(data.old.left).at(-1)!)} left</b><b class="tf-name tf-at-new">new: ${n(perMillion(data.new.left).at(-1)!)} left</b><b class="tf-name tf-at-ind">anywhere in<br>the array</b>`;
-  return `<p class="bp-axis">Of a million absent keys, how many are left</p>
+  return `<p class="bp-axis">Absent keys left, of a million</p>
 ${box(S, [0, 5, 10, 15, 20, 25, 30], "Three filters with 50 bits per key. Probes anywhere in the array: a straight fall to one in ten million after 16 probes. The new RocksDB filter: a slightly bent fall to 0.14 per million after 23. The old one: level at about 2,300 per million by probe 30.", svg(lines) + labels)}
-<p class="bp-axis tf-foot">after this many probes, with 50 bits per key</p>`;
+<p class="bp-axis tf-foot">Probes made, with 50 bits per key.</p>`;
 }

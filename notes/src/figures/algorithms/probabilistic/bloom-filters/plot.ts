@@ -11,8 +11,9 @@ export interface Scale {
 export const x = (s: Scale, probe: number): number => (100 * probe) / s.probes;
 export const y = (s: Scale, left: number): number => (100 * Math.log(s.top / left)) / Math.log(s.top / s.floor);
 
-/** left[0] is what arrives, left[i] what remains after probe i. Ends at the floor, on the slope. */
-export function curve(s: Scale, left: number[], cls: string): string {
+/** left[0] is what arrives, left[i] what remains after probe i. Ends at the floor, on the slope.
+    `plain` is the colour where the stylesheet doesn't reach, as in a feed reader. */
+export function curve(s: Scale, left: number[], cls: string, plain = "#222"): string {
   const pts: string[] = [];
   for (let i = 0; i < left.length; i++) {
     if (left[i] >= s.floor) {
@@ -23,7 +24,7 @@ export function curve(s: Scale, left: number[], cls: string): string {
     pts.push(`${x(s, i - 1 + share).toFixed(2)},100`);
     break;
   }
-  return `<polyline class="${cls}" fill="none" points="${pts.join(" ")}" vector-effect="non-scaling-stroke"/>`;
+  return `<polyline class="${cls}" fill="none" stroke="${plain}" stroke-width="0.4" points="${pts.join(" ")}" vector-effect="non-scaling-stroke"/>`;
 }
 
 export const dot = (s: Scale, probe: number, left: number, cls: string): string =>

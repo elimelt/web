@@ -27,7 +27,7 @@ export function render(): string {
   return `<div class="bs-top"><label class="bs-probes"><span>Probes per key <output name="probes">${START}</output></span><input type="range" name="count" min="1" max="${MOST}" step="1" value="${START}" disabled></label>
 <p class="bs-ones"><span>Ones in the array <output name="ones">${share(START, false)}%</output></span><span class="bs-meter" aria-hidden="true"><span data-part="meter" style="width:${share(START, false)}%"></span></span></p>
 <label class="bs-twice"><input type="checkbox" name="twice" disabled> twice as many keys as planned</label></div>
-<p class="bp-axis">Of a million absent keys, how many are left</p>
+<p class="bp-axis">Absent keys left, of a million</p>
 ${box(S, [0, 2, 4, 6, 8, 10, 12, 14, 16], "Absent keys left after each probe, on a log scale", curves(START, false))}
-<p class="bp-axis bs-foot">after this many probes. The memory is always 10 bits for each planned key. Grey dots: where other numbers of probes end.</p>`;
+<p class="bp-axis bs-foot">Probes made. Black: what each one leaves. Grey: where filters with fewer or more probes end. The memory is 10 bits for each planned key.</p>`;
 }
