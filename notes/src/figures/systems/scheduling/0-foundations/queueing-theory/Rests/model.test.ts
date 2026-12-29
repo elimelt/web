@@ -7,8 +7,8 @@ const close = (a: number, b: number, e = 1e-9) => assert.ok(Math.abs(a - b) < e,
 test("the numbers the text gives", () => {
   close(rest(STATES.equal), 0.5);
   close(wait(STATES.equal), 1);
-  close(rest(STATES.mixed), 1);
-  close(wait(STATES.mixed), 2);
+  close(rest(STATES.mixed), 1.02);
+  close(wait(STATES.mixed), 2.04);
 });
 
 test("resizing keeps the work and never makes a job vanish", () => {

@@ -2,10 +2,14 @@
 
 - the formulas against pool_reference.json, sim_check.json and a simulation
 - mean response of 1,000 jobs in a row at 90% load, 2,000 times
-- what 11 us of work between requests does to the fast server of results.jsonl
+- how far the mean of 100,000 jobs strays at 90% and 95% load
+- two servers with one line, or one of the two kept for long jobs
 
-usage: python3 check_queues.py > check_queues.json   (under a minute)
+The fast server of results.jsonl is in replay_fast.py.
+
+usage: python3 check_queues.py > check_queues.json   (a few seconds)
 """
+import heapq
 import json
 import os
 
@@ -59,35 +63,63 @@ for _ in range(2000):
         w = max(0.0, w + s - g)
     means.append(total / 1000)
 
-runs = [json.loads(line) for line in open(os.path.join(here, "results.jsonl"))]
-fast = [r for r in runs if (r["mode"], r["dist"], r["rho"]) == ("fast", "exp", 0.9)]
-pick = lambda k: float(np.median([r[k] for r in fast]))
-sleep, extra = pick("svc_mean"), pick("turnaround_us") / 1000
-held = sleep + extra
-rate = 3.6  # requests per ms
-variance = pick("svc_cv2") * sleep**2
-overhead = {
-    "load": rate * held,
-    "R_without": 0.25 + wait_one(rate, 0.25),
-    "R_with": sleep + pick("reply_us_mean") / 1000 + wait_one(rate, held, variance / held**2),
-    "measured": sorted(r["R_mean"] for r in fast),
-}
+# The mean of 100,000 jobs at high load, against 10 S at 90% and 20 S at 95%.
+def mean_responses(load, n, times, seed):
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(times):
+        first = rng.exponential(1 / (1 - load)) if rng.random() < load else 0.0
+        steps = rng.exponential(1, n) - rng.exponential(1 / load, n)  # size, less the gap to the next arrival
+        walk = first + np.concatenate(([0.0], np.cumsum(steps[:-1])))
+        out.append((walk - np.minimum(np.minimum.accumulate(walk), 0)).mean() + 1)
+    return np.array(out) * (1 - load)
 
-# How far runs as short as the measured ones (72,000 requests, the first 5% dropped) stray from that.
-rng = np.random.default_rng(3)
-short = []
-for _ in range(100):
-    n, w, total = 72_000, 0.0, 0.0
-    gaps, sizes = rng.exponential(1 / rate, n), rng.exponential(sleep, n)
-    for i, (g, s) in enumerate(zip(gaps.tolist(), sizes.tolist())):
-        w = max(0.0, w - g)
-        if i >= n // 20:
-            total += w + s
-        w += s + extra
-    short.append(total / (n - n // 20) + pick("reply_us_mean") / 1000)
-overhead["short_runs"] = {"p2.5": float(np.percentile(short, 2.5)), "p50": float(np.percentile(short, 50)), "p97.5": float(np.percentile(short, 97.5))}
+
+spread = {}
+for rho in (0.9, 0.95):
+    r = mean_responses(rho, 100_000, 1000, 5)
+    spread[str(rho)] = {"p2.5": float(np.percentile(r, 2.5)), "p97.5": float(np.percentile(r, 97.5))}
+
+
+# One line, several servers, any sizes: a job goes to the server that is free first.
+def one_line(gaps, sizes, servers):
+    free, now, total = [0.0] * servers, 0.0, 0.0
+    for g, s in zip(gaps.tolist(), sizes.tolist()):
+        now += g
+        start = max(now, heapq.heappop(free))
+        total += start - now
+        heapq.heappush(free, start + s)
+    return total / len(gaps)
+
+
+n = 1_000_000
+rng = np.random.default_rng(2)
+four = one_line(rng.exponential(1 / 3.2, n), rng.exponential(1, n), 4)
+assert close(four, wait_many(3.2, 1, 4), 0.02), four
+
+# Two servers at 90%: one line for both, or one server for the longer jobs, each with half the work.
+# "mix": one job in twenty takes 10, the rest 0.5 / 0.95. "exp": the cut that halves the work.
+split = {}
+rng = np.random.default_rng(4)
+short = 0.5 / 0.95
+sizes = np.where(rng.random(n) < 0.05, 10.0, short)
+split["mix"] = {
+    "one_line": float(np.mean([one_line(rng.exponential(1 / 1.8, n), rng.permutation(sizes), 2) for _ in range(3)])),
+    "split": 0.95 * wait_one(1.8 * 0.95, short, 0) + 0.05 * wait_one(1.8 * 0.05, 10, 0),
+}
+best = float("inf")
+for cut in np.arange(1.2, 2.6, 0.02):
+    e = float(np.exp(-cut))
+    work, square = 1 - e * (1 + cut), 2 - e * (cut**2 + 2 * cut + 2)  # of the jobs below the cut
+    if 1.8 * max(work, 1 - work) >= 1:
+        continue
+    low, high = 1.8 * square / 2 / (1 - 1.8 * work), 1.8 * (2 - square) / 2 / (1 - 1.8 * (1 - work))
+    best = min(best, (1 - e) * low + e * high)
+split["exp"] = {"one_line": wait_many(1.8, 1, 2), "split_at_the_best_cut": best}
+
 print(json.dumps({
     "thousand_jobs_at_90": {"p5": float(np.percentile(means, 5)), "p50": float(np.percentile(means, 50)), "p95": float(np.percentile(means, 95))},
+    "hundred_thousand_jobs": spread,
     "bursts_of_ten": bursts,
-    "fast_server_at_90": overhead,
+    "two_servers_at_90": split,
 }, indent=1))
