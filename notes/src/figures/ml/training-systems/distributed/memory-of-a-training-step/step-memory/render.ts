@@ -10,10 +10,12 @@ const GROUPS = [
   ["temp", "temporaries"],
 ] as const;
 export const KINDS: [Kind, string][] = [
-  ["loop", "weight by weight"],
-  ["foreach", "all at once"],
+  ["foreach", "all weights at once"],
   ["fused", "in place"],
 ];
+
+/** The state, in MiB: the same at every moment. */
+const FLOOR = peak(START).groups[0] / MiB;
 
 const mib = (bytes: number): string => (bytes / MiB).toFixed(1);
 const pct = (x: number): string => `${(x * 100).toFixed(2)}%`;
@@ -37,7 +39,8 @@ export function marksHtml(s: State, seen: number[]): string {
     .map((group) => {
       const here = group.some((p) => p.batch === s.batch);
       const p = group.find((q) => q.batch === s.batch) ?? group.at(-1)!;
-      const side = p.x > 0.6 ? "sm-left" : "sm-right";
+      // At the end of the backward pass only the room over the update is free.
+      const side = p.x < 0.6 ? "sm-right" : p.x > 0.85 ? "sm-left" : "sm-over";
       return `<span class="sm-mark ${side}${here ? " sm-here" : ""}" style="left:${pct(p.x)};bottom:${pct(p.total / MiB / TOP)}"><span>${mib(p.total)} MiB <small>batch ${group.map((q) => q.batch).join(", ")}</small></span></span>`;
     })
     .join("");
@@ -72,8 +75,8 @@ export function render(): string {
 <fieldset class="sm-kind"><legend>Adam updates</legend><div>${KINDS.map(([k, label]) => choice("sm-kind", k, label, k === s.kind)).join("")}</div></fieldset>
 </div>
 <p class="sm-says" data-part="says" aria-live="polite">${says(s)}</p>
-<div class="sm-plot"><div class="sm-grid">${grid}</div>
-<svg viewBox="0 0 1000 ${TOP}" preserveAspectRatio="none" aria-hidden="true" data-part="areas">${areas(s)}</svg>
+<div class="sm-plot"><svg viewBox="0 0 1000 ${TOP}" preserveAspectRatio="none" aria-hidden="true" data-part="areas">${areas(s)}</svg>
+<div class="sm-grid">${grid}</div><span class="sm-floor">weights and Adam’s two moments, always ${FLOOR.toFixed(0)} MiB</span>
 ${[FORWARD_ENDS, UPDATE_STARTS].map((x) => `<span class="sm-edge" style="left:${pct(x)}"></span>`).join("")}
 <div class="sm-marks" data-part="marks">${marksHtml(s, [s.batch])}</div><div class="sm-marks sm-all">${marksHtml(s, BATCHES)}</div></div>
 <div class="sm-bands">${bands.map(([name, from, to]) => `<span style="width:${pct(to - from)}">${name}</span>`).join("")}</div>

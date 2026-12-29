@@ -1,9 +1,9 @@
-// One recorded training step at eight batch sizes and with three forms of
-// Adam. batches.json comes from batches.py; nothing here is interpolated.
+// One recorded training step at eight batch sizes and with Adam's
+// two GPU implementations. batches.json comes from batches.py; nothing here is interpolated.
 
 import data from "../../../../../../../content/ml/training-systems/distributed/memory-of-a-training-step/batches.json" with { type: "json" };
 
-export type Kind = "loop" | "foreach" | "fused";
+export type Kind = "foreach" | "fused";
 export interface State {
   batch: number;
   kind: Kind;
@@ -20,22 +20,21 @@ export interface Peak {
 
 export const DATA = data;
 export const BATCHES = data.batches.map((b) => b.batch);
-export const START: State = { batch: 4, kind: "loop" };
+export const START: State = { batch: 4, kind: "foreach" };
 export const MiB = 2 ** 20;
 /** Top of the scale in MiB, the same for every state. */
 export const TOP = 600;
 
-/** The recording with Adam's loop sets the axis: each phase is as wide as its share of the operations. */
-const events = data.events + data.updates.loop.events;
-export const FORWARD_ENDS = data.index[data.phase.lastIndexOf(1)] / events;
-export const UPDATE_STARTS = data.events / events;
+/** Forward and backward are as wide as their share of the operations. The update has few, so it gets a fixed fifth. */
+export const UPDATE_STARTS = 0.8;
+export const FORWARD_ENDS = (data.index[data.phase.lastIndexOf(1)] / data.events) * UPDATE_STARTS;
 
 /** What is alive from x on, until the next point: four groups in KiB. */
 export function curve({ batch, kind }: State): { x: number; live: number[] }[] {
   const b = BATCHES.indexOf(batch);
   const u = data.updates[kind];
   return [
-    ...data.index.map((i, k) => ({ x: i / events, live: data.batches[b].live[k] })),
+    ...data.index.map((i, k) => ({ x: (i / data.events) * UPDATE_STARTS, live: data.batches[b].live[k] })),
     ...u.index.map((i, k) => ({ x: UPDATE_STARTS + (i / u.events) * (1 - UPDATE_STARTS), live: u.live[b][k] })),
   ];
 }

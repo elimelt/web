@@ -35,5 +35,5 @@ if __name__ == "__main__":
     del saved["RoPE"]
     for name, size in saved.items():
         n = size / (b * s * h)
-        print(f"{name:16}{n:5.2f} {'#' * round(2 * n)}")
+        print(f"{name:16}{n:5.2f} {'#' * round(n)}")
     print(f"{'total':16}{saved.total() / (b * s * h):5.2f}")
