@@ -30,7 +30,7 @@ const DOTTED = "2 3";
 export const LINES: Record<Show, Line[]> = {
   sent: [
     { id: "zero3", name: "ZeRO-3", kind: "weights", dash: DASHED, at: () => sent.zero3(m) / GB, label: { x: 10, side: "above" } },
-    { id: "data", name: "Data parallelism", kind: "weights", at: () => sent.data(m) / GB, label: { x: 10, side: "below" } },
+    { id: "data", name: "Data parallelism", kind: "weights", at: () => sent.data(m) / GB, label: { x: 15.7, side: "below" } },
     { id: "tensor", name: "Tensor, 8 GPUs", kind: "activations", at: (t) => sent.tensor(m, t) / GB, label: { x: 12.6, side: "below" } },
     { id: "pipeline", name: "Pipeline, 8 stages", kind: "activations", dash: DASHED, at: (t) => sent.pipeline(m, t) / GB, label: { x: 12.6, side: "below" } },
   ],

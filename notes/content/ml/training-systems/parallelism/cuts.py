@@ -38,6 +38,17 @@ def params(name):
     return layers * (attention + 3 * h * ffn + 2 * h) + 2 * vocab * h + h
 
 
+def kept(name):
+    """16-bit bytes one layer keeps per token and hidden unit, as counted in
+    memory-of-a-training-step: what tensor parallelism leaves whole, and what
+    it divides. Whole are the inputs of both RMSNorms and of the matrices that
+    follow them. Divided are Q, K, V, attention's output, and in the MLP the
+    SiLU's input, both factors of the product and the last matrix's input.
+    A few hundredths of a byte of statistics are left out."""
+    _, h, ffn, heads, kv, _ = MODELS[name]
+    return 4 * 2, 2 + 4 * kv / heads + 2 + 4 * 2 * ffn / h
+
+
 def sent(name, tokens, t=8):
     """Bytes one GPU sends in a step."""
     layers, h = MODELS[name][:2]
@@ -119,16 +130,20 @@ def main():
     for bits in (16, 32):
         print(f"tokens per GPU that hide {bits}-bit gradients behind the backward pass:",
               *(f"{k} {F / link * bits / 16:,.0f}" for k, link in
-                (("whole machines", MACHINES), ("one GPU per machine", ADAPTER))))
+                (("whole machines", MACHINES), ("one GPU per machine", ADAPTER))),
+              # ZeRO-3 also sends the weights, in 16 bits: once in the forward pass, once in the backward pass.
+              "| ZeRO-3:", *(f"{F / link * max(1, (2 + bits / 8) / 4):,.0f}" for link in (MACHINES, ADAPTER)))
     psi, gb = params("70b"), 1e9
     print("70B state on 64 GPUs, GB:", [round(x * psi / gb, 1) for x in (16, 4 + 12 / 64, 2 + 14 / 64, 16 / 64)])
     layers, h = MODELS["70b"][:2]
     unit = 8192 * h * layers
-    print("activations of 8,192 tokens, GB:", [round(u * unit / gb, 1) for u in (34, 2, 10 + 24 / 8, 34 / 8)])
+    whole, cut = kept("70b")
+    print(f"bytes kept per token, hidden unit and layer: {whole} whole + {cut} divided by t")
+    print("activations of 8,192 tokens, GB:", [round(u * unit / gb, 1) for u in (whole + cut, whole + cut / 8, (whole + cut) / 8, 2)])
     print("pipeline message of 8,192 tokens:", 2 * 8192 * h / ADAPTER * 1e3, "ms")
     # 2^21 tokens on 1,024 GPUs: 128 copies of 8 GPUs, state cut over all 1,024
     tokens = 2**21 // 128
-    print(f"128 copies: {tokens:,} tokens each; per GPU {34 / 8 * tokens * h * layers / gb:.1f} GB of activations, "
+    print(f"128 copies: {tokens:,} tokens each; per GPU {(whole + cut) / 8 * tokens * h * layers / gb:.1f} GB of activations, "
           f"{16 * psi / 1024 / gb:.1f} GB of state")
     (pathlib.Path(__file__).parent / "cuts-fixtures.json").write_text(json.dumps(out) + "\n")
 
