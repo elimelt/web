@@ -3,13 +3,9 @@ title: Developing FPGA Designs with Quartus and ModelSim
 aliases:
   - hardware-design/369/quartus-workflow
   - hardware/digital-design/369/quartus-workflow
-category: Hardware Design
+category: Circuits and Digital Design
 tags:
-  - quartus
-  - modelsim
-  - verilog
-  - testing process
-  - modular design
+  - digital-logic
 date: 2024-02-25
 updated: 2026-12-22
 authors:

@@ -17,3 +17,10 @@ export const hangingIndent = {
     if (indent) node.properties.style = `--in:${indent}ch`;
   },
 };
+
+/** How code is coloured, for fences and for <Listing>. */
+export const shiki = {
+  themes: { light: "github-light-default", dark: "github-dark-default" },
+  defaultColor: false,
+  transformers: [hangingIndent],
+} as const;

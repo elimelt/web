@@ -52,7 +52,3 @@ State where the idea breaks, weakens, or needs extra assumptions.
 ## Sources
 
 - [Primary source title](https://example.com)
-
-## Related notes
-
-- [[path/to/related-note|related note]]

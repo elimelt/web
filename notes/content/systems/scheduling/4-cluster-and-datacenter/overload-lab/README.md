@@ -2,7 +2,6 @@
 title: Overload Lab
 category: Scheduling
 tags:
-  - admission control
   - overload
   - benchmarks
 date: 2026-11-17

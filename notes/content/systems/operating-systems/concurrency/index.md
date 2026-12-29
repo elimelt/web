@@ -4,10 +4,7 @@ aliases:
   - systems/operating-systems/v2-concurrency/index
 category: Operating Systems
 tags:
-  - operating systems
   - concurrency
-  - threads
-  - synchronization
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
