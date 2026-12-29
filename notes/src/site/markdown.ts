@@ -112,6 +112,10 @@ export function remarkNotes() {
           data: { hName: "pre", hProperties: { className: ["mermaid"] }, hChildren: [{ type: "text", value: node.value }] },
         };
       }
+      // Browsers break a line at a hyphen, which would cut a short name in code in two.
+      if (node.type === "inlineCode" && /^[^\s]{1,22}$/.test(node.value!) && node.value!.includes("-")) {
+        node.data = { ...node.data, hProperties: { className: ["whole"] } };
+      }
       if (node.type === "blockquote") callout(node);
       if (node.type === "table" && parent && parent.type !== "tableBox") {
         parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
