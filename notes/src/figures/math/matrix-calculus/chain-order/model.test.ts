@@ -45,6 +45,17 @@ test("a row pushed from the loss is never beaten when every other size is at lea
   };
   for (let n = 2; n <= 6; n++) go([1], n);
   assert.ok(cheapest([1, 1, 1, 2, 1]) < fromLoss([1, 1, 1, 2, 1]), "and the condition is needed");
+  const thin = orders([1, 1, 1000, 1]);
+  assert.deepEqual(thin.map((o) => [o.order, o.total]), [["A(BC)", 1001], ["(AB)C", 2000]]);
+});
+
+test("the row meets every weight of the classifier once", () => {
+  const [, ...layers] = blocks(CHAINS.loss.sizes);
+  assert.equal(layers.reduce((s, l) => s + l.rows * l.cols, 0), total(CHAINS.loss.sizes, "((AB)C)D"));
+});
+
+test("swapping PQ for two row steps always saves", () => {
+  for (let a = 2; a < 12; a++) for (let c = 2; c < 12; c++) for (let b = 1; b < 12; b++) assert.ok(a * b + b * c < a * b * c + a * c);
 });
 
 test("joining keeps the outer sizes", () => {

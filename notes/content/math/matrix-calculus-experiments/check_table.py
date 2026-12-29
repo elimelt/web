@@ -71,10 +71,13 @@ def cases(r):
     yield "Z = X^-1", lambda X: ip(D, inv(X)), -inv(R).T @ D @ inv(R).T, R
     d, s = g(n), softmax(z)
     yield "Z = softmax(z)", lambda z: d @ softmax(z), s * d - s * (s @ d), z
-    # the text and the exercises
+    # the text, the exercises and the last row of the first table
     W, x, d = g(m, n), g(n), g(m)
     yield "layer by W", lambda W: d @ (W @ x), np.outer(d, x), W
     yield "layer by x", lambda x: d @ (W @ x), W.T @ d, x
+    # x = tanh(u) comes from the layer below, whose own gradient is needed at u
+    u = g(n)
+    yield "layer below by u", lambda u: d @ (W @ np.tanh(u)), (W.T @ d) * (1 - np.tanh(u) ** 2), u
     X, D = g(q, n), g(q, m)
     yield "batch by W", lambda W: ip(D, X @ W.T), D.T @ X, W
     yield "batch by X", lambda X: ip(D, X @ W.T), D @ W, X
@@ -121,4 +124,4 @@ def main(seeds):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 20)
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 200)
