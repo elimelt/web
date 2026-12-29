@@ -17,6 +17,7 @@ def home(row):
 
 
 def write(row, value):
+    """A value of None deletes the row."""
     log.append((row, value))
     memory[home(row)][row] = value
 
@@ -57,12 +58,15 @@ def sweep():
 
 def merge(end):
     cells = {}
+    # Oldest file first, so newer values win.
     for f in meta[end]["files"]:
         for row, value in files[f].items():
             if home(row) == end:
                 cells[row] = value
+    # None marks a deleted row. Nothing older is left.
+    live = {r: v for r, v in cells.items() if v is not None}
     name = next(number)
-    files[name] = dict(sorted(cells.items()))
+    files[name] = dict(sorted(live.items()))
     meta[end]["files"] = [name]
 
 
@@ -77,10 +81,13 @@ def test(seed):
     for step in range(400):
         row = f"{rng.randrange(300):03d}"
         end = rng.choice(list(meta))
-        op = rng.choices(["write", "flush", "split", "crash", "merge", "sweep"], [30, 4, 1, 3, 2, 3])[0]
+        op = rng.choices(["write", "delete", "flush", "split", "crash", "merge", "sweep"], [22, 8, 4, 1, 3, 2, 3])[0]
         if op == "write":
             write(row, step)
             truth[row] = step
+        elif op == "delete":
+            write(row, None)
+            truth.pop(row, None)
         elif op == "flush":
             flush(end)
         elif op == "split" and len(meta) < 12 and row not in meta:
@@ -94,6 +101,7 @@ def test(seed):
             assert files == before
         elif op == "merge" and meta[end]["files"]:
             merge(end)
+            assert None not in files[meta[end]["files"][0]].values()
         elif op == "sweep":
             sweep()
         seen.add(op)
@@ -104,5 +112,5 @@ def test(seed):
 if __name__ == "__main__":
     for seed in range(25):
         ops = test(seed)
-        assert len(ops) == 6
+        assert len(ops) == 7
     print("25 random histories: every read matched the plain dict")
