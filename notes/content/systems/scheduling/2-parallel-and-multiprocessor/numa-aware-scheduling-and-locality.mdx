@@ -37,7 +37,7 @@ The second socket of a server has an idle core. On the first, a thread has to sh
 
 A machine like this is called NUMA, for non-uniform memory access, and each socket with its own memory is a node.<Side>Some processors split one socket into several nodes. `numactl --hardware` lists what the kernel sees.</Side> On one two-socket Xeon a miss takes [78 ns on its own node and 142 ns on the other](https://arxiv.org/abs/2203.00241), 1.8 times as long.
 
-No NUMA machine was used for this note. Latencies and copy speeds are published measurements, what Linux does is read from its 6.18 source, and the charts are arithmetic on those.
+No NUMA machine was used for this note. Latencies and copy speeds are published measurements, what Linux does is read from its 6.18 source, and the charts are arithmetic on those and on a few made-up round numbers that you can change.
 
 So should the thread go? Drag the time its home core stays busy with the other thread. Then change the terms until staying is best.
 
@@ -55,7 +55,7 @@ In a second away the thread gets done what takes $1/s$ seconds at home, so it lo
 
 Staying therefore wins only when $s$ is above 2, and at $r = 1.8$ no thread gets there, not even <Try on="lost" do="f=100 r=1.8 L=5">one that does nothing but wait for memory</Try>. On an AMD server where a remote miss takes 2.2 times as long, it takes <Try on="lost" do="f=90 r=2.2 L=5">a thread that waits more than 83% of its time</Try>.
 
-The [paper with those two machines](https://arxiv.org/abs/2203.00241) measured 158 programs with all their memory on the other node. Those with many threads also crowd the link, which slows them further:
+The [paper with those two machines](https://arxiv.org/abs/2203.00241) measured 158 programs with all their memory on the other node. A program with enough threads can also crowd the link and lose more than the formula says. The paper doesn't say which ones did:
 
 | Slowed down by | Xeon, 1.8&times; | AMD, 2.2&times; |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ The ratio gets no lower than 2, and it gets there <Try on="patience" do="15">at 
 
 ## What Linux does
 
-The load balancer looks at the whole machine and not at one thread. Two threads on one core get one second of work done per second. If one leaves, they get $1 + 1/s$ done, which is more however large $s$ is. So when one node has more to run than it has cores and another has room, the balancer [fills the room](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L11145-L11175). It prefers a thread whose memory isn't at home anyway, but [where none is waiting](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L9309-L9315) it can take one whose memory is.
+The load balancer looks at the whole machine and not at one thread. Two threads on one core get one second of work done per second. If one leaves, they get $1 + 1/s$ done, which is more however large $s$ is. So when one node has more to run than it has cores and another has room, the balancer [fills the room](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L11145-L11175). It prefers a thread whose memory is already on another node, but [if none is waiting](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L9309-L9315) it can take one whose memory is right there.
 
 Memory is left to automatic NUMA balancing, which `kernel.numa_balancing` turns on and off.<Side>It [skips memory](https://github.com/torvalds/linux/blob/v6.18/mm/mempolicy.c#L1983-L2004) bound with `numactl --membind`. If you place everything yourself, [turn it off](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing), since the faults cost time.</Side> To see which memory a thread uses, the kernel takes away access to 256 MB of the process at a time and waits for the [[systems/operating-systems/memory/page-faults|page faults]]. Each fault shows where the thread is and where the page is. Pulling a thread off its node [sets this scan to a fast pace](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L3625-L3655), and then two things race:
 
@@ -94,7 +94,7 @@ This is the rule from before: stay away, go home if there is room, and bring the
 
 By the rule, the copy should have started at 15 s. The scan can't aim for that: how long a pass takes depends on how much memory there is, and nothing in it measures how much the thread is slowed. A thread that waits for memory only 10% of the time should leave its pages at home for almost a minute, but Linux starts moving them after 6.4 s all the same.
 
-Needing two faults in a row also protects pages that both nodes use. If a tenth of a page's samples come from node 1, two in a row do so only once in a hundred. A page used equally from both would pass one time in four. So when the two faults came from different threads, Linux [also compares the nodes](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1994-L2011), and the page moves if the new one uses the shared memory far more, or holds too little of it for its use.
+Needing two faults in a row also protects pages that both nodes use. If a tenth of a page's samples come from node 1, two in a row do so only once in a hundred. A page used equally from both would pass one time in four. So when the two faults came from different threads, Linux [also compares the nodes](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1994-L2011), and the page moves if the new one uses the shared memory far more, or holds a smaller part of that memory than its part of the accesses.
 
 ## The loop that decides where an array lives
 
