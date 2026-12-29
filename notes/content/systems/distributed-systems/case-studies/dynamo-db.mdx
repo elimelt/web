@@ -16,7 +16,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How the Dynamo paper (SOSP 2007) keeps writes available with consistent hashing, vector clocks, N, R, W and sloppy quorums, hinted handoff, Merkle trees and gossip, and what it measured in production. A simulation driven by the PBS latency fits measures stale reads, and a table compares Amazon DynamoDB."
+description: "Dynamo never refuses to change a shopping cart, even when its copies can't reach each other, so sometimes a read finds two carts. How it tells an old copy from a rival one, what quorums still promise when nodes fail, and which later systems kept the idea."
 sources:
   - title: "DeCandia et al. (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP"
     url: https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
@@ -24,249 +24,133 @@ sources:
   - title: "Bailis, Venkataraman, Franklin, Hellerstein, Stoica (2012), Probabilistically Bounded Staleness for Practical Partial Quorums, VLDB"
     url: https://arxiv.org/abs/1204.6082
     type: paper
+  - title: "Preguiça, Baquero, Almeida, Fonte, Gonçalves (2010), Dotted Version Vectors: Logical Clocks for Optimistic Replication"
+    url: https://arxiv.org/abs/1011.5808
+    type: paper
   - title: "Elhemali et al. (2022), Amazon DynamoDB: A Scalable, Predictably Performant, and Fully Managed NoSQL Database Service, USENIX ATC"
     url: https://www.usenix.org/conference/atc22/presentation/vig
     type: paper
   - title: "Amazon DynamoDB Developer Guide: How global tables work"
     url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html
     type: docs
+  - title: "Apache Cassandra documentation: Dynamo"
+    url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo
+    type: docs
+  - title: "Riak KV documentation: Causal context"
+    url: https://docs.riak.com/riak/kv/2.2.3/learn/concepts/causal-context
+    type: docs
 ---
 
-[DeCandia et al. (SOSP 2007)](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf) motivate Dynamo with Amazon's shopping cart.
+Two nodes hold the same shopping cart, and their copies disagree. One says *book, pen*. The other says *book, mug*. What should the checkout charge for?
 
-> [!quote] DeCandia et al., section 1
-> "customers should be able to view and add items to their shopping cart even if disks are failing, network routes are flapping, or data centers are being destroyed by tornados."
+It depends on what the cart held before. Suppose it held a book when the two nodes lost touch with each other. The customer then added a pen on a phone, which was talking to one node, and a mug on a laptop, which was talking to the other.
 
-To meet that requirement, Dynamo, a partitioned and replicated key-value store, accepts writes during disk failures, network partitions and the loss of a datacenter. It offers `get` and `put` on single keys and provides eventual consistency. Each key is stored on $N$ nodes chosen by consistent hashing. A `put` returns once $W$ of them acknowledge, and a `get` once $R$ of them reply. A read can therefore miss a write that some replicas have not yet applied, and concurrent writes can produce divergent versions, which a later read returns together for the application to merge.
+<CartCopies id="cart" />
 
-Consistent hashing, version vectors, quorums, hinted handoff, Merkle trees and gossip were all known techniques. The paper's contribution is their combination in one production system, together with measurements of that system at Amazon.
+Now press *pen* and *mug* in the top row, so that all three were in the cart before the cut. The two copies are the same as they were, but the customer has taken one thing out on each device, and the cart should hold one book.
 
-Amazon DynamoDB, the AWS service launched in 2012, shares the name but little of the design ([[#Dynamo and Amazon DynamoDB]]).
+No rule that sees only the two copies can get both cases right. Dynamo, the store that Amazon described in [a 2007 paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf), is built in the knowledge that its readers will sometimes be handed two such copies.
 
-## Requirements and interface
+## Why neither write was refused
 
-Objects are binary blobs, usually under 1 MB, addressed by a primary key. No operation spans more than one key, and Dynamo provides no isolation guarantees (section 2.1). Latency targets are set at the 99.9th percentile, and "a typical SLA required of services that use Dynamo is that 99.9% of the read and write requests execute within 300ms" (section 6.1). The system runs inside one administrative domain, so nodes are trusted. In one day the shopping cart service "served tens of millions requests that resulted in well over 3 million checkouts".
+The disagreement could have been prevented. If one of the two nodes had refused its write, there would be a single cart, and a customer looking at an error message. That is the choice of every store that needs [[systems/distributed-systems/consensus-and-commit/paxos-intro|a majority to agree]] before it writes.
 
-`get(key)` returns one object, or a list of objects with conflicting versions, together with a *context*. `put(key, context, object)` writes a new version. The context is opaque to the caller. It carries the version information of the object that was read, and so names the version the write supersedes. Dynamo hashes the key with MD5 and uses the 128-bit result to place it.
+For Amazon's cart service the refusal was the worse outcome: adding to a cart could "never be forgotten or rejected". A mug that comes back can be taken out again at the checkout, but a mug that goes missing is a sale that never happens.
 
-Table 1 of the paper pairs each problem with the technique Dynamo uses for it.
+Once every write is accepted, the settling has to happen at the read. The store can't merge carts, because to Dynamo a cart is a string of bytes under a key. It hands both copies to the cart service, which knows what they mean.<Side>A service that can afford to lose a write may have Dynamo keep the later timestamp instead, as Amazon did for session data. A file system can ask its user, which is what [[systems/distributed-systems/replication-and-consistency/disconnected-operation|Coda]] does.</Side>
 
-| Problem | Technique | Advantage the paper claims |
-| --- | --- | --- |
-| Partitioning | Consistent hashing | Incremental scalability |
-| High availability for writes | Vector clocks with reconciliation during reads | Version size is decoupled from update rates |
-| Handling temporary failures | Sloppy quorum and hinted handoff | High availability and durability when some replicas are not available |
-| Recovering from permanent failures | Anti-entropy using Merkle trees | Synchronizes divergent replicas in the background |
-| Membership and failure detection | Gossip-based membership protocol and failure detection | Symmetry, and no centralized registry of membership and liveness |
+Amazon's cart service took the union. It never loses an addition, and "deleted items can resurface", as the paper puts it. A cart that also recorded what was taken out wouldn't have that problem, which is where [[systems/distributed-systems/replication-and-consistency/crdts|data types that merge themselves]] begin.
 
-## Partitioning and replication
+## Telling an old copy from a rival one
 
-Nodes and keys sit on a consistent hashing ring (section 4.2). A key is assigned to the first node clockwise from its position. That node replicates it on the next $N - 1$ nodes clockwise, so each node stores the keys between itself and its $N$-th predecessor. In the paper's Figure 2, with $N = 3$, a key between A and B is stored on B, C and D, and D stores the ranges (A, B], (B, C] and (C, D].
+Most of the time there is nothing to settle. <Try on="cart" do="book / book / book, mug">Undo the phone's change</Try>, and the laptop's cart is just a newer version of the phone's. Dynamo can see that by itself, but not from the time of day: a later write may have been made without any knowledge of the earlier one.
 
-```mermaid
-flowchart LR
-    K["hash(k), between<br/>A and B"] -->|first node<br/>clockwise| B
-    subgraph Ring [hash ring]
-        A((A)) --> B((B))
-        B --> C((C))
-        C --> D((D))
-        D --> A
-    end
-    B --> PL["top of k's preference list:<br/>B, C, D (N = 3)"]
-```
+What counts is whether the later write had *seen* the earlier one. Each version therefore carries a [[systems/distributed-systems/foundations/clocks|vector clock]], which says how many writes from each node are part of its past. In the figure they are the small print: `Sx 2` for the phone and `Sx 1, Sy 1` for the laptop, each with a write that the other lacks.
 
-The list of nodes responsible for a key is its *preference list*. Every node can compute it, and it holds more than $N$ nodes so that substitutes are available when some fail. Each physical node occupies many positions on the ring (*virtual nodes*, or *tokens*), so the list is built by walking clockwise and skipping positions whose physical node is already in it.
+<Listing id="code" file="systems/distributed-systems/case-studies/dynamo-experiments/versions.py" />
 
-Virtual nodes spread a failed node's load over many others and let a joining node take a roughly equal share from each. They also let a node's token count follow its capacity. Measurements of how ring imbalance falls with the number of tokens per node are in [[systems/distributed-systems/scaling/sharding|sharding]].
+<Try on="code" do="1-3">A clock that covers another</Try> belongs to a version that replaces it. <Try on="code" do="13-19">A read</Try> returns every version that is left, together with a context, which the caller passes back with its next write. A merged cart written that way covers both of the copies it was made from, so the next read finds one cart.
 
-### The three partitioning strategies
+Now let Ana and Ben share a cart with a book in it. Both of them read it. Ana adds a pen, and Ben, still looking at the old cart, adds a mug. Both of their writes go through node Sx. What does the next read return?
 
-Dynamo's partitioning changed in production (section 6.2).
+Work it out from <Try on="code" do="22-28">`put`</Try>. Sx has counted one write so far, so Ana's cart gets `{Sx: 2}` and Ben's gets `{Sx: 3}`. Three covers two. The pen is gone, and no read will ever show that there was a conflict. A clock with one count per node can't express that two clients wrote side by side through the same node.<Side>The paper doesn't say what Dynamo does here. [Preguiça et al.](https://arxiv.org/abs/1011.5808) described the flaw in 2010, with a clock that gives each write its own mark. Riak, an open-source descendant of Dynamo, adopted it.</Side>
 
-1. **$T$ random tokens per node, partition by token value.** The original scheme. Ranges vary in size and change whenever a node joins or leaves. A joining node takes its ranges from other nodes, which must scan their local stores for the affected keys at low priority. In the busy shopping season, bootstrapping "has taken almost a day to complete." Membership changes also force Merkle trees to be recomputed. The paper's diagnosis is that partitioning and placement were "intertwined".
-2. **$T$ random tokens per node, $Q$ equal-sized partitions.** The hash space is cut into $Q$ fixed partitions, with $Q \gg N$ and $Q \gg S \cdot T$ for $S$ nodes. Tokens now only decide placement, and a partition is stored on the first $N$ distinct nodes clockwise from its end. Dynamo used this only while migrating from strategy 1 to strategy 3.
-3. **$Q/S$ tokens per node, $Q$ equal-sized partitions.** Each node holds $Q/S$ of the fixed partitions. A departing node's tokens are redistributed at random among the rest, and a joining node takes tokens from the others, in both cases preserving the $Q/S$ property.
+How often did real carts split? In 24 hours of production traffic, 99.94% of requests to the cart service saw exactly one version.<Side>The shares given for two, three and four versions add up to 0.001%. The paper doesn't say what the other 0.06% saw.</Side> For the rest, the paper blames many clients writing at once, usually automated ones, more than failures. If its clocks count the way these do, a pair like Ana and Ben never showed up in that number.
 
-At $S = 30$ and $N = 3$, with equal membership metadata per node, strategy 3 had the best *load balancing efficiency* and strategy 2 the worst (Figure 8). Load balancing efficiency is the mean requests per node divided by the busiest node's requests.
+## How many nodes to wait for
 
-Compared with strategy 1, strategy 3 also cut the membership information at each node "by three orders of magnitude". It let a partition move as a single file during bootstrapping and recovery, and it simplified archival. A membership change, however, needs coordination to preserve the assignment. Strategy 3 is an [[systems/distributed-systems/scaling/sharding#Indirection tables|indirection table]] in the sense used for sharding.
+A cart is kept on more than two nodes, typically three. Every write is sent to all three and reported as done once $W$ of them have it. Every read asks all three and takes the first $R$ answers. Waiting for fewer is faster, and [[systems/performance/tail-latency-percentiles|the slowest requests]] were the ones Amazon cared about: a typical service wanted 99.9% of them finished within 300 ms.
 
-In production, a node counted as out of balance when its load deviated from the mean by more than 15%. About 20% of nodes were out of balance at low load and about 10% at high load (Figure 6). At high load many popular keys are active, and they spread over the nodes.
+The price is that a read may be answered by nodes that the write hasn't reached yet. Below is the share of such reads, with [message and disk delays fitted at LinkedIn](https://arxiv.org/abs/1204.6082) and every node up. Look for a setting where no read misses the write and nobody has to wait for the slowest node.
 
-## Versioning and reconciliation
+<Staleness id="up" mode="up" w={1} r={1} />
 
-Every `put` creates a new, immutable version tagged with a vector clock (section 4.4; see [[systems/distributed-systems/foundations/clocks#Vector Clocks|clocks]]). The clock is a list of (node, counter) pairs, one per node that coordinated a write to the object. Version $a$ is an ancestor of $b$ if every counter in $a$ is at most the corresponding counter in $b$, and $a$ can then be discarded. Otherwise the two are concurrent, and both are kept.
+<Try on="up" do="2 2">Two and two</Try> is the only one, and it is what the paper calls common. Any two nodes that have the write and any two that answer must share one, because there are only three. The same holds for <Try on="up" do="3 1">three and one</Try>, but there the slowest disk holds up every write, and one in 1,000 takes over 110 ms instead of 21.
 
-The paper's Figure 3 follows one object through five versions.
+With <Try on="up" do="1 1">one and one</Try> the misses are over soon. On a spinning disk more than half the reads miss the write at the instant it is reported, one in 14 after 10 ms, and one in 1,000 after 50. The write is already on its way to the other nodes, and the read only has to arrive after it.
 
-| Version | Written | Vector clock |
-| --- | --- | --- |
-| D1 | first write, coordinated by Sx | [(Sx, 1)] |
-| D2 | update of D1, by Sx | [(Sx, 2)] |
-| D3 | update of D2, by Sy | [(Sx, 2), (Sy, 1)] |
-| D4 | another client's update of D2, by Sz | [(Sx, 2), (Sz, 1)] |
-| D5 | a client's merge of D3 and D4, by Sx | [(Sx, 3), (Sy, 1), (Sz, 1)] |
+## When the three nodes change
 
-D2 supersedes D1, but neither of D3 and D4 dominates the other. A read that finds both returns both, with a context that summarizes their clocks, [(Sx, 2), (Sy, 1), (Sz, 1)]. The client's next `put` with that context is the reconciliation, and its version D5 descends from both.
+Two and two still works with one node down. With two down, a store that insists on those three nodes has to refuse. Dynamo passes over the missing ones and uses the next nodes in line, so it can go on accepting writes for as long as enough nodes are up anywhere.
 
-When one version descends from the other, the system discards the older one (*syntactic* reconciliation). Concurrent versions go to the application (*semantic* reconciliation). The shopping cart takes the union of concurrent carts, so "an 'add to cart' operation is never lost. However, deleted items can resurface." The anomaly, and a set type that avoids it, are constructed in [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]].
+A substitute keeps the write with a hint that says whose it is, and hands it over when that node returns. The paper calls this a *sloppy quorum*. The argument that any two must meet any two was about three fixed nodes, though. Switch nodes off and on until a read can miss the write.
 
-The figure below starts after D2, with Sz partitioned from Sx and Sy. Adding an item through Sy and another through Sz, dragging the divider to either edge and writing through Sx reproduces Figure 3. Removing an item on one side of the partition instead shows the deletion resurfacing in the union, and lowering the clock limit replays the same writes with truncated clocks.
+<MissedWrite id="miss" />
 
-<DynamoVectorVersions />
+One change isn't enough, but two are. If <Try on="miss" do="write / read AB">A and B fail after the write</Try>, the read asks D and E, which have never heard of this cart. If <Try on="miss" do="write AB / read">A and B were down for the write</Try> and have just come back, they answer with what they had before, while the new cart waits at D and E.
 
-Section 6 also describes timestamp-based last-write-wins, for session state, and a "high performance read engine" with $R = 1$ and $W = N$ for read-heavy data such as the product catalog.
+How often does that happen? Below, nodes fail for ten seconds at a time on average, and one that returns gets the writes it missed about a second later. Both numbers are guesses, because the paper gives neither.
 
-Over 24 hours of the shopping cart service, "99.94% of requests saw exactly one version", and fewer than 0.002% saw two, three or four (section 6.3). Divergence grew with the number of concurrent writers, usually automated clients, rather than with failures.
+<Staleness id="down" mode="down" w={2} r={2} />
 
-> [!warning] Vector clock truncation
-> A clock gains a pair for each distinct node that coordinates a write. Extra pairs appear mainly when nodes outside the top $N$ handle writes during failures. Dynamo timestamps each pair and drops the oldest once a clock reaches a threshold ("say 10") of pairs. A truncated clock can make a descendant look concurrent with its ancestor, which sends the application a reconciliation it did not need. The paper reports that "this problem has not surfaced in production".
+With no failures, waiting made every read safer. Here the misses thin out for a tenth of a second and then climb. Just after a write, the nodes that are down are the ones that were down during it, so the read meets the same substitutes. A minute later the outage has ended, another has begun, and the read goes to nodes that the write never saw.
 
-## Executing get and put
+The level where the climb ends can be worked out by hand. With each node down 5% of the time, two or more of the cart's three are down 0.73% of the time. A store that counts only those three would refuse the request. Dynamo takes it, asks one home node and two substitutes, and in a third of the cases the substitutes answer first. That makes 0.24%, and the rare times when all three are down make up the rest.
 
-The node that handles a request is its *coordinator* (section 4.5). Clients reach one through a load balancer, in which case a node outside the key's top $N$ forwards the request, or through a partition-aware client library that sends it directly. Any of the top $N$ nodes may coordinate a write. A write usually follows a read, so Dynamo picks the node that replied fastest to that read, which the context records. This spreads load and raises the chance of read-your-writes consistency.
+Nothing you choose for $W$ and $R$ brings it to zero. A larger quorum makes the reader's surprise rarer, and it is still the reader who has to cope with it.<Side>A miss usually repairs itself. The third answer arrives a moment later, and Dynamo then sends the newest version to every node that answered without it. The simulation leaves this out.</Side>
 
-For a `put`, the coordinator generates the new vector clock and writes the version locally. It sends the version to the $N$ highest-ranked reachable nodes, and the write succeeds once $W - 1$ of them respond. For a `get`, it requests every version of the key from the same $N$ nodes, waits for $R$ responses, and returns all the causally unrelated versions it finds.
+## Who kept the bargain
 
-Choosing $R + W > N$ "yields a quorum-like system". An operation waits for the slowest of its $R$ or $W$ replicas, so services usually set $R$ and $W$ below $N$. The common configuration is $(N, R, W) = (3, 2, 2)$, and all of section 6's measurements come from instances running it on "a couple hundred nodes".
+Dynamo's parts were copied widely, its central choice much less. What happens now when two writes don't know of each other?
 
-After the read returns, the coordinator waits briefly for the remaining responses and writes the latest version to any replica that returned an older one (*read repair*).
+| | Two writes, neither aware of the other |
+| --- | --- |
+| Dynamo, 2007 | Both are kept, and the next reader merges them. |
+| [Riak](https://docs.riak.com/riak/kv/2.2.3/learn/concepts/causal-context) | Both are kept, even through one node, and the next reader merges them. |
+| [Cassandra](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo) | In each column the later timestamp wins. The other value is dropped. |
+| [DynamoDB](https://www.usenix.org/conference/atc22/presentation/vig), one Region | One leader puts them in order. It reports a write once two of three replicas have it. |
+| [DynamoDB, several Regions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html) | The later write wins, or with strong consistency switched on, [one of them can fail](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrsc.html). |
 
-Over December 2006, the latencies reported in section 6 followed the request rate. Writes were slower than reads because every write accesses disk, and the 99.9th percentile was around 200 ms, an order of magnitude above the mean (Figure 4).
+DynamoDB, the service that Amazon has sold since 2012, "shared most of the name of the previous Dynamo system but little of its architecture", in the words of its own engineers. A partition of it that can't assemble two replicas stops accepting writes, which is the outcome the cart service was built to avoid. In return, its users never see two carts.
 
-Buffering writes in memory, with a writer thread flushing them periodically, lowered the 99.9th percentile "by a factor of 5 during peak traffic even for a very small buffer of a thousand objects" (Figure 5). To bound the durability loss, one of the $N$ replicas performs a durable write. The coordinator waits for only $W$ responses, so that replica does not delay the write.
+That isn't the reason they give for the change, though. Every team at Amazon had to run its own Dynamo and become expert at it, and many chose a store that fitted them less well but that somebody else ran.
 
-The coordinator's state machine can also move into the client library, which polls a random node for membership every 10 seconds. Doing so removes the load balancer and a possible forwarding hop. The 99.9th percentile read latency fell from 68.9 ms to 30.4 ms, and the write latency from 68.5 ms to 30.4 ms (Table 2).
+<details>
+<summary>The rest of the machine</summary>
 
-Across its services, Dynamo answered 99.9995% of requests successfully without a timeout, and "no data loss event has occurred to date" (section 6.6).
+Section numbers are the paper's.
 
-## How stale is a partial quorum?
+| Question | Dynamo's answer |
+| --- | --- |
+| Which nodes keep a key? (4.2, 6.2) | The first $N$ met on a [[systems/distributed-systems/scaling/sharding|consistent hashing]] ring. Random positions turned out to make adding a node slow, almost a day in the busy season. Equal, fixed partitions replaced them. |
+| What if a substitute dies with its hints? (4.7) | Nodes compare hash trees of the keys they share. For one different key among $2^h$ that takes $1 + 2h$ comparisons. |
+| How does a node learn of the others? (4.8) | An administrator adds or removes it. The news spreads by gossip, one random peer a second. |
+| When is a node down? (4.8.3) | When it doesn't answer *me*. Nobody else has to agree. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] covers what a wrong guess costs. |
+| Who handles a write that follows a read? (5) | The node that answered the read fastest. It has what was just read, which makes [[systems/distributed-systems/replication-and-consistency/consistency|reading your own writes]] likelier. |
+| How are slow requests kept rare? (6.1, 6.4) | Writes are buffered in memory while one node writes to disk, which cut the 99.9th percentile by a factor of 5 at peak. Clients that find the right node themselves see 30.4 ms where a load balancer gave 68.9. |
+| Did it work? (6.6) | 99.9995% of requests were answered in time over two years, and no data loss was reported. |
 
-With $R + W \le N$, a read quorum need not contain any replica that acknowledged the write. The write still usually reaches every replica within milliseconds, because the coordinator sends it to all $N$. [Bailis et al. (VLDB 2012)](https://arxiv.org/abs/1204.6082) quantify this as *probabilistically bounded staleness* (PBS). Their *t-visibility* is the probability that a read issued $t$ after a write commits returns that write or a newer one.
+</details>
 
-They compute it with the WARS model. Each replica $i$ has independent one-way delays for the write ($W_i$), its acknowledgement ($A_i$), the read request ($R_i$) and the read response ($S_i$). The write commits when the $W$-th smallest $W_i + A_i$ arrives. A read issued $t$ later is answered by the $R$ replicas with the smallest $R_i + S_i$. It is stale if none of them had received the write when the read request arrived.
+<details>
+<summary>How this was made</summary>
 
-The delays are fitted to production latencies from LinkedIn's Voldemort on SSDs (LNKD-SSD) and on spinning disks (LNKD-DISK), and from Yammer's Riak (YMMR). LNKD-DISK differs from LNKD-SSD only in a heavier-tailed write delay. A fourth setting (WAN) spans three datacenters and adds 75 ms to every message between them.
+**Carts.** "Should hold" replays both devices' changes on the first cart. The clocks are computed, and all 4,096 states are tested.
 
-The figure runs the WARS model with these fits, 40,000 simulated writes per curve, each followed by a read, with one panel per latency setting. The paper's (3, 2, 2) sits on the floor of each panel, because every read quorum shares a replica with every write quorum. The solid curve is (3, 1, 1) and the dashed curve (3, 1, 2).
+**Every node up.** The model is the PBS paper's: each message gets an independent delay from the distributions fitted there to LinkedIn's Voldemort, 4 million writes per setting. For one and one, PBS reports 97.4% of reads up to date at once on SSDs and 43.9% on disks. Here it is 97.4% and 43.7%. On disks, PBS needs 45.5 ms until 99.9% are, and this model about 52. The reason wasn't found.
 
-<StaleReads preset="profiles" />
+**Nodes down.** The same delays with disks, 6 million writes per failure rate. Each node fails and returns independently of the others. Outages last 10 s on average and a hint takes another second, both assumed. Real failures often come together, which this leaves out, as it does read repair and hash trees.
 
-With $(3, 1, 1)$ on LNKD-DISK, about 56% of reads issued at the instant of commit are stale. The stale fraction falls below 0.1% only after about 50 ms. On SSDs, the same quorum is consistent 97% of the time at commit.
+**Checks.** The counts come from [quorums.go](/systems/distributed-systems/case-studies/dynamo-experiments/quorums.go). An older simulator in Python, [dynsim.py](/systems/distributed-systems/case-studies/dynamo-experiments/dynsim.py), was written separately and agrees at every point that [compare_quorums.py](/systems/distributed-systems/case-studies/dynamo-experiments/compare_quorums.py) tries. The listing passes [its tests](/systems/distributed-systems/case-studies/dynamo-experiments/versions_test.py) on the paper's own example and on 2,000 random histories. Dynamo itself was never released, so nothing here ran on it.
 
-Raising $R$ or $W$ so that $R + W > N$ removes staleness when nothing fails, at the cost of waiting for a slower replica. On LNKD-DISK, PBS reports a 99.9th percentile write latency of 10.99 ms with $W = 1$ and 20.97 ms with $W = 2$. Each panel of the figure gives both simulated latencies for its setting.
-
-An independent Python implementation of the model reproduces PBS's values for $(3, 1, 1)$ (see *How this was measured* at the end). Each simulated value is the mean of 10 runs of 1,000,000 trials.
-
-| Latencies | Consistent at commit, simulated / PBS | Time to 99.9% consistent, simulated / PBS |
-| --- | --- | --- |
-| LNKD-SSD | 97.4% / 97.4% | 1.96 ms / 1.85 ms |
-| LNKD-DISK | 43.7% / 43.9% | 52.1 ms / 45.5 ms |
-| YMMR | 88.7% / 89.3% | 1452 ms / 1364 ms |
-| WAN | 33.4% / 33% | 116 ms / 113 ms |
-
-The consistency at commit agrees to within 0.6 percentage points. The time to 99.9% runs 3% to 14% longer than PBS's Table 4. That time is set by the Pareto tail of the write delay, whose fitted shape PBS publishes to two or three significant figures. The source of the gap was not identified.
-
-## Sloppy quorums and hinted handoff
-
-A strict quorum system would reject a write when fewer than $W$ of the key's top $N$ nodes are reachable. Dynamo instead uses a *sloppy quorum* (section 4.6). Reads and writes go to the first $N$ healthy nodes of the preference list, which during a failure includes nodes past the top $N$.
-
-A substitute stores the write with a *hint* naming the intended node, and keeps hinted replicas in a separate local database that it scans periodically. Once the intended node recovers, the substitute delivers the replica, after which it may delete its copy.
-
-```mermaid
-sequenceDiagram
-    participant Co as Coordinator
-    participant A as Replica A
-    participant B as Replica B<br/>(down)
-    participant E as Node E<br/>(next on ring)
-
-    Co->>A: put(k, v)
-    A-->>Co: ack
-    Co--xB: put(k, v)
-    Co->>E: put(k, v) + hint<br/>"belongs to B"
-    E-->>Co: ack
-    Note over Co: W acks<br/>reached, write<br/>succeeds
-    Note over B: B recovers
-    E->>B: hand off<br/>hinted replica
-    Note over E: delete local<br/>copy after<br/>handoff
-```
-
-With $W = 1$, a write is rejected only if every node in the system is unavailable, though most services set a higher $W$ for durability.
-
-A sloppy quorum also gives up the guarantee of $R + W > N$. The write quorum and a later read quorum are drawn from whichever nodes were reachable at each moment, and they need not overlap. A node that missed the write can recover before its hint arrives. A node that had the write can fail, which sends the read to a substitute that never had it.
-
-The figure below keeps (3, 2, 2) on LNKD-DISK and lets each node be down 1%, 5% or 10% of the time, in outages of 10 s on average. Hints are delivered about 1 s after the node recovers. The outage length and hint delay are assumed values, since the paper gives neither. The dashed curve is (3, 1, 1) with nodes down 5% of the time.
-
-<StaleReads preset="sloppy" />
-
-In Python, (3, 2, 2) on LNKD-DISK was simulated with the same 10 s outages, 5 runs of 500,000 trials per point. In a strict variant, an operation that finds fewer than $W$ or $R$ of the top $N$ nodes up fails instead of using substitutes. No strict read was ever stale, so the stale-read rates below are the sloppy quorum's.
-
-| Each node down | Stale at commit | 10 s after | 100 s after |
-| --- | --- | --- | --- |
-| 1% | 0.0002% | 0.003% | 0.011% |
-| 5% | 0.003% | 0.106% | 0.250% |
-| 10% | 0.005% | 0.445% | 0.998% |
-
-At the same three failure rates, the strict variant instead rejected 0.03%, 0.73% and 2.8% of operations.
-
-Shortly after commit, the nodes that are down at the read are almost always the ones that were down at the write. The read goes to the same substitutes and finds the version. Staleness grows over the following tens of seconds as outages end and new ones begin.
-
-Most of the late stale reads are reads that a strict quorum would have rejected. They come from one case, in which two of the key's three home nodes are down at the read. The sloppy read then asks two substitutes that do not hold the version, and the two replies it waits for both come from those substitutes with probability 1/3. With 5% of nodes down, two of three home nodes are down with probability $3 \cdot 0.05^2 \cdot 0.95 + 0.05^3 = 0.725\%$, which is the strict variant's rejection rate. A third of that is 0.24%, close to the 0.250% measured at 100 s.
-
-Read repair narrows the window for a later read, once the first read's coordinator has collected every reply. In the simulator, with $(3, 1, 1)$ on LNKD-DISK, a second read 10 ms after a first read at commit was stale 7.4% of the time without repair and 0.9% with it. At 1 ms after, repair made little difference, because its messages had not yet arrived.
-
-## Replica synchronization with Merkle trees
-
-Hinted handoff does not cover a substitute that fails before delivering its hints. For this and other permanent failures, Dynamo runs anti-entropy (section 4.7). Each node keeps a Merkle tree per key range it hosts. The leaves are hashes of individual keys' values, and each parent is a hash of its children.
-
-Two nodes hosting the same range compare roots. If the roots differ, the nodes descend into the children whose hashes differ until they reach the keys that are out of sync. Only the hashes on the differing paths and the differing keys cross the network.
-
-In the figure below, pressing a key on either replica writes a new value to it, and the comparison reruns. One differing key in a range of $2^h$ keys costs $1 + 2h$ hash comparisons, so the cost follows the number of differing keys and the depth of the tree rather than the number of keys in the range.
-
-<MerkleAntiEntropy />
-
-## Membership and failure detection
-
-Dynamo treats most outages as transient, so node joins and removals are explicit (section 4.8). An administrator issues a membership change through a command-line tool or a browser. The receiving node persists it with its time of issue, and gossip propagates the history. Each node contacts a random peer every second, and the two reconcile their histories.
-
-The same exchange propagates token assignments, so every node can route a request to the right nodes directly. This makes Dynamo a *zero-hop* DHT. *Seed* nodes, known to every node through configuration, prevent two separately joined nodes from forming a logically partitioned ring.
-
-Failure detection is local. Node A considers B failed if B does not answer A's messages, even if B answers C's. A then sends B's requests elsewhere and periodically retries B. An early design kept a global view of failures with a decentralized detector, which the explicit join and leave mechanism made unnecessary.
-
-Background work such as key transfers and replica synchronization runs under an admission controller (section 6.5). The controller watches foreground latency, for example the 99th percentile database read latency over 60 seconds compared with a threshold such as 50 ms, and grants background tasks time slices accordingly.
-
-Every node gossips the full routing table. This "works well for a system that contains couple of hundreds of nodes" but would not scale easily to tens of thousands of nodes. The paper suggests hierarchical extensions or O(1) DHTs.
-
-## Dynamo and Amazon DynamoDB
-
-"Dynamo was a single-tenant system and teams were responsible for managing their own Dynamo installations," according to [Elhemali et al. (USENIX ATC 2022)](https://www.usenix.org/conference/atc22/presentation/vig). Amazon DynamoDB, the public service launched in 2012, "shared most of the name of the previous Dynamo system but little of its architecture."
-
-| | Dynamo (2007) | Amazon DynamoDB (2022 paper) |
-| --- | --- | --- |
-| Tenancy | Single-tenant; each service ran its own instances | Multi-tenant managed service |
-| Replication | $N$ replicas on the ring, sloppy quorum of $R$ and $W$ | Each partition replicated across availability zones; a replication group with Multi-Paxos for leader election and consensus |
-| Writes | Any of the top $N$ coordinates; succeed after $W$ acknowledgements | Only the leader serves writes; acknowledged once two of three replicas, in different zones, persist the log record |
-| Reads | $R$ replies, possibly several versions | Strongly consistent reads from the leader; eventually consistent reads from any replica |
-| Conflicts | Vector clocks; concurrent versions returned to the application | One leader per partition serializes writes; multi-Region tables with eventual consistency use last-writer-wins per item ([AWS documentation](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html)) |
-| Placement | Consistent hashing; later fixed partitions (strategy 3) | Partitions split for size or throughput; request routers look up placement in a metadata service (MemDS) |
-| Load | Tuned by the operating team | Provisioned or on-demand capacity, with adaptive capacity and global admission control |
-| Transactions | Single-key updates, no isolation | ACID transactions across items |
-
-DynamoDB therefore does not expose divergent versions to applications, and a strongly consistent read returns the latest acknowledged write. The ATC paper reports a peak of 89.2 million requests per second during Prime Day 2021. It gives an availability SLA of 99.99% for regular tables and 99.999% for global tables.
-
-> [!note]- How this was measured
-> The code is in [dynamo-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/dynamo-experiments), beside the note. It ran on a shared 4-vCPU Intel Xeon cloud VM with Python 3.13.18 and NumPy 2.5.3, limited to two threads; the full run took 35 minutes.
->
-> - **Simulator** (`dynsim.py`): delays are sampled from the PBS Table 3 fits (Pareto body, exponential tail). Failure-free t-visibility is computed exactly per trial. Each node alternates between up and down as a two-state Markov chain with long-run down fraction $f$ and mean outage $D$; a substitute delivers its hint an exponentially distributed time (mean 1 s) after the home node recovers. Anti-entropy and re-failure during handoff are not modeled. Preference lists built on a real 30-node, 8-token MD5 ring give the same results as list positions alone.
-> - **Run:** `OMP_NUM_THREADS=2 python3 run_experiments.py > results.json`, then `python3 summarize.py results.json`. `results.json` holds every 95% interval over seeds.
-> - **Checks:** `python3 checks.py > checks.txt` compares the simulator with PBS's $k$-staleness closed form, an exact formula for exponential write delays, PBS Equation 4, the failure chain's transition probabilities, and a brute-force ring walk. All 55 checks pass.
-> - **Figure:** `quartz-site/plugins/mdx/src/components/stale-reads/model.ts` reimplements the simulator in TypeScript (Mulberry32, seed 2007); its test checks it against the exponential closed form, 15 reference values from the Python simulator (`figure_reference.py`), and PBS's published values.
-
-## Related notes
-
-- [[systems/distributed-systems/scaling/sharding|sharding]]: consistent hashing, virtual nodes and indirection tables, measured on a Twitter cache trace
-- [[systems/distributed-systems/foundations/clocks|clocks]]: vector clocks and version vectors
-- [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]]: merges that avoid the shopping cart's resurfacing deletes
-- [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]: the models between eventual consistency and linearizability
-- [[systems/distributed-systems/replication-and-consistency/disconnected-operation|disconnected operation]]: optimistic replication with reconciliation in Coda
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]]: the consensus protocol DynamoDB's replication groups use
+</details>

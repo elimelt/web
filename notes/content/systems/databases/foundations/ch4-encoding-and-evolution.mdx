@@ -1,5 +1,5 @@
 ---
-title: Encoding, Evolution, and Data Flow in Distributed Systems
+title: Encoding and schema evolution
 aliases:
   - designing-data-intensive-applications/part-1-foundations-of-data-systems/ch4-encoding-and-evolution
 category: Databases
@@ -12,16 +12,11 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Serialization formats and schema evolution, after chapter 4 of Designing Data-Intensive Applications. JSON, MessagePack, Thrift, Protobuf and Avro are compared on 36,519 real PyPI file records for size before and after compression, encode and decode time in Python, and behavior when the reader's schema differs from the writer's."
+description: "How a program finds the fields in bytes that another program wrote: by name, by number or only by place. Edit a schema and see which readers of JSON, Protocol Buffers and Avro stop, which carry on, and which return a wrong value without an error."
 sources:
   - title: Designing Data-Intensive Applications, Martin Kleppmann (2017), chapter 4
     url: https://dataintensive.net/
     type: book
-  - title: Designing Data-Intensive Applications, 2nd edition, Kleppmann and Riccomini (O'Reilly, 2026), chapter 5
-    url: https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/
-    type: book
-  - title: Measurements on an Intel Xeon KVM guest, Python 3.13, November 2026
-    type: experiment
   - title: "Kleppmann (2012), Schema evolution in Avro, Protocol Buffers and Thrift"
     url: https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html
     type: article
@@ -34,259 +29,150 @@ sources:
   - title: Apache Avro 1.12.0 specification
     url: https://avro.apache.org/docs/1.12.0/specification/
     type: spec
-  - title: Thrift compact protocol specification
-    url: https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md
-    type: spec
-  - title: MessagePack specification
-    url: https://github.com/msgpack/msgpack/blob/master/spec.md
-    type: spec
   - title: "RFC 8259: The JavaScript Object Notation (JSON) Data Interchange Format"
     url: https://www.rfc-editor.org/rfc/rfc8259
     type: spec
-  - title: Confluent Schema Registry, formats, serializers and deserializers
-    url: https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html
+  - title: Confluent Schema Registry, schema evolution and compatibility
+    url: https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html
     type: docs
+  - title: Measurements on an Intel Xeon KVM guest, Python 3.13, November 2026
+    type: experiment
 ---
 
-Suppose the optional field `requires_python` is deleted from an Avro schema, and records written before the deletion are decoded with the new schema alone. Every field after the deleted one comes back with a wrong value, and nothing raises an error.
+These 18 bytes describe a file on PyPI. Two programs read them, disagree about what they say, and neither reports an error.
 
-A protobuf reader given the same change skips the unknown field and decodes the rest correctly. Whether a schema change is harmless, raises an error or silently produces wrong values depends on the **encoding** (serialization, marshalling), the mapping from in-memory values to bytes that can be stored or transmitted and later decoded, possibly by a different program on a different machine.
+<TwoReadings />
 
-Programs hold data as objects, arrays and hash maps, with pointers that are meaningful only inside one process, so a file or a socket needs a self-contained byte representation. A database row or a queued message also outlives the process that wrote it, and its reader in general runs different code from the writer. A system is **evolvable** with respect to its data when the code that writes data and the code that reads it can change independently, with bytes written under one version of a schema remaining readable under another.
+The second program believes that pip is 3 bytes in size. That 3 is the length of “py3”: the program had reached the byte `06`, its list of fields said that a size came next, and `06` is a perfectly good number. Nothing in the bytes says which field is where, so nothing could contradict it.
 
-The material follows chapter 4 of [Designing Data-Intensive Applications](https://dataintensive.net/) (chapter 5 in the [2026 second edition](https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/)). The size, speed and compatibility claims are measured on real records.
+The bytes are in Avro, and the list of fields is a *schema*. Avro expects a reader to have the schema that the data was written with. Other formats ask for less, because their bytes say more.
 
-## Compatibility
+## Name, number, place
 
-**Backward compatibility** means new code can read data written by old code. **Forward compatibility** means old code can read data written by new code.
+Here is the same record in three formats. Change the values and see which bytes move.<Side>`yanked` is PyPI’s word for a file that its authors have withdrawn. pip 21.2 was.</Side>
 
-Backward compatibility is the easier direction, since the author of the new code has the old format available. Forward compatibility requires old code to tolerate additions made after it was written, for instance by ignoring fields it does not recognize.
+<Wire id="wire" />
 
-```mermaid
-flowchart LR
-    subgraph BC[Backward compatibility]
-        OW[Written by old code] -->|read by| NR[New code]
-    end
-    subgraph FC[Forward compatibility]
-        NW[Written by new code] -->|read by| OR[Old code]
-    end
-```
+JSON writes every field's name into every record, so a program can read it without a schema and [[systems/databases/foundations/ch2-data-models-and-query-languages|decide for itself]] what the names mean.
 
-Both directions are required whenever old and new code run at the same time. That happens during a rolling upgrade of a service, when clients update later than servers, and whenever stored data is read by code newer than the code that wrote it.
+Protocol Buffers writes a number instead. The schema, which writer and reader each have a copy of, says that field 3 is called `version`. The byte `1a` packs that 3 together with a code for the shape of what follows. Here it is a length and then that many bytes, and for `size` it is a single number. The shape is enough to step over a field that the reader has never heard of.<Side>MessagePack is JSON's data in binary, names included. Thrift numbers its fields as Protobuf does. What this note says about names and numbers holds for them too.</Side>
 
-**Schema-on-write** systems, most relational databases among them, enforce a schema when data is stored. **Schema-on-read** systems [[systems/databases/foundations/ch2-data-models-and-query-languages|interpret bytes only when they are read]], so the interpretation can change between write and read.
+Avro writes neither. Values stand in the order of the schema, and a field is known only by its place.
 
-## Formats for encoding data
+Now <Try on="wire" do="yanked=false">untick `yanked`</Try>, and Protobuf's two bytes for it disappear. A reader that finds no field 2 takes it to be false, and can't tell whether anyone ever said so.<Side>This is proto3's rule for a plain field. One marked `optional` is written whenever it has been set, and newer [editions](https://protobuf.dev/programming-guides/field_presence/) do that by default.</Side>
 
-**Language-specific formats** such as Java serialization and Python's [`pickle`](https://docs.python.org/3/library/pickle.html) tie the data to one language and have weak versioning or none. Decoding them can instantiate arbitrary classes, so decoding untrusted input can execute arbitrary code, as the `pickle` documentation warns. These formats are unsuitable for storage or for communication between services.
+Set the <Try on="wire" do="size=-1">size to −1</Try>, and it takes Avro one byte and Protobuf eleven.<Side>Both write seven bits per byte, lowest first. Protobuf treats −1 as an unsigned 64-bit number, which fills ten of them, plus the one that says “field 5”. Avro first maps 0, −1, 1, −2 to 0, 1, 2, 3, and so does Protobuf if the field is declared `sint64`.</Side>
 
-**JSON, XML and CSV** are textual and language-independent, and their limitations concern types.
+## Two loops
 
-- JSON does not distinguish integers from floating-point numbers and does not bound their precision. Many parsers decode numbers as IEEE 754 doubles, and [RFC 8259 §6](https://www.rfc-editor.org/rfc/rfc8259#section-6) states that only integers in $[-(2^{53}-1), 2^{53}-1]$ are interoperable. Identifiers above $2^{53}$ are therefore often sent as strings.
-- Neither JSON nor XML has a byte-string type. Base64 encodes 3 bytes as 4 characters, a 33% increase. Hex, which the [PyPI JSON API](https://docs.pypi.org/api/json/) uses for file digests, doubles the size.
-- CSV has no types. Its quoting rules are described only by an informational RFC, [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180), rather than a standard that producers must follow.
+A few lines of Python read either format. In both, `varint` reads one number and `take` a given count of bytes. Protobuf's loop runs over the bytes.
 
-**MessagePack** is a binary encoding of the JSON data model with one addition, a binary type (`bin`, introduced when the [specification](https://github.com/msgpack/msgpack/blob/master/spec.md) split its raw type into `str` and `bin`). It removes the textual overhead of quotes, decimal digits and base64. Like JSON, it writes the field names into every record.
+<Listing id="protobuf" file="systems/databases/foundations/ch4-encoding-and-evolution-experiments/readers.py" lines="13-29" />
 
-**Protocol Buffers, Thrift and Avro** are schema-driven binary encodings. A schema, written in an interface definition language, describes the record. Field names appear in the schema and not in the encoded bytes. The three formats differ in what the bytes contain to identify a field.
+Each turn learns from the data which field it is looking at. If the schema doesn't have that number, the value has been read all the same, and the loop moves on. A field that never turns up keeps the default it started with.
 
-### Where field identity lives
+Avro's loop runs over the schema.
 
-<EncodingBytes />
+<Listing id="avro" file="systems/databases/foundations/ch4-encoding-and-evolution-experiments/readers.py" lines="32-45" />
 
-[**Protocol Buffers**](https://protobuf.dev/programming-guides/encoding/) gives each field a number in the schema. Each encoded field begins with a key, the varint `(field_number << 3) | wire_type`. The wire type states how to find the end of the value: 0 for a varint, 2 for a length-delimited value (strings, bytes, nested messages, packed repeated fields), 1 and 5 for fixed 64- and 32-bit values.
+No field can be unknown to it, and none can be missing: whatever the bytes hold next *is* the next field.
 
-Integers are base-128 varints. An `int64` stores a negative number in ten bytes, and only `sint32` and `sint64` use zigzag encoding. In proto3, a scalar field holding its type's default (0, false, empty) is not written at all, so `yanked: false` costs zero bytes in the figure. Lists are repeated fields rather than a separate array type.
+Real Avro readers therefore take two schemas. They walk the bytes with the writer's, and then match its fields to their own by name.
 
-[**Thrift**](https://thrift.apache.org/) has a schema language of the same kind and several wire protocols. The binary protocol writes a one-byte type and a two-byte field number before every field. The [compact protocol](https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md) packs the difference from the previous field number into the high four bits of one header byte and the type into the low four. It uses zigzag varints for integers and stores a boolean's value in the type nibble, so a boolean field takes one byte in total. Thrift has dedicated list, set and map types, which can nest.
+## Change the schema under a running program
 
-[**Avro**](https://avro.apache.org/docs/1.12.0/specification/) writes no field identifiers at all. A record is the concatenation of its field values in schema order. Integers are zigzag varints, strings a length followed by UTF-8, a `fixed` raw bytes, and a union the index of its branch followed by the value. Nothing in the bytes says where one field ends and the next begins, so decoding is possible only with the exact schema the writer used. That requirement is the basis of [Avro's writer and reader schemas](#avros-writer-and-reader-schemas).
+Programs and data don't change together. An upgrade reaches one server at a time, and a stored record can be older than any program still running. So new programs have to read old records, called *backward compatibility*, and old programs have to read new ones, *forward compatibility*.
 
-Kleppmann's [2012 comparison](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html) encodes a three-field example record: a user name, a favourite number and a list of interests. It takes 82 bytes as JSON without whitespace, 59 in Thrift's binary protocol, 34 in the compact protocol, 33 in Protocol Buffers and 32 in Avro. The PyPI records measured next keep that order but not the spread, because most of their bytes are payload.
+Below, `version` has been deleted from version 2 of the schema. Put it back, move fields, rename them, renumber them, or add one, which is written as 40,000. Each of the four readers can be made to return a wrong value without an error. Try to get all four.
 
-### Sizes of real PyPI records
+<Evolve id="evolve" />
 
-The data set is 36,519 file records from the PyPI JSON API for twelve packages (numpy, pandas, requests, urllib3, setuptools, pip, cryptography, protobuf, grpcio, msgpack, fastavro, orjson). Each has five short strings, an optional `requires_python` string, two 64-bit integers (file size and upload time in microseconds), a boolean and a 32-byte SHA-256 digest. String payload averages 82.6 bytes per record and the digest is 32 bytes, so any encoding must store 114.6 bytes of values per record.
+Avro without the writer's schema falls to the mildest edit there is, <Try on="evolve" do="swap alone newReadsOld">two lines trading places</Try>. Every byte is used, both values are text, and nothing is left over to look suspicious. The other three readers don't notice the move.
 
-| Encoding | Mean bytes per record | Stream, gzip -6 | Stream, zstd -3 | gzip -6, digests zeroed | zstd -3, digests zeroed |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| JSON (base64 digest) | 296.0 | 2.03 MB | 2.16 MB | 0.687 MB | 0.817 MB |
-| MessagePack (map) | 235.6 | 1.90 MB | 1.86 MB | 0.642 MB | 0.638 MB |
-| MessagePack (array, no names) | 139.6 | 1.86 MB | 1.87 MB | 0.599 MB | 0.593 MB |
-| Thrift binary | 188.7 | 1.90 MB | 1.85 MB | 0.616 MB | 0.633 MB |
-| Thrift compact | 143.7 | 1.88 MB | 1.85 MB | 0.611 MB | 0.583 MB |
-| Protocol Buffers | 141.7 | 1.88 MB | 1.86 MB | 0.604 MB | 0.580 MB |
-| Avro | 134.2 | 1.85 MB | 1.84 MB | 0.585 MB | 0.559 MB |
+Protobuf goes wrong when <Try on="evolve" do="reuse-number proto newReadsOld">a new field takes a deleted field's number</Try>. Old records still hold a size under 5, and the new program reads it as a count of downloads. JSON goes wrong, and so does Avro with both schemas, when <Try on="evolve" do="reuse-name known newReadsOld">a new field takes an old name</Try>.
 
-Uncompressed, JSON is 2.21 times the size of Avro. The schema-driven encodings other than Thrift's binary protocol fall within 8% of each other, from 134 to 144 bytes.
+These are one mistake. Each reader finds a field by something: a name, a number or a place. Once that comes to mean something else, records written before the change still mean the old thing, and no reader can see it. Protobuf's compiler will at least refuse a number that the schema lists as [`reserved`](https://protobuf.dev/programming-guides/proto3/#reserved), so reserve it when you delete the field.
 
-Most of JSON's excess is the ten field names, repeated in every record. Writing MessagePack as an array instead of a map drops the names and changes nothing else, and the record shrinks from 235.6 to 139.6 bytes.
+Whatever a reader doesn't go by can change freely. Protobuf never notices <Try on="evolve" do="rename proto newReadsOld">a new name</Try>, while both readers that go by names stop.<Side>An Avro field can list its former names as [aliases](https://avro.apache.org/docs/1.12.0/specification/#aliases). That lets new programs read old records. Old programs still know nothing of the new name.</Side>
 
-Protobuf's 7.5 bytes over Avro are mostly the one-byte key in front of each field.
+### When a field isn't there
 
-Compressing the stream of records removes most of the difference. Under gzip the JSON stream is 10% larger than Avro's, and under zstd 18% larger. The SHA-256 digests are random bytes that [[systems/networks/0-foundation/information-theory|no compressor can reduce]], 1.17 MB in total, and they make up most of every compressed stream. With every digest replaced by zeros the difference grows: JSON is 17% larger than Avro under gzip and 46% larger under zstd at level 3.
+<Try on="evolve" do="drop proto oldReadsNew">Deleting</Try> a field, or <Try on="evolve" do="add known newReadsOld">adding</Try> one, leaves the meaning of all the others alone. What remains is what a reader does about a field it expects and can't find. With a default it carries on, and without one it stops.
 
-Avro's [object container file](https://avro.apache.org/docs/1.12.0/specification/#object-container-files) with the deflate codec compresses blocks of records and stores the schema once in the header. It holds all the records in 1.91 MB.
+Protobuf always has a default. The old program gets the version “”, and unless it checks for that, it goes on with a file that has no version. In Avro you decide field by field. The program that needs the default is the one whose schema has the field when the record doesn’t: the new program for an added field, the old one for a deleted field. A field that may be deleted one day needs its default from the start.
 
-### Encode and decode time in Python
+### When a type changes
 
-Encode and decode time depend on the implementation at least as much as on the format. Values are microseconds per record for a Python library converting between a `dict` and bytes, as the median over five processes with the range of process medians in parentheses. Library versions are listed under *How this was measured*.
+A type is part of what a field means, and Protobuf doesn't write the type, only the shape. Read an `int64` as an `int32` and the high bits are cut off. In a test on 36,519 files from PyPI, every upload time in microseconds came out wrong that way, such as −1,291,792,260 for 1,389,223,059,968,124. Avro, which had both schemas to compare, refused every one.<Side>JSON has a trap of the same kind. It sets no limit on integers, but many parsers turn numbers into doubles, which are exact only [up to 2<sup>53</sup>](https://www.rfc-editor.org/rfc/rfc8259#section-6). Larger ids are safer sent as text.</Side>
 
-| Library (format) | Encode, µs per record | Decode, µs per record |
+## Reading is half of it
+
+An old program often writes back what it has read. It loads a record, sets `yanked` and saves. If a newer program had put a `downloads` field in that record, is it still there?
+
+Protobuf's libraries [keep a field they don't know](https://protobuf.dev/programming-guides/proto3/#unknowns), bytes and all, and write it out again. A JSON object kept as a dictionary does the same. Copy the JSON into a class with fixed fields, though, or read Avro into the old schema, and the new field is gone after the save. On the PyPI records the first two kept every `downloads` and the last two lost every one.
+
+A change can therefore pass every reading test and still destroy data while both versions run.
+
+## Carrying the writer's schema
+
+An Avro reader needs the writer's schema for every record. Written out, the schema of our 18 bytes takes 216, so sending it along each time would cost far more than JSON's names do. Where it goes instead depends on how many records share it.
+
+| Where the records are | How the schema gets there |
+| --- | --- |
+| A file of many records | Written [once, in the header](https://avro.apache.org/docs/1.12.0/specification/#object-container-files). Parquet, which is [stored by column](/systems/databases/foundations/ch3-storage-and-retrieval), keeps its schema in the file too. |
+| A Kafka topic | Each message starts with a zero byte and the schema's [4-byte id](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html). The reader asks a registry for that schema once and keeps it. |
+| Single records in a store | Each starts with an [8-byte fingerprint](https://avro.apache.org/docs/1.12.0/specification/#single-object-encoding) of the schema, which the reader looks up. |
+
+A registry can do more than hand out schemas. It sees each new version before any data is written with it, and can refuse one that would break readers. Which check to ask for depends on [who is upgraded first](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html):
+
+- **Consumers first**: new programs read old records. This is `BACKWARD`, Confluent's default.
+- **Producers first**: old programs read new records, `FORWARD`.
+- **In any order**, or programs that both read and write: `FULL`.
+
+By default a new version is compared only with the one before it. If a consumer may start again from the oldest message, ask for `BACKWARD_TRANSITIVE`, which compares it with all of them.
+
+The same reasoning fits a [[systems/distributed-systems/foundations/RPC|remote call]]. If servers are upgraded before clients, requests need backward compatibility and responses need forward.
+
+## What the names cost
+
+JSON's names look like an obvious waste. How much of it is left once the records are compressed together?
+
+| 36,519 PyPI records | One record, on average | All of them | All, with zstd |
+| --- | ---: | ---: | ---: |
+| JSON | 296 bytes | 10.96 MB | 2.16 MB |
+| Protocol Buffers | 142 bytes | 5.32 MB | 1.86 MB |
+| Avro | 134 bytes | 5.05 MB | 1.84 MB |
+
+JSON goes from twice the size of the others to about a sixth more. The same ten names in every record are the easiest thing for a compressor to remove. Most of what remains is the files' SHA-256 digests, which [[systems/networks/0-foundation/information-theory|nothing can shorten]].
+
+A binary format saves most where records travel alone, one message or one row at a time. In a compressed file it saves little, and it gives something up: whoever finds a JSON file in ten years can read it, with no schema and no one to ask.
+
+<details>
+<summary>Is binary faster?</summary>
+
+Not by itself. In Python, the smallest format was also the slowest of those with compiled libraries.
+
+| Library | Encode, µs per record | Decode, µs per record |
 | --- | ---: | ---: |
-| `json`, standard library (JSON) | 3.20 (3.16–3.32) | 3.07 (3.02–3.10) |
+| `json`, standard library | 3.20 (3.16–3.32) | 3.07 (3.02–3.10) |
 | `orjson` (JSON) | 1.99 (1.87–2.14) | 1.32 (1.30–1.50) |
 | `msgpack` (MessagePack) | 0.76 (0.75–0.77) | 0.97 (0.95–1.01) |
-| `protobuf` 7, upb backend, from and to `dict` | 0.99 (0.94–1.05) | 1.27 (1.24–1.31) |
-| `protobuf`, message object only | 0.33 (0.31–0.38) | 0.73 (0.66–0.75) |
+| `protobuf`, from and to a `dict` | 0.99 (0.94–1.05) | 1.27 (1.24–1.31) |
 | `fastavro`, one record at a time | 3.43 (3.32–3.53) | 2.88 (2.86–2.99) |
-| `fastavro`, object container file | 2.79 (2.75–2.90) | 2.49 (2.41–2.51) |
-| `thriftpy2` (Thrift compact, pure Python) | 15.98 (15.85–17.25) | 11.50 (11.08–11.91) |
 
-Avro, the most compact encoding, is also the slowest of the C-accelerated libraries measured, slower than the standard-library JSON encoder. MessagePack, 76% larger than Avro, is the fastest of the libraries that convert a `dict` to and from bytes. Only protobuf's encoding and decoding of a message object, which skips the `dict`, is faster.
+Median of five processes, with the range of the five. The order says more about how much of each library runs in C and how much it does per field in Python than about the formats. Other languages weren't measured.
 
-The ranking follows how much of each library runs in compiled code and how much Python-level work it does per field. `fastavro` walks the parsed schema for every record. The `json` figures include about 0.54 µs per record of base64 encoding and dictionary copying for the digest.
+</details>
 
-A format can reduce the work per byte, for instance by avoiding number parsing and escape handling. How much of that reduction a library realizes is an engineering result, and the speed of binary encodings over textual ones is a property of particular implementations rather than of the formats. Only Python libraries were measured.
+<details>
+<summary>How this was made</summary>
 
-## Schema evolution
+**The record** in the figures is pip-21.2-py3-none-any.whl, five of its fields. The 40,000 in an added field is made up. The figures encode and decode in the page, and were compared with `protobuf` 7.36.1 and `fastavro` 1.13.1 on 400 randomly edited schemas, in both directions: [script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/make_fixture.py), [results](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/libraries.json). JSON's reader stands for a program that looks up each name, stops if one is missing that has no default, and doesn't check types.
 
-### Field tags: Protocol Buffers and Thrift
+**The two readers in Python** handle what the example needs: text, booleans, non-negative integers and field numbers below 16. [A test](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/test_readers.py) compares them with the same libraries on 2,000 random records.
 
-The bytes identify fields by number, so the schema can change in any way that keeps each number's meaning:
+**The measurements** are from November 2026: 36,519 file records of twelve packages from the PyPI JSON API, ten fields each, digests in base64 in JSON. Python 3.13 on a virtual machine with 4 CPUs of a 2.3 GHz Intel Xeon, one of them reserved for the timing. Sizes for “all of them” include a 4-byte length per record, and zstd ran at level 3 over the whole stream. [Scripts, data and results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/encoding-bench), including Thrift, MessagePack and gzip.
 
-- **Adding a field** is compatible in both directions if it has a new number. Old code reading new data finds an unknown number, uses the wire type to skip the value, and continues. New code reading old data finds the field absent and uses the default. A new field cannot be required, or new code would reject old data.
-- **Removing a field** is compatible only if the field was optional. Its number must never be used again, which proto3 enforces with [`reserved`](https://protobuf.dev/programming-guides/proto3/#reserved). Old data with that number still exists, and a new field given the same number would read it without error.
-- **Renaming a field** does not change the binary encoding, since names are not in it. It does change the [JSON and text formats](https://protobuf.dev/best-practices/dos-donts/), which represent fields by name, so data in those encodings written by old code fails to parse in new code.
-- **Changing a type** is safe within a wire-compatible group. `int32`, `uint32`, `int64`, `uint64` and `bool` share the varint encoding. [The language guide](https://protobuf.dev/programming-guides/proto3/#updating) specifies that a value too large for the reader's type has "the same effect as if you had cast the number to that type in C++", that is, it is truncated.
+**The subject** follows chapter 4 of Martin Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/), which grew from [his comparison of the three binary formats](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html).
 
-> [!warning] Unknown fields in read-modify-write
-> Forward compatibility at decode time does not imply that data survives old code. Code that decodes a record, modifies one field and encodes it again drops every field it did not recognize, unless the decoder retains them. Proto3 originally discarded unknown fields. [Protobuf 3.5.0](https://github.com/protocolbuffers/protobuf/blob/v3.5.0/CHANGES.txt) (November 2017) restored their preservation for most language implementations, and the current Python implementation re-serializes them after the known fields.
-
-### Avro's writer and reader schemas
-
-Avro decoding takes two schemas: the **writer's schema** the data was encoded with, and the **reader's schema** the application expects. Differences between them are resolved by field name, as specified under [schema resolution](https://avro.apache.org/docs/1.12.0/specification/#schema-resolution):
-
-- A field in the writer's schema but not the reader's is skipped.
-- A field in the reader's schema but not the writer's takes the reader's default. If it has none, decoding fails.
-- Fields are matched by name, so their order may differ between the two schemas.
-- A reader's field may list `aliases`, older names under which the writer may have written it. Renaming with an alias is therefore backward compatible but not forward compatible, since an old reader does not know the new name.
-- Types may be promoted: `int` to `long`, `float` or `double`; `long` to `float` or `double`; `string` and `bytes` to each other. Narrowing is an error.
-- A field that may be null is declared as a union with `"null"`. Its default must match the first matching branch of the union under the 1.12 specification (the first branch, under 1.11), so a nullable field with a null default lists `"null"` first.
-
-Compatibility in both directions requires that only fields with defaults are added or removed.
-
-The reader obtains the writer's schema in different ways in different settings. An [object container file](https://avro.apache.org/docs/1.12.0/specification/#object-container-files), such as a Hadoop data file with millions of records, stores the schema once in its header. A single record stored on its own can use the [single-object encoding](https://avro.apache.org/docs/1.12.0/specification/#single-object-encoding), which prefixes the bytes `C3 01` and an 8-byte CRC-64-AVRO fingerprint of the writer's schema.
-
-Kafka deployments commonly use a schema registry. The [Confluent wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html) prefixes each message with a zero byte and a 4-byte schema ID. The registry rejects new schema versions that violate the configured [compatibility mode](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html) (`BACKWARD` by default; also `FORWARD`, `FULL` and transitive variants). A database can store a schema version number with each row, and two services can exchange schemas when a connection is set up.
-
-The figure decodes the same records with a reader's schema from which `requires_python` has been deleted. Given the writer's schema, resolution skips the field. Without it, the reader applies its own schema to bytes it did not write.
-
-For the numpy record, the union branch index of `requires_python` is read as `size` (1), the string's length as `upload_time` (6), and its first character as `yanked` (true). The 32-byte digest absorbs the rest of the string, the real size, upload time and `yanked` byte, and the first 14 bytes of the real digest; the last 18 bytes are left unread. Every value after the deleted field is wrong and nothing raises an error, because a varint, a boolean byte and a `fixed` accept almost any byte sequence. A protobuf reader in the same situation needs no writer's schema: the key of field 6 is unknown, and its wire type gives the length to skip.
-
-<EncodingBytes preset="misread" />
-
-### Schema changes applied to every record
-
-Each schema change below was applied to all 36,519 records, writing with one version and reading with the other. JSON and MessagePack carry no schema, so their reader is modelled as typical application code. It has a fixed list of field names and a default for fields that have one, raises an exception (`KeyError`) for a missing field without one, and ignores extra keys. "Wrong" means the reader returned values that differ from those written and raised no error. Every case in the table gave the same outcome for every record.
-
-| Change (v2 relative to v1) | Direction | JSON, MessagePack map | Protobuf | Thrift compact | Avro, writer's schema given | Avro, writer's schema assumed |
-| --- | --- | --- | --- | --- | --- | --- |
-| Add field with default (appended) | new reads old | ok | ok | ok | ok | `EOFError` |
-| | old reads new | ok | ok | ok | ok | ok (extra bytes ignored) |
-| Remove optional field | new reads old | ok | ok | ok | ok | wrong |
-| | old reads new | ok | ok | ok | ok | `IndexError` |
-| Remove field without default | old reads new | `KeyError` | type default (`""`) | `None` | resolution error | `IndexError` |
-| Rename field, same tag, Avro alias | new reads old | `KeyError` | ok | ok | ok | ok |
-| | old reads new | `KeyError` | ok | ok | resolution error | ok |
-| Narrow `int64` to `int32` | new reads old | ok | wrong (truncated) | field dropped (`None`) | resolution error | ok in fastavro |
-| Reuse a removed tag for a new field | new reads old | ok | wrong | wrong | not applicable | not applicable |
-
-The figure applies the same rules to the first record of the sample (cryptography 0.1), written with v1. Edit the reader's schema to compose changes, including ones the table does not list: each column shows what that format's reader returns, and the strip below shows the writer's bytes colored by the reader field that consumed them. The rules are a model of the libraries' behavior; for this record it gives the outcome recorded in every row of the table, and its protobuf reader matches the Python library on 200 randomly edited schemas.
-
-<SchemaResolution />
-
-Positional decoding with the wrong schema, which covers Avro without the writer's schema and MessagePack written as an array, misassigns every field after the change. When a field is inserted in the middle of an Avro record instead of appended, the misassignment usually ends in an error (36,512 of 36,519 records), but 7 records decoded completely into wrong values.
-
-`fastavro`'s schemaless reader ignored bytes left over after the last field, and an appended field read without the writer's schema produced correct values for that reason. A reader that rejected leftover bytes would turn some silent misreads into errors.
-
-Protobuf narrowing truncated every upload time, for example $1{,}389{,}223{,}059{,}968{,}124$ to $-1{,}291{,}792{,}260$, while Avro's resolution rejected the narrowing. Reusing field number 7 for a new `downloads` field made new code read each old record's file size as its download count, the failure that `reserved` exists to prevent.
-
-In the read-modify-write test, old code decoded a new record that carried an added `downloads` field, set `yanked`, and encoded the record again. `downloads` survived in all 36,519 records with protobuf and with JSON handled as a dictionary. It survived in none with Avro, whose reader's schema projects the field away, with `thriftpy2`, or with JSON mapped onto a fixed set of fields.
-
-### Dynamically generated schemas
-
-Avro's lack of field numbers suits schemas generated from another source. A relational database dumped to Avro gets a schema generated from its current table definitions. When a column is added or removed, the dump's schema is regenerated, and readers resolve old and new schemas by field name.
-
-With protobuf or Thrift, the generator would have to assign field numbers and keep each column's number stable across every past version of the table. That mapping would have to be stored and maintained. Code generation, central to protobuf and Thrift, offers little to dynamically typed languages and to data-exploration tools, which can read an Avro container file with its embedded schema directly.
-
-## Modes of dataflow
-
-In every mode one process encodes and another decodes, sometimes years apart and under different versions of the code.
-
-### Through databases
-
-The writer encodes, and every later reader decodes, possibly years later. During a rolling upgrade, several processes running different versions may access the database at the same time. Both compatibility directions are then needed, along with preservation of unknown fields in read-modify-write cycles (see [schema changes applied to every record](#schema-changes-applied-to-every-record)).
-
-Rewriting all stored data into a new schema, a migration, is expensive on large data sets. To avoid it, many relational databases support simple changes, such as adding a nullable column, without rewriting existing rows. The missing value is filled with the default when a row is read.
-
-### Dumping to files and archival storage
-
-A dump encodes a snapshot of the data with the latest schema in one pass, so it has no internal versioning problem. It can use a [[systems/databases/foundations/ch3-storage-and-retrieval|column-oriented format]] such as [Parquet](https://parquet.apache.org/docs/file-format/) for analytics. An Avro container file is the row-oriented alternative, carrying its schema with the data.
-
-### Through services: REST and RPC
-
-The client encodes requests and the server decodes them, and the reverse for responses. When services are updated before their clients, requests need backward compatibility and responses forward compatibility. A public API cannot force clients to upgrade, so it must remain compatible indefinitely, often by running several API versions side by side. No single convention for versioning exists; the version may be carried in the URL path, in a header, or in a per-client setting on the server.
-
-**REST** is an architectural style built on HTTP. Resources are identified by URLs, and [[systems/networks/5-application/HTTP|HTTP's own mechanisms]] handle caching, authentication and content negotiation. Interface descriptions such as [OpenAPI](https://spec.openapis.org/oas/latest.html) serve the role a schema serves for an RPC framework.
-
-**RPC** presents a network request as a call to a local function. The abstraction is imperfect. A request can be lost, time out without a response, or be [[systems/distributed-systems/foundations/RPC|executed twice when retried]], and parameters must be encoded rather than passed by reference. The caller has to handle failure modes that a local call does not have, and making operations idempotent allows retries to be safe. RPC frameworks also tie client and server to code generated from a shared interface definition, which suits services within one organization better than public APIs.
-
-[**gRPC**](https://grpc.io/docs/what-is-grpc/introduction/) uses Protocol Buffers as its interface definition language and HTTP/2 as transport, with streaming in both directions. REST's practical advantage over RPC frameworks is the size of its ecosystem: browsers, proxies, caches, load balancers and debugging tools all understand HTTP.
-
-### Through asynchronous message passing
-
-A producer sends a message to a named queue or topic on a message broker such as Kafka or RabbitMQ. The broker stores it, and one or more consumers receive it. The sender does not wait for a reply.
-
-Compared with RPC, a broker buffers messages when consumers are slow or unavailable and redelivers them after a consumer crashes. It decouples producers from consumers' network addresses and can deliver one message to several consumers. Communication is one-way, though replies can be sent on a separate queue. The broker treats message bodies as opaque bytes, so the encoding is the application's choice. A schema registry ([Avro's writer and reader schemas](#avros-writer-and-reader-schemas)) is a common way to enforce compatibility rules on what producers write.
-
-### Workflows and actor frameworks
-
-The second edition of DDIA replaces the first edition's section on distributed actor frameworks with sections on **durable execution and workflows** and on **event-driven architectures**. In durable execution, an engine records each step of a workflow so that a failed process can resume where it stopped. This adds a compatibility requirement of its own. A workflow started under one version of the code may resume under another, so its recorded history must remain readable by the new code.
-
-In the actor model, the unit of concurrency is an actor with private state that communicates only by asynchronous messages. A distributed actor framework uses the same messaging between machines as within one, so the message encoding becomes a compatibility concern during rolling upgrades:
-
-- **Akka** used Java serialization by default until [Akka 2.6](https://discuss.akka.io/t/akka-2-6-0-final-released/5364) (November 2019) disabled it and recommended a Jackson-based serializer (JSON or CBOR) or protobuf. Akka moved to the Business Source License with version 2.7 in 2022. [Apache Pekko](https://github.com/apache/pekko) is a fork of Akka 2.6 under the Apache license.
-- **Orleans** has a [version-tolerant serializer](https://learn.microsoft.com/dotnet/orleans/host/configuration-guide/serialization) in which serializable types carry `[GenerateSerializer]` and members carry numeric `[Id]` attributes. Its rules are similar to protobuf's: fields may be added or removed, IDs may not change, and among type changes only numeric widening is allowed.
-- **Erlang/OTP** records are positional tuples, which makes changing a record's definition during a rolling upgrade difficult. [OTP 17](https://erlang.org/news/44) (2014) added maps, a key-value type that tolerates added and missing keys in the way a JSON object does.
-
-> [!note]- How this was measured
-> - Machine: KVM guest with 4 vCPUs on an Intel Xeon reported as family 6, model 173, 2.3 GHz; Linux 6.18. Timing processes were pinned to one vCPU with `taskset -c 2`.
-> - Software: Python 3.13.18; `msgpack` 1.2.4 (C extension); `protobuf` 7.36.1 with the upb backend, classes generated by `grpcio-tools` 1.85.1; `fastavro` 1.13.1 (Cython); `orjson` 3.13.0; `thriftpy2` 0.7.1 (compact protocol in pure Python); `zstandard` 0.25.0.
-> - Data: [`pypi_files.jsonl.gz`](encoding-bench/pypi_files.jsonl.gz), 36,519 file records fetched from the PyPI JSON API on 2026-11-17 and normalized by [`dataset.py`](encoding-bench/dataset.py). Upload times are microseconds since the epoch; `requires_python` is null for 10,106 records; 887 records are yanked.
-> - Schemas: [`record_v1.proto`](encoding-bench/schemas/record_v1.proto), [`record_v1.avsc`](encoding-bench/schemas/record_v1.avsc), [`record_v1.thrift`](encoding-bench/schemas/record_v1.thrift). Codecs: [`formats.py`](encoding-bench/formats.py). JSON uses compact separators and base64 for the digest.
-> - Size ([`bench_size.py`](encoding-bench/bench_size.py), [`size.json`](encoding-bench/size.json)): each record encoded on its own; streams are the records concatenated with 4-byte length prefixes, compressed whole. Sizes are deterministic.
-> - Speed ([`bench_speed.py`](encoding-bench/bench_speed.py), [`run_speed.sh`](encoding-bench/run_speed.sh), [`speed.json`](encoding-bench/speed.json)): each repetition encodes or decodes all records in a list comprehension with the garbage collector disabled, after one discarded warm-up; seven repetitions per process, five fresh processes. The table reports the median over processes of each process's median, with the range of process medians. The full run takes about 95 s.
-> - Compatibility ([`evolution.py`](encoding-bench/evolution.py), [`evolution.json`](encoding-bench/evolution.json)): every change applied to every record in both directions, with the outcome classified against the values written. "Writer's schema assumed" decodes Avro with the reader's schema alone.
-> - Repeating the speed comparison with Java or Rust implementations of the same formats would separate what the formats allow from what particular libraries achieve.
-> - How many of the compatibility failures a reader that rejects leftover bytes would catch was not tested.
-> - The figure's TypeScript encoders and decoders are tested against bytes and decoded values from these libraries, written by [`make_figure_fixture.py`](encoding-bench/make_figure_fixture.py).
->
-> ```bash
-> cd encoding-bench
-> python3 -m pip install -r requirements.txt
-> python3 bench_size.py pypi_files.jsonl.gz > size.json
-> sh run_speed.sh pypi_files.jsonl.gz > speed.json
-> python3 evolution.py pypi_files.jsonl.gz > evolution.json
-> python3 dataset.py fetch fresh.jsonl.gz   # optional: a new snapshot from PyPI
-> ```
-
-
-## Sources
-
-- [Designing Data-Intensive Applications](https://dataintensive.net/), Martin Kleppmann (2017), chapter 4; [second edition](https://www.oreilly.com/library/view/designing-data-intensive/9781098119058/), Kleppmann and Riccomini (2026), chapter 5
-- [Schema evolution in Avro, Protocol Buffers and Thrift](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html), Kleppmann (2012)
-- [Protocol Buffers language guide (proto3)](https://protobuf.dev/programming-guides/proto3/), [encoding](https://protobuf.dev/programming-guides/encoding/) and [best practices](https://protobuf.dev/best-practices/dos-donts/)
-- [Apache Avro 1.12.0 specification](https://avro.apache.org/docs/1.12.0/specification/)
-- [Thrift compact protocol](https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md), [MessagePack specification](https://github.com/msgpack/msgpack/blob/master/spec.md), [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)
-- [Confluent Schema Registry wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html) and [compatibility modes](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html)
+</details>

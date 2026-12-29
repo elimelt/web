@@ -62,5 +62,5 @@ Each note depends only on the ones before it.
 ## Related notes
 
 - [[math/probability/probability-expectation-concentration|Expectation and concentration]], for the Markov, Chebyshev and Chernoff bounds used throughout
-- [[systems/databases/foundations/ch3-storage-and-retrieval#Bloom filters|Bloom filters in LSM storage engines]]
+- [[systems/databases/foundations/ch3-storage-and-retrieval|Bloom filters in LSM storage engines]]
 - [[algorithms/index|Algorithms]]

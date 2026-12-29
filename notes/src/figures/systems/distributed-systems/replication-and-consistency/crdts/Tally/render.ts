@@ -1,0 +1,33 @@
+import { MOST, PHONES, START, other, play, total, type Phone, type World } from "./model.ts";
+
+const dots = (p: Phone, n: number) => `<span class="bc-dots ${p.toLowerCase()}" role="img" aria-label="${n} seen by ${p}">${"<i></i>".repeat(n)}</span>`;
+const off = (n: number, right: number) => (n === right ? "" : n > right ? `${n - right} too many` : `${right - n} missing`);
+
+export function bodyHtml(w: World): string {
+  const heard = (p: Phone) => total(w.phone[p].per);
+  const cell = (p: Phone, n: number, how = "") => {
+    const wrong = off(n, heard(p));
+    return `<td${wrong ? ' class="bc-wrong"' : ""}><b>${n}</b>${how ? ` <span class="bc-how">${how}</span>` : ""}${wrong ? ` <span class="bc-off">${wrong}</span>` : ""}</td>`;
+  };
+  const row = (name: string, f: (p: Phone) => string) => `<tr><th scope="row">${name}</th>${PHONES.map(f).join("")}</tr>`;
+  return `<tr class="bc-birds"><th scope="row">birds it has heard of</th>${PHONES.map((p) => `<td>${dots("Ana", w.phone[p].per.Ana)} ${dots("Ben", w.phone[p].per.Ben)}</td>`).join("")}</tr>
+  ${row("add the two counts", (p) => cell(p, w.phone[p].sum))}
+  ${row("keep the larger", (p) => cell(p, w.phone[p].max))}
+  ${row("keep the larger for each phone", (p) => cell(p, heard(p), `${w.phone[p].per.Ana} + ${w.phone[p].per.Ben}`))}`;
+}
+
+export function copiesHtml(w: World): string {
+  const first = Math.max(0, w.sent.length - 5);
+  return w.sent.slice(first).map((m, i) => `<button type="button" class="bc-copy" data-deliver="${first + i}" disabled aria-label="Deliver ${m.from}’s copy with ${total(m.copy.per)} birds to ${other(m.from)}, arrived ${m.arrived} times">
+    <span>${m.from} to ${other(m.from)}</span> ${dots("Ana", m.copy.per.Ana)} ${dots("Ben", m.copy.per.Ben)} <span class="bc-times">${m.arrived ? `arrived${m.arrived > 1 ? ` ${m.arrived}×` : ""}` : "on its way"}</span></button>`).join("");
+}
+export const full = (w: World, p: Phone) => w.birds[p] >= MOST;
+
+export function render(): string {
+  const w = play(START);
+  const head = (p: Phone) => `<th scope="col"><span class="${p.toLowerCase()}-name">${p}’s phone</span>
+    <span class="bc-acts"><button type="button" data-saw="${p}" disabled>saw a bird</button> <button type="button" data-send="${p}" disabled>send a copy</button></span></th>`;
+  return `<table><thead><tr><td></td>${PHONES.map(head).join("")}</tr></thead><tbody data-part="body" aria-live="polite">${bodyHtml(w)}</tbody></table>
+  <p class="bc-label">Copies sent. Press one to deliver it, late or again. <button type="button" class="bc-over" data-part="over" disabled>start from zero</button></p>
+  <div class="bc-copies" data-part="copies">${copiesHtml(w)}</div>`;
+}

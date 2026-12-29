@@ -13,19 +13,19 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Replicated data types that converge without coordination, from strong eventual consistency and the state- and operation-based constructions to counters, registers and sets. Interleaving anomalies in collaborative text (in Logoot and RGA, avoided in Fugue), metadata overhead measured on real editing traces, and the limitations of CRDTs are covered as well."
+description: "How copies that were changed apart can always be merged into the same thing: keep what happened as a set, merge by union, and choose how to read it. Counters, sets and shared text in runnable Python, where merged text comes out wrong, what the history costs to keep, and what no merge can promise."
 sources:
-  - title: Shapiro, Preguica, Baquero, Zawirski (2011), A Comprehensive Study of Convergent and Commutative Replicated Data Types, INRIA RR-7506
-    url: https://hal.inria.fr/inria-00609399/document
+  - title: Shapiro, Preguiça, Baquero, Zawirski (2011), Conflict-free Replicated Data Types, SSS
+    url: https://www.cs.tufts.edu/~nr/cs257/archive/marc-shapiro/CRDTs_SSS-2011.pdf
     type: paper
-  - title: Gomes, Kleppmann, Mulligan, Beresford (2017), Verifying Strong Eventual Consistency in Distributed Systems, OOPSLA
-    url: https://arxiv.org/abs/1707.01747
+  - title: Preguiça, Baquero, Shapiro (2018), Conflict-free Replicated Data Types
+    url: https://arxiv.org/abs/1805.06358
+    type: paper
+  - title: Bieniusa et al. (2012), An Optimized Conflict-free Replicated Set
+    url: https://arxiv.org/abs/1210.3368
     type: paper
   - title: Almeida, Shoker, Baquero (2018), Delta State Replicated Data Types, JPDC
     url: https://arxiv.org/abs/1603.01529
-    type: paper
-  - title: Kleppmann, Gomes, Mulligan, Beresford (2019), Interleaving Anomalies in Collaborative Text Editors, PaPoC
-    url: https://www.cl.cam.ac.uk/~arb33/papers/KleppmannEtAl-InterleavingAnomalies-PaPoC2019.pdf
     type: paper
   - title: Weidner and Kleppmann (2025), The Art of the Fugue - Minimizing Interleaving in Collaborative Text Editing, IEEE TPDS
     url: https://arxiv.org/abs/2305.00583
@@ -33,207 +33,122 @@ sources:
   - title: Gentle and Kleppmann (2025), Collaborative Text Editing with Eg-walker - Better, Faster, Smaller
     url: https://arxiv.org/abs/2409.14252
     type: paper
+  - title: Hellerstein and Alvaro (2020), Keeping CALM - When Distributed Consistency Is Easy
+    url: https://arxiv.org/abs/1901.01930
+    type: paper
   - title: Gentle, editing-traces - real keystroke traces for benchmarking text CRDTs
     url: https://github.com/josephg/editing-traces
     type: dataset
-  - title: crdt.tech, CRDT papers and taxonomy
-    url: https://crdt.tech/papers.html
-    type: docs
 ---
 
-An offline phone, a datacenter cut off by a partition, and two people editing one document all accept writes at replicas that cannot currently communicate. When the replicas reconnect, their copies have to agree, and a **conflict-free replicated data type** (CRDT) makes that agreement a property of the type. Its merge operation is part of the type and is proven to converge. Each replica applies updates locally without coordinating with the others and propagates them when connectivity allows.
+Ana and Ben each have the line *Meet at 6* on their phones, and no signal. Ana types *the cafe at* in front of the 6. Ben types a 7 and deletes the 6. When the signal returns, each phone sends the other its edits, each one a position, counted from 0, and what to do there: *insert 7 at 9, delete 8*.
 
-[[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] and [[systems/distributed-systems/replication-and-consistency/disconnected-operation|disconnected operation]] face the same situation with other answers. Dynamo delegates the merge to the application (its shopping cart), and Coda delegates it to the user.
+<Editors id="places" rule="positions" />
 
-## Strong eventual consistency
+Both phones received the same edits, and Ana will be an hour early. She heard of Ben's change after making her own, so position 8, which was a 6 to Ben, was the *t* of *the* to her.
 
-Plain eventual consistency guarantees only that replicas agree *eventually*. A system that reconciles by rolling back work, or by keeping whichever write has the later wall-clock time, satisfies it while losing data.
+A server could [[systems/distributed-systems/replication-and-consistency/primary-backup|put all the edits in one order]] and shift each position to match, which is called operational transformation. Two phones talking to each other directly have no such order. News reaches them late, or twice, or by way of a third phone, and the copies have to end up equal all the same. A data type whose copies always do is a conflict-free replicated data type, or CRDT.
 
-[Shapiro et al. (2011)](https://hal.inria.fr/inria-00609399/document) define the stronger property CRDTs meet, **strong eventual consistency (SEC)**:
+## Counting birds twice
 
-- **Eventual delivery:** every update delivered at one correct replica is eventually delivered at every correct replica.
-- **Strong convergence:** any two replicas that have delivered the same *set* of updates are in the same state, whatever order the updates arrived in.
+Text is a hard case. An easy one is a count: both phones count the birds they see, and each now and then sends the other a copy of its count. What should a phone do with the copy it receives? Here are three answers, running on the same messages.
 
-SEC needs no consensus round and no rollback, and no conflict is returned to the caller. [Gomes et al. (2017)](https://arxiv.org/abs/1707.01747) machine-checked it in Isabelle/HOL for three of the constructions below: the Replicated Growable Array (RGA, for text), the observed-remove set and an increment-decrement counter. The arguments concern interleavings of concurrent messages. Many published algorithms in this area were later shown to be incorrect, some despite claimed mechanised proofs.
+<Tally id="birds" />
 
-## Two ways to build one
+Adding counts the same birds again with every copy, and <Try on="birds" do="again">one that arrives twice</Try> makes it worse. Keeping the larger survives that, but it can't tell Ben's bird from one of Ana's five, because the number 5 doesn't say whose birds they were.
 
-**State-based (convergent, CvRDT).** Replicas send each other their whole state and merge what they receive. Convergence follows if the states form a **join-semilattice**: a partial order $\le$ in which any two states $a, b$ have a least upper bound $a \sqcup b$, every update moves the state up ($s \le \mathrm{update}(s)$), and merge is the join.
+Suppose the phones kept every sighting as a fact with a name of its own: Ana's first bird, Ana's second, Ben's first. Merging two sets of facts is a union, and that comes out the same whatever the network does to the copies.
 
-A replica's state is then the join of the initial state with every update it has received, $s_0 \sqcup u_1 \sqcup \dots \sqcup u_k$. The join is commutative and associative, so arrival order does not matter. It is also idempotent, so duplicates do not matter either. The state depends only on the *set* of updates received, which is strong convergence, over any gossip topology that eventually connects all replicas.
+| A copy arrives | It does no harm because |
+| --- | --- |
+| before or after another | $a \cup b = b \cup a$ |
+| by way of a third phone | $(a \cup b) \cup c = a \cup (b \cup c)$ |
+| twice | $a \cup a = a$ |
 
-**Operation-based (commutative, CmRDT).** Replicas broadcast the operations themselves. Delivery must be exactly once and in causal order, and concurrent operations must commute. Causal order stops a replica from applying the delete of a character it has not yet received. Op-based types send far less data but need causal broadcast, which can be built on the vector clocks of [[systems/distributed-systems/foundations/clocks|clocks]] and [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|ordering events]].
+A copy that gets lost is sent again, which the last line makes safe.
 
-Shapiro et al. show that each style can emulate the other. **Delta-state CRDTs** ([Almeida, Shoker and Baquero, 2018](https://arxiv.org/abs/1603.01529)) sit between them. A replica ships only the part of its state that changed, and the deltas merge with the same join. Deltas tolerate reordering and duplication while sending little more than an op-based type.
+Nobody has to store the whole set. Whoever has heard of Ana's fifth bird has heard of the four before it, since every copy holds all of them. One number per phone therefore stands for the set, and the union of *Ana's first three* with *Ana's first five* is the larger of the two numbers.
 
-## Counters, registers and sets
+<Listing id="counts" file="systems/distributed-systems/replication-and-consistency/crdts-experiments/counts.py" lines="3-8" />
 
-**G-Counter.** The state is a map from replica id to a count. A replica increments only its own entry, and the value is the sum. Merge takes the element-wise maximum, which is a join, and an increment is an inflation. A **PN-Counter** is two G-Counters, increments minus decrements.
+That is a complete CRDT.<Side>For a count that can also go down, keep two of these, one for what was added and one for what was taken away, and subtract.</Side> Other compressed states work as well, as long as merging two of them gives the state that knows everything either one knew, and nothing more. That is their *least upper bound*, if a state counts as higher when it knows more. [Shapiro et al.](https://www.cs.tufts.edu/~nr/cs257/archive/marc-shapiro/CRDTs_SSS-2011.pdf) proved that if merging is a least upper bound and every update moves the state up, then any two copies that have received the same updates are equal. They called this strong eventual consistency.<Side>*Strong* sets it apart from promising only that copies agree some day, which leaves room for conflicts and rollbacks on the way. It says nothing about how old a copy may be. [[systems/distributed-systems/replication-and-consistency/consistency|Consistency]] compares it with models that do.</Side>
 
-```mermaid
-flowchart TD
-    A["Replica A<br/>{A:2, B:1, C:0}<br/>value = 3"] -->|"exchange states"| M["merge = element-wise max<br/>{A:2, B:1, C:1}<br/>value = 4"]
-    B["Replica B<br/>{A:1, B:1, C:1}<br/>value = 3"] -->|"exchange states"| M
-    M -->|"merge again (duplicate)"| M2["{A:2, B:1, C:1}<br/>unchanged: idempotent"]
-```
+## Is the tent on the list?
 
-**LWW-Register.** The state is a value with a timestamp, and merge keeps the larger timestamp. It has low overhead and is widely used (each Cassandra cell works this way). Its data loss is part of its definition. Of two concurrent writes one is silently discarded, equal timestamps need a deterministic tiebreaker such as the replica id, and with skewed clocks an older write can overwrite a newer one.
+Now the phones share a packing list. Ana adds the tent, and Ben hears of it. Then they lose touch. Ana removes the tent, and Ben, wanting to be sure, adds it again. Later both phones know all three events and agree on every one of them, but not yet on what they add up to. Four rules give their answer below; press an event to change it.
 
-**G-Set and 2P-Set.** A grow-only set with union as merge is the simplest CRDT. Adding a set of tombstones that takes precedence over adds gives the 2P-Set, in which a removed element can never be re-added.
+<Verdicts id="tent" />
 
-**OR-Set (observed-remove, add-wins).** Every add attaches a unique tag, and a remove deletes only the (element, tag) pairs the removing replica has *seen*. An add concurrent with a remove carries a tag the remove never saw, so the element stays. Elements can be re-added freely.
+Each rule is a function of the same set of events, so whichever you choose, every phone that has the set gets the same answer. Which one you want depends on the list. A packing list is better off with a tent too many. A list of people who may open the front door is better off with one too few.
 
-```mermaid
-sequenceDiagram
-    participant A as Replica A
-    participant B as Replica B
+*Latest wins* is the simplest to build, and Cassandra [uses it for every column](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo). It also trusts the clocks. Let <Try on="tent" do="slow">Ben add the tent back after hearing that it was removed</Try>, and with a slow clock his add is lost, though nobody disagreed with him. The first two rules ask only [[systems/distributed-systems/foundations/clocks|who had heard of what]], which needs no clock.
 
-    A->>A: add("x") with tag (A,1)
-    A->>B: merge state
-    Note over A,B: both hold {("x", (A,1))}
+A remove can record what it had heard of by naming the adds it cancels. That gives *add wins*, known as an observed-remove set:
 
-    par concurrent
-        A->>A: remove("x"): removes the tag it saw, (A,1)
-        B->>B: add("x") with a fresh tag (B,1)
-    end
+<Listing id="set" file="systems/distributed-systems/replication-and-consistency/crdts-experiments/facts.py" lines="3-21" />
 
-    A->>B: merge state
-    B->>A: merge state
-    Note over A,B: tag (A,1) is gone, tag (B,1) survives<br/>both converge to {"x"}: add wins
-```
+The remove has to be a fact of its own. [[systems/distributed-systems/case-studies/dynamo-db|Dynamo's shopping cart]] merged by union as well, but only of the items, so what a customer had removed could come back.
 
-The construction fits in a few lines.
+## A place in a text
 
-```python
-class ORSet:
-    def __init__(self, rid):
-        self.rid, self.n = rid, 0
-        self.adds, self.removed = set(), set()
-    def add(self, e):
-        self.n += 1
-        self.adds.add((e, (self.rid, self.n)))       # a unique tag per add
-    def remove(self, e):                             # removes OBSERVED tags only
-        self.removed |= {(x, t) for (x, t) in self.adds if x == e}
-    def merge(self, other):
-        self.adds |= other.adds
-        self.removed |= other.removed
-    def value(self):
-        return {e for (e, t) in self.adds if (e, t) not in self.removed}
+*Position 8* is a poor fact, because its meaning changes whenever somebody types. *After Ana's third character* keeps its meaning. So every character gets a name, and records the name of the character it was typed after. Deleting adds a fact that cancels the name. The character stays in the set, because on another phone something may just have been typed after it.
 
-A, B = ORSet("A"), ORSet("B")
-A.add("x"); B.merge(A)
-A.remove("x"); B.add("x")         # concurrent remove at A, re-add at B
-A.merge(B); B.merge(A)
-print(A.value(), B.value())       # {'x'} {'x'}: add wins, replicas agree
+<Listing id="text" file="systems/distributed-systems/replication-and-consistency/crdts-experiments/facts.py" lines="23-44" />
 
-A, B = ORSet("A"), ORSet("B")
-A.add("milk"); A.add("eggs"); B.merge(A)
-A.remove("milk"); B.add("bread")  # concurrent, unrelated edits
-A.merge(B); B.merge(A)
-print(A.value(), B.value())       # {'eggs', 'bread'} twice: milk stays deleted
-```
+To read the text, start at the beginning, and after each character put whatever was typed right after it. If that is more than one thing, the newest goes first, which is the one with the higher number in its name. The number is a [[systems/distributed-systems/foundations/clocks|Lamport clock]]: always above any that its author had seen. This is the Replicated Growable Array, or [RGA](https://doi.org/10.1016/j.jpdc.2010.12.006), written for clarity and far too slow for a real editor. Here are the same edits as before, merged by its rule.
 
-[Dynamo's shopping cart](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf) gets the second run's case wrong. Dynamo merges divergent carts by union, so a removal on one branch is undone by any concurrent edit on another, and "deleted items can resurface". The OR-Set records which adds each remove observed. Only a genuinely concurrent re-add brings an item back.
+<Editors id="names" rule="left" />
 
-The figure below runs four designs side by side on three replicas, starting from the cart case: Dynamo's union, the 2P-Set, an LWW-element-set (an LWW-Register per element) and the OR-Set. Adding, removing and sending one replica's state to another shows where they diverge. A re-added element stays removed in the 2P-Set, and in the LWW-element-set a remove stamped by a replica whose clock lags loses to an earlier add.
+Whatever you type, the copies agree. That is all they promise. If <Try on="names" do="both">both change the 6</Try>, to 5 and to 7, both phones say *Meet at 75*. If <Try on="names" do="gone">Ana deletes the line while Ben changes the time</Try>, a lone 7 is left. And if <Try on="names" do="gap">Ben deletes the 6 before he types the 7</Try>, then the 7 and Ana's *the* were typed after the same space, one of them has to go first, and the rule picks the wrong one.
 
-<SetCrdtMerge />
+No rule can know what they meant. But a rule can keep together what was typed together, and this one sometimes doesn't.
 
-Maps, flags and multi-value registers (which keep every concurrent write) are built the same way, and [crdt.tech](https://crdt.tech/papers.html) keeps a catalogue.
+## Two lists shuffled
 
-## Collaborative text
+Ana and Ben each add three lines at the top of the packing list, starting with the bottom line and adding the heading last.
 
-Text has positions, and "insert `x` at index 7" does not commute with a concurrent insert at index 3. List CRDTs therefore replace indexes with **stable identifiers**. Each character gets an id when it is typed, and an insert says where it goes relative to existing ids. Deleted characters stay behind as **tombstones**, so that a concurrent insert next to them is still placed correctly. The designs differ in how they order characters inserted concurrently at the same place.
+<Lines id="lists" />
 
-- **Logoot** and **LSEQ** give each character a position from a dense order (like a fraction written as a list of digits) between its neighbours' positions. The document is the positions in sorted order.
-- **RGA** ([Roh et al., 2011](https://doi.org/10.1016/j.jpdc.2010.12.006)) records the character each new one was typed after. Concurrent inserts after the same character go newest first by Lamport timestamp. [Automerge](https://automerge.org/)'s text type is RGA.
-- **YATA** ([Nicolaescu et al., 2016](https://doi.org/10.1145/2957276.2957310)), the algorithm in [Yjs](https://github.com/yjs/yjs), records both neighbours at the time of the insert.
-- **Fugue** ([Weidner and Kleppmann, 2025](https://arxiv.org/abs/2305.00583)) builds a tree. A new character becomes the right child of its left neighbour if that neighbour has no right children yet, and otherwise the left child of its right neighbour. The document is an in-order walk of the tree.
+Every line was typed at the start of the list, so that is all its first character could name. Nothing in the facts says that *mats* and *tent* belong together, and the lines are sorted by age, newest on top. When each line is typed <Try on="lists" do="left down down">after the one above it</Try>, the facts do say so, and the lists stay whole.
 
-All of these converge, and they differ in *where* concurrent text lands. [Kleppmann et al. (2019)](https://www.cl.cam.ac.uk/~arb33/papers/KleppmannEtAl-InterleavingAnomalies-PaPoC2019.pdf) showed that with Logoot or LSEQ, two people concurrently typing " Alice" and " Charlie" into "Hello!" can converge on "Hello Al Ciharcliee!". Every character is present and the replicas agree, but the words are unreadable.
+[Weidner and Kleppmann](https://arxiv.org/abs/2305.00583) repair this with one more choice. If something already follows the left neighbour, the new character <Try on="lists" do="either up up">names its right neighbour instead</Try>. Now *mats* says that it was typed in front of *tent*. They call the rule Fugue.
 
-RGA keeps text typed left to right together. Characters typed back to front, each in front of the last, all attach to the same neighbour and are ordered only by timestamp, so two such runs interleave. Weidner and Kleppmann defined forward and backward interleaving formally and showed that Fugue never interleaves text typed forwards. They also proved that a variant, FugueMax, meets their strongest non-interleaving property.
+The shuffled list isn't peculiar to this page. Automerge 3.5.0, whose text is an RGA, returns the same one for the same keystrokes. Yjs 13.6.33, which records both neighbours, keeps both lists whole.<Side>With two people it does. Typing backwards at more than two phones can still interleave in Yjs, according to Table 1 of the Fugue paper.</Side>
 
-Logoot, RGA and Fugue run below on two replicas. After a scenario is chosen and Sync is pressed, switching the CRDT shows the same keystrokes merged differently.
+## What may be forgotten
 
-<ListCrdtLab algo="logoot" scenario="forwards" />
+The bird counter forgets every bird and loses nothing. A set can forget its removed items almost as well. If a copy has heard of Ana's first seven adds and her fifth isn't in it, then the fifth was removed. One number per phone [replaces all the cancelled adds](https://arxiv.org/abs/1210.3368).
 
-This Logoot picks each new digit at random within the gap. Real Logoot and LSEQ allocate identifiers more carefully, and still interleave. Its RGA matches Automerge 3.5.0, and its Fugue matches a separate Python implementation, on 80 recorded random sessions, as the component's [tests](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/test/list-crdt.test.mjs) check.
+Text can't use that trick. A deleted character is still a place, and a character on its way from another phone may name it. In four recorded editing sessions, between 42% and 88% of the characters typed were later deleted. The last two columns are the size of the document as each library saves it.
 
-> [!info]- Why RGA interleaves backward typing and Fugue does not
-> Typed forwards in RGA, each letter of " Alice" is inserted after the previous one, so the word forms a chain hanging off the character before it. A concurrent " Charlie" forms another chain off the same character; RGA orders the two chain heads by timestamp and keeps each chain together. Typed backwards, every letter is inserted after the *same* character, the "o" of "Hello". All letters of both words become siblings ordered newest first by timestamp alone, and the figure shows "Hello Ch aArlliicee!".
->
-> Fugue makes the same backward insert a *left child of the right neighbour*. The first letter typed becomes a left child of "!", the next a left child of that letter, and so on, again forming a chain. The two chains are siblings under "!", ordered by replica id, so each word stays whole. The figure's "Show ids and tombstones" option shows each character's parent and side (↙ left child, ↘ right child).
+| Session | Characters typed | Left | Yjs file | Automerge file |
+| --- | ---: | ---: | ---: | ---: |
+| a Svelte component | 93,984 | 18,451 | 98 KB | 66 KB |
+| a Rust program | 522,531 | 65,218 | 248 KB | 219 KB |
+| a blog post | 212,489 | 56,769 | 338 KB | 220 KB |
+| a paper | 182,315 | 104,852 | 311 KB | 129 KB |
 
-### How often it happens
+Yjs drops the content of deleted characters and keeps their places. Automerge keeps everything, and its files are smaller here all the same: it [stores the history in compressed columns](https://automerge.org/automerge-binary-format-spec/). Dropping the places as well would be safe only once every phone has heard of the deletion and has passed on whatever it typed before that. One phone in a drawer can hold this up forever.
 
-The benchmark ran 1,000 random trials per case. Two replicas start from the same short text, each types a word of 3 to 8 letters at the same spot while offline, and then they sync. A trial counts as interleaved if the merged text is not one word followed by the other. "Backwards" types each letter in front of the previous one.
+[Eg-walker](https://arxiv.org/abs/2409.14252) avoids most of the cost another way. It stores the text and a plain log of edits, builds the tree of names only while it merges edits that were made apart, and then throws the tree away.
 
-| Trials out of 1,000 that interleaved | both forwards | both backwards | one each way |
-| --- | ---: | ---: | ---: |
-| Fugue (the figure's) | 0 | 0 | 0 |
-| RGA (the figure's) | 0 | 1,000 | 495 |
-| Automerge 3.5.0 | 0 | 1,000 | 495 |
-| Yjs 13.6.33 | 0 | 0 | 0 |
-| Logoot-style, random digits (the figure's) | 808 | 949 | 519 |
+What is sent can shrink too. A phone may send only its [new facts](https://arxiv.org/abs/1603.01529), since a union doesn't mind in how many pieces the set arrives. It may even send a bare *+1* with no name on it. But then nothing in the message shows that it is a repeat, and the network has to deliver each one exactly once. CRDTs built from bare operations usually need causal order as well: no edit may arrive before the edits its author had seen.
 
-Automerge matches the figure's RGA trial for trial. Yjs and Fugue kept the words apart every time, but only two replicas were tested: Weidner and Kleppmann give a three-replica backward case in which Yjs interleaves.
+## The last seat
 
-## What the metadata costs
+There is one seat left in the car. Out of touch, Ana gives it to Cy and Ben gives it to Dee. The two facts merge without conflict, and now two people are coming.
 
-A list CRDT keeps an identifier for every character ever typed and a tombstone for every one deleted. Four keystroke traces from Joseph Gentle's [editing-traces](https://github.com/josephg/editing-traces) were replayed into Yjs and Automerge, and each document was saved in the library's binary format.
+A rule could pick one of them, and every phone would pick the same one. But Dee has already been told yes. An answer read from a set of facts is only safe to act on if no later fact can change it. *At least six birds* is safe, and *exactly six* is not. *Dee asked for the seat* is safe, and *Dee has the seat* is not. Hellerstein and Alvaro's [CALM theorem](https://arxiv.org/abs/1901.01930) makes this exact: a program can give consistent answers without coordination if and only if new facts never make it take an answer back.
 
-| Trace | Edits | Characters typed | Characters left | Yjs | Yjs, no GC | Automerge |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| sveltecomponent | 19,749 | 93,984 | 18,451 | 98 KB | 174 KB | 66 KB |
-| rustcode | 40,173 | 522,531 | 65,218 | 248 KB | 705 KB | 219 KB |
-| seph-blog1 | 137,993 | 212,489 | 56,769 | 338 KB | 464 KB | 220 KB |
-| automerge-paper | 259,778 | 182,315 | 104,852 | 311 KB | 388 KB | 129 KB |
+So before anyone hears yes, the phones have to agree on who gets the seat, and that takes [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]]. With three seats they can do the agreeing early. Give Ana two and Ben one while they are still in touch, and each can [hand out their own](https://arxiv.org/abs/1503.09052) with no signal at all.
 
-The traces are ASCII, so "characters left" is also the plain text size in bytes.
+<details>
+<summary>How this was checked and measured</summary>
 
-Most typed characters were later deleted. The rustcode session typed eight characters for every one left in the final file, and the automerge-paper trace, written mostly front to back, typed 1.7.
+**The code.** [`facts.py` and `counts.py`](/systems/distributed-systems/replication-and-consistency/crdts-experiments/facts.py) run as printed. On 80 recorded random sessions of two people, `text` returns what Automerge 3.5.0 returned, also when the facts are delivered in random order and repeatedly. The rule behind the second list matches a separate Python version of Fugue on the same sessions.
 
-The saved document is 1.2 to 6 times the size of the text, and these are compressed encodings; the in-memory structures are larger.
+**The lists.** `lines.mjs` types them into both libraries one keystroke at a time. In 1,000 trials with random words at a random place, both typed backwards, Automerge interleaved the words every time and Yjs never did (`interleave.mjs`).
 
-Automerge's file holds every change ever made, yet it was the smallest in every trace, because its column-oriented encoding compresses runs of consecutive keystrokes. Yjs's garbage collection (on by default) drops the content of deleted characters and shrinks its file by 20 to 65 percent.
+**File sizes.** Four [recorded sessions](https://github.com/josephg/editing-traces) replayed into Yjs 13.6.33 and Automerge 3.5.0 on Node 22, saved with `Y.encodeStateAsUpdate` and `Automerge.save` (`replay.mjs`). The text is ASCII, so *left at the end* is also its size in bytes. With garbage collection off, Yjs saved 174, 705, 464 and 388 KB; the third varied between runs, and was 494 KB in three of five.
 
-Collecting tombstones completely requires every replica to have seen the delete. That brings back coordination, now for cleanup instead of writes. [Eg-walker](https://arxiv.org/abs/2409.14252) (Gentle and Kleppmann, EuroSys 2025) stores the plain graph of edit events, builds CRDT state only while merging concurrent branches, and discards it afterwards. The authors report an order of magnitude less memory in the steady state than existing CRDTs.
-
-> [!note]- How this was measured
-> Code: [crdts-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/crdts-experiments) (run `npm install` there and in `notes/quartz-site/plugins/mdx` first). Machine: a 4-vCPU Intel Xeon at 2.10 GHz on Linux, Node 22.23.4, `yjs` 13.6.33, `@automerge/automerge` 3.5.0.
->
-> - **Traces** (`./fetch-traces.sh`, then `node replay.mjs traces/<name>.json.gz 5`): the ASCII-only sequential traces, one Yjs transaction or Automerge change per recorded transaction, checked against each trace's `endContent`. Sizes are `Y.encodeStateAsUpdate` and `Automerge.save`; over 5 runs Yjs sizes were identical and Automerge's varied by at most 20 bytes (each change records a timestamp). Raw output, including replay times: `replay-results.jsonl`.
-> - **Interleaving** (`node interleave.mjs 1000`): seeds 1 to 1,000, the same trials for every implementation, with the replica id that sorts first randomized per trial. Raw counts and examples: `interleave-results.json`.
-> - **Reference sessions** (`node reference.mjs && python3 fugue_ref.py`): the 80 random two-replica sessions the figure's tests replay.
-
-## What CRDTs can't do
-
-SEC guarantees that replicas agree, not that the state they agree on satisfies a constraint. "Balance never negative" and "usernames are unique" each need to forbid one of two concurrent operations, which takes consensus ([[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] or similar). A system can use consensus where an invariant requires it and CRDTs elsewhere.
-
-Conflict resolution is a policy fixed in advance. Add-wins, remove-wins and last-writer-wins each decide ahead of time what two conflicting concurrent intentions mean, so the choice of type determines which anomaly an application accepts. Every list CRDT above merges "delete this word" with a concurrent "extend this word" into the extension alone. In the figure's "One deletes a word the other extends" scenario, A turns "Hello!" into "Hi!", B turns it into "Hello there!", and both converge on "Hi there!".
-
-On the [[systems/distributed-systems/replication-and-consistency/consistency|consistency]] spectrum, CRDT systems sit well below linearizability. Op-based types delivered causally give causal consistency per object, and they accept writes through any partition. In production, Riak exposes [counters, sets, maps and flags](https://docs.riak.com/riak/kv/2.2.3/learn/concepts/crdts) as data types, Redis Enterprise builds [active-active geo-replication](https://redis.io/docs/latest/operate/rs/databases/active-active/) on CRDTs, and Automerge and Yjs underlie many collaborative editors.
-
-## Related notes
-
-- [[systems/distributed-systems/replication-and-consistency/consistency|Consistency]]: where SEC sits among the other models.
-- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]]: application-level merges, and the cart anomaly above.
-- [[systems/distributed-systems/replication-and-consistency/disconnected-operation|Disconnected Operation]]: Coda's user-driven conflict resolution.
-- [[systems/distributed-systems/foundations/clocks|Clocks]] and [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Ordering Events in Distributed Systems]]: Lamport timestamps, vector clocks and causal delivery.
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]]: the coordination CRDTs avoid, for operations that require it.
-
-## Sources
-
-- [Shapiro, Preguiça, Baquero, Zawirski (2011), A Comprehensive Study of Convergent and Commutative Replicated Data Types, INRIA RR-7506](https://hal.inria.fr/inria-00609399/document)
-- [Shapiro, Preguiça, Baquero, Zawirski (2011), Conflict-free Replicated Data Types, SSS](https://www.cs.tufts.edu/~nr/cs257/archive/marc-shapiro/CRDTs_SSS-2011.pdf)
-- [Gomes, Kleppmann, Mulligan, Beresford (2017), Verifying Strong Eventual Consistency in Distributed Systems, OOPSLA](https://arxiv.org/abs/1707.01747)
-- [Almeida, Shoker, Baquero (2018), Delta State Replicated Data Types, JPDC](https://arxiv.org/abs/1603.01529)
-- [Roh, Jeon, Kim, Lee (2011), Replicated Abstract Data Types: Building Blocks for Collaborative Applications, JPDC](https://doi.org/10.1016/j.jpdc.2010.12.006)
-- [Nicolaescu, Jahns, Derntl, Klamma (2016), Near Real-Time Peer-to-Peer Shared Editing on Extensible Data Types, GROUP](https://doi.org/10.1145/2957276.2957310)
-- [Kleppmann, Gomes, Mulligan, Beresford (2019), Interleaving Anomalies in Collaborative Text Editors, PaPoC](https://www.cl.cam.ac.uk/~arb33/papers/KleppmannEtAl-InterleavingAnomalies-PaPoC2019.pdf)
-- [Weidner and Kleppmann (2025), The Art of the Fugue: Minimizing Interleaving in Collaborative Text Editing, IEEE TPDS](https://arxiv.org/abs/2305.00583)
-- [Gentle and Kleppmann (2025), Collaborative Text Editing with Eg-walker: Better, Faster, Smaller, EuroSys](https://arxiv.org/abs/2409.14252)
-- [DeCandia et al. (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf)
-- [Gentle, editing-traces](https://github.com/josephg/editing-traces)
-- [crdt.tech, papers and taxonomy](https://crdt.tech/papers.html)
+</details>
