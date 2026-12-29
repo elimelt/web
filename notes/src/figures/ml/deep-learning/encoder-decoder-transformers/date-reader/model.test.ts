@@ -31,7 +31,7 @@ test("covered runs match cover.py's batched NumPy decoder", () => {
   for (const c of json("examples.json")) {
     const view = read(model, c.source, c.hide);
     assert.equal(view.out.join(""), c.output, c.source);
-    c.look.forEach((row: number[], t: number) => row.forEach((w, j) => near(view.weights[t][j], w, 0.00051, `${c.source} ${t}.${j}`)));
+    c.look.forEach((row: number[], t: number) => row.forEach((w, j) => near(view.weights[t][j], w, 0.000051, `${c.source} ${t}.${j}`)));
   }
 });
 

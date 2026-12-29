@@ -16,7 +16,7 @@ test_listings.py      both listings against xattn_lab.py, and that shuffling the
 
 Run from this folder with Python 3.13 and
   pip install numpy autograd==1.9.1 babel==2.19.0        (torch and einops for test_listings.py)
-  python cover.py table        # about 5 minutes on one core
+  python cover.py table        # about 10 minutes on one core
   python test_listings.py
 
 cover.py ran on 29 December 2026 (NumPy 2.5.3, Babel 2.19.0, 4-vCPU Intel Xeon). The weights

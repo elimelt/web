@@ -297,7 +297,7 @@ export interface View {
   weights: number[][];
 }
 
-const round = (x: number) => Math.round(x * 1000) / 1000;
+const round = (x: number) => Math.round(x * 1e4) / 1e4;
 
 export function read(m: Model, text: string, covered: Iterable<number> = []): View {
   const { ids } = encode(m, text);
