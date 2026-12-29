@@ -12,32 +12,14 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Topologies, arbitration, flow control and deadlock freedom in TileLink and on-chip networks, memory-controller scheduling, and how DMA, MMIO and interrupts share one transport. A simulated 4×4 mesh is compared with its channel-load bounds, and cache-line handoff latency is measured on a Granite Rapids guest."
+description: "Where an on-chip network fills up and whether it can lock up, both read off the routes laid over its links. Memory controllers to place on a 64-tile die, a ring of waiting packets to break, and what that says about DMA, interrupts and Intel's mesh."
 sources:
-  - title: "rocket-chip: tilelink/Xbar.scala"
-    url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Xbar.scala
-    type: source
-  - title: "rocket-chip: tilelink/Arbiter.scala"
-    url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Arbiter.scala
-    type: source
-  - title: "rocket-chip: tilelink/Broadcast.scala"
-    url: https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Broadcast.scala
-    type: source
-  - title: "gem5: interconnection network documentation"
-    url: https://www.gem5.org/documentation/general_docs/ruby/interconnection-network/
-    type: docs
-  - title: "gem5: Garnet 2.0"
-    url: https://www.gem5.org/documentation/general_docs/ruby/garnet-2/
-    type: docs
-  - title: "gem5: GarnetNetwork.py"
-    url: https://github.com/gem5/gem5/blob/stable/src/mem/ruby/network/garnet/GarnetNetwork.py
-    type: source
-  - title: "gem5: MemInterface.py"
-    url: https://github.com/gem5/gem5/blob/stable/src/mem/MemInterface.py
-    type: source
-  - title: "gem5: MemCtrl.py"
-    url: https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py
-    type: source
+  - title: "Dally and Towles 2004, Principles and Practices of Interconnection Networks"
+    url: https://shop.elsevier.com/books/principles-and-practices-of-interconnection-networks/dally/978-0-12-200751-4
+    type: book
+  - title: "Abts et al. 2009, Achieving Predictable Performance through Better Memory Controller Placement in Many-Core CMPs"
+    url: https://pharm.ece.wisc.edu/papers/isca327-abts.pdf
+    type: paper
   - title: "Dally and Seitz 1987, Deadlock-Free Message Routing"
     url: https://doi.org/10.1109/TC.1987.1676939
     type: paper
@@ -50,152 +32,215 @@ sources:
   - title: "Rixner et al. 2000, Memory Access Scheduling"
     url: https://doi.org/10.1145/339647.339668
     type: paper
-  - title: "Linux kernel: MSI driver guide"
-    url: https://github.com/torvalds/linux/blob/master/Documentation/PCI/msi-howto.rst
+  - title: "gem5: Garnet 2.0"
+    url: https://www.gem5.org/documentation/general_docs/ruby/garnet-2/
     type: docs
-  - title: "Dally and Towles 2004, Principles and Practices of Interconnection Networks"
-    url: https://shop.elsevier.com/books/principles-and-practices-of-interconnection-networks/dally/978-0-12-200751-4
-    type: book
+  - title: "gem5: GarnetNetwork.py"
+    url: https://github.com/gem5/gem5/blob/stable/src/mem/ruby/network/garnet/GarnetNetwork.py
+    type: source
+  - title: "gem5: MemCtrl.py"
+    url: https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py
+    type: source
+  - title: "gem5: MemInterface.py"
+    url: https://github.com/gem5/gem5/blob/stable/src/mem/MemInterface.py
+    type: source
+  - title: "rocket-chip: tilelink/Broadcast.scala"
+    url: https://github.com/chipsalliance/rocket-chip/blob/55bcad0f/src/main/scala/tilelink/Broadcast.scala
+    type: source
+  - title: "rocket-chip: tilelink/Xbar.scala"
+    url: https://github.com/chipsalliance/rocket-chip/blob/55bcad0f/src/main/scala/tilelink/Xbar.scala
+    type: source
+  - title: "Linux kernel: MSI driver guide"
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/PCI/msi-howto.rst
+    type: docs
   - title: "Intel Xeon Processor Scalable Family Technical Overview"
     url: https://www.intel.com/content/www/us/en/developer/articles/technical/xeon-processor-scalable-family-technical-overview.html
     type: docs
+  - title: "McCalpin 2021, Die layout of Skylake-SP and Cascade Lake Xeons (TR-2021-01b)"
+    url: https://repositories.lib.utexas.edu/bitstream/handle/2152/86168/TR-2021-01b_SKX_CLX_Die_Layout.pdf
+    type: report
   - title: "McCalpin 2021, Mapping Addresses to L3/CHA Slices in Intel Processors (TR-2021-03)"
     url: https://repositories.lib.utexas.edu/bitstream/handle/2152/87595/TR-2021-03_IntelAddressHashing.pdf
     type: report
 ---
 
-Intel's Xeon Scalable processors replaced the ring of earlier Xeons with a mesh, with a slice of the shared L3 and its coherence agent at every core tile ([Intel technical overview](https://www.intel.com/content/www/us/en/developer/articles/technical/xeon-processor-scalable-family-technical-overview.html)). On such a chip a cache miss may cross the die to reach the slice that tracks its line.
+Put eight memory controllers along the top edge of a 64-core chip and let every core read one cache line. The replies all start along the same row of links, while the row just below carries almost nothing.
 
-The mesh is that processor's **interconnect**. It carries requests and responses between agents that are not wired directly to each other, such as cores and their caches, last-level cache slices, memory controllers and I/O devices. Besides cache misses and coherence messages, it carries **DMA** (direct memory access) transfers, in which a device or copy engine moves data to or from memory without per-word CPU loads and stores. **MMIO** (memory-mapped I/O) accesses travel on it as well; these are CPU loads and stores that reach device registers mapped into the physical address space.
+Here is that chip, a mesh of 8 × 8 tiles with a core and a router in each. Neighbours are joined by a link in each direction. In one cycle a link moves one flit, 16 bytes. A read request fits in one flit, and the line that comes back takes five.<Side>That is 64 bytes and an 8-byte header, rounded up. The sizes are the defaults of [gem5's Garnet](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/network/garnet/GarnetNetwork.py) network model.</Side> Addresses are spread evenly over the controllers, and every packet travels along its row first and then along its column.
 
-## Topologies
+An arrow is as wide as the flits it carries. Move the controllers until the busiest link carries less than half of what it does now.
 
-- **Bus**: every node shares one set of wires; only one transfer happens at a time. Every transfer is visible to every node, which [[hardware/computer-architecture/multiprocessors-cache-coherence|snooping coherence]] relies on, but the bandwidth is fixed regardless of node count.
-- **Crossbar**: every input port connects to every output port through a dedicated switch matrix; $N$ inputs and $M$ outputs need $O(NM)$ switch points. A crossbar is non-blocking (any input can reach any free output simultaneously), but its area grows quadratically. Rocket-chip's `TLXbar`, which connects TileLink masters to managers, prints a warning once `node.in.size * node.out.size > 8*32`.
-- **Ring**: each node connects to two neighbors; a request hops node to node. Wiring is $O(N)$, but so is the worst-case hop count, and a message in transit consumes bandwidth at every intermediate hop.
-- **2D mesh**: nodes arranged on a grid, each connected to its 4 (or fewer, at edges) neighbors. Wiring cost is $O(N)$ and the worst-case hop count is $2(\sqrt{N}-1)$. The Xeon Scalable mesh above is one. gem5's Ruby memory system provides a [`Mesh_XY`](https://github.com/gem5/gem5/blob/stable/configs/topologies/Mesh_XY.py) topology that enforces **dimension-order (XY) routing** through link weights: a packet travels fully in X and then fully in Y. The [[#Throughput and the channel-load bound|figure below]] draws a 4×4 mesh.
+<Load id="load" />
 
-## Arbitration
+One way is to <Try on="load" do="column">stand the row on its side</Try>. The busiest link drops from 82 flits to 35, though the packets travel just as far on average.
 
-Every switch point where multiple requesters can target the same output requires an arbitration policy. Rocket-chip's `TLArbiter` defines its policies generically over any `DecoupledIO` channel:
+What changed is how a reply sets out. It leaves along its controller's row, so eight controllers in one row push everything through the same few links. In a column, each of them has a row to itself.
 
-```scala
-val lowestIndexFirst: Policy = (width, valids, select) => ~(leftOR(valids) << 1)(width-1, 0)
-val highestIndexFirst: Policy = (width, valids, select) => ~((rightOR(valids) >> 1).pad(width))
-val roundRobin: Policy = (width, valids, select) => if (width == 1) 1.U(1.W) else {
-  val mask = RegInit(((BigInt(1) << width)-1).U(width-1,0))
-  ...
-}
-```
+## Count the routes on each link
 
-(from [rocket-chip `Arbiter.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Arbiter.scala))
+The 82 can be checked by hand. Take the eastward link in the middle of the top row. Each of the 4 controllers to its left sends an eighth of a line to each of the 32 tiles in the right half, and all of it has to cross here: 4 × 32 × 5/8 = 80 flits. Requests add 2. One row down, the same link carries those 2 and nothing else.
 
-`lowestIndexFirst` and `highestIndexFirst` are fixed-priority policies. They are fast to compute, but under `lowestIndexFirst` a low-index requester with dense traffic can starve a high-index one indefinitely. `roundRobin` records the most recent winner in its `mask` register and grants next to the following pending requester in a fixed cyclic order. A pending requester then waits for at most $N-1$ other grants. `TLXbar` instantiates one arbiter per channel at every fan-in point, with `roundRobin` as the default policy.
+A short program does the same sum for every link.
 
-The arbiter also holds a grant for a whole multi-beat burst. `beatsLeft` is loaded with the winner's beat count, and the selection stays fixed until it reaches zero.
+<Listing id="count" file="interconnects-noc-dma-experiments/mesh_load.py" lines="22-35" name="mesh_load.py" />
 
-This is the channel-allocation rule of **wormhole** flow control. A packet holds a channel from its first flit to its last but takes buffer space flit by flit, so a stalled packet can stretch across several switches and block the output of each. **Virtual cut-through** forwards a packet only when the next buffer can hold all of it, so a blocked packet collects in one node. **Virtual channels** give a physical link several independent buffer queues. Flits of different packets then interleave on the link, and a blocked packet no longer holds it ([Dally 1992](https://doi.org/10.1109/71.127260)).
+No schedule can beat this count: a link that has to carry 82 flits is busy for 82 cycles. A simulator that moves the flits one by one needs 83 cycles per line with the row and 42 with the column. Why 42, when the column's busiest link carries only 35?
 
-## Backpressure and deadlock avoidance
+Something else fills first: the port through which each controller feeds the network. An eighth of the lines come from any one controller, and all except its own tile's leave through that port. That is 63 × 5/8 = 39 flits, wherever the controller stands.<Side>The other 3 cycles are chance. The simulator picks a controller at random for each line, and some get more than their eighth.</Side>
 
-A switch must not accept a message it has no buffer for. TileLink channels use a **ready/valid** handshake, in which a beat transfers in a cycle where the sender asserts `valid` and the receiver asserts `ready`. In `TLXbar.fanout` an input's `ready` is the `ready` of the output its request is addressed to (`Mux1H(select, filtered.map(_.ready))`). A message whose output is not ready stalls at its input, and nothing is dropped.
+Once every link is below 39, only more controllers would help, or wider ports.<Side>Behind each port is a DRAM channel with [a bandwidth of its own](/systems/performance/microbenchmarks/bandwidth), and that may be the lower limit.</Side>
 
-A combinational `ready` must arrive within one cycle, which limits it to short wires. Routers joined by pipelined links use **credit-based** flow control instead. The upstream router counts free slots in the downstream buffer and sends only while the count is positive. It receives a credit back when a flit leaves that buffer.
+Now suppose the tiles mostly write, so that the five-flit packets travel toward the controllers. Decide where you'd put those, then tick the second box.
 
-Full link throughput then requires buffers at least as deep as the credit round trip in cycles. Take a single-flit version of the simulator [[#Throughput and the channel-load bound|below]], where a freed slot is credited upstream one cycle later. There, one-flit buffers cap delivered throughput at 0.29 packets/node/cycle, compared with 0.62 for four-flit buffers.
+A packet ends its trip in the column of its destination, so writes crowd together when controllers share a column. The <Try on="load" do="row write">top row</Try>, which is the worst arrangement there is for reads, suits them well. <Try on="load" do="spread">One controller in each row and each column</Try> keeps every link below the port's limit for both.
 
-**Deadlock** is a cycle of packets, each holding a buffer and waiting for one held by the next. [Dally and Seitz](https://doi.org/10.1109/TC.1987.1676939) showed that routing is deadlock-free if the channel dependency graph is acyclic. That graph has an edge from $c_1$ to $c_2$ when a packet can hold $c_1$ while requesting $c_2$. XY routing on a mesh never turns from Y to X and moves in one direction within each dimension, so every dependency points forward in a fixed order of channels. A torus's wraparound links, and adaptive routes that turn from Y to X, can close a cycle and need virtual channels or turn restrictions to break it.
+Behind the port, requests queue again for the DRAM, and the controller doesn't serve them in order. Reading from [a row that is already open](/systems/performance/microbenchmarks/README) skips the slowest steps, and every switch between reading and writing leaves the data bus idle for a while.
 
-In the figure below, routes are drawn router by router on a 4×4 mesh, and the dependency graph of the drawn routes is built beside it. It opens on four packets that each turn clockwise around the center square, two of them from Y to X, which closes a cycle of four channels; the simulated packets stop in cycle 2 and never move again. Rerouting the packets in XY order removes the Y-to-X turns, and with them every cycle.
+<details>
+<summary>How a memory controller orders its queue</summary>
 
-<NocDeadlock />
+These are the defaults of gem5's controller ([`MemCtrl.py`](https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py), [`MemInterface.py`](https://github.com/gem5/gem5/blob/stable/src/mem/MemInterface.py)).
 
-Coherence adds **protocol deadlock**. If requests and responses share buffers, full request queues can block the responses that would drain them. Protocols therefore put message classes on separate virtual networks. gem5's `MESI_Two_Level` DMA controller, for example, sends requests to the directory on virtual network 0 and receives responses on virtual network 1.
+| Decision | Rule | Price |
+| --- | --- | --- |
+| Which request next | First-ready, first-come first-served (FR-FCFS, from [Rixner et al.](https://doi.org/10.1145/339647.339668)): hits in an open row, then the oldest | A request to a closed row can wait behind a long run of hits |
+| When to write | Collect writes. Start when the queue is 85% full, or 50% with no reads waiting, and do at least 16 | Reads wait while a batch drains |
+| Where a line goes | Neighbouring lines go to different channels, and lines of one row stay together | A stride that keeps hitting one channel or bank loses both |
 
-## DMA, MMIO, and coherence traffic share one transport
+</details>
 
-At the transport layer, a cache miss, a DMA transfer, and an MMIO write are all request messages. Each names an address and an operation and is routed to the manager that owns that address. In TileLink an L1 miss issues `AcquireBlock` (see the MSHR in [[hardware/computer-architecture/caches-virtual-memory|the caches note]]). A DMA engine issues the `Get` and `Put` operations that an uncached access uses, and an MMIO write is a `Put` to a manager that is a device's registers instead of DRAM.
+## Turn the replies
 
-DMA into cacheable memory must stay coherent. Rocket-chip's `TLBroadcast` hub runs every channel-A request, a DMA `Put` included, through its probe filter. A request that needs write permission probes the other caches to invalidate the line (`toN`) before the write proceeds, so software need not flush caches around the transfer ([`Broadcast.scala`](https://github.com/chipsalliance/rocket-chip/blob/master/src/main/scala/tilelink/Broadcast.scala)).
+If the controllers have to stay on the top edge, the routes can change instead. Let requests go along the row first, as before, and replies along the column first.
 
-In rocket-chip, interrupts are wires, connected through diplomacy's interrupt nodes to the PLIC and CLINT. PCIe's message-signaled interrupts (MSI) make an interrupt a memory write by the device to a designated address. PCI ordering rules keep that write behind the device's earlier DMA writes, so the data is already in memory when the interrupt arrives. A separate interrupt pin gives no such guarantee ([Linux MSI guide](https://github.com/torvalds/linux/blob/master/Documentation/PCI/msi-howto.rst)).
+<Load id="turned" start="row turned" />
 
-## Worked example: link bandwidth and zero-load latency
+Each controller now sends down a column of its own, and the busiest link is back at 35. [Abts and colleagues](https://pharm.ece.wisc.edu/papers/isca327-abts.pdf) proposed this in 2009.
 
-A link that moves $b$ bytes per cycle at frequency $f$ has peak bandwidth $bf$. An $L$-byte packet occupies it for $\lceil L/b \rceil$ cycles, its **serialization latency**. Over $H$ hops with router delay $t_r$ and link delay $t_w$, the zero-load latency is $T_0 = H(t_r + t_w) + \lceil L/b \rceil$ cycles, the head flit's traversal plus the rest of the packet behind it.
+Now split the controllers over two opposite edges. With <Try on="turned" do="edges turned">four controllers at the top and four at the bottom</Try> the busiest link carries 36, as good as before. But this network can stop dead and never move again, and no link is overloaded when it does.
 
-gem5's [Garnet](https://www.gem5.org/documentation/general_docs/ruby/garnet-2/) network defaults to 16-byte flits, 1-cycle routers and links, and 72-byte data messages (a 64-byte line plus an 8-byte header), or 5 flits. It has 4 virtual channels per virtual network and 4 flit buffers per data VC ([`GarnetNetwork.py`](https://github.com/gem5/gem5/blob/stable/src/mem/ruby/network/garnet/GarnetNetwork.py)). At an assumed 2 GHz a link carries $16 \times 2\times10^9 = 32$ GB/s. A line refill from corner to corner of a 4×4 mesh ($H = 6$) takes $6 \cdot 2 + 5 = 17$ cycles, or 8.5 ns.
+## Holding one link while waiting for the next
 
-One DDR5-4800 channel peaks at $8\ \text{B} \times 4800\ \text{MT/s} = 38.4$ GB/s ([[systems/performance/microbenchmarks/bandwidth|measured figures]]), more than one such link carries. The mesh bisection (4 links each way) carries 128 GB/s each way. Memory traffic converges on the few tiles that host controllers, so the links next to a controller saturate before the bisection does, as the hotspot pattern [[#Throughput and the channel-load bound|below]] shows.
+A router keeps only a few flits for each incoming link, and drops nothing. A flit may move only when there is room for it at the other end.<Side>The sender counts the free places. It subtracts one for each flit it sends and adds one when the receiver reports that a flit has left. These counts are called credits.</Side> A long packet therefore stretches over several routers. While its first flit waits for the next link, the rest sit in the buffers behind it, and nobody else can use those until the last flit is through.
 
-## Memory controllers
+Below is the die with two rows of controllers and turned replies. Four packets have each reached a corner and wait for a buffer that the next one holds. Break the ring by moving as few controllers as you can.
 
-A memory controller turns read and write requests into DRAM commands (activate, read, write, precharge, refresh) that respect the device timing constraints. It maps each physical address to a channel, rank, bank, row, and column. gem5's default mapping, `RoRaBaCoCh` (most to least significant, set in [`MemInterface.py`](https://github.com/gem5/gem5/blob/stable/src/mem/MemInterface.py)), interleaves consecutive bursts across channels and keeps a sequential stream within one open row per bank.
+<Ring id="ring" />
 
-A row-buffer hit costs only a column access, while a miss adds precharge and activation ([[hardware/computer-architecture/caches-virtual-memory#DRAM: rows and the row buffer|DRAM row buffers]]). Controllers therefore reorder their queues. **FR-FCFS** (first-ready, first-come first-served) considers the requests whose next command is legal now and issues row hits first, then the oldest ([Rixner et al. 2000](https://doi.org/10.1145/339647.339668)). It is the default `mem_sched_policy` in gem5's [`MemCtrl`](https://github.com/gem5/gem5/blob/stable/src/mem/MemCtrl.py). It can delay a request to a closed row behind a long run of row hits.
+It takes <Try on="ring" do="three">three moves</Try>. To see why, follow the ring down one of its columns. The packet that turns into the column is a request, on its way to a controller farther down. The one that turns out of it is a reply, from a controller farther up.
 
-Writes are buffered and drained in batches, since each read/write switch of the data bus costs turnaround time ($t_{WTR}$ is 5 ns in gem5's DDR4-2400 model). gem5's controller starts draining when the write queue is 85% full, or 50% full with no reads waiting, and issues at least 16 writes before switching back.
+Those are two controllers in one column, and the ring's other column needs two as well. The die has four such columns, and a ring is possible until only one is left.<Side>The rule works the other way too: two columns with two controllers each always give a ring. A search of all 14,892 ways to put up to six controllers on a 4 × 4 mesh found no exception.</Side>
 
-## Throughput and the channel-load bound
+A possible ring doesn't close at once. In a simulator with four-flit buffers this arrangement locked up in all five runs, after anything from 166 to 3,827 cycles. With one controller per column it never did.
 
-Let $\lambda$ be the load each node offers, in flits per cycle. Let $\gamma_c$ be the load that channel $c$ carries per unit of $\lambda$ under a given routing function and traffic pattern. A channel that moves one flit per cycle saturates at $\lambda\gamma_c = 1$, so the busiest channel bounds the network's **ideal throughput**:
+For any other network, draw an arrow from each link to every link that some packet takes straight after it. If the arrows form no ring, and every packet is taken in where it arrives, [the network can't deadlock](https://doi.org/10.1109/TC.1987.1676939). When all packets go along the row first there is none, because a packet that has turned into its column never leaves it.<Side>A ring of arrows is a warning and not yet a deadlock. Where packets may choose their route, for example, one free way out can be enough.</Side>
 
-$$
-\Theta \le \frac{1}{\gamma_{\max}}, \qquad \gamma_{\max} = \max_c \gamma_c
-$$
+The usual cure is not to move the controllers but to <Try on="ring" do="edges separate">give replies buffers of their own</Try>. Both kinds of packet still share the wires, but at every corner the packet ahead is now in a buffer that the one behind doesn't need. Such separate queues for one link are called [virtual channels](https://doi.org/10.1109/71.127260).
 
-([Dally and Towles 2004](https://shop.elsevier.com/books/principles-and-practices-of-interconnection-networks/dally/978-0-12-200751-4), ch. 3). The injection and ejection channels count too, so $\gamma_{\max} \ge 1$.
+Suppose you'd rather not pay for the extra buffers, and send the replies along the row first again. No links form a ring now. Can the network still lock up?
 
-Consider uniform-random traffic on a $k \times k$ mesh ($k$ even). A quarter of all traffic crosses the bisection in each direction, and XY routing spreads it evenly over the $k$ links. When nodes never send to themselves ($N = k^2$), the middle links carry $\gamma = \tfrac{k}{4}\cdot\tfrac{N}{N-1}$. For $k = 4$ that is $16/15$, and $\Theta \le 0.94$ flits/node/cycle.
+It can, because a packet is not always taken in where it arrives. A controller with a full queue accepts no request until one of its replies has left, and that reply may be stuck behind the waiting requests. When the simulated controllers could hold only four requests, shared buffers locked within 60 cycles in every run, whether replies were turned or not.
 
-The bound depends on the pattern. Under **transpose**, node $(x, y)$ sends to $(y, x)$. The three nodes $(1,0)$, $(2,0)$ and $(3,0)$ all travel west along row 0 and turn south at $(0,0)$, so that link carries $\gamma = 3$ and $\Theta \le 1/3$. Under the **hotspot** pattern used here, every node sends 20% of its packets to the corner node $(0,0)$, as cores send misses to a memory controller's tile. That node's ejection channel carries $15 \times 0.2 + 0.8 = 3.8$, and $\Theta \le 0.26$.
+With separate buffers a request may wait for a reply, but a reply waits only for its tile, which made room for the line before asking. Replies need their own buffers anyway, then, and turning them costs nothing more. Coherence protocols go further and separate [every kind of message](/hardware/computer-architecture/multiprocessors-cache-coherence) that can cause another.
 
-The **zero-load latency** $T_0$ is the latency with no contention. In the simulator below a hop (router and link) takes one cycle, and the $L$ flits of a packet follow its head one cycle apart. The tail is then ejected $T_0 = \bar H + L - 1$ cycles after generation for mean hop count $\bar H$. For 4-flit packets that is 5.67 cycles under uniform traffic, 6.33 under transpose and 5.77 under hotspot.
+## A copy engine and an interrupt take the same roads
 
-<NocMesh pattern="uniform" vcs={2} rate={0.5} />
+A DMA engine copies memory without a core. To the network it is one more tile that reads and writes. The eight controllers can send 16 bytes each per cycle, which is 256 GB/s at 2 GHz. How fast can one engine copy on an otherwise empty chip?
 
-## Latency under load
+Count the flits at its own port. For each line, a one-flit read request and a five-flit write go out, and a five-flit line and a one-flit acknowledgement come in. That is six flits each way, so a line takes six cycles and the engine copies 21 GB/s at most.
 
-As the offered load approaches the **saturation throughput** $\lambda_{sat}$, queueing delay grows without bound. An M/M/1 queue with service rate $\mu$ has mean time in system $W = 1/(\mu - \lambda)$, and by **Little's law**, $L = \lambda W$, the number of packets in the network grows with it. At offered load 0.002 the simulated mean latency was within 0.06 cycles of $T_0$ for all three patterns.
+A core starts the engine with ordinary stores, to [device registers](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage) that have addresses like memory (MMIO).<Side>Caches must hear of the engine's writes, as they would of a core's. Rocket-chip's [broadcast hub](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f/src/main/scala/tilelink/Broadcast.scala) makes them drop their copies before a DMA write goes ahead, so software needn't flush anything.</Side> When the copy is done, the engine interrupts the core. Say it does so over a dedicated wire, as soon as it has sent the last line. Now and then the core wakes up, reads the end of the buffer and finds old data. Where is the new data?
 
-Saturation was taken as the highest offered load, on a 0.02 grid, at which every node delivered at least 95% of the flits it generated. Each entry is the median over three seeds, in flits/node/cycle.
+Still waiting at a crowded link, which the wire goes around. PCIe devices avoid this by sending the interrupt as one more write, a message-signaled interrupt (MSI). PCI's rules don't let it pass the data writes sent before it, so [when it arrives, the data has arrived](https://github.com/torvalds/linux/blob/v6.18/Documentation/PCI/msi-howto.rst).
 
-| pattern | bound | 1 VC × 8 flits | 4 VCs × 2 flits |
-|---|---|---|---|
-| uniform | 0.94 | 0.56 | 0.64 |
-| transpose | 0.33 | 0.32 | 0.32 |
-| hotspot | 0.26 | 0.24 | 0.26 |
+Would that also work for the engine on our die? Follow the routes: its lines go to eight controllers and the interrupt goes to a core. They part at some router, and after that nothing keeps them in order. This engine has to hold its interrupt until the last acknowledgement is back.
 
-Transpose and hotspot traffic saturate within one grid step of the bound, with or without virtual channels, since the limit is one channel's bandwidth.
+## What this looks like on a Xeon
 
-With one VC, uniform traffic saturates at 60% of the bound because of **head-of-line blocking**. A packet at the front of an input buffer that waits for a busy output blocks the packets behind it, including those bound for idle outputs. [Karol, Hluchyj and Morgan](https://doi.org/10.1109/TCOM.1987.1096719) showed that it limits a large input-queued switch to $2 - \sqrt{2} \approx 58.6\%$ of capacity under uniform traffic. Splitting the same 8 flits of storage into 2 or 4 VCs raised saturation to 0.62 and 0.64, and 4 VCs of 8 flits each to 0.68.
+Intel's server mesh sends every packet [along the column first](https://www.intel.com/content/www/us/en/developer/articles/technical/xeon-processor-scalable-family-technical-overview.html), requests and replies alike. Where shouldn't its memory controllers go?
 
-Much of the remaining gap comes from the separable switch allocator. It lets each input port send one flit per cycle and picks that flit's VC before it is known whether the VC's output is free. With that limit removed, so that each output may take a flit from any ready VC of any input, 4 VCs of 8 flits saturated at 0.82. With 8 VCs and single-flit packets, saturation reached 0.92, within 0.02 of the bound.
+Turn the first drawing on its side, and the crowded row becomes a crowded column. The 28-core Skylake die has two controllers, [at the two ends of one row](https://repositories.lib.utexas.edu/bitstream/handle/2152/86168/TR-2021-01b_SKX_CLX_Die_Layout.pdf).<Side>That agrees with the count but needn't be Intel's reason. With only two controllers, our model has their ports fill before any link does.</Side>
 
-## A cache-line handoff on a server mesh
+A miss doesn't go straight to a controller, though. The shared L3 cache is cut into slices, one in each core's tile, and [a hash of the address](https://repositories.lib.utexas.edu/bitstream/handle/2152/87595/TR-2021-03_IntelAddressHashing.pdf) picks the slice. A core that wants a line from its neighbour's cache still has to [ask at the line's slice](/hardware/computer-architecture/multiprocessors-cache-coherence), which may be on the far side.
 
-On a mesh with distributed L3 slices, each physical address is hashed to one slice and its **caching and home agent (CHA)**, which tracks the line's owners. [McCalpin 2021](https://repositories.lib.utexas.edu/bitstream/handle/2152/87595/TR-2021-03_IntelAddressHashing.pdf) reverse-engineered the hash on Xeon Scalable parts. A write to a line another core holds Modified goes through that home agent, wherever it sits on the die.
+Let two threads hand one line back and forth, and then another line. Would you expect the same time?
 
-On a 4-vCPU Granite Rapids guest, two threads on vCPUs 2 and 3 passed each of 2048 consecutive lines back and forth, in 9 passes and three processes. The median one-way handoff was 85.6, 74.9 and 71.9 ns in the three processes.
+On a virtual machine with a Granite Rapids Xeon, one process measured 65 to 82 ns, depending on the line. Lines that were slow in the first passes were slow again in the last. Two more processes, which got other memory, spread less, over 6 and 8 ns, and had their slow lines in other places.
 
-Within the steadiest process the per-line medians ranged from 64.9 ns (5th percentile) to 82.1 ns (95th). A line's rank in passes 0 to 3 predicted its rank in passes 4 to 8 (Spearman 0.91; 0.58 and 0.85 in the other processes). Across processes, which allocate fresh memory, per-line values were uncorrelated (Pearson −0.01 to 0.08).
+Distance to the slice would look like this. So would anything else that depends on the physical address, and a guest sees neither addresses nor positions.
 
-Within one process, then, a line's handoff latency is a reproducible property of its physical address, which is what a home-slice hash would produce. The guest sees neither host physical addresses nor core positions, so the data do not map the mesh.
+## How near the ceiling a router gets
 
-> [!note]- How the simulations were run
-> The figure's simulator is [`noc-mesh/model.ts`](https://github.com/elimelt/web/blob/main/notes/quartz-site/plugins/mdx/src/components/noc-mesh/model.ts). Each router has five input ports (four neighbours and injection) with credit-based buffers per VC, routes by XY, allocates a downstream VC to each head flit (round-robin per output, lowest free VC) and then the switch (separable input-first, round-robin at both stages). A flit that wins in cycle $t$ is in the next buffer in cycle $t+1$, and the freed slot is credited for cycle $t+1$, so the credit round trip is 2 cycles. A downstream VC is released when the tail leaves through the switch. Sources generate 4-flit packets as Bernoulli processes into unbounded queues, and latency runs from generation to tail ejection.
->
-> [`saturation.mjs`](interconnects-noc-dma-experiments/saturation.mjs) produced every number in [[#Latency under load]] ([`saturation.json`](interconnects-noc-dma-experiments/saturation.json)): 1,000 warm-up and 4,000 measured cycles per run, seeds 1 to 3; zero-load runs at offered load 0.002 for 200,000 cycles. Seed ranges: uniform 0.56–0.58 (1 VC), 0.62 (2 VCs), 0.62–0.64 (4 VCs), 0.64–0.68 (4 VCs × 8 flits), 0.92–0.94 (8 VCs, single-flit, no input limit); hotspot 0.24–0.26 with 2 or 4 VCs; every other entry was identical across seeds.
->
-> [`noc-latency-model.py`](interconnects-noc-dma-experiments/noc-latency-model.py) is a separate Python implementation of the single-flit, one-VC case (four-flit buffers, uniform traffic). It saturates at 0.62 packets/node/cycle (0.29 with one-flit buffers, 0.70 with 16, 0.72 with 64), and its per-seed results are the fixture that `test/noc-mesh.test.mjs` checks the TypeScript model against; the tests also check $T_0$ and the channel loads against closed forms and a separate enumeration.
->
-> The handoff harness is [`line_handoff.c`](interconnects-noc-dma-experiments/line_handoff.c), which times 300 round trips per line (one-way time is half a round trip) and visits every line once per pass in a fresh random order, so drift affects all lines alike. It is run by [`run_handoff.sh`](interconnects-noc-dma-experiments/run_handoff.sh) under `flock` on vCPUs 2 and 3 on 2026-12-08 (KVM guest, Intel Xeon family 6 model 173, 4 vCPUs at a nominal 2.3 GHz, Linux 6.18.44, gcc 13.3, `-O2`). [`summarize_handoff.py`](interconnects-noc-dma-experiments/summarize_handoff.py) writes [`handoff-summary.json`](interconnects-noc-dma-experiments/handoff-summary.json) and the per-line medians in [`per-line-medians.csv`](interconnects-noc-dma-experiments/per-line-medians.csv). The first process drifted (pass medians 76.0 to 88.6 ns), the other two stayed within 71.3 to 76.0 ns. The [[hardware/computer-architecture/multiprocessors-cache-coherence|coherence note]] measured a 92 ns one-way ping-pong between the same vCPUs on another day.
+With a hash, every tile is as likely a destination as any other. Does a router get as much through as the count allows? Here is such uniform traffic on a simulated 4 × 4 mesh, with two lopsided kinds beside it. In *transpose*, the tile in column x and row y sends only to column y and row x. In *hotspot*, a fifth of all packets go to one corner tile.
 
-## Related notes
+Which gets closest to its ceiling? Try finding the ceiling of transpose first.
 
-- [[hardware/computer-architecture/caches-virtual-memory|caches, virtual memory, and memory systems]]
-- [[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessors, cache coherence, and memory consistency]]
-- [[systems/performance/microbenchmarks/bandwidth|memory bandwidth benchmarks]]
-- [[systems/performance/microbenchmarks/mlp|memory-level parallelism]]
-- [[ml/training-systems/parallelism|parallelism in LLM serving systems]]
-- [[ml/gpu-programming/gpu-basics|GPU architecture and programming]]
+Three tiles of the top row all go west over the link into the corner, where they turn. It moves one flit per cycle, so each of them can send a third of one.<Side>For uniform traffic, look at the middle. The 8 tiles of one half send 8/15 of their flits to the other, over 4 links. That is 1.07 per link for each flit that a tile sends, and the ceiling is 1/1.07.</Side> The table gives loads in flits per tile per cycle, and a lane is a virtual channel.
+
+| Traffic | What fills first | Ceiling | 1 lane of 8 flits | 4 lanes of 2 |
+| --- | --- | --- | --- | --- |
+| Transpose | a link into the corner | 0.33 | 0.32 | 0.32 |
+| Hotspot | the corner tile's port | 0.26 | 0.24 | 0.26 |
+| Uniform | the links across the middle | 0.94 | 0.56 | 0.64 |
+
+The lopsided ones almost reach it. Each has a single bottleneck, and a queue in front of it that never runs empty keeps it busy. Uniform traffic needs many links busy at once, and there the router gets in its own way. A packet at the front of a buffer, waiting for a busy link, holds up those behind it whose links are free.<Side>For one large switch with a single queue per input, [Karol, Hluchyj and Morgan](https://doi.org/10.1109/TCOM.1987.1096719) derived a limit of 58.6%.</Side>
+
+More lanes let packets pass each other, which brings 0.56 to 0.64. Much of the rest is lost in choosing, because each input offers one packet per cycle before it knows whether another input wants the same link.<Side>With four lanes of 8 flits the mesh reaches 0.68. Let an input send from several lanes at once, and it reaches 0.82.</Side>
+
+At these loads the network just keeps up. Plan for less, because close to them [waiting times grow without bound](/systems/scheduling/0-foundations/queueing-theory).
+
+<details>
+<summary>Other shapes than a mesh</summary>
+
+The count works for all of them. What changes is which channel is shared. N is the number of tiles.
+
+| Shape | Wires and switches | Longest route | What fills first under even traffic |
+| --- | --- | --- | --- |
+| Bus | one shared set of wires | 1 | the bus: one transfer at a time |
+| Crossbar | N² switch points | 1 | the ports, never the inside |
+| Ring | N links each way | N/2 | every link alike, sooner as N grows |
+| Mesh | about 2N links each way | 2(√N − 1) | the links across the middle |
+| Torus | mesh, with the ends joined | √N | every link alike, at half the mesh's load; needs extra lanes, since each row is a ring |
+
+Rocket-chip's crossbar [warns](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f/src/main/scala/tilelink/Xbar.scala) when inputs times outputs exceed 256. It serves waiting inputs in turn by default, because with fixed priorities a busy input can shut out the others for good.
+
+</details>
+
+<details>
+<summary>When the simulated network locked</summary>
+
+200 reads per tile with at most 16 unanswered, buffers of 4 flits, five runs each ([`mesh_deadlock.py`](interconnects-noc-dma-experiments/mesh_deadlock.py), [all results](interconnects-noc-dma-experiments/mesh-deadlock.txt)).
+
+| Controllers | Replies | Controller queue | Shared buffers | Separate |
+| --- | --- | --- | --- | --- |
+| columns 3 to 6, both edges | turned | unlimited | all locked, after 166 to 3,827 cycles | none |
+| columns 3 to 6, both edges | turned | 4 requests | all locked, after 25 to 39 | none |
+| columns 3 to 6, both edges | not turned | unlimited | none | none |
+| columns 3 to 6, both edges | not turned | 4 requests | all locked, after 23 to 46 | none |
+| one per column, both edges | turned | unlimited | none | none |
+| one per column, both edges | turned | 4 requests | all locked, after 34 to 43 | none |
+| one per column, both edges | not turned | unlimited | none | none |
+| one per column, both edges | not turned | 4 requests | all locked, after 29 to 58 | none |
+
+</details>
+
+<details>
+<summary>How this was made</summary>
+
+**The die** counts routes in the page. [`mesh_checks.py`](interconnects-noc-dma-experiments/mesh_checks.py) does the same in Python, moves the flits through unbounded queues, and compares the rule for rings with a search of the whole graph ([output](interconnects-noc-dma-experiments/mesh-checks.txt)). The model takes lines straight from a controller to a tile. It has no L3 slices and no clock.
+
+**The table of ceilings** comes from a flit-level simulator with packets of 4 flits, routers that take one cycle, and credits that return a cycle later ([`saturation.mjs`](interconnects-noc-dma-experiments/saturation.mjs), [`saturation.json`](interconnects-noc-dma-experiments/saturation.json)). An entry is the highest load, in steps of 0.02, at which every tile still delivered 95% of what it was offered, as the median of three seeds.
+
+**Buffer size** matters too, since a buffer has to cover the time that a credit takes to come back. A separate program with one-flit packets ([`noc-latency-model.py`](interconnects-noc-dma-experiments/noc-latency-model.py)) delivered 0.29 with room for one flit in each buffer and 0.62 with room for four.
+
+**The handoffs** were timed on 8 December 2026 in a KVM guest with 4 vCPUs on an Intel Xeon of family 6, model 173, at a nominal 2.3 GHz, with Linux 6.18.44 and gcc 13.3 `-O2`. Two threads on vCPUs 2 and 3 made 300 round trips per line, in 9 passes in random order, in each of three processes ([`line_handoff.c`](interconnects-noc-dma-experiments/line_handoff.c), [summary](interconnects-noc-dma-experiments/handoff-summary.json)).
+
+| Process | 5% to 95% of the lines | Median | Rank correlation, passes 1 to 4 against 5 to 9 |
+| --- | --- | --- | --- |
+| 1, which drifted | 83 to 91 ns | 86 ns | 0.58 |
+| 2, quoted above | 65 to 82 ns | 75 ns | 0.91 |
+| 3 | 70 to 76 ns | 72 ns | 0.85 |
+
+Each line counts with the median of its passes. Between processes the times are uncorrelated (−0.01 to 0.08).
+
+</details>
