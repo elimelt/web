@@ -4,14 +4,7 @@ aliases:
   - networks/1-physical/media
 category: Networks
 tags:
-  - media
-  - twisted-pair
-  - coaxial-cable
-  - fiber
-  - wireless
-  - attenuation
-  - nyquist-limit
-  - shannon-capacity
+  - physical-layer
 date: 2024-02-03
 updated: 2026-12-22
 authors:

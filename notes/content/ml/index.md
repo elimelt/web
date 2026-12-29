@@ -1,12 +1,6 @@
 ---
 title: Machine Learning
 category: Machine Learning
-tags:
-  - machine learning
-  - deep learning
-  - nlp
-  - recommender systems
-  - inference systems
 date: 2026-07-31
 updated: 2026-12-22
 authors:

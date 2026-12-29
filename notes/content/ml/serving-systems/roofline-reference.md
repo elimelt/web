@@ -4,15 +4,9 @@ aliases:
   - llm-serving-systems/roofline-reference
 category: Machine Learning Systems
 tags:
-  - roofline
-  - performance
-  - optimization
-  - gpu
-  - bandwidth
-  - compute-bound
-  - arithmetic-intensity
-  - gqa
-  - kv-cache
+  - performance-modeling
+  - cheatsheet
+  - llm-inference
 date: 2025-05-10
 updated: 2026-12-22
 authors:
