@@ -101,12 +101,12 @@ export function scoreHtml(s: State): string {
 export function render(): string {
   const s = opening();
   const names = JOBS.map((j) => `<button type="button" class="dq-button" name="job" value="${j}" disabled>${bare(j)}</button>`).join("");
-  return `<p class="dq-question" data-part="question">${questionHtml(s)}</p>
+  return `<div class="dq-top"><p class="dq-question" data-part="question">${questionHtml(s)}</p><button type="button" class="dq-button" name="step" data-part="step" disabled>Show the next step</button></div>
 <div class="dq-columns">
 <div class="dq-reply"><div data-part="reply" aria-live="polite">${replyHtml(s)}</div></div>
 <div class="dq-cache"><p class="dq-head"><span data-part="head">What you know. Whom do you ask?</span><span class="dq-good">good for</span></p><div data-part="cache">${cacheHtml(s, false)}</div></div>
 </div>
-<p class="dq-score"><span data-part="score" aria-live="polite">${scoreHtml(s)}</span><button type="button" class="dq-button" name="step" data-part="step" disabled>Show the next step</button></p>
+<p class="dq-score"><span data-part="score" aria-live="polite">${scoreHtml(s)}</span></p>
 <div class="dq-more" data-part="more" hidden><p class="dq-line"><span class="dq-label">Now find</span> ${names}</p>
 <p class="dq-line"><span class="dq-label">or first wait</span> <button type="button" class="dq-button" name="wait" value="600" disabled>10 minutes</button><button type="button" class="dq-button" name="wait" value="7200" disabled>2 hours</button><button type="button" class="dq-button" name="wait" value="172800" disabled>2 days</button></p></div>
 <p class="dq-note">Replies recorded from NSD, a name server, on a small DNS built for this note. Real zones have several servers; these have one.</p>`;
