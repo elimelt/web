@@ -23,6 +23,7 @@ define("ticket-line", (root) => {
     const { lucky, sure } = split(s, kind());
     part(root, "lucky").setAttribute("d", keptPath(d, lucky));
     part(root, "sure").setAttribute("d", keptPath(d, sure));
+    root.classList.toggle("tk-many", k > 1000);
     for (const name of ["line", "back"]) part(root, name).setAttribute("d", linePath(kind(), s.t));
     part(root, "marks").innerHTML = marksHtml(kind(), s);
     part(root, "read").innerHTML = readHtml(kind(), k, s);

@@ -27,14 +27,14 @@ export const dotsPath = (k: Size, subset: Subset, ticket: Ticket): string => cel
 const times = (e: number): string => (e < 1.995 ? e.toFixed(2) : e.toFixed(1));
 export const rangeHtml = (k: Size, subset: Subset, ticket: Ticket): string => {
   const { low, high } = cell(k, subset, ticket);
-  return `9 in 10 say between <b>${times(low)}</b> and <b>${times(high)}</b> times the truth`;
+  return `9 in 10 say <b>${times(low)}</b> to <b>${times(high)}</b> times the truth`;
 };
 
 const NAMES: Record<Ticket, string> = { plain: "<i>u</i>", weighted: "<i>u</i> / <i>w</i>" };
 
 function row(k: Size, subset: Subset, ticket: Ticket, named: boolean): string {
   const { low, high } = cell(k, subset, ticket);
-  return `<div class="sr-row"><p class="sr-head">${named ? `<span class="sr-ticket">ticket ${NAMES[ticket]}</span> ` : "Each dot is one of 200 samples. "}<span data-part="range-${ticket}">${rangeHtml(k, subset, ticket)}</span></p>
+  return `<div class="sr-row"><p class="sr-head">${named ? `<span class="sr-ticket">ticket ${NAMES[ticket]}</span> ` : '<span class="sr-what">200 samples, one dot each. Height means nothing.</span> '}<span data-part="range-${ticket}">${rangeHtml(k, subset, ticket)}</span></p>
 <div class="sr-plot"><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="none" role="img" aria-label="200 estimates, nine in ten between ${times(low)} and ${times(high)} times the truth"><path class="sr-truth" d="M${at(1).toFixed(1)} 0V${HEIGHT}"/><path class="sr-dots" data-part="dots-${ticket}" d="${dotsPath(k, subset, ticket)}"/></svg></div></div>`;
 }
 

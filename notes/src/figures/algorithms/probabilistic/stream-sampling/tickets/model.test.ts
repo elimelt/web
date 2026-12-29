@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { N, VIEWS, W, below, chance, draw, sample, ticketOf } from "./model.ts";
-import { STOPS, linePath, render, x, y } from "./render.ts";
+import { STOPS, WIDTH, linePath, render, x, y } from "./render.ts";
 
 test("the records are the ones of the experiments", () => {
   assert.equal(N, 39_986);
@@ -57,6 +57,7 @@ test("on the drawing, kept dots are exactly those under the line", () => {
       const s = sample(d, kind, k);
       // The line's corners, as numbers.
       const at = [...linePath(kind, s.t).matchAll(/([\d.]+) ([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+      assert.ok(at.every(([px], j) => px <= WIDTH && px >= (at[j - 1]?.[0] ?? 0)), `${kind} k=${k} leaves the drawing or turns back`);
       const height = (px: number) => {
         const j = Math.max(1, at.findIndex((p) => p[0] >= px));
         const [a, b] = [at[j - 1], at[j]];
