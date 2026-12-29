@@ -392,6 +392,26 @@ def t_connected(_):
 
 check("connected sets in a tree", 1500, t_connected)
 
+
+# --- maximum sub-rectangle ---------------------------------------------------
+def brute_rectangle(A):
+    n, best = len(A), 0  # the empty rectangle
+    for top, bottom in itertools.combinations(range(n + 1), 2):
+        for left, right in itertools.combinations(range(n + 1), 2):
+            best = max(best, sum(sum(row[left:right]) for row in A[top:bottom]))
+    return best
+
+
+def t_rectangle(t):
+    n = rng.randint(0, 6)
+    low = -9 if t % 10 else -20
+    high = 9 if t % 10 else -1  # now and then nothing is worth taking
+    A = [[rng.randint(low, high) for _ in range(n)] for _ in range(n)]
+    assert ns["max_rectangle"](A) == brute_rectangle(A), A
+
+
+check("maximum sub-rectangle", 1500, t_rectangle)
+
 total = sum(v for k, v in results.items() if isinstance(v, int))
 print(f"all {sum(isinstance(v, int) for v in results.values())} checks passed on {total} random inputs")
 if "--json" in sys.argv:

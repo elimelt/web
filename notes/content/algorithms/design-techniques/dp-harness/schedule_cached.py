@@ -2,7 +2,7 @@ from functools import cache
 
 @cache
 def best(requests):
-    """Most money from requests that don't clash."""
+    """Most money without a clash."""
     if not requests:
         return 0
     (start, end, price), *rest = requests

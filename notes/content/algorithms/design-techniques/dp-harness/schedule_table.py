@@ -1,16 +1,18 @@
 from bisect import bisect_right
 
 def schedule(requests):
-    """The most money, and whom to say yes to.
+    """The most money, and who gets a yes.
     Everyone leaves after they arrive."""
-    people = sorted(requests, key=lambda r: r[1])
+    people = sorted(requests,
+                    key=lambda r: r[1])
     ends = [end for _, end, _ in people]
     best, fits = [0], []
-    for k, (start, _, price) in enumerate(people):
+    for start, _, price in people:
         # whoever is gone by `start` fits
-        fits.append(bisect_right(ends, start))
-        best.append(max(best[k],
-                        price + best[fits[k]]))
+        k = bisect_right(ends, start)
+        fits.append(k)
+        best.append(max(best[-1],
+                        price + best[k]))
     yes, k = [], len(people)
     while k:
         if best[k] == best[k - 1]:

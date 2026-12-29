@@ -102,6 +102,14 @@ def all_orders(reqs):
     return table[frozenset()], len(table)
 
 
+def with_ties(reqs, key):
+    """The fewest and the most leftovers when equal keys may stand in any order."""
+    groups = [list(g) for _, g in itertools.groupby(sorted(reqs, key=key), key)]
+    orders = itertools.product(*(itertools.permutations(g) for g in groups))
+    sizes = {len(leftovers(list(itertools.chain(*o)))) for o in orders}
+    return [min(sizes), max(sizes)]
+
+
 def solved(reqs):
     schedule_cached.best.cache_clear()
     schedule_cached.best(tuple(reqs))
@@ -134,6 +142,9 @@ if __name__ == "__main__":
                    for k in range(10) for c in itertools.combinations(NINE, k))
         assert out["series"] == 2 * free - 1
 
+    out["ties"] = {name: with_ties(NINE, ORDERS[name])
+                   for name in ("highest price first", "longest first")}
+
     counts, sets = all_orders(NINE)
     assert sum(counts.values()) == 362880
     # the set-by-set count against orders counted one by one
@@ -152,7 +163,7 @@ if __name__ == "__main__":
             assert schedule_cached.best(tuple(o)) == want
             assert len(leftovers(o)) == solved(o)
         assert schedule(J)[0] == want
-        assert solved(late(J)) <= len(J) + 1
+        assert len(leftovers(late(J))) == len(J) + 1
         # first to leave first: (last yes, next to ask) says who is left
         n = len(J)
         assert len(leftovers(sorted(J, key=lambda r: r[1]))) <= n * (n + 1) // 2 + 1

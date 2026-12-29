@@ -3,7 +3,7 @@
 
 import { define, part } from "#lib/figure.ts";
 import { MEET, MOST, REQUESTS, leftovers, move, sorted, type Leftover } from "./model.ts";
-import { detailText, peopleHtml, placeLabel, scoreHtml, stripsHtml } from "./render.ts";
+import { allText, beforeHtml, detailText, peopleHtml, placeLabel, scoreHtml, stripsHtml } from "./render.ts";
 
 define("dp-asking-order", (root) => {
   const list = part(root, "people");
@@ -23,6 +23,7 @@ define("dp-asking-order", (root) => {
     strips.innerHTML = stripsHtml(all);
     strips.setAttribute("aria-label", `${all.length} strips, one for every set of people the answers can leave open`);
     part(root, "score").innerHTML = scoreHtml(all);
+    part(root, "before").innerHTML = beforeHtml(all);
     pick(-1);
   };
 
@@ -31,7 +32,7 @@ define("dp-asking-order", (root) => {
     const l = all[x];
     strips.innerHTML = l ? stripsHtml(all).replace('class="ao-open"', 'class="ao-open ao-back" opacity=".3"') + stripsHtml(all.map((o, i) => (i === x ? o : { ...o, open: 0 }))).replace(/<path class="ao-gone"[^>]*>/, "") : stripsHtml(all);
     [...list.children].forEach((el, y) => el.classList.toggle("ao-out", !!l && !(l.open & (1 << y))));
-    part(root, "detail").textContent = l ? detailText(order, l) : "";
+    part(root, "detail").textContent = l ? detailText(order, l) : allText(all);
   };
 
   const place = (event: PointerEvent): number => {

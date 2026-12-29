@@ -13,7 +13,7 @@ export function peopleHtml(order: Request[], live: boolean): string {
   return order
     .map(
       (q, i) =>
-        `<li data-id="${q.id}" role="button"${live ? ' tabindex="0"' : ""} aria-label="${esc(placeLabel(q, i))}"><span class="ao-name">${q.name}</span><span class="ao-day"><i style="left:${pct(q.start)};width:${(((q.end - q.start) / (TO - FROM)) * 100).toFixed(2)}%">${q.price}</i></span></li>`,
+        `<li data-id="${q.id}" role="button"${live ? ' tabindex="0"' : ""} aria-label="${esc(placeLabel(q, i))}"><span class="ao-name">${q.name}</span><span class="ao-price">${q.price}</span><span class="ao-day"><i style="left:${pct(q.start)};width:${(((q.end - q.start) / (TO - FROM)) * 100).toFixed(2)}%"><b>${q.price}</b></i></span></li>`,
     )
     .join("");
 }
@@ -40,25 +40,38 @@ export function stripsHtml(all: Leftover[]): string {
 }
 
 export function scoreHtml(all: Leftover[]): string {
-  const n = all.length;
-  const end = n === FEWEST ? "No order leaves fewer." : n === MOST ? "No order leaves more." : "";
-  const series = all.reduce((sum, l) => sum + l.ways, 0);
-  return `${series} ways of answering leave <b>${n}</b> different groups.${end ? ` <span class="ao-end">${end}</span>` : ""}`;
+  return `<b>${all.length}</b> different groups can be left`;
 }
 
-/** How the answers can lead to one group: at most two ways written out. */
+/** What the line below says while no group is picked out. */
+export function allText(all: Leftover[]): string {
+  const n = all.length;
+  const series = all.reduce((sum, l) => sum + l.ways, 0);
+  return `${series} ways of answering lead to these ${n} groups.${n === FEWEST ? " No order leaves fewer." : n === MOST ? " No order leaves more." : ""}`;
+}
+
+/** Where the strips ended in the order they wrote in, once there are far fewer. */
+export function beforeHtml(all: Leftover[]): string {
+  const was = leftovers(REQUESTS).length;
+  if (all.length > was - 14) return "";
+  return `<span class="ao-was" style="left:${((all.length / MOST) * 100).toFixed(2)}%;right:${((1 - was / MOST) * 100).toFixed(2)}%">${was} in the order they wrote in</span>`;
+}
+
+/** How the answers can lead to one group: two ways written out if they are short, else one. */
 export function detailText(order: Request[], l: Leftover): string {
   const all = routes(order, l.open);
   if (!all[0]) return "Nobody has been answered yet.";
   if (all.length === 1) return `Only one way leads to this group: “${all[0]}”.`;
+  if (all[0].length + all[1].length > 60) return `${all.length} ways lead to this group, such as “${all[0]}”.`;
   return `${all.length} ways lead to this group${all.length === 2 ? ":" : ", such as"} “${all[0]}” and “${all[1]}”.`;
 }
 
 export function render(): string {
   const all = leftovers(REQUESTS);
-  const hours = [2, 6, 10, 14, 18, 22].map((t) => `<span style="left:${pct(t)}">${9 + t / 2}</span>`).join("");
-  return `<div class="ao-head"><span class="ao-hours" aria-hidden="true">${hours}</span><span class="ao-what">Who can be left, after any number of answers</span></div>
+  // A phone has room for the two ends and the middle.
+  const hours = [2, 6, 10, 12, 14, 18, 22].map((t) => `<span${t === 12 ? ' class="ao-few"' : t % 20 === 2 ? "" : ' class="ao-many"'} style="left:${pct(t)}">${9 + t / 2}</span>`).join("");
+  return `<div class="ao-head"><span class="ao-hours" aria-hidden="true">${hours}</span><span class="ao-what" data-part="score" aria-live="polite">${scoreHtml(all)}</span></div>
 <div class="ao-main"><ol data-part="people">${peopleHtml(REQUESTS, false)}</ol>
-<svg data-part="strips" viewBox="0 0 ${MOST} ${REQUESTS.length}" preserveAspectRatio="none" role="img" aria-label="${all.length} strips, one for every set of people the answers can leave open">${stripsHtml(all)}</svg></div>
-<p class="ao-foot"><span data-part="score" aria-live="polite">${scoreHtml(all)}</span> <span class="ao-detail" data-part="detail"></span></p>`;
+<div class="ao-strips"><svg data-part="strips" viewBox="0 0 ${MOST} ${REQUESTS.length}" preserveAspectRatio="none" role="img" aria-label="${all.length} strips, one for every set of people the answers can leave open">${stripsHtml(all)}</svg><div data-part="before">${beforeHtml(all)}</div></div></div>
+<p class="ao-foot" data-part="detail">${allText(all)}</p>`;
 }

@@ -11,6 +11,7 @@ import knapsack
 import knapsack_greedy
 import knapsack_rounded
 import longest_path
+import max_rectangle
 import post_offices
 import rna_pairs
 import run_limits
@@ -35,11 +36,12 @@ def load():
         "ssi": rna_pairs.ssi,
         "align_cost": alignment.align_cost,
         "alignment": alignment.alignment,
-        "align_cost_two_rows": lambda *a: alignment_two_rows.align_cost_two_rows(*a)[-1],
+        "align_cost_two_rows": lambda *a: alignment_two_rows.last_row(*a)[-1],
         "hirschberg": alignment_two_rows.hirschberg,
         "longest_path": longest_path.longest_path,
         "LIS": increasing.LIS,
         "lis_length": increasing.lis_length,
         "bellman_ford": bellman_ford.bellman_ford,
         "count_connected": connected_sets.count_connected,
+        "max_rectangle": max_rectangle.max_rectangle,
     }

@@ -1,9 +1,12 @@
 def half_the_best(weights, values, W):
-    """Every weight is above 0 and at most W / 2."""
-    order = sorted(range(len(weights)), reverse=True,
-                   key=lambda i: values[i] / weights[i])
+    """Weights are above 0, at most W / 2."""
+    def density(i):
+        return values[i] / weights[i]
+
     w = v = 0
-    for i in order:
+    items = range(len(weights))
+    for i in sorted(items, key=density,
+                    reverse=True):
         if w + weights[i] > W:
             break
         w += weights[i]
