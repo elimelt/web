@@ -20,8 +20,11 @@ export const num = (n: number, digits: number): string => {
 /** The same without trailing zeros. */
 export const short = (n: number, digits = 2): string => num(n, digits).replace(/\.?0+$/, "");
 
+/** A variable inside a drawing's label, set like the ones in the text. */
+export const it = (s: string): string => `<tspan class="ls-v">${s}</tspan>`;
+
 export const frame = (): string =>
-  `<g class="ls-grid">${[-4, 0, 4, 8].map((v) => `<line x1="${L}" x2="${R}" y1="${f1(y(v))}" y2="${f1(y(v))}"${v ? "" : ' class="ls-zero"'}/><text x="${L - 6}" y="${f1(y(v) + 4)}" text-anchor="end">${num(v, 0)}</text>`).join("")}${[-1, 0, 1, 2, 3].map((t) => `<text x="${f1(x(t))}" y="${BOTTOM + 18}" text-anchor="middle">${t ? num(t, 0) : "t = 0"}</text>`).join("")}</g>`;
+  `<g class="ls-grid">${[-4, 0, 4, 8].map((v) => `<line x1="${L}" x2="${R}" y1="${f1(y(v))}" y2="${f1(y(v))}"${v ? "" : ' class="ls-zero"'}/><text x="${L - 6}" y="${f1(y(v) + 4)}" text-anchor="end">${num(v, 0)}</text>`).join("")}${[-1, 0, 1, 2, 3].map((t) => `<text x="${f1(x(t))}" y="${BOTTOM + 18}" text-anchor="middle">${t ? num(t, 0) : `${it("t")} = 0`}</text>`).join("")}</g>`;
 
 /** The part of a line that fits in the plot. */
 export function stroke(l: Line, cls: string): string {

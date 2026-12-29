@@ -177,7 +177,14 @@ for name, u in (("raw", t), ("centred", t - 2012)):
 A = np.column_stack([np.ones(3), T, T]).astype(float)
 print("t twice:", np.linalg.lstsq(A, np.array(B, float), rcond=None)[0:3:2])
 
-# fit has no check for a column that is a mix of the others.
+# fit has no check for a column that is a mix of the others. Here nothing is
+# left of the third column, and it stops; with random numbers a little is left.
+try:
+    with np.errstate(invalid="ignore"):
+        fit(A, np.array(B, float))
+    raise SystemExit("fit should have failed")
+except ValueError as e:
+    print("  fit:", e)
 g, big = np.random.default_rng(3), []
 for _ in range(500):
     A = g.normal(size=(20, 3))

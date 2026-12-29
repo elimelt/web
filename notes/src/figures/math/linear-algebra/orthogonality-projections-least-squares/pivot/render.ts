@@ -1,13 +1,15 @@
 // Left: the first two moves for a chosen pivot. Right: the plane of all lines
 // seen from straight above, with both columns and every move drawn to scale.
 import { angle, at, inPlane, inTurn, movesNeeded, values, type Line, type Vec } from "../moves.ts";
-import { ENDS, f1, frame, H, points, short, stroke, W, x, y } from "../draw.ts";
+import { ENDS, f1, frame, H, it, points, short, stroke, W, x, y } from "../draw.ts";
 
-const SCALE = 35;
-const px = (a: number): number => 160 + a * SCALE;
-const py = (c: number): number => 72 - c * SCALE;
+const SCALE = 39;
+const px = (a: number): number => 152 + a * SCALE;
+const py = (c: number): number => 82 - c * SCALE;
+const DEEP = 266;
 const BEST: Line = { h: 5, s: -3, p: 0 };
-const EDGE = 160; // moves drawn, more than any pivot on the slider needs
+const MOVES = 60; // more than are drawn for any pivot on the slider
+const SHORTEST = 7; // shorter steps would run together before the best line
 
 export function lineHtml(p: number): string {
   const [, one, two] = inTurn(p, 2);
@@ -26,16 +28,15 @@ const arrow = (v: Vec, cls: string): string => {
 const minus = (p: number): string => (p === 0 ? "t" : p < 0 ? `t + ${short(-p)}` : `t \u2212 ${short(p)}`);
 
 export function planeHtml(p: number): string {
-  const stops = inTurn(p, EDGE).map((l) => inPlane(values(l)));
+  const stops = inTurn(p, MOVES).map((l) => inPlane(values(l)));
   const path = stops.slice(1).map((b, i) => {
     const a = stops[i];
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) * SCALE < 0.4) return "";
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) * SCALE < SHORTEST) return "";
     return `<line class="ls-step ${i % 2 ? "ls-c-slope" : "ls-c-height"}" x1="${f1(px(a[0]))}" y1="${f1(py(a[1]))}" x2="${f1(px(b[0]))}" y2="${f1(py(b[1]))}"/>`;
   });
   const tilt = inPlane([-p, 1 - p, 2 - p]);
   const foot = inPlane(values(BEST));
-  const side = tilt[0] < -0.2 ? "end" : "start";
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="The columns (1, 1, 1) and ${minus(p)} at ${angle(p).toFixed(0)} degrees, and the path of the moves from the origin to the best line.">${path.join("")}${arrow([Math.sqrt(3), 0, 0], "ls-c-height")}${arrow(tilt, "ls-c-slope")}${Math.abs(tilt[0]) < 1e-9 ? `<path class="ls-square" d="M${px(0)} ${py(0) - 11}h11v11"/>` : ""}<circle class="ls-origin" cx="${px(0)}" cy="${py(0)}" r="3"/><circle class="ls-target" cx="${f1(px(foot[0]))}" cy="${f1(py(foot[1]))}" r="5"/><text x="${f1(px(foot[0]) - 11)}" y="${f1(py(foot[1]) + 14)}" text-anchor="end">best line</text><text x="${px(0) - 8}" y="${py(0) + 17}" text-anchor="end">y = 0</text><text x="${f1(px(Math.sqrt(3)) + 6)}" y="${py(0) + 18}" text-anchor="end">ones</text><text x="${f1(px(tilt[0]) + (side === "end" ? -7 : 7))}" y="${f1(py(tilt[1]) - 3)}" text-anchor="${side}">${minus(p)}</text></svg>`;
+  return `<svg viewBox="0 0 ${W} ${DEEP}" role="img" aria-label="The columns (1, 1, 1) and ${minus(p)} at ${angle(p).toFixed(0)} degrees, and the path of the moves from the origin to the best line.">${path.join("")}${arrow([Math.sqrt(3), 0, 0], "ls-c-height")}${arrow(tilt, "ls-c-slope")}${Math.abs(tilt[0]) < 1e-9 ? `<path class="ls-square" d="M${px(0)} ${py(0) - 11}h11v11"/>` : ""}<circle class="ls-origin" cx="${px(0)}" cy="${py(0)}" r="3"/><circle class="ls-target" cx="${f1(px(foot[0]))}" cy="${f1(py(foot[1]))}" r="5"/><text x="${f1(px(foot[0]) - 11)}" y="${f1(py(foot[1]) + 14)}" text-anchor="end">best line</text><text x="${px(0) - 8}" y="${py(0) + 17}" text-anchor="end">${it("y")} = 0</text><text x="${f1(px(Math.sqrt(3)) + 6)}" y="${py(0) + 18}" text-anchor="end">ones</text><text x="${f1(px(tilt[0]))}" y="${f1(py(tilt[1]) - 9)}" text-anchor="middle">${minus(p).replace("t", it("t"))}</text></svg>`;
 }
 
 export function sayHtml(p: number): string {

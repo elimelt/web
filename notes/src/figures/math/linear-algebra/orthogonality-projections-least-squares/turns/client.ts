@@ -25,13 +25,13 @@ define("lsq-turns", (root) => {
     draw();
   };
   for (const kind of ["height", "slope"] as const) part(root, kind).addEventListener("click", () => move(kind));
-  enable(root);
-  return {
-    /** The line after this many moves. */
-    apply(state) {
-      rows = start(inTurn(0, Number(state)));
-      say.textContent = usual;
-      draw();
-    },
+  /** The line after this many moves. */
+  const show = (moves: number) => {
+    rows = start(inTurn(0, moves));
+    say.textContent = usual;
+    draw();
   };
+  part(root, "again").addEventListener("click", () => show(0));
+  enable(root);
+  return { apply: (state) => show(Number(state)) };
 });
