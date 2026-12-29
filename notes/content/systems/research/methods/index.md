@@ -1,10 +1,8 @@
 ---
 title: Research Methods
-category: Systems Research
+category: Essays and Practice
 tags:
-  - systems research
-  - research method
-  - reading
+  - research-methods
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

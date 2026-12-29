@@ -4,13 +4,8 @@ aliases:
   - networks/5-application/overview
 category: Networks
 tags:
-  - application-layer
-  - http
-  - dns
-  - tcp
-  - udp
-  - quic
-  - reliability
+  - network-architecture
+  - web
 date: 2024-03-04
 updated: 2026-12-22
 authors:
