@@ -1,7 +1,7 @@
-// Browser side: the slider sets the row length, the text may swap the second pair.
+// Browser side: the slider sets the band size, the text may swap the second pair.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { isPair, pair, rowsOf, type PairId } from "./model.ts";
+import { isPair, pair, bandsOf, type PairId } from "./model.ts";
 import { START, coinsSvg, curveLabel, curveSvg, heads, two, verdict } from "./render.ts";
 
 define("minhash-rewrap", (root) => {
@@ -10,8 +10,8 @@ define("minhash-rewrap", (root) => {
   const draw = eachFrame(() => {
     const r = Number(slider.value);
     part<HTMLOutputElement>(root, "r").value = String(r);
-    part<HTMLOutputElement>(root, "b").value = String(rowsOf(r));
-    slider.setAttribute("aria-valuetext", `${r} coins, ${rowsOf(r)} rows`);
+    part<HTMLOutputElement>(root, "b").value = String(bandsOf(r));
+    slider.setAttribute("aria-valuetext", `${r} coins, ${bandsOf(r)} bands`);
     for (const [name, id] of [["high", START.high], ["low", low]] as const) {
       part<HTMLOutputElement>(root, `${name}-J`).value = two(pair(id).J);
       part<HTMLOutputElement>(root, `${name}-heads`).value = String(heads(id));
@@ -29,7 +29,7 @@ define("minhash-rewrap", (root) => {
   draw();
   slider.addEventListener("input", draw);
   return {
-    /** "8" sets the row length; "1202:8" the second pair as well. */
+    /** "8" sets the band size; "1202:8" the second pair as well. */
     apply(state) {
       const [r, id] = state.split(":").reverse();
       if (id && isPair(id)) low = id;

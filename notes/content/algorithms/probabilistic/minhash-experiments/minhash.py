@@ -1,4 +1,5 @@
 import hashlib
+import re
 from collections import defaultdict
 from itertools import combinations
 
@@ -6,7 +7,7 @@ import numpy as np
 
 
 def phrases(text, w=5):
-    words = text.lower().split()
+    words = re.findall(r"\w+", text.lower())
     return {" ".join(words[i:i + w])
             for i in range(len(words) - w + 1)}
 
@@ -18,6 +19,7 @@ def mix(z):  # splitmix64: scrambles 64 bits
 
 
 def signature(phrases, k=256, seed=0):
+    # a page of under five words has no phrases: skip it
     digests = [hashlib.blake2b(p.encode(), digest_size=8)
                .digest() for p in phrases]
     h = np.frombuffer(b"".join(digests), "<u8")
@@ -38,7 +40,7 @@ def candidates(signatures, b, r):
     return pairs
 
 
-def longest_row(k, J, found=0.99):
-    """Longest row that still finds pairs at J."""
+def largest_band(k, J, found=0.99):
+    """Largest band that still finds pairs at J."""
     return max(r for r in range(1, k + 1)
                if 1 - (1 - J**r)**(k // r) >= found)

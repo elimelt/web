@@ -1,6 +1,6 @@
 // Markup of the re-wrap figure. The build and the browser both draw with it.
 
-import { COINS, WIDTHS, chance, fullRows, measured, pair, rowsOf, type PairId } from "./model.ts";
+import { COINS, WIDTHS, chance, fullBands, measured, pair, bandsOf, type PairId } from "./model.ts";
 
 export const START = { width: 16, high: "1599" as PairId, low: "799" as PairId };
 
@@ -10,20 +10,20 @@ const U = 10;
 const f = (x: number): string => String(Math.round(x * 10) / 10);
 export const two = (J: number): string => J.toFixed(2);
 
-/** 256 coins in rows of r, flowing into further columns past 32 rows. */
+/** 256 coins in bands of r, flowing into further columns past 32 rows. */
 export function coinsSvg(id: PairId, r: number): string {
   const { coins } = pair(id);
-  const full = new Set(fullRows(coins, r));
+  const full = new Set(fullBands(coins, r));
   let strips = "", heads = "", tails = "", lit = "", rest = "";
   for (let i = 0; i * r < COINS; i++) {
     const x = Math.floor(i / TALL) * (r + GAP) * U;
     const y = (i % TALL) * U;
-    if (i < rowsOf(r)) strips += `<rect${full.has(i) ? ' class="rw-full"' : ""} x="${f(x)}" y="${y + 0.7}" width="${r * U}" height="8.6" rx="4.3"/>`;
+    if (i < bandsOf(r)) strips += `<rect${full.has(i) ? ' class="rw-full"' : ""} x="${f(x)}" y="${y + 0.7}" width="${r * U}" height="8.6" rx="4.3"/>`;
     for (let c = 0; c < r && i * r + c < COINS; c++) {
       const head = coins[i * r + c] === "1";
       const size = !head ? 1 : full.has(i) ? 2 : 3;
       const dot = `M${f(x + c * U + 5 - size)} ${y + 5}a${size} ${size} 0 1 0 ${2 * size} 0a${size} ${size} 0 1 0 ${-2 * size} 0`;
-      if (i >= rowsOf(r)) rest += dot;
+      if (i >= bandsOf(r)) rest += dot;
       else if (full.has(i)) lit += dot;
       else if (head) heads += dot;
       else tails += dot;
@@ -35,8 +35,8 @@ export function coinsSvg(id: PairId, r: number): string {
 export const heads = (id: PairId): number => pair(id).coins.replaceAll("0", "").length;
 
 export function verdict(id: PairId, r: number): string {
-  const n = fullRows(pair(id).coins, r).length;
-  return n ? `Found, by ${n} full row${n > 1 ? "s" : ""}` : "Missed, no full row";
+  const n = fullBands(pair(id).coins, r).length;
+  return n ? `Found, by ${n} full band${n > 1 ? "s" : ""}` : "Missed, no full band";
 }
 
 const W = 320, H = 240, L = 36, B = 40, T = 12, R = 10;
@@ -44,13 +44,13 @@ const px = (J: number): string => f(L + J * (W - L - R));
 const py = (p: number): string => f(H - B - p * (H - B - T));
 
 export function curveSvg(low: PairId, r: number): string {
-  const b = rowsOf(r);
+  const b = bandsOf(r);
   const line = Array.from({ length: 101 }, (_, i) => `${px(i / 100)} ${py(chance(i / 100, b, r))}`).join("L");
   const dots = measured(r).map(([J, p]) => `<circle class="rw-share" cx="${px(J)}" cy="${py(p)}" r="2.4"/>`).join("");
   const marks = [low, START.high]
     .map((id) => {
       const { J } = pair(id);
-      const found = fullRows(pair(id).coins, r).length > 0;
+      const found = fullBands(pair(id).coins, r).length > 0;
       return `<path class="rw-drop" d="M${px(J)} ${py(0)}V${py(chance(J, b, r))}"/><circle class="rw-pair${found ? " rw-found" : ""}" cx="${px(J)}" cy="${py(chance(J, b, r))}" r="5.5"/>`;
     })
     .join("");
@@ -60,7 +60,7 @@ export function curveSvg(low: PairId, r: number): string {
 }
 
 export const curveLabel = (low: PairId, r: number): string =>
-  `Chance of a full row with ${rowsOf(r)} rows of ${r}: ${[low, START.high].map((id) => `${Math.round(100 * chance(pair(id).J, rowsOf(r), r))}% at similarity ${two(pair(id).J)}`).join(", ")}`;
+  `Chance of at least one full band with ${bandsOf(r)} bands of ${r}: ${[low, START.high].map((id) => `${Math.round(100 * chance(pair(id).J, bandsOf(r), r))}% at similarity ${two(pair(id).J)}`).join(", ")}`;
 
 export function render(): string {
   const { width: r, high, low } = START;
@@ -68,8 +68,8 @@ export function render(): string {
     `<div class="rw-block"><p class="rw-head"><b>J = <output name="${name}-J">${two(pair(id).J)}</output></b> <span><output name="${name}-heads">${heads(id)}</output> heads of ${COINS}</span></p>
 <p class="rw-verdict" data-part="${name}-verdict">${verdict(id, r)}</p>
 <svg viewBox="0 0 200 320" data-part="${name}" role="img" aria-label="${verdict(id, r)}">${coinsSvg(id, r)}</svg></div>`;
-  return `<label class="rw-width"><span>Coins in a row <output name="r">${r}</output></span><input type="range" name="width" min="1" max="${WIDTHS}" step="1" value="${r}" disabled><span class="rw-count"><output name="b">${rowsOf(r)}</output></span></label>
+  return `<label class="rw-width"><span>Coins in a band <output name="r">${r}</output></span><input type="range" name="width" min="1" max="${WIDTHS}" step="1" value="${r}" disabled><span class="rw-count"><output name="b">${bandsOf(r)}</output></span></label>
 <div class="rw-blocks">${block(high, "high")}${block(low, "low")}
-<div class="rw-curve"><p class="rw-head"><b>Chance of a full row</b></p><svg viewBox="0 0 ${W} ${H}" data-part="curve" role="img" aria-label="${curveLabel(low, r)}">${curveSvg(low, r)}</svg>
-<p class="rw-key">Line: the formula below. Small dots: share found among 100 real pairs at each similarity. Large: the two pairs shown.</p></div></div>`;
+<div class="rw-curve"><p class="rw-head"><b>Chance of at least one full band</b></p><svg viewBox="0 0 ${W} ${H}" data-part="curve" role="img" aria-label="${curveLabel(low, r)}">${curveSvg(low, r)}</svg>
+<p class="rw-key">Line: the formula below. Small dots: share found among 100 real pairs at each similarity. Large dots: the two pairs shown.</p></div></div>`;
 }
