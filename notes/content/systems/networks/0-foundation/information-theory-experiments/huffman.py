@@ -6,8 +6,9 @@ from collections import Counter
 
 def huffman(message):
     """A codeword for each symbol of the message."""
+    counts = Counter(message).items()
     trees = [(n, i, {s: ""})
-             for i, (s, n) in enumerate(Counter(message).items())]
+             for i, (s, n) in enumerate(counts)]
     heapq.heapify(trees)
     while len(trees) > 1:
         n1, _, rarest = heapq.heappop(trees)

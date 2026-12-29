@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bounds, falling, guess, histogram, next, over, reveal, score, start } from "./model.ts";
-import { SENTENCES, lineHtml, scoreHtml } from "./render.ts";
+import { SENTENCES, lineHtml, render, scoreHtml } from "./render.ts";
 
 const record = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/0-foundation/information-theory-experiments/guessing.json", import.meta.url), "utf8"));
 
@@ -90,4 +90,11 @@ test("a shown sentence isn't scored, and the page never prints what is still hid
   assert.deepEqual(next(g, SENTENCES), start());
   const cells = lineHtml(start()).match(/<b>/g)!.length;
   assert.equal(cells, SENTENCES[0].given.length + 1);
+});
+
+test("room is kept for every sentence, at its start and shown whole", () => {
+  const boxes = [...render().split("ig-room")[1].matchAll(/<div class="ig-line[^>]*>(.*?)<\/div>/g)].map((m) => [...m[1].matchAll(/--n:(\d+)/g)].reduce((a, x) => a + +x[1], 0));
+  assert.deepEqual(boxes, SENTENCES.flatMap((s) => [s.given.length + 1, s.given.length + s.hidden.length]));
+  // Letters nobody guessed have no place for the reader's count once the sentence is whole.
+  assert.doesNotMatch(lineHtml(reveal(start(), SENTENCES)), /ig-you/);
 });
