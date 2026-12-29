@@ -32,5 +32,5 @@ function row(p: Program): string {
 
 export function render(): string {
   return `<ol class="fp-rows">${PROGRAMS.map(row).join("\n")}</ol>
-<p class="fp-foot">On the right, the number of calls to <code>step()</code>. Each program’s bars are measured against its own first run. A dashed outline is your guess.</p>`;
+<p class="fp-foot">The numbers count calls to <code>step()</code>, and n is the size of the input. <code>calls</code> starts at 10, because 1,024 would mean more than 10<sup>308</sup> steps. Each program’s bars are measured against its own first run. A dashed outline is your guess.</p>`;
 }

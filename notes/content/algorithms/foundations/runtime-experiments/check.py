@@ -1,7 +1,7 @@
 """Recomputes every number in the note. Counts only, nothing is timed.
 
 python3 check.py           prints the numbers and checks the closed forms
-python3 check.py --write   also records the five programs' counts in counts.json
+python3 check.py --write   also records counts.json and reach.json for the figures
 """
 import json
 import math
@@ -39,7 +39,12 @@ if "--write" in sys.argv:
 worst = max(count(p, 2 * n) / count(p, n) for p in (halve, pairs, grow, strides) for n in range(2, 151))
 assert worst == 6 == count(pairs, 4) / count(pairs, 2)
 
-print("grow at 1,023 and 1,024:", count(grow, 1023), count(grow, 1024))
+print("grow at 63 and 64:", count(grow, 63), count(grow, 64))
+
+# So from 2 items on, T(n) <= T(2) / C * n^(log2 C) at every power of two.
+for p in (halve, pairs, grow, strides):
+    for k in range(9):
+        assert count(p, 2 ** (k + 1)) <= 6**k * count(p, 2)
 print("calls at 40 over calls at 20:", (2**41 - 1) / (2**21 - 1))
 
 
@@ -76,6 +81,7 @@ def cached_calls(n):
     return made, len(seen) + 1
 
 
+assert all(cached_calls(n)[0] == 2 * n + 1 for n in range(100))
 print("calls(20) with a cache: calls, different arguments", cached_calls(20))
 
 # The quadratic of the definition.
@@ -104,12 +110,20 @@ def insertion_comparisons(a):
 for n in range(1, 8):
     every = [insertion_comparisons(p) for p in permutations(range(n))]
     assert (min(every), max(every)) == (n - 1, n * (n - 1) // 2)
-print("insertion sort, 1,000 items: best", 999, "worst", 1000 * 999 // 2)
+    # The average over all orders: n(n-1)/4 swaps, and one more comparison per
+    # item unless it goes all the way to the front.
+    average = Fraction(n * (n - 1), 4) + n - sum(Fraction(1, i) for i in range(1, n + 1))
+    assert Fraction(sum(every), len(every)) == average
+print("insertion sort, 1,000 items: sorted", insertion_comparisons(range(1000)),
+      "reversed", insertion_comparisons(range(1000, 0, -1)),
+      "average", round(1000 * 999 / 4 + 1000 - sum(1 / i for i in range(1, 1001))), "n^2 / 4", 1000**2 // 4)
 
 # What doubling can't see.
 lgf = math.log2
 print("n^2 log n doubles by", [round(4 * lgf(2 * n) / lgf(n), 2) for n in (10**3, 10**6, 10**9)])
 print("n log n doubles by", [round(2 * lgf(2 * n) / lgf(n), 2) for n in (10**3, 10**6, 10**9)])
+print("at 500 items: n^2", 500**2, "100 n log2 n", round(100 * 500 * lgf(500)))
+assert all(n * n < 100 * n * lgf(n) for n in range(2, 997))
 print("n^2 is below 100 n log2 n up to n =", max(n for n in range(2, 5000) if n * n < 100 * n * lgf(n)))
 print("2^n is below n^10 for n = 2 to", max(n for n in range(2, 500) if 2**n < n**10))
 assert all(2**n < n**10 for n in range(2, 59))
@@ -126,13 +140,21 @@ def largest(cost, budget):
     return lo
 
 
+def log_steps(n):
+    return n * lgf(n)
+
+
 COSTS = {
-    "n": lambda n: n,
-    "n log2 n": lambda n: n * lgf(n),
+    "n log2 n": log_steps,
     "n^2": lambda n: n**2,
     "n^3": lambda n: n**3,
     "2^n": lambda n: 2**n,
-    "n!": lambda n: math.factorial(n),
+    "n!": math.factorial,
 }
-for name, cost in COSTS.items():
-    print(f"{name:9}", *(f"{largest(cost, 10**e):>18,}" for e in (9, 12)))
+# In a second, on a computer of 10^9 steps a second and on one 10^k times as fast.
+reach = {name: [largest(cost, 10 ** (9 + k)) for k in range(10)] for name, cost in COSTS.items()}
+for name, row in reach.items():
+    print(f"{name:9}", *(f"{n:,}" for n in row))
+print("speed-up for 58 items at 2^n:", 2**58 / 10**9, " for twice 31,622 at n^2:", (2 * 31622) ** 2 / 31622**2)
+if "--write" in sys.argv:
+    Path(__file__).with_name("reach.json").write_text(json.dumps(reach, indent=1) + "\n")
