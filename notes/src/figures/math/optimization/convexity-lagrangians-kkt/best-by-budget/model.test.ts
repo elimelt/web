@@ -25,13 +25,13 @@ test("no curve crosses the line of any price, and each line touches where power 
     }
 });
 
-test("the start is the lowest line over the budget we have", () => {
+test("the lowest price draws the lowest line over the budget we have", () => {
   for (const of of kinds) {
-    const low = CURVES[of].ceiling(PRICES[of].start);
+    const low = CURVES[of].ceiling(PRICES[of].lowest);
     for (const price of steps(PRICES[of].min, PRICES[of].max, 1000)) assert.ok(CURVES[of].ceiling(price) >= low - 1e-9);
   }
-  near(CURVES.power.ceiling(PRICES.power.start), ref.best.carried);
-  near(CURVES.jobs.ceiling(PRICES.jobs.start), ref.jobs.lowest);
+  near(CURVES.power.ceiling(PRICES.power.lowest), ref.best.carried);
+  near(CURVES.jobs.ceiling(PRICES.jobs.lowest), ref.jobs.lowest);
   assert.equal(bestJobs(1), ref.jobs.best);
 });
 
@@ -46,7 +46,7 @@ test("the drawing says what the text claims", () => {
   assert.match(reading("power", parse("power", "0.6")), /buy 3\.00 units.*1\.952 high/);
   assert.match(reading("jobs", parse("jobs", "8.33")), /three corners.*8\.33 high, 3\.33 above/);
   assert.match(reading("jobs", 6), /both jobs.*8\.80 high/);
-  assert.match(reading("jobs", 10), /no job.*10\.00 high/);
+  assert.match(reading("jobs", PRICES.jobs.start), /no job.*11\.00 high, 6\.00 above/);
   for (const of of kinds) {
     assert.doesNotMatch(render(of), /NaN|undefined|Infinity/);
     for (const price of steps(PRICES[of].min, PRICES[of].max)) assert.doesNotMatch(moving(of, price), /NaN|undefined|Infinity/);

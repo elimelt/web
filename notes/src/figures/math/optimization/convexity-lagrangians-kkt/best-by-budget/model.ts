@@ -46,13 +46,15 @@ export const CURVES: Record<Kind, Curve> = {
 /** The line that a price draws: its ceiling, for any budget. */
 export const line = (of: Kind, price: number, budget: number): number => CURVES[of].ceiling(price) + price * (budget - 1);
 
-export const PRICES: Record<Kind, { min: number; max: number; start: number }> = {
-  power: { min: 0.5, max: 3, start: 1 / 0.95 },
-  jobs: { min: 4, max: 14, start: FAIR },
+/** `lowest` is the price whose line is lowest over a budget of one. */
+export const PRICES: Record<Kind, { min: number; max: number; start: number; lowest: number }> = {
+  power: { min: 0.5, max: 3, start: 1 / 0.95, lowest: 1 / 0.95 },
+  jobs: { min: 4, max: 14, start: 11, lowest: FAIR },
 };
 
 export const parse = (of: Kind, text: string): number => {
-  const { min, max, start } = PRICES[of];
+  const { min, max, lowest } = PRICES[of];
   const price = Number(text);
-  return Math.abs(price - start) < 0.005 ? start : Math.min(max, Math.max(min, price));
+  // The slider moves in hundredths and can't hit the lowest price itself.
+  return Math.abs(price - lowest) < 0.005 ? lowest : Math.min(max, Math.max(min, price));
 };

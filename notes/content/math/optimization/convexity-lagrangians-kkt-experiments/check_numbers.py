@@ -120,6 +120,9 @@ priced = x**2 + 2 * (x + 1)
 assert (-3) ** 2 > (x**2).max()  # without the left end, whose price at x = 2 is 0
 print(f"x^2: 1 at -1, {(x**2).max():.0f} at best; the priced score at -1 is {priced[0]:.0f}, its smallest value {priced.min():.0f}")
 
+# x = 0 passes too: its slope is 0, so both prices can be 0, and nothing allowed is worse.
+assert (x**2).argmin() == 100_000
+
 # A convex problem with a gap: e^-x with x^2/y <= 0, y > 0. Only x = 0 is allowed,
 # worth 1, but along y = x^3 the priced value falls to 0 at any price.
 assert np.exp(-1e4) + 100 * 1e4**2 / 1e4**3 < 0.011
