@@ -8,7 +8,7 @@ export const PAGES = data.pages;
 export const VIEWS = data.views;
 export const SHAPES: Shape[] = data.shapes;
 
-/** One axis for all five, in views too many: 250 to 800,000, logarithmic. */
-const [LO, HI] = [250, 800_000];
+/** One axis for all five, in views too many: 250 to 1,000,000, logarithmic. */
+const [LO, HI] = [250, 1_000_000];
 export const TICKS = [1_000, 10_000, 100_000];
 export const across = (views: number): number => (Math.log(views / LO) / Math.log(HI / LO)) * 100;

@@ -41,8 +41,9 @@ export function scoreHtml(left: Set<number>): string {
   const held = registers(left);
   const dropped = held.filter((rank, r) => rank < FULL[r]).length;
   const names = `<b>${left.size}</b> name${left.size === 1 ? "" : "s"} left`;
-  const says = `<b>${Math.round(estimate(held))}</b>`;
-  if (dropped) return `${names}. ${dropped === 1 ? "One register has" : `${dropped} registers have`} dropped, and the estimate is now ${says}.`;
+  const said = Math.round(estimate(held));
+  const says = `<b>${said}</b>`;
+  if (dropped) return `${names}. ${dropped === 1 ? "One register has" : `${dropped} registers have`} dropped, and the estimate is ${said === Math.round(estimate(FULL)) ? "still" : "now"} ${says}.`;
   if (left.size === REGISTERS) return `${names}, and the estimate is still ${says}. <span class="np-done">No shorter list does it.</span>`;
   if (left.size === ELEMENTS.length) return `${names}. The registers estimate ${says}.`;
   return `${names}. No register has moved, and the estimate is still ${says}.`;
@@ -54,7 +55,7 @@ export const KEY = "Each dot is a name, in the register its hash picked and at t
 export function nameHtml(i: number): string {
   const { register, rank } = PLACES[i];
   const equals = ALL.filter((k) => k !== i && PLACES[k].register === register && PLACES[k].rank === rank);
-  const why = rank < FULL[register] ? `Its register got a ${FULL[register]} from another name.` : equals.length ? `So has ${equals.map((k) => ELEMENTS[k][1]).join(" and ")}, in the same register.` : "Nothing else in its register comes that high.";
+  const why = rank < FULL[register] ? `Its register got ${FULL[register] === 8 ? "an" : "a"} ${FULL[register]} from another name.` : equals.length ? `So has ${equals.map((k) => ELEMENTS[k][1]).join(" and ")}, in the same register.` : "Nothing else in its register comes that high.";
   return `${ELEMENTS[i][1]} has rank ${rank}. ${why}`;
 }
 
