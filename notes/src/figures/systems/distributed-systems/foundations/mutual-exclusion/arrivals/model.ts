@@ -30,6 +30,8 @@ export interface Outcome {
   messages: number;
   /** Voters whose vote was taken back. */
   back: number[];
+  /** Who gave votes back, how many, to whom, and with whom it shares the voter that told it that it is behind. */
+  gave: { name: Name; votes: number; to: Name[]; told: Name }[];
 }
 
 /** Every voter gives its one vote to whoever asked first, and to the other once that one has written. */
@@ -46,12 +48,20 @@ export function plain(first: Arrivals): Outcome {
     return { name, votes: VOTES - lost.length, on: NAMES.filter((n) => lost.includes(n)) };
   });
   // Request, vote and release, to each of the four others on the list.
-  return { wrote, stuck, messages: 3 * (VOTES - 1) * wrote.length, back: [] };
+  return { wrote, stuck, messages: 3 * (VOTES - 1) * wrote.length, back: [], gave: [] };
 }
 
 export function withTakingBack(first: Arrivals): Outcome {
   const r = data.rows.find((x) => x.first === first.join(""))!;
-  return { wrote: r.full.split("") as Name[], stuck: [], messages: r.messages, back: r.back };
+  const told: Partial<Record<Name, number[]>> = r.told;
+  const gave = NAMES.flatMap((name) => {
+    const at = r.back.map((v) => VOTERS.indexOf(v)).filter((i) => first[i] === name);
+    if (!at.length) return [];
+    const to = at.map((i) => second(first, i));
+    const by = VOTERS.indexOf(told[name]![0]);
+    return [{ name, votes: at.length, to: NAMES.filter((n) => to.includes(n)), told: PAIRS[by].find((n) => n !== name)! }];
+  });
+  return { wrote: r.full.split("") as Name[], stuck: [], messages: r.messages, back: r.back, gave };
 }
 
 export const play = (first: Arrivals, takeBack: boolean): Outcome => (takeBack ? withTakingBack(first) : plain(first));

@@ -4,11 +4,11 @@ import { endHtml, gridHtml, rowsHtml } from "./render.ts";
 
 define("me-arrivals", (root) => {
   const grid = part(root, "grid");
-  const back = part<HTMLInputElement>(root, "back");
+  const back = root.hasAttribute("data-back");
   let first = START;
 
   const draw = (focus?: string) => {
-    const o = play(first, back.checked);
+    const o = play(first, back);
     grid.innerHTML = gridHtml(first, o, true);
     part(root, "rows").innerHTML = rowsHtml(o);
     part(root, "end").innerHTML = endHtml(o);
@@ -20,14 +20,12 @@ define("me-arrivals", (root) => {
     first = flip(first, Number(voter.value));
     draw(voter.value);
   });
-  back.addEventListener("change", () => draw());
   enable(root);
   draw();
   return {
-    /** Six letters for who came first, with + when votes can be taken back. */
+    /** Six letters: who came first at each shared voter. */
     apply(state) {
-      first = state.slice(0, 6).split("") as Arrivals;
-      back.checked = state.endsWith("+");
+      first = state.split("") as Arrivals;
       draw();
     },
   };

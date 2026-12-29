@@ -7,7 +7,8 @@ once, stamped in that order. Six voters are asked by two of them, so there are
 2^6 = 64 ways to decide who reached each of those voters first. Each way is
 replayed through the Maekawa class of dme_bench.py (the one that ran as real
 processes), first with plain voting and then with votes that can be taken
-back. The first request reaches a voter after 1 time unit, the second after
+back. `told` holds, for each machine that gave votes back, the voters that had
+told it that it is behind. The first request reaches a voter after 1 time unit, the second after
 1.5, every other message takes 1, and writing takes 1.
 
 Then 20,000 replays with random delays check that taking votes back always
@@ -45,7 +46,9 @@ def replay(basic, delay, hold=1.0):
 
         def send(self, to, msg):
             if msg["k"] == "relinquish":
-                back.append(to)
+                told = [v for v, x in nodes[self.me].status.items() if x == "failed"]
+                assert told or "relinquished" in nodes[self.me].status.values(), "gave a vote back without knowing that it is behind"
+                back.append((to, ASK[self.me], sorted(told)))
             kinds[msg["k"]] = kinds.get(msg["k"], 0) + 1
             t = max(state["t"] + delay(self.me, to, msg["k"]), last.get((self.me, to), 0))
             last[self.me, to] = t  # a link keeps its order
@@ -77,7 +80,7 @@ def main():
         delay = lambda a, b, k: 1.5 if k == "req" and first.get(b, a) != a else 1.0  # noqa: E731
         plain, _, _ = replay(True, delay)
         full, kinds, back = replay(False, delay)
-        rows.append({"first": "".join(ASK[first[v]] for v, _ in SHARED), "plain": plain, "full": full, "messages": sum(kinds.values()), "back": back})
+        rows.append({"first": "".join(ASK[first[v]] for v, _ in SHARED), "plain": plain, "full": full, "messages": sum(kinds.values()), "back": [v for v, _, _ in back], "told": {n: t for _, n, t in back}})
     rng = random.Random(1985)
     for _ in range(20_000):
         full, _, _ = replay(False, lambda a, b, k: rng.uniform(0.1, 4), rng.uniform(0.1, 3))

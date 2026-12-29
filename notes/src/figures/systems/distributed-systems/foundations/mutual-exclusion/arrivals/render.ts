@@ -25,21 +25,21 @@ export function rowsHtml(o: Outcome): string {
   }).join("");
 }
 
+const count = (n: number) => `${n} ${n === 1 ? "vote" : "votes"}`;
+
 export function endHtml(o: Outcome): string {
   if (o.wrote.length === 3) {
-    const n = o.back.length;
-    const back = n ? `, ${n} ${n === 1 ? "vote" : "votes"} taken back` : "";
-    return `<span class="ar-good">All three write.</span> ${o.messages} messages${back}.`;
+    const gave = o.gave.map((g) => `A voter that ${g.told} and ${g.name} both ask has told ${g.name} that it is behind, so ${g.name} gives ${count(g.votes)} back to ${list(g.to)}.`).join(" ");
+    return `${gave} <span class="ar-good">All three write</span>, with ${o.messages} messages.`.trim();
   }
   const rest = o.stuck.map((s) => s.name) as Name[];
   const who = o.wrote.length ? `${list(rest)} wait for each other forever.` : "Nobody ever writes.";
   return `<span class="ar-bad">${who}</span> ${o.wrote.length ? "Each" : "Each of them"} holds votes that another one needs.`;
 }
 
-export function render(): string {
-  const o = play(START, false);
+export function render(back: boolean): string {
+  const o = play(START, back);
   return `<div class="ar-grid" data-part="grid">${gridHtml(START, o, false)}</div>
 <div class="ar-side"><ul data-part="rows">${rowsHtml(o)}</ul>
-<p data-part="end" aria-live="polite">${endHtml(o)}</p>
-<label><input type="checkbox" name="back" disabled> voters take a vote back for an earlier request</label></div>`;
+<p data-part="end" aria-live="polite">${endHtml(o)}</p></div>`;
 }
