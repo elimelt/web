@@ -25,6 +25,9 @@ sources:
   - title: Redis Cluster specification
     url: https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
     type: docs
+  - title: "MIT 6.824 (2015), Lab 4: Sharded Key/Value Service"
+    url: http://nil.csail.mit.edu/6.824/2015/labs/lab-4.html
+    type: course
   - title: DynamoDB, using write sharding to distribute workloads evenly
     url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html
     type: docs
@@ -56,7 +59,7 @@ Doubling is an expensive way to add a little room. What went wrong is that the d
 
 <Listing id="place" file="sharding-experiments/place.py" lines="12-17" name="place.py" />
 
-The two functions differ only in the list they look in. The table always has 40 entries, and a new server only changes what some of them say, so only the keys of those shards move.
+A key's server is now found in two steps, from key to shard and from shard to server. The table always has 40 entries, and a new server only changes what some of them say, so only the keys of those shards move.
 
 Somebody has to decide which shards to move. Below, ten shards were on each server until E took two from each, a fifth of all the keys. Tap shards to hand them over or give them back until no server has more than 1.05 times an even share of the requests. It takes far fewer than eight.
 
@@ -74,11 +77,11 @@ Here the trace is served by one to 64 servers, from a table of 2,048 shards give
 
 <Ceiling id="ceiling" />
 
-From the 19th server on, the busiest one holds the hottest key and next to nothing else. No server added after that can take anything off it.
+From the 19th server on, the busiest one holds the hottest key and next to nothing else.
 
 Now <Try on="ceiling" do="32 1">copy that one key to every server</Try> and let each reader pick any of them. With one key in 143,542 treated differently, 32 servers do the work of 28 instead of 17.
 
-Those 28 come from a table filled afresh by load, and a cluster that had dealt its shards out in turn would have to move 97% of its keys to get there. It can move one shard at a time instead, from the busiest server to the idlest, until no move helps. That took 139 moves and 7% of the keys, and raised the work done from 16 servers' worth to 27.
+Those 28 come from a table filled afresh by load. A cluster that had dealt its shards out in turn would have to move 97% of its keys to get there. If it moves one shard at a time instead, from the busiest server to the idlest, it needs 139 moves and 7% of the keys. With the hottest key copied, that takes its 32 servers from the work of 16 to that of 27.
 
 Copies help reads. A write has to reach all of them, or at least invalidate them, so a key that is mostly written is better split. A counter `likes` becomes `likes.0` to `likes.9`, each write adds to one of the ten at random, and a read adds up all ten. DynamoDB's guide [suggests the same](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html).
 
@@ -114,21 +117,21 @@ The clients also still have to agree on the list of servers. One with an old lis
 
 ## Giving away a shard that is being written
 
-A database therefore needs a table that everyone agrees on, and one design gets it from [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]], which keeps a log identical on several machines even when some of them fail. The servers form groups of three or five, and each group keeps its own log of what is done to its shards, so the groups can work side by side. One more group, the **shard master**, keeps the table and numbers its versions. A client asks it who has a shard, and from then on talks to that group.
+A database therefore needs a table that everyone agrees on. In [a design that MIT has set its students to build](http://nil.csail.mit.edu/6.824/2015/labs/lab-4.html), the servers form small groups. Each group logs what is done to its shards, and [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] keeps that log identical on all its machines, even when some of them fail. One more group, the **shard master**, keeps the table and numbers its versions. A client asks it who has a shard, and from then on talks to that group.
 
 When the shard master moves shard 7 from group 1 to group 2, each group writes an entry into its own log. `give` makes group 1 stop serving and send off the contents, and `take` makes group 2 install them. Meanwhile a client is changing `x`, which is in shard 7. Its request reaches group 1 just before the move, and gets its place in the log just after.
 
 <Logs />
 
-In the first version group 1 checks that it owns the shard when a request comes in. It still did, so it says ok and stores the 2 in a copy that nobody will read again. The check belongs where the entry is carried out, as in the second version. Every replica in the group has carried out the same entries up to then, so all of them give the same answer. A `get` goes through the log as well.
+In the first version group 1 checks that it owns the shard when a request comes in. It still did, so the put was let into the log. By the time it was carried out the shard had left, and the 2 went into a copy that nobody will read again. The check belongs where the entry is carried out, as in the second version. Every replica in the group has carried out the same entries up to then, so all of them give the same answer. A `get` goes through the log too, or a replica that is behind could answer from the copy it still has.
 
 <Listing id="group" file="sharding-experiments/shard_group.py" lines="4-31" name="shard_group.py, one replica" />
 
-<Try on="group" do="14-15">“Ask again”</Try> sends the client back to the shard master. Nobody has to announce a change, because a client whose table is old learns of it when it is refused.
+<Try on="group" do="14-15">“Ask again”</Try> sends the client back to the shard master. Clients needn't be told of a change, because one whose table is old learns of it when it is refused.
 
-A `take` can arrive twice, because its sender repeats it when no reply comes. Installing the old contents again would undo whatever has been written since. This is why <Try on="group" do="29-31">a move carries the table's version</Try>, and a group ignores one that it has already installed. We ran one client's two puts and a move with a repeated `take` in all 133 orders that the messages allow. The code above never lost the last put. Without the version check, 30 orders did.<Side>Real groups hand over one more thing: which requests they have already answered. Otherwise a client that repeats a request after the move has it [[systems/distributed-systems/foundations/RPC|carried out twice]].</Side>
+A `take` can arrive twice, because group 1 keeps what it gave away, in `sent`, and sends it again when no reply comes. Installing the old contents again would undo whatever has been written since. This is why <Try on="group" do="29-31">a move carries the table's version</Try>, and a group ignores one that it has already installed. We ran one client's two puts and a move with a repeated `take` in all 133 orders that the messages allow. The code above never lost the last put. Without the version check, 30 orders did.<Side>Real groups hand over one more thing: which requests they have already answered. Otherwise a client that repeats a request after the move has it [[systems/distributed-systems/foundations/RPC|carried out twice]].</Side>
 
-Between `give` and `take` nobody serves shard 7. Redis Cluster shortens the gap by moving a slot key by key. For a key that has already left, the old server answers `ASK`, which means “try there, this once”. After the whole slot has moved it answers `MOVED`, which means “change your table”.
+Between `give` and `take` nobody serves shard 7. Redis Cluster shortens the gap by moving a slot key by key. For a key that has already left, the old server [answers `ASK`](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), which means “try there, this once”. After the whole slot has moved it answers `MOVED`, which means “change your table”.
 
 Two keys in different shards may be in different logs, and changing both safely then takes [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]]. It is cheaper to put them in one shard, and that has to be decided before the first write, because the hash is the step that never changes. If a Redis key contains braces, only the part inside them is hashed. `{user:1000}.name` and `{user:1000}.surname` are therefore in the same slot on whichever server holds it, and one `MSET` changes both, except at the moment when only one of them has moved.
 
