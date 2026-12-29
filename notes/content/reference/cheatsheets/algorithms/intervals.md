@@ -46,7 +46,6 @@ Interval scheduling picks as many pairwise compatible intervals as possible from
 
 - [[algorithms/design-techniques/greedy-algorithms|Greedy Algorithms]]
 - [[algorithms/design-techniques/dynamic-programming#Weighted Interval Scheduling|Weighted Interval Scheduling]], which needs dynamic programming
-- [[algorithms/practice/problem-set-4|Problem Set 4 Notes]]
 - [[algorithms/optimization/approximation-algorithms|Approximation Algorithms]]
 - [[algorithms/graphs/network-flows|Network Flow Algorithms]]
 - [[reference/cheatsheets/algorithms/divide-and-conquer|Divide and Conquer Algorithms]]

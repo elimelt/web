@@ -1,0 +1,225 @@
+// The writing conventions on top of plain Markdown: [[links]], checked links,
+// callouts, Mermaid fences, and component tags found by name.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { CONTENT, ROOT, headingId, resolve } from "./corpus.ts";
+
+type Node = {
+  type: string;
+  value?: string;
+  url?: string;
+  lang?: string | null;
+  name?: string | null;
+  depth?: number;
+  children?: Node[];
+  attributes?: { type: string; name: string; value: unknown }[];
+  data?: Record<string, unknown>;
+  position?: { start: { line: number } };
+};
+type VFile = { path?: string; history?: string[]; value: unknown };
+
+const SRC = path.join(ROOT, "src");
+const strict = process.env.NOTES_LINKS !== "warn";
+export const problems: string[] = [];
+
+/** Reports a mistake in a note with its place, and stops a real build. */
+function mistake(file: string, node: Node | undefined, why: string): void {
+  const line = node?.position?.start.line;
+  const message = `content/${file}${line ? `:${line}` : ""}: ${why}`;
+  if (strict && process.env.NODE_ENV === "production") throw new Error(message);
+  if (!problems.includes(message)) {
+    problems.push(message);
+    console.warn(message);
+  }
+}
+
+const walk = (node: Node, visit: (node: Node, parent: Node | null, i: number) => number | void, parent: Node | null = null, i = 0): number | void => {
+  const next = visit(node, parent, i);
+  if (next !== undefined) return next;
+  for (let k = 0; k < (node.children?.length ?? 0); k++) {
+    const jump = walk(node.children![k], visit, node, k);
+    if (typeof jump === "number") k = jump - 1;
+  }
+};
+
+const text = (s: string): Node => ({ type: "text", value: s });
+
+const noteFile = (file: VFile): string | null => {
+  const full = file.path ?? file.history?.[0];
+  if (!full) return null;
+  const rel = path.relative(CONTENT, full);
+  return rel.startsWith("..") ? null : rel.split(path.sep).join("/");
+};
+
+// ---- [[links]] and checked links
+
+const WIKI = /(!?)\[\[([^\[\]|#]*)(#[^\[\]|]*)?(?:\\?\|([^\[\]]*))?\]\]/g;
+
+function link(raw: string, hash: string | undefined, words: string | undefined, file: string, node: Node): Node {
+  const heading = hash?.slice(1).split("#").at(-1)?.trim();
+  const id = heading ? `#${headingId(heading)}` : "";
+  if (!raw) return { type: "link", url: id, children: [text(words ?? heading ?? "")] };
+  const to = resolve(raw, file);
+  if ("error" in to) {
+    mistake(file, node, `the link ${to.error}`);
+    return text(words ?? raw);
+  }
+  return { type: "link", url: to.url + id, children: [text(words ?? to.note?.front.title ?? raw)] };
+}
+
+export function remarkNotes() {
+  return (tree: Node, vfile: VFile) => {
+    const file = noteFile(vfile);
+    if (!file) return;
+    walk(tree, (node, parent, i) => {
+      if (node.type === "text" && parent && node.value!.includes("[[")) {
+        const out: Node[] = [];
+        let last = 0;
+        for (const m of node.value!.matchAll(WIKI)) {
+          if (m.index > last) out.push(text(node.value!.slice(last, m.index)));
+          const [, embed, raw, hash, words] = m;
+          if (embed) {
+            const to = resolve(raw, file);
+            if ("error" in to) mistake(file, node, `the image ${to.error}`);
+            else out.push({ type: "image", url: to.url, alt: words ?? "" } as Node);
+          } else out.push(link(raw, hash, words, file, node));
+          last = m.index + m[0].length;
+        }
+        if (!last) return;
+        if (last < node.value!.length) out.push(text(node.value!.slice(last)));
+        parent.children!.splice(i, 1, ...out);
+        return i + out.length;
+      }
+      if (["link", "image", "definition"].includes(node.type) && node.url) node.url = checked(node.url, file, node);
+      if (node.type === "code" && node.lang === "mermaid" && parent) {
+        parent.children![i] = {
+          type: "mermaid",
+          data: { hName: "pre", hProperties: { className: ["mermaid"] }, hChildren: [{ type: "text", value: node.value }] },
+        };
+      }
+      if (node.type === "blockquote") callout(node);
+    });
+  };
+}
+
+function checked(url: string, file: string, node: Node): string {
+  if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(url)) return url;
+  if (url.startsWith("/_") || url.startsWith("/@")) return url;
+  const [, target, rest = ""] = /^([^?#]*)(.*)$/s.exec(url)!;
+  const to = resolve(target, file);
+  if ("error" in to) {
+    mistake(file, node, `the link ${to.error}`);
+    return url;
+  }
+  return to.url + rest;
+}
+
+// ---- > [!note]- Title
+
+const NAMES: Record<string, string> = { tldr: "abstract", summary: "abstract", hint: "tip", important: "tip", caution: "warning", attention: "warning", cite: "quote", faq: "question", help: "question" };
+
+function callout(node: Node): void {
+  const first = node.children?.[0];
+  const head = first?.type === "paragraph" ? first.children?.[0] : undefined;
+  const m = head?.type === "text" ? /^\[!([a-zA-Z]+)\]([+-]?)[ \t]*/.exec(head.value!) : null;
+  if (!m || !first?.children) return;
+  const kind = NAMES[m[1].toLowerCase()] ?? m[1].toLowerCase();
+  head!.value = head!.value!.slice(m[0].length);
+  // The title is the rest of the first line; what follows the line break is body.
+  const title: Node[] = [];
+  const body: Node[] = [];
+  let inBody = false;
+  for (const child of first.children) {
+    if (inBody) body.push(child);
+    else if (child.type === "text" && child.value!.includes("\n")) {
+      const at = child.value!.indexOf("\n");
+      title.push(text(child.value!.slice(0, at)));
+      body.push(text(child.value!.slice(at + 1)));
+      inBody = true;
+    } else if (child.type === "break") inBody = true;
+    else title.push(child);
+  }
+  const named = title.some((t) => t.type !== "text" || t.value!.trim());
+  const rest = [...(body.some((b) => b.type !== "text" || b.value!.trim()) ? [{ type: "paragraph", children: body }] : []), ...node.children!.slice(1)];
+  const words = named ? title : [text(kind[0].toUpperCase() + kind.slice(1))];
+  const fold = m[2] !== "";
+  node.data = {
+    hName: fold ? "details" : "aside",
+    hProperties: { className: ["callout", kind], ...(m[2] === "+" ? { open: true } : {}) },
+  };
+  node.children = [{ type: "paragraph", data: { hName: fold ? "summary" : "p", hProperties: { className: ["callout-title"] } }, children: words }, ...rest];
+}
+
+// ---- Component tags, found by name
+
+function astroFiles(dir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (d: string) => {
+    if (!existsSync(d)) return;
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) visit(full);
+      else if (e.name.endsWith(".astro")) {
+        const name = e.name.slice(0, -6);
+        if (out.has(name)) throw new Error(`${path.relative(ROOT, full)} and ${path.relative(ROOT, out.get(name)!)} are both called ${name}`);
+        out.set(name, full);
+      }
+    }
+  };
+  visit(dir);
+  return out;
+}
+
+const own = (file: string): Map<string, string> => {
+  const dir = path.join(SRC, "figures", file.replace(/\.mdx?$/, ""));
+  return astroFiles(dir);
+};
+
+/** Imports each component a note uses: its own figures, then the shared parts, then the old site's figures. */
+export function remarkComponents() {
+  return (tree: Node, vfile: VFile) => {
+    const file = noteFile(vfile);
+    if (!file?.endsWith(".mdx")) return;
+    const wanted = new Map<string, Node>();
+    walk(tree, (node) => {
+      if ((node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") && /^[A-Z]/.test(node.name ?? "")) {
+        if (!wanted.has(node.name!)) wanted.set(node.name!, node);
+      }
+      if (node.type === "mdxjsEsm") mistake(file, node, "notes have no imports or exports; components are found by name (see AGENTS.md)");
+    });
+    if (!wanted.size) return;
+    const mine = own(file);
+    const shared = astroFiles(path.join(SRC, "components"));
+    const old = astroFiles(path.join(SRC, "legacy/generated"));
+    for (const [name, node] of wanted) {
+      const from = mine.get(name) ?? shared.get(name) ?? old.get(name);
+      if (!from) {
+        mistake(file, node, `<${name}> is neither in src/figures/${file.replace(/\.mdx$/, "")}/ nor a shared part`);
+        continue;
+      }
+      tree.children!.unshift(importNode(name, from));
+    }
+  };
+}
+
+const importNode = (name: string, from: string): Node => ({
+  type: "mdxjsEsm",
+  value: "",
+  data: {
+    estree: {
+      type: "Program",
+      sourceType: "module",
+      comments: [],
+      body: [
+        {
+          type: "ImportDeclaration",
+          specifiers: [{ type: "ImportDefaultSpecifier", local: { type: "Identifier", name } }],
+          source: { type: "Literal", value: from, raw: JSON.stringify(from) },
+          attributes: [],
+        },
+      ],
+    },
+  },
+});
+
+export const readContent = (rel: string): string => readFileSync(path.join(CONTENT, rel), "utf8");
