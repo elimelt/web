@@ -14,61 +14,110 @@ authors:
 status: evergreen
 description: How feedback holds state in a circuit, how D flip-flops and registers synchronize signals with a clock, and the timing constraints that set the maximum clock frequency.
 sources:
-  - title: UW CSE 369 lecture notes
+  - title: UW CSE 369, Spring 2024, Sequential Logic slides
+    url: https://courses.cs.washington.edu/courses/cse369/24sp/lectures/04/CSE369-Sp24-04-SL.pdf
     type: lecture
+  - title: Chaney and Molnar (1973), Anomalous behavior of synchronizer and arbiter circuits
+    url: https://ibm1401.computerhistory.org/AnomalousSynchronizer_ChaneyMolnar_IEEE1973.pdf
+    type: paper
+  - title: Salman et al. (2007), Exploiting Setup–Hold-Time Interdependence in Static Timing Analysis
+    url: https://hajim.rochester.edu/ece/sites/friedman/papers/TCAD_07.pdf
+    type: paper
 ---
 
-Two inverters, each driving the input of the other, form a loop that holds either 0 or 1 indefinitely. This cross-coupled pair is the simplest storage element, and latches and flip-flops add inputs that control when a new value is written into such a loop.
+Connect two inverters in a ring and the ring remembers: if one wire is 1 the other is 0, and each keeps the other so. Nothing can change its mind, though. The rest of a flip-flop is a way of opening the ring for a moment and closing it again.
 
-*Feedback* of this kind is what makes a circuit sequential. Its outputs depend on stored state as well as on its present inputs, while a [[hardware/digital-design/combinational-logic|combinational]] circuit has no feedback and computes its outputs from the present inputs alone.
+<RingDoor />
 
-In a synchronous design, registers clocked by a common clock separate blocks of combinational logic. A register samples the output of the block feeding it only at clock edges. Glitches and intermediate values that appear while the block settles therefore never reach downstream logic, provided the output settles before the next edge.
+## A ring that remembers
 
-In a **finite state machine (FSM)**, a register holds the current state and combinational logic computes the next state and the outputs from it.
+A [[hardware/digital-design/combinational-logic|combinational circuit]] has no loops, and what comes out depends only on what is going in now. A circuit whose output feeds back into itself can also depend on what went in earlier. That is what *sequential* means, and the ring is the smallest example: it holds its bit for as long as it has power.
 
-## Positive edge-triggered D flip-flop
+It can also hold something that isn't a bit. A wire carries a voltage, and somewhere between 0 and 1 there is one voltage at which an inverter puts out exactly what it takes in. Both wires can sit there.
 
-On the rising edge of the clock, the flip-flop samples its input $D$ and transfers it to its output $Q$. At all other times $Q$ does not respond to changes on $D$ and holds the previously sampled value. This *synchronizes* the input with the clock, since input changes take effect only at rising clock edges. A level-sensitive (positive) latch, by contrast, passes $D$ through to $Q$ for as long as the clock is high, so a change on $D$ during that time reaches $Q$ immediately.
+Any disturbance is amplified on each trip round the ring until the wires reach 0 and 1, but the smaller it is to begin with, the longer that takes. A flip-flop can end up in this state too, when its input changes at the wrong moment.
 
-## Registers
+## One door makes a latch
 
-An $n$-bit register is $n$ flip-flops sharing a clock. Registers often have a `reset` input that forces them to a known state. With a synchronous reset, as written in SystemVerilog by `always_ff @(posedge clk) if (reset) ...`, the register loads the reset value at a rising clock edge while `reset` is high. An asynchronous reset acts as soon as it is asserted, without waiting for an edge.
+Now put a switch in the ring, as on the right. While the clock is 1, the switch connects D and the ring is open: Q follows whatever D does. When the clock falls, the switch closes the ring around the value that D has just put into it, and Q keeps that value until the clock rises again.
 
-## Flip-flop timing
+This is a *level-sensitive latch*. Hardware languages will build you one without being asked if [[hardware/digital-design/verilog-review|a combinational block leaves a case out]].
 
-- **Setup time** $t_{setup}$: how long the input must be stable *before* the clock trigger for a proper read.
-- **Hold time** $t_{hold}$: how long the input must be stable *after* the clock trigger for a proper read.
-- **Clock-to-Q delay** $t_{clk\text{-}to\text{-}Q}$: how long the output takes to change after a clock trigger.
+A latch makes a poor counter. The next count is Q + 1, computed from Q and fed back to D, and while the door is open the new count goes straight through and is counted again. One tick adds however many trips fit into the time the clock is high, and nothing makes that number one.
 
-Let $t_{input, i}$ be the time at which the input of a register changes for the $i$-th time within a clock cycle, measured from the clock edge. Every change must land in the window
+## Two doors make a flip-flop
+
+The cure is a second latch behind the first, with its door on the opposite half of the clock. The first door is open while the clock is 0, the second while it is 1. On a rising edge the first ring closes around D, and the second opens to show what the first has caught.
+
+From the outside, Q can change only at a rising edge, and it then takes the value that D had there. This is a *positive edge-triggered D flip-flop*, and $n$ of them on one clock are an $n$-bit register:
+
+<Listing id="reg" file="sequential-logic-experiments/register.sv" lines="5-7" name="An N-bit register with a reset" />
+
+The reset here is synchronous: it waits for the edge, as D does. With `always_ff @(posedge clk or posedge reset)` it would be asynchronous and act at once.
+
+Registers also hide what happens between edges. While the logic is working out an answer, its wires may [[hardware/digital-design/waveform-diagram|glitch]] through wrong ones, but no register looks before the next edge. If the register holds a state and the logic computes the next state from it, the two together are a [[hardware/digital-design/algorithmic-state-machines|finite state machine]].
+
+All of this assumes that D *has* a value at the edge, and isn't in the middle of changing.
+
+## Arriving late
+
+Here is the whole flip-flop, in a model where every gate takes one unit of time. A door counts as a gate, so each ring is three gates long. The inverter that carries the clock to the first door counts too, so that door shuts one gate delay *after* the edge.
+
+D changes 1.5 gate delays before the edge, and Q gets the new value, though later than usual. Move D closer to the edge. Does Q go straight from the new value to the old one?
+
+<ClosingRing id="ring" />
+
+| D changes | Q |
+| --- | --- |
+| 3 gate delays before the edge, or earlier | has the new value 3 gate delays after it |
+| between 3 and 1 before | has the new value, one unit later for each unit D is |
+| from 1 before up to the edge | never settles |
+| after the edge | keeps the old value |
+
+A value that left D 3 units before the edge has crossed the first ring when the second door opens, and has only the second ring to go. One that left later finds the door already open and has to cross both rings after leaving D, so whatever D loses, Q loses.
+
+Whether Q gets the new value at all is decided in the first ring, as its door shuts. With D <Try on="ring" do="-1.5 1">1.5 before the edge</Try>, that is 2.5 units after D changed, and the new value fills two and a half of the ring's three gates. Half a gate of the old value is left. A gate in this model can't pass on a pulse shorter than its own delay, so the next one swallows it.
+
+With D <Try on="ring" do="-0.5 1">0.5 before</Try>, old and new have 1.5 gates each. Both are long enough to survive, and they follow each other round the ring for good. Press Play to watch them.
+
+The new value therefore has to fill more than two gates before the door shuts. That is where *setup* comes from. The value after it has to fill less than one, or it survives in the ring as well, and that is *hold*: D must stay put until the door is too nearly shut for the next value to matter.
+
+Suppose the inverter in front of the first door took two units instead of one. What would that do to setup and hold?
+
+<details>
+<summary>What a slower door changes</summary>
+
+The door shuts one unit later, and both limits move with it. D may now arrive right up to the edge, but has to stay for one unit after it. The stretch in which D must not change is still one gate wide: the inverter only decides where it lies.
+
+</details>
+
+Being right and being on time are different things. In the model, Q is right if D comes more than 1 gate delay before the edge, but on time only if D comes 3 before. The setup time printed for a real cell is a point chosen between those two. A common choice is the moment from which [Q comes 10% later than usual](https://hajim.rochester.edu/ece/sites/friedman/papers/TCAD_07.pdf), which here gives 2.7.
+
+The model leaves the ring undecided for ever. A real ring caught between two values hovers near the middle voltage, or oscillates, and then falls to 0 or 1. Chaney and Molnar [recorded both in 1973](https://ibm1401.computerhistory.org/AnomalousSynchronizer_ChaneyMolnar_IEEE1973.pdf). This is *metastability*.
+
+It rarely lasts long, but there is no time after which it is certain to be over, and no telling to which side the ring will fall. When a simulator prints X for such a Q, it means "0 or 1, I can't tell which".
+
+## One cycle, two deadlines
+
+A data sheet reduces all this to three numbers:
+
+- **Setup time** $t_{setup}$: how long D must be stable *before* the clock edge.
+- **Hold time** $t_{hold}$: how long D must be stable *after* the clock edge.
+- **Clock-to-Q delay** $t_{clk\text{-}to\text{-}Q}$: how long after the edge Q changes.<Side>Real cells list a shortest and a longest clock-to-Q. The longest belongs in `max_delay` below and the shortest in `min_delay`. Here they are the same.</Side>
+
+Between two edges, then, D may change only at times $t$ after the first one with
 
 $$
-t_{hold} \le t_{input, i} \le t_{period} - t_{setup}
+t_{hold} \le t \le t_{period} - t_{setup}.
 $$
 
-The lower bound keeps the input stable long enough after the edge for the old value to latch, and the upper bound keeps it stable through the setup window before the next edge.
+What makes D change is either a register, whose Q moves one clock-to-Q after the edge and then has to pass through logic, or an input from outside. UW's CSE 369, the course behind these notes, treats an outside input as changing exactly at the edge.
 
-The simulated flip-flop below has the parameters of the [[hardware/digital-design/sequential-logic#Worked example|worked example]] and runs at its 8 ns minimum period. Clicking or dragging across the D row redraws the input. Only the value D holds through each shaded window reaches Q: a pulse between two windows never appears at the output, and a change inside a window is marked as a violation, after which the simulation shows Q as unknown (X) until the next edge at which D is stable.
+Take flip-flops with a clock-to-Q of 1 ns, a setup time of 1 ns and a hold time of 0.5 ns. The register feeds itself through logic that takes between 2 and 6 ns, and an outside input reaches it through logic that takes between 0.3 and 4 ns. Can this circuit run on an 8 ns clock?
 
-<DffSampler />
+<TwoDeadlines />
 
-A path into a register starts either at another register, whose output changes $t_{clk\text{-}to\text{-}Q}$ after the edge, or at an external input. Following the course, the formulas treat an external input as changing at the clock edge, and a path from it contributes only its combinational delay. In them, `_reg` and `_input` mark which kind of path a combinational delay belongs to. External inputs that are not synchronized to the clock can change at any time and may violate either bound.
-
-### Minimum delay
-
-If the shortest path to a register input is too short, the input can change before the state is locked in, violating $t_{hold}$:
-
-```plaintext
-min_delay = min(clk_to_q + min_cl_reg, min_cl_input)
-min_delay >= t_hold
-```
-
-> [!warning] A slower clock never fixes a hold violation
-> The hold constraint compares `min_delay` against $t_{hold}$, and the clock period appears nowhere in it. If the shortest path is too fast, the only fix is adding delay to that path or using a flip-flop with a smaller hold time. Slowing the clock adds margin only against setup violations.
-
-### Maximum clock frequency
-
-The clock can only run as fast as the slowest path that must deliver a correct next state to a register:
+The slowest path makes it with nothing to spare. It has to beat the *next* edge by the setup time, and that sets the period:
 
 ```plaintext
 max_delay  = max(clk_to_q + max_cl_reg, max_cl_input)
@@ -76,16 +125,34 @@ min_period = max_delay + t_setup
 max_freq   = 1 / min_period
 ```
 
-### Worked example
+Here that is max(1 + 6, 4) + 1 = 8 ns, or 125 MHz. In a real design the [[hardware/digital-design/static-timing-analysis|slowest path]] is one among millions, and a tool finds it.
 
-Take flip-flops with $t_{clk\text{-}to\text{-}Q} = 1$ ns, $t_{setup} = 1$ ns and $t_{hold} = 0.5$ ns. One register feeds itself through logic with delays between 2 ns and 6 ns, and an external input reaches the same register through logic with delays between 0.3 ns and 4 ns.
+## Minimum delay
 
-- Setup: `max_delay` $= \max(1 + 6,\ 4) = 7$ ns, so the minimum period is $7 + 1 = 8$ ns and the maximum frequency is $1/(8\text{ ns}) = 125$ MHz.
-- Hold: `min_delay` $= \min(1 + 2,\ 0.3) = 0.3$ ns $< 0.5$ ns, a hold violation on the input path. Adding at least 0.2 ns of delay (for example, buffers) to that path fixes it, and raises that path's maximum delay to 4.2 ns, which is still below 7 ns.
+The last arrow, in red, does fail, and it fails by being fast. The edge that shuts the door on this value is the same edge that sends the next value on its way, and if that arrives within the hold time, it gets into the closing ring.
 
-## Related
+```plaintext
+min_delay = min(clk_to_q + min_cl_reg, min_cl_input)
+min_delay >= t_hold
+```
 
-- [[hardware/digital-design/waveform-diagram|Waveform Diagrams]]
-- [[hardware/digital-design/algorithmic-state-machines|Algorithmic State Machines]]
-- [[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]
-- [[hardware/digital-design/verilog-review|SystemVerilog Review]] (latches and flip-flops in SystemVerilog)
+The period appears nowhere in that rule. Slowing the clock moves the right-hand edge of the drawing further right and leaves everything at the left-hand edge where it was, so a slower clock can't help.
+
+In the example, min(1 + 2, 0.3) = 0.3 ns, which is less than 0.5 ns. The outside input gets there 0.2 ns too soon, and the cure is to put buffers worth 0.2 ns or more in its way. They slow that input's slowest path too, from 4 to 4.2 ns, which is still well under 7, so the clock keeps its 125 MHz.
+
+The path from the register would be safe with no logic at all, because clock-to-Q alone is longer than the hold time. That is why one flip-flop can feed the next directly in a shift register, provided both see the edge at the same moment.
+
+## Three chips come back
+
+The first is right at 50 MHz and wrong at 100. The second is wrong at 100 MHz and still wrong at one tick a second. The third reads a push button and goes wrong now and then, at any clock speed. Where do you look?
+
+<details>
+<summary>The path to blame in each</summary>
+
+**First chip:** setup, on the longest path. More time helped, so something was arriving late. Shorten that path or keep the slower clock.
+
+**Second chip:** if it is timing at all, it is hold, on the shortest path. No clock speed helps. Add delay to that path.
+
+**Third chip:** no path is to blame. A finger follows no clock, so sooner or later the button changes just as the door shuts, whatever the delays are. Put two flip-flops in a row between the button and everything else. The first may be left hovering, and it then has nearly a whole period to fall to one side before the second looks. Failures become rarer with every extra bit of waiting, but never impossible.
+
+</details>
