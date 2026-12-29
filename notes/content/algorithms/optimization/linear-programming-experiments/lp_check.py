@@ -122,6 +122,25 @@ G = nx.DiGraph()
 G.add_weighted_edges_from(edges, weight="capacity")
 assert nx.maximum_flow_value(G, "s", "t") == 9
 
+
+def max_flow(room):  # solved as the linear program, with other capacities
+    r = linprog([-(u == "s") for u, _, _ in edges], A_eq=[[(u == v) - (w == v) for u, w, _ in edges] for v in "abcd"],
+                b_eq=[0] * 4, bounds=[(0, cap) for cap in room], method="highs-ds")
+    return round(-r.fun, 9)
+
+
+# The largest flow when one pipe has room for one more, for the figure.
+caps = [cap for _, _, cap in edges]
+widened = [max_flow([cap + (i == k) for k, cap in enumerate(caps)]) for i in range(len(caps))]
+assert widened == [9 + (f"{u}->{w}" in priced) for u, w, _ in edges]
+
+# Whole corners: every square part of the balance rules has determinant 0, 1 or -1.
+M = np.array([[(u == v) - (w == v) for u, w, _ in edges] for v in "abcd"], float)
+for k in range(1, 5):
+    for rows in itertools.combinations(range(4), k):
+        for cols in itertools.combinations(range(len(edges)), k):
+            assert round(np.linalg.det(M[np.ix_(rows, cols)]), 9) in (-1, 0, 1)
+
 # What the prices are in the table's other four problems.
 D = nx.DiGraph()
 D.add_weighted_edges_from([("s", "a", 4), ("s", "b", 1), ("b", "a", 2), ("a", "t", 3), ("b", "t", 7)])
@@ -164,5 +183,5 @@ for n in range(3, 8):
     assert whole == n - 1
 assert round(np.linalg.det([[1, 1, 0], [0, 1, 1], [1, 0, 1]])) == 2
 
-json.dump({"bakery": bakery, "flow": out.splitlines()}, sys.stdout, indent=1)
+json.dump({"bakery": bakery, "flow": out.splitlines(), "widened": widened}, sys.stdout, indent=1)
 print()
