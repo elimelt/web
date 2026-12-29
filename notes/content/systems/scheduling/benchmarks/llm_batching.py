@@ -53,7 +53,8 @@ def simulate(requests, kv_budget_tokens, batch_token_budget, chunk):
         batch_budget = batch_token_budget
 
         for r in list(active):
-            if r.remaining_decode > 0:
+            # A prompt has to be processed whole before its first token.
+            if r.remaining_prefill == 0 and r.remaining_decode > 0:
                 r.remaining_decode -= 1
                 batch_budget -= 1
                 if r.first_token_time is None:
