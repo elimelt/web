@@ -3,7 +3,7 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { N } from "./model.ts";
 import type { Picture } from "./model.ts";
-import { address, grey, state } from "./render.ts";
+import { address, grey, partsOf, state } from "./render.ts";
 
 /** A canvas in place of the build-time image, so that dragging doesn't flicker. */
 function painter(img: HTMLImageElement): (picture: Picture) => void {
@@ -32,7 +32,8 @@ define("svd-parts", (root) => {
     const now = state(k);
     paint.smeared(now.smeared);
     paint.undone(now.undone);
-    for (const name of ["k", "k-smeared", "k-undone"]) say(name, String(k));
+    say("k", String(k));
+    for (const name of ["k-smeared", "k-undone"]) say(name, partsOf(k));
     say("note-smeared", now.smearedNote);
     say("note-undone", now.undoneNote);
     say("sigma", now.sigma);

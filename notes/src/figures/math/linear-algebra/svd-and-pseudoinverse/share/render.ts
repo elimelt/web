@@ -29,7 +29,7 @@ ${inFile.map((s, i) => `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(s).toFixed(1
 <text x="${W}" y="${(floor - 16).toFixed(1)}" text-anchor="end">rounding error, 0.29</text>
 <g class="ss-truth" display="none"><path d="M${line.map(([a, b]) => `${a.toFixed(1)} ${b.toFixed(1)}`).join("L")}"/><circle class="ss-ring" cx="${at[0]}" cy="${at[1]}" r="8"/>
 <text x="${at[0]}" y="${(Number(at[1]) - 18).toFixed(1)}" text-anchor="middle">${drowned}</text>
-<text class="ss-quiet" x="${W}" y="${(floor + 48).toFixed(1)}" text-anchor="end">from the photo alone</text></g>
+<text class="ss-quiet" x="${(x(line.findIndex(([, v]) => v > floor + 48) + 1) + 16).toFixed(1)}" y="${(floor + 48).toFixed(1)}">from the photo alone</text></g>
 ${powers}
 ${[1, 32, 64, 96, N].map(tick).join("")}
 </svg>

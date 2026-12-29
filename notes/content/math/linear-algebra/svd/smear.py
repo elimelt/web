@@ -95,7 +95,7 @@ out = {
 }
 (HERE / "smear_results.json").write_text(json.dumps(out) + "\n")
 
-assert np.allclose(undo(A, B.T, 0.022).T, undone(57))
+assert np.allclose(undo(A, B.T, 0.024).T, undone(56))
 assert np.allclose(undo(A, B.T, 0).T, B @ np.linalg.pinv(A).T, rtol=1e-3, atol=1e3)
 print({k: v for k, v in out.items() if not isinstance(v, list)})
 for k in (1, 8, 16, 24, 32, 40, 50, 54, 56, 57, 58, 60, 64, 72, 80, 100, 128):

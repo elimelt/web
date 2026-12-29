@@ -6,7 +6,7 @@ const KEEP = 4;
 
 export interface Lever { rule: string; to: (s: number, i: number) => number; gives: string }
 export const UNDO: Lever[] = [
-  { rule: "1/σ", to: (s) => 1 / s, gives: "The pseudoinverse. A 0 stays 0." },
+  { rule: "1/σ", to: (s) => 1 / s, gives: "The pseudoinverse. A&nbsp;0 stays&nbsp;0." },
   { rule: "1/σ, then 0", to: (s, i) => (i < KEEP ? 1 / s : 0), gives: "The truncated SVD, the cut above." },
   { rule: "σ/(σ² + λ²)", to: (s) => s / (s * s + LAMBDA * LAMBDA), gives: "Ridge regression, a cut with a soft edge." },
 ];

@@ -26,7 +26,7 @@ test("the file alone gives a cut as good as the best one, to two digits", () => 
   assert.equal(drowned, 57);
   assert.equal(rms(undo(drowned - 1), PHOTO).toFixed(1), rms(undo(START), PHOTO).toFixed(1));
   assert.equal(beforeRounding.findIndex((s) => s < ERROR_FLOOR) + 1, 57);
-  assert.ok(SIGMA[START - 1] > 0.022 && SIGMA[START] < 0.022);
+  assert.ok(SIGMA[drowned - 2] > 0.024 && SIGMA[drowned - 1] < 0.024);
 });
 
 test("all parts return the unrounded smear to the photo, to a thousandth of a grey level", () => {

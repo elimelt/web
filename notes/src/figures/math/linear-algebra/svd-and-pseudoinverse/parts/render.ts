@@ -47,6 +47,9 @@ const factor = (x: number): string => {
   return `${(x / 10 ** e).toFixed(1)} × 10${e < 0 ? "⁻" : ""}${digits}`;
 };
 
+/** "57 parts", but "part" for one, to follow "the first" and "the same". */
+export const partsOf = (k: number): string => (k === 1 ? "part" : `${k} parts`);
+
 export interface State { smeared: Picture; undone: Picture; smearedNote: string; undoneNote: string; sigma: string; inverse: string; tone: string; place: string; zone: string }
 
 export function state(k: number): State {
@@ -75,10 +78,10 @@ export function render(): string {
   const now = state(START);
   const both = ticks("sp-sigma", (s) => s) + ticks("sp-inverse", (s) => 1 / s);
   return `<div class="sp-pictures">
-<div><p class="sp-head"><b>Smeared</b> by the first <output data-part="k-smeared">${START}</output> parts</p>
+<div><p class="sp-head"><b>Smeared</b> by the first <output data-part="k-smeared">${partsOf(START)}</output></p>
 <img data-part="smeared" src="${address(now.smeared)}" width="${N}" height="${N}" alt="A rat behind a keyboard, smeared sideways">
 <p class="sp-foot"><output data-part="note-smeared">${now.smearedNote}</output></p></div>
-<div><p class="sp-head"><b>The saved smear undone</b> by the same <output data-part="k-undone">${START}</output></p>
+<div><p class="sp-head"><b>The saved smear undone</b> by the same <output data-part="k-undone">${partsOf(START)}</output></p>
 <img data-part="undone" src="${address(now.undone)}" width="${N}" height="${N}" alt="The smeared picture after undoing: the keys of the keyboard are separate again">
 <p class="sp-foot"><output data-part="note-undone">${now.undoneNote}</output></p></div>
 </div>
