@@ -29,5 +29,5 @@ In an interview or a contest the hard part is often to see which algorithm a pro
 
 The first two rows are the notes of this section. Both spend their time on what goes wrong, since the code itself is short.
 
-- **[[algorithms/practice/sliding-window|Sliding window pattern]]**. When may you forget a start? You rule on nine problems, five of which the usual loop gets wrong, and see what to do about those. It asks for no other note first, so take this one if you have time for just one of the two.
-- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**. What should a vertex be? A locked door defeats a correct search, because *where you are* leaves out *whether you have the key*. Put that right, and one function solves the maze, the 8-puzzle and a maze with walls you can break. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.
+- **[[algorithms/practice/sliding-window|Sliding window pattern]]**. Two pointers that only move forward. You judge nine problems, five of which the usual loop gets wrong, and see what to do about those. It needs no other note first, so take this one if you only have time for one.
+- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**. How to turn a puzzle into a graph. In a maze with a locked door, marking *where you are* isn't enough: *whether you have the key* matters too. After that, one function solves the maze, the 8-puzzle and a maze with walls you can break. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.

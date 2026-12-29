@@ -12,7 +12,7 @@ authors:
   - claude-opus-5-5
 ---
 
-Two notes, in either order. One is about knowing that you have arrived, and the other about getting there.
+Two notes, in either order. Pick the one that asks your question.
 
 ## Is this answer the best one?
 
@@ -22,7 +22,7 @@ Read this if your problem has limits, such as a budget, or if you have to prove 
 
 ## Which way now, and how far?
 
-**[[math/optimization/numerical-optimization|Numerical optimization]]**. You stand in a valley and can feel only the slope. Each step multiplies the error in a direction by one minus the step size times the curvature there, which is why gradient descent crawls or blows up. Momentum, Newton's method and Adam each do something about it.
+**[[math/optimization/numerical-optimization|Numerical optimization]]**. Gradient descent uses one step size for every direction. Where the slope changes slowly it crawls, and where the slope changes fast it can blow up. The note shows why, and what momentum, Newton's method and Adam do about it.
 
 Read this if you train models. It uses **[[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]** in one place, and takes the gradient as given. **[[math/matrix-calculus|Matrix calculus]]** shows how to derive one.
 

@@ -14,13 +14,13 @@ If a symbol or a step in another note sent you here, open the **[[math/linear-al
 
 ## Linear algebra, in order
 
-1. **[[math/linear-algebra/elementry-linear-algebra|Elementary linear algebra]]**. Rebuild a lost matrix from its row-reduced form, and learn to read rank, span and kernel off it.
-2. **[[math/linear-algebra/orthogonality-projections-least-squares|Least squares]]**. Why fitting a line one coefficient at a time never quite finishes, and how perpendicular columns end that.
+1. **[[math/linear-algebra/elementry-linear-algebra|Elementary linear algebra]]**. What row reduction keeps, and how to read rank, span and kernel off the result.
+2. **[[math/linear-algebra/orthogonality-projections-least-squares|Least squares]]**. How to fit a line to points, and why perpendicular columns make it easy.
 3. **[[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]**. What multiplying by the same matrix a hundred times does, worked out without doing it.
-4. **[[math/linear-algebra/svd-and-pseudoinverse|SVD]]**. Which parts of a matrix you can drop, and why those same parts matter most when you undo a blur. It draws on the two notes above it.
+4. **[[math/linear-algebra/svd-and-pseudoinverse|SVD]]**. Which parts of a matrix you can drop, and why those same parts matter most when you undo a blur. It draws on notes 2 and 3.
 
-## Gradients, best answers, bad luck
+## Gradients, optimization, probability
 
 - **[[math/matrix-calculus|Matrix calculus]]**. The gradients in a neural network, all derived with one move. It needs matrix products and little more, and **[[ml/deep-learning/neural-networks-from-scratch|Neural networks from scratch]]** puts it to use.
-- **[[math/optimization/index|Optimization]]**. Two notes: **[[math/optimization/convexity-lagrangians-kkt|Convexity and KKT]]** proves that an answer is the best, and **[[math/optimization/numerical-optimization|Numerical optimization]]** walks downhill to one.
-- **[[math/probability/probability-expectation-concentration|Concentration bounds]]**. How likely a value far from the average is, given only a little about it. This is what sizes samples and alerts, and most proofs in **[[algorithms/probabilistic/index|Probabilistic data structures]]** rest on it.
+- **[[math/optimization/index|Optimization]]**. Two notes: **[[math/optimization/convexity-lagrangians-kkt|Convexity and KKT]]** proves that an answer is the best, and **[[math/optimization/numerical-optimization|Numerical optimization]]** gets to one by following the slope.
+- **[[math/probability/probability-expectation-concentration|Concentration bounds]]**. How likely a value far from the average is, when you know little more than the average. Use it to choose a sample size or an alert threshold. Most proofs in **[[algorithms/probabilistic/index|Probabilistic data structures]]** rest on it.
