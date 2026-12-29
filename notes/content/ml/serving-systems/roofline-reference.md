@@ -45,7 +45,7 @@ Below the ridge point, memory sets the bound. Above it, arithmetic does. The bou
 
 ## Intensity
 
-$S$ is the bytes per number, 2 for BF16 (16‑bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
+$S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
 
 | Kernel | FLOP/byte | In BF16 |
 | --- | --- | --- |
