@@ -60,9 +60,9 @@ export const verdict = (o: Outcome): string => `${o.ok.filter(Boolean).length} o
 
 const BARS = `<span><b class="k-bar"></b>frame accepted</span><span><b class="k-bad"></b>frame rejected</span><span><b class="k-wait"></b>end not found</span>`;
 const KEY: Record<Wire, string> = {
-  count: `<span><b class="k-mark"></b>count</span><span class="grey">check</span>${BARS}`,
-  flag: `<span><b class="k-mark"></b>flag</span><span><b class="k-help"></b>escape and the byte it changed</span><span class="grey">check</span>${BARS}`,
-  cobs: `<span><b class="k-mark"></b>end of a frame</span><span><b class="k-help"></b>distance to the next zero</span><span class="grey">check</span>${BARS}`,
+  count: `<span><b class="k-mark"></b>count</span><span><b class="k-check">11</b>check</span>${BARS}`,
+  flag: `<span><b class="k-mark"></b>flag</span><span><b class="k-help"></b>escape and the byte it changed</span><span><b class="k-check">11</b>check</span>${BARS}`,
+  cobs: `<span><b class="k-mark"></b>end of a frame</span><span><b class="k-help"></b>distance to the next zero</span><span><b class="k-check">11</b>check</span>${BARS}`,
 };
 const TITLE: Record<Wire, string> = {
   count: "The four messages, each with its length in front.",
