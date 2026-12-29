@@ -18,13 +18,11 @@ export function readout(p: Placement, off: number[]): string {
   if (!off.length) return `<b>All nine are running.</b> Each holds ${PER_MACHINE} of the ${PIECES} pieces.`;
   if (off.length === 1) {
     const h = helpers(p, off[0]).length;
-    const each = PER_MACHINE / h;
-    const share = Number.isInteger(each) ? each : `${Math.floor(each)} or ${Math.ceil(each)}`;
-    return `<b>${names(off)} is off.</b> ${h} machines hold the other copies of its ${PER_MACHINE} pieces. To make new copies, read ${share} pieces from each.`;
+    return `<b>${names(off)} is off.</b> ${h} machines hold the other copies of its ${PER_MACHINE} pieces. To make new copies, read ${PER_MACHINE / h} from each.`;
   }
   const gone = lost(p, off);
   const thin = hit(p, off, 2);
-  const rest = thin ? ` ${gone ? `${thin} more` : pieces(thin)} ${are(thin)} down to one copy.` : "";
+  const rest = thin && !gone ? ` ${pieces(thin)} ${are(thin)} down to one copy.` : "";
   return `<b>${names(off)} are off. ${gone ? `${pieces(gone)} ${are(gone)} lost.` : "Nothing is lost."}</b>${rest}`;
 }
 

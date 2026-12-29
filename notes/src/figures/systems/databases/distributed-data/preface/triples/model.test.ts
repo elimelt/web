@@ -30,8 +30,8 @@ test("fatal triples, average loss and helpers agree", () => {
     const losses = TRIPLES.map((t) => lost(p, t));
     assert.equal(losses.filter((n) => n > 0).length, ref.figure[p].fatal);
     assert.equal(ref.figure[p].fatal, GROUPS[p]);
-    assert.equal(losses.reduce((a, b) => a + b) / 84, 3);
-    assert.equal(ref.figure[p].mean, "3");
+    assert.equal(losses.reduce((a, b) => a + b) / 84, 2);
+    assert.equal(ref.figure[p].mean, "2");
     for (let m = 0; m < 9; m++) assert.deepEqual(helpers(p, m).map((x) => MACHINES[x]), ref.figure[p].helpers[MACHINES[m]]);
   }
 });
@@ -65,9 +65,10 @@ test("the helpers can split a lost machine's pieces as evenly as the figure says
 });
 
 test("what the figure says in words", () => {
-  assert.equal(readout("any", [0, 1, 5]), "<b>A, B and F are off. 3 pieces are lost.</b> 54 more are down to one copy.");
-  assert.equal(readout("row", [0, 1, 5]), "<b>A, B and F are off. Nothing is lost.</b> 84 pieces are down to one copy.");
-  assert.match(readout("line", [0]), /10 or 11 pieces from each/);
+  assert.equal(readout("any", [0, 1, 5]), "<b>A, B and F are off. 2 pieces are lost.</b>");
+  assert.equal(readout("row", [0, 1, 5]), "<b>A, B and F are off. Nothing is lost.</b> 56 pieces are down to one copy.");
+  assert.equal(lost("row", [0, 1, 2]), 56);
+  for (const [p, n] of [["row", 28], ["rowcol", 14], ["line", 7], ["any", 7]] as const) assert.match(readout(p, [0]), new RegExp(`read ${n} from each`));
   assert.match(score("row"), /3 of the 84/);
 });
 
@@ -80,5 +81,10 @@ test("the numbers in the note", () => {
   assert.equal(l.pieces_per_group, 10_000);
   assert.equal(Math.round(l.mean_lost), 9);
   assert.ok(l.five_shuffles_at_most < 0.005);
+  assert.equal(l.groups_for_every_pair, 1_499_500);
+  assert.ok(l.mean_groups_lost_with_every_pair > 1);
+  const often = ref.one_at_a_time;
+  for (const n of often.any) assert.equal(Math.round(n * 10) / 10, 7);
+  for (const n of often.row) assert.ok(n > 3.99);
   assert.equal(Math.round(l.one_in / 100) * 100, 1100);
 });

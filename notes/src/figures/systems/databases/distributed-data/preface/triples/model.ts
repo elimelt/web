@@ -1,9 +1,9 @@
-// Nine machines in a 3 by 3 square hold 252 pieces, three copies of each. A
+// Nine machines in a 3 by 3 square hold 168 pieces, three copies of each. A
 // placement is the list of triples of machines that may hold the copies of one
 // piece; the pieces are dealt evenly over it. No DOM here.
 
 export const MACHINES = "ABCDEFGHI";
-export const PIECES = 252;
+export const PIECES = 168;
 export const PER_MACHINE = (PIECES * 3) / 9;
 
 export type Placement = "any" | "row" | "rowcol" | "line";
