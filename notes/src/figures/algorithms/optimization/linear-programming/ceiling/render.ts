@@ -50,6 +50,9 @@ export function crosses([x1, y1, x2, y2]: Seg, b: Box): boolean {
 const onPlans = (b: Box) => RULES.every((r) => r.x * (b.left - X0) + r.y * (Y1 - b.bottom) < r.limit * U);
 const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+/** Around the best plan. "profit 20" beside that corner would read as what it earns. */
+const CORNER: Box = { left: X0 + U * BEST.x - 16, right: X0 + U * BEST.x + 16, top: Y1 - U * BEST.y - 16, bottom: Y1 - U * BEST.y + 16 };
+
 /** Every line that is drawn, and a place beside each for its name where no other line runs. */
 export function layout(m: Mix): { segs: Record<string, Seg>; labels: Label[] } {
   const segs: Record<string, Seg> = {};
@@ -81,7 +84,7 @@ export function layout(m: Mix): { segs: Record<string, Seg>; labels: Label[] } {
       for (const box of [{ left: x + 4, right: x + 4 + w, top: y - 16, bottom: y - 3 }, { left: x - 4 - w, right: x - 4, top: y + 3, bottom: y + 16 }]) {
         if (box.left < X0 + 3 || box.right > X1 + 4 || box.top < Y0 || box.bottom > Y1 - 2) continue;
         const near = { left: box.left - 2, right: box.right + 2, top: box.top, bottom: box.bottom };
-        const hits = others.filter((o) => crosses(o, near)).length + labels.filter((l) => overlaps(l.box, near)).length + (onPlans(box) ? 0.5 : 0);
+        const hits = others.filter((o) => crosses(o, near)).length + labels.filter((l) => overlaps(l.box, near)).length + (onPlans(box) ? 0.5 : 0) + (of === "top" && overlaps(CORNER, near) ? 0.5 : 0);
         if (hits < fewest) (fewest = hits), (pick = { of, words, cls, box, seg: own });
       }
     }

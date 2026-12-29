@@ -37,7 +37,7 @@ export const isFull = (s: State, i: number): boolean => largest(s.wide).flow[i] 
 export const isPriced = (s: State, i: number): boolean => s.tried.includes(i) && PIPES[i][4] > 0;
 
 export const cut = (s: State): string =>
-  cutFound(s) ? `<line class="lf-wall" x1="${WALL}" y1="0" x2="${WALL}" y2="182"/><text class="lf-cut" x="${WALL + 8}" y="87">smallest</text><text class="lf-cut" x="${WALL + 8}" y="102">cut: 9</text>` : "";
+  cutFound(s) ? `<line class="lf-wall" x1="${WALL}" y1="0" x2="${WALL}" y2="182"/><text class="lf-cut" x="${WALL + 8}" y="87">smallest</text><text class="lf-cut" x="${WALL + 8}" y="102">cut: ${largest(s.wide).total}</text>` : "";
 
 export function sentence(s: State): string {
   const { room, total } = largest(s.wide);
