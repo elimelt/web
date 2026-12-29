@@ -1,0 +1,227 @@
+---
+title: Open-Source CPU RTL Reading Lab
+category: Computer Architecture
+tags:
+  - microarchitecture
+  - digital-logic
+  - instruction-sets
+date: 2026-08-01
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: One branch instruction followed through the source of six open RISC-V cores (Ibex, VexRiscv, Rocket, CVA6, BOOM and XiangShan), from the subtraction that decides it to the registers that undo a wrong guess. Then a seventh core to read alone.
+sources:
+  - title: lowRISC Ibex
+    url: https://github.com/lowRISC/ibex/tree/3250d994
+    type: repo
+  - title: "Ibex documentation: Pipeline Details"
+    url: https://github.com/lowRISC/ibex/blob/3250d994/doc/03_reference/pipeline_details.rst
+    type: docs
+  - title: SpinalHDL VexRiscv
+    url: https://github.com/SpinalHDL/VexRiscv/tree/68075606
+    type: repo
+  - title: Chipsalliance Rocket Chip
+    url: https://github.com/chipsalliance/rocket-chip/tree/55bcad0f59436de98ea510334121de8546b9e9d7
+    type: repo
+  - title: OpenHW Group CVA6
+    url: https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a
+    type: repo
+  - title: RISC-V BOOM
+    url: https://github.com/riscv-boom/riscv-boom/tree/97bf5363d814c460d4e8a3925bb5c08b9e0275e9
+    type: repo
+  - title: "BOOM documentation: The Rename Stage"
+    url: https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/docs/sections/rename-stage.rst
+    type: docs
+  - title: OpenXiangShan
+    url: https://github.com/OpenXiangShan/XiangShan/tree/4ce2f88a
+    type: repo
+  - title: SERV, the serial RISC-V CPU
+    url: https://github.com/olofk/serv/tree/1.3.0
+    type: repo
+---
+
+Here is an instruction, `blt x5, x6, loop`, which jumps back to `loop` if `x5` is less than `x6`. And here are six processors whose source you can open. We'll follow the `blt` from the subtraction that decides it to the registers that put everything back when the core guessed wrong.
+
+You read software by asking what runs next. In a processor's source nothing runs next: every operator is a piece of the chip, [every register changes at the clock edge](/hardware/digital-design/algorithmic-state-machines), and all of it is there on every cycle, whichever instruction is passing through. So ask of each operator who else uses it. A `blt` needs a comparison, and it can borrow the adder that `add` needs anyway or have a comparator of its own.
+
+The excerpts are the cores' own lines, each from one fixed commit. Only the line breaks and indentation are mine, and lines left out are counted where they stood.
+
+<details>
+<summary>The six cores, and the files to open</summary>
+
+| Core | What it is | Written in | Files at the pinned commit |
+| --- | --- | --- | --- |
+| Ibex | in order, two stages, optionally three | SystemVerilog | [ibex_alu.sv](https://github.com/lowRISC/ibex/blob/3250d994/rtl/ibex_alu.sv#L90), [ibex_ex_block.sv](https://github.com/lowRISC/ibex/blob/3250d994/rtl/ibex_ex_block.sv#L94) |
+| VexRiscv | in order, two to five stages or more, assembled from plugins | SpinalHDL | [SrcPlugin.scala](https://github.com/SpinalHDL/VexRiscv/blob/68075606/src/main/scala/vexriscv/plugin/SrcPlugin.scala#L45) |
+| Rocket | in order, five stages | Chisel | [ALU.scala](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/ALU.scala#L15) |
+| CVA6 | issues in order, six stages, one or two instructions a cycle by configuration | SystemVerilog | [bht.sv](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/bht.sv#L105), [frontend.sv](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/frontend.sv#L270) |
+| BOOM | out of order, presets one to five instructions wide | Chisel | [functional-unit.scala](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/execution-units/functional-unit.scala#L327), [rename-maptable.scala](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/rename/rename-maptable.scala#L70) |
+| XiangShan | out of order, eight instructions wide | Chisel | [Rename.scala](https://github.com/OpenXiangShan/XiangShan/blob/4ce2f88a/src/main/scala/xiangshan/backend/rename/Rename.scala#L779) |
+
+</details>
+
+## Less-than is a subtraction
+
+Ibex is a small 32-bit core in SystemVerilog, and it has no less-than of its own. A `blt` goes through the ALU's adder, which has to work out $a - b$, that is $a + \bar b + 1$ in [two's complement](/hardware/digital-design/verilog-review). The adder has two inputs and no carry input. Where does the 1 come from?
+
+<Listing id="adder" file="rtl-reading-lab-experiments/excerpts/ibex-adder.sv" lines="6-16" name="Ibex, ibex_alu.sv 90–107, at 3250d994. Apache-2.0, © lowRISC contributors, ETH Zurich and University of Bologna" />
+
+It comes from below. The adder is 33 bits wide, and the extra bit sits under bit 0.<Side>The two `default:` lines belong to two `case` statements, one for each input of the adder.</Side> To subtract, both inputs have a 1 there, and 1 + 1 carries into the real sum. This is 5 − 3 in the simulated module:
+
+```text
+ a, 1    0…00101 1
+~b, 1    1…11100 1
+sum      0…00010 0    bits 32 to 1 hold 2
+```
+
+For an `add`, <Try on="adder" do="11">`b` gets a 0</Try> instead and nothing carries.
+
+With $a - b$ in hand, $a < b$ is nearly answered by its sign. The sign is wrong when the subtraction overflows, so the next lines first ask whether it could have. They work out $a \ge b$, and `blt` takes the opposite.
+
+<Listing id="compare" file="rtl-reading-lab-experiments/excerpts/ibex-compare.sv" lines="6-12" name="Ibex, ibex_alu.sv 136–142, at 3250d994. Apache-2.0, © lowRISC contributors, ETH Zurich and University of Bologna" />
+
+Two numbers with the same top bit can't overflow when subtracted, and <Try on="compare" do="8">the sign of the difference</Try> is right. If the top bits differ, <Try on="compare" do="10">the difference isn't needed</Try>, because one number has its top bit set and the other hasn't. For `blt` that number is negative, so it is the smaller. For `bltu` it is the larger. With `0xFFFFFFFF` against 1, `blt` jumps and `bltu` doesn't.
+
+## Two kinds of `if`
+
+That last listing had an `if` in it, and it was hardware: both answers are worked out on every cycle, and a multiplexer picks one. Here is another `if` from Ibex. A taken branch needs a second sum, the PC plus an offset, and there are two ways to get it.
+
+<Listing id="target" file="rtl-reading-lab-experiments/excerpts/ibex-target.sv" lines="6-15" name="Ibex, ibex_ex_block.sv 94–110, at 3250d994. Apache-2.0, © lowRISC contributors, ETH Zurich and University of Bologna" />
+
+This one stands outside any `always` block, and it tests a parameter. It is settled when the core is built, and the arm that loses never exists.
+
+The parameter is 0 unless you set it. The ALU's adder then does both sums, the comparison in one cycle and the target in the next, and a taken branch [stalls for at least two cycles](https://github.com/lowRISC/ibex/blob/3250d994/doc/03_reference/pipeline_details.rst). Set it to 1, and a second 32-bit adder brings that down to one.
+
+SystemVerilog spells both kinds `if`. Three of the cores are written in Chisel and one in SpinalHDL. Those are Scala libraries, so the source is a Scala program that builds a circuit when it runs. This is the part of VexRiscv that adds, subtracts and compares, with `input(SRC1)` and `input(SRC2)` as its operands. Which of its choices is made before there is a chip? And what do you get for `separatedAddSub`?
+
+<Listing id="vex" file="rtl-reading-lab-experiments/excerpts/vex-src.scala" lines="6-26" lang="scala" name="VexRiscv, SrcPlugin.scala 45–81, at 68075606. MIT, © 2016 Spinal HDL contributors" />
+
+Only the <Try on="vex" do="6">plain `if`</Try>. `separatedAddSub` is an ordinary Scala Boolean, known while the program runs. `when`, `Mux` and <Try on="vex" do="14-15">`? |`</Try> each take a signal from the running processor, so each is a multiplexer in the chip. Chisel splits the words the same way, and writes `when` and `Mux` too.
+
+By default you get <Try on="vex" do="19-24">one adder</Try>, with an inverter in front that makes it subtract on request, as in Ibex. Set the parameter and <Try on="vex" do="8-11">an adder and a subtractor</Try> both work on every instruction, and the choice moves behind them.<Side>The source says what was asked for. A synthesis tool may still merge or drop logic, and `keep` on these two results asks it not to.</Side>
+
+## One bit of the function code
+
+Rocket's decoder sends its ALU a [five-bit code](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/ALU.scala#L15) for the function it wants. These four all have bit 3 set, the one worth 8:
+
+```text
+FN_SUB   01010    a - b
+FN_SLT   01100    a < b, and our blt
+FN_SRA   01011    a shifted right, sign kept
+FN_ANDN  11000    a & ~b
+```
+
+`isSub(io.fn)` is that bit and nothing else. Its name fits the first two. Find what a shift and an AND want from it.
+
+<Listing id="alu" file="rtl-reading-lab-experiments/excerpts/rocket-alu.scala" lines="6-13" lang="scala" name="Rocket, ALU.scala 87–109, at 55bcad0f. See LICENSE.SiFive (Apache-2.0) and LICENSE.Berkeley (BSD-3-Clause)" />
+
+ANDN wants <Try on="alu" do="6">the inverter in front of `b`</Try>, and takes its answer from <Try on="alu" do="8">the AND behind it</Try>. The adder computes $a - b$ in the same cycle, and nobody looks at it. SRA needs neither. For a shift the bit reaches <Try on="alu" do="12">the shifter</Try>, where it decides whether copies of the sign or zeros come in from the left.
+
+A `blt` takes the adder's $a - b$ and [applies the same rule](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/ALU.scala#L92) about top bits as Ibex. A `beq` arrives as 00010, with bit 3 clear. Nothing is inverted, and the clear bit [selects a different test](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/ALU.scala#L63): whether <Try on="alu" do="7">$a \oplus b$</Try> is zero.
+
+## A guess that starts at zero
+
+By the time an adder has the answer, a longer pipeline has fetched past the branch, so it has to guess. CVA6 keeps [a two-bit counter](/hardware/computer-architecture/pipelining-hazards-branch-prediction) for the branch, one step up when it is taken and one step down when it isn't. The upper bit is the guess.
+
+Beside the counter sits a valid bit. While that is 0, [the sign of the offset decides](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/frontend/frontend.sv#L270) instead: backward means taken. The table can be cleared by a reset or by a flush, and the two don't leave the same thing behind. (The lines left out are loops over the entries.)
+
+<Listing id="bht" file="rtl-reading-lab-experiments/excerpts/cva6-reset.sv" lines="6-16" name="CVA6, bht.sv 105–118, at e4184b66. Solderpad Hardware License 2.0, © ETH Zurich and University of Bologna, Thales, PlanV Technologies" />
+
+Say our loop makes eight trips. The `blt` at its end jumps back seven times and then falls through. The core has just been reset. Does it guess the second trip right?
+
+<FirstGuess id="guess" />
+
+On trip 1 the entry isn't valid, the offset is negative, and the guess is right. That outcome marks the entry valid and moves its counter from 00 to 01. On trip 2 the counter speaks for the first time, and it says not taken.
+
+After a flush the counter <Try on="bht" do="16">starts at 10</Try> instead of <Try on="bht" do="9">00</Try>, and only the last trip of each run is missed. <Try on="bht" do="9">`'0`</Try> costs a loop one more wrong guess, the first time it runs after a reset.
+
+The figure is the real `bht.sv` in simulation, with each outcome written back before the next guess. In a very short loop the core may guess trip 2 before trip 1 is decided. The entry is still invalid then, and the offset guesses right again.
+
+The source also says what the table costs: a valid bit and a counter are three flip-flops an entry. The usual 64-bit configuration has 128 entries, 384 flip-flops in all.<Side>The module's own default is 1,024 entries, but the configuration `cv64a6_imafdc_sv39` passes 128. A default tells you little until you have found who builds the module.</Side>
+
+## BOOM buys a comparator
+
+BOOM runs instructions out of order, and it contains Rocket's ALU, unchanged. That ALU can answer $a < b$. Does it get to?
+
+<Listing id="boom" file="rtl-reading-lab-experiments/excerpts/boom-branch.scala" lines="6-13" lang="scala" name="BOOM v3, functional-unit.scala 327–347, at 97bf5363. BSD-3-Clause, © The Regents of the University of California" />
+
+No. Rocket's ALU gives the answer on an output called `cmp_out`, and this file never reads it. Next to every ALU BOOM has <Try on="boom" do="10-13">an equality test and a less-than of its own</Try>. `br_lt` is Ibex's rule again, with an unsigned `<` where Ibex had a subtraction.
+
+The source doesn't say why. It does show that these comparators take the two register values directly, while the ALU's inputs [first pass the multiplexers](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/execution-units/functional-unit.scala#L305) that choose between a register, an immediate and the PC.
+
+Across the six cores, less is borrowed as you go down:
+
+| Core | $a < b$ comes from | The branch target comes from |
+| --- | --- | --- |
+| Ibex | the ALU's adder | the same adder, a cycle later |
+| VexRiscv | the ALU's adder | [an adder of its own](https://github.com/SpinalHDL/VexRiscv/blob/68075606/src/main/scala/vexriscv/plugin/BranchPlugin.scala#L207) |
+| Rocket | the ALU's adder | [an adder one stage later](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/RocketCore.scala#L622) |
+| CVA6 | [a `<` beside the ALU's adder](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/alu.sv#L210) | [an adder in the branch unit](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/branch_unit.sv#L73) |
+| BOOM | a `<` beside every ALU | [one adder for the whole core](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/core.scala#L429) |
+| XiangShan | [a subtractor](https://github.com/OpenXiangShan/XiangShan/blob/4ce2f88a/src/main/scala/xiangshan/backend/fu/Branch.scala#L34) in each of three branch units | an adder in each of the three |
+
+It isn't settled inside a project either. Above CVA6's target adder stands [a note](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/branch_unit.sv#L60) from one of its authors: "TODO(zarubaf): The ALU can be used to calculate the branch target".
+
+## Putting the names back
+
+BOOM [compares the outcome with the guess](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/execution-units/functional-unit.scala#L373) that travelled with the instruction, and where they differ `mispredict` goes high. The instructions fetched since can be thrown away. What they did to the [map from register names to physical registers](/hardware/computer-architecture/out-of-order-execution) has to be undone, and the map table prepares for that at every `blt`:
+
+<Listing id="map" file="rtl-reading-lab-experiments/excerpts/boom-maptable.scala" lines="6-22" lang="scala" name="BOOM v3, rename-maptable.scala 71–109, at 97bf5363. BSD-3-Clause, © The Regents of the University of California" />
+
+Each branch <Try on="map" do="11-12">stores the whole table</Try> as it passes, and a wrong guess <Try on="map" do="18">copies it back</Try> on one clock edge, however much has been renamed since.<Side>The list of free registers can't be saved this way. BOOM's documentation [tells why](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/docs/sections/rename-stage.rst): a register freed after the copy was made is lost when the copy comes back, until "the machine comes to a halt".</Side> <Try on="map" do="6-7">The declaration</Try> has the price in it. In the largest preset it is 20 tables of 32 names of 7 bits, 4,480 flip-flops whose contents matter only when a guess goes wrong.
+
+XiangShan has room for 352 instructions in flight against BOOM's 130. This line decides which of them stores a copy. Does our `blt`?
+
+<Listing id="snap" file="rtl-reading-lab-experiments/excerpts/xs-snapshot.scala" lines="6-8" lang="scala" name="XiangShan, Rename.scala 783, at 4ce2f88a. Mulan PSL v2, © Institute of Computing Technology, CAS, and Peng Cheng Laboratory" />
+
+It doesn't. <Try on="snap" do="8">`isJump`</Try> sounds as if it included branches, but it means the unit that runs [`jal`, `jalr` and `auipc`](https://github.com/OpenXiangShan/XiangShan/blob/4ce2f88a/src/main/scala/xiangshan/backend/decode/DecodeUnit.scala#L199). Conditional branches have a type of their own, `brh`. Even among jumps few store one: there is room for four copies, and `allowSnpt` keeps them [at least 32 entries](https://github.com/OpenXiangShan/XiangShan/blob/4ce2f88a/src/main/scala/xiangshan/backend/rename/Rename.scala#L779) of the reorder buffer apart.
+
+When a `blt` was guessed wrong, the table [goes back](https://github.com/OpenXiangShan/XiangShan/blob/4ce2f88a/src/main/scala/xiangshan/backend/rename/RenameTable.scala#L142) to the nearest older copy, or to the committed table if there is none. That is usually too far back. The renames between there and the branch are then done again, up to eight a cycle.
+
+<MapCopies id="copies" />
+
+BOOM pays in flip-flops, whether or not a guess goes wrong. XiangShan keeps fewer and pays in cycles when one does.
+
+Now let BOOM have 40 unresolved branches instead of 20. `br_snapshots` doubles. Something also grows in every instruction the core is holding, in a file you haven't seen. What does an instruction have to know, to be thrown away at the right moment?
+
+<details>
+<summary>What grows</summary>
+
+It has to know which unresolved branches it came after. Every micro-op carries [`br_mask`](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/common/micro-op.scala#L59), one bit for each branch there can be, and it gets 20 bits wider everywhere a micro-op is stored. `br_tag` beside it, the branch's own number, goes from five bits to six.
+
+The free list grows as well. For each branch it [keeps one bit per physical register](https://github.com/riscv-boom/riscv-boom/blob/97bf5363d814c460d4e8a3925bb5c08b9e0275e9/src/main/scala/v3/exu/rename/rename-freelist.scala#L51), so that is another 20 × 128. A search for `maxBrCount` leads to all of them.
+
+</details>
+
+## A core with a one-bit adder
+
+Three searches get you into a core you have never seen. They ask what it remembers, what it computes, and who builds the module, with which parameters.
+
+```sh
+grep -nE 'always_ff|posedge|Reg(Init|Next|Enable)?\(' FILE
+grep -nE '\+|<[^=<-]|==' FILE
+grep -rnE 'MODULE' SRC
+```
+
+Try them on SERV. Its ALU is one file of 81 lines, and the first two searches find three lines in it. `W` is 1 by default, so `B` is 0 and every `[B:0]` is a single bit. `i_en` is high while an instruction's bits go by, lowest first.
+
+<Listing id="serv" file="rtl-reading-lab-experiments/excerpts/serv-alu.v" lines="6-31" name="SERV, serv_alu.v 28–79, release 1.3.0. ISC, © 2019 Olof Kindgren" />
+
+1. Where is the 1 that a subtraction adds?
+2. How many cycles pass before `blt` is decided?
+3. Which line is the rule about top bits?
+4. What would `W = 4` buy, and what would it cost?
+
+<details>
+<summary>Answers</summary>
+
+1. In <Try on="serv" do="27">the carry flip-flop</Try>. While `i_en` is low it loads `i_sub`, so a subtraction starts with a carry of 1. Ibex spent a 33rd adder bit on this.
+2. Thirty-two. The adder does one bit a cycle, and the sign is the last bit.
+3. <Try on="serv" do="19">`result_lt`</Try>. It is one bit wide, so its `+` is an XOR: sign of $a$, inverted sign of $b$, carry. For `bltu` both signs are forced to 0, and the carry alone decides.
+4. Four bits a cycle, so eight cycles. The adder and the inverters become four bits wide. The state in use doesn't grow: one bit of carry, one of comparison.
+
+</details>
+
+Yosys 0.33 fits this whole ALU into ten four-input lookup tables and two flip-flops, and it gets the comparison right. In simulation it agreed with `<` on 200,000 pairs of numbers, signed and unsigned, as did Ibex's ALU and the rules copied from Rocket and BOOM. The [test benches](rtl-reading-lab-experiments/run.sh) fetch the pinned sources and check every excerpt against them.

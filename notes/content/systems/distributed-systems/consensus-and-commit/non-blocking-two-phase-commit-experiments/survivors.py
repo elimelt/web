@@ -68,6 +68,7 @@ def all_up_ready(s, up):
     return all(s[i] == "ready" for i in up)
 
 
+# who, its record, its next record, when
 THREE_PHASE = [
     ("K", "ask", "ready", all_yes),
     ("K", "ready", "commit", all_up_ready),
