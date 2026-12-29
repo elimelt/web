@@ -3,7 +3,9 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { column, KEPT, LOST, MISSING, parse, REDUCED, read, RECIPES, show, type Q, type Recipe } from "./model.ts";
-import { ASK, FILLED, recipeHtml, solved, verdict } from "./render.ts";
+import { ASK, FILLED, long, recipeHtml, solved, verdict } from "./render.ts";
+
+const NUMBER = "An entry is a number: 3, −2, 1/3 or 0.5.";
 
 define("lost-matrix", (root) => {
   const inputs = [...root.querySelectorAll<HTMLInputElement>('input[name="m"]')];
@@ -12,16 +14,25 @@ define("lost-matrix", (root) => {
   const say = part(root, "status");
   let whole = false;
 
-  const recipe = (c: number, html: string, isNew: boolean) => {
+  const recipe = (c: number, html: string, isNew = false, small = false) => {
     const el = root.querySelector<HTMLElement>(`[data-recipe="${c}"]`)!;
     el.innerHTML = html;
     el.classList.toggle("lm-new", isNew);
+    el.classList.toggle("lm-long", small);
   };
+  // Red as soon as the text can't become a number, or once the entry is left unfinished.
+  const check = (i: HTMLInputElement, left = false) => {
+    const text = i.value.trim();
+    const going = !left && /^[+−–-]?(\d{1,4}[./]?)?$/.test(text);
+    i.setAttribute("aria-invalid", String(text !== "" && !going && parse(text) === null));
+  };
+  const invalid = () => inputs.some((i) => i.getAttribute("aria-invalid") === "true");
   const lower = (R: Q[][], pivots: number[], made: Recipe[], inR?: boolean[][]) => {
     R.forEach((row, r) =>
       row.forEach((x, c) => {
         const el = cell(r, c);
         el.textContent = show(x);
+        el.classList.toggle("lm-long", x.d !== 1n || show(x).length > 4);
         el.classList.toggle("lm-lead", pivots[r] === c);
         el.classList.toggle("lm-new", Boolean(inR?.[r][c]));
       }),
@@ -37,15 +48,15 @@ define("lost-matrix", (root) => {
       const full = col.every((x) => x !== null);
       const ok = full && read(c, col as Q[]).right;
       if (ok) right++;
-      recipe(c, ok ? recipeHtml(RECIPES[c]) : full ? "not yet" : "?", false);
-      if (c === last) say.innerHTML = full && !ok ? verdict(c, col as Q[]) : ASK;
+      recipe(c, ok ? recipeHtml(RECIPES[c]) : full ? "not yet" : "?");
+      if (c === last) say.innerHTML = full && !ok ? verdict(c, col as Q[]) : invalid() ? NUMBER : ASK;
     }
     if (right === MISSING.length) {
       whole = true;
       for (const i of inputs) i.readOnly = false;
       root.classList.add("lm-whole");
       free();
-    } else if (right && !say.textContent!.startsWith("Column")) say.textContent = right === 1 ? "Two more." : "One more.";
+    } else if (right && !invalid() && !say.textContent!.startsWith("Column")) say.textContent = right === 1 ? "Two more." : "One more.";
   };
 
   const free = () => {
@@ -53,12 +64,12 @@ define("lost-matrix", (root) => {
     const bad = M.flat().filter((x) => x === null).length;
     root.classList.toggle("lm-stale", bad > 0);
     if (bad) {
-      say.innerHTML = "<i>R</i> is waiting for a number: 3, −2, 1/3 or 0.5.";
+      say.innerHTML = `<i>R</i> is waiting. ${NUMBER}`;
       return;
     }
     const s = solved(M as Q[][]);
     s.inM.forEach((row, r) => row.forEach((is, c) => input(r, c).classList.toggle("lm-new", is)));
-    s.made.forEach((m, c) => recipe(c, recipeHtml(m), s.inRecipes[c]));
+    s.made.forEach((m, c) => recipe(c, recipeHtml(m), s.inRecipes[c], long(m)));
     lower(s.R, s.pivots, s.made, s.inR);
     say.innerHTML = s.status;
   };
@@ -67,7 +78,10 @@ define("lost-matrix", (root) => {
     whole = true;
     root.classList.add("lm-whole");
     M.forEach((row, r) => row.forEach((x, c) => (input(r, c).value = show(x))));
-    for (const i of inputs) i.readOnly = false;
+    for (const i of inputs) {
+      i.readOnly = false;
+      check(i);
+    }
     free();
   };
 
@@ -80,7 +94,8 @@ define("lost-matrix", (root) => {
       i.value = kept ? show(LOST[r][c]) : "";
       i.readOnly = kept;
       i.classList.remove("lm-new");
-      recipe(c, recipeHtml(RECIPES[c]), false);
+      check(i);
+      recipe(c, recipeHtml(RECIPES[c]));
     }
     lower(REDUCED.R, REDUCED.pivots, RECIPES);
     puzzle();
@@ -91,8 +106,10 @@ define("lost-matrix", (root) => {
   blank();
   root.addEventListener("input", (event) => {
     const at = (event.target as HTMLElement).dataset.at;
+    if (at) check(event.target as HTMLInputElement);
     if (at) whole ? free() : puzzle(Number(at.split(",")[1]));
   });
+  root.addEventListener("change", (event) => check(event.target as HTMLInputElement, true));
   root.addEventListener("focusin", (event) => (event.target as HTMLInputElement).select?.());
   // Enter goes on to the next entry that can be typed in.
   root.addEventListener("keydown", (event) => {

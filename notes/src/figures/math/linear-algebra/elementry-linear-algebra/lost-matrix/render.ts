@@ -4,7 +4,7 @@
 
 import { column, compare, KEPT, LOST, parse, read, RECIPES, REDUCED, show, type Q, type Recipe } from "./model.ts";
 
-const name = (c: number): string => `c<sub>${c + 1}</sub>`;
+const name = (c: number): string => `<i>c</i><sub>${c + 1}</sub>`;
 
 export function recipeHtml(r: Recipe): string {
   if (r === "pivot") return "pivot";
@@ -13,10 +13,13 @@ export function recipeHtml(r: Recipe): string {
     .map((t, i) => {
       const size = show({ n: t.times.n < 0n ? -t.times.n : t.times.n, d: t.times.d });
       const sign = t.times.n < 0n ? (i ? "− " : "−") : i ? "+ " : "";
-      return `<span>${sign}${size === "1" ? "" : size.includes("/") ? `(${size})` : size}${name(t.of)}</span>`;
+      return `<span>${sign}${size === "1" ? "" : size.includes("/") ? `${size}&thinsp;` : size}${name(t.of)}</span>`;
     })
     .join(" ");
 }
+
+/** A recipe that needs small type to stay in its column. */
+export const long = (r: Recipe): boolean => r !== "pivot" && (r.length > 2 || r.some((t) => t.times.d !== 1n));
 
 /** The lost matrix with one entry changed: "2,2=5" is row 2, column 2. */
 export function FILLED(edit = ""): Q[][] {
