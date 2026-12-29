@@ -130,9 +130,20 @@ here = pathlib.Path(__file__).parent
 source = (here / "snippets.py").read_text()
 lines = source.splitlines()
 note = (here.parent / "divide-and-conquer.mdx").read_text()
-spans = {f"{d.lineno}-{d.end_lineno}" for d in ast.parse(source).body if isinstance(d, ast.FunctionDef)}
+spans, start = set(), None
+for d in ast.parse(source).body:  # an import is printed with the function under it
+    start = start or d.lineno
+    if isinstance(d, ast.FunctionDef):
+        spans.add(f"{start}-{d.end_lineno}")
+        start = None
 printed = re.findall(r'snippets.py" lines="([\d-]+)"', note)
 assert len(printed) == 5 and set(printed) <= spans, (printed, spans)
 assert "break" in lines[int(re.search(r'on="root" do="\d+-(\d+)"', note)[1]) - 1]
 assert "<=" in lines[int(re.search(r'on="count" do="(\d+)"', note)[1]) - 1]
-print("the note's listings are whole functions")
+# Pasted one after the other into an empty file, they run
+space = {}
+for span in printed:
+    first, last = map(int, span.split("-"))
+    exec("\n".join(lines[first - 1:last]), space)
+assert space["select"]([3, 1, 2], 2) == space["select"]([3, 1, 2], 2, space["mom"]) == 2
+print("the note's listings are whole functions, and run as printed")

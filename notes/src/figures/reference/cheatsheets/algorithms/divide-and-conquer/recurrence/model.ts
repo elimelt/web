@@ -87,7 +87,6 @@ export const ROWS: Record<"top" | "equal" | "leaves" | "slow", [recurrence: stri
   leaves: [
     ["2T(n/2) + 1", "largest element, walking a balanced tree"],
     ["3T(n/2) + n", "Karatsuba’s multiplication"],
-    ["4T(n/2) + n", "multiplication by four half products"],
     ["7T(n/2) + n²", "Strassen’s matrix product"],
   ],
   slow: [
