@@ -107,6 +107,6 @@ export const drawings = {
   flooded: () =>
     pair(
       ["One cache server fewer", tiers(lost(PAGES, 4), "One of four cache servers is lost. 57,500 reads a second reach the database, which can serve 20,000.")],
-      ["One cache server more", tiers(added(PAGES, 4, moved.modulo(4)), "A fifth, empty cache server is added and keys are placed by hash mod n. 162,000 reads a second reach the database, which can serve 20,000.")],
+      ["One cache server more, keys placed by hash mod n", tiers(added(PAGES, 4, moved.modulo(4)), "A fifth, empty cache server is added and keys are placed by hash mod n. 162,000 reads a second reach the database, which can serve 20,000.")],
     ),
 };
