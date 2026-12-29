@@ -1,0 +1,17 @@
+// Two still dot plots, one a model. The scale is 0 to 100 in both.
+
+import { HIDDEN, type Row, rows } from "./model.ts";
+
+const row = ({ task, cut, infllm }: Row): string => {
+  const [from, to] = cut < infllm ? [cut, infllm] : [infllm, cut];
+  return `<tr class="tg-row"><th scope="row">${task}</th><td class="tg-track"><span><i style="left:${from}%;width:${(to - from).toFixed(1)}%"></i><b class="cut" style="left:${cut}%"></b><b style="left:${infllm}%"></b></span></td><td>${Math.round(cut)}</td><td><strong>${Math.round(infllm)}</strong></td></tr>`;
+};
+
+const panel = (name: string, all: Row[]): string => `<table>
+<caption>${name}</caption>
+<thead><tr><th scope="col"><span class="tg-hide">Task</span></th><td class="tg-scale"><span><u>0</u><u>score</u><u>100</u></span></td><th scope="col"><b class="cut"></b><span>cut input</span></th><th scope="col"><b></b><span>InfLLM</span></th></tr></thead>
+<tbody>${all.slice(0, HIDDEN).map(row).join("")}</tbody>
+<tbody>${all.slice(HIDDEN).map(row).join("")}</tbody>
+</table>`;
+
+export const render = (): string => panel("Mistral 7B, trained to 32K", rows("mistral")) + panel("Llama-3 8B, trained to 8K", rows("llama3"));
