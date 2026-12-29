@@ -1,14 +1,15 @@
 from heapq import heappush, heappop
 
 class Replica:
-    def __init__(self, name, others, step, state):
+    def __init__(self, name, others,
+                 step, state):
         self.name, self.step = name, step
         self.state = state
         self.clock = 0
         self.heard = {p: 0 for p in others}
         self.waiting = []
 
-    # What it returns goes to every other machine.
+    # What it returns goes to all others.
     def send(self, command=None):
         self.clock += 1
         if command is not None:
@@ -25,8 +26,12 @@ class Replica:
             heappush(self.waiting, message)
 
     def run(self):
-        while (self.waiting and self.waiting[0][0]
-               <= min(self.heard.values())):
-            _, name, command = heappop(self.waiting)
+        safe = min(self.heard.values())
+        while self.waiting:
+            first = self.waiting[0]
+            if first[0] > safe:
+                break
+            heappop(self.waiting)
+            _, name, command = first
             self.state = self.step(
                 self.state, name, command)

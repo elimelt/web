@@ -15,6 +15,17 @@ export function dragging(root: HTMLElement, state: Drag, draw: () => void): void
     state.was = state.pos;
   };
 
+  // Events pushed together share their touch areas; take the one whose centre is nearest.
+  const nearest = (svg: SVGSVGElement, e: PointerEvent) => {
+    let [best, least] = [undefined as string | undefined, Infinity];
+    for (const g of svg.querySelectorAll<SVGGElement>(".or-event")) {
+      const b = g.querySelector(".or-dot")!.getBoundingClientRect();
+      const d = b.width ? Math.hypot(b.x + b.width / 2 - e.clientX, b.y + b.height / 2 - e.clientY) : Infinity;
+      if (d < least) [best, least] = [g.dataset.id, d];
+    }
+    return best;
+  };
+
   root.addEventListener("pointerdown", (e) => {
     const el = event(e);
     if (!el || e.button) return;
@@ -22,7 +33,7 @@ export function dragging(root: HTMLElement, state: Drag, draw: () => void): void
     const svg = el.ownerSVGElement!;
     pointer = { id: e.pointerId, svg };
     svg.setPointerCapture(e.pointerId);
-    hold(el.dataset.id!);
+    hold(nearest(svg, e) ?? el.dataset.id!);
     draw();
     focus(svg, state.held);
   });
