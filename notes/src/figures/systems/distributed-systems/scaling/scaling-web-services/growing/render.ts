@@ -1,7 +1,7 @@
 // The drawings of one site as it grows. A band is as wide as the reads it
 // carries, and the database as wide as the reads it can serve, on one scale.
 
-import { added, cached, DATABASE_READS, lost, moved, ms, split, trips, type Load } from "./model.ts";
+import { cached, DATABASE_READS, lost, movedShare, ms, passed, split, trips, type Load } from "./model.ts";
 
 const W = 340;
 const unit = 300 / 200_000; // units of width per read a second
@@ -18,7 +18,7 @@ const text = (x: number, y: number, s: string, cls = "", end = false): string =>
 
 const Y = { front: 20, caches: 104, cacheEnd: 138, db: 214, dbEnd: 242 };
 
-function tiers(l: Load, said: string): string {
+function tiers(l: Load, said: string, gone = false): string {
   const out: string[] = [];
   const room = DATABASE_READS * unit;
 
@@ -33,24 +33,28 @@ function tiers(l: Load, said: string): string {
     let at = 0; // how much of the database's width is already used
     const flows: string[] = [];
     const boxes: string[] = [];
+    /** Reads that leave a stretch of a server for the database: those that fit, then those that don't. */
+    const down = (x0: number, w: number): void => {
+      const fits = Math.max(0, Math.min(w, room - at));
+      if (fits > 0.01) flows.push(`<path class="ws-flow" d="${band(x0, Y.cacheEnd, fits, at, Y.db)}"/>`);
+      if (w - fits > 0.01) flows.push(`<path class="ws-spill" d="${band(x0 + fits, Y.cacheEnd, w - fits, at + fits, Y.db)}"/>`);
+      at += w;
+    };
     for (const c of l.caches) {
       const w = c.reads * unit;
-      const p = c.passed * unit;
-      const top = c.lost ? from : Y.cacheEnd;
-      if (!c.lost) flows.push(`<path class="ws-flow" d="${band(x, from, w, x, Y.caches)}"/>`);
-      // the reads that fit, then those that don't
-      const fits = Math.max(0, Math.min(p, room - at));
-      if (c.lost) flows.push(`<path class="ws-flow" d="${band(x, from, w, x, Y.cacheEnd)}"/>`);
-      const y0 = c.lost ? Y.cacheEnd : top;
-      if (fits > 0) flows.push(`<path class="ws-flow" d="${band(x, y0, fits, at, Y.db)}"/>`);
-      if (p - fits > 0.01) flows.push(`<path class="ws-spill" d="${band(x + fits, y0, p - fits, at + fits, Y.db)}"/>`);
-      at += p;
-      const cls = c.lost ? "ws-gone" : c.added ? "ws-cache ws-new" : "ws-cache";
-      boxes.push(`<rect class="${cls}" x="${f(x + 1)}" y="${Y.caches}" width="${f(w - 2)}" height="${Y.cacheEnd - Y.caches}" rx="3"/>`);
-      const word = c.lost ? "lost" : c.added ? "new" : "cache";
-      boxes.push(`<text class="${c.lost ? "ws-gone-word" : c.added ? "ws-new-word" : "ws-cache-word"}" x="${f(x + w / 2)}" y="${Y.caches + 21}" text-anchor="middle">${word}</text>`);
+      const fresh = c.moved * unit;
+      const warm = w - fresh;
+      flows.push(`<path class="ws-flow" d="${band(x, from, w, x, Y.caches)}"/>`);
+      down(x, passed(c) * unit - fresh);
+      if (fresh) down(x + warm, fresh);
+      const h = Y.cacheEnd - Y.caches;
+      if (fresh) boxes.push(`<rect class="ws-new" x="${f(x + 1.75)}" y="${Y.caches + 0.75}" width="${f(w - 3.5)}" height="${h - 1.5}" rx="3"/>`);
+      boxes.push(`<rect class="ws-cache" x="${f(x + 1)}" y="${Y.caches}" width="${f((fresh ? warm + 1 : w) - 2)}" height="${h}" rx="3"/>`);
+      const onNew = fresh > warm;
+      boxes.push(`<text class="${onNew ? "ws-new-word" : "ws-cache-word"}" x="${f(onNew ? x + warm + fresh / 2 : x + warm / 2)}" y="${Y.caches + 21}" text-anchor="middle">cache</text>`);
       x += w;
     }
+    if (gone) out.push(`<rect class="ws-gone" x="305" y="${Y.caches + 0.75}" width="34" height="${Y.cacheEnd - Y.caches - 1.5}" rx="3"/>${text(322, Y.caches + 21, "lost", "ws-gone-word").replace("<text", '<text text-anchor="middle"')}`);
     out.push(...flows, ...boxes);
     out.push(text(8, Y.caches - 21, `${n(l.reads)} reads/s`));
   }
@@ -80,8 +84,8 @@ const pair = (a: [string, string], b: [string, string]): string =>
   `<div class="ws-pair">${[a, b].map(([title, svg]) => `<div><p class="ws-title">${title}</p>${svg}</div>`).join("")}</div>`;
 
 const key = (...items: [string, string][]): string => `<p class="ws-key">${items.map(([cls, s]) => `<span><i class="${cls}"></i> ${s}</span>`).join(" ")}</p>`;
-const ONLY: [string, string] = ["ws-k-only", "the only copy"];
-const AGAIN: [string, string] = ["ws-k-cache", "copies that can be made again"];
+const ONLY: [string, string] = ["ws-k-only", "must not be lost"];
+const AGAIN: [string, string] = ["ws-k-cache", "can be made again"];
 const NOTHING: [string, string] = ["ws-k-front", "nothing kept"];
 
 function edge(): string {
@@ -106,7 +110,7 @@ export const drawings = {
   edge,
   flooded: () =>
     pair(
-      ["One cache server fewer", tiers(lost(PAGES, 4), "One of four cache servers is lost. 57,500 reads a second reach the database, which can serve 20,000.")],
-      ["One cache server more, keys placed by hash mod n", tiers(added(PAGES, 4, moved.modulo(4)), "A fifth, empty cache server is added and keys are placed by hash mod n. 162,000 reads a second reach the database, which can serve 20,000.")],
-    ),
+      ["Keys placed by consistent hashing", tiers(lost(PAGES, 4), "One of four cache servers is lost. A quarter of the keys at each of the other three are new there. 57,500 reads a second reach the database, which can serve 20,000.", true)],
+      ["Keys placed by hash mod n", tiers(cached(PAGES, 3, movedShare.modulo(3)), "One of four cache servers is lost. Three quarters of the keys at each of the other three are new there. 152,500 reads a second reach the database, which can serve 20,000.", true)],
+    ) + key(["ws-k-cache", "entries still there"], ["ws-k-new", "keys that just moved here, no entries yet"], ["ws-k-spill", "more than the database can serve"]),
 };
