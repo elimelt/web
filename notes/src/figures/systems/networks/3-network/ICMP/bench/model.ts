@@ -60,6 +60,9 @@ export function quote(p: Probe, a: Answer): { bytes: number; length: number; ttl
   return { bytes: Math.min(length, 576 - 28), length, ttl: p.ttl - hop(a) + 1, piece };
 }
 
+/** Whether a probe that arrived did so in pieces, which the server put together. */
+export const cut = (p: Probe, a: Answer): boolean => hop(a) === HOPS && !p.df && p.size > (p.quiet ? NARROW_QUIET : NARROW);
+
 /** What the shots so far have told: the routers' names, and which sizes fit whole. */
 export interface Known {
   names: (string | null)[];

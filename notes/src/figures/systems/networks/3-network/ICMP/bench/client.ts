@@ -32,7 +32,7 @@ define("icmp-bench", (root) => {
     part(root, "shot").innerHTML = shotHtml(shot);
     part(root, "said").innerHTML = saidHtml(shot);
     part(root, "marks").innerHTML = marksHtml(known);
-    part(root, "bracket").textContent = bracketText(known);
+    part(root, "bracket").textContent = bracketText(known, shot?.probe);
     part(root, "log").innerHTML = logHtml(shots);
   };
 

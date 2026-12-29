@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { HOPS, MAX, MIN, STEP, TTLS, answer, bracket, hop, learn, parse, quote, send, type Probe } from "./model.ts";
-import { bracketText, render, saidHtml } from "./render.ts";
+import { HOPS, MAX, MIN, STEP, TTLS, answer, bracket, cut, hop, learn, parse, quote, send, type Probe } from "./model.ts";
+import { bracketText, render, saidHtml, shotHtml } from "./render.ts";
 
 const raw = new URL("../../../../../../../content/systems/networks/3-network/ICMP-experiments/raw/bench.json.gz", import.meta.url);
 const packets = gunzipSync(readFileSync(raw)).toString().split("\n").map((l) => JSON.parse(l) as { kind: "udp" | "echo"; ttl: number; size: number; df: number; mute: number; reply: string | null });
@@ -67,4 +67,32 @@ test("the opening markup already shows a probe that died at router 3", () => {
   assert.match(html, /Time exceeded<\/b> from 10\.0\.23\.3/);
   assert.doesNotMatch(html, /10\.0\.12\.2|10\.0\.1\.254/);
   assert.match(saidHtml(send({ kind: "udp", ttl: 3, size: 1500, df: false, quiet: false })), /1,396-byte piece/);
+});
+
+test("a big probe sent without the bit is said to arrive in pieces, as router 3 saw it", () => {
+  for (const r of packets) {
+    const p: Probe = { kind: r.kind, ttl: r.ttl, size: r.size, df: !!r.df, quiet: !!r.mute };
+    const a = answer(p);
+    if (!a || hop(a) !== HOPS) continue;
+    const atRouter3 = packets.find((q) => q.kind === r.kind && q.ttl === 3 && q.size === r.size && q.df === r.df && q.mute === r.mute)!;
+    const inner = Buffer.from(atRouter3.reply!, "hex").subarray(28);
+    assert.equal(cut(p, a), !!(inner[6] & 0x20), JSON.stringify(p));
+    assert.equal(/in pieces/.test(saidHtml({ probe: p, answer: a })), cut(p, a));
+  }
+});
+
+test("an unanswered probe is not drawn as one that arrived", () => {
+  const html = shotHtml(send({ kind: "udp", ttl: 64, size: 1500, df: true, quiet: true }));
+  assert.equal(html.match(/<span>\?<\/span>/g)!.length, HOPS - 1);
+  assert.doesNotMatch(html, /TTL 6[123]|✓/);
+});
+
+test("a probe whose TTL runs out first says why it left no mark", () => {
+  const shots = parse("ttl=2 size=1500 df").map(send);
+  assert.equal(learn(shots).sizes.length, 0);
+  assert.match(bracketText(learn(shots), shots[0].probe), /with TTL 2 no probe arrives/);
+});
+
+test("a refusal names the limit as the next link's", () => {
+  assert.match(saidHtml(parse("size=1500 df").map(send)[0]), /Too big<\/b> from 10\.0\.12\.2, whose next link takes 1,400 bytes/);
 });

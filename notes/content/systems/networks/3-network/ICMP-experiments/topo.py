@@ -4,8 +4,8 @@
        1500    1500    1400    1500        (link MTU in bytes)
 
 h1 and h2 are hosts, r1 to r3 are Linux routers (forwarding on, static
-routes). The r2-r3 link has MTU 1400, so r2 is where path MTU discovery
-happens. Needs root and iproute2. Run inside a private network and mount namespace:
+routes). The r2-r3 link has MTU 1400 unless asked otherwise, so r2 is where
+path MTU discovery happens. Needs root and iproute2. Run inside a private network and mount namespace:
 
     unshare -nm --propagation private python3 run_all.py
 

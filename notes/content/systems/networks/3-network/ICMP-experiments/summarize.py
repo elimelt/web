@@ -47,6 +47,8 @@ out["ratelimit"] = {
     for name, c in rl.items()
 }
 
+out["shared"] = R("shared")
+
 pv = R("ping_vs_traceroute")
 out["ping_flood_r1"] = pv["ping"]
 out["repeated_traceroute"] = [[sum(a is not None for hop in run for a in hop) for run in series] for series in pv["repeat"]]
