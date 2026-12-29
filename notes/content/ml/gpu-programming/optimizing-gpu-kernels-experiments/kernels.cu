@@ -34,7 +34,8 @@ extern "C" __global__ void transpose_tiled(const float *in, float *out, int rows
 
 // ---- Harris's reductions: his three loops, over n = the block size.
 
-static __device__ void loop1(int *sdata, unsigned int tid, unsigned int n) {
+static __device__ void loop1(int *sdata,
+                             unsigned tid, unsigned n) {
     // Kernel 1: a thread works if its number divides by 2s.
     for (unsigned int s = 1; s < n; s *= 2) {
         if (tid % (2 * s) == 0)
@@ -43,7 +44,8 @@ static __device__ void loop1(int *sdata, unsigned int tid, unsigned int n) {
     }
 }
 
-static __device__ void loop2(int *sdata, unsigned int tid, unsigned int n) {
+static __device__ void loop2(int *sdata,
+                             unsigned tid, unsigned n) {
     // Kernel 2: the first threads work, each on its own index.
     for (unsigned int s = 1; s < n; s *= 2) {
         int index = 2 * s * tid;
@@ -53,7 +55,8 @@ static __device__ void loop2(int *sdata, unsigned int tid, unsigned int n) {
     }
 }
 
-static __device__ void loop3(int *sdata, unsigned int tid, unsigned int n) {
+static __device__ void loop3(int *sdata,
+                             unsigned tid, unsigned n) {
     // Kernel 3: the first threads work, on neighbouring words.
     for (unsigned int s = n / 2; s > 0; s >>= 1) {
         if (tid < s)

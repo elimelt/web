@@ -38,7 +38,7 @@ export function barsHtml(joined: Joined): string {
     const pct = (t: number) => `${((t / all) * 100).toFixed(2)}%`;
     const left = now.run + now.launch;
     const share = Math.round((1 - left / all) * 100);
-    const say = kernels(joined).length === OPS.length ? `${us(all)} in ${OPS.length} kernels` : `${us(all)} → ${us(left)}, ${share}% less`;
+    const say = kernels(joined).length === OPS.length ? `${us(all)} in ${OPS.length} kernels` : `${us(left)}, ${share}% less than ${us(all)}`;
     return `<div class="ks-row"><p class="ks-say"><b>${label}</b><span>${say}</span></p>
 <div class="ks-bar" role="img" aria-label="${share}% of the time saved"><i class="ks-left" style="width:${pct(left)}"></i><i class="ks-run" style="width:${pct(saved[0])}"></i><i class="ks-launch" style="width:${pct(saved[1])}"></i></div>
 <p class="ks-saved"><span class="ks-k ks-run"></span>${us(saved[0])} of running <span class="ks-k ks-launch"></span>${us(saved[1])} of launching saved</p></div>`;

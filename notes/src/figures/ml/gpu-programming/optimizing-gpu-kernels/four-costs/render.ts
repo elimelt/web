@@ -24,10 +24,7 @@ export function tracksHtml(id: string, change: string): string {
     const [a, b] = [place(was[c.id]), place(now[c.id])];
     const moved = Math.abs(a - b) > 0.8;
     const trail = moved ? `<i class="kc-trail" style="left:${Math.min(a, b).toFixed(1)}%;width:${Math.abs(a - b).toFixed(1)}%"></i><i class="kc-was" style="left:${a.toFixed(1)}%"></i>` : "";
-    // The number goes left of a dot that is far to the right, or that has its trail on the right.
-    const left = b > 76 || (moved && a > b && b > 24);
-    const place_ = left ? `right:${(100 - b).toFixed(1)}%` : `left:${b.toFixed(1)}%`;
-    return `<div class="kc-row${c.id === top ? " kc-top" : ""}"><span class="kc-name">${c.label}</span><span class="kc-track">${trail}<i class="kc-dot" style="left:${b.toFixed(1)}%"></i><b class="kc-time${left ? " kc-left" : ""}" style="${place_}">${time(now[c.id])}${c.id === top ? "<em> longest</em>" : ""}</b></span></div>`;
+    return `<div class="kc-row${c.id === top ? " kc-top" : ""}"><span class="kc-name">${c.label}</span><span class="kc-track">${trail}${now[c.id] ? `<i class="kc-dot" style="left:${b.toFixed(1)}%"></i>` : ""}</span><span class="kc-time"><b>${time(now[c.id])}</b>${c.id === top ? " longest" : ""}</span></div>`;
   });
   return rows.join("");
 }
@@ -53,9 +50,9 @@ function axis(): string {
 
 export function render(): string {
   const c = CASES[0];
-  return `<fieldset class="kc-set"><legend>Kernel</legend><div class="kc-picks" data-part="cases">${casesHtml(c.id, true)}</div></fieldset>
+  return `<div class="kc-set" role="radiogroup" aria-label="Kernel"><span class="kc-legend" aria-hidden="true">Kernel</span><div class="kc-picks" data-part="cases">${casesHtml(c.id, true)}</div></div>
 <p class="kc-what" data-part="what">${esc(c.what)}</p>
-<fieldset class="kc-set"><legend>Change</legend><div class="kc-picks" data-part="changes">${changesHtml(c.id, "as", true)}</div></fieldset>
+<div class="kc-set" role="radiogroup" aria-label="Change"><span class="kc-legend" aria-hidden="true">Change</span><div class="kc-picks" data-part="changes">${changesHtml(c.id, "as", true)}</div></div>
 <div class="kc-plot">${axis()}<div data-part="tracks">${tracksHtml(c.id, "as")}</div></div>
 <p class="kc-verdict" data-part="verdict" aria-live="polite">${verdictHtml(c.id, "as")}</p>
 <p class="kc-key">Time each resource alone would need on an H100, worked out from counts. Logarithmic scale.</p>`;
