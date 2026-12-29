@@ -4,15 +4,18 @@
 // Requests arrive as a Poisson process of rate load * n. Every server takes one
 // at a time, first come first served, for an exponential time of mean 1. The
 // balancer draws d servers at random, with replacement as in the papers (d >= n
-// means all of them), and picks the lowest count it sees, ties at random.
+// means each of them once; 1.2 means two for a fifth of the requests, else one),
+// and picks the lowest count it sees, ties at random.
 //
 //   board      every `age` time units it copies all queue lengths; 0 = always current
 //   own        the board, plus what this balancer has sent since the last copy
+//   net        the same, less what this balancer has had answered since
 //   inflight   no board: this balancer's own requests that haven't finished
+//   turn       no counts: each balancer goes round the servers from a random start
 //
 // With several balancers each request arrives at a random one of them.
 
-export type Sees = "board" | "own" | "inflight";
+export type Sees = "board" | "own" | "net" | "inflight" | "turn";
 
 export interface Setting {
   n: number;
@@ -21,6 +24,8 @@ export interface Setting {
   age: number;
   sees?: Sees;
   balancers?: number;
+  /** How long server 0 takes, as a share of what the others need. */
+  quick?: number;
 }
 
 /** Mulberry32, a seeded generator of numbers in [0, 1). */
@@ -44,7 +49,7 @@ export interface Watch {
 
 /** Runs until `stop(time, requests so far)` says so. */
 export function simulate(s: Setting, seed: number, stop: (time: number, sent: number) => boolean, watch: Watch = {}): void {
-  const { n, load, d, age, sees = "board", balancers = 1 } = s;
+  const { n, load, d, age, sees = "board", balancers = 1, quick = 1 } = s;
   const rnd = random(seed);
   const expo = () => -Math.log(1 - rnd());
   const pick = (k: number) => Math.floor(rnd() * k);
@@ -53,6 +58,9 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
   const count = new Int32Array(n);
   const board = new Int32Array(n);
   const own = Array.from({ length: sees === "board" ? 0 : balancers }, () => new Int32Array(n));
+
+  const turn = sees === "turn" ? Array.from({ length: balancers }, () => pick(n)) : [];
+  const work = (server: number) => (server ? expo() : expo() * quick);
 
   // Finish times, as a binary heap of the busy servers.
   const heap: number[] = [];
@@ -87,7 +95,7 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
   };
 
   let next = expo() / (load * n);
-  let copy = age > 0 && sees !== "inflight" ? age : Infinity;
+  let copy = age > 0 && sees !== "inflight" && sees !== "turn" ? age : Infinity;
   const live = age === 0 && sees === "board";
   let sent = 0;
   for (;;) {
@@ -96,7 +104,7 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
     if (stop(time, sent)) return;
     if (time === copy) {
       board.set(count);
-      if (sees === "own") for (const o of own) o.fill(0);
+      if (sees !== "board") for (const o of own) o.fill(0);
       watch.board?.(time, board);
       copy += age;
     } else if (time === leave) {
@@ -104,7 +112,7 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
       const q = queues[server];
       const i = q.from++;
       count[server]--;
-      if (sees === "inflight") own[q.by[i]][server]--;
+      if (sees === "inflight" || sees === "net") own[q.by[i]][server]--;
       watch.change?.(time, server, count[server]);
       watch.done?.(time, time - q.at[i], q.no[i]);
       if (q.from > 512) {
@@ -112,18 +120,19 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
         q.from = 0;
       }
       if (count[server]) {
-        finish[server] = time + expo();
+        finish[server] = time + work(server);
         push(server);
       }
     } else {
       const by = balancers > 1 ? pick(balancers) : 0;
       const mine = own[by];
-      const seen = (i: number) => (live ? count[i] : sees === "board" ? board[i] : sees === "own" ? board[i] + mine[i] : mine[i]);
+      const seen = (i: number) => (live ? count[i] : sees === "board" ? board[i] : sees === "inflight" ? mine[i] : board[i] + mine[i]);
       const all = d >= n;
-      let best = all ? 0 : pick(n);
-      let low = d > 1 ? seen(best) : 0;
+      const looks = all ? n : d % 1 ? Math.floor(d) + (rnd() < d % 1 ? 1 : 0) : d;
+      let best = sees === "turn" ? (turn[by] = (turn[by] + 1) % n) : all ? 0 : pick(n);
+      let low = looks > 1 ? seen(best) : 0;
       let ties = 1;
-      for (let k = 1; k < (all ? n : d); k++) {
+      for (let k = 1; k < looks; k++) {
         const i = all ? k : pick(n);
         const v = seen(i);
         if (v < low) {
@@ -140,7 +149,7 @@ export function simulate(s: Setting, seed: number, stop: (time: number, sent: nu
       if (mine) mine[best]++;
       watch.change?.(time, best, count[best]);
       if (count[best] === 1) {
-        finish[best] = time + expo();
+        finish[best] = time + work(best);
         push(best);
       }
       next = time + expo() / (load * n);

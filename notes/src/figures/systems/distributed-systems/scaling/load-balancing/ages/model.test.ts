@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
 import { freshLimit, meanTime, simulate } from "./model.ts";
-import { AGES, COMPARE, START, curves, least, servers, verdict } from "./render.ts";
+import { AGES, COMPARE, START, curves, least, lowest, servers, verdict } from "./render.ts";
 import { ROWS, SPAN, look } from "./window.ts";
 
 const GO = new URL("../../../../../../../content/systems/distributed-systems/scaling/load-balancing-experiments/sim/stale.json", import.meta.url);
@@ -94,8 +94,23 @@ test("the herd at time 30, as the text tells it", () => {
 });
 
 test("the lowest points the text names", () => {
-  assert.deepEqual(AGES.map((_, a) => COMPARE[least(a)]), [100, 7, 4, 3, 2, 2, 2, 1]);
-  assert.match(verdict({ compare: COMPARE.indexOf(2), age: AGES.indexOf(10) }), /lowest point/);
-  assert.doesNotMatch(verdict(START), /lowest point/);
+  assert.deepEqual(AGES.map((_, a) => COMPARE.filter((_, c) => lowest({ compare: c, age: a }))), [[100], [5, 7], [4], [3], [2], [2], [2], [1]]);
+  assert.ok(AGES.every((_, a) => lowest({ compare: least(a), age: a })));
+  assert.match(verdict({ compare: COMPARE.indexOf(2), age: AGES.indexOf(10) }), /No other number/);
+  assert.doesNotMatch(verdict(START), /No other number/);
   for (let c = 0; c < COMPARE.length; c++) for (let a = 0; a < AGES.length; a++) assert.doesNotMatch(curves({ compare: c, age: a }) + servers({ compare: c, age: a }), /NaN|undefined/);
+});
+
+test("a queue served in turn is less even with more balancers, and one balancer's own count is the servers' own", () => {
+  // One balancer going round gives each server every hundredth arrival: G/M/1 with nearly even gaps.
+  // Its mean time is 1 / (1 - x), where x = E[exp(-(1 - x) gap)] and gap ~ Erlang(100) of mean 1/0.9.
+  let x = 0.5;
+  for (let i = 0; i < 2000; i++) x = (1 + (1 - x) / 90) ** -100;
+  near(data.alone.turn[0][0], 1 / (1 - x), 0.03, "round robin");
+  assert.equal(data.alone["inflight-100"][0][0], data.means[0].at(-1)![0]);
+  assert.equal(data.alone["inflight-2"][0][0], data.means[0][1][0]);
+  assert.ok(data.alone.turn.at(-1)![0] > data.alone.turn[0][0]);
+  // A lone balancer that also subtracts what was answered knows every count.
+  const lone = { n: 100, load: 0.9, d: 100, balancers: 1 };
+  near(meanTime({ ...lone, age: 10, sees: "net" }, 40_000, 2), meanTime({ ...lone, age: 0, sees: "inflight" }, 40_000, 2), 0.02, "report less answered");
 });

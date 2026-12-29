@@ -34,7 +34,7 @@ export function servers(s: State): string {
 <g class="ag-held">${lines.map((d, i) => `<path class="ag-h${i}" d="${d.join("")}"/>`).join("")}</g>
 <g class="ag-copies">${marks}</g>
 <text x="${LEFT}" y="8">${boardText(s)}</text>
-<text transform="translate(12 ${TOP + (ROWS * ROW) / 2}) rotate(-90)" text-anchor="middle">${ROWS} servers, by when fullest</text>${ticks}</svg>`;
+<text transform="translate(12 ${TOP + (ROWS * ROW) / 2}) rotate(-90)" text-anchor="middle">${ROWS} of the servers, one a row</text>${ticks}</svg>`;
 }
 
 const boardText = (s: State): string => {
@@ -50,7 +50,8 @@ const TALL = 186;
 const FOOT = 34;
 const LOW = 1;
 const HIGH = 440;
-const cx = (i: number) => LEFT + 6 + (Math.log(COMPARE[i]) / Math.log(100)) * (RIGHT - LEFT - 50);
+const END = 58; // room for the names of the curves
+const cx = (i: number) => LEFT + 6 + (Math.log(COMPARE[i]) / Math.log(100)) * (RIGHT - LEFT - END - 12);
 const cy = (v: number) => 8 + (1 - Math.log(v / LOW) / Math.log(HIGH / LOW)) * (TALL - 8);
 
 export const mean = (s: State): number => data.means[s.age][s.compare][0];
@@ -58,6 +59,8 @@ export const least = (age: number): number => {
   const row = data.means[age].map((m) => m[0]);
   return row.indexOf(Math.min(...row));
 };
+/** Within what five runs can tell from the lowest point. */
+export const lowest = (s: State): boolean => mean(s) <= 1.007 * data.means[s.age][least(s.age)][0];
 
 /** Number of servers to compare whose curve point lies nearest to a place in the drawing. */
 export const nearest = (x: number): number => COMPARE.reduce((best, _, i) => (Math.abs(cx(i) - x) < Math.abs(cx(best) - x) ? i : best), 0);
@@ -65,17 +68,17 @@ export const WIDTH = W;
 
 export function curves(s: State): string {
   const line = (age: number) => data.means[age].map((m, i) => `${i ? "L" : "M"}${cx(i).toFixed(1)} ${cy(m[0]).toFixed(1)}`).join("");
-  const grid = [1, 10, 100].map((v) => `<path d="M${LEFT} ${cy(v).toFixed(1)}H${RIGHT - 38}"/><text x="${LEFT - 4}" y="${(cy(v) + 4).toFixed(1)}" text-anchor="end">${v}</text>`).join("");
+  const grid = [1, 10, 100].map((v) => `<path d="M${LEFT} ${cy(v).toFixed(1)}H${RIGHT - END}"/><text x="${LEFT - 4}" y="${(cy(v) + 4).toFixed(1)}" text-anchor="end">${v}</text>`).join("");
   const under = COMPARE.map((d, i) => ([1, 2, 3, 5, 10, 20, 50, 100].includes(d) ? `<text x="${cx(i).toFixed(1)}" y="${TALL + 14}" text-anchor="middle">${d}</text>` : "")).join("");
   const end = COMPARE.length - 1;
-  const names = AGES.map((a, i) => (i === s.age || a === 0.5 ? "" : `<text class="ag-age" x="${cx(end) + 9}" y="${(cy(data.means[i][end][0]) + 4).toFixed(1)}">${a}</text>`)).join("");
+  const names = AGES.map((a, i) => (i === s.age ? "" : `<text class="ag-age" x="${cx(end) + 9}" y="${(cy(data.means[i][end][0]) + 4).toFixed(1)}">${a || "current"}</text>`)).join("");
   const here = data.means[s.age][s.compare][0];
-  return `<svg viewBox="0 0 ${W} ${TALL + FOOT}" role="img" aria-label="Mean time a request spends, against how many servers are compared, one curve for each age of the counts">
+  return `<svg viewBox="0 0 ${W} ${TALL + FOOT}" role="img" aria-label="Mean time a request spends, against how many servers are compared, one curve for each time between copies of the counts">
 <g class="ag-grid">${grid}</g>${under}
-<text x="${(LEFT + RIGHT - 38) / 2}" y="${TALL + 29}" text-anchor="middle">servers compared for each request</text>
+<text x="${(LEFT + RIGHT - END) / 2}" y="${TALL + 29}" text-anchor="middle">servers compared for each request</text>
 <g class="ag-others">${AGES.map((_, i) => (i === s.age ? "" : `<path d="${line(i)}"/>`)).join("")}</g>${names}
 <path class="ag-line" d="${line(s.age)}"/>
-<text class="ag-now" x="${cx(end) + 9}" y="${(cy(data.means[s.age][end][0]) + 4).toFixed(1)}">age ${AGES[s.age]}</text>
+<text class="ag-now" x="${cx(end) + 9}" y="${(cy(data.means[s.age][end][0]) + 4).toFixed(1)}">${AGES[s.age] ? `every ${AGES[s.age]}` : "current"}</text>
 <circle class="ag-dot" cx="${cx(s.compare).toFixed(1)}" cy="${cy(here).toFixed(1)}" r="5"/></svg>`;
 }
 
@@ -85,7 +88,7 @@ export function verdict(s: State): string {
   const v = mean(s);
   const blind = data.means[0][0][0];
   const beside = COMPARE[s.compare] === 1 ? "" : `, against ${plain(blind)} for a random server`;
-  const best = least(s.age) === s.compare ? ` <span class="ag-best">The lowest point for this age.</span>` : "";
+  const best = lowest(s) ? ` <span class="ag-best">No other number does better here.</span>` : "";
   return `<b>${plain(v)}</b> service times on average${beside}.${best}`;
 }
 
@@ -93,10 +96,10 @@ export const compareText = (i: number): string => (COMPARE[i] === 1 ? "1 (no cho
 export const ageText = (i: number): string => (AGES[i] ? `${AGES[i]} service time${AGES[i] === 1 ? "" : "s"}` : "always current");
 
 export function render(): string {
-  const key = STEPS.map((s, i) => `<span><svg class="ag-chip" viewBox="0 0 10 10" aria-hidden="true"><path class="ag-h${i}" d="M0 5h10"/></svg>${i === 0 ? "1 request" : i === STEPS.length - 1 ? `${s} or more` : i === 1 ? "2 to 3" : `${s} to ${STEPS[i + 1] - 1}`}</span>`).join("");
+  const key = `<span><i class="ag-none"></i>none</span>` + STEPS.map((s, i) => `<span><svg class="ag-chip" viewBox="0 0 10 10" aria-hidden="true"><path class="ag-h${i}" d="M0 5h10"/></svg>${i === 0 ? "1 request" : i === STEPS.length - 1 ? `${s} or more` : i === 1 ? "2 to 3" : `${s} to ${STEPS[i + 1] - 1}`}</span>`).join("");
   return `<div class="ag-two"><div class="ag-left"><p class="ag-title">What the servers hold</p><div data-part="servers">${servers(START)}</div><p class="ag-key">${key}</p></div>
-<div class="ag-right"><p class="ag-title">Mean time from arrival to answer, in service times</p><div data-part="curves" class="ag-curves">${curves(START)}</div>
+<div class="ag-right"><p class="ag-title">Mean time from arrival to answer, in service times (log scale)</p><div data-part="curves" class="ag-curves">${curves(START)}</div>
 <label><span>Servers compared</span><input type="range" name="compare" min="0" max="${COMPARE.length - 1}" value="${START.compare}" aria-valuetext="${compareText(START.compare)}" disabled><output data-part="compare-out">${compareText(START.compare)}</output></label>
-<label><span>Age of the counts</span><input type="range" name="age" min="0" max="${AGES.length - 1}" value="${START.age}" aria-valuetext="${ageText(START.age)}" disabled><output data-part="age-out">${ageText(START.age)}</output></label></div></div>
+<label><span>Counts copied every</span><input type="range" name="age" min="0" max="${AGES.length - 1}" value="${START.age}" aria-valuetext="${ageText(START.age)}" disabled><output data-part="age-out">${ageText(START.age)}</output></label></div></div>
 <p class="ag-verdict" data-part="verdict" aria-live="polite">${verdict(START)}</p>`;
 }
