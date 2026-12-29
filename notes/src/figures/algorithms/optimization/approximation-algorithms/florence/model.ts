@@ -90,6 +90,10 @@ export function bothEnds(order: number[]): State {
   return s;
 }
 
+/** Whether two states show the same, in whatever order they came about. */
+export const same = (a: State, b: State): boolean =>
+  [...a.picked].sort().join() === [...b.picked].sort().join() && [...a.claims].sort().join() === [...b.claims].sort().join();
+
 const run = (...pairs: [string, string][]): State => bothEnds(pairs.map(([a, b]) => marriage(a, b)));
 
 export const STATES: Record<string, State> = {
@@ -124,7 +128,7 @@ export function sentence(s: State, last = -1, gave = 0): string {
   const low = floor(s.claims);
   if (!out.length && low === s.picked.length) return `They meet. ${Word(low)} is enough, and nobody can do with fewer.`;
   const g = groups(s.claims).find((x) => x.claims.includes(last));
-  if (gave) return `${MARRIAGES[last].join("–")} shares a family with ${word(gave)} other${gave === 1 ? "" : "s"} in the proof, which made way. No group may go past three families.`;
+  if (gave) return `${MARRIAGES[last].join("–")} replaced ${word(gave)} marriage${gave === 1 ? " that shares" : "s that share"} a family with it. A group holds at most three families.`;
   if (g?.claims.length === 2) {
     const [a, b] = g.claims.map((c) => MARRIAGES[c]);
     const shared = a.find((f) => b.includes(f));

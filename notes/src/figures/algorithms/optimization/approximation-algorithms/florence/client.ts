@@ -1,7 +1,7 @@
 // Browser side: a click on a family picks it, a click on a marriage claims it.
 
 import { define, part } from "#lib/figure.ts";
-import { STATES, missed, sentence, toggleClaim, togglePick, type State } from "./model.ts";
+import { STATES, missed, same, sentence, toggleClaim, togglePick, type State } from "./model.ts";
 import { LAYOUTS, claimLabel, fills, numbers, pickLabel, scale } from "./render.ts";
 
 define("florence-map", (root) => {
@@ -27,6 +27,7 @@ define("florence-map", (root) => {
         el.setAttribute("aria-label", claimLabel(s, i));
       }
     }
+    part(root, "reset").setAttribute("aria-disabled", String(same(s, STATES.opening)));
     part(root, "scale").innerHTML = scale(s);
     part(root, "say").textContent = sentence(s, last, gave);
   };
@@ -48,6 +49,10 @@ define("florence-map", (root) => {
   root.addEventListener("click", (event) => {
     const el = button(event);
     if (el) press(el);
+  });
+  part(root, "reset").addEventListener("click", () => {
+    s = STATES.opening;
+    draw();
   });
   // One tab stop for the marriages and one for the families; arrows move within.
   root.addEventListener("keydown", (event) => {

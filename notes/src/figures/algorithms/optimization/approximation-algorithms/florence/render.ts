@@ -48,7 +48,7 @@ export function scale(s: State): string {
   const out = missed(s.picked).length;
   const met = !out && low === n;
   const gap = !out && !met ? `<i class="fl-gap" style="left:${place(low)};width:${place(n - low)}"></i>` : "";
-  const ticks = [0, 5, 10, 15].map((t) => `<i class="fl-tick" style="left:${place(t)}">${t}</i>`).join("");
+  const ticks = [0, 5, 10, 15].map((t) => `<i class="fl-tick${t ? "" : " fl-first"}${t === 15 ? " fl-last" : ""}" style="left:${place(t)}">${t}</i>`).join("");
   const flag = (cls: string, at: number, text: string) => `<span class="fl-flag ${cls}${at > 7 ? " fl-left" : ""}" style="left:${place(at)}">${text}</span>`;
   return `<div class="fl-top">${flag(`fl-n${out ? " fl-open" : ""}`, n, `<b>${n}</b> picked${out ? `, ${out} missed` : ""}`)}</div>
 <div class="fl-track${met ? " fl-met" : ""}">${gap}${ticks}</div>
@@ -60,6 +60,6 @@ export { claimLabel, pickLabel };
 
 export function render(s: State = STATES.opening): string {
   return `${LAYOUTS.map((l) => map(l, s)).join("")}
-<div class="fl-scale" data-part="scale">${scale(s)}</div>
+<div class="fl-foot"><div class="fl-scale" data-part="scale">${scale(s)}</div><span class="fl-again"><button type="button" data-part="reset" aria-disabled="true">Start over</button></span></div>
 <p class="fl-say" data-part="say" aria-live="polite">${sentence(s)}</p>`;
 }

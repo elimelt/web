@@ -89,5 +89,5 @@ export function sentence(r: Run): string {
   if (r.left) return `${taken}, and ${r.left} element${r.left === 1 ? " is" : "s are"} not covered yet.`;
   const quotient = n / r.most;
   const whole = Math.abs(quotient - r.floor) < 1e-9;
-  return `${taken}. The payments add up to ${n} and no set gets more than ${decimal(r.most)}, so every cover has at least ${n} ÷ ${decimal(r.most)} = ${decimal(quotient)} sets${whole ? "" : `, which means ${r.floor}`}.`;
+  return `${taken}. The payments add up to ${n} and no set gets more than ${decimal(r.most)}, so every cover has at least ${`${n} ÷ ${decimal(r.most)} = ${decimal(quotient)} sets`.replaceAll(" ", "\u00a0")}${whole ? "" : `, which means ${r.floor}`}.`;
 }
