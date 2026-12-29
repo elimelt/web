@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { least } from "./render.ts";
 import { GOALS, VOLUMES, about, amount, bill, cheapest, loss, tokensFor, wall } from "./model.ts";
 
 const url = new URL("../../../../../../content/ml/deep-learning/modeling-architecture-and-data-experiments/equal_loss.json", import.meta.url);
@@ -46,4 +47,12 @@ test("the numbers the note prints", () => {
 
 test("amounts", () => {
   assert.deepEqual([0, 3e11, 1e12, 9.996e11, 7e9, 15.8e9, 1.34e12].map(amount), ["0", "300B", "1T", "1T", "7B", "16B", "1.3T"]);
+});
+
+test("the handle can't leave the chart", () => {
+  for (const g of GOALS) {
+    const n = least({ of: g.id, n: g.n, served: 0 });
+    near(tokensFor(n, loss(g.n, g.d)), 3e13);
+    assert.ok(n < g.n);
+  }
 });

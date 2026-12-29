@@ -14,6 +14,8 @@ export const STEPS = 400;
 export const N = [1e9, 4e11];
 const D = [5e10, 3e13];
 const TOP = 4;
+/** Room at the right for half the handle. */
+export const EDGE = 9;
 
 const span = (x: number, [a, b]: number[]) => Math.log(x / a) / Math.log(b / a);
 export const toStep = (n: number): number => Math.round(span(n, N) * STEPS);
@@ -22,10 +24,17 @@ export const toSize = (step: number): number => N[0] * (N[1] / N[0]) ** (step / 
 const f = (x: number): string => x.toFixed(1);
 const path = (points: number[][]): string => points.map(([x, y], i) => `${i ? "L" : "M"}${f(x)} ${f(y)}`).join("");
 
-/** Smallest size drawn: the first whose bill still fits. The handle stops there too. */
+/** Where the curve leaves the top of the chart. The handle stops there. */
 export function least(s: State): number {
   const l = loss(goal(s.of).n, goal(s.of).d);
-  return Math.max(N[0], wall(l) * 1.02);
+  let lo = wall(l);
+  let hi = goal(s.of).n;
+  for (let i = 0; i < 40; i++) {
+    const mid = Math.sqrt(lo * hi);
+    if (tokensFor(mid, l) > D[1]) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 export interface Shape {
@@ -44,7 +53,7 @@ export function chart(s: State, g: Shape): string {
   const own = goal(s.of);
   const l = loss(own.n, own.d);
   const best = cheapest(l, s.served);
-  const x = (n: number) => g.left + span(n, N) * (g.w - g.left - 6);
+  const x = (n: number) => g.left + span(n, N) * (g.w - g.left - EDGE);
   const y = (d: number) => 6 + g.tokens - span(d, D) * g.tokens;
   const base = 6 + g.tokens + g.gap + g.bill;
   const c = (v: number) => base - (Math.min(v, TOP * 1.04) / TOP) * g.bill;
@@ -85,7 +94,7 @@ ${dots}<circle class="el-own" cx="${f(x(own.n))}" cy="${f(y(own.d))}" r="3.5"/><
 <g clip-path="url(#el-clip2-${g.w})"><path class="el-train" d="${path(total)}${zero}"/><path class="el-serve" d="${path(serve)}${zero}"/></g>
 ${cTicks}<text class="el-title" x="${f(right)}" y="${f(top)}" text-anchor="end">Compute, against the cheapest size</text>
 <path class="el-best" d="M${f(xb)} ${f(c(1) - 3)}l-4.5 -8h9z"/><path class="el-axis" d="M${g.left} ${f(base)}H${f(right)}"/>${nTicks}
-<g class="el-hand"><path d="M${f(xh)} ${f(y(Math.min(here.d, D[1])))}V${f(base)}"/><circle cx="${f(xh)}" cy="${f(y(Math.min(here.d, D[1])))}" r="7"/>${times <= TOP ? `<circle cx="${f(xh)}" cy="${f(c(times))}" r="4"/>` : ""}</g>
+<g class="el-hand"><path d="M${f(xh)} ${f(y(here.d))}V${f(base)}"/><circle cx="${f(xh)}" cy="${f(y(here.d))}" r="7"/>${times <= TOP ? `<circle cx="${f(xh)}" cy="${f(c(times))}" r="4"/>` : ""}</g>
 <text class="el-best-name" x="${f(xb)}" y="${f(c(1) - 17)}" text-anchor="middle">cheapest, ${about(best.n)}</text>
 </svg>`;
 }
@@ -104,7 +113,7 @@ export function reading(s: State): string {
   const best = cheapest(l, s.served);
   const times = b.total / best.total;
   const verdict = times < 1.005 ? "the least any size needs" : `${times < 9.95 ? times.toFixed(times < 1.095 ? 2 : 1) : Math.round(times)} times the least`;
-  return `<b>${about(s.n)}</b> parameters need <b>${b.d > 9.9e14 ? "over 1,000T" : about(b.d)}</b> tokens. FLOPs to <span class="el-k-train">train</span> ${power(b.train)}, to <span class="el-k-serve">serve</span> ${power(b.serve)}: ${verdict}.`;
+  return `<b>${about(s.n)}</b> parameters need <b>${about(b.d)}</b> tokens. FLOPs to <span class="el-k-train">train</span> ${power(b.train)}, to <span class="el-k-serve">serve</span> ${power(b.serve)}: ${verdict}.`;
 }
 
 export const volume = (v: number): string => (v ? `${amount(v)} tokens` : "nothing");

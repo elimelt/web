@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { VOLUMES, about, goal } from "./model.ts";
-import { SHAPES, START, type State, chart, least, reading, toSize, toStep, volume } from "./render.ts";
+import { EDGE, SHAPES, START, type State, chart, least, reading, toSize, toStep, volume } from "./render.ts";
 
 define("equal-loss", (root) => {
   const size = part<HTMLInputElement>(root, "n");
@@ -37,7 +37,7 @@ define("equal-loss", (root) => {
     const shape = svg.classList.contains("el-phone") ? SHAPES.phone : SHAPES.wide;
     const r = svg.getBoundingClientRect();
     const x = ((event.clientX - r.left) / r.width) * shape.w;
-    const share = (x - shape.left) / (shape.w - shape.left - 6);
+    const share = (x - shape.left) / (shape.w - shape.left - EDGE);
     set({ n: toSize(Math.min(1, Math.max(0, share)) * Number(size.max)) });
   };
   box.addEventListener("pointerdown", (event) => {

@@ -15,5 +15,5 @@
 
 - `svg_extracted_data.csv` is `data/svg_extracted_data.csv` of https://github.com/epoch-research/analyzing-chinchilla.
 - `MNIST_DIR` holds the four original MNIST files, for example from https://ossci-datasets.s3.amazonaws.com/mnist/.
-- Run on 29 December 2026 with Python 3.13, NumPy 2.5.5, SciPy 1.18.1 and PyTorch 2.16.0 on a shared 4-core cloud machine without a GPU. The training takes
-  about an hour on one core. Nothing here is a timing.
+- Run on 29 December 2026 with Python 3.13, NumPy 2.5.5, SciPy 1.18.1 and PyTorch 2.16.0 on a shared 4-core cloud machine without a GPU. The 450
+  training runs take about two hours on one core. Nothing here is a timing.
