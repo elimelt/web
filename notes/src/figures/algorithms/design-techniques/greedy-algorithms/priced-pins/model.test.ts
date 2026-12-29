@@ -35,7 +35,26 @@ test("the states the page shows are the ones it describes", () => {
   assert.deepEqual([kept, total], [[0, 3], 9]);
   const note = readFileSync(new URL("../../../../../../content/algorithms/design-techniques/greedy-algorithms.mdx", import.meta.url), "utf8");
   const states = [...note.matchAll(/<Try on="prices" do="([^"]+)"/g)].map((m) => solve(parse(m[1])));
-  assert.deepEqual(states.map((s) => [s.kept, s.total]), [[[1], 10], [[0, 2], 4]]);
+  assert.deepEqual(states.map((s) => [s.kept, s.total]), [[[1], 10], [[0, 2], 4], [[0, 3], 9], [[0, 2, 4], 3]]);
   // Pins at one moment would be drawn on top of each other.
   for (const s of [...states, { pins }]) assert.equal(new Set(s.pins.map((p) => p.at)).size, s.pins.length);
+});
+
+test("with every value 1, the first pass is ends first and the second drops nothing", () => {
+  for (let t = 0; t < 1000; t++) {
+    const jobs = Array.from({ length: t % 10 }, (): Job => {
+      const start = roll(HOURS - 1);
+      return { start, end: Math.min(HOURS, start + 1 + roll(5)), value: 1 };
+    });
+    const endsFirst: number[] = [];
+    let last = 0;
+    for (const i of jobs.map((_, i) => i).sort((a, b) => jobs[a].end - jobs[b].end)) {
+      if (jobs[i].start < last) continue;
+      endsFirst.push(i);
+      last = jobs[i].end;
+    }
+    const { pins, kept } = solve(jobs);
+    assert.deepEqual(pins.map((p) => [p.job, p.price]), endsFirst.map((i) => [i, 1]));
+    assert.deepEqual(kept, endsFirst);
+  }
 });
