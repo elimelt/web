@@ -51,12 +51,10 @@ export function saidHtml(shot: Shot | null): string {
   return `${who} <span>${detail}</span>`;
 }
 
-/** A search by halves takes seven probes; half as many rows are kept free from the start. */
+/** A search by halves takes seven probes. */
 const ROWS = 7;
-const FREE = 4;
 export function logHtml(shots: Shot[]): string {
   const rows = shots.slice(-ROWS).map((s) => `<tr><td>${s.probe.kind === "udp" ? "UDP" : "Echo"}</td><td>${s.probe.ttl}</td><td>${n(s.probe.size)}</td><td>${s.probe.df ? "DF" : ""}</td><td class="${s.answer ? "" : "ib-star"}">${s.answer ? `<span>${s.answer.from}</span> ${meaning(s.answer)}` : "*"}</td></tr>`);
-  while (rows.length < FREE) rows.push(`<tr aria-hidden="true"><td colspan="5">&nbsp;</td></tr>`);
   return rows.join("");
 }
 
@@ -68,7 +66,7 @@ export const marksHtml = (known: Known): string =>
 export function bracketText(known: Known, last?: Probe): string {
   if (last?.df && last.ttl < HOPS) return `No mark: with TTL ${last.ttl} no probe arrives, whatever its size.`;
   const [fits, not] = bracket(known.sizes);
-  if (fits === null && not === null) return "Sizes sent with Don’t Fragment and a TTL of 4 or more leave a mark here.";
+  if (fits === null && not === null) return "With Don’t Fragment on, each size you send leaves a mark here.";
   if (fits !== null && not === fits + STEP) return `Found: this path takes ${n(fits)} bytes, and not ${n(not)}.`;
   return `Largest that arrived uncut: ${fits === null ? "none yet" : n(fits)}. Smallest that didn’t: ${not === null ? "none yet" : n(not)}.`;
 }
@@ -90,7 +88,7 @@ ${set("kind", "Probe", radio("kind", "udp", probe.kind === "udp", "UDP") + radio
 <div class="ib-size"><span class="ib-legend">Size</span><input type="range" name="size" min="${MIN}" max="${MAX}" step="${STEP}" value="${probe.size}" disabled aria-label="Size in bytes"><output data-part="bytes">${n(probe.size)} bytes</output></div>
 <div class="ib-marks" data-part="marks" aria-hidden="true">${marksHtml(known)}</div>
 <p class="ib-bracket" data-part="bracket">${bracketText(known, probe)}</p>
-<div class="ib-last"><label class="ib-df"><input type="checkbox" name="df"${probe.df ? " checked" : ""} disabled> Don’t Fragment</label><button type="submit" data-part="send" disabled>Send</button></div>
+<div class="ib-last"><label class="ib-df"><input type="checkbox" name="df"${probe.df ? " checked" : ""} disabled> Don’t Fragment</label><button class="ib-send" type="submit" data-part="send" disabled>Send</button></div>
 </form>
 <table class="ib-log"><thead><tr><th>Sent</th><th>TTL</th><th>Bytes</th><th></th><th>Came back</th></tr></thead><tbody data-part="log">${logHtml(shots)}</tbody></table>`;
 }
