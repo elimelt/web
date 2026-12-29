@@ -34,7 +34,8 @@ export function forestSvg(f: Forest, moved: readonly number[], at: Places): stri
   });
   const dots = f.map((p, v) => {
     const [x, y] = px(at[v]);
-    return `<g class="${p === v ? "tr-name" : moved.includes(v) ? "tr-moved" : "tr-dot"}" data-dot="${v}" transform="translate(${x} ${y})"><circle r="${RADIUS}"/><text y="4.3">${DOTS[v]}</text></g>`;
+    const kind = p === v ? "name" : moved.includes(v) ? "moved" : "dot";
+    return `<g data-dot="${v}"><circle class="tr-${kind}" cx="${x}" cy="${y}" r="${RADIUS}"/><text class="tr-letter tr-letter-${kind}" x="${x}" y="${y + 4.3}">${DOTS[v]}</text></g>`;
   });
   return [...rules, ...links, ...dots].join("");
 }
