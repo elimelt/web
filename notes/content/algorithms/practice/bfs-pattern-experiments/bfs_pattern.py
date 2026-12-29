@@ -43,11 +43,13 @@ def steps_out(maze):
             return steps
         for nxt in around(cell):
             x = maze[nxt]
-            if x == "#" or x == "D" and not key:
+            locked = x == "D" and not key
+            if x == "#" or locked:
                 continue
+            holds = key or x == "K"
             if nxt not in seen:
                 seen.add(nxt)
-                queue.append((nxt, key or x == "K", steps + 1))
+                queue.append((nxt, holds, steps + 1))
 
 
 # The pattern: whatever `neighbors` returns is a vertex.
@@ -84,7 +86,17 @@ def path(parent, t):
     return out[::-1]
 
 
-# The other puzzles in the table.
+def step_back(vertex):
+    """The moves of step, backwards: from the key's cell with the key,
+    the way back leads to the time before it."""
+    cell, _ = vertex
+    for prev in around(cell):
+        for had in (False, True):
+            if maze.get(prev, "#") != "#" and vertex in step((prev, had)):
+                yield prev, had
+
+
+# The other puzzles.
 def break_walls(maze):
     """Vertex: cell, walls you may still break."""
     def neighbors(v):
@@ -122,13 +134,13 @@ def drawbridge(maze, every=3):
     return neighbors
 
 
-def pour(a, b):
-    """Vertex: litres in each jug."""
+def pick_flags(maze):
+    """Vertex: cell, set of flags F picked up."""
     def neighbors(v):
-        x, y = v
-        to_b, to_a = min(x, b - y), min(y, a - x)
-        return [(a, y), (x, b), (0, y), (x, 0),
-                (x - to_b, y + to_b), (x + to_a, y - to_a)]
+        cell, have = v
+        for nxt in around(cell):
+            if maze.get(nxt, "#") != "#":
+                yield nxt, have | {nxt} if maze[nxt] == "F" else have
     return neighbors
 
 
