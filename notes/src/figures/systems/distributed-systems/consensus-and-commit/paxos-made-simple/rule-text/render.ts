@@ -16,8 +16,8 @@ export const recorded = (r: Rules): Recorded => (runs as Record<string, Recorded
 export type Mode = "ask" | "all";
 /** What holds of the phrases that a state named in the text leaves out. */
 export const BASE: Record<Mode, Rules> = { ask: { ...PAXOS, refuse: "nothing" }, all: PAXOS };
-/** What the page opens with: in both, rules that look right and aren't. */
-export const START: Record<Mode, Rules> = { ask: BASE.ask, all: { ...PAXOS, report: "last" } };
+/** What the page opens with: first a plan that looks right and isn't, then Paxos as the paper has it. */
+export const START = BASE;
 
 type Options = [value: string, words: string][];
 const COUNT = ["no", "one", "two", "three"];
@@ -28,7 +28,7 @@ const VALUE: Options = [
 ];
 const REFUSE: Options = [
   ["answered", "nothing numbered below n"],
-  ["both", "nothing below n or its last acceptance"],
+  ["both", "nothing below n or below one it accepted"],
   ["nothing", "anything"],
 ];
 const REPORT: Options = [
@@ -152,7 +152,7 @@ export function keyHtml(r: Rules): string {
 
 export function render(mode: Mode): string {
   const r = START[mode];
-  return `<p class="rt-rules">${rulesHtml(mode)}</p>
+  return `<p class="rt-rules" data-part="rules">${rulesHtml(mode)}</p>
 <div class="rt-run" data-part="run">${runSvg(r)}</div>
 <p class="rt-key" data-part="key">${keyHtml(r)}</p>
 <p class="rt-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r, false)}</p>`;
