@@ -31,10 +31,10 @@ export function scoreHtml(g: Game, all = SENTENCES): string {
   const { you, program } = score(g, all);
   const row = (name: string, where: string, t: Tally) =>
     `<tr><th scope="row">${name} <small>${where}</small></th><td>${t.letters}</td><td>${t.guesses}</td><td>${bits(t) || "–"}</td></tr>`;
-  const wait = program.letters < ENOUGH ? ` They appear after ${ENOUGH} letters.` : "";
+  const wait = program.letters < ENOUGH ? `, shown after ${ENOUGH} letters` : "";
   return `<table><thead><tr><td></td><th scope="col">letters</th><th scope="col">guesses</th><th scope="col">bits a letter</th></tr></thead>
 <tbody>${row("the program", "upper counts", program)}${row("you", "lower counts", you)}</tbody></table>
-<p class="ig-wait">What the text still holds for each player lies between the two numbers.${wait}</p>`;
+<p class="ig-wait">Bits a letter: how much a letter still tells the player on average, as a low and a high estimate${wait}.</p>`;
 }
 
 const KEYS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
