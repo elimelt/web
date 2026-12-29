@@ -7,7 +7,7 @@ import { PROBLEMS, parse, run, type Item } from "./model.ts";
 const file = new URL("../../../../../../content/algorithms/practice/sliding-window-experiments/conditions.json", import.meta.url);
 const python: Record<string, { works: boolean; tried: number; cases: [Item[], number | null, number | null][] }> = JSON.parse(readFileSync(file, "utf8"));
 
-test("the eight rulings and the answers agree with the Python reference", () => {
+test("the nine rulings and the answers agree with the Python reference", () => {
   assert.deepEqual(PROBLEMS.map((p) => p.id).sort(), Object.keys(python).sort());
   for (const p of PROBLEMS) {
     assert.equal(p.works, python[p.id].works, p.id);
@@ -24,8 +24,20 @@ test("each opening input makes its point", () => {
     assert.ok(Array.isArray(items));
     const r = run(p, items);
     assert.equal(r.missed === null, p.works, p.id);
-    assert.equal(r.gaveUp === null, p.works, p.id);
+    assert.equal(r.lost === null, p.works, p.id);
     assert.ok(r.path.length <= 2 * items.length, p.id);
+  }
+});
+
+test("a miss is always explained by a failing window the loop was in", () => {
+  for (const p of PROBLEMS) {
+    for (const [items] of python[p.id].cases) {
+      const r = run(p, items);
+      if (!r.missed) continue;
+      assert.ok(r.lost, `${p.id} ${items}`);
+      const [[a, b], [ml, mr]] = [r.lost, r.missed];
+      assert.ok(!r.good[a][b] && (p.longest ? a === ml && b < mr : b === mr && a < ml), `${p.id} ${items}`);
+    }
   }
 });
 

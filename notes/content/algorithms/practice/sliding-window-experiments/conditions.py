@@ -1,4 +1,4 @@
-"""The eight problems of the note's figure, each put to the two-pointer loop and to
+"""The nine problems of the note's figure, each put to the two-pointer loop and to
 brute force on every short input over a small alphabet.
 
   python3 conditions.py             # prints the table, about 5 s
@@ -38,6 +38,7 @@ PROBLEMS = {
     "sum": (range(-3, 4), 6, lambda w: sum(w) <= 2, True),
     "mirror": ("abc", 7, lambda w: w == w[::-1], True),
     "contains": ("abcd", 7, lambda w: set("abc") <= set(w), False),
+    "enough": (range(-5, 8), 4, lambda w: sum(w) >= 7, False),
 }
 
 if __name__ == "__main__":

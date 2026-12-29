@@ -63,6 +63,18 @@ def longest_sum_exactly(A, S):
     return best
 
 
+def shortest_sum_exactly(A, S):
+    """The same table with the latest position of every prefix sum."""
+    last, p, best = {0: 0}, 0, None
+    for r, x in enumerate(A, 1):
+        p += x
+        if p - S in last:
+            n = r - last[p - S]
+            best = n if best is None else min(best, n)
+        last[p] = r
+    return best
+
+
 def longest_at_least(A, S):
     """Longest window with sum >= S, in O(n), negative numbers allowed.
 
@@ -114,6 +126,20 @@ def longest_within(A, d):
                 hi.popleft()
             if lo[0] < l:
                 lo.popleft()
+        best = max(best, r - l + 1)
+    return best
+
+
+def longest_with_changes(s, k):
+    """Longest window that is all one letter once k are changed. `most` is the highest
+    count seen so far in any window, and is never lowered when a letter leaves."""
+    c, most, l, best = Counter(), 0, 0, 0
+    for r, x in enumerate(s):
+        c[x] += 1
+        most = max(most, c[x])
+        while r - l + 1 - most > k:
+            c[s[l]] -= 1
+            l += 1
         best = max(best, r - l + 1)
     return best
 
@@ -185,6 +211,7 @@ for _ in range(20000):
     wrong += without_beaten(A, K) != want
     S, t, d = rng.randint(-3, 4), rng.randint(-2, 3), rng.randint(0, 5)
     assert longest_sum_exactly(A, S) == longest(A, lambda w: sum(w) == S)
+    assert shortest_sum_exactly(A, S) == shortest(A, lambda w: sum(w) == S)
     assert longest_at_least(A, S) == longest(A, lambda w: sum(w) >= S)
     assert longest_at_least([x - t for x in A], 0) == longest(A, lambda w: sum(w) >= t * len(w))
     assert longest_at_least([-x for x in A], -S) == longest(A, lambda w: sum(w) <= S)
@@ -198,6 +225,8 @@ for _ in range(20000):
     ab = [1 if c in "ab" else -1 for c in s]
     assert longest_sum_exactly(ab, 0) == longest(ab, lambda w: w.count(1) * 2 == len(w))
     m = rng.randint(1, 3)
+    changes = lambda w: len(w) - max(Counter(w).values())
+    assert longest_with_changes(s, m - 1) == longest(s, lambda w: changes(w) < m)
     exactly = [len(w) for w in windows(s) if len(set(w)) == m]
     assert at_most(s, m)[0] - at_most(s, m - 1)[0] == len(exactly)
     if exactly:
@@ -210,6 +239,12 @@ for _ in range(20000):
         lengths = [r - l + 1 for (l, r), g in good.items() if g]
         best = (max if want_longest else min)(lengths) if lengths else None
         assert loop(n, good, want_longest) == best
+    # And its converse: if the whole input passes after a shorter window from the
+    # same start failed, the loop misses the whole input.
+    good = {(l, r): rng.random() < 0.7 for l in range(n) for r in range(l, n)}
+    good[0, n - 1] = True
+    if not all(good[0, r] for r in range(n)):
+        assert (loop(n, good, True) or 0) < n
 
 A = [5, -4, 3, 4]
 print("all agree on 20,000 random inputs; without the second rule, wrong on", wrong)

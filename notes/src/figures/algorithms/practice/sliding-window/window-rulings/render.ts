@@ -44,7 +44,7 @@ export function answersHtml(p: Problem, r: Run): string {
   if (!r.items.length) return "Nothing to search.";
   const loop = `The loop finds <b>${r.found ?? "nothing"}</b>`;
   if (!r.missed) return p.works ? `${loop}, and so does trying every window.` : `${loop}, which is right for this input.`;
-  const why = r.gaveUp ? ` It dropped that start when the window was ${words(r, r.gaveUp)}.` : "";
+  const why = !r.lost ? "" : p.longest ? ` It dropped that start when the window was ${words(r, r.lost)}.` : ` It never tried that start, because it was still waiting for ${words(r, r.lost)} to pass.`;
   return `${loop}. The ${p.longest ? "longest" : "shortest"} is <b>${r.best}</b>: ${words(r, r.missed)}.${why}`;
 }
 
@@ -65,7 +65,7 @@ function row(p: Problem, i: number): string {
 
 export function render(): string {
   const list = (longest: boolean) => `<ol>${PROBLEMS.map((p, i) => (p.longest === longest ? row(p, i) : "")).join("")}</ol>`;
-  return `<p class="wr-key"><span>Row: where a window starts. Column: where it ends.</span> <span><i class="wr-k-good"></i>passes the test</span> <span><i class="wr-k-path"></i>looked at by the loop</span> <span><i class="wr-k-ring"></i>best, and missed</span></p>
+  return `<p class="wr-key"><span>Row: where a window starts. Column: where it ends.</span> <span><i class="wr-k-good"></i>passes the test</span> <span><i class="wr-k-path"></i>looked at by the loop</span> <span><i class="wr-k-ring"></i>the best one, missed</span></p>
 <p class="wr-group">The longest stretch</p>${list(true)}
 <p class="wr-group">The shortest stretch <span>(here the loop drops starts while the window passes)</span></p>${list(false)}`;
 }

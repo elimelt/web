@@ -1,4 +1,4 @@
-// Eight window problems, the loop that is meant to solve them, and every
+// Nine window problems, the loop that is meant to solve them, and every
 // window it could have looked at. No DOM here: the test and the build run it.
 
 export type Item = string | number;
@@ -120,6 +120,18 @@ export const PROBLEMS: Problem[] = [
     passes: (m) => m === 0,
     why: "Whatever a window contains, every window around it contains too.",
   },
+  {
+    id: "enough",
+    ask: "with a sum of at least 7, where numbers may be negative",
+    longest: false,
+    works: false,
+    numbers: true,
+    opening: "5, -4, 3, 4",
+    cell: "sum",
+    measure: sum,
+    passes: (m) => m >= 7,
+    why: "A negative number in front can hold back a window that would do without it.",
+  },
 ];
 
 export const LIMIT = 9;
@@ -147,8 +159,9 @@ export interface Run {
   best: number | null;
   /** A best window, when the loop didn't find one as good. */
   missed: [number, number] | null;
-  /** The window at which the loop gave up the missed one's start, if it did. */
-  gaveUp: [number, number] | null;
+  /** The failing window that cost the loop the missed one: the longest loop drops
+   * its start there, the shortest loop waits there and never reaches its start. */
+  lost: [number, number] | null;
 }
 
 export function run(p: Problem, items: Item[]): Run {
@@ -178,6 +191,6 @@ export function run(p: Problem, items: Item[]): Run {
     }
   }
   const missed = best === found ? null : at;
-  const row = missed && path.filter(([a, b]) => a === missed[0] && !good[a][b]).at(-1);
-  return { items, measure, good, path, found, best, missed, gaveUp: row ?? null };
+  const lost = missed && path.filter(([a, b]) => !good[a][b] && (p.longest ? a === missed[0] : b === missed[1])).at(-1);
+  return { items, measure, good, path, found, best, missed, lost: lost ?? null };
 }

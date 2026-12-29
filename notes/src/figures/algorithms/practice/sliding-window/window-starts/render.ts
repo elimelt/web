@@ -1,0 +1,69 @@
+// Markup of the starts figure: the running sum P, and for each start what
+// happens if it is forgotten. Choosing a start is done by CSS alone.
+
+import { K, NUMBERS, sums, verdicts, type Verdict } from "./model.ts";
+
+const COL = 50;
+const UNIT = 11;
+const TOP = 20;
+const P = sums(NUMBERS);
+const LAST = NUMBERS.length;
+const MAX = Math.max(...P) + K;
+const FLOOR = TOP + MAX * UNIT;
+const ROW = FLOOR + 46;
+const W = (LAST + 2) * COL;
+const H = ROW + 16;
+
+const x = (i: number): number => i * COL + COL / 2;
+const y = (p: number): number => FLOOR - p * UNIT;
+const num = (n: number): string => `${n}`.replace("-", "−");
+const list = (a: number[]): string => `<b>${a.map(num).join(", ")}</b>`;
+
+const line = (cls: string, x1: number, y1: number, x2: number, y2: number): string => `<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+const text = (cls: string, tx: number, ty: number, s: string): string => `<text class="${cls}" x="${tx}" y="${ty}">${s}</text>`;
+
+/** The rise of K from start i to the end j, and the window between them. */
+const reach = (i: number, j: number): string =>
+  line("ws-level", x(i), y(P[i]), x(j), y(P[i])) +
+  line("ws-rise", x(j), y(P[i]), x(j), y(P[i] + K) + 7) +
+  text("ws-seven", x(j) - 11, y(P[i] + K / 2) + 5, `${K}`) +
+  line("ws-window", x(i) + 5, ROW + 9, x(j) - 5, ROW + 9);
+
+function overlay(v: Verdict, i: number): string {
+  const mark = `<circle class="ws-mark" cx="${x(i)}" cy="${y(P[i])}" r="9"/>`;
+  if (v.kind === "used") return mark + reach(i, i + v.length);
+  if (v.kind === "beaten") return mark + line("ws-level", x(i), y(P[i]), x(v.by), y(P[i])) + line("ws-drop", x(v.by), y(P[i]), x(v.by), y(P[v.by]) - 6);
+  const end = LAST + 1;
+  return (
+    mark +
+    line("ws-next", x(LAST), y(P[LAST]), x(end), y(P[i] + K)) +
+    reach(i, end) +
+    `<circle class="ws-dot" cx="${x(end)}" cy="${y(P[i] + K)}" r="4"/>` +
+    text("ws-p", x(end), y(P[i] + K) - 9, num(P[i] + K)) +
+    text("ws-num", x(LAST) + COL / 2, ROW, num(v.next))
+  );
+}
+
+function reply(v: Verdict, i: number): string {
+  if (v.kind === "used") return `<b>Yes.</b> Its window ${list(NUMBERS.slice(i, i + v.length))} already has a sum of ${K}. Any later end only makes it longer.`;
+  if (v.kind === "beaten") return `<b>Yes.</b> Start ${v.by} comes later and lies lower. Whatever comes next, start ${v.by} gives a larger sum in fewer numbers.`;
+  return `<b>No.</b> The next number may be ${num(v.next)}. Then ${list([...NUMBERS.slice(i), v.next])}${i === LAST ? " alone" : ""} is the shortest window, and only start ${i} finds it.`;
+}
+
+export function render(): string {
+  const all = verdicts(NUMBERS, K);
+  const given = 2;
+  const inputs = all.map((_, i) => `<input type="radio" name="ws" id="ws-${i}" value="${i}"${i === given ? " checked" : ""} autocomplete="off" aria-label="Forget start ${i}?">`).join("");
+  const line5 = P.map((p, i) => `${x(i)},${y(p)}`).join(" ");
+  // The label of a low point goes under it, clear of the line.
+  const low = (i: number) => i > 0 && i < LAST && P[i] < P[i - 1] && P[i] < P[i + 1];
+  const dots = P.map((p, i) => `<circle class="ws-dot" cx="${x(i)}" cy="${y(p)}" r="4"/>${text("ws-p", x(i) - (i ? 0 : 6), y(p) + (low(i) ? 23 : -13), i ? num(p) : `P = ${p}`)}`).join("");
+  const ticks = P.map((_, i) => line("ws-tick", x(i), FLOOR + 19, x(i), ROW + 5)).join("");
+  const numbers = NUMBERS.map((n, i) => text("ws-num", x(i) + COL / 2, ROW, num(n))).join("");
+  const label = `The numbers ${NUMBERS.map(num).join(", ")} and the sum P before and after each: ${P.map(num).join(", ")}.`;
+  const overlays = all.map((v, i) => `<g class="ws-o ws-o${i} ws-${v.kind}">${overlay(v, i)}</g>`).join("");
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}"><polyline class="ws-path" points="${line5}"/>${ticks}${numbers}${dots}${overlays}</svg>`;
+  const labels = all.map((_, i) => `<label for="ws-${i}">${i}</label>`).join("");
+  const replies = all.map((v, i) => `<p class="ws-r ws-r${i}">${reply(v, i)}</p>`).join("");
+  return `${inputs}<div class="ws-plot">${svg}<p class="ws-ask">Can you forget start …?</p><div class="ws-row">${labels}</div></div><div class="ws-say" aria-live="polite">${replies}</div>`;
+}

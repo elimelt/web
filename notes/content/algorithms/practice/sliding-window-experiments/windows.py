@@ -34,10 +34,10 @@ def shortest_at_least(A, K):
         P.append(P[-1] + x)
     starts, best = deque(), inf
     for r, p in enumerate(P):
-        # used: a later end only makes it longer
+        # used: later ends are longer
         while starts and p - P[starts[0]] >= K:
             best = min(best, r - starts.popleft())
-        # beaten: r is later, and its P is no higher
+        # beaten: r is later, P no higher
         while starts and P[starts[-1]] >= p:
             starts.pop()
         starts.append(r)
