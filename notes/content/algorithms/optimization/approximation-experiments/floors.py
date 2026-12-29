@@ -67,6 +67,24 @@ def clique_floor(g):
     return sum(len(c) - 1 for c in chosen), sorted(chosen, key=len, reverse=True)
 
 
+def quick_groups(g, rng=None):
+    """One pass, fewest ties first: join the first group where this vertex is
+    tied to everybody, or start one. Ties go by name, or at random with rng."""
+    order = sorted(g)
+    if rng:
+        rng.shuffle(order)
+    groups = []
+    for v in sorted(order, key=g.degree):
+        fits = [c for c in groups if all(g.has_edge(v, u) for u in c)]
+        if fits:
+            fits[0].append(v)
+        else:
+            groups.append([v])
+    assert all(g.has_edge(a, b) for c in groups for a, b in combinations(c, 2))
+    assert sorted(v for c in groups for v in c) == sorted(g)
+    return groups
+
+
 def two_rows(m):
     """Greedy's prices on the two rows, and the floor they prove."""
     n, sets, names = approx.two_rows(m)
@@ -101,6 +119,9 @@ def main():
     for name, g in NETWORKS.items():
         both = [approx.vc_matching(g, Random(s))[0] for s in range(200)]
         floor, groups = clique_floor(g)
+        # A group of k needs k - 1 picks, so the floor is vertices less groups.
+        quick = [len(g) - len(quick_groups(g, Random(s))) for s in range(200)]
+        assert max(quick) <= floor
         out["networks"][name] = {
             "vertices": len(g),
             "edges": g.number_of_edges(),
@@ -110,6 +131,8 @@ def main():
             "edge_floor": len(nx.max_weight_matching(g, maxcardinality=True)),
             "clique_floor": floor,
             "groups": dict(sorted(Counter(map(len, groups)).items(), reverse=True)),
+            "quick_floor": dict(sorted(Counter(quick).items())),
+            "quick_groups": dict(sorted(Counter(map(len, quick_groups(g))).items(), reverse=True)),
         }
     for size in (6, 10, 20, 80):
         g, right = approx.johnson_graph(size)
