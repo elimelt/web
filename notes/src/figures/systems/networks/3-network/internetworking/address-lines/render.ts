@@ -7,7 +7,7 @@ import { LINES, bars, containing, cover, dotted, name, octets, parseAddress, par
 
 export const TABLE: Route[] = [{ start: 0, len: 0, to: "the default" }, ...parseRoutes(data)];
 export const START = { address: "145.128.14.9", mine: "145.128.14.0/24" };
-const ROW = 11;
+const ROW = 13;
 
 /** Where row r of line k sits. The first line's rows are thin, because only the default route is that wide here.
     The other lines keep a row on top for the route that covers all of them. */
@@ -40,30 +40,31 @@ export function answerHtml(s: State): string {
   return `${who} with ${name(winner!)}, ${addresses(size(winner!.len))} wide.${others.length ? ` Also containing ${dotted(a)}: ${others.join(", ")}.` : ""}${note}`;
 }
 
-const label = (top: number, x: number, w: number, cls: string, text: string) => {
+// A label on a full-width bar starts beside the address mark, not under it.
+const label = (top: number, x: number, w: number, cls: string, text: string, mark: number) => {
   const right = x + w <= 150;
   const at = right ? `left:${(((x + w) / 256) * 100).toFixed(2)}%` : `right:${((1 - x / 256) * 100).toFixed(2)}%`;
   const inside = w > 150;
-  return `<span class="al-label ${cls}${inside ? " al-inside" : ""}" style="top:${top}px;${inside ? "left:0" : at}">${text}</span>`;
+  return `<span class="al-label ${cls}${inside ? " al-inside" : ""}" style="top:${top}px;${inside ? `left:${mark < 40 ? (((mark + 1) / 256) * 100).toFixed(2) : 0}%` : at}">${text}</span>`;
 };
 
 export function lineHtml(s: State, k: number): string {
   const { a, routes, hits, winner, mine, twin } = solve(s);
   const at = a ?? 0;
+  const x = octets(at)[k];
   const h = lineHeight(k);
   const tie = twin && winner && winner.start === twin.start && winner.len === twin.len;
   const cls = (r: Route) => (r.mine ? (r === winner ? "al-mine al-on" : "al-mine") : r === winner && !tie ? "al-win" : hits.includes(r) ? "al-hit" : "al-bar");
   const list = bars(routes, at, k).sort((x, y) => Number(!!x.route.mine) - Number(!!y.route.mine));
   const over = k ? cover(hits, k) : undefined;
   const top = over ? `<rect class="${cls(over)}" x="0" y="1.5" width="256" height="${ROW - 3}"/>` : "";
-  const topLabel = over && (over === winner || over === mine) ? label(0, 0, 256, over.mine ? "al-mine-text" : "al-win-text", over.mine ? "yours" : esc(over.to)) : "";
+  const topLabel = over && (over === winner || over === mine) ? label(0, 0, 256, over.mine ? "al-mine-text" : "al-win-text", over.mine ? "yours" : esc(over.to), x) : "";
   const rects = list.map((b) => `<rect class="${cls(b.route)}" x="${b.x}" y="${rowTop(k, b.row) + 1.5}" width="${b.w}" height="${rowHeight(k, b.row)}"/>`).join("");
   const labels = list
     .filter((b) => b.route === winner || (b.route === mine && !(winner && winner.len === mine.len)))
-    .map((b) => label(rowTop(k, b.row), b.x, b.w, b.route.mine ? "al-mine-text" : "al-win-text", b.route.mine ? "yours" : esc(b.route.to)))
+    .map((b) => label(rowTop(k, b.row), b.x, b.w, b.route.mine ? "al-mine-text" : "al-win-text", b.route.mine ? "yours" : esc(b.route.to), x))
     .join("");
   const gutter = (over ? `<span style="top:0">/${over.len}</span>` : "") + hits.filter((r) => r.len >= LINES[k][0] && r.len <= LINES[k][1]).map((r) => `<span style="top:${rowTop(k, r.len - LINES[k][0])}px">/${r.len}</span>`).join("");
-  const x = octets(at)[k];
   return `<div class="al-gutter" style="height:${h}px">${gutter}</div><div class="al-track" style="height:${h}px"><svg viewBox="0 0 256 ${h}" preserveAspectRatio="none" aria-hidden="true">${top}${rects}<line class="al-mark" x1="${x + 0.5}" x2="${x + 0.5}" y1="0" y2="${h}"/></svg>${topLabel}${labels}</div>`;
 }
 

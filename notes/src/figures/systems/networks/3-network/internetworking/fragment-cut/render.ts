@@ -47,5 +47,5 @@ ${slider(1, "Second link")}
 <p class="fc-result" data-part="result" aria-live="polite">${resultHtml(b, none)}</p>
 <div class="fc-head"><span>Length</span><span>Offset</span><span>MF</span></div>
 <div class="fc-rows" data-part="rows">${rowsHtml(b, none, false)}</div>
-<p class="fc-foot">Each piece sits where its bytes belong. The offset counts in units of 8 bytes. Press a packet to lose it.</p>`;
+<p class="fc-foot">Each piece sits where its bytes belong. Press a packet to lose it.</p>`;
 }
