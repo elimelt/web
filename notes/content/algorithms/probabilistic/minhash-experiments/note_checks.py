@@ -37,8 +37,6 @@ says("agreement at J = 0.25 over 102,400 hashes", agree, 0.25)
 
 # Error of the estimate.
 says("sd at J = 0.8, k = 256", (0.8 * 0.2 / 256) ** 0.5, 0.025, 3)
-says("sd at J = 0.5, k = 256", 0.5 / 16, 0.031, 3)
-says("sd at J = 0.8 with one-bit values", 2 * (0.9 * 0.1 / 256) ** 0.5, 0.0375, 4)
 
 # Edits, on made-up texts of 200 different random words.
 rnd = random.Random(1)
@@ -67,7 +65,7 @@ says("5 scattered edits", means[5], 0.79)
 says("10 scattered edits", means[10], 0.63)
 quoted = jaccard(phrases(" ".join(text)), phrases(" ".join(text + [word() for _ in range(1800)])))
 says("200 words quoted in 2,000", quoted, 0.10)
-print("a quoted text is found by 32 bands of 8 once in", round(1 / chance(quoted, 32, 8)), "| by 128 bands of 2:", round(chance(quoted, 128, 2), 2))
+print("a quoted text is found by 32 bands of 8 once in", round(1 / chance(quoted, 32, 8)))
 errors = np.array(errors)
 rmse, theory = np.sqrt((errors[:, 0] ** 2).mean()), np.sqrt(errors[:, 1].mean())
 print(f"signature(): mean error {errors[:, 0].mean():.4f}, RMSE {rmse:.4f}, theory {theory:.4f}")
@@ -103,7 +101,7 @@ says("one band of 8 at 0.8", 0.8**8, 0.17)
 says("32 bands of 8 at 0.8", chance(0.8, 32, 8), 0.997, 3)
 for what, J, bands, r, text in (("0.4", 0.4, 32, 8, 0.02), ("0.6", 0.6, 32, 8, 0.42), ("0.75", 0.75, 32, 8, 0.97),
                                ("0.5", 0.5, 32, 8, 0.12), ("0.75", 0.75, 36, 7, 0.99), ("0.6", 0.6, 36, 7, 0.64),
-                               ("0.4", 0.4, 64, 4, 0.81), ("0.75", 0.75, 64, 4, 1.0), ("0.05", 0.05, 128, 2, 0.27),
+                               ("0.4", 0.4, 64, 4, 0.81), ("0.75", 0.75, 64, 4, 1.0),
                                ("0.6", 0.6, 85, 12, 0.17), ("0.6", 0.6, 450, 20, 0.02), ("0.6", 0.6, 14, 8, 0.21),
                                ("0.8", 0.8, 14, 8, 0.92), ("0.8", 0.8, 450, 20, 0.99), ("0.75", 0.75, 14, 8, 0.77)):
     says(f"{bands} bands of {r} at {what}", chance(J, bands, r), text)
