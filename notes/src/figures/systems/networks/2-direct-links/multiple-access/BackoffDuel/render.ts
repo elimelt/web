@@ -31,6 +31,6 @@ export const rowsHtml = (d: Duel): string => d.rounds.map(row).join("");
 
 export function render(): string {
   const d = duel(SEED);
-  return `<table><thead><tr><th scope="col"><span class="bd-long">Collision</span></th><th scope="col">A waits</th><th scope="col">B waits</th><th scope="col" colspan="2">Frames until the next collision</th></tr></thead><tbody data-part="rows">${rowsHtml(d)}</tbody></table>
+  return `<table><thead><tr><th scope="col" aria-label="Collision"><span class="bd-long">Collision</span><span class="bd-short">#</span></th><th scope="col">A waits</th><th scope="col">B waits</th><th scope="col" colspan="2">Frames until the next collision</th></tr></thead><tbody data-part="rows">${rowsHtml(d)}</tbody></table>
 <p class="bd-end"><span data-part="end" aria-live="polite">${verdict(d)}</span> <button type="button" name="again" disabled>Draw again</button></p>`;
 }
