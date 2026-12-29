@@ -40,14 +40,20 @@ def main():
     print(d["machine"], "|", d["software"], "|", d["date"])
     print(f"{len(d['runs'])} runs, prefill {q[1]*1000:.0f} ms (quartiles {q[0]*1000:.0f} to {q[2]*1000:.0f}), "
           f"{d['bytes']/1e6:.1f} MB, {d['bytes']/q[1]/1e6:.0f} MB/s of K,V")
+    slow = [np.median([r["ready"][-1] for r in d["runs"] if r["by_layer"] == b]) for b in (False, True)]
+    print(f"prefill while nothing is sent {slow[0]*1000:.0f} ms, while sending by layer {slow[1]*1000:.0f} ms")
     print("                wait after prefill / prefill")
     print("how       wire | median (quartiles)     | formula | own layers")
+    worst = 0
     for (by_layer, speed), rs in sorted(groups.items()):
         w = [(r["end"] - r["ready"][-1]) / r["ready"][-1] for r in rs]
         a, m, b = np.percentile(w, [25, 50, 75])
+        worst = max(worst, abs(m - formula(speed, d["layers"], by_layer)))
         own = np.median([own_layers(r, d["layers"]) for r in rs])
         print(f"{'by layer' if by_layer else 'whole':8} {speed:4}x | {m:5.3f} ({a:5.3f} to {b:5.3f}) |"
               f"  {formula(speed, d['layers'], by_layer):5.3f}  | {own:5.3f}")
+
+    print(f"largest distance of a median from the formula: {worst:.3f}")
 
 
 if __name__ == "__main__":

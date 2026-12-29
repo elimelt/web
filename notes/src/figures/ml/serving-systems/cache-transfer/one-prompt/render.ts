@@ -30,7 +30,7 @@ export function drawing(speed: number): string {
     const [, to] = span[Math.ceil(L * 0.11)];
     return `<span class="op-label ${cls}" style="left:calc(${pct(to)} + 0.45rem)">${what}</span>`;
   };
-  return `${stairs(layer.compute, "op-read")}${stairs(layer.send, "op-layer")}${stairs(whole.send, "op-whole")}<span class="op-label op-t-read">reading the prompt</span>${label(layer.send, "by layer", "op-t-layer")}${label(whole.send, "whole", "op-t-whole")}`;
+  return `${stairs(layer.compute, "op-read")}${stairs(layer.send, "op-layer")}${stairs(whole.send, "op-whole")}<span class="op-label op-t-read">reading</span>${label(layer.send, "by layer", "op-t-layer")}${label(whole.send, "whole", "op-t-whole")}`;
 }
 
 const row = (what: string, cls: string, ms: number): string =>

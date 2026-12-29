@@ -45,7 +45,7 @@ Take two servers with eight H800 GPUs and eight 200 Gb/s network cards each. The
 | 8,192 tokens | 1.1 GiB | 212 ms | 8.8 ms (4%) |
 | 32,768 tokens | 4.5 GiB | 750 ms | 31.7 ms (4%) |
 
-These are [measurements by Mooncake's developers](https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md), with vLLM and one request at a time. At 4% there is little left to gain, and the connector they used does the plain thing: it sends the whole cache once the prompt has been read. In [vLLM v0.35.0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/mooncake/mooncake_connector.py#L980-L992) it still does.
+These are [measurements by Mooncake's developers](https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md), with vLLM and one request at a time. With 4% to gain at most, the connector they used does the plain thing: it sends the whole cache once the prompt has been read. In [vLLM v0.35.0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/mooncake/mooncake_connector.py#L980-L992) it still does.
 
 ## Send it as it is made
 
@@ -63,21 +63,21 @@ $$
 \text{wait} = \begin{cases} T & \text{sent whole} \\ T/L & \text{by layer, } T \le C \\ T - C + C/L & \text{by layer, } T > C \end{cases}
 $$
 
-MEASURED
+It holds outside the drawing too. On a CPU, a 16-layer model read 512 tokens while a second process received the K,V over a connection held to a set speed. At seven speeds, from a quarter of the reading rate to four times it, the typical wait stayed within a tenth of the reading time from the formula.
 
 The published systems follow the wire they had. [Splitwise](https://arxiv.org/abs/2311.18677) (section VI-A) had 200 or 400 Gb/s, sends by layer, and measured 8 and 5 ms of waiting. [DistServe](https://arxiv.org/abs/2401.09670) had 25 Gb/s between machines. It splits the model so that a layer is read and continued on GPUs of the same machine, and the K,V never touch the network.<Side>vLLM's MoRIIO connector [pushes after every layer](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/moriio_connector_usage.md), but when a prompt is read in chunks it [starts with the last chunk](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_connector.py#L800-L802). Only that chunk's time can then hide the move.</Side>
 
-Sending early has a price on the other side. The receiving server must [set the space aside](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L1507-L1518) before the first layer arrives. On the 100 Gb/s card, 4.5 GiB of its GPU memory is taken for 709 ms instead of 387, and holds nothing it can use until the end. Mooncake avoids this by [receiving into ordinary memory](https://arxiv.org/abs/2407.00079) (section 3) and copying to the GPU when everything is there.
+Sending early has a price on the other side. The receiving server must [set the space aside](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L1507-L1518) before the first layer arrives. On the 100 Gb/s card, 4.5 GiB of its GPU memory is taken for 709 ms instead of 387 and is of no use until the last layer is in. Mooncake keeps the GPU's memory out of it by [receiving into ordinary memory](https://arxiv.org/abs/2407.00079) (section 3).
 
 ## When the wire is shared
 
-Let eight prefill servers send to one decode server, each reading 70% of the time, with the prompts and arrival times of an hour of Mooncake's conversation traffic. The wire is six times as fast as any one of them makes K,V. By the rule above, sending by layer leaves 9 ms of waiting. In a simulation it leaves 5 seconds.
+Let eight prefill servers send to one decode server, each reading 70% of the time, with the prompts and arrival times of an hour of Mooncake's conversation traffic. The wire is six times as fast as any one of them makes K,V, and busy 95% of the time. By the rule above, sending by layer leaves 9 ms of waiting. In a simulation it leaves 5 seconds.
 
 <SharedWire />
 
-Overlap moves bytes into moments when the wire would have been idle, and a wire that is 95% busy has almost none. Both ways put the same bytes on it. Sending by layer lets a prompt join the queue sooner, by the 1.65 seconds that an average prompt here takes to read. Sent whole, prompts wait 6.4 seconds, so most of the queue is still ahead.
+Overlap moves bytes into moments when the wire would have been idle, and a wire that is 95% busy has almost none. Both ways put the same bytes on it. Sending by layer lets a prompt's first bytes join the queue sooner, by the 1.65 seconds an average prompt here takes to read. That is worth little against a queue of six.
 
-The rule for one prompt still holds if you count everyone who sends. Eight servers reading at once make K,V eight times as fast as one. As long as the wire is faster than that, almost nothing queues, whatever the traffic does. The bend in the lower curve is where the wire falls behind all eight. It is at 70% because the servers are busy 70% of the time. With servers that read half the time it moves to 50%.
+The rule for one prompt still holds if you count everyone who sends. Eight servers reading at once make K,V eight times as fast as one. While the wire is faster than that, almost nothing queues, whatever the traffic does. The lower curve bends where the wire falls behind all eight, at 70% here because the servers are busy 70% of the time. With servers that read half the time, it bends at 50%.
 
 ## Fewer bytes
 
@@ -85,13 +85,35 @@ To the right of the bend, moving left helps more than moving down. A fifth fewer
 
 **Send only what is missing.** If the decode server wrote the last answer in this conversation, it may [still hold everything](/ml/serving-systems/prefix-caching) up to the newest message.
 
-**Use a model that makes less.** Reading 32K tokens on the same eight H200s, Qwen3-235B makes 33 Gb/s of K,V and Kimi Linear 3.9, since most of its layers keep a state of fixed size instead of a vector per token ([PrfaaS](https://arxiv.org/abs/2604.15039), table 3). That is what let the paper's authors put reading and writing in different clusters, on a shared link of 100 Gb/s. It carried about 13.
+**Use a model that makes less.** Reading 32K tokens on the same eight H200s, Qwen3-235B makes 33 Gb/s of K,V and Kimi Linear 3.9, since most of its layers keep a state of fixed size instead of a vector per token ([PrfaaS](https://arxiv.org/abs/2604.15039), table 3). That let the paper's authors put reading and writing in different clusters. The link between them had 100 Gb/s and carried about 13.
 
-**Leave short prompts where they are.** This saves transfers, but hardly any bytes. In the conversation trace a third of the prompts are shorter than 4,000 tokens, and together they hold 5% of the tokens. The reason to keep them is that they gain little: a short read stops the other answers only briefly. PrfaaS sends away only prompts above 19,400 tokens, half of its requests.
+**Leave short prompts where they are.** This saves transfers but hardly any bytes: in the conversation trace a third of the prompts are under 4,000 tokens, and together they hold 5% of all tokens. The reason to keep them is that a short read stops the other answers only briefly.
 
-A move never helps the prompt that is moved. On equal, idle servers its first token would come at $C$ if the decode server read it, and comes at $C + T/L$ at best if another does. The gain goes to the answers that are not interrupted. So a prompt is worth moving when reading it would hold them up for longer than they can stand, and when its K,V don't join a queue on the way.
+The prompt that is moved gains nothing. On equal, idle servers its first token would come at $C$ if the decode server read it, and comes at $C + T/L$ at best if another does. The gain goes to the answers that aren't interrupted. A prompt is worth moving when reading it would hold them up for longer than their readers accept, and when its K,V won't join a queue on the way.
 
 <details>
 <summary>How this was made</summary>
+
+**The one-prompt figure** takes the 718 ms from Mooncake's table (749.6 ms to the first token, less 31.7 ms of moving), so a little overhead counts as reading. It gives all 36 layers the same time and lets each wire run at its full nominal speed. The real one reached about three quarters of it. The table's sizes are GiB, though its source calls them GB.
+
+**The run on a CPU** used random weights, 33.6 MB of K,V, and a sender that releases 64 KiB at a time over loopback TCP, on an otherwise idle 4-core cloud machine. Waits are medians of 15 runs, as a share of the time to read (0.46 s), beside the formula's value.
+
+| Wire speed / rate of reading | Whole | Formula | By layer | Formula |
+| --- | --- | --- | --- | --- |
+| 0.25 | 4.04 | 4.00 | 2.97 | 3.06 |
+| 0.5 | 2.08 | 2.00 | 1.05 | 1.06 |
+| 0.75 | 1.41 | 1.33 | 0.42 | 0.40 |
+| 1 | 1.07 | 1.00 | 0.10 | 0.06 |
+| 1.5 | 0.73 | 0.67 | 0.04 | 0.04 |
+| 2 | 0.55 | 0.50 | 0.03 | 0.03 |
+| 4 | 0.30 | 0.25 | 0.02 | 0.02 |
+
+Sending while computing also slowed the reading, from 450 to 471 ms.
+
+**The simulation** serves the 12,031 prompts of [Mooncake's conversation trace](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) first come, first served, on eight prefill servers and one link, with 32 layers. Reading time and K,V are proportional to a prompt's length and nothing is reused. The trace groups its arrivals 3 seconds apart, and each group is spread over that time. Leaving them grouped or using two servers moves the numbers a little. Random arrivals make the queue at 95% four times as long and leave the two curves as close.
+
+**Not measured.** Nothing here ran on a GPU or a real network.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/cache-transfer-experiments)
 
 </details>
