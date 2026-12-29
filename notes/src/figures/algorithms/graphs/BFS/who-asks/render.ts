@@ -33,7 +33,7 @@ export function verdict(start: Start, sides: Side[]): string {
   const ls = levels(start);
   const n = cost(ls, sides), rule = cost(ls, published(ls)), least = cost(ls, best(ls));
   if (n === least) return `<b>${count(n)}</b> entries read. No choice of sides reads fewer.`;
-  return `<b>${count(n)}</b> entries read${n === rule ? " by the rule of the 2012 paper" : ""}. The best choice reads ${count(least)}.`;
+  return `<b>${count(n)}</b> entries read${n === rule ? " by the 2012 rule" : ""}. The best choice reads ${count(least)}.`;
 }
 
 export function render(): string {
