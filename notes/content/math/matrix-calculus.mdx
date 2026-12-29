@@ -10,205 +10,251 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Layout conventions, the core vector and matrix derivative identities and the differential method, applied to least squares, affine layers and softmax cross-entropy. Every identity is checked against JAX and finite differences, and the cost asymmetry between forward and reverse mode is measured.
+description: One move, carrying a factor across an inner product, gives the gradients of layers, attention scores, softmax cross-entropy, inverses and determinants. Then a check for wrong gradients of the right shape, the order in which to multiply a chain of Jacobians, and a table.
 sources:
+  - title: Petersen and Pedersen, The Matrix Cookbook (version of November 15, 2012)
+    url: https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf
+    type: book
   - title: Parr and Howard (2018), The Matrix Calculus You Need For Deep Learning
     url: https://explained.ai/matrix-calculus/index.html
     type: paper
   - title: Barnes, Matrix Differentiation (University of Minnesota)
     url: https://atmos.washington.edu/~dennis/MatrixCalculus.pdf
     type: lecture
-  - title: Petersen and Pedersen, The Matrix Cookbook (version of November 15, 2012)
-    url: https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf
-    type: book
   - title: Baydin et al. (2018), Automatic Differentiation in Machine Learning - a Survey
     url: https://arxiv.org/abs/1502.05767
     type: paper
-  - title: Pearlmutter (1994), Fast Exact Multiplication by the Hessian
-    url: https://doi.org/10.1162/neco.1994.6.1.147
+  - title: Naumann, Optimal Jacobian Accumulation is NP-complete
+    url: https://www.tau.ac.il/~stoledo/CSC07/naumann.pdf
     type: paper
   - title: Srinivasan and Panda (2020), What is the gradient of a scalar function of a symmetric matrix?
     url: https://arxiv.org/abs/1911.06491
     type: paper
-  - title: JAX documentation, The Autodiff Cookbook
-    url: https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html
-    type: documentation
 ---
 
-Is the derivative of a scalar with respect to $x \in \mathbb{R}^n$ a row vector or a column vector? Both conventions are in use, and the identities written in one differ from those in the other by a transpose. The choice arises because matrix calculus, the differential calculus of functions whose arguments or values are vectors or matrices, has to arrange its partial derivatives (gradients, Jacobians and Hessians) as arrays.
+Change $W$ by a small $dW$, and $Wx$ changes by $dW\,x$. The loss changes by $\delta^T dW\,x$, where $\delta$ is its gradient at $Wx$, and $\partial L/\partial W$ is what remains once $dW$ stands alone.
 
-In machine learning, matrix calculus supplies the gradient of a scalar loss with respect to parameter vectors and matrices. Backpropagation evaluates that gradient as a chain of vector-Jacobian products, one per layer, without forming any Jacobian. [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]] and [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]] use its identities without derivation.
+Getting $dW$ alone takes one move. It also gives the gradients of attention scores, of a Gaussian's covariance, and of nearly everything else in a training loop.
 
-## Layout conventions
+## Getting dW alone
 
-Vectors are columns. For $f: \mathbb{R}^n \to \mathbb{R}^m$, numerator layout puts the output index on rows:
+Write $\langle P, Q\rangle = \sum_{ij} P_{ij}Q_{ij}$: multiply matching entries and add. This is the dot product, for matrices as well as vectors.<Side>Many books write it as $\mathrm{tr}(P^TQ)$ and turn products around with the [trace's](/math/linear-algebra/cheatsheet) cyclic property. It is the same move.</Side>
 
-$$
-J = \frac{\partial f}{\partial x} \in \mathbb{R}^{m \times n}, \qquad J_{ij} = \frac{\partial f_i}{\partial x_j}.
-$$
-
-Denominator layout uses the $n \times m$ transpose. [Barnes](https://atmos.washington.edu/~dennis/MatrixCalculus.pdf) and [Parr and Howard](https://explained.ai/matrix-calculus/index.html) use numerator layout and note that many papers and software packages use the other. Every identity, and the order of the factors in the chain rule, differs by a transpose between the two:
-
-| Derivative | Numerator layout | Denominator layout |
-|---|---|---|
-| scalar $y$ by $x \in \mathbb{R}^n$ | $1 \times n$ | $n \times 1$ |
-| $y \in \mathbb{R}^m$ by $x \in \mathbb{R}^n$ | $m \times n$ | $n \times m$ |
-| scalar $y$ by $X \in \mathbb{R}^{p \times q}$ | $q \times p$ | $p \times q$ |
-| $\partial y/\partial x$ for $y(u(x))$ | $\frac{\partial y}{\partial u}\frac{\partial u}{\partial x}$ | $\frac{\partial u}{\partial x}\frac{\partial y}{\partial u}$ |
-
-Jacobians here follow numerator layout. Derivatives of a scalar follow the gradient convention, in which $\nabla_x L$ and $\partial L/\partial X$ have the shape of the variable, $(\partial L/\partial X)_{ij} = \partial L/\partial X_{ij}$. The [Matrix Cookbook](https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf) uses the same mixed layout (its equations 69 and 70 give $\partial(a^T x)/\partial x = a$ and $\partial(a^T X b)/\partial X = ab^T$), and autodiff frameworks return gradients shaped like their parameters.
-
-The chain rule in gradient form is $\nabla_x L = J_u^T \nabla_u L$ for $L(u(x))$. A shape check on each gradient detects many derivation errors, though not a missing transpose of a square matrix. The Hessian $\nabla^2 L \in \mathbb{R}^{n \times n}$ is the Jacobian of the gradient, symmetric when $L$ is twice continuously differentiable.
-
-## Core identities
-
-Each identity in the table appears, up to layout, in [Parr and Howard](https://explained.ai/matrix-calculus/index.html), [Barnes](https://atmos.washington.edu/~dennis/MatrixCalculus.pdf) and the [Matrix Cookbook](https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf).
-
-| Expression | Derivative | Notes |
-|---|---|---|
-| $a^T x$ | gradient $a$ | linear form |
-| $Ax$ | Jacobian $A$ | linear map |
-| $x^T A x$ | gradient $(A + A^T)x$, Hessian $A + A^T$ | $2Ax$ for symmetric $A$ |
-| $a^T X b$ | $\partial/\partial X = a b^T$ | rank one |
-| $\mathrm{tr}(AX)$ | $\partial/\partial X = A^T$ | via differentials |
-| $\log \lvert\det X\rvert$ | $\partial/\partial X = X^{-T}$ | either sign of $\det X$ |
-| $a^T X^{-1} b$ | $\partial/\partial X = -X^{-T} a b^T X^{-T}$ | via $d(X^{-1})$ |
-| $u(x) \odot v(x)$ | $J = \mathrm{diag}(v)\,J_u + \mathrm{diag}(u)\,J_v$ | elementwise product |
-| elementwise $\phi(x)$ | $J = \mathrm{diag}(\phi'(x))$ | ReLU, tanh, sigmoid |
-
-The chain rule composes Jacobians by matrix product, outermost first: for $y = f(u(x))$, $\frac{\partial y}{\partial x} = \frac{\partial f}{\partial u} \frac{\partial u}{\partial x}$. An elementwise activation has a diagonal Jacobian, so its factor reduces to an elementwise multiply, which backpropagation code writes as `*`.
-
-For matrix arguments, derivations with differentials are shorter than derivations by components. If a perturbation $dX$ changes $L$ to first order by
+The gradient $G$ of a loss at $X$ says, entry by entry, how fast the loss moves when that entry does. So for any small change $dX$, to first order,
 
 $$
-dL = \mathrm{tr}(G^T dX) = \sum_{ij} G_{ij}\, dX_{ij},
+dL = \langle G, dX\rangle .
 $$
 
-then $\partial L/\partial X = G$. Differentials obey the product rule $d(UV) = dU\,V + U\,dV$, and the cyclic property of the trace moves $dX$ to the right end of each term.
+Read it backwards: if you can bring $dL$ into this form, with $dX$ alone after the comma, then whatever stands before the comma is the gradient. Nothing else could stand there, because the equation holds for every $dX$, including one that changes a single entry.
 
-For $L = \mathrm{tr}(AX)$, $dL = \mathrm{tr}(A\,dX)$, so $G = A^T$. For $L = \log\lvert\det X\rvert$, Jacobi's formula gives $dL = \mathrm{tr}(X^{-1} dX)$, so $G = X^{-T}$. Differentiating $X X^{-1} = I$ gives $d(X^{-1}) = -X^{-1}\,dX\,X^{-1}$. For $L = a^T X^{-1} b$ this yields $dL = -\mathrm{tr}(X^{-1} b\, a^T X^{-1} dX)$ and $G = -X^{-T} a b^T X^{-T}$.
+Usually other factors surround the change. They can be moved to the other side of the comma: a left factor goes to the left of $G$, a right factor to the right, and each is transposed.
 
-> [!note]- Deep dive: gradients with respect to a symmetric matrix
-> The rules above treat the entries of $X$ as independent. If $X$ ranges over symmetric matrices, a perturbation must be symmetric, and the gradient in the Frobenius inner product is the symmetric part $\mathrm{sym}(G) = (G + G^T)/2$ of the unconstrained gradient $G$: for symmetric $E$, $\mathrm{tr}(G^T E) = \mathrm{tr}(\mathrm{sym}(G)^T E)$. The Matrix Cookbook's equation 139 gives $G + G^T - G \circ I$ instead, for $\mathrm{tr}(AX)$ with symmetric $X$. That matrix collects the partial derivatives with respect to the $n(n+1)/2$ free entries, counting each off-diagonal pair once, but used in the first-order expansion $dL = \mathrm{tr}(G_s^T dX)$ it counts the off-diagonal terms twice. [Srinivasan and Panda (2020)](https://arxiv.org/abs/1911.06491) work through the discrepancy and show that $\mathrm{sym}(G)$ is the gradient. On random $5 \times 5$ examples with $L = \mathrm{tr}(AX)$, the directional derivative along a symmetric $E$ matched $\mathrm{tr}(\mathrm{sym}(G)^T E)$ to a relative $1.4 \times 10^{-9}$ (the finite-difference error), and differed from the $G + G^T - G \circ I$ prediction by up to a relative 5.85.
->
-> The distinction matters when a covariance or precision matrix is a parameter: a gradient step with $G + G^T - G\circ I$ moves each off-diagonal entry twice as far as a step with $\mathrm{sym}(G)$, and each diagonal entry the same distance.
+<Crossing />
 
-## Gradients of common expressions
+Both sides add up the same products $G_{ij}A_{ik}M_{kl}B_{lj}$, only in a different order. If the four sizes differ, the shapes also allow no other arrangement.
 
-**Quadratic form.** $L = x^T A x$ has gradient $(A + A^T)x$, from differentiating $\sum_{ij} A_{ij} x_i x_j$ with respect to $x_k$ and collecting the two sums in which $k$ appears as row or column index.
-
-**Least squares.** $L = \lVert Ax - b \rVert^2$. With inner function $r = Ax - b$ (Jacobian $A$) and outer $\lVert r \rVert^2$ (gradient $2r$), the chain rule in gradient form gives
+For the layer, $dL = \langle\delta, dW\,x\rangle$. Here $x$ stands to the right of $dW$, so it goes to the right of $\delta$:
 
 $$
-\nabla_x L = 2 A^T (Ax - b), \qquad \nabla^2_x L = 2A^TA.
+dL = \langle \delta\,x^T, dW\rangle, \qquad \frac{\partial L}{\partial W} = \delta\,x^T .
 $$
 
-Setting the gradient to zero gives the normal equations of [[math/linear-algebra/orthogonality-projections-least-squares|Orthogonality, Projections, and Least Squares]].
+A column times a row, with the shape of $W$. Every gradient on this page has the shape of the thing it belongs to.<Side>[Parr and Howard](https://explained.ai/matrix-calculus/index.html) and [Barnes](https://atmos.washington.edu/~dennis/MatrixCalculus.pdf) make the derivative of a scalar a row, the transpose of what you see here. Check a book's convention before copying a formula from it.</Side>
 
-**Affine layer.** For $z = Wx + b$ with upstream gradient $\delta = \partial L/\partial z$:
+## The same move for x
 
-$$
-\frac{\partial L}{\partial W} = \delta\, x^T, \qquad
-\frac{\partial L}{\partial x} = W^T \delta, \qquad
-\frac{\partial L}{\partial b} = \delta.
-$$
-
-Componentwise, $z_i = \sum_j W_{ij} x_j + b_i$, so $\partial z_i / \partial W_{ij} = x_j$ and $\partial L/\partial W_{ij} = \delta_i x_j$, the outer product. Batched code stores samples as rows, $X \in \mathbb{R}^{B \times n}$, with $Z = XW^T + b$ and upstream gradient $\Delta \in \mathbb{R}^{B \times m}$. The identities then become $\partial L/\partial W = \Delta^T X$, $\partial L/\partial X = \Delta W$, and a bias gradient summed over the batch, the form used in [[ml/deep-learning/neural-networks-from-scratch#Batch Form|Neural Networks from Scratch]].
-
-**Softmax cross-entropy.** With logits $z$, softmax $s_i = e^{z_i} / \sum_j e^{z_j}$, target distribution $y$ (one-hot for a class label) and loss $L = -\sum_i y_i \log s_i$, the softmax Jacobian is $\partial s/\partial z = \mathrm{diag}(s) - s s^T$. Multiplying the cross-entropy gradient $-y/s$ (elementwise) by it and using $\sum_i y_i = 1$ gives
+The input $x$ is the output of the layer below, so backpropagation needs its gradient too. Now $x$ changes, $W$ stays, and it is $W$ that crosses:
 
 $$
-\frac{\partial L}{\partial z} = s - y.
+dL = \langle\delta, W\,dx\rangle = \langle W^T\delta, dx\rangle .
 $$
 
-For example, $z = (0, \ln 2, 0)$ gives $s = (1/4, 1/2, 1/4)$; with the second class as target, $L = \ln 2$ and $\partial L/\partial z = (1/4, -1/2, 1/4)$. The components sum to zero because adding a constant to every logit leaves $s$ unchanged. The result also holds for label-smoothed targets, since the derivation used only $\sum_i y_i = 1$.
+So $W^T\delta$ is the $\delta$ of the layer below. A bias added to $Wx$ has nothing around it and receives $\delta$ itself. [[ml/deep-learning/neural-networks-from-scratch|A network's backward pass]] repeats these two results from the loss down to the first layer.
 
-[PyTorch's `cross_entropy`](https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/LossNLL.cpp) computes `log_softmax` and then the negative log-likelihood. Evaluating $\log s_i = z_i - \log \sum_j e^{z_j}$ with the largest logit subtracted first avoids overflow and $\log 0$.
+Between layers sits an activation $\phi$, applied to each entry separately. Its change is $\phi'(x)\odot dx$, and an entrywise factor crosses as it is: $\langle\delta, \phi'(x)\odot dx\rangle = \langle\delta\odot\phi'(x), dx\rangle$. That is why backprop code is full of `*` where the mathematics has diagonal matrices.
 
-## Forward and reverse mode
+When the variable appears twice, let each copy change in turn and add the results. For $x^TSx$ that gives
 
-Automatic differentiation evaluates products with the Jacobian $J \in \mathbb{R}^{m \times n}$ of $f$ without forming it ([Baydin et al. 2018](https://arxiv.org/abs/1502.05767)). Forward mode propagates a tangent $\dot x$ from the inputs alongside the primal computation and returns the Jacobian-vector product (JVP) $J\dot x$. Reverse mode runs the primal computation, stores its intermediates, and propagates an adjoint $\bar y$ backward from the outputs to return the vector-Jacobian product (VJP) $\bar y^T J$. Each pass costs a constant multiple of evaluating $f$. The full Jacobian takes $n$ forward passes, one per column, or $m$ reverse passes, one per row, for a cost of $n\,c\,\mathrm{ops}(f)$ compared with $m\,c\,\mathrm{ops}(f)$. The constant satisfies $c < 6$ and is typically 2 to 3 (Griewank and Walther, as cited by Baydin et al.).
+$$
+dL = \langle dx, Sx\rangle + \langle x, S\,dx\rangle = \langle Sx + S^Tx, dx\rangle ,
+$$
 
-A training loss has $m = 1$, so one reverse pass returns its gradient with respect to all parameters. Reverse-mode AD applied to a network is backpropagation. The affine-layer identities above are the layer's VJP rules: given $\delta$, they return $W^T\delta$ for the input and $\delta x^T$ for the weights. Reverse mode keeps the intermediates until the backward pass reaches them, and their storage grows, in the worst case, in proportion to the number of operations in $f$ (Baydin et al.).
+which is the familiar $2Sx$ only if $S$ is symmetric. A [[ml/deep-learning/recurrent-neural-networks|recurrent network]] uses one $W$ at every time step, and the gradient of $W$ is a sum over the steps for the same reason.
 
-<AutodiffModes />
+Least squares has two copies as well. With $r = Ax - b$, the loss $\lVert r\rVert^2 = \langle r, r\rangle$ changes by $2\langle r, A\,dx\rangle = \langle 2A^Tr, dx\rangle$. At the minimum $A^Tr = 0$, so the error is [[math/linear-algebra/orthogonality-projections-least-squares|perpendicular to every column of A]].
 
-With the loss selected, reverse mode completes $\partial L/\partial x$ in one pass and forward mode in four; with the logits selected, the counts are three and four. The rules applied are those of [[#Core identities|Core identities]]: a product with $W$ or $W^T$, an elementwise product for $\tanh$, and $s - y$ for the loss.
+Second derivatives need no new idea. When $x$ changes, the gradient $2A^T(Ax-b)$ changes by $2A^TA\,dx$, and the matrix in front of $dx$ is the Hessian.
 
-### Measured cost in JAX
+## Products, inverses and determinants
 
-The Jacobian of $f(x) = W_3 \tanh(W_2 \tanh(W_1 x))$, with hidden width 512, was computed in JAX 0.12.1 on one CPU core, with $n$ sequential JVPs, with $m$ sequential VJPs, and with `jax.jacfwd` and `jax.jacrev`, which batch the passes. Each entry is the median of three runs.
+The move does the rearranging, so all you need to know about a function is how it changes. For a product,
 
-| $m \times n$ | $n$ JVPs | $m$ VJPs | `jacfwd` / `jacrev` |
-|---|---|---|---|
-| $1 \times 1024$ | 103 ms | 0.22 ms | 7.9 / 0.22 ms |
-| $1 \times 256$ | 5.9 ms | 0.09 ms | 1.2 / 0.07 ms |
-| $256 \times 1$ | 0.08 ms | 4.3 ms | 0.06 / 1.2 ms |
-| $1024 \times 1$ | 0.14 ms | 95 ms | 0.15 / 6.4 ms |
+$$
+d(UV) = dU\,V + U\,dV .
+$$
 
-With $m = 1$, reverse mode took 0.04 to 0.22 ms for every $n$ from 1 to 1024, while forward mode grew with $n$. The roles reversed for $n = 1$. At $1024 \times 1$ and $1 \times 1024$ the slower mode took 340 to 790 times as long as the faster with sequential passes and 34 to 46 times with batched passes, across runs. Batching does not reduce the number of passes. It turns $n$ matrix-vector products into one matrix-matrix product per layer, which lowers the cost of each pass. With $n, m \le 16$ every method took at most 0.26 ms, mostly per-call overhead.
+The term $dU\,dV$ is left out because it is a small change times a small change.
 
-For the softmax cross-entropy loss of a 784-1024-1024-10 tanh MLP (1,863,690 parameters, batch 128), the loss with its full gradient took 2.3 times as long as the loss alone (1.5 to 2.6 across runs), inside the bound $c < 6$. One JVP took 1.7 times the loss and yields one directional derivative.
+The inverse follows from that. $XX^{-1}$ is always $I$, so its change is zero: $dX\,X^{-1} + X\,d(X^{-1}) = 0$, and
 
-A Hessian-vector product $\nabla^2 L\, v$ is the JVP of the gradient, forward over reverse ([Pearlmutter 1994](https://doi.org/10.1162/neco.1994.6.1.147); [JAX Autodiff Cookbook](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html)), so it costs a constant multiple of a gradient without forming the Hessian. On the same MLP it took 2.1 times the loss-and-gradient call (1.8 to 2.2). Truncated Newton methods solve the [[math/optimization/numerical-optimization#Newton and quasi-Newton methods|Newton system]] by conjugate gradients using only such products ([Nocedal and Wright, Section 7.1](https://doi.org/10.1007/978-0-387-40065-5)).
+$$
+d(X^{-1}) = -X^{-1}\,dX\,X^{-1} .
+$$
 
-For a chain of $d$ tanh layers of width 512 at batch 256, the pullback returned by `jax.vjp` held $2d + 1$ activation-sized arrays besides the weights: 65 arrays and 34.1 MB in float32 at $d = 32$. Activation checkpointing stores some of them and recomputes the rest during the backward pass. [Chen et al. (2016)](https://arxiv.org/abs/1604.06174) reduce the memory to $O(\sqrt{d})$ for one extra forward pass.
+For $L = a^TX^{-1}b$ this gives $dL = -\langle a, X^{-1}dX\,X^{-1}b\rangle$. Move $X^{-1}$ out on the left and $X^{-1}b$ on the right, and the gradient is $-X^{-T}ab^TX^{-T}$.
 
-> [!note]- How this was measured
-> **Jacobians.** [`modes_bench.py`](matrix-calculus-experiments/modes_bench.py) `jac` builds $f(x) = W_3 \tanh(W_2 \tanh(W_1 x))$ in float32 with hidden width 512 and Gaussian weights scaled by $1/\sqrt{\text{fan-in}}$, for $n \in \{1, 4, 16, 64, 256, 1024\}$ with $m = 1$ and the reverse. "$n$ JVPs" is `lax.map` of `jax.jvp` over the basis vectors inside one `jit`, so XLA runs one pass per vector without Python dispatch; "$m$ VJPs" maps the pullback of one `jax.vjp`; `jacfwd` and `jacrev` vectorize the same passes with `vmap`. All four agree with `jacrev` to a relative $1.3 \times 10^{-6}$ (float32). Each timing is the median of 9 timed loops of at least 20 ms after compilation and 3 warmup calls; the table gives the median of 3 independent runs (seeds 0 to 2).
->
-> **MLP.** `modes_bench.py mlp` times `jit`-compiled `loss`, `value_and_grad(loss)`, `jvp(loss)` in a Gaussian parameter direction, and `jvp(grad(loss))` on random inputs and labels, the same way. Ratios are per run, then the median and range over 3 runs.
->
-> **Residuals.** `modes_bench.py residuals` counts the array leaves of the pullback returned by `jax.vjp` for $L = \operatorname{mean}(h_d^2)$, $h_i = \tanh(h_{i-1} W_i)$; activations ($256 \times 512$) and weights ($512 \times 512$) are told apart by shape. The count is deterministic.
->
-> **Environment.** 4 vCPU Intel Xeon (Granite Rapids, family 6 model 173) KVM guest at 2.3 GHz, 15 GB, Linux 6.18.44, Python 3.13, JAX and jaxlib 0.12.1, NumPy 2.5.5, CPU backend with `XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"`. The machine was shared with other jobs; timing runs held a lock and were pinned with `taskset -c 2,3`. Per-run medians above 1 ms differed by up to a factor of 2.0 (sequential JVPs at $n = 256$: 3.6 to 7.4 ms); the ratios between modes are given as ranges over runs for that reason.
->
-> **Commands.** `python -I modes_bench.py jac R > raw/jac_R.jsonl` and `python -I modes_bench.py mlp R > raw/mlp_R.jsonl` for R = 0, 1, 2, `python -I modes_bench.py residuals > raw/residuals.jsonl`, then `python -I summarize.py raw/*.jsonl > modes_summary.json` ([`modes_summary.json`](matrix-calculus-experiments/modes_summary.json)). The identity checks are `python -I check_identities.py 10 > identities.jsonl`, and [`figure_reference.py`](matrix-calculus-experiments/figure_reference.py) writes the JAX fixture for the figure's tests. Needs `jax` and `numpy` from PyPI.
+For the determinant, start near the identity. In the expansion of $\det(I+E)$, every product except the main diagonal's contains at least two small off-diagonal entries. To first order that leaves $(1+E_{11})(1+E_{22})\cdots$, which is $1 + \mathrm{tr}\,E$.
 
-## Verification
+Any other $X$ can be brought there, since $X + dX = X(I + X^{-1}dX)$. The change multiplies the determinant by $1 + \mathrm{tr}(X^{-1}dX)$, and its logarithm grows by
 
-[`check_identities.py`](matrix-calculus-experiments/check_identities.py) compares every identity above, including the batched affine layer, both Hessians and label-smoothed cross-entropy, with JAX autodiff and with central differences ($h = 10^{-6}$) in float64, on random nonsymmetric, non-square matrices for 10 seeds. All 24 closed forms agree with JAX to a relative $3.2 \times 10^{-15}$ and with central differences to $5.9 \times 10^{-9}$, the truncation and rounding error of the difference quotient ([`identities.jsonl`](matrix-calculus-experiments/identities.jsonl)). A condensed version:
+$$
+d\log\lvert\det X\rvert = \mathrm{tr}(X^{-1}dX) = \langle X^{-T}, dX\rangle .
+$$
 
-```python
-import jax, jax.numpy as jnp
-import numpy as np
-jax.config.update("jax_enable_x64", True)
+## Your turn
 
-rng = np.random.default_rng(0)
-n, m = 5, 3
-S, A = rng.normal(size=(n, n)), rng.normal(size=(m, n))     # S nonsymmetric
-x, b = rng.normal(size=n), rng.normal(size=m)
-X = rng.normal(size=(n, n)) + n * np.eye(n)                 # invertible, nonsymmetric
-check = lambda got, want: np.testing.assert_allclose(got, want, rtol=1e-12)
+Write down the change, clear everything away from the $d$, and read off the gradient.
 
-check(jax.grad(lambda x: x @ S @ x)(x), (S + S.T) @ x)                    # quadratic form
-check(jax.grad(lambda x: jnp.sum((A @ x - b) ** 2))(x), 2 * A.T @ (A @ x - b))
-W, d = rng.normal(size=(m, n)), rng.normal(size=m)
-check(jax.grad(lambda W: d @ (W @ x))(W), np.outer(d, x))                 # delta x^T
-z, y = rng.normal(size=n), np.eye(n)[2]
-ce = lambda z: jax.scipy.special.logsumexp(z) - z @ y
-check(jax.grad(ce)(z), jax.nn.softmax(z) - y)                              # s - y
-check(jax.grad(lambda X: jnp.trace(S @ X))(X), S.T)                        # tr(AX)
-check(jax.grad(lambda X: jnp.linalg.slogdet(X)[1])(X), np.linalg.inv(X).T) # X^{-T}
-print("all identities verified")
-```
+**A batch.** Samples are rows of $X$, so the layer computes $Z = XW^T$. Given $\Delta = \partial L/\partial Z$, find the gradients at $W$ and at $X$.
 
-## Related notes
+<details>
+<summary>Answer</summary>
 
-- [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]], whose [[ml/deep-learning/neural-networks-from-scratch#Gradient Checking|gradient check]] uses the same central differences
-- [[ml/deep-learning/recurrent-neural-networks|Recurrent Neural Networks]], where [[ml/deep-learning/recurrent-neural-networks#Backpropagation through time|backpropagation through time]] multiplies one Jacobian per step
-- [[math/optimization/numerical-optimization|Numerical Optimization for Machine Learning]], which consumes these gradients and, in Newton's method, the Hessian
-- [[math/linear-algebra/orthogonality-projections-least-squares|Orthogonality, Projections, and Least Squares]]
-- [[math/linear-algebra/svd-and-pseudoinverse|SVD and the Pseudoinverse]]
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
-- [[math/linear-algebra/cheatsheet|Matrix Theory]]
+$\langle\Delta, X\,dW^T\rangle = \langle X^T\Delta, dW^T\rangle$. Transposing both sides of the comma moves no entry away from its partner, so this is $\langle\Delta^TX, dW\rangle$ and $\partial L/\partial W = \Delta^TX$. It is the sum of $\delta x^T$ over the samples.
 
-## Sources
+At $X$ the factor $W^T$ stands on the right: $\langle\Delta, dX\,W^T\rangle = \langle\Delta W, dX\rangle$. A bias added to every row changes every row alike, so its gradient is the sum of $\Delta$'s rows.
 
-- [Parr and Howard, The Matrix Calculus You Need For Deep Learning](https://explained.ai/matrix-calculus/index.html) ([arXiv:1802.01528](https://arxiv.org/abs/1802.01528))
-- [Barnes, Matrix Differentiation](https://atmos.washington.edu/~dennis/MatrixCalculus.pdf) (University of Minnesota)
-- [Petersen and Pedersen, The Matrix Cookbook](https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf), version of November 15, 2012
-- [Baydin, Pearlmutter, Radul and Siskind (2018), Automatic Differentiation in Machine Learning: a Survey](https://arxiv.org/abs/1502.05767)
-- [Pearlmutter (1994), Fast Exact Multiplication by the Hessian](https://doi.org/10.1162/neco.1994.6.1.147), Neural Computation 6, 147 to 160
-- [Srinivasan and Panda (2020), What is the gradient of a scalar function of a symmetric matrix?](https://arxiv.org/abs/1911.06491)
-- [JAX, The Autodiff Cookbook](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html)
+</details>
+
+**Attention scores.** $S = QK^T$, and the gradient $D = \partial L/\partial S$ has arrived. What do $Q$ and $K$ receive?
+
+<details>
+<summary>Answer</summary>
+
+$\langle D, dQ\,K^T\rangle = \langle DK, dQ\rangle$, so $Q$ receives $DK$. For $K$, $\langle D, Q\,dK^T\rangle = \langle Q^TD, dK^T\rangle = \langle D^TQ, dK\rangle$, so $K$ receives $D^TQ$.
+
+</details>
+
+**Softmax and cross-entropy.** $L = -\sum_i y_i\log s_i$ with $s_i = e^{z_i}/\sum_j e^{z_j}$, where the targets $y$ add up to 1. Take the logarithm before you differentiate.
+
+<details>
+<summary>Answer</summary>
+
+$\log s_i = z_i - \log\sum_j e^{z_j}$, and the $y_i$ add up to 1, so $L = \log\sum_j e^{z_j} - \langle y, z\rangle$. The first term changes by $\sum_i e^{z_i}dz_i/\sum_j e^{z_j} = \langle s, dz\rangle$. Together, $dL = \langle s - y, dz\rangle$.
+
+For $z = (0, \ln 2, 0)$ and the second class, $s = (\tfrac14, \tfrac12, \tfrac14)$ and the gradient is $(\tfrac14, -\tfrac12, \tfrac14)$. It adds up to 0, because raising every logit by the same amount changes nothing. Smoothed targets give $s - y$ too.
+
+Frameworks fuse the two functions into one. Taken separately, the first step back is $-y/s$, which divides by a probability that may have been rounded to 0. The combined gradient is simpler, cheaper and safer.
+
+</details>
+
+**A log determinant.** $L = \log\det(XX^T + cI)$, with $c > 0$. Find the gradient at $X$, which appears twice.
+
+<details>
+<summary>Answer</summary>
+
+Let $P = XX^T + cI$, so $dL = \langle P^{-1}, dX\,X^T + X\,dX^T\rangle$, using that $P$ is symmetric. The first term is $\langle P^{-1}X, dX\rangle$. The second is the first one transposed, and equal to it. The gradient is $2P^{-1}X$.
+
+</details>
+
+**Fitting a Gaussian.** Up to constants, the loss of a covariance $\Sigma$ on data with an invertible sample covariance $S$ is $\log\det\Sigma + \mathrm{tr}(\Sigma^{-1}S)$. Which $\Sigma$ makes the gradient zero?
+
+<details>
+<summary>Answer</summary>
+
+The second term is $\langle S, \Sigma^{-1}\rangle$, which changes by $-\langle S, \Sigma^{-1}d\Sigma\,\Sigma^{-1}\rangle$. The gradient is therefore $\Sigma^{-1} - \Sigma^{-1}S\Sigma^{-1}$. Multiply by $\Sigma$ on both sides, and it is zero only if $\Sigma = S$.
+
+That is the minimum. If $\lambda_i$ are the eigenvalues of $\Sigma^{-1}S$, the loss equals $\log\det S + \sum_i(\lambda_i - \log\lambda_i)$, and each term is smallest at $\lambda_i = 1$.
+
+</details>
+
+## Right shape, wrong gradient
+
+Because a gradient has the shape of its variable, a forgotten transpose usually stops the program. For a $3\times5$ matrix $W$, the product $W\delta$ doesn't exist.
+
+For a square $W$ it does, and so does $x\delta^T$ in place of $\delta x^T$. Both have the right shape, and training with them raises no error. What finds them is nudging each entry and watching the loss:
+
+<Listing id="check" file="matrix-calculus-experiments/gradcheck.py" lines="8-15" name="gradcheck.py" />
+
+On a random $4\times4$ layer:
+
+| At | Formula | Relative error |
+| --- | --- | --- |
+| $x$ | $W^T\delta$ | $3\times10^{-11}$ |
+| $x$ | $W\delta$ | 1.2 |
+| $W$ | $\delta x^T$ | $1\times10^{-10}$ |
+| $W$ | $x\delta^T$ | 1.4 |
+
+The check runs the loss twice for every entry, so it is for tests and not for training. Use float64, where rounding leaves an error far below any real mistake, and give every dimension a different size, so that shapes catch what they can.
+
+## Which end to multiply from
+
+A classifier takes 784 inputs through two hidden layers of 512 to ten logits and one loss. To first order, a change of the input passes through four matrices on its way to the loss:
+
+$$
+dL = \underset{1\times10}{A}\;\underset{10\times512}{B}\;\underset{512\times512}{C}\;\underset{512\times784}{D}\;dx .
+$$
+
+$A$ is the loss's gradient at the logits, written as a row. $D$, $C$ and $B$ are the three layers' weights, their rows scaled by the derivatives of the activations. The counts below leave that scaling out.
+
+The product $ABCD$ is the gradient at the input, and any order of multiplying gives the same one. The bar counts the multiplications when you begin at the input, with $CD$. Press the crosses in another order and compare.
+
+<ChainOrder id="row" chain="loss" label="Choose the order in which to multiply four matrices, and compare the cost" />
+
+Beginning <Try on="row" do="((AB)C)D">at the loss</Try> takes 668,672 multiplications instead of 209,542,816. A row times a matrix is again a row, so no intermediate result is ever larger than one layer's activations. From the input, $CD$ is already a $512\times784$ matrix, and each of its 784 columns has to be carried through the rest.
+
+For a single loss no order is cheaper.<Side>Provided that every other size is at least 2. With sizes of 1 there are ties and small exceptions.</Side> Take any two neighbours in the chain, of sizes $a\times b$ and $b\times c$. Multiplying them together first costs $abc$. Sending the row through one and then the other costs $ab + bc$, which is never more once $a$ and $c$ are at least 2.
+
+Autodiff never builds these matrices, but it has the same two ends to choose from. Reverse mode, which is backpropagation, carries the row. Forward mode carries one column per pass: a single pass tells you how the loss changes in one direction, and the full gradient needs 784 of them. Either kind of pass costs a small multiple of running the function, [typically two to three times](https://arxiv.org/abs/1502.05767).
+
+The row has a price in memory. It visits the layers in the opposite order to the forward pass, and $\delta x^T$ needs each layer's $x$, so [[ml/training-systems/distributed/memory-of-a-training-step|those activations are kept]] until it comes by.
+
+All of this rests on the first matrix being a row. Below, a function has 50 outputs and 50 inputs, and you want its whole Jacobian. Both ends cost the same. Can you beat them?
+
+<ChainOrder id="waist" chain="waist" label="Choose the order in which to multiply four matrices with a narrow middle" />
+
+The chain is 2 wide in the middle. <Try on="waist" do="(AB)(CD)">Multiply each half down to that width</Try>, and join the halves last: 25,000 instead of 270,000. For a chain, the best order is easy to compute. For derivatives in general, where paths split and meet again, finding the cheapest way is [NP-complete](https://www.tau.ac.il/~stoledo/CSC07/naumann.pdf).
+
+## Table of gradients
+
+Numbers in brackets are equations in the [Matrix Cookbook](https://www.math.uwaterloo.ca/~hwolkowi/matrixcookbook.pdf), 2012 edition. The entries of $X$ are taken to be independent.
+
+| $L$ | Gradient | Notes |
+| --- | --- | --- |
+| $a^Tx$ | $a$ | (69) |
+| $a^TXb$ | $ab^T$ | (70) |
+| $\mathrm{tr}(AX)$ | $A^T$ | (100) |
+| $\lVert X\rVert_F^2$ | $2X$ | |
+| $x^TAx$ | $(A + A^T)x$ | square $A$ (81); Hessian $A + A^T$ |
+| $\lVert Ax-b\rVert^2$ | $2A^T(Ax-b)$ | Hessian $2A^TA$ |
+| $\log\sum_i e^{z_i}$ | $\mathrm{softmax}(z)$ | |
+| $\det X$ | $\det(X)\,X^{-T}$ | invertible $X$ |
+| $\log\lvert\det X\rvert$ | $X^{-T}$ | invertible $X$, either sign (57) |
+| $a^TX^{-1}b$ | $-X^{-T}ab^TX^{-T}$ | invertible $X$ (61) |
+
+Inside a network, $D = \partial L/\partial Z$ arrives from above:
+
+| $Z$ | Pass down | To |
+| --- | --- | --- |
+| $AXB$ | $A^TDB^T$ | $X$ |
+| $PQ$ | $DQ^T$ and $P^TD$ | $P$ and $Q$ |
+| $X^T$ | $D^T$ | $X$ |
+| $\phi(X)$, entrywise | $D\odot\phi'(X)$ | $X$, where $\phi$ is differentiable |
+| $X\odot V$ | $D\odot V$ | $X$ |
+| $X$ plus $b$ in every row | sum of $D$'s rows | $b$ |
+| $X^{-1}$ | $-X^{-T}DX^{-T}$ | invertible $X$ |
+| $\mathrm{softmax}(x)$ | $s\odot D - \langle s, D\rangle s$, with $s = Z$ | $x$ |
+
+Every formula on this page agrees with central differences to a relative error below $10^{-8}$, on 20 sets of random matrices ([script](matrix-calculus-experiments/check_table.py)).
+
+<details>
+<summary>When X has to stay symmetric</summary>
+
+A covariance matrix can't change one off-diagonal entry without the other. Every allowed $dX$ is symmetric, and against such a change $G$ gives the same $dL$ as its symmetric part $(G + G^T)/2$. That part is the gradient [among symmetric matrices](https://arxiv.org/abs/1911.06491).
+
+The Cookbook prints something else, $G + G^T - G\odot I$ (139 has it for the trace). It lists derivatives by free entry, each off-diagonal pair counted as one number. That is a correct list, but put into $\langle\cdot, dX\rangle$ it counts every pair twice.
+
+Take $\mathrm{tr}(AX)$ with $A$ having rows $(1, 4)$ and $(0, 2)$, and raise both off-diagonal entries of $X$ by 1. The trace rises by 4. The symmetric part predicts 4, and the Cookbook's matrix 8.
+
+</details>
