@@ -27,11 +27,13 @@ export function map(root: number): string {
 }
 
 export function say(root: number): string {
-  const { dark, worst } = tree(root);
+  const { worst } = tree(root);
   const [a, b] = [worst.path[0], worst.path.at(-1)!].map((v) => NAMES[v]);
   const by = worst.path.slice(1, -1).map((v) => NAMES[v]);
   const names = by.length > 1 ? `${by.slice(0, -1).join(", ")} and ${by.at(-1)}` : by[0];
-  return `${a} and ${b} are ${count(Math.round(KM[worst.link]))} km apart. A frame between them travels <b>${count(Math.round(worst.km))} km</b>, by ${names}. ${["No", "One", "Two", "Three", "Four"][dark.length]} of the ${LINKS.length} links carry nothing.`;
+  const far = worst.km / KM[worst.link];
+  const times = far < 10 ? far.toFixed(1) : String(Math.round(far));
+  return `Worst off are ${a} and ${b}, ${count(Math.round(KM[worst.link]))} km apart. A frame between them travels <b>${count(Math.round(worst.km))} km</b>, ${times} times as far, by ${names}.`;
 }
 
 export function render(): string {

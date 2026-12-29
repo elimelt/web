@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { KM, LINKS, NAMES, tree } from "./model.ts";
-import { render } from "./render.ts";
+import { render, say } from "./render.ts";
 
 const REF = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/3-network/motivation-experiments/spanning.json", import.meta.url), "utf8"));
 
@@ -32,5 +32,9 @@ test("four links are idle under every root, and Chicago does the least harm", ()
 
 test("the figure is finished before any script runs", () => {
   assert.match(render(), /504 km apart/);
-  assert.match(render(), /9,070 km/);
+  assert.match(render(), /9,070 km<\/b>, 18 times as far/);
+});
+
+test("what the note says about Chicago", () => {
+  assert.match(say(NAMES.indexOf("Chicago")), /^Worst off are Atlanta and Washington, 873 km apart.*2,424 km<\/b>, 2\.8 times as far, by Indianapolis, Chicago and New York\.$/);
 });
