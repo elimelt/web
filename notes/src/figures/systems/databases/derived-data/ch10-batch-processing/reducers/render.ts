@@ -17,7 +17,7 @@ export interface Pick {
 /** Whether a label of so many letters fits in this share of the row, on a wide page and on a phone. */
 const fits = (letters: number, share: number): [boolean, boolean] => [share > letters * 0.0105 + 0.015, share > letters * 0.03 + 0.02];
 
-const either = (wide: string, phone: string): string => (wide === phone ? wide : `<span class="br-wide">${wide}</span><span class="br-phone">${phone}</span>`);
+const either = (wide: string, phone: string): string => (wide === phone ? (wide && `<span class="br-tag">${wide}</span>`) : `<span class="br-tag br-wide">${wide}</span><span class="br-tag br-phone">${phone}</span>`);
 
 /** On the piece: the name where it fits, else the airline's code, else nothing. */
 const label = (key: string, share: number): string => {
@@ -61,7 +61,7 @@ export function sayHtml(plan: Plan): string {
 export function toolsHtml(plan: Plan, pick: Pick | null): string {
   const cut = pick && plan[pick.key].length > 1;
   return (
-    `<span class="br-pick">${pick ? `<b>${NAMES[pick.key]}</b>, ${count(FLIGHTS[pick.key])} flights` : "Press an airline, then a reducer."}</span>` +
+    `<span class="br-pick">${pick ? `<b>${NAMES[pick.key]}</b>, ${count(FLIGHTS[pick.key])} flights. Now press the reducer it should go to.` : "Press an airline, then the reducer it should go to."}</span>` +
     `<button type="button" name="cut"${pick && plan[pick.key].length < R ? "" : " disabled"}>Cut it into ${pick ? plan[pick.key].length + 1 : 2}</button>` +
     `<button type="button" name="whole"${cut ? "" : " disabled"}>Whole again</button>` +
     `<button type="button" name="hash">Back to the hash</button>`
