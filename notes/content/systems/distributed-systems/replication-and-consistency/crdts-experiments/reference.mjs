@@ -3,13 +3,11 @@
 // tests replay the same sessions through its own RGA and require the same
 // text. fugue_ref.py then adds the result of an independent Fugue.
 //
-//   (cd ../../../../../quartz-site/plugins/mdx && npm install)
 //   npm install && node reference.mjs && python3 fugue_ref.py
 import { writeFileSync } from "node:fs";
 import * as A from "@automerge/automerge";
-import { load } from "../../../../../quartz-site/plugins/mdx/test/load.mjs";
 
-const m = await load("components/list-crdt/model.ts");
+const m = await import("./list-crdt.ts");
 const ACTOR = { o: "ff", A: "0a", B: "0b" };
 
 function rng(seed) {
@@ -49,7 +47,7 @@ function makeSession(seed) {
   return { seed, base, actions };
 }
 
-/** Replays a session through the figure's model, to track each replica's length. */
+/** Replays a session through list-crdt.ts, to track each replica's length. */
 function replayModel(algo, s) {
   const sim = m.newSim(algo, false, s.base);
   for (const a of s.actions) m.act(sim, a);
