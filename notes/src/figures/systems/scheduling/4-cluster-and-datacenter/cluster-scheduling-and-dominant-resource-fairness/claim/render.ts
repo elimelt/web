@@ -80,13 +80,13 @@ export function trail(s: State): string {
   const tx = X(TRUE_ANGLE).toFixed(1);
   return `<line class="dq-base" x1="30" x2="336" y1="${Y(1)}" y2="${Y(1)}"/><text x="26" y="${Y(1) + 4}" text-anchor="end">1</text><line class="dq-base" x1="${tx}" x2="${tx}" y1="8" y2="102"/>
 ${curve("market")}${curve("largest")}<circle class="dq-now" cx="${X(s.claim).toFixed(1)}" cy="${Y(pays(s)).toFixed(1)}" r="5"/>
-<text x="30" y="118">claims CPUs</text><text x="${tx}" y="118" text-anchor="middle">truth</text>`;
+<text x="30" y="118">claims more CPUs</text><text x="${tx}" y="118" text-anchor="middle">truth</text>`;
 }
 
 export function render(): string {
   const s = opening();
   const buttons = RULES.map((r) => `<button type="button" name="rule" value="${r.id}" aria-pressed="${r.id === s.rule}" disabled>${r.label}</button>`).join("");
   return `<div class="dq-side"><div class="dq-rules" role="group" aria-label="How the cluster is divided"><span>Divide by</span> ${buttons}</div><div class="dq-readout" data-part="readout" aria-live="polite">${readout(s)}</div>
-<svg class="dq-trail" viewBox="0 0 344 122" role="img" aria-label="Search’s useful work for the claims tried so far, against the work the truth would bring"><g data-part="trail">${trail(s)}</g></svg><p class="dq-cap">Search’s useful work for each claim you have tried. 1 is what the truth brings.</p></div>
+<svg class="dq-trail" viewBox="0 0 344 122" role="img" aria-label="Search’s useful work for the claims tried so far, against the work the truth would bring"><g data-part="trail">${trail(s)}</g></svg><p class="dq-cap">Search’s useful work for each claim you have tried. 1 is what the truth brings.</p><p class="dq-key"><i class="dq-dash"></i> what search really needs</p></div>
 <svg viewBox="0 0 ${WIDTH} ${HEIGHT}" data-part="svg" role="group" aria-label="The cluster as a square. Search states a demand at the upper right. The part of its holding that it can’t use is hatched."><g data-part="scene">${scene(s)}</g>${handle(1, granted(s)[1], "what search claims to need", s.claim, "h1")}</svg>`;
 }

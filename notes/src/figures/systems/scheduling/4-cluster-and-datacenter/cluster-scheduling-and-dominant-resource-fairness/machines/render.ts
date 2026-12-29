@@ -7,7 +7,7 @@ const U = 13.5;
 const BOX = CAP[0] * U;
 const GAP = 18;
 const TOP = 20;
-const TRAY = TOP + BOX + 26;
+const TRAY = TOP + BOX + 46;
 export const W = MACHINES * BOX + (MACHINES - 1) * GAP;
 export const H = TRAY + U + 2;
 
@@ -30,17 +30,18 @@ export function svgFor(places: Places, picked: number): string {
     const grid = Array.from({ length: CAP[0] - 1 }, (_, k) => (k + 1) * U)
       .map((d) => `M${x0 + d} ${TOP}v${BOX}M${x0} ${TOP + d}h${BOX}`)
       .join("");
-    out += `<g class="dm-machine${open ? " dm-open" : ""}" data-machine="${m}" role="button" tabindex="0" aria-label="Machine ${m + 1}, ${amount(free(places, m))} free${open ? ", the picked task fits" : ""}"><rect x="${x0}" y="${TOP}" width="${BOX}" height="${BOX}"/><path d="${grid}"/></g>`;
+    const [w, h] = free(places, m);
+    const room = w && h ? `<rect class="dm-room${open ? " dm-open" : ""}" x="${x0 + (CAP[0] - w) * U}" y="${TOP}" width="${w * U}" height="${h * U}"/>` : "";
+    out += `<g class="dm-machine${open ? " dm-open" : ""}" data-machine="${m}" role="button" tabindex="0" aria-label="Machine ${m + 1}, ${amount([w, h])} free${open ? ", the picked task fits" : ""}"><rect x="${x0}" y="${TOP}" width="${BOX}" height="${BOX}"/>${room}<path d="${grid}"/></g>`;
     let [c, g] = [0, 0];
     places.forEach((p, i) => {
       if (p !== m) return;
-      const [w, h] = TASKS[i].size;
-      out += taskSvg(i, x0 + c * U, TOP + BOX - (g + h) * U, i === picked, `on machine ${m + 1}`);
-      c += w;
-      g += h;
+      const size = TASKS[i].size;
+      out += taskSvg(i, x0 + c * U, TOP + BOX - (g + size[1]) * U, i === picked, `on machine ${m + 1}`);
+      c += size[0];
+      g += size[1];
     });
-    if (c < CAP[0] && g < CAP[1]) out += `<rect class="dm-room${open ? " dm-open" : ""}" x="${x0 + c * U}" y="${TOP}" width="${(CAP[0] - c) * U}" height="${(CAP[1] - g) * U}"/>`;
-    out += `<text x="${x0}" y="13">machine ${m + 1}</text>`;
+    out += `<text x="${x0}" y="13">machine ${m + 1}</text><text x="${x0}" y="${TOP + BOX + 15}">${w || h ? `${w} CPUs, ${h * GB} GB` : "full"}</text>`;
   }
   let x = 0;
   const waiting = TASKS.flatMap((_, i) => (places[i] < 0 ? [i] : []));
@@ -65,5 +66,5 @@ export function readout(places: Places): string {
 export function render(): string {
   return `<svg viewBox="0 0 ${W} ${H}" data-part="svg" role="group" aria-label="Three machines, each as a square: its width is 8 CPUs and its height 32 GB">${svgFor(OPENING, nextWaiting(OPENING))}</svg>
 <p class="dm-readout" data-part="readout" aria-live="polite">${readout(OPENING)}</p>
-<p class="dm-foot"><span class="dm-key"><i class="dm-t0"></i> builds <i class="dm-t1"></i> search; width is CPUs, height is memory</span> <button type="button" name="again" disabled>Put them back</button></p>`;
+<p class="dm-foot"><span class="dm-key"><i class="dm-t0"></i> builds <i class="dm-t1"></i> search <i class="dm-free"></i> free. Width is CPUs, height is memory.</span> <button type="button" name="again" disabled>Put them back</button></p>`;
 }

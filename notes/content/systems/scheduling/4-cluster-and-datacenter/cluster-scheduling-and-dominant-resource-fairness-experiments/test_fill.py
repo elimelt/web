@@ -32,6 +32,8 @@ assert fill((9, 18), [(1, 4), (3, 1)]) == [3, 2]
 big = (37, 73), [(7, 19), (5, 18), (1, 23), (0, 18)]
 assert fill(*big) == [1, 1, 1, 0]
 assert 18 <= F(73, 4)
+# Four teams on 64 GPUs: 13 are left, and the last team's job needs 16, which is a quarter.
+assert fill((64,), [(17,), (17,), (17,), (16,)]) == [1, 1, 1, 0]
 # Adding up the shares: the first user could run 6 tasks on half of this cluster and gets 4.
 assert fill((24, 24), [(2, 2), (4, 1)], count=sum) == [4, 4]
 assert fill((24, 24), [(2, 2), (4, 1)]) == [6, 3]
