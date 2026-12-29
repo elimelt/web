@@ -2,7 +2,7 @@
 // machines at once, and the rule for placing copies redraws both.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { GROUPS, MACHINES, TRIPLES, type Placement } from "./model.ts";
+import { MACHINES, TRIPLES, holds, type Placement } from "./model.ts";
 import { START, mapLabel, readout, score, status } from "./render.ts";
 
 const COLUMNS = 12;
@@ -20,7 +20,7 @@ define("copy-triples", (root) => {
       b.querySelector(".ct-status")!.textContent = status(placement, off, m);
     });
     maps.forEach((b, i) => {
-      b.classList.toggle("ct-fatal", i < GROUPS[placement]);
+      b.classList.toggle("ct-fatal", holds(placement, i));
       b.classList.toggle("ct-now", TRIPLES[i].every((m) => off.includes(m)));
       b.setAttribute("aria-label", mapLabel(placement, i));
     });
@@ -81,5 +81,7 @@ define("copy-triples", (root) => {
       off = [...letters].map((c) => MACHINES.indexOf(c)).filter((m) => m >= 0);
       draw();
     },
+    /** Where the whole doesn't fit: the machines when one is off, the maps when three are. */
+    target: () => (root.offsetHeight < innerHeight ? root : part(root, off.length === 3 ? "maps" : "rack").parentElement),
   };
 });

@@ -1,11 +1,11 @@
 // Markup for the triples: nine machines to switch off, and a small map of
-// every way to lose three of them, filled where that destroys data.
+// every set of three of them, filled where losing it destroys data.
 
-import { GROUPS, MACHINES, PER_MACHINE, PIECES, PLACEMENTS, TRIPLES, helpers, hit, lost, perGroup, shared, type Placement } from "./model.ts";
+import { MACHINES, PER_MACHINE, PIECES, PLACEMENTS, TRIPLES, groups, helpers, hit, holds, lost, perGroup, shared, type Placement } from "./model.ts";
 
 export const START: { placement: Placement; off: number[] } = { placement: "any", off: [0, 1, 5] };
 
-const LABEL: Record<Placement, string> = { any: "any three machines", row: "a row", rowcol: "a row or a column", line: "a row, a column or a diagonal" };
+const LABEL: Record<Placement, string> = { any: "any three machines", row: "a row", line: "a row, a column or a diagonal", rack: "a column or a diagonal" };
 
 const names = (xs: number[]): string => {
   const n = xs.map((x) => MACHINES[x]);
@@ -27,7 +27,8 @@ export function readout(p: Placement, off: number[]): string {
 }
 
 export function score(p: Placement): string {
-  return `<b>${GROUPS[p]} of the 84</b> ways to lose three machines destroy data, ${perGroup(p)} pieces each time. The average over all 84 is ${(GROUPS[p] * perGroup(p)) / 84} pieces.`;
+  const n = groups(p).length;
+  return `With three machines off, data is lost in <b>${n} of the 84</b> cases, ${perGroup(p)} pieces each time. The average over all 84 is ${(n * perGroup(p)) / 84} pieces.`;
 }
 
 /** What a machine's button says under its letter. */
@@ -59,12 +60,12 @@ export function render(): string {
     })
     .join("");
   const maps = TRIPLES.map((t, i) => {
-    const cls = [i < GROUPS[placement] ? "ct-fatal" : "", t.every((m) => off.includes(m)) ? "ct-now" : ""].filter(Boolean).join(" ");
+    const cls = [holds(placement, i) ? "ct-fatal" : "", t.every((m) => off.includes(m)) ? "ct-now" : ""].filter(Boolean).join(" ");
     return `<g data-triple="${i}" class="${cls}" role="button" aria-label="${mapLabel(placement, i)}" transform="translate(${(i % COL) * 34 + 2} ${Math.floor(i / COL) * 34 + 2})"><rect class="ct-ring" x="-2" y="-2" width="33" height="33" rx="5"/><rect class="ct-tile" width="29" height="29" rx="3"/><path class="ct-on" d="${ALL}"/><path class="ct-off" d="${t.map(dot).join("")}"/></g>`;
   }).join("");
   return `<fieldset class="ct-rule"><legend>The three copies of a piece go on</legend><div class="ct-options">${options}</div></fieldset>
 <div class="ct-body">
-<div class="ct-left"><svg class="ct-rack" viewBox="0 0 200 200" role="group" aria-label="Nine machines">${rack}</svg><p class="ct-read" data-part="read" aria-live="polite">${readout(placement, off)}</p></div>
-<div class="ct-right"><svg class="ct-maps" viewBox="0 0 407 237" preserveAspectRatio="xMinYMid" data-part="maps" role="group" aria-label="All 84 ways to lose three machines. Arrow keys move between them">${maps}</svg><p class="ct-score" data-part="score" aria-live="polite">${score(placement)}</p></div>
+<div class="ct-left"><svg class="ct-rack" data-part="rack" viewBox="0 0 200 200" role="group" aria-label="Nine machines">${rack}</svg><p class="ct-read" data-part="read" aria-live="polite">${readout(placement, off)}</p></div>
+<div class="ct-right"><svg class="ct-maps" viewBox="0 0 407 237" preserveAspectRatio="xMinYMid" data-part="maps" role="group" aria-label="All 84 sets of three machines. Arrow keys move between them">${maps}</svg><p class="ct-score" data-part="score" aria-live="polite">${score(placement)}</p></div>
 </div>`;
 }

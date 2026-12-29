@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GROUPS, MACHINES, PER_MACHINE, PLACEMENTS, TRIPLES, helpers, hit, lost, perGroup, shared } from "./model.ts";
+import { MACHINES, PER_MACHINE, PLACEMENTS, TRIPLES, groups, helpers, hit, holds, lost, perGroup, shared } from "./model.ts";
 import { readout, score } from "./render.ts";
 
 // check.py deals the pieces one by one and counts; it knows nothing of model.ts.
@@ -29,9 +29,10 @@ test("fatal triples, average loss and helpers agree", () => {
   for (const p of PLACEMENTS) {
     const losses = TRIPLES.map((t) => lost(p, t));
     assert.equal(losses.filter((n) => n > 0).length, ref.figure[p].fatal);
-    assert.equal(ref.figure[p].fatal, GROUPS[p]);
-    assert.equal(losses.reduce((a, b) => a + b) / 84, 2);
-    assert.equal(ref.figure[p].mean, "2");
+    assert.equal(ref.figure[p].fatal, groups(p).length);
+    TRIPLES.forEach((_, i) => assert.equal(holds(p, i), losses[i] > 0));
+    assert.equal(losses.reduce((a, b) => a + b) / 84, 6);
+    assert.equal(ref.figure[p].mean, "6");
     for (let m = 0; m < 9; m++) assert.deepEqual(helpers(p, m).map((x) => MACHINES[x]), ref.figure[p].helpers[MACHINES[m]]);
   }
 });
@@ -41,9 +42,9 @@ test("the helpers can split a lost machine's pieces as evenly as the figure says
   for (const p of PLACEMENTS)
     for (let m = 0; m < 9; m++) {
       const load = new Map(helpers(p, m).map((h) => [h, 0]));
-      const groups = TRIPLES.slice(0, GROUPS[p]).filter((t) => t.includes(m));
+      const mine = groups(p).filter((t) => t.includes(m));
       const from: [number, number][] = []; // the helper each piece is read from, and its other choice
-      for (let k = 0; k < perGroup(p); k++) for (const g of groups) from.push(g.filter((x) => x !== m) as [number, number]);
+      for (let k = 0; k < perGroup(p); k++) for (const g of mine) from.push(g.filter((x) => x !== m) as [number, number]);
       for (const [a] of from) load.set(a, load.get(a)! + 1);
       for (let moved = true; moved; ) {
         moved = false;
@@ -65,17 +66,21 @@ test("the helpers can split a lost machine's pieces as evenly as the figure says
 });
 
 test("what the figure says in words", () => {
-  assert.equal(readout("any", [0, 1, 5]), "<b>A, B and F are off. 2 pieces are lost.</b>");
-  assert.equal(readout("row", [0, 1, 5]), "<b>A, B and F are off. Nothing is lost.</b> 56 pieces are down to one copy.");
-  assert.equal(lost("row", [0, 1, 2]), 56);
-  for (const [p, n] of [["row", 28], ["rowcol", 14], ["line", 7], ["any", 7]] as const) assert.match(readout(p, [0]), new RegExp(`read ${n} from each`));
+  assert.equal(readout("any", [0, 1, 5]), "<b>A, B and F are off. 6 pieces are lost.</b>");
+  assert.equal(readout("row", [0, 1, 5]), "<b>A, B and F are off. Nothing is lost.</b> 168 pieces are down to one copy.");
+  assert.equal(lost("row", [0, 1, 2]), 168);
+  assert.equal(lost("line", [0, 1, 2]), 42);
+  assert.equal(lost("rack", [0, 1, 2]), 0);
+  assert.equal(helpers("rack", 0).length, 6);
+  for (const [p, n] of [["row", 84], ["rack", 28], ["line", 21], ["any", 21]] as const) assert.match(readout(p, [0]), new RegExp(`read ${n} from each`));
   assert.match(score("row"), /3 of the 84/);
 });
 
 test("the numbers in the note", () => {
   const l = ref.large;
   assert.ok(ref.checked >= 30);
-  assert.deepEqual(ref.printed, ["99.99%", "0.09%"]);
+  assert.deepEqual(ref.printed, ["10,000,000", "99.99%", "1,500,000", "74.20%", "5,000", "0.45%", "1,000", "0.09%"]);
+  assert.ok(l.every_pair_simulated > 0.72 && l.every_pair_simulated < 0.76);
   assert.equal(l.copies_per_machine, 10_000);
   assert.equal(l.groups, 1000);
   assert.equal(l.pieces_per_group, 10_000);
@@ -85,6 +90,8 @@ test("the numbers in the note", () => {
   assert.ok(l.mean_groups_lost_with_every_pair > 1);
   const often = ref.one_at_a_time;
   for (const n of often.any) assert.equal(Math.round(n * 10) / 10, 7);
-  for (const n of often.row) assert.ok(n > 3.99);
+  assert.deepEqual(often.row.map(Math.round), [4, 7]);
+  assert.ok(ref.place.helpers > 9.5 && ref.place.helpers <= 10);
+  assert.equal(Math.round(ref.place.any_three_in_one_rack / 100), 16);
   assert.equal(Math.round(l.one_in / 100) * 100, 1100);
 });
