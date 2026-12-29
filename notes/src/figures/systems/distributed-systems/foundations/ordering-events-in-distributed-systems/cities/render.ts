@@ -1,10 +1,10 @@
 import { MAX, TRIPS, reading } from "./model.ts";
 
-export const START = 279;
+export const START = 200;
 interface Frame { w: number; zero: number; scale: number }
 export const FRAMES: Record<"page" | "phone", Frame> = {
   page: { w: 656, zero: 330, scale: 0.2 },
-  phone: { w: 350, zero: 135, scale: 0.1 },
+  phone: { w: 350, zero: 118, scale: 0.1 },
 };
 const TOP = 34;
 const LOW = 128;
@@ -28,7 +28,7 @@ export function drawing(f: Frame, behind: number): string {
       `<g class="oc-trip${wrong ? " oc-wrong" : ""}"><line x1="${n(x(0) + ux * 6)}" y1="${n(TOP + uy * 6)}" x2="${n(hx)}" y2="${n(hy)}"/>` +
       `<path d="M${n(x(at))} ${LOW - 1}L${n(hx - uy * 4)} ${n(hy + ux * 4)}L${n(hx + uy * 4)} ${n(hy - ux * 4)}Z"/>` +
       `<line class="oc-lead" x1="${n(x(at))}" x2="${n(x(at))}" y1="${LOW + 3}" y2="${y - 4}"/><line class="oc-lead" x1="${n(x(at))}" x2="${n(x(at) + 6)}" y1="${y - 4}" y2="${y - 4}"/>` +
-      `<text x="${n(x(at) + 10)}" y="${y}"><tspan class="oc-read">${signed(at)}</tspan>  ${t.name}, ${Math.round(t.km)} km</text></g>`
+      `<text x="${n(x(at) + 10)}" y="${y}"><tspan class="oc-read">${signed(at)} µs</tspan>  ${t.name}, ${Math.round(t.km)} km</text></g>`
     );
   }).join("");
   return (
