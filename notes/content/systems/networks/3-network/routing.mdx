@@ -4,251 +4,152 @@ aliases:
   - networks/3-network/routing
 category: Networks
 tags:
-  - networks
   - routing
-  - bgp
-  - distance-vector
-  - link-state
-  - rip
-  - ospf
-  - is-is
-  - count-to-infinity
-  - ecmp
+  - graphs
 date: 2024-02-25
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How routers within one domain compute lowest-cost paths with distance vector (RIP) and link state (OSPF, IS-IS) protocols, with an interactive count-to-infinity stepper and simulated RIP convergence on real backbones.
+description: One link fails on a real backbone, and RIP and OSPF react side by side, round by round. Shows why distance vector routers go on believing in a route that is gone, why link state routers don't, and how Dijkstra's algorithm turns a map into next hops.
 sources:
   - title: "Peterson and Davie, Computer Networks: A Systems Approach, section 3.4 (Routing)"
     url: https://book.systemsapproach.org/internetworking/routing.html
     type: textbook
+  - title: "FRRouting 10.2: ripd, ospfd and eigrpd"
+    url: https://github.com/FRRouting/frr/tree/frr-10.2
+    type: code
   - title: "RFC 2453: RIP Version 2"
     url: https://datatracker.ietf.org/doc/html/rfc2453
     type: rfc
   - title: "RFC 2328: OSPF Version 2"
     url: https://datatracker.ietf.org/doc/html/rfc2328
     type: rfc
-  - title: "RFC 1195: Use of OSI IS-IS for Routing in TCP/IP and Dual Environments"
-    url: https://datatracker.ietf.org/doc/html/rfc1195
-    type: rfc
-  - title: "RFC 4915: Multi-Topology (MT) Routing in OSPF"
-    url: https://www.rfc-editor.org/rfc/rfc4915.html
-    type: rfc
-  - title: "Knight, Nguyen, Falkner, Bowden and Roughan (2011), The Internet Topology Zoo, IEEE JSAC 29(9)"
-    url: https://doi.org/10.1109/JSAC.2011.111002
-    type: paper
+  - title: "The Internet Topology Zoo (Abilene, February 2005)"
+    url: https://github.com/sk2/topologyzoo/blob/master/sources/Abilene.graphml
+    type: dataset
 ---
 
-In a chain of four routers running RIP with periodic updates only, the failure of the last link leaves the other three routers needing 14 rounds, about 7 minutes, to agree that the router beyond it is unreachable. Meanwhile packets for it can bounce between two of them until their TTL expires. This behavior belongs to distance vector routing, one of the two families of protocols with which the routers of one administrative domain compute lowest-cost paths to every destination in it.
+New York has two links to the rest of this network, and both are down. Six minutes later, a router in Seattle still holds a route to it. The distance it quotes has crept from 6 hops to 14, and for the last four minutes its packets for New York have been travelling in circles.
 
-The routers model the network as a weighted graph and run a distributed protocol, of the distance vector or the link state family, that keeps those paths current as links fail and recover. For each destination, every router ends up with the cost of the best path and the neighbor to send the packet to (the **next hop**). Routing between domains is a separate problem handled by [[systems/networks/3-network/BGP|BGP]].
+That is RIP. With OSPF, on the same map and after the same failure, every router has given up on New York once the news has crossed five links. RIP routers tell each other what they have concluded: “I can reach New York in 3.” OSPF routers tell each other what they have seen: “I have links to Atlanta and New York.”
 
-## Routing table and forwarding table
+Below is Abilene, a research backbone across the United States, as it was in 2005. Each number is a router's distance to New York in hops, and each arrow points to the router it would send a packet to next.<Side>This is a simulation in lock step: in each round, every router sends once to its neighbours. A round of RIP is 30 seconds long. A step of OSPF is only as long as a message needs to cross one link and be read, since routers pass news on at once.</Side>
 
-The **routing table** is what the routing protocol builds: it maps a network prefix to a next hop and the cost the protocol computed. The **forwarding table** is derived from it and consulted for every packet, so it is laid out for fast lookup. It maps a prefix to an outgoing interface and the link-layer details needed to send the frame, such as the next hop's MAC address ([Peterson and Davie, 3.4](https://book.systemsapproach.org/internetworking/routing.html)).
+<RoutingTwoMaps id="maps" />
 
-## The network as a graph
+## A number without its reasons
 
-Routers are the nodes of a graph and links are its edges. Each edge has a **cost**, and a path costs the sum of its edges.
+A RIP router keeps one line per destination: a distance, and the neighbour to send to. Every 30 seconds it tells its neighbours the distances, and each of them adds 1 for the link between them. A neighbour switches if the sum is less than what it has. From the router it already uses it takes any number, even a worse one, because that is where its packets go.
 
-Running Dijkstra's algorithm once ([[algorithms/graphs/graphs-intro|graph fundamentals]]) would work until the first link failed. Instead, each router runs its share of a distributed algorithm and recomputes when something changes.
+This is the [Bellman-Ford algorithm](/algorithms/design-techniques/dynamic-programming) spread over the network. For router $x$ and destination $d$, with $c(x,v)$ the cost of the link to neighbour $v$ and $D_v(d)$ the distance $v$ last reported:
 
-The time between a change and the moment every router again has correct routes is the **convergence time**. During that window packets can be dropped, or circulate in a **routing loop**, a cycle of routers in which each names the next as its next hop.
+$$
+D_x(d) = \min_v \bigl( c(x,v) + D_v(d) \bigr)
+$$
 
-The two families differ in what routers tell each other:
+Now stand in Washington at <Try on="maps" do="cut=12.13 rule=none t=0">round 0</Try>. Your link to New York has just died, and Atlanta tells you it can get there in 2. Would you take it?
 
-| | Distance vector | Link state |
+RIP does. Atlanta's 2 was the way through Washington, but all that arrives is $D_v(d)$, a bare number, and nothing in it says so. In <Try on="maps" do="cut=12.13 rule=none t=1">round 1</Try> Washington believes 3, through Atlanta. In <Try on="maps" do="cut=12.13 rule=none t=2">round 2</Try> Atlanta hears that 3 and believes 4, through Washington.
+
+Nobody has a route of their own any more. Every distance is some neighbour's from the round before, plus 1, so the lowest one in the network goes up by one each round. It started at 2, and RIP treats 16 as unreachable: 14 rounds, or 7 minutes. This is **counting to infinity**, and RIP's infinity is only 16 [to keep it short](https://book.systemsapproach.org/internetworking/routing.html). The price is that no path in a RIP network may be longer than 15 hops. Of 16 real backbones [checked for this note](routing-experiments/spf_counts.json), 9 have routers further apart than that.
+
+## Keeping quiet to one neighbour
+
+There is an obvious repair, called **split horizon**: never offer a route to the neighbour it goes through. Atlanta then has nothing to say to Washington. How many of the 14 rounds does that save? <Try on="maps" do="cut=12.13 rule=split t=5">Try it</Try>.
+
+None. On this map packets no longer go in circles, but the numbers still climb to 16. Follow one of them:
+
+| Round | Router | Believes | Because it heard from |
+| --- | --- | --- | --- |
+| 0 | Houston | 3 | Atlanta, before the failure |
+| <Try on="maps" do="cut=12.13 rule=split t=2">2</Try> | Kansas City | 4 | Houston, before Houston lost it |
+| <Try on="maps" do="cut=12.13 rule=split t=3">3</Try> | Indianapolis | 5 | Kansas City |
+| <Try on="maps" do="cut=12.13 rule=split t=4">4</Try> | Atlanta | 6 | Indianapolis |
+| <Try on="maps" do="cut=12.13 rule=split t=5">5</Try> | Houston | 7 | Atlanta |
+
+Houston has been handed its own old route, four hops longer, by a neighbour it never told. Split horizon looks one hop back, and this ring has four routers. A stronger form, **poisoned reverse**, tells that one neighbour <Try on="maps" do="cut=12.13 rule=poison t=5">“16” instead of nothing</Try>. That breaks a loop between two routers sooner, but it looks no further back either.
+
+What helps RIP most is speed. With **triggered updates** a router reports a change at once instead of waiting for its turn, and the bad news usually overtakes the old numbers. In 500 simulated runs of this failure with RIP's real timers and split horizon, the network typically took almost 4 minutes to settle. With triggered updates as well, it took 0.03 seconds. It is still a race, and in one run an old number won.
+
+Triggered updates do little for a router that needs a detour. On five backbones, after cuts that left another way round, RIP typically took 25 seconds to settle even with them. The neighbour that knows the detour has seen no change, so it says nothing until its next regular update. It did offer that route earlier, but a RIP router remembers only the best offer.<Side>EIGRP, Cisco's distance vector protocol, does remember. It accepts another neighbour's route only if that neighbour is [nearer than it has been itself](https://github.com/FRRouting/frr/blob/frr-10.2/eigrpd/eigrp_topology.c#L430), since a way that led back through it would be longer than its own. Washington was 1 hop away, so it would refuse Atlanta's 2. The test also refuses good routes: <Try on="maps" do="cut=11 rule=none t=1">cut Indianapolis – Chicago</Try>, and Atlanta's 2 is a real detour, but Indianapolis had 2 itself. EIGRP then has to ask around.</Side>
+
+## Reports that can be checked
+
+An OSPF router reports only its own links and their costs. It numbers each report, and every other router stores it and passes it on unchanged, unless it already has one from that router with the same number or a higher one. This is **flooding**. When it is over, all routers hold the same reports, which together are a map of the network, and each works out its own routes from that.
+
+When New York goes, <Try on="maps" do="cut=12.13 rule=none t=0">Washington</Try> sends out a report that no longer lists it. No router has to take back a distance, because none was ever sent. Atlanta can't offer a way to New York that runs through Washington, since it doesn't offer ways at all.
+
+One false report does survive. New York can't tell anyone it is gone, so its last report, which still lists Washington, stays in every map for [up to an hour](https://github.com/FRRouting/frr/blob/frr-10.2/lib/libospf.h#L33). It fools nobody, because OSPF uses a link only if [both ends report it](https://github.com/FRRouting/frr/blob/frr-10.2/ospfd/ospf_spf.c#L1452), and Washington doesn't. Two reports about the same link can be held against each other. Atlanta's 2 could not be held against anything.
+
+Link state has loops too, while the maps differ. Repair Chicago – New York and cut <Try on="maps" do="cut=13 rule=none t=0">only Washington – New York</Try>. Washington knows at once and turns its packets round towards Atlanta. Atlanta hasn't heard yet, and sends them back. One step later its map is the same as Washington's, and <Try on="maps" do="cut=13 rule=none t=1">the loop is gone</Try>. RIP needs four rounds to find the same detour.
+
+The maps assume that a router knows at once when its link dies. Often only the silence tells, and then OSPF [waits 40 seconds](https://github.com/FRRouting/frr/blob/frr-10.2/lib/libospf.h#L55) by default before it [declares a neighbour dead](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election), and RIP [waits 180](https://github.com/FRRouting/frr/blob/frr-10.2/doc/user/ripd.rst?plain=1#L464).
+
+## From a map to a next hop
+
+An OSPF router holds a map with a cost on each link, and needs the cheapest way from itself to every other router. **Dijkstra's algorithm** finds them by working outwards. Of the routers found so far whose cost isn't final, it takes the cheapest, calls that cost final, and looks along its links for new or better ways.
+
+Here the cost of a link is its length in tens of kilometres, and Los Angeles is computing. It has just found New York at 504, by way of Sunnyvale, Denver and Chicago. Is that its route?
+
+<RoutingSpfSweep id="spf" />
+
+Not yet, because Washington is still open at 421. That is less than 504, so a cheaper way might lead through it, and <Try on="spf" do="2 10">one does</Try>: 421 + 33 = 454. The packet now leaves Los Angeles in the other direction, towards Houston.
+
+After that New York is the only router left, and 454 is final. The same argument holds at every step. Any other way to the cheapest open router would have to pass through a different open router first. That one already costs as much or more, and no link costs less than zero, so the detour can't end up cheaper.
+
+<Listing id="dijkstra" file="routing-experiments/dijkstra.py" />
+
+The heap `found` hands out the cheapest entry first. It may hold several for one router, as it does for New York, and <Try on="dijkstra" do="13-14">all but the first are skipped</Try>. Each link puts in at most two, one from either end, so the work grows with the number of links times the logarithm of it.
+
+The whole path is never stored, only <Try on="dijkstra" do="17">the first hop</Try>, which each router inherits from the one it was found through. That is enough to forward a packet, since the next router makes its own choice from the same map.<Side>When paths tie, this listing keeps one. OSPF routers can keep them all and [spread packets over them](https://github.com/FRRouting/frr/blob/frr-10.2/doc/user/ospfd.rst?plain=1#L316).</Side> The result is laid out again as a [forwarding table](/systems/networks/3-network/internetworking), built for one lookup per packet.
+
+## Where conclusions come back
+
+A map has a price. Every router stores all of it and is told of every change anywhere, so a large OSPF network is split into **areas**. Inside an area routers share a map. Across its border they are told only distances, which is distance vector again.
+
+OSPF avoids the counting by allowing no rings of areas. Each one attaches to a single backbone area, and a border router [uses distances only if they come from there](https://github.com/FRRouting/frr/blob/frr-10.2/ospfd/ospf_ia.c#L576). A number that can't travel in a ring can't come back to where it started.
+
+Between companies, a shared map isn't on offer: few would publish their links and costs to competitors. [BGP](/systems/networks/3-network/BGP) sends conclusions, but attaches the path to each. A network that finds itself in the path refuses the route, which is the check that Washington was missing.
+
+| Protocol | Routers pass on | An old claim is caught when |
 | --- | --- | --- |
-| What a router sends | its cost to every destination | the cost of each of its own links |
-| Sent to | its neighbors only | every router (by flooding) |
-| What a router knows | its neighbors' claimed costs | the whole topology |
-| Algorithm | distributed Bellman-Ford | Dijkstra on its own map |
-| Protocols | RIP, Cisco's EIGRP | OSPF, IS-IS |
+| RIP | distances | it reaches 16 |
+| EIGRP | distances | the neighbour isn't nearer than I was |
+| OSPF, IS-IS | their own links | a newer report arrives, or the link's other end disagrees |
+| BGP | paths | I am in the path |
 
-## Distance vector routing
+## What a link should cost
 
-A distance vector router does not know the topology. It knows the cost of each of its own links and the cost to each destination that each neighbor most recently claimed, and it picks the neighbor that gives the cheapest total.
+RIP can't tell a fast link from a slow one, since each counts as 1. OSPF leaves the cost to the operator. A common default divides 100 Mb/s by the link's speed, which [gives every link of 100 Mb/s or more the same cost of 1](https://github.com/FRRouting/frr/blob/frr-10.2/doc/user/ospfd.rst?plain=1#L235) until someone raises the 100.
 
-Write $c(x, v)$ for the cost of the link from router $x$ to neighbor $v$, and $D_v(d)$ for the cost that $v$ advertised for destination $d$. Router $x$ sets
+It is tempting to let the cost follow the load. The ARPANET did, by measuring each link's delay. A busy link looked expensive, so all its traffic left. Then it looked cheap, and [all the traffic came back](https://book.systemsapproach.org/internetworking/routing.html). [Load balancers](/systems/distributed-systems/scaling/load-balancing) that act on old load reports do the same. The ARPANET ended up limiting how far a cost could move, and most networks today set costs by hand and leave them.
 
-$$
-D_x(d) = \min_{v \in \text{neighbors}(x)} \bigl( c(x, v) + D_v(d) \bigr),
-$$
+<details>
+<summary>RIP and OSPF in numbers</summary>
 
-and its next hop for $d$ is the $v$ that attains the minimum. This is the update rule of the Bellman-Ford algorithm (see [[algorithms/design-techniques/dynamic-programming#shortest-paths-with-negative-edge-weights-bellman-ford|Bellman-Ford as a dynamic program]]), run asynchronously with each router computing only its own row. The vector of costs $D_x(\cdot)$ is what $x$ sends to its neighbors, hence the family's name.
+| | RIP version 2 | OSPF version 2 |
+| --- | --- | --- |
+| Carried in | UDP, port 520 | IP, protocol 89 |
+| Regular updates | everything, every 30 s | each report again, every 30 min |
+| A silent neighbour is given up after | 180 s | 40 s (a hello every 10 s) |
+| Old information goes after | a further 120 s | 1 hour |
+| Cost of a link | 1 | 1 to 65,535, set by the operator |
 
-Good news spreads one hop per round. Take a chain A–B–C–D in which every link costs 1, and let D come up. In the first round C learns "1 via D", in the second B learns "2 via C", and in the third A learns "3 via B".
+Timers are the defaults of FRRouting 10.2. IS-IS, the other common link state protocol, floods and runs Dijkstra's algorithm in the same way, but travels directly in link-layer frames instead of IP.
 
-### RIP
+</details>
 
-The **Routing Information Protocol** ([RFC 2453](https://datatracker.ietf.org/doc/html/rfc2453)) is the standard distance vector protocol for IPv4.
+<details>
+<summary>How this was made</summary>
 
-| Parameter | Value (RFC 2453) |
-| --- | --- |
-| Metric | hop count: every link costs 1 |
-| Infinity | 16, so the longest usable path has 15 hops |
-| Periodic update | the full table to every neighbor every 30 s, offset by a random 0 to 5 s |
-| Route timeout | 180 s without a refresh, then the metric becomes 16 |
-| Triggered update | sent when a route changes, carrying only changed routes |
-| Transport | UDP port 520 |
+**The maps.** Eleven routers and 14 links from the [Internet Topology Zoo](https://github.com/sk2/topologyzoo/blob/master/sources/Abilene.graphml). Both protocols run in the page. The RIP half is tested against [a separate Python version](routing-experiments/dvsync.py) on 152 small networks under each rule. Both halves are tested to end on the true shortest paths after 400 random series of cuts and repairs.
 
-A router updates a route under one asymmetric rule (RFC 2453, 3.9.2). A message from the route's current next hop is always believed, even when it reports a worse cost, because that neighbor is the one carrying the traffic. A message from any other neighbor is adopted only when it offers a strictly lower cost.
+**RIP with real timers.** [`rip_async.py`](routing-experiments/rip_async.py) sends updates every 30 s give or take 5, with each router's clock starting at random, and messages that take 1 to 10 ms. The New York failure is [500 runs for each setting](routing-experiments/abilene_rip.json), and 421 of the 500 without triggered updates counted to 16. The detours are [210 runs on five backbones](routing-experiments/dv_summary.json) of 11 to 69 routers. Times given are medians.
 
-Hop count ignores bandwidth and delay, so RIP prefers a two-hop path over slow links to a three-hop path over fast ones. The 15-hop limit also caps network size. 9 of 16 [Internet Topology Zoo](https://doi.org/10.1109/JSAC.2011.111002) backbones have router pairs more than 15 hops apart.
+**Dijkstra's algorithm.** The listing is [tested](routing-experiments/test_dijkstra.py) against Bellman-Ford on 3,000 random maps, and on the small ones against every possible path. Link costs are [great-circle distances](routing-experiments/abilene_spf.py) between the cities, not Abilene's own settings.
 
-> [!note]- Deep dive: a route merge in C and the RIP message format
-> A routing-table merge adapted from [Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html). `new->NextHop` is the advertising neighbor, and the merge adds 1 for the link to it; RIP's cap at 16 is omitted.
->
-> ```c
-> #define MAX_ROUTES      128     /* maximum size of routing table */
-> #define MAX_TTL         120     /* time (in seconds) until route expires */
->
-> typedef struct {
->     NodeAddr  Destination;    /* address of destination */
->     NodeAddr  NextHop;        /* address of next hop */
->     int       Cost;           /* distance metric */
->     u_short   TTL;            /* time to live */
-> } Route;
->
-> int      numRoutes = 0;
-> Route    routingTable[MAX_ROUTES];
->
-> void mergeRoute (Route *new) {
->     int i;
->     for (i = 0; i < numRoutes; ++i) {
->         if (new->Destination == routingTable[i].Destination) {
->             if (new->Cost + 1 < routingTable[i].Cost)
->                 break; /* found a better route */
->             else if (new->NextHop == routingTable[i].NextHop)
->                 break; /* next hop may have changed */
->             else
->                 return;
->         }
->     }
->     if (i == numRoutes) {
->         if (numRoutes < MAX_ROUTES)
->             numRoutes++;
->         else
->             return; /* can't fit this route in table so give up */
->     }
->     routingTable[i] = *new;
->     routingTable[i].TTL = MAX_TTL; /* reset TTL */
->     routingTable[i].Cost++;
-> }
->
-> void updateRoutingTable (Route *newRoute, int numNewRoutes) {
->     for (int i = 0; i < numNewRoutes; ++i)
->         mergeRoute(&newRoute[i]);
-> }
-> ```
->
-> A RIPv2 message (RFC 2453, section 4) is a 4-byte header followed by 1 to 25 route entries of 20 bytes each. Periodic and triggered updates are both responses (command 2), and a request (command 1) asks a neighbor for its table.
->
-> ```text
-> Header:       Command (1 byte: 1 = request, 2 = response), Version (1 byte: 2), Must be zero (2 bytes)
-> Route entry:  Address Family Identifier (2), Route Tag (2), IP Address (4),
->               Subnet Mask (4), Next Hop (4), Metric (4, 1 to 16)
-> ```
+**Not measured.** No real router ran here, and OSPF's messages were not timed.
 
-### Bad news travels slowly: count to infinity
-
-Now cut the link C–D in the chain. C sees that the interface is down and marks D unreachable (metric 16). B and A still hold routes to D through C.
-
-Then B advertises its old cost of 2 to C. C has no route, so 2 + 1 = 3 is better than 16, and C adopts "3 via B". B's own route runs through C. When B hears 3 from C, its next hop, it must accept 4. The routers keep raising each other's metric by one hop per exchange until it reaches 16, a behavior called **count to infinity**.
-
-RFC 2453 (3.4.1) says RIP's infinity, 16, was chosen small to limit how long the counting lasts. While the bogus routes last, packets for D can bounce between B and C until their IP TTL expires.
-
-The figure runs RIP on this chain in lock-step rounds, one round per 30 s periodic update, without triggered updates. Step forward to cut C–D and watch the metrics climb to 16. The rule buttons switch on the remedies below.
-
-<DvCountToInfinity preset="chain" />
-
-### Split horizon and poisoned reverse
-
-The loop formed because B told C about a route that went through C. Split horizon and poisoned reverse each stop that.
-
-- **Split horizon**: a router does not advertise a route to the neighbor it uses as that route's next hop.
-- **Poisoned reverse**: the router does advertise the route to that neighbor, but with metric 16, saying explicitly that the path is not available through it.
-
-RIP implementations must use split horizon and should use poisoned reverse ([RFC 1812](https://datatracker.ietf.org/doc/html/rfc1812), cited in RFC 2453, 3.4.3). Once a two-router loop has formed, an explicit 16 replaces the bad route at once, while plain split horizon leaves it until the 180 s timeout.
-
-Neither rule prevents loops through three or more routers, as RFC 2453 states. Take a triangle in which A and B both reach D through C and are also linked to each other. When C–D fails, A and B each hear C's withdrawal and then adopt the other's stale route. Split horizon stops them from advertising it to each other, but not to C, so the stale route circulates around the triangle, gaining one hop per round.
-
-<DvCountToInfinity preset="loop" rule="split" />
-
-With split horizon the A–B loop holds for six rounds until its routes time out, then the count runs around the triangle: 19 rounds in all. Poisoned reverse breaks the A–B loop at once, but the count still runs to 16 in 14 rounds, the same as with no rule.
-
-**Triggered updates** shrink that window. A router that changes a route advertises the change at once instead of waiting up to 30 s, so a withdrawal usually reaches every router before a stale periodic update can contradict it.
-
-### On real topologies
-
-A simulator ([`rip_async.py`](routing-experiments/rip_async.py)) ran RIP with RFC 2453's timers on the five Topology Zoo backbones within the 15-hop limit (11 to 69 routers), failing one link per run. Only losing a **bridge**, a link whose loss cuts the network in two, leaves destinations unreachable, so only bridges can count to infinity. All 1,692 runs ended at the correct hop counts.
-
-With periodic updates only, every bridge failure counted to 16 under all three rules (72 of 72 each), around cycles of three or more routers, and took about five minutes to settle (median 293 to 294 s). Triggered updates reduced counting to 2 of 216 bridge runs, and the median bridge failure then settled in well under a second.
-
-Failures that left an alternative path settled more slowly. After a non-bridge failure the median settle time was 25 s even with triggered updates, because those carry only changed routes, and an unchanged alternative arrives only with the neighbor's next periodic update.
-
-> [!note]- How the figure and the simulation work
-> **Figure.** Each round, every router sends its metric to each neighbor (subject to the rule), then applies RIP's acceptance rule to the messages in order of sender. A route no message refreshes for 6 rounds (180 s) becomes unreachable. The code is tested round by round against a separate Python model ([`dvsync.py`](routing-experiments/dvsync.py)) on both presets and 150 random graphs under each rule.
->
-> **Simulation.** Event-driven RIP with 30 s periodic updates (±5 s, random phase per router), 180 s timeouts, triggered updates (later ones held 1 to 5 s) and 1 to 10 ms per link. Both ends detect the failure at once, the best case for RIP. Every bridge plus other links, up to 20 per topology, three seeds per case; settle time is the last route change. Results: [`dv_summary.json`](routing-experiments/dv_summary.json). Hop diameters come from [`spf.py`](routing-experiments/spf.py).
->
-> **Machine.** A shared 4-vCPU cloud VM, not the author's machine. Times are simulated, so the machine affects only wall time.
-
-## Link state routing
-
-A link state router reports only what it observes directly: its neighbors and the cost of each link. Every router delivers its report to every other router, so each assembles the same complete map and computes shortest paths on its own copy. No router depends on another's computed costs, so count to infinity cannot happen. Loops are possible only while an update is in flight and routers disagree about the map.
-
-### Link state packets and reliable flooding
-
-Each router creates a **link state packet (LSP)** containing its ID, its neighbors with the cost of the link to each, a **sequence number** incremented with every new LSP, and a **time to live** so that a stale LSP eventually expires.
-
-An LSP reaches every router by **flooding**: a router that receives an LSP it has not seen before stores it and forwards it on every link except the one it arrived on. Each hop is acknowledged and retransmitted if lost. Of two LSPs from the same origin, a router keeps the one with the higher sequence number, so old information never overwrites new. When a stored LSP's TTL reaches 0, the router floods it again with TTL 0, telling every other router to delete it too.
-
-Neighbors detect failures by exchanging short **hello** messages. A router that stops hearing them declares the neighbor down and issues a new LSP at once, so periodic refreshes can be rare.
-
-### Route calculation
-
-Each router runs Dijkstra's algorithm over its LSP database, with itself as the source $s$. Here $N$ is the set of routers, $l(w, n)$ the cost of the link between $w$ and $n$ (infinite if none), $C(n)$ the best cost found so far to $n$, and $M$ the set of routers whose cost is final:
-
-```text
-M = {s}
-for each n in N - {s}:
-    C(n) = l(s,n)
-while N != M:
-    M = M + {w} such that C(w) is the minimum for all w in (N - M)
-    for each n in (N - M):
-        C(n) = MIN(C(n), C(w) + l(w,n))
-```
-
-The router also records, for each destination, the first hop of the path that achieved $C(n)$, which becomes the next hop in its routing table.
-
-[Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html) describe a realization they call **forward search**, which keeps `Confirmed` and `Tentative` lists of `(Destination, Cost, NextHop)` entries. Each step confirms the cheapest tentative entry, then adds or improves tentative entries for its neighbors, which inherit its next hop. On a triangle with A–B = 5, A–C = 1 and C–B = 2, a run at A first holds (B, 5, B) and (C, 1, C). It confirms C, then finds B for 1 + 2 = 3 and replaces B's entry with (B, 3, C).
-
-### OSPF and IS-IS
-
-**Open Shortest Path First** ([RFC 2328](https://datatracker.ietf.org/doc/html/rfc2328)) is a link state protocol widely deployed in enterprise and service-provider IP networks. It floods **link state advertisements (LSAs)**; a router-LSA lists the router's links, each with a Link ID (for a point-to-point link, the neighbor's router ID), Link Data and a metric. Of its five packet types, type 1 (Hello) discovers neighbors and shows they are alive. The other four describe, request, carry and acknowledge LSAs.
-
-- **Authentication.** A packet can carry none, a clear-text password, or a cryptographic digest. Only the digest stops a router that can see OSPF traffic from injecting false LSAs.
-- **Areas.** The domain can be divided into areas joined by a backbone area. A router holds the full topology of its own area only and sees other areas as summarized prefixes. Autonomous systems apply the same idea to the [[systems/networks/3-network/global-internet|global Internet]].
-- **Equal-cost multipath (ECMP).** When several paths to a destination tie for lowest cost, RFC 2328 (1.1) distributes traffic equally among them.
-
-Earlier OSPF specifications could compute separate routes for each IP Type of Service. That feature "was never deployed and was subsequently deprecated" ([RFC 4915](https://www.rfc-editor.org/rfc/rfc4915.html)).
-
-**Intermediate System to Intermediate System** (IS-IS) is the other widely deployed link state protocol. Designed for the OSI network layer, it carries IP routes through [RFC 1195](https://datatracker.ietf.org/doc/html/rfc1195). It floods and runs Dijkstra as OSPF does, but runs directly over the link layer, with level 1 routing within an area and level 2 between areas.
-
-## Choosing link metrics
-
-The ARPANET shows the risk of load-sensitive costs ([Peterson and Davie](https://book.systemsapproach.org/internetworking/routing.html)). Its first metric counted packets queued on each link, ignoring bandwidth and latency. The second used measured delay, which oscillated under load: a congested link looked costly, traffic left it, it then looked cheap, and the traffic returned. The third compressed the range of costs to damp this.
-
-Deployed networks set metrics statically, commonly a constant divided by the link bandwidth. Cisco's OSPF default, $10^8 / \text{bandwidth in b/s}$ ([Cisco documentation](https://community.cisco.com/t5/networking-documents/how-to-configure-ospf-cost/ta-p/3133153)), gives every link of 100 Mb/s or more a cost of 1 until the operator raises the reference bandwidth.
-
-## Related notes
-
-- [[systems/networks/3-network/BGP|BGP]]
-- [[systems/networks/3-network/global-internet|the global Internet]]
-- [[algorithms/graphs/graphs-intro|graph fundamentals]]
-- [[algorithms/design-techniques/dynamic-programming|dynamic programming]], which derives Bellman-Ford
-- [[systems/networks/2-direct-links/switching|Switched Ethernet]]
+</details>
