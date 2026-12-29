@@ -2,7 +2,7 @@
 
 Forward pass of one Llama 3 layer at 8,192 tokens (formula and sizes from ratio.py),
 at 55% of peak on the matrices and with full links. One tensor-parallel group of 16 H100s
-fills two 8-GPU servers. Its rings can leave a server through all 8 adapters, 8 x 50 GB/s,
+fills two 8-GPU machines. Its rings can leave a machine through all 8 adapters, 8 x 50 GB/s,
 so the slowest place a byte passes is 400 GB/s and not one adapter's 50 GB/s.
 """
 
@@ -24,7 +24,8 @@ for model, m in MODELS.items():
                 # A whole step computes 3 forward passes' worth and sends 4 + 4 or 4 + 6 units.
                 step = [t * 3 * r / (3 * r + (4 + back) / 4) for back in (4, 6)]
                 print(f"{model} {name:16s} t={t:2d} at {eff:.0%} of peak: compute/send {r:5.2f}, sending {1 / (1 + r):5.1%} of the time, "
-                      f"worth {t / (1 + 1 / r):5.2f} GPUs forward, {step[0]:5.2f} or {step[1]:5.2f} over a step")
+                      f"worth {t / (1 + 1 / r):5.2f} GPUs forward, {step[0]:5.2f} or {step[1]:5.2f} over a step, "
+                      f"sending {1 - step[0] / t:.0%} or {1 - step[1] / t:.0%} of it")
 t = 8
 unit = (t - 1) / t * M["s"] * M["h"] * 2
 print(f"one unit, b=1, t=8: {unit / 2**20:.0f} MiB; a layer sends {8 * unit / 2**20:.0f} MiB, or {10 * unit / 2**20:.0f} MiB with Megatron's second gather")

@@ -93,7 +93,7 @@ Three kinds of message change the state. One unit here means that a GPU sends ab
 
 ## Two matrices, four ways to cut
 
-The MLP in a transformer layer is $Z = \mathrm{GeLU}(XA)\,B$. $X$ arrives as a copy and $Z$ has to leave as one, because the steps between the blocks work on copies. $XA$ is four times as wide as $X$, so sending it costs four times as much.
+The MLP in a transformer layer is $Z = \mathrm{GeLU}(XA)\,B$. $X$ arrives as a copy and $Z$ has to leave as one, because the steps between attention and the MLP work on copies. $XA$ is four times as wide as $X$, so sending it costs four times as much.
 
 $A$ and $B$ can each be cut by columns or by rows. Which of the four ways sends the least?
 
@@ -148,11 +148,11 @@ For 8,192 tokens and 128,000 words on 8 GPUs, with 4-byte numbers, each GPU send
 
 ## What is left whole
 
-Between the blocks, the [LayerNorm](/ml/serving-systems/transformers), the dropout and the addition of a block's result to its input still work on copies. Eight GPUs keep the same activations eight times.
+Between attention and the MLP, the [LayerNorm](/ml/serving-systems/transformers), the dropout and the addition of each one's result to its input still work on copies. Eight GPUs keep the same activations eight times.
 
 LayerNorm needs a token's whole vector, so these steps can't take a slice of columns. But they treat every token separately, so they can take a slice of rows. **Sequence parallelism** cuts them that way: each GPU keeps some of the tokens.<Side>[Context parallelism](/ml/training-systems/distributed/context-parallelism) keeps the tokens cut inside attention too, and then has to send keys and values.</Side>
 
-For this, the AllReduce after each block is done in two halves. A ReduceScatter leaves each GPU the finished rows of its own tokens, and an AllGather makes a copy when the next block needs one. Together they send 2 units, as before.
+For this, the AllReduce after each half of the layer is done in two steps. A ReduceScatter leaves each GPU the finished rows of its own tokens, and an AllGather makes a copy when attention or the MLP needs one. Together they send 2 units, as before.
 
 The backward pass is different. The gradient of $A$ depends on what $A$ was multiplied by, which is $X$ with all its tokens. A GPU can keep the gathered $X$ from the forward pass, or keep only its own tokens and gather the others again.
 
@@ -176,7 +176,9 @@ The second comes with sequence parallelism. Each GPU now applies LayerNorm to it
 
 To catch either, compare the weights and not the losses.
 
-## Why eight GPUs, and not sixteen
+<a id="why-eight-gpus-and-not-sixteen"></a>
+
+## More GPUs shorten only the computing
 
 In [data parallelism](/ml/training-systems/distributed/data-parallelism), more tokens per GPU make the messages matter less. Does that work here too? In the forward pass of one layer, each token costs this much time:
 
@@ -200,9 +202,9 @@ The table is for Llama 3 70B and for 405B, which is twice as wide. Both have 8,1
 | 8 | 22% | 6.2 | 6.9 |
 | 16 | 40% | 9.6 | 11.5 |
 
-For 70B, going from 8 to 16 GPUs makes the forward pass only 1.5 times as fast, and a whole step about 1.6 times.
+For 70B, going from 8 to 16 GPUs makes the forward pass only 1.5 times as fast, and a whole step about 1.6 times. Over that step, sending takes 16% of the time on 8 GPUs and 31% on 16.<Side>With tensor parallelism alone. [Parallelism in Large-Model Training](/ml/training-systems/parallelism) leaves out attention scores, so it has 17% and 34%.</Side>
 
-A slower network explains little of this, although 16 H100s no longer fit in one server. Two servers are joined by 8 adapters of 50 GB/s, and a group that fills both can use them all. So the table counts 400 GB/s for 16 GPUs, against 450 over NVLink inside a server.<Side>In practice a little less. With 16 GB messages and switches that do the adding, Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s over 4 to 128 such servers.</Side>
+A slower network explains little of this, although 16 H100s no longer fit in one machine. Two machines are joined by 8 adapters of 50 GB/s, and a group that fills both can use them all. So the table counts 400 GB/s for 16 GPUs, against 450 over NVLink inside a machine.<Side>In practice a little less. With 16 GB messages and switches that do the adding, Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s over 4 to 128 such machines.</Side>
 
 The other 8 GPUs are better used where less is sent, such as for more stages of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) or [[ml/training-systems/distributed/composing-parallelism|another copy of the model]]. [Llama 3 405B](https://arxiv.org/abs/2407.21783) was trained on up to 16,384 GPUs, and each layer was split over 8 in every configuration that the paper lists.
 
@@ -216,7 +218,7 @@ The other 8 GPUs are better used where less is sent, such as for more stages of 
 | cut by rows | `RowwiseParallel`<br />`RowParallelLinear` |
 | the loss | `loss_parallel`<br />`vocab_parallel_cross_entropy` |
 | LayerNorm on some of the tokens | `SequenceParallel`<br />`sequence_parallel=True` |
-| gather the tokens before a block | `PrepareModuleInput`<br />in `ColumnParallelLinear` |
+| gather the tokens before attention or the MLP | `PrepareModuleInput`<br />in `ColumnParallelLinear` |
 
 PyTorch stores a linear layer's weight as (outputs, inputs), so `ColwiseParallel` shows up there as `Shard(0)`.
 

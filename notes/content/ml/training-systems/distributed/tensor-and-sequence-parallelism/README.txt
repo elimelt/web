@@ -24,7 +24,7 @@ Files
                    logits. sharded_loss_check.py compares it with torch's on four processes.
   split_costs.py   Cheapest messages for the four ways to cut an MLP: 5, 2, 9, 6 units.
   when_to_stop.py  The note's last table: ratio.py at 55% of peak, with 16 H100s leaving
-                   their servers through all 8 adapters. Also the loss bytes in the text, and
+                   their machines through all 8 adapters. Also the loss bytes in the text, and
                    the share of activations kept on 8 GPUs, checked against the counts on 2 and 4.
   layernorm_grad_check.py  PyTorch's SequenceParallel leaves LayerNorm's gradient as a Partial, and
                    the optimizer step adds it up (PyTorch 2.16.0, four processes).
@@ -36,4 +36,4 @@ Files
 Environment: 4-vCPU Xeon VM, no GPU, Python 3.13.18, PyTorch 2.15.0 (CPU), gloo.
 29 December 2026: dtensor_check.py, rng_check.py and tp_check.py (t = 4) rerun on PyTorch 2.16.0
 with the same results. ratio.py's network rows assume a single 50 GB/s adapter for a whole
-group, which holds when the group has one GPU per server and not for 16 GPUs in two servers.
+group, which holds when the group has one GPU per machine and not for 16 GPUs in two machines.
