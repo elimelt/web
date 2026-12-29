@@ -125,6 +125,7 @@ def main():
         "printed": printed(db), "shelves": shelves(db), "joins": joins(db),
         "ends": [{"people": c, "born": b, **ends(c, b)} for c in crowds for b in ("us", "na")],
         "circle": circle(),
+        "cypher": (HERE / "born_lives.cypher").read_text(),
         "places": db.execute("SELECT p.name, q.name FROM places p LEFT JOIN places q ON q.place_id = p.within").fetchall(),
         "documents": [json.loads(d) for d in column(db, "SELECT doc FROM documents")],
     }))

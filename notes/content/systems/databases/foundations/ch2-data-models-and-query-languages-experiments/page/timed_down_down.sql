@@ -1,4 +1,4 @@
--- PINNED in bench.py: down from both ends
+-- from :a and from :b down to the people
 WITH RECURSIVE
 in_a(vertex_id) AS MATERIALIZED (
     SELECT vertex_id FROM vertices WHERE name = :a

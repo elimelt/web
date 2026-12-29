@@ -54,5 +54,7 @@ define("dm-facts", (root) => {
       problem.textContent = "";
       draw();
     },
+    // The query and its answers, since on a phone the figure is taller than the screen.
+    target: () => root.querySelector(".fa-top"),
   };
 });
