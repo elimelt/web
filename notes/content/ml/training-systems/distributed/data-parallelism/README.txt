@@ -35,6 +35,7 @@ Added 29 December 2026 (torch 2.16.0, counts and gradients only, no timing)
                         six changes of the note's guessing list                         -> results-mini.json
   message_units.py      the message figure's data.json, from runs/timing-s1.r0.json.gz
   bucket_list_check.py  the messages DDP builds from bucket_cap_mb_list
+  unused_check.py       what DDP does when all processes, or only one, skip a layer
   tokens_to_hide.py     thresholds of the note's last two sections
 
 Timing statistics: for each launch (seed) the median over the 12 recorded
