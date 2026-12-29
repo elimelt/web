@@ -25,7 +25,7 @@ class Plain:
     def __init__(self):
         self.value = {}
 
-    def get(self, key, now):
+    def get(self, key):
         return self.value.get(key), None
 
     def set(self, key, value, token=None):
@@ -38,10 +38,9 @@ class Plain:
 
 class World:
     def __init__(self, tokens, replica):
-        self.cache = Cache() if tokens else Plain()
+        self.cache = Cache(lambda: 1) if tokens else Plain()
         self.db = OLD
         self.replica = OLD if replica else None
-        self.now = 1
         self.changes = 0  # what a waiting page waits for
         self.waiting = {}
 
@@ -53,7 +52,7 @@ class World:
 def page(w, name, g="G", r="R", s="S"):
     while True:
         yield g
-        price, token = w.cache.get(K, w.now)
+        price, token = w.cache.get(K)
         if price is not None:
             return
         if token == WAIT:
@@ -193,33 +192,37 @@ class Orders(unittest.TestCase):
         self.assertEqual(got["token, two pages, two shops"][1], 0)
 
     def test_one_at_a_time_and_expiry(self):
-        c = Cache()
-        price, first = c.get(K, 1)
+        now = 1
+        c = Cache(lambda: now)
+        price, first = c.get(K)
         self.assertIsNone(price)
-        self.assertEqual(c.get(K, 2), (None, WAIT))
-        _, second = c.get(K, 11)  # the first holder is gone
+        now = 2
+        self.assertEqual(c.get(K), (None, WAIT))
+        now = 11  # the first holder is gone
+        _, second = c.get(K)
         self.assertNotIn(second, (None, WAIT, first))
         self.assertFalse(c.set(K, OLD, first))
         self.assertTrue(c.set(K, NEW, second))
         self.assertFalse(c.set(K, OLD, second))
-        self.assertEqual(c.get(K, 12), (NEW, None))
+        self.assertEqual(c.get(K), (NEW, None))
         c.delete(K)
         self.assertFalse(c.set(K, OLD, None))
         self.assertFalse(c.set(K, OLD, WAIT))
 
     def test_a_token_from_before_a_restart_is_refused(self):
-        _, old = Cache().get(K, 1)
+        _, old = Cache().get(K)
         c = Cache()  # restarted, and empty
-        c.get(K, 2)
+        c.get(K)
         c.delete(K)
-        c.get(K, 3)
+        c.get(K)
         self.assertFalse(c.set(K, OLD, old))
 
     def test_the_printed_page_waits_and_does_not_read_the_database(self):
         """page.py is what the note shows. Another page holds the token."""
         for holder_fills in (True, False):
-            c, clock, reads = Cache(), [1.0], []
-            _, theirs = c.get(K, clock[0])
+            clock, reads = [1.0], []
+            c = Cache(lambda: clock[0])
+            _, theirs = c.get(K)
 
             def sleep(seconds):
                 clock[0] += seconds
@@ -231,8 +234,7 @@ class Orders(unittest.TestCase):
                 return NEW
 
             names = {
-                "cache": SimpleNamespace(get=lambda k: c.get(k, clock[0]), set=c.set),
-                "db": SimpleNamespace(read=read), "sleep": sleep, "k": K, "WAIT": WAIT,
+                "cache": c, "db": SimpleNamespace(read=read), "sleep": sleep, "k": K, "WAIT": WAIT,
             }
             exec(Path(__file__).with_name("page.py").read_text(), names)
             self.assertEqual(names["p"], NEW)

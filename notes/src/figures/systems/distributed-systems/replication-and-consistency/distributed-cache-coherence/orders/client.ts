@@ -80,5 +80,8 @@ define("cache-orders", (root) => {
       for (const o of allOrders(program)) v.seen.add(o);
       go(program, allOrders(program).find((o) => isWrong(program, o)));
     },
+    // On a phone the figure is taller than the screen, so start at the choice
+    // of program that the phrase has just made.
+    target: () => root.querySelector(".co-choices") ?? root,
   };
 });
