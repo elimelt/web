@@ -53,16 +53,18 @@ for _ in range(1000):
     assert sum(d % 2 for d in degree) % 2 == 0
     assert search(n, lambda u: lists[u]) == (n, 2 * m)
     assert search(n, lambda u: [v if one else None for v, one in enumerate(table[u])]) == (n, n * n)
-    if m:  # over entries against over vertices: equal only when all degrees are equal
-        entries, vertices = Fraction(sum(d * d for d in degree), 2 * m), Fraction(2 * m, n)
-        assert entries >= vertices and (entries == vertices) == (len(set(degree)) == 1)
-print("1,000 random graphs: builders, degree sum, odd degrees, slots read by a search, the two averages: ok")
+    # Friends: summed over people, the friends' averages are never below the degrees. Each edge adds a/b + b/a.
+    averages = sum(Fraction(sum(degree[w] for w in a), len(a)) for a in lists if a)
+    ends = [(degree[u], degree[v]) for u, v in edges]
+    assert averages == sum(2 + Fraction((a - b) ** 2, a * b) for a, b in ends) >= 2 * m
+    assert (averages == 2 * m) == all(a == b for a, b in ends)
+print("1,000 random graphs: builders, degree sum, odd degrees, slots read by a search, friends of friends: ok")
 
 EDGES = [(0, 1), (0, 2), (1, 2), (2, 3)]
 lists, table = build_adjacency_list(5, EDGES), build_adjacency_matrix(5, EDGES)
 Path(__file__).with_name("one_graph.json").write_text(json.dumps({"n": 5, "edges": EDGES, "lists": lists, "table": table}) + "\n")
 degree = [len(a) for a in lists]
-print("degrees", degree, "mean", sum(degree) / 5, "mean over the entries", sum(degree[v] for a in lists for v in a) / 8)
+print("degrees", degree, "total", sum(degree), "total of the neighbors' means", round(sum(sum(degree[w] for w in a) / len(a) for a in lists if a), 2))
 for v, a in enumerate(lists):
     print(" ", v, "degree", degree[v], "neighbors'", [degree[w] for w in a], "mean", round(sum(degree[w] for w in a) / len(a), 2) if a else None)
 
@@ -74,13 +76,8 @@ even = (n * n - 64 * (n + 1)) / 64
 print(f"  with 64-bit offsets:  equal at m = {even:,.0f}, {even / (n * (n - 1) / 2):.1%} of all pairs")
 rows = build_adjacency_matrix(n, [])
 print(f"  the Python table: {sum(map(sys.getsizeof, rows)):,} bytes, {sys.getsizeof([0] * 1000) - sys.getsizeof([])} of them the cells of one row")
-size = lambda rows: sum(map(sys.getsizeof, rows))
-pairs = list(combinations(range(n), 2))
-rnd.shuffle(pairs)
-for share in (0.5, 0.8, 0.85, 0.9, 1):
-    print(f"  the Python lists with {share:.0%} of all pairs joined: {size(build_adjacency_list(n, pairs[:int(share * len(pairs))])):,} bytes")
 
-n, m = 721e6, 68.7e9  # Ugander et al. (2011), abstract
+n, m = 721e6, 68.7e9  # Ugander et al. (2011), introduction
 print(f"Facebook 2011: {2 * m / n:.1f} friends each, one cell in {n * n / (2 * m) / 1e6:.2f} million")
 print(f"  table {n * n / 8 / 1e15:.0f} PB, lists {2 * m * 4 / 1e9:.0f} GB, one row {n / 8 / 1e6:.0f} MB, one list {2 * m / n * 4:.0f} bytes")
 
