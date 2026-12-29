@@ -103,9 +103,11 @@ split = {}
 rng = np.random.default_rng(4)
 short = 0.5 / 0.95
 sizes = np.where(rng.random(n) < 0.05, 10.0, short)
+waits_apart = {"short": wait_one(1.8 * 0.95, short, 0), "long": wait_one(1.8 * 0.05, 10, 0)}
 split["mix"] = {
     "one_line": float(np.mean([one_line(rng.exponential(1 / 1.8, n), rng.permutation(sizes), 2) for _ in range(3)])),
-    "split": 0.95 * wait_one(1.8 * 0.95, short, 0) + 0.05 * wait_one(1.8 * 0.05, 10, 0),
+    "split": 0.95 * waits_apart["short"] + 0.05 * waits_apart["long"],
+    "split_by_kind": waits_apart,
 }
 best = float("inf")
 for cut in np.arange(1.2, 2.6, 0.02):
