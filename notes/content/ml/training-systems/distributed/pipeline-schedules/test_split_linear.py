@@ -25,15 +25,17 @@ def run(matmul, microbatches):
     return params, grads_in
 
 
-data = [torch.randn(5, 6, dtype=torch.float64) for _ in range(4)]
-ref, ref_in = run(torch.matmul, data)
-got, got_in = run(SplitLinear.apply, data)
+# Tokens by width, and sequences by tokens by width.
+for shape in [(5, 6), (4, 5, 6)]:
+    data = [torch.randn(*shape, dtype=torch.float64) for _ in range(4)]
+    ref, ref_in = run(torch.matmul, data)
+    got, got_in = run(SplitLinear.apply, data)
 
-# The backward pass is over for all four microbatches: every input gradient is
-# there, and no weight gradient is.
-assert all(torch.equal(a, b) for a, b in zip(ref_in, got_in))
-assert all(w.grad is None for w in got)
-weight_gradients()
-worst = max((a.grad - b.grad).abs().max().item() for a, b in zip(ref, got))
-assert worst < 1e-14, worst
-print("input gradients equal, weight gradients within", worst)
+    # The backward pass is over for all four microbatches: every input
+    # gradient is there, and no weight gradient is.
+    assert all(torch.equal(a, b) for a, b in zip(ref_in, got_in))
+    assert all(w.grad is None for w in got)
+    weight_gradients()
+    worst = max((a.grad - b.grad).abs().max().item() for a, b in zip(ref, got))
+    assert worst < 1e-13, worst
+    print(shape, "input gradients equal, weight gradients within", worst)

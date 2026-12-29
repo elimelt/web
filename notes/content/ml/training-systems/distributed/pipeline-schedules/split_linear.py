@@ -21,5 +21,5 @@ class SplitLinear(torch.autograd.Function):
 def weight_gradients():
     while later:
         w, x, g = later.pop()
-        dw = x.T @ g
+        dw = x.flatten(0, -2).T @ g.flatten(0, -2)
         w.grad = dw if w.grad is None else w.grad + dw
