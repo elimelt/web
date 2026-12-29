@@ -25,7 +25,7 @@ function plot(size: string, w: number, h: number, right: number): string {
   const y = (extra: number) => h - bottom - (extra / TOP) * (h - bottom - top);
   const grid = [0, 2, 4, 6, 8].map((v) => `<path class="fp-grid" d="M${left} ${y(v).toFixed(1)}H${w - right}"/><text class="fp-tick" x="${left - 7}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v}</text>`).join("");
   const rates = ["10%", "1%", "0.1%", "0.01%", "0.001%", "0.0001%"]
-    .map((t, i) => (size === "narrow" && i % 2 ? "" : `<text class="fp-tick" x="${x(FROM + i * lg(10)).toFixed(1)}" y="${h - bottom + 19}" text-anchor="${i ? "middle" : "start"}">${t}</text>`))
+    .map((t, i) => (size === "narrow" && i % 2 ? "" : `<text class="fp-tick" x="${x(FROM + i * lg(10)).toFixed(1)}" y="${h - bottom + 19}" text-anchor="middle">${t}</text>`))
     .join("");
   const lines = LINES.map(({ name, kind, bits }) => {
     const d = Array.from({ length: 101 }, (_, i) => FROM + ((TO - FROM) * i) / 100).map((t, i) => `${i ? "L" : "M"}${x(t).toFixed(1)} ${y(bits(t) - t).toFixed(1)}`).join("");
@@ -39,5 +39,5 @@ function plot(size: string, w: number, h: number, right: number): string {
 
 export function render(): string {
   return `<p class="fp-title">Bits per key beyond the one per halving, with cuckoo 95% and quotient 90% full</p>${plot("wide", 656, 360, 86)}${plot("narrow", 350, 330, 86)}
-<p class="fp-key"><i class="fp-shared"></i> keys share cells, fixed set <i class="fp-own"></i> each key has a slot, can be deleted <i class="fp-bloom"></i> Bloom</p>`;
+<p class="fp-key"><span><i class="fp-shared"></i>keys share cells, fixed set</span> <span><i class="fp-own"></i>each key has a slot, can be deleted</span> <span><i class="fp-bloom"></i>Bloom</span></p>`;
 }
