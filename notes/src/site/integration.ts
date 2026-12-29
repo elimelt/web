@@ -38,6 +38,8 @@ export default (): AstroIntegration => ({
       }
       for (const rel of files) {
         const to = path.join(out, fileUrl(rel));
+        // An index.html lying in content/ gives way to its folder's page.
+        if (existsSync(to)) continue;
         mkdirSync(path.dirname(to), { recursive: true });
         cpSync(path.join(CONTENT, rel), to);
       }

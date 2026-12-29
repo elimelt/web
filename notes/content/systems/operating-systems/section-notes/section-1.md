@@ -2,14 +2,9 @@
 title: C and GDB Review
 aliases:
   - operating-systems/section-notes/section-1
-category: Operating Systems
+category: Software Engineering
 tags:
-  - c
-  - gdb
-  - pointers
-  - static
-  - extern
-  - debugging
+  - cheatsheet
 date: 2024-01-04
 updated: 2026-12-22
 authors:

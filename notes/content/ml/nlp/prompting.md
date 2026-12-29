@@ -2,12 +2,9 @@
 title: Prompting Language Models
 aliases:
   - natural-language-processing/prompting
-category: Natural Language Processing
+category: Machine Learning
 tags:
-  - language-models
-  - prompting
-  - nlp
-  - llm
+  - language-modeling
 date: 2025-03-10
 updated: 2026-12-22
 authors:

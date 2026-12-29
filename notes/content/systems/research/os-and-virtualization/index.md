@@ -1,10 +1,8 @@
 ---
 title: Operating Systems and Virtualization Papers
-category: Systems Research
+category: Operating Systems
 tags:
-  - systems research
-  - operating systems
-  - virtualization
+  - kernel-design
   - papers
 date: 2026-12-06
 updated: 2026-12-22

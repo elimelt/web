@@ -4,10 +4,7 @@ aliases:
   - systems/operating-systems/v1-kernels-and-processes/index
 category: Operating Systems
 tags:
-  - operating systems
-  - kernel
-  - processes
-  - system calls
+  - processes-and-threads
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

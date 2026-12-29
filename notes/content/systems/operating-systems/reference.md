@@ -4,12 +4,7 @@ aliases:
   - operating-systems/reference
 category: Operating Systems
 tags:
-  - operating systems
-  - kernels
-  - processes
-  - concurrency
-  - memory management
-  - storage
+  - kernel-design
 date: 2024-03-26
 updated: 2026-12-22
 authors:
