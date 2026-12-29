@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Sharded training keeps a layer's full weights on a GPU only while that layer runs. When to gather them, how long to keep them, what PyTorch's switches do to the peak, and how much work per GPU hides the traffic."
+description: "Sharded training keeps a layer's full weights on a GPU only while that layer runs. When to gather them, how PyTorch can drop them while the GPU still computes with them, and how much work per GPU hides the traffic."
 sources:
   - title: PyTorch FSDP2 source (torch/distributed/fsdp/_fully_shard, v2.16.0)
     url: https://github.com/pytorch/pytorch/tree/v2.16.0/torch/distributed/fsdp/_fully_shard
@@ -35,18 +35,21 @@ sources:
   - title: "MiCS: Near-linear Scaling for Training Gigantic Model on Public Cloud"
     url: https://arxiv.org/abs/2205.00119
     type: paper
+  - title: PyTorch's CUDA memory allocator (c10/cuda/CUDACachingAllocator.cpp, v2.16.0)
+    url: https://github.com/pytorch/pytorch/blob/v2.16.0/c10/cuda/CUDACachingAllocator.cpp
+    type: code
   - title: NCCL tuner cost model (src/graph/tuning.cc, v2.28.9-1)
     url: https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc
     type: code
 ---
 
-For most of a training step, most of the model's weights do nothing. A layer's are needed while that layer runs forward and again while it runs backward. The rest of the time they only take up memory, on every GPU.
+For most of a training step, most of the model's weights do nothing. A layer's are needed while that layer runs forward and again while it runs backward. The rest of the time they only take up memory.
 
 Fully sharded data parallelism gets that memory back. Each of $N$ GPUs permanently keeps $1/N$ of every weight, every gradient and all the optimizer's state. Just before a layer runs, the GPUs send each other their parts until each has the whole layer. This is an *AllGather*. When the layer has run, its full weights are dropped again.
 
-Gradients go the other way. Every GPU works through its own examples and ends up with a full gradient for the layer. A *ReduceScatter* adds these up and leaves each GPU with $1/N$ of the sum, which is all it needs to update the weights it keeps.
+Gradients go the other way. Every GPU ends up with a full gradient for the layer, from its own examples. A *ReduceScatter* adds these up and leaves each GPU with the $1/N$ of the sum that belongs to the weights it keeps.
 
-The idea is stage 3 of ZeRO, and PyTorch's version is called FSDP. [[ml/training-systems/parallelism|Parallelism]] compares the stages. This note is about the timing: when to gather a layer, and when to let it go.
+The idea is stage 3 of ZeRO, and PyTorch's version is called FSDP. [[ml/training-systems/parallelism|Parallelism]] compares the stages. This note is about when to gather a layer and when to let it go.
 
 ## How early to gather
 
@@ -54,52 +57,70 @@ A layer can't start before its weights have arrived, and until then the GPU does
 
 <FsdpTimetable id="step" />
 
-<Try on="step" do="lead 1, gather 0.5, drop">One layer early</Try> is enough. The gather then travels while the layer before it runs, and the waiting falls from 32% of the step to 4%. What is left is the first gather and the last gradients, which have no computing to travel behind. <Try on="step" do="lead 4, gather 0.5, drop">Four layers early</Try> waits exactly as long and holds five layers instead of two.
+<Try on="step" do="lead 1, gather 0.5, drop">One layer early</Try> is enough. The gather travels while the layer before it runs, and the waiting falls from 32% of the step to 4%. Only the first gather and the last gradients have no computing to travel behind. <Try on="step" do="lead 4, gather 0.5, drop">Four layers early</Try> waits exactly as long and holds five layers instead of two.
 
-Without a head start, most of the waiting is on the way back. The link carries one message at a time, so each gather queues behind the gradients of the layer that just ran.<Side>In PyTorch both go through one NCCL communicator, which runs one operation at a time. `set_separate_reduce_scatter_group`, still marked experimental, gives the gradients a second one.</Side> Asking for the weights before those gradients leave made the training of GPT-175B [about 18% faster](https://arxiv.org/abs/2304.11277).
+Without a head start, most of the waiting is on the way back. The link carries one message at a time, so each gather queues behind the gradients of the layer that just ran. Asking for the weights before those gradients leave made the training of GPT-175B [about 18% faster](https://arxiv.org/abs/2304.11277).
 
-Now suppose a gather takes <Try on="step" do="lead 1, gather 1.5, drop">1½ times as long</Try> as the layer. One layer early leaves the GPU waiting for a third of the step, and <Try on="step" do="lead 4, gather 1.5, drop">four layers early</Try> hardly changes that. The link has to carry 15 gathers and 8 sets of gradients, and even if it never pauses, that takes longer than the computing.
+Now suppose a gather takes <Try on="step" do="lead 1, gather 1.5, drop">1½ times as long</Try> as the layer. One layer early leaves the GPU waiting for a third of the step, and <Try on="step" do="lead 4, gather 1.5, drop">four layers early</Try> hardly helps. Even a link that never pauses needs longer for 15 gathers and 8 sets of gradients than the GPU does for the computing.<Side>There are 15 gathers and not 16 because the last layer turns straight round and keeps its weights. PyTorch drops that layer too and gathers it again at once, unless you give it `reshard_after_forward=False`.</Side>
 
 A slow link needs less to carry, or more computing to hide behind. <Try on="step" do="lead 1, gather 1.5, keep">Keeping the weights</Try> between the two passes saves seven of the 15 gathers, and the waiting falls to 21%. But by the end of the forward pass the GPU holds the whole model.
 
-## The switches in PyTorch
+## Dropped in Python, still in use on the GPU
 
-FSDP2, the function `fully_shard`, already works one layer early. On a GPU, Python queues the next layer's gather while the current layer is still running. In the backward pass, a layer that has its weights asks for the next layer's before it starts.
+FSDP2, the function `fully_shard`, gets this head start in an odd way. Python asks for block 2 only after it has dropped block 1. Yet block 2 travels while the GPU is computing with block 1.
 
-What does each switch cost? The table gives the most blocks whose full weights were in memory at once, in training steps recorded on four processes. Everything outside the blocks comes on top.
+Both are true because Python only gives orders. It puts each piece of work in a queue and goes on without waiting. The GPU has one queue for computing and another for gathers. It takes each in order, and works on both at the same time.
 
-| Setting | Blocks at the peak | Use it |
+| Python's order | In the computing queue | In the gather queue |
 | --- | --- | --- |
-| defaults | 2 | to start with |
-| explicit prefetch, next block | 3 | if Python is late to queue work |
-| explicit prefetch, next two | 4 | if a big block follows a small one |
-| `reshard_after_forward=False` | $L+1$, all $L$ and a copy | slow link, memory to spare |
-| `reshard_after_forward=k` | $2 + L/k$ | slow network, fast machines |
-| `param_dtype=torch.bfloat16` | the same, at half the bytes | nearly always |
+| 1 | | gather block 1 |
+| 2 | run block 1 | |
+| 3 | drop block 1 | |
+| 4 | | gather block 2 |
+| 5 | run block 2 | |
 
-One of these blocks is always a copy. A gather arrives in one flat buffer and is copied from there into the separate weight tensors, and for a moment both exist.
+**Dropping erases nothing.** It says that work queued later *in the same queue* may write over block 1's memory. The GPU gets to that work only after it has run block 1, so the weights stay intact as long as they are needed, however early Python drops them.
 
-By default, Python asks for the next block only after it has dropped the current one. That is early enough on a GPU, because Python runs ahead and the GPU is still computing the current block. An explicit prefetch, set with `set_modules_to_forward_prefetch`, asks before the current block has even started, which takes room for one more.
+Line 4 is in the other queue, so it doesn't wait for line 2. That is the head start. (Line 5 does wait, until block 2 is there.) It is also why block 2 can't arrive in block 1's memory, which is still in use at that moment. PyTorch [never hands memory](https://github.com/pytorch/pytorch/blob/v2.16.0/c10/cuda/CUDACachingAllocator.cpp#L115-L116) freed in one queue to another.
 
-With an integer $k$, each block stays spread over a group of $k$ GPUs after the forward pass, usually the ones in the same machine. The second gather then stays off the slower network.
+So while block 1 runs, the GPU holds block 1 and the space block 2 arrives in, the two layers of the figure. PyTorch needs room for a third. Weights arrive in one flat buffer and are copied from there into separate tensors, and block 1's buffer is let go only once the gather of block 2 is queued. **In the forward pass, FSDP2 holds three blocks: one in tensors, two in buffers.**
 
-With `param_dtype`, the shards and the optimizer stay in 32 bits and only the gathered copy is in 16. Gradients have a switch of their own. Since version 2.15 they travel in the precision of the stored weights, usually 32 bits, unless `reduce_dtype` says otherwise.
+### What each switch holds
+
+These counts come from recorded training steps. Whatever is outside the blocks comes on top.
+
+| Setting | Blocks held | Use it |
+| --- | --- | --- |
+| defaults | 3 | to start with |
+| prefetch the next block | 3 | if the GPU catches up with Python |
+| prefetch the next two | 4 | if a gather outlasts the block before it |
+| `reshard_after_forward =False` | $L+2$, all $L$ and two buffers | slow link, memory to spare |
+| `reshard_after_forward =k` | $3 + L/k$ | slow network, fast machines |
+| `param_dtype= torch.bfloat16` | the same, at half the bytes | nearly always |
+
+Prefetching the next block, with `set_modules_to_forward_prefetch`, moves line 4 above line 2. The GPU does the same as before, but gets the order sooner. That matters only if Python is so slow that the queues run empty.
+
+With an integer $k$, each block stays spread over $k$ GPUs between the passes, usually those of one machine. Each keeps $1/k$ of all $L$ blocks, and the second gather stays off the slower network.
+
+With `param_dtype`, only the gathered weights are in 16 bits. Since version 2.15, gradients still travel in 32 unless `reduce_dtype` says otherwise.
 
 ### What is left outside the blocks
 
-`fully_shard` makes one unit of everything inside a module that no earlier call has claimed. If you call it on each block and then on the model, the last unit is the leftovers: the embedding, the output matrix and a small norm. This root unit is gathered first and stays for the whole step.
+`fully_shard` makes one unit of everything in a module that no earlier call has claimed. Call it on each block and then on the model, and the last unit is the leftovers: the embedding, the output matrix and a small LayerNorm. It is gathered first and stays for the whole step.
 
-In Llama 3 8B a block takes 0.44 GB in 16 bits, and the leftovers take 2.1. When the first block's gather starts, the leftovers are there twice, in their buffer and as tensors. That makes a peak of 4.6 GB, and smaller blocks would hardly lower it.
+In Llama 3 8B a block takes 0.44 GB in 16 bits, and the leftovers take 2.1. When the first block is gathered, the leftovers exist twice, as tensors and in their buffer. With that block's own two copies, the GPU has to set aside 5.1 GB.
 
 <Listing id="units" file="zero-and-fsdp/shard_units.py" name="shard_units.py, tested on four processes" />
 
-As units of their own, the embedding and the output matrix are never there together. Each still exists twice for a moment, which now makes the peak: 2.1 GB. In a small recorded model with similar proportions it fell from 4.6 MB to 2.1.
+Here `mesh` names the GPUs to shard over. The embedding and the output matrix, 1.05 GB each, are no longer there together. Two copies of one of them and a buffer for a block make 2.5 GB.
+
+The two extra settings each avoid a second gather. If the embedding and the output share one matrix, they have to be one unit: `fully_shard([model.emb, model.head], mesh=mesh)`.
 
 ## Half again the traffic, for the same batch
 
-Plain data parallelism (DDP) sends every gradient twice, once to add it up and once to hand round the sum. Sharding drops the second trip and sends the weights twice instead, once for each pass. That is three trips instead of two. Traffic costs no time while the GPU has something to compute, and a bigger batch means more to compute. Does the third trip need one?
+Plain data parallelism (DDP) sends every gradient twice, once to add it up and once to hand round the sum. Sharding drops the second trip and sends the weights twice instead, which makes three. Traffic costs no time while the GPU has something to compute. Does the third trip need a bigger batch?
 
-DDP has nothing to send until the backward pass, so its network is idle for the first third of the computing. The third trip fits in there. Count a layer's weights, or its gradients, as 1, all in 16 bits:
+No, because DDP has nothing to send until the backward pass. Its network is idle for the first third of the computing, and the third trip fits in there. Count a layer's weights, or its gradients, as 1, all in 16 bits:
 
 | | Forward pass | Backward pass |
 | --- | ---: | ---: |
@@ -107,46 +128,38 @@ DDP has nothing to send until the backward pass, so its network is idle for the 
 | DDP sends | 0 | 2 |
 | FSDP sends | 1 | 2 |
 
-In the tightest pass the traffic is the same share of the computing, so both need the same batch. For an H100 at 55% of its peak, with 50 GB/s of network to itself, that is 10,900 tokens per GPU, <Try on="step" do="lead 1, gather 1, drop">where a gather takes as long as a layer's forward pass</Try>.<Side>Two bytes take 0.04 ns at 50 GB/s. In that time the GPU does 21,800 operations, and the forward pass needs 2 per weight and token.</Side> The size of the model cancels out, as [[ml/training-systems/distributed/data-parallelism|Data Parallelism and DDP]] shows.
+In both of its passes FSDP sends as much per unit of computing as DDP does in one, so both need the same batch. For H100s at 55% of their peak, in whole machines of eight with a 50 GB/s network adapter per GPU, that is about 1,400 tokens per GPU. With only one GPU in each machine it is 10,900.<Side>One GPU per machine: two bytes take 0.04 ns at 50 GB/s. In that time the GPU does 21,800 operations, and the forward pass needs 2 per weight and token. Whole machines send each weight once, over eight adapters.</Side> At that point <Try on="step" do="lead 1, gather 1, drop">a gather takes as long as a layer's forward pass</Try>. [[ml/training-systems/distributed/data-parallelism|Data Parallelism and DDP]] shows why the size of the model cancels out.
 
-These limits are for a group with one GPU in each machine. If it has all eight, a well-ordered ring leaves each machine only once and can use all eight network adapters, and the limits are up to eight times lower.
+[[ml/training-systems/distributed/memory-of-a-training-step|Recomputing activations]] adds computing to the backward pass. With 32-bit gradients that lowers both limits by a third. In 16 bits it lowers only DDP's, because FSDP's forward pass is as tight as before.
 
-With 32-bit gradients the sharded version even needs fewer tokens, 16,300 against 21,800, because the heavy gradients make one trip instead of two.
-
-[[ml/training-systems/distributed/memory-of-a-training-step|Recomputing activations]] adds a second forward pass to the backward one, which gives the backward traffic more to hide behind. It lowers DDP's limit by a third. In 16 bits it does nothing for FSDP, whose forward pass is just as tight as before.
-
-Adding up gradients over several small batches doesn't help either. Each of them gathers all the weights again, so what counts is the number of tokens in one of them.
+Adding up gradients over several small batches helps DDP, which can send once at the end, but not FSDP: by default, each small batch gathers all the weights again.
 
 ### A delay that grows with the cluster
 
-A gather goes around a ring of all the GPUs, and every hop has a fixed delay. [NCCL's own estimate](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) is 3.4 µs per hop inside a machine and 14 µs between machines. For one block of Llama 3 8B, in machines of eight GPUs:
+In a gather, the GPUs form a ring and each passes on what it has received, so the last part arrives after $N-1$ hops. Each hop has a fixed delay. In [the model](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) that NCCL, NVIDIA's communication library, uses to plan, it is 1.9 µs inside a machine and 4 µs between machines.<Side>These are for the LL128 protocol, which NCCL uses on H100s where the network path allows it. With the Simple protocol the hops cost 3.4 and 14 µs, and the delays below roughly double. [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]] explains the protocols.</Side> For one block of Llama 3 8B, in machines of eight GPUs that use all eight adapters:
 
 | GPUs | Time for the bytes | Delay of the hops |
 | ---: | ---: | ---: |
-| 128 | 1.1 ms | 0.6 ms |
-| 2,048 | 1.1 ms | 9.7 ms |
+| 128 | 1.2 ms | 0.3 ms |
+| 2,048 | 1.2 ms | 4.4 ms |
 
-Each block pays this delay three times per step. On a very large cluster it is better to shard over smaller groups, or to [[ml/training-systems/distributed/composing-parallelism|divide the model in other ways too]].
+Each block pays this delay three times per step. In a very large cluster, shard over smaller groups or [[ml/training-systems/distributed/composing-parallelism|divide the model in other ways too]].
 
 ## Where else the rest can wait
 
-The parts a GPU doesn't hold have to be somewhere, and all the other GPUs are only one choice. The hybrid mode of FSDP, HSDP, shards each layer over the eight GPUs of a machine and keeps a copy of that arrangement in every machine.
+The parts a GPU doesn't hold needn't be spread over the whole cluster. The hybrid mode of FSDP, HSDP, shards each layer over the eight GPUs of a machine and keeps a copy of that arrangement in every machine.
 
-With 2,048 GPUs, a gather then takes 7 hops over NVLink instead of 2,047, and no weights cross the network. Only gradients do, once per block: each GPU adds up its eighth with its counterparts in the other machines. The price is memory, since a GPU now keeps $1/8$ of the model and the optimizer's state instead of $1/N$.<Side>It saves less network traffic than it seems to. A well-ordered ring over whole machines already crosses the network only once per machine. Per adapter and 16-bit weight, that comes to $6/8$ of a byte for full sharding and $4/8$ for the hybrid. With 32-bit gradients the two are equal.</Side>
+With 2,048 GPUs, a gather then takes 7 hops over NVLink instead of 2,047, and only gradients cross the network. What this saves is mostly delay.<Side>Full sharding sends only half again as much between machines, because its ring enters each one once. Per adapter and 16-bit weight, full sharding sends $6/8$ of a byte and the hybrid $4/8$. With 32-bit gradients the two are equal.</Side> The price is memory: a GPU now keeps $1/8$ of the model and the optimizer's state instead of $1/N$.
 
 | Where the rest is | GB/s per GPU | Who | The trick |
 | --- | ---: | --- | --- |
 | in the same machine | 450 | HSDP | a copy in every machine, and only gradients travel between them |
-| in the same machine, a second copy | 450 | [ZeRO++](https://arxiv.org/abs/2306.10209) | backward gathers stay inside; what still crosses is cut to 8-bit weights and 4-bit gradients |
+| in the same machine, a second copy | 450 | <span style="white-space:nowrap">[ZeRO++](https://arxiv.org/abs/2306.10209)</span> | backward gathers stay inside; what still crosses is cut to 8-bit weights and 4-bit gradients |
 | in the fewest machines that can hold it | 50 | [MiCS](https://arxiv.org/abs/2205.00119) | groups swap gradients only after the last small batch of a step |
 | in CPU memory | 3.0 | [ZeRO-Offload](https://arxiv.org/abs/2101.06840) | the CPU runs the optimizer, so its state never moves |
 | on SSDs | 1.6 | [ZeRO-Infinity](https://arxiv.org/abs/2104.07857) | every weight is spread over all GPUs' SSDs and read over all their links at once |
 
-The first three speeds are one direction of an H100's NVLink and network adapter. The last two are what ZeRO-Infinity's authors give for a server whose 16 V100 GPUs all read at the same time.
-
-Weights can come from the CPU just as they come from other GPUs: fetch a layer while the one before it runs. The optimizer's state can't. It is needed when the backward pass is over and there is no computing left to hide the transfer, and there is four times as much to move. ZeRO-Infinity's authors put the bandwidth it would take at [nearly 1.5 TB/s](https://arxiv.org/abs/2104.07857), for 90% efficiency with two sequences per GPU.
-
-So the update goes to the state. In ZeRO-Offload, only the 16-bit gradients come down to the CPU and the new 16-bit weights go up, 4 bytes per weight and step. With very small batches the CPU can't finish in time and the GPU waits for it. PyTorch's `CPUOffloadPolicy` is similar, and keeps the shards of the weights on the CPU as well.
+Weights can come from the CPU as they come from other GPUs, while the layer before them runs. The optimizer's state can't. It is needed after the backward pass, with no computing left to hide it, and moving it takes about four times as much bandwidth as weights and gradients. To keep a GPU 90% busy it would have to come at [nearly 1.5 TB/s](https://arxiv.org/abs/2104.07857), some 500 times the speed of CPU memory in the table.<Side>The first three speeds are an H100's, in one direction. The last two are from ZeRO-Infinity's paper, for a server whose 16 V100 GPUs all read at once.</Side> That is why ZeRO-Offload updates the weights on the CPU.
 
 <details>
 <summary>One gather inside PyTorch</summary>
@@ -154,14 +167,14 @@ So the update goes to the state. In ZeRO-Offload, only the 16-bit gradients come
 `foreach_all_gather` in [`_fsdp_collectives.py`](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/distributed/fsdp/_fully_shard/_fsdp_collectives.py) moves all the weights of one unit in a single AllGather.
 
 1. **Allocate** one flat buffer for the whole unit, in `param_dtype`.
-2. **Copy in** this GPU's shards, at its own place in that buffer. This has a stream of its own, so the next unit can do it while the current one is still being gathered.
-3. **Gather**, on another stream.
+2. **Copy in** this GPU's shards, at its own place in that buffer. This has a queue of its own (CUDA calls them *streams*), so the next unit can do it while the current one is still being gathered.
+3. **Gather**, in another queue.
 4. **Copy out.** The buffer is ordered by GPU, so each weight lies in it in $N$ pieces. They are copied into one tensor per weight.
-5. **Free** the buffer. In the forward pass it stays until the next unit's copy-out, so that this copy can overlap with the next gather.
+5. **Free** the buffer. In the forward pass it stays until the next unit's gather is queued, so that this copy can overlap with that gather. The two buffers then take turns.
 
 Dropping the weights shrinks their storage to zero bytes and keeps the tensor objects. The autograd graph goes on pointing at them, and the next gather fills them again.
 
-Gradients take the same road back: copy into a flat buffer ordered by GPU, ReduceScatter, and, under HSDP, an AllReduce of the shard between machines. By default one such buffer may be waiting to be sent. If the link is slow, the next unit's gradients have to wait for it, and `set_reduce_scatter_max_input_buffers` buys a way out with memory.
+Gradients take the same road back: copy into a flat buffer ordered by GPU, ReduceScatter, and, under HSDP, an AllReduce of the shard between machines. By default one such buffer may be waiting to be sent. If the link is slow, the next unit's gradients have to wait for it. `set_reduce_scatter_max_input_buffers` allows more buffers. Gathers and gradients share one NCCL communicator, which runs one operation at a time, unless the experimental `set_separate_reduce_scatter_group` gives the gradients a second one.
 
 </details>
 
@@ -185,21 +198,23 @@ FSDP1 also had to stop Python from queueing gathers far ahead, because every que
 
 The model has a 250-row embedding, four blocks of 131,968 weights, a norm and an output matrix. It was trained for two steps on four CPU processes with gloo, and the second step was recorded. All weights ended within $7.5 \times 10^{-9}$ of the same model trained in one process.
 
-| `reshard_after_forward` | Prefetch | Gathers | Peak, forward | Peak, backward |
+| Reshard | Prefetch | Gathers | Python | GPU |
 | --- | --- | ---: | ---: | ---: |
-| True | none, or default | 9 | 1,315,824 | 1,315,824 |
-| True | next block | 9 | 1,843,696 | 1,315,824 |
-| True | next two blocks | 9 | 2,371,568 | 1,843,696 |
-| 2 | default | 9 | 2,107,632 | 2,371,568 |
-| False | any | 5 | 2,899,440 | 2,371,568 |
+| True | default | 9 | 1.32 | 1.84 |
+| True | next | 9 | 1.84 | 1.84 |
+| True | next two | 9 | 2.37 | 2.37 |
+| 2 | default | 9 | 2.37 | 2.90 |
+| False | any | 5 | 2.90 | 3.43 |
 
-Peaks are bytes of full or partly gathered weights, beside the 592,892 bytes of shards that each process always keeps. A block $U_b$ takes 527,872 bytes, and the rest, $U_r$, 260,080. The first row is then $U_r + 2U_b$, and the others follow the table further up, exactly. If the rest is larger than a block, the peak is $2U_r + U_b$ instead, which a run with 2,000 rows in the embedding confirms. All four processes recorded the same events and the same bytes. The figure was checked against these runs for how many blocks are open at once.
+The last two columns are peaks in MB of full or partly gathered weights. *Python* counts what exists at one moment in the order Python gives, which is also how `torch.cuda.max_memory_allocated` counts. *GPU* adds the peak of the tensors to the peak of the buffers, because each queue needs memory of its own. The table of switches uses that count.
 
-With 16-bit `param_dtype` the peak was exactly half.
+A block $U_b$ takes 0.53 MB and the rest, $U_r$, 0.26, so the first row is $U_r + 2U_b$ and $U_r + 3U_b$. All peaks match such sums to the byte, and all four processes recorded the same events. With 16-bit `param_dtype` the peak was exactly half.
+
+With 2,000 rows in the embedding, the rest is larger than a block. Splitting it as in the listing lowered the GPU count from 5.17 to 2.59 MB, with not one weight more to gather.
 
 **Does anything overlap?** On a CPU only if the gather is asynchronous. In a larger model, the main thread spent 10 to 14% of a step in gathers when they blocked, and 4 to 6% with `async_op=True`. Those runs are from December 2026 on a shared machine with four virtual CPUs, whose step times varied too much to compare.
 
-**Not measured.** Nothing here ran on a GPU. The peaks count what FSDP holds. A GPU's allocator may reserve more, since it doesn't hand memory freed on one stream to another. The token limits and the delays are computed from data sheets and NCCL's constants.
+**Not measured.** Nothing here ran on a GPU. The GPU count follows from the allocator's rule and leaves out what it loses to fragmentation. The token limits and the delays are computed from data sheets and NCCL's constants.
 
 PyTorch 2.16.0 for the traces and 2.15.0 for the timings. [Scripts, traces and results](https://github.com/elimelt/web/tree/main/notes/content/ml/training-systems/distributed/zero-and-fsdp).
 
