@@ -10,6 +10,7 @@ from pathlib import Path
 
 import networkx as nx
 
+from bipartite import hopcroft_karp
 from two_sides import two_sides
 
 
@@ -44,6 +45,27 @@ for t in range(4000):
         assert ways == 2 ** nx.number_connected_components(g)
 print(f"two_sides agrees with networkx on 4000 random graphs, {split} of them bipartite;")
 print("every cycle returned is a simple odd cycle; c components have 2^c colorings")
+
+
+# The graph of the figure: what this code reports there, by its start
+f = nx.Graph(tuple(e) for e in "ad ae ai bg bh bi cd ci ef eg eh fi".split())
+for s in "ag":
+    c = two_sides({v: sorted(f[v]) for v in [s, *sorted(set(f) - {s})]})[1]
+    assert odd_cycle(c, f)
+    print(f"figure graph from {s}: cycle {'-'.join(c)}, reported at the edge {c[-1]}-{c[0]}")
+
+# Hopcroft-Karp: the size, a cover as large, path lengths that grow, the bound
+for t in range(3000):
+    a, b = rng.randint(1, 12), rng.randint(1, 12)
+    adj = [[y for y in range(b) if rng.random() < 0.2] for _ in range(a)]
+    mate, lengths, (left, right) = hopcroft_karp(adj, b)
+    h = nx.Graph((("x", x), ("y", y)) for x in range(a) for y in adj[x])
+    size = sum(m is not None for m in mate)
+    top = [v for v in h if v[0] == "x"]
+    assert size == len(nx.bipartite.maximum_matching(h, top)) // 2 == len(left) + len(right)
+    assert all(x in left or y in right for x in range(a) for y in adj[x])
+    assert all(p < q for p, q in zip(lengths, lengths[1:])) and len(lengths) <= 2 * math.isqrt(size)
+print("hopcroft_karp agrees with networkx on 3000 random graphs; path lengths grow, the bound holds")
 
 
 # Maximum matching and minimum cover, by brute force
