@@ -86,16 +86,6 @@ def path(parent, t):
     return out[::-1]
 
 
-def step_back(vertex):
-    """The moves of step, backwards: from the key's cell with the key,
-    the way back leads to the time before it."""
-    cell, _ = vertex
-    for prev in around(cell):
-        for had in (False, True):
-            if maze.get(prev, "#") != "#" and vertex in step((prev, had)):
-                yield prev, had
-
-
 # The other puzzles.
 def break_walls(maze):
     """Vertex: cell, walls you may still break."""

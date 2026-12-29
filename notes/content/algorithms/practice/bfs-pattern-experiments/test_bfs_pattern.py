@@ -58,10 +58,6 @@ print("dead (path to never reached):", path(parent, (K, False)))
 
 print("bfs itself, which looks for no exit, takes", len(dist))
 
-# the maze backwards, from the exit with the key in hand
-back, _ = bfs([(E, True)], p.step_back)
-assert back[S, False] == 18 and (E, False) not in dist
-
 blocked = dict(maze)
 blocked[3, 11] = "#"
 assert steps_out(blocked) is None
@@ -240,6 +236,15 @@ here, t = {find(B, "S")}, 0
 while find(B, "E") not in here:
     here, t = {n for c in here for n, _ in tick((c, t))}, t + 1
 best["bridges"] = t
+
+# the printed search on the same three, with the vertices the page settles on
+d, _ = bfs([(find(F, "S"), none)], p.pick_flags(F))
+assert min(n for (_, have), n in d.items() if len(have) == 2) == best["flags"]
+d, _ = bfs([(find(W, "S"), 2)], p.break_walls(W))
+assert min(n for (c, _), n in d.items() if c == find(W, "E")) == best["walls"]
+d, _ = bfs([(find(B, "S"), 0)], p.drawbridge(B))
+assert min(n for (c, _), n in d.items() if c == find(B, "E")) == best["bridges"]
+assert len(d) == 30
 
 ref["puzzles"] = {}
 for name, (start, moves, done, marks) in puzzles.items():

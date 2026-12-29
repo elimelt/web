@@ -19,6 +19,8 @@ interface Choice {
 export interface Puzzle {
   id: string;
   text: string;
+  /** What a move costs, in the answer: a wait is no step. */
+  unit: "steps" | "minutes";
   rows: readonly string[];
   choices: readonly Choice[];
   moves: (s: State) => State[];
@@ -43,6 +45,7 @@ export const PUZZLES: readonly Puzzle[] = [
   {
     id: "flags",
     text: "Pick up both flags.",
+    unit: "steps",
     rows: FLAGS,
     choices: [alone, { label: "how many flags you have", mark: (s) => `${s.got.length}` }, { label: "which flags you have", mark: (s) => s.got.join(" ") }],
     moves: (s) =>
@@ -54,6 +57,7 @@ export const PUZZLES: readonly Puzzle[] = [
   {
     id: "walls",
     text: "Get out. You may break up to two walls.",
+    unit: "steps",
     rows: WALLS,
     choices: [alone, { label: "how many walls you may still break", mark: (s) => `${2 - s.got.length}` }, { label: "which walls you have broken", mark: (s) => s.got.join(" ") }],
     moves: (s) =>
@@ -65,6 +69,7 @@ export const PUZZLES: readonly Puzzle[] = [
   {
     id: "bridges",
     text: "Get out. You can step onto a bridge only at minutes 3, 6, 9 and so on. A step takes a minute, and so does waiting.",
+    unit: "minutes",
     rows: BRIDGES,
     choices: [alone, { label: "the minute modulo 3", mark: (s) => `${s.minute % 3}` }, { label: "the minute", mark: (s) => `${s.minute}` }],
     moves: (s) => {
