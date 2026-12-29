@@ -43,16 +43,15 @@ export function cellName(run: Run, faults: State["faults"], r: number, at: numbe
 const X = 15; // where the first cell begins
 const W = 12;
 const TOP = 16;
-const ROW = 20;
+const ROW = 24; // tall enough for a finger
 
 function halfSvg(run: Run, faults: State["faults"], from: number): string {
   const x = (at: number) => +(X + (at - from) * W).toFixed(1);
   const labels = run.log
     .map(([id, attempt, start, end, failed]) => {
-      // A label goes over the longer part of what this half shows.
+      // A label stands where its try begins, or in the next half if fewer than four bytes are left in this one.
       const cut = Math.floor(start / HALF) * HALF + HALF;
-      const parts = end > cut ? [[start, cut], [cut, end]] : [[start, end]];
-      const [a, b] = parts.reduce((x, y) => (y[1] - y[0] > x[1] - x[0] ? y : x));
+      const [a, b] = end <= cut ? [start, end] : cut - start > 3 ? [start, cut] : [cut, end];
       if (a < from || a >= from + HALF) return "";
       const text = id === "pad" ? (b - a > 3 ? "padding" : "") : failed.length ? `failed on ${COPIES[failed[0]]}` : attempt > 1 ? "tried again" : "";
       return text && `<text class="rb-label" x="${x(a) + 1}" y="11">${text}</text>`;
@@ -74,12 +73,12 @@ function halfSvg(run: Run, faults: State["faults"], from: number): string {
       const at = from + i;
       const c = run.copies[r][at];
       const e = entryAt(run.log, at);
-      const text = c === undefined ? "" : `<text class="${c === "\0" || at - e![2] < 5 || at >= e![3] - 2 ? "rb-dim" : ""}" x="${(x(at) + W / 2).toFixed(1)}" y="${y + 13.5}">${c === "\0" ? "·" : esc(c)}</text>`;
+      const text = c === undefined ? "" : `<text class="${c === "\0" || at - e![2] < 5 || at >= e![3] - 2 ? "rb-dim" : ""}" x="${(x(at) + W / 2).toFixed(1)}" y="${y + 15.5}">${c === "\0" ? "·" : esc(c)}</text>`;
       const first = e && e[0] !== "pad" && at === e[2] && c !== undefined ? `<path class="rb-first" d="M${x(at)} ${y}v${ROW - 2}"/>` : "";
       const fault = faults.some(([q, o]) => q === r && o === at) ? `<path class="rb-fault" d="M${x(at) + 1} ${y - 1}v${ROW}"/>` : "";
       return `<g class="rb-cell" role="gridcell" data-r="${r}" data-at="${at}" tabindex="-1"><rect class="rb-hit" x="${x(at)}" y="${y}" width="${W}" height="${ROW - 2}"/>${text}${first}${fault}</g>`;
     }).join("");
-    return `<g role="row"><text class="rb-copy" role="rowheader" x="0" y="${y + 13.5}">${name}</text>${fills}${cells}</g>`;
+    return `<g role="row"><text class="rb-copy" role="rowheader" x="0" y="${y + 15.5}">${name}</text>${fills}${cells}</g>`;
   }).join("");
   return `<svg viewBox="0 0 352 ${TOP + 3 * ROW}" role="presentation">${labels}${rows}</svg>`;
 }
@@ -129,7 +128,7 @@ export function render(state = "none"): string {
   const { faults, retry, on } = parse(state);
   const run = appendAll(faults, retry);
   return `<div class="rb-file" data-part="file" role="grid" aria-label="The bytes of three copies of one file. Press a byte to make that disk fail while it writes it.">${fileHtml(run, faults)}</div>
-<p class="rb-key"><i class="rb-saved"></i>reported saved <i class="rb-try"></i>left by a failed try <i class="rb-dot">·</i>zero byte <i class="rb-mark"></i>a disk fails here: press any byte to add or remove one</p>
+<p class="rb-key"><i class="rb-saved"></i>reported saved <i class="rb-try"></i>left by a failed try <i class="rb-dot">·</i>zero byte <i class="rb-mark"></i>a disk fails here: press anywhere in a copy to add one, or on the mark to remove it</p>
 <label class="rb-retry"><input type="checkbox" name="retry"${retry ? " checked" : ""} disabled><span>A writer whose append failed tries again</span></label>
 <div class="rb-two"><div class="rb-program">${programHtml(on)}</div>
 <div class="rb-result"><p class="rb-title">read() returns, from each copy</p><div data-part="output" aria-live="polite">${outputHtml(run, on)}</div></div></div>`;

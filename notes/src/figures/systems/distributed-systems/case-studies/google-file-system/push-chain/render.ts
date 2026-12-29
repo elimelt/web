@@ -7,12 +7,12 @@ export function plotHtml(way: Way): string {
   const rows = arrivals(way)
     .map((pieces, r) => {
       const [from, to] = [pieces[0][0], pieces.at(-1)![1]];
-      const inner = pieces.length <= 16 && way.topology === "chain" ? pieces.map(([a, b]) => `<i style="left:${pct(a)}%;width:${pct(b - a)}%"></i>`).join("") : `<i class="pc-many" style="left:${pct(from)}%;width:${pct(to - from)}%"></i>`;
+      const inner = pieces.length <= 16 && way.topology === "chain" ? pieces.map(([a, b]) => `<i style="left:${pct(a)}%;right:${pct(SPAN - b)}%"></i>`).join("") : `<i class="pc-many" style="left:${pct(from)}%;right:${pct(SPAN - to)}%"></i>`;
       return `<div class="pc-row"><span>${["1st", "2nd", "3rd"][r]} replica</span><div class="pc-track">${inner}</div></div>`;
     })
     .join("");
-  const ticks = [0, 80, 160, 240].map((t) => `<span style="left:${pct(t)}%">${t}${t ? "" : " ms"}</span>`).join("");
-  return `${rows}<div class="pc-row pc-axis"><span></span><div class="pc-track">${ticks}</div></div>
+  const ticks = [0, 80, 160, 240].map((t) => `<span style="left:${pct(t)}%">${t}</span>`).join("");
+  return `${rows}<div class="pc-row pc-axis"><span>milliseconds</span><div class="pc-track">${ticks}</div></div>
 <p class="pc-says">All three have it after ${Math.round(finish(way))} ms.</p>`;
 }
 
