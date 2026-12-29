@@ -7,8 +7,8 @@ import type { Answer, End } from "./model.ts";
 /** What the page shows before any script runs; the test compares it with the model. */
 export const OPENING: Answer = {
   ends: [
-    { word: "bread", name: "aahed", size: 14557 },
-    { word: "toast", name: "aahed", size: 14557 },
+    { word: "bread", name: "aahed", size: 14349 },
+    { word: "toast", name: "aahed", size: 14349 },
   ],
   way: ["bread", "tread", "treat", "trest", "trist", "toist", "toast"],
 };

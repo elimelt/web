@@ -23,5 +23,3 @@ for d in [0,0.5,1,2,5,10]:
     out[d]=(statistics.median(xs), statistics.quantiles(xs,n=100)[98])
     print(f"one-way {d} ms: RTT median {out[d][0]:.3f} p99 {out[d][1]:.3f} expected {2*d}", flush=True)
     c.close(); p.kill(); p.wait()
-    threading.Thread(target=echo,daemon=True).start() if False else None
-    break_after=False
