@@ -15,6 +15,12 @@ export const worst = (t: Terms, wait: number): number =>
   wait <= 0 ? Infinity : ruleLoses(t, wait, wait) / knowingLoses(t, wait);
 
 /**
+ * After a pass in which a thread that uses its memory alone found all of it
+ * remote, update_task_scan_period() doubles the period (local + shared == 0).
+ */
+export const secondPass = (gb: number): number => 2 * scanPass(gb);
+
+/**
  * Fastest pass of Linux's NUMA scan over this much memory, in seconds.
  * task_nr_scan_windows() and task_scan_min() in kernel/sched/fair.c, v6.18,
  * with the default scan size of 256 MB and shortest period of 1000 ms.

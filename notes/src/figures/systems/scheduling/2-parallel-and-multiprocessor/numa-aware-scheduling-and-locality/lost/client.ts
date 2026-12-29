@@ -23,6 +23,7 @@ define("numa-lost", (root) => {
     input("r").value = `${s.r}`;
     input("gb").value = `${SIZES.indexOf(s.gb)}`;
     input("speed").value = `${s.speed}`;
+    input("other").checked = !!s.other;
     draw();
   };
   root.addEventListener("input", () => {
@@ -31,6 +32,7 @@ define("numa-lost", (root) => {
     s.r = +input("r").value;
     s.gb = SIZES[+input("gb").value];
     s.speed = +input("speed").value;
+    s.other = input("other").checked;
     draw();
   });
   const pull = (event: PointerEvent) => {
@@ -50,10 +52,13 @@ define("numa-lost", (root) => {
   enable(root);
   show();
   return {
-    /** "r=2.2 f=90 L=10 gb=16 speed=3.7", any of them. The rest go back to the start. */
+    /** "r=2.2 f=90 L=10 gb=16 speed=3.7 other=1", any of them. The rest go back to the start. */
     apply(state) {
       Object.assign(s, START);
-      for (const [k, v] of state.split(" ").map((t) => t.split("="))) s[k as keyof State] = k === "f" ? +v / 100 : +v;
+      for (const [k, v] of state.split(" ").map((t) => t.split("="))) {
+        if (k === "other") s.other = v === "1";
+        else s[k as Exclude<keyof State, "other">] = k === "f" ? +v / 100 : +v;
+      }
       show();
     },
   };

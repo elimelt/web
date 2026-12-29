@@ -34,10 +34,10 @@ define("numa-patience", (root) => {
   chart.addEventListener("pointermove", pull);
   enable(root);
   return {
-    /** A number of seconds, or "linux" to mark its second pass. */
+    /** A number of seconds, or "linux" to mark when it moves the pages. */
     apply(state) {
       s.linux = state === "linux";
-      set(state === "linux" ? 15 : +state, false);
+      set(state === "linux" ? 6 : +state, false);
     },
   };
 });
