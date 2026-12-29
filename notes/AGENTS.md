@@ -1,6 +1,6 @@
 # Agent Guide
 
-This directory is a Quartz-backed notes site. Most edits are content edits.
+This directory is the notes site, built with Astro. Most edits are content edits.
 
 ## First reads
 
@@ -9,6 +9,7 @@ This directory is a Quartz-backed notes site. Most edits are content edits.
 - `.notes/prose.yml`
 - `.notes/content.yml`
 - `.notes/frontmatter.yml`
+- `.notes/taxonomy.yml`
 - `.notes/artifacts.yml`
 - `content/templates/`
 
@@ -21,8 +22,7 @@ When asked to enhance, improve, deepen or rework a note, or to add an
 interactive figure to one, read `../.claude/skills/enhance-note/SKILL.md` (from
 the repository root, `.claude/skills/enhance-note/SKILL.md`) and follow it step
 by step. It is the full process and applies to every agent, not only Claude.
-Figures are built with the MDX plugin described in
-`quartz-site/plugins/mdx/README.md`.
+How to write a note and its figures is in `README.md`, under "Writing a note".
 
 ## Core workflow
 
@@ -37,17 +37,8 @@ Figures are built with the MDX plugin described in
 ## Notebook workflow
 
 - Notebook source of truth lives in `content/**/*.ipynb`.
-- Standalone notebooks generate `*.md` wrappers beside the notebook containing
-  frontmatter plus the source link consumed by `quartz-jupyter-embed`.
-- A companion notebook can be embedded in an existing note without generating
-  another page. Put `notebook_page: false` in the notebook's first-cell YAML
-  frontmatter, then link `/path/from/content/root.ipynb` in its own paragraph.
-- Do not hand-edit generated notebook wrappers. Edit the notebook, then
-  regenerate them.
-- `npm run build`, `npm run dev`, and `npm run sync:quartz` already call
-  `scripts/render_notebooks.py` before Quartz runs.
-- For notebook-only changes without a full site build, run
-  `python3 scripts/render_notebooks.py`.
+- A link to a notebook in a paragraph of its own shows it in the note, folded.
+  There is nothing to generate.
 - To execute notebooks with outputs in place, prefer a repo-local Python 3.12
   environment and run `python3.12 -m venv .venv`, install notebook deps into
   it, then use `.venv/bin/python scripts/execute_notebooks.py <path>.ipynb`.
@@ -80,26 +71,26 @@ Figures are built with the MDX plugin described in
 - Do not backfill `authors` onto notes you are not otherwise editing. Git
   history cannot attribute past LLM edits (almost no commits carry
   `Co-Authored-By` trailers), so the field only accrues going forward.
-- Keep `tags` as YAML lists, not comma-separated strings.
+- Keep `tags` as YAML lists, not comma-separated strings. Use one category and
+  one to five tags from `.notes/taxonomy.yml`. A new tag needs three notes that
+  would carry it; a term that only this note uses is not a tag.
 - Put publishable notes and attachments in `content/`.
-- `content/templates/` is for scaffolding and is ignored by Quartz.
-- Non-Markdown files inside `content/` are published as static assets by Quartz.
-- `docs/` is mirrored into the built site for legacy URLs by
-  `scripts/quartz.sh`.
-- `npm run validate:notes` validates notebook wrappers, not raw `.ipynb` cells.
-  If you change notebooks, regenerate the wrappers first.
-- Keep `.venv/`, `.quartz/`, `public/`, and `work/notebook-data/` untracked.
+- `content/templates/` is for scaffolding and is not published.
+- Non-Markdown files inside `content/` are served as they are, at their path in lower
+  case.
+- `docs/` is the first version of the site, served under `/docs/` for old links.
+- Keep `.venv/`, `node_modules/`, `public/`, and `work/notebook-data/` untracked.
 
 ## Useful commands
 
 ```sh
-npm run new:note -- path/to/note.md --template concept --title "Example title" --category "Algorithms" --tags graph traversal bfs
+npm run new:note -- path/to/note.md --template concept --title "Example title" --category "Algorithms" --tags graphs proofs
 npm run validate:notes
 npm run validate:notes:all
 npm run test:notebooks
+npm test
 npm run build
 npm run dev
-python3 scripts/render_notebooks.py
 .venv/bin/python scripts/execute_notebooks.py content/path/to/notebook.ipynb
 ```
 
@@ -132,9 +123,10 @@ backlog.
 - Let focused notes stand on their own: state the question or mechanism,
   explain enough context to make it useful, and expose the next questions or
   branches that follow from it.
-- Put links at the moment a concept branches or a claim needs support. A
-  related-notes list is useful for navigation, but it should not be the only
-  connection between notes.
+- Put links at the moment a concept branches or a claim needs support, in the
+  sentence itself. Do not gather them in a list at the end. Before you edit a
+  note, run `npm run catalog -- proposals <note>`: it lists places in that note
+  where a link belongs, and why.
 - Prefer concrete mechanisms, code, diagrams, derivations, measurements, and
   source excerpts over broad summaries. When a note is exploratory or
   incomplete, say what is known, what was measured, what is inferred, and what

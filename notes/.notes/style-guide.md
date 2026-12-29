@@ -77,6 +77,24 @@ Most rules below give a line that appeared in the notes and a rewrite.
    - After: "Round robin bounds how long any job waits before it first
      receives service, at the cost of a higher mean response time than SRPT."
 
+## Links
+
+Links to other notes stand in the text, at the word where a reader would want
+what the other note explains: the mechanism that a sentence relies on, the
+measurement behind a claim, or the question that it opens.
+
+- Before, in a list at the end: "- `[[systems/operating-systems/memory/page-faults|page faults]]`"
+- After, in the text: "Mapping avoids a system call and a copy per access, at
+  the cost of a `[[systems/operating-systems/memory/page-faults|page fault on first touch]]`."
+
+The link's words say what the reader gets, so "part 4" and "here" do not work.
+Link a note once, where it matters most, and again only far from the first
+place. A link that fits no sentence is left out; do not write a sentence to hold
+one. A list of related notes is optional, holds at most three, and never repeats
+a link that the text already has. Index pages are lists of links and may stay so.
+
+`npm run catalog -- proposals <note>` shows the places already found for a note.
+
 ## Claims
 
 8. **No unqualified generalities.** Words such as "usual", "always",

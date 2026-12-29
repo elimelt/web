@@ -39,8 +39,8 @@ of the text from his notes, papers, and code. Elijah's own writing is on his
 
 A model drafts each note and does most of the revising. Elijah chooses the topics and sources and reviews some of
 the drafts. The rest are published as the model wrote them. The `authors` field in a
-note's frontmatter lists every model that edited it, and the git history
-records each change.
+note's frontmatter names some of the models that worked on it, not all of them,
+and the git history records each change.
 
 Coverage is uneven, and many notes assume background they never explain. For a
 first introduction to a subject, a textbook or a course is a better place to
