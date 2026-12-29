@@ -1,7 +1,7 @@
 // Browser side of the sieve: a slider and a checkbox redraw the curve.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { curves, share } from "./render.ts";
+import { curves, load, share } from "./render.ts";
 
 define("bloom-sieve", (root) => {
   const count = part<HTMLInputElement>(root, "count");
@@ -11,6 +11,7 @@ define("bloom-sieve", (root) => {
     part<HTMLOutputElement>(root, "probes").value = `${k}`;
     part<HTMLOutputElement>(root, "ones").value = `${share(k, twice.checked)}%`;
     part(root, "meter").style.width = `${share(k, twice.checked)}%`;
+    part(root, "load").textContent = load(twice.checked);
     part(root, "curves").innerHTML = curves(k, twice.checked);
   };
   enable(root);
