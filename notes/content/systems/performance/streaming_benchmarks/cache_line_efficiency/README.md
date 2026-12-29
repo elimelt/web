@@ -4,12 +4,8 @@ aliases:
   - performance-engineering/streaming_benchmarks/cache_line_efficiency/README
 category: Performance Engineering
 tags:
-  - cache
-  - memory
+  - memory-hierarchy
   - benchmarks
-  - performance
-  - dram
-  - prefetching
 date: 2024-12-08
 updated: 2026-12-22
 authors:

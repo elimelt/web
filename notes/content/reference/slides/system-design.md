@@ -4,13 +4,8 @@ aliases:
   - slides/system-design
 category: Software Engineering
 tags:
-  - system design
-  - scalability
-  - reliability
-  - architecture
-  - distributed-systems
-  - caching
-  - replication
+  - system-design
+  - interview-prep
 date: 2025-03-05
 updated: 2026-12-22
 authors:
@@ -50,7 +45,7 @@ The patterns start from a client, one server and one database. Load balancing, c
 
 Problem: A single server cannot handle the volume of requests.
 
-Solution: Scale horizontally, with a [[systems/distributed-systems/scaling/scaling-web-services|load balancer]] distributing requests across multiple servers.
+Solution: Scale horizontally, with a [[systems/distributed-systems/scaling/load-balancing|load balancer]] distributing requests across multiple servers.
 
 ![w:900px](./assets/load-balancer.png)
 
@@ -101,7 +96,7 @@ Problem: The ACID properties of SQL databases limit how far they scale.
 - 1,000 writes/sec - Use more than one instance (sharding)
 - 10,000 reads/sec - Use read replicas
 - 1 TB (1000 GB) - Use partitioning
-- 100 million records - B-tree indexing becomes less effective
+- Index larger than memory - B-tree lookups start to read from disk
 
 Solution: Add replicas, shard, or use a different database
 
@@ -112,8 +107,8 @@ Solution: Add replicas, shard, or use a different database
 #### NoSQL Databases
 
 - Many NoSQL databases scale horizontally and efficiently by default
-- They give up ACID guarantees and some indexing capabilities in exchange for effectively unlimited scalability, given the right schema design
-- E.g. Cassandra, MongoDB, DynamoDB
+- Many give up some ACID guarantees and indexing capabilities in exchange for effectively unlimited scalability, given the right schema design
+- E.g. Cassandra, MongoDB, DynamoDB (the last two now offer ACID transactions across several items)
 
 ---
 
@@ -124,7 +119,7 @@ Solution: Add replicas, shard, or use a different database
 Problem: At scale, network latency and throughput can become a bottleneck.
 
 - 50 ms - Good latency over the internet
-- 10 ms - Good latency within a data center
+- 0.5 ms - Good latency within a data center
 - 1 Gbps - Start thinking about multiple servers (or multiple network interfaces)
 
 Solution: Add more servers and route network traffic, use CDNs/edge caching
@@ -149,7 +144,7 @@ Solution: Partition write-heavy workloads, and cache data upstream of read-heavy
 
 Problem: A monolithic architecture is hard to maintain and scale.
 
-Solution: Break the monolith into smaller, more manageable services. Each service is responsible for a specific task and can be scaled independently.
+Solution: Break the monolith into [[systems/distributed-systems/scaling/scaling-web-services|smaller, more manageable services]]. Each service is responsible for a specific task and can be scaled independently.
 
 ![w:900px](./assets/soa.png)
 
@@ -177,7 +172,7 @@ Why do we need a [[systems/databases/foundations/ch1-reliable-scalable-and-maint
 - 99.999% uptime = 5.26 minutes of downtime per year
 - With 100 services, each with 99.999% uptime, the system *could* be down for 8.76 hours per year (assuming everything is a single point of failure)
 
-For comparison, AWS EC2's *Service Level Agreement* is 99.99% uptime, which allows 52.56 minutes of downtime per year.
+For comparison, AWS EC2's *Service Level Agreement* is 99.99% uptime for instances spread over two or more availability zones, which allows 52.56 minutes of downtime per year. For a single instance it is 99.5%, or about 44 hours.
 
 A system built on cloud services therefore still needs reliability measures of its own.
 
