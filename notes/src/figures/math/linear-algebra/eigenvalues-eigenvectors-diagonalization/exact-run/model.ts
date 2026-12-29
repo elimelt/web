@@ -41,6 +41,7 @@ export const LOG_PHI = Math.log10((1 + Math.sqrt(5)) / 2);
 
 /** (1 - sqrt 5) / 2 rounded to n decimals. */
 export function psi(n: number): string {
+  if (n === 0) return "-1";
   const unit = 10n ** BigInt(P - n);
   const q = (-PSI + unit / 2n) / unit;
   return `-0.${q.toString().padStart(n, "0")}`;

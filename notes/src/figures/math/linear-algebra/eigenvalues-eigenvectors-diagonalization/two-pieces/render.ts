@@ -19,5 +19,7 @@ export function render(): string {
   return STEPS.map((k) => {
     const [a, b] = pieces(k), sum = after(k);
     return `<div class="tp-row"><p>${k === 0 ? "start" : `step ${k}`}</p><div>${arrow("tp-long", 0, a[0], pair(a))}${arrow("tp-short", a[0], a[0] + b[0], pair(b))}${arrow("tp-sum", 0, sum[0], `<b>${pair(sum)}</b>`)}</div></div>`;
-  }).join("") + `<p class="tp-key"><i class="tp-long"></i> piece × 0.9 a step <i class="tp-short"></i> piece × 0.5 a step <i class="tp-sum"></i> their sum, the vector. Horizontal parts only; the vertical ones never exceed 1.</p>`;
+  }).join("") + `<div class="tp-row tp-axis" aria-hidden="true"><p></p><div><div class="tp-line"><span class="tp-track">${[0, 25, 50].map((v) => `<b style="left:${(v / FULL) * 100}%">${v}</b>`).join("")}</span></div></div></div>
+<p class="tp-key"><span><i class="tp-long"></i>piece × 0.9 a step</span><span><i class="tp-short"></i>piece × 0.5 a step</span><span><i class="tp-sum"></i>their sum</span></p>
+<p class="tp-key">Horizontal parts only. The vertical ones never exceed 1.</p>`;
 }

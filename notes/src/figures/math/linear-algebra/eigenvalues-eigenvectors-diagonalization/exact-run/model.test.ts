@@ -7,6 +7,7 @@ const TURNS = [5, 8, 11, 11, 13, 20, 20, 22, 24, 25, 32, 32, 36, 35, 38, 39, 44,
 
 test("the turn for 1 to 60 digits agrees with Python's exact fractions", () => {
   assert.deepEqual(TURNS.map((_, i) => run(psi(i + 1))!.turn), TURNS);
+  assert.equal(psi(0), "-1");
   assert.equal(TURNS.findIndex((t) => t >= GOAL) + 1, 41);
 });
 

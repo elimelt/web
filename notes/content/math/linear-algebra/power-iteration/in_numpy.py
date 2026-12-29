@@ -7,12 +7,13 @@ lam, P = np.linalg.eig(A)
 print(lam)
 # [4.+0.j 2.+0.j]
 
-# Split, scale, add up: A ten times on (1, 0).
+# Split, scale, add up: ten steps.
 c = np.linalg.solve(P, [1.0, 0.0])
 print((P @ (lam**10 * c)).real)
 # [524800. 523776.]
 
-# A direction is missing here. eig doesn't say.
-lam, P = np.linalg.eig([[1.0, 1.0], [0.0, 1.0]])
+# One direction is missing. No warning.
+J = np.array([[1.0, 1.0], [0.0, 1.0]])
+lam, P = np.linalg.eig(J)
 print(f"{np.linalg.cond(P):.0e}")
 # 9e+15

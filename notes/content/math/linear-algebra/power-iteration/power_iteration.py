@@ -10,5 +10,5 @@ def power_iteration(A, steps, seed=0):
         x = A @ x
         # Only the direction matters.
         x /= np.linalg.norm(x)
-    # If Ax = λx and |x| = 1, then x·Ax = λ.
+    # At a unit eigenvector, x·Ax = λ.
     return x, x @ A @ x
