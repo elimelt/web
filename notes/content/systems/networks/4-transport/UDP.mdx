@@ -11,74 +11,110 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: What UDP adds to IP and what it leaves out, its 8-byte header and checksum, and the applications for which it is a better fit than TCP.
+description: Edit a recorded UDP datagram byte by byte and see what the receiving machine does with it, then write the fifteen lines that turn UDP into questions that get answered, and see what goes wrong when one of them is missing.
 sources:
   - title: "RFC 768: User Datagram Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc768
     type: spec
-  - title: "RFC 8200: IPv6 Specification"
-    url: https://datatracker.ietf.org/doc/html/rfc8200#section-8.1
-    type: spec
   - title: "RFC 8085: UDP Usage Guidelines"
     url: https://datatracker.ietf.org/doc/html/rfc8085
     type: spec
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
+  - title: "RFC 8200: IPv6 Specification, section 8.1"
+    url: https://datatracker.ietf.org/doc/html/rfc8200#section-8.1
+    type: spec
+  - title: "RFC 9000: QUIC, section 8"
+    url: https://datatracker.ietf.org/doc/html/rfc9000#section-8
+    type: spec
+  - title: "RFC 9868: Transport Options for UDP"
+    url: https://datatracker.ietf.org/doc/html/rfc9868
+    type: spec
+  - title: "Linux v6.18, net/ipv4/udp.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/udp.c
+    type: code
+  - title: "Computer Networks: A Systems Approach (Peterson and Davie)"
+    url: https://book.systemsapproach.org/e2e/udp.html
     type: textbook
 ---
 
-A UDP header is 8 bytes long and holds four 16-bit fields: two ports, a length and a checksum. With the ports and the checksum, the User Datagram Protocol (UDP, [RFC 768](https://datatracker.ietf.org/doc/html/rfc768)) adds process-to-process demultiplexing and an integrity check to the service of the network layer, and nothing else. It delivers discrete messages, called datagrams, between application processes without setting up a connection.
-
-UDP provides no connection setup, no ordering, no retransmission, no flow control, and no congestion control. A datagram may arrive once, arrive more than once, arrive out of order, or not arrive, and the application must handle each case.
-
-Each send becomes one datagram and each receive returns at most one, so message boundaries are preserved.
-
-An unconnected socket is selected by destination address and port alone. One such socket therefore receives from every sender, and `recvfrom` reports each sender's address. When several sockets match a datagram, Linux prefers a socket connected to the datagram's source address and port, then a socket bound to the destination address, then one bound to the wildcard address 0.0.0.0, and within an `SO_REUSEPORT` group it picks a member by a hash of the four addresses and ports.
-
-In the figure below, each row of the socket table can be rebound, given `SO_REUSEADDR` or `SO_REUSEPORT`, or connected to a peer, and each datagram names the socket that receives it. Picking a datagram shows every socket's score for it, computed as Linux's `compute_score` computes it; a datagram that no socket matches draws an ICMP port unreachable message.
-
-<UdpDemux />
-
-## The header
-
-| Field | Meaning |
-| --- | --- |
-| Source port | Sending process, so the peer can reply; zero if unused |
-| Destination port | Receiving process |
-| Length | Header plus data, in bytes |
-| Checksum | Integrity check over a pseudo-header, the header, and the data |
-
-The Length field caps a datagram at 65,535 bytes. The largest payload is therefore 65,507 bytes over IPv4 (after 20 bytes of IP header and 8 of UDP header) and 65,527 over IPv6 ([RFC 8085](https://datatracker.ietf.org/doc/html/rfc8085#section-1)). IP fragments a datagram larger than the path MTU, and losing any fragment loses the datagram, so RFC 8085 recommends smaller datagrams.
-
-## The checksum
-
-The checksum is the [[systems/networks/2-direct-links/errors#The Internet checksum|Internet checksum]] over a pseudo-header, the UDP header, and the data. The pseudo-header is not transmitted. It holds the source and destination IP addresses, the protocol number (17), and the UDP length, so a misdelivered datagram fails the check.
-
-A transmitted zero means no checksum was computed, and a computed zero is sent as `0xFFFF`. The checksum is optional over IPv4. Over IPv6 it is mandatory by default, and receivers discard datagrams with a zero checksum ([RFC 8200, Section 8.1](https://datatracker.ietf.org/doc/html/rfc8200#section-8.1)).
-
-A 29-byte DNS query from port 52113 on 192.0.2.10 to port 53 on 198.51.100.53 has Length 37.
-
 ```text
-pseudo-header  c0 00 02 0a  c6 33 64 35  00 11 00 25   src IP, dst IP, 0, 17, length 37
-UDP header     cb 91 00 35  00 25 5d d1                 52113, 53, 37, checksum 0x5dd1
+cb91 0035 0025 5dd1
 ```
 
-The sender sums these words and the payload in ones' complement, with the checksum field at zero, and complements the result. The receiver repeats the sum with the checksum included and accepts the datagram if it equals `0xFFFF`.
+These eight bytes are everything that UDP adds to an IP packet: the port it came from, the port it is for, its length and a checksum. They were recorded in front of a DNS question on its way to a name server.
 
-> [!note]- Checking the example against the Linux receive path
-> The datagram was built in Python with an RFC 1071 checksum. As an independent check, the same payload, re-addressed to 127.0.0.1 with its checksum recomputed, was injected through a raw socket on a shared 4-vCPU cloud VM (Linux 6.18, Python 3.13). The kernel delivered it to a bound UDP socket; with one checksum bit flipped it was dropped and `InCsumErrors` in `/proc/net/snmp` rose by one. On the same machine `sendto` accepted a 65,507-byte payload and refused 65,508 bytes with `EMSGSIZE`.
+[IP](/systems/networks/3-network/internetworking) brings a packet to the right machine, or loses it. UDP finds the right program there and notices damage. It does nothing about packets that go missing, come twice or overtake each other.
 
-## When to use it
+Here is the whole datagram, in hex. As its sender, ask for port `0036`, where nobody listens. Then set the port back, and let the network make the same change.
 
-TCP's guarantees come at the cost of connection setup latency, retransmission delays, and stalls for in-order delivery. Applications for which a late message is of no more use than a lost one run on UDP. Real-time audio and video and online games are in this category, since a retransmitted frame arrives too late to be used.
+<UdpBytes id="gram" />
 
-DNS uses UDP because a query and its answer usually each fit in one datagram, and a TCP handshake would add a round trip per lookup. A response too large for UDP is retried over TCP (see [[systems/networks/5-application/DNS#Protocol|DNS]]).
+<Try on="gram" do="port">The sender</Try> is told that nobody is there. When <Try on="gram" do="damage">the network</Try> changes the port, the checksum no longer fits, and the datagram disappears without a word. The receiver has nobody it could tell: the address to write to may be among the bytes that are wrong.
 
-An application that requires reliability over UDP must implement it itself, as [[systems/networks/5-application/quic-http2-http3|QUIC]] does. RFC 8085 directs it to implement congestion control as well.
+<span id="the-checksum"></span>
 
-## Related notes
+## Checked together with its addresses
 
-- [[systems/networks/4-transport/TCP|TCP]]
-- [[systems/networks/4-transport/transport-overview|transport layer overview]]
-- [[systems/networks/sockets|sockets]]
-- [[systems/networks/5-application/DNS|DNS]]
+The checksum is the [Internet checksum](/systems/networks/2-direct-links/errors), taken over the header, the data and also the two IP addresses.<Side>And over the protocol number and the length once more. RFC 768 calls these borrowed fields the pseudo-header. They are added to the sum and never sent.</Side> UDP doesn't carry those addresses. It counts them so that a datagram that reaches <Try on="gram" do="moved">the wrong machine, or seems to come from the wrong one</Try>, fails the check like any other damage.
+
+This ties UDP to the packet around it. A home router that puts its own address on outgoing packets has to correct the UDP checksum as well.
+
+The check is optional. Four zeros in its place mean that the sender made none.<Side>If the sum itself works out as zero, the sender writes `ffff`, which counts as the same number.</Side> Then <Try on="gram" do="blank">the name can change on the way</Try>, and the server answers a question that nobody asked. IPv6 [allows that only for tunnels](https://datatracker.ietf.org/doc/html/rfc8200#section-8.1), because its own header has no checksum to fall back on.
+
+## Anyone can write a return address
+
+A correct checksum shows that the bytes arrived as they were sent. It says nothing about who sent them. <Try on="gram" do="forged">Write another machine's address</Try> as the source, and the server's answer goes there.
+
+A TCP server finds out in time, because the client first has to [repeat a number](/systems/networks/4-transport/TCP) that was sent to its address. Over UDP, the first datagram can already be the whole question. Attackers use this to send small questions in a victim's name to servers with large answers. [QUIC](/systems/networks/5-application/quic-http2-http3) runs over UDP and limits the damage: until a client has proved its address, a server may send it [at most three times](https://datatracker.ietf.org/doc/html/rfc9000#section-8) the bytes it got.
+
+A program can at least choose whom to listen to. Calling `connect` on a UDP [socket](/systems/networks/sockets) sends nothing. It tells the kernel to pass on only what comes from that one address and port, which is why <Try on="gram" do="taken">port 41873 turns you away</Try> although it is open.<Side>If several sockets fit a datagram, Linux takes [the closest match](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/udp.c): one connected to the sender, then one bound to the exact address, then one bound to any address.</Side>
+
+## Whole or not at all
+
+Every send makes one datagram, and every receive returns one. With a buffer that is large enough, a program never gets half a message, or two run together, as it can [over TCP](/systems/networks/4-transport/transport-overview).
+
+The length field allows 65,507 bytes of data over IPv4.<Side>65,535, minus 20 for the IP header and 8 for UDP's own. The field is redundant, since IP gives a length too. If UDP's is smaller, Linux ignores the rest, and [RFC 9868](https://datatracker.ietf.org/doc/html/rfc9868) of 2025 puts options in that space.</Side> Sending that much is a bad idea.
+
+A packet on Ethernet holds 1,472 bytes of UDP data, and IP cuts anything larger [into fragments](/systems/networks/3-network/internetworking). The largest datagram takes 45 of them, and is lost if any one is. On a path that loses 1 packet in 100 at random, 36 of 100 such datagrams never arrive.
+
+## Asking until somebody answers
+
+For one question with one answer, these few lines make up for what UDP leaves out. They work for DNS, and for any other protocol whose answers repeat the first two bytes of the question. The socket is connected to the server, so if nobody listens there, `recv` fails at once with "connection refused" and doesn't wait for the clock.
+
+<Listing id="ask" file="UDP-experiments/ask.py" lines="16-29" />
+
+We asked it 2,000 questions, one after another on each socket, over a path that loses 1 datagram in 5 in each direction and holds back 1 answer in 10 until the first wait is over. Then we took parts out. Which would you miss more, the <Try on="ask" do="17">repeated tries</Try> or the <Try on="ask" do="26">comparison</Try>?
+
+| | Right | Wrong | No answer |
+| --- | ---: | ---: | ---: |
+| As printed | 1,970 | 0 | 30 |
+| Only one try | 1,181 | 0 | 819 |
+| Without the comparison | 1,383 | 604 | 13 |
+
+With one try, the program knows which answers it is missing. Without the comparison it is wrong and doesn't notice. A late answer to one question is taken as the answer to the next, whose own answer then waits in the socket for the question after that.
+
+The <Try on="ask" do="28">doubled wait</Try> protects others. If answers are missing because a link is full, asking again at the same pace keeps it full. [RFC 8085](https://datatracker.ietf.org/doc/html/rfc8085#section-3.1) recommends a first wait of one second and a longer one after each loss.
+
+What no client can add is "exactly once". If only the answer was lost, the server gets the question again, and in the first row it worked on about 600 questions more than once. Looking up a name twice is harmless. For a payment, the server has to remember which numbers it has already dealt with, as [every protocol that repeats itself](/systems/networks/2-direct-links/retransmission) must.
+
+<span id="when-to-use-it"></span>
+
+## Who wants this little
+
+- **One question, one answer.** [DNS](/systems/networks/5-application/DNS) gets both into two datagrams. Over TCP, the handshake alone would take as long. If an answer doesn't fit, the server says so, and the client asks again over TCP.
+- **Data that is worthless when late.** In a call, a lost piece of sound [can't be repaired in time](/systems/networks/5-application/overview), and waiting for it would hold up what comes after.
+- **A transport of your own.** QUIC brings its own numbers, retransmissions and streams. From UDP it needs only the ports, and the fact that networks let UDP through.
+
+A program that sends a steady flow also takes over TCP's duty to [slow down when the network is full](/systems/networks/4-transport/TCP). Nothing in UDP will stop it if it doesn't.
+
+<details>
+<summary>How this was made</summary>
+
+The datagram was captured between two network namespaces on Linux 6.18. It holds the question that `ask.py` builds, sent from an ordinary socket. The figure is a model of Linux's receive path. 460 altered copies of the datagram were also sent through a raw socket to a real kernel with the same two sockets open, and the test compares every one: which socket read it, which bytes, whether an ICMP message came back, and which error counter rose. The checksum in the header above was computed by the kernel, and the model gets the same.
+
+The figure leaves out what comes before UDP, such as firewalls and the IP header's own checksum, and the kernel limits how many ICMP messages it sends, which the figure doesn't.
+
+The questions went through a relay on one machine that also sent 1 datagram in 20 twice. Each held-back answer took 60 to 400 ms, the others 10 to 30 ms for both directions. To fit in a few minutes the first wait was 50 ms, not one second, and only its ratio to the delays matters. Each row is the mean of three runs of 2,000 questions from eight sockets. The wrong answers ranged from 571 to 650, the unanswered ones with one try from 770 to 865, and as printed from 25 to 33. The server got 560 to 629 questions more than once in the first row, and 69 to 80 with one try, which the relay's doubles alone explain.
+
+[Scripts, recorded packets and results](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/4-transport/UDP-experiments)
+
+</details>
