@@ -4,10 +4,8 @@ aliases:
   - cheatsheets/java-spring-boot/reference
 category: Software Engineering
 tags:
-  - spring-boot
-  - annotations
   - java
-  - configuration
+  - cheatsheet
 date: 2023-12-21
 updated: 2026-12-22
 authors:

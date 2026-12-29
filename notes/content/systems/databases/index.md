@@ -1,11 +1,6 @@
 ---
 title: Databases and Data-Intensive Systems
-category: Database Systems
-tags:
-  - database systems
-  - storage
-  - replication
-  - data models
+category: Databases
 date: 2026-07-31
 updated: 2026-12-22
 authors:
