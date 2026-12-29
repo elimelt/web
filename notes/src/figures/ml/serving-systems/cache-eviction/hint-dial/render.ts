@@ -50,7 +50,7 @@ export function render(): string {
 <label class="hd-slider"><span>The mark is <output name="level">${say(step)}</output></span><input type="range" name="step" min="0" max="${LEVELS.length - 1}" step="1" value="${step}" aria-label="How often the mark is wrong" aria-valuetext="${say(step)}" disabled></label></fieldset>
 <div class="hd-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-part="chart" role="img" aria-label="Share of prompt tokens reused against memory, for LRU, for LRU with marks and for the best possible rule">${chartSvg(START)}</svg>
 ${[0.2, 0.4, 0.6].map((s) => `<small class="hd-tick" style="top:${labelTop(s)}">${s * 100}%${s === 0.6 ? " of tokens reused" : ""}</small>`).join("")}
-<span class="hd-name hd-name-best" style="left:${((x(1) / W) * 100).toFixed(1)}%;top:${labelTop(BEST[1])}">best possible</span><span class="hd-name hd-name-lru" style="left:${((x(3) / W) * 100).toFixed(1)}%;top:${labelTop(LRU[3])}">LRU</span></div>
+<span class="hd-name hd-name-best" style="left:${((x(2) / W) * 100).toFixed(1)}%;top:${labelTop(BEST[2])}">best possible</span><span class="hd-name hd-name-lru" style="left:${((x(3) / W) * 100).toFixed(1)}%;top:${labelTop(LRU[3])}">LRU</span></div>
 <div class="hd-axis" aria-hidden="true">${SIZES.map((g) => `<small>${memory(g)}</small>`).join("")}</div>
 <div class="hd-gains" data-part="gains" role="img" aria-label="Points gained over LRU at each size">${gainsHtml(START)}</div>
 <p class="hd-foot">Points gained or lost against <span class="hd-key-lru">LRU</span> by <span class="hd-key-told">LRU with marks</span>. Chat trace, second hour.</p>`;

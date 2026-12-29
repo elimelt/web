@@ -48,6 +48,7 @@ export function rowsHtml(b: Board): string {
 export function render(): string {
   const b = board([]);
   return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b)}</p>
+<p class="eg-head" aria-hidden="true"><span>silent for</span><span>prompts in the order they came, thousand tokens</span></p>
 <div class="eg-board" data-part="rows" style="--n:${N}">${rowsHtml(b)}</div>
 <p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> read <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory <i class="eg-x">×</i> dropped</span><button type="button" name="again" hidden>Start over</button></p>`;
 }
