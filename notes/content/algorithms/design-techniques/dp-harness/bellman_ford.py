@@ -1,6 +1,6 @@
 def bellman_ford(n, edges, s):
-    """Distances from s, or None if a negative
-    cycle can be reached from s."""
+    """Distances from s, or None if s can
+    reach a negative cycle."""
     dist = [float("inf")] * n
     dist[s] = 0
     for _ in range(n):

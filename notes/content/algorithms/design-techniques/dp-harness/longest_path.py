@@ -7,7 +7,7 @@ def longest_path(n, edges):
     opt = {}
     order = TopologicalSorter(before)
     for v in order.static_order():
-        opt[v] = max(
-            (opt[u] + 1 for u in before[v]),
-            default=0)
+        longer = [opt[u] + 1
+                  for u in before[v]]
+        opt[v] = max(longer, default=0)
     return max(opt.values(), default=0)

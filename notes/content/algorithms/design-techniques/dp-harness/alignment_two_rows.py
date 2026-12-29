@@ -5,9 +5,10 @@ def last_row(x, y, gap=1, mismatch=1):
     for i, a in enumerate(x, 1):
         curr = [i * gap]
         for j, b in enumerate(y, 1):
-            pair = 0 if a == b else mismatch
+            same = a == b
+            cost = 0 if same else mismatch
             curr.append(min(
-                prev[j - 1] + pair,
+                prev[j - 1] + cost,
                 prev[j] + gap,
                 curr[j - 1] + gap))
         prev = curr
@@ -28,7 +29,8 @@ def hirschberg(x, y):
     down = last_row(x[:mid], y)
     up = last_row(x[mid:][::-1], y[::-1])
     up.reverse()
-    total = [a + b for a, b in zip(down, up)]
+    total = [a + b
+             for a, b in zip(down, up)]
     cut = total.index(min(total))
     a, b = hirschberg(x[:mid], y[:cut])
     c, d = hirschberg(x[mid:], y[cut:])

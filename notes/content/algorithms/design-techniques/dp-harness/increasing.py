@@ -5,7 +5,7 @@ def LIS(X):
     for j, x in enumerate(X):
         before = [dp[k] for k in range(j)
                   if X[k] < x]
-        dp.append(max(before, default=0) + 1)
+        dp.append(1 + max(before or [0]))
     return max(dp, default=0)
 
 def lis_length(X):

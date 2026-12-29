@@ -21,9 +21,10 @@ def alignment(x, y, gap=1, mismatch=1):
         a, b = x[i - 1:i], y[j - 1:j]
         pair = 0 if a == b else mismatch
         c = M[i][j]
-        if i and j and c == M[i-1][j-1] + pair:
+        diagonal = M[i - 1][j - 1] + pair
+        if i and j and c == diagonal:
             i, j = i - 1, j - 1
-        elif i and c == M[i-1][j] + gap:
+        elif i and c == M[i - 1][j] + gap:
             i, b = i - 1, "-"
         else:
             j, a = j - 1, "-"

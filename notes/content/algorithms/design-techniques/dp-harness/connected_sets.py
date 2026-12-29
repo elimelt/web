@@ -9,7 +9,7 @@ def count_connected(tree, k):
                 parent[u] = v
                 order.append(u)
 
-    # f[v][j]: sets of size j whose top is v
+    # f[v][j]: sets of size j with top v
     f = {}
     for v in reversed(order):
         f[v] = [0, 1]

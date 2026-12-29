@@ -1,5 +1,5 @@
 def half_the_best(weights, values, W):
-    """Weights are above 0, at most W / 2."""
+    """Weights above 0, at most W / 2."""
     def density(i):
         return values[i] / weights[i]
 

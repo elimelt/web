@@ -1,7 +1,7 @@
 def max_rectangle(A):
     n = len(A)
     memo = {}
-    # pf[x][y]: the first y numbers of row x
+    # pf[x][y]: sum of the first y in row x
     pf = [[0] * (n + 1)
           for _ in range(n + 1)]
     for x in range(1, n + 1):

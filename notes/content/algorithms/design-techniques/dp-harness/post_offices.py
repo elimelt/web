@@ -18,12 +18,14 @@ def min_dist_td(X, K):
                 for i in range(1, n))
         else:
             dp[n, k] = min(
-                f(i, k - 1) + sum(
-                    min(X[n - 1] - X[j - 1],
-                        X[j - 1] - X[i - 1])
-                    for j in range(i + 1, n))
+                f(i, k - 1) + between(i, n)
                 for i in range(k - 1, n))
         return dp[n, k]
+
+    def between(i, n):
+        return sum(min(X[n - 1] - x,
+                       x - X[i - 1])
+                   for x in X[i:n - 1])
 
     def c(i):
         return f(i, K) + sum(
