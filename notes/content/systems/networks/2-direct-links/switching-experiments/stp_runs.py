@@ -1,126 +1,81 @@
-"""Spanning tree convergence on Linux bridges (kernel 802.1D STP).
+"""Spanning tree on the note's LAN: what each change does, and how long it cuts hosts off.
 
-Builds the four-switch LAN of topology.py, brings it up, and samples every
-port's STP state from sysfs every 10 ms while hosts A, B and C exchange probe
-frames every 100 ms. Once the tree has formed it fails one link (sets one end
-of the veth pair down, so both bridges lose carrier) and keeps sampling.
+The bridges run the kernel's own 802.1D protocol with its default timers. After 37 s
+(the tree has formed) one thing changes, at a random moment between two hellos: the
+spare cable goes in, or one cable comes out. Every host sends a frame to every other
+host each 100 ms and a broadcast each second. Every 20 ms the script reads each
+cable port's state, each bridge's idea of the root, and the best message each
+port holds. An outage is the longest gap in what one host hears from another, so
+it is known to about 0.1 s.
 
-    unshare -nm --propagation private sh -c 'mount -t sysfs sysfs /sys && \
-        python3 stp_runs.py --fail S1-S2 --reps 3 --out raw/stp-S1-S2.json'
+With "quiet", nobody broadcasts, and the run goes on for 7 minutes, so that the bridges' stale
+tables show. That run is about minutes and may share the machine.
+
+    python3 stp_runs.py <"plug s1-s3" | "cut s1-s2" | "power on"> <seed> [quiet]
 """
 
-import argparse
 import json
 import random
+import sys
 import time
 
-from lan import STATE_NAMES, Lan
-from topology import HOSTS, LINKS, SWITCHES
+from lan import SWITCHES, SYS, Lan, port, read
 
-TICK = 0.010
-PROBE = 0.100
-CONVERGE = 40.0  # seconds before the failure
-AFTER = 65.0  # seconds sampled after it
+SETTLE = 37.0
 
 
-def one_run(fail, seed, converge=CONVERGE, after=AFTER):
-    rng = random.Random(seed)
-    lan = Lan(SWITCHES, LINKS, HOSTS, stp=True)
-    t0 = lan.up()
-    t_fail = converge + rng.uniform(0, 2.0)  # random phase against the 2 s hello timer
-    t_end = t_fail + after
-    pairs = [(a, b) for a in sorted(HOSTS) for b in sorted(HOSTS) if a != b]
-    by_mac = {lan.host_mac[h].hex(":"): h for h in HOSTS}
-    last = {}
-    transitions = []
-    deliveries = {f"{a}>{b}": [] for a, b in pairs}
-    tc = {s: [] for s in SWITCHES}
-    ageing = {s: [] for s in SWITCHES}
-    last_tc = {}
-    last_age = {}
-    failed = False
-    seq = 0
-    next_probe = 0.0
-    while True:
-        now = time.monotonic() - t0
-        if now >= t_end:
-            break
-        if not failed and now >= t_fail:
-            a, b = fail
-            lan.set_link(a, b, False)
-            t_fail = time.monotonic() - t0
-            t_end = t_fail + after
-            failed = True
-        for p, st in lan.port_states().items():
-            if last.get(p) != st:
-                transitions.append([round(now, 3), p, STATE_NAMES[st]])
-                last[p] = st
+def run(what, seed, quiet):
+    verb, name = what.split()
+    lan = Lan(stp=True, spare=verb != "plug")
+    t0 = lan.t0
+    t_event = 0.0 if verb == "power" else SETTLE + random.Random(f"{what}{seed}").uniform(0, 2)
+    end = 33.0 if verb == "power" else t_event + (420 if quiet else 57)
+    pairs = [a + b for a in "ABC" for b in "ABC" if a != b]
+    heard = {p: [] for p in pairs}
+    ids = {read(f"{SYS}/{s}/bridge/bridge_id"): s for s in SWITCHES}
+    log, last = [], {}
+
+    def note(now, key, value):
+        if last.get(key) != value:
+            last[key] = value
+            log.append([now, *key, value])
+
+    done, probe, seq = verb == "power", 0.0, 0
+    while (now := time.monotonic() - t0) < end:
+        if not done and now >= t_event:
+            lan.cable(name, verb == "plug")
+            t_event, done = time.monotonic() - t0, True
+        for p, s in lan.states().items():
+            note(now, ("port", p), s)
         for s in SWITCHES:
-            v = int(lan.bridge_attr(s, "topology_change"))
-            if last_tc.get(s) != v:
-                tc[s].append([round(now, 3), v])
-                last_tc[s] = v
-            g = int(lan.bridge_attr(s, "ageing_time"))
-            if last_age.get(s) != g:
-                ageing[s].append([round(now, 3), g / 100])
-                last_age[s] = g
-        for h in HOSTS:
-            for src, _seq in lan.recv_all(h):
-                if src in by_mac:
-                    deliveries[f"{by_mac[src]}>{h}"].append(round(now, 3))
-        if now >= next_probe:
+            note(now, ("root", s), ids[read(f"{SYS}/{s}/bridge/root_id")])
+            for n in (3, 4):
+                b = f"{SYS}/{port(s, n)}/brport"
+                note(now, ("holds", port(s, n)), f"{ids[read(b + '/designated_root')]} {read(b + '/designated_cost')} {ids[read(b + '/designated_bridge')]}")
+        for h in "ABC":
+            for src, _ in lan.received(h):
+                heard[src + h].append(now)
+        if now >= probe:
             for a, b in pairs:
-                lan.send(a, b, seq)
-            seq += 1
-            next_probe += PROBE
-        time.sleep(max(0.0, TICK - (time.monotonic() - t0 - now)))
-    final = {
-        s: {
-            "root_id": lan.bridge_attr(s, "root_id"),
-            "bridge_id": lan.bridge_attr(s, "bridge_id"),
-            "root_port": int(lan.bridge_attr(s, "root_port")),
-            "root_path_cost": int(lan.bridge_attr(s, "root_path_cost")),
-        }
-        for s in SWITCHES
-    }
-    port_no = {p: lan.port_no(s, p) for s, ps in lan.ports.items() for p in ps}
-    # tear the LAN down so the next run starts from scratch
-    for s in SWITCHES:
-        lan.ip.link("del", index=lan.idx(s.lower()))
-    for ps in lan.link_ports.values():
-        lan.ip.link("del", index=lan.idx(ps[0]))
-    for h in HOSTS:
-        lan.ip.link("del", index=lan.idx(f"h{h}".lower()))
-    for sk in lan.socks.values():
-        sk.close()
-    return {
-        "seed": seed,
-        "t_fail": round(t_fail, 3),
-        "probe_interval": PROBE,
-        "transitions": transitions,
-        "deliveries": deliveries,
-        "topology_change": tc,
-        "ageing_time": ageing,
-        "final": final,
-        "port_no": port_no,
-    }
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--fail", required=True, help="link to fail, e.g. S1-S2")
-    ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--converge", type=float, default=CONVERGE)
-    ap.add_argument("--after", type=float, default=AFTER)
-    args = ap.parse_args()
-    fail = tuple(args.fail.split("-"))
-    assert any(fail == (a, b) for a, b, _ in LINKS), fail
-    runs = [one_run(fail, args.seed * 100 + r, args.converge, args.after) for r in range(args.reps)]
-    with open(args.out, "w") as f:
-        json.dump({"fail": args.fail, "runs": runs}, f)
+                lan.send(a, b, seq=seq)
+            if seq % 10 == 0 and not quiet:
+                for h in "ABC":
+                    lan.send(h, "*", seq=seq)
+            seq, probe = seq + 1, probe + 0.1
+        time.sleep(0.02)
+    lan.close()
+    outage = {}
+    for pair, ts in heard.items():
+        marks = [0.0] if verb == "power" else [t for t in ts if t < t_event][-1:]
+        marks += [t for t in ts if t >= t_event]
+        if end - marks[-1] > 1:
+            marks.append(end)
+        gap, start = max((b - a, a) for a, b in zip(marks, marks[1:]))
+        outage[pair] = [round(start - t_event, 1), round(start + gap - t_event, 1)] if gap > 0.5 else None
+    before = {f"{k} {p}": v for t, k, p, v in log if t < t_event - 0.1}
+    log = [[round(t - t_event, 2), *x] for t, *x in log if t >= t_event - 0.1]
+    return {"what": what, "seed": seed, "quiet": quiet, "watched_s": round(end - t_event), "outage": outage, "before": before, "log": log}
 
 
 if __name__ == "__main__":
-    main()
+    print(json.dumps(run(sys.argv[1], int(sys.argv[2]), sys.argv[3:] == ["quiet"])))
