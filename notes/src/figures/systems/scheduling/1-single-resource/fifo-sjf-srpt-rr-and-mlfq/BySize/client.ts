@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { ROWS, span, type Key } from "./model.ts";
-import { EXTRA, PHONE, SETS, WIDE, head, lines, mark, px, table, type SetName } from "./render.ts";
+import { EXTRA, PHONE, SETS, WIDE, head, lines, mark, px, table, upright, type SetName } from "./render.ts";
 
 define("policy-by-size", (root) => {
   const base: Key[] = SETS[root.dataset.set as SetName];
@@ -17,6 +17,7 @@ define("policy-by-size", (root) => {
     for (const box of [WIDE, PHONE]) {
       const svg = root.querySelector(`.${box.cls}`)!;
       if (shown !== keys.join()) svg.querySelector("[data-lines]")!.innerHTML = lines(box, keys);
+      svg.querySelector("[data-upright]")!.innerHTML = upright(box, row);
       svg.querySelector("[data-mark]")!.innerHTML = mark(box, row, keys);
     }
     shown = keys.join();

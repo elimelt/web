@@ -57,10 +57,16 @@ function line(b: Box, key: Key): string {
   return `<path class="bs-line bs-${look.by} bs-is-${key}" d="${d}"/><text class="bs-name bs-${look.by}" x="${f(at)}" y="${f(py(b, r.time[key]) + look.dy)}" text-anchor="${look.anchor}">${name}</text>`;
 }
 
+/** The upright at the chosen length. Drawn under the lines, so that it doesn't strike through a name. */
+export function upright(b: Box, row: number): string {
+  const x = f(px(b, ROWS[row].size));
+  return `<line class="bs-at" x1="${x}" x2="${x}" y1="${b.t}" y2="${b.h - b.b}"/>`;
+}
+
 export function mark(b: Box, row: number, keys: readonly Key[]): string {
   const r = ROWS[row];
   const x = f(px(b, r.size));
-  return `<line class="bs-at" x1="${x}" x2="${x}" y1="${b.t}" y2="${b.h - b.b}"/>${keys.map((k) => `<circle class="bs-${LOOK[k]!.by}" cx="${x}" cy="${f(py(b, r.time[k]))}" r="4"/>`).join("")}`;
+  return keys.map((k) => `<circle class="bs-${LOOK[k]!.by}" cx="${x}" cy="${f(py(b, r.time[k]))}" r="4"/>`).join("");
 }
 
 export const lines = (b: Box, keys: readonly Key[]): string => keys.map((k) => line(b, k)).join("");
@@ -74,7 +80,7 @@ export function chart(b: Box, row: number, keys: readonly Key[]): string {
 <path class="bs-never" d="M${f(x0)} ${f(py(b, LO))}L${f(x1)} ${f(py(b, 700))}V${base}H${f(x0)}Z"/>${y.join("")}${x.join("")}
 <text class="bs-tick" x="${f((x0 + x1) / 2)}" y="${b.h - 6}" text-anchor="middle">how long the job runs</text>
 <text class="bs-tick" x="${b.w - b.r - 6}" y="${base - 10}" text-anchor="end">sooner than the job’s own length</text>
-<g data-lines>${lines(b, keys)}</g><g data-mark>${mark(b, row, keys)}</g></svg>`;
+<g data-upright>${upright(b, row)}</g><g data-lines>${lines(b, keys)}</g><g data-mark>${mark(b, row, keys)}</g></svg>`;
 }
 
 const times = (x: number): string => `${x < 9.95 ? x.toFixed(1) : Number(x.toPrecision(2)).toLocaleString("en-US")}×`;

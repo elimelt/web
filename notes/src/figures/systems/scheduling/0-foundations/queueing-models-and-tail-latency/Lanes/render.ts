@@ -58,7 +58,7 @@ export function render(rule: Rule = "own"): string {
 <p class="la-verdict" data-part="verdict" aria-live="polite">${verdict(s, rule)}</p>
 <p class="la-label">What the ${WORKERS} workers do for ${SPAN} ms, a row each</p>
 <svg class="la-lanes" data-part="lanes" viewBox="0 0 ${SPAN} ${WORKERS * LANE}" preserveAspectRatio="none" role="img" aria-label="One row per worker. Blocks are requests, gaps are idle time.">${p.lanes}</svg>
-<p class="la-key"><i class="la-long"></i>takes 40 ms <i class="la-held"></i>short, waited over ${HELD_UP} ms <i class="la-fine"></i>other short ones</p>
+<p class="la-key"><span><i class="la-long"></i>takes 40 ms</span> <span><i class="la-held"></i>short, waited over ${HELD_UP} ms</span> <span><i class="la-fine"></i>other short ones</span></p>
 <p class="la-label" data-part="wait-label">${waitLabel(s, rule)}</p>
 <div class="la-stems"><svg data-part="stems" viewBox="0 0 ${SPAN} ${TALL}" preserveAspectRatio="none" role="img" aria-label="Waiting time of each request by arrival time">${p.stems}</svg>
 ${[20, 40, 60].map((ms) => `<span style="top:${100 - (ms / TALL) * 100}%"><small>${ms} ms</small></span>`).join("")}</div>`;

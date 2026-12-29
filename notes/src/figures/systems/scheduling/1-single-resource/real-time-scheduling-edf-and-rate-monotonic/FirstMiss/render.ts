@@ -1,4 +1,4 @@
-// The first nine milliseconds of the opening pair under both rules.
+// The first eight milliseconds of the opening pair under both rules.
 
 import { axisHtml, lanesHtml, at } from "../shared/lanes.ts";
 import { simulate, type Policy, type Task } from "../shared/schedule.ts";
@@ -7,7 +7,7 @@ export const PAIR: Task[] = [
   { c: 2, t: 5 },
   { c: 4, t: 7 },
 ];
-const SPAN = 9;
+const SPAN = 8;
 const MISS = 7;
 
 function rule(policy: Policy, title: string, note: string): string {
@@ -22,7 +22,7 @@ function rule(policy: Policy, title: string, note: string): string {
         look: b.start >= b.deadline ? "late" : policy === "fixed" && b.start < MISS && b.deadline > MISS ? "wait" : "plain",
         label: b.start >= b.deadline ? "late" : b.end - b.start > 1 ? `due ${b.deadline}` : "",
       })),
-    marks: Array.from({ length: Math.floor(SPAN / x.t) }, (_, k) => (k + 1) * x.t),
+    marks: Array.from({ length: Math.floor(SPAN / x.t) }, (_, k) => (k + 1) * x.t).filter((t) => policy === "edf" || t !== MISS), // the red line marks that one
   }));
   const line = policy === "fixed" ? `<b class="fm-line" style="left:${at(MISS, SPAN)}"></b>` : "";
   return `<div class="fm-rule"><p><b>${title}</b> ${note}</p><div class="rt-lanes">${lanesHtml(lanes, SPAN, line)}${axisHtml([0, 5, 7], SPAN, (t) => (t ? String(t) : "0 ms"))}</div></div>`;

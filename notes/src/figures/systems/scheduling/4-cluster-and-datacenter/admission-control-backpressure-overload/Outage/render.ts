@@ -37,7 +37,7 @@ export function strips(a: Action): string {
   return `<div class="ao-when" aria-hidden="true"><span style="left:${((5 / SECONDS) * 100).toFixed(2)}%">spike</span><span class="ao-you" style="left:${((ACT / SECONDS) * 100).toFixed(2)}%">you act</span></div>
 ${strip("sent", `Requests sent, per second: <em class="ao-first">first tries</em> and <em class="ao-retry">retries</em>`, `${n(end(v.attempts))} at the end`, path("ao-first", bars(v.firsts, SENT)) + path("ao-retry", bars(v.attempts.map((x, i) => Math.max(0, x - v.firsts[i])), SENT, v.firsts)), most(SENT, a.double) + dots(run.attempts.slice(0, upTo), SENT, SECONDS))}
 ${strip("inside", "The pile: requests inside, unfinished", `${n(v.inside[SECONDS - 2])} at the end`, path("ao-inside", bars(v.inside, INSIDE)), "")}
-${strip("done", `Requests finished, per second: <em class="ao-good">in time</em> or <em class="ao-late">after the caller left</em>`, `${n(end(v.inTime))} in time, ${n(end(late))} too late at the end`, path("ao-good", bars(v.inTime, DONE)) + path("ao-late", bars(late, DONE, v.inTime)), most(DONE, a.double, "can finish") + dots(run.goodput.slice(0, upTo), DONE, SECONDS))}
+${strip("done", `Requests finished, per second: <em class="ao-good">in time</em> or <em class="ao-late">too late</em>`, `${n(end(v.inTime))} in time, ${n(end(late))} too late at the end`, path("ao-good", bars(v.inTime, DONE)) + path("ao-late", bars(late, DONE, v.inTime)), most(DONE, a.double, "can finish") + dots(run.goodput.slice(0, upTo), DONE, SECONDS))}
 <div class="ao-axis" aria-hidden="true"><span>0</span><span>15</span><span>30</span><span>${SECONDS} s</span></div>`;
 }
 

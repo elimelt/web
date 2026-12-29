@@ -75,6 +75,14 @@ test("a limit on age survives ten times the work, and a limit on number doesn't"
     }
 });
 
+test("at twenty times the work, one answer in eight comes too late under the rule on age", () => {
+  for (const seed of seeds) {
+    const s = simulate({ rate: 3000, work: BASE.work * 20, duration: 106, policy: "age" }, seed).seconds.slice(5, 105);
+    const [late, inTime] = [s.reduce((a, x) => a + x.late, 0), s.reduce((a, x) => a + x.inTime, 0)];
+    assert.ok(Math.abs(late / (late + inTime) - 1 / 8) < 0.025, `${late} late, ${inTime} in time`);
+  }
+});
+
 test("the numbers the text gives for the outage", () => {
   const data: outage.Data = load("Outage");
   const at = (letIn: number, double: boolean, restart: boolean) => outage.view(data, { letIn, double, restart });
