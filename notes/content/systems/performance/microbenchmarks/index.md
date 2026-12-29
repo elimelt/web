@@ -4,9 +4,7 @@ aliases:
   - systems/operating-systems/benchmarks/index
 category: Performance Engineering
 tags:
-  - performance
   - benchmarks
-  - memory hierarchy
   - microarchitecture
 date: 2026-12-06
 updated: 2026-12-22

@@ -1,11 +1,6 @@
 ---
 title: Distributed Systems
 category: Distributed Systems
-tags:
-  - distributed systems
-  - replication
-  - consensus
-  - sharding
 date: 2026-07-31
 updated: 2026-12-22
 authors:

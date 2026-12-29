@@ -65,6 +65,22 @@ for (const [slug, was] of Object.entries(before)) {
   }
 }
 
+// Every address the site answered before the move: pages, old names, tags, files.
+if (!only) {
+  const rules = new Set(readFileSync(path.join(out, "_redirects"), "utf8").split("\n").filter((l) => l.startsWith("/")).map((l) => decodeURIComponent(l.split(" ")[0])));
+  const isFile = (f) => existsSync(f) && statSync(f).isFile();
+  for (const a of readFileSync(path.resolve(import.meta.dirname, "../.notes/addresses.txt"), "utf8").trim().split("\n")) {
+    const f = path.join(out, a);
+    if (!rules.has(a) && !isFile(f) && !isFile(`${f.replace(/\/$/, "")}.html`) && !isFile(path.join(f, "index.html"))) errors.push(`${a}: answered on the old site, not on this one`);
+  }
+  for (const line of readFileSync(path.join(out, "_redirects"), "utf8").split("\n").filter((l) => l.startsWith("/"))) {
+    const [from, to] = line.split(" ").map(decodeURIComponent);
+    const f = path.join(out, to);
+    if (!isFile(f) && !isFile(`${f}.html`) && !isFile(path.join(f, "index.html"))) errors.push(`redirect ${from} leads to ${to}, which isn't there`);
+    if (rules.has(to)) errors.push(`redirect ${from} leads to another redirect, ${to}`);
+  }
+}
+
 if (errors.length) {
   console.error(errors.join("\n"));
   console.error(`\n${errors.length} problem(s) in ${pages.size} pages`);
