@@ -3,6 +3,8 @@
 run() does what the shell script does, for any map and reduce functions:
 map every record, send each pair to the partition its key hashes to, sort
 every partition by key and then by value, and reduce one key at a time.
+Hadoop sorts by key alone. There the 0 and 1 of the join would go into the key,
+with a partitioner and a grouping that look at the user's id only.
 """
 from itertools import groupby
 from zlib import crc32

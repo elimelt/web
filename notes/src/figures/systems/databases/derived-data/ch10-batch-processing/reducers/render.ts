@@ -14,6 +14,17 @@ export interface Pick {
   i: number;
 }
 
+/** Whether a label of so many letters fits in this share of the row, on a wide page and on a phone. */
+const fits = (letters: number, share: number): [boolean, boolean] => [share > letters * 0.0105 + 0.015, share > letters * 0.03 + 0.02];
+
+const either = (wide: string, phone: string): string => (wide === phone ? wide : `<span class="br-wide">${wide}</span><span class="br-phone">${phone}</span>`);
+
+/** On the piece: the name where it fits, else the airline's code, else nothing. */
+const label = (key: string, share: number): string => {
+  const [wide, phone] = [0, 1].map((i) => (fits(NAMES[key].length, share)[i] ? NAMES[key] : fits(key.length, share)[i] ? key : ""));
+  return either(wide, phone);
+};
+
 export function barsHtml(plan: Plan, pick: Pick | null, live = true): string {
   const load = loads(plan);
   const max = Math.max(...load);
@@ -26,10 +37,16 @@ export function barsHtml(plan: Plan, pick: Pick | null, live = true): string {
           const cut = plan[p.key].length;
           const name = `${NAMES[p.key]}, ${count(p.flights)} flights${cut > 1 ? `, piece ${p.i + 1} of ${cut}` : ""}, on reducer ${r}`;
           const wide = p.flights / full;
-          return `<button type="button" class="br-piece${FLIGHTS[p.key] > EVEN ? " br-big" : ""}${on ? " br-on" : ""}" data-key="${p.key}" data-i="${p.i}" aria-pressed="${on}" aria-label="${esc(name)}" title="${esc(name)}" style="width:${(wide * 100).toFixed(2)}%"${live ? "" : " disabled"}>${wide > 0.067 ? p.key : ""}</button>`;
+          return `<button type="button" class="br-piece${FLIGHTS[p.key] > EVEN ? " br-big" : ""}${on ? " br-on" : ""}" data-key="${p.key}" data-i="${p.i}" aria-pressed="${on}" aria-label="${esc(name)}" title="${esc(name)}" style="width:${(wide * 100).toFixed(2)}%"${live ? "" : " disabled"}>${label(p.key, wide)}</button>`;
         })
         .join("");
-      return `<div class="br-row${load[r] === max ? " br-last" : ""}" data-r="${r}"><span class="br-name">${r}</span><span class="br-bar" style="--even:${((EVEN / full) * 100).toFixed(2)}%">${bar}</span><span class="br-n">${count(load[r])}</span></div>`;
+      // Pieces too thin for a label are named after the bar, where there is room. Pressing the name picks the piece.
+      const names = pieces.map((p) => {
+        const [wide, phone] = fits(p.key.length, p.flights / full);
+        return phone ? "" : `<span data-key="${p.key}" data-i="${p.i}">${either(wide ? "" : NAMES[p.key], p.key)}</span>`;
+      });
+      const rest = load[r] / full < 0.6 && names.some(Boolean) ? `<span class="br-rest" aria-hidden="true">${names.join("")}</span>` : "";
+      return `<div class="br-row${load[r] === max ? " br-last" : ""}" data-r="${r}"><span class="br-name">${r}</span><span class="br-bar" style="--even:${((EVEN / full) * 100).toFixed(2)}%">${bar}${rest}</span><span class="br-n">${count(load[r])}</span></div>`;
     })
     .join("");
 }
@@ -54,6 +71,7 @@ export function toolsHtml(plan: Plan, pick: Pick | null): string {
 export function render(): string {
   const plan = hashPlan();
   return `<div class="br-top"><span>Reducer</span><span class="br-key">an even share, ${count(EVEN)}</span><span>Records</span></div><div class="br-bars" data-part="bars">${barsHtml(plan, null, false)}</div>
+<p class="br-legend"><i></i>an airline that is more than an even share by itself</p>
 <div class="br-tools" data-part="tools">${toolsHtml(plan, null).replace('name="hash"', 'name="hash" disabled')}</div>
 <p class="br-say" data-part="say" aria-live="polite">${sayHtml(plan)}</p>`;
 }
