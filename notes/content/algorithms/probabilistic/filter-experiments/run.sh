@@ -4,6 +4,8 @@
 # (../sketch-experiments) left distinct.bin, the 60,974,808 distinct 64-bit key
 # hashes of the benchmark in order of first appearance; the first 5,843,219 are
 # the keys of hour 0.
+# The page also uses puzzle_check.py, xor_filter_test.py and price.py, which need
+# no data and print to the .txt beside them.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 gcc -O2 -march=native -o selftest "$here/selftest.c" -lm
@@ -19,4 +21,3 @@ OMP_NUM_THREADS=4 ./exp R > "$here/R.txt"       # ribbon construction success
 OMP_NUM_THREADS=4 ./exp J 400 > "$here/J.txt"   # the figure's six layouts at 4096 slots
 taskset -c 3 ./speed 3 > "$here/speed.txt"      # timing, one core, nothing else running
 (cd "$here" && python3 analyze.py > analyze.txt)   # writes summary.json
-python3 "$here/figure_ref.py" > "$here/figure-check.json"
