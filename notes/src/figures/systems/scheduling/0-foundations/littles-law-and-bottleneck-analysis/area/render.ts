@@ -10,7 +10,7 @@ const fixed = (x: number, d: number): string => String(Number(x.toFixed(d)));
 
 export const spoken = (r: Request): string => `arrives at ${r.start} ms and stays ${r.stay} ms`;
 
-export function boxHtml(rs: Request[], held = "C"): string {
+export function boxHtml(rs: Request[], held = ""): string {
   const up = levels(rs);
   const squares = rs
     .map((r, i) =>
@@ -27,7 +27,7 @@ export function boxHtml(rs: Request[], held = "C"): string {
   return `${squares}<u class="lla-mean" style="bottom:${pct(s.mean, ROWS)};width:${pct(WINDOW, END)}"><b>average ${fixed(s.mean, 2)}</b></u>`;
 }
 
-export function barHtml(r: Request, i: number, live: boolean, held = "C"): string {
+export function barHtml(r: Request, i: number, live: boolean, held = ""): string {
   return `<span class="lla-bar${r.name === held ? " lla-on" : ""}" data-r="${i}"${live ? ' tabindex="0"' : ""} role="slider" aria-valuemin="0" aria-valuemax="${WINDOW - 1}" aria-valuenow="${r.start}" aria-valuetext="${esc(spoken(r))}" aria-label="Request ${r.name}. Left and right arrows move it, up and down change its stay." style="${barStyle(r, i)}"><b>${r.name}</b><em></em></span>`;
 }
 

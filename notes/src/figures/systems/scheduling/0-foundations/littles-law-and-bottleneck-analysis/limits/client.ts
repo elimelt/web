@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { MEASURED, type Settings } from "./model.ts";
-import { rSvg, spoken, tellHtml, xSvg } from "./render.ts";
+import { keyHtml, rSvg, spoken, tellHtml, xSvg } from "./render.ts";
 
 let count = 0;
 
@@ -19,6 +19,7 @@ define("ll-limits", (root) => {
     x.innerHTML = xSvg(s);
     x.setAttribute("aria-label", spoken(s));
     part(root, "r").innerHTML = rSvg(s);
+    part(root, "key").innerHTML = keyHtml(s);
     part(root, "tell").innerHTML = tellHtml(s);
   });
 

@@ -11,7 +11,7 @@ define("ll-area", (root) => {
   const bars = part(root, "bars");
   const fall = part<HTMLInputElement>(root, "fall");
   let rs: Request[] = REQUESTS;
-  let held = "C";
+  let held = ""; // the request last touched, drawn darker
   let grip: { i: number; x: number; from: Request; end: boolean } | null = null;
 
   const draw = () => {
@@ -70,7 +70,7 @@ define("ll-area", (root) => {
       const s = STATES[state];
       if (!s) return;
       rs = s.rs;
-      held = state === "late" ? "H" : "C";
+      held = state === "late" ? "H" : "";
       draw();
       fall.checked = s.down;
     },

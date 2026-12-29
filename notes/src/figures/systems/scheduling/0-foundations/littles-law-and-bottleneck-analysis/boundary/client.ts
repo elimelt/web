@@ -3,7 +3,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { simulate, type Pick, type Run } from "./model.ts";
-import { START, lawHtml, limitHtml, pileSvg, rowsSvg, type State } from "./render.ts";
+import { START, lawHtml, limitHtml, pileSvg, roomHtml, rowsSvg, type State } from "./render.ts";
 
 let count = 0;
 
@@ -18,6 +18,7 @@ define("ll-boundary", (root) => {
     seen.set(id, run);
     part<HTMLOutputElement>(root, "count").value = String(state.clients);
     part(root, "rows").innerHTML = rowsSvg(run, state.pick);
+    part(root, "room").innerHTML = roomHtml(state.clients);
     part(root, "pile").innerHTML = pileSvg(run, state.pick);
     part(root, "limit").innerHTML = limitHtml(state);
     part(root, "law").innerHTML = lawHtml(run, state.pick);
