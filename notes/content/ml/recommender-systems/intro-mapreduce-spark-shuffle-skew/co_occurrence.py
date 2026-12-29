@@ -10,7 +10,9 @@ def reduce_pair(pair, ones):
 
 def map_rows(books):
     for book in set(books):
-        yield book, set(books) - {book}
+        others = set(books) - {book}
+        if others:
+            yield book, others
 
 def reduce_row(book, companions):
     together = Counter()

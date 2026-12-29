@@ -1,19 +1,20 @@
 // Four sessions of goodbooks-10k, grouped the way a MapReduce job groups them:
-// the map function names a key, a hash of the key names a machine, and a group
-// sees nothing but the values sent under its key.
+// the map function sends keys with values, a hash of the key names a machine,
+// and a group sees nothing but the values sent under its key.
 
 export const BOOKS = ["1984", "Animal Farm", "Catcher", "Gatsby", "Lord of the Flies"];
 /** The two books the figure asks about. */
 export const ASKED: [number, number] = [0, 1];
 
-/** Rows 21418, 1700561, 2438930 and 903716 of ratings.csv begin these sessions. */
+/** Rows 448563, 524675, 903716 and 1640791 of ratings.csv begin these sessions (idle_sessions.txt). */
 export const SESSIONS: boolean[][] = [
-  [true, false, true, false, false],
-  [true, true, false, true, false],
-  [false, true, true, true, false],
+  [true, true, false, false, false],
+  [true, false, true, true, false],
   [true, true, false, true, true],
+  [false, true, false, true, true],
 ];
 
+/** What map sends. "row" has the key of "book" and another value. */
 export const KEYS = ["session", "book", "pair", "row"] as const;
 export type Key = (typeof KEYS)[number];
 export const MACHINES = 3;
@@ -34,11 +35,11 @@ export function map(kind: Key, session: boolean[], id: number): { key: string; n
   if (!books.length) return [];
   if (kind === "session") return [{ key: `session ${id + 1}`, names: [], value: books }];
   if (kind === "book") return books.map((b) => ({ key: BOOKS[b], names: [b], value: [id] }));
-  if (kind === "row") return books.map((b) => ({ key: BOOKS[b], names: [b], value: books.filter((o) => o !== b) }));
+  if (kind === "row") return books.length < 2 ? [] : books.map((b) => ({ key: BOOKS[b], names: [b], value: books.filter((o) => o !== b) }));
   return books.flatMap((a, i) => books.slice(i + 1).map((b) => ({ key: `${BOOKS[a]} + ${BOOKS[b]}`, names: [a, b], value: [1] })));
 }
 
-/** The machine a key goes to: Java's String.hashCode, taken as Hadoop's HashPartitioner takes it. */
+/** The machine a key goes to: Java's String.hashCode without its sign, modulo the machines. */
 export function machineOf(key: string): number {
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (Math.imul(h, 31) + key.charCodeAt(i)) | 0;

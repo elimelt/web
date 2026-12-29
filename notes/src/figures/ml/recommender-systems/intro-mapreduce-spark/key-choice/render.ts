@@ -5,11 +5,12 @@ import { esc } from "#lib/format.ts";
 import { ASKED, BOOKS, KEYS, SESSIONS, answer, shuffle, type Group, type Key } from "./model.ts";
 
 export const START: Key = "book";
-const LABEL: Record<Key, string> = {
-  session: "the session",
-  book: "each book",
-  pair: "each pair of books",
-  row: "each book, listing the others",
+/** The key and the value of each record. */
+const LABEL: Record<Key, [string, string]> = {
+  session: ["session", "its books"],
+  book: ["book", "session number"],
+  pair: ["pair of books", "1"],
+  row: ["book", "the session's other books"],
 };
 
 const book = (b: number): string => (ASKED.includes(b) ? `<b class="kc-${ASKED.indexOf(b) ? "b" : "a"}">${esc(BOOKS[b])}</b>` : esc(BOOKS[b]));
@@ -17,7 +18,7 @@ const book = (b: number): string => (ASKED.includes(b) ? `<b class="kc-${ASKED.i
 function valueHtml(kind: Key, value: number[]): string {
   if (kind === "pair") return "1";
   if (kind === "book") return `session ${value[0] + 1}`;
-  return value.length ? value.map(book).join(", ") : "nothing else";
+  return value.map(book).join(", ");
 }
 
 const asked = (g: Group): boolean => g.names.length === 2 && ASKED.every((b) => g.names.includes(b));
@@ -51,11 +52,11 @@ export function verdictHtml(kind: Key, sessions: boolean[][]): string {
   } else if (kind === "session") {
     text = where > 1 ? `The two books meet in ${where} groups, and no group sees what another holds.` : "Each group sees one session and can't tell what the others hold.";
   } else if (kind === "book") {
-    text = `One group knows which sessions had ${book(a)}, another which had ${book(b)}. Neither can compare.`;
+    text = `One group knows which sessions had ${book(a)}, another which had ${book(b)}. No group has both lists.`;
   } else if (n === 0) {
     text = `Together: never. No group receives both books.`;
   } else if (kind === "pair") {
-    text = `Together: ${times(n!)}. The group ${book(a)} + ${book(b)} has every record of it.`;
+    text = `Together: ${times(n!)}. The group ${book(a)} + ${book(b)} has one record for each time.`;
   } else {
     text = `Together: ${times(n!)}. The group ${book(a)} finds ${book(b)} in ${n} of its lists.`;
   }
@@ -76,9 +77,9 @@ export function gridHtml(sessions: boolean[][], live: boolean): string {
 }
 
 export function render(): string {
-  const keys = KEYS.map((k) => `<label><input type="radio" name="kc-key" value="${k}"${k === START ? " checked" : ""} disabled><span>${LABEL[k]}</span></label>`).join("");
+  const keys = KEYS.map((k) => `<label><input type="radio" name="kc-key" value="${k}"${k === START ? " checked" : ""} disabled><b>${LABEL[k][0]}</b><span>${LABEL[k][1]}</span></label>`).join("");
   return `<div class="kc-grid">${gridHtml(SESSIONS, false)}</div>
-<fieldset class="kc-keys"><legend>Send a record for</legend>${keys}</fieldset>
+<fieldset class="kc-keys"><legend>What map sends for each session</legend><p aria-hidden="true"><b>key</b><span>value</span></p>${keys}</fieldset>
 <div class="kc-machines" data-part="machines">${groupsHtml(START, SESSIONS)}</div>
 <p class="kc-verdict" data-part="verdict" aria-live="polite">${verdictHtml(START, SESSIONS)}</p>`;
 }
