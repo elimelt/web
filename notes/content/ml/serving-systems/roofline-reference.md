@@ -1,5 +1,5 @@
 ---
-title: Modeling and Scaling Performance with Roofline
+title: Roofline Reference
 aliases:
   - llm-serving-systems/roofline-reference
 category: Machine Learning Systems
@@ -13,139 +13,94 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: A compact reference for arithmetic intensity, the roofline bound and the NanoFlow model of memory, compute and network time, for estimating LLM serving throughput.
+description: Formulas for the least time of a kernel or a serving step, with intensities, GPU ridge points, the conditions each one needs and a worked example.
 sources:
-  - title: How to Scale Your Model, All About Rooflines
-    url: https://jax-ml.github.io/scaling-book/roofline/
-    type: book
+  - title: "NanoFlow: Towards Optimal Large Language Model Serving Throughput (Zhu et al., OSDI 2025)"
+    url: https://www.usenix.org/conference/osdi25/presentation/zhu-kan
+    type: paper
   - title: "Roofline: An Insightful Visual Performance Model for Multicore Architectures (Williams, Waterman, Patterson, CACM 2009)"
     url: https://dl.acm.org/doi/10.1145/1498765.1498785
     type: paper
-  - title: "NanoFlow: Towards Optimal Large Language Model Serving Throughput (Zhu et al., OSDI 2025)"
-    url: https://arxiv.org/abs/2408.12757
-    type: paper
+  - title: NVIDIA A100 Tensor Core GPU
+    url: https://www.nvidia.com/en-us/data-center/a100/
+    type: docs
+  - title: NVIDIA H100 Tensor Core GPU
+    url: https://www.nvidia.com/en-us/data-center/h100/
+    type: docs
 ---
 
-A computation takes at least its FLOPs divided by the hardware's peak FLOP/s, and at least its bytes moved divided by the bandwidth they move over. The roofline model is built on these bounds, together with the hardware's memory capacity. The analysis is developed in [[ml/serving-systems/performance-modeling|Performance Modeling]] and applied in [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]].
+Least times and what follows from them. [Performance modeling](/ml/serving-systems/performance-modeling) says where they come from and how close code gets.
 
-> "When we run algorithms on hardware, we're bounded by three things: how fast it can do math (OPs/second), the bandwidth available for moving data around (bytes/second), and the total memory available to store data (bytes). These "roofline" constraints let us upper and lower bound the time of a given computation." - [How to Scale Your Model - All About Rooflines](https://jax-ml.github.io/scaling-book/roofline/)
+## Bounds
 
-## Arithmetic intensity
+| Quantity | Formula |
+| --- | --- |
+| Time | $\ge \max(\text{FLOPs} / \text{peak},\ \text{bytes} / \text{bandwidth})$ |
+| Rate, FLOP/s | $\le \min(\text{peak},\ I \times \text{bandwidth})$ |
+| Intensity $I$, FLOP/byte | FLOPs / bytes moved to or from memory |
+| Ridge point, FLOP/byte | peak / bandwidth |
 
-> Definition: the arithmetic intensity of an algorithm is given by the ratio of the total FLOPs it performs to the number of bytes it needs to communicate, either within a chip or between chips.
+Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds hold if memory and arithmetic can work at the same time, and for the peak and bandwidth that this data type, instruction and mix of reads and writes can reach.
 
-$$
-\text{Arithmetic Intensity} = \frac{\text{Computation FLOPs}}{\text{Communication Bytes}}
-$$
+## Intensity
 
-[Williams, Waterman and Patterson](https://dl.acm.org/doi/10.1145/1498765.1498785) call the same ratio operational intensity (OI). The hardware's critical intensity is its peak FLOP/s divided by its bandwidth. For an [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/) (989 TFLOP/s dense BF16, 3.35 TB/s HBM3),
+$S$ is the bytes per number, 2 for BF16 and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
 
-$$
-\text{OI}(\text{H100}) = \frac{989 \times 10^{12}}{3.35 \times 10^{12}} \approx 295\ \text{FLOP/byte}.
-$$
+| Kernel | FLOP/byte | In BF16 |
+| --- | --- | --- |
+| Elementwise $a + b$, result stored | $1 / (3S)$ | 0.17 |
+| Dot product | $1 / S$ | 0.5 |
+| One row times a large matrix | $2 / S$ | 1 |
+| $M$ rows times a $K \times N$ matrix | $\dfrac{2MKN}{S(MK + KN + MN)}$ | |
+| the same, $K$ and $N$ much larger than $M$ | $2M / S$ | $M$ |
+| Decode attention, $g$ query heads per key head | $2g / S$ | $g$ |
 
-A workload is compute bound when $\text{OI}(\text{algorithm}) > \text{OI}(\text{accelerator})$ and memory bound when the inequality flips, leaving compute idle while data arrives.
+For a square matrix the exact value is the short form divided by $1 + 2M/K$, so the short form is 25% too high at $M = K/8$.
 
-### Example: dot product
+Decode attention doesn't gain from a batch, because each request reads its own keys and values ([attention kernels](/ml/serving-systems/attention-kernels)).
 
-For $\sum_{i=1}^{n} a_i b_i$ with $a, b \in \mathbb{R}^n$ in a 2-byte dtype (float16), we load $2n$ elements ($4n$ bytes), write one ($2$ bytes), and perform $n$ multiplications plus $n-1$ additions:
+## Ridge points
 
-$$
-\text{Intensity (dot product)} = \frac{2n - 1}{4n + 2} \to \frac{1}{2} \text{ as } n \to \infty
-$$
+Dense BF16, from NVIDIA's peaks. The last column solves the exact formula for an 8192 × 8192 matrix, a projection of Llama 2 70B.
 
-That is about 600 times below the H100's critical intensity, so the time of the loads sets its running time.
+| GPU | Peak, TFLOP/s | Memory, TB/s | Ridge, FLOP/byte | Tokens to reach it |
+| --- | --- | --- | --- | --- |
+| [A100 SXM, 80 GB](https://www.nvidia.com/en-us/data-center/a100/) | 312 | 2.039 | 153 | 159 |
+| [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/) | 989 | 3.35 | 295 | 318 |
 
-## Roofline plot
+## One serving step
 
-![Roofline plot: realized FLOP/s against arithmetic intensity for two memory bandwidths](./assets/roofline-plot.png)
+Seconds for one pass, each resource taken alone. The step takes at least the largest of the three. The symbols are [NanoFlow's](https://www.usenix.org/conference/osdi25/presentation/zhu-kan).
 
-*Figure from [How to Scale Your Model](https://jax-ml.github.io/scaling-book/roofline/).*
+| Quantity | Formula | Holds if |
+| --- | --- | --- |
+| Memory | $\text{MemSize} / \text{MemBW}$ | weights and KV cache fill memory, and each byte is read once |
+| Compute | $2 B P / \text{Compute}$ | attention's arithmetic is small beside the matrices' |
+| Network | $4 (N - 1) B D S L / \text{NetBW}$ | tensor parallelism over all $N$ GPUs, with ring collectives |
+| Highest rate, tokens/s | $\text{Compute} / (2P)$ | compute is the largest of the three |
+| Batch where memory and compute are equal | $\dfrac{\text{Compute}}{2P} \cdot \dfrac{\text{MemSize}}{\text{MemBW}}$ | |
+| Requests/s | rate$\,/ (p + d)$ | |
+| Output tokens/s | $d\,\cdot\,$rate$\,/ (p + d)$ | |
 
-With peak compute $\pi$ (FLOP/s) and bandwidth $\beta$ (bytes/s), a computation of intensity $I$ attains at most
+- $B$: tokens in the batch, prefill and decode together. $p$, $d$: prompt and output tokens of an average request.
+- $P$: parameters. $D$: hidden size. $L$: layers. $S$: bytes per number.
+- $N$: GPUs. MemSize, MemBW, Compute and NetBW are sums over all $N$.
+- NetBW counts one direction. NVIDIA's NVLink figures count both, so halve them: 300 GB/s for an A100, 450 for an H100.
 
-$$
-P(I) = \min(\pi,\ \beta I).
-$$
+## Example: Llama 2 70B on eight A100s
 
-On log-log axes the bandwidth limit $\beta I$ is a diagonal of slope 1 and the compute limit $\pi$ a horizontal line. They meet at the critical intensity $\pi / \beta$. In the figure, raising bandwidth from BW1 to BW2 lifts the diagonal and moves the critical intensity left. Algo 1 runs faster as a result, while Algo 2 is compute bound at both.
+$P = 70 \times 10^9$, $D = 8192$, $L = 80$, $S = 2$. Per GPU: 80 GB, 2 TB/s, 280 TFLOP/s as NanoFlow measured it, 300 GB/s.
 
-A memory-bound computation speeds up by moving bytes faster (coalesced access, prefetching, NUMA-local placement), which raises the diagonal. It also speeds up by moving fewer bytes for the same FLOPs (tiling, kernel fusion, lower-precision storage), which moves the computation right. A compute-bound one needs faster arithmetic (tensor cores, lower precision) or fewer FLOPs.
+| | $B = 256$ | $B = 2048$ |
+| --- | --- | --- |
+| Memory | 40 ms | 40 ms |
+| Compute | 16 ms | 128 ms |
+| Network | 4 ms | 31 ms |
+| Limited by | memory | compute |
+| Most tokens/s, per GPU | 800 | 2,000 |
 
-## Matrix multiplication with FP16
+Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s instead of 280, compute takes 115 ms at 2,048 tokens, the ceiling is 2,230 tokens/s and the two are equal at 713.
 
-For $A \in \mathbb{R}^{M \times N}$, $B \in \mathbb{R}^{N \times K}$, and $C = AB$: reads are $2MN + 2NK$ bytes, writes $2MK$ bytes, compute $2MNK$ FLOPs.
+## Left out
 
-$$
-\text{OI}(\text{matmul}) = \frac{2MNK}{2MN + 2NK + 2MK} \approx M \text{ if } N, K \gg M
-$$
-
-In serving, $B$ is a weight matrix read once per batch of $M$ tokens, so intensity grows with batch size. For one $8192 \times 8192$ projection of Llama 2 70B, the exact intensity $8192M / (2M + 8192)$ is about 1 for a single decode token and reaches the H100's 295 at $M \approx 318$.
-
-## Notation for serving throughput
-
-The symbols follow [NanoFlow](https://arxiv.org/abs/2408.12757) (Zhu et al., OSDI 2025). Hardware quantities are totals over all GPUs.
-
-- $N_{\text{GPU}}$: number of GPUs
-- $\text{MemSize}$: memory capacity (GB)
-- $\text{MemBW}$: memory bandwidth (GB/s)
-- $\text{NetBW}$: GPU interconnect bandwidth (GB/s)
-- $\text{Compute}$: peak dense FP16 or BF16 throughput (TFLOP/s)
-
-Model:
-
-- $D_\text{model}$: hidden dimension
-- $L$: number of layers
-- $P_\text{model}$: number of parameters
-- $R_\text{GQA}$: [grouped-query attention](https://arxiv.org/abs/2305.13245) group size (query heads per key-value head); the KV cache shrinks by this factor, leaving room for a larger batch
-- $S_\text{type}$: bytes per element (2 for FP16 and BF16, 1 for INT8)
-
-Workload:
-
-- $B_\text{dense}$: tokens per iteration in the dense, weight-multiplying operations (decodes from many requests plus a few prefills)
-- $p$, $d$: average prompt tokens prefilled and output tokens decoded per request
-
-At $\text{Throughput}_\text{total}$ tokens/s, requests complete at $\frac{\text{Throughput}_\text{total}}{p + d}$ per second and decode throughput is $d\frac{\text{Throughput}_\text{total}}{p + d}$.
-
-## Execution time model
-
-The model assumes the largest batch whose KV caches fit beside the weights, kept full by demand. Each iteration then reads nearly all of GPU memory once:
-
-$$
-T_\text{mem} = \frac{\text{MemSize}}{\text{MemBW}}
-$$
-
-Dense operations cost 2 FLOPs per parameter per token (attention is left out):
-
-$$
-T_\text{compute} = \frac{2 B_\text{dense} P_\text{model}}{\text{Compute}}
-$$
-
-Tensor parallelism needs two all-gathers and one all-reduce (or two all-reduces) per layer on the $B_\text{dense} \times D_\text{model}$ activations. An all-reduce moves twice the data of an all-gather, so a layer costs about four all-gathers. A ring all-gather sends $N_\text{GPU} - 1$ copies of the tensor in total, rounded to $N_\text{GPU}$:
-
-$$
-T_\text{net} \approx \frac{4 N_\text{GPU} B_\text{dense} D_\text{model} S_\text{type} L}{\text{NetBW}}
-$$
-
-With perfect overlap an iteration takes at least $\max(T_\text{mem}, T_\text{compute}, T_\text{net})$. When compute is the largest term, throughput is at most
-
-$$
-\frac{B_\text{dense}}{T_\text{compute}} = \frac{\text{Compute}}{2 P_\text{model}}\ \text{tokens/s}.
-$$
-
-### Example: Llama 2 70B on eight A100s
-
-Eight A100 80 GB GPUs give $\text{MemSize} = 640$ GB, $\text{MemBW} \approx 16$ TB/s, $\text{Compute} = 2{,}496$ TFLOP/s and $\text{NetBW} = 4.8$ TB/s over NVLink. [Llama 2 70B](https://arxiv.org/abs/2307.09288) has $D_\text{model} = 8192$, $L = 80$, $P_\text{model} \approx 70 \times 10^9$ and $S_\text{type} = 2$ in BF16. With $B_\text{dense} = 2048$:
-
-- $T_\text{mem} = 640\ \text{GB} / 16\ \text{TB/s} = 40$ ms
-- $T_\text{compute} = 2 \cdot 2048 \cdot 70 \times 10^9 / (2.496 \times 10^{15}) \approx 115$ ms
-- $T_\text{net} \approx 8.6 \times 10^{10}\ \text{bytes} / 4.8\ \text{TB/s} \approx 18$ ms
-
-Compute is the bottleneck, and throughput is at most $2.496 \times 10^{15} / (1.4 \times 10^{11}) \approx 17{,}800$ tokens/s, about 2,230 per GPU. Setting $T_\text{mem} = T_\text{compute}$ shows that batches below about 710 tokens would be memory bound. [[ml/serving-systems/performance-modeling|Performance Modeling]] derives these ratios and compares the bound with measured serving systems.
-
-## Related notes
-
-- [[ml/serving-systems/performance-modeling|Performance Modeling]]
-- [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]
-- [[ml/serving-systems/batching|Batching]]
-- [[hardware/computer-architecture/simd-vectors-gpus-accelerators|From SIMD to SIMT: Vectors, GPUs, and Accelerators]]
+Time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, memory that isn't full, and the latency of any one request.
