@@ -1,5 +1,6 @@
 """Prints the tables of the note and the numbers around them."""
 import json
+import random
 
 
 def mean(xs):
@@ -69,6 +70,41 @@ for name in ("sgd", "adam"):
                             got.append((t / 1000, sum(r["gradients"]) / 5 * t / r["marks_ms"][-1], r["rate"]))
                 t, g, rate = min(got)
                 print(f"  {name:5} {target}%  {n:2} workers {'in step ' if bound == 0 else 'no bound'}   {g:6.0f}  {t:4.1f} s  rate {rate:g}")
+
+
+
+def gradients(name, n, bound, pick, target=75):
+    """Gradients and milliseconds to the target with these seeds, at the fastest rate."""
+    got = []
+    for r in rows:
+        if (r["n"], r["optimizer"], r["bound"]) == (n, name, bound):
+            t = crossing(columns([r["acc"][i] for i in pick]), r["marks_ms"], target)
+            if t:
+                got.append((t, sum(r["gradients"]) / 5 * t / r["marks_ms"][-1]))
+    return min(got)
+
+
+def lone(name, pick, target=75):
+    got = [crossing(columns([r["acc"][i] for i in pick]), r["marks_gradients"], target)
+           for r in alone if r["optimizer"] == name]
+    return min(g for g in got if g)
+
+
+random.seed(1)
+draws = [[random.randrange(5) for _ in range(5)] for _ in range(2000)]
+print("seeds drawn again 2,000 times, 75%: 5%, middle and 95%")
+for name in ("sgd", "adam"):
+    ratios = {"time, no bound / in step, 4": [], "time, no bound / in step, 16": [],
+              "gradients, averaging 16 / alone": [], "gradients, 15 late / alone": []}
+    for pick in draws:
+        for n in (4, 16):
+            step, free = gradients(name, n, 0, pick), gradients(name, n, None, pick)
+            ratios[f"time, no bound / in step, {n}"].append(free[0] / step[0])
+        ratios["gradients, averaging 16 / alone"].append(step[1] / lone(name, pick))
+        ratios["gradients, 15 late / alone"].append(free[1] / lone(name, pick))
+    for what, q in ratios.items():
+        q.sort()
+        print(f"  {name:5} {what:32}", " ".join(f"{q[int(len(q) * p)]:.2f}" for p in (0.05, 0.5, 0.95)))
 
 print("largest rate at which Adam learns with every seed, by updates late")
 print(" ", {r["delay"]: r["rate"] for r in json.load(open("stale-limit-adam.json")) if r["learns"]})

@@ -235,11 +235,11 @@ def main_limit_adam():
 
 # For `reach`: rates around the best of `race`, by (optimizer, bound, n).
 REACH_RATES = {
-    ("sgd", 0, 4): [0.04, 0.08, 0.16],
+    ("sgd", 0, 4): [0.04, 0.08, 0.16, 0.32],
     ("sgd", math.inf, 4): [0.02, 0.04, 0.08],
     ("sgd", 0, 16): [0.08, 0.16, 0.32],
-    ("sgd", math.inf, 16): [0.005, 0.01, 0.02],
-    ("adam", 0, 4): [0.001, 0.002, 0.004, 0.008],
+    ("sgd", math.inf, 16): [0.005, 0.01, 0.02, 0.04],
+    ("adam", 0, 4): [0.001, 0.002, 0.004, 0.008, 0.016],
     ("adam", math.inf, 4): [0.00025, 0.0005, 0.001],
     ("adam", 0, 16): [0.002, 0.004, 0.008],
     ("adam", math.inf, 16): [0.00003125, 0.0000625, 0.000125, 0.00025],
@@ -261,7 +261,7 @@ def main_reach():
 
 def main_alone():
     rows, marks = [], list(range(50, 3001, 50))
-    for name, rates in (("sgd", [0.04, 0.08, 0.16]), ("adam", [0.00025, 0.0005, 0.001])):
+    for name, rates in (("sgd", [0.04, 0.08, 0.16]), ("adam", [0.00025, 0.0005, 0.001, 0.002, 0.004, 0.008])):
         for rate in rates:
             runs = []
             for seed in range(1, 6):
