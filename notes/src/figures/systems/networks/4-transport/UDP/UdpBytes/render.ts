@@ -15,6 +15,9 @@ export const changed = (p: Packet, at: number): boolean => p[at] !== START[at] |
 
 const char = (c: number): string => (c > 32 && c < 127 ? String.fromCharCode(c) : "·");
 
+/** The checksum is there and doesn't fit. */
+export const wrong = (p: Packet): boolean => word(p, SUM) !== 0 && word(p, SUM) !== checksum(p);
+
 /** What a word means, under it. An address has one caption for its two words. */
 export function captions(p: Packet): Record<number, string> {
   const sum = word(p, SUM);
@@ -24,7 +27,7 @@ export function captions(p: Packet): Record<number, string> {
     [SPORT]: String(word(p, SPORT)),
     [DPORT]: String(word(p, DPORT)),
     [LEN]: String(word(p, LEN)),
-    [SUM]: sum === 0 ? "none" : sum === checksum(p) ? "right" : "wrong",
+    [SUM]: sum === 0 ? "none" : wrong(p) ? "wrong" : "right",
   };
   for (const at of WORDS) if (at === DATA) out[at] = "number";
   else if (at > DATA) out[at] = char(p[at]) + (at + 1 < p.length ? char(p[at + 1]) : "");
@@ -41,14 +44,14 @@ export function verdict(p: Packet, r: Outcome): string {
     const what = asks ? `The name server is asked for <span class="ub-name">${esc(asks)}</span>.` : r.to === 0 ? `The name server gets ${bytes(r.data.length)}, which aren’t a question it can read.` : "It passes for the reply that this socket was waiting for.";
     return `<b class="ub-in">Delivered.</b> ${what}${short}${zero}`;
   }
-  if (r.why === "checksum") return `<b>Dropped.</b> The checksum should be ${hex(checksum(p))} and is ${hex(word(p, SUM))}. ${silent}`;
-  if (r.why === "length") return `<b>Dropped.</b> ${n < 8 ? `Length counts the header too, so it can't be less than 8.` : `Length claims ${bytes(n)}, and only ${p.length - SPORT} came.`} ${silent}`;
-  if (r.why === "source") return `<b>Dropped.</b> No packet from outside can come from ${address(p, SRC)}. ${silent}`;
+  if (r.why === "checksum") return `<b class="ub-out">Dropped.</b> The checksum should be ${hex(checksum(p))} and is ${hex(word(p, SUM))}. ${silent}`;
+  if (r.why === "length") return `<b class="ub-out">Dropped.</b> ${n < 8 ? `Length counts the header too, so it can't be less than 8.` : `Length claims ${bytes(n)}, and only ${p.length - SPORT} came.`} ${silent}`;
+  if (r.why === "source") return `<b class="ub-out">Dropped.</b> No packet from outside can come from ${address(p, SRC)}. ${silent}`;
   if (r.why === "nobody") {
     const mine = SOCKETS.find((s) => s.port === port && s.peer);
-    return mine?.peer ? `<b>Refused.</b> The socket on port ${port} takes nothing but what comes from ${mine.peer.addr}, port ${mine.peer.port}.` : `<b>Refused.</b> No socket has port ${port}.`;
+    return mine?.peer ? `<b class="ub-out">Refused.</b> The socket on port ${port} takes nothing but what comes from ${mine.peer.addr}, port ${mine.peer.port}.` : `<b class="ub-out">Refused.</b> No socket has port ${port}.`;
   }
-  if (r.why === "nowhere") return `<b>Lost.</b> ${address(p, DST)} isn’t the address of any one machine. ${silent}`;
+  if (r.why === "nowhere") return `<b class="ub-out">Lost.</b> ${address(p, DST)} isn’t the address of any one machine. ${silent}`;
   return `<b>Gone to another machine.</b> ${address(p, DST)} ${r.fault ? `finds the ${r.fault === "source" ? "source address" : r.fault} wrong and drops it. ${silent}` : "gets it, and nothing in it looks wrong."}`;
 }
 
@@ -61,7 +64,7 @@ export function back(p: Packet, r: Outcome): string {
 }
 
 const box = (p: Packet, at: number, label: string, hand: Hand): string => {
-  const cls = ["ub-box", changed(p, at) && at !== SUM && "ub-changed", at === SUM && "ub-sum"].filter(Boolean).join(" ");
+  const cls = ["ub-box", changed(p, at) && at !== SUM && "ub-changed", at === SUM && "ub-sum", at === SUM && wrong(p) && "ub-wrong"].filter(Boolean).join(" ");
   const d = digits(at);
   return `<input type="text" data-at="${at}" value="${shown(p, at)}" maxlength="${d}" size="${d}" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${label}, in hex" class="${cls}"${at === SUM && hand === "sender" ? " readonly" : ""} disabled>`;
 };
@@ -77,9 +80,9 @@ export function render(s: State): string {
   return `<div class="ub-bytes" data-part="bytes">
 <div class="ub-group ub-ip"><p class="ub-title">From the IP header</p><div class="ub-row">${pair(SRC, "from")}${pair(DST, "to")}</div></div>
 <div class="ub-group"><p class="ub-title">UDP header</p><div class="ub-row">${one(SPORT, "from port")}${one(DPORT, "to port")}${one(LEN, "length")}${one(SUM, "checksum")}</div></div>
+<p class="ub-verdict ub-all" data-part="verdict" aria-live="polite">${verdict(p, r)}</p>
 <div class="ub-group ub-all"><p class="ub-title">Data</p><div class="ub-row ub-eight">${data}</div></div>
 </div>
 <fieldset class="ub-hand"><legend class="ub-legend">Your edits are made by</legend>${hand("sender", "the sender, who then fills in the checksum")}${hand("wire", "the network, on the way")}</fieldset>
-<p class="ub-verdict" data-part="verdict" aria-live="polite">${verdict(p, r)}</p>
 <div class="ub-host"><p class="ub-title">Ports open on ${HOST}</p><ul class="ub-sockets" data-part="sockets">${sockets}</ul><p class="ub-back">Going back: <b class="ub-reply" data-part="back">${back(p, r)}</b></p></div>`;
 }

@@ -1,6 +1,6 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { SUM, edit, receive, state, take, word, type Hand, type State } from "./model.ts";
-import { back, captions, changed, digits, shown, verdict } from "./render.ts";
+import { back, captions, changed, digits, shown, verdict, wrong } from "./render.ts";
 
 define("udp-bytes", (root) => {
   const grid = part(root, "bytes");
@@ -21,6 +21,7 @@ define("udp-bytes", (root) => {
       if (i === SUM) {
         b.readOnly = s.hand === "sender";
         b.classList.toggle("ub-changed", s.hand === "wire" && changed(s.packet, i));
+        b.classList.toggle("ub-wrong", wrong(s.packet));
       }
     }
     for (const e of caps) e.textContent = c[Number(e.dataset.cap)];
