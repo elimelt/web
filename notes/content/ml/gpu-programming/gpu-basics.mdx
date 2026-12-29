@@ -59,7 +59,7 @@ This is the inside of a GPU kernel that adds two arrays:
 
 <Listing id="add" file="gpu-basics-experiments/kernels.cu" lines="7-9" lang="cpp" name="kernels.cu" />
 
-For an H100 it compiles to ten instructions. Threads run them in groups of 32, and a group that has the hardware to itself can do nothing in 649 of every 667 cycles, because it is waiting for its two loads. The GPU does nothing to shorten that wait. How many such groups does it take until the hardware is never idle?
+Each thread starts at its own `i` and jumps ahead by the number of threads, so together they cover the arrays. For an H100 the loop compiles to ten instructions. Threads run them in groups of 32, and a group that has the hardware to itself spends 649 of every 667 cycles waiting for its two loads. Nothing in the GPU shortens that wait. How many groups should share the hardware before one more is no use?
 
 ## Ten instructions, 667 cycles
 
@@ -67,7 +67,7 @@ The group of 32 is called a warp. Its threads execute the same instruction at th
 
 <LoopTurn />
 
-A load from the GPU's memory takes about 656 cycles, and the result of an addition can be used after 4.<Side>[Luo et al.](https://arxiv.org/abs/2501.12084) measured 656 on an H800, the H100's close relative. [Another study](https://arxiv.org/abs/2608.15764) measured 353 ns on an H100 SXM, which is 699 cycles at 1.98 GHz. With 699 the warp counts for the additions below stay the same, and nine warps of multiply-adds give 92% where the text says 95%.</Side> A CPU core would guess ahead, look for later instructions it can already run, and keep recent data in large caches. A warp issues its instructions in order and stops at the first one whose inputs are missing, here the addition. What the GPU has instead is other warps.
+The cycles come from a simulation built on two published measurements: a load from the GPU's memory takes about 656 cycles, and the result of an addition can be used after 4.<Side>[Luo et al.](https://arxiv.org/abs/2501.12084) measured 656 on an H800, the H100's close relative. [Another study](https://arxiv.org/abs/2608.15764) measured 353 ns on an H100 SXM, which is 699 cycles at 1.98 GHz. With 699 the warp counts for the additions below stay the same, and nine warps of multiply-adds give 92% where the text says 95%.</Side> A CPU core would guess ahead, look for later instructions it can already run, and keep recent data in large caches. A warp issues its instructions in order and stops at the first one whose inputs are missing, here the addition. What the GPU has instead is other warps.
 
 ## Who else can issue
 
@@ -81,7 +81,7 @@ Below is one scheduler with a single warp of the addition. Add warps until one m
 
 <WarpTimeline id="loop" />
 
-<Try on="loop" do="add 6">Six warps</Try> are enough. The scheduler still issues in only 8% of cycles, but now the memory is always busy. A turn of the loop moves 384 bytes: two loads and a store, for 32 threads, 4 bytes each. One scheduler's share of the H100's 3.35 TB/s is 3.2 bytes per cycle, so a turn needs 120 cycles of transfer, and the 667 cycles of a lone warp have room for five and a half of those. A <Try on="loop" do="add 7">seventh warp</Try> only makes every load wait longer in the queue.
+<Try on="loop" do="add 6">Six warps</Try> are enough. The scheduler still issues in only 8% of cycles, but now the memory is always busy. One iteration moves 384 bytes: two loads and a store, for 32 threads, 4 bytes each. One scheduler's share of the H100's 3.35 TB/s is 3.2 bytes per cycle, so an iteration needs 120 cycles of transfer, and the 667 cycles of a lone warp have room for five and a half of those. A <Try on="loop" do="add 7">seventh warp</Try> only makes every load wait longer in the queue.
 
 This is how a GPU gets 8 times the bandwidth of a CPU although each load takes 5 times as long. An H200 reads 4,800 GB/s at about 370 ns, and an EPYC 9555 reads 576 GB/s at about 70 ns.<Side>From the lectures of CSE 599K, *LLM Serving Systems*, University of Washington, Spring 2025 (Prof. Baris Kasikci, TA Kan Zhu), except the 370 ns: that is Luo et al.'s 656 cycles at 1,755 MHz.</Side> Multiply the two, and the CPU has 40 KB on the way at any moment and the GPU 1.8 MB, which is 444,000 floats requested and not yet arrived. Only a program with an enormous number of independent loads can keep that up.
 
@@ -91,13 +91,13 @@ Load 16 bytes per thread instead of 4, and <Try on="loop" do="add_v4 2">two warp
 
 Now give the warps some arithmetic. The third loop loads one float and puts it through 128 multiply-adds, each of which needs the result of the one before. Here the memory never fills up, and the scheduler is what runs out: it issues in 45% of cycles with <Try on="loop" do="poly 4">four warps</Try> and in 95% with <Try on="loop" do="poly 9">nine</Try>.
 
-Both limits follow from [Little's law](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf). Say a warp alone takes $T_1$ cycles for a turn, in which it issues $n$ instructions and moves $D$ bytes, and the memory gives this scheduler $\beta$ bytes per cycle. Then $W$ warps can make it issue in at most this share of cycles:
+Both limits follow from Little's law, as [Volkov](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.pdf) applied it to GPUs: the work in flight is the rate times the wait. Say a warp alone takes $T_1$ cycles for an iteration, in which it issues $n$ instructions and moves $D$ bytes, and the memory gives this scheduler $\beta$ bytes per cycle. Then $W$ warps can make it issue in at most this share of cycles:
 
 $$
 U(W) \le \min\left(1,\ \frac{W n}{T_1},\ \frac{n \beta}{D}\right)
 $$
 
-The middle term grows with every warp. The other two don't, and whichever of them is reached first ends the gain. The number of warps worth having is the smaller of the last two columns, in bold.
+The middle term grows with every warp. The other two don't, and whichever of them is reached first ends the gain. In the table, the number of warps worth having is the smaller of the last two columns, in bold.
 
 | Loop | $n$ | $D$, bytes | $T_1$, cycles | Warps to fill the scheduler | Warps to fill the memory |
 | --- | --- | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ If a loop needs more than 16 warps, each warp has to bring more work of its own.
 
 ## Shorter waits
 
-Most of $T_1$ is the distance to the data. If the addition's three arrays were in shared memory, a turn would take 40 cycles instead of 667. Three or four warps would then fill the shared memory's 128 bytes per cycle, and the scheduler would issue in 83% of cycles instead of 8%.
+Most of $T_1$ is the distance to the data. If the addition's three arrays were in shared memory, an iteration would take 40 cycles instead of 667. Three or four warps would then fill the shared memory's 128 bytes per cycle, and the scheduler would issue in 83% of cycles instead of 8%.
 
 | Where the data is | Size on an H100 | Cycles for a load | Bytes per cycle, whole GPU |
 | --- | --- | --- | --- |
@@ -189,6 +189,6 @@ From NVIDIA's [compatibility guide](https://docs.nvidia.com/cuda/inline-ptx-asse
 
 **Left out:** caches, the time to fetch instructions, the limits of the load units, and the half rate of integer multiplies. Each of these would make a real scheduler issue less, not more.
 
-The figure's code agrees with a separate Python version on 42 settings, and with turns of the loop worked out by hand. [Scripts, machine code and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-basics-experiments).
+The figure's code agrees with a separate Python version on 42 settings, and with iterations worked out by hand. [Scripts, machine code and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-basics-experiments).
 
 </details>
