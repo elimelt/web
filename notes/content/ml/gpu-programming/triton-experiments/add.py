@@ -24,7 +24,7 @@ def add(a, b, BLOCK_SIZE=1024):
 def bandwidth(n=100_000_000, calls=100):
     a = torch.rand(n, device="cuda")
     b = torch.rand(n, device="cuda")
-    # The first call compiles the kernel. Not timed.
+    # The first call compiles the kernel, so don't time it.
     assert torch.allclose(add(a, b), a + b)
 
     start = torch.cuda.Event(enable_timing=True)
