@@ -13,7 +13,7 @@ export function recipeHtml(r: Recipe): string {
     .map((t, i) => {
       const size = show({ n: t.times.n < 0n ? -t.times.n : t.times.n, d: t.times.d });
       const sign = t.times.n < 0n ? (i ? "− " : "−") : i ? "+ " : "";
-      return `<span>${sign}${size === "1" ? "" : size}${name(t.of)}</span>`;
+      return `<span>${sign}${size === "1" ? "" : size.includes("/") ? `(${size})` : size}${name(t.of)}</span>`;
     })
     .join(" ");
 }
