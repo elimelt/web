@@ -29,6 +29,8 @@ define("replica-survivor", (root) => {
   enable(root);
   draw();
   return {
+    // From the position in question down to the answers.
+    target: () => root.querySelector(".rs-token"),
     /** The follower and how many messages it has taken since: "far 3". */
     apply(state) {
       const [f, k] = state.split(" ");

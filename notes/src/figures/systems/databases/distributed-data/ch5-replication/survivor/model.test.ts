@@ -29,11 +29,12 @@ test("PostgreSQL did the same: the recorded run passes the old position with ano
   const dir = new URL("../../../../../../../content/systems/databases/distributed-data/ch5-replication-experiments/", import.meta.url);
   const out = readFileSync(new URL("positions-reuse.txt", dir), "utf8").split("\n");
   const token = out[out.indexOf("leader> select pg_current_wal_lsn();") + 1].trim();
-  const ask = out.indexOf(`far> select pg_last_wal_replay_lsn() >= '${token}';`);
+  // The question takes two lines, and the answer stands under the second.
+  const ask = out.indexOf(`   > >= '${token}';`);
   const again = out.indexOf(out[ask], ask + 1);
   assert.equal(out[ask + 1].trim(), "f");
   assert.equal(out[again + 1].trim(), "t");
-  assert.ok(!out.slice(again).join().includes("garden"));
+  assert.ok(!out.slice(again).join().includes("home"));
   const end = out[out.length - 2].trim().split(/\s+/)[1];
   const lsn = (x: string) => x.split("/").map((h) => Number.parseInt(h, 16)).reduce((a, b) => a * 2 ** 32 + b);
   assert.ok(lsn(token) > lsn(end));
