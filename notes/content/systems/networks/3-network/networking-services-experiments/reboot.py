@@ -1,6 +1,6 @@
 """Restart a Linux router under a running TCP connection. Needs root.
 
-    python3 reboot.py plain     (then nat, then shared: each adds to reboot.json)
+    python3 reboot.py plain     (then nat, firewall and shared: each adds to reboot.json)
 
     client, other -- [LAN bridge] -- router -- [WAN bridge] -- server
 
@@ -12,6 +12,8 @@ builds it again with the same addresses, MAC addresses and rules.
 Case        Router          Who sends first after the restart
 plain       forwards        client, or server; or the client while it is off
 nat         masquerades     client, or server
+firewall    masquerades and drops what comes from outside for no connection
+                            it knows: the server, and 6 s later the client
 shared      masquerades     two clients that use the same source port: the one
                             that connected first, or the other
 """
@@ -53,6 +55,10 @@ def router(nat):
     plug("router", "wan", "203.0.113.1", "02:00:00:00:00:02", "wan")
     if nat:
         sh("iptables -t nat -A POSTROUTING -o wan -j MASQUERADE", "router")
+    if nat == "firewall":
+        for chain in ("INPUT", "FORWARD"):
+            sh(f"iptables -A {chain} -i wan -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", "router")
+            sh(f"iptables -A {chain} -i wan -j DROP", "router")
     sh("sysctl -qw net.ipv4.ip_forward=1", "router")
 
 
@@ -149,6 +155,22 @@ def one(nat, first):
     return {"peer": peer[0], "before": before, "after": after, "reply": reply}
 
 
+def firewall():
+    build("firewall")
+    ls = inside("server", lambda: socket.create_server(("", PORT)))
+    c = inside("client", lambda: connect("client", 5000))
+    s, _ = ls.accept()
+    out = {"before": [send_and_wait(c, s, b"hello"), send_and_wait(s, c, b"hi")]}
+    restart("firewall")
+    out["server speaks"] = send_and_wait(s, c, b"still there?", limit=6)
+    out["then client"] = send_and_wait(c, s, b"I am")
+    # What the server said in vain is still under way.
+    out["server heard after all"] = send_and_wait(c, c, b"", want=b"still there?")
+    for x in (c, s, ls):
+        x.close()
+    return out
+
+
 def shared(first):
     build(True)
     ls = inside("server", lambda: socket.create_server(("", PORT)))
@@ -169,6 +191,7 @@ def shared(first):
 CASES = {
     "plain": [(f"plain, {f}", lambda f=f: one(False, f)) for f in ("client", "server", "meanwhile")],
     "nat": [(f"nat, {f}", lambda f=f: one(True, f)) for f in ("client", "server")],
+    "firewall": [("firewall, server", firewall)],
     "shared": [(f"shared, {f}", lambda f=f: shared(f)) for f in ("older", "newer")],
 }
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { FLOWS, ROUTERS, added, count, dropped, follow, play, rerouted, route, step, type Net } from "./model.ts";
-import { OPENING, render, said } from "./render.ts";
+import { FLOWS, ROUTERS, added, count, dropped, follow, play, rerouted, route, stale, step, type Net } from "./model.ts";
+import { OPENING, parts, render, said, view } from "./render.ts";
 
 const FIXTURES = new URL("../../../../../../../content/systems/networks/3-network/networking-services-experiments/figure_fixtures.json", import.meta.url);
 
@@ -47,8 +47,33 @@ test("a host's only router takes the host with it, in both networks", () => {
 
 test("the figure is finished before any script runs", () => {
   const html = render();
-  assert.match(html, /One of the conversations gets through/);
+  assert.equal(OPENING, "");
+  assert.match(html, /All three conversations get through/);
+  assert.match(html, /16 rows/);
+  assert.match(html, /9 rows</);
   assert.equal((html.match(/<svg/g) ?? []).length, 2);
   assert.ok(!html.includes("undefined"));
-  assert.match(said(play(""), play(OPENING), "off R2").datagrams, /all three/i);
+});
+
+test("what the captions say once R2 is off, and on again", () => {
+  const off = parts(view("off R2"));
+  assert.equal(off["datagram-say"], "All three conversations get through. R1 and R4 changed 2 rows each.");
+  assert.equal(off["circuit-say"], "One of the conversations gets through. 2 rows went with R2. No other row changed.");
+  assert.equal(off["circuit-count"], "7 rows, 4 of dead circuits");
+  assert.deepEqual(ROUTERS.map((r) => stale(play("off R2, on R2"), r).length), [2, 0, 0, 2]);
+  assert.equal(parts(view("off R2, on R2, call"))["circuit-count"], "9 rows");
+});
+
+test("setting up writes three rows for each circuit, even when the old labels are free again", () => {
+  const says = (script: string) => parts(view(script))["circuit-say"];
+  assert.match(says("off R2, on R2, call"), /wrote 6 rows/);
+  // The labels after the second set-up are those of the first.
+  assert.match(says("off R1, on R1, call, off R3, on R3, call"), /wrote 3 rows/);
+  for (const r of ROUTERS)
+    for (const again of ROUTERS) {
+      const before = play(`off ${r}, on ${r}, call, off ${again}, on ${again}`);
+      const dead = FLOWS.filter((f) => !follow(before, f).arrives).length;
+      const now = step(before, "call");
+      assert.equal(ROUTERS.reduce((s, x) => s + added(before, now, x).length, 0), 3 * dead);
+    }
 });

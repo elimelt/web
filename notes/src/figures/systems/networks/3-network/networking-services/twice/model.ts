@@ -151,8 +151,10 @@ export const play = (script: string): Net => parse(script).reduce(step, start())
 export const rerouted = (before: Net, now: Net, r: Router): Host[] => (now.on.has(r) ? [...now.routes[r]].filter(([h, to]) => !before.on.has(r) || before.routes[r].get(h) !== to).map(([h]) => h) : []);
 /** Datagram rows at r that are gone, though r is on. */
 export const dropped = (before: Net, now: Net, r: Router): Host[] => (now.on.has(r) && before.on.has(r) ? [...before.routes[r].keys()].filter((h) => !now.routes[r].has(h)) : []);
-/** Circuit rows at r that weren't there before. */
-export const added = (before: Net, now: Net, r: Router): Row[] => now.rows[r].filter((x) => !before.rows[r].some((y) => y.flow === x.flow && y.from === x.from && y.label === x.label && y.to === x.to && y.next === x.next));
+/** Circuit rows at r that the last step wrote, also where the same labels were free again: step() keeps the rows it leaves alone. */
+export const added = (before: Net, now: Net, r: Router): Row[] => now.rows[r].filter((x) => !before.rows[r].includes(x));
+/** Circuit rows of conversations that no longer get through. */
+export const stale = (net: Net, r: Router): Row[] => net.rows[r].filter((x) => !follow(net, x.flow).arrives);
 export const count = (net: Net): { routes: number; rows: number } => ({
   routes: ROUTERS.reduce((s, r) => s + net.routes[r].size, 0),
   rows: ROUTERS.reduce((s, r) => s + net.rows[r].length, 0),

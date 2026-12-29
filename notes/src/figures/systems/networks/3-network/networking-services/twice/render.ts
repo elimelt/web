@@ -1,7 +1,7 @@
 // Markup of the two networks: a drawing and four tables for each. A colour is
 // one conversation, so the datagram tables have none.
 
-import { FLOWS, HOSTS, LINKS, ROUTERS, added, count, dropped, follow, isRouter, parse, play, rerouted, route, start, step, type Event, type Flow, type Net, type Node, type Router } from "./model.ts";
+import { FLOWS, HOSTS, LINKS, ROUTERS, added, count, dropped, follow, isRouter, parse, play, rerouted, route, stale, start, step, type Event, type Flow, type Net, type Node, type Router } from "./model.ts";
 
 type P = [number, number];
 const W = 360;
@@ -86,11 +86,11 @@ function datagramTables(before: Net, now: Net): string {
 }
 
 function circuitTables(before: Net, now: Net): string {
-  const dead = FLOWS.filter((f) => !follow(now, f).arrives);
   return ROUTERS.map((r) => {
     const fresh = added(before, now, r);
+    const cut = stale(now, r);
     const rows = now.rows[r].map((x) => {
-      const cls = [`st-of st-${x.flow}`, fresh.includes(x) ? "st-new" : "", dead.includes(x.flow) ? "st-stale" : ""].filter(Boolean).join(" ");
+      const cls = [`st-of st-${x.flow}`, fresh.includes(x) ? "st-new" : "", cut.includes(x) ? "st-stale" : ""].filter(Boolean).join(" ");
       return `<tr class="${cls}"><td>${x.from} <b>${x.label}</b></td><td>${x.to} <b>${x.next}</b></td></tr>`;
     });
     return table(r, ["in", "out"], rows, now.on.has(r));
@@ -117,7 +117,7 @@ export function said(before: Net, now: Net, event?: Event): { datagrams: string;
     const lost = ROUTERS.map((x) => [x, dropped(before, now, x).length] as const).filter(([, n]) => n);
     const tell = (xs: typeof moved, did: string): string => (xs.length ? `${list(xs.map(([x]) => x))} ${did} ${rowsOf(xs[0][1])}${xs.length > 1 ? " each" : ""}.` : "");
     d = `${tell(moved, "changed")} ${tell(lost, "dropped")}`.trim() || "No table had to change.";
-    c = before.rows[r].length ? `${rowsOf(before.rows[r].length)} went with ${r}.` : `${r} held no rows.`;
+    c = before.rows[r].length ? `${rowsOf(before.rows[r].length)} went with ${r}. No other row changed.` : `${r} held no rows.`;
   } else if (event) {
     d = `${r} started empty and has ${rowsOf(now.routes[r].size)} again.`;
     c = `${r} started empty and stays empty.`;
@@ -143,6 +143,7 @@ export function view(script: string): View {
 export function parts({ before, now, event }: View): Record<string, string> {
   const says = said(before, now, event);
   const n = count(now);
+  const useless = ROUTERS.reduce((s, r) => s + stale(now, r).length, 0);
   return {
     "datagram-net": drawing(now, false),
     "datagram-say": says.datagrams,
@@ -150,30 +151,30 @@ export function parts({ before, now, event }: View): Record<string, string> {
     "datagram-tables": datagramTables(before, now),
     "circuit-net": drawing(now, true),
     "circuit-say": says.circuits,
-    "circuit-count": rowsOf(n.rows),
+    "circuit-count": rowsOf(n.rows) + (useless ? `, ${useless} of dead circuits` : ""),
     "circuit-tables": circuitTables(before, now),
   };
 }
 
 export const broken = (net: Net): boolean => FLOWS.some((f) => !follow(net, f).arrives);
 
-export const OPENING = "off R2";
+export const OPENING = "";
 
 export function render(): string {
   const v = view(OPENING);
   const p = parts(v);
   const slot = (name: string, tag = "div", cls = ""): string => `<${tag} data-part="${name}"${cls ? ` class="${cls}"` : ""}>${p[name]}</${tag}>`;
-  const net = (kind: string, title: string): string => `<section class="st-net"><h4>${title}</h4>${slot(`${kind}-net`)}${slot(`${kind}-say`, "p", "st-say")}</section>`;
+  const net = (kind: string, title: string, carries: string): string => `<section class="st-net"><h4>${title}: <span>${carries}</span></h4>${slot(`${kind}-net`)}${slot(`${kind}-say`, "p", "st-say")}</section>`;
   const tables = (kind: string, title: string): string => `<section class="st-tables"><h4>${title}: ${slot(`${kind}-count`, "span")}</h4>${slot(`${kind}-tables`, "div", "st-grid")}</section>`;
   const switches = ROUTERS.map((r) => `<button type="button" role="switch" data-switch="${r}" aria-checked="${v.now.on.has(r)}" aria-label="Router ${r}" disabled>${r} <span>${v.now.on.has(r) ? "on" : "off"}</span></button>`).join("");
   return `<div class="st-controls"><div class="st-switches">${switches}</div><button type="button" name="call" disabled>Set up broken circuits again</button></div>
+<p class="st-key">${FLOWS.map((f) => `<span class="st-${f}"><i></i>${NAME[f]}</span>`).join("")}<span class="st-k-new">just written</span><s>of a dead circuit</s></p>
 <div class="st-pair">
-${net("datagram", "Datagrams")}
-${net("circuit", "Circuits")}
+${net("datagram", "Datagrams", "packets carry the destination")}
+${net("circuit", "Circuits", "packets carry a label")}
 ${tables("datagram", "Datagram tables")}
 ${tables("circuit", "Circuit tables")}
 </div>
-<p class="st-key">${FLOWS.map((f) => `<span class="st-${f}"><i></i>${NAME[f]}</span>`).join("")}<span class="st-k-new">just written</span><s>leads nowhere</s></p>
 <p class="st-live" data-part="live" aria-live="polite"></p>`;
 }
 
