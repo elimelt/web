@@ -14,7 +14,9 @@ linkem; no Python packages:
     cc -O2 -Wall -o linkem linkem.c
     flock /tmp/locks/bench.lock taskset -c 2,3 python3 run.py --rtt 50 --reps 20 --rmem-max 262144 --out raw/rtt50.jsonl
     (likewise --rtt 20 and --rtt 100 with --reps 10), then python3 analyze.py raw/rttX.jsonl > raw/rttX.analysis.json
-    for each and python3 summarize.py raw/rtt*.analysis.json > summary.json
+    for each and python3 summarize.py raw/rtt{20,50,100}.analysis.json > summary.json
+
+summary-default-buffer.json is the same at --rtt 50 --reps 10 --modes h2 h2i without --rmem-max.
 
 Clean and lossy runs of both modes are interleaved within each repetition.
 Both namespaces use Reno (a network namespace may select only an algorithm in
