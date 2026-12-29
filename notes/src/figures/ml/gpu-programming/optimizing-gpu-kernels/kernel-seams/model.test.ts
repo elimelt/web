@@ -56,5 +56,9 @@ test("markup", () => {
   assert.equal(chainHtml(usual(), true).match(/data-seam/g)?.length, 10);
   assert.match(barsHtml(apart()), /in 11 kernels/);
   assert.match(barsHtml(apart()), /Nothing joined/);
+  // Attention with its projection: nothing saved but a launch, and no "0.0 µs".
+  const pair = barsHtml(apart().map((_, i) => i === 3));
+  assert.match(pair, /2\.05 ms, as before/);
+  assert.doesNotMatch(pair, /0\.0 µs|2\.05 ms instead/);
   assert.match(render(), /disabled/);
 });

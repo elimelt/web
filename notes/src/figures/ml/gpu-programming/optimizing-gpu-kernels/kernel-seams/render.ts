@@ -39,8 +39,10 @@ export function barsHtml(joined: Joined): string {
     const left = now.run + now.launch;
     const share = Math.round((1 - left / all) * 100);
     const parts = kernels(joined).length;
-    const say = parts === OPS.length ? `${us(all)} in ${parts} kernels` : `${us(left)} instead of ${us(all)}, ${share}% less`;
-    const key = parts === OPS.length ? "Nothing joined, nothing saved" : `Saved: <span class="ks-k ks-run"></span>${us(saved[0])} running, <span class="ks-k ks-launch"></span>${us(saved[1])} launching`;
+    const say = parts === OPS.length ? `${us(all)} in ${parts} kernels` : us(left) === us(all) ? `${us(all)}, as before` : `${us(left)} instead of ${us(all)}, ${share}% less`;
+    const gains = [["run", saved[0], "running"], ["launch", saved[1], "launching"]] as const;
+    const listed = gains.filter(([, t]) => t >= 0.05).map(([k, t, what]) => `<span class="ks-k ks-${k}"></span>${us(t)} ${what}`);
+    const key = parts === OPS.length ? "Nothing joined, nothing saved" : `Saved: ${listed.join(", ")}`;
     return `<div class="ks-row"><p class="ks-say"><b>${label}</b><span>${say}</span></p>
 <div class="ks-bar" role="img" aria-label="${share}% of the time saved"><i class="ks-left" style="width:${pct(left)}"></i><i class="ks-run" style="width:${pct(saved[0])}"></i><i class="ks-launch" style="width:${pct(saved[1])}"></i></div>
 <p class="ks-saved">${key}</p></div>`;
