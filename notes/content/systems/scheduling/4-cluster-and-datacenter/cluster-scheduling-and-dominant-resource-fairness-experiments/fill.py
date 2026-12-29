@@ -11,7 +11,7 @@ def fill(capacity, demands, count=max):
         u = min(waiting, key=lambda u: (level[u], u))
         need = demands[u]
         if any(n > f for n, f in zip(need, free)):
-            waiting.remove(u)  # no task ends here
+            waiting.remove(u)  # no task ends: it won't fit later
             continue
         free = [f - n for n, f in zip(need, free)]
         tasks[u] += 1

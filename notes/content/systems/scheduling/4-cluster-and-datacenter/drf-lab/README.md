@@ -39,7 +39,7 @@ python3 -I summarize.py pooled.json placement.json summary.json
 | `summarize.py` | Medians and ranges over windows, or over windows and seeds |
 | `fill_ref.py` | Hands out whole tasks in exact fractions, as a second opinion for tests |
 
-The last three `.json` files are in the folder. The download and the arrays in `arr` are not.
+The three `.json` files are in this folder. The download and the arrays in `arr` are not.
 
 ## The pooled cluster
 
@@ -49,9 +49,9 @@ Claims are the true CPU and memory demand, each multiplied by a factor from 0.25
 
 ## Tasks on machines
 
-`placement.py` takes a tenth of a window's tasks and draws real machine sizes until capacity reaches half the demand. The user with the lowest score places the next task on the first machine with room, and a user whose task fits nowhere is out. The score is the largest share, the sum of the shares, the CPU share, or the number of slots held, with 4 to 64 slots per machine.
+`placement.py` takes a tenth of a window's tasks and draws real machine sizes until capacity reaches half the demand. The user with the lowest score places the next task on the first machine with room, and a user whose next task fits on no machine gets no more. The score is the largest share, the sum of the shares, the CPU share, or the number of slots held, with 4 to 64 slots per machine.
 
-There are 8 windows with 5 seeds each. For the first two scores, the 5 users with the most tasks also try false claims, 1.5 or 2 times their CPUs or their memory, or 1.5 times both.
+There are 8 windows with 5 seeds each. For the first two scores, each of the 5 users with the most tasks also tries false claims, unless all its tasks were placed: 1.5 or 2 times its CPUs or its memory, or 1.5 times both.
 
 ## The reference
 

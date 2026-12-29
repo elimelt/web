@@ -34,6 +34,6 @@ python3 work_stealing.py --workers 8 --tasks 2000 --seed 0
 python3 llm_batching.py --requests 256 --seed 0
 ```
 
-`packet_fairness.py` runs 200 rounds unless told otherwise. By then every flow is empty and all three rules have sent the same, so use a small number of rounds to see a difference.
+`packet_fairness.py` runs 200 rounds unless told otherwise. By then every flow is empty, and both rules have sent the same as FIFO, which the program also prints. Use a small number of rounds to see a difference.
 
 Each subject has a note with a fuller simulator, tested and with its results saved: [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queues and tail latency]], [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|CPU policies]], [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]], [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing]] and [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|LLM serving]].

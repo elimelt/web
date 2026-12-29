@@ -29,7 +29,7 @@ If the subject is new to you, read [[systems/scheduling/0-foundations/littles-la
 - [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]: jobs should finish early.
 - [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: each task was promised a share.
 - [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]: each task has a deadline.
-- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: what the kernel does. Read the one on shares before it.
+- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: what the kernel does. Read uniprocessor scheduling first.
 
 ## One program runs on many cores
 
