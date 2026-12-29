@@ -1,7 +1,8 @@
 /* probe.c: probe counts (no timing).
  *
- *   cc -O2 -o probe probe.c
+ *   cc -O2 -o probe probe.c -lm
  *   ./probe fill  <lg> <seed>                  experiment 1 -> fill.csv
+ *   ./probe fill  <lg> <seed> <alpha>          the same at one load -> fill-7-8.csv
  *   ./probe weak  <lg> <seed>                  structured keys, identity hash
  *   ./probe churn <lg> <alpha> <scheme> <seed> experiment 3 -> churn.csv
  *
@@ -111,7 +112,7 @@ static void row(const char *scheme, unsigned lg, uint64_t seed, double a, const 
   printf("%s,%u,%lu,%.4f,%s,%.6g\n", scheme, lg, (unsigned long)seed, a, metric, v);
 }
 
-static void fill(unsigned lg, uint64_t seed) {
+static void fill(unsigned lg, uint64_t seed, double only) {
   uint64_t m = 1ULL << lg, ks = splitmix_at(seed, 11), hs = splitmix_at(seed, 12);
   lp_t l = lp_new(lg, hs, 0);
   rh_t r = rh_new(lg, hs, 0);
@@ -119,8 +120,8 @@ static void fill(unsigned lg, uint64_t seed) {
   sw_t s = sw_new(lg, hs);
   oa_t dh = {xalloc(8 * m), m - 1, hs, 0, 0, 0, 0}, qp = {xalloc(8 * m), m - 1, hs, 1, 0, 0, 0};
   uint64_t n = 0;
-  for (int step = 1; step <= 19; step++) {
-    double a = 0.05 * step;
+  for (int step = 1; step <= (only > 0 ? 1 : 19); step++) {
+    double a = only > 0 ? only : 0.05 * step;
     uint64_t target = (uint64_t)llround(a * m);
     for (; n < target; n++) {
       uint64_t k = splitmix_at(ks, n) | 2;
@@ -278,7 +279,7 @@ static void churn(unsigned lg, double alpha, const char *scheme, uint64_t seed) 
 }
 
 int main(int argc, char **argv) {
-  if (argc >= 4 && !strcmp(argv[1], "fill")) fill(atoi(argv[2]), strtoull(argv[3], 0, 10));
+  if (argc >= 4 && !strcmp(argv[1], "fill")) fill(atoi(argv[2]), strtoull(argv[3], 0, 10), argc > 4 ? atof(argv[4]) : 0);
   else if (argc >= 4 && !strcmp(argv[1], "weak")) weak(atoi(argv[2]), strtoull(argv[3], 0, 10));
   else if (argc >= 6 && !strcmp(argv[1], "churn")) churn(atoi(argv[2]), atof(argv[3]), argv[4], strtoull(argv[5], 0, 10));
   else { fprintf(stderr, "usage: see header\n"); return 1; }

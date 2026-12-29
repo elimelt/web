@@ -1,4 +1,4 @@
-"""Checks every Python block in dynamic-programming.mdx against brute force.
+"""Checks the code printed in dynamic-programming.mdx against brute force.
 
     python3 check_samples.py            # prints one line per check, exits 1 on failure
     python3 check_samples.py --json     # also writes check_results.json and
@@ -58,6 +58,7 @@ def t_schedule(_):
     assert ns["max_weight_schedule"](jobs) == best, jobs
     picked = ns["chosen_jobs"](jobs)
     assert compatible(picked) and sum(j[2] for j in picked) == best, (jobs, picked)
+    assert ns["best_schedule"](jobs) == best, jobs
 
 
 check("weighted interval scheduling", 3000, t_schedule)
@@ -75,7 +76,7 @@ def brute_knapsack(W, w, v):
 
 def t_knapsack(_):
     n = rng.randint(0, 9)
-    w = [rng.randint(1, 12) for _ in range(n)]
+    w = [rng.randint(0, 12) for _ in range(n)]
     v = [rng.randint(0, 20) for _ in range(n)]
     W = rng.randint(0, 30)
     b = brute_knapsack(W, w, v)
@@ -84,6 +85,25 @@ def t_knapsack(_):
 
 
 check("knapsack (3 versions)", 3000, t_knapsack)
+
+
+def t_approx(t):
+    W, n = rng.randint(2, 40), rng.randint(1, 9)
+    v = [rng.randint(0, 30) for _ in range(n)]
+    w = [rng.randint(0, W + 5) for _ in range(n)]
+    eps = rng.choice([0.01, 0.1, 0.3, 0.5])
+    best, got = brute_knapsack(W, w, v), ns["knapsack_rounded"](W, w, v, eps)
+    assert (1 - eps) * best <= got <= best, (W, w, v, eps, got, best)
+    w = [rng.randint(1, W // 2) for _ in range(n)]
+    best, got = brute_knapsack(W, w, v), ns["half_the_best"](w, v, W)
+    assert best / 2 <= got <= best, (W, w, v, got, best)
+    # without the limit on the weights: the greedy bag, or the best single item
+    w = [rng.randint(1, W) for _ in range(n)]
+    best, got = brute_knapsack(W, w, v), max(ns["half_the_best"](w, v, W), max(v))
+    assert best / 2 <= got <= best, (W, w, v, got, best)
+
+
+check("knapsack, approximately", 4000, t_approx)
 
 
 # --- string building --------------------------------------------------------
@@ -105,7 +125,8 @@ def brute_strings(n, ka, kb):
 
 def t_strings(_):
     n, ka, kb = rng.randint(1, 13), rng.randint(1, 5), rng.randint(1, 5)
-    assert ns["num_strings"](n, ka, kb) == brute_strings(n, ka, kb), (n, ka, kb)
+    want = brute_strings(n, ka, kb)
+    assert ns["num_strings"](n, ka, kb) == want == ns["num_strings_letters"](n, ka, kb), (n, ka, kb)
 
 
 check("string building", 600, t_strings)
@@ -116,11 +137,30 @@ def brute_post(X, K):
     return min(sum(min(abs(x - o) for o in offices) for x in X) for offices in itertools.combinations(X, K))
 
 
+def by_groups(X, K):
+    """The recurrence over the last office's group. Also checks that the best
+    beginning of that group never moves left when a village is added."""
+    X, n = sorted(X), len(X)
+    cost = lambda a, b: sum(abs(x - X[(a + b) // 2]) for x in X[a:b])
+    row = [0] + [float("inf")] * n
+    for _ in range(K):
+        new, last = [float("inf")], 0
+        for j in range(1, n + 1):
+            options = [row[i] + cost(i, j) for i in range(j)]
+            new.append(min(options))
+            if new[j] < float("inf"):
+                begin = max(i for i in range(j) if options[i] == new[j])
+                assert begin >= last
+                last = begin
+        row = new
+    return row[n]
+
+
 def t_post(_):
     n = rng.randint(1, 9)
     X = rng.sample(range(0, 60), n)
     K = rng.randint(1, n)
-    assert ns["min_dist_td"](X, K) == brute_post(X, K), (X, K)
+    assert ns["min_dist_td"](X, K) == brute_post(X, K) == by_groups(X, K), (X, K)
 
 
 check("post office", 1500, t_post)
@@ -214,6 +254,9 @@ def t_align(t):
     if t % 2 == 0:
         d = brute_edit(x, y)
         assert ns["align_cost"](x, y)[-1][-1] == d == ns["align_cost_two_rows"](x, y), (x, y)
+        top, bottom = ns["hirschberg"](x, y)
+        assert top.replace("-", "") == x and bottom.replace("-", "") == y
+        assert score(top, bottom, 1, 1) == d, (x, y, top, bottom)
     gap, mismatch = rng.choice([0.5, 1, 1.5, 2, 3]), rng.choice([0, 0.5, 1, 2, 3, 4])
     b = brute_align(x, y, gap, mismatch)
     assert ns["align_cost"](x, y, gap, mismatch)[-1][-1] == b == ns["align_cost_two_rows"](x, y, gap, mismatch)
@@ -312,49 +355,7 @@ def t_bf(_):
 check("Bellman-Ford", 3000, t_bf)
 
 
-# --- P1 ---------------------------------------------------------------------
-worst = 1.0
-
-
-def t_p1(_):
-    global worst
-    W = rng.randint(2, 40)
-    n = rng.randint(1, 9)
-    w = [rng.randint(1, W // 2) for _ in range(n)]
-    v = [rng.randint(1, 30) for _ in range(n)]
-    opt = brute_knapsack(W, w, v)
-    got = ns["A"](w, v, W)
-    assert 2 * got >= opt and got <= opt, (W, w, v, got, opt)
-    worst = min(worst, got / opt)
-
-
-check("P1 knapsack 2-approximation", 4000, t_p1)
-results["p1_worst_ratio"] = worst
-print(f"    worst ratio found: {worst:.3f}")
-
-
-# --- P2 ---------------------------------------------------------------------
-def brute_rect(A):
-    n = len(A)
-    best = 0
-    for x1 in range(n):
-        for x2 in range(x1, n):
-            for y1 in range(n):
-                for y2 in range(y1, n):
-                    best = max(best, sum(A[i][j] for i in range(x1, x2 + 1) for j in range(y1, y2 + 1)))
-    return best
-
-
-def t_p2(_):
-    n = rng.randint(1, 6)
-    A = [[rng.randint(-9, 6) for _ in range(n)] for _ in range(n)]
-    assert ns["max_rectangle"](A) == brute_rect(A), A
-
-
-check("P2 maximum sub-rectangle", 1500, t_p2)
-
-
-# --- P3 ---------------------------------------------------------------------
+# --- connected sets in a tree ------------------------------------------------
 def random_tree(n):
     T = {0: []}
     for v in range(1, n):
@@ -379,24 +380,44 @@ def brute_connected(T, k):
     return count
 
 
-def t_p3(_):
+def t_connected(_):
     n = rng.randint(1, 11)
     T = random_tree(n)
     # start the BFS from a random vertex, which may have 3 children
     keys = list(T); rng.shuffle(keys)
     T = {v: T[v] for v in keys}
     k = rng.randint(1, n)
-    assert ns["num_sets_deg_3"](T, k) == brute_connected(T, k), (T, k)
+    assert ns["count_connected"](T, k) == brute_connected(T, k), (T, k)
 
 
-check("P3 connected subsets", 1500, t_p3)
+check("connected sets in a tree", 1500, t_connected)
+
+
+# --- maximum sub-rectangle ---------------------------------------------------
+def brute_rectangle(A):
+    n, best = len(A), 0  # the empty rectangle
+    for top, bottom in itertools.combinations(range(n + 1), 2):
+        for left, right in itertools.combinations(range(n + 1), 2):
+            best = max(best, sum(sum(row[left:right]) for row in A[top:bottom]))
+    return best
+
+
+def t_rectangle(t):
+    n = rng.randint(0, 6)
+    low = -9 if t % 10 else -20
+    high = 9 if t % 10 else -1  # now and then nothing is worth taking
+    A = [[rng.randint(low, high) for _ in range(n)] for _ in range(n)]
+    assert ns["max_rectangle"](A) == brute_rectangle(A), A
+
+
+check("maximum sub-rectangle", 1500, t_rectangle)
 
 total = sum(v for k, v in results.items() if isinstance(v, int))
 print(f"all {sum(isinstance(v, int) for v in results.values())} checks passed on {total} random inputs")
 if "--json" in sys.argv:
     with open("check_results.json", "w") as f:
         json.dump({"checks": {k: v for k, v in results.items() if isinstance(v, int)},
-                   "total_inputs": total, "p1_worst_ratio": worst, "python": sys.version.split()[0]}, f, indent=2)
+                   "total_inputs": total, "python": sys.version.split()[0]}, f, indent=2)
     # Fixtures for the alignment figure: the note's alignment() on random
     # words and costs in steps of 0.5, which the figure stores exactly as
     # half units. The figure must find the same cost and, since both prefer
