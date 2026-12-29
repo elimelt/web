@@ -75,13 +75,6 @@ print("  sixteen spread steps: at most %.3f left, %d above 0.02, largest %.2f"
       % (abs(f(1 / roots, hs)).max(), (1 / roots > 0.02).sum(), 1 / roots.min()))
 print("  2/101 sixteen times:  at most %.3f left" % abs(f([2 / 101] * 16, hs)).max())
 
-Q = np.linalg.qr(np.random.default_rng(0).normal(size=(400, 400)))[0]
-M, z = Q * np.linspace(1, 100, 400) @ Q.T, Q @ np.ones(400)
-roots = 50.5 + 49.5 * np.cos(np.pi * (2 * np.arange(1, 65) - 1) / 128)
-for h in roots:  # smallest step first, on a valley of 400 directions that are not the axes
-    z = z - M @ z / h
-print("  64 of them in order of size, in floating point: %.0e times the error left" % abs(Q.T @ z).max())
-
 print("\nThe same count, first reached, with the valley as it was and turned 45 degrees")
 R = TURN @ np.diag(H) @ TURN.T
 newton = lambda t, s, k, G: (t - np.linalg.solve(G, G @ t), s)
@@ -103,17 +96,6 @@ print("  Adam 0.01, turned, with no error across: %d, none along the floor: %d"
 p = path(adam(0.01), 20_000)
 print("  Adam 0.01, valley as it was: its two errors differ by at most %.0e until step 351," % abs(p[:352, 0] - p[:352, 1]).max())
 print("  and after step 351 the distance is once again %.3f, at step %d" % ((d := np.linalg.norm(p[351:], axis=1)).max(), 351 + d.argmax()))
-
-np.seterr(all="ignore")
-print("\nDoes the path change? Largest difference over 200 steps")
-U = np.diag([1.0, 10.0])  # the second weight measured in units ten times larger: t = U u
-for name, s in (("gradient descent", descent(0.01)), ("heavy ball", heavy_ball(4 / 121, B)),
-                ("Newton", newton), ("Adam", adam(0.01))):
-    base = path(s, 200)
-    turned = path(s, 200, R, TURN @ np.ones(2)) @ TURN
-    units = path(s, 200, U @ np.diag(H) @ U, np.linalg.solve(U, np.ones(2))) @ U
-    moved = abs(units - base).max()
-    print(f"  {name:18s} turned {abs(turned - base).max():8.1e}   new units {f'{moved:8.1e}' if moved < 100 else 'blows up'}")
 
 print("\nThe step a noisy gradient allows: loss left per direction, noise variance 1")
 rng = np.random.default_rng(0)
