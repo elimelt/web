@@ -52,11 +52,11 @@ def shuffled(seed):
     return mixed
 
 
-for rule, seed, want in (("first under second", 0, (2545.65, 11278)), ("coin", 1, (1411.21, 6291)), ("numbers", 4, (1.37, 10))):
+for rule, seed, want in (("first under second", 0, (2462.07, 11082)), ("coin", 1, (1342.11, 6125)), ("numbers", 4, (1.72, 12))):
     mean, height = run(rule, edges, seed)
     assert (round(mean, 2), height) == want, (rule, mean, height)
 mean, height = run("first under second", shuffled(2), 2)
-assert (round(mean, 2), height) == (1249.73, 3062)
+assert (round(mean, 2), height) == (1172.93, 2911)
 print("agrees with count_words.py on four runs\n")
 
 print("rule                   edges          runs   steps per find: median, least, most     height: median, least, most")

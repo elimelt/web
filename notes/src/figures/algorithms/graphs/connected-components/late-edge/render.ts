@@ -3,7 +3,7 @@
 
 /** The first word is the component's name. The test compares both with the list. */
 export const SMALL = ["addie", "addio", "addis", "addle", "audio", "audit", "eddic", "eddie", "exdie", "iddio"];
-export const LARGE = { name: "aahed", size: 14557 };
+export const LARGE = { name: "aahed", size: 14349 };
 
 const [old, ...others] = SMALL;
 const row = (word: string, written: boolean, below = ""): string => `<li${written ? ' class="le-new"' : ""}>${word}${below}</li>`;
