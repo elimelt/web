@@ -23,11 +23,12 @@ export function triangle(o: Outcome, boundary = S): string {
   return `<svg viewBox="0 0 ${S} ${S}" aria-hidden="true"><rect class="cp-back" width="${S}" height="${S}"/>${shapes}${cut}</svg>`;
 }
 
+/** Thin labels overlap by half a pixel, or rounding leaves gaps between them. */
 export function rowLabels(o: Outcome): string {
   return o.runs
     .map((r) => {
       const tokens = r.to - r.from;
-      return `<span class="cp-tag cp-${GPUS[r.gpu]}${tokens > 2 ? "" : " cp-thin"}" style="top:${pct(r.from / S)};height:${pct(tokens / S)}">${tokens > 2 ? GPUS[r.gpu] : ""}</span>`;
+      return `<span class="cp-tag cp-${GPUS[r.gpu]}${tokens > 2 ? "" : " cp-thin"}" style="top:${pct(r.from / S)};height:${tokens > 2 ? pct(tokens / S) : `calc(${pct(tokens / S)} + 0.5px)`}">${tokens > 2 ? GPUS[r.gpu] : ""}</span>`;
     })
     .join("");
 }

@@ -81,6 +81,9 @@ def llama():
         "layer_ms_run": ms(attention + rest) / run,
         "gather_ms_without_sharing": received / net * 1e3 * 16,
         "attention_share": {n: share(n) for n in (8192, 131072)},
+        # The same with the masked half counted as work.
+        "layer_ms_run_whole_square": ms(2 * attention + rest) / run,
+        "attention_share_whole_square": {n: 2 * share(n) / (1 + share(n)) for n in (8192, 131072)},
     }
 
 
