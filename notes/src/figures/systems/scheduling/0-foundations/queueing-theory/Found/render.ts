@@ -56,5 +56,5 @@ export function render(): string {
 <svg viewBox="0 0 360 ${HEIGHT}" data-part="svg" role="group" aria-label="Seconds of work ahead of an arrival, over ten seconds">
 <defs><clipPath id="qf-clip"><rect x="${X0}" y="0" width="${UNIT * PERIOD}" height="${BASE}"/></clipPath></defs>
 ${grid}<text x="${X0 + 5}" y="${TOP - 3}">seconds of work ahead</text><g data-part="plot">${plot(times)}</g>${axis}${handles}</svg>
-<p class="qf-key"><i class="qf-k-now"></i>rest of the job in service <i class="qf-k-line"></i>jobs in line <i class="qf-k-dot"></i>what an arrival finds. After ten seconds it all repeats.</p>`;
+<p class="qf-key"><i class="qf-k-now"></i>rest of the job in service <i class="qf-k-line"></i>jobs in line <i class="qf-k-dot"></i>what an arrival finds <span>After ten seconds it all repeats.</span></p>`;
 }

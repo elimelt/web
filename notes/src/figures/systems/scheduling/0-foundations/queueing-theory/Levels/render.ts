@@ -60,5 +60,5 @@ export function render(): string {
 <g data-part="plot">${plot(s, run)}</g>
 <g data-part="cut" class="ql-handle" role="slider" tabindex="0" aria-label="Height between two numbers of jobs" aria-valuemin="0" aria-valuemax="${ROWS - 3}" aria-valuenow="${s.line}" aria-valuetext="between ${s.line} and ${s.line + 1}" transform="${cutPlace(s)}"><rect class="ql-hit" x="${LEFT}" y="-11" width="${BARS + BAR - LEFT + 14}" height="22"/><circle class="ql-knob" cx="${BARS + BAR + 5}" r="5"/></g></svg>
 <p class="ql-read" data-part="read" aria-live="polite">${readout(s, run)}</p>
-<p class="ql-key"><i class="ql-idle"></i>empty <i class="ql-now"></i>all in service <i class="ql-line"></i>some in line <i class="ql-ideal"></i>formula. The bars are simulated, and 13+ takes in every higher number.</p>`;
+<p class="ql-key"><i class="ql-idle"></i>empty <i class="ql-now"></i>all in service <i class="ql-line"></i>some in line <i class="ql-ideal"></i>formula <span>The bars are from this one simulated run, and 13+ takes in every higher number.</span></p>`;
 }
