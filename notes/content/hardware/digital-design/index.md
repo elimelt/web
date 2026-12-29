@@ -3,12 +3,9 @@ title: Digital Design
 aliases:
   - hardware/digital-design/369/index
   - hardware/digital-design/371/index
-category: Hardware Design
+category: Circuits and Digital Design
 tags:
-  - digital design
-  - logic
-  - systemverilog
-  - fpga
+  - digital-logic
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

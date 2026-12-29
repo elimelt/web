@@ -9,6 +9,7 @@ This directory is a Quartz-backed notes site. Most edits are content edits.
 - `.notes/prose.yml`
 - `.notes/content.yml`
 - `.notes/frontmatter.yml`
+- `.notes/taxonomy.yml`
 - `.notes/artifacts.yml`
 - `content/templates/`
 
@@ -80,7 +81,9 @@ Figures are built with the MDX plugin described in
 - Do not backfill `authors` onto notes you are not otherwise editing. Git
   history cannot attribute past LLM edits (almost no commits carry
   `Co-Authored-By` trailers), so the field only accrues going forward.
-- Keep `tags` as YAML lists, not comma-separated strings.
+- Keep `tags` as YAML lists, not comma-separated strings. Use one category and
+  one to five tags from `.notes/taxonomy.yml`. A new tag needs three notes that
+  would carry it; a term that only this note uses is not a tag.
 - Put publishable notes and attachments in `content/`.
 - `content/templates/` is for scaffolding and is ignored by Quartz.
 - Non-Markdown files inside `content/` are published as static assets by Quartz.
@@ -93,7 +96,7 @@ Figures are built with the MDX plugin described in
 ## Useful commands
 
 ```sh
-npm run new:note -- path/to/note.md --template concept --title "Example title" --category "Algorithms" --tags graph traversal bfs
+npm run new:note -- path/to/note.md --template concept --title "Example title" --category "Algorithms" --tags graphs proofs
 npm run validate:notes
 npm run validate:notes:all
 npm run test:notebooks
@@ -132,9 +135,10 @@ backlog.
 - Let focused notes stand on their own: state the question or mechanism,
   explain enough context to make it useful, and expose the next questions or
   branches that follow from it.
-- Put links at the moment a concept branches or a claim needs support. A
-  related-notes list is useful for navigation, but it should not be the only
-  connection between notes.
+- Put links at the moment a concept branches or a claim needs support, in the
+  sentence itself. Do not gather them in a list at the end. Before you edit a
+  note, run `npm run catalog -- proposals <note>`: it lists places in that note
+  where a link belongs, and why.
 - Prefer concrete mechanisms, code, diagrams, derivations, measurements, and
   source excerpts over broad summaries. When a note is exploratory or
   incomplete, say what is known, what was measured, what is inferred, and what

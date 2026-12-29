@@ -4,10 +4,7 @@ aliases:
   - systems/operating-systems/v4-persistent-storage/index
 category: Operating Systems
 tags:
-  - operating systems
-  - file systems
-  - storage
-  - io
+  - file-systems
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
