@@ -12,87 +12,124 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How DHCP gives a host its IP address and basic network configuration through a four-message exchange, renews and rebinds the lease, and reaches subnets without a local server through relays.
+description: "Take a DHCP server away for a few hours and see which hosts lose their address, and when. Then the four messages that hand an address out, how to choose a lease length, a short program that lists every server answering on your network, and relays."
 sources:
   - title: "RFC 2131: Dynamic Host Configuration Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc2131
     type: rfc
-  - title: "RFC 2132: DHCP Options and BOOTP Vendor Extensions"
-    url: https://datatracker.ietf.org/doc/html/rfc2132
+  - title: "RFC 4039: Rapid Commit Option for DHCPv4"
+    url: https://datatracker.ietf.org/doc/html/rfc4039
     type: rfc
-  - title: "systemd sd-dhcp client and server implementation"
-    url: https://github.com/systemd/systemd/tree/main/src/libsystemd-network
+  - title: "systemd v255: DHCP client and server"
+    url: https://github.com/systemd/systemd/tree/v255/src/libsystemd-network
     type: code
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
-    type: textbook
+  - title: "Linux v6.18: net/ipv4/ipconfig.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/ipconfig.c
+    type: code
 ---
 
-A host that joins a network sends its first DHCP message from source address 0.0.0.0 to the limited broadcast address 255.255.255.255. It has no address of its own yet, and it does not know where a server is.
+A laptop joins a network and sends its first packet. It has no address of its own to put in the source field, and it doesn't know whom to ask for one. So the packet goes from 0.0.0.0, which means nobody yet, to 255.255.255.255, which means everybody on this link.
 
-With that message the host starts the Dynamic Host Configuration Protocol (DHCP, [RFC 2131](https://datatracker.ietf.org/doc/html/rfc2131)), which takes it to a working address without manual configuration. DHCP runs on top of [[systems/networks/4-transport/UDP|UDP]], with the server on port 67 and the client on port 68.
+Three packets later it can use the Internet:
 
-Besides the address, a DHCP server hands out the rest of the configuration a host needs to use it, as options defined in [RFC 2132](https://datatracker.ietf.org/doc/html/rfc2132), among them the subnet mask (option 1), the default router (option 3), DNS servers (option 6), and the lease time (option 51).
+<DhcpExchange />
 
-## Leases and client identity
+This is the Dynamic Host Configuration Protocol ([RFC 2131](https://datatracker.ietf.org/doc/html/rfc2131)), recorded here between two Linux hosts. It runs over [UDP](/systems/networks/4-transport/UDP), with the server on port 67 and the client on port 68. The mask tells the laptop [who is on its own link](/systems/networks/3-network/internetworking), the router takes everything that isn't, and the [DNS server](/systems/networks/5-application/DNS) turns names into addresses.
 
-A MAC address identifies a network interface and is normally fixed by the manufacturer, although many operating systems now randomize it per network. An IP address is assigned, and the assignment can move to a different device over time. Networks can then renumber and reuse addresses, and DHCP manages the assignments.
+The 86,400 seconds are a day. The address is only rented, and the laptop has to ask for more time before the lease runs out.
 
-The server records each lease against the client identifier (option 61) if the client sends one. Otherwise it records the lease against the hardware address in the `chaddr` field.
+## Why it takes four
 
-## DHCP server
+A Discover reaches every server on the link, and each of them may make an offer. The laptop picks one. It broadcasts its Request although it now knows whom to ask, and names the server it chose, so that the others hear it too and can offer their address to somebody else. Only the chosen server writes the lease down and sends an Ack.
 
-The DHCP server is typically a router or a server, and it manages a pool of addresses. A device that joins the network exchanges these messages with it:
+With a single server, two of the four are wasted. A client and a server that both know [rapid commit](https://datatracker.ietf.org/doc/html/rfc4039) go from Discover straight to Ack.<Side>systemd's client and server do this unless told not to, so it was turned off to record all four. If two servers answered that way, both would set an address aside for a day and the laptop would use one.</Side> And a laptop that wakes up with time left on its lease starts at the third message: it broadcasts a Request for the address it had. If that address is wrong for this network, the server answers with a Nak, and the laptop goes back to Discover.
 
-1. The device broadcasts a **DHCP Discover**, since it does not yet have the server's address or its own.
-2. Each server that hears it may answer with a **DHCP Offer** containing an IP address available for assignment, in the `yiaddr` ("your IP address") field.
-3. The device picks one offer and broadcasts a **DHCP Request** for that address, carrying the chosen server's address in the server identifier option (54).
-4. The chosen server confirms with a **DHCP Ack**, which carries the lease time and the other options.
+One of the four looks impossible. The Offer is addressed to 192.168.1.65, and no machine has that address yet. If the server asked the link who has it, as [ARP](/systems/networks/3-network/ARP) does, nobody would answer. It doesn't have to ask, because the Discover carried the laptop's hardware address, and the server writes that on the frame itself. A client that couldn't accept such a packet sets a flag in the Discover, and the answers are broadcast.
 
-The client knows the chosen server's address by now, yet it broadcasts the Request so that every server that made an offer sees it. A server whose identifier does not appear in the Request takes it as a refusal of its offer and can assign the offered address to another client. If the chosen server can no longer grant the address, it answers with a **DHCP Nak** and the client starts over.
+## Take the server away
 
-Suppose the DHCP server runs on a home network's router, 192.168.1.1. The Ack gives the client 192.168.1.57 with mask 255.255.255.0, and names 192.168.1.1 as both router and DNS server.
+A laptop with a lease of 24 hours needs nothing from its server until it wants more time. So how long can the server be gone? Drag the outage, or pull at its ends, and find the shortest one that costs the laptop its address.
 
-```mermaid
-sequenceDiagram
-    participant C as Client (no IP yet)
-    participant S as Server 192.168.1.1
+<DhcpLease id="lease" />
 
-    Note over C,S: Client sends from 0.0.0.0 to 255.255.255.255
-    C->>S: Discover (broadcast)
-    S-->>C: Offer 192.168.1.57, lease 24 h
-    C->>S: Request 192.168.1.57 (broadcast)
-    S-->>C: Ack with mask, router, DNS
-    Note over C: ARP probe, then configure the address
+### 50%: ask the server that granted it
+
+The shortest outage that does it lasts <Try on="lease" do="12-24">12 hours</Try>, half the lease, and it has to begin at the very moment when half the lease is gone. That is when the laptop first asks for more time. An outage that is over by then <Try on="lease" do="1-11">goes unnoticed</Try>. One that begins later finds a laptop that has just been given another full 24 hours.
+
+This Request is an ordinary unicast packet, sent from the laptop's own address to the server that granted the lease. If no answer comes, the laptop waits for half of the time left until the next mark and asks again, then for half of what is left then, but never for less than a minute. In <Try on="lease" do="10-30">a long outage</Try> the red lines crowd together before each mark.
+
+### 87.5%: ask anybody
+
+After seven eighths of the lease, the laptop has been asking the same server for nine hours. It stops relying on it and broadcasts the Request, so that any server in charge of this address can extend the lease. With <Try on="lease" do="10-30 second">a second server</Try> on the link, nothing that happens to the first one takes the address away.
+
+That works only if the second server may extend leases the first one gave out, so the two have to share their records. If they merely split the addresses between them, the second one has nothing to say about this lease. The laptop keeps its address to the end and then gets a different one.
+
+### 100%: stop
+
+If nobody has answered, the laptop [must stop using the address](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.5) at once, even though it still works, and its connections go with it. From now on the server may give the address to the next machine that asks. The laptop can't find out whether it did, and two machines with one address take each other's packets.<Side>Linux has a small DHCP client [in the kernel](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/ipconfig.c), for machines that need a network before they can mount their disk. It never looks at the lease time, and keeps the address until something else changes it.</Side>
+
+So the laptop has to stop before the server counts the lease as over, and the two never compare clocks. The Ack gives the lease as a length, and the laptop counts it from the time it sent the Request, which was before the server granted anything. If their clocks run equally fast, the laptop always stops first. [Leases on files and locks](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election#leases) rest on the same argument.
+
+<details>
+<summary>The same outages on a real client</summary>
+
+The figure is a calculation. It was checked against the client in systemd 255, with leases of 10 and 30 minutes instead of a day. The server was killed 20 seconds in. All times are seconds since the first Request:
+
+| Lease | Server is back at | Requests without an answer | Then |
+| --- | --- | --- | --- |
+| 600 | 570 | 300, 413, 473, 525 | The Request at 585 extends the lease, 15 seconds before its end. |
+| 600 | 700 | 300, 412, 472, 525, 585 | The client removes the address at 600, and a Discover at 726 gets it back. |
+| 600 | never, a second server is up | 300, 413, 473 | The second server answers the first broadcast, at 525. |
+| 1,800 | 1,900 | 901, 1238, 1407, 1492, 1552, 1576, 1688, 1748 | The client removes the address at 1800, and a Discover at 1929 gets it back. |
+
+The calculation gives the time of every Request to within a second. With leases this short, the wait of at least a minute leaves few tries. A lease of a day has room for 12 before the broadcasts begin. [lab.py](DHCP-experiments/lab.py) runs all of it in network namespaces, and the [recorded messages](DHCP-experiments/runs.json) are beside it.
+
+</details>
+
+## Friday, 18:00, and the server dies
+
+An office has leases of 24 hours. Its server dies on Friday evening, and nobody is told. When does the first machine drop off the network, and when the last?
+
+<DhcpOffice />
+
+For twelve hours nothing happens. Every machine renewed at half time, so each has at least half a lease left, and those that renewed just before the server died have nearly all of it. Then they go one by one, at an even pace, for twelve hours more. That assumes they were switched on at all hours. If everybody plugged in at nine on Friday morning, they'd all drop off together, at nine on Saturday.
+
+Only a machine without a lease notices at once. A visitor who opens a laptop on Friday evening gets no address, while everyone around them is working as usual.
+
+## How long to rent for
+
+A longer lease outlasts a longer outage. What it costs shows where people come and go. Take a café with 253 addresses, 30 guests an hour for ten hours a day, and 40 minutes a guest. Guests leave without telling the server.<Side>There is a message for it, Release. The protocol [doesn't count on it](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.6), and a phone that has been carried out of the door can't send one.</Side>
+
+| Lease | Longest outage that costs no address | Addresses the café needs |
+| --- | --- | --- |
+| 30 minutes | 15 minutes | 30 |
+| 1 hour | 30 minutes | 45 |
+| 8 hours | 4 hours | 240 |
+| 24 hours | 12 hours | 300 |
+| 8 days | 4 days | 2,400 |
+
+With leases of a day, the café runs out in the ninth hour. No more than twenty people are in the room, and the other addresses are all rented to someone who has left. An office where the same machines stay for years can take days or weeks.
+
+## Who else is answering
+
+Nothing in an Offer proves that the sender is the server you meant. Any machine on the link can hear a Discover and answer it, and whoever is believed chooses the laptop's router and DNS server, and with them where its traffic goes. An attacker can do that. So can a home router that somebody plugged into the office wall the wrong way round.<Side>Many office switches can be told which port the real server is on, and drop Offers that come in at any other. The feature is called DHCP snooping.</Side>
+
+You can ask your own network. This function builds the whole first packet:
+
+<Listing id="code" file="DHCP-experiments/whoserves.py" lines="7-15" name="from whoserves.py, tested against two real servers" />
+
+The 236 bytes of <Try on="code" do="13-14">the header</Try> are nearly all zeros, fields left over from an older protocol, BOOTP. After four fixed bytes come the options, each one a code, a length and a value. [The rest of the program](DHCP-experiments/whoserves.py) broadcasts the packet and prints every Offer that comes back in three seconds:
+
+```text
+$ sudo python3 whoserves.py eth0
+192.168.1.2 offers 192.168.1.58 for 3600 s
+192.168.1.1 offers 192.168.1.58 for 86400 s
 ```
 
-Before using the address, the client should check that no other host already holds it (RFC 2131, section 2.2). An [[systems/networks/3-network/ARP|ARP]] request for the address is one way to check. If some host answers, the client sends a **DHCP Decline** to the server and restarts the exchange.
+These two servers don't know of each other, and both offer the same address. A server that has lost its records in a power cut is no better off: it may offer an address that is still in use. So the RFC wants the server to ping an address before it offers it, and the laptop to ask for it with ARP before using it, and to send a Decline if anyone answers. Not every client does. systemd's checks [only if told to](https://github.com/systemd/systemd/blob/v255/man/systemd.network.xml).
 
-A network can run more than one DHCP server for fault tolerance. The Discover reaches every server on the subnet, so if one server fails, a client can get an address from another.
+## One server for many networks
 
-## DHCP client
+A broadcast stops at the router, and nobody wants to run a server on every link. So the router can act as a relay. It picks up the broadcast, writes its own address on that link into the message, and sends it by unicast to a server elsewhere. The address it writes, say 10.0.5.1, does two jobs. It tells the server which network the laptop is on, and so which addresses it may offer, and it tells the server where to send the answer.
 
-DHCP clients are built into most devices that connect to a network. Every assignment is a lease of fixed duration. The client keeps two timers, measured from the start of the lease (RFC 2131, section 4.4.5).
-
-- At **T1**, by default half the lease, the client enters the renewing state and sends a **DHCP Request** by unicast to the server that granted the lease. The server extends the lease with a **DHCP Ack**.
-- At **T2**, by default 7/8 of the lease, if no Ack has arrived, the client enters the rebinding state and broadcasts the Request, so that any server able to extend the lease can answer.
-- If the lease expires with no Ack, the client must stop using the address and return to the Discover step.
-
-With the 24 hour (86400 s) lease above, the client renews at hour 12. If its server is down, it broadcasts at hour 21. A server can override both defaults with the renewal (58) and rebinding (59) time options. A client that leaves the network can end its lease early with a **DHCP Release**.
-
-In the renewing and rebinding states, after a Request goes unanswered the client waits half the time remaining until T2 (while renewing) or until expiry (while rebinding), but at least 60 seconds. In the simulation below, drag across a server's lane to take it down for that span. The client loses its address only if the granting server misses every unicast Request between T1 and T2 and both servers miss every broadcast between T2 and expiry.
-
-<LeaseOutage />
-
-## DHCP relay
-
-Broadcasts do not cross routers, so a Discover reaches only servers on the client's own subnet. Instead of running a DHCP server on every subnet, a network can place a **DHCP relay agent** on each one, usually on the subnet's router. The relay listens for client broadcasts (Discover and Request). It writes its own address on the client's subnet into the `giaddr` ("gateway IP address") field and forwards the message by unicast to a server elsewhere.
-
-The server picks the pool from `giaddr`. A relay at 10.0.5.1 tells it to offer an address from the subnet containing 10.0.5.1. The same field gives the return path. The server sends its Offer and Ack to port 67 at `giaddr`, and the relay delivers them to the client on the local subnet.
-
-## Related notes
-
-- [[systems/networks/3-network/ARP|ARP]]
-- [[systems/networks/3-network/internetworking|internetworking]]
-- [[systems/networks/4-transport/UDP|UDP]]
-- [[systems/networks/5-application/DNS|DNS]]
+At 50% of the lease, the laptop has an address and writes to the server directly, past the relay. At 87.5% it broadcasts, and the relay is in the middle again. Suppose a firewall lets the relay through to the server, but not the laptops. New ones get their address without trouble, and then every Request fails for nine hours, until the first broadcast is answered.<Side>IPv6 needs less of this. A router announces the network's prefix, and a host can [make its own address](https://datatracker.ietf.org/doc/html/rfc4862) from that. DHCP exists there too, and many networks do without it.</Side>
