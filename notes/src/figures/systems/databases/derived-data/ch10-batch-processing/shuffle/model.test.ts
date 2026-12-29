@@ -33,6 +33,8 @@ test("a count is right exactly when equal keys meet and early counts are added",
 test("the claims in the text", () => {
   assert.equal(shuffle(KEYS, { by: "hash", early: false, end: "count" }).sent, 24);
   assert.equal(shuffle(KEYS, { by: "hash", early: true, end: "add" }).sent, 22);
+  const got = shuffle(KEYS, { by: "hash", early: false, end: "count" }).files;
+  assert.deepEqual([0, 1, 2].map((r) => got.reduce((a, f) => a + f[r].length, 0)), [13, 6, 5]);
   const atl = shuffle(KEYS, { by: "hash", early: true, end: "count" }).rows.flat().find((r) => r.key === "ATL")!;
   assert.equal(atl.n, 2);
   const turn = shuffle(KEYS, { by: "turn", early: false, end: "count" });

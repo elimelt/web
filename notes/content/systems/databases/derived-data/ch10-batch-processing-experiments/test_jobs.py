@@ -36,6 +36,19 @@ with tempfile.TemporaryDirectory() as tmp:
     plain = subprocess.run("awk '{print $7}' " + log + " | sort | uniq -c | sort -r -n | head -n 5", shell=True, env=env, capture_output=True, text=True, check=True)
     ours = subprocess.run([os.path.join(HERE, "mapreduce.sh"), log, work], capture_output=True, text=True, check=True)
     assert ours.stdout == plain.stdout and len(ours.stdout.splitlines()) == 5, (ours, plain)
+    # The unmatched flights, against a count by hand.
+    planes = os.path.join(tmp, "planes.csv")
+    tails = ["N" + str(rng.randrange(1, 400)) for _ in range(300)]
+    flown = [("N" + str(rng.randrange(1, 400)), rng.choice(["AA", "B6", "9E", "UA", "DL", "WN"])) for _ in range(3000)]
+    with open(planes, "w") as f:
+        print("tailnum,year", *(t + ",2001" for t in sorted(set(tails))), sep="\n", file=f)
+    with open(os.path.join(tmp, "flown"), "w") as f:
+        for tail, line in flown:
+            print("01-01", "00:00", line, 1, tail, "JFK", "ATL", file=f)
+    out = subprocess.run([os.path.join(HERE, "unmatched.sh"), f.name, planes], capture_output=True, text=True, check=True)
+    want = collections.Counter(line for tail, line in flown if tail not in set(tails))
+    got = [(k, int(n)) for n, k in map(str.split, out.stdout.splitlines())]
+    assert len(got) == 5 and dict(got).items() <= want.items() and [n for _, n in got] == sorted(want.values(), reverse=True)[:5], (got, want)
     # The hash table gives the same counts; it may order equal ones differently.
     table = subprocess.run([sys.executable, "-I", os.path.join(HERE, "count.py"), log], capture_output=True, text=True, check=True)
     assert [l.split()[0] for l in table.stdout.splitlines()] == [l.split()[0] for l in plain.stdout.splitlines()]

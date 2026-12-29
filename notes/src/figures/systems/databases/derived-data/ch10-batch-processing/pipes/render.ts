@@ -13,12 +13,18 @@ export const START: Setup = { field: 7, out: [] };
 const stage = (i: number): string =>
   `<span class="bp-pipe">| <button type="button" class="bp-stage" data-stage="${i}" aria-pressed="true" title="Take ${STAGES[i]} out, or put it back" disabled>${STAGES[i]}</button></span>`;
 
-const classes = (rare: boolean, lit: boolean): string => (rare ? ' class="bp-rare"' : lit ? ' class="bp-lit"' : "");
+const classes = (hide: boolean, lit: boolean): string => (hide ? ' class="bp-rare"' : lit ? ' class="bp-lit"' : "");
+
+const rare = (i: number, field: number): boolean => (i === 3 || i === 4 || i === 0) && i !== field - 1;
+
+/** awk's name for each field, above its column of the log. */
+const WIDTHS = [5, 5, 2, 4, 6, 3, 3];
+const numbers = (field: number): string => WIDTHS.map((w, i) => `<span${classes(rare(i, field), false)}>${`$${i + 1}`.padEnd(w)} </span>`).join("");
 
 /** The input, with the printed field marked. On a phone the fields nobody needs are left out. */
 function input(field: number, lit: string): string {
   return LOG.map((l) => {
-    const f = l.split(" ").map((w, i) => `<span${i === field - 1 ? ` data-key="${esc(w)}"` : ""}${classes((i === 3 || i === 4 || i === 0) && i !== field - 1, i === field - 1 && w === lit)}>${esc(w)} </span>`);
+    const f = l.split(" ").map((w, i) => `<span${i === field - 1 ? ` data-key="${esc(w)}"` : ""}${classes(rare(i, field), i === field - 1 && w === lit)}>${esc(w)} </span>`);
     return `<div class="bp-line">${f.join("")}</div>`;
   }).join("");
 }
@@ -37,7 +43,7 @@ export function columnsHtml(s: Setup, lit: string): string {
   const text = run(LOG, s);
   const head = (name: string, off = false) => `<div class="bp-head${off ? " bp-off" : ""}">${name}</div>`;
   return (
-    `<div class="bp-col bp-in">${head("flights.log")}${input(s.field, lit)}</div>` +
+    `<div class="bp-col bp-in"><div class="bp-head bp-line">${numbers(s.field)}</div>${input(s.field, lit)}</div>` +
     text.map((lines, i) => `<div class="bp-col${s.out.includes(i) ? " bp-gone" : ""}">${head(SHORT[i], s.out.includes(i))}${column(lines, lit)}</div>`).join("")
   );
 }
