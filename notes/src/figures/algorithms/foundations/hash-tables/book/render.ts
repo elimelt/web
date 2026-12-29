@@ -76,5 +76,5 @@ export function render(): string {
   return `<div class="hb-sheet" data-part="rows">${rowsHtml(START, false)}</div>
 <div class="hb-panel"><p class="hb-status" data-part="status" aria-live="polite">${statusHtml(START)}</p>
 <form class="hb-form" data-part="form"><label>Write in a name <input name="word" type="text" value="apricot" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label> <button type="submit" disabled>Write</button></form>
-<p class="hb-key">Lines at the side run from the line a name belongs on to the one it got.</p></div>`;
+<p class="hb-key">An arrow runs from the line a name belongs on to the one it got.</p></div>`;
 }
