@@ -45,35 +45,37 @@ sources:
     type: article
 ---
 
-The leader of a replicated database writes every change to a log and sends that log to its followers. A follower applies the same entries in the same order, a little later, so it always holds what the log said up to some earlier position.
+You post in a thread about a lost cat and reload the page, and your message isn’t there. A moment later it is, and at the next reload it has gone again. The database has lost nothing. Its *leader* writes every change to a log and sends the log to its *followers*, which apply the same entries in the same order, a little later. Your pages came from followers, and each of them holds what the log said up to some earlier position.
 
-Here the log is a thread of messages. You post the sixth and then load the page four times. *near* runs half a second behind the leader and *far* six seconds, and the number beside each name is the position it has reached by then. Pick who answers.
+Below, you post message 6 to the leader and then load the page four times. *near* runs half a second behind and *far* six seconds, and the number beside each name is the position it has reached by then. Pick who answers.
 
 <Reloads id="reloads" />
 
-The first page lacks your own message, because you looked after 0.1 s and *near* needed 0.5. The third takes back two messages that the second had shown, your own among them.
+The first page lacks your message, because you looked after 0.1 s and *near* needed 0.5. The third takes back two messages that the second had shown, yours among them.
 
-No page is false, since each is the thread up to some position of its log. What went wrong is that you moved back along the log, once from the leader to *near* and once from *near* to *far*. <Try on="reloads" do="far far far far">Staying with one follower</Try> prevents the second kind and not the first. Reading <Try on="reloads" do="leader leader leader leader">only from the leader</Try> prevents both, but then the followers take none of the load.
+Each page is the thread as it stood at some position of the log. What went wrong is that you moved back along the log, once from the leader to *near* and once from *near* to *far*. <Try on="reloads" do="far far far far">Staying with one follower</Try> prevents the second kind and not the first. Reading <Try on="reloads" do="leader leader leader leader">only from the leader</Try> prevents both, but then the followers take none of the load.
 
 <span id="replication-lag"></span>
 
 ## The furthest position you have seen
 
-One number is enough to stop both. Your browser remembers the furthest position it has written or been shown and sends it with every request, and a follower that hasn't got that far waits. <Try on="reloads" do="near near far leader carry">The same four choices</Try> then lose nothing. They cost 0.4 s of waiting on the first page and 2.5 s on the third.
+As long as the leader stays the same, one number is enough to stop both. Your browser remembers the furthest position it has written or been shown and sends it with every request, and a follower that hasn’t got that far waits. <Try on="reloads" do="near near far leader carry">The same four choices</Try> then lose nothing. They cost 0.4 s of waiting on the first page and 2.5 s on the third.
 
-Both promises have names. The first page broke *read your writes*, and the third broke that and *monotonic reads*. Neither says how soon you see somebody else's message, which a [linearizable](/systems/distributed-systems/replication-and-consistency/consistency) store would.
+A database that always shows you your own messages promises *read your writes*. One that never takes back what it has shown you promises *monotonic reads*. Neither says how soon you see somebody else’s message. A [linearizable](/systems/distributed-systems/replication-and-consistency/consistency) store would.
 
-In PostgreSQL the position is an LSN, a byte count into the write-ahead log, printed as two hexadecimal numbers such as `0/402B010`. This client keeps the furthest one it has met:
+In PostgreSQL the position is an LSN, a byte count into the write-ahead log, printed as two hexadecimal numbers such as `0/40293A8`. This client keeps the furthest one it has met. It is right until another machine becomes the leader, and [the last section](#when-positions-are-used-twice) adds what it lacks then.
 
 <Listing id="session" file="ch5-replication-experiments/session.py" lines="11-36" name="session.py, run against PostgreSQL 16" />
 
-<Try on="session" do="12-13">The position is read after the rows</Try>, when the follower may have moved on. The number can then be higher than what the rows show, which at worst costs a wait. Read before the rows, it could be lower, and the next follower would be let through too early.
+<Try on="session" do="22-23">The position is read after the rows</Try>, when the follower may have moved on. A number that is too high costs at worst a wait. Read before the rows, it could be too low, and the next follower would be let through too early.
 
-<Try on="session" do="22-25">The loop</Try> asks again every 2 ms and gives up after a second. Turning to the leader instead looks safe, but the leader can be [the one that shows less](#the-leader-can-show-less). PostgreSQL 19 can wait inside the server, with [`WAIT FOR LSN`](https://www.postgresql.org/docs/19/sql-wait-for.html), and MySQL does it with [`WAIT_FOR_EXECUTED_GTID_SET()`](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html).
+<Try on="session" do="32-35">The loop</Try> asks again every 2 ms and gives up after a second. The caller can then ask the leader, at the price of its load, unless commits wait for a follower. In that case the leader [can show less](#the-leader-can-show-less) than you have seen, and only another follower or an error message is safe.
+
+PostgreSQL 19 can do the waiting inside the server, with [`WAIT FOR LSN`](https://www.postgresql.org/docs/19/sql-wait-for.html), and MySQL with [`WAIT_FOR_EXECUTED_GTID_SET()`](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html).
 
 ## Half a millisecond is late
 
-In a test with PostgreSQL 16, a follower on the leader's own machine ran 0.5 ms behind, and one with 10 ms of network delay each way 11.8 ms. A client changed a row and read it back from a follower as soon as the commit returned.
+In a test with PostgreSQL 16, a follower on the leader’s own machine ran 0.5 ms behind, and one with 10 ms of network delay each way 11.8 ms. A client changed a row and read it back from a follower as soon as the commit returned.
 
 | How it is read back | Too early | Commit | Read |
 | --- | --- | --- | --- |
@@ -84,11 +86,9 @@ In a test with PostgreSQL 16, a follower on the leader's own machine ran 0.5 ms 
 
 Even on the near follower four in five reads came too early, because a read took 0.2 ms and the follower needed 0.5.
 
-The last two rows pay for the same wait at different ends. If the commit waits, every writer pays, whether or not anyone reads. If the read waits, only the reads that came too early are held up, here 21.5%,<Side>Fewer than in the first row, because asking the leader for the position takes a round trip, in which the follower catches up. That trip is counted with the commit.</Side> but every write has to ask for its position and every read has to ask how far the follower is. On an idle machine the two came to about the same. With other work running, a commit and its read took about 1.4 ms when the commit waited and 2.2 ms when the read did.
+The last two rows cost about the same in total. If the commit waits, every writer pays, whether or not anyone reads. If the read waits, only the reads that came too early are held up, though each write and each read has to ask for a position first. On a busy machine those questions made the waiting read the dearer choice.
 
-A reader who was sent to either follower at random saw an older value than before on 34.9% of reads. Carrying the position brought that to none. In return, the slowest tenth of the reads took 6.4 ms or more instead of 0.36, because they waited for the far follower.
-
-A quick follower can still fall far behind. Entries are applied in order, so one that has to wait holds up all the others. In another test a long query on the near follower was using rows that the leader had deleted and vacuumed away. Replay stopped for it, and the follower fell 5 to 6 seconds behind before PostgreSQL ended the query.<Side>`max_standby_streaming_delay` sets how long a query may do that, 5 s here and 30 s by default. With `hot_standby_feedback` on, the leader keeps the dead rows until the query is done, and the lag stayed under 9 ms.</Side>
+A quick follower can still fall far behind, because entries are applied in order and one that has to wait holds up all the others. When a long query on the near follower was using rows that the leader had deleted and vacuumed away, the follower fell 5 to 6 seconds behind before PostgreSQL ended the query.<Side>`max_standby_streaming_delay` sets how long a query may do that, 5 s here and 30 s by default. With `hot_standby_feedback` on, the leader keeps the dead rows, and the lag stayed under 9 ms.</Side>
 
 <details>
 <summary>How this was measured</summary>
@@ -99,7 +99,7 @@ PostgreSQL calls a follower a standby and the leader the primary. The harness an
 - **Cluster.** Each trial runs `initdb`, `pgbench -i -s 5`, and builds both standbys with `pg_basebackup -R`; the servers listen only on Unix sockets, with `fsync = on`, `wal_level = replica` and `synchronous_standby_names = 's1'` (the near standby). Sessions use `synchronous_commit = local` unless stated.
 - **Lag.** 15 s of probes per condition, about 700 per standby. Lag is the time from the update's return to the first poll that saw the new value; pollers sleep 0.2 ms between polls, which bounds the resolution.
 - **Read your writes.** Each iteration updates a row and then reads it at the standby; iterations are 5 to 15 ms apart, 400 per trial and row. The position is kept as in `session.py`, and asked for every 0.2 ms. Times are medians and percentages are shares of each trial; the page gives the middle one of the five trials.
-- **Monotonic reads.** 1,500 reads per variant, 2 to 6 ms apart, while the writer commits about every 1 ms.
+- **Monotonic reads.** 1,500 reads per variant, 2 to 6 ms apart, while the writer commits about every 1 ms. Sent to either follower at random, a reader saw an older value than before on 34.9% of reads. Carrying the position brought that to none, but the slowest tenth of the reads took 6.4 ms or more instead of 0.36.
 - **Conflict.** The standby transaction repeats a `count(*)` every 50 ms for up to 12 s; the primary deletes 20,000 rows and runs `VACUUM`. Probes as above for 9 s.
 
 The first table again, with pgbench running about 4,000 transactions a second beside it:
@@ -111,44 +111,42 @@ The first table again, with pgbench running about 4,000 transactions a second be
 | near, commit waits for it | 0% | 1.01 ms | 0.42 ms |
 | near, read waits for the position | 0% | 1.12 ms | 1.07 ms |
 
-Only 15% of the reads in the last row had to wait, so most of the extra time is the question itself. The sums in the text add the two medians.
+Only 15% of the reads in the last row had to wait, so most of the extra time is the question itself.
 
-The thread in the figures is made up, and so are its lags. The transcripts and `session.py` are a later run of `positions.py`, on PostgreSQL 16.16, 29 December 2026. It checks what the servers answer and times nothing. `replsim.py`, in the same folder, is an earlier simulator of these guarantees.
+The thread in the figures is made up, and so are its lags. The transcripts come from `positions.py`, a later run on PostgreSQL 16.16 that also tests `session.py` and `timeline.py`. It checks what the servers answer and times nothing. `replsim.py`, in the same folder, is an earlier simulator of these guarantees.
 
 </details>
 
 ## Two logs, two positions
 
-A database [cut into shards](/systems/distributed-systems/scaling/sharding) keeps one log per shard, and the followers of one shard know nothing of how far the others have got. Suppose the thread's messages were spread over two.
+A database [cut into shards](/systems/distributed-systems/scaling/sharding) keeps one log per shard, and the followers of one shard know nothing of how far the others have got. Suppose the thread’s messages were spread over two.
 
 <TwoLogs id="two" />
 
-Each follower shows a true earlier state, and together they answer a question nobody asked. In [Kleppmann’s book](https://dataintensive.net/), whose fifth chapter this note follows, the missing promise is called *consistent prefix reads*.
+Each follower shows a true earlier state, and together they answer a question nobody asked. The promise that is missing here is called *consistent prefix reads* in [Kleppmann’s book](https://dataintensive.net/).
 
-One number won't do here. A browser needs a position for each log, and the answer has to bring one along: its author had read log A up to 2, so whoever is shown the answer must not be shown log A at 1. Passing on what a write depends on is [causal consistency](/systems/distributed-systems/replication-and-consistency/consistency).
-
-If several leaders accept writes to the same data, there isn't one order to be behind on at all, and their copies have to be [compared](/systems/distributed-systems/case-studies/dynamo-db) or [merged](/systems/distributed-systems/replication-and-consistency/crdts).
+A browser now needs a position for each log, and the answer has to bring one along. Its author had read log A up to 2, so nobody should see the answer beside log A at 1. A store that keeps track of this for every write is [causally consistent](/systems/distributed-systems/replication-and-consistency/consistency).
 
 ## Which position a commit waits for
 
-If the leader confirms a write as soon as its own log has it, a crash a moment later can lose something that somebody was told is safe. So it can wait for a follower first. Waiting for all of them would let any one that is down stop every write, so a common setup waits for one and lets another [take its place](https://www.postgresql.org/docs/16/runtime-config-replication.html). When none of them is left, PostgreSQL's commits wait until one is back.
+If the leader confirms a write as soon as its own log has it, a crash a moment later can lose something that somebody was told is safe. So it can wait for a follower first. If it waited for all of them, a single one that is down would stop every write, so a common setup waits for one and lets another [take its place](https://www.postgresql.org/docs/16/runtime-config-replication.html). When none is left, PostgreSQL’s commits wait until one is back.
 
-But a follower is at several positions at once, since it receives the log, writes it to disk, and only then applies it. Here *near* is the synchronous one, and applying has been paused by hand:
+But a follower is at several positions at once, since it receives the log, writes it to disk, and only then applies it. Here commits wait for *near*, and applying has been paused there by hand. The ids are the message numbers from before:
 
 <Listing id="sync" file="ch5-replication-experiments/positions-sync.txt" name="positions-sync.txt, recorded from positions.py" />
 
-The commit waited for *near*, and *near* can't show the row. What it waited for is `flush_lsn`, the end of what the follower has on disk, and that is a promise about survival. When a follower paused like this one was promoted, it first applied what it had on disk, and the row was there. For the row to be readable there without a promotion, the commit has to wait for `replay_lsn`.
+The commit has returned, and *near* can’t show the row. The commit waited for `flush_lsn`, the end of what the follower has on disk, and that is a promise about survival. A follower that was promoted while paused like this first applied what it had on disk, and the row was there. For a row to be readable without a promotion, its commit has to wait for `replay_lsn`.
 
-These are the settings once `synchronous_standby_names` lists a follower. By default it lists none, and no commit waits.
+These are the settings of `synchronous_commit` once `synchronous_standby_names` lists a follower. By default it lists none, and no commit waits.
 
-| `synchronous_commit` | Waits until the follower has | Survives if that follower takes over | Sure to be readable there |
+| Setting | Follower has | Survives | Readable |
 | --- | --- | --- | --- |
-| `local` | (it doesn’t wait) | not for certain | no |
-| `remote_write` | handed it to its operating system | if that system stays up | no |
+| `local` | perhaps nothing | not for certain | no |
+| `remote_write` | handed it to its system | if that stays up | no |
 | `on` | flushed it to disk | yes | no |
 | `remote_apply` | applied it | yes | yes |
 
-[What each setting costs](/systems/distributed-systems/replication-and-consistency/primary-backup), and how much a crash loses under it, is measured in the note on primary and backup.
+*Survives* means that the write is there if this follower takes over, and *readable* means that this follower is sure to show it. [What each setting costs](/systems/distributed-systems/replication-and-consistency/primary-backup) is measured in the note on primary and backup.
 
 ### The leader can show less
 
@@ -156,25 +154,28 @@ Now let a commit wait for that replay, with *near* still paused, and ask the oth
 
 <Listing id="ahead" file="ch5-replication-experiments/positions-ahead.txt" name="positions-ahead.txt, recorded from positions.py" />
 
-The leader has the row in its log and hides it until the commit is done waiting. *far* knows nothing of that wait and shows it. Read from *far* and then from the leader, and the message vanishes. The position gives no warning, because the leader's log is long enough, and so the client above doesn't turn to the leader.<Side>The order can differ too. A message 5 sent with `local` meanwhile showed on the leader at once. So the leader showed 5 without 4, and *far* had shown 4 without 5.</Side>
+The leader has the row in its log and hides it until the commit is done waiting. *far* knows nothing of that wait and shows it. Read from *far* and then from the leader, and the message vanishes. The position gives no warning, because the leader’s log is long enough.
 
 <span id="chain-replication"></span>
 
-### Reading from the last in line
+<details>
+<summary>Chain replication, where reads go to the last in line</summary>
 
 [Chain replication](https://www.cs.cornell.edu/home/rvr/papers/OSDI04.pdf) puts the followers in a row. Writes enter at the head, each machine passes the log on to the next, and the last one confirms the write and answers every read.
 
-That machine is the furthest behind, and yet its readers never miss a confirmed write. A write counts as done only once the last machine has it, so there is no confirmed position beyond its own. In return, a write passes through every machine before anyone hears back, and one machine answers all the reads.
+That machine is the furthest behind, yet its readers never miss a confirmed write, because nothing is confirmed before it gets there. In return, a write passes through every machine first, and one machine answers all the reads.
+
+</details>
 
 ## What an entry says
 
-A position stands for the same data on two machines only if every entry does the same on both, which depends on what is in it. Here is one change in three forms.
+A position stands for the same data on two machines only if each entry has the same effect on both. That depends on how it describes the change, here in three forms.
 
 <Listing id="formats" file="ch5-replication-experiments/positions-formats.txt" name="positions-formats.txt, recorded from positions.py" />
 
-<Try on="formats" do="2">The statement</Try> is the shortest to send, but each machine would work out `now()` for itself unless the leader sends its clock along, and random numbers have the same problem. MySQL can still replicate this way, but it logs rows by default and has [deprecated the choice](https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html).
+<Try on="formats" do="2">The statement</Try> is the shortest, but each machine would work out `now()` for itself unless the leader sends its clock along, and random numbers have the same problem. MySQL can still replicate this way, but it logs rows by default and has [deprecated the choice](https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html).
 
-<Try on="formats" do="4-6">The write-ahead log</Try> leaves no such room, since it says which slot (`new_off: 3`) of which block (`blk 0`) of which file (`1663/5/16391`) to fill. A follower that replays it has to have the same blocks, laid out by the same version of the software.
+<Try on="formats" do="4-6">The write-ahead log</Try> says which slot (`new_off: 3`) of which block (`blk 0`) of which file (`1663/5/16395`) to fill. That leaves nothing to work out, but the follower must have the same blocks, laid out by the same version of the software.
 
 <Try on="formats" do="8-12">A row</Try> has its values worked out and is found by its key, not by its place in a file. A newer version can follow such a log, and so can a search index or a data warehouse, which is what *change data capture* means.
 
@@ -182,22 +183,24 @@ A position stands for the same data on two machines only if every entry does the
 
 ## When positions are used twice
 
-A new follower starts from a copy of the leader's data labelled with its position, and asks for the log from there. One that was switched off for an hour asks from its own last position. Both trust that a position means the same entry on both machines, and after a failover it may not.
-
 When a leader stops answering, a follower has to take over. [Deciding that it is dead](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) takes a timeout, and [agreeing on one successor](/systems/distributed-systems/consensus-and-commit/raft) takes a vote.
 
-Suppose the leader stops 0.3 s after it accepts *She’s home!*, which you have just read there. *near* has reached 8 by then, and *far* 6. Promote one, and let the thread go on.
+Run the thread once more, and this time let the leader stop at 7.3 s. It accepted *She’s home!* at 7.0 s, and you have just read that on a page from it. *near* has reached 8 by then, and *far* 6. Promote one, and let the thread go on.
 
 <Survivor id="survivor" />
 
-Promoting the follower that is furthest ahead loses the least, one message instead of three. If commits wait for no follower, a confirmed one can always be lost.<Side>If the old leader comes back, it still has its own 9 and may still take writes. It has to be [kept out](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) and cut back to 8 before it can follow.</Side>
+Promoting the follower that is furthest ahead loses the least, one message instead of three.<Side>If the old leader comes back, it still has its own 9 and may still take writes. It has to be [kept out](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) and cut back to 8 before it can follow.</Side>
 
-The number in your browser does its job at first, and a follower of the new leader makes you wait. Then <Try on="survivor" do="near 1">one more message arrives</Try>, the new log is 9 long as well, and the same number lets you through to a thread in which everyone is still searching. PostgreSQL did the same, and `session.py` returned that page without complaint:
+The 9 in your browser does its job at first, and a follower of the new leader makes you wait. Then <Try on="survivor" do="near 1">one more message arrives</Try>, the new log is 9 long as well, and the same number lets you through to a thread in which everyone is still searching. PostgreSQL did the same, and `session.py` returned that page without complaint:
 
 <Listing id="reuse" file="ch5-replication-experiments/positions-reuse.txt" name="positions-reuse.txt, recorded from positions.py" />
 
-A position means something only together with the log it was taken from. PostgreSQL numbers its logs, and each promotion starts a new *timeline*. Timeline 1 ended at `0/402AF50`, before the position we were holding, but a client has to look that up itself. `WAIT FOR LSN` [compares only the number](https://www.postgresql.org/docs/19/sql-wait-for.html), and its manual leaves the timeline to the application.
+A position means something only together with the log it was taken from. PostgreSQL numbers its logs, and each promotion starts a new *timeline*. Every server keeps a file that says where the earlier ones ended, here timeline 1 at `0/40292F0`, before the position we were holding. So the client has to carry the timeline too, and compare:
 
-[Raft](/systems/distributed-systems/consensus-and-commit/raft) builds the second number in, and names every entry by its index and its leader’s term. MongoDB’s sessions [keep these promises](https://www.mongodb.com/docs/manual/core/read-isolation-consistency-recency/) only for reads and writes that a majority has confirmed. A read that settles for less can show something that a failover takes back.
+<Listing id="dated" file="ch5-replication-experiments/timeline.py" lines="35-57" name="timeline.py, run in the same failover" />
 
-The ids that a database counts out to new rows can be used twice in the same way, since a follower's counter is as far behind as the follower. On 11 September 2012 GitHub's failover [promoted a MySQL server that was out of date](https://github.blog/news-insights/the-library/github-availability-this-week/). For seven minutes it gave new rows ids that, as Kleppmann explains, the old leader had already used. A second store, Redis, kept the route to each repository under its id. Some new repositories were given a wrong route, and 16 private ones could be opened by people who had no right to see them.
+If that timeline ended <Try on="dated" do="46-49">before the furthest position you have seen</Try>, waiting is no use, because no log that counts now has the entry. The client goes back to the last position both logs share and raises `Lost`. The page can then say that a message you saw is gone, and the next read goes through. In the run above the client raised it before the new message had even arrived.<Side>`WAIT FOR LSN` [compares only the number](https://www.postgresql.org/docs/19/sql-wait-for.html), and its manual leaves the timeline to the application.</Side>
+
+[Raft](/systems/distributed-systems/consensus-and-commit/raft) builds the second number in, and names every entry by its index and its leader’s term. MongoDB’s sessions [keep their promises](https://www.mongodb.com/docs/manual/core/read-isolation-consistency-recency/) only for reads and writes that a majority has confirmed, which a failover doesn’t take back.
+
+The ids that a database counts out to new rows can be used twice in the same way, as the two rows numbered 9 were. On 11 September 2012 GitHub’s failover [promoted a MySQL server that was out of date](https://github.blog/news-insights/the-library/github-availability-this-week/). For seven minutes it gave new rows ids that, as Kleppmann explains, the old leader had already used. A second store, Redis, kept the route to each repository under its id. Some new repositories were given a wrong route, and 16 private ones could be opened by people who had no right to see them.

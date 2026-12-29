@@ -25,6 +25,7 @@ define("replica-reloads", (root) => {
   carry.disabled = false;
   draw();
   return {
+    target: () => rows,
     /** Four machines, and "carry" to send the position: "near near far leader carry". */
     apply(state) {
       const words = state.split(" ");
