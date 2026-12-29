@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reference, runSql } from "../reference.ts";
-import { FACTS, QueryError, ask, parse, type Fact } from "./model.ts";
+import { FACTS, QueryError, Store, ask, parse, type Fact } from "./model.ts";
 
 const rows = (facts: Fact[], q: string) => ask(facts, q).rows.map((r) => r.values.join(" ")).sort();
 
@@ -23,6 +23,8 @@ test("answers the text relies on", () => {
   assert.deepEqual(rows(FACTS, "?who born_in/within* united_states\n?who lives_in/within* europe"), reference().printed.born_lives);
   assert.deepEqual(rows(FACTS, "?who in_group devops"), reference().printed.members);
   assert.deepEqual(rows(FACTS, "?place within* united_kingdom"), ["england", "kent", "london", "united_kingdom"]);
+  assert.deepEqual(rows(FACTS, "martin ?relation ?value"), ["born_in boise", "in_group dba", "in_group devops", "lives_in montmartre"]);
+  assert.deepEqual(rows(FACTS, "?what ?relation martin"), ["order_1 placed_by", "order_2 placed_by"]);
   const line: Fact[] = [...FACTS, ["martin", "manages", "priya"], ["priya", "manages", "tom"]];
   assert.deepEqual(rows(line, "martin manages+ ?who"), ["priya", "tom"]);
   const since: Fact[] = [...FACTS, ["m1", "user", "martin"], ["m1", "group", "devops"], ["m1", "since", "2024"]];
@@ -89,4 +91,20 @@ test("bad and heavy input is answered in words", () => {
 test("the facts named for an answer are enough to give it", () => {
   const a = ask(FACTS, "?who born_in/within* united_states\n?who lives_in/within* europe");
   for (const r of a.rows) assert.ok(ask(r.used.map((i) => FACTS[i]), "?who born_in/within* united_states\n?who lives_in/within* europe").rows.some((x) => x.values[0] === r.values[0]));
+});
+
+test("the text: the store goes down from the United States, then up from each person born there", () => {
+  const starts: string[] = [];
+  const follow = Store.prototype.follow;
+  Store.prototype.follow = function (from, path) {
+    starts.push(from);
+    return follow.call(this, from, path);
+  };
+  try {
+    ask(FACTS, "?who born_in/within* united_states\n?who lives_in/within* europe");
+  } finally {
+    Store.prototype.follow = follow;
+  }
+  assert.equal(starts[0], "united_states");
+  assert.deepEqual(starts.slice(1).sort(), ["martin", "priya"]);
 });

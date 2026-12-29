@@ -1,18 +1,26 @@
-// Three ways to find the people born in one country who live on one continent,
-// on a made-up tree of 605 places, and the rows each of them has to read.
+// Three ways to find the people born in one place who live on one continent, on
+// a made-up tree of 1,705 places, and the rows each of them visits. A row
+// counts again each time it is visited, as when SQL climbs with UNION ALL.
 
-export const FANOUT = 3;
+export const FANOUT = 4;
 export const LEVELS = 5; // continent, country, region, district, city
 export const CITIES = 5 * FANOUT ** (LEVELS - 1);
 export const MOST = 3000;
 export const CROWDS = [1, 3, 10, 30, 100, 300, 1000, MOST];
 
 export type Plan = "down" | "up" | "both";
-export const PLANS: { id: Plan; label: string }[] = [
-  { id: "down", label: "Down from the United States and down from Europe" },
-  { id: "up", label: "Up from every person" },
-  { id: "both", label: "Down from the United States, then up from whoever was born there" },
+export const PLANS: { id: Plan; label: (from: string) => string }[] = [
+  { id: "down", label: (from) => `Down from ${from} and down from Europe` },
+  { id: "up", label: () => "Up from every person" },
+  { id: "both", label: (from) => `Down from ${from}, then up from whoever was born there` },
 ];
+
+/** Where the people asked for were born: a country, or the continent around it. */
+export type Born = "us" | "na";
+export const BORN: Record<Born, { name: string; level: number; index: number }> = {
+  us: { name: "the United States", level: 1, index: 0 },
+  na: { name: "North America", level: 0, index: 0 },
+};
 
 export type Person = [born: number, lives: number]; // city numbers, left to right
 
@@ -30,7 +38,6 @@ export function crowd(n: number): Person[] {
 
 /** Cities under one place, at a level. */
 export const width = (level: number): number => FANOUT ** (LEVELS - 1 - level);
-const USA = { level: 1, index: 0 };
 const EUROPE = { level: 0, index: 1 };
 const inside = (city: number, p: { level: number; index: number }) => Math.floor(city / width(p.level)) === p.index;
 
@@ -40,11 +47,12 @@ export interface Walk {
   /** People whose birthplace, or home, was read. */
   born: Set<number>;
   lives: Set<number>;
+  /** Rows visited: places and people, again at each visit. */
   rows: number;
   answer: number[];
 }
 
-export function walk(plan: Plan, people: Person[]): Walk {
+export function walk(plan: Plan, people: Person[], from: Born): Walk {
   const places = Array.from({ length: LEVELS }, () => new Set<number>());
   const born = new Set<number>();
   const lives = new Set<number>();
@@ -63,18 +71,20 @@ export function walk(plan: Plan, people: Person[]): Walk {
       rows++;
     }
   };
-  const bornInUsa = people.flatMap(([b], i) => (inside(b, USA) ? [i] : []));
+  const start = BORN[from];
+  const bornThere = people.flatMap(([b], i) => (inside(b, start) ? [i] : []));
   if (plan === "up") {
     people.forEach(([b, l], i) => {
       born.add(i);
       lives.add(i);
+      rows++;
       up(b);
       up(l);
     });
   } else {
-    down(USA);
-    bornInUsa.forEach((i) => born.add(i));
-    rows += bornInUsa.length;
+    down(start);
+    bornThere.forEach((i) => born.add(i));
+    rows += bornThere.length;
     if (plan === "down") {
       down(EUROPE);
       people.forEach(([, l], i) => {
@@ -84,10 +94,10 @@ export function walk(plan: Plan, people: Person[]): Walk {
         }
       });
     } else
-      for (const i of bornInUsa) {
+      for (const i of bornThere) {
         lives.add(i);
         up(people[i][1]);
       }
   }
-  return { places, born, lives, rows, answer: bornInUsa.filter((i) => inside(people[i][1], EUROPE)) };
+  return { places, born, lives, rows, answer: bornThere.filter((i) => inside(people[i][1], EUROPE)) };
 }

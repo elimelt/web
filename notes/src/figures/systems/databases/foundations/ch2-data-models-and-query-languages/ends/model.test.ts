@@ -1,25 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reference } from "../reference.ts";
-import { CITIES, CROWDS, PLANS, crowd, walk } from "./model.ts";
+import { reference, timedRows } from "../reference.ts";
+import { CITIES, CROWDS, PLANS, crowd, walk, type Born } from "./model.ts";
 
-test("rows and answers agree with SQLite's count for seven random crowds", () => {
-  for (const e of reference().ends)
+const ref = reference();
+
+test("rows and answers agree with SQLite's count for random crowds, from both birthplaces", () => {
+  for (const e of ref.ends)
     for (const { id } of PLANS) {
-      const w = walk(id, e.people);
-      assert.equal(w.rows, e[id], `${e.people.length} people, ${id}`);
+      const w = walk(id, e.people, e.born);
+      assert.equal(w.rows, e[id], `${e.people.length} people, ${id}, ${e.born}`);
       assert.equal(w.answer.length, e.answer);
     }
 });
 
-test("each plan reads least for some crowd on the slider, as the text says", () => {
-  const best = CROWDS.map((n) => [...PLANS].sort((a, b) => walk(a.id, crowd(n)).rows - walk(b.id, crowd(n)).rows)[0].id);
-  assert.deepEqual(new Set(best), new Set(["up", "both", "down"]));
-  assert.equal(CITIES, 405);
+const best = (n: number, from: Born) => [...PLANS].sort((a, b) => walk(a.id, crowd(n), from).rows - walk(b.id, crowd(n), from).rows)[0].id;
+
+test("the text: which way visits least", () => {
+  assert.equal(CITIES, 1280);
+  assert.deepEqual(CROWDS.map((n) => best(n, "us")), ["up", "up", "both", "both", "both", "both", "both", "both"]);
+  assert.deepEqual([100, 300, 1000, 3000].map((n) => best(n, "na")), ["both", "both", "down", "down"]);
 });
 
-test("the text: 213 of 3,000 people are born in the United States", () => {
-  assert.equal(walk("both", crowd(3000)).born.size, 213);
-  const best = (n: number) => [...PLANS].sort((a, b) => walk(a.id, crowd(n)).rows - walk(b.id, crowd(n)).rows)[0].id;
-  assert.deepEqual([3, 100, 3000].map(best), ["up", "both", "down"]);
+test("a climb is five places, and the person makes six", () => {
+  const people = crowd(1000);
+  const w = walk("both", people, "na");
+  assert.equal(w.rows, 341 + 6 * w.born.size);
+  assert.equal(walk("up", people, "na").rows, 11 * 1000);
+});
+
+test("a circle of places ends the printed query, and not one that counts its steps", () => {
+  assert.ok(ref.circle.ends.length > 0);
+  assert.equal(ref.circle.counting, 5000);
+});
+
+test("the timed queries are the ones printed, and visit the rows the page counts", () => {
+  assert.equal(timedRows(), true);
 });

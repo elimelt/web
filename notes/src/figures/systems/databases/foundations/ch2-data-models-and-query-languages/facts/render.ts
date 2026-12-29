@@ -40,7 +40,7 @@ export function render(): string {
   const texts = new Set([...used].map((i) => FACTS[i].join(" ")));
   return `<div class="fa-top"><label class="fa-ask"><span>Query</span><textarea name="query" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" disabled>${esc(START)}</textarea></label>
 <div class="fa-answer" data-part="answer" aria-live="polite">${html}</div></div>
-<p class="fa-head">Facts. Press one to take it out or put it back.</p>
+<p class="fa-head">Facts, in blue where the answers rest on them. Press one to take it out or put it back.</p>
 <ul data-part="facts">${factsHtml(FACTS, new Set(), texts, false)}</ul>
 <form data-part="form"><label><span>Add a fact</span><input name="fact" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="120" value="martin manages priya" disabled></label><button type="submit" disabled>Add</button><span data-part="problem" role="status"></span></form>`;
 }
