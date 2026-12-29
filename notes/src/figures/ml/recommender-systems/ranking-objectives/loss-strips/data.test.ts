@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import data from "./data.json" with { type: "json" };
+import { LEFT, RIGHT, mean, spread } from "./render.ts";
+
+const folder = "content/ml/recommender-systems/ranking-objectives-experiments/";
+const { splits } = JSON.parse(readFileSync(`${folder}results.json`, "utf8"));
+const summary = JSON.parse(readFileSync(`${folder}summary.json`, "utf8"));
+
+test("the dots are the recorded splits, and every one is on the axis", () => {
+  for (const d of data) {
+    d.ndcg10.forEach((v, k) => assert.equal(v, Number(splits[k].models[d.key]["ndcg@10"].toFixed(4))));
+    assert.ok(d.ndcg10.every((v) => v > LEFT && v < RIGHT));
+    const s = summary.models[d.key]["ndcg@10"];
+    assert.ok(Math.abs(mean(d.ndcg10) - s.mean) < 1e-4 && Math.abs(spread(d.ndcg10) - s.sd) < 1e-4);
+  }
+});
+
+test("what the text says of them", () => {
+  const of = (key: string) => data.find((d) => d.key === key)!.ndcg10;
+  const ahead = (a: string, b: string) => of(a).filter((v, k) => v > of(b)[k]).length;
+  const by = (a: string, b: string) => of(a).map((v, k) => v - of(b)[k]);
+  const linear = data.filter((d) => d.model === "linear").map((d) => d.key);
+  for (const a of linear) for (const b of linear) if (a !== b) assert.ok(Math.abs(mean(by(a, b))) < spread(by(a, b)), `${a} ${b}`);
+  for (const a of linear) assert.ok(ahead("lgbm/l2", a) === 15, `${a} ${ahead("lgbm/l2", a)}`);
+  assert.equal(ahead("lgbm/l2", "lgbm/lambdarank"), 12);
+});

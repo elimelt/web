@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How implicit feedback becomes training labels, and how pointwise, pairwise and listwise losses relate to NDCG and other list metrics through the RankNet and LambdaRank gradients. Five losses and two LightGBM baselines are compared by cross-validation on a 251-query learning-to-rank set.
+description: What squared error, pairwise losses and LambdaRank each charge for in the same ranked list, what an unclicked item should cost, and how much the choice mattered on 251 real queries.
 sources:
   - title: Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets
     url: https://yifanhu.net/PUB/cf.pdf
@@ -34,165 +34,190 @@ sources:
   - title: scikit-learn ndcg_score
     url: https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html
     type: documentation
+  - title: goodbooks-10k, ratings of 10,000 books
+    url: https://github.com/zygmuntz/goodbooks-10k
+    type: dataset
 ---
 
-Suppose a user clicked item $a$ and left items $b$ and $c$ unclicked. Scores $(0.5, 0.6, 0.05)$ rank $a$ second and have a cross-entropy of 1.66. Scores $(0.6, 0.55, 0.55)$ rank $a$ first but cost 2.11, mostly because $c$ is scored far above 0, which does not affect the order.
+A reader clicked *a* and passed over *b* and *c*. One model had given the three a 0.5, 0.6 and 0.05 chance of a click, which puts *b* first and is wrong. Another had said 0.6, 0.55 and 0.55, and *a* comes out first. Cross-entropy prefers the model that got it wrong: 1.66 against 2.11.
 
-Cross-entropy charges for the score of $c$ because it treats each user-item pair as a separate prediction. It is a pointwise ranking objective, one of the losses with which recommender and search models are trained to order items. Pairwise losses instead score a preference between two items, and listwise losses score an entire ranked list. The list metrics by which rankers are judged, such as NDCG, depend on the scores only through the order they induce. Gradient descent cannot optimize them directly, and each of these losses is a differentiable substitute.
+Most of what it charges the second model is for *b* and *c*, whose 0.55 is far too high for something nobody clicked, and still low enough to stay below *a*. Training repairs whatever the loss charges for, so choosing a loss for a ranker means choosing the mistakes it will work on.
 
-## Implicit Feedback Is Not Missing Ratings
+Below, somebody has graded eight documents from 0 to 3. The lettered circles are a model's scores and the short lines are the grades. One pair is the wrong way round. Drag a document until the order is perfect, and make the squared error go *up* while you do it.
 
-In explicit-feedback datasets a rating of 4 stars is a noisy but direct statement of preference. Most recommender datasets instead hold implicit feedback, a log of behavior (clicks, purchases, watches, dwell time, skips) in which users act on some items, ignore most, and label none. An interaction is weak evidence of preference. A missing interaction may mean that the user disliked the item, never saw it, or saw it at an inopportune moment, or that the system never exposed it. A zero in the interaction matrix has a different meaning from a one-star rating.
+<RankingBill id="bill" />
 
-> [!warning] A zero is not a negative label
-> Treating every missing interaction as a true negative encodes the previous exposure policy in the model, which then learns to assign low scores to the items the system never showed. The choice of objective function alone does not correct for this dependence on past exposure; [[ml/recommender-systems/bias-and-marketplace-effects|bias, marketplace effects, and counterfactual evaluation]] treats it.
+## What the loss was charging for
 
-## Confidence-Weighted Matrix Factorization
+<Try on="bill" do="far squared">Dragging A up to 4</Try> does it. The list is now perfect, and <Key c="blue">squared error</Key> charges 1.35 for it, where the wrong order cost 0.84.
 
-[Hu, Koren, and Volinsky (2008)](https://yifanhu.net/PUB/cf.pdf) split the implicit signal into a binary preference and a confidence in that preference. The preference is
+Squared error wants every score to be its grade, whatever the other scores are. Losses like it, cross-entropy included, are called *pointwise*. They aren't foolish: a bill of zero means a perfect list, and with these grades no list with a pair the wrong way round costs less than 0.5.
 
-$$
-p_{ui} =
-\begin{cases}
-1 & r_{ui} > 0 \\
-0 & r_{ui} = 0
-\end{cases}
-$$
+But a real model can't bring the bill to zero. It has to leave errors somewhere, and a pointwise loss never says which of them would change the order.
 
-and the confidence weight is
+Sometimes the number itself is what you need. An ad auction [multiplies the predicted click rate by a bid](/ml/recommender-systems/predicting-clicks-on-ads-at-facebook), and then a score that is too high is a mistake even when the order is right.
+
+## Only differences
+
+Now <Try on="bill" do="lift pairs">lift all eight documents by 2</Try>. Squared error goes from 0.84 to 32. The <Key c="orange">pairwise</Key> bill doesn't move, because it is made of differences. For each pair where $i$ has the higher grade it charges
 
 $$
-c_{ui} = 1 + \alpha r_{ui}
+\ell_{ij} = \log\bigl(1 + e^{-(s_i - s_j)}\bigr)
 $$
 
-where $r_{ui}$ is the raw amount of interaction (in the paper's TV data, how many times user $u$ fully watched show $i$) and $\alpha$ scales how much repeated behavior raises confidence. The paper reports good results with $\alpha = 40$ for this linear form. Its TV experiments use the logarithmic alternative $c_{ui} = 1 + \alpha \log(1 + r_{ui}/\epsilon)$ with $\epsilon = 10^{-8}$.
-
-The latent factors minimize
+RankNet uses this loss on graded search results, and BPR, further down, on items a reader did and didn't touch. Its slope says how hard a pair pushes its two scores apart:
 
 $$
-\min_{x_*, y_*} \sum_{u,i} c_{ui} (p_{ui} - x_u^\top y_i)^2 + \lambda \left( \sum_u \lVert x_u \rVert^2 + \sum_i \lVert y_i \rVert^2 \right)
+-\frac{\partial \ell_{ij}}{\partial s_i} = \frac{1}{1 + e^{\,s_i - s_j}}
 $$
 
-With $\alpha = 40$, a show watched 3 times gets $c_{ui} = 121$. It pulls $x_u^\top y_i$ toward 1 with the weight of 121 unwatched shows, each of which pulls its own score toward 0 with weight 1. Unobserved pairs are thus treated as low-confidence non-positives instead of as negatives with the certainty of a watch.
+That is nearly 1 for a pair badly the wrong way round, a half at a tie, and small once $i$ is well ahead, but never zero. So a pairwise loss keeps charging for a perfect list. Take <Try on="bill" do="even pairs">one in perfect order</Try> and <Try on="bill" do="spread pairs">spread its scores out</Try>: the order is the same and the bill falls.
 
-The sum runs over all $mn$ user-item pairs, observed or not, and the paper fits it by alternating least squares. Because $c_{ui} = 1$ on every unobserved pair, the $f \times f$ matrix $Y^\top Y$ is computed once per sweep and corrected only on the items each user touched. A sweep over the $m$ users then costs $O(f^2 N + f^3 m)$, where $N$ is the number of nonzero $r_{ui}$.
+## The same mistake at both ends
 
-## Pointwise Objectives
+Start again from <Try on="bill" do="even ndcg">that perfect list</Try>. You can swap its first two documents or its last two. Which of the three losses will know the difference? Decide, then try <Try on="bill" do="top ndcg">the first two</Try> and <Try on="bill" do="bottom ndcg">the last two</Try>.
 
-A pointwise objective scores each user-item pair independently. The target may be a click, a purchase, expected watch time or a graded relevance label. Logistic regression with cross-entropy loss is a common example:
+Only the third. Squared error charges 2.50 either way and the pairs 5.33 either way.<Side>Exactly the same, because these grades read alike from both ends. With other grades the two bills can differ, but the place in the list still doesn't enter into them.</Side> <Key c="purple">NDCG</Key> loses 0.116 at the top and 0.001 at the bottom, where few readers would have got to.
 
-$$
-\mathcal{L}_{\text{point}} = - \sum_{(u,i)} \left[ y_{ui}\log \hat{y}_{ui} + (1-y_{ui})\log(1-\hat{y}_{ui}) \right]
-$$
-
-A pointwise loss optimizes ranking quality only indirectly, because it also penalizes errors in absolute scores that do not change the order. Use pointwise training when the serving system consumes calibrated probabilities, as the auction in an [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|ads CTR system]] does.
-
-## Pairwise Objectives
-
-Pairwise losses train on preferences of the form "user $u$ preferred item $i$ over item $j$."
-
-[Bayesian Personalized Ranking (BPR)](https://arxiv.org/pdf/1205.2618) defines a training set of triples $(u,i,j)$ where $i$ is an item $u$ interacted with and $j$ is any item $u$ did not interact with. The optimization target is
+NDCG is what rankers are usually judged by. It adds up a gain for each document, discounted by the place it stands in, and divides by the same sum for the best possible order:
 
 $$
-\max_\Theta \sum_{(u,i,j)} \log \sigma(\hat{x}_{uij}) - \lambda_\Theta \lVert \Theta \rVert^2
-$$
-
-where $\hat{x}_{uij} = \hat{x}_{ui} - \hat{x}_{uj}$ and $\sigma$ is the logistic function. The objective is a smoothed per-user AUC. AUC counts the fraction of pairs with $\hat{x}_{uij} > 0$ through a step function, and BPR replaces the step with the differentiable $\log \sigma$.
-
-BPR draws triples uniformly, with replacement. The gradient of $\log \sigma(\hat{x}_{uij})$ is $\sigma(-\hat{x}_{uij})$ times the gradient of $\hat{x}_{uij}$, so a negative already scored 3 below the positive contributes a factor of only 0.047. When item popularity is long-tailed, most uniform draws are such easy negatives. [Rendle and Freudenthaler (2014)](https://doi.org/10.1145/2556195.2556248) show that SGD convergence then slows considerably, and their sampler oversamples high-scoring negatives. A highly scored unobserved item is also more likely to be one the user would have liked but never saw, so aggressive hard-negative mining can train against true positives.
-
-RankNet ([Burges 2010](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf), Section 2) applies the same logistic pairwise loss to graded labels. For documents $i$ and $j$ of one query with $i$ more relevant, the cost is $C_{ij} = \log(1 + e^{-\sigma(s_i - s_j)})$, with gradient
-
-$$
-\lambda_{ij} = \frac{\partial C_{ij}}{\partial s_i} = \frac{-\sigma}{1 + e^{\sigma (s_i - s_j)}} .
-$$
-
-A misordered pair receives a gradient of similar size wherever it sits in the list. A model can therefore lower RankNet's cost by repairing pairs near the bottom while the top positions stay wrong.
-
-## List Metrics
-
-With graded labels $\ell_r$ for the document at rank $r$, discounted cumulative gain at cutoff $k$ and its normalized form are
-
-$$
-\text{DCG@}k = \sum_{r=1}^{k} \frac{2^{\ell_r} - 1}{\log_2(r + 1)}
+\text{DCG} = \sum_{r=1}^{n} \frac{2^{g_r} - 1}{\log_2(r + 1)}
 $$
 
 $$
-\text{NDCG@}k = \frac{\text{DCG@}k}{\text{IDCG@}k}
+\text{NDCG} = \frac{\text{DCG}}{\text{DCG of the best order}}
 $$
 
-where IDCG@$k$ is the DCG@$k$ of the ideal order. The exponential gain is the one Burges uses (Eq. 5) and LightGBM's default [`label_gain`](https://lightgbm.readthedocs.io/en/latest/Parameters.html). scikit-learn's [`ndcg_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html) uses the grade itself as the gain, so its values differ unless the caller passes $2^{\ell} - 1$. An NDCG value is comparable with one from another library only when both state the gain function and the cutoff.
+Here $g_r$ is the grade of the document in place $r$. NDCG@10 stops both sums after ten places.
 
-Precision@$k$ and reciprocal rank (averaged over queries, MRR) use binary relevance and ignore grades. Their use in evaluation is discussed with [[ml/nlp/reading/information-retrieval#nDCG and MRR|nDCG and MRR]] in the information retrieval notes. All of these metrics change only when two documents swap places, so their gradient with respect to the scores is zero almost everywhere.
+Two libraries can disagree about one list. scikit-learn's [`ndcg_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html) takes the grade itself as the gain, where [LightGBM](https://lightgbm.readthedocs.io/en/latest/Parameters.html) takes $2^g - 1$. The list with its first two swapped scores 0.949 in scikit-learn and 0.884 in LightGBM. When nothing in a list is relevant, scikit-learn returns 0 and LightGBM 1. So a reported NDCG needs its gain, its cutoff and its rule for such lists beside it.<Side>What else the metric does and doesn't say is in [information retrieval](/ml/nlp/reading/information-retrieval#ndcg-and-mrr).</Side>
 
-## Lambda Gradients and Listwise Objectives
+## A force without a loss
 
-Listwise methods tie the loss to the whole ranked list. [Burges (2010)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf) avoids the flat metrics by specifying gradients directly. **LambdaRank** scales the RankNet gradient of each pair by $|\Delta \text{NDCG}_{ij}|$, the change in NDCG from swapping $i$ and $j$ in the current sorted list:
+Then why not train on NDCG? With its bill showing, drag a document slowly. Nothing changes until it passes another, and then the bill jumps. The slope is zero almost everywhere, so gradient descent has nothing to follow.
+
+[LambdaRank](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf) gets around this by never writing down a loss. NDCG can't say which way to move a score, but it can say what swapping two documents would be worth. So LambdaRank takes RankNet's push on each pair and multiplies it by that:
 
 $$
-\lambda_{ij} = \frac{-\sigma \, \lvert \Delta \text{NDCG}_{ij} \rvert}{1 + e^{\sigma (s_i - s_j)}}
+\lambda_{ij} = \frac{1}{1 + e^{\,s_i - s_j}} \cdot \bigl|\Delta\text{NDCG}_{ij}\bigr|
 $$
 
-The force on a document is the sum of the $\lambda_{ij}$ over its pairs. No loss is written down. Burges reports that models trained this way optimize NDCG empirically and gives a Monte Carlo test of local optimality, not a proof.
+The list below has two mistakes. B stands above A, and D, which belongs in the first four, has dropped to last. RankNet pushes D hardest. Before you switch to LambdaRank, say which document it will push.
 
-<RankingLambdas preset="mixed" k={5} />
+<RankingBill id="push" show="pushes" state="two" />
 
-In the mixed order, RankNet's largest push is on the grade-2 document at rank 8. LambdaRank's largest are on the grade-1 document at rank 1 (down) and the grade-3 document at rank 3 (up).
+<Try on="push" do="two ndcg">It pushes A</Try>, and D gets a sixth of that. Lifting D from last place to fourth would put right four pairs, and lifting A by one place only one, but that one is at the top.
 
-Gradients were also measured at a trained linear RankNet model from the [learning-to-rank experiment](#losses-on-a-small-learning-to-rank-set). There, pairs ranked entirely below position 10 are 15.9% of the test pairs and carry 16.9% of RankNet's gradient weight but 1.4% of LambdaRank's. Pairs touching the top 3 are 35.3% of pairs and carry 32.8% and 79.4%.
+A trained model shows the same on real queries. RankNet spreads its push about evenly: a third of all pairs have a document in the top three, and they got 33% of it. LambdaRank gave them 79%. Pairs with both documents under place 10 got 17% of RankNet's push and 1.4% of LambdaRank's.
 
-**LambdaMART** uses the lambda gradients as the targets of gradient-boosted regression trees (MART). An ensemble of LambdaMART rankers won Track 1 of the 2010 Yahoo! Learning to Rank Challenge (Burges 2010, abstract), and LightGBM implements the method as its `lambdarank` objective. A ListNet-style softmax cross-entropy fits a softmax over the list's scores to the normalized gains, and it is a listwise loss written down explicitly.
+In code the two differ by <Try on="code" do="18-21">one factor</Try>.
 
-## Losses on a Small Learning-to-Rank Set
+<Listing id="code" file="ranking-objectives-experiments/pushes.py" lines="6-26" name="pushes.py, checked against finite differences" />
 
-Five losses trained the same linear and one-hidden-layer (32 tanh units) scoring functions on the [LightGBM LambdaRank example data](https://github.com/microsoft/LightGBM/tree/11f15cac26d2a03fe6730626f704bb25309437e0/examples/lambdarank). The data has 251 queries, 3,773 documents with grades 0 to 4, 300 features, and a median of 15 documents per query. Entries are mean NDCG@10 on held-out queries over 15 splits (5-fold cross-validation by query, 3 seeds) ± the standard deviation across splits; the last column is the linear model's NDCG@1. Random scores reach 0.605 ± 0.033.
+Does following these pushes really raise NDCG? Burges, one of its authors, reports that it does in experiments, where trained models also passed a statistical check for sitting at a local maximum of NDCG. That is evidence and not a proof. LambdaMART gives the same pushes to boosted trees as their targets, and it's what LightGBM runs when you ask for `lambdarank`.<Side>By default LightGBM 4.7 uses only pairs with a document in the first 30 places (`lambdarank_truncation_level`) and rescales the pushes of each query (`lambdarank_norm`).</Side>
 
-| Loss | Linear | MLP | Linear @1 |
-| --- | --- | --- | --- |
-| Pointwise (squared error) | 0.742 ± 0.035 | 0.732 ± 0.031 | 0.582 |
-| RankNet | 0.735 ± 0.029 | 0.738 ± 0.033 | 0.555 |
-| LambdaRank | 0.749 ± 0.033 | 0.744 ± 0.030 | 0.635 |
-| LambdaRank, NDCG@10 | 0.745 ± 0.030 | 0.742 ± 0.032 | 0.603 |
-| Softmax (ListNet) | 0.743 ± 0.030 | 0.735 ± 0.031 | 0.598 |
+## What an unclicked item costs
 
-Paired over the same splits, the linear LambdaRank model exceeds RankNet by 0.014 ± 0.022 NDCG@10 (in 11 of 15 splits) and by 0.080 ± 0.094 NDCG@1 (12 of 15). For the MLP the NDCG@10 difference is 0.006 ± 0.025 (9 of 15). At this data size every NDCG@10 difference between losses is smaller than the spread across splits.
+A recommender's lists mostly go ungraded. What it has is a log of what people touched, and an untouched item may be one they disliked, or one they never saw, or one they would have loved.<Side>Which items were seen was decided by the last model. No choice of loss undoes that: see [bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects).</Side> A loss has to charge something for it all the same.
 
-The model class moves the result more than the loss does. LightGBM trees reach 0.773 ± 0.025 with the `lambdarank` objective and 0.783 ± 0.033 with L2 regression on the grade, which is ahead in 12 of 15 splits.
+### Confidence-weighted matrix factorization
 
-> [!note]- Harness, data and checks
-> The harness and outputs are in [ranking-objectives-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/ranking-objectives-experiments). Hardware: a 4-vCPU KVM guest (Intel Xeon @ 2.30 GHz, family 6 model 173), 15 GB RAM, no GPU, shared with other jobs and pinned to two cores; no timing is reported. Python 3.13.18, NumPy 2.5.5, scikit-learn 1.9.1, LightGBM 4.7.0.
->
-> - **Data:** `ltr_bench.py` downloads `rank.train`, `rank.test` and their `.query` files from LightGBM commit `11f15ca` and checks their SHA-256. The repository does not document the origin of the example data. Train and test files are pooled and re-split by query; the 3 queries with no relevant document are left out of the means.
-> - **Run:** `python ltr_bench.py --cache DIR --seeds 0 1 2 --out results.json`, then `python summarize.py results.json summary.json`. Features are standardized on each training split. Neural models: full-batch Adam (learning rate 0.01 linear, 0.003 MLP), L2 penalty $10^{-4}$, up to 300 epochs, keeping the epoch with the best NDCG@10 on 20% of the training queries held out for validation. Pairwise losses sum over pairs with different grades within a query and average over queries. LambdaRank uses $\lvert\Delta\text{NDCG}\rvert$ over the whole list; the NDCG@10 variant counts only positions 1 to 10. Hyperparameters were not tuned. LightGBM: 15 leaves, learning rate 0.05, 80% row and column subsampling, early stopping after 100 rounds on the same validation queries.
-> - **Checks:** gain $2^{\ell} - 1$ and discount $1/\log_2(r+1)$ throughout. `check_ndcg.py` compares the harness's NDCG with scikit-learn's `ndcg_score` on 4,960 query evaluations; the largest difference is $8 \times 10^{-16}$. The gradients were checked by finite differences, and the LambdaRank gradient against swapping two scores and re-running `ndcg_score`.
-> - **Figure:** `python figure_reference.py` writes `figure-reference.json`, 44 lists whose DCG, NDCG, P@k, RR, pair accuracy and per-document pushes come from scikit-learn and the swap-and-rescore method; the figure's TypeScript is tested against it.
+[Hu, Koren and Volinsky](https://yifanhu.net/PUB/cf.pdf) stay with squared error and make the doubt a price. The target $p_{ui}$ is 1 if user $u$ ever watched show $i$ and 0 if not, and each error is weighted by how sure we are:
 
-## Which Objective Matches Which Problem
+$$
+\sum_{u,i} c_{ui}\,\bigl(p_{ui} - x_u^\top y_i\bigr)^2 + \text{regularization}
+$$
 
-A starting loss follows from what the serving layer consumes.
+$$
+c_{ui} = 1 + \alpha\, r_{ui}
+$$
 
-| Situation | Starting point | Reason |
+Here $r_{ui}$ counts how often $u$ watched $i$. With $\alpha = 40$, which the paper found to work well, a show watched three times weighs 121. An unwatched one weighs 1: it still pulls its score towards 0, but one real sign of interest outweighs a hundred such silences.<Side>For their television data they used $1 + \alpha \log(1 + r_{ui}/\epsilon)$ with $\epsilon = 10^{-8}$ instead. It grows ever more slowly, so the hundredth viewing adds less than the second.</Side>
+
+<details>
+<summary>Fitting it when every empty cell counts</summary>
+
+The sum runs over every user and every item, which for 100,000 users and 10,000 items is a billion terms. Alternating least squares avoids visiting them. With the item vectors $Y$ fixed, each user's vector $x_u$ has a closed form that needs $Y^\top C^u Y$, where $C^u$ is the diagonal matrix of that user's weights. That splits into
+
+$$
+Y^\top C^u Y = Y^\top Y + Y^\top (C^u - I)\, Y
+$$
+
+The first part is the same for all users and is computed once. In the second, $C^u - I$ is zero for every item the user never touched. With $f$ factors, $m$ users and $N$ observed pairs, updating all users costs $O(f^2 N + f^3 m)$, and the empty cells add only that one shared $Y^\top Y$.
+
+</details>
+
+### A pair with a random item
+
+[BPR](https://arxiv.org/abs/1205.2618) turns the log into pairs instead. It takes an item the user touched and one drawn at random from the rest, assumes the first is preferred, and applies the pairwise loss from above. Only the difference counts, so the untouched item isn't said to be bad.
+
+The slope from before now says how much each pair teaches. If the touched item already scores 3 above the random one, the push is 0.05, and next to nothing is learned.
+
+Here is a model trained this way on Goodreads ratings, and a reader who had rated *The Da Vinci Code*, *Angels & Demons* and 80 other books. One of the 82, *Practical Demonkeeping*, is paired with 100 books drawn at random from those the model thinks they haven't touched. How many of the 100 do you expect to give half of the total push?
+
+<HundredBooks id="hundred" />
+
+Thirteen do. Across all readers it was a tenth of the pairs, because most random books are nothing a given reader would ever be shown, and the model has them far down already. [Rendle and Freudenthaler](https://doi.org/10.1145/2556195.2556248) found that uniform draws slow training considerably when popularity has a long tail, and proposed a sampler that picks the informative pairs more often.
+
+Now look at the black bar. *The Lost Symbol* is the next book after *The Da Vinci Code*. This reader had rated it, but the rating was kept from the model, which is here being taught to rank it lower.
+
+Among the 1% of pairs that pushed hardest, one in 26 pushed down a book its reader had in fact rated. Among all pairs it was one in 430. So the items that teach the most are also the likeliest to be labelled wrongly, which is the difficulty with choosing [harder negatives](/ml/recommender-systems/two-tower-retrieval) on purpose.
+
+<details>
+<summary>How the pushes were measured</summary>
+
+The ratings are [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k): 20,000 of its readers, each with at least 20 rated books, whatever the stars. A random fifth of each reader's books was held out. The model has 32 factors and a bias per book, and trained for 20 passes with one uniform random book per rating. It puts a held-out book above a random one 94% of the time. The shares are over 200,000 pairs in each of three runs, which gave 9.8% to 9.9% for half the push. In the hardest 1%, between 3.6% and 4.0% were held-out books. The reader in the figure was picked because the reason is easy to see, from draws whose count, 13, is the median of 400.
+
+</details>
+
+## On 251 real queries
+
+So which loss should win? The next figure compares them on LightGBM's example data: 251 queries, 3,773 graded documents, every loss given the same model and the same splits. Softmax, the one loss not met yet, scores the list as a whole. Two rows use another model, boosted trees. Before you look: which will matter more, the loss or the model?
+
+<LossStrips id="strips" />
+
+The model. Between the best and the worst loss for the linear model lie 0.014 of NDCG@10, and every gap between two of them is smaller than its own variation from split to split. Trees fitted by plain squared error beat all five linear models on every one of the 15 splits. They even beat trees trained with LambdaRank on 12.
+
+If LambdaRank's pushes did anything for the linear model, it was where they are aimed. In first place alone, NDCG@1, it scored 0.635 against RankNet's 0.555 and was ahead on 12 of 15 splits, though the gap varied by more than its size. This is one small dataset and nothing was tuned, so take it as a reason to try a stronger model before a cleverer loss, and not as a ranking of losses.
+
+<details>
+<summary>All the numbers, and how they were measured</summary>
+
+Mean ± standard deviation over 15 test splits: 5-fold cross-validation by query, with 3 seeds. The splits share queries, so they aren't 15 independent trials.
+
+| Model and loss | NDCG@10 | NDCG@1 |
 | --- | --- | --- |
-| Ads CTR prediction | Pointwise | Auction and pacing consume calibrated probabilities. |
-| Candidate retrieval | Pairwise or sampled softmax | Relative order matters more than calibration. |
-| Search or feed reranking | Pairwise or listwise | The metric depends on top-of-list order. |
-| Mixed business constraints | Pointwise score plus reranking | One loss rarely captures the whole slate objective. |
+| Linear, squared error | 0.742 ± 0.035 | 0.582 ± 0.070 |
+| Linear, RankNet | 0.735 ± 0.029 | 0.555 ± 0.053 |
+| Linear, LambdaRank | 0.749 ± 0.033 | 0.635 ± 0.077 |
+| Linear, LambdaRank top 10 | 0.745 ± 0.030 | 0.603 ± 0.064 |
+| Linear, softmax | 0.743 ± 0.030 | 0.598 ± 0.056 |
+| Neural net, squared error | 0.732 ± 0.031 | 0.571 ± 0.071 |
+| Neural net, RankNet | 0.738 ± 0.033 | 0.580 ± 0.056 |
+| Neural net, LambdaRank | 0.744 ± 0.030 | 0.604 ± 0.068 |
+| Neural net, LambdaRank top 10 | 0.742 ± 0.032 | 0.601 ± 0.061 |
+| Neural net, softmax | 0.735 ± 0.031 | 0.579 ± 0.067 |
+| Trees, squared error | 0.783 ± 0.033 | 0.691 ± 0.062 |
+| Trees, LambdaRank | 0.773 ± 0.025 | 0.681 ± 0.052 |
 
-Sampled softmax treats retrieval as classification over the catalog, normalizing over the positive and a sample of negatives, as in [[ml/recommender-systems/two-tower-retrieval|two-tower retrieval]] and the [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|YouTube candidate generator]].
+**Losses.** "Top 10" counts only the first ten places in $\Delta\text{NDCG}$. Softmax is a *listwise* loss in the style of ListNet: a softmax over the scores of a list, compared by cross-entropy with each document's share of the list's gain.
 
-## Related Notes
+**Data.** The [LambdaRank example files](https://github.com/microsoft/LightGBM/tree/11f15cac26d2a03fe6730626f704bb25309437e0/examples/lambdarank) in the LightGBM repository, train and test pooled, with 300 features and grades 0 to 4. The repository doesn't say where they come from. Three queries with nothing relevant are left out of the means.
 
-- [[ml/recommender-systems/recommender-systems|Recommender Systems]]
-- [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]]
-- [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]]
-- [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval and the MovieLens 100K experiment]]
-- [[ml/nlp/reading/information-retrieval|Indexing and Information Retrieval]]
+**Training.** Linear model and a net with 32 hidden units: full-batch Adam, up to 300 epochs, keeping the epoch that did best on a fifth of the training queries. Trees: LightGBM, 15 leaves, learning rate 0.05, stopped early on the same queries. Nothing was tuned. NDCG uses the gain $2^g - 1$ and agrees with scikit-learn on 4,960 lists.
 
-## Sources
+**Run.** Python 3.13.18, NumPy 2.5.5, scikit-learn 1.9.1, LightGBM 4.7.0, on a cloud machine with 4 vCPUs. The code and every split's result are in [ranking-objectives-experiments](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/ranking-objectives-experiments).
 
-- [Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets](https://yifanhu.net/PUB/cf.pdf)
-- [Rendle et al. (2009), BPR: Bayesian Personalized Ranking from Implicit Feedback](https://arxiv.org/pdf/1205.2618)
-- [Burges (2010), From RankNet to LambdaRank to LambdaMART](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf)
-- [Rendle and Freudenthaler (2014), Improving Pairwise Learning for Item Recommendation from Implicit Feedback](https://doi.org/10.1145/2556195.2556248)
-- [LightGBM, examples/lambdarank](https://github.com/microsoft/LightGBM/tree/11f15cac26d2a03fe6730626f704bb25309437e0/examples/lambdarank) and [parameters](https://lightgbm.readthedocs.io/en/latest/Parameters.html)
-- [scikit-learn, `ndcg_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.ndcg_score.html)
+</details>
+
+## Picking one
+
+Ask what will read the scores.
+
+| What reads them | Start with | Because |
+| --- | --- | --- |
+| An auction, or a sum of several predictions | cross-entropy or squared error | the number is used as a number |
+| A page that shows the best ten | boosted trees, trying both squared error and LambdaRank | only the order counts, and the top most, but plain squared error may still win |
+| An index that fetches a few hundred candidates | pairs, or a [softmax over sampled items](/ml/recommender-systems/two-tower-retrieval) | only the order counts, and any place among the hundreds will do |
+| A log of plays, views or purchases | weighted squared error, or pairs | silence should cost less than interest |
