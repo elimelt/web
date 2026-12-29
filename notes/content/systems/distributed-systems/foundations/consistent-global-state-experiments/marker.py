@@ -15,7 +15,9 @@ class Process:
         if self.saved is not None:
             return
         self.saved = self.balance
-        self.channels = {who: [] for who in self.inputs}
+        self.lists = {
+            who: [] for who in self.inputs
+        }
         self.awaited = set(self.inputs)
         for queue in self.outputs.values():
             queue.append(MARKER)
@@ -28,7 +30,7 @@ class Process:
         if message is MARKER:
             self.record()
             self.awaited.discard(who)
-        else:
-            self.balance += message
-            if who in self.awaited:
-                self.channels[who].append(message)
+            return
+        self.balance += message
+        if who in self.awaited:
+            self.lists[who].append(message)

@@ -53,12 +53,12 @@ def run(seed, in_order):
     else:
         raise AssertionError("the snapshot never ended")
     saved = sum(p.saved for p in nodes)
-    caught = sum(sum(c) for p in nodes for c in p.channels.values())
+    caught = sum(sum(c) for p in nodes for c in p.lists.values())
     # On the way across the cut: sent before the sender recorded, not received
     # before the receiver did. Counted from the log alone.
     way = {e: sum(a for w, f, a, early in log if f == e and early and w == "sent")
            - sum(a for w, f, a, early in log if f == e and early and w == "got") for e in edges}
-    return n * 100, saved + caught, all(sum(nodes[j].channels[i]) == way[i, j] for i, j in edges), late
+    return n * 100, saved + caught, all(sum(nodes[j].lists[i]) == way[i, j] for i, j in edges), late
 
 
 wrong = again = 0

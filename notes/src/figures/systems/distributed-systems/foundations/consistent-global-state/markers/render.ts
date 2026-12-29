@@ -51,8 +51,8 @@ export function sumHtml(s: Snapshot, straight = false): string {
     return `${line}.<br>${straight ? "Only events between the handle and the last marker have changed places." : seen ? "The run stood exactly here for a moment." : "The run was never at these three points at once."}`;
   }
   const why = [
-    missed.length ? `The ${list(missed)} had left before the marker did but came in after it, so nobody wrote ${missed.length > 1 ? "them" : "it"} down.` : "",
-    twice.length ? `The ${list(twice)} left after the marker but came in before it, so ${twice.length > 1 ? "they count" : "it counts"} at both ends.` : "",
+    missed.length ? `A marker overtook the ${list(missed)}, so nobody wrote ${missed.length > 1 ? "them" : "it"} down.` : "",
+    twice.length ? `The ${list(twice)} overtook a marker, so ${twice.length > 1 ? "they count" : "it counts"} at both ends.` : "",
   ].filter(Boolean).join(" ");
   return `${line}${off ? `, <span class="cg-red"><b>${Math.abs(off)}</b> too ${off > 0 ? "many" : "few"}</span>` : ""}.<br>${why}`;
 }

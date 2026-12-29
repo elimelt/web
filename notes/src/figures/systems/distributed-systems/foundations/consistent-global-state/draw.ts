@@ -66,6 +66,8 @@ export function drawing(z: Size, v: View): string {
   }
   out.push(`<polyline class="cg-cut${orphan.size ? " cg-bad" : ""}" points="${edge.join(" ")}"/>`);
   for (const k of v.markers ?? []) out.push(arrow(X(z, k.x1), Y(z, k.from), X(z, k.x2), Y(z, k.to), k.first ? "cg-marker cg-first" : "cg-marker", 1));
+  // Where each receiver wrote its balance down; the process that began has the handle.
+  for (const k of (v.markers ?? []).filter((m) => m.first)) out.push(`<path class="cg-bar" d="M${n1(X(z, v.line[k.to]))} ${Y(z, k.to) - 8}v16"/>`);
   // The numbers that matter choose their spots first; the rest avoid them, or stay away.
   const taken: number[][] = [];
   const texts = tags.reverse().map(({ id, cls, ends: [x1, y1, x2, y2] }) => {
@@ -116,5 +118,8 @@ export function glide(step: (t: number) => void): () => void {
   return () => cancelAnimationFrame(frame);
 }
 
-/** What the reader takes hold of; slimmer where the events stand closer. */
-export const knob = (z: Size): string => `<rect class="cg-area" x="-20" y="-22" width="40" height="44"/><rect class="cg-knob" x="${z.name === "slim" ? -3.5 : -4.5}" y="-13" width="${z.name === "slim" ? 7 : 9}" height="26" rx="3.5"/>`;
+/** What the reader takes hold of, on a rim of paper; slimmer where the events stand closer. */
+export function knob(z: Size): string {
+  const w = z.name === "slim" ? 4 : 7;
+  return `<rect class="cg-area" x="-20" y="-22" width="40" height="44"/><rect class="cg-rim" x="${-w / 2 - 1}" y="-15" width="${w + 2}" height="30" rx="3"/><rect class="cg-knob" x="${-w / 2}" y="-14" width="${w}" height="28" rx="2"/>`;
+}
