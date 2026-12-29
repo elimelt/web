@@ -4,13 +4,8 @@ aliases:
   - networks/3-network/motivation
 category: Networks
 tags:
-  - networks
-  - network-layer
-  - link-layer
-  - routing
-  - forwarding
-  - icmp
-  - bgp
+  - network-architecture
+  - internet-protocol
 date: 2024-02-16
 updated: 2026-12-22
 authors:

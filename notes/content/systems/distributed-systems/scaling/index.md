@@ -2,10 +2,8 @@
 title: Scaling Services
 category: Distributed Systems
 tags:
-  - distributed systems
   - sharding
-  - load balancing
-  - web services
+  - load-balancing
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

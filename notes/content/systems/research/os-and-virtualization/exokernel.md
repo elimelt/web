@@ -3,12 +3,12 @@ title: "Exokernel: An Operating System Architecture for Application-Level Resour
 aliases:
   - systems-research/exokernel
   - systems/research/exokernel
-category: Systems Research
+category: Operating Systems
 tags:
-  - operating systems
-  - exokernel
-  - resource management
-  - paper-notes
+  - kernel-design
+  - virtual-memory
+  - papers
+  - access-control
 date: 2025-01-14
 updated: 2026-12-22
 authors:
