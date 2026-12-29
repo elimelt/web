@@ -39,7 +39,7 @@ export function svg(k: Look, line: number, rule: number, seen: [number, number])
   const now = extra(o);
   const above = line > 70;
   return `<svg class="st-${k.w > 400 ? "wide" : "narrow"}" viewBox="0 0 ${k.w} ${k.h}">
-<g aria-hidden="true">${axis}${bars}
+<g aria-hidden="true">${axis}<text x="0" y="${f(y(TOP) - 9)}">min</text>${bars}
 <text class="st-big" x="${k.x0 + 8}" y="${f(y(TOP) - 8)}">${k.w > 400 ? "The stage ends" : "Ends"} after ${Math.round(o.end)} min</text>
 <path class="st-end" d="M${k.x0} ${f(y(o.end))}H${f(right)}"/>
 <text x="${k.x0}" y="${k.y0 + 15}">${TASKS.length} tasks, by minutes needed</text>
@@ -76,5 +76,5 @@ export function drawing(line: number, rule: number, seen: [number, number]): str
 export function render(line = START): string {
   return `<div data-part="drawing">${drawing(line, 0, [0, TOP])}</div>
 <div class="st-foot"><p data-part="readout">${readout(line, 0)}</p>
-<label><input type="checkbox" name="rule" disabled> only tasks that a fresh run would beat</label></div>`;
+<label><input type="checkbox" name="rule" disabled> copy only where a fresh run would finish sooner</label></div>`;
 }

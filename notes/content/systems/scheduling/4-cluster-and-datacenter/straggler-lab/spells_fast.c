@@ -10,7 +10,7 @@
 #include <string.h>
 
 enum { W = 12, K = 24, FULL = 20, SLOW = 4, REPORT = 13, MIN_AGE = 33, CAP = 1 };
-enum { NONE, BACKUP, LATE, RULE };
+enum { NONE, BACKUP, LATE, RULE, IDLE }; /* IDLE: the rule, and never while a task waits */
 
 typedef struct { int task, worker, start, spec, real, done, report, end, won; } Run;
 typedef struct { int job, units, finished, n; int run[2]; } Task;
@@ -100,11 +100,11 @@ int main(void) {
         for (int w = 0; w < W; w++) {
             if (busy[w] >= 0 || !na) continue;
             int task = -1, copy = 0;
-            if (policy == RULE && seen >= 10) {
+            if (policy >= RULE && seen >= 10) {
                 if (usual < 0) { double c[100]; int n = seen < 100 ? seen : 100; memcpy(c, last, n * sizeof *c); usual = quantile(c, n, 0.5); }
                 int waiting = 0; double most = 0;
                 for (int k = 0; k < na; k++) waiting |= pending[active[k]] < K;
-                for (int k = 0; k < na; k++) for (int i = active[k] * K; i < active[k] * K + K; i++) {
+                for (int k = 0; k < na && !(waiting && policy == IDLE); k++) for (int i = active[k] * K; i < active[k] * K + K; i++) {
                     Run *a = alone(&tasks[i]);
                     if (!a || a->worker == w || a->report == a->start) continue;
                     double speed = (double)a->done / (a->report - a->start), rest = (tasks[i].units - a->done) / speed, fresh = tasks[i].units / usual;

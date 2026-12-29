@@ -8,8 +8,8 @@ export const SPELLS = [...new Set(data.rows.map((r) => r.spell))];
 export const START = 0.5;
 const LINES = [
   { policy: "backup", cls: "sp-backup", words: ["copy all that", "still run"] },
-  { policy: "late", cls: "sp-late", words: ["LATE"] },
-  { policy: "rule", cls: "sp-rule", words: ["the rule", "above"] },
+  { policy: "rule", cls: "sp-rule", words: ["the rule", "as printed"] },
+  { policy: "idle", cls: "sp-idle", words: ["the rule, on", "idle machines"] },
 ];
 /** Share of the machines' speed that is left after 8% of the time at a fifth. */
 const SPEED = 1 - 0.08 * 0.8;
