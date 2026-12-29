@@ -28,7 +28,7 @@ export function stairsHtml(s: State): string {
     // A lease that ran out ends in a red bar, also where the next one starts at
     // the same moment. The label goes where the row is free.
     const gap = l.ran === "out" ? run.gaps.find(([from]) => from === l.end) : undefined;
-    const lost = gap ? `<div class="dl-gap" style="${wide(...gap)}"><span>address lost</span></div>` : "";
+    const lost = gap ? `<div class="dl-gap" style="${wide(...gap)}"><span class="dl-lost-at">address lost</span></div>` : "";
     return `<div class="dl-row"><b class="dl-lease" style="${wide(l.start, l.end)}"></b>${full > l.end ? `<b class="dl-spare" style="${wide(l.end, full)}"></b>` : ""}${marks.map((t) => `<i class="dl-mark" style="left:${at(t)}"></i>`).join("")}${tries}${lost}</div>`;
   });
   return `<div class="dl-away" style="${wide(s.from, s.to)}"></div>${rows.join("")}`;
@@ -39,22 +39,22 @@ export function verdictHtml(s: State): string {
   return `<b class="${v.lost ? "dl-lost" : "dl-kept"}">${v.head}</b> ${v.why}`;
 }
 
-export const bestText = (best: number | null): string => (best === null ? "No outage has taken it away yet." : `Shortest outage that took it away: ${hours(best)}.`);
+export const bestText = (best: number | null): string => (best === null ? "Shortest outage that took it away: none yet." : `Shortest outage that took it away: ${hours(best)}.`);
 
 const slider = (part: "from" | "to" | "all", label: string, s: State) => {
   const now = part === "to" ? s.to : s.from;
-  return `<button type="button" class="dl-${part}" data-drag="${part}" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="48" aria-valuenow="${now / HOUR}" aria-valuetext="down from ${hours(s.from)} to ${hours(s.to)}" disabled>${part === "all" ? `<span data-part="long">down ${hours(s.to - s.from)}</span>` : ""}</button>`;
+  return `<button type="button" class="dl-grab dl-${part}" data-drag="${part}" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="48" aria-valuenow="${now / HOUR}" aria-valuetext="down from ${hours(s.from)} to ${hours(s.to)}" disabled>${part === "all" ? `<span class="dl-long"><span class="dl-word">down </span><span data-part="long">${hours(s.to - s.from)}</span></span>` : ""}</button>`;
 };
 
 export function render(s: State = OPENING): string {
-  const ticks = [0, 12, 24, 36, 48].map((h) => `<span style="left:${at(h * HOUR)}">${h} h</span>`).join("");
+  const ticks = [0, 12, 24, 36, 48].map((h) => `<span class="dl-at" style="left:${at(h * HOUR)}">${h} h</span>`).join("");
   return `<div class="dl-name">Server</div>
 <div class="dl-server" data-part="lane"><div class="dl-band" data-part="band" style="${wide(s.from, s.to)}">${slider("all", "Move the outage", s)}${slider("from", "Outage begins", s)}${slider("to", "Outage ends", s)}</div></div>
 <div class="dl-name dl-host">Laptop</div>
-<div class="dl-pct" aria-hidden="true"><span style="left:${at(T1 * DAY)}">50%</span><span style="left:${at(T2 * DAY)}">87.5%</span></div>
+<div class="dl-pct" aria-hidden="true"><span class="dl-at" style="left:${at(T1 * DAY)}">50%</span><span class="dl-at" style="left:${at(T2 * DAY)}">87.5%</span></div>
 <div class="dl-stairs" data-part="stairs" aria-hidden="true">${stairsHtml(s)}</div>
 <div class="dl-axis" aria-hidden="true">${ticks}</div>
 <p class="dl-said" data-part="said" aria-live="polite">${verdictHtml(s)}</p>
-<div class="dl-foot"><label><input type="checkbox" name="second"${s.second ? " checked" : ""} disabled> A second server can extend the lease</label><span data-part="best">${bestText(null)}</span></div>
-<p class="dl-key">Blue: the laptop may use the address. Red line: a Request that nobody answers. Green dot: a Request that renews the lease for 24 hours, and dashed is what was left of the old one.</p>`;
+<div class="dl-foot"><label class="dl-second"><input type="checkbox" name="second"${s.second ? " checked" : ""} disabled> A second server can extend the lease</label><span class="dl-best" data-part="best">${bestText(null)}</span></div>
+<p class="dl-key">Blue: the laptop may use the address. Red line: a Request that nobody answers. Green dot: a Request that renews the lease for 24 hours. Dashed: what was left of the old one.</p>`;
 }

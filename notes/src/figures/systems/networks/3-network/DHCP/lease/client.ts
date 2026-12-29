@@ -18,7 +18,7 @@ define("dhcp-lease", (root) => {
   const draw = eachFrame(() => {
     band.style.left = `${(100 * s.from) / RANGE}%`;
     band.style.width = `${(100 * (s.to - s.from)) / RANGE}%`;
-    part(root, "long").textContent = `down ${hours(s.to - s.from)}`;
+    part(root, "long").textContent = hours(s.to - s.from);
     part(root, "stairs").innerHTML = stairsHtml(s);
     part(root, "said").innerHTML = verdictHtml(s);
     second.checked = s.second;

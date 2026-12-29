@@ -9,8 +9,9 @@ HELLO = bytes([53, 1, 1,  # this is a Discover
                255])
 
 def discover(mac, xid):
-    # client, Ethernet, 6-byte address;
-    # 1 s of trying, "broadcast the reply"
+    # 1, 1, 6: a client, Ethernet, 6-byte address
+    # 1: it has been trying for one second
+    # 0x8000: please broadcast the answers
     head = struct.pack("!4B4s2H16x6s202x",
                        1, 1, 6, 0, xid, 1, 0x8000, mac)
     return head + b"\x63\x82\x53\x63" + HELLO
