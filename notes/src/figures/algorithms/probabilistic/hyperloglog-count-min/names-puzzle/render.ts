@@ -6,6 +6,8 @@ import { ALL, ELEMENTS, FULL, PLACES, REGISTERS, cell, estimate, registers } fro
 /** The ten lightest elements are out from the start. */
 export const START = ALL.slice(10);
 const TOP = Math.max(...FULL);
+/** The one name with the highest rank. Its dot is labelled until another name is pointed at. */
+const LUCKY = PLACES.findIndex((p) => p.rank === TOP);
 
 /** True if a name left a mark that is gone now that it is crossed out. */
 const missed = (i: number, held: number[]): boolean => PLACES[i].rank > held[PLACES[i].register];
@@ -30,7 +32,8 @@ export function registersHtml(left: Set<number>, point?: number): string {
             .map((i) => `<i class="${left.has(i) ? "" : "np-gone"}${i === point ? " np-point" : ""}"></i>`)
             .join("");
           const edge = level === rank ? " np-top" : level === FULL[r] && rank < FULL[r] ? " np-was" : "";
-          return `<span class="np-level${level <= rank ? " np-fill" : ""}${edge}">${dots}</span>`;
+          const label = point === undefined && level === PLACES[LUCKY].rank && r === PLACES[LUCKY].register ? `<em>${ELEMENTS[LUCKY][0]}, ${ELEMENTS[LUCKY][1]}</em>` : "";
+          return `<span class="np-level${level <= rank ? " np-fill" : ""}${edge}">${dots}${label}</span>`;
         })
         .join("");
       return `<span class="np-reg">${levels}<b class="${rank < FULL[r] ? "np-low" : ""}">${rank}</b></span>`;

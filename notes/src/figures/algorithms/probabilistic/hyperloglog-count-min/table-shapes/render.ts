@@ -45,5 +45,5 @@ function row(s: Shape, first: boolean): string {
 export function render(): string {
   return `${SHAPES.map((s, i) => row(s, i === 0)).join("\n")}
 <div class="ts-row ts-axis"><div class="ts-shape"></div><div class="ts-plot">${TICKS.map((t) => `<span style="left:${pc(across(t))}">${count(t)}</span>`).join("")}</div></div>
-<p class="ts-key">How many views too high, on a logarithmic scale. Each ring is the worst page of one table, 20 for every shape.</p>`;
+<p class="ts-key">How many views too high, on a logarithmic scale. A dot is the median page. Each ring is the worst page of one table, 20 for every shape.</p>`;
 }
