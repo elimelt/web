@@ -2,229 +2,190 @@
 title: Quantile sketches
 category: Algorithms
 tags:
-  - probabilistic data structures
-  - streaming algorithms
-  - quantiles
-  - KLL
-  - t-digest
-  - DDSketch
-  - Greenwald-Khanna
+  - sketches
+  - tail-latency
 date: 2026-11-22
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Greenwald–Khanna, KLL, REQ, t-digest and DDSketch answer rank and quantile queries over a stream in small space. They differ in whether they bound rank error or relative error and in how they merge, and their accuracy at the tails is measured on 26.5 million response-start timings from a public web analytics sample, in recorded order, shuffled, and merged from per-site summaries.
+description: A p99 that is off by 1% can be off by 1% of the milliseconds or by 1% of the requests, and in a long tail these are far apart. How DDSketch keeps the first promise and KLL the second, in two short programs, what happens when sketches from many servers are added up, and which one to pick.
 sources:
-  - title: Munro and Paterson (1980), Selection and sorting with limited storage
-    url: https://doi.org/10.1016/0304-3975(80)90061-4
-    type: paper
-  - title: Manku, Rajagopalan and Lindsay (1998), Approximate medians and other quantiles in one pass and with limited memory
-    url: https://doi.org/10.1145/276304.276342
-    type: paper
-  - title: Greenwald and Khanna (2001), Space-efficient online computation of quantile summaries
-    url: https://doi.org/10.1145/375663.375670
-    type: paper
-  - title: Shrivastava, Buragohain, Agrawal and Suri (2004), Medians and beyond, new aggregation techniques for sensor networks
-    url: https://doi.org/10.1145/1031495.1031524
+  - title: Masson, Rim and Lee (2019), DDSketch, a fast and fully-mergeable quantile sketch with relative-error guarantees
+    url: https://www.vldb.org/pvldb/vol12/p2195-masson.pdf
     type: paper
   - title: Karnin, Lang and Liberty (2016), Optimal quantile approximation in streams
     url: https://arxiv.org/abs/1603.05346
     type: paper
-  - title: Masson, Rim and Lee (2019), DDSketch, a fast and fully-mergeable quantile sketch with relative-error guarantees
-    url: https://www.vldb.org/pvldb/vol12/p2195-masson.pdf
+  - title: Cormode, Karnin, Liberty, Thaler and Veselý (2021), Relative error streaming quantiles
+    url: https://arxiv.org/abs/2004.01668
+    type: paper
+  - title: Greenwald and Khanna (2001), Space-efficient online computation of quantile summaries
+    url: https://doi.org/10.1145/375663.375670
     type: paper
   - title: Dunning and Ertl (2019), Computing extremely accurate quantiles using t-digests
     url: https://arxiv.org/abs/1902.04023
     type: paper
-  - title: Dunning (2021), The t-digest, efficient estimates of distributions
-    url: https://doi.org/10.1016/j.simpa.2020.100049
+  - title: Cormode, Mishra, Ross and Veselý (2021), Theory meets practice at the median, a worst case comparison of relative error quantile algorithms
+    url: https://arxiv.org/abs/2102.09299
     type: paper
-  - title: Cormode and Veselý (2020), A tight lower bound for comparison-based quantile summaries
-    url: https://arxiv.org/abs/1905.03838
-    type: paper
-  - title: Cormode, Karnin, Liberty, Thaler and Veselý (2021), Relative error streaming quantiles
-    url: https://arxiv.org/abs/2004.01668
-    type: paper
-  - title: Ivkin, Liberty, Lang, Karnin and Braverman (2022), Streaming quantiles algorithms with small space and update time
-    url: https://doi.org/10.3390/s22249612
-    type: paper
-  - title: Agarwal, Cormode, Huang, Phillips, Wei and Yi (2013), Mergeable summaries
-    url: https://doi.org/10.1145/2500128
-    type: paper
+  - title: Apache DataSketches, KLL sketch accuracy and size
+    url: https://datasketches.apache.org/docs/KLL/KLLAccuracyAndSize.html
+    type: docs
+  - title: OpenTelemetry metrics data model, exponential histograms
+    url: https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram
+    type: docs
+  - title: Prometheus, native histograms
+    url: https://prometheus.io/docs/specs/native_histograms/
+    type: docs
   - title: ClickBench, a benchmark for analytical databases (the hits data set)
     url: https://github.com/ClickHouse/ClickBench
     type: dataset
-  - title: Apache DataSketches
-    url: https://datasketches.apache.org/
-    type: software
-  - title: HdrHistogram
-    url: https://github.com/HdrHistogram/HdrHistogram
-    type: repo
 ---
 
-Computing the median, or any other quantile, of $n$ values exactly in one pass needs memory linear in $n$ ([Munro and Paterson 1980](https://doi.org/10.1016/0304-3975(80)90061-4)). The $q$-quantile of $n$ values is the value at position $\lceil qn \rceil$ when they are sorted, so the median is the 0.5-quantile and the 99th percentile the 0.99-quantile. A stream summary answers approximately, and summaries differ first in what "approximately" means.
+The dashboard says that p99 latency is 250 ms, and the documentation says that the number can be off by 1%. One percent of what?
 
-**Rank error.** For a value $x$ let $R(x)$ be the number of stream values at most $x$. A summary has rank error $\varepsilon$ if, asked for the $q$-quantile, it returns a value $\hat x$ with $|R(\hat x)/n - q| \le \varepsilon$. When values repeat, $R$ jumps. The error of $\hat x$ is then its distance from $q$ to the interval $[R(\hat x^-)/n, R(\hat x)/n]$ of ranks the value occupies. An additive $\varepsilon$ of 0.001 is a tight bound at the median and a loose one at the 0.999-quantile, where it allows any value between the 0.998- and 1.0-quantiles.
+It may be 1% of the milliseconds, and then the true p99 is within 3 ms of 250. It may also be 1% of the requests. Then 250 ms could really be the p98, or the slowest request of the day.
 
-**Relative error.** A summary has relative error $\alpha$ in value if $|\hat x - x_q| \le \alpha\, x_q$, where $x_q$ is the true quantile. For latency the statement wanted has the form "the 99th percentile is 250 ms, give or take 1%", and relative error in value is the guarantee that matches it. It says nothing about ranks. Where the values are spread thinly, as in a heavy tail, a 1% error in value can be a small error in rank. Where many values are packed into a narrow range, it can be a large one.
+There are tools of either kind. [DDSketch](https://github.com/DataDog/sketches-py) by default promises 1% of the value, and the [KLL sketch](https://datasketches.apache.org/docs/KLL/KLLAccuracyAndSize.html) of Apache DataSketches 1.33% of the requests. Both are quantile sketches: they read a stream once, keep a few hundred numbers instead of all of it, and answer for any percentile afterwards.
 
-**Relative rank error.** Between the two sits a guarantee on rank that tightens toward one end, $|R(\hat x)/n - q| \le \varepsilon (1 - q)$ for the upper tail. At $q = 0.999$ and $\varepsilon = 0.01$ the allowed rank error is $10^{-5}$.
+## Of the requests, or of the milliseconds
 
-A summary is *comparison-based* if it only compares values with each other. Such a summary works for any ordered type and is unaffected by the scale of the values. A summary is *mergeable* ([Agarwal et al. 2013](https://doi.org/10.1145/2500128)) if two summaries of disjoint inputs combine into one summary of their union with the same guarantee and size. Mergeability lets a monitoring system keep one summary per server and minute and add them up later.
+Here is what the two promises allow on 100,000 response timings from a [web analytics data set](https://github.com/ClickHouse/ClickBench).<Side>A random sample of the 26.5 million nonzero timings in the set. It doesn't name their unit.</Side>
 
-## The data
-
-The measurements use the `ResponseStartTiming` column of the ClickBench [hits](https://github.com/ClickHouse/ClickBench) data set. Its README describes the data set as 1/50 of one week of production pageviews of a large web analytics platform, anonymized with `clickhouse-obfuscator`. It has 99,997,497 rows in 100 Parquet partitions. The data set does not document the column's units. Its range (a median of 331 and a cap at 30,000) is consistent with milliseconds from navigation start to the first byte of the response, but the measurements treat it as a plain number.
-
-The 73.5% of rows with value 0 are left out, which leaves $n = 26{,}545{,}291$ values from 5,200 sites (the obfuscated `CounterID`).
-
-| Quantile | 0.5 | 0.9 | 0.99 | 0.995 | 0.999 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Value | 331 | 1,727 | 7,970 | 13,522 | 30,000 |
-
-The values are integers with 28,172 distinct values, so ties are everywhere. Of these values, 29,132 (0.11%) sit at the cap of 30,000, which makes the 0.999-quantile the cap itself.
-
-The distribution is heavy-tailed, so ranks and values respond differently to error. Near the median, moving 0.1% in rank changes the value from 330 to 332. Near the 0.99-quantile the same move spans 7,727 to 8,461.
-
-The recorded order is grouped by site, with 5,401 runs for 5,200 sites, and the heaviest site holds 9.8% of the values. The median of successive blocks of 2 million values ranges from 234 to 459, so the stream is far from a random permutation.
-
-## Deterministic summaries
-
-[Munro and Paterson (1980)](https://doi.org/10.1016/0304-3975(80)90061-4) also gave the structure most later summaries build on. Values are collected into sorted buffers. Two buffers of the same size are merged and *halved*, keeping every second value, so that each kept value stands for two. A value at level $h$ represents $2^h$ input values. [Manku, Rajagopalan and Lindsay (1998)](https://doi.org/10.1145/276304.276342) turned this into a one-pass summary with rank error $\varepsilon$ in $O(\varepsilon^{-1} \log^2(\varepsilon n))$ space, which needs $n$ in advance to size its buffers.
-
-**Greenwald–Khanna.** The summary of [Greenwald and Khanna (2001)](https://doi.org/10.1145/375663.375670) keeps a sorted list of tuples $(v_i, g_i, \Delta_i)$. Here $v_i$ is a stream value, $g_i = r_{\min}(v_i) - r_{\min}(v_{i-1})$ is the gap in minimum possible rank from the previous tuple, and $\Delta_i = r_{\max}(v_i) - r_{\min}(v_i)$ is the uncertainty in its rank. The minimum rank of $v_i$ is therefore $\sum_{j \le i} g_j$. The invariant is $g_i + \Delta_i \le 2\varepsilon n$ for every tuple.
-
-A new value enters with $g = 1$ and $\Delta = \lfloor 2 \varepsilon n \rfloor$, the most uncertainty the invariant allows (0 if it is a new minimum or maximum). A periodic compression merges a tuple into its successor whenever the combined tuple still satisfies the invariant. To answer a query for rank $r$, the summary returns a value whose rank interval lies within $\varepsilon n$ of $r$, and the invariant guarantees that one exists.
-
-Greenwald and Khanna prove that the list never exceeds $O(\varepsilon^{-1} \log(\varepsilon n))$ tuples. [Cormode and Veselý (2020)](https://arxiv.org/abs/1905.03838) prove that every deterministic comparison-based summary needs $\Omega(\varepsilon^{-1} \log(\varepsilon n))$ items on some streams, so GK is optimal in that class. GK is built for a single stream, and none of the merge experiments use it.
-
-## KLL
-
-Randomization removes the $\log(\varepsilon n)$ factor. Suppose a compaction keeps the values at even or odd positions with a fair coin. The rank of any fixed value $x$ in the compacted level then changes by $+1$, $0$ or $-1$ times the level's weight, with mean 0. Errors from different compactions cancel on average instead of adding up.
-
-The sketch of [Karnin, Lang and Liberty (2016)](https://arxiv.org/abs/1603.05346) (KLL) keeps a stack of *compactors*, buffers of values that each carry weight $2^h$ at level $h$. A full compactor sorts its contents, keeps every second value starting from a random offset, and passes them up a level. Lower levels get smaller capacities. With $H$ levels, level $h$ holds up to $\lceil k\, c^{H-1-h} \rceil$ values for a constant $c \in (1/2, 1)$ such as $2/3$, so the top level holds $k$ and the lower ones geometrically fewer. The highest levels, whose compactions carry the largest weights, are the largest buffers and compact least often.
-
-KLL achieves a rank error of $\varepsilon$ with probability $1 - \delta$ in $O(\varepsilon^{-1} \log \log (1/\delta))$ space, and there is a matching lower bound for randomized comparison-based summaries. The sketch is also mergeable. Two sketches combine by concatenating their compactors level by level and compacting where a level overflows, and the guarantee holds for the union.
-
-Practical implementations, including the Apache DataSketches one measured here, use the compactor stack without the paper's final construction for the top levels. [Ivkin, Liberty, Lang, Karnin and Braverman (2022)](https://doi.org/10.3390/s22249612) give variants that halve the error bound at a given size and reduce the worst-case update time from $O(1/\varepsilon)$ to $O(\log(1/\varepsilon))$.
-
-## Relative-error sketches
-
-**REQ.** [Cormode, Karnin, Liberty, Thaler and Veselý (2021)](https://arxiv.org/abs/2004.01668) obtain the relative rank guarantee $|R(\hat x)/n - q| \le \varepsilon (1 - q)$ (or $\varepsilon q$ for the lower tail) with a KLL-like stack. Each compactor protects the values near the accurate end. A compaction only ever discards from the part of the buffer farthest from that end, and the part it compacts grows with the number of compactions the buffer has done. The sketch stores $O(\varepsilon^{-1} \log^{1.5}(\varepsilon n))$ items, is fully mergeable and needs no advance knowledge of $n$. It is within an $O(\sqrt{\log(\varepsilon n)})$ factor of optimal.
-
-**DDSketch.** [Masson, Rim and Lee (2019)](https://www.vldb.org/pvldb/vol12/p2195-masson.pdf) give up the comparison-based model. With $\gamma = (1 + \alpha)/(1 - \alpha)$, a positive value $x$ goes to bucket $i = \lceil \log_\gamma x \rceil$, which covers $(\gamma^{i-1}, \gamma^i]$, and the sketch counts the values in each bucket. A query finds the bucket that holds rank $\lceil qn \rceil$ and returns $2\gamma^i / (\gamma + 1)$. That value is within a factor $1 \pm \alpha$ of every value in the bucket, and so of the true quantile.
-
-The guarantee $|\hat x - x_q| \le \alpha x_q$ holds deterministically for every quantile. Two sketches with the same $\alpha$ merge exactly, by adding their counts bucket by bucket.
-
-The number of buckets depends on the range of the data. Values spanning a ratio of $R$ need about $\ln R / \ln \gamma \approx \ln R/(2\alpha)$ buckets. To bound memory, the full version caps the number of buckets and collapses the lowest ones together when the cap is reached. From then on, the lowest quantiles lose the guarantee.
-
-**HdrHistogram** ([HdrHistogram](https://github.com/HdrHistogram/HdrHistogram)), a histogram library used in latency measurement, has a related layout. Values are bucketed by their power of two and, within each, linearly into $2^d$ sub-buckets for a chosen number of significant digits. The relative bucket width then stays below a fixed bound over a configured range.
-
-## t-digest
-
-The t-digest ([Dunning and Ertl 2019](https://arxiv.org/abs/1902.04023); [Dunning 2021](https://doi.org/10.1016/j.simpa.2020.100049)) keeps *centroids*, pairs of a mean and a weight, sorted by mean. The weight a centroid may hold depends on where it sits in the distribution, through a *scale function* $k(q)$. A centroid spanning quantiles $q_\text{left}$ to $q_\text{right}$ must have $k(q_\text{right}) - k(q_\text{left}) \le 1$.
-
-Take $k_1(q) = \frac{\delta}{2\pi} \arcsin(2q - 1)$, whose slope grows without bound at $q = 0$ and $q = 1$. Centroids near the median may then hold a fraction of about $\pi/\delta$ of the data, while centroids at the extremes hold single values, and a greedy merge leaves between about $\delta/2$ and $\delta$ centroids. The merging variant buffers incoming values, sorts them together with the centroids, and sweeps left to right. Each centroid absorbs its neighbour while the span rule holds. A quantile query interpolates linearly between the centres of adjacent centroids.
-
-The design aims at accuracy near the tails in small space, and it has no worst-case guarantee. Its error depends on how well linear interpolation between centroid means matches the data inside each centroid. Repeated values, gaps and multiple modes all violate that assumption. Two digests merge by sorting their centroids together and sweeping with the same rule, which keeps the span constraint. Nothing guarantees that the merged digest is as accurate as one built in a single pass, and [[#Merging]] measures the difference on this stream.
-
-**q-digest** ([Shrivastava, Buragohain, Agrawal and Suri 2004](https://doi.org/10.1145/1031495.1031524)) was designed for sensor networks. It keeps counts on the nodes of a binary tree over an integer universe of size $U$, merging a node into its parent when their combined count is small. It is mergeable, with rank error $\varepsilon$ in $O(\varepsilon^{-1} \log U)$ space.
-
-## Rank error and value error on the timings
-
-Every summary ran over the whole stream in the recorded order and in one uniformly random permutation. KLL, REQ and the DataSketches quantiles sketch ran 10 times in each order with different random seeds. GK, t-digest and DDSketch are deterministic given the order, and DDSketch does not depend on it.
-
-KLL, REQ and the quantiles sketch are those of Apache DataSketches 5.2.0, and DDSketch is the `ddsketch` 3.0.1 Python package. GK and the t-digest are C implementations written for the experiments. The DataSketches t-digest was run too, but on this data its quantiles were not monotone in $q$. Sizes are the serialized size for the DataSketches sketches, 12 bytes per tuple for GK, 16 bytes per centroid for the t-digest, and 8 bytes per bucket from the lowest to the highest occupied for DDSketch.
-
-Rank error comes first, as the largest observed over all runs of each configuration and as a percentage of $n$.
-
-| Summary | Bytes | $q = 0.5$ | $q = 0.99$ | $q = 0.995$ |
-| --- | ---: | ---: | ---: | ---: |
-| GK, $\varepsilon = 0.003$ | 3,840 to 3,876 | 0.05 | 0.27 | 0.20 |
-| GK, $\varepsilon = 0.001$ | 15,252 to 16,716 | 0.05 | 0.05 | 0.07 |
-| KLL, $k = 200$ | 2,680 | 0.46 | 0.39 | 0.35 |
-| KLL, $k = 800$ | 9,696 | 0.05 | 0.17 | 0.14 |
-| REQ, $k = 12$ | 11,972 | 0.86 | 0.03 | 0.02 |
-| t-digest, $\delta = 100$ | 912 to 1,168 | 0.13 | 0.13 | 0.002 |
-| t-digest, $\delta = 400$ | 3,760 to 4,576 | 0.05 | 0.04 | 0.003 |
-| DDSketch, $\alpha = 0.01$ | 4,136 | 0.24 | 0.02 | 0.002 |
-
-The same runs give the largest relative error of the value, $|\hat x - x_q| / x_q$, in percent.
-
-| Summary | $q = 0.5$ | $q = 0.95$ | $q = 0.99$ | $q = 0.995$ |
-| --- | ---: | ---: | ---: | ---: |
-| GK, $\varepsilon = 0.003$ | 0.3 | 1.4 | 33.1 | 19.2 |
-| GK, $\varepsilon = 0.001$ | 0.3 | 1.4 | 1.6 | 6.4 |
-| KLL, $k = 200$ | 1.8 | 9.5 | 51.9 | 85.6 |
-| KLL, $k = 800$ | 0.3 | 2.1 | 11.2 | 12.6 |
-| REQ, $k = 12$ | 3.0 | 2.3 | 1.0 | 2.1 |
-| t-digest, $\delta = 100$ | 0.5 | 0.3 | 11.0 | 0.2 |
-| t-digest, $\delta = 400$ | 0.1 | 0.1 | 1.2 | 0.3 |
-| DDSketch, $\alpha = 0.01$ | 0.8 | 0.2 | 0.7 | 0.2 |
-
-In every run, GK's rank error stayed below $\varepsilon$ at every quantile in both orders, and DDSketch's relative error stayed below $\alpha$ at all five values of $\alpha$ from 0.05 to 0.002. With $\alpha = 0.01$ it used 517 buckets, as predicted by $\ln(30{,}000)/\ln\gamma \approx 515$ for values from 1 to 30,000.
-
-A KLL sketch of 2,680 bytes kept its rank error below 0.7% at every quantile. At the median that meant a value within 1.8% of the truth. At the 0.995-quantile, whose true value is 13,522, its 20 runs returned values from 9,150 to 25,093, because a few tenths of a percent of the ranks there span thousands of units. Its error fell with $k$ at about the expected rate, with a mean rank error over the seven quantiles and 20 runs of 0.18% at $k = 200$ and 0.04% at $k = 800$. Even at 9.7 kB the 0.99-quantile was off by up to 11%.
-
-REQ, configured for accuracy at the upper tail, moved its error toward the median. At 12 kB its rank error at the 0.99-quantile was 0.03% and the value within 1%. At the median its rank error, 0.86%, was the largest of any summary in the table. DDSketch at 4.1 kB matched REQ's tail accuracy in value with under a third of its rank error at the median.
-
-The t-digest has no error bound, and on this stream it gave the smallest rank errors per byte in the table, below 0.13% at every quantile at about 1 kB. It is also the one summary whose relative error at a given quantile did not follow its rank error. At $\delta = 100$ the 0.99-quantile was 11% off with a rank error of 0.13%, while the 0.995-quantile was within 0.2%. Linear interpolation between centroids behaves this way where the density changes quickly.
-
-The DataSketches quantiles sketch, the older mergeable sketch based on [Agarwal et al. (2013)](https://doi.org/10.1145/2500128), needed more space than KLL for the same error. At 4,164 bytes ($k = 128$) its largest rank error was 0.72%, compared with 0.27% for KLL at 5,024 bytes ($k = 400$).
-
-The recorded order made little difference to any of the summaries. KLL at $k = 200$ had a largest rank error of 0.62% in the recorded order and 0.58% shuffled, and GK used 15,252 bytes in the recorded order and 16,716 shuffled.
-
-**At the cap.** When a measurement is capped or clipped, its top quantiles are the cap and carry no information whatever the summary. Here the 0.999-quantile is the cap, 30,000. GK and REQ returned it exactly in every run, and KLL at $k = 200$ in 7 of its 20 runs. DDSketch returned a value 0.1% above 30,000, above every value in the stream, so its rank error there is $1 - q = 0.1\%$.
-
-The figure runs KLL and DDSketch in the browser on 100,000 values drawn uniformly without replacement from the 26.5 million and kept in recorded order. It plots both errors at 60 quantiles from 0.5 to 0.999, with $1 - q$ on a logarithmic axis, and shows KLL's compactors filling and emptying as the position moves. "Next compaction" advances to the next value that triggers one, and "New coin flips" reruns KLL with another seed.
-
-With $k = 64$, KLL holds 194 values after the whole sample, after 42,192 compactions. Its relative error reaches 51% at $q = 0.997$, where it answers 24,452 for a true 16,242, while its rank error stays under 2%. DDSketch with $\alpha = 0.01$ holds 517 buckets and keeps its relative error under 1% at every quantile.
-
-<QuantileSketches base="/algorithms/probabilistic/quantile-experiments/" />
-
-## Merging
-
-To test mergeability, one summary was built for each of the 5,200 sites over that site's values, and the 5,200 were merged one at a time in order of site id. Each entry is the largest rank error over the seven quantiles, in percent, for the merged summary and for a single summary over the whole stream (10 seeds each for KLL and REQ).
-
-| Summary | One pass | Merged | Merged size (bytes) |
+| | True value | Within 1% of the requests | Within 1% of the value |
 | --- | ---: | ---: | ---: |
-| KLL, $k = 200$ | 0.62 | 0.53 | 2,692 |
-| REQ, $k = 12$ | 0.86 | 0.58 | 11,360 |
-| t-digest, $\delta = 100$ | 0.13 | 0.13 | 1,088 |
-| DDSketch, $\alpha = 0.01$ | 0.24 | 0.24 | 4,136 |
+| p50 | 331 | 317 to 339 | 328 to 334 |
+| p90 | 1,729 | 1,631 to 1,833 | 1,712 to 1,746 |
+| p99 | 7,996 | 5,489 to 30,000 | 7,916 to 8,076 |
 
-DDSketch's merged sketch is identical to the one-pass sketch, since its buckets are counts. KLL's and REQ's merged sketches had the error and size of one-pass sketches, as their analyses predict. The t-digest's merged digest had about the same error as the one-pass digest.
+Around the median the requests are packed so tightly that stepping past 1% of them moves the value by 3 or 4%. In the tail they are spread so thin that the last 1% runs from 7,996 to 30,000. A sketch that reports 30,000 as the p99 has kept the first promise.
 
-## Choosing a summary
+The second promise can be the empty one too. If every request took between 100 and 101 ms, any of these times would pass as the p1 and as the p99. That does no harm if you only want to know the latency, and it is useless for cutting the requests into ten equal groups.
 
-A service-level objective on latency is a statement about a value at a high quantile, so it needs a relative-error guarantee in value. DDSketch gives that guarantee deterministically, with exact merges, at a size set by the range of the values. REQ gives the corresponding guarantee in rank and stays comparison-based, so it works for values with no natural scale.
+From here on, the *position* of a value is the share of requests at or below it, so p99 is the value at position 99%.<Side>Papers call an error in position a *rank error*, and an error in proportion to the value a *relative error*.</Side>
 
-KLL and GK suit questions about the middle of a distribution, or about ranks themselves, such as deciding split points for partitioning a table. There an error of 0.5% of $n$ means the same thing at every quantile.
+## Two rulers
 
-DDSketch, KLL and REQ have merges with proven guarantees, and adding per-server summaries at query time is safe with them. The t-digest was accurate on this data both in one pass and merged, but its accuracy depends on the data, and a library implementation measured here returned answers that decreased as $q$ increased.
+Suppose you may keep only 60 numbers to remember the 100,000 by. You could space them evenly <Key c="purple">by position</Key>, so that each stands for equally many requests. Or you could space them evenly <Key c="green">by value</Key>, each 19% above the one before. A question is answered with the mark of the stretch it falls in. Which 60 would you rather have?
 
-> [!note]- How the summaries were run
-> The harness sources and outputs are in the `quantile-experiments` directory.
->
-> - **Data.** [`fetch_all.sh`](quantile-experiments/fetch_all.sh) downloads the 100 partitions `hits_0.parquet` to `hits_99.parquet` of the ClickBench data set from its public mirror, and [`extract_all.py`](quantile-experiments/extract_all.py) keeps each partition's nonzero `ResponseStartTiming` values with their `CounterID`, in file order. The partitions are concatenated in order to form the stream.
-> - **Runs.** [`quant.py`](quantile-experiments/quant.py) computes the exact quantiles, runs every summary in both orders, records the estimates at the seven quantiles with their rank and relative errors, and runs the merge experiment; [`tables.py`](quantile-experiments/tables.py) produces [`tables.txt`](quantile-experiments/tables.txt) from [`quant.json`](quantile-experiments/quant.json). The rank error of an estimate $\hat x$ is the distance from $q$ to $[R(\hat x^-)/n, R(\hat x)/n]$, so a value tied with the true quantile has error 0. The shuffled order is one permutation (NumPy, seed 20261122).
-> - **GK.** [`gk.c`](quantile-experiments/gk.c) inserts each value with $\Delta = \lfloor 2\varepsilon n \rfloor$ and compresses every $\lfloor 1/(2\varepsilon) \rfloor$ insertions, merging a tuple into its successor when $g_i + g_{i+1} + \Delta_{i+1} \le \lfloor 2 \varepsilon n \rfloor$. It omits the band structure of the paper's COMPRESS, which the paper uses for the worst-case space bound.
-> - **t-digest.** [`tdigest.c`](quantile-experiments/tdigest.c) is the merging digest with the $k_1$ scale function, a buffer of $10\delta$ values and linear interpolation between centroid centres, and gives the same estimates as the independent Python implementation [`tdref.py`](quantile-experiments/tdref.py) on a 300,000-value slice. The DataSketches 5.2.0 t-digest (`tdigest_float`) was run too and is recorded in `quant.json` as `tdigest-ds`, but on this data its `get_quantile` was not monotone in $q$ (at $\delta = 100$ in recorded order, $q = 0.72$ returned 746 and $q = 0.75$ returned 657), and the rank its own `get_rank` assigned to its answer for $q = 0.75$ was 0.713. Its largest rank error at $q = 0.75$ was 4.1%, against 0.02% for the C implementation, so the tables use the C implementation.
-> - **DDSketch.** Built from the distinct values with their counts, which gives the same sketch as adding the values one by one, with the package's default logarithmic mapping.
-> - **The figure.** [`make_sample.py`](quantile-experiments/make_sample.py) draws the 100,000 values (NumPy, seed 20261122). The figure's KLL is the variant described above with $c = 2/3$, a smallest capacity of 2, the lowest full level compacted when the sketch exceeds its total capacity, the largest item held back when a level has an odd number, and a Mulberry32 coin; its DDSketch uses the bucket index and estimate above. Both match an independent Python implementation exactly for 48 KLL and 9 DDSketch configurations ([`figure_ref.py`](quantile-experiments/figure_ref.py), [`figure-check.json`](quantile-experiments/figure-check.json)), and the tests check that KLL's weights sum to $n$ and that DDSketch meets its guarantee at every plotted quantile.
-> - **Environment.** gcc 13.3 with `-O2`, Python 3.13 with NumPy 2.5, PyArrow 26, datasketches 5.2.0 and ddsketch 3.0.1, on a 4-core Intel Xeon at 2.10 GHz with 15 GB of memory.
+<Rulers id="rulers" />
 
-> [!note]- Potentially interesting ideas
-> - **Update cost.** The summaries here ran in different languages, so their speeds are not comparable. A single-language benchmark would show the cost of KLL's compactions against DDSketch's one logarithm per value.
-> - **Other columns.** The data set has five more timing columns with different shapes. A column without a cap would make the 0.999-quantile informative.
-> - **Adversarial orders.** The recorded order grouped by site barely mattered here. A stream sorted by value is the classic hard case for GK's size and for t-digest's centroid placement.
-> - **Bounded DDSketch.** Capping DDSketch's buckets below 517 would show where collapsing the lowest buckets starts to break the guarantee for the lower quantiles.
+In the middle, marks by position win, because they stand where the requests are. Between p25 and p75 there are 30 of them against 10, and they miss by 1.4% of the value on average against 4.4%.
 
-## Related notes
+Now ask for <Try on="rulers" do="99.5">p99.5</Try>. By position the answer is 9,334, which is 31% too low, and <Try on="rulers" do="99.9">p99.9</Try> gets 9,334 again. It is the last mark, and it has to stand for the slowest sixtieth of all requests, from 6,266 up.
 
-- [[algorithms/probabilistic/index|Probabilistic data structures]], the series index, with the notation
-- [[algorithms/probabilistic/heavy-hitters|Heavy hitters]], for the other mergeable counter summaries and the merge procedure of Agarwal et al.
-- [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog and Count-Min]], for frequency sketches whose additive error behaves like KLL's rank error
-- [[math/probability/probability-expectation-concentration|Expectation and concentration]], for the bounds behind KLL's analysis
+By value there are eight marks above 8,000, where only 1% of the requests are. That looks like waste, and it is why p99.5 comes out within 2%.
+
+Each ruler keeps one column small. By position, no answer is ever off by more than half a stretch, 0.83% of the requests. By value, none is ever off by more than 8.6% of the value. Neither limit says anything about the other column.
+
+More marks lower both limits, but the price differs. To get every answer from the median to p99.5 within 1% of the value takes 516 marks by value, and about 16,600 by position.
+
+Here all 100,000 values were in view when the marks were placed. A sketch has to make its ruler while they are still arriving.
+
+## Buckets that grow
+
+The ruler by value can be drawn before the first value arrives, because its marks depend only on the error you accept. All that is left is to count how many values fall in each stretch, which is what the grey bars above show. That is DDSketch:
+
+<Listing id="dd" file="quantile-experiments/two_sketches.py" lines="7-31" name="two_sketches.py, tested on the 100,000 timings" />
+
+Bucket $i$ ends at $\gamma^i$, <Try on="dd" do="19">2% above where it begins</Try> when $\alpha$ is 1%. Its <Try on="dd" do="30">answer</Try> is the one number that is $\alpha$ above the low end and $\alpha$ below the high end, in proportion, so it is within $\alpha$ of everything in between.
+
+How many buckets does it take for a billion requests? The number of requests doesn't matter, only how far apart the smallest and the largest value are. The buckets between them number about
+
+$$
+\frac{\ln(\text{max} / \text{min})}{\ln \gamma}, \qquad \gamma = \frac{1 + \alpha}{1 - \alpha}
+$$
+
+From 1 to 30,000 at 1%, that is about 515. From a microsecond to a year it is 1,554.<Side>A zero has no logarithm, so real versions count zeros apart and give negative values buckets of their own. Many also cap the number of buckets and, at the cap, join the lowest ones, which gives up the promise for the lowest percentiles only.</Side>
+
+You may be using this ruler under another name. The exponential histograms of [OpenTelemetry](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exponentialhistogram) and the native histograms of [Prometheus](https://prometheus.io/docs/specs/native_histograms/) are buckets that grow by a constant factor as well.
+
+## Throw away every second value
+
+The ruler by position can't be drawn in advance, since nobody knows yet which value will end up in the middle. Its marks have to be picked from the values that arrive. That has an advantage: it works for anything that can be sorted, such as names, which have no logarithm.
+
+Take eight values in order, keep every second one, and let each count double. How wrong can a count of the values up to some point now be?
+
+| Value | 3 | 8 | 12 | 15 | 21 | 40 | 41 | 90 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Values up to here | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Keeping 3, 12, 21, 41 | 2 | 2 | 4 | 4 | 6 | 6 | 8 | 8 |
+| Keeping 8, 15, 40, 90 | 0 | 2 | 2 | 4 | 4 | 6 | 6 | 8 |
+
+It is wrong by one at most. But always keep the first of each pair, and every error is upwards, so they add up from one batch to the next. Toss a coin for which half to keep, and an error is as likely to be down as up. Over many batches [most of it cancels](/math/probability/probability-expectation-concentration).
+
+The survivors go into a second buffer. When that is full it is halved too, and what survives counts for four. KLL, named after Karnin, Lang and Liberty, is a stack of such buffers:
+
+<Listing id="kll" file="quantile-experiments/two_sketches.py" lines="34-61" name="two_sketches.py, continued" />
+
+A value on level $h$ counts for $2^h$, so one halving there can move a count by $2^h$. The costly errors are made at the top, and that is why the top level <Try on="kll" do="38-40">gets the most room</Try>: with 200 places it is halved least often. Each level below has two thirds of the room above it. All the rooms together come to about three times the top one, however high the stack grows.
+
+Twenty runs over the 100,000 timings, each with its own coins, never held more than 549 values, and no answer was off by more than 1.6% of the requests. What that means in value depends on where you ask. The median came out between 318 and 338. The p99.5, truly 13,522, came out anywhere from 7,472 to 30,000.<Side>Libraries halve later and hold more, which helps. The one in DataSketches, with the same $k$, stayed within 0.62% at seven percentiles in twenty runs over all 26.5 million timings. Its p99.5 still ranged from 9,150 to 25,093.</Side>
+
+The coins also weaken the promise. DDSketch's error is within $\alpha$ always, and KLL's within its limit [with high probability](https://arxiv.org/abs/1603.05346).
+
+## Adding up a thousand servers
+
+[Percentiles can't be averaged](/systems/performance/tail-latency-percentiles), because the p99 of one server doesn't say how much of its traffic is slower than the p99 of another. What a fleet can do is keep one sketch per server and minute, and add up the sketches when somebody asks.
+
+With buckets, <Try on="dd" do="25-26">adding</Try> loses nothing. For a given $\alpha$, bucket 300 covers the same values on every server, and the summed counts are exactly those of one machine that saw all the traffic.
+
+Two KLL sketches are joined level by level, and any level that has outgrown its room is halved:
+
+<Listing id="merge" file="quantile-experiments/two_sketches.py" lines="63-68" name="two_sketches.py, the rest of KLL" />
+
+The result is not what one machine would have built, because other coins were tossed. But a halving does the same harm wherever it happens, so the promise still holds.<Side>For the version here, that is. The paper's smallest version puts a different sketch in place of the top levels, and can't be merged any more.</Side> Cut into 1,000 pieces, sketched one by one and merged, the timings gave answers within 0.92% of the requests.
+
+Counts can be added only if the buckets match. Two DDSketches with different $\alpha$ don't. Now suppose the buckets grow by a factor of $2^{1/32}$ on one server and $2^{1/16}$ on another. Can those be added?
+
+They can, because two fine steps make one coarse step: $(2^{1/32})^2 = 2^{1/16}$. Join the fine buckets in pairs, and both servers have the same ones. The exponential histograms of OpenTelemetry and Prometheus use only factors like these, with an exponent that halves from one resolution to the next. Any two of them can be brought together this way.
+
+## Which one
+
+Ask what will be done with the answer. If it is compared with a number, such as a target of 300 ms, the value has to be right. If it is used to split the data, the position has to be.
+
+| | For | Promise | But |
+| --- | --- | --- | --- |
+| DDSketch, exponential histograms | latencies, sizes, anything compared with a number | value within $\alpha$, always | needs numbers, and more buckets for a wider range |
+| [KLL](https://arxiv.org/abs/1603.05346) | equal shares, and things that can only be sorted | position within $\varepsilon$, with high probability | values far out in a tail can be anything |
+| [REQ](https://arxiv.org/abs/2004.01668) | the extreme tail of things that can only be sorted | as KLL, and tighter the closer to one end | larger than KLL, and weaker at the other end |
+| [Greenwald–Khanna](https://doi.org/10.1145/375663.375670) | a promise on position without coins | position within $\varepsilon$, always | one stream only, as merging loses the promise |
+| [t-digest](https://arxiv.org/abs/1902.04023) | a small, usually good estimate | none | fails on data made to defeat it |
+
+REQ is a ruler by position with its marks crowded towards one end. With $\varepsilon$ at 1%, its p99.9 may be off by 1% of the remaining 0.1%.
+
+A t-digest crowds them towards both ends, and keeps the average of each stretch instead of one of its values. On ordinary data it is hard to beat. On [data made to defeat it](https://arxiv.org/abs/2102.09299), its error can be almost as large as you like.
+
+No promise covers what was never recorded. In these timings 104 values are exactly 30,000, evidently where the recording stopped. A p99.9 of 30,000 therefore means at least 30,000, whichever sketch reports it.
+
+<details>
+<summary>Five sketches on 26.5 million timings</summary>
+
+The largest error over all runs, first in percent of the requests, then in percent of the value. KLL and REQ ran twenty times, ten in recorded order and ten shuffled, the t-digest and Greenwald–Khanna once in each order, and DDSketch once, since order doesn't matter to it. True values: 331, 7,970 and 13,522.
+
+| | p50 | p99 | p99.5 |
+| --- | ---: | ---: | ---: |
+| DDSketch, α = 1% | 0.24 / 0.8 | 0.02 / 0.7 | 0.002 / 0.2 |
+| KLL, k = 200 | 0.46 / 1.8 | 0.39 / 52 | 0.35 / 86 |
+| REQ, k = 12 | 0.86 / 3.0 | 0.03 / 1.0 | 0.02 / 2.1 |
+| Greenwald–Khanna, ε = 0.3% | 0.05 / 0.3 | 0.27 / 33 | 0.20 / 19 |
+| t-digest, δ = 100 | 0.13 / 0.5 | 0.13 / 11 | 0.002 / 0.2 |
+
+The timings come from 5,200 sites. With one sketch per site, merged one after another, the largest error in position at seven percentiles from p50 to p99.9 was no worse than in one pass: 0.53% against 0.62% for KLL, 0.58% against 0.86% for REQ, and the same 0.24% and 0.13% both ways for DDSketch and the t-digest.
+
+</details>
+
+<details>
+<summary>How this was made</summary>
+
+**Data.** The nonzero `ResponseStartTiming` values of the ClickBench `hits` data set, 26,545,291 of them, [fetched](quantile-experiments/fetch_all.sh) and [extracted](quantile-experiments/extract_all.py) in file order. The page uses [100,000 drawn at random](quantile-experiments/make_sample.py) without replacement, in the same order.
+
+**This page.** [`rulers.py`](quantile-experiments/rulers.py) computes the marks of the figure, which are ideal: they were placed with all the values in view, and no sketch was run. [`two_sketches_test.py`](quantile-experiments/two_sketches_test.py) runs the printed code and [prints](quantile-experiments/two_sketches_test.txt) the numbers the text gives. The errors of KLL were checked at 200 percentiles, those of DDSketch at 999.
+
+**The five sketches.** KLL and REQ are those of Apache DataSketches 5.2.0, DDSketch is the `ddsketch` 3.0.1 package, and [Greenwald–Khanna](quantile-experiments/gk.c) and the [t-digest](quantile-experiments/tdigest.c) were written in C for the comparison, the former without the paper's bands, which bound its size. [`quant.py`](quantile-experiments/quant.py) ran them in November 2026, and [`tables.txt`](quantile-experiments/tables.txt) has every size and percentile. When values tie, a position counts as right if any of the tied values has it.
+
+**Not measured.** Speed. The sketches are written in different languages.
+
+</details>
