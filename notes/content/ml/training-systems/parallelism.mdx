@@ -40,7 +40,7 @@ sources:
 
 A training step has a batch, a stack of layers, matrices inside each layer, tokens in each sequence, and a pile of saved state. Any of the five can be divided among GPUs, and each division has to be paid for with something sent.
 
-A large model leaves no choice but to divide. Training with Adam keeps 16 bytes for every weight: 2 for the weight, 2 for its gradient and 12 for the optimizer. For the 70.6 billion weights of Llama 3 70B that is 1,129 GB, and an H100 has 80.
+A large model leaves no choice but to divide. Training with Adam keeps 16 bytes for every weight: 2 for the weight, 2 for its gradient and 12 for the optimizer. For the 70.6 billion weights of Llama 3 70B that is 1,129 GB, and an H100 has 80 GB.
 
 ## Five things to cut
 
@@ -68,25 +68,25 @@ So <Key c="purple">weights and gradients</Key> cost the same in every step, and 
 
 At <Try on="sent" do="8192">one sequence of 8,192 tokens</Try>, tensor parallelism sends 75 GB, about a quarter of what data parallelism does. The two meet near <Try on="sent" do="30757">30,800 tokens</Try>.
 
-By this count a pipeline is always the cheapest cut. It would be, if a GPU had to wait for every byte it sends.
+By this count a pipeline is always the cheapest cut.
 
 ## Who stands still
 
-A byte costs time only if a GPU has nothing else to do until it arrives.
+A count of bytes doesn't tell how long a step takes. A byte costs time only if a GPU has nothing else to do until it arrives.
 
 - **Tensor parallelism.** The next operation needs the sum, so the GPU stands still.
-- **Data parallelism.** The gradient of layer 80 is ready while the backward pass still has 79 layers to go. It can travel meanwhile.
+- **Data parallelism.** The gradient of layer 80 is ready while the backward pass still has 79 layers to go, and can travel during that time.
 - **A pipeline.** Its messages can travel while the GPU works on another part of the batch, if there is another part.
 
-The next plot shows the waiting in the same steps. Which line do you expect to be highest at 8,192 tokens?
+The next plot is of the same steps. Before you look, which cut do you think keeps a GPU waiting longest at 8,192 tokens?
 
 <CutsWaiting id="waiting" />
 
 The pipeline sends the least and waits the longest. Its message takes 3 ms, even over a single network adapter of 50 GB/s. What its GPUs wait for is work: one sequence can be in only one of the eight stages at a time. The cure is <Try on="waiting" do="524288">more sequences in a step</Try>, which keep all the stages busy except at the start and the end.
 
-Data parallelism waits for almost nothing. From about 1,400 tokens per GPU, the backward pass [takes longer than the messages](/ml/training-systems/distributed/data-parallelism) that travel during it. That holds for machines of 8 GPUs, which send each gradient over the network once and share the work among eight adapters. A GPU alone in its machine needs 10,900 tokens, and with 8,192 it would wait 19% of the step.<Side>With 32-bit gradients both counts double. ZeRO-3 has the same limits as data parallelism, although it sends half as much again, because the extra part travels during the forward pass.</Side>
+Data parallelism waits for almost nothing. From about 1,400 tokens per GPU, the backward pass [takes longer than the messages](/ml/training-systems/distributed/data-parallelism) that travel during it. That holds in machines with 8 GPUs, which add up their gradients over NVLink and share the sending among 8 network adapters. A GPU alone in its machine needs 10,900 tokens.<Side>With 32-bit gradients both counts double. ZeRO-3 has the same limits as data parallelism, although it sends half as much again, because the extra part travels during the forward pass.</Side>
 
-The lines for tensor parallelism are flat. More tokens mean more to compute and more to send, in the same proportion, so a larger batch doesn't help. Eight GPUs on NVLink wait 17% of the step. Sixteen in two machines wait 34%, mostly because each has half as much to compute and still sends whole activations. Eight GPUs in eight machines would wait 65%.<Side>Some of the waiting can be hidden by [computing while the message is on its way](/ml/training-systems/distributed/tensor-and-sequence-parallelism). The plot assumes none of it is.</Side>
+The lines for tensor parallelism are flat. More tokens mean more to compute and more to send, in the same proportion, so a larger batch doesn't help. Sixteen GPUs in two machines wait for twice as much of the step as eight on NVLink, mostly because each has half as much to compute and still sends whole activations. Eight GPUs in eight machines would wait 65% of the step.<Side>Some of the waiting can be hidden by [computing while the message is on its way](/ml/training-systems/distributed/tensor-and-sequence-parallelism). The plot assumes none of it is.</Side>
 
 Both plots are computed, for H100s at 0.55 of their data-sheet speed and messages without a [fixed delay](/ml/gpu-programming/gpu-interconnects). They ignore memory: a GPU that reads 8,192 tokens by itself would have to keep 182 GB of activations, or [recompute them](#activation-memory).
 
@@ -108,7 +108,7 @@ What 1F1B saves is memory. A stage has to keep a microbatch's activations from i
 
 <a id="interleaved-1f1b"></a>
 
-*Interleaving* makes the gaps themselves smaller. Each GPU gets $v$ thin slices of the model, far apart, in place of one thick slice. Filling and emptying the pipeline then takes $1/v$ as long, and activations cross between GPUs $v$ times as often. With two slices each, the step above takes 28.5 units. [Narayanan et al.](https://arxiv.org/abs/2104.04473) measured up to 10% more throughput. [Later schedules](/ml/training-systems/distributed/pipeline-schedules) fill the gaps with the half of each backward pass that no other stage is waiting for.
+*Interleaving* makes the gaps themselves smaller. Each GPU gets $v$ thin slices of the model, far apart, in place of one thick slice. Filling and emptying the pipeline then takes $1/v$ as long, and activations cross between GPUs $v$ times as often. With two slices each, the step above takes 28.5 units. [Narayanan et al.](https://arxiv.org/abs/2104.04473) measured up to 10% more throughput. [Later schedules](/ml/training-systems/distributed/pipeline-schedules) fill the gaps with work that no other stage is waiting for.
 
 ## ZeRO and FSDP
 
@@ -121,7 +121,7 @@ Storing the same optimizer state on 64 GPUs is a waste. In ZeRO, each of the $d$
 | ZeRO-2 | and gradients | $2 + 14/d$ | 157 GB | 2 |
 | ZeRO-3 | and weights | $16/d$ | 17.6 GB | 3 |
 
-Only ZeRO-3 gets the state under 80 GB, and activations still have to fit beside it. More GPUs would not rescue the other two, because each keeps a full copy of the weights, which alone takes 141 GB.
+Only ZeRO-3 gets the state under 80 GB. More GPUs would not rescue the other two, because each keeps a full copy of the weights, which alone takes 141 GB.
 
 The first two stages send no more than before, because an AllReduce has two halves. A *ReduceScatter* leaves each GPU with the finished sum for its own slice, and an *AllGather* hands the slices round. ZeRO-2 stops after the first half, updates its slice of the weights, and uses the second half to hand round new weights instead of gradients.
 
@@ -153,20 +153,20 @@ The state is what the formulas give, except in the third row, where they give 7.
 
 State is counted per weight. The activations kept for the backward pass come on top, and are counted per token. [Korthikanti et al.](https://arxiv.org/abs/2205.05198) find 34 bytes for each token and hidden unit in one GPT layer, once attention scores are no longer stored.<Side>[Memory in a Training Step](/ml/training-systems/distributed/memory-of-a-training-step) counts them one operation at a time. Kernels like FlashAttention never store the scores.</Side>
 
-| | Bytes kept | 70B, one sequence | Sent |
-| --- | --- | ---: | ---: |
-| Nothing cut | $34$ | 182 GB | 0 |
-| Tensor parallelism | $10 + 24/t$ | 70 GB | 8 |
-| and sequence parallelism | $34/t$ | 23 GB | 10 |
-| Nothing cut, recomputed | $2$ | 11 GB | 0 |
+| | Bytes kept | 70B, one sequence |
+| --- | --- | ---: |
+| Nothing cut | $34$ | 182 GB |
+| Tensor parallelism | $10 + 24/t$ | 70 GB |
+| and sequence parallelism | $34/t$ | 23 GB |
+| Nothing cut, recomputed | $2$ | 11 GB |
 
-The third column is for one GPU and 80 layers at the 70B model's width, with 8,192 tokens and $t = 8$. The last is per layer, in units of $\frac{t-1}{t}$ of its activations.
+The last column is for one GPU and 80 layers at the 70B model's width, with 8,192 tokens and $t = 8$.
 
 The 10 bytes that tensor parallelism leaves whole belong mostly to normalization and dropout, which treat every token separately. *Sequence parallelism* therefore hands each of the $t$ GPUs a share of the tokens for just these operations. A ReduceScatter deals the tokens out, and an AllGather collects them before the next matrix.
 
-In the forward pass that pair sends exactly what the AllReduce did. The backward pass needs the gathered tensor once more, and Megatron-LM [gathers it a second time](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py#L768-L848), hence 10 instead of 8. The GPU goes on computing while that message travels.
+In Megatron-LM the pair sends a quarter more than the AllReduce it replaces, because the backward pass [gathers the tokens a second time](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py#L768-L848). The GPU goes on computing while that message travels.
 
-*Recomputation* keeps only the input of each layer, and runs the layer's forward pass again when the backward pass gets there. That is a third more computing, and in the same paper a layer took 39% longer. A GPU that has to hold a whole 8,192-token sequence has little choice. Nor has the first stage of a pipeline: under 1F1B it holds $p$ sequences for $1/p$ of the layers, which is the 182 GB again.
+*Recomputation* keeps only the input of each layer, and runs the layer's forward pass again when the backward pass gets there. That is a third more computing, and in the same paper a layer took 39% longer. A GPU that has to hold a whole 8,192-token sequence has little choice. The first stage of a 1F1B pipeline is no better off: it holds $p$ sequences for $1/p$ of the layers.
 
 ## Which cut on which link
 
@@ -180,11 +180,11 @@ Tensor parallelism belongs on NVLink, inside a machine of usually 8 GPUs. Data p
 | 8 GPUs to a copy are still too few | the layers, across machines | a step has many more microbatches than stages |
 | one sequence is too long for a GPU | the tokens | each GPU keeps a few thousand of them |
 
-The third row is the least obvious. Take 2 million tokens on 1,024 GPUs, in machines of eight. With FSDP alone each GPU reads 2,048 of them, enough to hide 16-bit gradients. If the text comes in sequences that short, no other cut is needed.
+For the third row, take 2 million tokens on 1,024 GPUs, in machines of eight. With FSDP alone each GPU reads 2,048 of them, enough to hide 16-bit gradients. If the text comes in sequences that short, no other cut is needed.
 
 Sequences of 8,192 tokens are another matter. There are only 256, and three GPUs in four would have nothing to read. Cut the matrices over the 8 GPUs of each machine as well, and there are 128 copies with two sequences each, at the price of waiting 17% of the step.
 
-Either way a GPU keeps 46 GB of activations, given sequence parallelism in the second case. That fits beside 1 GB of state without recomputation.
+Either way a GPU keeps the activations of 2,048 tokens, if sequence parallelism is added in the second case. They take 46 GB, which fits beside 1 GB of state without recomputation.
 
 Real runs use several cuts at once, and [their sizes have to multiply to the number of GPUs](/ml/training-systems/distributed/composing-parallelism).
 
@@ -194,7 +194,7 @@ Serving has no gradients and no optimizer state, which leaves ZeRO little to sav
 
 A pipeline doesn't make a token faster, because the stages still run one after the other. It can serve more requests at once.
 
-Reading prompts and writing answers strain a GPU differently, and [some systems give them separate GPUs](/ml/serving-systems/batching). In February 2025 DeepSeek [described its service](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) for V3 and R1: groups of 32 GPUs read prompts and groups of 144 write answers. Each group shares out the experts and doesn't cut attention at all.
+Reading prompts and writing answers strain a GPU differently, and [some systems give them separate GPUs](/ml/serving-systems/batching). In early 2025 DeepSeek [did so](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) for V3 and R1, in groups of 32 GPUs for reading and 144 for writing.
 
 ## How this was measured
 
