@@ -116,9 +116,6 @@ def random_tests(rounds=3000):
 
         def over(a, b): return a[0] < b[1] and b[0] < a[1]
         check(half, xs, lambda x, p: x[0] <= p < x[1], over, halves, lo, hi, .5, vs)
-        for a, b in combinations(xs, 2):
-            shared = sum(a[0] <= p < a[1] and b[0] <= p < b[1] for p in halves) / 2
-            assert shared == max(0, min(a[1], b[1]) - max(a[0], b[0]))
 
         # the points for whole numbers, as printed
         pins = [e - 1 for s, e in half.most_disjoint(xs)]

@@ -65,7 +65,7 @@ def most_value(jobs):
     best, before = [0], []
     for i, (s, e, v) in enumerate(jobs):
         # closed: bisect_left
-        b = bisect.bisect_right(ends, s, 0, i)
+        b = bisect.bisect_right(ends, s)
         before.append(b)
         best.append(max(best[i], best[b] + v))
     # go back: jobs were taken where best grew
