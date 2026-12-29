@@ -16,12 +16,14 @@ class Replica:
         self.data[shard][key] = value
         return "ok"
 
+    # A group finishes the moves of one
+    # version before it starts the next.
+
     def give(self, shard, version):
-        newer = version > self.since.get(shard, 0)
-        if newer and shard in self.data:
-            kept = self.data.pop(shard)
-            self.sent[shard, version] = kept
-        return self.sent[shard, version]
+        move = shard, version
+        if move not in self.sent:
+            self.sent[move] = self.data.pop(shard)
+        return self.sent[move]
 
     def take(self, shard, version, kept):
         if version > self.since.get(shard, 0):

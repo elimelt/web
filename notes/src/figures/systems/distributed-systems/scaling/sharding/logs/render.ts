@@ -8,9 +8,9 @@ const lane = (name: string, first: number, cells: (Cell | null)[]): string =>
 
 export function render(): string {
   return `<div class="sl-case"><p class="sl-head">Checked when the request arrives</p>
-${lane("Group 1", 1, [["put x 1", "ok"], ["give 7", "sends x=1"], ["put x 2", "ok", "sl-bad"]])}
-${lane("Group 2", 1, [null, ["take 7", "has x=1", "sl-copied"], ["get x", "1", "sl-bad"]])}</div>
+${lane("Group 1", 1, [["put x 1", "ok"], ["give 7", "sends x=1"], ["put x 2", "ok, but lost", "sl-bad"]])}
+${lane("Group 2", 1, [null, ["take 7", "has x=1", "sl-moved"], ["get x", "1, not 2", "sl-bad"]])}</div>
 <div class="sl-case"><p class="sl-head">Checked when the entry is carried out</p>
 ${lane("Group 1", 1, [["put x 1", "ok"], ["give 7", "sends x=1"], ["put x 2", "ask again"]])}
-${lane("Group 2", 1, [null, ["take 7", "has x=1", "sl-copied"], ["put x 2", "ok"], ["get x", "2"]])}</div>`;
+${lane("Group 2", 1, [null, ["take 7", "has x=1", "sl-moved"], ["put x 2", "ok"], ["get x", "2"]])}</div>`;
 }

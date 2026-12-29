@@ -22,7 +22,7 @@ export interface Outcome {
   /** Shards on each server, the ones that E took last in its own column. */
   columns: number[][];
   loads: number[];
-  copied: number;
+  moved: number;
   busiest: number;
 }
 
@@ -34,7 +34,7 @@ export function hand(taken: Iterable<number>): Outcome {
   return {
     columns,
     loads,
-    copied: [...mine].reduce((sum, s) => sum + SHARDS[s].keys, 0),
+    moved: [...mine].reduce((sum, s) => sum + SHARDS[s].keys, 0),
     busiest: loads.indexOf(Math.max(...loads)),
   };
 }

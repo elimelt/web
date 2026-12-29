@@ -13,8 +13,8 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 /** Share of hash values whose remainder changes. */
 export const share = (n: number, m: number): number => 1 - Math.min(n, m) / ((n * m) / gcd(n, m));
 
-/** Keys of the trace whose server changes. */
-export const copied = (n: number, m: number): number => data.moved[n - 1][m - 1];
+/** Keys of the trace whose server changes: fetched again by a cache, copied by a database. */
+export const moved = (n: number, m: number): number => data.moved[n - 1][m - 1];
 
 /** The least that must move for all servers to end with the same number of keys. */
 export const least = (n: number, m: number): number => Math.round(KEYS * (1 - Math.min(n, m) / Math.max(n, m)));
