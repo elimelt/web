@@ -33,11 +33,11 @@ export function lines(which: string, tokens: number, link: Link): string {
       const last = Math.min(ms, TALL);
       lineOf.push(line([[sx(0), sy(from)], [sx(stop), sy(last)]], k));
       if (ms > TALL) return label(sx(stop) - 24, sy(TALL) + 22, NAMES[k], k, "end");
-      if (small) return label(sx(MOST) - 2, sy(last) + { compute: -14, memory: -8, network: 24 }[k], NAMES[k], k, "end");
+      if (small) return label(sx(MOST) + 11, sy(last) + { compute: -14, memory: -8, network: 24 }[k], NAMES[k], k, "end");
       return text(sx(MOST) + 8, sy(last) + { compute: 4, memory: -4, network: 17 }[k], NAMES[k], k);
     })
     .join("");
-  const equal = link === "nvlink" ? `<circle class="equal" cx="${f(sx(EQUAL))}" cy="${f(sy(40))}" r="4"/>${label(sx(EQUAL) - 4, sy(40) - 12, small ? "640 tokens" : "equal at 640", "", "end")}` : "";
+  const equal = link === "nvlink" ? `<circle class="equal" cx="${f(sx(EQUAL))}" cy="${f(sy(40))}" r="4"/>${small ? label(sx(EQUAL) + 2, sy(40) + 19, "equal at 640") : label(sx(EQUAL) - 4, sy(40) - 12, "equal at 640", "", "end")}` : "";
   // Where the slowest is off the scale, an arrow at the edge gives its time.
   const ms = 1e3 * now[top];
   const left = tokens > MOST / 2;

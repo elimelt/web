@@ -1,6 +1,7 @@
 // Browser side: hides the recorded runs until the reader has guessed.
 
 import { define, enable, part } from "#lib/figure.ts";
+import { whole } from "../plot.ts";
 import { ANSWER, ASKING, guessAt, toMs, verdict } from "./render.ts";
 
 define("rows-time", (root) => {
@@ -10,8 +11,8 @@ define("rows-time", (root) => {
   let shown = false;
   const draw = () => {
     const ms = toMs(Number(slider.value));
-    part<HTMLOutputElement>(root, "guess").value = `${Math.round(ms)} ms`;
-    slider.setAttribute("aria-valuetext", `${Math.round(ms)} ms`);
+    part<HTMLOutputElement>(root, "guess").value = `${whole(ms)} ms`;
+    slider.setAttribute("aria-valuetext", `${whole(ms)} ms`);
     for (const g of root.querySelectorAll<SVGElement>(".guess")) g.setAttribute("transform", guessAt(g.dataset.layout!, ms));
     said.textContent = shown ? verdict(ms) : "The matrix is 16,384 numbers square, 4 bytes each.";
   };

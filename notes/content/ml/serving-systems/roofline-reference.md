@@ -45,11 +45,11 @@ Below the ridge point, memory sets the bound. Above it, arithmetic does. The bou
 
 ## Intensity
 
-$S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
+$S$ is the bytes per number, 2 for BF16 (16‑bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
 
 | Kernel | FLOP/byte | In BF16 |
 | --- | --- | --- |
-| Elementwise $a + b$ with the result stored | ${1 / (3S)}$ | 0.17 |
+| Elementwise ${a + b}$ with the result stored | ${1 / (3S)}$ | 0.17 |
 | Dot product | ${1 / S}$ | 0.5 |
 | One row (one token) times a large matrix | ${2 / S}$ | 1 |
 | $M$ rows (tokens) times a $K \times N$ matrix, exact, with ${q = 1 + M/K + M/N}$ | ${2M / (qS)}$ | ${M / q}$ |
@@ -97,7 +97,7 @@ With a prefix cache, $p$ counts only the prompt tokens that still have to be com
 
 ## Example: Llama 2 70B on eight A100s
 
-$P$ is 70 billion, $D$ 8192, $L$ 80 and $S$ 2. NanoFlow's figures per GPU are 80 GB, 2 TB/s, 300 GB/s and a measured 280 TFLOP/s.
+$P$ is 70 billion, $D$ 8192, $L$ 80 and $S$ 2. NanoFlow's figures per GPU are 80 GB, 2 TB/s, 300 GB/s and a measured 280 TFLOP/s.
 
 | | $B = 256$ | $B = 2048$ |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ $P$ is 70 billion, $D$ 8192, $L$ 80 and $S$ 2. NanoFlow's figures per GPU are 80
 | Limited by | memory | compute |
 | Most tokens/s, per GPU | 800 | 2,000 |
 
-Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s they are equal at 713.
+Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s they are equal at 713.
 
 ## What the formulas leave out
 

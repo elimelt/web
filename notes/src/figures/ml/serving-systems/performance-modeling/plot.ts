@@ -17,8 +17,8 @@ export const line = (points: [number, number][], cls: string): string => `<polyl
 export function axes(l: Layout, x: Scale, y: Scale, xs: [number, string][], ys: [number, string][], across: string): string {
   const base = l.h - l.bottom;
   return `<g class="axis">${ys.map(([v, s]) => `<path d="M${l.left} ${f(y(v))}H${l.w - l.right}"/>${text(l.left - 6, y(v) + 4, s, "", "end")}`).join("")}
-${xs.map(([v, s]) => `<path class="tick" d="M${f(x(v))} ${base}v4"/>${text(x(v), base + 17, s, "", "middle")}`).join("")}
-${text((l.left + l.w - l.right) / 2, base + 35, across, "", "middle")}</g>`;
+${xs.map(([v, s]) => `<path class="tick" d="M${f(x(v))} ${base}v4"/>${text(x(v), base + 20, s, "", "middle")}`).join("")}
+${text((l.left + l.w - l.right) / 2, base + 38, across, "", "middle")}</g>`;
 }
 
 export const svg = (l: Layout, label: string, inside: string): string =>
