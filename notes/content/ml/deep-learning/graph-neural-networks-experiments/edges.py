@@ -64,6 +64,10 @@ def reach(d, args):
     y, adj = d["y"], d["adj"]
     n = len(y)
     out = []
+    S = g.normalized(adj)
+    power = np.eye(n)[:, d["test"]]
+    for _ in range(8):
+        power = S @ power  # column i: what each paper weighs for test paper i after eight sums
     step = (adj + sp.eye(n)).tocsr()
     seen = np.eye(n, dtype=np.float32)[:, d["test"]]
     for k in range(1, 9):
@@ -73,7 +77,8 @@ def reach(d, args):
         trained = seen[d["train"]].sum(0)
         out.append(dict(k=k, median=float(np.median(count)), mean=float(count.mean()),
                         same_topic=float(np.mean(same / count)), pooled=float(same.sum() / count.sum()),
-                        sees_a_label=float((trained > 0).mean())))
+                        sees_a_label=float((trained > 0).mean()),
+                        weight_of_eight_sums=float(np.median((power * seen).sum(0) / power.sum(0)))))
         print(out[-1], flush=True)
     return out
 

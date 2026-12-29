@@ -24,9 +24,9 @@ export function crossings(line: Dot[]): number[] {
   });
 }
 
-const W = 480;
+const W = 430;
 const H = 330;
-const [L, R, T, B] = [40, 12, 14, 46];
+const [L, R, T, B] = [42, 8, 14, 48];
 export const x = (v: number): number => L + (v / 90) * (W - L - R);
 export const y = (v: number): number => H - B - ((v - 20) / 70) * (H - T - B);
 const at = (d: Dot): string => `${x(d.same).toFixed(1)},${y(d.test).toFixed(1)}`;
