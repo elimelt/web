@@ -71,7 +71,7 @@ sources:
 
 Cut a weight matrix in half by columns, and each of two GPUs computes half of the answer. Cut it by rows, and each computes the whole answer with half of the terms missing.
 
-Half of an answer can go straight into the next step. An answer with missing terms usually can't: the GPUs first have to add up what they have. In a layer that is split over GPUs, that difference decides where they must send each other something, and how much.
+Half of an answer can go straight into the next step. An answer with missing terms usually can't: the GPUs first have to add up what they have. That difference decides what the GPUs that share a layer must send each other.
 
 ## Copy, slice, or part of a sum
 
@@ -81,138 +81,147 @@ Splitting the matrices inside each layer is called tensor parallelism. While it 
 - a <Key c="green">slice</Key>, which is some of the columns or rows, with finished numbers;
 - <Key c="orange">part of a sum</Key>, in which every entry still has to be added to the same entry on the other GPUs.
 
-A multiplication $XA$, with one token in each row of $X$, moves a matrix from one state to another. If $A$ is cut by columns, a GPU needs a copy of $X$ and ends up with a slice. If $A$ is cut by rows, it needs only the matching columns of $X$, a slice, and ends up with part of a sum.
+Take a multiplication $XA$, with one token in each row of $X$. If $A$ is cut by columns, a GPU needs a copy of $X$ and ends up with a slice. If $A$ is cut by rows, it needs only the matching columns of $X$, a slice, and ends up with part of a sum.
 
-A function that works on each number alone, such as GeLU, can be applied to a copy or to a slice. It can't be applied to part of a sum, because $\mathrm{GeLU}(p+q)$ is not $\mathrm{GeLU}(p)+\mathrm{GeLU}(q)$. The sum has to be finished first, and that takes a message.
+A function that works on each number alone, such as GeLU, can be applied to a copy or a slice, but not to part of a sum: $\mathrm{GeLU}(p+q)$ is not $\mathrm{GeLU}(p)+\mathrm{GeLU}(q)$. The sum has to be finished first, and that takes a message.
 
-| To turn | into | the GPUs do | Units sent |
+Three kinds of message change the state. One unit here means that a GPU sends about as many numbers as $X$ has.<Side>Exactly, $(t-1)/t$ of them when $t$ GPUs pass slices [around a ring](/ml/gpu-programming/gpu-interconnects).</Side>
+
+| From | to | the GPUs | Units |
 | --- | --- | --- | --- |
-| part of a sum | a copy | an AllReduce | 2 |
-| part of a sum | a slice | a ReduceScatter | 1 |
-| a slice | a copy | an AllGather | 1 |
-| a copy | a slice | nothing, each drops the rest | 0 |
-
-One unit is what each GPU sends when $t$ of them gather a matrix [around a ring](/ml/gpu-programming/gpu-interconnects): $(t-1)/t$ of its bytes.
+| part of a sum | a copy | add up the parts, and all get the result (AllReduce) | 2 |
+| part of a sum | a slice | add up the parts, and each gets a slice (ReduceScatter) | 1 |
+| a slice | a copy | pass the slices on to everyone (AllGather) | 1 |
+| a copy | a slice | drop the rest | 0 |
 
 ## Two matrices, four ways to cut
 
-The MLP in a transformer layer is $Z = \mathrm{GeLU}(XA)\,B$. Suppose $X$ arrives as a copy and $Z$ has to leave as one. $A$ and $B$ can each be cut by columns or by rows, and below both are cut by columns. $XA$ is four times as wide as $X$, so sending it costs four times as much.
+The MLP in a transformer layer is $Z = \mathrm{GeLU}(XA)\,B$. $X$ arrives as a copy and $Z$ has to leave as one, because the steps between the blocks work on copies. $XA$ is four times as wide as $X$, so sending it costs four times as much.
 
-Which of the four ways sends the least?
+$A$ and $B$ can each be cut by columns or by rows. Which of the four ways sends the least?
 
 <FourCuts id="cuts" />
 
-<Try on="cuts" do="columns rows forward">$A$ by columns and $B$ by rows</Try> needs 2 units, against 5, 6 and 9 for the others. $A$ leaves slices, GeLU accepts slices, and $B$ asks for slices, so nothing is sent while the matrix is wide. The only sum is the one $B$ leaves, and it has the size of $Z$. [Megatron-LM](https://arxiv.org/abs/1909.08053) cuts its layers this way, and it has become the usual choice.
+<Try on="cuts" do="columns rows forward">$A$ by columns and $B$ by rows</Try> needs 2 units, against 5, 6 and 9 for the others. $A$ leaves slices, GeLU accepts slices, and $B$ asks for slices, so nothing is sent while the matrix is wide. The only sum is the one $B$ leaves, and it has the size of $Z$. [Megatron-LM](https://arxiv.org/abs/1909.08053) cuts its layers this way, and so does [PyTorch's tutorial](https://docs.pytorch.org/tutorials/intermediate/TP_tutorial.html).
 
-The <Try on="cuts" do="rows columns forward">opposite choice</Try> costs the most. It leaves a sum in the wide middle, right before the GeLU that can't take it.
+The <Try on="cuts" do="rows columns forward">opposite choice</Try> costs the most. $A$ leaves a sum just where the matrix is wide, and GeLU needs it finished. That AllReduce alone takes 8 units.
 
-A sum doesn't have to be finished at once, though. Additions can go first. Some models run attention and the MLP side by side on the same input and add both results to it. Then each GPU can add its two partial sums and send them as one, which [halves the messages](https://arxiv.org/abs/2211.05102) of the layer.
+A sum can wait through further additions, though. Where attention and the MLP run side by side and their results are added, a GPU can add its two partial sums first and send them as one, which [halves the messages](https://arxiv.org/abs/2211.05102).
 
-## Backwards, every message is its mirror image
+## Backwards, a shared copy becomes a sum
 
-Now follow the gradients of <Try on="cuts" do="columns rows backward">the best cut backwards</Try>, from $Z$ up to $X$. At $Z$, where the forward pass did its AllReduce, nothing is sent. At $X$, where it sent nothing, there is an AllReduce.
+Follow the gradients of <Try on="cuts" do="columns rows backward">the best cut backwards</Try>, from $Z$ up to $X$. Where the forward pass did its AllReduce, nothing is sent. Where it sent nothing, at $X$, there is an AllReduce.
 
-$X$ was a copy, and each GPU used it for work of its own. The gradient of a value that is used in several places is the sum over those places. Each GPU has computed only its own term, so it holds part of a sum.
+$X$ was a copy, and each GPU used all of it, with its own half of $A$. The gradient of a value that is used in several places is the sum over those places. Each GPU has computed only its own term, so it holds part of a sum.
 
-At $Z$ it is the other way round. The terms were added, so the gradient of each term is the gradient of $Z$ itself, and every GPU has that already.
+At $Z$ the terms were added, so the gradient of each term is the gradient of $Z$ itself, and every GPU has that already. The other changes of state follow in the same way:
 
-| Forward | sends | Backward | sends |
-| --- | --- | --- | --- |
-| a copy goes into divided work | nothing | the parts of its gradient are added | AllReduce |
-| a sum becomes a copy | AllReduce | each GPU uses the whole gradient | nothing |
-| slices become a copy, for divided work | AllGather | the parts are added, and each GPU keeps its slice | ReduceScatter |
-| a sum becomes slices | ReduceScatter | the slices of the gradient are gathered | AllGather |
+| Going forward | sends | and its gradient |
+| --- | --- | --- |
+| each GPU uses a whole copy, for work of its own | nothing | has its parts added: AllReduce |
+| each GPU takes its slice of a copy | nothing | is put together from slices: AllGather |
+| a sum becomes a copy | AllReduce | is there already: nothing |
+| a sum becomes slices | ReduceScatter | is put together from slices: AllGather |
+| slices become a copy, for work of its own | AllGather | has its parts added, and each GPU keeps a slice: ReduceScatter |
 
-The third row holds only if the GPUs then do different work with the copy.<Side>If they all do the same work with it, each has the whole gradient and takes its slice for nothing. This happens at $Z$ when <Try on="cuts" do="columns columns backward">both are cut by columns</Try>. Megatron-LM's gather has a flag to tell the two cases apart, because adding up $t$ equal gradients would make them $t$ times too large.</Side> Over both passes, the best cut sends 4 units. The other three send 11, 11 and 18.
+Over both passes, the best cut sends 4 units, and the other three send 11, 11 and 18.<Side>If all GPUs do the same work with a gathered copy, as at $Z$ when <Try on="cuts" do="columns columns backward">both are cut by columns</Try>, each has the whole gradient and takes its slice for nothing. Megatron-LM's gather has a flag for this.</Side>
 
 ## The same rule, four more times
 
-**Attention** is cut by heads. The query, key and value matrices are cut by columns, so that each GPU gets whole heads. The softmax isn't linear, but it stays within one head, so a GPU that has the whole head can compute it alone. The output matrix is cut by rows, and one AllReduce follows. With this and the MLP, a layer sends 8 units per step.
+**Attention** is cut by heads. The query, key and value matrices are cut by columns, so that each GPU gets whole heads. The softmax isn't linear, but it stays within one head, so a GPU that has the whole head can compute it alone. A cut through a head would leave a sum to finish for every pair of tokens. The output matrix is cut by rows, and one AllReduce follows. With the MLP, a layer sends 8 units per step.
 
-A cut through a head would leave each product of a query and a key as part of a sum. That sum would have to be finished before the softmax, for every pair of tokens.
+Llama 3 models have only [8 key/value heads](https://arxiv.org/abs/2407.21783), each shared by several query heads, so 16 GPUs can't have one each. In [vLLM](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/linear.py), two GPUs then keep a copy of the same head, whose gradient in training would be part of a sum. [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/transformer/attention.py) cuts through the heads and pays with one more gather before the softmax.
 
-Whole heads also set a limit. The Llama 3 models have [8 key/value heads](https://arxiv.org/abs/2407.21783), each shared by several query heads, so 16 GPUs can't have one each. In [vLLM](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/linear.py), two GPUs then keep a copy of the same head. In training, each copy would see only its own query heads, and its weights' gradient would be part of a sum. [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/transformer/attention.py) keeps the weights sliced and gathers what they produce.
+**The embedding** is a table with one row per word, and it is cut by rows. Each GPU looks up the words it has and writes zeros for the rest, which is part of a sum. An AllReduce finishes it.
 
-**The embedding** is a table with one row per word, and it is cut by rows. Each GPU looks up the words it has and writes zeros for the rest. That is part of a sum, and an AllReduce finishes it.
-
-**The loss** seems to need every logit. The output matrix is cut by columns, so each GPU has the logits of its own words only. But the cross entropy of a token uses them in just three ways:
+**The loss** seems to need every logit, the model's score for each word of the vocabulary. The output matrix is cut by columns, so each GPU has the logits $z_v$ of its own words only. But the cross entropy of a token whose right word is $y$ uses them in just three ways:
 
 $$
-\ell = \log \sum_v e^{z_v - m} - (z_y - m), \qquad m = \max_v z_v
+\begin{aligned}
+m &= \max_v z_v \\
+\ell &= \log \sum_v e^{z_v - m} - (z_y - m)
+\end{aligned}
 $$
 
 These are <Try on="loss" do="8-9">a maximum</Try>, <Try on="loss" do="10-12">a sum</Try>, and <Try on="loss" do="14-19">the logit $z_y$ of the right word</Try>, which one GPU has. Each takes one number per token and one AllReduce.
 
 <Listing id="loss" file="tensor-and-sequence-parallelism/sharded_loss.py" lines="5-25" name="sharded_loss.py, tested on four processes" />
 
-<Try on="loss" do="22-24">The gradient</Try>, softmax minus one at the right word, needs no message at all. For 8,192 tokens and 128,000 words on 8 GPUs, each GPU sends 172 KB. Gathering the logits would send 3.7 GB.
+<Try on="loss" do="22-24">The gradient</Try>, softmax minus one at the right word, needs no message at all. For 8,192 tokens and 128,000 words on 8 GPUs, with 4-byte numbers, each GPU sends 172 KB. Gathering the logits would send 3.7 GB.
 
-**Dropout** has to keep a copy a copy, so where GPUs hold copies they must all draw the same mask. Where they hold slices, such as different heads, they must draw different ones. Megatron-LM keeps two random generators for this, [one seeded alike everywhere and one per GPU](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/random.py).
+**Dropout** zeroes random entries. On slices, such as different heads, each GPU should draw its own mask, or all heads lose the same entries. On copies all must draw the same one, so Megatron-LM keeps [two random generators](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/random.py).
 
-What if you use only the second kind? In a small model on four processes, hidden states that should have been equal differed by up to 2.7, where a typical value is 0.6, and the gradients of the copied weights no longer agreed. All four processes still reported the same loss to the last bit, because the loss is itself put together by AllReduces. To catch this bug, compare the weights and not the losses.
+What if copies get different masks? In a small model on four processes, the gradients of the copied weights no longer agreed. Yet all four reported the same loss to the last bit, because AllReduces put it together. To catch this bug, compare the weights and not the losses.
 
 ## What is left whole
 
-Around each block, the LayerNorm, the dropout and the residual addition still work on copies. With 8 GPUs, the same activations are kept for the backward pass eight times.
+Between the blocks, the [LayerNorm](/ml/serving-systems/transformers), the dropout and the addition of a block's result to its input still work on copies. Eight GPUs keep the same activations eight times.
 
-These steps can't take a slice of columns, because LayerNorm needs a token's whole vector. But they treat every token separately, so they can take a slice of rows. **Sequence parallelism** cuts them that way: each GPU keeps some of the tokens.<Side>[Context parallelism](/ml/training-systems/distributed/context-parallelism) keeps the tokens cut inside attention too, and then has to send keys and values.</Side>
+LayerNorm needs a token's whole vector, so these steps can't take a slice of columns. But they treat every token separately, so they can take a slice of rows. **Sequence parallelism** cuts them that way: each GPU keeps some of the tokens.<Side>[Context parallelism](/ml/training-systems/distributed/context-parallelism) keeps the tokens cut inside attention too, and then has to send keys and values.</Side>
 
-For this, the AllReduce after each block is done in two halves. A ReduceScatter leaves each GPU the finished rows of its own tokens. The AllGather waits until the next block needs a copy. Together they send 2 units, the same as before.
+For this, the AllReduce after each block is done in two halves. A ReduceScatter leaves each GPU the finished rows of its own tokens, and an AllGather makes a copy when the next block needs one. Together they send 2 units, as before.
 
-The backward pass is different. The gradient of $A$ is $X^\top$ times the gradient of $XA$, and that takes every token of $X$. A GPU can keep the gathered $X$ from the forward pass, or keep only its slice and gather again.
+The backward pass is different. The gradient of $A$ depends on what $A$ was multiplied by, which is $X$ with all its tokens. A GPU can keep the gathered $X$ from the forward pass, or keep only its own tokens and gather the others again.
 
-| | Units forward | Units backward | Kept for the MLP's backward pass |
+| On 8 GPUs | Units forward | Units back | MLP keeps |
 | --- | --- | --- | --- |
-| Tensor parallelism alone | 4 | 4 | 40% |
-| With sequence parallelism, gathered $X$ kept (as in PyTorch) | 4 | 4 | 32% |
-| With sequence parallelism, slice kept (as in Megatron-LM) | 4 | 6 | 25% |
+| Tensor parallelism alone | 4 | 4 | 30% |
+| Sequence parallelism, gathered $X$ kept (PyTorch) | 4 | 4 | 21% |
+| Sequence parallelism, own tokens kept (Megatron-LM) | 4 | 6 | 12.5% |
 
-The units are for a whole layer. The last column was counted on four processes, as a share of what a single one keeps.
+The units are for a whole layer. The last column is what each GPU keeps for the MLP's backward pass, as a share of what one GPU alone would keep. An eighth is the least possible, unless activations are recomputed.
 
-[Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py) takes the smaller memory and pays with two more gathers.<Side>[Its paper](https://arxiv.org/abs/2205.05198) says that sequence parallelism adds no communication, which is true of the forward pass. It also describes the extra gather, which runs while the gradient of $X$ is being computed.</Side> For Llama 3 70B on 8 GPUs, with sequences of 8,192 tokens, that is 1,120 MiB sent per layer, GPU and sequence instead of 896. The choice could be made layer by layer, for instance by how full each stage of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) is. That is untested.
+[Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/tensor_parallel/layers.py) takes the smaller memory and pays with two more gathers.<Side>[Its paper](https://arxiv.org/abs/2205.05198) says that sequence parallelism adds no communication, which is true of the forward pass.</Side>
 
-One more thing has become part of a sum: the gradient of LayerNorm's own weights. They are copies, but each GPU has now seen only its own tokens. They need an AllReduce before the optimizer runs. It is a tiny message, and if it is forgotten, the copies drift apart without any error.
+The gradient of LayerNorm's own weights has become part of a sum too, because each GPU has now seen only its own tokens. An AllReduce is due before the weights change. Megatron-LM has [a step for it](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.20.1/megatron/core/distributed/finalize_model_grads.py), and PyTorch does it in the optimizer. Forget it in code of your own, and the copies drift apart without any error.
 
 ## Eight, and not sixteen
 
-In [data parallelism](/ml/training-systems/distributed/data-parallelism), more tokens per GPU make the messages matter less. Does that work here too? For the forward pass of one layer, with activations of 2 bytes:
+In [data parallelism](/ml/training-systems/distributed/data-parallelism), more tokens per GPU make the messages matter less. Does that work here too? This is the time that one token costs in the forward pass of one layer:
 
 $$
-\frac{\text{time computing}}{\text{time sending}} = \frac{B\,(P/h + 2s)}{4F\,(t-1)}
+\begin{aligned}
+\text{computing:}\quad & \frac{2P + 4hs}{t\,F} \\[4pt]
+\text{sending:}\quad & \frac{8h\,(t-1)}{t\,L}
+\end{aligned}
 $$
 
-$B$ is the bandwidth of the link, $F$ the speed at which a GPU multiplies matrices, $P$ the number of weights in the layer, $h$ the width and $s$ the length of a sequence. The batch size isn't there. Twice the sequences are twice the work, and also twice the activations to send.
+A token is multiplied by the layer's $P$ weights and, in attention, compared with the $s$ tokens of its sequence. It is sent as 4 units of $h$ numbers, 2 bytes each, where $h$ is the model's width. $F$ is a GPU's speed in operations per second, and $L$ its link's in bytes per second.
 
-The $t-1$ is there because each added GPU takes work off the others but doesn't shorten their messages. For Llama 3 70B at 8,192 tokens, with GPUs at 55% of their peak speed and nothing computed while a message is under way:
+Both are times per token, so a bigger batch lengthens them alike and changes nothing. More GPUs shorten only the computing, because $(t-1)/t$ stays close to 1. A wider model helps: $P$ grows with the square of $h$, and the messages only with $h$.
 
-| GPUs | H100, time sending | H100, speed-up | GB200, time sending | GB200, speed-up |
-| --- | --- | --- | --- | --- |
-| 2 | 4% | 1.9 | 5% | 1.9 |
-| 4 | 11% | 3.6 | 13% | 3.5 |
-| 8 | 22% | 6.2 | 26% | 5.9 |
-| 16 | 40% | 9.6 | 43% | 9.1 |
+Here are Llama 3 70B and 405B, which is twice as wide, with 8,192 tokens on H100s at 55% of their peak speed and nothing computed while a message is under way:
 
-Going from 8 to 16 doubles the GPUs and makes the layer only 1.5 times as fast. It is tempting to blame the network, because 16 H100s no longer fit in one server. But two servers are joined by 8 network adapters of 50 GB/s, and a group that fills both servers can use them all. That is 400 GB/s, against 450 over NVLink inside a server.<Side>In practice a little less: Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s for AllReduces over 4 to 128 such servers.</Side> In a GB200 rack, NVLink joins 72 GPUs, and 16 of them do no better.
+| GPUs | 70B, sending | 70B, speed-up | 405B, speed-up |
+| --- | --- | --- | --- |
+| 2 | 4% of the time | 1.9 | 2.0 |
+| 4 | 11% | 3.6 | 3.7 |
+| 8 | 22% | 6.2 | 6.9 |
+| 16 | 40% | 9.6 | 11.5 |
 
-The other 8 GPUs are better used for something that sends less, such as more layers of a pipeline or another copy of the model. [Llama 3 405B](https://arxiv.org/abs/2407.21783) was trained on up to 16,384 GPUs, and each layer was split over 8 in every configuration that the paper lists. [[ml/training-systems/distributed/composing-parallelism|How to divide the rest]] is a question of its own.
+For 70B, going from 8 to 16 GPUs makes the forward pass only 1.5 times as fast, and a whole step about 1.6 times.
+
+The network isn't to blame, though 16 H100s no longer fit in one server. Two servers are joined by 8 adapters of 50 GB/s, and a group that fills both can use them all. That gives the last row 400 GB/s, against 450 over NVLink inside a server.<Side>In practice a little less: Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s for AllReduces over 4 to 128 such servers.</Side>
+
+The other 8 GPUs are better used where less is sent, such as for more stages of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) or [[ml/training-systems/distributed/composing-parallelism|another copy of the model]]. [Llama 3 405B](https://arxiv.org/abs/2407.21783) was trained on up to 16,384 GPUs, and each layer was split over 8 in every configuration that the paper lists.
 
 <details>
-<summary>The same thing in PyTorch and Megatron-LM</summary>
+<summary>The names in PyTorch and Megatron-LM</summary>
 
-| Here | PyTorch | Megatron-LM |
-| --- | --- | --- |
-| copy, slice, part of a sum | `Replicate()`, `Shard(dim)`, `Partial()` | not named |
-| cut by columns | `ColwiseParallel` | `ColumnParallelLinear` |
-| cut by rows | `RowwiseParallel` | `RowParallelLinear` |
-| the loss | `loss_parallel` | `vocab_parallel_cross_entropy` |
-| LayerNorm on some of the tokens | `SequenceParallel` | `sequence_parallel=True` |
-| gather the tokens before a block | `PrepareModuleInput` | in `ColumnParallelLinear` |
+| Here | PyTorch, then Megatron-LM |
+| --- | --- |
+| copy, slice, part of a sum | `Replicate()`, `Shard(dim)`, `Partial()`<br />not named |
+| cut by columns | `ColwiseParallel`<br />`ColumnParallelLinear` |
+| cut by rows | `RowwiseParallel`<br />`RowParallelLinear` |
+| the loss | `loss_parallel`<br />`vocab_parallel_cross_entropy` |
+| LayerNorm on some of the tokens | `SequenceParallel`<br />`sequence_parallel=True` |
+| gather the tokens before a block | `PrepareModuleInput`<br />in `ColumnParallelLinear` |
 
 PyTorch stores a linear layer's weight as (outputs, inputs), so `ColwiseParallel` shows up there as `Shard(0)`.
 
 Two things in PyTorch 2.16 may surprise you. They come from running [the tutorial's plan](https://docs.pytorch.org/tutorials/intermediate/TP_tutorial.html) on a small model with four processes:
 
-- If queries, keys and values are three separate layers, each does its own AllReduce of its input's gradient. The backward pass of the test model has five AllReduces, where a single fused layer gives three. With sequence parallelism, `PrepareModuleInput` gathers the input once for all three, and the extra messages are gone.
+- If queries, keys and values are three separate layers, each does its own AllReduce of its input's gradient, which makes five in the backward pass instead of three. With sequence parallelism, `PrepareModuleInput` gathers the input once for all, and the extra messages are gone.
 - The embedding table is cut by rows, but its gradient comes back whole on every process. For 128,000 words of width 8,192 on 8 GPUs, with 4-byte gradients, that is 4.2 GB instead of 0.5 GB.
 
 </details>
@@ -220,9 +229,9 @@ Two things in PyTorch 2.16 may surprise you. They come from running [the tutoria
 <details>
 <summary>Computing while a message is under way</summary>
 
-In the backward pass there is other work to do in the meantime. Megatron-LM starts the message for the input's gradient and computes the weights' gradient while it travels. It runs the second gather of $X$ beside the computation of the input's gradient. It relies on the environment variable `CUDA_DEVICE_MAX_CONNECTIONS=1` to get the message scheduled first.
+In the backward pass there is other work to do in the meantime. Megatron-LM starts the message for the input's gradient and computes the weights' gradient while it travels. It runs the second gather of $X$ beside the computation of the input's gradient.
 
-In the forward pass, the next operation always needs the message. So both are cut into pieces. The first matrix can multiply a GPU's own tokens at once and the other tokens as they arrive from its neighbours. [Wang et al.](https://doi.org/10.1145/3567955.3567959) had a compiler do this. Small pieces run less efficiently on a GPU, so [Flux](https://arxiv.org/abs/2406.06858) builds the sending into the matrix kernel and reports training up to 1.24 times as fast as Megatron-LM on 128 GPUs. PyTorch's [async tensor parallelism](https://discuss.pytorch.org/t/distributed-w-torchtitan-introducing-async-tensor-parallelism-in-pytorch/209487) reports about 8% for a whole step of Llama 3 8B and 70B on 64 H100s.
+In the forward pass, the next operation always needs the message. So both are cut into pieces. The first matrix can multiply a GPU's own tokens at once and the other tokens as they arrive from its neighbours. [Wang et al.](https://doi.org/10.1145/3567955.3567959) had a compiler do this. Small pieces run less efficiently on a GPU, so [Flux](https://arxiv.org/abs/2406.06858) builds the sending into the matrix kernel and reports training up to 1.24 times as fast as Megatron-LM on 128 GPUs. PyTorch's [async tensor parallelism](https://discuss.pytorch.org/t/distributed-w-torchtitan-introducing-async-tensor-parallelism-in-pytorch/209487) reports up to about 8% for a whole step of Llama 3 8B and 70B on 64 H100s.
 
 </details>
 
@@ -231,9 +240,11 @@ In the forward pass, the next operation always needs the message. So both are cu
 
 **The figure** multiplies real matrices of 4 by 4, 4 by 16 and 16 by 4 in the page. Its tests compare every tile, forwards and backwards, with the same computation on one device, the gradient with finite differences, and every message with a ring that moves the numbers and counts them. A [separate search](tensor-and-sequence-parallelism/split_costs.py) for the cheapest messages gives the same 5, 2, 9 and 6 units.
 
-**The small model** has an embedding, one layer with 8 heads and 4 key/value heads, and the loss above, written with `torch.distributed` alone. It ran on two and four processes. Every gradient matches a model on one process to within $5 \times 10^{-17}$ in 64-bit numbers. That includes a version with 2 key/value heads for four processes, which needs an AllReduce over each pair that shares a head. For attention and MLP together it counted 8 units with tensor parallelism alone, 10 with sequence parallelism and the slice kept, and 8 with the gathered input kept.
+**The small model** has an embedding, one layer with 8 heads and 4 key/value heads, and the loss above, written with `torch.distributed` alone. It ran on two and four processes. Every gradient matches a model on one process to the rounding error of 64-bit numbers. That includes a version with 2 key/value heads for four processes, which needs an AllReduce over each pair that shares a head. For attention and MLP together it counted 8 units with tensor parallelism alone, 10 with sequence parallelism and the slice kept, and 8 with the gathered input kept.
 
-**The last table** is arithmetic from the formula. H100: 989 TFLOP/s and 450 GB/s in each direction. GB200, per GPU: 2,500 TFLOP/s and 900 GB/s. $P$ is $12.75\,h^2$, and attention scores are counted for all pairs of tokens. The backward pass computes about twice as much and sends 4 or 6 units, so it spends a smaller share of its time on messages.
+**The memory** was counted on two and four processes, as (2 + 8/*t*)/10, (1 + 9/*t*)/10 and 1/*t*, and the table puts 8 in for *t*.
+
+**The last table** is [arithmetic](tensor-and-sequence-parallelism/when_to_stop.py) from the two formulas. H100: 989 TFLOP/s and 450 GB/s in each direction. In a GB200 rack, where NVLink joins 72 GPUs, 16 of them reach 9.1 on 70B: each computes 2,500 TFLOP/s but sends only 900 GB/s. For 70B, $P$ is $12.75\,h^2$, and attention scores are counted for all pairs of tokens. For a whole step, the backward pass is taken to compute twice as much as the forward pass and to send 4 or 6 units.
 
 **Not measured.** No GPU was used, and nothing was timed. The bytes are those of a ring. The library used between the processes, gloo, sends more for a ReduceScatter.
 

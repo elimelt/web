@@ -3,8 +3,8 @@ from torch.distributed import ReduceOp, all_reduce
 
 
 def sharded_loss(z, target, first):
-    # z: a row per token, a column per word,
-    # for this GPU's words, from `first` on.
+    # z: one row per token, one column
+    # per word here, from `first` on.
     top = z.max(-1).values
     all_reduce(top, op=ReduceOp.MAX)
     e = (z - top[:, None]).exp()

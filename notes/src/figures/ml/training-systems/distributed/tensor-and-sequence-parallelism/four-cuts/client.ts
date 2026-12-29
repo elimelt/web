@@ -18,6 +18,7 @@ define("tensor-four-cuts", (root) => {
       el.setAttribute("aria-pressed", String(el.value === cuts));
     }
     for (const el of passes) el.checked = el.value === pass;
+    part(root, "corner").textContent = pass;
     part(root, "flow").innerHTML = flowHtml(s);
     part(root, "score").innerHTML = scoreHtml(s);
   };

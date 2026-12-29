@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CUTS, GPUS, TOKENS, WIDTH, gelu, inputs, matmul, map, run, unsplit, whole, type Matrix } from "./model.ts";
+import { CUTS, GPUS, TOKENS, WIDTH, gelu, inputs, matmul, map, run, slope, times, unsplit, whole, type Matrix } from "./model.ts";
 
 const far = (a: Matrix, b: Matrix): number => Math.max(...a.flatMap((r, i) => r.map((v, j) => Math.abs(v - b[i][j]))));
 
@@ -12,7 +12,7 @@ test("every cut gives the unsplit answer and gradient at every tile", () => {
       const f = run(a, b, "forward", x).tiles;
       [x.X, x.X, one.U, one.Y, one.Z, one.Z].forEach((want, i) => assert.ok(far(whole(f[i]), want) < 1e-13, `${a} ${b} forward ${i}`));
       const g = run(a, b, "backward", x).tiles;
-      [one.dX, one.dX, one.dU, one.dU, x.dZ, x.dZ].forEach((want, i) => assert.ok(far(whole(g[i]), want) < 1e-13, `${a} ${b} backward ${i}`));
+      [one.dX, one.dX, one.dU, one.dY, x.dZ, x.dZ].forEach((want, i) => assert.ok(far(whole(g[i]), want) < 1e-13, `${a} ${b} backward ${i}`));
     }
   }
 });
@@ -66,7 +66,11 @@ test("each message, done by a ring that moves numbers one half at a time", () =>
         if (!m.op) return assert.equal(m.units, 0);
         seen++;
         const [from, to] = pass === "forward" ? [2 * k, 2 * k + 1] : [2 * k + 1, 2 * k];
-        const got = ring(m.op, r.tiles[from].parts);
+        // Backwards, the slope of GeLU is applied before the message at Y, by what each GPU has of it.
+        const U = map(unsplit(inputs()).U, slope);
+        const here = (i: number) => (r.tiles[from].held === "slice" ? U.map((row) => row.slice(i * 8, i * 8 + 8)) : U);
+        const parts = pass === "backward" && k === 1 ? r.tiles[from].parts.map((p, i) => times(p, here(i))) : r.tiles[from].parts;
+        const got = ring(m.op, parts);
         assert.equal(got.sent, m.units * unit, `${a} ${b} ${pass} ${m.op}`);
         // The tile after GeLU has gone through it.
         const want = pass === "forward" && k === 1 ? got.parts.map((p) => map(p, gelu)) : got.parts;

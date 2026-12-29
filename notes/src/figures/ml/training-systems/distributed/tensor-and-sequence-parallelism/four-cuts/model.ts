@@ -112,11 +112,13 @@ export function run(a: Cut, b: Cut, pass: Pass, x: Inputs = inputs()): Run {
   const dz: Tile = { name: "Z", held: "copy", parts: gpus(() => x.dZ), cols: WIDTH };
   const dp = convert(dz, into(b), "YB");
   const dy = gpus((i) => matmul(dp.tile.parts[i], transpose(B[i])));
-  const du: Tile = { name: "GeLU(XA)", held: back(b), parts: gpus((i) => times(dy[i], map(u1.tile.parts[i], slope))), cols: INNER };
+  const dyT: Tile = { name: "Y", held: back(b), parts: dy, cols: INNER };
+  // The slope comes before the message: a GPU knows XA only in the state its GeLU had.
+  const du: Tile = { ...dyT, parts: dy.map((g, i) => times(g, map(u1.tile.parts[i], slope))) };
   const du1 = convert(du, into(a), "XA");
   const dx: Tile = { name: "X", held: back(a), parts: gpus((i) => matmul(du1.tile.parts[i], transpose(A[i]))), cols: WIDTH };
   const dx0 = convert(dx, "copy", "X");
-  return finish([dx0.tile, dx, du1.tile, du, dp.tile, dz], [dx0.message, du1.message, dp.message]);
+  return finish([dx0.tile, dx, du1.tile, dyT, dp.tile, dz], [dx0.message, du1.message, dp.message]);
 }
 
 /** The same computation on one device. */
@@ -124,7 +126,7 @@ export function unsplit(x: Inputs) {
   const U = matmul(x.X, x.A);
   const Y = map(U, gelu);
   const dU = times(matmul(x.dZ, transpose(x.B)), map(U, slope));
-  return { U, Y, Z: matmul(Y, x.B), dU, dX: matmul(dU, transpose(x.A)) };
+  return { U, Y, Z: matmul(Y, x.B), dY: matmul(x.dZ, transpose(x.B)), dU, dX: matmul(dU, transpose(x.A)) };
 }
 
 export const CUTS: [Cut, Cut][] = [["columns", "columns"], ["columns", "rows"], ["rows", "columns"], ["rows", "rows"]];
