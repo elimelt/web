@@ -1,18 +1,19 @@
 """Every number about eviction that the note prints, and the data of its hint figure.
 
-  python3 measure.py [rules] [hints] [why]     # default: all; writes results/<part>.json
+  python3 measure.py [why] [rules] [hints] [conversation]     # default: all; writes results/<part>.json
 
 Shares are of prompt tokens, in the second half of a trace, after the first
 half has filled the cache.
 """
 import json, os, sys, time
 import numpy as np
-from replay import FIFO, GIVEN, HERE, LFU, LFU_KEPT, NEVER, PROTECT, Trace
+from replay import FIFO, GIVEN, HELD, HERE, LFU, LFU_KEPT, NEVER, PROTECT, Trace
 
 FIGURE = os.path.join(HERE, "../../../../src/figures/ml/serving-systems/cache-eviction/hint-dial/data.json")
 SIZES = [32, 64, 128, 256, 512, 1024, 2048, 4096]  # GiB
 WRONG = [0, 5, 10, 15, 20, 25, 30, 40, 50]  # percent of requests
-FACTOR = [1, 1.5, 2, 3, 5, 10, 30]
+FACTOR = [1, 2, 3, 10]
+LAPSE = 300  # seconds
 LIFT = 1e13  # puts a class of blocks above every clock value
 
 
@@ -32,6 +33,11 @@ def rules():
     return out
 
 
+def lapsing(t, bit, seconds):
+    """A yes counts as if the text had been used that many seconds later."""
+    return t.t[t.req] + seconds * bit + t.clock * 1e-9
+
+
 def hint_scores(t, seed):
     """Score of every access for each hint. The truth is about each block: is
     it used again, and when. An error belongs to a request, not to a block."""
@@ -40,12 +46,14 @@ def hint_scores(t, seed):
     u, z = rng.random(n), rng.normal(0, 1, n)
     now = t.t[t.req]
     for w in WRONG:
-        bad = (u < w / 100)[t.req]
-        yield "whether", w, t.clock + LIFT * (t.back ^ bad)
-    for w in (10, 20, 30):
-        bad = (u < w / 100)[t.req]
-        yield "says gone, wrong", w, t.clock + LIFT * (t.back & ~bad)
-        yield "says back, wrong", w, t.clock + LIFT * (t.back | bad)
+        bit = t.back ^ (u < w / 100)[t.req]
+        yield "ranks", w, t.clock + LIFT * bit  # a yes goes only when nothing else is left
+        yield "lapses", w, lapsing(t, bit, LAPSE)
+    bad = (u < 0.2)[t.req]
+    yield "ranks, only no is wrong", 20, t.clock + LIFT * (t.back & ~bad)
+    yield "ranks, only yes is wrong", 20, t.clock + LIFT * (t.back | bad)
+    for seconds in (60, 600, 1200):
+        yield f"lapses after {seconds} s", 20, lapsing(t, t.back ^ bad, seconds)
     for f in FACTOR:
         # Off by a factor of f or more for one request in three (one standard deviation of the log).
         when = now + t.gap * np.exp(np.log(f) * z)[t.req]
@@ -61,16 +69,26 @@ def hints():
             row = [t.share(g, given=score) for g in SIZES]
             out.setdefault(kind, {}).setdefault(str(level), []).append(row)
             print(seed, kind, level, [round(x, 3) for x in row], flush=True)
-    # What an application could say: this conversation will go on. One bit per request.
-    goes_on = np.isfinite(t.continued())
-    out["goes on, per request"] = [t.share(g, given=t.clock + LIFT * goes_on[t.req]) for g in SIZES]
-    print("goes on", out["goes on, per request"], flush=True)
     os.makedirs(os.path.dirname(FIGURE), exist_ok=True)
     r = lambda row: [round(float(x), 4) for x in row]
     mean = lambda d: {k: r(np.mean(v, 0)) for k, v in d.items()}
-    fig = dict(gib=SIZES, lru=r(out["lru"]), best=r(out["best"]), whether=mean(out["whether"]), when=mean(out["when"]))
+    fig = dict(gib=SIZES, lru=r(out["lru"]), best=r(out["best"]), ranks=mean(out["ranks"]), lapses=mean(out["lapses"]))
     with open(FIGURE, "w") as f:
         json.dump(fig, f, separators=(",", ":"))
+    return out
+
+
+def conversation():
+    """What a program can say: this conversation will go on. One bit for a whole prompt."""
+    t = Trace("bailian-chat")
+    goes_on = np.isfinite(t.continued())
+    u = np.random.default_rng(0).random(len(t.t))
+    out = {"gib": SIZES}
+    for w in (0, 20):
+        bit = (goes_on ^ (u < w / 100))[t.req]
+        for label, rule, score in (("ranks", GIVEN, t.clock + LIFT * bit), ("lapses", GIVEN, lapsing(t, bit, LAPSE)), ("lapses, a yes stands", HELD, lapsing(t, bit, LAPSE))):
+            row = out[f"{label}, {w}% wrong"] = [round(t.share(g, rule, score), 4) for g in SIZES]
+            print(label, w, row, flush=True)
     return out
 
 
@@ -132,7 +150,7 @@ def why():
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
-    for part in sys.argv[1:] or ("why", "rules", "hints"):
+    for part in sys.argv[1:] or ("why", "rules", "hints", "conversation"):
         t0 = time.time()
         res = globals()[part]()
         with open(os.path.join(HERE, "results", part + ".json"), "w") as f:

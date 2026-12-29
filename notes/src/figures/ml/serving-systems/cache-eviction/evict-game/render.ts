@@ -33,7 +33,7 @@ export function rowsHtml(b: Board): string {
       : `<span class="eg-name"><b>${who}</b>${!b.over && held ? "<small>now</small>" : ""}</span>`;
     const bands = b.stays
       .filter((s) => s.who === who)
-      .map((s) => `<i class="eg-held${s.dropped ? " eg-cut" : ""}" style="grid-column:${col(s.from)}/${Number(col(s.to)) + 1}"></i>`)
+      .map((s) => `<i class="eg-held" style="grid-column:${col(s.from)}/${s.dropped ? col(s.to) : Number(col(s.to)) + 1}"></i>${s.dropped ? `<i class="eg-x" style="grid-column:${col(s.to)}">×</i>` : ""}`)
       .join("");
     const boxes = REQUESTS.map((r, k) => {
       if (r.who !== who || k > b.now) return "";

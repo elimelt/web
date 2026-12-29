@@ -10,8 +10,8 @@ random prompts.
 import itertools, os, sys
 from functools import lru_cache
 import numpy as np
-from replay import GIVEN, LFU, PROTECT, Trace, blocks_in, next_use, replay
-from evicting_cache import EvictingCache, counted, protected, recent, told
+from replay import GIVEN, HELD, LFU, PROTECT, Trace, blocks_in, next_use, replay
+from evicting_cache import EvictingCache, asked, counted, protected, recent
 from measure_traces import hit_blocks, lru_distances
 
 
@@ -70,16 +70,16 @@ def check_listing():
     """Prompts are blocks of two tokens; the model only has to return something per token."""
     model = lambda tokens, past: (None, [0] * len(tokens))
     rng = np.random.default_rng(1)
-    for name, score, rule in (("recent", recent, GIVEN), ("counted", counted, LFU), ("protected", protected, PROTECT), ("told", told, GIVEN)):
+    for name, score, rule in (("recent", recent, GIVEN), ("counted", counted, LFU), ("protected", protected, PROTECT), ("asked", asked, HELD)):
         total = 0
         for _ in range(60):
             prompts, flat, start, n = small(rng, 60, 3, 5)
             cap, req, off, lru = int(rng.integers(3, 12)), *clock(flat, start)
             hint = rng.random(60) < 0.5
-            given = lru + 1e13 * hint[req] if name == "told" else lru
+            given = (req * 200 + 300 * hint[req]) * 8192.0 - off if name == "asked" else lru
             want = replay(flat, start, np.diff(start) * 2 + 1, 2, n, cap, rule, given, -1)[0]
             cache = EvictingCache(2, cap, score)
-            got = [cache.prefill(model, [t for w in p for t in (w, w)] + [9], bool(h))[1] // 2 for p, h in zip(prompts, hint)]
+            got = [cache.prefill(model, [t for w in p for t in (w, w)] + [9], i * 200, 300 * int(hint[i]))[1] // 2 for i, p in enumerate(prompts)]
             assert got == want.tolist(), (name, got, want)
             total += sum(got)
         print(f"listing, {name}: 60 traces, {total} blocks reused, same as the replay")

@@ -3,18 +3,17 @@
 
 import data from "./data.json" with { type: "json" };
 
-export type Kind = "whether" | "when";
+/** What a yes does: rank above all unmarked text, or count as a use five minutes from now. */
+export type Kind = "ranks" | "lapses";
 export const SIZES = data.gib;
 export const LRU = data.lru;
 export const BEST = data.best;
-const TABLE: Record<Kind, Record<string, number[]>> = { whether: data.whether, when: data.when };
-export const LEVELS: Record<Kind, number[]> = {
-  whether: Object.keys(data.whether).map(Number).sort((a, b) => a - b),
-  when: Object.keys(data.when).map(Number).sort((a, b) => a - b),
-};
+const TABLE: Record<Kind, Record<string, number[]>> = { ranks: data.ranks, lapses: data.lapses };
+/** Percent of requests whose mark is wrong. */
+export const LEVELS = Object.keys(data.ranks).map(Number).sort((a, b) => a - b);
 
 /** Share reused at each size with a hint of this kind at step `i` of its scale. */
-export const told = (kind: Kind, i: number): number[] => TABLE[kind][String(LEVELS[kind][i])];
+export const told = (kind: Kind, i: number): number[] => TABLE[kind][String(LEVELS[i])];
 
 /** Points gained over LRU, rounded as the page prints them. */
 export const gain = (kind: Kind, i: number): number[] => told(kind, i).map((x, k) => Math.round(100 * (x - LRU[k])));
@@ -23,11 +22,11 @@ export interface State {
   kind: Kind;
   step: number;
 }
-/** "whether 20" or "when 3" */
+/** "ranks 20" or "lapses 20" */
 export function parse(state: string): State {
   const [kind, level] = state.split(" ") as [Kind, string];
-  const step = LEVELS[kind].indexOf(Number(level));
-  if (step < 0) throw new Error(`no such hint: ${state}`);
+  const step = LEVELS.indexOf(Number(level));
+  if (step < 0 || !(kind in TABLE)) throw new Error(`no such hint: ${state}`);
   return { kind, step };
 }
-export const START: State = parse("whether 20");
+export const START: State = parse("ranks 20");

@@ -7,16 +7,16 @@ class EvictingCache(PrefixCache):
     def __init__(self, size, room, score):
         super().__init__(size)
         self.room, self.score = room, score
-        self.facts, self.now = {}, 0
+        self.facts = {}  # name -> what we know
 
-    def prefill(self, model, tokens, returns=False):
+    def prefill(self, model, tokens, now, hold=0):
         result = super().prefill(model, tokens)
-        self.now += 1
         for depth, name in enumerate(self.names(tokens)):
-            new = Facts(uses=0, depth=depth)
+            new = Facts(uses=0, held=0, depth=depth)
             b = self.facts.setdefault(name, new)
             b.uses += 1
-            b.last, b.returns = self.now, returns
+            b.last = now
+            b.held = max(b.held, now + hold)
         while len(self.kv) > self.room:
             low = min(self.kv, key=self.rank)
             del self.kv[low], self.facts[low]
@@ -30,4 +30,4 @@ class EvictingCache(PrefixCache):
 recent = lambda b: (b.last, -b.depth)
 counted = lambda b: (b.uses, b.last, -b.depth)
 protected = lambda b: (b.uses > 2, b.last, -b.depth)
-told = lambda b: (b.returns, b.last, -b.depth)
+asked = lambda b: (b.held, -b.depth)

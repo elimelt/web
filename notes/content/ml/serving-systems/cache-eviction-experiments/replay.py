@@ -15,7 +15,7 @@ from traces import TRACES, load, path  # noqa: E402
 
 KIB_PER_TOKEN = 128  # Llama-3-8B, BF16, as in the prefix caching note
 NEVER = 1 << 60
-GIVEN, LFU, LFU_KEPT, PROTECT, FIFO = range(5)
+GIVEN, LFU, LFU_KEPT, PROTECT, FIFO, HELD = range(6)
 
 
 def blocks_in(gib, size):
@@ -125,6 +125,8 @@ def replay(blocks, start, inp, size, distinct, cap, rule, given, watch):
             where[x] = i
             if rule == GIVEN:
                 s = given[i]
+            elif rule == HELD:  # a later, lower score doesn't take back an earlier one
+                s = given[i] if new else max(score[x], given[i])
             elif rule == LFU or rule == LFU_KEPT:
                 s = uses[x] * 1e12 + clock
             elif rule == PROTECT:  # used three times: two hits, SGLang's default for slru
