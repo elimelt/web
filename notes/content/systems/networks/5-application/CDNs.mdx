@@ -13,8 +13,23 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The browser, proxy and CDN layers of web caching, how DNS-based mapping and anycast send a client to a nearby edge, and the latency a nearby edge saves on hits and misses.
+description: "Place an edge anywhere on a map of measured round trips and see what it saves, with a copy of the page and without one. Then how a viewer is sent to the right edge, what an edge may hand to strangers, and why more edges find fewer copies."
 sources:
+  - title: "Azure network round-trip latency statistics (July 2026)"
+    url: https://github.com/MicrosoftDocs/azure-docs/blob/main/articles/networking/azure-network-latency.md
+    type: docs
+  - title: "RFC 9111: HTTP Caching"
+    url: https://datatracker.ietf.org/doc/html/rfc9111
+    type: spec
+  - title: "The Akamai Network: A Platform for High-Performance Internet Applications"
+    url: https://groups.cs.umass.edu/wp-content/uploads/sites/3/2019/12/The-akamai-network-a-platform-for-high-performance-internet-applications.pdf
+    type: paper
+  - title: "End-User Mapping: Next Generation Request Routing for Content Delivery"
+    url: https://groups.cs.umass.edu/ramesh/wp-content/uploads/sites/3/2019/12/End-user-mapping-Next-generation-request-routing-for-content-delivery.pdf
+    type: paper
+  - title: "Analyzing the Performance of an Anycast CDN"
+    url: https://www.microsoft.com/en-us/research/?p=238021
+    type: paper
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
     type: lecture
@@ -23,59 +38,89 @@ sources:
     type: textbook
 ---
 
-A client 150 ms of round-trip time from an origin server waits 450 ms for the first byte of a new HTTPS fetch, and 30 ms from a server 10 ms away ([[#Latency saved]]). A content delivery network (CDN) places servers close to clients for that reason. Its geographically distributed servers cache content from the origin, so that each client can be served from a nearby location.
+The shop's server is in London and you are in Sydney, 17,000 km away. Light in a glass fibre needs 170 ms to go there and back. A packet on a real network takes 261, and your own line at home adds perhaps 10 more.
 
-A request reaches a CDN only after it has missed in the browser's cache and, where there is one, a proxy cache. Each layer is farther from the user than the one before, answers what it can from its cache and forwards only misses to the next.
+Your browser makes that trip three times before the first byte of the page arrives: once to open a [TCP](/systems/networks/4-transport/tcp) connection, once to set up encryption, and once to ask. A faster server in London changes none of this. What can change is how far the trips go.
 
-```mermaid
-flowchart TD
-    B[Browser cache] -->|miss| P[Proxy cache]
-    P -->|miss| E[CDN edge location]
-    E -->|miss| O[Origin server]
+A content delivery network (CDN) runs servers in many cities, called edges, and your browser talks to one of those instead. The one below is in Singapore. Where would you put it? And is it any use to its first visitor, before it holds a copy of the page?
 
+<CdnReach id="reach" />
+
+## What an empty edge saves
+
+Next to you is best. From <Try on="reach" do="Sydney, London, Sydney, new">an edge in Sydney</Try>, a page that it holds begins to arrive after 30 ms instead of 813.
+
+The surprise is the row above. Without a copy the edge has to fetch the page from London itself, and you still see its first byte after 291 ms. Two of your three trips only set up a connection, and those now end in Sydney. One trip has to go all the way, the request itself. The edge sends it over a connection to London that it already has open, together with everybody else's.<Side>If the edge had to open a new connection as well, the first byte would take 813 ms again: 30 to the edge and three trips of 261.</Side>
+
+So an edge also speeds up pages that it may never keep, such as your shopping basket. [Akamai](https://groups.cs.umass.edu/wp-content/uploads/sites/3/2019/12/The-akamai-network-a-platform-for-high-performance-internet-applications.pdf) sells exactly that for pages made for one person.
+
+The gain is over once <Try on="reach" do="Sydney, London, Sydney, open">your own connection is open</Try>. Each further request then takes 271 ms through an empty edge, and 271 without one. From here on only a copy helps.
+
+There is an exception on this map. Between <Try on="reach" do="Sydney, Johannesburg, Singapore, open">Sydney and Johannesburg</Try> the direct route takes 328 ms, but Sydney to Singapore and Singapore to Johannesburg add up to 272. Networks choose their routes [by contract and by the number of networks on the way](/systems/networks/3-network/bgp), not by delay. A CDN that measures the paths between its own edges can carry a request around by the faster one.
+
+## Who sends you to Sydney
+
+An address normally belongs to one machine. There are two ways to make one name lead to many.
+
+**A different answer for everyone.** The shop's name is an alias for a name that belongs to the CDN, so the last question of the [lookup](/systems/networks/5-application/dns) goes to the CDN's own name server. That server picks an edge that is near, healthy and not too busy, and gives you its address. The answer may be kept only briefly, so that the CDN can change its mind.
+
+The name server never sees you, though. Its question comes from your resolver. Say that you work from Sydney, and your laptop uses the company's resolver in London. Where does your page come from now?
+
+It comes from <Try on="reach" do="Sydney, London, London, new">an edge in London</Try>, and you wait 813 ms whether it has a copy or not.
+
+This used to be common. In 2014 the median user of a public resolver was [1,028 miles away from it](https://groups.cs.umass.edu/ramesh/wp-content/uploads/sites/3/2019/12/End-user-mapping-Next-generation-request-routing-for-content-delivery.pdf), against 162 miles for all users. A resolver can now [pass on the first part of your address](https://datatracker.ietf.org/doc/html/rfc7871). Where Akamai expected the most from this, it cut the round trip in half. It also has a price: the resolver can't give one stored answer to everybody any more, and public resolvers began to ask Akamai's name servers eight times as often.
+
+**The same address everywhere.** Every edge announces the same block of addresses, and each router sends a packet towards the announcement it likes best. This is called anycast, and the [root of the DNS](/systems/networks/5-application/dns) works this way too. Nobody has to know where you are. But a router's favourite is not always the quickest. In a study of Microsoft's CDN, [about 20% of clients](https://www.microsoft.com/en-us/research/?p=238021) were sent to an edge that wasn't their fastest.
+
+## One copy for everybody
+
+For how long a copy may be used is [HTTP's](/systems/networks/5-application/http) business, and the rules are the same here as in a browser. But a browser's copy has one reader. An edge hands its copy to strangers.
+
+Here is a whole edge, without the network:
+
+<Listing id="edge" file="CDNs-experiments/edge.py" lines="9-43" name="edge.py" />
+
+The shop greets its customers by name, and sends `Cache-Control: max-age=60` with every page. Ana opens the front page. A second later Ben opens it. What does Ben see?
+
+"Hello Ana". The edge files its copies <Try on="edge" do="29">under the host and the path</Try>, and Ana's cookie is in neither. On Christmas Day 2015 this happened to Steam. A new caching rule covered pages of people who were logged in, and for an hour and a half what [some 34,000 users](https://store.steampowered.com/oldnews/19852) asked for could turn up on other people's screens.
+
+A name has to hold everything that the page depends on.<Side>The same rule decides when a language model may [reuse its work](/ml/serving-systems/prefix-caching) on a prompt.</Side> If that is the language, the server can say `Vary: Accept-Language`, and an edge that supports it keeps one copy for each. If it is the person, there is nothing to share, and the server should say so with `private`. Then <Try on="edge" do="16-17">the browser may keep the page and an edge may not</Try>.<Side>Many CDNs are careful by themselves. Cloudflare [doesn't keep HTML](https://developers.cloudflare.com/cache/concepts/default-cache-behavior) unless told to, and nothing that sets a cookie. HTTP [doesn't ask for that](https://datatracker.ietf.org/doc/html/rfc9111#section-7.3).</Side>
+
+In one way an edge is easier than a browser. A copy in somebody's browser is out of your reach until it expires. The CDN knows where its copies are, and <Try on="edge" do="42-43">deletes one when you ask</Try>. Cloudflare [says](https://blog.cloudflare.com/instant-purge/) that this typically takes less than 150 ms, worldwide. So the two get different lifetimes:
+
+```http
+Cache-Control: max-age=60, s-maxage=86400
 ```
 
-## Browser cache
+`s-maxage` is for shared caches only. The edge may keep this page for a day, because you will purge it there when it changes. A browser may keep it for a minute.<Side>The minute starts when the page leaves London. The edge says in an `Age` header how old its copy is, and once that is over 60, browsers check with the edge on every visit. It is only 10 ms away.</Side>
 
-The cache closest to the user is in the browser itself. Browsers cache static content such as stylesheets, scripts, images and some API responses, and a repeat visit loads faster as a result.
+All this needs a lot of trust. An edge can store the page only if it can read it, so it holds a certificate for the shop's name, and encryption ends there. The CDN can read every password that is typed into the shop. A proxy in your office sees only encrypted bytes go by, which is why it can't keep them.
 
-The server controls this cache with the `Cache-Control` header on its responses. `max-age=N` marks a response fresh for $N$ seconds. Until then the browser serves the file locally without contacting the server at all. After that it revalidates with a conditional request. If the file is unchanged, the server answers `304 Not Modified` with no body ([RFC 9111 §4.3](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3)).
+## More edges, fewer copies found
 
-## Proxy caches
+An edge in Sydney helps Sydney. For the rest of the world there have to be others, and a copy in one is no use to the next. Take a file that people ask for 100 times a day, and that may be kept for a day. The shop goes from one edge to 300. Does London now have more to send, or less?
 
-A proxy server sits between a client application and the real server. It intercepts each request, answers it from its own cache if it can, and forwards it to the real server only on a miss. One proxy serves a pool of clients, so a file fetched for one user can be served to everyone behind the proxy.
+<CdnShares id="shares" />
 
-Such a forward proxy acts for the clients. It sees `https` traffic only as an encrypted tunnel and cannot cache HTTPS responses unless it intercepts TLS. The freshness rules and the other limits of proxies are in [[systems/networks/5-application/HTTP#Caching and proxies|HTTP]].
+More. A single edge finds its copy for 99 requests in 100. With 300, most requests are the first of the day in their city, and three out of four go to London.
 
-## CDNs
+If an edge is asked $n$ times before a copy runs out, the first request fetches it and the next $n$ find it. So it answers $n$ of every $n + 1$. With one edge $n$ is 100 here. With 300 edges it is a third, so one request in four finds a copy.
 
-A CDN applies the same caching at global scale and picks the serving location by where the user is. Each region has edge locations, data centers that cache content from the origin server.
+A <Try on="shares" do="10000">popular file</Try> hardly notices. A shop with a million pictures that are each looked at now and then does, and fewer edges would only make everybody's trips longer again. What helps is <Try on="shares" do="100 regional">a second row of caches</Try> behind the first. London now sends 9 of every 100, however many edges there are. [Cloudflare](https://developers.cloudflare.com/cache/how-to/tiered-cache/) calls this a tiered cache, and [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/origin-shield.html) has a second row too, and will put a single cache for the whole world behind it if you ask.
 
-An edge is a reverse proxy, acting for the origin. The site operator points its hostname at the CDN and installs a TLS certificate for that name there ([CloudFront docs](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CreatingCNAME.html)). The edge then terminates HTTPS and can cache what a forward proxy cannot.
+A name that holds too much does the same damage as an edge too many. `/soup?from=mail` and `/soup?from=ad` are one page, but the edge fetches and keeps it twice, unless you [tell it to leave that part out](https://developers.cloudflare.com/cache/how-to/cache-keys/).
 
-The origin sets the edge lifetime separately with `s-maxage`, which overrides `max-age` in shared caches ([RFC 9111 §5.2.2.10](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.10)). With `Cache-Control: max-age=60, s-maxage=86400`, edges keep a file for a day while browsers recheck it every minute.
+<details>
+<summary>Where the numbers come from</summary>
 
-### Reaching a nearby edge
+**Round trips.** Medians over 30 days up to 30 July 2026 between Microsoft's data centres, from [its published table](https://github.com/MicrosoftDocs/azure-docs/blob/main/articles/networking/azure-network-latency.md) (CC BY 4.0). The two directions differ by 7 ms at most, and the figure uses their mean. Some regions are a few hundred kilometres wide, and stand here for the city named. Other networks take other routes. The 10 ms for the viewer's line is an assumption, and distances inside a city count as nothing. The coastlines are from Natural Earth.
 
-With **DNS-based mapping**, the site's hostname is a CNAME for a name in the CDN's domain. The last step of [[systems/networks/5-application/DNS#Resolution|resolution]] then reaches the CDN's own name servers. They choose an edge cluster from measured latency, loss, load and cluster health. Their answers carry very short TTLs, so the choice can change quickly ([Nygren et al., 2010](https://groups.cs.umass.edu/wp-content/uploads/sites/3/2019/12/The-akamai-network-a-platform-for-high-performance-internet-applications.pdf)).
+**Light.** 200 km per millisecond in glass, along the shortest line on a sphere.
 
-The query comes from the recursive resolver, not the client ([RFC 7871 §1](https://www.rfc-editor.org/rfc/rfc7871.html#section-1)), so the CDN locates the resolver. For clients of public resolvers, Akamai measured a median client-to-resolver distance of 1,028 miles. The EDNS Client Subnet option lets the resolver pass on a truncated client prefix. Mapping on that prefix about halved RTT and download time for those clients, in the countries where Akamai expected the largest gain ([Chen et al., 2015](https://groups.cs.umass.edu/ramesh/wp-content/uploads/sites/3/2019/12/End-user-mapping-Next-generation-request-routing-for-content-delivery.pdf)).
+**What the strips leave out.** The DNS lookup, the servers' own work, and every byte after the first. A page of more than about 14 KB takes [further trips](/systems/networks/0-foundation/3-performance), which an edge shortens too.
 
-With **anycast**, every edge location announces the same IP prefix. Interdomain routing (BGP) delivers each packet to the location its route selects, usually a nearby one, as for the [[systems/networks/5-application/DNS#Root name servers|DNS root servers]]. The route BGP selects need not be the one with the lowest latency. In Microsoft's Bing CDN, anycast sent roughly 20% of clients to a front end other than the best-performing one ([Calder et al., 2015](https://www.microsoft.com/en-us/research/?p=238021)).
+**A check on real connections.** [measure.py](/systems/networks/5-application/cdns-experiments/measure.py) ran `edge.py` with real TCP and TLS 1.3 between Linux network namespaces, on an emulated wire with the figure's delays. The first byte came 7 to 10 ms later than the strips say on a new connection, where the machines have encryption to work on, and 1 to 3 ms later on an open one (medians of five, three choices of cities). With no connection open between edge and origin, the first row's 813 ms became 829 through an edge. The strips for QUIC are counted, not measured.
 
-### Latency saved
+**The columns.** Requests come at random moments from edges chosen at random, all equally likely. Real cities differ in size, so big ones find more copies than shown and small ones fewer. A copy from a regional cache runs out when that cache's own copy does. The shares are exact for this model, and agree with a simulation of 60,000 requests per column.
 
-Suppose the origin is 150 ms of round-trip time (RTT) from the client and an edge is 10 ms away. A new HTTPS connection over TCP and TLS 1.3 needs one RTT for each handshake and one for the request. The first byte therefore arrives after three RTTs, ignoring DNS and transfer time. That is 450 ms from the origin and 30 ms for an edge hit.
-
-An edge miss takes about $30 + 150 = 180$ ms. The edge forwards the request over a connection to the origin that it already holds open (Nygren et al.). Hits also remove load from the origin.
-
-The figure below runs one generated day of requests through browser, proxy and edge caches for whatever `Cache-Control` header is typed at the origin. A response's age includes the time it has spent in caches upstream, so with `max-age=60, s-maxage=86400` the browsers record no fresh hits in the simulated day, while the proxies and the edge leave under 10% of requests for the origin. With `private` or `no-store`, every request that misses in the browser reaches the origin.
-
-<CacheControlTiers />
-
-## Related notes
-
-- [[systems/networks/5-application/HTTP|HTTP]]
-- [[systems/networks/5-application/DNS|DNS]]
-- [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2 and HTTP/3]]
-- [[systems/networks/5-application/overview|application layer overview]]
+</details>
