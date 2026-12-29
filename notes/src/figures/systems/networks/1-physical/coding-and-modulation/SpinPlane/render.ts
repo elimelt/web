@@ -34,13 +34,13 @@ export function misread({ m, snr, turn }: State): string {
   const wrong = receive(m, snr, turn, ds).filter((p) => p.wrong).length;
   const want = chance(m, snr) * N;
   const mean = want < 0.1 ? "none" : want < 10 ? want.toFixed(1) : count(Math.round(want));
-  const says = `Expected on average${turn ? " without drift" : ""}: ${mean}.`;
-  return `<b>${count(wrong)}</b> of ${count(N)} symbols misread. <span>${says}</span>`;
+  const says = `Expected ${turn ? "without drift" : "on average"}: ${mean}.`;
+  return `<b>${count(wrong)}</b> of ${count(N)} misread. <span>${says}</span>`;
 }
 
 export const bitsText = (m: Size): string => `${Math.log2(m)} ${m === 2 ? "bit" : "bits"} in each symbol`;
 export const snrText = (snr: number): string => `${snr} dB`;
-export const turnText = (turn: number): string => (turn ? `${turn}° by the last symbol` : "none");
+export const turnText = (turn: number): string => (turn ? `${turn}°` : "none");
 
 export function render(): string {
   const s = START;
@@ -49,7 +49,7 @@ export function render(): string {
 <div class="sp-side">
 <fieldset><legend>Points to choose from</legend><div class="sp-sizes">${sizes}</div><p data-part="bits">${bitsText(s.m)}</p></fieldset>
 <label class="sp-range"><span>Signal over noise <output data-part="snrtext">${snrText(s.snr)}</output></span><input type="range" name="snr" min="4" max="32" step="1" value="${s.snr}" disabled></label>
-<label class="sp-range"><span>Carrier drift <output data-part="turntext">${turnText(s.turn)}</output></span><input type="range" name="turn" min="0" max="360" step="2" value="${s.turn}" disabled></label>
+<label class="sp-range"><span>Drift by the last symbol <output data-part="turntext">${turnText(s.turn)}</output></span><input type="range" name="turn" min="0" max="360" step="2" value="${s.turn}" disabled></label>
 <p class="sp-count" data-part="count">${misread(s)}</p>
 </div>`;
 }
