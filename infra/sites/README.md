@@ -7,7 +7,7 @@ Nothing they serve runs on the homelab.
 | Host | Source | Workflow | Pages project |
 | --- | --- | --- | --- |
 | elimelt.com (www redirects) | repository root (Astro) | `.github/workflows/web-deploy.yml` | `elimelt` |
-| notes.elimelt.com | `notes/` (Quartz) | `.github/workflows/notes-deploy.yml` | `elimelt-notes` |
+| notes.elimelt.com | `notes/` (Astro) | `.github/workflows/notes-deploy.yml` | `elimelt-notes` |
 | blog.elimelt.com | `blog/` (Astro + MDX) | `.github/workflows/blog-deploy.yml` | `elimelt-blog` |
 
 Each workflow builds on a GitHub-hosted runner and uploads the output as an
@@ -17,7 +17,7 @@ deployment and purges its own cache, so changes show up immediately.
 
 The projects, custom domains, DNS records, and the www redirect are in
 `infra/terraform/main.tf`. Response headers live in `frontend/public/_headers`,
-`notes/quartz-site/routes/_headers` and `blog/public/_headers`.
+`notes/static/_headers` and `blog/public/_headers`.
 
 ## Setup
 
