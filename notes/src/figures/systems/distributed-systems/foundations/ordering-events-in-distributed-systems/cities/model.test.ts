@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CITIES, HOME, TRIPS, reach, reading } from "./model.ts";
+import { CITIES, HOME, TRIPS, reading } from "./model.ts";
 
 test("distances agree with the chord between two points on a sphere", () => {
   const v = ([lat, lon]: [number, number]) => {
@@ -33,11 +33,10 @@ test("the recorded differences and delays the text gives", () => {
   assert.deepEqual([Math.min(...bounds).toFixed(1), Math.max(...bounds).toFixed(0)], ["0.6", "14"]);
   assert.equal(Math.min(...runs.map((r) => r.delay_us.min)).toFixed(1), "8.8");
   assert.equal(Math.round(Math.max(...runs.map((r) => r.delay_us.max)) / 1000), 14);
-  assert.equal(Math.round(reach(135)), 40);
-});
-
-test("the drift 2κτ in the table, at the 90 µs a second the runs used", () => {
-  assert.deepEqual([2, 0.5, 0.1].map((tau) => Math.round(2 * 90 * tau)), [360, 90, 18]);
+  assert.equal(runs.reduce((m, r) => Math.max(m, r.spread_max_us), 0) < 1000, true);
+  const mean = (tau: number) => runs.filter((r) => r.topology === "complete" && r.tau === tau).reduce((s, r) => s + r.spread_max_us / 3, 0);
+  assert.equal(Math.round(mean(2) - mean(0.1)), 400);
+  assert.equal(Math.round(2 * 90 * (2 - 0.1)), 342);
 });
 
 test("the cities the text names at 200 and 300 µs", () => {

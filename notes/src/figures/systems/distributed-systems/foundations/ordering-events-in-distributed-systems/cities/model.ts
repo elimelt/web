@@ -22,4 +22,3 @@ export const MAX = 1000;
 
 /** The reading on arrival, when the signal left at a reading of 0 and the clock there is `behind`. */
 export const reading = (delay: number, behind: number): number => delay - behind;
-export const reach = (us: number): number => us * LIGHT;
