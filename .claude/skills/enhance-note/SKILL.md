@@ -24,6 +24,8 @@ first; they hold the authoring rules this guide builds on. For figures, read
 ## 1. Read and fact-check first
 
 - Read the note and the related notes it should link to.
+  `npm run catalog -- note <note>` (from `notes/`) shows its tags and links, and
+  the places in its text where a reviewer thought a link belongs.
 - Check every existing claim against primary sources (papers, RFCs, standards,
   official docs, kernel or library source) before drafting anything.
 - Expect wrong numbers, invented figures, and claims that only hold by
@@ -127,7 +129,8 @@ registering.
 - Use progressive disclosure: collapsed callouts (`> [!note]- Deep dive: ...`)
   for deep dives, and a separate linked note when an aside outgrows the page.
 - Put sources inline, at the claim they support. Link related notes on the site
-  where a concept branches, and cover recent work where it matters.
+  in the sentence where a concept branches, not in a list at the end, and cover
+  recent work where it matters.
 - Optionally, end the note with a collapsed section of ideas that came up
   while you researched it, such as an open question a paper raised or a
   variant the experiments hinted at but didn't test:

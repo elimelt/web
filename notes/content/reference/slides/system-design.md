@@ -4,13 +4,8 @@ aliases:
   - slides/system-design
 category: Software Engineering
 tags:
-  - system design
-  - scalability
-  - reliability
-  - architecture
-  - distributed-systems
-  - caching
-  - replication
+  - system-design
+  - interview-prep
 date: 2025-03-05
 updated: 2026-12-22
 authors:

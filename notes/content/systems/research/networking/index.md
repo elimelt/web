@@ -1,10 +1,7 @@
 ---
 title: Networking Papers
-category: Systems Research
+category: Networks
 tags:
-  - systems research
-  - networking
-  - internet
   - papers
 date: 2026-12-06
 updated: 2026-12-22
