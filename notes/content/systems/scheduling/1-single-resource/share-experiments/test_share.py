@@ -4,6 +4,7 @@ import unittest
 from fractions import Fraction as F
 from itertools import combinations
 
+from editor import editor
 from share import Stride, lottery
 
 
@@ -43,6 +44,12 @@ class Shares(unittest.TestCase):
     def test_a_crowd_lets_the_big_task_get_far_ahead(self):
         s = start({"A": 100, **{i: 1 for i in range(100)}})
         self.assertEqual([s.run() for _ in range(100)].count("A"), 100)  # 50 were its due
+
+    def test_an_editor_gets_its_tenth_but_slowly(self):
+        for turn, took in [(F(1, 4), 3), (F(10), 7.7)]:
+            share, mean = editor(turn, until=5000)
+            self.assertAlmostEqual(share, 0.1, delta=0.001)
+            self.assertAlmostEqual(mean, took, delta=0.05)
 
     def test_turns_are_due_like_a_sorted_list(self):
         """Independent reference: turn c of a task is due at c / tickets; stride is that list, sorted."""
