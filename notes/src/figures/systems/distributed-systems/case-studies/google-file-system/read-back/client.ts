@@ -28,7 +28,10 @@ define("gfs-read-back", (root) => {
   file.addEventListener("click", (event) => {
     const c = (event.target as Element).closest<HTMLElement>(".rb-cell");
     if (!c) return;
-    focus = [Number(c.dataset.r), Number(c.dataset.at)];
+    const [r, at] = [Number(c.dataset.r), Number(c.dataset.at)];
+    // A finger covers two or three bytes, so it may take a mark away from the byte beside it.
+    const near = (event as PointerEvent).pointerType === "touch" && !faults.some(([q, o]) => q === r && o === at) && faults.find(([q, o]) => q === r && Math.abs(o - at) === 1);
+    focus = near || [r, at];
     toggle();
   });
   const MOVES: Record<string, Fault> = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
@@ -61,6 +64,7 @@ define("gfs-read-back", (root) => {
       box("retry").checked = to.retry;
       draw();
     },
-    target: () => root.querySelector(".rb-two"),
+    // A writer that gives up changes the file; the other phrases only change the program.
+    target: () => (box("retry").checked ? root.querySelector(".rb-two") : file),
   };
 });
