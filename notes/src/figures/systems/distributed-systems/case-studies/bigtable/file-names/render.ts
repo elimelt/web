@@ -48,7 +48,7 @@ export function drawingHtml(s: State): string {
   const n = store.rows.length;
   const rank = new Map(store.rows.map((r, i) => [r, i]));
   const bands = store.entries
-    .map((e) => `<i class="bf-band${e.id === s.chosen ? " bf-on" : ""}" style="left:${pct(e.from / n)};width:calc(${pct((e.to - e.from) / n)} - 3px)"><span>server ${e.server}</span></i>`)
+    .map((e) => `<i class="bf-band${e.id === s.chosen ? " bf-on" : ""}" style="left:${pct(e.from / n)};width:calc(${pct((e.to - e.from) / n)} - 3px)"><span>${e.server}</span></i>`)
     .join("");
   const memory = store.entries.map((e) => (e.memory.length ? `<i class="bf-mem" style="left:${pct(e.from / n)};width:calc(${pct((e.to - e.from) / n)} - 3px)"><span>${size(sum(e.memory))}</span></i>` : "")).join("");
   const files = store.files
@@ -68,29 +68,27 @@ export function drawingHtml(s: State): string {
       return `<div class="bf-line"><span>${f.name}</span><span class="bf-track">${parts}</span><em>${named ? size(sum(f.cells)) : "deleted"}</em></div>`;
     })
     .join("");
-  return `<div class="bf-line"><span></span><span class="bf-track bf-tall">${bands}</span><em></em></div>
-<div class="bf-line"><span>memory</span><span class="bf-track">${memory}</span><em></em></div>${files}`;
+  return `<div class="bf-line"><span>server</span><span class="bf-track">${bands}</span><em></em></div>
+<div class="bf-line"><span>memory</span><span class="bf-track">${memory}</span><em>${size(sum(store.entries.flatMap((e) => e.memory)))}</em></div>${files}`;
 }
 
 const TITLE: Record<Op, string> = { split: "Split", merge: "Merge", flush: "Write out", crash: "Crash" };
 
-export function stepsHtml(s: State): string {
-  const last = s.steps.slice(-4);
-  return last
-    .map((x, i) => {
-      const copied = `<b>${size(x.written)}</b> written to files${x.replayed ? `, <b>${size(x.replayed)}</b> read from the log` : ""}`;
-      return `<li${i === last.length - 1 ? ' class="bf-last"' : ""}><span><strong>${TITLE[x.op]}.</strong> ${esc(x.text)}</span> <small>${copied}</small></li>`;
-    })
-    .join("");
+/** What the last step did, and what it copied. */
+export function stepHtml(s: State): string {
+  const x = s.steps.at(-1)!;
+  const copied = `<b>${size(x.written)}</b> written to files${x.replayed ? `, <b>${size(x.replayed)}</b> read from the log` : ""}`;
+  return `<span><strong>${TITLE[x.op]}.</strong> ${esc(x.text)}</span> <span>${copied}</span>`;
 }
 
-export const opsHtml = (s: State, live: boolean): string => OPS.map(([op, label]) => `<button type="button" data-op="${op}"${live && canDo(s.store, s.chosen, op) ? "" : " disabled"}>${label}</button>`).join("");
+export const can = (s: State, op: Op): boolean => canDo(s.store, s.chosen, op);
 
 export function render(): string {
   const s = opening();
-  return `<p class="bf-title">METADATA</p>
+  const ops = OPS.map(([op, label]) => `<button type="button" data-op="${op}" disabled>${label}</button>`).join("");
+  return `<p class="bf-ops"><span data-part="ops">${ops}</span><button type="button" class="bf-again" data-part="again" disabled>Start again</button></p>
+<p class="bf-step" data-part="step" aria-live="polite">${stepHtml(s)}</p>
+<p class="bf-title">METADATA</p>
 <div class="bf-rows" role="radiogroup" aria-label="Tablets" data-part="rows">${rowsHtml(s)}</div>
-<div class="bf-drawing" data-part="drawing" role="img" aria-label="Files drawn over the rows they hold">${drawingHtml(s)}</div>
-<p class="bf-ops"><span data-part="ops">${opsHtml(s, false)}</span><button type="button" class="bf-again" data-part="again" disabled>Start again</button></p>
-<ol class="bf-steps" data-part="steps" aria-live="polite">${stepsHtml(s)}</ol>`;
+<div class="bf-drawing" data-part="drawing" role="img" aria-label="Files drawn over the rows they hold">${drawingHtml(s)}</div>`;
 }

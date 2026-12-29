@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { look, tabletsOf } from "../row-order/model.ts";
 import { act, opening } from "../file-names/render.ts";
-import { shown } from "../read-zoom/render.ts";
+import { shown, short } from "../read-zoom/render.ts";
 import { apply, canDo, inEntry, start, type Op } from "./files.ts";
 import { BLOCK, CELLS, ROWS, address, build, makeFilter, mayHold, read, rowName } from "./table.ts";
 
@@ -62,6 +62,11 @@ test("addresses turn around and back", () => {
 test("numbers the text gives", () => {
   const mit = look("mit.edu");
   assert.deepEqual([mit.pages.length, tabletsOf(mit.written).size, tabletsOf(mit.turned).size], [32, 5, 1]);
+  const mean = (filters: boolean) => ROWS.reduce((n, r) => n + read(table, r, filters).blocks, 0) / ROWS.length;
+  assert.deepEqual([mean(true).toFixed(2), mean(false).toFixed(2)], ["1.06", "4.77"]);
+  const crash = act(opening(), "crash");
+  assert.equal((crash.steps.at(-1)!.replayed / 1024).toFixed(1), "5.3");
+  assert.equal((crash.store.files.slice(0, 3).flatMap((f) => f.cells).reduce((n, c) => n + c.bytes, 0) / 1024).toFixed(0), "42");
   assert.equal(look("").pages.length, 0);
   assert.equal(look("nosuch.example").pages.length, 0);
 });
@@ -103,6 +108,12 @@ test("a merged half leaves the old files to the other half", () => {
   s = act(s, "merge");
   assert.equal(s.store.dead.length, 0);
   assert.match(s.steps.at(-1)!.text, /Another row still names f1, f2 and f3/);
+});
+
+test("cells of one row have different columns, and so different labels", () => {
+  const notes = CELLS.filter((c) => c.row === "org.arxiv/abs/1706.03762").map((c) => short(c.note));
+  assert.equal(new Set(notes).size, 6);
+  assert.ok(notes.includes("ml/index") && notes.includes("deep-learning/index"));
 });
 
 test("the block shown is the one with most of the answer, unless another file is asked for", () => {
