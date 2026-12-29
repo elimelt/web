@@ -29,39 +29,40 @@ sources:
     type: docs
 ---
 
-Least times and what follows from them. [Performance modeling](/ml/serving-systems/performance-modeling) says where they come from and how close code gets.
+Lower bounds on running time from arithmetic, memory and network. [Performance modeling](/ml/serving-systems/performance-modeling) says where they come from and how close code gets.
 
 ## Bounds
 
-| Quantity | Formula |
+| Quantity | Value |
 | --- | --- |
-| Time | $\ge \max(\text{FLOPs} / \text{peak},\ \text{bytes} / \text{bandwidth})$ |
-| Rate, FLOP/s | $\le \min(\text{peak},\ I \times \text{bandwidth})$ |
+| Time | at least the larger of FLOPs / peak and bytes / bandwidth |
+| Time if the two take turns | their sum, at most twice the bound |
+| Rate, FLOP/s | at most the smaller of peak and $I$ × bandwidth |
 | Intensity $I$, FLOP/byte | FLOPs / bytes moved to or from memory |
 | Ridge point, FLOP/byte | peak / bandwidth |
 
-Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds hold if memory and arithmetic can work at the same time, and for the peak and bandwidth that this data type, instruction and mix of reads and writes can reach.
+Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds always hold, provided that peak and bandwidth are the highest that this data type, instruction and mix of reads and writes can reach. Code gets to them only if memory and arithmetic work at the same time.
 
 ## Intensity
 
-$S$ is the bytes per number, 2 for BF16 and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
+$S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
 
 | Kernel | FLOP/byte | In BF16 |
 | --- | --- | --- |
-| Elementwise $a + b$, result stored | $1 / (3S)$ | 0.17 |
-| Dot product | $1 / S$ | 0.5 |
-| One row times a large matrix | $2 / S$ | 1 |
-| $M$ rows times a $K \times N$ matrix | $\dfrac{2MKN}{S(MK + KN + MN)}$ | |
-| the same, $K$ and $N$ much larger than $M$ | $2M / S$ | $M$ |
-| Decode attention, $g$ query heads per key head | $2g / S$ | $g$ |
+| Elementwise $a + b$ with the result stored | ${1 / (3S)}$ | 0.17 |
+| Dot product | ${1 / S}$ | 0.5 |
+| One row (one token) times a large matrix | ${2 / S}$ | 1 |
+| $M$ rows (tokens) times a $K \times N$ matrix, exact | $\dfrac{2MKN}{S(MK + KN + MN)}$ | set ${S = 2}$ |
+| $M$ rows, short form for $K$ and $N$ much larger than $M$ | ${2M / S}$ | $M$ |
+| Decode attention, one new token per request, $g$ query heads per key head | ${2g / S}$ | $g$ |
 
-For a square matrix the exact value is the short form divided by $1 + 2M/K$, so the short form is 25% too high at $M = K/8$.
-
-Decode attention doesn't gain from a batch, because each request reads its own keys and values ([attention kernels](/ml/serving-systems/attention-kernels)).
+- On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because the line that is written gets read first.
+- For a square matrix the exact value is the short form divided by ${1 + 2M/K}$, so the short form is 25% too high at ${M = K/8}$.
+- Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel](/ml/serving-systems/attention-kernels) reads once for all.
 
 ## Ridge points
 
-Dense BF16, from NVIDIA's peaks. The last column solves the exact formula for an 8192 × 8192 matrix, a projection of Llama 2 70B.
+BF16, from NVIDIA's peaks for dense matrices. The larger figures on its pages assume that half the numbers are zero. The last column is the $M$ that solves the exact formula for an 8192 × 8192 matrix, a projection of Llama 2 70B.
 
 | GPU | Peak, TFLOP/s | Memory, TB/s | Ridge, FLOP/byte | Tokens to reach it |
 | --- | --- | --- | --- | --- |
@@ -70,26 +71,33 @@ Dense BF16, from NVIDIA's peaks. The last column solves the exact formula for an
 
 ## One serving step
 
-Seconds for one pass, each resource taken alone. The step takes at least the largest of the three. The symbols are [NanoFlow's](https://www.usenix.org/conference/osdi25/presentation/zhu-kan).
+One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.org/conference/osdi25/presentation/zhu-kan) symbols. The step takes at least the largest of the three times.
 
-| Quantity | Formula | Holds if |
-| --- | --- | --- |
-| Memory | $\text{MemSize} / \text{MemBW}$ | weights and KV cache fill memory, and each byte is read once |
-| Compute | $2 B P / \text{Compute}$ | attention's arithmetic is small beside the matrices' |
-| Network | $4 (N - 1) B D S L / \text{NetBW}$ | tensor parallelism over all $N$ GPUs, with ring collectives |
-| Highest rate, tokens/s | $\text{Compute} / (2P)$ | compute is the largest of the three |
-| Batch where memory and compute are equal | $\dfrac{\text{Compute}}{2P} \cdot \dfrac{\text{MemSize}}{\text{MemBW}}$ | |
-| Requests/s | rate$\,/ (p + d)$ | |
-| Output tokens/s | $d\,\cdot\,$rate$\,/ (p + d)$ | |
+- $B$: tokens in the batch, prefill and decode together.
+- $P$: parameters each token is multiplied with. In a dense model that is all of them, in a mixture of experts only the active ones ([37 of DeepSeek-V3's 671 billion](https://arxiv.org/abs/2412.19437)).
+- $D$: hidden size. $L$: layers. $S$: bytes per number.
+- MemSize, MemBW, Compute, NetBW: sums over all $N$ GPUs. NetBW counts one direction. NVIDIA's NVLink figures count both, so halve them: 300 GB/s for an A100, 450 for an H100.
 
-- $B$: tokens in the batch, prefill and decode together. $p$, $d$: prompt and output tokens of an average request.
-- $P$: parameters. $D$: hidden size. $L$: layers. $S$: bytes per number.
-- $N$: GPUs. MemSize, MemBW, Compute and NetBW are sums over all $N$.
-- NetBW counts one direction. NVIDIA's NVLink figures count both, so halve them: 300 GB/s for an A100, 450 for an H100.
+| Quantity and its condition | Formula |
+| --- | --- |
+| **Memory time**, if weights and KV cache fill memory and each byte is read once. Otherwise use the bytes really read. | ${\text{MemSize} / \text{MemBW}}$ |
+| **Compute time**, if attention's own arithmetic is small beside that of the weight matrices | ${2BP / \text{Compute}}$ |
+| **Network time**, for two ring AllReduces per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
+| **Highest rate**, tokens/s of all GPUs together. Divide by $N$ for one GPU. Reached only if compute time is the largest. | ${\text{Compute} / (2P)}$ |
+| **Batch at which memory and compute time are equal**, in tokens | highest rate × memory time |
+
+For requests with $p$ prompt tokens and $d$ output tokens on average, at a rate of $R$ tokens/s, bound or measured:
+
+| Quantity | Formula |
+| --- | --- |
+| Requests/s | ${R / (p + d)}$ |
+| Output tokens/s | ${R\,d / (p + d)}$ |
+
+With a prefix cache, $p$ counts only the prompt tokens that still have to be computed.
 
 ## Example: Llama 2 70B on eight A100s
 
-$P = 70 \times 10^9$, $D = 8192$, $L = 80$, $S = 2$. Per GPU: 80 GB, 2 TB/s, 280 TFLOP/s as NanoFlow measured it, 300 GB/s.
+$P$ is 70 billion, $D$ 8192, $L$ 80 and $S$ 2. NanoFlow's figures per GPU are 80 GB, 2 TB/s, 300 GB/s and a measured 280 TFLOP/s.
 
 | | $B = 256$ | $B = 2048$ |
 | --- | --- | --- |
@@ -99,8 +107,8 @@ $P = 70 \times 10^9$, $D = 8192$, $L = 80$, $S = 2$. Per GPU: 80 GB, 2 TB/s, 280
 | Limited by | memory | compute |
 | Most tokens/s, per GPU | 800 | 2,000 |
 
-Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s instead of 280, compute takes 115 ms at 2,048 tokens, the ceiling is 2,230 tokens/s and the two are equal at 713.
+Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s instead of 280, compute takes 115 ms at 2,048 tokens, the ceiling is 2,230 tokens/s per GPU and the two are equal at 713.
 
 ## Left out
 
-Time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, memory that isn't full, and the latency of any one request.
+Time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, the fixed delay of each network exchange, and the latency of any one request.

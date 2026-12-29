@@ -13,7 +13,7 @@ def floor(flops, moved, peak, bandwidth):
 
 
 def product(rows, n, size):
-    """rows x n times an n x n matrix, numbers of `size` bytes."""
+    """rows x n times n x n, `size` bytes a number."""
     flops = 2 * rows * n * n
     moved = size * (n * n + 2 * rows * n)
     return flops, moved
@@ -46,6 +46,15 @@ def step(tokens, gpus=8, peak=280e12, bandwidth=2e12, memory=80e9, link=300e9,
         network=4 * (gpus - 1) * tokens * width * size * layers / (gpus * link))
 
 
+def in_turn(tokens, gpus=8, peak=280e12, bandwidth=2e12, params=70e9, size=2, **more):
+    """The same iteration if a GPU does one operation after another: the
+    products with the weights, which overlap their own reads and arithmetic,
+    then the reads of keys and values, then the exchanges."""
+    whole = step(tokens, gpus=gpus, peak=peak, bandwidth=bandwidth, params=params, size=size, **more)
+    weights = params * size / gpus / bandwidth
+    return max(weights, whole["compute"]) + whole["memory"] - weights + whole["network"]
+
+
 def report():
     summary = json.loads((Path(__file__).parent / "roofline-summary.json").read_text())
     four = summary["threads"]["4"]
@@ -68,16 +77,18 @@ def report():
                 steps.append(dict(tokens=tokens, link=name, peak=peak / 1e12,
                                   **{k: 1e3 * v for k, v in t.items()},
                                   rate=tokens / max(t.values()) / 8,
-                                  rate_one_after_another=tokens / sum(t.values()) / 8))
+                                  in_turn=1e3 * in_turn(tokens, link=link, peak=peak)))
+    balance = 888.48 / four["bandwidth"]["DRAM"]
     return dict(
         cpu=cpu, gpu=gpu, steps=steps,
         ridge=dict(h100=H100[0] / H100[1], a100=A100[0] / A100[1], a100_profiled=280 / 2.039,
-                   xeon_read=XEON[0] / XEON[1], xeon_stream=888.48 / four["bandwidth"]["DRAM"]),
+                   xeon_read=XEON[0] / XEON[1], xeon_stream=balance),
         ridge_rows=dict(xeon=ridge_rows(n, 4, *XEON), h100=ridge_rows(8192, 2, *H100)),
         break_even={str(p): 40e-3 * 8 * p * 1e12 / 140e9 for p in (280, 312)},
         ceiling={str(p): p * 1e12 / 140e9 for p in (280, 312)},
         sweep=[dict(intensity=p["intensity"], rate=p["median"],
-                    share=p["median"] / min(888.48, p["intensity"] * four["bandwidth"]["DRAM"]))
+                    share=p["median"] / min(888.48, p["intensity"] * four["bandwidth"]["DRAM"]),
+                    share_in_turn=1 / (1 + min(p["intensity"] / balance, balance / p["intensity"])))
                for p in four["sweep"]["DRAM"]])
 
 

@@ -10,6 +10,8 @@ export const linear = (a: number, b: number, from: number, to: number): Scale =>
 
 export const text = (x: number, y: number, words: string, cls = "", anchor = "start"): string =>
   `<text x="${f(x)}" y="${f(y)}" class="${cls}" text-anchor="${anchor}">${words}</text>`;
+/** Text on a margin of the page's own colour, for a label that a line may cross. */
+export const label = (x: number, y: number, words: string, cls = "", anchor = "start"): string => text(x, y, words, "halo", anchor) + text(x, y, words, cls, anchor);
 export const line = (points: [number, number][], cls: string): string => `<polyline class="${cls}" points="${points.map(([x, y]) => `${f(x)},${f(y)}`).join(" ")}"/>`;
 
 export function axes(l: Layout, x: Scale, y: Scale, xs: [number, string][], ys: [number, string][], across: string): string {
