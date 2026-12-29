@@ -12,7 +12,7 @@
 //   gcc -O2 -pthread -o litmus litmus.c
 //   ./litmus <test> <iterations> [cpu list, e.g. 2,3]
 //   tests: sb sb_mfence sb_xchg sb_c_seqcst sb_c_relacq sb_c_relaxed mp lb iriw 2+2w
-//          peterson peterson_mfence
+//          peterson peterson_mfence peterson_flag (mfence after the flag only)
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
@@ -36,8 +36,8 @@ static int nthreads;
 static long iterations;
 static int cpus[MAXT];
 static const char *test;
-enum { SB, SB_MFENCE, SB_XCHG, SB_C_SEQCST, SB_C_RELACQ, SB_C_RELAXED, MP, LB, W22, IRIW, PETERSON, PETERSON_MFENCE };
-static const char *names[] = {"sb", "sb_mfence", "sb_xchg", "sb_c_seqcst", "sb_c_relacq", "sb_c_relaxed", "mp", "lb", "2+2w", "iriw", "peterson", "peterson_mfence"};
+enum { SB, SB_MFENCE, SB_XCHG, SB_C_SEQCST, SB_C_RELACQ, SB_C_RELAXED, MP, LB, W22, IRIW, PETERSON, PETERSON_MFENCE, PETERSON_FLAG };
+static const char *names[] = {"sb", "sb_mfence", "sb_xchg", "sb_c_seqcst", "sb_c_relacq", "sb_c_relaxed", "mp", "lb", "2+2w", "iriw", "peterson", "peterson_mfence", "peterson_flag"};
 static int tid = -1;
 static long counts[16];                  // outcome histogram, index = bit pattern
 static long peterson_counter;
@@ -83,8 +83,9 @@ static void peterson(int me, long n, int fence) {
   int other = 1 - me;
   for (long i = 0; i < n; i++) {
     ST(&pflag[me][0], 1);
+    if (fence == 2) MFENCE();
     ST(&pturn[0], other);
-    if (fence) MFENCE();
+    if (fence == 1) MFENCE();
     long f, t;
     for (;;) {
       LD(&pflag[other][0], f);
@@ -173,7 +174,7 @@ static void *worker(void *arg) {
   if (sched_setaffinity(0, sizeof set, &set)) { perror("sched_setaffinity"); exit(1); }
   if (!strncmp(test, "peterson", 8)) {
     pthread_barrier_wait(&batch_barrier);
-    peterson(me, iterations, is("peterson_mfence"));
+    peterson(me, iterations, is("peterson_flag") ? 2 : is("peterson_mfence"));
     return NULL;
   }
   long k = 0;
