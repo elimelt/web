@@ -112,6 +112,22 @@ export function remarkNotes() {
           data: { hName: "pre", hProperties: { className: ["mermaid"] }, hChildren: [{ type: "text", value: node.value }] },
         };
       }
+      // Browsers break a line at a hyphen, which would cut a short name in code in two.
+      if (node.type === "inlineCode" && /^[^\s]{1,22}$/.test(node.value!) && node.value!.includes("-")) {
+        node.data = { ...node.data, hProperties: { className: ["whole"] } };
+      }
+      // And between a formula and what is written against it: the "-bit" of an $n$-bit register.
+      const after = node.type === "inlineMath" && node.value!.length <= 16 ? parent?.children![i + 1] : undefined;
+      const glued = after?.type === "text" && /^[^\s.,;:!?)]\S{0,15}/.exec(after.value!)?.[0];
+      if (glued) {
+        after!.value = after!.value!.slice(glued.length);
+        parent!.children![i] = {
+          type: "whole",
+          data: { hName: "span", hProperties: { className: ["whole"] } },
+          children: [node, { type: "text", value: glued }],
+        };
+        return i + 1;
+      }
       if (node.type === "blockquote") callout(node);
       if (node.type === "table" && parent && parent.type !== "tableBox") {
         parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
