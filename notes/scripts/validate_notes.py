@@ -13,7 +13,7 @@ NOTE_SUFFIXES = {".md", ".mdx"}
 # scripts/catalog.py checks `category` and `tags` against .notes/taxonomy.yml.
 REQUIRED_FIELDS = ("title", "date")
 CONTENT_ROOT = ROOT / "content"
-SPECIAL_CASES = {CONTENT_ROOT / "index.md"}
+SPECIAL_CASES = {CONTENT_ROOT / "index.md", CONTENT_ROOT / "index.mdx"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -67,7 +67,7 @@ def git_changed_markdown_files() -> list[Path]:
             if (
                 path.exists()
                 and "content/templates" not in path.as_posix()
-                and (CONTENT_ROOT in path.parents or path == CONTENT_ROOT / "index.md")
+                and (CONTENT_ROOT in path.parents or path in SPECIAL_CASES)
             ):
                 files.append(path)
     return sorted(set(files))
