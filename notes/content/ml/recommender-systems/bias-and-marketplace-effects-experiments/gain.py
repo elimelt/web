@@ -1,0 +1,156 @@
+"""Is the new model better than the old one? Five estimates of the gain.
+
+Same bandit as ope.py: 899 held-out digit images, the old model behind
+epsilon-greedy exploration. Two new models are judged on the same logs:
+
+  better   the 16-feature classifier, right on 94.3% of the images
+  worse    the same choices where it agrees with the old model; where they
+           differ, a wrong label (the lowest that isn't the old model's)
+
+Every estimate is of V(new) - V(old), both estimated from the log.
+
+  ips      mean of (1[shown = new] - 1[shown = old]) / p * reward
+  snips    SNIPS(new) - SNIPS(old)
+  dm       reward model's mean for new minus its mean for old
+  dr       doubly robust, new minus old
+  differ   snips on the rows where the models differ, times their share;
+           undefined when no such row shows the new model's choice
+
+A log is blind to a new model when no row shows that model's choice in a
+place where it differs from the old one.
+
+  python gain.py grid   --reps 2000    # -> results-gain.json
+  python gain.py splits --reps 1000    # -> results-gain-splits.json
+"""
+import argparse
+import json
+import sys
+
+import numpy as np
+
+import ope
+from prep import from_json, make
+
+NAMES = ["ips", "snips", "dm", "dr", "differ"]
+EPS = [0.01, 0.02, 0.05, 0.1, 0.2]
+NS = [1000, 5000, 20000]
+BINS = np.arange(-0.30, 1.2001, 0.02)  # two points wide, with an edge at zero
+
+
+def worse_model(m):
+    w = m["cand"].copy()
+    for k in np.nonzero(m["cand"] != m["prod"])[0]:
+        w[k] = next(c for c in range(10) if c not in (m["y"][k], m["prod"][k]))
+    return w
+
+
+def reward_model(Phi, i, a, r):
+    """Cross-fitted ridge per action; returns n x 10 predictions."""
+    n = len(i)
+    fold = np.arange(n) % 2
+    out = np.zeros((n, 10))
+    for f in (0, 1):
+        for act in range(10):
+            s = (fold != f) & (a == act)
+            A = Phi[i[s]]
+            G = A.T @ A + ope.LAM * np.eye(A.shape[1])
+            out[fold == f, act] = Phi[i[fold == f]] @ np.linalg.solve(G, A.T @ r[s])
+    return out
+
+
+def ratio(w, r):
+    return (w * r).sum() / w.sum() if w.sum() > 0 else np.nan
+
+
+def one_log(m, Phi, eps, n, news, rng):
+    i, a = ope.draw_log(m, eps, n, rng)
+    r = (a == m["y"][i]).astype(float)
+    old = m["prod"][i]
+    p = np.where(a == old, 1 - eps + eps / 10, eps / 10)
+    R = reward_model(Phi, i, a, r)
+    t = np.arange(n)
+    w_old = (a == old) / p
+    res = []
+    for model in news:
+        new = model[i]
+        d = new != old
+        w = (a == new) / p
+        diff = w - w_old
+        each = diff * r
+        q = R[t, new] - R[t, old]
+        res.append({
+            "ips": each.mean(),
+            "snips": ratio(w, r) - ratio(w_old, r),
+            "dm": q.mean(),
+            "dr": (q + diff * (r - R[t, a])).mean(),
+            "differ": d.mean() * (ratio(w[d], r[d]) - ratio(w_old[d], r[d])),
+            "se": each.std(ddof=1) / np.sqrt(n),
+            "neff": w.sum() ** 2 / (w * w).sum(),
+            "rows": int((d & (a == new)).sum()),
+        })
+    return res
+
+
+def simulate(m, eps, n, reps, seed):
+    Phi = ope.features(m)
+    worse = worse_model(m)
+    news = {"better": m["cand"], "worse": worse}
+    acc = lambda c: float((c == m["y"]).mean())
+    rng = np.random.default_rng(seed)
+    logs = [one_log(m, Phi, eps, n, list(news.values()), rng) for _ in range(reps)]
+    out = {"eps": eps, "n": n, "reps": reps,
+           "differ": float((m["cand"] != m["prod"]).mean())}
+    for j, (name, c) in enumerate(news.items()):
+        truth = acc(c) - acc(m["prod"])
+        col = {k: np.array([x[j][k] for x in logs]) for k in logs[0][j]}
+        blind = col["rows"] == 0
+        o = {"truth": truth, "blind": float(blind.mean()),
+             "neff_blind": float(col["neff"][blind].mean()) if blind.any() else None,
+             "neff_seen": float(col["neff"][~blind].mean()) if (~blind).any() else None,
+             "covered": float((np.abs(col["ips"] - truth) < 1.96 * col["se"]).mean()),
+             "se_blind": float(col["se"][blind].mean()) if blind.any() else None,
+             "covered_blind": float((np.abs(col["ips"] - truth) < 1.96 * col["se"])[blind].mean()) if blind.any() else None}
+        for k in NAMES:
+            x, ok = col[k], np.isfinite(col[k])
+            e = x[ok] - truth
+            o[k] = {
+                "bias": float(e.mean()), "sd": float(x[ok].std(ddof=1)),
+                "rmse": float(np.sqrt((e ** 2).mean())),
+                "undefined": float((~ok).mean()),
+                "positive": float((x[ok] > 0).sum() / reps),
+                "positive_blind": float((x[blind & ok] > 0).mean()) if (blind & ok).any() else None,
+                "mean_blind": float(x[blind & ok].mean()) if (blind & ok).any() else None,
+                "sd_blind": float(x[blind & ok].std()) if (blind & ok).any() else None,
+                "hist_blind": np.histogram(np.clip(x[blind & ok], -.299, 1.199), BINS)[0].tolist(),
+                "hist_seen": np.histogram(np.clip(x[~blind & ok], -.299, 1.199), BINS)[0].tolist(),
+            }
+        out[name] = o
+    return out
+
+
+def show(s):
+    print(f"eps {s['eps']} n {s['n']}", s.get("split", ""))
+    for m in ("better", "worse"):
+        o = s[m]
+        f = lambda v: "   -  " if v is None else f"{100 * v:+6.1f}"
+        print(f"  {m:6} truth {f(o['truth'])} blind {o['blind']:.3f} neff {o['neff_blind']} / {o['neff_seen']} CI covers {o['covered']:.3f} blind {o['covered_blind']}, se blind {o['se_blind']}")
+        for k in NAMES:
+            e = o[k]
+            print(f"    {k:6} bias {f(e['bias'])} sd {f(e['sd'])} rmse {f(e['rmse'])} says better {e['positive']:.3f} blind: {f(e['mean_blind'])} sd {f(e['sd_blind'])} says better {e['positive_blind']} undefined {e['undefined']:.3f}", flush=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["grid", "splits"])
+    ap.add_argument("--reps", type=int, default=2000)
+    a = ap.parse_args()
+    rows = []
+    if a.cmd == "grid":
+        m = from_json(json.load(open("ope-digits.json")))
+        for k, (e, n) in enumerate((e, n) for n in NS for e in EPS):
+            rows.append(simulate(m, e, n, a.reps, 9000 + k)); show(rows[-1])
+        json.dump({"bins": [round(float(b), 2) for b in BINS], "rows": rows}, open("results-gain.json", "w"))
+    else:
+        for split in range(5):
+            rows.append(simulate(make(split), 0.05, 1000, a.reps, 100 + split) | {"split": split}); show(rows[-1])
+        json.dump({"rows": rows}, open("results-gain-splits.json", "w"))
