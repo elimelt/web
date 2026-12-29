@@ -2,7 +2,8 @@
 """Runs marker.py on random graphs in random orders of delivery.
 
 Checks that every snapshot ends and accounts for all the money when queues
-keep their order, that an independent count of what was on the way agrees,
+keep their order, also when a process that has recorded is told to begin,
+that an independent count of what was on the way agrees,
 and that delivery out of order does lose or double money.
 
 Usage: python3 test_marker.py
@@ -24,13 +25,15 @@ def run(seed, in_order):
         Process(100, [i for i, j in edges if j == p], {j: queue[i, j] for i, j in edges if i == p})
         for p in range(n)
     ]
+    late = 0
     log = []  # (what, process) in the order it happened, to recount from
-    start = rng.randint(0, 40)
+    # Up to three processes begin on their own, some after a marker reached them.
+    begin = {rng.randint(0, 40): p for p in rng.sample(range(n), rng.randint(1, min(n, 3)))}
     for step in range(100_000):
-        if step == start:
-            for p in rng.sample(range(n), rng.randint(1, 2)):
-                nodes[p].record()
-        if step > start and all(p.saved is not None and not p.awaited for p in nodes):
+        if step in begin:
+            late += nodes[begin[step]].saved is not None
+            nodes[begin[step]].record()
+        if step > max(begin) and all(p.saved is not None and not p.awaited for p in nodes):
             break
         busy = [e for e in edges if queue[e]]
         if busy and rng.random() < 0.55:
@@ -55,14 +58,15 @@ def run(seed, in_order):
     # before the receiver did. Counted from the log alone.
     way = {e: sum(a for w, f, a, early in log if f == e and early and w == "sent")
            - sum(a for w, f, a, early in log if f == e and early and w == "got") for e in edges}
-    return n * 100, saved + caught, all(sum(nodes[j].channels[i]) == way[i, j] for i, j in edges)
+    return n * 100, saved + caught, all(sum(nodes[j].channels[i]) == way[i, j] for i, j in edges), late
 
 
-wrong = 0
+wrong = again = 0
 for seed in range(400):
-    total, found, same = run(seed, True)
+    total, found, same, late = run(seed, True)
     assert found == total and same, seed
-    total, found, _ = run(seed, False)
+    again += late
+    total, found, _, _ = run(seed, False)
     wrong += found != total
-assert wrong > 200
+assert wrong > 200 and again > 40
 print(f"400 snapshots right in order; {wrong} of 400 wrong out of order")
