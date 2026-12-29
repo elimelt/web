@@ -90,7 +90,8 @@ test("the numbers in the note", () => {
   assert.ok(l.mean_groups_lost_with_every_pair > 1);
   const often = ref.one_at_a_time;
   for (const n of often.any) assert.equal(Math.round(n * 10) / 10, 7);
-  assert.deepEqual(often.row.map(Math.round), [4, 7]);
+  assert.deepEqual(often.row.map(Math.round), [4, 7]); // the note gives the second: a helper that is off sends nothing
+  assert.ok(Math.abs(often.row[1] / often.any[1] - 1) < 0.01); // three rows are no better than all 84
   assert.ok(ref.place.helpers > 9.5 && ref.place.helpers <= 10);
   assert.equal(Math.round(ref.place.any_three_in_one_rack / 100), 16);
   assert.equal(Math.round(l.one_in / 100) * 100, 1100);
