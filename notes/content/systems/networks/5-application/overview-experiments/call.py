@@ -2,12 +2,13 @@
 
 A sender hands one 80-byte frame to its socket every 20 ms, like a voice call.
 The emulated path delays every packet by half the round trip and drops the
-packet that carries frame LOST. The receiver notes when recv() returns
-each frame. Both ends read the same clock, so the delays are one-way delays.
+packet that carries frame LOST. The receiver notes when recv() returns each
+frame, and a packet socket beside it notes when the frame reached the machine.
+Both ends read the same clock, so the delays are one-way delays.
 
 Needs root, a C compiler and the link emulator of the QUIC note:
 
-    python3 call.py            # writes recorded.json, about two minutes
+    python3 call.py            # writes recorded.json, about four minutes
 """
 
 import json
@@ -19,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +61,26 @@ def receive(read, frames):
     return delay
 
 
+def watch(arrived):
+    """Fills {frame: one-way delay in ms} as packets reach this machine."""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
+
+    def look():
+        while True:
+            packet, origin = s.recvfrom(65536)
+            now = time.monotonic()
+            if origin[2] == socket.PACKET_OUTGOING:
+                continue
+            head = (packet[0] & 15) * 4
+            head += 8 if packet[9] == socket.IPPROTO_UDP else (packet[head + 12] >> 4) * 4
+            data = packet[head:struct.unpack_from("!H", packet, 2)[0]]
+            for at in range(0, len(data) - SIZE + 1, SIZE):
+                i, sent = struct.unpack_from("!Id", data, at)
+                arrived.setdefault(i, (now - sent) * 1e3)
+
+    threading.Thread(target=look, daemon=True).start()
+
+
 def in_ns(pid, code, *args):
     return subprocess.Popen(
         ["nsenter", f"--net=/proc/{pid}/ns/net", sys.executable, "-I",
@@ -69,6 +91,8 @@ def in_ns(pid, code, *args):
 def child(role, proto):
     a, b = "10.30.0.1", "10.30.0.2"  # a receives, b sends
     if role == "recv":
+        arrived = {}
+        watch(arrived)
         if proto == "udp":
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.bind((a, 5004))
@@ -94,7 +118,9 @@ def child(role, proto):
                         break
                     got += more
                 return got
-        print(json.dumps(receive(read, FRAMES)), flush=True)
+        delay = receive(read, FRAMES)
+        time.sleep(0.1)  # the watcher may be a moment behind
+        print(json.dumps([delay, arrived]), flush=True)
     else:
         if proto == "udp":
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -127,7 +153,7 @@ def main():
                     recv = in_ns(ends[0].pid, "recv", proto)
                     assert recv.stdout.readline().strip() == "ready"
                     snd = in_ns(ends[1].pid, "send", proto)
-                    delay = json.loads(recv.stdout.readline())
+                    delay, arrived = json.loads(recv.stdout.readline())
                     snd.wait()
                     drop = json.loads(link.stdout.readline())
                     assert drop["drop"] == LOST + 1
@@ -136,8 +162,9 @@ def main():
                     link.terminate()
                     for e in ends:
                         e.terminate()
-                    row = [round(delay[str(i)], 1) if str(i) in delay else None for i in range(FRAMES)]
-                    runs.append({"rtt": rtt, "proto": proto, "delay": row})
+                    row, came = ([round(d[str(i)], 1) if str(i) in d else None for i in range(FRAMES)]
+                                 for d in (delay, arrived))
+                    runs.append({"rtt": rtt, "proto": proto, "delay": row, "arrived": came})
                     print(rtt, proto, row[LOST - 1:LOST + 14], file=sys.stderr, flush=True)
     middle = []
     for rtt in RTTS:
