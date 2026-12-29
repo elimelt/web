@@ -2,8 +2,9 @@
 
   python cuts.py WEIGHTS TIMIT MODEL PLAN OUT.jsonl [part/parts] [join]
 
-PLAN is `grid` (7 x 7 margins, controls, percentages), `short` (the main cuts only) or `strategies`
-(both of the note's strategies over their settings). `join` puts that many sentences of one speaker
+PLAN is `grid` (7 x 7 margins, controls, percentages), `short` (the main cuts only), `strategies` (both of
+the note's strategies over their settings) or `zeros`: the main cuts, with the spectrogram itself filled up
+with zeros, as openai/whisper's transcribe() does, where the others fill up the recording with silence. `join` puts that many sentences of one speaker
 after each other, for longer clips. One JSON line per clip: for each cut the positions kept, word
 errors, tokens written, whether the end token came, and P(end) after the whole window's transcript.
 The lines hold the transcripts too. TIMIT's sample is CC BY-NC-SA, so summaries leave them out.
@@ -44,13 +45,15 @@ def plan(which, samples, stem, pos):
         for f in GRID:
             for e in GRID:
                 out[f"{f}+{e}"] = cut(f, e)
-    if which in ("grid", "short"):
-        for f, e in ((0, 0), (100, 0), (0, 100), (50, 50), (25, 25), (10, 10), (128, 0), (50, 0)):
+    if which in ("grid", "short", "zeros"):
+        for f, e in ((0, 0), (100, 0), (0, 100), (50, 50), (25, 25)):
             out[f"{f}+{e}"] = cut(f, e)
         mid = list(range(0, n_c)) + list(range(m := (n_c + N_CTX) // 2 - 50, m + 100))
         out["middle 100"] = stem[:, mid] + pos[mid]
         kept = list(range(0, n_c + 50)) + list(range(N_CTX - 50, N_CTX))
         out["50+50 renumbered"] = stem[:, kept] + pos[: n_c + 100]
+    if which == "grid":
+        out["128+0"] = cut(128, 0)
         same = stem[:, kept].clone()
         same[:, -1] = stem[:, 1000]  # the last row differs a little from the rest of the padding
         out["50+50 last row plain"] = same + pos[kept]
@@ -69,7 +72,10 @@ def main(weights, timit, model, which, path, part="0/1", join="1"):
     for name, audio, ref in clips(timit, int(join))[i::n]:
         if name in done:
             continue
-        stem = m.stem(log_mel(audio))
+        mel = log_mel(audio)
+        if which == "zeros":
+            mel[:, len(audio) // 160:] = 0
+        stem = m.stem(mel)
         inputs = plan(which, len(audio), stem, m.pos)
         enc = {k: m.blocks(x) for k, x in inputs.items()}
         full = m.greedy([enc["full"]])[0]

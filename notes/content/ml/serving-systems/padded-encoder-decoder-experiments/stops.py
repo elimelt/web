@@ -9,6 +9,7 @@ Three decoders over the same cuts:
               v1.5.4, whisper.cpp:5470, `has_ts && seek + seek_delta + 100 >= seek_end`
   retry       greedy, then openai/whisper's fallback: if the text compresses more than 2.4 times or the mean
               log-probability is under -1, sample five at temperature 0.2, 0.4, ... 1.0 and keep the likeliest
+              (on every fourth sentence, since a retry writes thousands of tokens)
 `context 128` is whisper.cpp's audio_ctx: the spectrogram itself is cut 128 positions after the sound.
 """
 import json, math, os, sys, zlib
@@ -77,7 +78,9 @@ def bad(text, score):
 def main(weights, timit, model, path, part="0/1"):
     torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", 1)))
     m, (i, n), rng = Whisper(weights, model), map(int, part.split("/")), torch.Generator().manual_seed(0)
-    for name, audio, ref in clips(timit)[i::n]:
+    for c, (name, audio, ref) in enumerate(clips(timit)):
+        if c % n != i:
+            continue
         mel, s, sec = log_mel(audio), len(audio), len(audio) / 16000
         stem, n_c = m.stem(mel), math.ceil(s / 320)
         x = {"full": stem + m.pos, "context 128": m.stem(mel[:, : 2 * (n_c + 128)]) + m.pos[: n_c + 128]}
@@ -94,6 +97,9 @@ def main(weights, timit, model, path, part="0/1"):
             (a,), _ = decode(m, y, stamps=True, clip=sec)
             put("clip end", a, len(a))
             wrote, T = len(g), 0.0
+            if c % 4:
+                row["cuts"][k] = r
+                continue
             while bad(m.text(g), sc) and T < 0.99:
                 T += 0.2
                 gs, scs = decode(m, y, temperature=T, n=5, rng=rng)

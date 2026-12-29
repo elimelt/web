@@ -13,7 +13,7 @@ updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
-description: Whisper pads every clip to a fixed 1500-position encoder window. On a CPU, running the encoder on 250 positions instead of 1500 was 8.7 to 11.1 times faster at the tiny, base and small shapes. Two pruning strategies keep margins of padding and the original positional embeddings, and published results for whisper.cpp's shortened audio context are the closest evidence on accuracy.
+description: Whisper encodes thirty seconds however short the recording is. How to cut the padding out, why cutting all of it makes the model repeat itself, which few positions have to stay, and what the cut saves.
 sources:
   - title: Robust Speech Recognition via Large-Scale Weak Supervision (Radford et al., 2022)
     url: https://arxiv.org/abs/2212.04356
@@ -21,145 +21,154 @@ sources:
   - title: openai/whisper (reference implementation)
     url: https://github.com/openai/whisper
     type: code
+  - title: "Moonshine: Speech Recognition for Live Transcription and Voice Commands (Jeffries et al., 2024)"
+    url: https://arxiv.org/abs/2410.15608
+    type: paper
+  - title: "WhisperFlow: speech foundation models in real time (Wang et al., 2024)"
+    url: https://arxiv.org/abs/2412.11272
+    type: paper
+  - title: "NPUsper: Eliminating Redundant Computation for Real-Time Whisper on Mobile NPUs (2026)"
+    url: https://arxiv.org/abs/2607.01108
+    type: paper
   - title: "whisper.cpp issue #137: reduced encoder context"
     url: https://github.com/ggml-org/whisper.cpp/issues/137
     type: discussion
   - title: "whisper.cpp issue #1855: variable audio_ctx for short clips"
     url: https://github.com/ggml-org/whisper.cpp/issues/1855
     type: discussion
-  - title: "Moonshine: Speech Recognition for Live Transcription and Voice Commands (Jeffries et al., 2024)"
-    url: https://arxiv.org/abs/2410.15608
-    type: paper
-  - title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (Dao et al., 2022)"
-    url: https://arxiv.org/abs/2205.14135
-    type: paper
-  - title: "DynaBERT: Dynamic BERT with Adaptive Width and Depth (Hou et al., 2020)"
-    url: https://arxiv.org/abs/2004.04037
-    type: paper
+  - title: TIMIT corpus sample in NLTK
+    url: https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/timit.xml
+    type: dataset
 ---
 
-A 5-second clip given to [Whisper](https://arxiv.org/abs/2212.04356) occupies 250 of its encoder's 1500 positions, and the other 1250 encode padding. Padding pruning removes such positions at inference time. The encoder of the [[ml/deep-learning/encoder-decoder-transformers|encoder-decoder transformer]] then runs its blocks on the shortened sequence, and the decoder cross-attends to the shortened output, with the weights and the attention mechanism unchanged.
+Whisper listens for thirty seconds, whatever you say to it. A shorter recording is [filled up with silence](https://github.com/openai/whisper/blob/v20250625/whisper/audio.py), so for a three-second command nine tenths of what its encoder reads is silence. Leave the silence out, and more than nine tenths of the encoder's work is gone. Then this happens:
 
-Whisper's encoder reads an 80-channel log-Mel spectrogram of a 30-second window of 16 kHz audio with a 10 ms hop, 3000 frames in all. Two convolutions, the second with stride 2, reduce these to 1500 positions of 20 ms each ([`audio.py`](https://github.com/openai/whisper/blob/main/whisper/audio.py)). A clip shorter than 30 seconds is padded to the full window. A clip of $s$ seconds therefore occupies $\lceil 50s \rceil$ positions, and the remaining $1500 - \lceil 50s \rceil$ encode padding.
+> Don't ask me to carry an oily rag like that. Don't ask me to carry an oily rag like that. Don't ask me to carry an oily rag like that. Don't ask me to
 
-Both widely used PyTorch implementations require the full window. The reference [`AudioEncoder`](https://github.com/openai/whisper/blob/main/whisper/model.py) asserts that its input has exactly 1500 positions, and Hugging Face's [`WhisperEncoder`](https://github.com/huggingface/transformers/blob/main/src/transformers/models/whisper/modeling_whisper.py) raises an error unless the spectrogram has 3000 frames.
+Every word is right. The model has heard the whole sentence and no longer knows that it is over.
 
-Padding occurs only where a window extends past the end of the audio. Long-form transcription in the reference implementation ([`transcribe.py`](https://github.com/openai/whisper/blob/main/whisper/transcribe.py)) slides 30-second windows over the file, so only windows that reach the end of the file are short. Pruning matters for workloads made of short clips, such as voice commands, single utterances, and streaming systems that transcribe a few seconds at a time.
+Below is that recording in Whisper's window, 1,500 positions of 20 ms each, with all the padding cut. Put a little of it back until the sentence is written once.
 
-## Where the encoder's computation goes
+<CutWindow id="cut" />
 
-Each encoder block is a pre-norm transformer layer of width $d$ with an MLP of width $4d$. At $T$ positions the query, key, value and output projections cost $4Td^2$ multiply-accumulates (MACs), and the MLP costs $8Td^2$. The attention products $QK^\top$ and $AV$ cost $T^2 d$ each:
+A hundred positions <Try on="cut" do="100,0">right after the sound</Try> don't stop it. Ten <Try on="cut" do="0,10">at the far end of the window</Try> do, though they are silence as well.
+
+## The same silence, somewhere else
+
+A convolutional stem turns the spectrogram into the 1,500 positions, and to each one Whisper adds [a vector that says where in the window it stands](/ml/deep-learning/encoder-decoder-transformers#positional-encoding). Before that vector is added, one stretch of padding is the same as any other, bit for bit.<Side>All but the very last position, where the convolution runs off the edge. With ordinary padding in its place, still none of the 160 sentences ran on.</Side>
+
+So any two cuts that keep 100 positions of padding give the model the same silence, and differ only in where it claims to be. Here are 160 recorded sentences, cut to 254 positions on average, and how many of them ran on, coming out more than twice as long as what was said:
+
+| Padding kept | Silence in the recording | Zeros in the spectrogram |
+| --- | ---: | ---: |
+| none (154 positions) | 128 | 128 |
+| 100 from the middle of the window | 101 | 103 |
+| the 100 after the sound | 59 | 27 |
+| the last 100 of the window | 10 | 30 |
+| the 50 after the sound and the last 50 | **0** | **0** |
+| those 50 and 50, numbered as if they followed the sound | 70 | 27 |
+
+The last two rows encode the same sound and the same silence. All that changes is the position vector on 50 rows of it, and 70 sentences run on.
+
+The second column fills the window the way openai/whisper's own [`transcribe()`](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py) does, with zeros in the spectrogram. Which end does more by itself depends on that. A little of both is enough either way.
+
+[Moonshine's authors](https://arxiv.org/abs/2410.15608) had seen the same with no padding at all. They gave tiny.en bare recordings. With the position vectors from the start of the window it got 107% of the words wrong, more than were said. With those from the end, 18%, against 5% for the usual padded window.
+
+## Where it looks for the end
+
+Whisper was [trained on 30-second pieces](https://arxiv.org/abs/2212.04356). Whatever was said, the window ended at position 1,499. The decoder reads the encoder's output through [cross-attention](/ml/deep-learning/encoder-decoder-transformers#cross-attention) before each word it writes, and this is where it looks, for the sentence above in its uncut window:
+
+<AttentionWindow />
+
+A third of its attention goes to the last 30 positions, 2% of the window, and next to none to the thousand before them. The author's method began with this observation: in attention maps recorded in 2025, the end of the window drew attention wherever the sound stopped. Those maps are lost. This one is new, and shows the same.
+
+Attention shows where a model looks, not what it needs. So encode the whole window as usual, and hide parts of the result from the decoder. If it sees only the sound, 124 of the 160 sentences run on. With the last 50 positions as well, none do. But neither do they, with one exception, if it sees everything *except* the last 50. The decoder needs some silence to look at, and a little from the end of the window does the work of a thousand positions from elsewhere.
+
+Others have met the same failure and gone round it another way:
+
+- whisper.cpp's author saw it in [2022](https://github.com/ggml-org/whisper.cpp/issues/137): with a short window, decoding "fails miserably - usually repeating the first word over and over again".
+- [WhisperFlow](https://arxiv.org/abs/2412.11272) trains half a second of sound, a "hush word", and appends it to every recording to say that it is over.
+- [NPUsper](https://arxiv.org/abs/2607.01108) lets the model run on, and drops the words for which its attention jumps backwards.
+- @@STOP
+
+Keeping a little of the window's own padding needs no training and no change to the decoder.
+
+## How much to keep
+
+Neither side is enough alone, whatever its size here:
+
+<MarginGrid />
+
+There are two ways to turn this into a rule, both keeping some padding on each side of the cut:
+
+- **Fixed margin**: keep $k$ positions after the sound and the last $k$ of the window. For three seconds of sound and $k = 50$, that is 150 + 50 + 50 = 250 positions.
+- **Percent kept**: keep a share $p$ of the padding, half on each side. A short recording has more padding, so it keeps more.
+
+Of the 160 sentences none ran on with $k$ of 25, 50 or 100, nor with $p$ from 5% to 40%. The fixed margin is the cheaper of the two for short recordings: at three seconds, $p = 20\%$ keeps 420 positions where $k = 50$ keeps 250.
+
+Either way the cut comes after the stem, and each position that stays keeps the vector it had:
+
+<Listing file="padded-encoder-decoder-experiments/pruner.py" lines="23-30" name="pruner.py" />
+
+In the author's implementation this is a module in the reference encoder, `AudioEncoderTokenPruner`, between the stem and the first block. `token_count_padding` sets $k$, `percent_pruned` sets $p$, `cut_region` forces a cut for experiments, and `ext_feat_flag` turns it all off. `min_amount_cut` leaves the window whole when fewer than 100 positions would go. The decoder needs no change, because cross-attention takes any number of positions.
+
+The words suffer little. With $k = 50$, Whisper tiny.en gets 9.1% of them wrong, against 8.2% with the whole window. The difference is 13 words in 1,394, and could be chance: the 95% interval runs from 0.2 points better to 2.2 worse.
+
+## What the cut saves
+
+In each block of the encoder, attention compares every position with every other, and the rest handles each position once. At width $d$, $T$ positions take
 
 $$
-\text{MACs per block} = 12\,T d^2 + 2\,T^2 d .
+12\,T d^2 + 2\,T^2 d
 $$
 
-The quadratic term relative to the linear one is $T/(6d)$. At $T = 1500$ it is 0.65 for tiny ($d = 384$), 0.49 for base ($d = 512$) and 0.33 for small ($d = 768$), so the attention products are between a quarter and two fifths of the block arithmetic. Cutting the sequence from 1500 to 250 positions reduces the block MACs by a factor of 8.9, 8.3 and 7.5 for the three models. The convolutional stem runs before any position is removed, and pruning after it leaves its cost unchanged.
+multiplications per block. The first term is the larger one here, so the work falls a little faster than the number of positions: from 1,500 to 250, which is 6 times fewer, by 7.5 to 8.9 times.
 
-In the decoder, each cross-attention layer projects the encoder output to keys and values once per window ($2Td^2$ MACs per layer), and every decoding step attends over all $T$ positions ($2Td$ MACs per layer). The rest of a step (self-attention, the MLP and the 51,865-entry output projection) does not depend on $T$.
-
-A NumPy implementation of Whisper's encoder and decoder was timed at the tiny, base and small shapes (FP32, random weights, two cores of a Xeon VM; see [How this was measured](#how-this-was-measured)). The weights do not change the arithmetic. The times therefore measure the cost of the computation and say nothing about transcription accuracy.
-
-| Model | 1500 positions | 250 positions | Ratio |
+| Whisper | Multiplications | Encoder blocks | Sound to text |
 | --- | --- | --- | --- |
-| tiny | 523 ms | 60 ms | 8.7× |
-| base | 1002 ms | 90 ms | 11.1× |
-| small | 3319 ms | 341 ms | 9.7× |
+| tiny.en | 8.9× fewer | 148 → 18 ms, 8.0× | 467 → 173 ms, 2.7× |
+| base.en | 8.3× fewer | 364 → 45 ms, 8.1× | 715 → 250 ms, 2.9× |
+| small.en | 7.5× fewer | 2,006 → 212 ms, 9.5× | 3,463 → 1,024 ms, 3.4× |
 
-The times are medians of five runs of the whole encoder, including the stem on the full 3000 frames (20, 23 and 41 ms).
+That is on two CPU cores, with torch's own attention routine. Write the same attention out by hand, scores first and then their softmax, and the same cut makes base.en's encoder *21* times faster. Nothing about the cut is better there. The slow version is worse at 1,500: its table of scores takes 72 MB in each layer and has to be fetched from memory, while at 250 positions it takes 2 MB and fits in the cache. Torch's routine [works through the table in pieces](/ml/serving-systems/attention-kernels) and never stores it. A large speed-up can say more about the code before than about the change.
 
-For base and small the measured ratio exceeds the ratio of MACs, because throughput fell as $T$ grew. Counting two FLOPs per MAC of the formula above, the base blocks sustained 152 GFLOP/s at 250 positions and 86 GFLOP/s at 1500, and the small blocks 149 and 103. At 1500 positions each layer's attention scores occupy 54 MB (tiny) to 108 MB (small) in FP32, far more than the 2 MiB L2 cache per core.
+From sound to text the gain is about threefold. Each word the decoder writes takes one pass, and most of a pass is the same whatever the window: attention to the words so far, the feed-forward layers, a score for each of 51,864 tokens. For base.en it takes 11.8 ms with the whole window and 11.2 ms with the cut one. The more words in a recording, the smaller the share that the cut can save.
 
-The parts of one block were also timed separately at 1500 positions. The softmax over the scores took 51 ms in base and 81 ms in small, compared with 27 and 44 ms for the two attention products and 53 and 103 ms for the projections and the MLP. At 250 positions the softmax took 1.0 and 1.6 ms. NumPy computes it in several passes over an array that does not fit in cache. [FlashAttention](https://arxiv.org/abs/2205.14135) computes attention in blocks without storing the score matrix, which removes that traffic.
+## A batch waits for its longest clip
 
-A decoding step gains less. It took 6.7, 11.5 and 38.3 ms for tiny, base and small at 1500 positions and 4.5, 8.4 and 27.5 ms at 250, a factor of 1.4 to 1.5, because the self-attention, the MLP and the output projection do not depend on $T$. Projecting the encoder output to cross-attention keys and values, once per window, took 26, 70 and 188 ms at 1500 positions and 3.8, 7.7 and 36 ms at 250.
+A batch is one array, so every recording in it is padded again to the longest one. Twelve of them arrive below, already cut with $k = 50$, and are encoded four at a time. Press two to swap them, and see how few positions you can get away with.
 
-For base, the encoder, the cross-attention projections and 28 decoding steps add up to 1395 ms with the full window and 334 ms with only the 250 content positions. That is a factor of 4.2, compared with the encoder's 11.1.
+<PadBatches id="batch" />
 
-## Pruning strategies
+In the order they came, cutting saves 6%, because two of the three batches hold a recording too long to cut and the third holds one of 22 seconds. <Try on="batch" do="sorted">Sorted by length</Try>, the same twelve need half: the long ones wait for each other. Sorting has a price of its own, since a short recording may have to wait until three others like it have come. [[ml/serving-systems/batching|Batching for LLM serving]] is about that wait.
 
-Whisper places the audio at the start of the window and the padding after it, so the content occupies positions $[0, n_c)$ with $n_c = \lceil 50s \rceil$. The count is exact when the clip's sample count is known. Trailing silence inside the clip counts as content, and finding it would need a voice-activity detector.
+## Where there is nothing to cut
 
-Both strategies cut one contiguous region of padding and keep a margin directly after the content and another at the end of the window. The end margin follows from attention maps of Whisper recorded when the method was designed. In those maps, part of the encoder self-attention and of the decoder cross-attention fell on the last positions of the window wherever the content ended. The maps are not reproduced.
+With $k = 50$ and at least 100 positions to cut, a recording longer than 26 seconds is left whole. So is most of a long one: Whisper takes it [thirty seconds at a time](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py), and only the last stretch has padding. The method is for voice commands, single sentences and live captions that are sent a few seconds at a time.
 
-1. **Fixed margin.** Keep $k$ padding positions after the content and the last $k$ positions of the window, and cut the $1500 - n_c - 2k$ between them.
-2. **Percent kept.** Keep a fraction $p$ of the padding, half after the content and half at the end, and cut the remaining $(1 - p)(1500 - n_c)$.
+It also counts everything in the file as sound. Ten seconds of a quiet room before the speaker begins stay in, unless something else finds and removes them.
 
-Pruning applies only when the cut removes at least a minimum number of positions, 100 in the examples and in the [[#Batching pruned windows|batching figure]]. With $k = 50$, a 5-second clip keeps 350 positions and a 29-second clip is not pruned. With $p = 0.2$, a 10-second clip keeps 700. The fixed strategy keeps a constant amount of context, while the percent strategy keeps more padding for shorter clips, whose cut is larger.
-whisper.cpp offers a third variant through its `audio_ctx` parameter, which truncates the window. The spectrogram, the stem and the blocks all cover only the first `audio_ctx` positions ([`whisper.cpp`](https://github.com/ggml-org/whisper.cpp/blob/master/src/whisper.cpp)). Truncation keeps only the margin after the content, and it also shortens the stem's input.
+And 160 clearly read English sentences are not the world. Noise, other languages, and the large models were not tried here. The check is cheap, though: run your own recordings with and without the cut, and count the transcripts that come out twice as long.
 
-### Positional embeddings
+<details>
+<summary>Two ideas to try</summary>
 
-Whisper's encoder adds a fixed sinusoidal embedding to position $i$ of the stem's output. A pruned sequence keeps, for each retained position, the embedding of its original index. The content and the margin after it keep positions $0$ to $n_c + k - 1$, and the end margin keeps positions $1500 - k$ to $1499$:
+- **Train with cut windows.** whisper.cpp's [issue #1951](https://github.com/ggml-org/whisper.cpp/issues/1951) describes a tiny model fine-tuned to put up with a shorter window. Would it still need the end positions?
+- **Let the model choose the cut.** The first blocks could show which positions the sound attends to, and set the margins for each recording. With margins of 25 already enough here, there is little left to win: 50 positions of 1,500.
 
-```python
-x_pruned = torch.cat((x[:, :cut_start, :], x[:, cut_end:, :]), dim=1)
-pos_emb_pruned = torch.cat(
-    (positional_embedding[:cut_start, :], positional_embedding[cut_end:, :]),
-    dim=0,
-)
-x = x_pruned + pos_emb_pruned
-```
+</details>
 
-Renumbering the kept positions $0, 1, \dots$ would give the end margin the embeddings of the padding directly after the content. The decoder needs no change, because cross-attention accepts keys and values of any length.
+<details>
+<summary>How this was measured</summary>
 
-### Implementation
+**The recordings** are the 160 sentences of the [TIMIT sample in NLTK](https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/timit.xml), 1.4 to 5.5 seconds long, 1,394 words, read by 16 people. Two of the sentences are read by all of them. The sample is licensed CC BY-NC-SA, so this page has a few transcripts and no sound. The recordings in the figure were picked to differ in length and in how they fail.
 
-The pruner is a module, `AudioEncoderTokenPruner`, inserted in the reference `AudioEncoder` after the stem and before the first block and enabled by a runtime flag (`ext_feat_flag`). The encoder passes it $n_c$. The module computes the cut from `token_count_padding` ($k$), `percent_pruned` ($p$) and `min_amount_cut`, or takes an explicit `cut_region` for controlled experiments, and it returns the concatenation above. No weights are retrained.
+**The model** is Whisper tiny.en with OpenAI's weights, from [k2-fsa's export](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), rebuilt in torch and equal to the export to four decimals. It writes the likeliest token each time, without timestamps, and stops at the end token or after 224 tokens, openai/whisper's limit. One long loop therefore adds hundreds of wrong words, which is why the tables count sentences and not words.
 
-## Effect on accuracy
+**The attention** in the figure is the mean over all 24 cross-attention heads of tiny.en. Over all 160 sentences the last 50 positions get 31% while the model writes, and 38% at the end. In the encoder the sound gives them 1%.
 
-The accuracy results of the original evaluation of these strategies are not available, and Whisper's checkpoints could not be downloaded ([How this was measured](#how-this-was-measured)), so no word error rate (WER) is reported for the fixed and percent strategies. Published measurements of whisper.cpp's truncation are the closest evidence. In [issue #1855](https://github.com/ggml-org/whisper.cpp/issues/1855), 200 random Common Voice clips averaging about 5.7 seconds were transcribed on an Intel i7-11700K with two threads and greedy decoding:
+**The times** are medians of five runs on two cores of a cloud machine (Intel Xeon at 2.3 GHz, 2 MB of L2 cache per core, torch 2.16), with nothing else running on it. For small.en at 1,500 positions the five ran from 1.4 to 2.4 seconds. No GPU was used.
 
-| Model and audio context | WER | Total time |
-| --- | --- | --- |
-| base.en, 1500 | 20.06 | 204 s |
-| base.en, $50s + 128$ | 19.2 | 60 s |
-| base.en, 256 | 43.03 | 205 s |
-| tiny.en, 1500 | 25.81 | 121 s |
-| tiny.en, $50s + 128$ | 25.83 | 40 s |
-| tiny.en, 256 | 38.73 | 81 s |
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments)
 
-A context proportional to the clip plus a margin of 128 positions reduced total time by a factor of 3.0 to 3.4 and changed WER by −0.86 and +0.02 points. A fixed context of 256 positions cuts content from every clip longer than 5.12 seconds, and it raised WER to 43.03 and 38.73.
-
-Earlier, in [issue #137](https://github.com/ggml-org/whisper.cpp/issues/137), whisper.cpp's author reported that halving the context doubled performance. Contexts below 512 positions (about 10 seconds) were unstable, however, and decoding failed on heavily trimmed input. The two reports differ in model, data and margin, and neither tests a margin at the end of the window.
-
-## Batching pruned windows
-
-Batched Whisper inference pads every clip to 30 seconds, so every sequence in a batch has 1500 positions. After pruning, kept lengths differ between clips. A batched encoder must then pad them again to the longest kept length with an attention mask, group clips of similar length into buckets, or pack several clips into one sequence with a block-diagonal mask. The trade-off between padding and batch size is the encoder-side counterpart of the one described in [[ml/serving-systems/batching|batching for LLM serving]].
-
-The figure packs a queue of twelve pruned clips into batches of four. Each batch costs four encoder runs at its longest kept length, so a clip that cannot be pruned sets its whole batch to 1500 positions. Swapping clips between batches shows how much of the pruning saving the grouping retains; sorting by kept length gives the minimum for a fixed batch size.
-
-<PadPacking />
-
-## Related approaches
-
-Efficient-attention architectures such as [Reformer](https://arxiv.org/abs/2001.04451), [Linformer](https://arxiv.org/abs/2006.04768) and [Performer](https://arxiv.org/abs/2009.14794) reduce the cost of attention at a given length. They replace the attention mechanism, however, and require training or fine-tuning. [DynaBERT](https://arxiv.org/abs/2004.04037) trains a model whose width and depth can be reduced at inference. [Moonshine](https://arxiv.org/abs/2410.15608) is a speech recognizer trained on segments of varying length without zero-padding and with rotary position embeddings, and its authors report a factor of 5 less compute than Whisper tiny.en for a 10-second segment. Weight [[ml/serving-systems/sparsity-and-pruning|pruning]] and [[ml/serving-systems/quantization|quantization]] reduce the cost per position and compose with a reduction in the number of positions.
-
-Padding pruning applies to models already trained on a fixed window. It depends on a correct content count and on margins tuned per model and domain. Its saving falls to zero as clips approach the window length, and the model processes sequences shorter than any it saw in training.
-
-## How this was measured
-
-> [!note]- Machine, method and reproduction
-> **Machine.** A KVM guest with 4 vCPUs of an Intel Xeon (Granite Rapids) at 2.3 GHz, 2 MiB of L2 per core, a 504 MiB L3 shared with other tenants and 15 GiB of memory, Linux 6.18.44. Runs used cores 2 and 3 (`taskset -c 2,3`, `OPENBLAS_NUM_THREADS=2`) under a lock that kept other benchmarks off them; memory bandwidth and the L3 remained shared with other work on the machine. Python 3.13.18, NumPy 2.5.5 with OpenBLAS 0.3.34.
->
-> **Model.** [`whisper_cost.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/whisper_cost.py) implements Whisper's stem (two kernel-3 convolutions, the second with stride 2, computed as matrix products), pre-norm encoder blocks with GELU (tanh form), and the decoder with a key-value cache, cross-attention and the 51,865-entry output projection, at the shapes of Table 1 of the Whisper paper: tiny has 4 layers of width 384 with 6 heads, base 6 of 512 with 8, small 12 of 768 with 12. Weights are seeded random FP32.
->
-> **Encoder.** For each model the blocks were timed at 50, 100, 250, 500, 750, 1000, 1250 and 1500 positions and the stem at twice as many frames, five runs each after one warm-up run, in one process per model. The spread between the fastest and slowest of the five runs at 1500 positions was 21% for tiny, 9% for base and 4% for small. The figure interpolates linearly between the medians.
->
-> **Decoder.** For each model the decoder ran 28 greedy steps (4 prompt positions and 24 generated tokens) against random encoder outputs of 100, 250, 500, 1000 and 1500 positions, five runs each after one warm-up run; the per-step time is the run's time divided by 28. Cross-attention keys and values were computed once per window and stored split by head. A first version of the harness re-split them at every step, which inflated base's step at 1500 positions to 66 ms; those runs were discarded. The range of the five runs was at most 8% of the median for base, 16% for small and 62% for tiny. The block profile (`profile`) timed each part of one encoder block alone, five runs each; the softmax figures subtract the time of the copy the harness makes before each softmax.
->
-> **Reproducing.** `OPENBLAS_NUM_THREADS=2 taskset -c 2,3 python whisper_cost.py encoder base 5 > raw/enc-base.json` (likewise for the other models, `decoder` and `profile`), then [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/summarize.py), which writes [`cost_model.json`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/cost_model.json), and [`packing_reference.py`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/packing_reference.py), which writes the figure's test fixture. Raw timings are in [`raw/`](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/padded-encoder-decoder-experiments/raw). Whisper's checkpoints are served from a host the measurement machine could not reach, so accuracy was not measured.
-
-> [!note]- Potentially interesting ideas
-> - Training with cut windows. whisper.cpp [issue #1951](https://github.com/ggml-org/whisper.cpp/issues/1951) describes a tiny model fine-tuned to tolerate a reduced audio context. Whether such fine-tuning also removes the need for the end margin, and whether it carries over to larger models, is untested.
-> - Choosing the cut from attention at inference. A pass over the first blocks could locate the positions the content attends to and set the margins per clip; its overhead relative to the saving is unknown.
-
-## Related notes
-
-- [[ml/deep-learning/encoder-decoder-transformers|Encoder-Decoder Transformers]]
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
-- [[ml/serving-systems/transformers|Transformer Architecture and Implementation]]
-- [[ml/serving-systems/batching|Batching in LLM Serving Systems]]
-- [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning in LLM Serving Systems]]
-- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
+</details>
