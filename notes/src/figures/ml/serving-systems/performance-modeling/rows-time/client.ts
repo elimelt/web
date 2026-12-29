@@ -1,0 +1,35 @@
+// Browser side: hides the recorded runs until the reader has guessed.
+
+import { define, enable, part } from "#lib/figure.ts";
+import { guessAt, toMs, verdict } from "./render.ts";
+
+define("rows-time", (root) => {
+  const slider = part<HTMLInputElement>(root, "slider");
+  const show = part<HTMLButtonElement>(root, "show");
+  const said = part(root, "said");
+  let shown = false;
+  const draw = () => {
+    const ms = toMs(Number(slider.value));
+    part<HTMLOutputElement>(root, "guess").value = `${Math.round(ms)} ms`;
+    slider.setAttribute("aria-valuetext", `${Math.round(ms)} ms`);
+    for (const g of root.querySelectorAll<SVGElement>(".guess")) g.setAttribute("transform", guessAt(g.dataset.layout!, ms));
+    said.textContent = shown ? verdict(ms) : "The matrix is 16,384 numbers square, 4 bytes each.";
+  };
+  const open = () => {
+    shown = true;
+    root.dataset.state = "shown";
+    draw();
+  };
+  root.dataset.state = "asking";
+  enable(root);
+  draw();
+  slider.addEventListener("input", draw);
+  show.addEventListener("click", open);
+  return {
+    apply(series) {
+      open();
+      root.dataset.only = series;
+    },
+    target: () => [...root.querySelectorAll("svg")].find((s) => s.getClientRects().length) ?? null,
+  };
+});
