@@ -1,4 +1,5 @@
-"""Checks hashes.c against Python's big integers, and the claims about low bits. python3 hashes_test.py"""
+"""Checks hashes.c against Python's big integers, the claims about low bits,
+and a collision in MurmurHash64A. python3 hashes_test.py"""
 import ctypes as C, os, random, subprocess, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -41,4 +42,31 @@ for x in keys:
     # low bits: only the last 10 bits of the key count, whatever a is
     y = x & 1023 | w() & ~1023
     assert (lib.multiply(u64(x), u64(a)) ^ lib.multiply(u64(y), u64(a))) & 1023 == 0
+
+
+# MurmurHash64A on keys of 16 bytes: two that collide under every seed. The
+# blocks are scrambled before the seed meets them, so differences in the top bit
+# can be planted there, and the second cancels the first.
+M64 = 0xC6A4A7935BD1E995
+
+
+def murmur64a(key, seed):
+    h = (seed ^ len(key) * M64) % W
+    for j in range(0, len(key), 8):
+        k = int.from_bytes(key[j : j + 8], "little") * M64 % W
+        h = (h ^ (k ^ k >> 47) * M64) * M64 % W
+    h = (h ^ h >> 47) * M64 % W
+    return h ^ h >> 47
+
+
+def unscramble(k):
+    inv = pow(M64, -1, W)
+    k = k * inv % W
+    return ((k ^ k >> 47) * inv % W).to_bytes(8, "little")
+
+
+one = unscramble(1) + unscramble(2)
+two = unscramble(1 | 1 << 63) + unscramble(2 | 1 << 63)
+assert one != two and all(murmur64a(one, s) == murmur64a(two, s) for s in [0xADC83B19] + [w() for _ in range(10000)])
+print("MurmurHash64A:", one.hex(), "and", two.hex(), "collide under every seed tried")
 print(len(keys), "keys: all five functions agree with big-integer arithmetic")

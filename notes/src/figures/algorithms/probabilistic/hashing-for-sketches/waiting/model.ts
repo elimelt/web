@@ -33,12 +33,5 @@ export const gaps = (points: number[]): number[] => points.map((p, i) => (i + 1 
 /** One over the average wait. */
 export const countBy = (points: number[]): number => 2 / gaps(points).reduce((sum, g) => sum + g * g, 0);
 
-/** Pairs among 0..n-1 that a multiplier puts less than d apart. */
-export function closePairs(a: number, d = 1 / N, n = N): number {
-  let pairs = 0;
-  for (let k = 1; k < n; k++) {
-    const f = (k * a) % 1;
-    if (Math.min(f, 1 - f) < d) pairs += n - k;
-  }
-  return pairs;
-}
+/** Four times the keys in the first quarter of the strip. */
+export const countQuarter = (points: number[]): number => 4 * points.filter((p) => p < 0.25).length;

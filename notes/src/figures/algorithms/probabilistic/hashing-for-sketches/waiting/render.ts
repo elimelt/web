@@ -1,7 +1,7 @@
 // Markup for the multiplier figure. Two drawings stretch to the page's width,
 // so they hold no text and no strokes that would stretch with them.
 
-import { N, countBy, gaps, multiplied, randomPoints } from "./model.ts";
+import { N, countBy, countQuarter, gaps, multiplied, randomPoints } from "./model.ts";
 
 export const START = 0.618;
 export const LOW = 0.5;
@@ -35,29 +35,44 @@ export function teeth(points: number[]): string {
 export const cut = (points: number[]): boolean => gaps(points).some((g) => g > TALL + 1e-9);
 export const ticks = (points: number[]): string => points.map((p) => `M${f(p * W)} 0V10`).join("");
 
-let curve: [number, number][] | undefined;
-export function landscape(): [number, number][] {
-  curve ??= Array.from({ length: 1001 }, (_, k) => {
+/** A way of counting, at 1,001 multipliers from LOW to HIGH. */
+export const landscape = (count: (points: number[]) => number = countBy): [number, number][] =>
+  Array.from({ length: 1001 }, (_, k) => {
     const a = LOW + (k / 1000) * (HIGH - LOW);
-    return [a, countBy(multiplied(a))];
+    return [a, count(multiplied(a))];
   });
-  return curve;
-}
 const TOP = 2 * N;
 export const x = (a: number): number => (a - LOW) / (HIGH - LOW);
 export const y = (count: number): number => 1 - count / TOP;
 
+/** The landscape filled in, cut off at twice the truth. */
+const hill = (count?: (points: number[]) => number): string =>
+  `<path fill="currentColor" d="M0 ${H}${landscape(count).map(([a, c]) => `L${f(x(a) * W)} ${f(Math.max(0, y(c)) * H)}`).join("")}L${W} ${H}Z"/>`;
+const TRUTH = `<span class="hw-truth" aria-hidden="true"><small>64 keys</small></span>`;
+/** Under the dips: the simple fractions. */
+const FRACTIONS = `<p class="hw-ends" aria-hidden="true">${[[1, 2], [3, 5], [2, 3], [3, 4], [4, 5], [1, 1]]
+  .map(([p, q]) => `<small style="left:${f(x(p / q) * 100)}%">${q === 1 ? p : `${p}/${q}`}</small>`)
+  .join("")}</p>`;
+
+/** The same multipliers under two ways of counting. */
+export function twoCounts(): string {
+  const panel = (name: string, label: string, count: (points: number[]) => number) =>
+    `<p class="hw-sub">${name}</p><div class="hw-land"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}">${hill(count)}</svg>${TRUTH}</div>`;
+  return `${panel("By the wait for the next key", "The count for multipliers from 0.5 to 1: mostly well above 64, with a deep dip at every simple fraction", countBy)}
+${panel("By the keys in the first quarter, times four", "The count for multipliers from 0.5 to 1: flat at about 64, with a spike or a dip only near simple fractions", countQuarter)}
+${FRACTIONS}`;
+}
+
 export function render(): string {
   const points = multiplied(START);
-  const hill = `M0 ${H}${landscape().map(([a, c]) => `L${f(x(a) * W)} ${f(y(c) * H)}`).join("")}L${W} ${H}Z`;
   return `<p class="hw-head"><span data-part="what">0 to 63, times <output name="times">${START.toFixed(3)}</output></span><span class="hw-count">The count says <output name="count">${Math.round(countBy(points))}</output></span></p>
 <svg class="hw-teeth" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The wait from each place to the next key: one triangle for every gap"><path fill="currentColor" data-part="teeth" d="${teeth(points)}"/></svg>
 <svg class="hw-keys" viewBox="0 0 ${W} 10" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" data-part="ticks" d="${ticks(points)}"/></svg>
 <p class="hw-note">Each mark is a key. The height above a place is the walk from there to the next key.<span data-part="cut" hidden> The tallest are cut off.</span></p>
 <p class="hw-sub">The count for every multiplier</p>
-<div class="hw-land" data-part="land"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The count for multipliers from 0.5 to 1. Most lie well above 64, with a deep narrow dip at every simple fraction."><path fill="currentColor" d="${hill}"/></svg>
-<span class="hw-truth" aria-hidden="true"><small>64 keys</small></span>
+<div class="hw-land" data-part="land"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The count for multipliers from 0.5 to 1. Most lie well above 64, with a deep narrow dip at every simple fraction.">${hill()}</svg>
+${TRUTH}
 <span class="hw-here" data-part="here" style="left:${f(x(START) * 100)}%" aria-hidden="true"><i data-part="dot" style="top:${f(y(countBy(points)) * 100)}%"></i></span></div>
 <input type="range" name="multiplier" min="${LOW}" max="${HIGH}" step="0.001" value="${START}" aria-label="Multiplier" disabled>
-<p class="hw-ends" aria-hidden="true"><small>0.5</small><small>multiplier</small><small>1</small></p>`;
+${FRACTIONS}`;
 }

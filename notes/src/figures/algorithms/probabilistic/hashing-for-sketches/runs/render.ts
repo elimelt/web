@@ -19,7 +19,7 @@ export function scatter(): string {
 }
 
 const ROWS: { key: keyof typeof data.families; name: string; keys: string; ns: string }[] = [
-  { key: "ms", name: "multiply", keys: "pairs, nearly", ns: "1.8" },
+  { key: "ms", name: "multiply", keys: "few collisions", ns: "1.8" },
   { key: "mas", name: "multiply_add", keys: "2 keys", ns: "2.8" },
   { key: "fmix", name: "mix", keys: "nothing", ns: "4.1" },
   { key: "tab", name: "tabulate", keys: "3 keys", ns: "6.3" },

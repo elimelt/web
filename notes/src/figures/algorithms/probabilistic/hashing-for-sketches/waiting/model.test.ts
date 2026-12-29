@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { N, closePairs, countBy, gaps, multiplied, randomPoints } from "./model.ts";
+import { N, countBy, countQuarter, gaps, multiplied, randomPoints } from "./model.ts";
 import { POINTS, landscape, START } from "./render.ts";
 
 const near = (a: number, b: number, tol: number, what = "") => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not within ${tol} of ${b}`);
@@ -24,7 +24,7 @@ test("numbers printed in the text", () => {
   assert.equal(Math.round(countBy(multiplied(0.618))), 115);
   near(countBy(multiplied(0.625)), 16, 1e-9);
   assert.equal(new Set(multiplied(0.625).map((x) => x.toFixed(9))).size, 8);
-  assert.equal(closePairs(0.5), 992);
+  assert.equal(countQuarter(multiplied(0.625)), 64);
   assert.equal(START, 0.618);
   assert.equal(Math.round(countBy(POINTS)), 71);
 });
@@ -38,21 +38,26 @@ test("never more than twice, at most three different gaps", () => {
   }
 });
 
-test("shares of multipliers, and the pairs that average out", () => {
+test("shares of multipliers, by either way of counting", () => {
   const M = 100_000;
-  const c: number[] = [], p: number[] = [];
+  const wait: number[] = [], quarter: number[] = [], direct: number[] = [];
   for (let j = 0; j < M; j++) {
-    const a = 0.5 + ((j + Math.SQRT1_2) / M) * 0.5;
-    c.push(countBy(multiplied(a)));
-    p.push(closePairs(a));
+    const pts = multiplied(0.5 + ((j + Math.SQRT1_2) / M) * 0.5);
+    wait.push(countBy(pts));
+    quarter.push(countQuarter(pts));
   }
-  const share = (f: (x: number) => boolean) => c.filter(f).length / M;
-  near(share((x) => Math.abs(x / N - 1) <= 0.1), 0.07, 0.005);
-  near(share((x) => x > 1.1 * N), 0.7, 0.01);
-  near(share((x) => x < 0.9 * N), 0.23, 0.005);
-  near(p.reduce((s, x) => s + x, 0) / M, 63, 0.1);
-  p.sort((x, y) => x - y);
-  assert.equal(p[M / 2], 45);
+  const share = (c: number[], f: (x: number) => boolean) => c.filter(f).length / c.length;
+  const close = (x: number) => Math.abs(x / N - 1) <= 0.1;
+  near(share(wait, close), 0.07, 0.005);
+  near(share(wait, (x) => x > 1.1 * N), 0.7, 0.01);
+  near(share(quarter, close), 0.69, 0.005);
+  // random points: 15, 16 or 17 keys of 64 in the quarter
+  for (let k = 15, c = 0; k <= 17; k++) {
+    c = 1;
+    for (let i = 1; i <= k; i++) c *= (N - k + i) / i;
+    direct.push(c * 0.25 ** k * 0.75 ** (N - k));
+  }
+  near(direct.reduce((s, x) => s + x, 0), 0.33, 0.005);
 });
 
 test("adding b moves every key and no gap", () => {
