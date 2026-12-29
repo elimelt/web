@@ -1,5 +1,7 @@
 #!/bin/bash
-# Reproduces every number in the stream-sampling note. Run it in a directory
+# The older runs over the whole day; the stream-sampling note takes its 1% for
+# 10,000 records from them. Its other numbers come from runs.py and
+# test_sample.py, which need no downloads. Run this one in a directory
 # that holds the 24 hourly pageview files of 4 March 2026
 # (pageviews-20260304-HH0000.gz) and stream.bin from ../sketch-experiments/run.sh
 # (the same records in the same order, with a 64-bit key hash per record).

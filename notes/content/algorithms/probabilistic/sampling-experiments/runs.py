@@ -4,7 +4,9 @@ three sizes, and writes the data of the note's two figures.
   python3 -I runs.py FIGURES_DIR > runs.txt        (about a minute, NumPy)
 
 records.bin.gz holds every record of 1 in 4,096 pages on 4 March 2026
-(make_fig.py packs it). An estimate is printed as a share of the truth.
+(make_fig.py packs it). An estimate is printed as a share of the truth. "exact"
+is the error by the formula n s sqrt((1 - K/n) / K) for a plain sample, which
+2,000 samples of such uneven weights only approach.
 """
 import gzip, json, os, sys
 import numpy as np
@@ -33,7 +35,7 @@ out = {}
 for K in (100, 400, 1000):
     est = {(a, s): np.zeros(RUNS) for a in ("plain", "weighted") for s in subsets}
     held = {s: 0 for s in subsets}
-    cut, sure, light, notop = [], [], [], 0
+    cut, sure, light, counts, notop = [], [], [], [], 0
     for r in range(RUNS):
         i = np.argpartition(rng.random(n), K)[:K]
         notop += not top[i].any()
@@ -48,16 +50,18 @@ for K in (100, 400, 1000):
         light.append((W[j] == 1).sum())
         count = np.maximum(W[j], c)
         var = c * np.maximum(0, c - W[j])
+        counts.append((count / W[j]).sum() / n)
         for s, m in subsets.items():
             e = est["weighted", s][r] = count[m[j]].sum()
             held[s] += abs(e - W[m].sum()) <= 2 * np.sqrt(var[m[j]].sum())
     print(f"K = {K}: median 1/t {np.median(cut):.0f}, certain {np.median(sure):.0f}, one-view records in a weighted sample {np.mean(light):.0f}, plain samples without any of the 100 heaviest {notop / RUNS:.0%}")
+    print(f"  number of records, from a weighted sample: rms error {np.sqrt(((np.array(counts) - 1) ** 2).mean()):.3f}")
     out[K] = {}
     for s, m in subsets.items():
         for a in ("plain", "weighted"):
             e = est[a, s] / W[m].sum()
             lo, mid, hi = np.percentile(e, [5, 50, 95])
-            extra = f", ±2 sd held the truth in {held[s] / RUNS:.0%}" if a == "weighted" else ""
+            extra = f", ±2 sd held the truth in {held[s] / RUNS:.0%}" if a == "weighted" else f", exact {n * np.std(W * m, ddof=1) * np.sqrt((1 - K / n) / K) / W[m].sum():.3f}"
             print(f"  {s:8} {a:8} 5% {lo:.2f}  median {mid:.2f}  95% {hi:.2f}  max {e.max():.1f}  below 1: {(e < 1).mean():.0%}  zero: {(e == 0).mean():.0%}  rms error {np.sqrt(((e - 1) ** 2).mean()):.3f}{extra}")
             if s != "galician":
                 out[K].setdefault(s, {})[a] = {"low": round(lo, 3), "high": round(hi, 3), "runs": [float(f"{x:.3g}") for x in e[:SHOWN]]}

@@ -40,7 +40,8 @@ function row(k: Size, subset: Subset, ticket: Ticket, named: boolean): string {
 
 export function render(live: boolean): string {
   const k: Size = "100";
-  const subset: Subset = "all";
+  // The first figure of the note shows the total, so the live one opens on a part.
+  const subset: Subset = live ? "mobile" : "all";
   const radios = (name: string, options: [string, string][], chosen: string) =>
     options.map(([value, words]) => `<label><input type="radio" name="${name}" value="${value}"${value === chosen ? " checked" : ""} disabled> ${words}</label>`).join("");
   const bar = live

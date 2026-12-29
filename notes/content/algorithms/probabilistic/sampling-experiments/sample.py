@@ -1,4 +1,6 @@
-"""Sampling a stream by tickets. The page prints the functions below."""
+"""Sampling a stream by tickets. The page prints the functions below.
+Weights are above zero. Tickets from random() practically never tie; two
+equal ones, such as hashes of one key, would make the heap compare records."""
 from hashlib import sha256
 from heapq import heappop, heappush, heappushpop
 from math import inf

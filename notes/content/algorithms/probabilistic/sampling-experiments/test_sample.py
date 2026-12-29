@@ -75,7 +75,8 @@ r = random.Random(5)
 [r.paretovariate(1.1) for _ in range(20_000)], [r.random() for _ in range(20_000)]
 events = [str(r.randrange(2000)) for _ in range(100_000)]
 made = Counter(events)
+print(f"{len(events)} events of {len(made)} users, {len(events) / len(made):.2f} each")
 for name, ticket in (("random()", lambda e: r.random()), ("unit_hash(user)", s.unit_hash)):
     kept = Counter(e for e in events if ticket(e) < 0.01)
     whole = sum(kept[u] == made[u] for u in kept)
-    print(f"{name} < 0.01 keeps {sum(kept.values())} events of {len(kept)} users, {whole} of them whole")
+    print(f"{name} < 0.01 keeps {sum(kept.values())} events of {len(kept)} users, {whole} of them whole, {sum(kept.values()) / len(kept):.2f} each")
