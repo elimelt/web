@@ -9,12 +9,12 @@ export const MAX_WAIT = 340;
 const LEFT = 34;
 const STEP = 9.4;
 const TOP = 12;
-const H = 170;
+const H = 140;
 export const y = (ms: number): number => TOP + H - (ms / SLOWEST) * H;
 /** The delay at a height in the plot, for dragging. */
 export const waitAt = (h: number): number => Math.round((((TOP + H - h) / H) * SLOWEST) / 5) * 5;
 export const WIDTH = 346;
-export const HEIGHT = 226;
+export const HEIGHT = TOP + H + 34;
 const f = (v: number) => v.toFixed(1).replace(/\.0$/, "");
 
 export function plotHtml(rtt: number, proto: Proto, wait: number): string {
@@ -37,7 +37,7 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
     return `<text class="cp-ms" x="${f(x(at) + 9)}" y="${f(y(ms) + 1)}">arrived, but held back</text>`;
   })() : "";
   const strip = all.map((d, i) => `<rect class="${heard(d, wait) ? "cp-heard" : "cp-hole"}" x="${f(LEFT + i * STEP)}" y="${TOP + H + 18}" width="${f(STEP - 1)}" height="13"/>`).join("");
-  return `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}${label}${marks}${strip}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/><path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
+  return `<svg class="cp-plot" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}${label}${marks}${strip}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/><path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
 }
 
 function aria(rtt: number, proto: Proto, wait: number): string {
@@ -55,8 +55,8 @@ export function verdict(rtt: number, proto: Proto, wait: number): string {
 
 export function render({ rtt, wait } = START): string {
   const panel = (proto: Proto) => `<div class="cp-panel"><p class="cp-name"><strong>${proto.toUpperCase()}</strong> <span data-part="${proto}-verdict" aria-live="polite">${verdict(rtt, proto, wait)}</span></p><div data-part="${proto}">${plotHtml(rtt, proto, wait)}</div></div>`;
-  return `<p class="cp-axis">Time until the program had each packet, in ms. Hollow: too late to be played.</p>
+  return `<p class="cp-axis">Each dot is a packet, its height the ms until the program had it. Hollow: too late to be played.</p>
 <div class="cp-panels">${panel("tcp")}${panel("udp")}</div>
 <label class="cp-slide"><span>Play each packet <output data-part="wait">${wait} ms</output> after it was sent</span><input type="range" name="cp-wait" min="0" max="${MAX_WAIT}" step="5" value="${wait}" disabled></label>
-<fieldset><legend>Round trip</legend>${RTTS.map((r) => `<label><input type="radio" name="cp-rtt" value="${r}"${r === rtt ? " checked" : ""} disabled> ${r} ms</label>`).join("")}</fieldset>`;
+<fieldset class="cp-trips"><legend>Round trip</legend>${RTTS.map((r) => `<label><input type="radio" name="cp-rtt" value="${r}"${r === rtt ? " checked" : ""} disabled> ${r} ms</label>`).join("")}</fieldset>`;
 }
