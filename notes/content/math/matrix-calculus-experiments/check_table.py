@@ -114,7 +114,7 @@ def main(seeds):
     for name, e in worst.items():
         print(f"{e:.1e}  {name}")
     print(f"{len(worst)} formulas, {seeds} seeds, worst relative error {max(worst.values()):.1e}")
-    assert max(worst.values()) < 1e-6
+    assert max(worst.values()) < 1e-7
     # worked numbers in the text
     s = softmax(np.array([0, np.log(2), 0]))
     print("softmax", s, "gradient", s - np.eye(3)[1])
