@@ -4,7 +4,9 @@
 
 DATA_DIR holds MAINTAINERS (Linux v6.18) and bare blobless clones cpython.git
 and linux.git. Writes OUT_DIR/<name>.txt ("nL nR m" then "u v" lines) and
-prints a JSON summary of each graph.
+prints a JSON summary of each graph. The histories are read from the two commits
+that the recorded runs used. git takes a date without a time as that day at the
+present time of day, so a few commits of the first day may come or go.
 """
 import json
 import re
@@ -51,9 +53,9 @@ write("maintainers", pairs, "people (M:, R:)", "sections")
 
 
 # 2-3. Author-file graphs from git history (non-merge commits).
-def history(repo, since, name):
+def history(repo, since, name, commit):
     log = subprocess.run(
-        ["git", "-C", str(data / repo), "-c", "log.showRoot=false", "log", "--no-merges", "--no-renames", f"--since={since}", "--format=@%ae", "--name-only", "HEAD"],
+        ["git", "-C", str(data / repo), "-c", "log.showRoot=false", "log", "--no-merges", "--no-renames", f"--since={since}", "--format=@%ae", "--name-only", commit],
         check=True, capture_output=True, text=True,
     ).stdout
     pairs, who = [], None
@@ -65,5 +67,5 @@ def history(repo, since, name):
     write(name, pairs, f"authors since {since}", "files")
 
 
-history("cpython.git", "2023-01-01", "cpython")
-history("linux.git", "2025-06-01", "linux")
+history("cpython.git", "2023-01-01", "cpython", "67c62c1ee4a98fd69fdffd9e4c2e215e51224390")
+history("linux.git", "2025-06-01", "linux", "13781efe819fdb9a5f5b786f7711214566dde6f0")
