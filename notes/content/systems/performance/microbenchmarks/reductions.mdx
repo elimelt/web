@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "Sums of a 64-bit array from 16 KiB to 4 GiB on an Emerald Rapids cloud VM. The add latency bounds the sum in L1, loads per cache line bound one core in DRAM, GCC and clang choose different accumulator counts, and the dispatch cost decides when a thread pool or a thread per call is faster than one core."
+description: "A sum waits for one thing at a time: an addition, a cache line, or a thread to start. Which of more accumulators, wider registers and more threads helps at which array size, measured from 16 KiB to 4 GiB on an Emerald Rapids cloud machine, and how cheap starting threads has to be."
 sources:
   - title: Original benchmark measurements by Elijah Melton
     type: experiment
@@ -27,14 +27,11 @@ sources:
   - title: "Chips and Cheese (2021), Popping the Hood on Golden Cove"
     url: https://chipsandcheese.com/p/popping-the-hood-on-golden-cove
     type: article
-  - title: "Chips and Cheese (2023), Golden Cove's Vector Register File: Checking with Official (SPR) Data"
-    url: https://old.chipsandcheese.com/2023/01/15/golden-coves-vector-register-file-checking-with-official-spr-data/
-    type: article
-  - title: "Chips and Cheese (2024), Lion Cove: Intel's P-core Roars"
-    url: https://old.chipsandcheese.com/2024/09/27/lion-cove-intels-p-core-roars/
-    type: article
   - title: "uops.info, VPADDQ (YMM, YMM, YMM) measurements"
     url: https://uops.info/html-instr/VPADDQ_YMM_YMM_YMM.html
+    type: dataset
+  - title: "uops.info, VADDPD (YMM, YMM, YMM) measurements"
+    url: https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html
     type: dataset
   - title: "Little (1961), A Proof for the Queuing Formula: L = λW, Operations Research 9(3)"
     url: https://doi.org/10.1287/opre.9.3.383
@@ -42,258 +39,175 @@ sources:
   - title: Auto-Vectorization in LLVM
     url: https://llvm.org/docs/Vectorizers.html
     type: documentation
-  - title: Auto-vectorization in GCC
-    url: https://gcc.gnu.org/projects/tree-ssa/vectorization.html
-    type: documentation
   - title: GNU libgomp, GOMP_SPINCOUNT
     url: https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html
     type: documentation
   - title: pthread_create(3), Linux manual page
     url: https://man7.org/linux/man-pages/man3/pthread_create.3.html
     type: documentation
-  - title: Linux kernel documentation, The KVM halt polling system
-    url: https://docs.kernel.org/virt/kvm/halt-polling.html
-    type: documentation
-  - title: Compiler Explorer
-    url: https://godbolt.org/
-    type: tool
 ---
 
-Integer addition is associative, so the sum of an array can be split into independent partial sums that are combined at the end. The loop `for (i = 0; i < n; i++) s += a[i];` does not split it. As written it evaluates the sum as one chain, $s_i = s_{i-1} + a_i$, in which every addition reads the result of the previous one. Such a loop is a reduction, which combines the elements of an array into one value with an associative operator, here 64-bit integer addition with wraparound. Multiple accumulators, SIMD lanes and threads all cut the chain into $k$ partial sums.
+There are three well-known ways to speed up a sum: more accumulators, wider registers, more threads. Each of them is wasted at some array size, and threads can make a small sum hundreds of times slower.
 
-On one core of a 4-vCPU Emerald Rapids cloud VM, the scalar loop sums 64-bit integers at 23.6 GB/s when the array fits in L1, where the add latency and the number of independent chains set the time per element. The same sum with four AVX-512 accumulators runs at 261 GB/s. With the array in DRAM the two loops run at 6.7 and 17.1 GB/s, and there the number of cache-line fetches one core keeps in flight sets the rate. Four threads reach 52.2 GB/s, but the fixed cost of starting the parallel work sets the smallest array on which threads are faster than one core.
+A sum spends its time waiting for one thing: an addition, a cache line, or a thread that has to start. A change helps if it gets more of that thing going at once, and does nothing if the sum is waiting for something else.
 
-## Bounds for one core
+The sums here are of 64-bit integers, on a cloud machine with four virtual CPUs of an Intel server chip, Emerald Rapids. Each array is summed over and over, so what fits in a cache is already there.
 
-Let $w$ be the number of 64-bit lanes per add instruction (1 for a scalar `add`, 4 for an AVX2 `vpaddq ymm`, 8 for AVX-512 `vpaddq zmm`), $k$ the number of independent accumulators, $L$ the add latency in cycles, and $P$ the number of loads the core can issue per cycle. Each accumulator accepts one new add every $L$ cycles, and every element must be loaded. In elements per cycle,
+## Every add waits for the one before
 
-$$\text{throughput} \le \min\left(\frac{k\,w}{L},\; P\,w\right).$$
+<Listing id="naive" file="reductions_kernels.c" lines="8-12" name="reductions_kernels.c" />
 
-On Golden Cove (the core of Sapphire Rapids; Emerald Rapids uses the closely related Raptor Cove), `vpaddq` on ymm or zmm registers has a latency of 1 cycle ([uops.info](https://uops.info/html-instr/VPADDQ_YMM_YMM_YMM.html)), as does a scalar `add`. Intel's optimization manual raises the load bandwidth to "three loads/cycle" and keeps 512-bit loads at "a maximum of two loads per cycle" ([section 2.4](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf)). [Chips and Cheese](https://chipsandcheese.com/p/popping-the-hood-on-golden-cove) measured three 256-bit or two 512-bit loads per cycle from L1D. The bound is then 1 element per cycle for one scalar chain, 3 for scalar code with enough chains, 4 for one ymm accumulator, 12 for several ymm accumulators and 16 for several zmm accumulators.
+Each turn needs the `s` of the turn before, so the additions form [[hardware/computer-architecture/out-of-order-execution|a chain]] and none of them can overlap. Adding two integers takes [one cycle](https://uops.info/html-instr/VPADDQ_YMM_YMM_YMM.html). So this loop gets through one element per cycle at best, however many adders the core has.
 
-Once the array exceeds the caches, a second bound applies. It is the bytes per second that one core's outstanding misses can sustain ([[#One core in DRAM is limited by loads per line]]).
+The chain comes from the way the loop is written. Integers can be added in any order, so keep eight running sums, join them at the end, and there are eight chains, each an eighth as long. Or use [[hardware/computer-architecture/simd-vectors-gpus-accelerators|a wider register]]: a 256-bit `ymm` holds four running sums, and one instruction adds to all of them.
 
-## Variants
+Here are 32 elements, added up in four ways, with a chain in each row. The core can start three loads in a cycle, and every add needs one. Which of the four could be shorter if it could load more?
 
-All kernels sum `uint64_t` elements, and integer addition lets the compiler reassociate the sum. For `float` or `double` it may not. GCC vectorizes a floating-point reduction only under `-ffast-math` or `-fassociative-math` ([GCC](https://gcc.gnu.org/projects/tree-ssa/vectorization.html)), and [LLVM](https://llvm.org/docs/Vectorizers.html#reductions) states the same requirement. A floating-point `naive` loop therefore stays a scalar chain at `-O3`.
+<AddGrid id="grid" />
 
-| Variant | Source | Main loop as compiled | Lanes in flight |
-|---|---|---|---|
-| `naive_scalar` | one accumulator, `-fno-tree-vectorize` | 1 scalar `add` | 1 |
-| `ilp_scalar` | eight accumulators, `-fno-tree-vectorize` | 8 scalar `add` | 8 |
-| `naive` | one accumulator | 1 × `vpaddq ymm` | 4 |
-| `ilp` | eight scalar accumulators | 2 × `vpaddq ymm` | 8 |
-| `simd` | AVX2 intrinsics, one accumulator | 1 × `vpaddq ymm` | 4 |
-| `ilp_simd` | AVX2 intrinsics, four accumulators | 4 × `vpaddq ymm` | 16 |
-| `opt` | the `naive` source, compiled by clang 18 | 4 × `vpaddq ymm` | 16 |
-| `ilp_avx512` | AVX-512 intrinsics, four accumulators | 4 × `vpaddq zmm` | 32 |
-| `thread_*` | `naive` on each of 4 threads | as `naive` | 4 per thread |
-| `all_*` | `ilp_simd` on each of 4 threads | as `ilp_simd` | 16 per thread |
+Eight scalar sums and four `ymm` sums. They already start three adds in nearly every cycle, and one more would need a fourth load. The other two take as long as their one chain.
 
-GCC 13 at `-O3 -march=native` vectorizes the single-accumulator loop with one ymm accumulator, so `naive` and `simd` compile to the same four-instruction loop. It maps the eight scalar accumulators of `ilp` onto two ymm registers, one lane per accumulator.
+With $k$ sums in registers of $w$ elements, an add of $L$ cycles and $P$ loads per cycle,
 
-Clang 18 compiles the same `naive` source with four ymm accumulators. The LLVM loop vectorizer also interleaves (partially unrolls) vectorized loops to increase instruction-level parallelism, and it chooses the interleave factor from a cost model ([LLVM, "Partial unrolling during vectorization"](https://llvm.org/docs/Vectorizers.html#partial-unrolling-during-vectorization)). Neither compiler uses zmm registers for these loops on this target unless asked (`-mprefer-vector-width=512`), so `ilp_avx512` is written with intrinsics.
+$$
+\text{elements per cycle} \le \min\left(\frac{k\,w}{L},\ P\,w\right).
+$$
 
-> [!note]- Main loops from the test build (`objdump -d`, gcc 13.3 and clang 18.1.3)
-> `naive` and `simd` (gcc), one ymm accumulator, 4 elements per iteration:
->
-> ```asm
-> vpaddq (%rax),%ymm0,%ymm0
-> add    $0x20,%rax
-> cmp    %rdx,%rax
-> jne    <loop>
-> ```
->
-> `ilp` (gcc), eight source accumulators as two ymm registers, 8 elements per iteration:
->
-> ```asm
-> vpaddq (%rax),%ymm1,%ymm1
-> vpaddq 0x20(%rax),%ymm0,%ymm0
-> add    $0x40,%rax
-> cmp    %rsi,%rdx
-> jb     <loop>
-> ```
->
-> `opt` (clang), the `naive` source interleaved four times, 16 elements per iteration:
->
-> ```asm
-> vpaddq (%rdi,%rax,8),%ymm0,%ymm0
-> vpaddq 0x20(%rdi,%rax,8),%ymm1,%ymm1
-> vpaddq 0x40(%rdi,%rax,8),%ymm2,%ymm2
-> vpaddq 0x60(%rdi,%rax,8),%ymm3,%ymm3
-> add    $0x10,%rax
-> cmp    %rax,%rcx
-> jne    <loop>
-> ```
->
-> `ilp_avx512`, four zmm accumulators, 32 elements per iteration:
->
-> ```asm
-> vpaddq (%rax),%zmm3,%zmm3
-> vpaddq 0x40(%rax),%zmm0,%zmm0
-> add    $0x100,%rax
-> vpaddq -0x80(%rax),%zmm2,%zmm2
-> vpaddq -0x40(%rax),%zmm1,%zmm1
-> cmp    %rax,%rcx
-> jne    <loop>
-> ```
->
-> `naive_scalar`, the dependency chain on `%rax`:
->
-> ```asm
-> add    (%rdi),%rax
-> add    $0x8,%rdi
-> cmp    %rdi,%rdx
-> jne    <loop>
-> ```
->
-> After the loop, each vector variant folds its lanes into one scalar with a log-depth sequence of shuffles and adds (`vextracti64x2`, `vpaddq`, `vpsrldq`), the pattern discussed in [[hardware/computer-architecture/simd-vectors-gpus-accelerators|From SIMD to SIMT]].
+The two sides meet at $k = LP$. Here that is three sums, and a fourth or a fortieth gains nothing. The real loops, on arrays that fit in the L1 cache, came this close:
 
-## Results across the hierarchy
+| Loop | Waits for | Limit | Measured |
+| --- | --- | ---: | ---: |
+| one scalar sum | adds | 1 | 0.91 |
+| eight scalar sums | loads | 3 | 2.61 |
+| one `ymm` sum | adds | 4 | 3.62 |
+| four `ymm` sums | loads | 12 | 6.2 |
+| four `zmm` sums, 512 bits | loads | 16 | 8.8 to 11.3 |
 
-<ReductionSweep />
+All are in elements per cycle. A `zmm` register holds eight elements, but only [two such loads](https://chipsandcheese.com/p/popping-the-hood-on-golden-cove) start in a cycle.<Side>It got 8.8 on 16 KiB and 11.3 on 32. The other loops did about the same on both.</Side> The wide loops stay well below their limits, and why wasn't found.
 
-Each entry is the median GB/s over the sizes in each region (L1: 16 and 32 KiB; L2: 64 KiB to 1 MiB; L3: 8 to 64 MiB; DRAM: 512 MiB to 4 GiB), with elements counted at 8 bytes.
+## What your compiler has already done
+
+With `-O3`, GCC and Clang both split the chain themselves. These are the main loops they make of the C above. Which of the four shapes did each choose?
+
+<Listing id="gcc" file="reductions-experiments/gcc_loop.s" lang="asm" name="GCC 13.3, -O3 -march=native" />
+
+<Listing id="clang" file="reductions-experiments/clang_loop.s" lang="asm" name="Clang 18.1, -O3 -march=native" />
+
+GCC keeps one `ymm` sum, so writing that loop by hand with AVX2 intrinsics gains nothing. Clang keeps four, and on a 32 KiB array its loop is twice as fast. To get four from GCC, [write them out](reductions-experiments/four_sums.c).
+
+Now change `uint64_t` to `double`. Both compilers go back to one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that digit does no harm, put [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and compile with `-fopenmp-simd`. GCC then makes one `ymm` sum again and Clang four.
+
+Four is what you want for `double`. An add [takes two cycles](https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html) and this core can start two in a cycle, so four must be under way to keep it busy.
+
+## Skip seven elements in eight
+
+The scalar loop's 0.91 elements per cycle are 23 GB/s, and it keeps that speed from 16 KiB to 64 MiB, because every cache can feed one chain faster than the chain can add. Past the last cache it drops to 6.7 GB/s. There it isn't waiting for its adds any more: eight scalar sums get only 7.2.
+
+So take 2 GiB, in memory, and add up only every eighth element. That is an eighth of the loads and of the adds, but a cache line holds eight elements, so the loop still needs every line. How many times as fast is it?
+
+| Loads per line | 8 | 4 | 2 | 1 |
+| --- | ---: | ---: | ---: | ---: |
+| scalar loads, GB/s | 6.7 | 8.1 | 11.4 | 15.3 |
+| `ymm` or `zmm` loads, GB/s | – | – | 12.5 | 16.3 |
+| lines under way, scalar | 12 | 15 | 21 | 28 |
+
+Skipping would gain nothing if the memory were already giving all it had. Yet the loop in the last column, which skips seven in eight, is 2.3 times as fast.<Side>All with one core and one sum. The rate counts the skipped elements too.</Side>
+
+Now read down that column. The `zmm` loop adds all eight elements of a line and the scalar one adds one, yet they go at nearly the same speed. **In memory, a wide register helps because it takes a line in fewer loads**, and hardly because it adds more at once.
+
+A line takes about 118 ns to arrive, so a core gets them quickly only by having [[systems/performance/microbenchmarks/mlp|many under way]]. The last row is that number: the bytes that arrive in 118 ns, divided by 64.<Side>This is [Little's law](https://doi.org/10.1287/opre.9.3.383). The numbers are lower bounds, because a line takes longer when the memory is busy. The core itself can wait for [16 lines](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at a time. The rest are probably fetched ahead by the prefetcher of the L2 cache.</Side>
+
+Fewer loads per line probably leave room for more lines. A load keeps its place in a queue inside the core until its data is there, so the same queue then reaches further ahead. That wasn't tested.
+
+More cores bring more queues. Four read 2 GiB 3.6 times as fast as one, and [[systems/performance/microbenchmarks/bandwidth|the memory]] showed no sign of filling up.
+
+## A thread has to start first
+
+Creating four threads and joining them again takes 66 µs. In that time one core can add up 2 MiB four times over, so threads pay only for bigger arrays.
+
+Suppose you found a way to start them in half the time. From what size would they win then? And how cheap must it get before they win at 2 MiB?
+
+<StartCost id="start" />
+
+At <Try on="start" do="33">half the cost</Try> the answer is still 4 MiB, and threads win at 2 MiB only when starting them costs less than about 9 µs. The blue line shows why. Between 2 and 4 MiB the array outgrows the core's own L2 cache, and the time for one sum jumps from 14 to 87 µs. Most costs in between are overtaken by that one jump.<Side>Only powers of two were timed, so the crossing is somewhere between 2 and 4 MiB.</Side>
+
+A thread pool creates its threads once. Between calls they spin, watching a counter, and an empty call costs 0.69 µs. <Try on="start" do="pool">With such a pool</Try> threads win from 256 KiB.
+
+But spinning keeps three cores busy doing nothing. After about a millisecond without a call, the pool timed here lets its threads sleep.<Side>How long a pool spins is its own choice. GNU's OpenMP goes round [300,000 times](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default.</Side> Waking them took 88 µs, no less than creating them, and <Try on="start" do="asleep">threads win only from 8 MiB</Try>. Probably both costs are mostly that of an idle CPU: in a virtual machine it [[systems/operating-systems/virtualization/cpu|halts and leaves the guest]], and the host has to run it again.
+
+To decide for a loop of your own, time one run on one core, and one parallel call with nothing to do. As long as the first is shorter, threads can't win, because [[systems/performance/amdahl-gustafson-scalability|no number of them]] shortens the start. A sum that takes one core 30 µs is too small for threads created per call, and worth trying on a pool that is awake.
+
+Leave the same gaps between those calls as your program does, or you will never time a pool that is asleep.
+
+## What each change gained, by size
+
+The table says how many times as fast each change is as the loop that GCC made above. At 4 MiB, four threads gain nearly ten times. Where does more than four come from?
+
+| Array | Clang's four `ymm` | four `zmm` | four threads, pool spinning | four threads, created per call |
+| --- | ---: | ---: | ---: | ---: |
+| 32 KiB, in L1 | 2.0 | 3.2 | 0.5 | 0.005 |
+| 1 MiB, in L2 | 1.4 | 1.7 | 3.8 | 0.2 |
+| 4 MiB, in L3 | 1.3 | 1.3 | 9.8 | 1.4 |
+| 64 MiB, in L3 | 0.9 | 1.0 | 3.3 | 2.9 |
+| 2 GiB, in memory | 1.2 | 1.4 | 4.0 | 4.1 |
+
+Some of it is a better loop: at that size the fastest single core is 1.3 times as fast as GCC's. Four threads are still 7.4 times as fast as that core,<Side>Runs at this size spread widely. The slowest with the pool was 5.5 times as fast as the fastest on one core.</Side> and the extra comes from the caches. Each thread's quarter is 1 MiB, which fits in its core's L2, while one core alone has to fetch the array from L3 again for every sum.
+
+At 64 MiB one core gets its data from L3 at about the same speed however it adds, and only more cores help. In L1 they are the one thing to avoid.
+
+<details>
+<summary>All twelve variants, by region</summary>
+
+GB/s, the median over the sizes in each region: 16 and 32 KiB, 64 KiB to 1 MiB, 8 to 64 MiB, 512 MiB to 4 GiB.
 
 | Variant | L1 | L2 | L3 | DRAM |
-|---|---|---|---|---|
-| `naive_scalar` | 23.6 | 23.8 | 22.8 | 6.7 |
-| `ilp_scalar` | 67.7 | 36.9 | 28.9 | 7.2 |
-| `naive` | 93.8 | 92.2 | 36.2 | 12.5 |
-| `ilp` | 147 | 113 | 38.3 | 13.0 |
-| `simd` | 91.5 | 94.3 | 36.0 | 12.5 |
-| `ilp_simd` | 162 | 121 | 38.0 | 14.1 |
-| `opt` | 175 | 130 | 37.6 | 14.8 |
-| `ilp_avx512` | 261 | 144 | 41.4 | 17.1 |
-| `thread_spawn` | 0.3 | 3.3 | 84.9 | 45.0 |
-| `thread_pool` | 32.8 | 177 | 114 | 45.9 |
-| `all_spawn` | 0.4 | 3.4 | 86.5 | 51.5 |
-| `all_pool` | 36.6 | 177 | 117 | 51.2 |
+| --- | ---: | ---: | ---: | ---: |
+| `naive_scalar`: one scalar sum | 23.6 | 23.8 | 22.8 | 6.7 |
+| `ilp_scalar`: eight scalar sums | 67.7 | 36.9 | 28.9 | 7.2 |
+| `naive`: the C loop, GCC | 93.8 | 92.2 | 36.2 | 12.5 |
+| `simd`: one `ymm` sum by hand | 91.5 | 94.3 | 36.0 | 12.5 |
+| `ilp`: eight sums in C, GCC | 147 | 113 | 38.3 | 13.0 |
+| `ilp_simd`: four `ymm` sums by hand | 162 | 121 | 38.0 | 14.1 |
+| `opt`: the C loop, Clang | 175 | 130 | 37.6 | 14.8 |
+| `ilp_avx512`: four `zmm` sums | 261 | 144 | 41.4 | 17.1 |
+| `thread_spawn`: `naive`, threads per call | 0.3 | 3.3 | 84.9 | 45.0 |
+| `thread_pool`: `naive`, pool | 32.8 | 177 | 114 | 45.9 |
+| `all_spawn`: `ilp_simd`, threads per call | 0.4 | 3.4 | 86.5 | 51.5 |
+| `all_pool`: `ilp_simd`, pool | 36.6 | 177 | 117 | 51.2 |
 
-**L1.** The single scalar chain sustains 0.91 elements per cycle, close to its bound of 1, so the add latency alone sets its speed. Eight scalar chains reach 2.61, close to the three loads per cycle that bound scalar code. One ymm accumulator reaches 3.62 of a possible 4. Four accumulators reach 6.24 (ymm, intrinsics), 6.75 (ymm, clang) and 10.06 (zmm) elements per cycle, between half and two thirds of the load-port bounds of 12 and 16. Cycles are counted at 3.24 GHz, the clock measured from a chain of dependent register-register adds.
+GCC puts the eight sums of `ilp` into two `ymm` registers.
 
-**L2 and L3.** In L2 the vector variants fall to 92.2 to 144 GB/s. In L3 every vector variant lands between 36.0 and 41.4 GB/s whatever its accumulator count, and one core's L3 bandwidth sets the rate.
+</details>
 
-**DRAM.** The single-thread variants separate again, from 6.7 GB/s with scalar loads to 17.1 GB/s with zmm loads. None of them reaches the DRAM bandwidth limit, which lies above the 52.2 GB/s that four threads reach.
+<details>
+<summary>Eight threads on another machine</summary>
 
-## One core in DRAM is limited by loads per line
+These were measured with eight threads created for each call, on an x86-64 CPU with AVX2. The machine wasn't recorded, and the program isn't in the repository. Nanoseconds per element:
 
-[Little's law](https://doi.org/10.1287/opre.9.3.383) ties the bandwidth of one core to the number of cache lines $N$ it has in flight and the time $W$ each fetch takes: bandwidth $= N \cdot 64\,\text{B} / W$. Dependent loads to random lines of a 2 GiB array (2 MiB pages) take a median 118 ns on this VM. Every 10 GB/s then requires about 18 lines in flight.
+| MB | naive | ilp | simd | thread | ilp + simd | all |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.41 | 0.21 | 0.17 | 1.70 | 0.15 | 1.40 |
+| 4 | 0.21 | 0.19 | 0.18 | 0.37 | 0.21 | 0.35 |
+| 16 | 0.35 | 0.27 | 0.24 | 0.18 | 0.25 | 0.15 |
+| 64 | 0.41 | 0.31 | 0.30 | 0.19 | 0.30 | 0.17 |
+| 256 | 0.40 | 0.31 | 0.33 | 0.17 | 0.32 | 0.14 |
+| 1024 | 0.39 | 0.31 | 0.32 | 0.15 | 0.32 | 0.13 |
 
-Intel lists 16 L1D fill buffers for Golden Cove and deeper L2 miss queues (32 to 48 entries) ([section 2.4](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf)). The L2 hardware prefetcher can hold lines in flight beyond the 16 demand misses. The [[systems/performance/microbenchmarks/mlp|memory-level parallelism]] measurements find about 15 demand misses in flight on the same VM model.
+At 1 MB a call with threads took about 220 µs, most of it probably starting them, and threads won from 16 MB. In memory eight threads were only 2.4 times as fast as one core at its best.
 
-A second set of kernels separates the width of the loads from their number. Each kernel reads every 64-byte line of a 2 GiB array once, with 8, 4, 2 or 1 scalar loads per line (strides of 1, 2, 4 and 8 elements), or with one ymm or zmm load per 32 or 64 bytes. Each ran five times on a single thread.
+</details>
 
-| Kernel | Loads per line | GB/s, median (min to max) | Lines in flight |
-|---|---|---|---|
-| scalar, every element | 8 | 6.7 (6.5 to 6.9) | 12 |
-| scalar, every 2nd element | 4 | 8.1 (7.8 to 8.3) | 15 |
-| scalar, every 4th element | 2 | 11.4 (10.6 to 11.5) | 21 |
-| scalar, every 8th element | 1 | 15.3 (14.4 to 15.9) | 28 |
-| `simd` (1 ymm accumulator) | 2 | 12.5 (11.7 to 12.7) | 23 |
-| 1 zmm accumulator | 1 | 16.3 (15.7 to 16.9) | 30 |
-| `ilp_avx512` (4 zmm accumulators) | 1 | 17.3 (17.1 to 17.5) | 32 |
+<details>
+<summary>How it was measured</summary>
 
-Bandwidth follows loads per line and hardly depends on whether the loads are scalar or vector. One scalar load per line gives 15.3 GB/s and one zmm load per line 16.3 GB/s. Two scalar loads per line give 11.4 GB/s and two ymm loads 12.5 GB/s.
+- **Machine:** a KVM guest with 4 virtual CPUs, family 6 model 207, 2.1 GHz nominal. It ran at 3.24 GHz, going by a chain of dependent register adds. 48 KiB of L1 and 2 MiB of L2 per core, 260 MiB of L3, 16 GB of memory. Linux 6.18.44, 18 November 2026 ([record](reductions_bench-machine.txt)).
+- **Compilers:** gcc 13.3.0 and clang 18.1.3, `-O3 -march=native`. The scalar loops add `-fno-tree-vectorize`. [`check_loops.py`](reductions-experiments/check_loops.py) compiles the loops again and compares them with the page. Neither compiler uses `zmm` registers here unless you add `-mprefer-vector-width=512`.
+- **Sweep:** prefixes of one array of random numbers in 2 MiB pages, 16 KiB to 4 GiB. All twelve variants ran at each size in a new random order, and every sum matched the scalar one. Each number is the median of 5 runs, and each run the median of 5 or 9 samples of at least 2 ms.
+- **Lines under way:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines. At one load per line, scalar runs gave 14.4 to 15.9 GB/s and vector runs 15.7 to 16.9.
+- **Starting:** 1,000 empty calls of each kind with four threads. Before each call to a sleeping pool, the caller itself slept for 5 ms. Median and middle 80%: created 65.7 µs (60.7 to 88.3), spinning 0.69 (0.56 to 0.83), sleeping 88.3 (57.3 to 136.5).
+- **The orange line:** the pool's time less 0.69 µs, plus the slider. Set to 65.7 it is within 17% of the runs that did create threads, at every size shown. Threads "win" where they are at least 5% faster.
+- **A trap:** a new thread [inherits the CPU mask](https://man7.org/linux/man-pages/man3/pthread_create.3.html) of the one that creates it. In the first version, the main thread was pinned to CPU 0, so all four started there and took turns until each had moved itself. A 64 MiB call took 1.33 ms instead of 0.6. Set the mask in the attributes you pass to `pthread_create`.
+- **To run it:** [`run_reductions_bench.sh`](run_reductions_bench.sh) takes about 7 minutes and 4.5 GB, and [`analyze_reductions_bench.py`](analyze_reductions_bench.py) makes the tables and the figure's data. The loops are in [`reductions_kernels.c`](reductions_kernels.c), the pool in [`reductions_bench.c`](reductions_bench.c).
+- **Not done yet:** the queue's occupancy, and the wide loops in L1, on a machine whose performance counters can be read (a guest here can't), the sweep for `float`, and the spin time against the gap between calls.
 
-Each in-flight load that misses holds an entry in the load queue until its line arrives. Chips and Cheese measured 192 load-queue entries on Golden Cove ([2023](https://old.chipsandcheese.com/2023/01/15/golden-coves-vector-register-file-checking-with-official-spr-data/)), and a loop that issues eight loads per line covers fewer lines with the same queue. This is an inference from the table, not a measurement of the queue. The lines in flight are lower bounds computed with the unloaded latency. The products of loads per line and lines in flight (98, 60, 42, 28 loads) are not constant, so other structures, among them the 512-entry reorder buffer, also contribute.
-
-With eight loads per line in both, `ilp_scalar` (eight chains, 7.2 GB/s) is barely faster than `naive_scalar` (6.7 GB/s), so the dependency chain does not limit scalar code in DRAM.
-
-For a single thread in DRAM, vector width matters through the number of loads per line and not through the number of adds. On this VM, the `naive` loop compiled by GCC runs at 12.5 GB/s and the same loop with zmm loads at 17.1 GB/s, a factor of 1.37.
-
-## Threads: the fixed cost of a parallel call
-
-A parallel reduction over $T$ threads takes $t_T(n) = d + n\,\tau_T$ per call. Here $\tau_T$ is the time per element with all threads working, and $d$ is the fixed cost of distributing the work and collecting the partial sums. If one core takes $\tau_1$ per element, threads are faster when
-
-$$n > n^* = \frac{d}{\tau_1 - \tau_T}.$$
-
-The value of $d$ depends on how the threads are started. For each mechanism it was measured with an empty call (no elements) on 4 threads, 1,000 calls each.
-
-| Mechanism | Median | 10th to 90th percentile |
-|---|---|---|
-| `pthread_create` and `pthread_join` for each call (`*_spawn`) | 65.7 µs | 60.7 to 88.3 µs |
-| Persistent pool, workers spinning on a counter (`*_pool`) | 0.69 µs | 0.56 to 0.83 µs |
-| Persistent pool, workers asleep on a futex | 88.3 µs | 57.3 to 136.5 µs |
-
-The pool's workers spin on a shared generation counter with `pause` for about 1 ms after each call, then sleep in `FUTEX_WAIT`. The caller increments the counter and issues `FUTEX_WAKE` only if a worker is asleep. Back-to-back calls find the workers spinning and cost under a microsecond, about what passing a few cache lines between cores would take.
-
-A call that must wake sleeping workers costs 88.3 µs, more than creating four new threads (65.7 µs). On this VM the dominant cost of both is probably waking idle vCPUs rather than creating threads. An idle vCPU halts and leaves the guest, and KVM's halt polling (by default up to 200 µs on x86) only partly hides the wake-up from the host scheduler ([kernel documentation](https://docs.kernel.org/virt/kvm/halt-polling.html)). OpenMP runtimes keep workers spinning for the same reason. libgomp spins 300,000 times before sleeping when `OMP_WAIT_POLICY` is unset ([GOMP_SPINCOUNT](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html)).
-
-<ReductionSweep panels="threads" />
-
-With a spinning pool, four threads (`all_pool`) are faster than the fastest single-thread variant from 128 KiB upward. With a thread per call (`all_spawn`), they are faster from 4 MiB. At 1 MiB the spawned version takes 70 µs per call, of which 93% is the dispatch cost, and the pooled version takes 3.0 µs. The figure's dispatch model reproduces the spawn curve from the pool curve and the empty-call measurement alone, to within 17% from 16 KiB to 2 MiB.
-
-In DRAM, four pooled threads with four ymm accumulators each reach 52.2 GB/s, 3.62 times one thread (14.4 GB/s). Two and three threads reach 26.0 and 39.5 GB/s. Scaling is nearly linear because each core adds its own set of outstanding misses. The [[systems/performance/microbenchmarks/bandwidth|memory bandwidth]] measurements on the same VM model show the same scaling for a read kernel up to four threads.
-
-On one thread that read kernel moves 13.7 GB/s, below the 17.1 GB/s of `ilp_avx512`, and its idle DRAM latency, 163 ns, is above the 118 ns of the reduction runs. Both runs use 2 MiB pages, but they ran on different instances of the VM type, and the two harnesses measure latency over different array sizes. The gap is not attributed to a single cause. With four ymm accumulators per thread, the threaded reduction is about as fast as the read kernel. With the `naive` kernel per thread (`thread_pool`) it reaches 41.6 GB/s.
-
-The largest gain from threads is superlinear and comes from cache capacity. Each core reads a quarter of the array. An array of 4 MiB, twice one core's L2, splits into four quarters that each fit in a private L2. At 4 MiB `all_pool` moves 356 GB/s against 48.2 GB/s for `ilp_avx512` on one core, 7.4 times as much with 4 threads. In the L3 range four cores read from L3 in parallel, at 117 GB/s compared with 41.4 GB/s for the fastest single thread.
-
-> [!note]- Thread placement: a pitfall found while measuring
-> The benchmark pins its main thread to CPU 0. A thread created by `pthread_create` "inherits a copy of the creating thread's CPU affinity mask" ([pthread_create(3)](https://man7.org/linux/man-pages/man3/pthread_create.3.html)). A first version of the harness pinned each new thread from inside the thread, so all four threads started on CPU 0 and ran their chunks one after another until each moved itself. A 64 MiB call then took 1.33 ms instead of about 0.6 ms, and `thread_spawn` appeared 2x slower than the pool at sizes where the creation cost is negligible. The harness now sets each thread's CPU in its creation attributes (`pthread_attr_setaffinity_np`). Any program that pins a thread and then creates others from it has the same behavior.
-
-## Setup and method
-
-| | |
-|---|---|
-| Machine | KVM guest, 4 vCPUs, "Intel Xeon Processor @ 2.10GHz", family 6 model 207 (0xCF, [Emerald Rapids](https://codebrowser.dev/linux/linux/arch/x86/include/asm/intel-family.h.html)) |
-| Caches (guest view) | L1d 48 KiB and L2 2 MiB per core, L3 260 MiB shared |
-| Memory | 16 GB, one NUMA node; arrays backed by 2 MiB transparent huge pages (`madvise`) |
-| Clock | 3.24 GHz (median of 6), from 8 dependent register-register `add` per loop iteration |
-| Software | Linux 6.18.44, gcc 13.3.0 and clang 18.1.3, `-O3 -march=native` |
-| Threads | 4, one per vCPU, each pinned at creation; the caller runs one quarter in the pooled variants |
-
-> [!note]- How this was measured
-> - Each run fills one array of 4 GiB with splitmix64 values and sweeps sizes 16 KiB, 32 KiB, ..., 4 GiB as prefixes of that array; at each size the twelve variants run in a new random order. Every variant's sum is compared with the scalar reference at every size, and all 1,140 cells matched.
-> - A cell runs one untimed call, then 9 samples (5 above 64 MiB). Each sample repeats the call until it lasts at least 2 ms and records the mean time per call. The cell's value is the median of its samples; the table and figure report the median over 5 runs, and the figure's shading spans the per-run minimum and maximum.
-> - The thread-scaling cells use a 2 GiB array, 1 to 4 pooled threads, 5 runs. The loads-per-line kernels use a 2 GiB array, 5 runs. The latency chase uses one 64-byte node per line linked in a single random cycle (Sattolo's algorithm), 20 million dependent loads, 3 runs.
-> - The dispatch cells time 200 empty parallel calls per mechanism and run; for the sleeping pool, the caller sleeps 5 ms before each call so that the workers have left their spin loop.
-> - A chain of `add $1, %reg` ran at about 13 instructions per ns, four per cycle, so it cannot calibrate the clock. Golden Cove's renamer executes up to six dependent adds of small immediates per cycle ([Chips and Cheese, 2024](https://old.chipsandcheese.com/2024/09/27/lion-cove-intels-p-core-roars/)); the calibration uses a register operand instead.
-> - The gap between the L1 rates and the load-port bound was not attributed, since the guest has no performance counters and the host may run another guest on the same physical core.
-> - Load average before the five runs ranged from 0.22 to 1.09 (1-minute average); no other work ran on the VM. Machine details and per-run load are in `reductions_bench-machine.txt`.
-
-## Eight spawned threads on an unrecorded machine
-
-> [!note]- Results with 8 threads created per call
-> These results were measured with 8 pthreads created per call on an x86-64 CPU with AVX2 whose model was not recorded. The harness that produced them is not in the repository.
->
-> | Size | naive | ilp | simd | thread | ilp+simd | all |
-> |------|-------|-----|------|--------|----------|-----|
-> | 1 MB | 0.41 | 0.21 | 0.17 | 1.70 | 0.15 | 1.40 |
-> | 4 MB | 0.21 | 0.19 | 0.18 | 0.37 | 0.21 | 0.35 |
-> | 16 MB | 0.35 | 0.27 | 0.24 | 0.18 | 0.25 | 0.15 |
-> | 64 MB | 0.41 | 0.31 | 0.30 | 0.19 | 0.30 | 0.17 |
-> | 256 MB | 0.40 | 0.31 | 0.33 | 0.17 | 0.32 | 0.14 |
-> | 1024 MB | 0.39 | 0.31 | 0.32 | 0.15 | 0.32 | 0.13 |
->
-> (ns per element.) The 1 MB threaded result (1.70 ns per element, about 220 µs per call) points to thread creation dominating the call, since the VM harness measures 65.7 µs per spawned call on 4 threads. It says nothing about threading at 1 MB with a pool, which on the VM is 2.2 times as fast as the fastest single thread. The table does not show that threads help because they draw from multiple channels at once. On the VM one thread already moves 17.1 GB/s with zmm loads, and bandwidth grows almost linearly from one to four pooled threads, as expected when each core adds its own outstanding misses. ILP and SIMD stop mattering in DRAM only where every variant reaches the per-core bound. On the VM, zmm loads make one core 1.37 times faster than the `naive` loop in DRAM.
-
-## Reproduction
-
-On Linux x86-64 with gcc and clang, from this directory:
-
-```bash
-./run_reductions_bench.sh              # 5 runs, sizes up to 4 GiB; about 7 minutes on the VM
-RUNS=1 MAXBYTES=268435456 ./run_reductions_bench.sh   # a quick pass up to 256 MiB
-python3 analyze_reductions_bench.py    # writes reductions_bench-summary.json and the figure's data
-```
-
-The runner needs about 4.5 GB of free memory, pins threads to CPUs 0 to 3, and overwrites the `reductions_bench-*.jsonl` files. The sources are `reductions_bench.c` (harness, thread pool, spawn path), `reductions_kernels.c` (vector kernels), `reductions_scalar.c` (compiled with `-fno-tree-vectorize`), `reductions_clang.c` (`opt`) and `reductions_bench.mk`.
-
-> [!note]- Potentially interesting ideas
-> - On bare metal with performance counters, `L1D_PEND_MISS.PENDING` and the load-queue occupancy would test the loads-per-line explanation directly instead of through Little's law.
-> - A floating-point version of the sweep would show the chain bound of a 4-cycle `vaddpd` in L1 and how far `-fassociative-math` changes the result.
-> - The pool's spin window (about 1 ms in this harness, 300,000 iterations in libgomp) trades CPU time for dispatch latency; sweeping it against the gap between calls would locate the point where sleeping costs more than it saves.
-
-## Related notes
-
-- [[systems/performance/microbenchmarks/bandwidth|Memory bandwidth]]: read, copy and triad bandwidth on the same VM model, with the same per-core concurrency limit.
-- [[systems/performance/microbenchmarks/mlp|Memory-level parallelism]]: misses in flight per core and the fill-buffer limit.
-- [[systems/performance/microbenchmarks/false_sharing|False sharing]]: the cost of the cache-line traffic that a spinning pool's counter also generates.
-- [[hardware/computer-architecture/out-of-order-execution|Out-of-order execution]]: how independent chains are found and overlapped.
-- [[hardware/computer-architecture/simd-vectors-gpus-accelerators|From SIMD to SIMT: Vectors, GPUs, and Accelerators]]
-- [[systems/performance/amdahl-gustafson-scalability|Amdahl's and Gustafson's laws]]: the dispatch cost $d$ acts as serial work.
-- [[ml/serving-systems/roofline-reference|Roofline model]]
-- [[systems/performance/microbenchmarks/branch|Branch prediction]]
-- [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking in Computer Architecture]]
+</details>
