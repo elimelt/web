@@ -1,0 +1,142 @@
+// Markup for the conversation with the café's server: the request as raw text
+// to edit, the reply as raw text, what the server holds, and one line that
+// says why. The build draws a scene; the client draws every state after it.
+
+import { esc } from "#lib/format.ts";
+import { DRAFTS, size, type Draft, type Exchange, type Scene, type State, type Step, play } from "./model.ts";
+
+export type Kind = "alone" | "ana";
+export const OPENING_DATE = "Mon, 28 Dec 2026 12:00:00 GMT";
+
+const BUTTONS: Record<Kind, [Draft, string][]> = {
+  alone: [["get", "GET /menu"], ["put", "PUT /menu"], ["delete", "DELETE /menu"], ["post", "POST /orders"]],
+  ana: [["get", "GET"], ["ask", "GET, If-None-Match"], ["put", "PUT"], ["guard", "PUT, If-Match"]],
+};
+
+const quote = (t: string) => `<code>${esc(t)}</code>`;
+
+function whyBad(raw: string): string {
+  const [head] = raw.split("\r\n\r\n");
+  const [line, ...fields] = head.split("\r\n");
+  const parts = line.split(" ");
+  if (parts.length !== 3 || parts.includes("") || !/^HTTP\//.test(parts[2])) return `${quote(line.slice(0, 40))} is not a request line: a method, a target and a version, one space between them.`;
+  const hosts = fields.filter((f) => /^host:/i.test(f)).length;
+  if (fields.some((f) => !/^[^\s:]+:/.test(f))) return "Every header line is a name, a colon and a value, with no space before the colon.";
+  if (hosts > 1) return "Two Host lines, and the server can’t know which site you meant.";
+  if (!hosts) return "HTTP/1.1 requires a Host line, because one address may serve many sites.";
+  return "Content-Length has to be one whole number.";
+}
+
+function whyRefused(step: Step, log: readonly Exchange[]): string {
+  const { request, before } = step;
+  const h = request!.headers;
+  if (!("if-match" in h)) return `If-None-Match ${esc(h["if-none-match"])} says to do this only if there is no such page yet, and there is one.`;
+  if (!before) return "You asked for this only if a certain version was still there. There is none, and nothing was done.";
+  if (/W\//.test(h["if-match"])) return "A weak tag (W/) never satisfies If-Match, which needs the very same bytes.";
+  const own = before.by === "you" && log.some((e) => e.fate === "reply lost" && e.changed);
+  return `You asked for this only if the menu was still ${esc(h["if-match"])}. It is ${esc(before.tag)}, so nothing was done.${own ? " The change you ran into is your own." : ""}`;
+}
+
+/** Why the server said this, for one exchange. log holds the exchanges before it. */
+export function why(e: Exchange, log: readonly Exchange[] = []): string {
+  if (e.fate === "request lost") return "The request never arrived. All you know is that the connection closed.";
+  if (e.fate === "reply lost") {
+    if (!e.steps.length) return "The server was still reading when the connection closed.";
+    const did = e.changed ? "The server did it, and its answer got lost." : "The server answered, changing nothing, and its answer got lost.";
+    return `${did} All you know is that the connection closed.`;
+  }
+  const out: string[] = [];
+  const step = e.steps.at(-1);
+  if (step) {
+    const { request, said, before } = step;
+    const [status] = said;
+    const m = request?.method ?? "";
+    const path = quote(request?.path ?? "");
+    if (e.steps.length > 1) out.push(`${e.steps.length} replies: what follows one request is read as the next.`);
+    if (status === 200) {
+      const asked = request!.headers["if-none-match"];
+      out.push(asked && before ? `Your copy was ${esc(asked)}. The menu is now ${esc(before.tag)}, so you get all of it.` : m === "HEAD" ? "The same headers as for GET, without the text." : "Reading changes nothing on the server.");
+    } else if (status === 304) out.push(`Your copy is still the current one, so its ${size(before?.text ?? "") || "few"} bytes are not sent again.`);
+    else if (status === 204 && m === "OPTIONS") out.push("Allow lists what can be done here.");
+    else if (m === "PUT" && (status === 204 || status === 201)) {
+      if (request!.length === null) out.push("Without a Content-Length the server takes the text to be empty, and stores that.");
+      else if (status === 201) out.push(`There was no page at ${path}. Now there is.`);
+      else if (!e.changed) out.push("The menu already said this. Sending it again changed nothing.");
+      else if (before?.by === "Ana") out.push("Ana’s new price is gone, and nobody was told.");
+      else out.push("The menu is now what you sent.");
+    } else if (status === 204) out.push(`${path} is gone.`);
+    else if (status === 201 && step.repeated) out.push("The server had seen this key. It repeated its first answer and added nothing.");
+    else if (status === 201) {
+      const n = Number(said[1][0][1].split("/").at(-1));
+      const twin = log.some((x) => x.changed && x.line === e.line && x.steps.at(-1)?.request?.body === request!.body);
+      out.push(twin ? `This is order ${n}. The kitchen now has the same order twice.` : `Order ${n} is on the list, and Location says where.`);
+    } else if (status === 400) out.push(whyBad(step.raw));
+    else if (status === 404) {
+      const mine = m === "DELETE" && log.some((x) => x.changed && x.line === e.line);
+      out.push(mine ? `${path} was gone already, so this is as good as a success.` : `The server has nothing at ${path}.`);
+    } else if (status === 405) out.push(`The server knows ${esc(m)}, but not for ${path}. Allow lists what works there.`);
+    else if (status === 411) out.push("This small server takes a body only when Content-Length announces it.");
+    else if (status === 412) out.push(whyRefused(step, log));
+    else if (status === 413) out.push("This small server takes bodies of up to 400 bytes.");
+    else if (status === 422) out.push("This key was used for a different order.");
+    else if (status === 501) out.push(m !== m.toUpperCase() ? "Methods are case-sensitive, so the server doesn’t know this one." : "The server doesn’t know this method.");
+    else if (status === 505) out.push("From version 2 on, HTTP is no longer sent as text like this.");
+    else if (status === 507) out.push("This small server holds four pages.");
+  }
+  if (e.waiting !== null) {
+    const [head, ...rest] = e.waiting.split("\r\n\r\n");
+    const promised = /content-length: *(\d+)/i.exec(head)?.[1];
+    out.push(rest.length && promised ? `The server is still reading. Content-Length promised ${promised} bytes, and ${size(rest.join("\r\n\r\n"))} have come.` : "The server is still reading. The blank line that ends the headers hasn’t come.");
+  }
+  return out.join(" ") || "Nothing was sent.";
+}
+
+const outcome = (e: Exchange): string => (e.fate !== "ok" ? e.fate : e.steps.length ? e.steps.map((s) => s.said[0]).join(", ") : "no reply yet");
+
+function reply(e: Exchange | undefined): string {
+  if (!e) return "";
+  if (e.fate !== "ok") return `<span class="ht-none">(connection closed)</span>`;
+  if (!e.steps.length) return `<span class="ht-none">(nothing yet)</span>`;
+  return e.steps
+    .map(({ text }) => {
+      const [line, ...rest] = text.replace(/\r\n/g, "\n").split("\n");
+      return `<b>${esc(line)}</b>\n${esc(rest.join("\n"))}`;
+    })
+    .join("\n");
+}
+
+function holds(s: State): string {
+  const pages = [...s.cafe.pages].map(([path, p]) => `<div class="ht-thing"><span class="ht-path">${esc(path)} <i>${esc(p.tag)}</i></span><pre>${esc(p.text) || " "}</pre></div>`);
+  if (!s.cafe.pages.has("/menu")) pages.unshift(`<div class="ht-thing"><span class="ht-path">/menu</span><pre class="ht-none">(no such page)</pre></div>`);
+  const orders = s.cafe.orders.slice(-4).map((o, i) => `${Math.max(0, s.cafe.orders.length - 4) + i + 1}. ${o}`);
+  return `${pages.join("")}<div class="ht-thing"><span class="ht-path">/orders</span><pre${orders.length ? "" : ' class="ht-none"'}>${orders.length ? esc(orders.join("\n")) : "(none)"}</pre></div>`;
+}
+
+export interface Parts {
+  reply: string;
+  why: string;
+  holds: string;
+  log: string;
+}
+
+export function parts(s: State): Parts {
+  const last = s.log.at(-1);
+  const said = s.note ? esc(s.note) : last ? why(last, s.log.slice(0, -1)) : "Nothing sent yet.";
+  const log = s.log.slice(-4).map((e) => `<li>${esc(e.line.slice(0, 32))} <b class="${e.fate === "ok" ? "" : "ht-lost"}">${outcome(e)}</b></li>`);
+  return { reply: reply(last), why: said, holds: holds(s), log: log.join("") };
+}
+
+export function render(kind: Kind, scene: Scene): string {
+  const s = play(scene, OPENING_DATE);
+  const p = parts(s);
+  const drafts = BUTTONS[kind].map(([d, label]) => `<button type="button" name="draft" value="${d}" disabled>${esc(label)}</button>`).join("");
+  return `<div class="ht-drafts" role="group" aria-label="Requests to start from">${drafts}</div>
+<div class="ht-talk"><label class="ht-side"><span class="ht-tag">Your request</span><textarea name="request" rows="9" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="900" disabled>${esc(s.draft)}</textarea></label>
+<div class="ht-side"><span class="ht-tag">The reply</span><pre class="ht-reply" data-part="reply" tabindex="0" aria-label="The reply">${p.reply}</pre></div></div>
+<div class="ht-acts"><button type="button" name="send" class="ht-send" disabled>Send</button><button type="button" name="lose-request" disabled>Send, lose the request</button><button type="button" name="lose-reply" disabled>Send, lose the reply</button>${kind === "ana" ? '<button type="button" name="ana" disabled>Ana changes a price</button>' : ""}</div>
+<p class="ht-why" data-part="why" aria-live="polite">${p.why}</p>
+<div class="ht-server"><span class="ht-tag">On the server</span><div class="ht-holds" data-part="holds">${p.holds}</div></div>
+<div class="ht-past"><span class="ht-tag">So far</span><ol data-part="log">${p.log}</ol><button type="button" name="over" disabled>Start over</button></div>`;
+}
+
+export const draftOf = (d: string): d is Draft => d in DRAFTS;

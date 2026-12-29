@@ -4,23 +4,16 @@ aliases:
   - networks/5-application/HTTP
 category: Networks
 tags:
-  - http
-  - application-layer
-  - tcp
-  - rtt
-  - web performance
+  - web
+  - transport-protocols
   - caching
-  - page-load-time
-  - persistent-connections
-  - pipelining
-  - http2
 date: 2024-03-04
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "HTTP's messages, methods, status codes and caching rules, and how HTTP/1.0, HTTP/1.1 and HTTP/2 use TCP connections. Page load times measured on Linux at 10 to 100 ms round trips are compared with a packet-level model."
+description: "Write requests by hand to a small server, lose its replies and see which ones may be sent again. Then conditional requests, how long a copy may be used, and what one page costs in round trips, from recorded loads."
 sources:
   - title: "RFC 9110: HTTP Semantics"
     url: https://datatracker.ietf.org/doc/html/rfc9110
@@ -31,24 +24,15 @@ sources:
   - title: "RFC 9112: HTTP/1.1"
     url: https://datatracker.ietf.org/doc/html/rfc9112
     type: spec
-  - title: "RFC 9113: HTTP/2"
-    url: https://datatracker.ietf.org/doc/html/rfc9113
+  - title: "RFC 10008: The HTTP QUERY Method"
+    url: https://datatracker.ietf.org/doc/html/rfc10008
     type: spec
-  - title: "RFC 1945: Hypertext Transfer Protocol, HTTP/1.0"
-    url: https://datatracker.ietf.org/doc/html/rfc1945
+  - title: "The Idempotency-Key HTTP Header Field (Internet-Draft)"
+    url: https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/
     type: spec
-  - title: "RFC 6928: Increasing TCP's Initial Window"
-    url: https://datatracker.ietf.org/doc/html/rfc6928
-    type: spec
-  - title: "HTTP Archive, Web Almanac 2024: Page Weight"
-    url: https://almanac.httparchive.org/en/2024/page-weight
-    type: report
-  - title: "HTTP Archive, Web Almanac 2024: HTTP"
-    url: https://almanac.httparchive.org/en/2024/http
-    type: report
-  - title: "Chromium, net/socket/client_socket_pool_manager.cc"
-    url: https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc
-    type: code
+  - title: "Chrome DevTools, network features reference"
+    url: https://developer.chrome.com/docs/devtools/network/reference
+    type: docs
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
     type: lecture
@@ -56,176 +40,170 @@ sources:
     url: https://book.systemsapproach.org/
     type: textbook
 ---
+You can type HTTP by hand. Open a [TCP](/systems/networks/4-transport/TCP) connection to a web server, send a few lines of text, and a few lines come back.
 
-A request from the [page-load measurements](#measured-page-loads), with the server's response, looks like this on the TCP connection:
+<HttpTalk id="talk" />
 
-```text
-GET /obj/7 HTTP/1.1
-Host: 10.20.0.2
-Connection: keep-alive
+A request starts with a method and a target. Header lines follow, then an empty line, then a body if there is one. The reply is built the same way around a status code. The server above runs in this page and holds a café's menu and its orders. Send it anything you like.<Side>HTTP/2 and HTTP/3 pack the same methods, headers and codes into binary frames, so you can't type those. With `https`, the text is encrypted before it reaches TCP.</Side>
 
-HTTP/1.1 200 OK
-Content-Type: application/octet-stream
-Content-Length: 20480
-Date: Mon, 07 Dec 2026 17:18:54 GMT
-Connection: keep-alive
-Keep-Alive: timeout=60
+The server doesn't have to remember anything between two requests. What it needs to know, such as who you are, comes along every time, usually in a cookie. So a request can be sent again later, on another connection, and still means the same.
 
-(20480 bytes of content)
-```
+Whether it *should* be sent again is another matter.
 
-An HTTP/1.1 message is a start line, header fields, a blank line and the content. Because one connection carries several messages, each must mark where its content ends. In order of precedence ([RFC 9112 §6.3](https://datatracker.ietf.org/doc/html/rfc9112#section-6.3)), a `chunked` transfer coding ends at a zero-length chunk, and `Content-Length` gives the length in bytes. Otherwise the response ends when the server closes the connection.
+## When the reply is lost
 
-That text format is HTTP/1.1's ([RFC 9112](https://datatracker.ietf.org/doc/html/rfc9112)). HTTP/2 ([RFC 9113](https://datatracker.ietf.org/doc/html/rfc9113)) interleaves many exchanges as binary frames on one TCP connection, and HTTP/3 carries them on QUIC streams over UDP.
+Write a `POST /orders` and press “Send, lose the reply”. Then start over and lose the request instead. Your side shows the same thing both times, a closed connection, but in one case there is an order in the kitchen. Would you send it again?
 
-All versions of the Hypertext Transfer Protocol (HTTP) share the semantics of RFC 9110, which calls HTTP "a family of stateless, application-level, request/response protocols that share a generic interface, extensible semantics, and self-descriptive messages" ([RFC 9110 §1.1](https://datatracker.ietf.org/doc/html/rfc9110#section-1.1)). A client sends a request naming a method and a target resource, and the server returns a status code, header fields and optional content. No state is kept between exchanges, so a login session travels in the messages, as cookies or tokens.
+With POST there is no good answer. Send it again, and you may have <Try on="talk" do="post twice">ordered twice</Try>. Give up, and you may get no soup.
 
-`http` URLs default to TCP port 80 and `https` URLs to port 443, where TLS encrypts the connection ([RFC 9110 §4.2](https://datatracker.ietf.org/doc/html/rfc9110#section-4.2)). Much of HTTP's evolution has aimed to reduce the [page load time](#page-load-time) of a page made of many objects.
+With PUT you just send it again. A PUT says what the page should be, not what to do to it, so <Try on="talk" do="put twice">a second one</Try> finds its work already done. Methods with this property are called *idempotent*. A client may repeat them by itself when a connection breaks, and [shouldn't do so](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2) with the others.<Side>The same doubt exists in every [remote procedure call](/systems/distributed-systems/foundations/RPC). HTTP writes the answer into the name of the method, where proxies and libraries can see it.</Side>
 
-## Fetching a web page
-
-A URL names the resource to fetch, and its port defaults to the scheme's:
-
-```text
-scheme://host:port/path?query
-```
-
-1. Resolve the host to an IP address using [[systems/networks/5-application/DNS|DNS]]
-2. Open a [[systems/networks/4-transport/TCP|TCP]] connection to the server with `connect()` ([[systems/networks/sockets|sockets]]), then for `https` a TLS session (one more RTT with TLS 1.3, [RFC 8446 §2](https://datatracker.ietf.org/doc/html/rfc8446#section-2))
-3. Send an HTTP request for the page
-4. Await the HTTP response
-5. Fetch embedded resources, execute scripts, and render the page
-6. Close the TCP connection, or keep it open for later requests
-
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant D as DNS resolver
-    participant S as Web server
-
-    B->>D: resolve host name
-    D-->>B: IP address
-    Note over B,S: TCP handshake, one RTT before any data
-    B->>S: SYN
-    S-->>B: SYN ACK
-    B->>S: ACK, then HTTP GET /path
-    S-->>B: HTTP response (page)
-    Note over B: Parse, fetch objects, render
-```
-
-## Methods
-
-A method is **safe** if its semantics are read-only. It is **idempotent** if repeating a request has the same intended effect as sending it once ([RFC 9110 §9.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2)). A client may resend an idempotent request automatically after a connection failure. It may not resend a POST ([§9.2.2](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2)), which could place an order twice.
-
-| Method | Description | Safe | Idempotent |
+| Method | Asks the server to | Safe | Idempotent |
 | --- | --- | --- | --- |
-| GET | Read the resource | Yes | Yes |
-| HEAD | GET without the response body | Yes | Yes |
-| POST | Process the request body, such as a form | No | No |
-| PUT | Replace the resource | No | Yes |
-| DELETE | Remove the resource | No | Yes |
-| PATCH | Modify part of the resource ([RFC 5789](https://datatracker.ietf.org/doc/html/rfc5789)) | No | No |
-| CONNECT | Tunnel to the server through a proxy | No | No |
-| OPTIONS | Query options for the resource | Yes | Yes |
-| TRACE | Echo the request back | Yes | Yes |
+| GET | send the page | yes | yes |
+| HEAD | send only the headers GET would get | yes | yes |
+| OPTIONS | say what can be done here | yes | yes |
+| [QUERY](https://datatracker.ietf.org/doc/html/rfc10008), new in 2026 | answer the question in the body | yes | yes |
+| PUT | make the page this | no | yes |
+| DELETE | remove the page | no | yes |
+| PATCH | change part of the page | no | no |
+| POST | do whatever this address does with a body | no | no |
+
+*Safe* methods ask for no change at all, so a crawler may follow every link on a site. That is a promise only the server can keep. If a link deletes something when it is fetched, the crawler will delete it.
+
+Idempotent speaks of what is left on the server, not of the reply. A <Try on="talk" do="delete twice">second DELETE</Try> gets a 404, and the page is as gone as you wanted it to be.
+
+A POST can be made repeatable too, if the client gives it a name. With <Try on="talk" do="post with a key, twice">an `Idempotency-Key`</Try>, the server recognises the second copy and repeats its first answer. The header is still [a draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/), but [Stripe](https://docs.stripe.com/api/idempotent_requests), for one, already accepts it on every POST.
+
+## Only if nothing changed
+
+Now two people edit the menu. You read it. Ana raises the price of soup to 7. Then you send your version, which adds cake and still says 6:
+
+<HttpTalk id="edit" kind="ana" scene="overwrite Ana" />
+
+Both edits got a success code, and one of them is gone. The server did what it was told each time.
+
+What your request should have said is: *only if the menu is still the one I read*. The reply to your GET had a name for that version, the `ETag`. Send it back <Try on="edit" do="guarded">as `If-Match`</Try>, and the server refuses with 412. Ana's price survives, and you can read the menu again and add your cake to it.
+
+The opposite condition saves traffic. `If-None-Match` on a GET says: send the page only if it is no longer the one I have. As long as nothing changed, <Try on="edit" do="ask again">the reply is a 304</Try> without a body. After a change <Try on="edit" do="ask after Ana">it is the new page</Try>, all in one round trip.<Side>Servers without ETags can use the date in `Last-Modified`, sent back as `If-Unmodified-Since` or `If-Modified-Since`. It has a resolution of one second, so two changes within a second look like one.</Side>
+
+This is all the server has to do with the tags. The order of the two tests is [fixed by the standard](https://datatracker.ietf.org/doc/html/rfc9110#section-13.2.2).<Side>A tag that starts with `W/` is a weak one: the page still means the same, though its bytes may differ. That is good enough [for a 304](https://datatracker.ietf.org/doc/html/rfc9110#section-8.8.1), but never for `If-Match`.</Side>
+
+<Listing id="check" file="http-experiments/tiny_server.py" lines="18-35" name="tiny_server.py, the café's server as a Python program" />
+
+Now combine this section with the last one. You send the PUT with `If-Match`, the reply is lost, and you send it again. What comes back?
+
+It is <Try on="edit" do="guarded, reply lost, again">a 412</Try>, although Ana did nothing. The change you ran into is your own. After a lost reply, a 412 therefore doesn't mean that your edit failed. Read the page and look.<Side>A server that can tell that the change has already been made [may answer with success](https://datatracker.ietf.org/doc/html/rfc9110#section-13.1.1) instead. This one can't.</Side>
+
+Keep the condition on the retry all the same. A bare PUT that is sent again a minute later wipes out anything Ana did in that minute.
+
+<span id="caching-and-proxies"></span>
+
+## Not asking at all
+
+A 304 saves the body, but it takes as long to arrive as a small page does. If being a little out of date does no harm, the server can say for how long the copy is good, and the browser won't ask at all.
+
+It says so in a `Cache-Control` header. Below, one browser shows the menu 15 times in a day, at made-up moments, and the price of soup goes from 6 to 7 at noon. Which of the four settings shows the old price longest?
+
+<HttpFreshness id="day" />
+
+The one that says nothing. When a reply <Try on="day" do="">has no lifetime</Try>, the browser [may guess one](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2), typically a tenth of the time since the date in `Last-Modified`. The longer a page has been left alone, the longer its next change goes unseen.
+
+<Try on="day" do="no-cache">`no-cache`</Try> doesn't mean what its name says. The copy is kept, and checked before each use. The setting that keeps nothing is <Try on="day" do="no-store">`no-store`</Try>.
+
+A lifetime can't be taken back, because the server has no way to reach the copies it has handed out. Sites get around that by putting the version into the file's name, `app.3f9c.js`. A file with that name never changes, so it may be <Try on="day" do="max-age=31536000">good for a year</Try>. Only the small HTML page that names it is checked each time, and a new version is a new name.
+
+Caches shared by many people follow the same rules, with a few settings of their own. That is the subject of [content delivery networks](/systems/networks/5-application/CDNs).
+
+<span id="page-load-time"></span>
+
+## Thirty small files
+
+A request takes a round trip. If it needs a new TCP connection, the handshake takes another one first. HTTP/1.0 normally opened a connection for every request, and a page needs many: [about 70](https://almanac.httparchive.org/en/2024/page-weight) at the median in 2024.
+
+The page measured here has 20 KiB of HTML, and then 30 files of 20 KiB each. Sending all of it takes 51 ms on this 100 Mbit/s link. There are two ways to do better than one new connection after another: keep the connection open, or open six at a time. Which helps more?
+
+<HttpLoads id="loads" />
+
+Opening six helps more here, 1.82 s against 3.37 s, and doing both brings the page down to 1.02 s. Now take a path of <Try on="loads" do="10">10 ms</Try> instead of <Try on="loads" do="100">100 ms</Try>. The times shrink about tenfold, and the picture hardly changes. This page [waits for round trips](/systems/networks/0-foundation/3-performance), not for bytes.
+
+A new connection costs more than its handshake. TCP starts each one with [a small window](/systems/networks/4-transport/TCP), 10 packets or about 14 KB. The rest of a 20 KiB file has to wait until those are acknowledged, which is why the blue stretches after a handshake are a whole round trip long. A new connection takes three round trips per file. On a kept one the window has grown, and one is enough.<Side>With `https`, a new connection also pays for TLS, [one more round trip](https://datatracker.ietf.org/doc/html/rfc8446#section-2) with TLS 1.3. These loads had none.</Side>
+
+A kept connection raises a question that a closed one never did: [where does one message end](/systems/networks/2-direct-links/framing) and the next begin? `Content-Length` says, or the body comes in chunks that each state their size. Set <Try on="talk" do="hidden request">the length too small</Try> in the first figure, and the server reads the rest of your body as the next request, which here deletes the menu.
+
+When a proxy and the server behind it count differently, an attacker can hide a request in the gap, which is known as [request smuggling](https://datatracker.ietf.org/doc/html/rfc9112#section-11.2).
+
+HTTP/1.1 lets a client send several requests without waiting, but the replies [must come back in order](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2). One slow reply holds up all the others. Browsers [gave up on it](https://www.chromium.org/developers/design-documents/network-stack/http-pipelining/), and Chrome opens [up to six connections](https://developer.chrome.com/docs/devtools/network/reference) to a site instead.
+
+HTTP/2 numbers the requests. Pieces of many replies can then share one connection in any order, and all 30 files are asked for at once. That could take three round trips: connect, get the HTML, get everything else. It took eight, because the window has to grow. The HTML needs two flights, and the 430 packets of the files need five, starting from 25 and doubling.
+
+There is one connection left, and TCP delivers its bytes strictly in order. What one lost packet does to 30 replies is where [HTTP/3](/systems/networks/5-application/quic-http2-http3) begins.
+
+<details>
+<summary>All the medians</summary>
+
+Time until the last byte of the page, median of five loads.
+
+| At 100 Mbit/s | 10 ms | 50 ms | 100 ms |
+| --- | --- | --- | --- |
+| A new connection each, HTTP/1.0 | 990 ms | 4.72 s | 9.39 s |
+| One kept connection, HTTP/1.1 | 395 ms | 1.72 s | 3.37 s |
+| Six new ones at a time, HTTP/1.0 | 198 ms | 922 ms | 1.82 s |
+| Six kept connections, HTTP/1.1 | 118 ms | 520 ms | 1.02 s |
+| HTTP/2 | 109 ms | 411 ms | 814 ms |
+
+| At 10 Mbit/s | 10 ms | 50 ms | 100 ms |
+| --- | --- | --- | --- |
+| A new connection each, HTTP/1.0 | 1.19 s | 4.91 s | 9.56 s |
+| One kept connection, HTTP/1.1 | 872 ms | 2.20 s | 3.85 s |
+| Six new ones at a time, HTTP/1.0 | 620 ms | 1.09 s | 1.91 s |
+| Six kept connections, HTTP/1.1 | 565 ms | 782 ms | 1.14 s |
+| HTTP/2 | 562 ms | 745 ms | 1.04 s |
+
+At 10 Mbit/s the bytes alone take 508 ms, and at 10 ms the differences between the last two rows disappear.
+
+</details>
+
+<details>
+<summary>How the loads were measured</summary>
+
+A Node.js 22 server and a Python client, each in its own Linux network namespace, exchanged packets through [a program that delays them](http-experiments/linkem.c) by half the round trip and sends them on at the link's rate. No packet was dropped. The kernel was Linux 6.18 with TCP Reno, an initial window of 10 segments and no metrics kept from one connection to the next, on a 4-vCPU virtual machine. No DNS, no TLS.
+
+Each load was run five times, and none differed from its median by more than 5%. The figure shows the median run. curl, given the same 30 files, agreed with the Python client within 1.7%. The [scripts](http-experiments/run.py), [client](http-experiments/client.py), [server](http-experiments/server.mjs) and [every time](http-experiments/summary.json) are kept beside this note.
+
+</details>
+
+<details>
+<summary>How the other two figures were checked</summary>
+
+The café's server also exists as [a Python program](http-experiments/tiny_server.py). [A script](http-experiments/record.py) sent it 286 sequences of requests over TCP, among them every combination of method and condition, and the server in the page gives the same replies byte for byte, dates aside. It is strict where the standard leaves a choice, and takes no chunked bodies.
+
+The browser's copy follows RFC 9111 for a private cache. Its decisions match those of the [http-cache-semantics](https://github.com/kornelski/http-cache-semantics) library on 152 made-up days.
+
+</details>
 
 ## Status codes
 
-| Code | Description | Example |
+The first digit says who has to do something. After a 2 nobody does. After a 3 the client should look elsewhere, after a 4 its request is at fault, and after a 5 the server is. A 1 is only news on the way to the real reply.
+
+| Code | Means | Send it again? |
 | --- | --- | --- |
-| 1xx | Informational | 100 Continue, client may send the request body |
-| 2xx | Success | 201 Created, resource created from posted data |
-| 3xx | Redirection | 304 Not Modified, client should use its cached version |
-| 4xx | Client error | 404 Not Found |
-| 5xx | Server error | 503 Service Unavailable, server overloaded |
+| 200 OK, 204 No Content | done, with or without a body | no |
+| 201 Created | done, and `Location` says where the new thing is | no, that makes another |
+| 301, 308 | moved for good | to `Location`; 308 keeps the method, 301 may turn POST into GET |
+| 302, 307 | elsewhere for now | the same, with 307 keeping the method |
+| 303 See Other | the result is at another address | no, GET `Location` |
+| 304 Not Modified | your copy is still current | no, use the copy |
+| 400 Bad Request | not understood as a request | not as it is |
+| 401 Unauthorized | the server doesn't know who you are | with credentials |
+| 403 Forbidden | understood, and refused | not with the same credentials |
+| 404 Not Found | nothing here, or the server won't say | not without a reason |
+| 405 Method Not Allowed | wrong method for this address | with one listed in `Allow` |
+| 409 Conflict | clashes with what the server holds | once the clash is resolved |
+| 412 Precondition Failed | your condition was false | after reading again |
+| [429](https://datatracker.ietf.org/doc/html/rfc6585#section-4) Too Many Requests | you are sending too often | later, see `Retry-After` |
+| 500 Internal Server Error | the server failed, perhaps halfway | if idempotent |
+| 502, 504 | a proxy got a bad answer, or none, from the server behind it | if idempotent |
+| 503 Service Unavailable | overloaded or down for maintenance | later, see `Retry-After` |
 
-## Performance
-
-### Page load time
-
-Page load time (PLT) is the time from the first request to the full page being displayed in the browser. In the HTTP Archive's 2024 crawl, the median page made 71 requests on desktop and 66 on mobile ([Web Almanac, Page Weight](https://almanac.httparchive.org/en/2024/page-weight)). HTTP/2 or HTTP/3 carried 85% of all requests ([Web Almanac, HTTP](https://almanac.httparchive.org/en/2024/http)).
-
-PLT depends on the content, the path's RTT and bandwidth, and the round trips the protocol spends per object.
-
-### Connections and round trips
-
-HTTP/1.0 used a new TCP connection for each request: "current practice requires that the connection be established by the client prior to each request and closed by the server after sending the response" ([RFC 1945 §1.3](https://datatracker.ietf.org/doc/html/rfc1945#section-1.3)). Each object then costs two RTTs, one for the handshake and one for the request.
-
-Take a page of one HTML file and 10 images on one server, with a 50 ms RTT, and ignore DNS, TLS, transmission time and slow start. The page then takes:
-
-- Sequential, one connection per object: $11 \times 2 = 22$ RTTs, or 1.1 s.
-- Up to 6 parallel connections, one per object: 2 RTTs for the HTML, then two waves of images (6, then 4) at 2 RTTs each, for 6 RTTs, or 300 ms.
-- One persistent connection, one request at a time: $1 + 11 = 12$ RTTs, or 600 ms.
-- One persistent connection with all image requests in flight at once (pipelining or HTTP/2 multiplexing): $1 + 1 + 1 = 3$ RTTs, or 150 ms.
-
-The counts assume that every response fits in TCP's initial window of 10 segments ([RFC 6928](https://datatracker.ietf.org/doc/html/rfc6928)), about 14 KB. A larger response on a new connection waits further round trips while [[systems/networks/4-transport/TCP#Slow start and congestion avoidance|slow start]] doubles the window. A persistent connection keeps its grown window.
-
-HTTP/1.1 made persistent connections the default ([RFC 9112 §9.3](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3)). It also allows pipelining, in which a client sends several requests without waiting for the responses. The server, however, "MUST send the corresponding responses in the same order that the requests were received" ([§9.3.2](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2)). A slow or large response then delays every response queued behind it on the connection. This is application-layer head-of-line blocking.
-
-HTTP/1.x clients open several connections to a server instead ([RFC 9113 §1](https://datatracker.ietf.org/doc/html/rfc9113#section-1)). RFC 9112 sets no limit on their number. It warns that their "aggregate and initially synchronized sending behavior can cause congestion" ([§9.4](https://datatracker.ietf.org/doc/html/rfc9112#section-9.4)). Chromium allows 6 per host ([`client_socket_pool_manager.cc`](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc)). HTTP/2 sends all requests at once on one connection and interleaves the responses' frames.
-
-### Measured page loads
-
-The test page is a 20 KiB HTML document and 30 objects of 20 KiB, requested from one server once the HTML has arrived. Each object is 15 TCP segments, more than the initial window. A Node.js server answered a Python client over Linux TCP. The emulated link ran at 10 or 100 Mbit/s with a 10, 50 or 100 ms round trip and no loss, and HTTP/1.x used at most $k = 1$ or $k = 6$ connections. Of five loads per configuration, none differed from its median by more than 5%.
-
-<HttpWaterfall rtt={100} rate={100} k={6} />
-
-At 100 Mbit/s, sending the whole page takes 51 ms, and round trips account for most of each median load time:
-
-| Protocol | 10 ms | 50 ms | 100 ms |
-| --- | --- | --- | --- |
-| HTTP/1.0, $k = 1$ | 990 ms | 4.72 s | 9.39 s |
-| HTTP/1.0, $k = 6$ | 198 ms | 922 ms | 1.82 s |
-| HTTP/1.1, $k = 1$ | 395 ms | 1.72 s | 3.37 s |
-| HTTP/1.1, $k = 6$ | 118 ms | 520 ms | 1.02 s |
-| HTTP/2 | 109 ms | 411 ms | 814 ms |
-
-HTTP/1.0 with one connection spent about three RTTs per object (9.39 s for 31 responses at 100 ms), one more than the idealized count. The three are the handshake, the request with the first 10 segments, and one more RTT for the last 5 segments while slow start grows the window. Persistent connections removed both the handshake and the extra RTT, for 3.37 s. Six parallel connections divided either time by 3.3 to 5.2.
-
-HTTP/2 had the lowest median in every configuration. At 50 and 100 ms it still took about 8 RTTs, where the idealized count is 3. In the model, the connection's window is 25 segments when the object requests arrive, and the 30 responses (about 430 segments) need five rounds of slow start.
-
-Six HTTP/1.1 connections have a larger combined window. Five of them, though, first spend a round trip on the handshake and then two flights on each 15-segment object. They finished about two RTTs after HTTP/2 (1.02 s compared with 814 ms at 100 ms).
-
-At 10 Mbit/s the page's bytes alone take 508 ms, and the transmission time hides most of the differences in round trips. At 10 ms, HTTP/2 and six HTTP/1.1 connections both took 563 to 565 ms. At 100 ms they took 1.04 s and 1.14 s.
-
-In model mode, the figure runs a packet-level simulation of the same page on a first-in, first-out link with a one-way delay of RTT/2. The initial window is 10 segments and grows by one segment per acknowledged segment. HTTP/2 responses are interleaved round-robin in 16 KiB frames, the default maximum frame size ([RFC 9113 §6.5.2](https://datatracker.ietf.org/doc/html/rfc9113#section-6.5.2)). Delayed acknowledgements, pacing and processing time are left out. The simulation comes within 5.5% of every measured median, and its largest errors, all underestimates, are at the 10 ms round trip. An object slider extends the page toward a median page's 66 to 71 requests.
-
-> [!tip] Loss on an HTTP/2 connection
-> HTTP/2's one connection is one TCP byte stream, so a lost packet stalls every stream until its retransmission arrives. The measured loads had no loss. QUIC removes that blocking, as described in [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]].
-
-> [!note]- Machine, emulated path, TCP settings and programs
-> - **Machine**: 4 vCPU Intel Xeon (Granite Rapids) VM at 2.3 GHz, 15 GB, Linux 6.18.44. Timing runs held a shared benchmark lock on two dedicated cores (`taskset -c 2,3`).
-> - **Path**: the kernel has no `sch_netem`, so two network namespaces are joined by TUN devices and [`linkem.c`](http-experiments/linkem.c) moves every IP packet between them, holding it for its serialization time at the link rate plus a one-way delay of RTT/2. The queue holds two BDPs of data (at least 200 packets); at 10 ms and 10 Mbit/s that queue overflowed, so that path was rerun with a 2 MiB queue. In the reported runs linkem dropped no packet. MTU 1500.
-> - **TCP**: Reno in both namespaces (a namespace may select only an algorithm listed in the host's `tcp_allowed_congestion_control`, here `reno bbr`), initial window 10, `tcp_no_metrics_save=1` so that no load inherits path metrics from the previous one, `tcp_slow_start_after_idle` left at its default of 1. No TLS and no DNS lookup.
-> - **Server**: [`server.mjs`](http-experiments/server.mjs), Node.js v22.23.5 with its built-in `http` module (HTTP/1.0 and HTTP/1.1, keep-alive) and `http2` module (cleartext HTTP/2 with prior knowledge). Responses are incompressible bytes with a `Content-Length`.
-> - **Client**: [`client.py`](http-experiments/client.py), Python 3.13 asyncio with h2 4.4.1 for HTTP/2. It timestamps each connect, request, first byte and last byte. HTTP/1.0 requests use a new connection each; HTTP/1.1 reuses the HTML's connection and opens $k - 1$ more; HTTP/2 advertises a 6 MiB stream window so that flow control never limits a transfer.
-> - **Cross-check**: curl 8.5.0 (`--http1.0`, `--http1.1 --parallel --parallel-max k`, `--http2-prior-knowledge --parallel`) fetched the 30 objects without the HTML three times per configuration. Its wall time minus the start-up time of a curl process agreed with the Python client's time for the same load within 14.1 ms (1.7%).
-> - **Runs**: five loads per configuration, the five modes interleaved within each repetition, 0.3 s apart, after one discarded warm-up load. The figure replays the median run. Commands are in [`run.py`](http-experiments/run.py); [`summarize.py`](http-experiments/summarize.py) writes [`summary.json`](http-experiments/summary.json) with every load time; [`model_reference.py`](http-experiments/model_reference.py) is the independent implementation of the model that the figure's tests compare against.
-
-### Other ways to cut PLT
-
-- Shrink the content, by minifying and compressing
-- Cut round trips, with DNS prefetching and caching
-- Move content closer to the client, with proxies, CDNs and edge caching
-
-## Caching and proxies
-
-Many fetches can be answered from a stored copy, and [RFC 9111](https://datatracker.ietf.org/doc/html/rfc9111) defines when a cache may reuse one.
-
-- **Explicit freshness.** `Cache-Control: max-age=N` marks the response fresh for $N$ seconds. The older `Expires` header gives an absolute date and is ignored when `max-age` is present ([§5.3](https://datatracker.ietf.org/doc/html/rfc9111#section-5.3)).
-- **Heuristic freshness.** Without either header, a cache may estimate a lifetime from `Last-Modified`. RFC 9111 suggests that "a typical setting of this fraction might be 10%" of the time since that date ([§4.2.2](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2)). A page last changed 10 days ago then stays fresh for one day.
-- **Revalidation.** A stale copy is checked with a conditional request, `If-None-Match` with the stored `ETag` or `If-Modified-Since` with the stored `Last-Modified`. A 304 Not Modified confirms it without resending the body.
-
-A proxy cache serves a pool of clients. It answers from a fresh copy if it holds one. Otherwise it fetches or revalidates the resource, and stores the response if the headers allow.
-
-A forward proxy sees `https` traffic only as an encrypted CONNECT tunnel, which limits what it can cache. Personalized responses marked `private` or `no-store` limit it further, and so does the long tail of resources requested only once. [[systems/networks/5-application/CDNs|Content delivery networks]] apply the same caching at global scale.
-
-## Related notes
-
-- [[systems/networks/5-application/quic-http2-http3|QUIC, HTTP/2, and HTTP/3]]
-- [[systems/networks/4-transport/TCP|TCP]]
-- [[systems/networks/0-foundation/3-performance|network performance]]
-- [[systems/networks/sockets|sockets]]
-- [[systems/networks/5-application/DNS|DNS]]
-- [[systems/networks/5-application/CDNs|content delivery networks]]
-- [[systems/networks/5-application/overview|application layer overview]]
+A 504 is a lost reply with a number on it. The proxy knows as little as you did about the soup.
