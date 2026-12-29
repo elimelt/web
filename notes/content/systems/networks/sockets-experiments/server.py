@@ -1,4 +1,5 @@
-"""Prints whatever arrives on port 5432, one connection at a time.
+"""Prints whatever arrives on port 5432, one connection at a time, and
+answers with the number of bytes it read.
 
 Adapted from Computer Networks: A Systems Approach.
     python3 server.py
@@ -16,10 +17,14 @@ l.listen(5)
 
 while True:
     s, peer = l.accept()
+    total = 0
     try:
         while data := s.recv(1024):
             sys.stdout.buffer.write(data)
             sys.stdout.buffer.flush()
-    except ConnectionResetError as e:
-        print("recv:", e, file=sys.stderr)
+            total += len(data)
+        # the client has finished: now answer
+        s.sendall(b"%d bytes read\n" % total)
+    except OSError as e:
+        print("connection:", e, file=sys.stderr)
     s.close()

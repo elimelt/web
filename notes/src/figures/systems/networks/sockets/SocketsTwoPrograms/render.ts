@@ -52,17 +52,47 @@ function program(v: View, side: Side): string {
   return `<ol>${rows.join("")}</ol>`;
 }
 
+/** What each state means, for a reader who doesn't know the kernel's names. */
+const MEANS = {
+  ESTABLISHED: "open",
+  CLOSE_WAIT: "the other side has closed",
+  FIN_WAIT2: "this side has closed",
+  TIME_WAIT: "over, kept for 60 s",
+  CLOSE: `<em class="s2-bad">reset</em>`,
+  "": "gone",
+};
+/** The bytes sent to this side that no program there read or can still read. */
+export function lost(s: State, side: Side): string {
+  const got = s[side].results.filter((r) => r.startsWith("b")).join("").replace(/b"|"/g, "").length;
+  const sent = s[other(side)].results.map((r, i) => (/^\d+$/.test(r) ? /"(.*)"/.exec(LINES[other(side)][i])![1] : "")).join("");
+  return sent.slice(got + (s.ends[side]?.unread.length ?? 0));
+}
+
 function kernel(s: State, side: Side): string {
   const end = s.ends[side];
-  const conn = !end ? "none" : end.tcp === "CLOSE" ? `<em class="s2-bad">reset</em>` : end.tcp === "" ? "gone" : end.tcp;
-  const rows = [`<dt>Connection</dt><dd>${conn}</dd>`, `<dt>Unread</dt><dd>${end?.unread ? bytes(end.unread) : "nothing"}</dd>`];
-  if (side === "server") rows.push(`<dt>Port 5432</dt><dd>${s.listening ? (s.queue ? "1 waiting for accept" : "listening") : "closed"}</dd>`);
+  const name = end?.tcp && end.tcp !== "CLOSE" ? ` <small>${end.tcp}</small>` : "";
+  const gone = lost(s, side);
+  const rows = [
+    `<dt>Connection</dt><dd>${end ? MEANS[end.tcp] + name : "none"}</dd>`,
+    gone ? `<dt>Thrown away</dt><dd class="s2-lost">${bytes(gone)}</dd>` : `<dt>Unread</dt><dd>${end?.unread ? bytes(end.unread) : "nothing"}</dd>`,
+  ];
+  if (side === "server") {
+    const over = s.server.status === "ended" || s.server.status === "killed";
+    rows.push(`<dt>Port 5432</dt><dd>${s.listening ? (s.queue ? "1 waiting for accept" : "listening") : over ? "closed with the server" : "not listening yet"}</dd>`);
+  }
   return `<div class="s2-kernel s2-${side}"><p>${cap(side)}’s kernel</p><dl>${rows.map((r) => `<div>${r}</div>`).join("")}</dl></div>`;
 }
 
 const label = (w: Segment) => (w.kind === "data" ? bytes(w.data!) : w.kind);
 const wire = (s: State) =>
   s.wire.length ? `<ol class="s2-wire" aria-label="Segments sent">${s.wire.map((w) => `<li class="s2-from-${w.from}${w.kind === "RST" ? " s2-rst" : ""}"><span class="s2-sr">${w.from} sends </span>${label(w)}</li>`).join("")}</ol>` : `<p class="s2-wire s2-quiet">nothing sent</p>`;
+
+/** How it all went, once both programs have come to their ends without an error. */
+export function outcome(s: State): string {
+  if (s.client.status !== "ended" || s.server.status !== "ended" || [...s.client.results, ...s.server.results].some(isError)) return "";
+  const gone = lost(s, "server");
+  return ` <b>${gone ? `Both programs have finished and every call succeeded, but the server never read ${bytes(gone)}.` : "Both programs have finished, and the server has read all that the client sent."}</b>`;
+}
 
 /** One or two sentences on the last move, and why it went that way. */
 export function readout(v: View, act: string): string {
@@ -106,7 +136,7 @@ export function readout(v: View, act: string): string {
       if (rst) return `${call} returned ${r}, as if all were well. The other side has closed, so that kernel threw the bytes away and answered with a reset.`;
       if (woke !== null) return `${call} returned ${r}.${wokeText}`;
       const program = side === "server" ? "the client hasn’t asked for them" : now.queue ? "no program there has accepted the connection" : "the server hasn’t asked for them";
-      return `${call} returned ${r}. The bytes are in the ${peer}’s kernel, and ${program}.`;
+      return `${call} returned ${r} once the ${side}’s own kernel had the bytes. By now they have reached the ${peer}’s kernel, and ${program}.`;
     }
     case "recv":
       if (isError(r)) return `The connection was reset and nothing is left to read, so ${call} fails.${dead}`;
@@ -115,7 +145,7 @@ export function readout(v: View, act: string): string {
     default:
       if (rst) return `${bytes(before.ends[side]!.unread)} was still unread. The kernel threw it away and sent a reset in place of a FIN.${wokeText}`;
       if (fin) return `${call} returns at once, and the kernel sends the FIN by itself.${wokeText}`;
-      return `The connection had been reset already, so there was nothing to send.`;
+      return `The connection had been reset already, so ${call} sends nothing.`;
   }
 }
 
@@ -132,7 +162,7 @@ ${program(v, s)}</div>`;
   };
   return `${side("client")}${side("server")}
 <div class="s2-kernels">${kernel(now, "client")}${wire(now)}${kernel(now, "server")}</div>
-<p class="s2-readout" aria-live="polite">${readout(v, acts.at(-1) ?? "")}</p>
+<p class="s2-readout" aria-live="polite">${readout(v, acts.at(-1) ?? "")}${outcome(now)}</p>
 <p class="s2-moves s2-again"><button type="button" value="undo"${acts ? "" : ' aria-disabled="true"'}>Undo</button><button type="button" value="clear"${acts ? "" : ' aria-disabled="true"'}>Start over</button></p>`;
 }
 

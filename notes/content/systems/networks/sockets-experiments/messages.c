@@ -16,13 +16,17 @@ int recv_exactly(int s, void *buf, size_t n) {
   return 0;
 }
 
-/* the length of the message now in buf, or -1 */
-ssize_t recv_message(int s, void *buf, size_t room) {
+/* 1: a message is in buf. 0: the sender has finished.
+ * -1: an error, an end inside a message, or no room */
+int recv_message(int s, void *buf, size_t room, size_t *len) {
   uint32_t n;
-  if (recv_exactly(s, &n, sizeof n) < 0)
+  ssize_t first = recv(s, &n, 1, 0);
+  if (first <= 0)
+    return first;
+  if (recv_exactly(s, (char *)&n + 1, 3) < 0)
     return -1;
-  n = ntohl(n);
-  if (n > room || recv_exactly(s, buf, n) < 0)
+  *len = ntohl(n);
+  if (*len > room || recv_exactly(s, buf, *len) < 0)
     return -1;
-  return n;
+  return 1;
 }

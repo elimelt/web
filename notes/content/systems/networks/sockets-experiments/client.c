@@ -1,4 +1,5 @@
-/* Sends each line of standard input to port 5432 on a host.
+/* Sends each line of standard input to port 5432 on a host, then prints
+ * the answer.
  * Adapted from Computer Networks: A Systems Approach.
  *   gcc -Wall -o client client.c && ./client localhost */
 #include <netdb.h>
@@ -50,7 +51,15 @@ int main(int argc, char *argv[]) {
   while (fgets(line, sizeof line, stdin))
     send_all(s, line, strlen(line));
 
-  if (close(s) < 0)
-    die("close");
+  /* that was all: read the answer until its end */
+  if (shutdown(s, SHUT_WR) < 0)
+    die("shutdown");
+  ssize_t n;
+  while ((n = recv(s, line, sizeof line, 0)) > 0)
+    fwrite(line, 1, n, stdout);
+  if (n < 0)
+    die("recv");
+
+  close(s);
   return 0;
 }

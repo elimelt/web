@@ -54,7 +54,8 @@ def main():
                 p = start(sc, f)
                 total = b""
                 for cn, cc in clients.items():
-                    subprocess.run(cc, input=TEXT, check=True)
+                    r = subprocess.run(cc, input=TEXT, check=True, stdout=subprocess.PIPE)
+                    assert r.stdout == b"%d bytes read\n" % len(TEXT)
                     total += TEXT
                     wait_for(out, len(total))
                     assert open(out, "rb").read() == total
@@ -85,14 +86,14 @@ def main():
 
         import ctypes
         lib = ctypes.CDLL(f"{d}/messages.so")
-        lib.recv_message.restype = ctypes.c_ssize_t
-        lib.recv_message.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+        lib.recv_message.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+        length = ctypes.c_size_t()
 
         def c_recv(s):
             buf = ctypes.create_string_buffer(1 << 20)
-            n = lib.recv_message(s.fileno(), buf, len(buf))
-            assert n >= 0
-            return buf.raw[:n]
+            r = lib.recv_message(s.fileno(), buf, len(buf), length)
+            assert r >= 0
+            return buf.raw[:length.value] if r else None
 
         bodies = [b"", b"hi", bytes(range(256)) * 1000]
         for name, recv in (("Python", messages.recv_message), ("C", c_recv)):
@@ -115,18 +116,34 @@ def main():
             a.sendall(b"\0\0\0\5ab")
             a.close()
             if name == "C":
-                assert lib.recv_message(b.fileno(), ctypes.create_string_buffer(9), 9) == -1
+                assert lib.recv_message(b.fileno(), ctypes.create_string_buffer(9), 9, length) == -1
             else:
                 try:
                     recv(b)
                     raise AssertionError("an early end passed")
                 except EOFError:
                     pass
+            # An end between two messages isn't an error, and one inside the length is.
+            a, b = socket.socketpair()
+            messages.send_message(a, b"last")
+            a.close()
+            assert recv(b) == b"last" and recv(b) is None
+            a, b = socket.socketpair()
+            a.sendall(b"\0\0")
+            a.close()
+            if name == "C":
+                assert lib.recv_message(b.fileno(), ctypes.create_string_buffer(9), 9, length) == -1
+            else:
+                try:
+                    recv(b)
+                    raise AssertionError("half a length passed")
+                except EOFError:
+                    pass
             # A length above the limit is refused before anything is read for it.
             a, b = socket.socketpair()
             a.sendall(b"\xff\xff\xff\xff")
             if name == "C":
-                assert lib.recv_message(b.fileno(), ctypes.create_string_buffer(9), 9) == -1
+                assert lib.recv_message(b.fileno(), ctypes.create_string_buffer(9), 9, length) == -1
             else:
                 try:
                     recv(b)

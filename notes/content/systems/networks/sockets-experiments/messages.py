@@ -17,7 +17,10 @@ def recv_exactly(s, n):
 
 
 def recv_message(s, limit=1 << 20):
-    n, = struct.unpack("!I", recv_exactly(s, 4))
+    first = s.recv(1)
+    if not first:
+        return None  # the sender has finished
+    n, = struct.unpack("!I", first + recv_exactly(s, 3))
     if n > limit:
         raise ValueError(f"a message of {n} bytes")
     return recv_exactly(s, n)

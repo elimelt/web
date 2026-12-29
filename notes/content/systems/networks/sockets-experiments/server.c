@@ -1,4 +1,5 @@
-/* Prints whatever arrives on port 5432, one connection at a time.
+/* Prints whatever arrives on port 5432, one connection at a time, and
+ * answers with the number of bytes it read.
  * Adapted from Computer Networks: A Systems Approach.
  *   gcc -Wall -o server server.c && ./server */
 #include <netinet/in.h>
@@ -38,13 +39,20 @@ int main(void) {
       die("accept");
 
     char buf[1024];
+    size_t total = 0;
     ssize_t n;
     while ((n = recv(s, buf, sizeof buf, 0)) > 0) {
       fwrite(buf, 1, n, stdout);
       fflush(stdout);
+      total += n;
+    }
+    if (n == 0) {
+      /* the client has finished: now answer */
+      int len = snprintf(buf, sizeof buf, "%zu bytes read\n", total);
+      n = send(s, buf, len, MSG_NOSIGNAL);
     }
     if (n < 0)
-      perror("recv");
+      perror("connection");
     close(s);
   }
 }

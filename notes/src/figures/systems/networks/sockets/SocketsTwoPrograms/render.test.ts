@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { can, step, start, type Act, type State } from "./model.ts";
-import { OPENING, body, readout, view } from "./render.ts";
+import { OPENING, body, lost, outcome, readout, view } from "./render.ts";
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, "");
 
@@ -10,7 +10,7 @@ test("the opening figure: sent and acknowledged, accepted by nobody", () => {
   const v = view(OPENING);
   assert.equal(v.now.queue, 1);
   assert.equal(v.now.ends.server!.unread, "hello ");
-  assert.equal(strip(readout(v, "c")), "send returned 6. The bytes are in the server’s kernel, and no program there has accepted the connection.");
+  assert.equal(strip(readout(v, "c")), "send returned 6 once the client’s own kernel had the bytes. By now they have reached the server’s kernel, and no program there has accepted the connection.");
 });
 
 test("every reachable move draws, and its sentence agrees with the model", () => {
@@ -52,4 +52,40 @@ test("the phrases in the text play orders that show what they say", () => {
   const used = [...note.matchAll(/<Try on="run" do="([^"]*)"/g)].map((m) => m[1]);
   assert.deepEqual(new Set(used), new Set(Object.keys(states)));
   for (const [acts, holds] of Object.entries(states)) assert.ok(holds(view(acts).now), acts);
+});
+
+test("when both programs have finished, the figure says how it went", () => {
+  const seen = { lost: 0, read: 0, error: 0 };
+  (function finish(s: State): void {
+    const next = (["c", "s"] as const).filter((a) => can(s, a));
+    for (const a of next) finish(step(s, a));
+    if (next.length) return;
+    const text = strip(outcome(s));
+    const got = s.server.results[4];
+    if (got === 'b"hello "') {
+      assert.match(text, /every call succeeded, but the server never read world\./);
+      seen.lost++;
+    } else if (got === 'b"hello world"') {
+      assert.match(text, /has read all/);
+      seen.read++;
+    } else {
+      assert.equal(text, "");
+      seen.error++;
+    }
+  })(start());
+  assert.deepEqual(seen, { lost: 198, read: 127, error: 6 });
+});
+
+test("bytes thrown away stay on the drawing, and unread ones aren't called lost", () => {
+  assert.equal(lost(view("ssscccssscscc").now, "server"), "world");
+  assert.match(strip(body("ssscccssscscc")), /Thrown awayworld/);
+  assert.equal(lost(view("ssscccssssc").now, "server"), "world");
+  assert.equal(lost(view("ssscccS").now, "server"), "hello ");
+  assert.equal(lost(view("sssccccss").now, "server"), "");
+  assert.doesNotMatch(strip(body(OPENING)), /Thrown away/);
+});
+
+test("the port closes because the server has ended, not because of its close", () => {
+  assert.match(strip(body("ss")), /not listening yet/);
+  assert.match(strip(body("ssscccssss")), /closed with the server/);
 });

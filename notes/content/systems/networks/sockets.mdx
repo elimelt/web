@@ -43,17 +43,19 @@ sources:
 
 Start a server that calls `listen` and then goes to sleep. A client can connect to it. It can send, and `send` will report every byte as sent. The server never calls `accept`, and the client sees nothing wrong.
 
-Nothing is wrong. A socket call deals only with the kernel of its own machine, and returns when that kernel has done its part. The kernels at the two ends talk to each other in between, whether or not either program is paying attention.
+Nothing is wrong. A socket call deals only with the kernel of its own machine, and returns when that kernel has done its part. What the other program has done with your bytes, only that program can tell you.
 
-Below, the server has got as far as `listen`, and the client has sent its first bytes. Choose which program runs its next line, and try to finish both without the server ever reading `world`.
+Below, the server has got as far as `listen`, and the client has sent its first bytes. Choose which program runs its next line, and try to finish both without the server ever reading `world`. **Kill** ends a program on the spot, as a crash would.
 
 <SocketsTwoPrograms id="run" />
 
-One way is to let the server <Try on="run" do="ssscccssscscc">read as soon as the first bytes arrive</Try>. Its one `recv` returns `hello `, it answers and closes, and its kernel throws `world` away. Every call the client made has succeeded.
+One way is to let the server <Try on="run" do="ssscccssscscc">read as soon as the first bytes arrive</Try>. Its one `recv` returns `hello `, it answers and closes, and its kernel throws `world` away.
 
-Left to run as far as they can, the two programs have 331 possible orders. In 198 of them `world` is lost, and in 6 the client connects too early and is refused.<Side>The figure is a model. All 331 orders, and every move you can make with Kill, were also run with real processes on Linux 6.18, and each step gave the same results, states and segments. After each line the network gets time to finish, which real programs don't wait for.</Side>
+From the first line to the last, the two programs can take turns in 331 orders. The server gets both words in 127 of them and loses `world` in 198. In the other 6 the client connects too early and is refused.<Side>The figure is a model. All 331 orders, and every move you can make with Kill, were also run with real processes on Linux 6.18, and each step gave the same results, states and segments. After each line the network gets time to finish, which real programs don't wait for.</Side>
 
-Both programs assume too much. The server takes one `recv` for the whole message, and the client takes a returned `send` for a delivery. Only [the other program](/systems/research/networking/end-to-end-arguments-in-sys-design) can tell you that it has read everything, in an answer that it sends after reading everything. This `hi` came too early.
+Both programs assume too much. The server takes one `recv` for the whole message, and the client takes a returned `send` for a delivery.
+
+Each has to do its part to mend this. The client [says that it has finished](#close-and-shutdown), the server reads until it hears that, and only then does it answer. The answer then proves what no return value can: [the other program](/systems/research/networking/end-to-end-arguments-in-sys-design) has read every byte.
 
 ## What each call waits for
 
@@ -61,7 +63,7 @@ Both programs assume too much. The server takes one `recv` for the whole message
 
 | Call | Returns once your kernel has | You still don't know |
 | --- | --- | --- |
-| `connect` | the other kernel's answer to the [handshake](/systems/networks/4-transport/TCP) | whether any program will accept |
+| `connect` | the other kernel's answer to the [handshake](/systems/networks/4-transport/TCP#connection-establishment) | whether any program will accept |
 | `accept` | a connection in its queue | whether that client is still there |
 | `send` | copied your bytes into its buffer | whether they arrived |
 | `recv` | at least one byte, the end of the stream, or an error | whether the message is complete |
@@ -69,46 +71,55 @@ Both programs assume too much. The server takes one `recv` for the whole message
 
 </SocketsTable>
 
-`socket`, `bind` and `listen` are settled inside your own machine and don't wait.
-
-Waiting is only the default. On a non-blocking socket, a call that would wait fails with `EAGAIN` instead, and `connect` with `EINPROGRESS`. In between there is a time limit. The option `SO_RCVTIMEO` sets one for `recv` in C, and Python has one for all calls:
+`socket`, `bind` and `listen` are settled inside your own machine and don't wait. `accept` and `recv` can wait for ever, unless you set a limit or tell the socket never to wait:
 
 <SocketsTable>
 
 | | C | Python |
 | --- | --- | --- |
-| Never wait | `socket(AF_INET, SOCK_STREAM \| SOCK_NONBLOCK, 0)` | `s.setblocking(False)` |
 | Wait up to 5 s | `struct timeval t = {5, 0};` `setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);` | `s.settimeout(5)` |
+| Never wait | `socket(AF_INET, SOCK_STREAM \| SOCK_NONBLOCK, 0)` | `s.setblocking(False)` |
 
 </SocketsTable>
 
-The rest of the page takes the calls in the order that programs need them. The code comes from [one client](sockets-experiments/client.c) and [one server](sockets-experiments/server.c) adapted from [Peterson and Davie](https://book.systemsapproach.org/foundation/software.html), written in both languages. The client sends the lines you type, and the server prints them. In C, every call but `getaddrinfo` returns -1 on failure and leaves the reason in `errno`, which `die` prints.
+A call that would wait longer fails with `EAGAIN` in C, and with `TimeoutError` or `BlockingIOError` in Python. `SO_RCVTIMEO` covers `recv` and `accept`, `SO_SNDTIMEO` covers `send` and `connect`, and Python's limit covers them all.
+
+With sockets that never wait, one thread can serve many connections: it asks [`poll` or `epoll`](/systems/operating-systems/kernels-and-processes/3-the-programming-interface#inter-process-communication) which of them are ready.
+
+The rest of the page takes the calls in the order that programs need them. The code comes from two programs adapted from [Peterson and Davie](https://book.systemsapproach.org/foundation/software.html): the client ([C](sockets-experiments/client.c), [Python](sockets-experiments/client.py)) sends the lines you type, and the server ([C](sockets-experiments/server.c), [Python](sockets-experiments/server.py)) prints them and answers with the number of bytes it read. Either language can talk to the other.
+
+```sh
+gcc -o server server.c && ./server
+gcc -o client client.c && ./client localhost
+```
+
+In C, every call but `getaddrinfo` returns -1 on failure and leaves the reason in `errno`, which `die` prints.
 
 ## `socket` makes an endpoint
 
 <SocketsPair call={["socket"]} c={["client.c", "int s = socket", 'die("socket")']} py={["client.py", "s = socket.socket"]} />
 
-`AF_INET` is IPv4, and `AF_INET6` and `AF_UNIX` are the other common families. `SOCK_STREAM` means [TCP](/systems/networks/4-transport/TCP), and `SOCK_DGRAM` means [UDP](/systems/networks/4-transport/UDP). The result is a [file descriptor](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), so `read`, `write` and `close` work on it too.
+`AF_INET` is IPv4 and `AF_INET6` is IPv6. With either of them, `SOCK_STREAM` means [TCP](/systems/networks/4-transport/TCP) and `SOCK_DGRAM` means [UDP](/systems/networks/4-transport/UDP). `AF_UNIX` connects programs on one machine, without a network. The result is a [file descriptor](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), so `read`, `write` and `close` work on it too.
 
 ## `bind` claims a port
 
 <SocketsPair call={["bind", "setsockopt"]} c={["server.c", "int on = 1", 'die("bind")']} py={["server.py", "l.setsockopt", "l.bind"]} />
 
-The address `INADDR_ANY`, an empty string in Python, stands for every IPv4 address of the machine. With `127.0.0.1` only programs on the same machine can connect. `htons` and `htonl` put the numbers into network byte order, which Python does for you.
+`INADDR_ANY`, an empty string in Python, stands for every IPv4 address of the machine. With `127.0.0.1` only programs on the same machine can connect. `htons` and `htonl` put a number's high byte first, as the network expects. Without `htons`, this server would listen on port 14357 on an x86 machine. Python converts for you.
 
-Leave out the `setsockopt` line, and restarting the server can fail with "Address already in use". The end that closes first keeps the connection in [TIME_WAIT](/systems/networks/4-transport/TCP) for 60 seconds, and if that end is the server, the entry holds the server's port. `SO_REUSEADDR` lets `bind` go ahead, but only if the socket of the previous run had set it as well. It never lets two servers listen on the same address and port at once. `SO_REUSEPORT` does.
+The kernel of the side that closes first remembers the connection for 60 seconds, in [TIME_WAIT](/systems/networks/4-transport/TCP#time_wait). If that side is the server, its port counts as taken for as long, and a restart fails with "Address already in use". `SO_REUSEADDR` lets `bind` share the port with such leftovers. The old socket must have had the option too, so the first restart after you add the line can still fail.
 
-Ports below 1024 need a privilege, `CAP_NET_BIND_SERVICE`, and without it `bind` fails with `EACCES`.
+On Linux it never lets two servers listen on the same address and port. `SO_REUSEPORT` does, and the kernel then divides the new connections among them.
 
 ## `listen` and the queue behind it
 
 <SocketsPair call={["listen"]} c={["server.c", "if (listen", 'die("listen")']} py={["server.py", "l.listen"]} />
 
-From here on the kernel completes handshakes by itself and queues the connections until `accept` takes them. The second argument, the backlog, limits that queue. Linux admits one more than you ask for, so `listen(l, 5)` holds six. It also cuts the number down to `net.core.somaxconn`, [4096 by default](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst). Python's `listen()` with no argument asks for 128.
+From here on the kernel completes handshakes by itself and queues the connections until `accept` takes them. The second argument, the backlog, limits that queue. Linux admits one more than you ask for, so `listen(l, 5)` holds six. An argument above `net.core.somaxconn`, [4096 by default](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L333-L336), counts as that number. Python's `listen()` with no argument asks for 128.
 
-When the queue is full, Linux ignores new connection requests. The client isn't refused. It hears nothing, assumes the packet was lost, and tries again a second later. A backlog that is too small therefore shows up as connections that take one, two or three seconds, with no error on either side.<Side>Eight clients connected to a server with a backlog of 2 that slept for 2.5 s. Three got through at once, and the other five after 3.05 to 3.08 s, in each of five runs. Since Linux 6.5 the first retries come a second apart. Before, the gap doubled each time.</Side>
+When the queue is full, Linux ignores new connection requests. The client isn't refused. It hears nothing, assumes the packet was lost, and tries again a second later. A backlog that is too small therefore shows up as connections that take whole seconds, and as a timeout only if there is no room for two minutes.<Side>Eight clients connected to a server with a backlog of 2 that slept for 2.5 s. Three got through at once, and the other five after 3.05 to 3.08 s, in each of five runs. The first retries [come a second apart](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L1108-L1116), and later ones at doubling intervals.</Side>
 
-Two commands show it. `ss -lnt` prints the queue's length as `Recv-Q` and its limit as `Send-Q`, and `nstat -az TcpExtListenOverflows` counts the requests ignored.
+Two commands on the server show it. `ss -lnt` prints the queue's length as `Recv-Q` and its limit as `Send-Q`, and `nstat -az TcpExtListenOverflows` counts the requests ignored.
 
 ## `accept` takes one connection
 
@@ -116,15 +127,23 @@ Two commands show it. `ss -lnt` prints the queue's length as `Recv-Q` and its li
 
 `accept` returns a new socket for this one client, and the listening socket stays as it was. Set `len` to the size of `peer` before every call, because the kernel reads it before it writes the address.
 
-No segment is sent, so a client can't tell when it was accepted. This server handles one client at a time, and a second client can connect and type while the first is still being served. Its lines appear when the first client leaves. How much it can type is limited only by [the buffers](/systems/networks/4-transport/flow-control). In our test a server that never accepted had taken 4.3 MB before the client's `send` had to wait.
+No segment is sent, so a client can't tell when it was accepted. If the client has gone by then, `accept` succeeds all the same, and the first `recv` brings the news.
+
+This server handles one client at a time. A second one can connect and type, and its lines appear when the first has left. To serve both at once, give each connection [a thread](/systems/operating-systems/concurrency/4-concurrency-and-threads) or a process, or watch them all with `epoll`.
+
+A client that nobody accepts can go on sending until [the buffers at both ends](/systems/networks/4-transport/flow-control) are full. In our test that was after 4.3 MB: 0.13 MB had reached the server's kernel, and the rest was still in the client's.
 
 ## `connect` finds the server
 
 <SocketsPair call={["getaddrinfo", "connect"]} c={["client.c", "struct addrinfo hints", "freeaddrinfo"]} py={["client.py", "s.connect"]} />
 
-`getaddrinfo` turns a host name into a list of addresses. This client tries only the first one, and only IPv4. A program for real use should try each in turn, which `socket.create_connection((host, port))` does in Python. The client needs no `bind`, because `connect` picks a free port for it.
+`getaddrinfo` turns a host name into a list of addresses. This client tries only the first one, and only IPv4. A program for real use should try each in turn, as Python's `socket.create_connection((host, port))` does. The client needs no `bind`, because `connect` picks a free port for it.
 
-How it fails tells you where to look. "Connection refused" comes back at once: the machine is up and nothing listens on that port, or a firewall answers for it. If nothing answers at all, Linux keeps trying for [about two minutes](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) before it gives up with `ETIMEDOUT`. That can be a firewall, a host that is down, or a full accept queue.
+How it fails tells you where to look:
+
+- **Connection refused**, at once. The machine is up and nothing listens on that port, or a firewall answers for it.
+- **No route to host**, after about three seconds. The address belongs to your own network, and no machine there answers to it. A router can also report this about a network further away.
+- **Connection timed out**, after [about two minutes](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L1039-L1045). Nothing answered at all: a firewall drops the packets, the host beyond a router is down, or the server's accept queue is full.
 
 ## `send` and `recv` move bytes, not messages
 
@@ -132,13 +151,15 @@ How it fails tells you where to look. "Connection refused" comes back at once: t
 
 `send` may take fewer bytes than you offer, and returns how many it took. On a blocking socket that is rare, for instance when a signal interrupts it, but on a non-blocking one it's normal. Python's `sendall` has the loop built in.
 
-<SocketsPair c={["server.c", "char buf[1024]", 'perror("recv")']} py={["server.py", "    try:", "print("]} />
+<SocketsPair c={["server.c", "char buf[1024]", 'perror("connection")']} py={["server.py", "    total = 0", 'print("connection']} />
 
 `recv` returns what has arrived, up to the size you give. TCP doesn't keep the boundaries between sends, so <Try on="run" do="sssccccss">two sends can come out of one `recv`</Try>, and one send can take several. A return of 0, or `b""` in Python, means that the other end has finished sending. A `send` of zero bytes transmits nothing, so an empty message never looks like the end.
 
-So the programs have to agree where a message ends. This server gets away without it, because it only copies bytes. [HTTP](/systems/networks/5-application/HTTP) uses blank lines and a length. If you design your own, a length in front is the simplest, and then the receiver loops until it has that many bytes. It also needs a limit, because the length comes from a stranger:
+This server answers once, when everything has come. Programs that exchange several messages on one connection have to agree where each of them stops. [HTTP](/systems/networks/5-application/HTTP) uses blank lines and a length.
 
-<SocketsPair c={["messages.c", "int recv_exactly", "$"]} py={["messages.py", "def recv_exactly", "$"]} />
+In a protocol of your own, a length in front is the simplest ([in C](sockets-experiments/messages.c)). The receiver then loops until it has that many bytes, and refuses a length above its limit, because the number comes from a stranger. Reading the first byte by itself tells an end between two messages from an end inside one:
+
+<SocketsPair py={["messages.py", "def send_message", "$"]} />
 
 UDP does keep boundaries. There is no `listen` or `accept`. `sendto` sends one datagram to an address, and `recvfrom` returns one datagram with its sender. If your buffer is too small, the rest of that datagram is lost. In Python they are `s.sendto(data, addr)` and `data, addr = s.recvfrom(2048)`.
 
@@ -146,78 +167,60 @@ UDP does keep boundaries. There is no `listen` or `accept`. `sendto` sends one d
 
 ## `close` and `shutdown`
 
-<SocketsPair call={["close", "shutdown"]} />
+<SocketsPair call={["close", "shutdown"]} c={["client.c", "/* that was all", 'die("recv")']} py={["client.py", "# that was all", "sys.stdout.buffer.write"]} />
 
-`close` returns at once, and the kernel still sends what is in the buffer, followed by a FIN that tells the other side "no more". If [another descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) refers to the same socket, for example in a forked child, none of that happens until the last one is closed.
+`shutdown(s, SHUT_WR)` ends only your sending direction. The other side reads until 0 and answers, and you read its answer until 0 in turn. This is what the two programs at the top were missing. If the end comes with no answer before it, the server stopped early, and the client can't tell how much was read.
 
-When bytes you never read are still waiting, Linux [sends a reset](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c) in place of the FIN. That is what <Try on="run" do="ssscccssscs">lost `world`</Try> in the figure. The other side's next `recv` fails with `ECONNRESET`, unless it has data left to read first.
+`close` gives up both directions. It returns at once, and the kernel still sends what is in the buffer, followed by a FIN that tells the other side "no more". If [another descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) refers to the same socket, for example in a forked child, the FIN waits until the last one is closed.
 
-`shutdown(s, SHUT_WR)` ends only your sending direction. It's how you say "that was all, now answer": the other side reads until 0 and replies, and you read until 0 in turn.
+When bytes you never read are still waiting, Linux [sends a reset](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp.c#L3156-L3172) in place of the FIN. That is <Try on="run" do="ssscccssscs">one way to lose `world`</Try> in the figure. The other is that it <Try on="run" do="ssscccssssc">arrives after the server has closed</Try>, and that brings a reset back as well.
 
 ## When a call fails
 
-The first `send` after the other side has closed <Try on="run" do="ssscccssssc">succeeds</Try>. It provokes a reset, and only a later call reports that. When the reset is there already, as when you <Try on="run" do="ssscccSc">kill the server before it accepts</Try>, the next `send` fails. Either way, the call that fails is rarely the one whose bytes were lost.
-
-Where the table gives no Python name, Python raises a plain `OSError` with that `errno`.
+What your next calls return depends on how the other side went:
 
 <SocketsTable>
+
+| The other side | `recv` | `send` |
+| --- | --- | --- |
+| closed or crashed, with everything read | returns 0 | <Try on="run" do="ssscccssssc">succeeds once</Try>, then fails with `EPIPE` |
+| closed or crashed, with bytes unread | fails with `ECONNRESET` once, then returns 0 | <Try on="run" do="ssscccSc">fails</Try> with `ECONNRESET`, then `EPIPE` |
+| lost its power or its network | waits for ever, or until a `send` times out | succeeds until the buffer is full, and after [some 15 minutes](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L799-L809) fails with `ETIMEDOUT` |
+
+</SocketsTable>
+
+In the first two rows, `recv` still hands over what arrived before the end. For the last one, set a time limit, or `SO_KEEPALIVE`, with which the kernel [asks after two hours of silence](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L573-L585) whether the other side is still there.
+
+The call that fails is rarely the one whose bytes were lost, and it can't say how much the other program had read. Repeat a request after an error only if doing it twice does no harm.
+
+Where the table below gives no Python name, Python raises a plain `OSError` with that `errno`.
+
+<SocketsTable errors>
 
 | Error, and in Python | From | What happened |
 | --- | --- | --- |
 | `ECONNREFUSED` `ConnectionRefusedError` | `connect` | nothing listens on that port |
-| `ETIMEDOUT` `TimeoutError` | `connect` | no answer to any attempt |
+| `EHOSTUNREACH` | `connect` | no machine answers to that address |
 | `ENETUNREACH` | `connect` | this machine has no route to that address |
-| `EINPROGRESS` `BlockingIOError` | `connect` | non-blocking, and the handshake has begun |
+| `ETIMEDOUT` `TimeoutError` | `connect`, `send`, `recv` | the other machine didn't answer, however often the kernel tried |
+| `EINPROGRESS` `BlockingIOError` | `connect` | non-blocking, and the handshake has begun. Wait until the socket is writable, then read `SO_ERROR` |
 | `EADDRINUSE` | `bind` | the port is held by a listener or an old connection |
-| `EADDRNOTAVAIL` | `bind` | the address isn't one of this machine's |
-| `EACCES` `PermissionError` | `bind` | a port below 1024, without the privilege |
+| `EADDRNOTAVAIL` | `bind`, `connect` | `bind`: the address isn't one of this machine's. `connect`: no local port is left for that server |
+| `EACCES` `PermissionError` | `bind` | a port below 1024, without `CAP_NET_BIND_SERVICE` |
 | `EMFILE` | `accept`, `socket` | the process has too many files open |
 | `ECONNRESET` `ConnectionResetError` | `recv`, `send` | the other side reset the connection. Reported once |
 | `EPIPE` `BrokenPipeError` | `send` | the connection was already known to be over |
-| `EAGAIN` `BlockingIOError` | any that waits | non-blocking, and nothing is ready |
+| `EAGAIN` `BlockingIOError` | any that waits | nothing was ready, on a non-blocking socket or before the time limit |
+| `EINTR` | any that waits | a signal came first, and its handler was set without `SA_RESTART`. Call again, as Python does by itself |
 | `ENOTCONN` | `recv` | the socket was never connected |
 
 </SocketsTable>
 
-In C, the `EPIPE` case also raises a signal, `SIGPIPE`, that kills the process without a word. Pass `MSG_NOSIGNAL` to `send`, as the client here does, and you get the error instead. Python ignores the signal for you.
-
-## The two programs
-
-Start the server, then a client in another terminal. Either language can talk to the other.
+In C, the `EPIPE` case also raises a signal, `SIGPIPE`, that kills the process without a word. Pass `MSG_NOSIGNAL` to `send`, as the programs here do, and you get the error instead. Python ignores the signal for you.
 
 <details>
-<summary>client.c</summary>
+<summary>How the page was checked</summary>
 
-<SocketsCode file="client.c" />
-
-</details>
-
-<details>
-<summary>client.py</summary>
-
-<SocketsCode file="client.py" />
-
-</details>
-
-<details>
-<summary>server.c</summary>
-
-<SocketsCode file="server.c" />
-
-</details>
-
-<details>
-<summary>server.py</summary>
-
-<SocketsCode file="server.py" />
-
-</details>
-
-<details>
-<summary>What differs from the book's programs, and how the page was checked</summary>
-
-The book's server passes `accept` a length it never set, loops forever when `recv` returns -1, and prints with `fputs`, which reads past the bytes received unless they end in a zero byte. Its client looks up the host with the obsolete `gethostbyname` and doesn't check `send`. The versions here fix these, set `SO_REUSEADDR`, and carry on when a client resets the connection.
-
-[test_programs.py](sockets-experiments/test_programs.py) compiles the C programs and runs each client against each server. [errors.py](sockets-experiments/errors.py) provokes every row of the error table and measures the 4.3 MB ([results](sockets-experiments/errors.json), with Linux's default buffer sizes). [twoprograms.py](sockets-experiments/twoprograms.py) plays the figure's orders with real processes ([recording](sockets-experiments/twoprograms.json)). [semantics.py](sockets-experiments/semantics.py) checks the backlog and `SO_REUSEADDR`, and [overflow.py](sockets-experiments/overflow.py) the full queue ([results](sockets-experiments/summary.json)). All of it ran over loopback in a private network namespace on Linux 6.18.44, with Python 3.13.
+[test_programs.py](sockets-experiments/test_programs.py) runs each client against each server. [errors.py](sockets-experiments/errors.py) provokes every row of the two tables above and finds where the 4.3 MB are, with Linux's default buffer sizes ([results](sockets-experiments/errors.json)). It cuts the kernel's retries short, so the two minutes and the 15 are the documentation's. [twoprograms.py](sockets-experiments/twoprograms.py) plays the figure's orders ([recording](sockets-experiments/twoprograms.json)). [semantics.py](sockets-experiments/semantics.py) and [overflow.py](sockets-experiments/overflow.py) check `SO_REUSEADDR` and the full queue ([results](sockets-experiments/summary.json)). All of it ran on one machine, with Linux 6.18.44 and Python 3.13.
 
 </details>
