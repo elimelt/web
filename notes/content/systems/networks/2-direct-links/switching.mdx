@@ -13,217 +13,143 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How Ethernet switches learn where hosts are and flood frames for unknown ones, why a loop turns one broadcast into a storm, and how the 802.1D spanning tree elects a root and blocks ports, measured on Linux bridges through power-on, link failures and storms, with shorter accounts of RSTP, switch hardware and SDN.
+description: Send frames through a small LAN, move a host, close a loop, and see what each switch believes. Then pull a cable from Linux bridges running the spanning tree and find out why one repair takes 30 seconds and another 50.
 sources:
-  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Switched Ethernet"
-    url: https://book.systemsapproach.org/internetworking/ethernet.html
-    type: textbook
-  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Implementation"
-    url: https://book.systemsapproach.org/internetworking/impl.html
-    type: textbook
-  - title: "Perlman (1985), An Algorithm for Distributed Computation of a Spanning Tree in an Extended LAN"
-    url: https://doi.org/10.1145/318951.319004
-    type: paper
   - title: "RFC 4188: Definitions of Managed Objects for Bridges"
     url: https://datatracker.ietf.org/doc/html/rfc4188
     type: rfc
-  - title: "RFC 4318: Definitions of Managed Objects for Bridges with Rapid Spanning Tree Protocol"
-    url: https://datatracker.ietf.org/doc/html/rfc4318
-    type: rfc
-  - title: "Linux 6.18 bridge spanning tree (net/bridge/br_stp.c)"
+  - title: "Linux 6.18 bridge: spanning tree (br_stp.c)"
     url: https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c
     type: source-code
+  - title: "Linux 6.18 bridge: forwarding table (br_fdb.c)"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_fdb.c
+    type: source-code
+  - title: "Perlman (1985), An Algorithm for Distributed Computation of a Spanning Tree in an Extended LAN"
+    url: https://doi.org/10.1145/318951.319004
+    type: paper
   - title: "Cisco, Understand Rapid Spanning Tree Protocol (802.1w)"
     url: https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html
     type: documentation
-  - title: "McKeown et al. (2008), OpenFlow: Enabling Innovation in Campus Networks"
-    url: https://doi.org/10.1145/1355734.1355746
-    type: paper
+  - title: "RFC 7348: Virtual eXtensible Local Area Network (VXLAN)"
+    url: https://datatracker.ietf.org/doc/html/rfc7348
+    type: rfc
 ---
 
-Consider a switch with an empty table and hosts A, B and C on ports 1, 2 and 3. A sends a frame to B. The switch records A on port 1, finds no entry for B, and floods the frame to ports 2 and 3. B replies, and the switch records B on port 2 and sends the reply out port 1 only. Later frames between A and B never reach C. A Linux bridge did exactly this in all eight runs (method in the measurement callout).
+The first frame after power-on goes everywhere. A has sent one to C, through three switches that were just turned on. None of them knows where C is, so each sends the frame out of every port but the one it came in on, and B gets a copy too.
 
-The switch in that exchange is an Ethernet switch, which IEEE 802.1D calls a MAC bridge. It works at the link layer (L2), forwarding each frame to the port it has associated with the frame's destination MAC address, and it reads only the [[systems/networks/2-direct-links/framing|frame]] header and needs no configuration. In modern, switched Ethernet each host has a full-duplex link to a switch, in place of a shared cable on which hosts arbitrate access with [[systems/networks/2-direct-links/multiple-access|CSMA/CD]], so frames do not collide. A LAN of several switches stays free of loops by running a spanning tree protocol, which blocks enough ports that exactly one active path joins any two switches.
+But the frame also carries its sender's address. S3 has written down that A is on port 3, because a frame from A came in there. Now <Try on="log" do="A>C C>A">let C answer</Try>.
 
-## Learning switches
+<SwitchingLog id="log" start="A>C" show="wait" />
 
-A **learning switch** builds its forwarding table from traffic. When a frame arrives, the switch records the source MAC address and the arrival port. It then looks up the destination address. If the table names a port, the frame goes out that port only, or is dropped if that port is the one it arrived on. If the destination is not in the table, the switch **floods** the frame out every port except the arrival port. Broadcast frames, such as an [[systems/networks/3-network/ARP|ARP]] request, are always flooded.
+Only A gets the answer, though nobody told the switches where anything is. All they know is what they have overheard. Each one <Try on="switch" do="8">writes down the source</Try> of every frame, then <Try on="switch" do="10">looks up the destination</Try>. If that lies where the frame came from, the switch drops it:
 
-In a loop-free topology flooding always delivers the frame, so the table is only an optimization.
+<Listing id="switch" file="switching-experiments/switch.py" />
 
-In the next figure the same procedure runs on four switches whose spanning tree is already in place, so S2–S3 and S2–S4 carry no frames.
+The table only saves work: without it every frame would be <Key c="orange">flooded</Key> and still arrive, just once, because exactly one path joins any two hosts here. So a switch can afford to <Try on="switch" do="11">forget an address</Try> that it hasn't heard for [300 seconds](https://datatracker.ietf.org/doc/html/rfc4188), or to have no room for a new one.<Side>Someone who fills the table with made-up addresses is therefore sent other hosts' frames.</Side>
 
-<SwitchedLan />
+A broadcast, such as an [ARP](/systems/networks/3-network/ARP) request, needs no rule of its own. No frame ever comes from the address it goes to, so no table holds that address and every switch floods the frame.
 
-Entries older than the **ageing time** are removed, so a host that moves is relearned at its new port. Until then, frames for it go to the old one. IEEE 802.1D-1998 recommends 300 s ([RFC 4188](https://datatracker.ietf.org/doc/html/rfc4188)), the Linux default.
+## A host that moves without a word
 
-A Linux bridge stopped listing its entries 300.01 to 300.10 s after the host's last frame, but kept forwarding with them until 308.2 to 308.7 s (three runs). Its forwarding path does not check an entry's age ([`br_input.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_input.c)). The entry is deleted by a garbage collector, whose timer may fire a 300 s timeout up to 16 s late at a 250 Hz tick ([`timer.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/time/timer.c)).
+A missing entry costs a few copies. A wrong one costs the frame, and nothing tells a switch when what it overheard is no longer true. Here C has been unplugged from S3 and plugged into S1, and hasn't said anything since. <Try on="move" do="A>C C>A B>C C@1 A>C">Send it a frame from A</Try>, which now sits on the same switch.
 
-A full table drops new entries, which is safe because unknown destinations are flooded. The following code is adapted from [Peterson and Davie](https://book.systemsapproach.org/internetworking/ethernet.html), who expire entries after 120 s.
+<SwitchingLog id="move" start="A>C C>A B>C C@1" show="move sign wait" />
 
-```c
-#define BRIDGE_TAB_SIZE   1024  /* max size of bridging table */
-#define MAX_TTL           120   /* time (in seconds) before an entry is flushed */
+S1 last heard C through S2, so it sends the frame that way, and C never gets it. Once <Try on="move" do="A>C C>A B>C C@1 A>C C>A">C says something to A</Try>, S1 corrects its entry. But <Try on="move" do="A>C C>A B>C C@1 A>C C>A B>C">a frame from B</Try> is still lost, because C's frame to A never passed through S2.
 
-typedef struct {
-    MacAddr     destination;    /* MAC address of a node */
-    int         ifnumber;       /* interface to reach it */
-    u_short     TTL;            /* time to live */
-    Binding     binding;        /* binding in the Map */
-} BridgeEntry;
+<Try on="move" do="A>C C>A B>C C@1 A>C C>A B>C C>* B>C">One broadcast from C</Try> repairs every table, since it passes through every switch. If C stays silent, the wrong entries stay until they are <Try on="move" do="A>C C>A B>C C@1 wait B>C">300 seconds old</Try>.
 
-int     numEntries = 0;
-Map     bridgeMap = mapCreate(BRIDGE_TAB_SIZE, sizeof(BridgeEntry));
+A laptop broadcasts anyway when it is plugged in, to ask for an address. A virtual machine moved to another server doesn't notice, so QEMU [broadcasts for it](https://github.com/qemu/qemu/blob/v10.1.0/net/announce.c).
 
-void
-updateTable (MacAddr src, int inif)
-{
-    BridgeEntry       *b;
+A switch can't tell a move from a lie. If <Try on="move" do="A>C C>A B>C AasC>B">A sends B a frame with C's address as its source</Try>, then <Try on="move" do="A>C C>A B>C AasC>B B>C">B's next frame to C</Try> goes to A. A switch stays fooled until a frame from C passes through it.
 
-    if (mapResolve(bridgeMap, &src, (void **)&b) == FALSE )
-    {
-        /* this address is not in the table, so try to add it */
-        if (numEntries < BRIDGE_TAB_SIZE)
-        {
-            b = NEW(BridgeEntry);
-            b->binding = mapBind( bridgeMap, &src, b);
-            /* use source address of packet as dest. address in table */
-            b->destination = src;
-            numEntries++;
-        }
-        else
-        {
-            /* can't fit this address in the table now, so give up */
-            return;
-        }
-    }
-    /* reset TTL and use most recent input interface */
-    b->TTL = MAX_TTL;
-    b->ifnumber = inif;
-}
-```
+## The spare cable
 
-## Loops and broadcast storms
+If the cable between S1 and S2 breaks, A is alone. So here S1 and S3 have been joined as well, and frames to known addresses arrive as before. Now <Try on="loop" do="A>C C>A B>* in A>*">let A send one broadcast</Try>.
 
-An Ethernet frame carries no hop count, unlike an IP packet's [[systems/networks/3-network/internetworking|TTL]]. A flooded frame circulates around a loop until a link is removed, and a switch with three or more looped ports turns each copy into two or more. Learning fails as well, because the sender's address arrives on different ports as copies come round and its table entry moves with each one.
+<SwitchingLog id="loop" start="A>C C>A B>* in" show="spare" />
 
-On Linux bridges with the spanning tree off, one broadcast frame was enough to start a storm. In a triangle of three bridges two copies circulated, one each way. In one second every host received 0.41 to 1.00 million copies (five runs), a rate set by one CPU core's forwarding speed.
+The broadcast goes round both ways and never stops. Each switch floods the copy it is given, and an Ethernet frame has no field that counts down, as an IP packet [has](/systems/networks/3-network/internetworking). Three Linux bridges gave every host more than 600,000 copies in the first second, over 40% of what a 1 Gb/s cable can carry.
 
-In the four-switch LAN of the figure, S2 and S3 each have three looped links. There the copies multiplied until the kernel's per-CPU input queue (1,000 frames) overflowed. The bridges dropped 0.92 to 1.10 million frames per second while each host still received 0.19 to 0.42 million. The entry for the sender at S1 alternated between two ports.
+The storm also ruins the tables. S1 keeps hearing A from the loop, so it sends frames for A there and not to A's own port. <Try on="loop" do="A>C C>A B>* in A>* out">Pull the cable out</Try> and the copies stop, but the wrong entries stay. <Try on="loop" do="A>C C>A B>* in A>* out B>A">A frame from B to A</Try> is lost until A speaks again.
 
-With the spanning tree off, one broadcast from A fills the same LAN with copies:
+## Agreeing which cable not to use
 
-<SwitchedLan preset="storm" />
+The spare should stay plugged in but carry no frames until it is needed. To agree on which cable that is, the switches need messages of their own.
 
-## Spanning tree protocol
+In [Radia Perlman's](https://doi.org/10.1145/318951.319004) spanning tree protocol, switches send each other a short message every 2 seconds. `S1, 1, S2` is S2 saying that S1 is the root and 1 away. At first every switch names itself as the root. One that hears of a lower ID takes that switch instead, and passes it on with its own distance.
 
-The switches therefore agree on a spanning tree of the topology and forward data frames only along it. The distributed algorithm is due to [Radia Perlman](https://doi.org/10.1145/318951.319004) and is the basis of the IEEE 802.1D Spanning Tree Protocol (STP).
+On each port, a switch keeps the best message it has heard until that is about 20 seconds old. The best is the lowest, [compared from the left](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c#L331): first the root, then the distance, then the sender.<Side>An ID is a priority you can set, then a MAC address. A fourth value, the sender's port, decides between two cables to one neighbour.</Side>
 
-Every switch has a **bridge ID**, a two-octet priority followed by its MAC address. An administrator chooses the root by setting priorities ([RFC 4188](https://datatracker.ietf.org/doc/html/rfc4188)). Every port has a **path cost**, inversely related to link speed. Linux assigns 19 to 100 Mb/s and 5 to 1 Gb/s ([`br_if.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_if.c)). Switches exchange **configuration BPDUs** (bridge protocol data units). A BPDU carries the root ID its sender advertises, the sender's path cost to that root, the sender's bridge ID and port ID, and timer values.
+From what it has kept, a switch works out its distance to the root and what each port is for:
 
-Initially every switch claims to be the root. On each port a switch keeps the best BPDU heard there. It compares root ID, root path cost, sender bridge ID and sender port ID in that order, lowest first. A switch that hears of a lower root ID stops claiming the root. Its port with the lowest cost to that root (received cost plus port cost) becomes its **root port**. On each other port it is **designated** if its own BPDU is better than the one heard there.
+<Listing id="tree" file="switching-experiments/tree.py" />
 
-Data frames use only root and designated ports. The rest are **blocked**, though they still receive BPDUs. Only the root originates BPDUs. Each other switch sends its own on its designated ports when one arrives on its root port ([`br_stp.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c)).
+The port with <Try on="tree" do="14-15">the best route</Try> leads to the root. On every other port the switch compares <Try on="tree" do="19">what it would say</Try> with the message it has kept. If its own is lower, it is the <Try on="tree" do="22-23">designated</Try> switch for that cable and carries its frames. If the neighbour's is lower, the switch <Try on="tree" do="24-25">blocks its port</Try>.
 
-In the figure's LAN, S1 has the lowest ID and becomes the root. S4 reaches it at cost 8 through S3 rather than 23 over the 100 Mb/s link to S2. On S2–S3 both ends offer cost 4, so the lower ID makes S2 designated and S3 blocks. On S2–S4, S2 offers 4 against S4's 8, and S4 blocks. Frames from A to B cross four switches although S4–S2 is a direct link.
+One shortest path from every switch to the root stays open, so there is no loop.<Side>Faster cables cost less: Linux counts [19 for 100 Mb/s and 5 for 1 Gb/s](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_if.c#L35).</Side>
 
-In pseudocode, the per-switch logic counts distance in hops, as Perlman's description does, and omits the timers:
+Work it out before you read on. S1 has the lowest ID, S3 the highest, every cable costs 1, and the spare is in. Which port is blocked?
 
-```c
-// Pseudocode for one switch in the distributed spanning tree algorithm
+## Half a minute of silence
 
-#define NPORTS 8
+S2 and S3 are both next to the root. On the cable between them, S2 says `S1, 1, S2`, and S3 would say `S1, 1, S3`. Root and distance are equal, so the lower ID wins, and S3 blocks port 3. Three Linux bridges did the same when the spare went in.
 
-struct config {
-    int root;                  // ID of the switch the sender believes is the root
-    int distance;              // sender's distance (in hops) to that root
-    int sender;                // ID of the sender
-};
+<SwitchingRepair id="repair" />
 
-int my_id;
-struct config mine;            // what this switch advertises; initially {my_id, 0, my_id}
-struct config heard[NPORTS];   // best message heard on each port; initially worse than any
-int root_port = -1;            // -1 while this switch believes it is the root
+Blocking takes effect at once, but a port that is to open first listens for 15 seconds, then learns addresses for another 15. So the cable that was meant to make this LAN safer cuts C off for 30 seconds.<Side>A port that leads to a host can skip the wait, as an *edge port*. That is only safe while no switch is plugged in there.</Side>
 
-// lower root, then lower distance, then lower sender
-int
-better(struct config *a, struct config *b)
-{
-    if (a->root != b->root)         return a->root < b->root;
-    if (a->distance != b->distance) return a->distance < b->distance;
-    return a->sender < b->sender;
-}
+The wait is there for news that hasn't arrived yet. For <Try on="repair" do="plug 0">the first 0.3 seconds</Try>, S3 hadn't heard S1 over the new cable and still used the old one. Had the new ports opened at once, a broadcast could have circled.
 
-void
-receive(struct config *m, int port)
-{
-    if (better(m, &heard[port]))
-        heard[port] = *m;
+Now pull a cable out. S1–S2 and S1–S3 look alike, and both are in use. Does it matter which?
 
-    root_port = -1;
-    for (int p = 0; p < NPORTS; p++)
-        if (heard[p].root < my_id && (root_port < 0 || better(&heard[p], &heard[root_port])))
-            root_port = p;
+Without <Try on="repair" do="cut13 0">S1–S3</Try>, C is back after 30 seconds. S3 has lost its way to the root, but it has kept S2's message on port 3 and starts to open that port at once.
 
-    if (root_port >= 0)        // relay the root's message one hop farther
-        mine = (struct config){ heard[root_port].root, heard[root_port].distance + 1, my_id };
-}
+Without <Try on="repair" do="cut12 0">S1–S2</Try>, B is back only after about 50. S2 knows no other way, so it takes itself for the root and tells S3 `S2, 0, S2`. S3 still reaches S1 and could correct it, but it <Try on="repair" do="cut12 1">has kept</Try> `S1, 1, S2` from before. That is lower, so port 3 stays blocked and S3 stays silent. For about 20 seconds it believes what S2 used to say over what S2 says now, and only then do the 30 seconds begin.
 
-// send mine, and forward data frames, on this port?
-int
-designated(int port)
-{
-    return port != root_port && better(&mine, &heard[port]);
-}
-```
+## The tables come last
 
-### Timers and port states
+In these recordings every host also broadcasts once a second. Without that, plugging in the spare cut C off for 300 seconds, though the cable was open after 30.
 
-A newly chosen port spends one **forward delay** (15 s) *listening*, exchanging BPDUs while the tree settles. It spends another *learning*, filling its table, before it forwards. A port that a later BPDU would block therefore never forwards in the meantime. Stored BPDU information expires after **max age** (20 s) without a refresh, and the root sends a BPDU every **hello time** (2 s). These are Linux's defaults ([`br_device.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_device.c)).
+To the tables, a new tree looks as if hosts had moved without a word. S3 still had A and B on port 3, which it had just blocked, so C's frames ended there. S2 still had C at the other end of that cable, so frames for C ended there too. No switch heard C in its new place, and no table was corrected.<Side>Pulling S1–S2 still took only 50 seconds, because a switch forgets what it heard on a port that goes dead, and floods.</Side>
 
-A port accepts a BPDU only if it is better than the stored information or equal to it. A worse one, even from the same neighbor, is ignored until the stored information reaches max age (`br_supersedes_port_info`). This rule sets how long a failure lasts, as the outages on Linux bridges in the figure's LAN show (three runs per link).
+The protocol expects this. [For 35 seconds](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_stp.c#L370) after a change, switches should forget after 15 seconds of silence instead of 300. But Linux goes on using an old entry until its next cleanup, which here probably came too late.<Side>My reading of [br_fdb.c](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_fdb.c#L63); the runs didn't record cleanups.</Side> In practice an ARP request, being a broadcast, usually repairs the tables first.
 
-| Event | What the switches do | Longest outage between hosts |
-| --- | --- | --- |
-| Power-on | every port listens 15 s, learns 15 s | first frame after 30.1–30.4 s (15 runs) |
-| S1–S3 or S3–S4 fails | the switch that lost its root port promotes a blocked port that already holds the root's BPDU | 30.3–30.5 s (6 runs) |
-| S1–S2 fails | S2 claims to be root; S3 and S4 ignore the worse claim until S2's last BPDU expires, 18.1–20.9 s later | 48.5–51.3 s (3 runs) |
-| S2–S3 or S2–S4 fails | a blocked link; nothing changes | no probe lost (6 runs) |
+## Taking a neighbour at its latest word
 
-A simulation of Linux's state machine fails a link at t = 41 s. After each failure its port changes match the kernel's in order and to within 2.5 s.
+The rapid spanning tree protocol (RSTP) builds the same tree from the same comparison, and [shortens each of the three waits](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html):
 
-<SwitchedLan preset="stp" fail="S1-S2" />
+| Wait | With RSTP |
+| --- | --- |
+| 20 s for an old message to expire | A worse message from the same neighbour replaces it at once. |
+| 30 s to open a port | The port asks the switch at the other end, which agrees once it has closed whatever could make a loop. |
+| Up to 300 s for wrong entries | When a port between switches opens, each switch empties its table, except for the port the news came in on. |
 
-When a port starts or stops forwarding, its switch sends a **topology change notification** toward the root. The root then sets a flag in its BPDUs for max age plus forward delay, and held it 35.1 to 36.9 s in the experiment. While the flag is set, Linux ages table entries after 15 s instead of 300 s, so entries along the old tree are replaced (`hold_time` in [`br_fdb.c`](https://github.com/torvalds/linux/blob/v6.18/net/bridge/br_fdb.c)).
+With S1–S2 pulled out, S3 would believe S2 at once, answer `S1, 1, S3`, and ask to open the cable between them. Cisco speaks of a few hundred milliseconds for some repairs. I haven't measured it: Linux's own bridge needs [a program beside it](https://github.com/mstpd/mstpd) for RSTP.<Side>Asking works on a cable that joins exactly two switches. A port that gets no answer falls back to the timers.</Side>
 
-### Rapid spanning tree
+Either way a cable stays idle, and every broadcast still reaches every host.<Side>[Data centres](https://datatracker.ietf.org/doc/html/rfc7348) split a LAN into *virtual LANs*, each with its own floods.</Side> That is one reason [why the Internet isn't one big LAN](/systems/networks/3-network/motivation).
 
-The Rapid Spanning Tree Protocol (IEEE 802.1w, clause 17 of 802.1D-2004; [RFC 4318](https://datatracker.ietf.org/doc/html/rfc4318)) removes most of these waits. Every switch sends BPDUs each hello time, and information can be aged out after three missed hellos. Blocked ports are kept as *alternates* ready to take over. A designated port starts forwarding after a proposal and agreement handshake with its neighbor. An **edge port**, configured as leading to a host, forwards at once until it receives a BPDU. [Cisco](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html) gives convergence "sometimes in the order of a few hundred milliseconds". The Linux kernel implements the 1998 protocol; RSTP runs in user space, for example in [mstpd](https://github.com/mstpd/mstpd).
+<details>
+<summary>How this was measured</summary>
 
-## Implementation
+Three Linux 6.18 bridges, joined by virtual cables, in network namespaces on 4 CPUs.
 
-A software switch such as the Linux bridge is limited by memory bandwidth, because every packet passes into and out of main memory. With minimum-sized packets it is limited by per-packet processing, in which the table lookup is typically the most expensive step ([Peterson and Davie](https://book.systemsapproach.org/internetworking/impl.html)). Spanning tree runs outside that path, in the **control plane**. Per-packet forwarding is the **data plane**.
+**Learning.** The bridges and `switch.py` were given the same 980 random events. Tables and copies agreed after each. Frames that would circle weren't sent, and tables were emptied by hand, so the 300-second line wasn't tested. The figures pass the same events, and slow a storm to about two steps a second.
 
-Bare-metal switches built on network processing units (NPUs), which combine SRAM, TCAM and a multi-stage pipeline, forward terabits per second. When ports belong to such a chip, Linux passes each spanning tree port state to its driver (`br_set_state`).
+**Storm.** One 60-byte broadcast with the spanning tree off, five runs. Each host got 610,000 to 665,000 copies in a second, all forwarded by one CPU. After the cable was pulled, B's frame to A was lost in every run until A had sent a broadcast.
 
-**Software defined networking** (SDN) moves the control plane off the switches. [[systems/networks/3-network/routing|Routing]] and other control programs run on servers and install forwarding rules through a standard interface, originally [OpenFlow](https://doi.org/10.1145/1355734.1355746).
+**Spanning tree.** The kernel's own 802.1D (1998) protocol with its default timers and every cable at cost 1. Every host sends to every other each 100 ms. The figure shows the middle run of five.
 
-> [!note]- How this was measured
-> **Setup.** Each run builds the LAN from Linux bridges and veth pairs inside a fresh network and mount namespace (`unshare -nm`, with sysfs remounted), so the host's interfaces are never visible. The `ip` tool is not installed; the harness uses [pyroute2](https://pypi.org/project/pyroute2/) 0.9.7 over netlink and reads port states, topology-change flags and the forwarding database from sysfs. Bridge priorities 4096 to 16384 set the IDs of S1 to S4; path costs are 4, and 19 on S2–S4. Hosts are plain veth ends that send and receive raw frames (ethertype 0x88B5).
->
-> **Spanning tree.** Kernel STP with default timers. The script samples every port's state every 10 ms while each pair of hosts exchanges a probe every 100 ms, fails one link 40 to 42 s after power-on (a random phase against the hello timer) by setting one veth end down, and samples for 65 s more. Three runs for each of the five links. An outage is the longest gap between probes received by a host pair, so it is resolved to about 0.1 s.
->
-> **Storm.** STP off, one broadcast frame from A, receive counters sampled every 10 ms for 1 s, then every inter-switch link set down. Sending and softirq forwarding ran on one dedicated core. Five runs per topology.
->
-> **Ageing.** One bridge with three hosts, STP off; the database was polled every 100 ms. Three runs at the default ageing time, five at 10 s.
->
-> **Machine and code.** A shared 4-vCPU Intel Xeon VM (2.3 GHz, KVM), Linux 6.18.44, Python 3.13. Harness and results: [`switching-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/switching-experiments) ([`stp_runs.py`](switching-experiments/stp_runs.py), [`storm.py`](switching-experiments/storm.py), [`learning.py`](switching-experiments/learning.py), summary in [`summary.json`](switching-experiments/summary.json), commands in [`run.sh`](switching-experiments/run.sh)). The figure's model is checked event by event against a separate Python model ([`stp_ref.py`](switching-experiments/stp_ref.py)) on 96 LANs, and against the kernel runs above.
+| Change | Longest silence, five runs |
+| --- | --- |
+| Power on | 30.1 to 30.4 s |
+| Plug in S1–S3 | 28.9 to 29.9 s |
+| Pull S1–S2 | 48.7 to 50.6 s |
+| Pull S1–S3 | 30.3 to 30.5 s |
+| Pull S2–S3 | none |
 
-## Related notes
+`tree.py` ends in the same tree as the kernel in all 25 runs, and as [a full model of the protocol with its timers](switching-experiments/stp_ref.py) on 400 random LANs. The runs without broadcasts shared the machine with other work.
 
-- [[systems/networks/2-direct-links/multiple-access|multiple access]]
-- [[systems/networks/2-direct-links/framing|framing]] and [[systems/networks/2-direct-links/errors|error detection]]
-- [[systems/networks/2-direct-links/wireless|wireless]], where an access point bridges radio and wired LAN
-- [[systems/networks/0-foundation/2-physical-layer#Cut-through routing|cut-through switching]]
-- [[systems/networks/3-network/ARP|ARP]] and [[systems/networks/3-network/internetworking|internetworking]]
-- [[systems/networks/3-network/routing|routing]], path selection at layer 3
+Commands: [run.sh](switching-experiments/run.sh). Raw results: [events.json](switching-experiments/events.json), [storm.json](switching-experiments/storm.json), [stp.jsonl](switching-experiments/stp.jsonl), [stp-quiet.jsonl](switching-experiments/stp-quiet.jsonl).
+
+</details>
