@@ -1,0 +1,37 @@
+// Browser side: each button makes one move and adds a row.
+import { define, enable, part } from "#lib/figure.ts";
+import { improve, inTurn, type Kind } from "../moves.ts";
+import { short } from "../draw.ts";
+import { plotHtml, start, tableHtml, type Row } from "./render.ts";
+
+define("lsq-turns", (root) => {
+  let rows: Row[] = start(inTurn(0, 2));
+  const say = part(root, "say");
+  const usual = say.textContent!;
+
+  const draw = () => {
+    part(root, "plot").innerHTML = plotHtml(rows);
+    part(root, "table").innerHTML = tableHtml(rows);
+  };
+  const move = (kind: Kind) => {
+    const last = rows[rows.length - 1];
+    const line = improve(last.line, kind);
+    if (Math.abs(line.h - last.line.h) + Math.abs(line.s - last.line.s) < 1e-9) {
+      say.textContent = kind === "height" ? `With slope ${short(line.s)}, no height does better than ${short(line.h)}.` : `With height ${short(line.h)}, no slope does better than ${short(line.s)}.`;
+      return;
+    }
+    rows.push({ line, kind, n: last.n + 1 });
+    say.textContent = usual;
+    draw();
+  };
+  for (const kind of ["height", "slope"] as const) part(root, kind).addEventListener("click", () => move(kind));
+  enable(root);
+  return {
+    /** The line after this many moves. */
+    apply(state) {
+      rows = start(inTurn(0, Number(state)));
+      say.textContent = usual;
+      draw();
+    },
+  };
+});
