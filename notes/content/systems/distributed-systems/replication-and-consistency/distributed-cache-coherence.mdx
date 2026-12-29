@@ -72,7 +72,7 @@ Now suppose that pages read from <Try on="tokens" do="replica">a replica</Try>, 
 
 In <Try on="tokens" do="replica WDGRSC">both</Try> the delete is over before the page even asks. The page gets a fresh token, which no delete is left to cancel, and reads a replica that still says 40. A token records who is filling the cache, not how old the price is that they bring.
 
-The delete has to come after the new price has reached the replica. A database already writes each change to a log, from which its replicas copy it. Facebook adds the keys to delete to the same log entry, and beside every database a small program reads the log and sends the deletes. At a replica <Try on="tokens" do="log all">the delete then follows the new price</Try>, and none of the 20 orders goes wrong.
+The delete has to come after the new price has reached the replica. A database already writes each change to a log, from which its replicas copy it. At Facebook the keys to delete are part of the statement that makes the change, so they are in that log too, and beside every database a small program reads the log and sends the deletes ([§4.1](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). At a replica <Try on="tokens" do="log all">the delete then follows the new price</Try>, and none of the 20 orders goes wrong.
 
 This also covers a shop program that dies between its two lines. Its own delete is never sent, but the one in the log is. Facebook's web servers still send a delete to the caches nearest to them, so that whoever changed something sees the change at once.
 
@@ -104,25 +104,18 @@ Keeping copies in step like this is called cache coherence. The cores of a [mult
 
 ## Copies that nobody lists
 
-A delete is a message, and some arrive late. In Facebook's main region 99.99% of the deletes got through within a second, and one in 100,000 still hadn't after an hour ([§7.3](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). If entries also expire after a day, one whose delete got lost is wrong for a day at most.
+A delete is a message, and some arrive late. Where Facebook's main database was, 99.99% got through within a second, and one in 100,000 still hadn't after an hour. In the regions with replicas, one in 1,000 took longer than a second ([§7.3](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). If entries also expire after a day, one whose delete got lost is wrong for a day at most.
 
-| | Who knows of the copies | How long the old value can be read | What a write waits for |
-| --- | --- | --- | --- |
-| Look-aside, delete after write | the cache knows its own, not the page's | until the next delete, if a slow page fills last | nothing |
-| With tokens | the cache, and it knows who is filling | until the delete arrives, or until the next one if a late replica was read | nothing |
-| Leases | the server | not at all once the write is done, if the clocks can be trusted | every holder, or the end of its lease |
-| Expiry alone, as in DNS | nobody | until the limit sent with it | nothing |
+A DNS server has no idea who has looked up a name and can't call an address back, so a time limit on each answer is all it has. Whoever moves a site has to lower that limit beforehand, and early enough for the answers with the old limit to run out.
 
-A DNS server has no idea who has looked up a name and can't call an address back, so it puts a time limit on each answer. Whoever moves a site has to lower that limit beforehand, and early enough for the answers with the old limit to run out.
-
-The limit is a 32-bit number of seconds, so a slip of the keyboard can ask the whole internet to keep an address for 136 years. [RFC 8767](https://www.rfc-editor.org/rfc/rfc8767) recommends that the machines keeping the copies believe no more than seven days of it.
+The limit is a 32-bit number of seconds, so a slip of the keyboard can ask the whole internet to keep an address for 136 years. [RFC 8767](https://www.rfc-editor.org/rfc/rfc8767) recommends that the machines keeping the copies believe no more than seven days of it. The same document lets them go the other way: when the limit is over and nobody answers at the source, they may keep handing out the old address, for one to three days by its suggestion.
 
 <details>
 <summary>How this was made</summary>
 
 **The orders.** `orders.py` runs the programs as Python generators that stop before each operation on the database, the replica or the cache, and restarts them for every order there is. It also ran two pages and two shops against the printed cache: 18,524 orders, and in none does the cache end with a price the database doesn't have. The page's program with tokens is run as printed, against a cache whose token another page holds: it waits, and doesn't read the database. The figures' own model is a separate program, and a test compares the two for every order that a figure can show.
 
-**The leases.** The reads are random, drawn once at 0.864 per second and cache, and each cache begins the minute somewhere within a lease. How long one write waits depends on that draw, and among many draws this one was picked because its waits lie close to the averages. The averages come from a formula, checked against 6,000 random draws. Messages take no time, and a cache is cut off from the moment the write arrives. A second program that handles one event after another gives the same answers at every setting tested.
+**The leases.** The reads are random, drawn once at 0.864 per second and cache, and each cache begins the minute somewhere within a lease. How long one write waits depends on that draw, and it jumps as the term changes. Cache 2's draw was picked from 400 because its waits come near the averages at most terms. The averages come from a formula, checked against 6,000 random draws. Messages take no time, and a cache is cut off from the moment the write arrives. A second program that handles one event after another gives the same answers at every setting tested.
 
 **The Redis test** is from December 2026: Redis 7.0.15 in front of PostgreSQL 16.15 on a 4-core Intel Xeon virtual machine at 2.3 GHz that was shared with other jobs, all of it on two of the cores. For the old prices, 16 readers picked from 10,000 keys by popularity (Zipf, exponent 0.99) and 2 writers aimed at 500 writes a second, in five runs of 15 seconds. Three of the plain runs missed that rate and made 324 to 430, and one run with tokens made only 92. Without tokens, 605 to 5,527 reads per million were wrong, counting only reads that began after the delete had finished, the latest of them 1.8 seconds after it. A later write to the same key ended each case. For the popular key, one writer made 20 writes a second, in three runs of 10 seconds. Without tokens a write cost 3.9 database reads with 4 readers, 12.8 with 16 and 22.8 with 32, and with tokens 1.0 each time. Tokens without the waiting left 19.3 at 32 readers.
 
