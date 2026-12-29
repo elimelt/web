@@ -3,7 +3,9 @@ Experiments for "Memory in a Training Step"
 
 Hardware and software: 4-vCPU Intel Xeon VM (AMX, AVX-512 BF16), no GPU,
 15 GB RAM; Python 3.13.18, torch 2.15.0 (CPU build). Every number here is a
-CPU measurement or a closed form. No GPU number is measured.
+CPU measurement or a closed form. No GPU number is measured. The files under
+"Added on 29 December 2026" ran with torch 2.16.0 on the same kind of machine;
+segments.py and saved_tensors.py were run again there and gave the same bytes.
 
 Run everything from this folder:
 
@@ -50,3 +52,24 @@ Files
   worked_example.py   Llama 3 8B per-GPU memory from the verified formulas (no
                       measurement). Log in worked-example.log.
   summarize.py        Collects everything into results.json.
+
+Added on 29 December 2026 (counts only)
+
+  batches.py          The recorded step of timeline.py at eight batch sizes of
+                      64-token sequences and with Adam's three implementations.
+                      Writes batches.json, which the note's first figure loads.
+  crossover.py        The token count at which the peak moves from the update to
+                      the start of the backward pass, checked against
+                      batches.json. 417 for the small model (682 with
+                      foreach=True), 4,633 for Llama 3 8B. The 259 and 5,191 of
+                      worked_example.py are something else: from there on,
+                      each layer's backward frees more than its gradients take.
+  what_is_saved.py    The listing printed in the note; its output is
+                      what_is_saved.txt. check_what_is_saved.py compares it with
+                      the closed forms of saved_tensors.py. The rotary tables
+                      are left out, since all layers share them, so a Llama
+                      block has 41.08 bytes per token and hidden unit here and
+                      41.33 in saved-tensors.json.
+  placements.py       Peak of the 16-layer model for 40 placements of cuts.
+                      Writes placements.json, which the second figure loads.
+  cuts_by_depth.py    Best cuts against one saved input per layer, by depth.
