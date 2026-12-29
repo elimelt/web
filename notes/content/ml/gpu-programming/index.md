@@ -3,9 +3,6 @@ title: GPU Programming
 category: Machine Learning Systems
 tags:
   - gpu
-  - cuda
-  - triton
-  - kernels
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

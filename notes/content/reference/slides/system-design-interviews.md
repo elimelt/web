@@ -2,14 +2,10 @@
 title: System Design Interviews
 aliases:
   - slides/system-design-interviews
-category: Software Engineering
+category: Essays and Practice
 tags:
-  - system design
-  - interviews
-  - career
-  - technical interviews
-  - scalability
-  - performance
+  - interview-prep
+  - system-design
 date: 2025-03-05
 updated: 2026-12-22
 authors:
@@ -124,7 +120,7 @@ There is no single right way to run the interview, and you might not need to tou
 - Explain specific algorithms or data structures
   - e.g. Bloom filter to check if URL already exists
 - Give the database schema with tables and relationships
-  - e.g. URLs table with indexes on short_key for O(1) lookups
+  - e.g. URLs table with indexes on short_key for O(log n) lookups
 - Describe the caching strategy and policies
   - e.g. LRU cache for frequently accessed URLs with 80% hit rate
 
