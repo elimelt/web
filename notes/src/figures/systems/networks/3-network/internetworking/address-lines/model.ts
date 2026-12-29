@@ -40,6 +40,9 @@ export const containing = (routes: Route[], a: number): Route[] => routes.filter
 /** The four lines: the first shows all addresses, each other one shows a 256th of the line above. */
 export const LINES = [[0, 8], [9, 16], [17, 24], [25, 32]] as const;
 
+/** The narrowest route that covers the whole of line k: what an address there gets if no narrower one holds it. */
+export const cover = (hits: Route[], k: number): Route | undefined => hits.filter((r) => r.len < LINES[k][0]).at(-1);
+
 export interface Bar { route: Route; row: number; x: number; w: number }
 
 /** Routes drawn on line k when it shows the stretch that holds the address, in cells of that line. */

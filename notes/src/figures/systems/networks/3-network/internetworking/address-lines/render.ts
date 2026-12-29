@@ -3,14 +3,15 @@
 
 import { esc, count } from "#lib/format.ts";
 import data from "./routes.json" with { type: "json" };
-import { LINES, bars, containing, dotted, name, octets, parseAddress, parsePrefix, parseRoutes, size, type Route } from "./model.ts";
+import { LINES, bars, containing, cover, dotted, name, octets, parseAddress, parsePrefix, parseRoutes, size, type Route } from "./model.ts";
 
 export const TABLE: Route[] = [{ start: 0, len: 0, to: "the default" }, ...parseRoutes(data)];
 export const START = { address: "145.128.14.9", mine: "145.128.14.0/24" };
 const ROW = 11;
 
-/** Where row r of line k sits. The first line's rows are thin, because only the default route is that wide here. */
-const rowTop = (k: number, r: number): number => (k || !r ? r * ROW : ROW + (r - 1) * 4);
+/** Where row r of line k sits. The first line's rows are thin, because only the default route is that wide here.
+    The other lines keep a row on top for the route that covers all of them. */
+const rowTop = (k: number, r: number): number => (k ? (r + 1) * ROW : r ? ROW + (r - 1) * 4 : 0);
 const rowHeight = (k: number, r: number): number => (k || !r ? ROW - 3 : 3);
 const lineHeight = (k: number): number => rowTop(k, LINES[k][1] - LINES[k][0]) + ROW + 3;
 
@@ -35,7 +36,7 @@ export function answerHtml(s: State): string {
   const note = moved ? ` A /${mine!.len} can start only at a multiple of its size, so yours starts at ${dotted(mine!.start)}.` : "";
   if (twin && winner!.start === twin.start && winner!.len === twin.len) return `<b>${name(twin)}</b> is a tie: you and ${twin.to} offer the same stretch, and width can't decide.${note}`;
   const who = winner!.mine ? `<b class="al-mine-text">Yours</b> wins` : `<b class="al-win-text">${winner!.to === "the default" ? "The default route" : winner!.to}</b> wins`;
-  const others = hits.slice(0, -1).reverse().map((r) => `<span class="al-nb">/${r.len}${r.mine ? " (yours)" : ""}</span>`);
+  const others = hits.slice(0, -1).reverse().map((r) => r.mine ? `<span class="al-nb">/${r.len} (yours)</span>` : `/${r.len}`);
   return `${who} with ${name(winner!)}, ${addresses(size(winner!.len))} wide.${others.length ? ` Also containing ${dotted(a)}: ${others.join(", ")}.` : ""}${note}`;
 }
 
@@ -53,14 +54,17 @@ export function lineHtml(s: State, k: number): string {
   const tie = twin && winner && winner.start === twin.start && winner.len === twin.len;
   const cls = (r: Route) => (r.mine ? (r === winner ? "al-mine al-on" : "al-mine") : r === winner && !tie ? "al-win" : hits.includes(r) ? "al-hit" : "al-bar");
   const list = bars(routes, at, k).sort((x, y) => Number(!!x.route.mine) - Number(!!y.route.mine));
+  const over = k ? cover(hits, k) : undefined;
+  const top = over ? `<rect class="${cls(over)}" x="0" y="1.5" width="256" height="${ROW - 3}"/>` : "";
+  const topLabel = over && (over === winner || over === mine) ? label(0, 0, 256, over.mine ? "al-mine-text" : "al-win-text", over.mine ? "yours" : esc(over.to)) : "";
   const rects = list.map((b) => `<rect class="${cls(b.route)}" x="${b.x}" y="${rowTop(k, b.row) + 1.5}" width="${b.w}" height="${rowHeight(k, b.row)}"/>`).join("");
   const labels = list
     .filter((b) => b.route === winner || (b.route === mine && !(winner && winner.len === mine.len)))
     .map((b) => label(rowTop(k, b.row), b.x, b.w, b.route.mine ? "al-mine-text" : "al-win-text", b.route.mine ? "yours" : esc(b.route.to)))
     .join("");
-  const gutter = hits.filter((r) => r.len >= LINES[k][0] && r.len <= LINES[k][1]).map((r) => `<span style="top:${rowTop(k, r.len - LINES[k][0])}px">/${r.len}</span>`).join("");
+  const gutter = (over ? `<span style="top:0">/${over.len}</span>` : "") + hits.filter((r) => r.len >= LINES[k][0] && r.len <= LINES[k][1]).map((r) => `<span style="top:${rowTop(k, r.len - LINES[k][0])}px">/${r.len}</span>`).join("");
   const x = octets(at)[k];
-  return `<div class="al-gutter" style="height:${h}px">${gutter}</div><div class="al-track" style="height:${h}px"><svg viewBox="0 0 256 ${h}" preserveAspectRatio="none" aria-hidden="true">${rects}<line class="al-mark" x1="${x + 0.5}" x2="${x + 0.5}" y1="0" y2="${h}"/></svg>${labels}</div>`;
+  return `<div class="al-gutter" style="height:${h}px">${gutter}</div><div class="al-track" style="height:${h}px"><svg viewBox="0 0 256 ${h}" preserveAspectRatio="none" aria-hidden="true">${top}${rects}<line class="al-mark" x1="${x + 0.5}" x2="${x + 0.5}" y1="0" y2="${h}"/></svg>${topLabel}${labels}</div>`;
 }
 
 export const wedge = (x: number): string => `<svg class="al-wedge" viewBox="0 0 256 20" preserveAspectRatio="none" aria-hidden="true"><polygon points="${x},0 ${x + 1},0 256,20 0,20"/></svg>`;
@@ -74,6 +78,6 @@ export function render(s: State = START): string {
 ${k < 3 ? `<div class="al-zoom" data-part="zoom${k}">${wedge(o[k])}</div>` : ""}`).join("");
   return `<div class="al-form"><label>Address <input name="address" value="${s.address}" size="15" maxlength="40" spellcheck="false" autocomplete="off" inputmode="decimal" disabled></label><label>Your route <input name="mine" value="${s.mine}" size="18" maxlength="40" spellcheck="false" autocomplete="off" disabled></label></div>
 <p class="al-answer" data-part="answer" aria-live="polite">${answerHtml(s)}</p>
-${lines}
-<p class="al-foot">Each line is one 256th of the line above. A row holds the routes of one length, wide ones above narrow ones.</p>`;
+<p class="al-foot">Each line enlarges the marked 256th of the line above. A bar across its top is the narrowest route that covers all of it.</p>
+${lines}`;
 }

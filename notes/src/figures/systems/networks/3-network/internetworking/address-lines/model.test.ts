@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bars, containing, covers, dotted, name, octets, parseAddress, parsePrefix, size, type Route } from "./model.ts";
-import { START, TABLE, answerHtml, render, solve } from "./render.ts";
+import { LINES, bars, containing, cover, covers, dotted, name, octets, parseAddress, parsePrefix, size, type Route } from "./model.ts";
+import { START, TABLE, answerHtml, lineHtml, render, solve } from "./render.ts";
 
 /** The rule the other way round: cut the address to L bits, longest L first, and look it up by text. */
 const byBits = new Map(TABLE.map((r) => [r.start.toString(2).padStart(32, "0").slice(0, r.len) + "/", r]));
@@ -36,6 +36,19 @@ test("a bar lies under the address's mark exactly when its route contains the ad
     const under = [0, 1, 2, 3].flatMap((k) => bars(TABLE, a, k).filter((b) => octets(a)[k] >= b.x && octets(a)[k] < b.x + b.w).map((b) => b.route));
     assert.deepEqual(new Set(under), new Set(containing(TABLE, a)));
   }
+});
+
+test("a line's top bar, or a bar under the mark on it, is the best route so far", () => {
+  for (const a of some.slice(0, 1000)) {
+    const hits = containing(TABLE, a);
+    for (const k of [1, 2, 3]) assert.equal(cover(hits, k), hits.filter((r) => r.len < LINES[k][0]).pop());
+  }
+  // The last line shows your /24 as a bar over all of it, above the /27 that beats it.
+  const last = lineHtml(START, 3);
+  assert.match(last, /^<div class="al-gutter"[^>]*><span style="top:0">\/24<\/span><span[^>]*>\/27<\/span>/);
+  assert.match(last, /class="al-mine" x="0" y="1.5" width="256"/);
+  assert.ok(last.includes("yours") && last.includes("AS59524"));
+  assert.match(lineHtml({ address: "145.128.14.40", mine: "" }, 3), /class="al-win" x="0" y="1.5" width="256"/);
 });
 
 test("reading what people type", () => {

@@ -5,7 +5,7 @@ import { count } from "#lib/format.ts";
 import { HEADER, cross, whole, type Packet } from "./model.ts";
 
 export const TOTAL = 4000;
-export const MTU = { min: 576, max: 1500 };
+export const MTU = { min: 1400, max: 1500 };
 export const START = [1500, 1500];
 const PAYLOAD = TOTAL - HEADER;
 const pct = (n: number): string => `${((n / PAYLOAD) * 100).toFixed(2)}%`;
@@ -47,5 +47,5 @@ ${slider(1, "Second link")}
 <p class="fc-result" data-part="result" aria-live="polite">${resultHtml(b, none)}</p>
 <div class="fc-head"><span>Length</span><span>Offset</span><span>MF</span></div>
 <div class="fc-rows" data-part="rows">${rowsHtml(b, none, false)}</div>
-<p class="fc-foot">Each piece sits where its bytes belong. Press a packet to lose it.</p>`;
+<p class="fc-foot">Each piece sits where its bytes belong. The offset counts in units of 8 bytes. Press a packet to lose it.</p>`;
 }

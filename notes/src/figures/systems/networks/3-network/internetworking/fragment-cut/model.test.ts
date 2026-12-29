@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { HEADER, cross, whole, type Packet } from "./model.ts";
-import { TOTAL, resultHtml } from "./render.ts";
+import { MTU, TOTAL, resultHtml } from "./render.ts";
 
 const recorded = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/3-network/internetworking-experiments/router_packets.json", import.meta.url), "utf8"));
 interface Seen { total: number; offset: number; mf: number }
@@ -27,6 +27,12 @@ test("every byte arrives once, and any missing packet ruins the datagram", () =>
     last.forEach((_, i) => assert.ok(!whole(last.filter((_, j) => j !== i))));
   }
   assert.deepEqual(recorded.reassembly, { "in order": true, reversed: true, "without 0": false, "without 1": false, "without 2": false });
+});
+
+test("no setting of the sliders needs more rows than style.css keeps free", () => {
+  let most = 0;
+  for (let a = MTU.min; a <= MTU.max; a += 4) for (let b = MTU.min; b <= MTU.max; b += 4) most = Math.max(most, cross(TOTAL, [a, b])[1].length);
+  assert.equal(most, 5);
 });
 
 test("the text's numbers", () => {
