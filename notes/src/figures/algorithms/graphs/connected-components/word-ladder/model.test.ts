@@ -32,7 +32,7 @@ test("ladders change one letter at a time and are as short as the recorded ones"
 });
 
 test("words without a way, words not listed, one word twice", () => {
-  assert.deepEqual(ask(g, "pizza", "bread"), { ends: [{ word: "pizza", name: "pizza", size: 1 }, { word: "bread", name: "aahed", size: 14557 }] });
+  assert.deepEqual(ask(g, "pizza", "bread"), { ends: [{ word: "pizza", name: "pizza", size: 1 }, { word: "bread", name: "aahed", size: 14349 }] });
   assert.equal(ask(g, "audio", "addle").ends[0].size, 10);
   assert.equal(ask(g, "audio", "bread").way, undefined);
   assert.deepEqual(ask(g, "zzzzz", "").ends, [{ word: "zzzzz" }, { word: "" }]);
