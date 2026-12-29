@@ -47,7 +47,12 @@ function rotated(order: number[], priority: number[]): number[] {
   let root: T = null;
   for (const k of order) root = put(root, k);
   const depth: number[] = [];
-  const walk = (t: T, d: number) => t && ((depth[t.key] = d), walk(t.l, d + 1), walk(t.r, d + 1));
+  const walk = (t: T, d: number): void => {
+    if (!t) return;
+    depth[t.key] = d;
+    walk(t.l, d + 1);
+    walk(t.r, d + 1);
+  };
   walk(root, 1);
   return depth;
 }
