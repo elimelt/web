@@ -14,7 +14,8 @@ transcripts the note shows (positions-*.txt):
   reuse     after a failover, new writes take the positions of lost ones, so
             a bare position is satisfied by a server that never had the write,
             and session.py returns a page without it; timeline.py says so instead
-            and goes on from the last position both logs share
+            and goes on from the last position both logs share, also when a
+            server is promoted between its look at the timeline and its write
   formats   what one UPDATE looks like in the write-ahead log and decoded
             into rows (printed to positions-formats.txt)
 
@@ -33,7 +34,7 @@ import sys
 import time
 
 from session import Session
-from timeline import DatedSession, Lost
+from timeline import DatedSession, Lost, history
 
 BIN = os.environ.get("PGBIN", "/usr/lib/postgresql/16/bin")
 BASE, OUT = map(os.path.abspath, sys.argv[1:3])
@@ -379,6 +380,17 @@ def reuse_check():
         sys.exit("the old leader should have been refused")
     except TimeoutError:
         pass
+    # A promotion between the session's look at the timeline and its write: the write counts, and nothing is lost.
+    def promoted_first(sql):
+        if sql.startswith("insert"):
+            far("select pg_promote()")
+            until(lambda: far("select pg_is_in_recovery()") == ["f"], "far leads")
+        return far(sql)
+    m = DatedSession(promoted_first, patience=0.3)
+    m.seen, m.line = int(far("select pg_last_wal_replay_lsn() - '0/0'")[0]), 2
+    m.write(f"insert into thread values ({n}, 'any news?')")
+    assert m.line == 3 and m.seen > history(far)[1][2]
+    assert "any news?" in m.write(page)[-1]
     print("timeline: ok")
     print("reuse: ok", {"token": token, "switch": end, "inserts": n - 9})
 

@@ -1,9 +1,11 @@
 """session.py, with the timeline its position was taken on as well.
 
-PostgreSQL numbers its logs, and every server keeps a history
-file that says where the earlier ones ended. A follower gets
-that file before it follows a new log, so once it has come as
+PostgreSQL numbers its logs, and a server on a later one keeps
+a history file that says where the earlier ones ended. A
+follower gets that file before it follows a new log, so once it has come as
 far as `seen` on the new log, it has the file too.
+
+If a write raises Lost, it may have been carried out.
 
 Needs the right to call pg_ls_waldir() and pg_read_file().
 """
@@ -54,4 +56,9 @@ class DatedSession(Session):
 
     def ask(self, machine, sql, position):
         self.check(machine)
-        return super().ask(machine, sql, position)
+        rows = machine(sql)
+        got = int(machine(f"select {position}")[0])
+        # It may have been promoted since the first check.
+        self.check(machine)
+        self.seen = max(self.seen, got)
+        return rows
