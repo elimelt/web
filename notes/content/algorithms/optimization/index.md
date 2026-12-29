@@ -14,9 +14,7 @@ authors:
 
 How can you tell that an answer is the best, or close to it, if nobody has tried all the others? Both notes compute a number that no answer can beat, and then compare.
 
-- [[algorithms/optimization/approximation-algorithms|Approximation algorithms]] is the one to start with. You choose families on a map of Florentine marriages until your answer and your proof meet. Finding the best answer is NP-hard in general, so on larger maps a gap may stay open. The note shows how to keep it within a factor of 2, and what happens to that factor in a harder problem.
-- [[algorithms/optimization/linear-programming|Linear programming]] shows where such numbers come from. Multiply the rules of the problem, add them up, and you have a limit on every answer. When there is a best answer, the best limit always equals it, and the multipliers say what each rule is worth to you.
+1. **[[algorithms/optimization/approximation-algorithms|Approximation algorithms]]**. Start with this one. You pick families on a map of Florentine marriages until your answer and your proof meet. On larger maps a gap may stay open, because finding the best answer is NP-hard. The note keeps it within a factor of 2, then turns to set cover, where no fixed factor is known.
+2. **[[algorithms/optimization/linear-programming|Linear programming]]**. This is where such numbers come from. Multiply the rules of the problem, add them up, and you have a limit on every answer. When there is a best answer, the best limit equals it, and the multipliers say what each rule is worth to you. This note has more algebra, and also covers the simplex method.
 
-The second has more algebra. It also covers the simplex method, and how to write a problem as a linear program in the first place.
-
-You may have met the idea already: a [[algorithms/graphs/network-flows|flow and a cut]] of the same size prove each other best. When the objective is curved, not straight, the place to go is [[math/optimization/index|continuous optimization]].
+You may have met the idea in **[[algorithms/graphs/network-flows|Network flow]]**, where a flow and a cut of the same size prove each other best. If your objective is curved and not straight, go to **[[math/optimization/index|Optimization]]** in the math notes.

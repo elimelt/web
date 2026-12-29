@@ -6,31 +6,34 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "What to read first among the graph notes, and the question each one answers, from counting the ends of edges to finding the most that can flow through a network."
+description: "Which graph note to read first and what each later one takes from it, with the question each one answers, from counting the ends of edges to finding the most that can flow through a network."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Most of these notes search a graph once and read an answer off the marks or the order. Network flow has to search again and again. Below, an arrow means that one note helps with the next.
+Two notes come first, because the others lean on them. After those, go wherever your question is.
 
-[[algorithms/graphs/graphs-intro|Undirected graphs]] → [[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/DFS|Depth-first search]] → [[algorithms/graphs/DAGs|DAGs]]
+## Start with these
 
-[[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/connected-components|Connected components]]
+1. **[[algorithms/graphs/graphs-intro|Undirected graphs]]**. Should the program keep lists or a table, and why do your friends have more friends than you?\
+   *First, because its counts give most of the running times here.*
+2. **[[algorithms/graphs/BFS|Breadth-first search]]**. What is the shortest way from here to everywhere, and how can one misplaced line make the search visit a single cell 48,620 times?\
+   *Second, because four of the notes below come back to this search.*
 
-[[algorithms/graphs/BFS|Breadth-first search]] → [[algorithms/graphs/bipartite-graphs|Bipartite graphs]] → [[algorithms/graphs/network-flows|Network flow]]
+## Then any of these
 
-[[algorithms/graphs/tree-intro|Trees]] fit in anywhere after the first.
+- **[[algorithms/graphs/tree-intro|Trees]]**. Why can five lines connect six dots, or make a loop, but never do both?\
+  *Needs only the first note.*
+- **[[algorithms/graphs/connected-components|Connected components]]**. Which things hang together, and how do you keep up while new links are still arriving?\
+  *After the two above, because it runs one search for every piece.*
+- **[[algorithms/graphs/DFS|Depth-first search]]**. What does a search know at the moment it is done with a vertex? Enough to find a cycle, and an order to build things in.\
+  *Where the search above takes the oldest vertex, this one takes the newest.*
+  - Then **[[algorithms/graphs/DAGs|DAGs]]**. What can start next, and how can a fourth worker make the whole job take longer?\
+    *Next, because that order, read backwards, is one way to line up the tasks.*
+- **[[algorithms/graphs/bipartite-graphs|Bipartite graphs]]**. Can two colors do? If not, there is an odd cycle to show for it.\
+  *After the two above, because a search hands out the colors.*
+  - Then **[[algorithms/graphs/network-flows|Network flow]]**. How much can get through, and what proves that no more can? The same proof cuts a person out of a photo.\
+    *Next, because its puzzle about knights needs the two colors.*
 
-## The question each one answers
-
-- **Undirected graphs.** Should the program keep lists or a table? Counting the two ends of every edge decides it, and also explains why your friends have more friends than you.
-- **Trees.** Why can five lines connect six dots, or make a loop, but never do both? Most facts about trees are the same count.
-- **Breadth-first search.** What is the shortest way from here to everywhere, and why can one misplaced line make the search visit a single cell 48,620 times?
-- **Depth-first search.** What does a search know at the moment it is done with a vertex? Enough to find a cycle, an order to build things in, and the parts that can't be pulled apart.
-- **Connected components.** Which things hang together, and how do you keep up while new links are still arriving? That second half is union-find.
-- **Bipartite graphs.** Can two colors do? If not, there is an odd cycle to show for it. Matching is in the folds at the end.
-- **DAGs.** What can start next, and how can a fourth worker make the whole job take longer?
-- **Network flow.** How much can get through, and what proves that no more can? The same proof cuts a figure out of a photo or fits knights on a chessboard.
-
-Half-remembered lemmas and minimum spanning trees are in the [[reference/cheatsheets/algorithms/graphs|graph cheatsheet]], and puzzles that turn out to be graphs in the [[algorithms/practice/bfs-pattern|BFS pattern]].
+For half-remembered lemmas and minimum spanning trees there is the **[[reference/cheatsheets/algorithms/graphs|Graphs cheatsheet]]**. Puzzles that turn out to be graphs are in the **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**.
