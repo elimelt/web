@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { shapes } from "./draw.ts";
+import * as nodes from "./nodes/model.ts";
+import * as span from "./span/model.ts";
+import { mulberry32, rangeTree, run, size, type Tree } from "./steal.ts";
+import * as thief from "./thief/model.ts";
+
+const LAB = new URL("../../../../../../content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab/", import.meta.url);
+const read = (name: string) => JSON.parse(readFileSync(new URL(name, LAB), "utf8"));
+
+/** fib(k) goes on with fib(k-2) and offers fib(k-1), as in ws_sim.py. */
+function fibTree(k: number): Tree & { k: number[] } {
+  const t = { lo: [] as number[], hi: [] as number[], depth: [] as number[], parent: [] as number[], first: [] as number[], second: [] as number[], k: [] as number[] };
+  const add = (n: number, parent: number, depth: number, lo: number): number => {
+    const id = t.lo.length;
+    t.lo.push(lo); t.hi.push(lo + 1); t.depth.push(depth); t.parent.push(parent); t.first.push(-1); t.second.push(-1); t.k.push(n);
+    if (n >= 2) {
+      t.first[id] = add(n - 2, id, depth + 1, lo);
+      t.second[id] = add(n - 1, id, depth + 1, t.hi[t.first[id]]);
+      t.hi[id] = t.hi[t.second[id]];
+    }
+    return id;
+  };
+  add(k, -1, 0, 0);
+  return t;
+}
+
+test("fib runs as the Python simulator recorded them", () => {
+  for (const f of read("ws-sim-fixtures.json")) {
+    const tree = fibTree(f.n);
+    const r = run({ tree, workers: f.P, seed: f.seed });
+    assert.deepEqual([r.ticks, r.work, r.attempts, r.steals.length, r.peak], [f.T, f.work, f.attempts, f.steals, f.peak_deque], `fib(${f.n}) on ${f.P}, seed ${f.seed}`);
+    if (!f.cells) continue;
+    const cells = f.cells as string[];
+    const stole = cells.flatMap((row, t) => [...row].flatMap((c, w) => (c === "s" ? [`${t + 1} ${w}`] : [])));
+    assert.deepEqual(r.steals.map((s) => `${s.tick} ${s.thief}`), stole);
+  }
+});
+
+test("every call runs once, after its parent, and each tick is work or a try", () => {
+  for (const cut of [0.03, 0.3, 0.5, 0.9]) {
+    for (const workers of [1, 2, 4, 7]) {
+      for (const pick of [undefined, (d: number[]) => d.length - 1]) {
+        const tree = rangeTree(300, cut);
+        const s = size(tree);
+        const r = run({ tree, workers, seed: 5, pick });
+        assert.equal(r.work, s.work);
+        assert.equal(workers * r.ticks, s.work + r.attempts);
+        assert.ok(r.ticks >= Math.max(s.work / workers, s.span));
+        assert.equal(tree.lo.length, 599);
+        r.at.forEach((t, c) => {
+          assert.ok(t > 0);
+          if (tree.parent[c] >= 0) assert.ok(t > r.at[tree.parent[c]] && r.joined[c] < r.joined[tree.parent[c]]);
+        });
+      }
+    }
+  }
+});
+
+test("the span is the run time of a crowd", () => {
+  for (const cut of [0.5, 0.8]) {
+    const tree = rangeTree(16, cut);
+    // Far more workers than calls: a waiting task is found at once, but costs a tick of stealing.
+    const r = run({ tree, workers: 64, seed: 1 });
+    assert.ok(r.ticks >= size(tree).span && r.ticks < 3 * size(tree).span);
+  }
+});
+
+test("the drawing covers each row of the tree and nothing twice", () => {
+  const tree = rangeTree(97, 0.7);
+  const svg = shapes(tree, 97, 10, () => "x");
+  const area = [...svg.matchAll(/h([\d.]+)v/g)].reduce((a, m) => a + Number(m[1]), 0);
+  assert.ok(Math.abs(area - tree.lo.reduce((a, lo, c) => a + tree.hi[c] - lo, 0)) < 1);
+});
+
+test("the text on the thief", () => {
+  const oldest = thief.play(thief.auto("oldest"));
+  const newest = thief.play(thief.auto("newest"));
+  assert.equal(oldest.steals.length, 3);
+  assert.equal(newest.steals.length, 12);
+  const first = thief.play([]);
+  assert.equal(first.waiting, 0);
+  assert.equal(first.deques[1].length, 4);
+  assert.equal(thief.kept(thief.play([3]), 0), 3);
+  const mean = [0, 0];
+  for (let k = 1; k <= 200; k++) {
+    const tree = rangeTree(64, (lo, hi) => {
+      const random = mulberry32(k * 1e6 + lo * 1009 + hi);
+      random();
+      return 0.15 + 0.7 * random();
+    });
+    mean[0] += run({ tree, workers: 2 }).steals.length / 200;
+    mean[1] += run({ tree, workers: 2, pick: (d) => d.length - 1 }).steals.length / 200;
+  }
+  assert.deepEqual(mean.map((m) => m.toFixed(1)), ["4.0", "6.3"]);
+  // Any choices at all end in a finished run.
+  let choices: number[] = [];
+  for (let i = 0; ; i++) {
+    const r = thief.play(choices);
+    if (r.waiting < 0) break;
+    choices = [...choices, (i * 7) % r.deques[1 - r.waiting].length];
+  }
+});
+
+test("the text on size and span", () => {
+  assert.deepEqual(span.PIECES.map((p) => span.once(p, 0.5).attempts), [14, 14, 14, 14]);
+  assert.deepEqual(span.PIECES.map((p) => span.once(p, 0.97).attempts), [282, 286, 282, 406]);
+  assert.equal(span.once(4096, 0.9).steals.length, 56);
+  assert.equal(span.once(4096, 0.9, "newest").steals.length, 1192);
+  const c = span.sweep().map((p) => p.attempts / (span.WORKERS * p.span));
+  assert.ok(Math.min(...c) > 0.2 && Math.max(...c) < 0.7);
+  const rows = read("ws-sim-sweep.json");
+  const at = (n: number) => rows.find((r: { n: number; P: number }) => r.n === n && r.P === 64);
+  assert.equal(Math.round(at(24).speedup_median), 63);
+  assert.equal(Math.round(at(12).speedup_median), 17);
+  assert.equal(Math.round(at(24).T1 / at(24).Tinf), 4789);
+  assert.equal(Math.round(at(12).T1 / at(12).Tinf), 30);
+});
+
+test("the text on two nodes", () => {
+  const share = (near: boolean, start: boolean) => Math.round(nodes.mean({ near, start }, 200).across * 100);
+  assert.deepEqual([share(false, false), share(true, false), share(false, true), share(true, true)], [40, 50, 40, 20]);
+  const ticks = (near: boolean, start: boolean) => nodes.mean({ near, start }, 200).ticks;
+  assert.equal(Math.round(100 * (1 - ticks(true, true) / ticks(false, false))), 11);
+  let kept = 0;
+  for (let s = 1; s <= 200; s++) {
+    const r = nodes.once({ near: true, start: false }, s);
+    if (nodes.node(r.steals.find((x) => x.call === nodes.TREE.second[0])!.thief) === 0) kept++;
+  }
+  assert.ok(kept >= 196);
+});
+
+test("the text on a second run over the same array", () => {
+  const again = (workers: number) => {
+    let same = 0, before: number[] | null = null;
+    for (let s = 1; s <= 200; s++) {
+      const r = run({ tree: nodes.TREE, workers, seed: s, cost: () => 6 });
+      const by = nodes.LEAVES.map((c) => r.by[c]);
+      if (before) by.forEach((w, i) => (same += w === before![i] ? 1 : 0));
+      before = by;
+    }
+    return Math.round((100 * same) / 199 / nodes.PIECES);
+  };
+  assert.deepEqual([again(4), again(8)], [33, 15]);
+});
+
+test("the text on the machine", () => {
+  const rows = read("bench-summary.json");
+  const ms = (mode: string, workers: number, n = 32, cutoff = 2) => rows.find((r: Record<string, unknown>) => r.workload === "fib" && r.mode === mode && r.workers === workers && r.n === n && r.cutoff === cutoff);
+  assert.equal(ms("ws", 2).spawns, 3524577);
+  assert.equal(ms("ws", 2).steals_median, 15);
+  assert.deepEqual([ms("central", 1), ms("central", 2), ms("ws", 1), ms("ws", 2)].map((r) => Math.round(r.median_s * 1000)), [106, 913, 52, 26]);
+  assert.equal(ms("ws", 2, 42, 16).steals_median, 17);
+  assert.ok(Math.abs(ms("ws", 2, 42, 16).speedup_vs_seq - 2.01) < 0.01);
+});
