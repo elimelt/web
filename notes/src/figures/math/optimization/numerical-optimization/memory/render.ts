@@ -33,7 +33,11 @@ export function chart(s: State): string {
     const x = linear(0, STEPS, l, r), y = log(LOW, TOP, base, top);
     const rules = ([[1, "1"], [1e-3, "0.001"]] as [number, string][]).map(([v, t]) => `<path class="oc-rule" d="M${l} ${y(v).toFixed(1)}H${r}"/>${text(l - 8, y(v) + 4, t, "", "end")}`).join("");
     const goal = `<path class="om-goal" d="M${l} ${y(GOAL).toFixed(1)}H${r}"/>${text(l - 8, y(GOAL) + 4, "a millionth", "", "end")}`;
-    const plain = `<path class="oc-other" d="${curve(errors(PLAIN, 1, STEPS), x, y)}"/>${text(r, y(1) - 8, "0.0198 without memory", "", "end")}`;
+    // Its name ends where the dotted line does, clear of the line at both ends of the words.
+    const without = errors(PLAIN, 1, STEPS);
+    const [name, words] = (narrow ? ["without memory", 88] : ["0.0198 without memory", 145]) as [string, number];
+    const first = Math.round(STEPS * (1 - words / (r - l)));
+    const plain = `<path class="oc-other" d="${curve(without, x, y)}"/>${text(r, y(Math.abs(without[first])) - 7, name, "", "end")}`;
     const axis = [0, 100, STEPS].map((k) => text(x(k), base + 18, k === STEPS ? `${k} steps` : String(k), "", k === 0 ? "start" : k === STEPS ? "end" : "middle")).join("");
     const lines = `<path class="om-along" d="${curve(errors(s, 1, STEPS), x, y)}"/><path class="om-across" d="${curve(errors(s, 100, STEPS), x, y)}"/>`;
     return { h, body: `${text(l, 13, "Error, on either side")}${rules}${goal}${plain}${lines}${axis}` };
