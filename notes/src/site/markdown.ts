@@ -91,6 +91,16 @@ export function remarkNotes() {
         parent.children!.splice(i, 1, ...out);
         return i + out.length;
       }
+      // $$…$$ alone on one line is a formula of its own, not one in a sentence.
+      if (node.type === "paragraph" && parent && node.children?.length === 1 && node.children[0].type === "inlineMath") {
+        const math = node.children[0];
+        const at = (math.position as { start: { offset?: number } } | undefined)?.start.offset;
+        if (at !== undefined && String(vfile.value).startsWith("$$", at)) {
+          const code = { type: "element", tagName: "code", properties: { className: ["language-math", "math-display"] }, children: [text(math.value!)] };
+          parent.children![i] = { type: "math", value: math.value, data: { hName: "pre", hChildren: [code] } };
+          return i + 1;
+        }
+      }
       if (["link", "image", "definition"].includes(node.type) && node.url) node.url = checked(node.url, file, node);
       if (node.type === "code" && node.lang === "mermaid" && parent) {
         parent.children![i] = {
@@ -99,6 +109,10 @@ export function remarkNotes() {
         };
       }
       if (node.type === "blockquote") callout(node);
+      if (node.type === "table" && parent && parent.type !== "tableBox") {
+        parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
+        return i;
+      }
       // A link to a notebook on a line of its own shows the notebook, folded.
       const only = node.type === "paragraph" && node.children?.length === 1 ? node.children[0] : undefined;
       if (parent && only?.type === "link" && /^[^:]*\.ipynb$/.test(only.url ?? "")) {
