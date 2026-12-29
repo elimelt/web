@@ -8,7 +8,7 @@ export const DEFAULT: Launch = { size: 1024, warps: 4, even: true };
 export const THREAD = 5;
 const ROW = 128;
 
-const span = ([a, b]: [number, number]): string => (a === b ? `${a}` : `${a}–${b}`);
+const span = ([a, b]: [number, number]): string => (a === b ? `${a}` : `<span class="tb-run">${a}–${b}</span>`);
 
 /** "20–23, 148–151, 276–279 and so on to 916–919" */
 function list(all: [number, number][]): string {
@@ -32,7 +32,7 @@ export function loadsHtml(l: Launch, thread: number): string {
   return `<p>It loads <code>a</code> with <b>${one.length} ${one.length === 1 ? "instruction" : "instructions"}</b> of ${bytes} bytes, and <code>b</code> likewise:</p><ul class="tb-loads">${chips}</ul>`;
 }
 
-/** The block, each row 128 elements wide: the thread's cells on its warp's. */
+/** The block, each row 128 elements wide: the thread's loads on its warp's share. */
 export function blockHtml(l: Launch, thread: number): string {
   const warp = Math.floor(thread / LANES);
   const rows = Array.from({ length: l.size / ROW }, () => "");
@@ -47,7 +47,7 @@ export function blockHtml(l: Launch, thread: number): string {
   // A warp's 32 threads take neighbouring runs, so its share is runs too.
   const last = runs(l, warp * LANES + LANES - 1);
   runs(l, warp * LANES).forEach((r, i) => add(r[0], last[i][1], "tb-warp"));
-  for (const r of runs(l, thread)) add(r[0], r[1], "tb-mine");
+  for (const r of loads(l, thread)) add(r[0], r[1], "tb-mine");
   return rows.map((r) => `<div class="tb-row">${r}</div>`).join("");
 }
 
@@ -68,9 +68,9 @@ const underscored = (n: number): string => count(n).replace(/,/g, "_");
 
 export function render(): string {
   const l = DEFAULT;
-  return `<div class="tb-call"><span>add_kernel[grid](a, b, c,</span> <label>n=<select name="n" disabled>${options([N.even, N.odd], N.even, underscored)}</select>,</label> <label>BLOCK_SIZE=<select name="size" disabled>${options(SIZES, l.size)}</select>,</label> <label>num_warps=<select name="warps" disabled>${options(WARPS, l.warps)}</select>)</label></div>
-<div class="tb-say" aria-live="polite"><p><label>Thread <input name="thread" type="number" min="0" max="${LANES * l.warps - 1}" value="${THREAD}" inputmode="numeric" disabled></label> <span data-part="say">${say(l, THREAD)}</span></p><div data-part="loads">${loadsHtml(l, THREAD)}</div></div>
+  return `<div class="tb-call"><span>add_kernel[grid](a, b, c,</span><label>n=<select name="n" disabled>${options([N.even, N.odd], N.even, underscored)}</select>,</label> <label>BLOCK_SIZE=<select name="size" disabled>${options(SIZES, l.size)}</select>,</label> <label>num_warps=<select name="warps" disabled>${options(WARPS, l.warps)}</select>)</label></div>
+<div class="tb-shown"><div class="tb-say" aria-live="polite"><p><label>Thread <input name="thread" type="number" min="0" max="${LANES * l.warps - 1}" value="${THREAD}" inputmode="numeric" disabled></label> <span data-part="say">${say(l, THREAD)}</span></p><div data-part="loads">${loadsHtml(l, THREAD)}</div></div>
 <div class="tb-key" data-part="key">${keyHtml(l, THREAD)}</div>
 <div class="tb-block"><div class="tb-rows" data-part="rows" aria-hidden="true">${rowsHtml(l)}</div><div class="tb-strip" data-part="strip" aria-hidden="true">${blockHtml(l, THREAD)}</div></div>
-<p class="tb-cap">The elements of the first block, 128 to a row. Point at one to see whose it is.</p>`;
+<p class="tb-cap">The first block, 128 elements to a row. One solid mark is one load. Press an element to see whose it is.</p></div>`;
 }
