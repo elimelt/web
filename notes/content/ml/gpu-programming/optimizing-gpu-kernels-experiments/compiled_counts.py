@@ -20,6 +20,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NVCC = os.environ.get("NVCC", "nvcc")
+# Arithmetic on integers, a warp's lanes together (the U... ones run beside it).
+INTEGER = {"IMAD", "ISETP", "IADD3", "VIADD", "LEA", "SHF", "LOP3", "PRMT", "MOV"}
 OBJDUMP = str(Path(NVCC).with_name("cuobjdump")) if "/" in NVCC else "cuobjdump"
 
 
@@ -41,18 +43,20 @@ def disassemble(*flags):
 
 def walk(code, trips=1):
     """Instructions issued by a warp, as (warps without thread 0, the block's
-    first warp), and by one pass of the loop body (0 if there is no loop)."""
+    first warp), by one pass of the loop body (0 if there is no loop), and the
+    first warp's integer instructions."""
     index = {address: i for i, (address, _) in enumerate(code)}
-    i = n = body = 0
+    i = n = body = integer = 0
     left = {}
     others = None
     while True:
         address, text = code[i]
         n += 1
         op = re.sub(r"^@!?P\d ", "", text)
+        integer += re.split(r"[. ]", op)[0] in INTEGER
         if op == "EXIT":
             if text == op:
-                return others or n, n, body
+                return others or n, n, body, integer
             others = n
         if m := re.match(r"BRA 0x([0-9a-f]+)", op):
             target = int(m[1], 16)
@@ -71,9 +75,9 @@ def main():
 
     def add(name, code, trips=1, guard=False):
         """guard: the predicated EXIT is for threads out of range, so no warp takes it."""
-        others, first, body = walk(code, trips)
+        others, first, body, integer = walk(code, trips)
         others = first if guard else others
-        counts[name] = {"static": len(code) - 1, "loop_body": body, "warp": others, "first_warp": first}
+        counts[name] = {"static": len(code) - 1, "loop_body": body, "warp": others, "first_warp": first, "integer": integer}
         listing.append(f"== {name}")
         listing.extend(f"{a:04x}  {t}" for a, t in code)
 
@@ -92,9 +96,9 @@ def main():
 
     (HERE / "results/compiled_counts.json").write_text(json.dumps(counts, indent=1) + "\n")
     (HERE / "results/kernels.sass.txt").write_text("\n".join(listing) + "\n")
-    print(f"{'kernel':24s}{'static':>8s}{'loop':>6s}{'warp':>6s}{'first':>7s}")
+    print(f"{'kernel':24s}{'static':>8s}{'loop':>6s}{'warp':>6s}{'first':>7s}{'integer':>9s}")
     for name, c in counts.items():
-        print(f"{name:24s}{c['static']:8d}{c['loop_body']:6d}{c['warp']:6d}{c['first_warp']:7d}")
+        print(f"{name:24s}{c['static']:8d}{c['loop_body']:6d}{c['warp']:6d}{c['first_warp']:7d}{c['integer']:9d}")
 
 
 if __name__ == "__main__":

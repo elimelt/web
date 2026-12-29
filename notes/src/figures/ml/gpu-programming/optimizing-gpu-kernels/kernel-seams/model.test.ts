@@ -41,6 +41,13 @@ test("the totals the text gives", () => {
   assert.equal(total(READ, apart()).run.toFixed(0), "2037");
   assert.equal(total(READ, usual()).run.toFixed(0), "1816");
   assert.ok(total(WRITE, apart()).run - total(WRITE, usual()).run < 0.1);
+  assert.ok(Math.abs(READ.tokens * 2 * 4096 - 33.6e6) < 0.1e6, "33 MB a row of the stream");
+  // With arithmetic at 0.55 of its peak, joining the usual six saves 6% and not 11%.
+  const slow = (joined: boolean[]) => kernels(joined).reduce((n, k) => {
+    const { flop, bytes } = kernel(READ, ...k);
+    return n + Math.max(flop / 0.55 / 989e6, bytes / 3.35e6) + 0.9;
+  }, 0);
+  assert.equal((1 - slow(usual()) / slow(apart())).toFixed(2), "0.06");
   same(total(WRITE, apart()).launch - total(WRITE, usual()).launch, 5.4, "six launches");
 });
 
@@ -48,5 +55,6 @@ test("markup", () => {
   assert.equal(chainHtml(apart(), true).match(/ks-kernel/g)?.length, 11);
   assert.equal(chainHtml(usual(), true).match(/data-seam/g)?.length, 10);
   assert.match(barsHtml(apart()), /in 11 kernels/);
+  assert.match(barsHtml(apart()), /Nothing joined/);
   assert.match(render(), /disabled/);
 });

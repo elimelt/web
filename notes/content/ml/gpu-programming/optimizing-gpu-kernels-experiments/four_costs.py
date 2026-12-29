@@ -1,4 +1,4 @@
-"""What each of four resources alone would need, on an H100 SXM, for the five
+"""What each of four resources alone would need, on an H100 SXM, for the four
 kernels of the note's figure and for the changes a reader can try.
 
   hbm       bytes to and from HBM / 3.35 TB/s
@@ -66,7 +66,6 @@ TRANSPOSE = {
     "as": transpose("transpose_tiled", two_way, tiled_passes(32, 32), (N // 32) ** 2 * 8),
     "pad": transpose("transpose_tiled_padded", two_way, tiled_passes(32, 33), (N // 32) ** 2 * 8),
     "big": transpose("transpose_tiled_64", two_way, tiled_passes(64, 64), (N // 64) ** 2 * 16),
-    "none": transpose("transpose_rows", two_way // 2 + N * N, 0, N * N // 32),
 }
 
 # ---- Sum of 2^22 integers in blocks of 128 threads, all levels of the tree.
@@ -102,7 +101,6 @@ REDUCTION = {
     "as": reduction("reduce1", 1),
     "index": reduction("reduce2", 2),
     "halve": reduction("reduce3", 3),
-    "fixed": reduction("reduce1_fixed", 1),
     "sum32": reduction("reduce1_sum32", 1, per_block=128 * 32),
 }
 FIXED = {k: reduction(f"reduce{k}_fixed", k, wide=k == 2) for k in (1, 2, 3)}
@@ -127,8 +125,6 @@ PRODUCT = {
     "as": product(16, 16, MMA),
     "tile": product(128, 128, WGMMA),
     "tensor": product(16, 16, MMA, tensor=2 * TENSOR),
-    # 132 blocks in step, as one tile of 11 x 12 blocks: the ideal, not a kernel.
-    "share": product(11 * 128, 12 * 128, WGMMA),
 }
 
 # ---- Residual add, then RMSNorm, on rows of 4,096 in BF16, one block of 256 threads a row.
@@ -161,40 +157,15 @@ RESIDUAL = {
     "as": residual_norm(64, False),
     "join": residual_norm(64, True),
     "graph": residual_norm(64, False, REPLAY),
-    "rows": residual_norm(4096, False),
-    "rowsjoin": residual_norm(4096, True),
 }
 
-# ---- One Llama 2 7B layer writing one token, 1,024 tokens in the cache, BF16.
-# Elements read and written by each of the 11 operators, by hand; the figure
-# with the seams tests its own tally against the same numbers (make_seams.py).
-
-from make_seams import common, ops  # noqa: E402
-
-
-def decode(batch=1, fused=False, weight_bytes=2, launch=LAUNCH):
-    table = ops("decode", batch, 1024)
-    flop = sum(o[0] for o in table.values())
-    if fused:
-        kernels = common("decode", batch, 1024)
-        elements, count = sum(k[1] for k in kernels), len(kernels)
-    else:
-        elements, count = sum(o[1] + o[2] for o in table.values()), len(table)
-    weights = 4 * D * D + 3 * D * 11008
-    data = (elements - weights) * 2 + weights * weight_bytes
-    t = us(data, data / PASS, flop=flop, launches=count, launch=launch)
-    return {k: v / batch for k, v in t.items()}
+def half_rate_integers(name):
+    """Issue slots of a warp if integer arithmetic could use only two of the four a clock."""
+    c = COMPILED[name]
+    return max(c["first_warp"], 2 * c["integer"])
 
 
-DECODE = {
-    "as": decode(),
-    "fuse": decode(fused=True),
-    "int8": decode(weight_bytes=1),
-    "graph": decode(launch=REPLAY),
-    "batch": decode(batch=16),
-}
-
-CASES = {"transpose": TRANSPOSE, "reduction": REDUCTION, "product": PRODUCT, "residual": RESIDUAL, "decode": DECODE}
+CASES = {"transpose": TRANSPOSE, "reduction": REDUCTION, "product": PRODUCT, "residual": RESIDUAL}
 
 
 def main():
@@ -209,6 +180,11 @@ def main():
     for T in (1, 16, 32, 64, 128, 256, 512, 590, 1024):
         t = product(T, T, WGMMA)
         print(f"  {T:5d} {t['hbm']:10.1f} {t['issue']:8.1f}   FP32 sums of a tile {T * T * 4 / 1e3:9.1f} kB")
+    l2 = 2 * M**3 / 128 * 2 / (PRODUCT["tile"]["issue"] / 1e6)
+    print(f"== L2 cache, 128 x 128 tiles at the Tensor Cores' full rate: {l2 / 1e12:.1f} TB/s; measured {4470 * CLOCK / 1e12:.1f}")
+    print("== issue slots of a block's first warp, and if integer arithmetic ran at half the rate")
+    for name in COMPILED:
+        print(f"  {name:24s}{COMPILED[name]['first_warp']:5d}{half_rate_integers(name):5d}")
     print("== passes of the loop, blocks of 128:", [loop_passes(k) for k in (1, 2, 3)], "kernel 2 with a 64-bit load:", loop_passes(2, True))
 
 

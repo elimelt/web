@@ -1,4 +1,4 @@
-// Five kernels, what each of four resources alone would need for them on an
+// Four kernels, what each of four resources alone would need for them on an
 // H100, and the changes a reader can try. The times come from four_costs.py in
 // the note's experiment folder (data.json); the test works them out again.
 
@@ -23,6 +23,8 @@ export interface Case {
   id: string;
   label: string;
   what: string;
+  /** Marks of the case's scale in µs, from 0; every change is drawn on it. */
+  marks: number[];
   changes: Change[];
 }
 
@@ -31,52 +33,41 @@ export const CASES: Case[] = [
     id: "transpose",
     label: "Transpose",
     what: "8,192 × 8,192 floats, turned one 32 × 32 tile at a time in shared memory",
+    marks: [0, 100, 200, 300],
     changes: [
-      { id: "none", label: "Drop the tile", why: "No shared memory, no conflicts. But the writes are out of order again, and each moves 32 bytes to store 4." },
-      { id: "big", label: "Use 64 × 64 tiles", why: "A column of the larger tile still lies in a single bank, and HBM traffic was already the least possible." },
-      { id: "pad", label: "Add an empty 33rd column", why: "A column's 32 words now lie in 32 different banks, and one pass serves the whole warp." },
+      { id: "big", label: "Use 64 × 64 tiles", why: "A column of the larger tile still lies in a single bank." },
+      { id: "pad", label: "Add an empty 33rd column", why: "A column's 32 words now lie in 32 different banks." },
     ],
   },
   {
     id: "reduction",
     label: "Reduction",
-    what: "4 million integers, Harris’s kernel 1, blocks of 128 threads sized at launch",
+    what: "4 million integers, Harris’s first loop, blocks of 128 threads",
+    marks: [0, 10, 20, 30],
     changes: [
-      { id: "index", label: "Change the index", why: "Harris’s edit. The remainder goes, and the passes stay." },
-      { id: "halve", label: "Work on neighbouring words", why: "Kernel 3. Fewer passes and shorter steps, but every warp still issues all seven steps." },
-      { id: "fixed", label: "Fix the block size in the code", why: "The compiler unrolls the loop, and each remainder becomes a bit mask." },
-      { id: "sum32", label: "Let each thread first add 32", why: "The tree now combines 32 times fewer numbers. What is left is reading the input." },
+      { id: "index", label: "Change the index", why: "Harris’s edit removes the remainder." },
+      { id: "halve", label: "Add neighbouring words", why: "His third loop makes fewer passes, and its steps are shorter too." },
+      { id: "sum32", label: "Let each thread first add 32", why: "The loop has 32 times fewer numbers left to combine." },
     ],
   },
   {
     id: "product",
     label: "Matrix product",
-    what: "4,096 × 4,096 in BF16 on the Tensor Cores, one 16 × 16 piece of the output per block",
+    what: "4,096 × 4,096 in BF16, one 16 × 16 piece of the result per block of threads",
+    marks: [0, 2000, 4000, 6000],
     changes: [
       { id: "tensor", label: "Double the Tensor Cores", why: "They were already waiting for memory most of the time." },
-      { id: "tile", label: "Use 128 × 128 pieces", why: "Every element loaded is used 128 times instead of 16. HBM still needs 4.7 times as long as the arithmetic." },
-      { id: "share", label: "128 × 128, and share loads", why: "An ideal: 132 blocks work side by side in step, and what several need leaves HBM once." },
+      { id: "tile", label: "Use 128 × 128 pieces", why: "Every number loaded is used 128 times instead of 16." },
     ],
   },
   {
     id: "residual",
     label: "Add, then norm",
-    what: "a residual add and an RMSNorm as two kernels, 64 tokens of 4,096 BF16 numbers",
+    what: "two small kernels in a row, on 64 tokens of 4,096 BF16 numbers",
+    marks: [0, 0.5, 1, 1.5, 2],
     changes: [
       { id: "graph", label: "Replay both as a CUDA graph", why: "The same two kernels, launched more cheaply." },
       { id: "join", label: "Join them", why: "One launch less, and the norm no longer reads the sum back." },
-      { id: "rows", label: "Keep two, run 4,096 tokens", why: "64 times the data for the same two launches." },
-      { id: "rowsjoin", label: "Join them, run 4,096 tokens", why: "Now the read that joining saves, 10 µs, is worth more than the launch." },
-    ],
-  },
-  {
-    id: "decode",
-    label: "Decode layer",
-    what: "one Llama 2 7B layer as 11 kernels, writing one token after 1,024 others; times per token",
-    changes: [
-      { id: "fuse", label: "Join 11 kernels into 5", why: "Six launches fewer. The weights still have to be read." },
-      { id: "int8", label: "Store the weights in 8 bits", why: "Half the bytes for nearly everything the layer reads." },
-      { id: "batch", label: "Run 16 requests together", why: "They share one reading of the weights and one set of launches." },
     ],
   },
 ];
@@ -93,13 +84,10 @@ export function times(caseId: string, change = "as"): Times {
 /** The resource that alone would take the longest. */
 export const longest = (t: Times): CostId => COSTS.reduce<CostId>((a, c) => (t[c.id] > t[a] ? c.id : a), "hbm");
 
-/** Place of a time on the one scale of all cases, 0.01 µs to 10 ms, in percent; 0 for nothing at all. */
-export const LOW = -2;
-export const HIGH = 4;
-export const place = (us: number): number => (us <= 0 ? 0 : Math.min(100, Math.max(0, ((Math.log10(us) - LOW) / (HIGH - LOW)) * 100)));
+/** Length of a bar in percent of the case's scale. */
+export const share = (us: number, { marks }: Case): number => (us / marks[marks.length - 1]) * 100;
 
 export function time(us: number): string {
-  if (us === 0) return "none";
   const [v, unit] = us >= 999.5 ? [us / 1000, "ms"] : [us, "µs"];
   return `${v >= 100 ? Math.round(v) : v >= 10 ? Number(v.toFixed(1)) : Number(v.toPrecision(2))} ${unit}`;
 }
