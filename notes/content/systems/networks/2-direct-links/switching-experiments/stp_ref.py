@@ -1,18 +1,11 @@
-"""Reference model of 802.1D (1998) spanning tree as Linux implements it.
+"""A reference for tree.py: 802.1D (1998) spanning tree as Linux implements it.
 
-Written separately from the figure's TypeScript model
-(quartz-site/plugins/mdx/src/components/switched-lan/model.ts) to check it.
-It follows the procedures of net/bridge/br_stp.c, br_stp_timer.c and
-br_stp_if.c (Linux 6.18) one by one, with times in integer milliseconds and
-BPDUs delivered in FIFO order without delay. Both models fire timers that
-fall due together in the same order: by switch, then the hello timer, then
-for each port its message age, forward delay and hold timers.
-
-    python3 stp_ref.py            # writes figure_fixtures.json
+It follows the procedures of net/bridge/br_stp.c, br_stp_timer.c and br_stp_if.c
+(Linux 6.18) one by one, with every timer, in integer milliseconds, and messages
+delivered in order without delay. tree.py has none of this machinery. test_tree.py
+checks that both end in the same tree.
 """
 
-import json
-import random
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -254,29 +247,6 @@ class Lan:
                         self.deliver()
 
 
-def run(switches, links, hosts, fail=-1, fail_at=41000, end=None):
-    end = fail_at + 60000 if end is None else end
-    lan = Lan(switches, links, hosts)
-    lan.start()
-    done = fail < 0
-    while True:
-        n = lan.next_time()
-        if not done and (n is None or n >= fail_at):
-            lan.t = fail_at
-            lan.fail(fail)
-            done = True
-            continue
-        if n is None or n > end:
-            break
-        lan.fire(n)
-    idx = {b.name: i for i, b in enumerate(lan.bridges)}
-    return {
-        # one "time/switch index/port number/state letter" item per port state change
-        "log": " ".join(f"{t}/{idx[n]}/{no}/{st[0]}" for t, n, no, st in lan.log),
-        "final": [[b.name, b.root, b.cost, b.root_port.no if b.root_port else 0] for b in lan.bridges],
-    }
-
-
 def random_case(rng):
     n = rng.randint(3, 7)
     ids = rng.sample(range(1, 200), n)
@@ -292,25 +262,3 @@ def random_case(rng):
     fail = rng.randrange(len(links)) if rng.random() < 0.85 else -1
     fail_at = rng.choice([31000, 41000, 41500, 45000, 46999])
     return switches, links, hosts, fail, fail_at
-
-
-def main():
-    lan = (
-        [("S1", 4096), ("S2", 8192), ("S3", 12288), ("S4", 16384)],
-        [("S1", "S2", 4), ("S1", "S3", 4), ("S2", "S3", 4), ("S3", "S4", 4), ("S2", "S4", 19)],
-        [("A", "S4"), ("B", "S2"), ("C", "S3")],
-    )
-    cases = []
-    for fail in range(-1, len(lan[1])):
-        cases.append({"name": f"lan-fail-{fail}", "switches": lan[0], "links": lan[1], "hosts": lan[2], "fail": fail, "fail_at": 41000, **run(*lan, fail)})
-    rng = random.Random(20261207)
-    for k in range(90):
-        sw, li, ho, fail, fail_at = random_case(rng)
-        cases.append({"name": f"random-{k}", "switches": sw, "links": li, "hosts": ho, "fail": fail, "fail_at": fail_at, **run(sw, li, ho, fail, fail_at)})
-    with open("figure_fixtures.json", "w") as f:
-        json.dump({"cases": cases}, f, separators=(",", ":"))
-    print(len(cases), "cases")
-
-
-if __name__ == "__main__":
-    main()
