@@ -5,7 +5,7 @@ import { BEST, MOST, PROFIT, RULES, mix, third, type Mix } from "./model.ts";
 
 export const OPENING = [6, 0, 0];
 
-const U = 34, LEFT = 26, TOP = 8, WIDE = 7.5, HIGH = 8.5;
+const U = 34, LEFT = 26, TOP = 24, WIDE = 7.5, HIGH = 8.5;
 const px = (x: number) => (LEFT + U * x).toFixed(1);
 const py = (y: number) => (TOP + U * (HIGH - y)).toFixed(1);
 
@@ -22,32 +22,96 @@ export function clip(a: number, b: number, c: number): [number, number, number, 
   return ends.length < 2 ? null : [...ends[0], ...ends[1]];
 }
 
-function line(a: number, b: number, c: number, cls: string): string {
-  const l = clip(a, b, c);
-  return l ? `<line class="${cls}" x1="${px(l[0])}" y1="${py(l[1])}" x2="${px(l[2])}" y2="${py(l[3])}"/>` : "";
-}
-
 const text = (x: number, y: number, s: string, cls: string, anchor = "start") => `<text class="${cls}" x="${px(x)}" y="${py(y)}" text-anchor="${anchor}">${s}</text>`;
 
-/** What moves: the added-up rule, the profit it caps, and the best plan once they meet. */
-export function linesSvg(m: Mix): string {
-  let out = line(m.x, m.y, m.limit, "lc-sum-line");
-  if (m.limit && m.ceiling !== BEST.value * 3) {
-    const at = m.x ? [(m.limit - 1.15 * m.y) / m.x, 1] : [0.3, m.limit / m.y + 0.15];
-    if (at[0] < WIDE - 1) out += text(at[0] + 0.15, at[1], "sum", "lc-sum-name");
+type Seg = [number, number, number, number];
+export interface Box { left: number; right: number; top: number; bottom: number }
+export interface Label { of: string; words: string; cls: string; box: Box; seg?: Seg }
+
+const X0 = LEFT, X1 = LEFT + U * WIDE, Y0 = TOP, Y1 = TOP + U * HIGH;
+const width = (s: string) => 6.3 * s.length + 2;
+
+/** Whether a line passes through a label's box, in the units of the drawing. */
+export function crosses([x1, y1, x2, y2]: Seg, b: Box): boolean {
+  let from = 0, to = 1;
+  for (const [at, by, low, high] of [[x1, x2 - x1, b.left, b.right], [y1, y2 - y1, b.top, b.bottom]]) {
+    if (Math.abs(by) < 1e-9) {
+      if (at <= low || at >= high) return false;
+      continue;
+    }
+    const ends = [(low - at) / by, (high - at) / by].sort((p, q) => p - q);
+    from = Math.max(from, ends[0]);
+    to = Math.min(to, ends[1]);
   }
-  if (m.ceiling === null) return out;
-  const v = m.ceiling / 3;
-  out += line(PROFIT.x, PROFIT.y, v, "lc-top-line");
-  const x = (v - PROFIT.y * 5.4) / PROFIT.x;
-  out += x + 1.9 < WIDE ? text(x + 0.2, 5.4, `profit ${third(m.ceiling)}`, "lc-top-name") : text(WIDE, HIGH - 0.4, `profit ${third(m.ceiling)}${v > 33 ? ", further out" : ""}`, "lc-top-name", "end");
-  if (v === BEST.value) out += `<circle class="lc-best" cx="${px(BEST.x)}" cy="${py(BEST.y)}" r="5"/>` + text(BEST.x + 0.25, BEST.y + 0.2, "3 bread, 2 buns", "lc-best-name");
-  return out;
+  return from < to;
+}
+
+/** The lower left corner of a box is the first to reach the feasible plans. */
+const onPlans = (b: Box) => RULES.every((r) => r.x * (b.left - X0) + r.y * (Y1 - b.bottom) < r.limit * U);
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Every line that is drawn, and a place beside each for its name where no other line runs. */
+export function layout(m: Mix): { segs: Record<string, Seg>; labels: Label[] } {
+  const segs: Record<string, Seg> = {};
+  const seg = (name: string, a: number, b: number, c: number) => {
+    const l = clip(a, b, c);
+    if (l) segs[name] = [Number(px(l[0])), Number(py(l[1])), Number(px(l[2])), Number(py(l[3]))];
+  };
+  for (const rule of RULES) seg(rule.name, rule.x, rule.y, rule.limit);
+  if (m.x || m.y) seg("sum", m.x, m.y, m.limit);
+  if (m.ceiling !== null) seg("top", PROFIT.x, PROFIT.y, m.ceiling / 3);
+
+  const labels: Label[] = [];
+  const best = m.ceiling === 3 * BEST.value;
+  const fixed = (of: string, words: string, cls: string, left: number, base: number) => labels.push({ of, words, cls, box: { left, right: left + width(words), top: base - 10, bottom: base + 3 } });
+  fixed("region", "feasible plans", "lc-region-name", X0 + 12, Y1 - 32);
+  if (best) fixed("best", "3 bread, 2 buns", "lc-best-name", X0 + U * BEST.x + 10, Y1 - U * BEST.y - 8);
+
+  /** Walks along the line from `start`, a share of its length, and tries both sides at each step. */
+  const beside = (of: string, words: string, cls: string, start: number) => {
+    const own = segs[of];
+    if (!own) return;
+    const others = Object.values(segs).filter((o) => o.some((v, i) => Math.abs(v - own[i]) > 0.5));
+    const w = width(words);
+    let pick: Label | undefined, fewest = Infinity;
+    for (let step = 0; step <= 100 && fewest; step++) {
+      const t = start + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.02;
+      if (t < 0 || t > 1) continue;
+      const x = own[0] + t * (own[2] - own[0]), y = own[1] + t * (own[3] - own[1]);
+      for (const box of [{ left: x + 4, right: x + 4 + w, top: y - 16, bottom: y - 3 }, { left: x - 4 - w, right: x - 4, top: y + 3, bottom: y + 16 }]) {
+        if (box.left < X0 + 3 || box.right > X1 + 4 || box.top < Y0 || box.bottom > Y1 - 2) continue;
+        const near = { left: box.left - 2, right: box.right + 2, top: box.top, bottom: box.bottom };
+        const hits = others.filter((o) => crosses(o, near)).length + labels.filter((l) => overlaps(l.box, near)).length + (onPlans(box) ? 0.5 : 0);
+        if (hits < fewest) (fewest = hits), (pick = { of, words, cls, box, seg: own });
+      }
+    }
+    if (pick) labels.push(pick);
+  };
+  beside("oven", "oven", "lc-rule-name", 0.42);
+  beside("work", "work", "lc-rule-name", 0.82);
+  beside("buns", "buns", "lc-rule-name", 0.93);
+  if (m.ceiling !== null) {
+    const words = `profit ${third(m.ceiling)}`;
+    if (best) fixed("top", words, "lc-top-name", X0 + U * BEST.x + 10, Y1 - U * BEST.y - 21);
+    else if (segs.top) beside("top", words, "lc-top-name", 0.3);
+    else fixed("top", `${words}, further out`, "lc-top-name", X1 - width(`${words}, further out`), Y0 + 12);
+  }
+  if (!best) beside("sum", "sum", "lc-sum-name", 0.75);
+  return { segs, labels };
+}
+
+/** The rules, the added-up rule, the profit it caps, and the best plan once they meet. */
+export function linesSvg(m: Mix): string {
+  const { segs, labels } = layout(m);
+  const cls: Record<string, string> = { sum: "lc-sum-line", top: "lc-top-line" };
+  const lines = Object.entries(segs).map(([name, l]) => `<line class="${cls[name] ?? "lc-rule"}" x1="${l[0]}" y1="${l[1]}" x2="${l[2]}" y2="${l[3]}"/>`).join("");
+  const dot = m.ceiling === 3 * BEST.value ? `<circle class="lc-best" cx="${px(BEST.x)}" cy="${py(BEST.y)}" r="5"/>` : "";
+  return lines + dot + labels.map((l) => `<text class="${l.cls}" x="${l.box.left.toFixed(1)}" y="${(l.box.bottom - 3).toFixed(1)}">${l.words}</text>`).join("");
 }
 
 const coef = (n: number, v: string, short: boolean, plus = "") => `<span class="${short ? "lc-short" : ""}">${plus}${n ? `${n === 3 ? "" : third(n)}<i>${v}</i>` : "0"}</span>`;
 
-export const sumHtml = (m: Mix): string => `${coef(m.x, "x", m.shortX)}${coef(m.y, "y", m.shortY, "+ ")}<span>≤ ${third(m.limit)}</span>`;
+export const sumHtml = (m: Mix): string => `${coef(m.x, "x", m.shortX)}${coef(m.y, "y", m.shortY, "+ ")}<span>≤ ${m.ceiling === null ? third(m.limit) : `<b>${third(m.limit)}</b>`}</span>`;
 
 export function verdictHtml(m: Mix): string {
   if (m.ceiling === null) {
@@ -72,11 +136,8 @@ export function render(): string {
 <p class="lc-verdict" data-part="verdict" aria-live="polite">${verdictHtml(m)}</p></div>
 <svg class="lc-plane" viewBox="0 0 ${LEFT + U * WIDE + 6} ${TOP + U * HIGH + 38}" role="img" aria-label="The plans that obey all rules, the added-up rule as a line, and the line on which the profit equals the ceiling">
 <polygon class="lc-region" points="${[[0, 0], [4, 0], [3, 2], [1, 3], [0, 3]].map(([x, y]) => `${px(x)},${py(y)}`).join(" ")}"/>
-${RULES.map((r) => line(r.x, r.y, r.limit, "lc-rule")).join("")}
 <path class="lc-axes" d="M${px(0)} ${py(HIGH)}V${py(0)}H${px(WIDE)}"/>
-${ticks}${text(WIDE, -0.95, "trays of bread, x", "lc-axis", "end")}${text(0.15, HIGH - 0.15, "trays of buns, y", "lc-axis")}
-${text(1.72, 4.2, "oven", "lc-rule-name", "end")}${text(6.05, 0.62, "work", "lc-rule-name")}${text(WIDE, 3.15, "buns", "lc-rule-name", "end")}
-${text(0.4, 1, "feasible plans", "lc-region-name")}
+${ticks}${text(WIDE, -0.95, "trays of bread, x", "lc-axis", "end")}${text(-0.2, HIGH + 0.3, "trays of buns, y", "lc-axis")}
 <g data-part="lines">${linesSvg(m)}</g>
 </svg>`;
 }

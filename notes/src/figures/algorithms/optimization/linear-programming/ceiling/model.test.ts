@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BEST, MOST, PROFIT, RULES, mix, parse, third } from "./model.ts";
-import { clip } from "./render.ts";
+import { clip, crosses, layout } from "./render.ts";
 
 const { bakery } = JSON.parse(readFileSync(new URL("../../../../../../content/algorithms/optimization/linear-programming-experiments/reference.json", import.meta.url), "utf8"));
 
@@ -56,4 +56,13 @@ test("thirds and clipped lines", () => {
   assert.deepEqual(clip(2, 1, 8), [0, 8, 4, 0]);
   assert.equal(clip(0, 0, 0), null);
   assert.equal(clip(3, 2, 60), null);
+});
+
+test("no line runs through another line's name, at any setting", () => {
+  for (const s of settings) {
+    const { segs, labels } = layout(mix(s));
+    for (const name of Object.keys(segs)) if (name !== "sum" || mix(s).ceiling !== 3 * BEST.value) assert.ok(labels.some((l) => l.of === name), `${s} has no name for ${name}`);
+    for (const l of labels) for (const [name, seg] of Object.entries(segs)) if (l.of !== "region") assert.ok(!crosses(seg, l.box), `${s}: ${name} runs through ${l.words}`);
+    labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => assert.ok(a.box.left >= b.box.right || b.box.left >= a.box.right || a.box.top >= b.box.bottom || b.box.top >= a.box.bottom, `${s}: ${a.words} on ${b.words}`)));
+  }
 });

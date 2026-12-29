@@ -14,7 +14,7 @@ export interface State {
   tried: number[];
 }
 export const START: State = { wide: -1, tried: [] };
-export const ALL: State = { wide: -1, tried: PIPES.map((_, i) => i) };
+export const ALL: State = { wide: -1, tried: PIPES.flatMap((p, i) => (p[4] ? [i] : [])) };
 
 export const press = (s: State, i: number): State => ({
   wide: s.wide === i ? -1 : i,
