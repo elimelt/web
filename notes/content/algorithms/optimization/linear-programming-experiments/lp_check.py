@@ -70,6 +70,13 @@ for bread, buns in rng.uniform(0, 5, (1000, 2)):
         near(form, 3 * bread + 2 * buns)
 
 
+# The pivot from (4, 0) to (3, 2), one line at a time.
+for h, y0 in rng.uniform(0, 2, (100, 2)):
+    x0 = 4 - h / 2 - y0 / 2
+    near(8 - 2 * x0 - y0, h), near(3 * x0 + 2 * y0, 12 - 3 / 2 * h + y0 / 2)
+    w = 7 - x0 - 2 * y0
+    near(w, 3 + h / 2 - 3 / 2 * y0), near(y0, 2 + h / 3 - 2 / 3 * w)
+
 # Klee-Minty cubes, in exact fractions.
 def simplex(c, A, b, gain):
     m, n = len(A), len(c)
@@ -133,6 +140,28 @@ def max_flow(room):  # solved as the linear program, with other capacities
 caps = [cap for _, _, cap in edges]
 widened = [max_flow([cap + (i == k) for k, cap in enumerate(caps)]) for i in range(len(caps))]
 assert widened == [9 + (f"{u}->{w}" in priced) for u, w, _ in edges]
+
+# Another largest flow leaves the pipe from a to b with room to spare.
+other = [6, 3, 3, 3, 6, 3, 0, 6]
+assert all(x <= cap for x, cap in zip(other, caps)) and other[2] < caps[2]
+for v in "abcd":
+    assert sum(x * ((u == v) - (w == v)) for x, (u, w, _) in zip(other, edges)) == 0
+assert other[0] + other[1] == 9
+
+# Levels between 0 and 1 never beat levels of 0 and 1, and corners are whole.
+for _ in range(200):
+    ends = [(u, w) for u, w in itertools.permutations("sabct", 2) if w != "s" and u != "t" and rng.random() < 0.6]
+    cap = rng.integers(1, 9, len(ends))
+    def drops(level):
+        return sum(c * max(0, level[u] - level[w]) for (u, w), c in zip(ends, cap))
+    whole = min(drops(dict(zip("sabct", (1, *mid, 0)))) for mid in itertools.product((0, 1), repeat=3))
+    r = linprog([-(u == "s") for u, _ in ends] or [0], A_eq=[[(u == v) - (w == v) for u, w in ends] for v in "abc"],
+                b_eq=[0] * 3, bounds=[(0, c) for c in cap], method="highs-ds")
+    near(-r.fun, whole)
+    assert whole <= drops(dict(zip("sabct", (1, *rng.random(3), 0)))) + 1e-9
+    r = linprog(rng.normal(size=len(ends)), A_eq=[[(u == v) - (w == v) for u, w in ends] for v in "abc"],
+                b_eq=[0] * 3, bounds=[(0, c) for c in cap], method="highs-ds")
+    near(r.x, np.round(r.x))
 
 # Whole corners: every square part of the balance rules has determinant 0, 1 or -1.
 M = np.array([[(u == v) - (w == v) for u, w, _ in edges] for v in "abcd"], float)
