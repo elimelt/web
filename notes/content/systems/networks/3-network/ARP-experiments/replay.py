@@ -4,8 +4,8 @@ table afterwards (raw/replay.json). The figure's model is tested against it.
 
 Entries don't age here: base_reachable_time, the delay before probing and the
 stale time are all set far out (see Lan(ages=False)), so only frames change a
-table. Steps are more than a second apart, past Linux's 1 s lock time. Needs
-root; run with Ubuntu's ping on PATH (see run.sh)."""
+table. Steps are more than a second apart, past Linux's 1 s lock time; clock.py
+records the timers and the lock. Needs root; run with Ubuntu's ping on PATH (see run.sh)."""
 import json
 import random
 import socket as S
@@ -38,7 +38,7 @@ def run_line(lan, sock, line):
     """Carries out one console line on the real hosts."""
     w = line.split()
     if w[1] == "ping":
-        dst = FAR if w[2] == "far" else ip_of(w[2])
+        dst = FAR if w[2] == "far" else ip_of(w[2]) if w[2] in HOSTS else w[2]
         lan.run(w[0], f"ping -c 1 -W 1 {dst}", check=False)
     elif w[1] == "reply":
         claim, owner = w[2], w[4]
@@ -69,13 +69,13 @@ class Wire:
             to, frm, kind = NAME.get(b[:6].hex(":")), NAME.get(b[6:12].hex(":")), b[12:14]
             ip = lambda i: S.inet_ntoa(b[i:i + 4])
             if kind == b"\x08\x06":
-                self.frames.append([frm, to, "ask" if b[21] == 1 else "tell", ip(28), ip(38)])
+                self.frames.append([frm, to, "ask" if b[21] == 1 else "tell", ip(28), ip(38), time.monotonic()])
             elif kind == b"\x08\x00" and b[23] == 1:
-                self.frames.append([frm, to, "ping" if b[34] == 8 else "pong", ip(26), ip(30)])
+                self.frames.append([frm, to, "ping" if b[34] == 8 else "pong", ip(26), ip(30), time.monotonic()])
 
 
 def play(n, lines, out):
-    lan = Lan(n, ages=False)
+    lan = Lan(n, ages=False, far=True)
     wire = Wire(lan)
     sock = lan.socket(lan.ns("stranger"), "eth0")
     time.sleep(1)
@@ -84,7 +84,7 @@ def play(n, lines, out):
         wire.frames.clear()
         run_line(lan, sock, line)
         time.sleep(0.2)
-        frames = list(wire.frames)
+        frames = [f[:5] for f in wire.frames]
         log.append({"do": line, "frames": frames, "tables": {h: lan.table(h) for h in HOSTS if h != "stranger"}})
         time.sleep(1.1)
     out.append(log)

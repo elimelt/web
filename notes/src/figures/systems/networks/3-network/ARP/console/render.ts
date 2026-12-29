@@ -4,16 +4,16 @@
 // tcpdump prints them, under the tables they change.
 
 import { esc } from "#lib/format.ts";
-import { dash, HOSTS, mac, Segment, type Entry, type Frame, type Host, type Note } from "./model.ts";
+import { dash, DELAY_PROBE, HOSTS, IP, mac, Segment, type Entry, type Frame, type Host } from "./model.ts";
 
-export const DEFAULT = "laptop ping printer";
+export const DEFAULT = "laptop ping printer; laptop ping 198.51.100.7";
 export const EXAMPLES = [
-  "laptop ping printer",
-  "laptop ping far",
   "stranger reply 10.0.0.1 is-at stranger to laptop",
-  "stranger reply 10.0.0.1 is-at stranger",
+  "stranger ask printer claiming 10.0.0.1",
+  "laptop ping 198.51.100.7",
+  "laptop ping printer",
+  "printer off",
   "wait 40",
-  "laptop forget",
 ];
 const NAME: Record<Host, string> = { laptop: "laptop", printer: "printer", router: "router", stranger: "stranger" };
 
@@ -27,13 +27,11 @@ function clock(seg: Segment, h: Host, e: Entry): string {
     case "REACHABLE":
       return seg.ages ? `${left(e.confirmed + n.reach - seg.now)} left` : "";
     case "DELAY":
-      return "probing soon";
+      return `probe in ${left(e.updated + DELAY_PROBE - seg.now)}`;
     case "PROBE":
       return `probe ${e.probes}/3`;
     case "INCOMPLETE":
       return `try ${e.probes}/3`;
-    case "STALE":
-      return "stale";
     default:
       return "";
   }
@@ -50,8 +48,7 @@ function tableHtml(seg: Segment, h: Host): string {
         })
         .join("")
     : `<tr class="arp-empty"><td colspan="4">empty</td></tr>`;
-  const ips = seg.nodes[h].ips.join(", ");
-  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}"><p class="arp-who"><b>${NAME[h]}</b> <span>${esc(ips)}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table><tbody>${body}</tbody></table></div>`;
+  return `<div class="arp-host${h === "stranger" ? " arp-is-stranger" : ""}"><p class="arp-who"><b>${NAME[h]}</b> <span>${seg.nodes[h].on ? IP[h] : "off"}</span> <span class="arp-mac">${dash(mac(h))}</span></p><table><tbody>${body}</tbody></table></div>`;
 }
 
 export function tablesHtml(seg: Segment): string {
@@ -78,22 +75,15 @@ export function logHtml(lines: Line[]): string {
     .join("");
 }
 
-/** Runs one line on the segment and appends its transcript lines. */
-export function exec(seg: Segment, lines: Line[], text: string): Frame[] {
-  const start = seg.frames.length;
-  const noteStart = seg.notes.length;
-  const t0 = seg.now;
+/** Runs one line on the segment and appends its transcript lines, in the order things happened. */
+export function exec(seg: Segment, lines: Line[], text: string): void {
+  const from = seg.log.length;
   lines.push({ kind: "cmd", html: esc(text.trim()) });
   const err = seg.command(text);
-  if (err) {
-    lines.push({ kind: "error", html: esc(err) });
-    return [];
-  }
-  const frames = seg.frames.slice(start);
-  for (const f of frames) lines.push({ kind: "frame", html: frameLine(f) });
-  for (const n of seg.notes.slice(noteStart) as Note[]) lines.push({ kind: "note", html: `<span class="arp-t">${secs(n.t)}</span> ${esc(n.text)}` });
-  if (!frames.length && seg.notes.length === noteStart) lines.push({ kind: "note", html: `<span class="arp-t">${secs(seg.now)}</span> no frames` });
-  return frames;
+  for (const x of seg.log.slice(from))
+    lines.push("from" in x ? { kind: "frame", html: frameLine(x) } : { kind: "note", html: `<span class="arp-t">${secs(x.t)}</span> ${esc(x.text)}` });
+  if (err) lines.push({ kind: "error", html: esc(err) });
+  else if (seg.log.length === from) lines.push({ kind: "note", html: `<span class="arp-t">${secs(seg.now)}</span> nothing sent` });
 }
 
 export function start(script: string): { seg: Segment; lines: Line[] } {

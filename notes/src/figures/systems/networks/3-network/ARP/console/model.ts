@@ -7,16 +7,17 @@
 // already holds but creates none. Time is in milliseconds; a frame lands 1 ms
 // after it is sent, and a reply from beyond the router 20 ms after.
 //
-// The same command scripts were replayed on real Linux hosts in network
-// namespaces (ARP-experiments/replay.py); model.test.ts checks this against
-// the recorded frames and tables in ARP-experiments/raw/replay.json.
+// The same command scripts were played on real Linux hosts in network
+// namespaces, with ageing off (ARP-experiments/replay.py) and at the defaults
+// in real time (clock.py). model.test.ts checks this against both recordings.
 
 export const HOSTS = ["laptop", "printer", "router", "stranger"] as const;
 export type Host = (typeof HOSTS)[number];
 export const IP: Record<Host, string> = { laptop: "10.0.0.2", printer: "10.0.0.9", router: "10.0.0.1", stranger: "10.0.0.66" };
 const OCTET: Record<Host, string> = { laptop: "02", printer: "09", router: "01", stranger: "66" };
 export const mac = (h: Host): string => `02:00:00:00:00:${OCTET[h]}`;
-export const FAR = "198.51.100.7"; // a host the router reaches, off this segment
+export const FAR = "198.51.100.7"; // a server beyond the router, off this segment
+const NOBODY = "00:00:00:00:00:00"; // a target card left blank
 export const BROADCAST = "ff:ff:ff:ff:ff:ff";
 export const ROUTER_IP = IP.router;
 
@@ -56,13 +57,14 @@ export interface Frame {
   to: Host | "all";
   dstMac: string;
   text: string;
-  arp?: { op: 1 | 2; sha: string; spa: string; tpa: string };
+  arp?: { op: 1 | 2; sha: string; spa: string; tha: string; tpa: string };
   ip?: Packet;
 }
 
 interface Node {
   id: Host;
-  ips: string[];
+  on: boolean;
+  ip: string;
   table: Map<string, Entry>;
   reach: number;
 }
@@ -98,13 +100,15 @@ export class Segment {
   nodes: Record<Host, Node>;
   frames: Frame[] = [];
   notes: Note[] = [];
+  /** Frames and notes in the order they happened. */
+  log: (Frame | Note)[] = [];
   private queue: Ev[] = [];
   private seq = 0;
   private rand: () => number;
   /** When false, entries never age: used to match the recorded Linux runs. */
   readonly ages: boolean;
-  /** Milliseconds one command takes; the recorded runs were spaced 1.1 s. */
-  gap = 1000;
+  /** Milliseconds one line takes: past the 1 s lock time, so that lines don't race by accident. */
+  gap = 2000;
   /** The recorded runs also stretched the delay-before-probe out of the way. */
   private get delayProbe() {
     return this.ages ? DELAY_PROBE : 36e8;
@@ -114,8 +118,7 @@ export class Segment {
     this.ages = ages;
     this.rand = rng(seed);
     this.nodes = {} as Record<Host, Node>;
-    for (const h of HOSTS) this.nodes[h] = { id: h, ips: [IP[h]], table: new Map(), reach: 0 };
-    this.nodes.router.ips.push(FAR);
+    for (const h of HOSTS) this.nodes[h] = { id: h, on: true, ip: IP[h], table: new Map(), reach: 0 };
     this.reachable();
     if (ages) this.at({ kind: "redraw", t: REDRAW });
   }
@@ -130,13 +133,8 @@ export class Segment {
     this.queue.push({ ...ev, seq: this.seq++ } as Ev);
   }
 
-  addr(h: Host): string {
-    return this.nodes[h].ips[0] ?? "0.0.0.0";
-  }
-
   owner(ip: string): Host | null {
-    for (const h of HOSTS) if (this.nodes[h].ips.includes(ip)) return h;
-    return null;
+    return HOSTS.find((h) => IP[h] === ip) ?? null;
   }
 
   private byMac(m: string): Host | null {
@@ -144,7 +142,9 @@ export class Segment {
   }
 
   private note(text: string) {
-    this.notes.push({ t: this.now, text });
+    const note: Note = { t: this.now, text };
+    this.notes.push(note);
+    this.log.push(note);
   }
 
   // ---- Sending frames.
@@ -153,20 +153,20 @@ export class Segment {
     const to: Host | "all" = dstMac === BROADCAST ? "all" : this.byMac(dstMac) ?? "all";
     const frame: Frame = { t: this.now, from, to, dstMac, ...body };
     this.frames.push(frame);
+    this.log.push(frame);
     const land = this.now + 1;
     if (dstMac === BROADCAST) for (const h of HOSTS) h !== from && this.at({ kind: "deliver", t: land, host: h, frame });
     else if (to !== "all" && to !== from) this.at({ kind: "deliver", t: land, host: to, frame });
   }
 
-  private arp(from: Host, op: 1 | 2, dstMac: string, sha: string, spa: string, tpa: string) {
+  private arp(from: Host, op: 1 | 2, dstMac: string, sha: string, spa: string, tpa: string, tha = NOBODY) {
     const text = op === 1 ? (spa === tpa ? `announce ${spa}` : `who has ${tpa}? tell ${spa}`) : `${spa} is at ${dash(sha)}`;
-    this.transmit(from, dstMac, { text, arp: { op, sha, spa, tpa } });
+    this.transmit(from, dstMac, { text, arp: { op, sha, spa, tha, tpa } });
   }
 
-  private solicit(n: Node, e: Entry, spa = this.addr(n.id)) {
+  private solicit(n: Node, e: Entry) {
     const dst = e.state === "PROBE" && e.mac ? e.mac : BROADCAST; // stale entries are probed unicast
-    // arp_announce 0: the request carries the source address of the packet that needs the entry.
-    this.arp(n.id, 1, dst, mac(n.id), spa, e.ip);
+    this.arp(n.id, 1, dst, mac(n.id), n.ip, e.ip);
     e.probes++;
   }
 
@@ -195,7 +195,7 @@ export class Segment {
       case "INCOMPLETE":
         e.queue.push(p);
         if (e.timer === null) {
-          this.solicit(n, e, p.src);
+          this.solicit(n, e);
           this.timerAt(n, e, this.now + RETRANS);
         }
         return;
@@ -241,10 +241,11 @@ export class Segment {
 
   private receive(hid: Host, f: Frame) {
     const n = this.nodes[hid];
+    if (!n.on) return;
     if (f.arp) {
       const a = f.arp;
-      if (n.ips.includes(a.spa)) return; // our own address, claimed by someone else: left out of the model
-      const forMe = n.ips.includes(a.tpa);
+      if (a.spa === n.ip) return; // our own address, claimed by someone else: Linux stores nothing for it
+      const forMe = a.tpa === n.ip;
       const unicast = f.dstMac === mac(hid);
       if (a.op === 1 && forMe && a.spa !== a.tpa) {
         // neigh_event_ns: a request for us teaches us the requester (STALE), then we answer.
@@ -254,18 +255,19 @@ export class Segment {
           n.table.set(a.spa, e);
         }
         this.update(n, e, a.sha, "STALE", true);
-        this.arp(hid, 2, a.sha, mac(hid), a.tpa, a.spa);
+        this.arp(hid, 2, a.sha, mac(hid), a.tpa, a.spa, a.sha);
         return;
       }
       const e = n.table.get(a.spa);
       if (!e) return; // arp_accept 0: an unsolicited packet creates no entry
-      const garp = a.spa === a.tpa;
+      // arp_is_garp: a reply also has to name its own card as the target.
+      const garp = a.spa === a.tpa && (a.op === 1 || a.tha === a.sha);
       const override = garp || this.now > e.updated + LOCKTIME; // time_after(now, updated + locktime)
       this.update(n, e, a.sha, a.op === 2 && unicast ? "REACHABLE" : "STALE", override);
       return;
     }
     const p = f.ip!;
-    if (n.ips.includes(p.dst)) {
+    if (p.dst === n.ip) {
       if (p.kind === "ping") this.sendIp(hid, { src: p.dst, dst: p.src, kind: "pong" });
       else this.note(`${hid} hears ${p.src} answer.`);
       return;
@@ -275,7 +277,7 @@ export class Segment {
       else if (p.kind === "ping") this.at({ kind: "remote", t: this.now + REMOTE_RTT, packet: { src: p.dst, dst: p.src, kind: "pong" } });
       return;
     }
-    this.note(`${hid} drops ${p.src}'s packet for ${p.dst}: not one of its addresses.`);
+    this.note(`${hid} has the packet for ${p.dst}, and drops it.`);
   }
 
   // ---- Timers (neigh_timer_handler).
@@ -311,11 +313,13 @@ export class Segment {
       const max = e.state === "PROBE" ? UCAST_PROBES : MCAST_PROBES;
       if (e.probes >= max) {
         if (e.queue.length) this.note(`${hid} gives up on ${ip} and drops ${e.queue.length} queued packet${e.queue.length > 1 ? "s" : ""}.`);
+        else this.note(`${hid} gives up on ${ip}: no answer from its card.`);
         e.state = "FAILED";
+        e.mac = null; // still in memory, but no longer shown or used
         e.updated = this.now;
         e.queue = [];
       } else {
-        this.solicit(n, e, e.queue[0]?.src ?? this.addr(n.id));
+        this.solicit(n, e);
         this.timerAt(n, e, this.now + RETRANS);
       }
     }
@@ -335,7 +339,7 @@ export class Segment {
       this.now = ev.t;
       if (ev.kind === "deliver") this.receive(ev.host, ev.frame);
       else if (ev.kind === "timer") this.fire(ev.host, ev.ip, ev.t);
-      else if (ev.kind === "remote") this.sendIp("router", ev.packet);
+      else if (ev.kind === "remote") this.nodes.router.on && this.sendIp("router", ev.packet);
       else {
         this.reachable();
         this.at({ kind: "redraw", t: ev.t + REDRAW });
@@ -346,9 +350,19 @@ export class Segment {
 
   // ---- Commands.
 
-  /** Runs one console line; returns an error message, or null. Each line but wait takes a second. */
+  /** Runs one console line; returns an error message, or null. Lines joined by "&" start at the same moment. */
   command(line: string): string | null {
-    const w = line.trim().split(/\s+/).filter(Boolean);
+    const parts = line.split("&").map((p) => p.trim());
+    for (const part of parts) {
+      const err = this.start(part);
+      if (err) return err;
+    }
+    if (!/^wait\b/i.test(parts[0])) this.run(this.now + this.gap);
+    return null;
+  }
+
+  private start(line: string): string | null {
+    const w = line.split(/\s+/).filter(Boolean);
     if (!w.length) return "Type a command.";
     const host = (s: string | undefined): Host | null => (HOSTS as readonly string[]).includes(s ?? "") ? (s as Host) : null;
     const ip = (s: string | undefined): string | null => {
@@ -358,39 +372,50 @@ export class Segment {
       if (h) return IP[h];
       return /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split(".").every((x) => +x <= 255) ? s : null;
     };
-    const verb = w[0].toLowerCase();
-    if (verb === "wait") {
+    if (w[0].toLowerCase() === "wait") {
       const s = Number(w[1]);
-      if (!Number.isFinite(s) || s <= 0 || s > 3600) return "wait takes a number of seconds from 1 to 3600.";
+      if (!Number.isFinite(s) || s <= 0 || s > 3600) return "wait takes a number of seconds, up to 3600.";
       this.run(this.now + Math.round(s * 1000));
       return null;
     }
     const h = host(w[0]);
     if (!h) return `No host "${w[0]}". The hosts are laptop, printer, router and stranger.`;
+    const n = this.nodes[h];
     const op = (w[1] ?? "").toLowerCase();
+    if (op === "on" || op === "off") {
+      n.on = op === "on";
+      n.table.clear();
+      this.note(`${h} is ${op}.`);
+      return null;
+    }
+    if (!n.on) return `The ${h} is off. Try: ${h} on.`;
     if (op === "ping") {
       const dst = ip(w[2]);
-      if (!dst) return "Try: laptop ping printer, or laptop ping far.";
-      if (this.nodes[h].ips.includes(dst)) return `${dst} is ${h}'s own address.`;
-      this.sendIp(h, { src: this.addr(h), dst, kind: "ping" });
+      if (!dst) return `Try: laptop ping printer, or laptop ping ${FAR}.`;
+      if (dst === n.ip) return `${dst} is the ${h}'s own address.`;
+      if (h === "router" && !onSegment(dst)) return `The router reaches ${dst} through its other card, so nothing crosses this link.`;
+      this.sendIp(h, { src: n.ip, dst, kind: "ping" });
     } else if (op === "reply") {
       // stranger reply 10.0.0.1 is-at stranger [to laptop]
       const claim = ip(w[2]);
       const owner = host(w[4]);
       const to = w[5]?.toLowerCase() === "to" ? host(w[6]) : null;
-      if (!claim || w[3]?.toLowerCase() !== "is-at" || !owner || (w.length > 5 && !to)) return "Try: stranger reply 10.0.0.1 is-at stranger to laptop (leave off \u201cto laptop\u201d to broadcast it).";
-      this.arp(h, 2, to ? mac(to) : BROADCAST, mac(owner), claim, to ? this.addr(to) : claim);
+      if (!claim || w[3]?.toLowerCase() !== "is-at" || !owner || (w.length > 5 && !to)) return "Try: stranger reply 10.0.0.1 is-at stranger to laptop. Without the last two words it is broadcast.";
+      this.arp(h, 2, to ? mac(to) : BROADCAST, mac(owner), claim, to ? IP[to] : claim, to ? mac(to) : NOBODY);
+      // An unasked reply adds no row. Say so, or the line seems to have done nothing.
+      const deaf = (x: Host) => !this.nodes[x].table.has(claim);
+      if (to ? deaf(to) : HOSTS.every((x) => x === h || deaf(x)))
+        this.note(`${to ? `${to} has no` : "no table has a"} row for ${claim}, and a reply nobody asked for adds none.`);
     } else if (op === "ask") {
-      // stranger ask 10.0.0.9 [claiming 10.0.0.1]: a request whose sender fields teach the receiver
+      // stranger ask printer [claiming 10.0.0.1]: a request whose sender fields teach the receiver
       const target = ip(w[2]);
-      const claim = w[3]?.toLowerCase() === "claiming" ? ip(w[4]) : this.addr(h);
-      if (!target || !claim) return "Try: stranger ask printer, or stranger ask printer claiming 10.0.0.1.";
+      const claim = w.length > 3 ? (w[3].toLowerCase() === "claiming" ? ip(w[4]) : null) : n.ip;
+      if (!target || !claim) return "Try: stranger ask printer claiming 10.0.0.1.";
       this.arp(h, 1, BROADCAST, mac(h), claim, target);
     } else if (op === "forget") {
-      this.nodes[h].table.clear();
+      n.table.clear();
       this.note(`${h} empties its table.`);
-    } else return `No command "${op}". Try ping, reply, ask, forget or wait.`;
-    this.run(this.now + this.gap);
+    } else return `No command "${op}". Try ping, reply, ask, forget, off, on or wait.`;
     return null;
   }
 

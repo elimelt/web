@@ -21,8 +21,8 @@ define("arp-console", (root) => {
     log.innerHTML = logHtml(lines);
     log.scrollTop = log.scrollHeight;
   };
-  const reset = () => {
-    const s = start(script);
+  const reset = (from = script) => {
+    const s = start(from);
     seg = s.seg;
     lines = s.lines;
   };
@@ -63,9 +63,9 @@ define("arp-console", (root) => {
 
   return {
     apply(state) {
-      // A <Try> gives a whole script from the start, so the reader sees the same thing each time.
-      reset();
-      for (const cmd of state.split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) run(cmd);
+      // A <Try> gives a whole script, played from empty tables, so the reader sees the same thing each time.
+      reset(state);
+      draw();
     },
     target: () => part(root, "tables"),
   };

@@ -16,7 +16,7 @@ def frame(to, op, smac, sip, tmac, tip):
         1, 0x0800,       # Ethernet, IPv4
         6, 4,            # bytes in each address
         op,
-        smac, ip(sip),   # who is speaking
+        smac, ip(sip),   # who claims to speak
         tmac, ip(tip))   # who is meant
 
 

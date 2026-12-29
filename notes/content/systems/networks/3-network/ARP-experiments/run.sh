@@ -5,5 +5,6 @@
 #
 #   sudo sh run.sh
 set -e
-python3 session.py            # raw/session.txt: the opening transcript (one first ping)
+python3 session.py            # raw/session.txt: the opening transcript (the first pings)
+python3 clock.py              # raw/clock.json: the timers and the lock, at Linux's defaults
 python3 replay.py 10 18 826   # raw/replay.json: 10 runs, 186 steps, replayed on real hosts

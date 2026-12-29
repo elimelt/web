@@ -7,7 +7,7 @@ import time
 
 from lab import FAR, Lan
 
-lan = Lan(900)
+lan = Lan(900, far=True)
 out = []
 
 
@@ -24,7 +24,7 @@ def answers(line):
 dump = lan.popen("laptop", ["tcpdump", "-nqte", "arp"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 time.sleep(1.5)
 do("laptop", "ip neigh")
-do("laptop", "ping -c 2 10.0.0.9", answers)
+do("laptop", "ping -c 1 10.0.0.9", answers)
 do("laptop", "ip neigh")
 time.sleep(1)
 out.append("")
@@ -37,7 +37,7 @@ dump.terminate()
 seen = dump.communicate()[0].splitlines()
 out[mark:mark] = [x for line in seen for x in line.replace("length 42: ", "length 42:\n  ", 1).splitlines()]
 do("laptop", f"ping -c 1 {FAR}", answers)
-do("laptop", "ip neigh")
+do("laptop", "ip neigh show 10.0.0.1")
 out.append("")
 do("laptop", "python3 arp.py eth0 10.0.0.2 10.0.0.9")
 out.append("")
