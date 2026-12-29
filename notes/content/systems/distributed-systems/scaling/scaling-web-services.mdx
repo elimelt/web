@@ -1,0 +1,93 @@
+---
+title: Scaling Web Services with Distributed Architectures
+aliases:
+  - distributed-systems/scaling-web-services
+  - systems/distributed-systems/scaling-web-services
+category: Distributed Systems
+tags:
+  - web
+  - caching
+  - load-balancing
+  - system-design
+date: 2024-04-26
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "One made-up site grows from a single machine to front ends, caches, edge data centers and services. At each step, what a machine keeps decides whether it can be copied, moved or lost."
+sources:
+  - title: "Fielding (2000), Architectural Styles and the Design of Network-based Software Architectures, Chapter 5: REST"
+    url: https://www.ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm
+    type: paper
+  - title: "Nishtala et al. (2013), Scaling Memcache at Facebook, NSDI"
+    url: https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf
+    type: paper
+  - title: "Dean and Barroso (2013), The Tail at Scale, CACM"
+    url: https://cacm.acm.org/research/the-tail-at-scale/
+    type: paper
+---
+
+A site of hiking trails runs on one machine, which holds everything: the program that builds its pages, the list of who is signed in, and the database of trails and reviews. When the machine is full, you buy a second one and copy everything onto it.
+
+<Growing show="copied" label="Two complete copies of the site" />
+
+The program can be copied because it is the same everywhere. The sign-ins and the reviews change with the requests, and from the first request on, each machine changes only its own.
+
+## A front end with nothing to lose
+
+So the second machine should get only the program. That makes it a front end: it builds pages, and whatever has to outlive a request is kept elsewhere. The reviews go to a database on a machine of its own. The sign-in can become a row there that the reader's cookie points to, or go into the cookie itself, signed so that nobody can edit it.<Side>The second way is the strict one. In Fielding's [REST](https://www.ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm) (§5.1.3), a request carries everything needed to understand it, and session state stays with the client.</Side>
+
+Now any front end can answer any request, so a [[systems/distributed-systems/scaling/load-balancing|load balancer]] is free to choose, and adding a front end takes no copying. When one crashes, its readers connect to another, though a request it was working on [[systems/distributed-systems/foundations/RPC|may or may not have been carried out]].<Side>Open TCP connections do tie a reader to one front end. A balancer can hash the client's address and port, so that all packets of a connection reach the same machine.</Side>
+
+The database has become harder to replace, because it holds what the others gave up. It needs replicas that are kept in agreement, by [[systems/distributed-systems/replication-and-consistency/primary-backup|primary and backup]] or [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]].
+
+<span id="three-tier-architecture-look-aside-caching"></span>
+
+## Storage sees only the misses
+
+Give the site some numbers, all of them invented. A page takes ten reads from the database, a front end builds 500 pages a second, and the database serves 20,000 reads a second. Then four front ends keep the database fully busy, and a fifth would only wait for it.
+
+Most of those reads ask for the same popular trails, so their results can wait in the memory of a few cache servers. A front end asks the cache first. On a miss it reads the database and leaves the result in the cache. After a write it deletes the cached entry instead of updating it, because a delete [does no harm if it is sent twice](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf).<Side>This is look-aside caching. A front end that read the database just before the write can still put the old value back after the delete; [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|cache coherence]] shows how, and what stops it.</Side>
+
+<Growing show="cached" label="The site without and with a cache" />
+
+Here 95% of the reads are hits. The database gets the other 5%, so at ten times the traffic it has half the work. If the hit rate rose to 99%, its work would fall to a fifth of that.
+
+If the cache lived in the memory of the front ends, forty machines would each have to miss an entry, and a write would have to delete it in forty places. In a tier of its own, an entry sits on one server, found by hashing its key.
+
+Every write still goes to the database. When writes alone fill it, the data has to be [[systems/distributed-systems/scaling/sharding|split over several databases]].
+
+## Front ends near the readers
+
+A machine that keeps nothing can stand anywhere. Take a reader 8,000 km from the data center. Light covers about 200 km of fiber in a millisecond, so a round trip takes at least 80 ms, and a new HTTPS connection needs three of them: for TCP, for TLS 1.3 and for the request.
+
+An edge data center 10 ms away, there and back, shortens all three. Suppose you move the front ends there and leave the database where it is.
+
+<Growing show="edge" label="Least time until the first page arrives, by where the front end stands" />
+
+If each of a page's ten reads depends on the one before, the page crosses the distance ten times and takes more than three times as long as before the move. Its front end belongs beside the data, however far away the reader is.
+
+What helps at the edge is a cache on a machine that ends the reader's connection there. It passes a miss on as one request, over a connection that is already open. Files that never change can be sent out before anyone asks, as a [[systems/networks/5-application/CDNs|CDN]] can do.<Side>The data centers that hold the database are called core data centers. Each has replicas, so that a disaster at one doesn't take the only copy.</Side>
+
+## One owner for each table
+
+Several teams now change the program, and all of it reads the same tables. When the reviews team renames a column, it breaks pages it has never heard of.
+
+In a service-oriented architecture, each table belongs to one team's service, and everyone else asks that service over the network. The team runs it as a product, with a promised level of service, and trusts neither its callers nor the network. Microservices are the same idea with many small services.
+
+Inside, a service looks like the whole site did: front ends, perhaps a cache, and a replicated database. It can grow without the others. The cost is that a page waits for its slowest call. If each of 100 parallel calls has a 1% chance to take over a second, [63% of the pages](https://cacm.acm.org/research/the-tail-at-scale/) take over a second.<Side>$1 - 0.99^{100} \approx 0.63$, if the calls are slow independently of each other. More in [[systems/performance/tail-latency-percentiles|tail latency]].</Side>
+
+## A cache you can't switch off
+
+A cache server holds only copies, so losing one loses no data. With four of them and 200,000 reads a second, how many reads reach the database just after one is lost?
+
+<Growing show="flooded" label="The site just after a cache server is lost, and just after one is added" />
+
+The lost server's 50,000 reads a second all miss now, and the other three servers miss 7,500 as before. The database was bought for the misses and can't serve this. Entries come back only as fast as it supplies them, so the site stays slow or down although no data is gone.
+
+Adding a server is worse. If a key's server is its hash modulo the number of servers, four keys in five get a new server when a fifth one arrives, and their entries aren't there yet. [[systems/distributed-systems/scaling/sharding|Consistent hashing]] moves only one key in five, but even that sends 48,000 reads a second to a database that serves 20,000.
+
+Smaller servers would help. Split the same cache over twenty, and losing one sends 19,500 reads a second to the database, while adding one by consistent hashing sends about 19,000. It can serve both.<Side>If reads are spread evenly over the servers. At Facebook a single key could take 20% of a server's requests, so about 1% of the cache servers stood idle, ready to replace a failed one without loading its neighbors (§3.3).</Side>
+
+A whole new cluster of cache servers has no such way out, because every one of them is empty. Facebook [filled a new cluster](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf) from the caches of a running one instead of from the database (§4.3).
