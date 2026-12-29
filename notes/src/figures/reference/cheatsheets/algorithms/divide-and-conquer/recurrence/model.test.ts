@@ -6,7 +6,7 @@ import { read } from "./parse.ts";
 
 // The reference: unroll the recurrence at n = 2^L with real-valued pieces, in
 // units of 2^(L·unit) so that nothing overflows, and compare how it grows.
-function unroll(terms: { a: number; c: number }[], k: number, j: number, L: number): number {
+function unroll(terms: { a: number; c: number }[], k: number, j: number, L: number, work = 1): number {
   const memo = new Map<string, number>();
   const T = (used: number[]): number => {
     const l = L + used.reduce((s, times, i) => s + times * Math.log2(terms[i].c), 0);
@@ -14,7 +14,7 @@ function unroll(terms: { a: number; c: number }[], k: number, j: number, L: numb
     const id = used.join();
     let v = memo.get(id);
     if (v === undefined) {
-      v = 2 ** (k * l) * l ** j;
+      v = work * 2 ** (k * l) * l ** j;
       terms.forEach((t, i) => (v! += t.a * T(used.map((u, x) => u + Number(x === i)))));
       memo.set(id, v);
     }
@@ -59,10 +59,40 @@ test("every row that divides n grows as the page says", () => {
     const d = drift(terms, r.k, r.j, solve(text).growth, 80, 240);
     assert.ok(Math.abs(d) < 0.3, `${text} drifts by ${d}`);
   }
+  // n / log n, not on the page: the harmonic sum.
+  assert.equal(growthText(solve("2T(n/2) + n / log n").growth), "n log log n");
   // log log n against a constant: 0.3 would not tell them apart, the sums do
   const half = [{ a: 2, c: 0.5 }];
   const at = (L: number) => 2 ** (unroll(half, 1, -1, L) - L);
   assert.ok(Math.abs((at(800) - at(200)) / (Math.log(800) - Math.log(200)) - 1) < 0.02);
+});
+
+test("work in an O gives an O, unless the leaves alone cost as much", () => {
+  // The least such work is none: Θ holds only if T still grows as the answer says.
+  let seed = 11;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const pieces: [string, number][] = [["n/4", 1 / 4], ["n/3", 1 / 3], ["n/2", 1 / 2], ["2n/3", 2 / 3]];
+  const seen = { O: 0, Θ: 0 };
+  while (seen.O + seen.Θ < 200) {
+    const terms = Array.from({ length: 1 + random(2) }, () => ({ a: 1 + random(4), piece: pieces[random(pieces.length)] }));
+    const [k, j] = [random(3), random(3)];
+    const s = solve(`${terms.map((t) => `${t.a}T(${t.piece[0]})`).join(" + ")} + O(n^${k} log^${j} n)`);
+    if (s.verdict !== "equal" && Math.abs(s.share! - 1) < 0.2) continue;
+    const model = terms.map((t) => ({ a: t.a, c: t.piece[1] }));
+    const none = unroll(model, k, j, 160, 0) - log2(s.growth, 160) - (unroll(model, k, j, 10, 0) - log2(s.growth, 10));
+    // One log n too many shows as -4 here. Rounding at the leaves stays under the log of a, at most 2.
+    assert.equal(s.upper, none < -2.2, `${terms.map((t) => t.a + t.piece[0])} ${k} ${j}: ${none}`);
+    seen[s.upper ? "O" : "Θ"]++;
+  }
+  assert.ok(seen.O > 30 && seen.Θ > 30, JSON.stringify(seen));
+  const cases: [string, string][] = [
+    ["2T(n/2) + O(n)", "O(n log n)"], ["3T(n/2) + O(n)", "Θ(n"], ["2T(n/2) + O(n / log^2 n)", "Θ(n)"], ["T(n/2) + O(1)", "O(log n)"],
+    ["T(n-1) + O(n)", "O(n"], ["2T(n-1) + O(1)", "Θ(2"], ["T(√n) + O(1)", "O(log log n)"], ["4T(√n) + O(log n)", "Θ(log"],
+    ["2T(n/2) + O(n) + n", "Θ(n log n)"], ["2T(n/2) + n + O(1)", "Θ(n log n)"], ["2T(n/2) + n O(log n)", "O(n log"], ["2T(n/2) + O(√n)^2", "O(n log n)"],
+    ["T(n) = 2T(n/2) + O(n)", "O(n log n)"], ["T(n) ≤ 3T(n/2) + n", "O(n"], ["T(n) <= T(n/2) + 1", "O(log n)"], ["2T(n/2) + Θ(n)", "Θ(n log n)"],
+  ];
+  for (const [text, want] of cases) assert.ok(resultHtml(solve(text)).startsWith(`T(n) = ${want}`), `${text}: ${resultHtml(solve(text))}`);
+  for (const text of ["2T(n/2) + n / O(log n)", "2T(n/2) + n - O(n)", "O(1)T(n/2) + n", "T(O(n)) + 1", "2T(n/2) + n O(log n)^(-1)"]) assert.throws(() => solve(text), text);
 });
 
 test("the rows stand under the verdict that they get", () => {
