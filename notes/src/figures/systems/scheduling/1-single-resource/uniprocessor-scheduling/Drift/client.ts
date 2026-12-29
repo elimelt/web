@@ -11,11 +11,13 @@ define("share-drift", (root) => {
   let seed = FIRST;
   let runs = [lottery(seed)];
   let drawn = 1;
+  let stride = false;
 
   const read = () => {
     const k = Number(turns.value);
     for (const line of root.querySelectorAll<HTMLElement>("[data-at]")) line.style.left = `${(100 * k) / TURNS}%`;
-    part(root, "read").innerHTML = readHtml(runs.at(-1)!, k);
+    part(root, "read").innerHTML = readHtml(runs.at(-1)!, k, stride);
+    root.classList.toggle("sd-with", stride);
   };
   const draw = eachFrame(() => {
     if (drawn !== seed) for (const kind of ["share", "turns"] as const) part(root, kind).innerHTML = curvesHtml(kind, runs);
@@ -42,10 +44,13 @@ define("share-drift", (root) => {
   }
   read();
   return {
-    /** A number of turns, or "many" for twenty more lotteries. */
+    /** A number of turns, "many" for twenty more lotteries, or "stride" to lay stride over them. */
     apply(state) {
       if (state === "many") more(20);
-      else {
+      else if (state === "stride") {
+        stride = true;
+        draw();
+      } else {
         runs = [lottery((seed = FIRST))];
         drawn = -1;
         go(Number(state));

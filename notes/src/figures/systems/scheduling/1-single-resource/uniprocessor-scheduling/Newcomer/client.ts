@@ -1,4 +1,4 @@
-// Browser side: the slider sets D's first due date and the turns are dealt again.
+// Browser side: the slider sets C's first due date and the turns are dealt again.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { dueLabel, lanesHtml, readHtml } from "./render.ts";
