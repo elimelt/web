@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BATCHES, LIMITS, best, cheapest, crowded, done, everything, follow, merge, run, start, total, write, type State } from "./model.ts";
+import { statusHtml } from "./render.ts";
 
 /** An independent search, merging any neighbouring files, any number of times, over plain arrays. */
 function slow(limit: number, batches: number): number {
@@ -80,4 +81,13 @@ test("writing stops while there are too many files, and at the end", () => {
   assert.equal(merge(s, 1), s);
   assert.equal(merge(s, 0).files.length, 1);
   assert.equal(run(start(3), everything).times.length, BATCHES);
+});
+
+test("too many files are named at every limit", () => {
+  for (const limit of LIMITS) {
+    let s = start(limit);
+    while (!crowded(s) && !done(s)) s = write(s);
+    if (limit < BATCHES) assert.match(statusHtml(s), /^[A-Z][a-z]+ files, and a read may open/);
+    else assert.ok(done(s));
+  }
 });

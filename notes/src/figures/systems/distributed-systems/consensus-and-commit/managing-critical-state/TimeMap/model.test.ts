@@ -63,6 +63,8 @@ test("19 ms is the least for Virginia among groups of up to 7 that survive any o
 });
 
 test("numbers the note prints", () => {
+  const [tokyo, ireland] = [place("Tokyo"), place("Ireland")];
+  assert.equal(Math.max(rtt(tokyo, ireland), rtt(ireland, tokyo)), 227);
   const v = (text: string, lost?: string) => write(parse(text), lost ? place(lost) : -1);
   assert.equal(v(OPENING)!.total, 2);
   assert.equal(v(OPENING, "Virginia"), null);

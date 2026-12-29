@@ -16,7 +16,8 @@ export interface Pick {
 }
 export const PICKS = data as unknown as Pick[];
 export const NAMES: Name[] = ["editor", "encode", "build"];
-export const SLICE: Record<Name, string> = { editor: "0.5 ms", encode: "2.1 ms", build: "8 ms" };
+/** What each asks for at a time, ms. */
+export const SLICE: Record<Name, number> = { editor: 0.5, encode: 2.1, build: 8 };
 
 const queued = (p: Pick): Name[] => NAMES.filter((n) => p.tasks[n]);
 export const eligible = (p: Pick, n: Name): boolean => p.tasks[n]![0] <= p.V;
@@ -49,11 +50,20 @@ export function why(p: Pick, guess: Name | null): string {
 const ENDS = {
   slept: "then went to sleep",
   woke: "until the editor woke up",
-  used: "which used up its request",
   cut: "until another process on the machine cut in",
 };
 /** What became of the turn. */
-export const turn = (p: Pick): string => `${cap(called(p.run))} ran for ${ms(p.ran)} ms${p.end === "slept" ? " and" : ","} ${ENDS[p.end]}.`;
+export function turn(p: Pick): string {
+  const ran = `${cap(called(p.run))} ran for ${ms(p.ran)} ms`;
+  if (p.end !== "used") return `${ran}${p.end === "slept" ? " and" : ","} ${ENDS[p.end]}.`;
+  const [v, deadline] = p.tasks[p.run]!;
+  const left = deadline - v;
+  // V moves too, by the time given out over the number of tasks.
+  const ahead = deadline > p.V + left / queued(p).length;
+  if (ahead) return `${ran}. It had asked for ${SLICE[p.run]}, but the kernel noticed only at a clock tick.`;
+  if (left < SLICE[p.run] / 2) return `${ran}, across the end of one request and most of the next.`;
+  return `${ran}: after its first ${SLICE[p.run]} it was still behind, so it went on.`;
+}
 
 const called = (n: Name): string => (n === "editor" ? "the editor" : n);
 const cap = (s: string): string => s[0].toUpperCase() + s.slice(1);

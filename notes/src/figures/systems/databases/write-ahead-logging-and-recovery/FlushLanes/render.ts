@@ -44,6 +44,6 @@ export function render(): string {
   const buttons = CLIENTS.map((n) => `<button type="button" data-n="${n}" aria-pressed="${n === OPENING}" disabled>${n}</button>`).join("");
   return `<div class="fl-top"><span class="fl-pick" role="group" aria-label="Clients">Clients ${buttons}</span></div>
 <div class="fl-lanes" data-part="lanes" role="img" aria-label="Commits waiting for flushes, over 0.7 milliseconds">${lanesHtml(OPENING)}</div>
-<p class="fl-key"><i class="fl-work"></i> running a statement <i class="fl-wait"></i> waiting <i class="fl-flush"></i> on a flush, 0.11 ms each</p>
+<p class="fl-key"><i class="fl-work"></i> running a statement <i class="fl-wait"></i> waiting <i class="fl-flush"></i> on a flush, 0.11 ms each. A number counts the commits on that flush.</p>
 <p class="fl-score" data-part="score" aria-live="polite">${scoreHtml(OPENING)}</p>`;
 }

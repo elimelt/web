@@ -52,7 +52,7 @@ Kill the program somewhere in `move`. A database that hasn't prepared rolls back
 
 From which line on does a crash no longer stop the move?
 
-It is `force(t)`. A crash just before it leaves two databases that have both voted yes, and `recover` rolls both back, because the file has no `move-7`. A crash just after it ends with both committed.
+It is `force(t)`. A crash just before it leaves two databases that have both voted yes, and `recover` rolls both back, because the file has no `move-7`. A crash just after it ends with both committed. Only from here on may the program tell a customer in Elko that the crates are coming.
 
 The two `COMMIT PREPARED` lines only carry the decision out. Both halves will happen, but not at the same moment: between the two lines, anyone who adds up the warehouses counts 88 crates.
 
@@ -77,7 +77,7 @@ The prepared transaction has survived the crash, and so has its lock on the row.
 
 <OnCall id="oncall" />
 
-Rolling back is right only if the program died before its decision reached the disk, and committing only if it died after. The row in `pg_prepared_xacts` is the same in all three cases. Only the program's file can tell you which one you have.
+Rolling back is right only if the program died before its decision reached the disk, and committing only if it died after. The row in `pg_prepared_xacts` is the same in all three cases. Nothing at Elko can tell you which one you have.
 
 Until it prepares, Elko may roll back whenever it likes, to break a [[systems/databases/transactions-serializability-isolation|deadlock]] or because a check fails. By voting yes it gives up that right. The transaction is now *in doubt*, and Elko has to keep its locks until someone who knows the decision passes it on.<Side>To find forgotten ones, look for old rows in `pg_prepared_xacts`.</Side>
 
@@ -87,43 +87,47 @@ The program, or *coordinator*, is never in doubt, because it makes the decision.
 
 Elko could ask Reno. PostgreSQL has no command for that, but [the protocol allows it](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf). If Reno has finished, it knows the decision. If Reno hasn't voted yet, as can happen when both are asked at once, it can refuse now, and the outcome is abort.
 
-But after the first two of the three lines above, Reno is in doubt as well. Both wait until the coordinator, or at least its disk, comes back. If the disk is lost for good, an operator can still save the stock by ending both halves the same way. The customer may have been told the opposite.
+But if the program died right after the second `PREPARE`, or right after `force(t)`, Reno is in doubt as well. Both wait until the coordinator, or at least its disk, comes back. If the disk is lost for good, an operator can still save the stock by ending both halves the same way. The customer may have been told the opposite.
 
 [Any protocol for this can leave a database stuck](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), because the message that would settle the matter may be lost. The wait can only be made [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|rarer and shorter]]. Spanner [logs its yeses and its decision through Paxos](https://storage.googleapis.com/gweb-research2023-media/pubtools/1974.pdf), so that another machine can take over from a dead coordinator.
 
 ## Which writes have to wait
 
-A move waits for five forced writes: a yes and a commit in each database, and the decision. Forcing is most of the cost: in [a benchmark on one machine](two-phase-commit-experiments/results.txt), the decision came after 317 µs, and after 54 µs when nobody waited for the disk. Which writes could go to disk later?
+A move waits for five forced writes: a yes and a commit in each database, and the decision. Forcing is most of the cost: in [a benchmark on one machine](two-phase-commit-experiments/results.txt) that asks both databases at once, the decision came after 317 µs, and after 54 µs when nobody waited for the disk. Which writes could go to disk later?
 
 Below, the databases don't wait for their commits, and a run goes wrong. A small model found it by trying every order of messages, restarts and up to two crashes. The *list*, which our program doesn't have, names the databases about to be asked.
 
-Click a record to force it or not. For each answer under the time lines, find a setting that survives and forces nothing it could spare.
+Click a record to force it or not; Reno and Elko always change together. What are the fewest forced writes that survive if the coordinator answers *abort* about a move it has no record of? And if it answers *commit*?
 
 <ForcedWrites id="waits" />
 
-Two waits are needed either way. A yes promises that Elko can still commit after a crash, and a coordinator that has told the customer must find its commit again.
+Two waits are needed with either answer, as long as the decision is a record of its own. A yes promises that Elko can still commit after a crash, and a coordinator that has told the customer must find its commit again.
 
-Elko's own commit looks redundant, since the coordinator has the decision on disk. But it can't keep every decision for ever, so it forgets a move once both databases have acknowledged it. An acknowledgement means *I will never ask again*, and Elko can promise that only with the outcome on its own disk.
+Elko's own commit looks redundant, since the coordinator has the decision on disk. But a coordinator can't keep every decision for ever, so it forgets a move once both databases have acknowledged it. An acknowledgement means *I will never ask again*, and Elko can promise that only with the outcome on its own disk.
 
-That holds in [presumed abort](https://www.microsoft.com/en-us/research/wp-content/uploads/1993/08/49-NewPCOpt.pdf), where a move without a record was aborted and <Try on="waits" do="abort:011010">the databases force their commits</Try>. Nobody has to force an abort, because whoever loses it asks and hears abort again. Our program works this way.
+That holds in [presumed abort](https://www.microsoft.com/en-us/research/wp-content/uploads/1993/08/49-NewPCOpt.pdf), where a move without a record was aborted and <Try on="waits" do="abort:011010">the databases force their commits</Try>. Nobody has to force an abort, because whoever loses it asks and hears abort again.
 
-In *presumed commit* a move without a record was committed. Now Reno and Elko can commit lazily, and needn't acknowledge at all, because the answer they'd get later is the right one. An abort is what silence now gets wrong: a database that lost it would ask, hear commit, and commit. So the databases have to force and acknowledge aborts instead.
+Our program gives the same answer, but it never forgets, because its file only grows. As long as that is so, Reno and Elko needn't force their commits. Before you trim a move from the file, both commits have to be on disk.
 
-Silence would also be wrong if the coordinator crashed before it decided, so it has to <Try on="waits" do="commit:111001">force its list</Try> before it asks anybody. After a crash, a list without a decision means abort, which is why the commit is still forced. No list means that the move was finished and forgotten.
+In *presumed commit* a move without a record was committed. Reno and Elko can then commit lazily, and needn't acknowledge at all, because the answer they'd get later is the right one. Now aborts are the problem: a database that lost one would ask, hear commit, and commit. So the databases have to force and acknowledge aborts instead.
+
+The answer *commit* would also be wrong if the coordinator had crashed before it decided, so it has to <Try on="waits" do="commit:111001">force its list</Try> before it asks anybody. After a crash, a list without a decision means abort, which is why the commit is still forced. No list means that the move was finished and forgotten.
 
 ## What the customer waits for
 
 Presumed commit forces four writes for a commit, and presumed abort five. Which can tell the customer first?
 
-Presumed abort can, after 317 µs in the same benchmark, against 447. What counts is the longest chain of writes that wait for each other, not their number. In presumed abort that chain has two links: the yeses, written at the same time, and the decision. Presumed commit puts the list in front, which makes three.
+Presumed abort can, after 317 µs in the same benchmark, against 447. What counts is the longest chain of writes that wait for each other, not their number. In presumed abort that chain has two links: the yeses, written at the same time, and the decision. Presumed commit puts the list in front, which makes three.<Side>Our `move` has three as well, because it asks Reno first and Elko second.</Side>
 
 What presumed commit saves is work: with sixteen databases, 18 forced writes instead of 33, and no acknowledgements.
 
-The chain can be cut to one link, because the decision needn't be written at all if it can be worked out from the yeses. The list says whose yeses to look for after a crash. So the coordinator forces it *while* the databases prepare, and the move is committed at the moment when the list and every yes are on disk. That took 218 µs.
+The chain can be cut to one link, which took 218 µs. The decision needn't be written at all if it can be worked out from the yeses, and the list says whose yeses to look for after a crash. So the coordinator forces its list *while* the databases prepare, and the move is committed at the moment when the list and every yes are on disk.
 
-After a crash, though, even the coordinator has to ask each database on the list whether it prepared. One that hasn't must promise that it never will, or a late yes would commit a move already declared aborted. CockroachDB calls this [parallel commits](https://github.com/cockroachdb/cockroach/blob/master/docs/RFCS/20180324_parallel_commit.md). There, a write is a round of replication between machines, so one round is saved out of two.
+Presumed commit had to force the list first. Here the databases can be asked before it is on disk, because a move without a record counts as aborted, as in presumed abort.
 
-Crates that spend a day on a lorry need none of this. Reno can record “twelve on the way to Elko” in the transaction that takes them off its stock, and Elko adds them when the message arrives, [[systems/distributed-systems/foundations/RPC|once, however often it is sent]]. Nothing stays locked, but Elko can no longer refuse, only send them back.
+The price comes after a crash, when even the coordinator has to ask each database on the list whether it prepared. One that hasn't must promise that it never will, or a late yes would commit a move already declared aborted. CockroachDB calls this [parallel commits](https://github.com/cockroachdb/cockroach/blob/master/docs/RFCS/20180324_parallel_commit.md). There, a write is a round of replication between machines, so one round is saved out of two.
+
+Crates that spend a day on a lorry need none of this. Reno can record “twelve on the way to Elko” in the transaction that takes them off its stock, and Elko adds them when the message arrives, [[systems/distributed-systems/foundations/RPC|once, however often it is sent]]. This is called a transactional outbox. Nothing stays locked, but Elko can no longer refuse, only send them back.
 
 <details>
 <summary>How the crashes were run</summary>
@@ -135,14 +139,14 @@ Crates that spend a day on a lorry need none of this. Reno can record “twelve 
 <details>
 <summary>How the forced writes were searched</summary>
 
-The model has one coordinator, two databases and a network that delays and reorders messages for as long as it likes. A crash loses every record that wasn't forced and hasn't reached the disk on its own. A setting is broken if one side has committed, or the customer has been told so, while another has aborted. Two searches, written separately in TypeScript and in [Python](two-phase-commit-experiments/waits_check.py), agree on all 128 settings, of which 12 are safe. The largest took 210,500 states. The two smallest that survive are the two protocols in the literature, and both also survive three crashes. The network never delivers a message twice, and more databases or more crashes weren't tried.
+The model has one coordinator, two databases and a network that delays and reorders messages for as long as it likes. A crash loses every record that wasn't forced and hasn't reached the disk on its own. A setting is broken if one side has committed, or the customer has been told so, while another has aborted. Two searches, written separately in TypeScript and in [Python](two-phase-commit-experiments/waits_check.py), agree on all 128 settings, of which 12 are safe. The largest took 210,500 states. The smallest that survives for each answer is the protocol in the literature. All settings were tried with up to two crashes, and those two with three. The network never delivers a message twice, and more than two databases weren't tried.
 
 </details>
 
 <details>
 <summary>How the times were measured</summary>
 
-[`commit_bench.py`](two-phase-commit-experiments/commit_bench.py) runs a coordinator and up to 16 participants as processes on one machine, connected over TCP on localhost. Each has its own log file on the same disk, and a forced write is `pwrite` and `fdatasync`, a median of 95 µs here. Every participant votes yes. Times are means of the medians from 5 repetitions of 2,000 moves; the [full table](two-phase-commit-experiments/results.txt) has the spread and the 99th percentiles. The table calls presumed abort `2pc`, presumed commit `pc` and the scheme with one link `implicit`; for that one only the path without failures was timed, not the recovery that makes it safe. Its lock times start at `PREPARE`, after presumed commit has already written its list, so they flatter that protocol.
+[`commit_bench.py`](two-phase-commit-experiments/commit_bench.py) runs a coordinator and up to 16 stand-ins for databases as processes on one machine, connected over TCP on localhost. Each has its own log file on the same disk, and a forced write is `pwrite` and `fdatasync`, a median of 95 µs here. Every vote is a yes. Times are means of the medians from 5 repetitions of 2,000 moves; the [full table](two-phase-commit-experiments/results.txt) has the spread and the 99th percentiles. The table calls presumed abort `2pc`, presumed commit `pc` and the scheme with one link `implicit`; for that one only the path without failures was timed, not the recovery that makes it safe. The table also gives the time that locks are held. It starts at `PREPARE`, after presumed commit has already written its list, so it flatters that protocol.
 
 The machine was a cloud VM with 4 CPUs of a 2.1 GHz Xeon, Linux 6.18 and ext4. The network costs next to nothing here, and everybody shares one disk.
 

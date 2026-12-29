@@ -13,18 +13,19 @@ function stepName(l: Line): string {
   return `Look up ${l.table} in the index`;
 }
 
-function lineHtml(l: Line): string {
+/** `all` is what the loops of an index lookup found together: the rows of the join. */
+function lineHtml(l: Line, all: number): string {
   const o = off(l);
   const far = o.times >= FAR;
   const again = l.loops > 1 ? `<b class="bp-loops">${count(l.loops)} times</b>` : "";
   const gap = far ? `<small>${count(Math.round(o.times))}× too ${o.low ? "low" : "high"}</small>` : "";
-  const each = l.loops > 1 ? `<small>each time${l.actual ? "" : ", rounded"}</small>` : "";
+  const each = l.loops > 1 ? (l.actual ? "<small>each time</small>" : `<small>each time, rounded</small><small>${count(all)} in all</small>`) : "";
   return `<tr class="${far ? "bp-far" : ""}"><th scope="row"><span class="bp-step" data-depth="${l.depth}">${esc(stepName(l))} ${again}</span></th><td class="bp-guess">${count(l.guess)}${gap}</td><td>${count(l.actual)}${each}</td></tr>`;
 }
 
 export function planHtml(s: State): string {
   const p = plan(s);
-  return `<table><thead><tr><th scope="col">Plan</th><th scope="col" class="bp-guess">rows guessed</th><th scope="col">rows found</th></tr></thead><tbody>${p.lines.map(lineHtml).join("")}</tbody></table>
+  return `<table><thead><tr><th scope="col">Plan</th><th scope="col" class="bp-guess">rows guessed</th><th scope="col">rows found</th></tr></thead><tbody>${p.lines.map((l) => lineHtml(l, p.lines[0].actual)).join("")}</tbody></table>
 <div class="bp-read"><span><b>${count(p.read)}</b> rows read</span><span class="bp-bar" aria-hidden="true"><i style="width:${((p.read / MOST) * 100).toFixed(3)}%"></i></span></div>`;
 }
 

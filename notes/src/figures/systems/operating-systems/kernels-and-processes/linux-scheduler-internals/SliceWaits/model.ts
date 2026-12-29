@@ -323,6 +323,14 @@ export function score(slice: number, onTime: boolean, n = 4800, work = WORK, see
   };
 }
 
+/** Wakeups whose work ends later than if it had run in one go at once: their share, and by how many ms. */
+export function lateness(slice: number, n = 4800, seed = 5): { share: number; mean: number } {
+  const { wakes, tick0 } = wakeups(n, seed);
+  const r = simulate(specs(slice, wakes, WORK), wakes[n - 1] + 60_000, tick0);
+  const late = r.finishes[2].map((x) => x - WORK).filter((x) => x > 1);
+  return { share: late.length / n, mean: late.reduce((a, x) => a + x, 0) / late.length / 1000 };
+}
+
 /** What Linux 6.18.44 did with about 4,800 wakeups of a task that reads its own CPU clock, from summary.json. */
 export const KERNEL: Record<number, { atOnce: number; p99: number }> = {
   100: { atOnce: 0.9722, p99: 2.6 },

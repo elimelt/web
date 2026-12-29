@@ -54,11 +54,13 @@ An extra message to settle the matter could be lost as well.<Side>Nor can the se
 
 ## Make her pay twice
 
-This client asks up to three times, with <Try on="client" do="7-10">the same id in every send</Try>.
+This client asks up to three times. <Try on="client" do="7-10">Each send carries the same id</Try>, so that a server can tell a repeat from a second payment.
 
 <Listing id="client" file="rpc-experiments/retrying_client.py" />
 
-Below, the id is `7f` and the first request was lost, which did no harm. Press the marks in the drawing to lose other messages or cut the power, until Ana pays twice. Then try the next server.
+Below, the id is `7f` and the first request was lost. `disk` is a dictionary kept in a file, so it survives a power cut. Ordinary variables don't.
+
+Press the marks in the drawing to lose other messages or cut the power, until Ana pays twice or the client is told something false. Then try the next server. One of the five can't be broken.
 
 <BreakTheServer id="break" />
 
@@ -68,7 +70,7 @@ Server 2 recognises the id and repeats its old answer. But it keeps its notes in
 
 Notes on disk survive the crash. But payment and note are now two writes, and the power can fail between them. If the server <Try on="break" do="3 crash:note">pays first</Try>, the retry finds no note and pays again. If it <Try on="break" do="4 crash:pay">writes the note first</Try>, the retry finds a note of a payment that never happened, and the client is told that all is well.
 
-Server 5 puts both writes in [[systems/databases/transactions-serializability-isolation|one transaction]], so the disk holds both or neither, <Try on="break" do="5 crash:commit">whenever the crash comes</Try>. This code was run with a SQLite file through all 501 combinations of lost messages and crashes between its lines, over up to three sends. Ana never paid twice, and the client never got a false answer.<Side>Two copies can also arrive at the same moment, which those runs leave out. SQLite lets in one writer at a time. Elsewhere, make the id a unique key, or both may find that it isn't there yet.</Side>
+Server 5 puts both writes in [[systems/databases/transactions-serializability-isolation|one transaction]], so the disk holds both or neither, <Try on="break" do="5 crash:commit">whenever the crash comes</Try>. Run with a SQLite file through all 501 combinations of lost messages and crashes between its lines, this code never charged Ana twice and never gave a false answer.<Side>Two copies can also arrive at the same moment, which those runs leave out. SQLite lets in one writer at a time. Elsewhere, make the id a unique key, or both may find that it isn't there yet.</Side>
 
 Lose <Try on="break" do="5 reply,reply,reply">all three replies</Try>, and the client still doesn't know. But it can safely ask server 5 again later, with the same id, for as long as the server keeps its note.
 
@@ -76,15 +78,15 @@ All this needs the payment and the note in one database. If the work is to charg
 
 ## Three promises
 
-How often a request runs under failures has standard names.
+How often a request takes effect under failures has standard names.
 
 - **At least once** is server 1 with a client that asks until it gets an answer.
-- **At most once** is server 5 with a client that may give up. The work is never repeated, but the client may not learn whether it was done.
-- **Exactly once** is server 5 with a client that never gives up.
+- **At most once** is server 5 with a client that may give up. Ana never pays twice, but the client may not learn whether she paid.
+- **Exactly once** is server 5 with a client that never gives up. The code may run more than once, as <Try on="break" do="5 crash:commit">when the power fails before the commit</Try>, but its effect is there once.
 
-The first and the last also need the server to come back and the client to remember its question. The last two hold only while the server keeps its note.
+The first and the last also need the server to come back and the client to remember its question.
 
-At most once can be had without a disk. Birrell and Nelson's servers took a new number from the clock at every start, and told it to each client that connected. After a crash, a retry that named the old number got an error and not a second run.
+For at most once, notes in memory are enough if the server refuses every retry from before its crash. Birrell and Nelson's servers did this with a number taken from the clock at each start, which clients had to name.
 
 ## Whose id is it?
 
@@ -101,21 +103,23 @@ What common tools do, unless you set them up otherwise:
 | | Sends again by itself | Recognises a copy |
 | --- | --- | --- |
 | [gRPC](https://grpc.io/docs/guides/retry/) | only if the server's code can't have seen the call | no |
-| [Go's `net/http`](https://pkg.go.dev/net/http#Transport) | if a reused connection breaks: `GET`, `HEAD`, `OPTIONS`, `TRACE`, and anything with an `Idempotency-Key`, unless its body can't be read twice | no |
+| [Go's `net/http`](https://pkg.go.dev/net/http#Transport) | requests that only read, and any with an `Idempotency-Key`, if a reused connection breaks | no |
 | [Kafka's producer](https://kafka.apache.org/44/configuration/producer-configs/) | yes | by number: the broker drops one it already has. But [a restarted producer](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) starts a new count, and one that is [silent for a day](https://cwiki.apache.org/confluence/display/KAFKA/KIP-854+Separate+configuration+for+producer+ID+expiry) is forgotten |
 | [Stripe's Go library](https://github.com/stripe/stripe-go/blob/v82.5.1/stripe.go) | up to twice, with an id made for that call unless you pass one | by that id, for at least 24 hours |
 
-Every server forgets an id some day, and a retry after that is a new payment. Find out when that is, and stop asking well before. Until then, [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload#One change, made in time|limit how often you retry]]: a server that is silent because it is overloaded gets slower with every copy.
+Every server forgets an id some day, and a retry after that is a new payment. Find out when that is, and stop asking well before. So in practice exactly once has a deadline: past it, somebody has to check whether Ana has paid.
+
+Before the deadline, [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload#One change, made in time|limit how often you retry]]: a server that is silent because it is overloaded gets slower with every copy.
 
 ## Requests that need no memory
 
-Reading a balance, setting an address, deleting a file: run these twice in a row, and the server is left as it was after one. Such a request is *idempotent*, and server 1 seems good enough for it.<Side>The answer may differ, though: a rename that worked reports an error when it is sent again. NFS servers [keep their recent replies](https://www.kernel.org/doc/ols/2009/ols2009-pages-95-100.pdf) for this reason.</Side>
+Reading a balance, setting an address, deleting a file: run these twice in a row, and the server is left as it was after one. Such a request is *idempotent*, and server 1 seems good enough for it.<Side>The answer may differ, though: a delete that worked reports an error when it is sent again. NFS servers [keep their recent replies](https://www.kernel.org/doc/ols/2009/ols2009-pages-95-100.pdf) for this reason.</Side>
 
 Now Ana sets her address to Oslo. The request is held up somewhere, so her client sends another, and that one succeeds. Then she moves and sets it to Rome, and now the first copy arrives. Where does her post go?
 
 To Oslo. An idempotent request can be repeated safely only until something else changes the same data. Server 5 would have recognised the id.
 
-A version number also stops the late copy: each change names the version it replaces, and the server refuses it if that one is no longer current. But if a change worked and only the reply was lost, the retry is refused too, and the client has to look whether its change is there.
+A version number also stops the late copy, if each change names the version it replaces. Oslo replaces version 4 and Rome replaces version 5; the late Oslo still says 4 and is refused. But if a change worked and only the reply was lost, the retry is refused too, and the client has to check whether its change is there.
 
 ## One call or a hundred
 
@@ -129,7 +133,7 @@ That leaves the time. These are medians for a function that returns a copy of it
 | HTTP, JSON | 112 µs | 194 µs |
 | gRPC | 132 µs | 121 µs |
 
-The local call slows down because it has more to copy. The remote ones hardly notice, and the small drops are no bigger than the spread between runs. Whatever the size, each side sends, receives and sleeps until the other is done. Only JSON pays for the bytes: turning them into text and back takes about 60 of its 194 µs.
+The local call slows down because it has more to copy. UDP, TCP and gRPC hardly notice, and their small drops are no bigger than the spread between runs: whatever the size, each side sends, receives and sleeps until the other is done. JSON does pay for the bytes. Turning them into text and back accounts for about 60 of the 82 µs it gains.
 
 So the cost is mostly per call. A loop over a hundred `get(id)` is fine when `get` is local. Over gRPC the calls alone take 13 ms, and another 100 if each has to cross a network with a round trip of 1 ms. `get_many(ids)` pays both once, which is why remote interfaces take lists.
 

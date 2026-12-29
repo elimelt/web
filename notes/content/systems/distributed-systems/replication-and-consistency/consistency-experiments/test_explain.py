@@ -5,7 +5,8 @@
 1. checkers.py (memoized searches, themselves checked against Porcupine) on
    every recorded history in data/.
 2. bruteforce.py (all permutations) on random histories of up to 7 operations.
-3. The three runs that the note prints, with the verdicts it states.
+3. first_run.py: the order in its last line is the one it finds. (The verdicts
+   on the three runs in the figures come from explain.py, in pick_runs.py.)
 """
 
 import glob
@@ -13,11 +14,13 @@ import gzip
 import json
 import os
 import random
+import subprocess
 import sys
 
 import explain as X
 
 HERE = os.environ.get("CONSISTENCY_DATA", os.path.dirname(os.path.abspath(__file__)))
+CODE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)
 import bruteforce  # noqa: E402
 import checkers  # noqa: E402
@@ -45,6 +48,10 @@ def main():
         n += 1
         assert verdict(h) == {k: getattr(bruteforce, k)(h) for k in ("linearizable", "sequential", "causal")}, h
     print(f"brute force agrees on {n} random histories")
+
+    out = subprocess.run([sys.executable, os.path.join(CODE, "first_run.py")], capture_output=True, text=True, check=True).stdout
+    assert open(os.path.join(CODE, "first_run.py")).read().endswith(f"# {out}"), out
+    print("first_run.py prints what it says")
 
     n = 0
     table = {}

@@ -87,7 +87,9 @@ Below, the new schema has lost the field `version`. Edit it further: an added fi
 
 Avro without the writer's schema goes wrong as soon as <Try on="evolve" do="swap alone newReadsOld">two fields trade places</Try>. Both hold text, so nothing looks suspicious.
 
-Protobuf goes wrong when <Try on="evolve" do="reuse-number proto newReadsOld">a new field takes a deleted field's number</Try>. The new program reads an old size as a count of downloads. JSON goes wrong, and so does Avro with both schemas, when <Try on="evolve" do="reuse-name known newReadsOld">a new field takes an old name</Try>. The new `size` might count lines of code, and old records give it a number of bytes.
+Protobuf goes wrong when <Try on="evolve" do="reuse-number proto newReadsOld">a new field takes a deleted field's number</Try>. The new program reads an old size as a count of downloads.
+
+Or suppose `size` is deleted, and <Try on="evolve" do="reuse-name known newReadsOld">a later field is also called `size`</Try> but counts lines of code. Old records give it a number of bytes. JSON goes wrong here, and so does Avro with both schemas.
 
 These are one mistake. Once a name, a number or a place has been given to another field, old records still use it for the first one, and no reader can tell.
 
@@ -109,7 +111,7 @@ Here `version` has been deleted and `downloads` added. In Avro, `python_version`
 
 <Listing id="avsc" file="systems/databases/foundations/ch4-encoding-and-evolution-experiments/file.avsc" lang="json" />
 
-Protobuf's compiler refuses a field that takes [a reserved number or name](https://protobuf.dev/programming-guides/proto3/#fieldreserved).<Side>The number matters in binary. The name matters if messages are also written as JSON or text, which go by names.</Side> Avro has nothing like it. Its <Try on="avsc" do="7">default</Try> lets a new program read records without `downloads`, and <Try on="avsc" do="5">the alias</Try>, in libraries that [support aliases](https://avro.apache.org/docs/1.12.0/specification/#aliases), records that still say `python_version`. Old programs can't know the new name.
+Protobuf's compiler refuses a field that takes [a reserved number or name](https://protobuf.dev/programming-guides/proto3/#fieldreserved).<Side>The number matters in binary. The name matters if messages are also written as JSON or text, which go by names.</Side> Avro has nothing like it. Its <Try on="avsc" do="7">default</Try> lets a new program read records without `downloads`, and <Try on="avsc" do="5">the alias</Try>, in libraries that [support aliases](https://avro.apache.org/docs/1.12.0/specification/#aliases), records that still say `python_version`. Old programs stop on both changes: they have no default for `version` and can't know the name `python`. So here the readers must be upgraded first.
 
 ### When a type changes
 
@@ -126,12 +128,12 @@ Avro compares the two schemas, [allows the wider type](https://avro.apache.org/d
 | Add a field | New program needs a default | New program gets “”, 0 or false | New program needs a default |
 | Rename | Stops, or uses a default | Safe | Stops, or uses a default. An alias helps the new program |
 | Move | Safe | Safe | Safe |
-| Give an old name to a new field | Wrong, no error | Safe | Wrong, no error, if the types fit |
+| Give an old name to a new field | Wrong, no error | Both programs get “”, 0 or false | Wrong, no error, if the types fit |
 | Give an old number to a new field | No numbers | Wrong, no error, if the shapes match. Otherwise “”, 0 or false | No numbers |
 | Widen an integer | Safe up to 2<sup>53</sup> | New program safe, old one may lose high bits | New program safe, old one stops |
-| Turn text into a number | Up to the program | Finds no value it can use, gives 0 | Stops |
+| Turn text into a number | Up to the program | Finds no value it can use, gives “” or 0 | Stops |
 
-Avro without the writer's schema survives only a rename.
+Avro without the writer's schema survives a rename. In new programs it also survives an `int` made a `long`, which has the same bytes. For a record that stands alone, a field added at the very end is safe for old programs, and one deleted there for new ones. Nothing else in the table is safe.
 
 </details>
 
@@ -139,7 +141,7 @@ Avro without the writer's schema survives only a rename.
 
 An old program loads a record, sets `yanked` and saves. If a newer program had put `downloads` in that record, is it still there?
 
-Protobuf's libraries [keep a field they don't know](https://protobuf.dev/programming-guides/proto3/#unknowns) and write it out again, unless the program copies the message field by field or turns it into JSON. A dictionary made from JSON keeps it too. A class with fixed fields loses it, and so does Avro read into the old schema.
+Protobuf's libraries [keep a field they don't know](https://protobuf.dev/programming-guides/proto3/#unknowns) and write it out again, unless the program copies the message field by field or turns it into JSON. A dictionary made from JSON keeps it too. A class with fixed fields loses it, and so does Avro read into the old schema. On the 36,519 PyPI records, `downloads` survived every time with Protobuf and the dictionary, and never with the class or Avro.
 
 So a change can pass every reading test and still destroy data. To prevent that, let programs save only the field they changed, or leave the new field empty until the last old program is gone.
 
@@ -153,7 +155,7 @@ An Avro reader needs the writer's schema for every record, and the schema of our
 | Kafka messages, with Confluent's registry | The writer registers its schema. By default each message then starts with a zero byte and the schema's [4-byte id](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html). The reader looks the id up once and keeps the answer. |
 | Single records in a store | Each starts with two marker bytes and an [8-byte fingerprint](https://avro.apache.org/docs/1.12.0/specification/#single-object-encoding) of the schema, to look up in a collection that you keep. |
 
-A registry can also refuse a new schema that would stop readers. Which check to ask for depends on [who is upgraded first](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html). If it is the consumers, which read messages, new programs meet old records: `BACKWARD`, the default. If it is the producers, which write them, `FORWARD`. `FULL` checks both.<Side>These compare a new schema only with the one before it. If a consumer may start again from the oldest message, ask for `BACKWARD_TRANSITIVE`, which compares it with all of them.</Side>
+A registry can also refuse a new schema that would stop readers. Which check to ask for depends on [who is upgraded first](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html). If it is the consumers, which read messages, new programs meet old records, and the check is `BACKWARD`, the default. If it is the producers, which write them, old programs meet new records, and the check is `FORWARD`. A third, `FULL`, asks for both.<Side>These compare a new schema only with the one before it. If a consumer may start again from the oldest message, ask for `BACKWARD_TRANSITIVE`, which compares it with all of them.</Side>
 
 The checks compare schemas, not meanings. A new `size` with the old name and type passes, and `FULL` doesn't stop an old program from dropping `downloads` when it writes back.
 
@@ -173,7 +175,7 @@ The full PyPI records have ten fields each. Write every record as a bare list of
 
 About 3%, because a compressor turns each repeated name into a short reference.<Side>Of Avro's 1.84 MB, 1.17 are the files' SHA-256 digests, which [[systems/networks/0-foundation/information-theory|nothing can shorten]].</Side> MessagePack is JSON's data in binary and keeps the names, yet ends level with Protobuf. JSON's remaining excess is mostly values written as text, such as numbers in decimal and digests in base64.
 
-Names cost most where records travel alone, one message at a time: JSON averages 296 bytes here and Protobuf 142. For a compressed file, ask who will open it in ten years. JSON can be read by eye. An Avro file brings its schema but needs an Avro library. Protobuf without its `.proto` says that field 7 is 1,551,108, and nobody knows what field 7 was.
+Names cost most where records travel alone, one message at a time: JSON averages 296 bytes here, or 180 without the names, and Protobuf 142. For a compressed file, ask who will open it in ten years. JSON can be read by eye. An Avro file brings its schema but needs an Avro library. Protobuf without its `.proto` says that field 5 is 1,551,108, and nobody knows what field 5 was.
 
 <details>
 <summary>Is binary faster?</summary>
@@ -197,10 +199,10 @@ Median of five processes, with the range of the five. The order says more about 
 
 **The record** in the figures is pip-21.2-py3-none-any.whl, five of its fields. The 40,000 in an added field is made up. The figures encode and decode in the page, and were compared with `protobuf` 7.36.1 and `fastavro` 1.13.1 on 400 randomly edited schemas, in both directions: [script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/make_fixture.py), [results](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/libraries.json). JSON's reader stands for a program that looks up each name, stops if one is missing that has no default, and doesn't check types.
 
-**The two readers in Python** return text, booleans and non-negative integers, and skip fields of other types. [A test](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/test_readers.py) compares them with the same libraries on 2,000 random records, and compiles and uses the two schemas.
+**The two readers in Python** are cut down. `read_protobuf` returns text, booleans and non-negative integers, and skips fields of other types. `read_avro` knows text, booleans and integers, and can't skip. [A test](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/test_readers.py) compares them with the same libraries on 2,000 random records, and compiles and uses the two schemas.
 
-**The measurements** are from November 2026: 36,519 file records of twelve packages from the PyPI JSON API, digests in base64 in JSON. Python 3.13 on a virtual machine with 4 CPUs of a 2.3 GHz Intel Xeon, one of them reserved for the timing. File sizes include a 4-byte length per record, and zstd ran at level 3 over the whole stream. [Scripts, data and results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/encoding-bench), including Thrift and gzip. On the same records, a `downloads` field survived a read and a save in all 36,519 cases with Protobuf and a dictionary, and in none with a class or Avro. JSON without names was added in December 2026 with [its own script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/names.mjs).
+**The measurements** are from November 2026: 36,519 file records of twelve packages from the PyPI JSON API, digests in base64 in JSON. Python 3.13 on a virtual machine with 4 CPUs of a 2.3 GHz Intel Xeon, one of them reserved for the timing. File sizes include a 4-byte length per record, and zstd ran at level 3 over the whole stream. [Scripts, data and results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/encoding-bench), including Thrift and gzip. JSON without names was added in December 2026 with [its own script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/names.mjs).
 
-**The subject** follows chapter 4 of Martin Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/), which is chapter 5 in the second edition. He compared the three binary formats in [a post in 2012](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html).
+**The subject** follows chapter 4 of Martin Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/), which is chapter 5 in the second edition. He compared Avro, Protocol Buffers and Thrift in [a post in 2012](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html).
 
 </details>

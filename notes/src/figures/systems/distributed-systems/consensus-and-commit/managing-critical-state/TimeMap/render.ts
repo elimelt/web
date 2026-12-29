@@ -120,13 +120,13 @@ export const countHtml = (g: Group): string => `${size(g)} replica${size(g) > 1 
 export function render(text = OPENING): string {
   const g = parse(text);
   return `<p class="tm-set"><label>Writes come from <select name="client" disabled>${options(g, "client")}</select></label> <label>The leader is in <select name="leader" disabled>${options(g, "leader")}</select></label></p>
+<p class="tm-hint">Tap a place on the map to add a replica. In the list, − takes one out, and a time shows that region fail.</p>
 <div class="tm-main"><div class="tm-map"><svg data-part="map" viewBox="0 0 ${SIZE} ${SIZE}" role="group" aria-label="Places around the leader. Farther out means a longer round trip.">${mapHtml(g, -1)}</svg>
 <p class="tm-key"><span class="tm-key-lead">leader</span> <span class="tm-key-wait">waited for</span> <span>not waited for</span> <span class="tm-key-from">writers</span></p></div>
 <div class="tm-side">
 <p class="tm-sum" data-part="sum" aria-live="polite">${sumHtml(g, -1)}</p>
 <p class="tm-head"><span data-part="count">${countHtml(g)}</span><span>if it is lost</span></p>
 <ol data-part="rows">${rowsHtml(g, -1)}</ol>
-<p class="tm-hint">Tap a place on the map to add a replica, − to take one out, or a time to see that region fail.</p>
 </div></div>`;
 }
 

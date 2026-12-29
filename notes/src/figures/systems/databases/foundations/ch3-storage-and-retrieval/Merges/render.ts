@@ -13,7 +13,7 @@ export function opening(): State {
   return at;
 }
 
-const words = ["no files", "one file", "two files", "three files", "four files", "five files", "six files"];
+const words = ["no files", "one file", "two files", "three files", "four files", "five files", "six files", "seven files"];
 const upper = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 export function pilesHtml(s: State): string {

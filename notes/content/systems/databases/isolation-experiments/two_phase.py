@@ -28,6 +28,7 @@ class Locks:
         for holders in self.held.values():
             holders.pop(who, None)
 
+    # leads_back (a graph search) is in the full file
     def leads_back(self, who):
         """Do the waits lead from who back to who?"""
         seen, todo = set(), [who]

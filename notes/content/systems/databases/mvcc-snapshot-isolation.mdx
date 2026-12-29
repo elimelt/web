@@ -40,7 +40,7 @@ checking      25   749    0
 
 An `UPDATE` in PostgreSQL leaves the old version of the row where it is and writes a new one. `xmin` is the id of the transaction that wrote a version, and `xmax` the id of the one that replaced or deleted it, or 0. Of these, 748 was rolled back, 749 is still running and the others have committed.
 
-Four sessions now read the balances. Each gets one version of every account, no two get the same three, and nobody waits.
+Four sessions now read the balances. Each gets one version of every account, no two get the same three, and nobody waits. Keeping several versions of a row for this is *multiversion concurrency control*, MVCC.
 
 ## What a snapshot records
 
@@ -119,7 +119,7 @@ Both commit, and the accounts hold −80. Run one at a time, in either order, th
 
 They wrote different rows, so nothing collided. But A read the `savings` that B then replaced, and never saw the replacement. Call that a <Key c="red">miss</Key>. A must then come before B, since it saw the accounts without B's withdrawal: draw an arrow from A to B. B missed A's write too, which gives an arrow back, and no order follows both.
 
-One miss alone does no harm: put the reader first. When do the arrows go round? Below, a withdrawal takes 100 from the same accounts, and a fee of 5 if less than 50 would be left. A deposit adds 40, and a report only prints. Drag the report's first query to the left until no order explains the result.
+One miss alone does no harm: put the reader first. When do the arrows go round? Below, a withdrawal reads the total and takes 100 from `checking`, and a fee of 5 if less than 50 would be left in all. A deposit adds 40 to `savings`, and a report only prints the total. Drag the report's first query to the left until no order explains the result.
 
 <GoRound id="round" />
 
@@ -129,16 +129,16 @@ With <Try on="round" do="WDdRwr">its query between the two commits</Try>, the re
 
 However you arrange the six ends, the arrows go round only with two misses in a row, and the deposit, where the second one leads, commits first. The same holds for any number of transactions on snapshots.
 
-Take any circle of arrows, and call the transaction in it that commits first T3. The arrow into T3 has one of two causes:
+Take any circle of arrows, and call the transaction in it that commits first T3. In the figure that is the deposit. The arrow into T3 has one of two causes:
 
 - T3 saw or replaced something the other one wrote. Then the other had committed before T3 took its snapshot, or T3 wouldn't have seen it, and would have failed to replace it, like the second writer above.
 - The other one missed something T3 wrote.
 
-The first is impossible, because nobody in the circle commits before T3. So the arrow is a miss, by a transaction we can call T2.
+The first is impossible, because nobody in the circle commits before T3. So the arrow is a miss, by a transaction we can call T2: the withdrawal, in the figure.
 
-Now the arrow into T2. To miss T3's work, T2 must have taken its snapshot before T3 committed, and so before anyone in the circle had. T2 can't have seen or replaced their work either, which makes this arrow a miss too, by some T1.<Side>In the papers a miss is an *rw-antidependency*. Fekete and others proved this in 2005, and [Ports and Grittner](https://arxiv.org/abs/1208.4179) sharpened it to T3 being first in the whole circle.</Side>
+Now the arrow into T2. To miss T3's work, T2 must have taken its snapshot before T3 committed, and so before anyone in the circle had. T2 can't have seen or replaced their work either, which makes this arrow a miss too, by some T1, here the report.<Side>In the papers a miss is an *rw-antidependency*. Fekete and others proved this in 2005, and [Ports and Grittner](https://arxiv.org/abs/1208.4179) sharpened it to T3 being first in the whole circle.</Side>
 
-In the figure, T1, T2 and T3 are the report, the withdrawal and the deposit. The two withdrawals make a circle of two: A commits first, so it is T3 and T1 at once, and B is T2.
+The two withdrawals from before make a circle of two: A commits first, so it is T3 and T1 at once, and B is T2.
 
 ### What PostgreSQL checks
 
@@ -151,9 +151,11 @@ B   ERROR:  could not serialize access
     among transactions
 ```
 
-It doesn't check that the arrows go all the way round, which would cost more, so it also fails some that did no harm. Take <Try on="round" do="WDRdwr">the report's query before the deposit's commit</Try>: the order report, withdrawal, deposit explains everything, and the withdrawal fails all the same.<Side>Of [the figure's 90 arrangements](/systems/databases/mvcc-experiments/circle.json), the server failed the 4 that go round and 6 that don't. It lets those 6 through if the report was declared `read only` or [has already committed](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/storage/lmgr/predicate.c#L4456-L4473).</Side>
+It doesn't check that the arrows go all the way round, which would cost more, so it also fails some that did no harm. Take <Try on="round" do="WDRdwr">the report's query before the deposit's commit</Try>: the order report, withdrawal, deposit explains everything, and the withdrawal fails all the same.<Side>Of [the figure's 90 arrangements](/systems/databases/mvcc-experiments/circle.json), the server failed the 4 that go round and 6 that don't. In all 6 the report is still open when the withdrawal commits. Had it been declared `read only`, or [committed by then](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/storage/lmgr/predicate.c#L4456-L4473), the server would have let them through.</Side>
 
-If the write came first, `visible` notices the miss by itself. Whenever <Try on="rule" do="17-18">lines 17 and 18</Try> say no, the reader has missed something that transaction wrote, unless it rolls back later. If the read came first, as in the two withdrawals, nothing in the file shows it. So a serializable transaction also marks what it reads, with a SIREAD lock that blocks nobody and stays until every overlapping transaction has ended.
+If the write came first, `visible` notices the miss by itself. Whenever <Try on="rule" do="17-18">its test against the snapshot</Try> says no, the reader has missed something that transaction wrote, unless that transaction rolled back or still will.
+
+If the read came first, as in the two withdrawals, nothing in the file shows it. So a serializable transaction also marks what it reads, with a SIREAD lock that blocks nobody and stays until every overlapping transaction has ended.
 
 An application has to be ready for error `40001` and [[systems/databases/transactions-serializability-isolation#When a weaker level will do|run the whole transaction again]], reads included. How often that happens depends on what gets marked. An index lookup marks the rows and index pages it used, but a sequential scan [marks the whole table](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-SERIALIZABLE), and [[systems/databases/query-planning-and-joins|the planner]] likes to scan small tables. In a benchmark on fresh tables, 43% of the transactions were given up after ten tries, against 0.09% with scans turned off.
 
@@ -161,7 +163,7 @@ An application has to be ready for error `40001` and [[systems/databases/transac
 
 Replaced versions have to go at some point. One can go when `visible` says no for every snapshot still open and every one yet to come. PostgreSQL doesn't ask them all. It works out one number, the *horizon*: the oldest id that any open transaction may still count as unfinished.
 
-`VACUUM` removes a version if the transaction that replaced it has committed and has an id below the horizon. While session A is open the horizon is 745, so of the first table only the `checking` of 100 can go, which 744 replaced, and the `travel` of 0. A version whose writer rolled back can go at once.<Side>The horizon also limits freezing, which lets the 32-bit ids be used again. Hold it back for long enough and PostgreSQL [stops giving out ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
+A version whose writer rolled back can go at once. A replaced one can go if the transaction that replaced it has committed and has an id below the horizon. While session A is open the horizon is 745, so `VACUUM` can take two versions from the first table: the `travel` of 0, which 748 wrote, and the `checking` of 100, which 744 replaced.<Side>The horizon also limits freezing, which lets the 32-bit ids be used again. Hold it back for long enough and PostgreSQL [stops giving out ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
 
 Below are the 23 versions of one row, each from the update that wrote it to the one that replaced it. The table took 217,072 updates while a repeatable read transaction sat idle. Drag its snapshot to see what a younger one would let go.
 
@@ -169,11 +171,11 @@ Below are the 23 versions of one row, each from the update that wrote it to the 
 
 A snapshot is a vertical line here, and wherever it falls it meets one step. A new query needs the last. With the idle one <Try on="stairs" do="0">at the left end</Try>, where it really was, the 21 steps in between are needed by neither. They were replaced after it was taken, so PostgreSQL keeps them. Of the 217,072 versions replaced in the whole table, the idle transaction could see 10,000 and nobody could see the rest.
 
-Dead versions, as these are called, also get in the way. Nothing can be cleared off a full page, so nearly every update puts its version on another page and adds an index entry, and a lookup has to try them all. Here is the same table at 1,500 updates a second. What comes back when the idle transaction ends?
+Replaced versions, which PostgreSQL calls *dead*, also get in the way. Nothing can be cleared off a full page, so nearly every update puts its version on another page and adds an index entry, and a lookup has to try them all. Here is the same table at 1,500 updates a second. What comes back when the idle transaction ends?
 
 <IdleCommit id="idle" />
 
-Lookups are back to 3 pages at the next round of autovacuum, which runs `VACUUM` about once a minute. The file stays at 32 MB: `VACUUM` frees the space for this table's next versions and [gives none of it back](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY) except empty pages at the very end. `VACUUM FULL` does, by rewriting the table while nobody else may use it.<Side>All of this was measured on PostgreSQL 16. Version 19 can rewrite a table while others go on using it, with [`REPACK (CONCURRENTLY)`](https://github.com/postgres/postgres/blob/REL_19_STABLE/doc/src/sgml/ref/repack.sgml).</Side>
+Lookups are back to 3 pages at the next round of autovacuum, which runs `VACUUM` about once a minute. The file is no smaller, at 31.6 MB: `VACUUM` frees the space for this table's next versions and [gives none of it back](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY) except empty pages at the very end. `VACUUM FULL` does, by rewriting the table while nobody else may use it.<Side>All of this was measured on PostgreSQL 16. Version 19 can rewrite a table while others go on using it, with [`REPACK (CONCURRENTLY)`](https://github.com/postgres/postgres/blob/REL_19_STABLE/doc/src/sgml/ref/repack.sgml).</Side>
 
 With nobody idle, 99.8% of the updates found space on their own page, by clearing dead versions off it, and left the index alone. Such [HOT updates](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/README.HOT) are possible as long as no indexed column changes.
 
@@ -214,7 +216,7 @@ Setting `idle_in_transaction_session_timeout` ends the forgotten ones. Two more 
 <details>
 <summary>The pgbench runs</summary>
 
-Each transaction updates one account, one teller and one of ten branches. Eight clients, 30 seconds, serialization failures retried up to 10 times. Means and standard deviations of three runs on fresh tables ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
+Each transaction updates one account, one teller and one of ten branches. Eight clients, 30 seconds, each transaction tried up to 10 times. Means and standard deviations of three runs on fresh tables ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
 
 | | Transactions a second | Retried | Given up |
 | --- | --- | --- | --- |
@@ -223,7 +225,7 @@ Each transaction updates one account, one teller and one of ten branches. Eight 
 | Serializable | 1,364 ± 41 | 86.5% | 43.2% |
 | Serializable, sequential scans off | 5,614 ± 36 | 39.2% | 0.09% |
 
-The collapse belongs to fresh tables. In [an earlier set of runs](/systems/databases/mvcc-experiments/pgbench_first_pass.txt), which kept its tables, serializable reached 5,072, 4,642 and 1,975. Updates spread the ten branches over more pages, and at nine pages the planner had switched to the index.
+On fresh tables serializable collapsed in all three runs. In [an earlier set](/systems/databases/mvcc-experiments/pgbench_first_pass.txt), which kept its tables from run to run, it reached 5,072 and 4,642 with 0.1% given up, and then 1,975 with 24%. Those runs recorded no query plans, so why the third fell isn't known.
 
 </details>
 

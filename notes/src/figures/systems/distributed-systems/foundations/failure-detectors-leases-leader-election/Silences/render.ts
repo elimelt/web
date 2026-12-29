@@ -51,10 +51,15 @@ export function movingSvg(s: Shape, timeout: number): string {
   const over = LONG.filter((k) => gaps[k] > timeout).map((k) => `M${f(x(starts[k]))} ${f(y(timeout))}V${f(y(gaps[k]))}`).join("");
   const at = y(timeout);
   const tag = cx(n) > (s.from + s.to) / 2 ? `<text class="si-n" x="${f(cx(n) - 8)}" y="${f(at - 8)}" text-anchor="end">${n}</text>` : `<text class="si-n" x="${f(cx(n) + 9)}" y="${f(at - 8)}">${n}</text>`;
+  // Near the top of the narrow drawing the words above the line would run into "garbage collector busy".
+  const label =
+    s.name === "narrow" && at < TOP + 13
+      ? `<text class="si-tag" x="${s.right - 18}" y="${f(at + 16)}" text-anchor="end">timeout ${timeout} ms</text>`
+      : `<text class="si-tag" x="${s.left + 6}" y="${f(at - 7)}">timeout ${timeout} ms</text>`;
   return `<path class="si-over" d="${over}"/>
 <path class="si-line" d="M${s.left} ${f(at)}H${s.to}"/>
 <path class="si-grip" d="M${s.right - 12} ${f(at - 6)}l5 -7l5 7zM${s.right - 12} ${f(at + 6)}l5 7l5 -7z"/>
-<text class="si-tag" x="${s.left + 6}" y="${f(at - 7)}">timeout ${timeout} ms</text>
+${label}
 <circle class="si-dot" cx="${f(cx(n))}" cy="${f(at)}" r="4.5"/>${tag}`;
 }
 

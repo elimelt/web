@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AFTER, KERNEL, STOPS, WORK, rows, score, simulate, type Spec } from "./model.ts";
+import { AFTER, KERNEL, STOPS, WORK, lateness, rows, score, simulate, type Spec } from "./model.ts";
 
 interface Fixture { tasks: Spec[]; horizon: number; tick0: number; polls: boolean; runs: number[][]; lat: number[][]; fin: number[][] }
 
@@ -61,6 +61,16 @@ test("an early finish is what the editor owes when it falls asleep, times the th
     }
   assert.equal(Math.round(score(100, false).ahead * 100), 63);
   assert.equal(Math.round(score(2100, false).ahead * 100), 1);
+});
+test("the wakeups the page follows: a wait in the fourth row, five quick starts, a wait in the tenth", () => {
+  const r = rows(2100, false);
+  assert.equal((r[3].wait / 1000).toFixed(1), "3.5");
+  assert.deepEqual(r.slice(3, 10).map((x) => x.wait > 1), [true, false, false, false, false, false, true]);
+});
+test("asking for 0.1 ms, one wakeup in seven waits or is cut off, for 3.4 ms on average", () => {
+  const late = lateness(100);
+  assert.equal(Math.round(1 / late.share), 7);
+  assert.equal(late.mean.toFixed(1), "3.4");
 });
 test("the table for other amounts of work", () => {
   const got = [520, 1020, 1520, 2020].map((w) => [[2100, false], [w + 100, false], [100, false], [100, true]].map(([s, t]) => score(s as number, t as boolean, 4800, w).done.toFixed(2)));

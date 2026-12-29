@@ -49,9 +49,9 @@ The stock page had seen everything up to record 4, so nothing is added to it. Th
 
 ## What each rule prevents
 
-After each of the six steps one page, both or neither may be written, and the power may fail at any point: 5,461 ways in all. With the three rules on, none of them loses anything.
+After each of the six steps one page, both or neither may be written, and the power may fail at any point: 5,461 ways in all. With the three rules on, none of them loses a sale that was “done” or leaves half of one.
 
-**Flush the log, then write a page.** This rule gives the method its name. Without it, <Try on="crash" do="0001 logFirst">Leo's change can reach the stock page while its record doesn't reach the log</Try>. The page has seen a record 4, the log ends at 3, and nothing on disk says what to take back. Three mugs are gone for good.
+**Flush the log, then write a page.** Without it, <Try on="crash" do="0001 logFirst">Leo's change can reach the stock page while its record doesn't reach the log</Try>. The page has seen a record 4, the log ends at 3, and nothing on disk says what to take back. Three mugs are gone for good.
 
 **Flush the log, then say “done”.** Without it, <Try on="crash" do="000 commitFlushes">Noor's sale vanishes after she was told</Try>. Of the 5,461 ways, 1,072 lose a sale like this, but not one leaves a wrong page. The surviving log only stops earlier.
 
@@ -59,13 +59,15 @@ After each of the six steps one page, both or neither may be written, and the po
 
 The promise runs one way, even with every rule on. If the power fails after the flush and before the answer, the sale is kept and nobody was told, so a client that got no answer has to look before it tries again.
 
-The second rule is the one a database can offer to relax, because breaking it corrupts nothing. PostgreSQL's `synchronous_commit = off` says “done” before the flush, which took one client here from 6,100 commits a second to 22,000. A crash then costs, at the default settings, [the last 0.6 seconds of commits at most](https://www.postgresql.org/docs/16/wal-async-commit.html). With eight clients that can be thousands: the server flushed once every 5,500 commits.
+The second rule is the one a database can offer to relax, because breaking it corrupts nothing. PostgreSQL's `synchronous_commit = off` says “done” before the flush, which took one client here from 6,100 commits a second to 22,000. A crash then costs, at the default settings, [the last 0.6 seconds of commits at most](https://www.postgresql.org/docs/16/wal-async-commit.html). With eight clients here, that is up to 37,000 commits.
 
 Turning `fsync` off gives up the first rule as well, since nothing then waits for the disk. The manual warns of [“unrecoverable data corruption”](https://www.postgresql.org/docs/16/runtime-config-wal.html#GUC-FSYNC): do it only to a database you can easily build again.
 
 ## Recovery as a program
 
-The same store in Python. The first two rules are <Try on="run" do="17">one line in `commit`</Try> and <Try on="run" do="21">one in `write_back`</Try>. Where `flush` moves records from memory to the log, a real store calls `fsync`, and before writing a page it flushes only as far as that page's LSN.
+The same store in Python. `disk` and `log` survive a crash. `pages` is memory, and so is `tail`, the records not yet flushed.
+
+The first two rules are <Try on="run" do="17">one line in `commit`</Try> and <Try on="run" do="21">one in `write_back`</Try>. Where `flush` moves records from `tail` to `log`, a real store calls `fsync`. Before writing a page it flushes only as far as that page's LSN.
 
 <Listing id="run" file="systems/databases/write-ahead-logging-experiments/wal.py" lines="31-52" />
 
@@ -73,9 +75,11 @@ After a crash, memory starts as a copy of the disk. The third rule is <Try on="r
 
 <Listing id="recover" file="systems/databases/write-ahead-logging-experiments/wal.py" lines="55-70" />
 
-<Try on="recover" do="4-8">Redo</Try> applies Leo's change too, only for undo to take it back. That looks wasteful, but undo never asks whether a page had the change it takes back. It needn't, once every page has had them all.<Side>[ARIES](https://dl.acm.org/doi/10.1145/128765.128770) (1992) calls this repeating history. Its first pass, analysis, finds the unfinished transactions and the pages that may be behind.</Side>
+<Try on="recover" do="4-8">Redo</Try> applies Leo's change too, only for undo to take it back. Undo never asks whether a page had that change, and needn't, once every page has had them all.<Side>[ARIES](https://dl.acm.org/doi/10.1145/128765.128770) (1992) calls this repeating history. Its first pass, analysis, finds the unfinished transactions and the pages that may be behind.</Side>
 
-Suppose for once that the sales overlap. Leo takes three from the stock page, then Noor takes two, and only she commits. If redo skipped Leo's change, undo would put back three mugs that had never left the page. The LSN couldn't warn it, because it can only say “everything up to here”.
+What if redo skipped Leo's change, and undo asked the page instead? Suppose the sales overlap: Leo takes three from the stock page, record 1, then Noor takes two, record 2, and only she commits.
+
+Redo applies Noor's change alone, which leaves eight in stock and an LSN of 2. That claims Leo's record 1 too, so undo puts back three mugs that never left the page, and the shop has eleven.
 
 ## The power fails again
 
@@ -85,7 +89,7 @@ Logged, the undo is a change like any other. The stock page can't be written unt
 
 ## Skipping half of recovery
 
-On a real PostgreSQL 16, `kill -9` of every process right after Noor's commit leaves ten in stock and none sold in the file. The restart makes them eight and two, by redo. Then Leo changes the stock and doesn't commit, the page is written, and the server is killed again. Her transaction is number 733 and his 734.
+Now a real PostgreSQL 16, with both numbers in one small table and so on one page. `kill -9` of every process right after Noor's commit leaves ten in stock and none sold in the file. The restart makes them eight and two, by redo. Then Leo changes the stock and doesn't commit, the page is written, and the server is killed again. Her transaction is number 733 and his 734.
 
 ```text
 in the file after the second kill
@@ -99,7 +103,7 @@ after the restart
   stock 8, sold 2
 ```
 
-Nothing was undone, and Leo's five is still in the file. PostgreSQL never overwrites a row to update it, but adds a version marked with its transaction. Number 734 is on record as aborted, so [[systems/databases/mvcc-snapshot-isolation|every reader passes over]] its five, and over its mark on the eight, until vacuum clears them away.
+Nothing was undone, and Leo's five is still in the file. PostgreSQL never overwrites a row to update it, but adds a version marked with its transaction. No commit is on record for number 734, so [[systems/databases/mvcc-snapshot-isolation|every reader passes over]] its five, and over its mark on the eight, until vacuum clears them away.
 
 Others skip a half by limiting when pages are written. [Härder and Reuter](https://dl.acm.org/doi/10.1145/289.291) named the two choices in 1983. To *steal* is to write a page before its transaction commits, which can leave something to undo. To *force* is to make a commit wait for its pages, which leaves nothing to redo.
 
@@ -110,7 +114,7 @@ Others skip a half by limiting when pages are written. [Härder and Reuter](http
 
 ## One flush, many commits
 
-A commit waits for one flush, and that is most of its time: 114 of 163 microseconds on the machine used here. Two clients could share a flush. Press 2 to see whether they do.
+With one client, a commit is mostly one flush: 114 of its 163 microseconds on the machine used here. Two clients could share a flush. Press 2 to see whether they do.
 
 <FlushLanes id="flush" />
 
@@ -120,9 +124,9 @@ This is *group commit*, and PostgreSQL does it [without being asked](https://www
 
 ## How much log to keep
 
-Redo needs a record until the page on disk has seen it. A **checkpoint** settles that for a whole stretch of log: PostgreSQL notes its place, then writes and flushes every page changed before it. After that, recovery can start from the noted place. A store that undoes from its log needs every record of its unfinished transactions too.
+Redo needs a record until the page on disk has seen it. A **checkpoint** settles that for a whole stretch of log: PostgreSQL notes how far the log has got, then writes and flushes every page changed up to there. Once both of the shop's pages are on disk with everything up to record 3, recovery can start at 4. A store that undoes from its log needs every record of its unfinished transactions too.
 
-PostgreSQL makes a checkpoint [every five minutes](https://www.postgresql.org/docs/16/wal-configuration.html), or sooner when the log is about to pass 1 GB. The longer it waits, the longer the recovery: replaying 132 MiB of log took 0.14 seconds here, and 1,536 MiB took 8.1.
+PostgreSQL makes a checkpoint [every five minutes](https://www.postgresql.org/docs/16/wal-configuration.html), or sooner when the log is about to pass 1 GB. The longer it waits, the longer the recovery. With both limits raised for a test, replaying 132 MiB of log took 0.14 seconds, and 1,536 MiB took 8.1.
 
 ## Half a page
 
@@ -132,7 +136,7 @@ Redo trusts the LSN on the page. But PostgreSQL's pages are 8 KiB, a disk writes
 
 This page was made by hand, with the first sector of the new version put into the old file after a kill. PostgreSQL recovered, reported nothing unusual, and Noor's committed sale was gone. It had read the LSN and skipped her records.
 
-That run had `full_page_writes` turned off. By default, the first change to a page after each checkpoint puts a copy of the whole page in the log. The copy says what the page was, not how it changed, so recovery can start from it without trusting the file, and the same test ends with eight and two.<Side>Page checksums, which PostgreSQL leaves off by default [until version 18](https://www.postgresql.org/docs/18/app-initdb.html), would have noticed the torn page. They can't say what belongs in it.</Side>
+That run had `full_page_writes` turned off. By default, the first change to a page after each checkpoint puts a copy of the whole page in the log. The copy holds the page with that change made, so recovery can start from it without trusting the file, and the same test ends with eight and two.<Side>Page checksums, which PostgreSQL leaves off by default [until version 18](https://www.postgresql.org/docs/18/app-initdb.html), would have noticed the torn page. They can't say what belongs in it.</Side>
 
 The copies are what frequent checkpoints cost. They made up 95% of the first 132 MiB of log after a checkpoint, and 46% of 1,536 MiB.
 
@@ -157,7 +161,7 @@ Single-row inserts on PostgreSQL 16.15 for 10 seconds, mean and standard deviati
 | 32 | 24,674 ± 3,871 | 9.1 | 57,361 ± 3,245 |
 | 64 | 26,227 ± 2,532 | 13.9 | 53,649 ± 6,283 |
 
-Making each flush wait 60 microseconds for company (`commit_delay`) raised commits per flush by 39 to 54% from eight clients up. Commits per second stayed within the spread of the runs.
+Making each flush wait 60 microseconds for company (`commit_delay`) raised commits per flush by 39 to 54% from eight clients up. Commits per second stayed within the spread of the runs. Without waiting, eight clients got about 11 flushes a second, one for every 5,500 commits.
 
 Why the server falls behind the model wasn't isolated. Server and clients shared two CPUs, and the mean flush grew from 114 microseconds with one client to 452 with 64. Nor is it known why commits without waiting were fastest at four clients.
 
@@ -166,7 +170,7 @@ Why the server falls behind the model wasn't isolated. Server and clients shared
 <details>
 <summary>Recovery time, measured</summary>
 
-The server was killed after a set amount of log had built up since the last checkpoint. Redo time from 3 runs, record counts from 2.
+The server was killed after a set amount of log had built up since the last checkpoint. The load was `pgbench`'s default transaction at scale 50 from eight clients, with `synchronous_commit = off`, `checkpoint_timeout = 1h` and `max_wal_size = 4GB`. Redo time from 3 runs, record counts from 2.
 
 | Log replayed | Records | Whole pages, share of bytes | Redo time |
 | --- | --- | --- | --- |
@@ -175,7 +179,7 @@ The server was killed after a set amount of log had built up since the last chec
 | 1,024 MiB | 4,826,060 | 70% | 3.57 ± 0.48 s |
 | 1,536 MiB | 12,853,438 | 46% | 8.11 ± 0.62 s |
 
-That is 58 times as long for 12 times the log. The time goes with the number of records, at 1.4 microseconds each in the shortest log and 0.6 in the longest, and a log of whole pages holds few. After a `kill -9` the kernel's cache is still warm. A machine that has lost power reads its pages from the disk and takes longer.
+That is 58 times as long for 12 times the log. The time goes with the number of records, at about 1.3 microseconds each in the shortest log and 0.6 in the longest, and a log of whole pages holds few. After a `kill -9` the kernel's cache is still warm. A machine that has lost power reads its pages from the disk and takes longer.
 
 </details>
 

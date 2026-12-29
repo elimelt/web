@@ -9,11 +9,12 @@ function cell(t: Table, n: number, s: number): string {
   const b = t.ballots[n - 1];
   const kind = open(t, n, s);
   const promise = b.promises.find((p) => p.server === s);
-  if (b.votes.includes(s)) {
-    const forgot = b.forgotten.includes(s);
-    return `<td><span class="bt-vote ${hue(b.offer!)}${forgot ? " bt-forgot" : ""}"><b>${b.offer}</b><small>${forgot ? "forgotten" : "accepted"}</small></span></td>`;
-  }
   const said = promise ? `<span class="bt-said">“${promise.had ? `${promise.had.value}, in ${promise.had.ballot}` : "nobody"}”</span>` : "";
+  if (b.votes.includes(s)) {
+    // The answer stays above the vote: it is what allowed the offer.
+    const forgot = b.forgotten.includes(s);
+    return `<td class="bt-voted">${said}<span class="bt-vote ${hue(b.offer!)}${forgot ? " bt-forgot" : ""}"><b>${b.offer}</b><small>${forgot ? "forgotten" : "accepted"}</small></span></td>`;
+  }
   let act = "";
   if (kind === "ask") act = `<button type="button" data-move="${n}${s}" aria-label="Ballot ${n} asks S${s}" disabled>ask</button>`;
   else if (kind === "offer") act = `<button type="button" data-move="${n}${s}" aria-label="Ballot ${n} offers ${b.offer} to S${s}" disabled>offer ${b.offer}</button>`;

@@ -38,10 +38,10 @@ export function scoreHtml(right: number): string {
 }
 
 export function render(): string {
-  const wants = NAMES.map((n) => `${n} ${SLICE[n]}`).join(", ");
+  const wants = NAMES.map((n) => `${n} ${SLICE[n]} ms`).join(", ");
   return `<p class="nt-say" data-part="say" aria-live="polite">${askHtml(0)}</p>
 <div class="nt-rows" data-part="rows">${rowsHtml(PICKS[0], null, false, false)}</div>
 <div class="nt-foot"><span class="nt-given-label">CPU given</span><span class="nt-given" data-part="given" role="img" aria-label="CPU time given so far, in order">${givenHtml(0, false)}</span></div>
 <div class="nt-act"><button type="button" class="nt-next" data-part="next" hidden>Next choice</button></div>
-<p class="nt-key">The upright mark is an even share, and both numbers are distances from it, in ms of CPU time. The dot is where a task stands, hollow if it is ahead, and its line ends at its deadline. Asked for at a time: ${wants}.</p>`;
+<p class="nt-key">The upright mark is an even share, and both numbers are distances from it, in ms of CPU time. The dot is where a task stands, hollow if it is ahead, and its line ends at its deadline. Asked for at a time: ${wants}. A line shorter than that is a request partly used.</p>`;
 }

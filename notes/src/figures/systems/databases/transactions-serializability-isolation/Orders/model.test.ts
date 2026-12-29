@@ -84,6 +84,12 @@ test("the reader waits without a failure in six orders of MySQL's serializable, 
     assert.equal(ORDERS.filter((_, o) => failed(run("oncall", true, level, o))).length, 18);
 });
 
+test("read uncommitted gets six more orders right, where one reads between the other's update and commit", () => {
+  const right = (level: string) => ORDERS.filter((_, o) => verdict("oncall", run("oncall", false, level, o)) !== "wrong");
+  const more = right("mysql/READ UNCOMMITTED").filter((o) => !right("mysql/READ COMMITTED").includes(o));
+  assert.deepEqual(more, ["AABABB", "AABBAB", "AABBBA", "BBAAAB", "BBAABA", "BBABAA"]);
+});
+
 test("every state draws", () => {
   for (const kind of KINDS) for (const lock of [false, true]) for (let level = 0; level < 7; level++) {
     const g = gridHtml({ kind, lock, level, order: 0 });
@@ -102,6 +108,7 @@ test("every phrase in the text leads to a run that shows what it says", () => {
     return `${words}: ${verdict(kind as Kind, r)}`;
   });
   assert.deepEqual(seen, [
+    "six more orders right: right",
     "refuses all 18 orders: failed",
     "lets all 18 through: wrong",
     "read *a* before the transfer and *b* after it: wrong",

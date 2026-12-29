@@ -69,6 +69,9 @@ test("the table of edits, and the words in the figure's cells", () => {
       assert.deepEqual(got, want, `${edit} ${id}`);
     }
   }
+  // Without the writer's schema, deleting the last field is safe for new programs only.
+  const noLast = without("size");
+  assert.deepEqual([judge("alone", V1, noLast).state, judge("alone", noLast, V1).state], ["right", "error"]);
   const text = (edit: string) => gridHtml(STATES[edit](), OPENING).replace(/<[^>]*>/g, "");
   assert.match(text("reuse-number"), /downloads = 1,551,108, the old size/);
   assert.match(text("reuse-name"), /size = 1,551,108, the old size/);

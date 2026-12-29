@@ -18,6 +18,6 @@ function bar(repair: Repair, [reno, elko]: [number, number]): string {
 export function render(): string {
   const plain = (code: string) => code.replace(/f"/, '"').replace("{t}", "move-7").replace("(t)", "('move-7')");
   return `<div class="oc-type" role="radiogroup" aria-label="What you do at Elko">${REPAIRS.map((r, i) => `<label><input type="radio" name="repair" value="${r}"${i ? "" : " checked"} disabled>${r === "recover" ? "wait for " : ""}<code>${esc(COMMAND[r])}</code></label>`).join("")}</div>
-<p class="oc-head">Crates in the end, by the last line the program ran. Elko can’t see which that was.</p>
+<p class="oc-head">Crates after your choice and a later <code>recover()</code>, by the last line the program ran. Elko can’t see which.</p>
 <ol class="oc-cases">${cases.map((c) => `<li><code>${esc(plain(c.code))}</code>${REPAIRS.map((r) => bar(r, c.after[r])).join("")}</li>`).join("")}</ol>`;
 }

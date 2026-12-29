@@ -18,7 +18,7 @@ export function bodyHtml(w: World): string {
 
 export function copiesHtml(w: World): string {
   const first = Math.max(0, w.sent.length - 5);
-  return w.sent.slice(first).map((m, i) => `<button type="button" class="bc-copy" data-deliver="${first + i}" disabled aria-label="Deliver ${m.from}’s copy with ${total(m.copy.per)} birds to ${other(m.from)}, arrived ${m.arrived} times">
+  return w.sent.slice(first).map((m, i) => `<button type="button" class="bc-copy" data-deliver="${first + i}" disabled aria-label="Deliver ${m.from}’s copy with ${total(m.copy.per)} birds to ${other(m.from)}, ${m.arrived ? `arrived ${m.arrived === 1 ? "once" : `${m.arrived} times`}` : "not there yet"}">
     <span>${m.from} to ${other(m.from)}</span> ${dots("Iris", m.copy.per.Iris)} ${dots("Omar", m.copy.per.Omar)} <span class="bc-times">${m.arrived ? `arrived${m.arrived > 1 ? ` ${m.arrived}×` : ""}` : "on its way"}</span></button>`).join("");
 }
 export const full = (w: World, p: Phone) => w.birds[p] >= MOST;

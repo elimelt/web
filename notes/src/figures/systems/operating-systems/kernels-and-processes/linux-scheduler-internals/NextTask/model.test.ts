@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { HI, LO, NAMES, PICKS, dueFirst, furthestBehind, rule, turn, why } from "./model.ts";
+import { HI, LO, NAMES, PICKS, SLICE, dueFirst, furthestBehind, rule, turn, why } from "./model.ts";
 import { rowsHtml } from "./render.ts";
 
 const EXP = new URL("../../../../../../../content/systems/operating-systems/kernels-and-processes/linux-scheduler-internals-experiments/", import.meta.url).pathname;
@@ -37,9 +37,15 @@ test("a deadline that has passed is printed as passed", () => {
   assert.deepEqual(passed, ["2 editor", "4 editor", "6 editor", "8 editor"]);
   PICKS.forEach((p, k) => assert.equal((rowsHtml(p, null, false, true).match(/deadline at −/g) ?? []).length, passed.some((x) => x.startsWith(`${k + 1} `)) ? 1 : 0));
 });
+test("a line is as long as the request, or shorter once part of it is used", () => {
+  for (const p of PICKS) for (const n of NAMES) if (p.tasks[n]) assert.ok(p.tasks[n]![1] - p.tasks[n]![0] <= SLICE[n] + 0.002);
+});
 test("every turn ends in one of the ways the page names", () => {
   assert.deepEqual(PICKS.map((p) => p.end), ["used", "slept", "woke", "used", "cut", "used", "cut", "slept"]);
   assert.equal(turn(PICKS[1]), "The editor ran for 0.52 ms and then went to sleep.");
+  assert.equal(turn(PICKS[0]), "Encode ran for 3.48 ms. It had asked for 2.1, but the kernel noticed only at a clock tick.");
+  assert.equal(turn(PICKS[3]), "The editor ran for 0.99 ms: after its first 0.5 it was still behind, so it went on.");
+  assert.equal(turn(PICKS[5]), "The editor ran for 0.50 ms, across the end of one request and most of the next.");
 });
 test("the printed counts are those of the replay", () => {
   const text = readFileSync(`${EXP}replay.txt`, "utf8");
