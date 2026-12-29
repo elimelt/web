@@ -32,9 +32,9 @@ export function drawing(p: Painting): string {
     const side = p.side[v];
     const start = v === p.start;
     const [dx, dy, anchor] = WORD[v];
-    const shape = side ? `<rect class="oc-dot" x="${x - 13}" y="${y - 13}" width="26" height="26" rx="3"/>` : `<circle class="oc-dot" cx="${x}" cy="${y}" r="14.5"/>`;
+    const shape = (name: string) => (side ? `<rect class="${name}" x="${x - 13}" y="${y - 13}" width="26" height="26" rx="3"/>` : `<circle class="${name}" cx="${x}" cy="${y}" r="14.5"/>`);
     return `<g class="oc-vertex oc-side${side}" data-v="${v}" style="--step:${p.step[v]}" role="button" aria-pressed="${start}" aria-label="Vertex ${v}, ${side ? "orange" : "blue"}. ${start ? "The painting starts here" : "Press to start the painting here"}">
-<circle class="oc-hit" cx="${x}" cy="${y}" r="21"/>${shape}<text class="oc-name" x="${x}" y="${y + 5}">${v}</text>${start ? `<text class="oc-start" x="${x + dx}" y="${y + dy}" text-anchor="${anchor}">start</text>` : ""}</g>`;
+<circle class="oc-hit" cx="${x}" cy="${y}" r="21"/>${shape("oc-bare")}${shape("oc-dot")}<text class="oc-name" x="${x}" y="${y + 5}">${v}</text>${start ? `<text class="oc-start" x="${x + dx}" y="${y + dy}" text-anchor="${anchor}">start</text>` : ""}</g>`;
   }).join("");
   return `<svg viewBox="0 0 360 336" role="group" aria-label="Nine vertices and twelve edges">${lines}${dots}</svg>`;
 }
