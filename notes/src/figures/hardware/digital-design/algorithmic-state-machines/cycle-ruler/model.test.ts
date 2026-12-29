@@ -35,4 +35,6 @@ test("the simple circuit takes the sum of Euclid's quotients plus one", () => {
 test("inputs outside 1 to 255 are refused", () => {
   assert.deepEqual(["0", "256", "", "-1", "1.5", "99999999", " 7 "].map(parse), [null, null, null, null, null, null, 7]);
   assert.match(render(12, 18), /7<span class="cr-unit"> cycles/);
+  assert.doesNotMatch(render(12, 18), /cr-small/);
+  assert.match(render(1, 255), /cr-small/);
 });

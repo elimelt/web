@@ -89,16 +89,16 @@ export interface Mos {
 
 /** Ten transistors make NOT M on the node "no"; two more invert it. */
 export const MIRROR: Mos[] = [
-  { type: "p", gate: "B", ends: ["1", "u"] },
+  { type: "p", gate: "C", ends: ["1", "u"] },
   { type: "p", gate: "A", ends: ["u", "no"] },
   { type: "p", gate: "A", ends: ["1", "v"] },
-  { type: "p", gate: "B", ends: ["1", "v"] },
-  { type: "p", gate: "C", ends: ["v", "no"] },
+  { type: "p", gate: "C", ends: ["1", "v"] },
+  { type: "p", gate: "B", ends: ["v", "no"] },
   { type: "n", gate: "A", ends: ["no", "x"] },
-  { type: "n", gate: "B", ends: ["x", "0"] },
-  { type: "n", gate: "C", ends: ["no", "y"] },
+  { type: "n", gate: "C", ends: ["x", "0"] },
+  { type: "n", gate: "B", ends: ["no", "y"] },
   { type: "n", gate: "A", ends: ["y", "0"] },
-  { type: "n", gate: "B", ends: ["y", "0"] },
+  { type: "n", gate: "C", ends: ["y", "0"] },
   { type: "p", gate: "no", ends: ["1", "M"] },
   { type: "n", gate: "no", ends: ["M", "0"] },
 ];

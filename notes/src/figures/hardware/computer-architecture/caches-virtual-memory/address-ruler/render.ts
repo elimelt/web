@@ -5,7 +5,6 @@ import { count } from "#lib/format.ts";
 import { BITS, FIRST, L1, L2, OFFSET, bit, compare, hex, type Page } from "./model.ts";
 
 export interface State { second: number; page: Page }
-export const START: State = { second: FIRST + 4096, page: "4k" };
 
 const pct = (bits: number): string => `${((bits / BITS) * 100).toFixed(3)}%`;
 /** Where bits from..to stand on the ruler. */
@@ -30,7 +29,7 @@ export const secondCells = (second: number, live: boolean, stop = 12): string =>
 
 const versus = ([a, b]: [number, number]): string => `${count(a)} ${a === b ? "=" : "≠"} ${count(b)}`;
 
-const BYTE = bar("ar-byte", 0, L1.from - 1, "byte");
+const BYTE = bar("ar-byte", 0, L1.from - 1, "which byte");
 
 export function l1Cells({ second }: State): string {
   const v = compare(FIRST, second, "4k");
@@ -53,17 +52,19 @@ export function l2Cells({ second, page }: State): string {
 }
 
 export function distanceWords(second: number): string {
-  return second < FIRST ? "bytes before it" : "bytes after it";
+  return second < FIRST ? "bytes before the first" : "bytes after the first";
 }
 
-export function render(): string {
-  const s = START;
-  const pages = (["4k", "2m"] as const).map((p) => `<label><input type="radio" name="page-size" value="${p}"${p === s.page ? " checked" : ""} disabled> ${p === "4k" ? "4 KiB" : "2 MiB"}</label>`).join("");
+export function render(distance: number): string {
+  const s: State = { second: FIRST + distance, page: "4k" };
+  // Radio buttons of one name are one group on the whole page, and a page may hold two rulers.
+  const pages = (["4k", "2m"] as const).map((p) => `<label><input type="radio" name="page-size-${distance}" value="${p}"${p === s.page ? " checked" : ""} disabled> ${p === "4k" ? "4 KiB" : "2 MiB"}</label>`).join("");
   return [
-    row("ar-page", `<span class="ar-pages">Pages of ${pages}</span>`, `<span data-part="page" class="ar-span">${pageCells(s.page)}</span>`),
+    `<div class="ar-controls"><label>Second address <input name="distance" inputmode="numeric" value="${count(Math.abs(s.second - FIRST))}" aria-label="Distance between the addresses in bytes" disabled> <span data-part="way">${distanceWords(s.second)}</span></label><span class="ar-pages">Pages of ${pages}</span></div>`,
+    row("ar-page", "", `<span data-part="page" class="ar-span">${pageCells(s.page)}</span>`),
     row("ar-ticks", "", ticks),
     row("ar-first", `First <code>${hex(FIRST)}</code>`, `<span data-part="first" class="ar-span">${firstCells(s.second)}</span>`),
-    row("ar-second", `Second <code data-part="hex">${hex(s.second)}</code><label class="ar-distance"><input name="distance" inputmode="numeric" value="${count(Math.abs(s.second - FIRST))}" aria-label="Distance between the addresses in bytes" disabled> <span data-part="way">${distanceWords(s.second)}</span></label>`, `<span data-part="second" class="ar-span">${secondCells(s.second, false)}</span>`),
+    row("ar-second", `Second <code data-part="hex">${hex(s.second)}</code>`, `<span data-part="second" class="ar-span">${secondCells(s.second, false)}</span>`),
     row("ar-l1", "L1 set", `<span data-part="l1" class="ar-span" aria-live="polite">${l1Cells(s)}</span>`),
     row("ar-l2", "L2 set", `<span data-part="l2" class="ar-span" aria-live="polite">${l2Cells(s)}</span>`),
   ].join("\n");

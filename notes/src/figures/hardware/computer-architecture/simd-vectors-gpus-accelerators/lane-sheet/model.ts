@@ -73,14 +73,14 @@ export function totals(blocks: Block[]): { rows: number; slots: number; used: nu
   };
 }
 
-/** "n=40; minus=12,13; test", with minus=odd for every second element. */
+/** "n=40; minus=12,13; test". */
 export function parse(text: string): State {
   const s = { n: 40, minus: new Set<number>(), test: false };
   for (const part of text.split(";").map((p) => p.trim())) {
     const [key, value = ""] = part.split("=");
     if (key === "n") s.n = Math.max(1, Math.min(MAX_N, Math.round(Number(value)) || 1));
     if (key === "minus")
-      s.minus = new Set(value === "odd" ? Array.from({ length: MAX_N / 2 }, (_, k) => 2 * k + 1) : value.split(",").filter(Boolean).map(Number));
+      s.minus = new Set(value.split(",").filter(Boolean).map(Number));
     if (key === "test") s.test = true;
   }
   return s;

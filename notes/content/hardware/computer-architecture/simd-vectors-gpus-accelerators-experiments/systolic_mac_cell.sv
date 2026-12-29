@@ -27,8 +27,8 @@ module systolic_mac_cell #(
       b_out <= '0;
       acc   <= '0;
     end else begin
-      a_out <= a_in;  // forward operand rightward, one cycle later
-      b_out <= b_in;  // forward operand downward, one cycle later
+      a_out <= a_in;  // one cycle later
+      b_out <= b_in;  // one cycle later
       acc   <= clear_acc ? product : acc + product;
     end
   end

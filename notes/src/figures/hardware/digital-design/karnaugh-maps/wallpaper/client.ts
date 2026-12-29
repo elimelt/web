@@ -5,7 +5,7 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { MAPS, add, bits, cellAt, parseCells, parseLoops, toBlock, zerosIn, type Block, type MapName, type Span } from "../model.ts";
 import { under } from "../plane.ts";
-import { cellsHtml, draftHtml, labelsHtml, loopsHtml, refusal, start, state, sumHtml, verdictHtml } from "./render.ts";
+import { cellsHtml, draftHtml, labelsHtml, loopsHtml, recolour, refusal, start, state, sumHtml, verdictHtml } from "./render.ts";
 
 define("karnaugh-wallpaper", (root) => {
   const plane = part(root, "plane");
@@ -206,8 +206,8 @@ define("karnaugh-wallpaper", (root) => {
         read(loops);
         return;
       }
-      const keep = { name: s.name, fn: s.fn };
-      s = { ...state(s.fn, parseLoops(what)), ...keep };
+      const loops = recolour(s.loops, parseLoops(what));
+      s = { ...s, loops, active: loops.length - 1, draft: null, said: "" };
       settle();
     },
   };

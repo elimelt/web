@@ -31,8 +31,6 @@ REPOS = {
     "serv": ("olofk/serv", "1.3.0", "ISC", "Copyright 2019, Olof Kindgren"),
 }
 
-# Files whose header differs from the rest of their repository's.
-HEADER = {"cva6-frontend.sv": ("Solderpad Hardware License 0.51", "Copyright 2018 ETH Zurich and University of Bologna")}
 # Excerpts whose parts come from different blocks: each part starts at the margin.
 FLAT = {"ibex-adder.sv"}
 # The most a line is indented, where the source aligns under a long call.
@@ -42,7 +40,7 @@ CAP = {"boom-branch.scala": 6}
 # the line before that text and indents what follows.
 EXCERPTS = {
     "vex-src.scala": ("vex", "src/main/scala/vexriscv/plugin/SrcPlugin.scala",
-                      ["45-45", "50-52", "58-58", "63-63", "68-69", "81-81"], [
+                      ["45-45", "50-52", "58-58", "63-63", "68-68", "81-81"], [
         (".asBits.addAttribute", 2), (".asBits.addAttribute", 2), ("input(SRC_USE_SUB_LESS) ?", 2),
         ("(input(SRC1).asSInt", 2), ("Mux(input(SRC_USE_SUB_LESS), ~", 3),
         ("~input(SRC2), input(SRC2)", 5),
@@ -52,22 +50,17 @@ EXCERPTS = {
     "ibex-compare.sv": ("ibex", "rtl/ibex_alu.sv", ["136-142"], []),
     "ibex-target.sv": ("ibex", "rtl/ibex_ex_block.sv", ["94-94", "98-98", "101-102", "109-110"], [
         ("bt_a_operand_i + ", 2)]),
-    "rocket-codes.scala": ("rocket", "src/main/scala/rocket/ALU.scala",
-                           ["15-15", "17-17", "25-27", "36-36", "58-58"], []),
-    "rocket-alu.scala": ("rocket", "src/main/scala/rocket/ALU.scala", ["86-96"], [
-        ("Mux(cmpEq(io.fn)", 2)]),
-    "cva6-reset.sv": ("cva6", "core/frontend/bht.sv", ["105-125"], []),
-    "cva6-frontend.sv": ("cva6", "core/frontend/frontend.sv", ["270-272", "274-277", "279-279"], [
-        ("rvi_branch[i] & ", 2), ("rvi_branch[i] & ", 2)]),
+    "rocket-alu.scala": ("rocket", "src/main/scala/rocket/ALU.scala", ["87-90", "109-109"], [
+        ("(Cat(isSub", 2), (".asSInt >> ", 4)]),
+    "cva6-reset.sv": ("cva6", "core/frontend/bht.sv",
+                      ["105-106", "109-109", "112-114", "117-118"], []),
     "boom-branch.scala": ("boom", "src/main/scala/v3/exu/execution-units/functional-unit.scala",
-                          ["327-327", "342-347", "349-350", "355-355", "359-359", "373-373", "377-383"], []),
+                          ["327-327", "342-347"], []),
     "boom-maptable.scala": ("boom", "src/main/scala/v3/exu/rename/rename-maptable.scala",
-                            ["70-71", "97-109"], [
-        ("RegInit(VecInit", 2), ("Reg(Vec(maxBrCount", 2)]),
+                            ["71-71", "97-109"], [
+        ("Reg(Vec(maxBrCount", 2), ("remap_table(i+1)", 2)]),
     "xs-snapshot.scala": ("xs", "src/main/scala/xiangshan/backend/rename/Rename.scala",
-                          ["779-779", "781-783"], [
-        ("GatedValidRegNext(", 2), ("distanceBetween(", 4), (">= sameSnptDistance", 4), ("|| !io.snptLastEnq", 4),
-        ("if (EnableRenameSnapshot)", 2), ("notInSameSnpt && ", 4), ("io.in.head.bits.firstUop else", 4),
+                          ["783-783"], [
         ("out.bits.snapshot := ", 2), ("FuType.isJump(", 4)]),
     "serv-alu.v": ("serv", "rtl/serv_alu.v", ["28-45", "73-79"], []),
 }
@@ -91,7 +84,6 @@ def make(src):
     for name, (repo, path, parts, folds) in EXCERPTS.items():
         source = local(src, repo, path).read_text().expandtabs(8).split("\n")
         full, sha, licence, holder = REPOS[repo]
-        licence, holder = HEADER.get(name, (licence, holder))
         spans = [tuple(map(int, p.split("-"))) for p in parts]
         lines = [l for a, b in spans for l in source[a - 1:b]]
         body, pos = [], None
@@ -133,7 +125,7 @@ def check(src):
     for name, (repo, path, parts, _) in EXCERPTS.items():
         source = local(src, repo, path).read_text().split("\n")
         text = (OUT / name).read_text().split("\n\n", 1)
-        assert REPOS[repo][1] in text[0] and HEADER.get(name, REPOS[repo][2:])[0] in text[0], name
+        assert REPOS[repo][1] in text[0] and REPOS[repo][2] in text[0], name
         assert f"lines {', '.join(parts)}" in text[0], name
         first, last = int(parts[0].split("-")[0]), int(parts[-1].split("-")[1])
         pos, ok = first, True

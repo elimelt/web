@@ -21,7 +21,7 @@ const FORMULA: Record<Step, string> = {
   pairs: "AB + AC + BC",
   nand: "((AB)′ (AC)′ (BC)′)′",
   factored: "AC + B(A + C)",
-  transistors: "((AB + C(A + B))′)′",
+  transistors: "((AC + B(A + C))′)′",
 };
 
 const poly = (p: Point[]): string => `M${p.map((q) => q.join(" ")).join("L")}`;

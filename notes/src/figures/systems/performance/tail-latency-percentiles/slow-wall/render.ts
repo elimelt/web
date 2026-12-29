@@ -43,7 +43,7 @@ export function stateHtml(placing: Placing, size: Size): string {
   let how = `The ${SLOW} slow calls lie where chance put them.`;
   if (placing === "together") {
     const share = `${(RECORDED * 100).toFixed(1)}%`;
-    how = `The same ${SLOW} slow calls, arranged to match a recorded share: ${share} of pages with 64 calls. Which calls were slow together was not recorded.`;
+    how = `The same ${SLOW} slow calls, arranged to match a recorded share: ${share} of pages with 64 calls. Which calls were slow together was not kept.`;
   }
   return `<strong>${slow} of ${count(pages)} pages are slow: ${share(slow, pages)}</strong> <span>${how}</span>`;
 }

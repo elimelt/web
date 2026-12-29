@@ -53,11 +53,12 @@ const save = (name: string, text: string) => writeFileSync(path.join(here, "out"
 for (const [name, topModule, ...files] of [
   ["detect11", "detect11_tb", "detect11.sv"],
   ["moore_mealy", "trace", "detect11.sv", "moore_mealy.sv"],
+  ["clock_start", "clock_start", "detect11.sv", "clock_start.sv"],
   ["counter", "counter_tb", "counter.sv"],
   ["blocks", "blocks", "blocks.sv"],
 ]) {
   execFileSync("iverilog", ["-g2012", "-s", topModule, "-o", `${tmp}/t`, ...files.map((f) => path.join(here, f))], { stdio: "pipe" });
-  save(name, execFileSync("vvp", ["-n", `${tmp}/t`], { encoding: "utf8" }).replaceAll(`${here}/`, ""));
+  save(name, execFileSync("vvp", ["-n", `${tmp}/t`], { cwd: here, encoding: "utf8" }).replaceAll(`${here}/`, ""));
 }
 
 // What three tools say about code that is wrong on purpose.

@@ -144,6 +144,39 @@ export function ring(controllers: number[]): Ring | null {
   };
 }
 
+/**
+ * The longest chain of links in which each may wait for the next; to be asked
+ * only where there is no ring. Requests go X first and replies Y first; with
+ * separate buffers a chain stays within one of the two.
+ */
+export function chain(controllers: number[], separate: boolean): number[] {
+  // Links of replies are numbered apart where their buffers are.
+  const apart = separate ? K * K * 4 : 0;
+  const after = new Map<number, Set<number>>();
+  for (let t = 0; t < K * K; t++) {
+    for (const c of controllers) {
+      for (const r of [route(t, c, true), route(c, t, false).map((l) => l + apart)]) {
+        for (let i = 1; i < r.length; i++) after.set(r[i - 1], (after.get(r[i - 1]) ?? new Set()).add(r[i]));
+      }
+    }
+  }
+  const best = new Map<number, number[]>();
+  const from = (l: number): number[] => {
+    const known = best.get(l);
+    if (known) return known;
+    let rest: number[] = [];
+    for (const n of after.get(l) ?? []) {
+      const c = from(n);
+      if (c.length > rest.length) rest = c;
+    }
+    best.set(l, [l, ...rest]);
+    return best.get(l)!;
+  };
+  let longest: number[] = [];
+  for (const l of after.keys()) if (from(l).length > longest.length) longest = from(l);
+  return longest.map((l) => l % (K * K * 4));
+}
+
 export const PLACES: Record<string, number[]> = {
   row: Array.from({ length: 8 }, (_, i) => tile(i, 0)),
   column: Array.from({ length: 8 }, (_, i) => tile(0, i)),

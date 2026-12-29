@@ -72,3 +72,14 @@ test("the 56 changes of input, and which of them make V move too often", () => {
     assert.equal(run.of("V").filter((e) => e.t > 10).length, Number(moves), line);
   }
 });
+
+test("the extra gate cures the one change of a single input, and four of the other five pulse on", () => {
+  const set = (n: number): Inputs => ({ SEL: n >> 2 & 1, I: n >> 1 & 1, J: n & 1 }) as Inputs;
+  const pulsing = (extra: boolean) => Array.from({ length: 64 }, (_, i) => [i >> 3, i & 7]).filter(([a, b]) => {
+    const run = simulate([[0, set(a)], [10, set(b)]], { extra, until: 25 });
+    return run.of("V").filter((e) => e.t > 10).length > Number(run.at("V", 9.5) !== run.at("V", 25));
+  }).map((c) => c.map((n) => n.toString(2).padStart(3, "0")).join(" "));
+  assert.deepEqual(pulsing(false), ["000 101", "010 101", "110 001", "110 011", "111 001", "111 011"]);
+  // Icarus gives the same four for three products at 1 ns a gate.
+  assert.deepEqual(pulsing(true), ["000 101", "010 101", "110 001", "111 001"]);
+});

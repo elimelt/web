@@ -31,10 +31,39 @@ test("the order shown gives the result and breaks no kept pair", () => {
     }
 });
 
+test("with fences: open exactly when some order respects them and gives the result", () => {
+  const permute = (xs: number[]): number[][] => (xs.length < 2 ? [xs] : xs.flatMap((x, i) => permute(xs.toSpliced(i, 1)).map((p) => [x, ...p])));
+  for (const t of TESTS) {
+    const good = permute(t.ring.map((_, i) => i)).filter((at) => {
+      const end = run(t, at);
+      return Object.entries(strange(t)).every(([name, value]) => end[name] === value);
+    });
+    const inside = links(t).filter((l) => l.pair);
+    for (const m of MACHINES)
+      for (const a of [false, true])
+        for (const b of [false, true]) {
+          const on = [a, b];
+          const fences = new Set(inside.filter((_, i) => on[i]).map((l) => t.ring[l.from].thread));
+          const some = good.some((at) => inside.every((l, i) => (!on[i] && !m.kept.includes(l.pair!)) || at.indexOf(l.from) < at.indexOf(l.to)));
+          assert.equal(order(t, new Set(m.kept), fences) !== null, some, `${t.id} ${m.id} ${on}`);
+        }
+  }
+});
+
 test("states named in the text", () => {
-  const now = { test: "SB", kept: new Set(PAIRS) };
+  const now = { test: "SB", kept: new Set(PAIRS), fences: new Set([0]) };
   assert.deepEqual([...parse("R:x86", now).kept], MACHINES[1].kept);
   assert.equal(parse("MP", now).kept.size, 4);
   assert.deepEqual([...parse("MP:WW", now).kept], ["WW"]);
   assert.equal(parse(":weak", now).test, "SB");
+  assert.equal(parse("SB:x86", now).fences.size, 0);
+  const possible = (state: string) => {
+    const s = parse(state, now);
+    return order(TESTS.find((t) => t.id === s.test)!, s.kept, s.fences) !== null;
+  };
+  assert.equal(possible("SB:x86:0"), true);
+  assert.equal(possible("SB:x86:0+1"), false);
+  assert.equal(possible("R:x86:1"), false);
+  assert.equal(possible("R:weak:1"), true);
+  assert.equal(possible("R:weak:0+1"), false);
 });

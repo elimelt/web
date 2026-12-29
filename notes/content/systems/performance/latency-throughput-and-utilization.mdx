@@ -59,7 +59,9 @@ The waits in the figure come from this function, which takes the requests in the
 
 Let both a half-busy server and a 90% busy one freeze for 100 ms once a minute. Whose [p99](/systems/performance/tail-latency-percentiles) gets worse?
 
-The recovery takes 0.2 s of every minute on the first and a full second on the second. That is 0.3% of the requests against 1.7%, so only the busy server has enough late requests to fill the slowest hundredth, which is where the p99 is read. In a simulation of five hours, its p99 went from 23 to 51 ms, while the half-busy server's stayed under 5 ms. Neither median moved by a tenth of a millisecond.
+The recovery takes 0.2 s of every minute on the first and a full second on the second. That is 0.3% of the requests against 1.7%, so only the busy server has enough late requests to fill the slowest hundredth, which is where the p99 is read.
+
+In a simulation of five hours, its p99 went from 23 to 51 ms, while the half-busy server's stayed under 5 ms. Neither median moved by a tenth of a millisecond.
 
 | Busy | Back to normal after a 100 ms freeze | Over 1% of requests are late if it happens more often than every |
 | --- | --- | --- |
@@ -83,52 +85,72 @@ $$
 
 where $S$ is the average service time and $C$ the spread of service times, their standard deviation divided by $S$: 0 if they are all the same, 1 if they are exponential.<Side>This is the [Pollaczek-Khinchine formula](/systems/scheduling/0-foundations/queueing-theory). It has no load at which waiting sets in. The “knee” people quote is [a chosen trade-off](https://cacmb4.acm.org/magazines/2010/10/99486-thinking-clearly-about-performance-part-2), the load where response time divided by utilization is lowest. For exponential service that is 50%.</Side>
 
-Steadier service times can at best halve the exponential wait. Going from 90% to 95% busy doubles it, whatever the service times, just as it doubles the time to recover.
-
-## Finding U and latency from counters
-
-Two laws give a missing number when two others are on the dashboard. A server that finishes $X$ requests per second and spends $S$ seconds on each is busy for $U = XS$ of every second. If each request stays $R$ seconds in all, waiting included, then on average $N = XR$ of them are inside.
-
-Both [follow from counting](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis), so the pattern of arrivals doesn't matter. The second does need about as many requests to leave as arrive in the period you average over.
-
-| Known | Asked | Answer |
-| --- | --- | --- |
-| a hard disk, one IO at a time, is 60% busy at 300 IO/s | the cost of one IO | $S = U/X = 0.6/300 = 2$ ms |
-| 2,000 requests/s, 300 in flight | the latency | $R = N/X = 300/2000 = 150$ ms |
-| the same service, 100 connections, still 150 ms each | the most it can answer | $X = N/R = 100/0.15 = 667$ per second |
-
-The service time you get from $U/X$ includes everything the server does for a request, also what [a profile of the request handler alone](/systems/performance/profiling-tracing-flame-graphs) leaves out. On the test server that was 21 µs on top of 1 ms, for system calls and for time the process was not running.<Side>An SSD works on many requests at once. The `%util` that `iostat` prints is then the share of time in which at least one was in progress, and dividing it by the rate no longer gives the cost of one.</Side>
+Steadier service times can at best halve the exponential wait. Going from 90% to 95% busy about doubles it, whatever the service times, just as it doubles the time to recover.
 
 ## Past full, time takes over
 
-At 100% busy the drain speed is zero, and beyond it the line only grows. The test server can answer about 990 requests per second. Here it was sent 1,200 per second for four seconds, between stretches at 500.
+At 100% busy the drain speed is zero, and beyond it the line only grows. The test server can answer about 990 requests per second. For four seconds it was sent 1,200 per second, and then the load fell back to 500, which it normally answers in 2 ms. How long after that are requests fast again?
 
 <Overload id="overload" />
 
-During the overload, the number of answers is flat and latency climbs by 0.2 s every second. So there is no such thing as “the latency at 1,200 requests per second”. It depends on how long the overload has lasted, and after a minute it would be about 12 s.
+It takes 1.7 s, and the formula for the freeze gives the same. A request that arrives at 7 s finds some 850 others ahead of it, about 0.85 s of work, and at this load half of the server's time is spare. The <Key c="blue">blue</Key> area is as large as the <Key c="orange">orange</Key> one, because every request that came too early is answered later.
 
-At 7 s the load drops to one the server normally answers in 2 ms, and for 1.7 s more it doesn't. It owes 850 answers and has about 490 per second to spare for them. The <Key c="blue">blue</Key> area is as large as the <Key c="orange">orange</Key> one, because every request that came too early is answered later.
+During the overload the number of answers is flat, while latency climbs by 0.2 s every second. So there is no such thing as “the latency at 1,200 requests per second”. It depends on how long the overload has lasted, and after a minute it would be about 13 s.
 
-A gauge of utilization has nothing to say here. It reads 100% from 3 s until the backlog is gone, and also on a server that only just keeps up. Watch the number of requests waiting instead, or arrivals minus answers. 
+A utilization gauge reads 100% all this time. It also reads 100% on a server that only just keeps up, so it can't tell you which of the two you have. The number of requests waiting can: in one case it keeps growing.
 
 Callers rarely wait that long. The server ends up working on [requests whose callers have given up](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload), and those who try again add to the arrivals just when it needs its spare speed. With a limit on the queue the excess is turned away at once, and nobody waits longer than a full queue takes to clear.
 
+## Latency without a timer
+
+The dashboard of a small service shows four numbers, and none of them is a time.
+
+| Requests answered | API server | Database | Requests in flight |
+| --- | --- | --- | --- |
+| 100 per second | 20% busy | 80% busy | 4.25 on average |
+
+Each request goes through the API server and then the database. How long does it take, and how much of that is work? The four numbers are enough to say.
+
+Start with the work. In one second the API server is busy for 200 ms and finishes 100 requests, so each costs it 2 ms. The database's 800 ms come to 8 ms each. In general, a server that finishes $X$ requests per second and spends $S$ seconds on each is busy for $U = XS$ of every second.<Side>$U/X$ counts everything the server does for a request, also what [a profile of the request handler alone](/systems/performance/profiling-tracing-flame-graphs) leaves out. On the test server that was 21 µs on top of 1 ms, for system calls and for time the process was not running.</Side>
+
+Now the time. If every request stayed for a full second, the 100 that arrived during the last second would all still be inside. Only 4.25 are, so on average a request stays for 4.25 hundredths of a second, or 42.5 ms. With $R$ for the time each one stays and $N$ for the number inside, that is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis), $N = XR$.
+
+Both laws come from counting, so the pattern of arrivals doesn't matter. Little's needs a period in which about as many requests leave as arrive, which rules out an overload.
+
+Three more to work out:
+
+1. A hard disk that does one IO at a time is 60% busy at 300 IO/s. What does one IO cost it?
+2. A service answers 2,000 requests per second and has 300 in flight. What is its latency?
+3. Its callers now have to share 100 connections, and each request takes as long as before. How many per second can it answer?
+
+<details>
+<summary>Answers</summary>
+
+1. $S = U/X = 0.6/300 = 2$ ms. An SSD works on many requests at once, and the `%util` that `iostat` prints is then the share of time in which at least one was in progress. Dividing that by the rate doesn't give the cost of one.
+2. $R = N/X = 300/2000 = 150$ ms.
+3. $X = N/R = 100/0.15 = 667$ per second. More takes more connections or less time on each request.
+
+</details>
+
 ## Which stage to widen
 
-An API server spends 2 ms on each request and then a database spends 8 ms. At 100 requests per second they are 20% and 80% busy. There is money for one change: which?
+Back to the small service. Its requests take 42.5 ms, of which 10 are work, so for the other 32.5 ms they stand in line. Suppose you can take 2 ms of work out of one of the two stages. For the API server that is all the work it does. Which stage do you pick? Drag the end of its green bar to try.
 
-| Change | Average latency | Most requests per second |
-| --- | --- | --- |
-| none | 2.5 + 40 = 42.5 ms | 125 |
-| API code twice as fast | 1.1 + 40 = 41.1 ms | 125 |
-| second database server | 2.5 + 9.5 = 12.0 ms | 250 |
-| database twice as fast | 2.5 + 6.7 = 9.2 ms | 250 |
+<TwoStages id="stages" />
 
-These assume random arrivals and exponential service times, where waiting and service together take $S/(1-U)$. The database's 8 ms of work become 40 because only a fifth of its time is spare. Working on the API can win back at most its own 2.5 ms, which is how [Millsap](https://cacmb4.acm.org/magazines/2010/9/98033-thinking-clearly-about-performance-part-1) reads [Amdahl's Law](/systems/performance/amdahl-gustafson-scalability): “Performance improvement is proportional to how much a program uses the thing you improved.”
+<Try on="stages" do="0 8 1">With no work left at the API server</Try>, the average drops from 42.5 to 40 ms. Taking the same 2 ms <Try on="stages" do="2 6 1">from the database</Try> brings it to 17.5.
 
-A second server and a faster one add the same capacity, yet the faster one wins, since it also halves the work itself.
+With random arrivals and exponential service times, waiting and work together take $S/(1-U)$ in each stage. The database has a fifth of its time to spare, so each millisecond of work there costs five of latency. At 6 ms it is only 60% busy, and each costs two and a half. Work on the API server can never win back more than the 2.5 ms spent there, which is [Amdahl's Law](/systems/performance/amdahl-gustafson-scalability) for latency.<Side>[Millsap](https://cacmb4.acm.org/magazines/2010/9/98033-thinking-clearly-about-performance-part-1) puts it this way: “Performance improvement is proportional to how much a program uses the thing you improved.”</Side>
 
-Then check the sum against what is running. At 42.5 ms and 100 requests per second, about 4 should be in flight. If the dashboard says 40, each request takes 400 ms, and some 360 of those are spent waiting for something that isn't in this table, such as a lock or a pool of connections.
+The limit on throughput is the database's alone. It stays at 125 requests per second however fast you make the API server, until the database needs <Try on="stages" do="2 1.5 1">less than 2 ms</Try> and the API server becomes the stage that fills up first.
+
+Now suppose the queries can't be improved, but there is money for hardware: a second database server that takes from the same line, or one that is twice as fast. Either would double the limit to 250. Is there a difference?
+
+The <Try on="stages" do="2 8 2">second server</Try> brings the database's part down to 9.5 ms and the <Try on="stages" do="2 4 1">faster one</Try> to 6.7. Both nearly do away with the line, but on two servers a request still needs its 8 ms of work, and on the faster one 4.
+
+The busier they get, the less that matters: at 240 requests per second the database would take 102 ms with two servers and 100 with the faster one, nearly all of it waiting.
+
+In this example the model and the dashboard agree on 42.5 ms, so the two lines explain all of the latency. Had the dashboard shown 40 requests in flight, each would be taking 400 ms. The other 360 would then be spent waiting for something neither gauge covers, such as a lock or a pool of connections.
 
 <details>
 <summary>How the test server was measured</summary>

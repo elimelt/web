@@ -22,13 +22,18 @@ function drawing(c: Chart, state: State, g: Layout): string {
   const y = (row: number) => g.top + row * g.row;
   const height = y(4) + g.h + 6;
   const out: string[] = [];
+  // Drawn last, with a rim of paper, so an arrow passes behind a name.
+  const names: string[] = [];
   const last = c.rows[4].at.at(-1)!;
   for (let k = 1; k <= Math.min(COLS, Math.max(last, 13)); k++) {
+    // On a phone the numbers would run together.
+    if (g.above && k % 2 === 0) continue;
     out.push(`<text class="rw-cycle" x="${x(k) + g.cell / 2}" y="${g.above ? 9 : 11}">${k}</text>`);
   }
   c.rows.forEach((r, i) => {
     const moves = r.text.startsWith("addi");
-    out.push(`<text class="rw-ins${moves ? " rw-moves" : ""}" x="${g.above ? g.left : 0}" y="${g.above ? y(i) - 5 : y(i) + g.h / 2 + 4}">${esc(r.text)}</text>`);
+    const name = (rim: string) => `<text class="rw-ins${moves ? " rw-moves" : ""}${rim}" x="${g.above ? g.left : 0}" y="${g.above ? y(i) - 9 : y(i) + g.h / 2 + 4}">${esc(r.text)}</text>`;
+    names.push(g.above ? name(" rw-rim") : "", name(""));
     const why = c.needs.find((n) => n.to === i && n.bubbles > 0);
     const hatch = (from: number, to: number, cls: string) => {
       if (to > from) out.push(`<rect class="rw-wait ${cls}" x="${x(from) + 1}" y="${y(i)}" width="${(to - from) * g.cell - 2}" height="${g.h}" rx="2"/>`);
@@ -53,7 +58,7 @@ function drawing(c: Chart, state: State, g: Layout): string {
   }
   return `<svg class="rw-${g.name}" viewBox="0 0 ${g.width} ${height}" role="img" aria-label="${esc(readout(c))}">
 <defs><pattern id="rw-hatch-${g.name}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5" stroke="currentColor" stroke-width="1.6"/></pattern></defs>
-${out.join("")}</svg>`;
+${out.join("")}${names.join("")}</svg>`;
 }
 
 export function readout(c: Chart): string {
@@ -81,5 +86,5 @@ export function render(): string {
 ${choice("front", "Cycles from fetch to decode", nums(FRONTS), String(OPENING.front))}${choice("mem", "Cycles in memory", nums(MEMS), String(OPENING.mem))}</form>
 <div data-part="chart">${draw(OPENING)}</div>
 <p class="rw-readout" data-part="readout" aria-live="polite">${readout(chart(OPENING))}</p>
-<p class="rw-key">F fetch, D decode and read registers, X execute, M memory, W write back. <span class="rw-swatch"></span> waiting</p>`;
+<p class="rw-key">F fetch, D decode and read registers, X execute, M memory, W write back. <span class="rw-waiting"><span class="rw-swatch"></span> waiting</span></p>`;
 }

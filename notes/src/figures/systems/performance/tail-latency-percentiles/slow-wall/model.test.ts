@@ -71,5 +71,5 @@ test("the drawing says what it holds", () => {
   assert.equal(html.match(/class="sw-slow"/g)?.length, SLOW);
   assert.match(html, /59 of 400/);
   assert.match(stateHtml("together", 64), /6 of 100/);
-  assert.match(stateHtml("together", 64), /not recorded/);
+  assert.match(stateHtml("together", 64), /not kept/);
 });

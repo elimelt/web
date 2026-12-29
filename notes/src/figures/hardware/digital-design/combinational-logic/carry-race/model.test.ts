@@ -34,13 +34,14 @@ test("a long run of differing bits is what takes long, whether or not a carry mo
   assert.equal(time(MASK, 0n), 127);
   assert.equal(time(MASK, 1n), 127);
   assert.equal(time(MASK ^ (1n << 32n), 0n), 65);
-  assert.ok(time(MASK, MASK) < 5);
+  assert.equal(time(MASK, MASK), 3);
+  assert.ok(Math.max(...settle(ADDERS["kogge-stone"], MASK, MASK).at) > 3);
+  assert.equal(time(...START), 54);
 });
 
 test("the random pairs on the page are the recorded ones", () => {
   assert.deepEqual(times, python.random.times);
   assert.equal(times.reduce((s, [, c]) => s + c, 0), 10000);
-  assert.equal(Math.max(...settle(ADDERS.ripple, ...START).at), 14);
 });
 
 test("typed numbers", () => {

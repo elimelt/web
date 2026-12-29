@@ -38,7 +38,7 @@ Here is the middle of one lane of a vector unit. All lanes get the same `op`. Ea
 
 <Listing id="lane" file="simd-vectors-gpus-accelerators-experiments/masked_alu_lane.sv" lines="18-28" name="masked_alu_lane.sv, simulated with a testbench" />
 
-Only in <Try on="lane" do="28">the last line</Try>, when the adder is done. With the mask bit at 0 the sum is computed as usual, and then the lane keeps `old_value`, what its register held before.<Side>Lanes don't look at one another. Adding up the lanes of one vector takes another circuit, a [tree of adders](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/reduction_tree.sv), or in software [[systems/performance/microbenchmarks/reductions|a few shuffles and adds]] after the loop.</Side>
+It acts only in <Try on="lane" do="28">the last line</Try>, after the adder is done. With the mask bit at 0 the sum is computed as usual, and then the lane keeps `old_value`, what its register held before.<Side>Lanes don't look at one another. Adding up the lanes of one vector takes another circuit, a [tree of adders](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/reduction_tree.sv), or in software [[systems/performance/microbenchmarks/reductions|a few shuffles and adds]] after the loop.</Side>
 
 A real chip may freeze the inputs of a masked lane to save power. To save time, it would have to give the free lane to another element. [Some designs do](https://people.ece.ubc.ca/lemieux/publications/severance-fpga2015.pdf), and the counts below are for machines that don't.
 
@@ -48,27 +48,33 @@ Take a loop with two sides:
 
 <Listing id="loop" file="simd-vectors-gpus-accelerators-experiments/loops.c" lines="4-6" name="loops.c" />
 
-Below, each square is one lane during one add or subtract: a slot.<Side>A chip can have fewer adders than lanes and work through a register in several cycles. That changes the time a row takes, not the number of slots.</Side> All forty elements want the add. Click one, so that it wants the subtraction, and see which machine has to do more.
+Below, each square is one lane during one add or subtract: a slot.<Side>A chip can have fewer adders than lanes and work through a register in several cycles. That changes the time a row takes, not the number of slots.</Side>
+
+All forty elements want the add. Click one, so that it wants the subtraction, and see which machine has to do more.
 
 <LaneSheet id="sheet" />
 
-The vector machines don't change, because they were doing both sides all along. A compiler can't know which way the data will go, so it emits the add, the subtraction and a choice between them for every element. GCC 13 does that here even for the leftovers that AVX2 takes one at a time.
+The vector machines don't change, because they were doing both sides all along. A compiler can't know which way the data will go, so it emits the add, the subtraction and a choice between them for every element.
 
 A GPU thread has a branch of its own. While all threads of a [[hardware/gpu-architecture|warp]] go the same way, only that side is issued. <Try on="sheet" do="n=40; minus=12">Element 12 alone</Try> brings back the subtraction for the whole warp: one thread uses it and 31 wait. The other warp still agrees, and pays nothing.
 
-This loop is too short for a real GPU to behave as drawn. Jumping costs instructions too, and Clang compiles this body for an H100 with no branch in it. So read each row as one instruction of a side that is long enough to be worth jumping over.
+One add is too short a side for that to pay. Jumping costs instructions of its own, and Clang compiles this loop body for an H100 with no branch in it. Read each row as one instruction of a side long enough to be worth jumping over.
 
 Vector code can skip a side too. <Try on="sheet" do="n=40; minus=12; test">Have it test its mask</Try> and jump over what nobody wants. GCC does this by itself if the loop has no `else`: it compares, checks whether the mask is all zeros, and skips the block.
 
-Now all five follow one rule. **An instruction is issued if any lane wants it, and then it takes a slot in every lane.** One element out of step costs the four-lane machine 3 empty slots and the warp 31. The four lanes pay in instructions instead, 11 where the GPU needs 3.
+With the test on, all five machines follow the same rule. **An instruction is issued if any lane wants it, and then it takes a slot in every lane.** So one element out of step buys a whole extra row: 4 slots on the four-lane machine, 32 in the warp. Narrow groups lose less to a stray element, but they issue more, here 11 instructions where the GPU issues 3.
 
-<Try on="sheet" do="n=40; minus=odd; test">Alternate the elements</Try> and no group agrees anywhere, whatever its width. If you can reorder them so that equals sit together, most groups agree again. If you can't, the branch may be [[ml/gpu-programming/optimizing-gpu-kernels|worth rewriting]].
+Leave the test on. How few elements have to change sides before it saves nothing on any of the five?
+
+<Try on="sheet" do="n=40; minus=0,4,8,12,16,20,24,28,32,36; test">Ten</Try>, one in every four. Now every machine does both sides for all forty, though three quarters of them still agree. The warps alone would have needed only two.
+
+Where the ten sit matters as much as how many there are. <Try on="sheet" do="n=40; minus=0,1,2,3,4,5,6,7,8,9; test">Put them side by side</Try> and every machine is back to one mixed group and one extra row. If the data can't be sorted that way, the branch may be [[ml/gpu-programming/optimizing-gpu-kernels|worth rewriting]].
 
 ## The last lane ends the loop
 
-A loop is a branch taken many times. Say 32 elements iterate until they converge: 31 need 4 trips and one needs 100. How much of the machine is used?
+A loop is a branch taken many times, and a group goes round while any of its lanes wants another trip. Say 32 elements iterate until they converge: 31 need 4 trips and one needs 100. What share of the slots does any work?
 
-The group goes round while any lane wants another trip. A warp makes 100 trips, which is 3,200 slots for each instruction in the body, and 31 × 4 + 100 = 224 of them do something: 7%. Two 16-lane vectors make 4 trips and 100, or 1,664 slots for the same 224.
+A warp makes 100 trips, so each instruction in the body takes 3,200 slots. The elements use 31 × 4 + 100 = 224 of them, or 7%. Two vectors of 16 lanes fare better, because only one of them is held up: 4 trips and 100, or 1,664 slots for the same 224, which is 13%.
 
 ## Who writes the mask
 
@@ -79,29 +85,33 @@ The group goes round while any lane wants another trip. A warp makes 100 trips, 
 | Checks whether all agree | your code, if it tests | your code, if it tests | the hardware, at each branch |
 | Leftovers | a scalar loop, or a mask | the last `vsetvli` grants fewer lanes | the last warp has idle threads |
 
-<Try on="sheet" do="n=43">Three more elements</Try> show the last row: AVX2 needs six more instructions, the 128-bit RISC-V chip two, and the others none.
+With the test off again, what do <Try on="sheet" do="n=43">three more elements</Try> cost? AVX2 needs six more instructions, because its leftovers go one at a time and GCC does both sides for each of those too. The 128-bit RISC-V chip needs two. The others had empty lanes in their last group, and need none.
 
 So is a warp a vector with 32 lanes? For counting, yes. But a vector program is one thread, which walks through every instruction and carries its masks along. A warp is 32 threads, and since Volta [each has its own program counter and call stack](https://docs.nvidia.com/cuda/parallel-thread-execution/).
 
-With those, the two sides of a branch can take turns, and one thread may wait for data that another in its warp has yet to produce. This can change the order of the rows. It can't merge two of them, because an instruction still serves only the threads that stand at it.
+Before that, a warp had one counter for all. It ran one side of a branch to the end and then the other, and a thread on the first side that waited for one on the second would wait for ever.
+
+Now the two sides can take turns. That may change the order of the rows in the figure, but it never merges two of them, because an instruction still serves only the threads that stand at it.
 
 ## Cells that hand their operands on
 
-Adders and multipliers can also stand idle with no condition anywhere. Every lane so far reads its operands from registers and writes its result back, instruction after instruction. A matrix product uses each number many times, and a systolic array fetches it only once: it is a grid of cells that multiply, add to a sum of their own, and pass both operands to their neighbours.
+A multiplier can also stand idle with no condition anywhere, because its operands haven't arrived yet.
+
+Every lane so far reads its operands from registers and writes its result back, instruction after instruction. A matrix product uses each number many times, so a systolic array fetches it once and passes it along. The array is a grid of cells. Each multiplies, adds to a sum of its own, and hands both operands to its neighbours.
 
 <Listing id="cell" file="simd-vectors-gpus-accelerators-experiments/systolic_mac_cell.sv" lines="30-32" name="systolic_mac_cell.sv, at every clock edge" />
 
-Row $i$ of $A$ enters from the left $i$ cycles late, and column $j$ of $B$ from the top $j$ cycles late. So $a_{ik}$ and $b_{kj}$ meet in cell $(i, j)$, in cycle $i + j + k$. Here the array is 3 × 3 and $k$ runs from 0 to 3. The number in each cell is its $k$. Watch the top left cell in cycle 4.
+Row $i$ of $A$ enters from the left $i$ cycles late, and column $j$ of $B$ from the top $j$ cycles late. So $a_{ik}$ and $b_{kj}$ meet in cell $(i, j)$, in cycle $i + j + k$. Here the array is 3 × 3 and $k$ runs from 0 to 3. The number in each cell is its $k$. Compare the top left cell of the two runs in cycle 4.
 
 <SystolicCorners id="corners" />
 
 One product this short never fills the array: when the far corner starts, in cycle 4, the near corner has just finished. Multiplying $M \times K$ by $K \times N$ takes $M + N + K - 2$ cycles, and each cell works for $K$ of them. A long $K$ makes the corners matter less, but it isn't the only way.
 
-The near corner needn't wait for the far one. The next product can enter directly behind the first, with its `clear_acc` moving along the diagonal at the same pace, if each sum is read as soon as its cell has finished.
+The near corner needn't wait for the far one. The next product can arrive right behind the first, and <Try on="cell" do="32">`clear_acc`</Try> starts a new sum in each cell as it gets there. For that, the signal has to cross the grid along the diagonal with the operands, and each finished sum has to be read before the next one replaces it.
 
-The corners are then paid for once. In simulation, fifty products on a 4 × 4 grid took 206 cycles instead of 500, and the cells were busy 97% of the time instead of 40%.
+However many products follow, the array now fills once and drains once. In simulation, fifty products on a 4 × 4 grid took 206 cycles instead of 500, and the cells were busy 97% of the time instead of 40%.
 
-What remains is memory. The array in Google's first TPU has 256 × 256 cells, and over six production networks it was active in 28% of cycles on average. In another 55% it was [waiting for weights or shifting them in](https://arxiv.org/pdf/1704.04760). Only a program that does [[ml/serving-systems/performance-modeling|enough arithmetic for each byte it fetches]] can keep an array full.
+After that the array waits only for memory, and it can wait a lot. Google's first TPU has 256 × 256 cells, which keep the weights in place and pass the sums on. Over six production networks they were active in 28% of cycles on average. In another 55% they were [waiting for weights or shifting them in](https://arxiv.org/pdf/1704.04760). Only a program that does [[ml/serving-systems/performance-modeling|enough arithmetic for each byte it fetches]] can keep an array full.
 
 <details>
 <summary>The RISC-V loop, line by line</summary>

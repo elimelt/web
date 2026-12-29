@@ -28,7 +28,7 @@ test("the numbers in the text", () => {
   assert.equal(Math.max(...times), 5);
   assert.equal(Math.min(...times), 2);
   assert.deepEqual(bounds(), { latest: 8, earliest: 1 });
-  // The change the text sets: a rises, s falls, b is 1 throughout.
+  // The change in the second figure: a rises, s falls, b is 1 throughout.
   const go = (late: number) => change(state("011"), state("110"), late).y;
   assert.deepEqual(go(0), [{ t: 5, v: 1 }]);
   assert.deepEqual(go(3.5), [{ t: 8, v: 1 }]);
@@ -45,10 +45,9 @@ test("the bounds are the longest and shortest route, found by walking all of the
 });
 
 test("every state draws and says something", () => {
-  for (const c of CHANGES)
-    for (const sLate of [0, 3.5]) {
-      const view: View = { last: { ...c, sLate }, tried: new Set([key(c.from) + key(c.to)]), all: false };
-      assert.doesNotMatch(svg(view, true) + readout(view), /NaN|undefined/);
-    }
+  for (const c of CHANGES) {
+    const view: View = { last: c, tried: new Set([key(c.from) + key(c.to)]), all: false };
+    assert.doesNotMatch(svg(view, true) + readout(view), /NaN|undefined/);
+  }
   assert.match(render(), /y followed 5 ns later/);
 });

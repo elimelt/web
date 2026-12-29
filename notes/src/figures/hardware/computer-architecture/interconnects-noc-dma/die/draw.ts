@@ -108,6 +108,27 @@ export function ringSvg(r: Ring, separate: boolean): string {
   return thin + hooks + letters;
 }
 
+/** A chain of links as one line with a head, to the right of the way it goes. */
+export function chainSvg(links: number[]): string {
+  if (!links.length) return "";
+  const side = (d: number) => [-Y[d] * 4, X[d] * 4];
+  const pts: number[][] = [];
+  links.forEach((l, i) => {
+    const d = l & 3;
+    const [ox, oy] = side(d);
+    const before = i ? links[i - 1] & 3 : -1;
+    const [px, py] = before >= 0 && before !== d ? side(before) : [0, 0];
+    if (before !== d) pts.push([at(xOf(l >> 2)) + ox + px, at(yOf(l >> 2)) + oy + py]);
+  });
+  const last = links.at(-1)!;
+  const d = last & 3;
+  const [ox, oy] = side(d);
+  const [x, y] = [at(xOf(head(last))) + ox - X[d] * 10, at(yOf(head(last))) + oy - Y[d] * 10];
+  pts.push([x - X[d] * 7, y - Y[d] * 7]);
+  const [ex, ey] = pts.at(-1)!;
+  return `<path class="nd-chain" d="M${pts.map((p) => p.map(f).join(" ")).join("L")}"/><path class="nd-chain-head" d="M${f(x)} ${f(y)}L${f(ex - Y[d] * 5)} ${f(ey + X[d] * 5)}L${f(ex + Y[d] * 5)} ${f(ey - X[d] * 5)}Z"/>`;
+}
+
 export const place = (t: number): string => `left:${f((at(xOf(t)) / SIZE) * 100)}%;top:${f((at(yOf(t)) / SIZE) * 100)}%`;
 export const label = (t: number, i: number): string => `Memory controller ${i + 1} at ${name(t)}. Arrow keys move it.`;
 

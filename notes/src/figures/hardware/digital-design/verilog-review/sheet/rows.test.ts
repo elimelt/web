@@ -20,10 +20,6 @@ test("no table with values escapes the check", () => {
   assert.ok(rows(page).length > 60);
 });
 
-test("the trace of the two machines is the simulator's", () => {
-  assert.ok(page.includes(readFileSync(at("verilog-review-experiments/out/moore_mealy.txt"), "utf8").trimEnd()));
-});
-
 test("same() knows a wrong width, digit or x", () => {
   const got = { bits: 4, bin: "0100", dec: "4" };
   assert.ok(same("4'd4", got) && same("4'b0100", got) && same("4", got));

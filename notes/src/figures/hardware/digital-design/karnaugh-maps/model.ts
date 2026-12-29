@@ -140,6 +140,17 @@ export function parseCells(text: string): number[] | null {
   return [...out].sort((a, b) => a - b);
 }
 
+/** Cells as a reader would type them: "3, 4, 6, 7, 11-15". */
+export function cellsText(on: readonly number[]): string {
+  const runs: number[][] = [];
+  for (const n of on) {
+    const last = runs.at(-1);
+    if (last && last.at(-1) === n - 1) last.push(n);
+    else runs.push([n]);
+  }
+  return runs.map((r) => (r.length > 2 ? `${r[0]}-${r.at(-1)}` : r.join(", "))).join(", ");
+}
+
 /** The maps on the page. */
 export const MAPS = {
   corners: { name: "F", on: [0, 1, 2, 5, 8, 9, 10], dc: [], loops: "A'B'C', AB'C', A'C'D, A'B'CD', AB'CD'" },

@@ -6,9 +6,9 @@ const WAY = ["→", "↓", "←", "↑"];
 
 export function said(r: Ring | null, separate: boolean, most: number): string {
   const load = `<p class="nr-load">Busiest link: ${Math.round(most)} flits.</p>`;
-  if (!r) return `<p class="nr-verdict"><b class="nr-fine">No ring.</b> Every chain of waiting packets ends at one that can move.</p>${load}`;
+  if (!r) return `<p class="nr-verdict"><b class="nr-fine">No ring.</b> Packets can wait in a chain, the longest in grey, but its last one can always move.</p>${load}`;
   const rows = r.corners
-    .map((c, i) => `<li class="nr-${c.kind}"><b>${LETTERS[i]}</b> ${c.kind}: holds ${WAY[c.holds & 3]}, wants ${WAY[c.waits & 3]}</li>`)
+    .map((c, i) => `<li class="nr-${c.kind}"><b>${LETTERS[i]}</b> ${c.kind}: has ${WAY[c.holds & 3]}, wants ${WAY[c.waits & 3]}</li>`)
     .join("");
   const verdict = separate
     ? `<b class="nr-fine">No ring.</b> At every corner the packet ahead is of the other kind, in another buffer.`

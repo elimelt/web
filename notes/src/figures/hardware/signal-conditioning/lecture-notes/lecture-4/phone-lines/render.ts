@@ -39,7 +39,7 @@ export function render(): string {
     text(at(2.3, phoneAmps(2.3), 10, -5), "phone, at a steady 28.7 mW", { anchor: "start", role: "amps" }),
     mark(VOLTS, AMPS),
     `<g style="color:var(--c-orange)">${mark(low, phoneAmps(low))}</g><g style="color:var(--ink-3)">${mark(low, resistorAmps(low))}</g>`,
-    text(at(VOLTS, AMPS, 15, 0), "7.55", { anchor: "start", size: 12.5 }),
+    text(at(VOLTS, AMPS, 3, -14), "7.55", { size: 12.5 }),
     text(at(low, phoneAmps(low), -14, 0), "8.44", { anchor: "end", size: 12.5, role: "amps" }),
     text(at(low, resistorAmps(low), -8, -6), "6.76", { anchor: "end", size: 12.5, role: "dim" }),
   );

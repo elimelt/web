@@ -5,10 +5,10 @@
 module mirror(input a, b, c, output m);
   supply1 one; supply0 zero;
   wire no, u, v, x, y;
-  tranif0 (u, one, b); tranif0 (no, u, a);
-  tranif0 (v, one, a); tranif0 (v, one, b); tranif0 (no, v, c);
-  tranif1 (no, x, a); tranif1 (x, zero, b);
-  tranif1 (no, y, c); tranif1 (y, zero, a); tranif1 (y, zero, b);
+  tranif0 (u, one, c); tranif0 (no, u, a);
+  tranif0 (v, one, a); tranif0 (v, one, c); tranif0 (no, v, b);
+  tranif1 (no, x, a); tranif1 (x, zero, c);
+  tranif1 (no, y, b); tranif1 (y, zero, a); tranif1 (y, zero, c);
   pmos (m, one, no); nmos (m, zero, no);
 endmodule
 

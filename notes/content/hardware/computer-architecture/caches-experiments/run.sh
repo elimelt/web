@@ -53,6 +53,12 @@ python3 make_fixture.py ../../../../quartz-site/plugins/mdx/test/cache-3c.fixtur
 # 5. The row length figure: counted misses, timed sizes (published from a
 # second machine, see out/transpose-sweep-machine.txt), and the rule.
 bin/row_sweep 64 640 1 > out/row_sweep.txt
+# Where capacity runs out, 1,023 beside 1,024, a padded row, and tiles.
+{ echo "plain"; bin/row_sweep 680 685 1; bin/row_sweep 1023 1024 1
+  echo "256 x 256, rows of 257"; bin/row_sweep 256 256 1 257
+  echo "8 x 8 tiles"
+  for n in 224 256 1000 1024; do bin/row_sweep $n $n 8; done
+} > out/row_checks.txt
 : > out/transpose-sweep.jsonl
 for n in $(seq 200 300) $(seq 1000 2 1050) 1023 1025; do
   taskset -c $CORE bin/transpose_bench $n $n 3 >> out/transpose-sweep.jsonl

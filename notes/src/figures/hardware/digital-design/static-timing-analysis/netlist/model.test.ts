@@ -62,11 +62,9 @@ test("the numbers in the text", () => {
   near(t.R3.slack, 1);
   near(t.R3.holdSlack, -0.2);
   near(t.b1.slack, 6.6);
-  const fast = analyze(NETLIST, { ...EXAMPLE, period: 8.5 });
-  near(fast.Q1.slack, -0.5);
-  const late = analyze(NETLIST, { ...EXAMPLE, period: 8.5, skew: 0.6 });
-  near(late.Q1.slack, 0.1);
-  near(late.Q3.holdSlack, -0.8);
+  const skewed = analyze(NETLIST, { ...EXAMPLE, skew: 0.6 });
+  near(skewed.Q1.slack, 1.6);
+  near(skewed.Q3.holdSlack, -0.8);
   // 0.2 ns more, before the fork at R3 or after it.
   const with02 = (id: string) => analyze(NETLIST.map((n) => (n.id === id ? { ...n, dmax: n.dmax + 0.2, dmin: n.dmin + 0.2 } : n)), EXAMPLE);
   near(with02("b1").Q3.holdSlack, 0);

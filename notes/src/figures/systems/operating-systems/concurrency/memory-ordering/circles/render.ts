@@ -2,7 +2,7 @@
 // with an arrow wherever one has to run before the next.
 
 import { esc } from "#lib/format.ts";
-import { MACHINES, PAIRS, TESTS, links, opText, order, strange, test, threads, type Link, type Pair, type State, type Test } from "./model.ts";
+import { MACHINES, PAIRS, TESTS, holds, links, opText, order, strange, test, threads, type Link, type Pair, type State, type Test } from "./model.ts";
 
 const WORD = { W: "store", R: "load" } as const;
 export const pairText = (p: Pair): string => `${WORD[p[0] as "W" | "R"]} → ${WORD[p[1] as "W" | "R"]}`;
@@ -15,7 +15,7 @@ function places(t: Test): Point[] {
   const [l, r, mid] = [66, 374, 220];
   if (t.ring.length === 4) return [[l, 64], [l, 236], [r, 236], [r, 64]];
   if (t.ring.length === 5) return [[mid, 26], [l, 104], [l, 236], [r, 236], [r, 104]];
-  return [[mid, 26], [l, 100], [l, 200], [mid, 274], [r, 200], [r, 100]];
+  return [[mid, 26], [l, 88], [l, 212], [mid, 274], [r, 212], [r, 88]];
 }
 
 /** From the edge of one box to the edge of the next. */
@@ -37,12 +37,17 @@ function arrow(a: Point, b: Point, cls: string): string {
 const label = (x: number, y: number, anchor: string, lines: string[], cls: string): string =>
   lines.map((s, i) => `<text x="${x}" y="${y + i * 15}" text-anchor="${anchor}" class="${cls}">${esc(s)}</text>`).join("");
 
-function words(l: Link, a: Point, b: Point, kept: boolean, thread: number): string {
-  if (l.pair) {
-    const left = a[0] < 220;
-    const [x, y, anchor] = [left ? a[0] + 12 : a[0] - 12, (a[1] + b[1]) / 2 - 10, left ? "start" : "end"];
-    return label(x, y, anchor, [`thread ${thread}`], "mc-t-thread") + label(x, y + 15, anchor, [pairText(l.pair), kept ? "kept" : "may swap"], kept ? "mc-t-kept" : "mc-t-open");
-  }
+/** Beside a step inside a thread: what holds it and, where nothing in the machine does, a place for a fence. */
+function side(l: Link, a: Point, b: Point, held: string, thread: number): string {
+  const left = a[0] < 220;
+  const [x, y, anchor] = [left ? a[0] + 16 : a[0] - 16, (a[1] + b[1]) / 2 - 17, left ? "start" : "end"];
+  const text = label(x, y, anchor, [`thread ${thread}`], "mc-t-thread") + label(x, y + 15, anchor, [pairText(l.pair!), held || "may swap"], held ? "mc-t-kept" : "mc-t-open");
+  if (held === "kept") return text;
+  const bar = held ? `<line class="mc-bar" x1="${a[0] - 13}" x2="${a[0] + 13}" y1="${(a[1] + b[1]) / 2}" y2="${(a[1] + b[1]) / 2}"/>` : "";
+  return `<g class="mc-fence" role="button" tabindex="0" data-fence="${thread}" aria-pressed="${held !== ""}" aria-label="Fence in thread ${thread}"><rect x="${left ? x - 32 : x - 84}" y="${y - 14}" width="116" height="66"/>${text}${bar}${label(x, y + 45, anchor, [held ? "− fence" : "+ fence"], "mc-t-add")}</g>`;
+}
+
+function words(l: Link, a: Point, b: Point): string {
   if (a[1] === b[1]) {
     // Between two boxes on one line: what was seen above it, what follows below.
     return label(220, a[1] - 9, "middle", [l.seen!], "mc-t-seen") + label(220, a[1] + 19, "middle", [l.so!], "mc-t-seen");
@@ -55,10 +60,11 @@ function words(l: Link, a: Point, b: Point, kept: boolean, thread: number): stri
 export function ringSvg(s: State): string {
   const t = test(s.test);
   const at = places(t);
-  const run = order(t, s.kept);
+  const run = order(t, s.kept, s.fences);
   const parts = links(t).map((l) => {
-    const kept = !l.pair || s.kept.has(l.pair);
-    return arrow(at[l.from], at[l.to], l.pair ? (kept ? "mc-kept" : "mc-open") : "mc-seen") + words(l, at[l.from], at[l.to], kept, t.ring[l.from].thread);
+    if (!l.pair) return arrow(at[l.from], at[l.to], "mc-seen") + words(l, at[l.from], at[l.to]);
+    const held = holds(t, l, s.kept, s.fences);
+    return arrow(at[l.from], at[l.to], held ? "mc-kept" : "mc-open") + side(l, at[l.from], at[l.to], held, t.ring[l.from].thread);
   });
   const boxes = t.ring.map((op, i) => {
     const [x, y] = at[i];
@@ -66,7 +72,7 @@ export function ringSvg(s: State): string {
     const badge = n ? `<circle cx="${x - BOX.w / 2 + 2}" cy="${y - BOX.h / 2 + 2}" r="10"/><text class="mc-n" x="${x - BOX.w / 2 + 2}" y="${y - BOX.h / 2 + 6.5}" text-anchor="middle">${n}</text>` : "";
     return `<g class="mc-op"><rect x="${x - BOX.w / 2}" y="${y - BOX.h / 2}" width="${BOX.w}" height="${BOX.h}" rx="4"/><text x="${x}" y="${y + 5}" text-anchor="middle">${opText(op)}</text>${badge}</g>`;
   });
-  return `<svg viewBox="0 0 440 300" role="img" aria-label="${esc(verdictText(s))}">${parts.join("")}${boxes.join("")}<text class="mc-word" x="220" y="156" text-anchor="middle">${run ? "possible" : "impossible"}</text></svg>`;
+  return `<svg viewBox="0 0 440 300" role="group" aria-label="${esc(verdictText(s))}">${parts.join("")}${boxes.join("")}<text class="mc-word" x="220" y="156" text-anchor="middle">${run ? "possible" : "impossible"}</text></svg>`;
 }
 
 /** A closed ring, or one with a piece missing. */
@@ -89,7 +95,7 @@ export function programHtml(s: State): string {
 
 export function verdictText(s: State): string {
   const t = test(s.test);
-  const run = order(t, s.kept);
+  const run = order(t, s.kept, s.fences);
   if (!run) return "No. Follow the arrows round, and each operation has to run before itself.";
   return `Yes, in the order shown: ${opText(t.ring[run[0]])} goes ahead of ${opText(t.ring[run.at(-1)!])}.`;
 }
@@ -98,7 +104,7 @@ const same = (a: Set<Pair>, b: Pair[]): boolean => a.size === b.length && b.ever
 
 export const machinesHtml = (s: State): string => MACHINES.map((m) => `<button type="button" data-machine="${m.id}" aria-pressed="${same(s.kept, m.kept)}">${m.name}</button>`).join("");
 
-export const START: State = { test: "SB", kept: new Set(PAIRS) };
+export const START: State = { test: "SB", kept: new Set(PAIRS), fences: new Set() };
 
 export function render(): string {
   const boxes = PAIRS.map((p) => `<label><input type="checkbox" name="${p}" checked disabled><span>${pairText(p)}</span></label>`).join("");

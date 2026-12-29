@@ -16,7 +16,7 @@ void enter(int me) {
 
 void leave(int me) {
   atomic_store_explicit(&flag[me], 0,
-                        memory_order_release);
+    memory_order_release);
 }
 
 enum { TIMES = 1000000 };

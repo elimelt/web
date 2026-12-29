@@ -50,18 +50,36 @@ export function values(n: number): { misses: string; ns: string } {
   return { misses: data.misses[n - FROM].toFixed(2), ns: data.ns[n - FROM].toFixed(2) };
 }
 
+/** How far a label at size n hangs to the left of its point, in percent of its own width: half, and less or more near an edge. */
+const hang = (n: number): number => {
+  const at = place(n);
+  return at < 6 ? (50 * at) / 6 : at > 94 ? 50 + (50 * (at - 94)) / 6 : 50;
+};
+const at = (n: number): string => `left:${pct(place(n))};--hang:-${pct(hang(n))}`;
+
+export const ticksHtml = (chosen: number): string =>
+  [200, 224, 240, 256, 272, 288, 300]
+    .map((n) => {
+      const gap = Math.abs(n - chosen);
+      return `<span${gap < 5 ? ' class="rl-under"' : gap < 12 ? ' class="rl-close"' : ""} style="${at(n)}">${n}</span>`;
+    })
+    .join("");
+
 /** The chosen size on the axis, with each of its values at the end of its bar. */
 export function markHtml(n: number): string {
   const v = values(n), k = n - FROM;
-  return `<span class="rl-mark" style="left:${pct(place(n))};--up:${(data.misses[k] / TOP.misses).toFixed(3)};--down:${(data.ns[k] / TOP.ns).toFixed(3)}"><b class="rl-up">${v.misses}</b><b class="rl-knob">${n}</b><b class="rl-down">${v.ns} ns</b></span>`;
+  return `<span class="rl-mark" style="${at(n)};--up:${(data.misses[k] / TOP.misses).toFixed(3)};--down:${(data.ns[k] / TOP.ns).toFixed(3)}"><b class="rl-up">${v.misses}</b><b class="rl-knob">${n}</b><b class="rl-down">${v.ns} ns</b></span>`;
 }
+
+/** A tower that goes on above the drawing fades out at its top. */
+const fade = (count: number, k: number): string => (count > TALLEST && k >= TALLEST - 4 ? ` opacity="${((TALLEST - k) / 5).toFixed(1)}"` : "");
 
 export function cacheSvg(n: number): string {
   const load = occupancy(n);
   const y = (k: number) => (TALLEST - 1 - k) * CELL.h;
   let cells = "";
   load.forEach((count, s) => {
-    for (let k = 0; k < Math.min(count, TALLEST); k++) cells += `<rect class="${k < WAYS ? "rl-in" : "rl-out"}" x="${s * CELL.w + 1}" y="${y(k) + 1}" width="${CELL.w - 2}" height="${CELL.h - 2}"/>`;
+    for (let k = 0; k < Math.min(count, TALLEST); k++) cells += `<rect class="${k < WAYS ? "rl-in" : "rl-out"}" x="${s * CELL.w + 1}" y="${y(k) + 1}" width="${CELL.w - 2}" height="${CELL.h - 2}"${fade(count, k)}/>`;
   });
   const edge = y(WAYS - 1);
   return `<defs><pattern id="rl-cells" width="${CELL.w}" height="${CELL.h}" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="${CELL.w - 2}" height="${CELL.h - 2}" class="rl-free"/></pattern></defs>
@@ -75,11 +93,10 @@ export const towers = (n: number): string =>
     .join("");
 
 export function render(): string {
-  const ticks = [200, 224, 240, 256, 272, 288, 300].map((n) => `<span style="left:${pct(place(n))}">${n}</span>`).join("");
   return `<div class="rl-chart" data-part="chart" role="slider" tabindex="0" aria-label="Rows and columns, N" aria-valuemin="${FROM}" aria-valuemax="${TO}" aria-valuenow="${START}">
 <p class="rl-name">L1 misses per element, counted in a simulation</p>
 <svg viewBox="0 0 ${N} 100" preserveAspectRatio="none" aria-hidden="true">${missBars()}</svg>
-<div class="rl-axis">${ticks}</div>
+<div class="rl-axis" data-part="ticks">${ticksHtml(START)}</div>
 <svg viewBox="0 0 ${N} 100" preserveAspectRatio="none" aria-hidden="true">${timeBars()}</svg>
 <p class="rl-name">Time per element, measured on an Emerald Rapids VM</p>
 <div class="rl-over" data-part="mark">${markHtml(START)}</div>

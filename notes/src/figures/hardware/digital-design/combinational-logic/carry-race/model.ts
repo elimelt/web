@@ -5,13 +5,12 @@
 
 export type Network = "ripple" | "kogge-stone";
 export const W = 64;
-/** Sum bits, and the carry out as the last. */
-export const OUTPUTS = W + 1;
 
 type Op = "AND" | "OR" | "XOR";
 export interface Adder {
   /** Signals 0..W-1 are a, W..2W-1 are b, and gate k drives signal 2W + k. */
   gates: [Op, number, number][];
+  /** The sum bits, and the carry out as the last. */
   outs: number[];
 }
 

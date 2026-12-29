@@ -3,7 +3,7 @@
 import { count } from "#lib/format.ts";
 
 export interface Results {
-  programs: Record<string, { static_branches: number }>;
+  programs: Record<string, { static_for_99pct: number }>;
   configs: { predictor: string; entries: number; bits: number; programs: Record<string, { mpki: number[] }> }[];
 }
 
@@ -33,9 +33,9 @@ function plot(r: Results, program: string): string {
   const ticks = [[16, "16 B"], [1024, "1 KB"], [32768, "32 KB"]] as [number, string][];
   const axis = ticks.map(([v, t], i) => `<path class="ms-grid" d="M${X(v)} ${H - B}v3"/><text x="${X(v)}" y="${H - 4}" class="ms-x${i === 2 ? " ms-end" : i === 0 ? " ms-start" : ""}">${t}</text>`).join("");
   const at = (p: string) => series(r, program, p).map((s) => `${s.mpki.toFixed(1)}`);
-  return `<div class="ms-one"><p><b>${program}</b> ${count(r.programs[program].static_branches)} branches</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${program}: counters fall from ${at("bimodal")[0]} to ${at("bimodal").at(-1)} misses per 1000 instructions, gshare from ${at("gshare")[0]} to ${at("gshare").at(-1)}, TAGE ${tage.mpki.toFixed(1)}">${grid}${axis}${line("bimodal", "ms-counters")}${line("tournament", "ms-both")}${line("gshare", "ms-gshare")}<circle class="ms-tage" cx="${n1(X(tage.bytes))}" cy="${n1(Y(tage.mpki))}" r="3.6"/></svg></div>`;
+  return `<div class="ms-one"><p><b>${program}</b> ${count(r.programs[program].static_for_99pct)} branches</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${program}: counters fall from ${at("bimodal")[0]} to ${at("bimodal").at(-1)} misses per 1000 instructions, gshare from ${at("gshare")[0]} to ${at("gshare").at(-1)}, TAGE ${tage.mpki.toFixed(1)}">${grid}${axis}${line("bimodal", "ms-counters")}${line("gshare", "ms-gshare")}<circle class="ms-tage" cx="${n1(X(tage.bytes))}" cy="${n1(Y(tage.mpki))}" r="3.6"/></svg></div>`;
 }
 
 export const render = (r: Results): string => `<div class="ms-grid-of">${ORDER.map((p) => plot(r, p)).join("")}
-<ul class="ms-key"><li><svg viewBox="0 0 26 10"><path class="ms-counters" d="M1 5H25"/></svg> 2-bit counters</li><li><svg viewBox="0 0 26 10"><path class="ms-gshare" d="M1 5H25"/></svg> gshare</li><li><svg viewBox="0 0 26 10"><path class="ms-both" d="M1 5H25"/></svg> both, and a chooser</li><li><svg viewBox="0 0 26 10"><circle class="ms-tage" cx="13" cy="5" r="3.6"/></svg> TAGE</li></ul></div>
-<p class="ms-axes">Up: mispredictions per 1000 instructions. Across: storage, doubling. “Branches” counts the different branch instructions that ran.</p>`;
+<ul class="ms-key"><li><svg viewBox="0 0 26 10"><path class="ms-counters" d="M1 5H25"/></svg> 2-bit counters</li><li><svg viewBox="0 0 26 10"><path class="ms-gshare" d="M1 5H25"/></svg> gshare</li><li><svg viewBox="0 0 26 10"><circle class="ms-tage" cx="13" cy="5" r="3.6"/></svg> TAGE</li></ul></div>
+<p class="ms-axes">Up: mispredictions per 1000 instructions. Across: storage, doubling. “Branches” counts the different ones that make up 99% of those executed.</p>`;

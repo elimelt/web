@@ -28,13 +28,15 @@ export function svg(curves: Record<string, Curve>, width: number, kind: string):
     const y = (ns: number) => +(base - ((ns - Y[0]) / (Y[1] - Y[0])) * (row - top - 6)).toFixed(1);
     const line = c.points.filter(([n]) => n <= X_MAX).map(([n, ns]) => `${x(n)},${y(ns)}`);
     const at = x(c.first_n_above);
-    const right = c.first_n_above > (narrow ? 200 : X_MAX / 2);
+    const right = c.first_n_above > X_MAX / 2;
+    // On a phone the words sit over the step, as far as the edges allow.
+    const words = narrow ? `x="${Math.min(Math.max(at, 108), width - 96)}" text-anchor="middle"` : `x="${right ? at - 6 : at + 6}"${right ? ' text-anchor="end"' : ""}`;
     return `<g>
 <line class="fl-grid" x1="${left}" x2="${width}" y1="${y(200)}" y2="${y(200)}"/><line class="fl-grid" x1="${left}" x2="${width}" y1="${y(400)}" y2="${y(400)}"/>
 <text class="fl-y" font-size="11" text-anchor="end" x="${left - 5}" y="${y(200) + 4}">200</text><text class="fl-y" font-size="11" text-anchor="end" x="${left - 5}" y="${y(400) + 4}">400</text>
 <polyline class="fl-line" fill="none" stroke="currentColor" stroke-width="1.8" points="${line.join(" ")}"/>
 <line class="fl-step" stroke-dasharray="3 3" x1="${at}" x2="${at}" y1="${i * row + top - 6}" y2="${base}"/>
-<text class="fl-name" x="${right ? at - 6 : at + 6}" y="${i * row + top - 8}"${right ? ' text-anchor="end"' : ""}><tspan class="fl-n">${c.first_n_above}</tspan> ${r.filler}: <tspan class="fl-out">${r.out}</tspan></text></g>`;
+<text class="fl-name" ${words} y="${i * row + top - 8}"><tspan class="fl-n">${c.first_n_above}</tspan> ${r.filler}: <tspan class="fl-out">${r.out}</tspan></text></g>`;
   }).join("");
   const h = ROWS.length * row;
   const ticks = [0, 100, 200, 300, 400, 500].map((n) => `<text class="fl-x" font-size="12" text-anchor="middle" x="${x(n)}" y="${h + 14}">${n}</text>`).join("");

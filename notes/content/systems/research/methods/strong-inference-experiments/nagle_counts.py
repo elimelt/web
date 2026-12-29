@@ -36,6 +36,16 @@ def halves(conn):
         ask(conn, HALF, HALF)
 
 
+def halves_two_replies(conn):
+    """The unchanged client, reading until both replies are in."""
+    for _ in range(TIMES):
+        conn.sendall(HALF)
+        conn.sendall(HALF)
+        got = 0
+        while got < 20:
+            got += len(conn.recv(100))
+
+
 def quick(conn):
     conn.setsockopt(TCP, socket.TCP_QUICKACK, 1)
 
@@ -47,6 +57,7 @@ CASES = {
     "nodelay": dict(client=halves, nodelay=1),
     "quickack": dict(client=halves, on_read=quick),
     "quickack-once": dict(client=halves, at_start=quick),
+    "server-replies-to-each-half": dict(client=halves_two_replies, size=100),
     "reply-to-each-half": dict(client=pieces(100, 100, reply_each=True), size=100),
 }
 

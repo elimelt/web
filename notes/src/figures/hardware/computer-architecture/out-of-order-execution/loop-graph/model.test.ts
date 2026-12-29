@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { LOOPS, program, run, type Loop, type Op, type Rule } from "./model.ts";
+import { LOOPS, MISS, program, run, type Loop, type Op, type Rule } from "./model.ts";
 
 const ref = JSON.parse(readFileSync(new URL("../../../../../../content/hardware/computer-architecture/ooo-lab/three_orders.json", import.meta.url), "utf8"));
 const LAT: Record<string, number> = { ld: 2, add: 1, sub: 1, addi: 1, mul: 3 };
@@ -28,10 +28,14 @@ test("every wait names an instruction that ended it", () => {
           for (const [j, l] of lives.entries()) {
             const by = lives[l.from];
             const where = `${loop} ${rule} ${width} ${window} #${j} ${l.why}`;
-            if (l.why === "value") assert.equal(by.ready, l.start, where);
-            if (l.why === "name") assert.ok(by.ready === l.start || by.start === l.start, where);
+            // When the wait ended. A later start means that older instructions took every slot.
+            const ends = [l.enter + 1];
+            if (l.why === "value") ends.push(by.ready);
+            if (l.why === "name") ends.push(program(loop)[l.from].writes === program(loop)[j].writes ? by.ready : by.start);
+            if (l.why !== "line")
+              for (let at = Math.max(...ends); at < l.start; at++) assert.equal(lives.filter((o, i) => i < j && o.start === at).length, width, where);
             if (l.why === "line") assert.ok(l.start - by.start <= 1 && l.start >= by.start, where);
-            if (l.why === "window") assert.ok(by.leave === l.enter && l.start === l.enter + 1, where);
+            if (l.why === "window") assert.equal(by.leave, l.enter, where);
           }
         }
 });
@@ -48,4 +52,17 @@ test("numbers in the note", () => {
   // Turn three's load faults: what is done when it comes to the front.
   assert.equal(ref.fault.trap.cycle, 15);
   assert.deepEqual(ref.fault.ready.slice(8), [15, 6, -1, 7, 17, 8, -1, 9]);
+});
+
+test("a turn costs at least its chain, its width and its window", () => {
+  const long = (loop: Loop, width: number, window: number, turns: number) =>
+    run(Array.from({ length: turns }, () => LOOPS[loop]).flat(), { rule: "values", width, window }).cycles;
+  for (const [loop, chain] of [["records", 1], ["list", MISS]] as [Loop, number][])
+    for (const width of [2, 4])
+      for (const window of [16, 64]) {
+        const n = LOOPS[loop].length;
+        const bound = Math.max(chain, n / width, (MISS * n) / window);
+        const turn = (long(loop, width, window, 200) - long(loop, width, window, 100)) / 100;
+        assert.ok(turn >= bound && turn <= bound * 1.1, `${loop} ${width} ${window}: ${turn} against ${bound}`);
+      }
 });

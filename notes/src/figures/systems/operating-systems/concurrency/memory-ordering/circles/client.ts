@@ -19,7 +19,10 @@ define("memory-circles", (root) => {
     refill(tabs, tabsHtml(state));
     refill(machines, machinesHtml(state));
     part(root, "program").innerHTML = programHtml(state);
-    part(root, "ring").innerHTML = ringSvg(state);
+    const ring = part(root, "ring");
+    const fence = ring.contains(document.activeElement) ? document.activeElement!.getAttribute("data-fence") : null;
+    ring.innerHTML = ringSvg(state);
+    if (fence) ring.querySelector<SVGElement>(`[data-fence="${fence}"]`)?.focus();
     part(root, "verdict").textContent = verdictText(state);
     for (const p of PAIRS) box(p).checked = state.kept.has(p);
   };
@@ -28,8 +31,20 @@ define("memory-circles", (root) => {
   root.addEventListener("change", () => show({ ...state, kept: new Set(PAIRS.filter((p) => box(p).checked)) }));
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLElement>("button");
-    if (b?.dataset.test) show({ ...state, test: b.dataset.test });
+    if (b?.dataset.test) show({ ...state, test: b.dataset.test, fences: new Set() });
     if (b?.dataset.machine) show({ ...state, kept: new Set(MACHINES.find((m) => m.id === b.dataset.machine)!.kept) });
+  });
+  const fence = (event: Event) => {
+    const at = (event.target as Element).closest("[data-fence]")?.getAttribute("data-fence");
+    if (!at) return;
+    event.preventDefault();
+    const fences = new Set(state.fences);
+    if (!fences.delete(Number(at))) fences.add(Number(at));
+    show({ ...state, fences });
+  };
+  root.addEventListener("click", fence);
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") fence(event);
   });
   return { apply: (text) => show(parse(text, state)), target: () => part(root, "ring") };
 });

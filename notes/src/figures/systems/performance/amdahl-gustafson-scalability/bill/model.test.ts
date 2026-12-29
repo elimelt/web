@@ -42,6 +42,7 @@ test("the numbers in the text", () => {
   near(at(19).speedup, 10);
   assert.deepEqual([at(16), at(8, 2.5), at(8)].map((b) => b.speedup.toFixed(1)), ["9.1", "6.8", "5.9"]);
   assert.equal(at(64, 2.5).speedup.toFixed(1), "24.9");
+  assert.equal(at(128).speedup.toFixed(1), "17.4");
   const more = at(64, 5, "time");
   assert.deepEqual([more.idle, more.work, more.total, more.speedup], [at(64).idle, 6085, 6400, 60.85]);
 });

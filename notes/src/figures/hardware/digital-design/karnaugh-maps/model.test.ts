@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SEGMENTS, lit } from "./digits/model.ts";
-import { BLOCKS, MAPS, WINDOW, add, cellAt, cells, count, fewest, id, judge, parseCells, parseLoops, primes, product, toBlock, touching, zerosIn } from "./model.ts";
+import { BLOCKS, MAPS, WINDOW, add, cellAt, cells, cellsText, count, fewest, id, judge, parseCells, parseLoops, primes, product, toBlock, touching, zerosIn } from "./model.ts";
 import { under } from "./plane.ts";
 import reference from "./reference.json" with { type: "json" };
-import { draftHtml, labelsHtml, loopsHtml, start, sumHtml, verdictHtml } from "./wallpaper/render.ts";
+import { draftHtml, labelsHtml, loopsHtml, recolour, start, sumHtml, verdictHtml } from "./wallpaper/render.ts";
 
 const fn = (name: keyof typeof MAPS) => ({ on: [...MAPS[name].on], dc: [...MAPS[name].dc] });
 const ids = (blocks: ReturnType<typeof parseLoops>) => blocks.map(id).sort();
@@ -55,6 +55,17 @@ test("the maps are what the note says", () => {
   }
   const greedy = judge(fn("trap"), parseLoops("BD, A'C'D, ACD, A'BC, ABC'"));
   assert.deepEqual([greedy.left.length, greedy.literals, greedy.shortest], [0, 14, false]);
+});
+
+test("the function on 1 to 6: a ring of six blocks, none essential, two shortest covers", () => {
+  const f = { on: parseCells("1-6")!, dc: parseCells("8-15")! };
+  const p = primes(f);
+  assert.equal(p.length, 6);
+  for (const m of f.on) assert.equal(p.filter((b) => cells(b).includes(m)).length, 2);
+  for (const loops of ["C'D, BD', B'C", "B'D, CD', BC'"]) {
+    const j = judge(f, parseLoops(loops));
+    assert.deepEqual([j.literals, j.shortest], [6, true]);
+  }
 });
 
 test("the segments' covers are shortest and light the codes the note names", () => {
@@ -111,6 +122,19 @@ test("words", () => {
   assert.match(verdictHtml(start("trap")), /2 literals<\/b> so far\. 4 of the 8 ones are still outside/);
   assert.match(sumHtml(start("zeros")), /km-bar">F/);
   assert.equal(draftHtml(start("trap")), "");
+});
+
+test("a loop keeps its colour when the text adds or removes others", () => {
+  const five = recolour(start("trap").loops, parseLoops("BD, A'C'D, ACD, A'BC, ABC'"));
+  assert.deepEqual(five.map((l) => l.colour), [0, 1, 2, 3, 4]);
+  assert.deepEqual(recolour(five, parseLoops("A'C'D, ACD, A'BC, ABC'")).map((l) => l.colour), [1, 2, 3, 4]);
+  assert.deepEqual(recolour(five, parseLoops("ABC', BD, AB")).map((l) => l.colour), [4, 0, 1]);
+});
+
+test("cells as text", () => {
+  assert.equal(cellsText(MAPS.zeros.on), "3, 4, 6, 7, 11-15");
+  assert.equal(cellsText([]), "");
+  for (const f of reference) assert.deepEqual(parseCells(cellsText(f.on)), f.on);
 });
 
 test("typed cells", () => {

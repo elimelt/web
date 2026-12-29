@@ -1,7 +1,7 @@
 // Markup of the wallpaper map: the cells, the loops with all their repeats,
 // the products they stand for and one line about the cover.
 
-import { MAPS, WINDOW, bits, cellAt, cells, count, judge, parseLoops, product, zerosIn, type Block, type Fn, type MapName } from "../model.ts";
+import { MAPS, WINDOW, bits, cellAt, cells, cellsText, count, id, judge, parseLoops, product, zerosIn, type Block, type Fn, type MapName } from "../model.ts";
 import { FRAME, box, labels, literalsHtml, literalsSay, pct } from "../plane.ts";
 
 export interface Loop {
@@ -34,6 +34,18 @@ export const state = (fn: Fn, blocks: Block[]): State => ({
   draft: null,
   said: "",
 });
+
+/** These blocks as loops, each in the colour it already has among the old ones. */
+export function recolour(old: Loop[], blocks: Block[]): Loop[] {
+  const kept = new Map(old.map((l) => [id(l.block), l.colour]));
+  const taken = new Set(blocks.flatMap((b) => kept.get(id(b)) ?? []));
+  return blocks.map((block) => {
+    let colour = kept.get(id(block)) ?? 0;
+    if (!kept.has(id(block))) while (taken.has(colour)) colour++;
+    taken.add(colour);
+    return { block, colour };
+  });
+}
 
 const COLOURS = ["blue", "orange", "green", "purple"];
 const colour = (i: number) => `--loop:var(--c-${COLOURS[i % 4]})`;
@@ -172,7 +184,7 @@ export const refusal = {
 export function render(map: MapName, own: boolean): string {
   const s = start(map);
   const field = (name: string, label: string, value: number[]) =>
-    `<label>${label} <input type="text" name="${name}" value="${value.join(", ")}" spellcheck="false" autocomplete="off" autocorrect="off" maxlength="60" disabled></label>`;
+    `<label>${label} <input type="text" name="${name}" value="${cellsText(value)}" spellcheck="false" autocomplete="off" autocorrect="off" maxlength="60" disabled></label>`;
   const inputs = own ? `<div class="km-own">${field("on", "Cells with 1", s.fn.on)}${field("dc", "with X", s.fn.dc)}</div>` : "";
   return `<div class="km-map">
 <div class="km-labels" data-part="labels">${labelsHtml(s)}</div>

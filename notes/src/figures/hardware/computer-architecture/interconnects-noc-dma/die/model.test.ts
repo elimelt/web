@@ -2,7 +2,7 @@
 // (mesh-checks.txt), and a search of the dependency graph.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { K, PLACES, head, loads, ring, route, step, tile } from "./model.ts";
+import { K, PLACES, chain, head, loads, ring, route, step, tile } from "./model.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 const most = (place: string, how = {}) => loads(PLACES[place], how).most;
@@ -117,4 +117,26 @@ test("moving a controller skips the others and stops at the edge", () => {
   assert.equal(step(PLACES.row, 2, 0, 1)[2], tile(2, 1));
   assert.equal(step([tile(0, 0), tile(1, 0)], 0, 1, 0)[0], tile(2, 0));
   assert.deepEqual(step([tile(0, 0)], 0, -1, 0), [tile(0, 0)]);
+});
+
+test("the chain drawn where there is no ring is the longest one", () => {
+  for (const p of ["three", "staggered", "spread", "row"]) {
+    const after = graph(PLACES[p]);
+    const c = chain(PLACES[p], false);
+    for (let i = 1; i < c.length; i++) {
+      assert.ok(after.get(c[i - 1])?.has(c[i]));
+      assert.equal(head(c[i - 1]), c[i] >> 2);
+    }
+    // Another way to the length: rounds of dropping every link that waits for nothing.
+    let left = new Set([...after].flatMap(([k, v]) => [k, ...v]));
+    let rounds = 0;
+    while (left.size) {
+      const kept = [...left].filter((l) => [...(after.get(l) ?? [])].some((n) => left.has(n)));
+      assert.ok(kept.length < left.size);
+      left = new Set(kept);
+      rounds++;
+    }
+    assert.equal(c.length, rounds, p);
+  }
+  assert.ok(chain(PLACES.edges, true).length > 0);
 });

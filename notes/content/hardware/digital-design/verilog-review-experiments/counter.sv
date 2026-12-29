@@ -32,6 +32,7 @@ module counter_tb;
     $display("clk, reset swapped %b", swapped);
     $display("reset misspelled   %b", typo);
     $display("three 4-bit copies %0d %0d %0d", row[2], row[1], row[0]);
+    $display("by their labels    %0d %0d %0d", g[2].u.q, g[1].u.q, g[0].u.q);
     $finish(0);
   end
 endmodule

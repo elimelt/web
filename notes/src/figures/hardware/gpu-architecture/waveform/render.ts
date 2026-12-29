@@ -11,8 +11,8 @@ const WIDE: Size = {
   names: ["issue", "latch", "bank 0 reads", "", "bank 1 reads", "", "operands", "execute 1", "execute 2", "execute 3", "execute 4, write"],
 };
 const NARROW: Size = {
-  cycles: 16, cell: 17.5, row: 21, label: 62, gap: 7,
-  names: ["issue", "latch", "bank 0", "", "bank 1", "", "operands", "execute 1", "2", "3", "4, write"],
+  cycles: 16, cell: 17, row: 21, label: 70, gap: 7,
+  names: ["issue", "latch", "bank 0", "", "bank 1", "", "operands", "exec 1", "exec 2", "exec 3", "exec 4, write"],
 };
 
 interface Block { row: number; from: number; to: number; warp: number; text: string; late: boolean }
@@ -84,9 +84,10 @@ export const result = (b: number, warps: number): string => {
 const choice = (name: string, value: number, text: string, on: boolean): string =>
   `<label><input type="radio" name="${name}" value="${value}"${on ? " checked" : ""} disabled><span>${text}</span></label>`;
 
-export function render(b = 2, warps = 8): string {
-  const regs = Array.from({ length: 8 }, (_, r) => choice("wf-b", r, `R${r}`, r === b)).join("");
-  const counts = WARPS.map((w) => choice("wf-w", w, String(w), w === warps)).join("");
+/** id keeps the choices of two figures on one page apart. */
+export function render(b = 2, warps = 8, id = "wave"): string {
+  const regs = Array.from({ length: 8 }, (_, r) => choice(`${id}-b`, r, `R${r}`, r === b)).join("");
+  const counts = WARPS.map((w) => choice(`${id}-w`, w, String(w), w === warps)).join("");
   return (
     `<div class="wf-controls">` +
     `<div role="radiogroup" aria-label="Middle source register"><code class="wf-op">IMAD R3, R1,<span class="wf-now"> <span data-part="now">R${b}</span>, R3</span></code><span class="wf-set">${regs}</span><code class="wf-op wf-op-end">, R3</code></div>` +

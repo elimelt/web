@@ -13,16 +13,15 @@ export const RULES: [Rule, string][] = [
   ["values", "its own inputs only"],
 ];
 export const LOOP_NAMES: [Loop, string][] = [
-  ["records", "array of records"],
-  ["list", "linked list"],
+  ["list", "a linked list"],
   ["lists", "two linked lists"],
 ];
 const KEYS: [Reason, string][] = [
   ["value", "its input arrived"],
   ["name", "a register came free"],
   ["line", "the line above had started"],
-  ["window", "a place in the window came free"],
-  ["none", "nothing held it back"],
+  ["window", "a place came free"],
+  ["none", "nothing was missing"],
 ];
 
 const pct = (x: number) => `${+x.toFixed(3)}%`;
@@ -56,10 +55,10 @@ function label(l: Life, text: string): string {
 }
 
 const WHY: Record<Reason, string> = {
-  value: "when the load before it brought its address",
+  value: "when its address arrived",
   name: "when the turn before it was done with <code>x1</code>",
-  line: "after every line above it had started",
-  window: "as soon as the oldest instruction left the window",
+  line: "after every line above it",
+  window: "when the oldest instruction left",
   none: "as soon as it was inside",
 };
 
@@ -99,6 +98,9 @@ const frame = (controls: string, loop: Loop, core: Core, ghost: boolean) =>
   `<div class="og-controls">${controls}</div><p class="og-said" data-part="said" aria-live="polite">${said(loop, core)}</p><div data-part="plot">${plotHtml(loop, core, ghost)}</div><p class="og-legend" data-part="legend">${legendHtml(loop, core)}</p>`;
 
 export const readingsHtml = () => frame(radios("og-rule", "An instruction waits for", RULES, START.rule) + slider("og-window", START.window), "records", START, true);
+
+/** The same loop once more, where the text is about the window alone. */
+export const windowHtml = () => frame(slider("ow-window", START.window), "records", START, false);
 
 export const CORES_START: Core = { rule: "values", width: 2, window: 8 };
 export const coresHtml = () =>

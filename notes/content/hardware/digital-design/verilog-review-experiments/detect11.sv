@@ -23,10 +23,10 @@ module detect11 (input  logic clk, reset, w,
 endmodule
 
 module detect11_tb;
-  logic clk, reset, w, z;
+  logic clk = 0;
+  logic reset, w, z;
   detect11 dut (.*);
 
-  initial clk = 0;
   always #5 clk = ~clk;
 
   initial begin

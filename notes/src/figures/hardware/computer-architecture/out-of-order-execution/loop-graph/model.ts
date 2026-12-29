@@ -76,7 +76,7 @@ export function run(prog: Op[], { rule, width, window }: Core): { cycles: number
         it.ready = now + prog[j].cycles;
         slots--;
       } else if (rule === "listing") [it.why, it.from] = ["line", j - 1];
-      else [it.why, it.from] = ["none", -1];
+      // Out of slots otherwise: what it waited for before that stays the reason.
     }
     for (let k = 0; k < width && next < prog.length; k++) {
       if (next - first >= window) {

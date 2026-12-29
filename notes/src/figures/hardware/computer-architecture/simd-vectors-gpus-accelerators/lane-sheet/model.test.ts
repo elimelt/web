@@ -41,6 +41,21 @@ test("the numbers the text gives", () => {
   assert.deepEqual(all("n=40"), { avx2: [10, 40, 80], avx512: [6, 40, 96], rvv128: [20, 40, 80], rvv512: [6, 40, 96], warp32: [2, 40, 64] });
   assert.deepEqual(all("n=40; minus=12").warp32, [3, 40, 96]);
   assert.deepEqual(all("n=40; minus=12; test"), { avx2: [6, 40, 48], avx512: [4, 40, 64], rvv128: [11, 40, 44], rvv512: [4, 40, 64], warp32: [3, 40, 96] });
-  assert.deepEqual(all("n=40; minus=odd; test"), { avx2: [10, 40, 80], avx512: [6, 40, 96], rvv128: [20, 40, 80], rvv512: [6, 40, 96], warp32: [4, 40, 128] });
+  const every4th = "n=40; minus=0,4,8,12,16,20,24,28,32,36";
+  assert.deepEqual(all(every4th + "; test"), { avx2: [10, 40, 80], avx512: [6, 40, 96], rvv128: [20, 40, 80], rvv512: [6, 40, 96], warp32: [4, 40, 128] });
+  assert.deepEqual(all("n=40; minus=0,1,2,3,4,5,6,7,8,9; test"), all("n=40; minus=12; test"));
   assert.deepEqual(all("n=43"), { avx2: [16, 43, 86], avx512: [6, 43, 96], rvv128: [22, 43, 88], rvv512: [6, 43, 96], warp32: [2, 43, 64] });
+});
+
+test("the fewest elements that make the test useless: one per group of the narrowest machine", () => {
+  // A side is skipped wherever a whole group agrees, so every group of m needs one of each.
+  const groups = (lanes: number) => Math.ceil(40 / lanes);
+  assert.equal(groups(4), 10);
+  assert.equal(groups(32), 2);
+  const four = MACHINES.find((m) => m.id === "rvv128")!;
+  const ten = Array.from({ length: 10 }, (_, k) => 4 * k);
+  for (const left of ten) {
+    const s: State = { n: 40, minus: new Set(ten.filter((i) => i !== left)), test: true };
+    assert.equal(totals(sheet(four, s)).rows, 19);
+  }
 });

@@ -9,7 +9,7 @@ const x = (v: number) => L + ((R - L) * v) / X;
 const y = (v: number) => B - ((B - T) * v) / Y;
 /** Programs worth a name, and where the name goes. */
 const NAMES: Record<string, [number, number, string]> = {
-  nsichneu: [-9, 4, "end"], tarfind: [-5, -9, "start"], huffbench: [0, -9, "middle"], md5sum: [0, -9, "middle"], "aha-mont64": [9, 4, "start"], "nettle-aes": [8, 9, "start"], "matmult-int": [8, 4, "start"],
+  nsichneu: [-9, 4, "end"], tarfind: [-5, -9, "start"], huffbench: [0, -9, "middle"], md5sum: [0, -9, "middle"], "aha-mont64": [9, 4, "start"], "nettle-aes": [0, -9, "middle"], "matmult-int": [8, 4, "start"],
 };
 
 export function plot(register: number): string {
@@ -19,7 +19,8 @@ export function plot(register: number): string {
   const dots = PROGRAMS.map((p) => {
     const win = shortWins(p, register);
     const n = NAMES[p.name];
-    const label = n ? `<text x="${x(p.loads) + n[0]}" y="${y(p.branches) + n[1]}" text-anchor="${n[2]}">${p.name}</text>` : "";
+    const at = n && `x="${x(p.loads) + n[0]}" y="${y(p.branches) + n[1]}" text-anchor="${n[2]}">${p.name}</text>`;
+    const label = n ? `<text class="halo" aria-hidden="true" ${at}<text ${at}` : "";
     return `<circle class="${win ? "win" : ""}" cx="${x(p.loads)}" cy="${y(p.branches)}" r="4.6"><title>${p.name}: ${(100 * p.loads).toFixed(1)}% loads, ${(100 * p.branches).toFixed(1)}% branches</title></circle>${label}`;
   }).join("");
   const ticks = [0, 0.2, 0.4, 0.6].map((v) => `<line class="tick" x1="${x(v)}" y1="${B}" x2="${x(v)}" y2="${B + 4}"/><text class="axis" x="${x(v)}" y="${B + 17}" text-anchor="middle">${100 * v}%</text>`).join("") +

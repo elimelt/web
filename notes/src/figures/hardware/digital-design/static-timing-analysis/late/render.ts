@@ -1,7 +1,7 @@
 // The circuit, with the wires that the last change reached, and under it the
 // time axis on which every edge of y lands and stays.
 
-import { INPUTS, OPENING, STATES, WIRES, bounds, change, key, settled, type Edge, type Input, type Inputs, type Tried, type Wire } from "./model.ts";
+import { INPUTS, OPENING, STATES, WIRES, bounds, change, key, settled, type Bit, type Edge, type Input, type Inputs, type Tried, type Wire } from "./model.ts";
 
 export interface View {
   last: Tried;
@@ -38,50 +38,62 @@ function mux(x: number, y: number, s: number, one: number, zero: number): string
 const slow = (x: number, y: number): string =>
   `<rect class="sl-block" x="${x}" y="${y - 17}" width="60" height="34" rx="3"/><text class="sl-label" x="${x + 30}" y="${y + 5}" text-anchor="middle">3 ns</text>`;
 
-function circuit({ last }: View, live: boolean): string {
-  const edges = change(last.from, last.to, last.sLate);
-  const now = settled(last.to);
+export interface Drawn {
+  live?: boolean;
+  /** The wires to colour; every wire that moved, if left out. The others get a grey time. */
+  only?: Wire[];
+  /** Which input the first multiplexer is drawn passing. */
+  first?: Bit;
+}
+export function circuit(to: Inputs, edges: Record<Wire, Edge[]>, { live, only = [...WIRES], first = to.s }: Drawn): string {
+  const now = settled(to);
   const out = [];
   for (const w of WIRES) {
     if (w === "y") continue;
-    const hit = edges[w].length > 0;
+    const moved = edges[w].length > 0;
+    const hit = moved && only.includes(w);
     out.push(`<path class="sl-wire" d="${DRAWN[w].d}"/>`);
-    if (!hit) continue;
+    if (!moved) continue;
     const [x, y] = DRAWN[w].at;
+    if (!hit) {
+      out.push(`<text class="sl-aside" x="${x}" y="${y}" text-anchor="middle">at ${ns(edges[w])}</text>`);
+      continue;
+    }
     out.push(`<g class="sl-hit" style="--t:${edges[w][0].t}"><path class="sl-wire" d="${DRAWN[w].d}"/><text class="sl-time" x="${x}" y="${y}" text-anchor="middle">at ${ns(edges[w])}</text></g>`);
   }
   out.push(`<circle class="sl-dot" cx="270" cy="81" r="3"/><circle class="sl-dot" cx="226" cy="178" r="3"/>`);
   out.push(slow(88, 58), slow(296, 81));
-  out.push(mux(206, 81, last.to.s, 58, 104), mux(398, 59, last.to.s, 37, 81));
+  out.push(mux(206, 81, first, 58, 104), mux(398, 59, to.s, 37, 81));
   const y = edges.y;
   out.push(`<path class="sl-wire" d="M438 59H468"/>`);
   if (y.length) out.push(`<g class="sl-hit" style="--t:${y[0].t}"><path class="sl-wire" d="M438 59H468"/><text class="sl-time" x="455" y="51" text-anchor="middle">at ${ns(y)}</text></g>`);
   out.push(`<text class="sl-value" x="472" y="64">y = ${now.y}</text>`);
   for (const i of INPUTS)
     out.push(
-      `<g class="sl-pin" ${live ? `role="button" tabindex="0" data-input="${i}" aria-label="Change ${i}, now ${last.to[i]}"` : ""}><rect x="1" y="${PINS[i] - 17}" width="51" height="34" rx="5"/>` +
-        `<text class="sl-value" x="26" y="${PINS[i] + 5}" text-anchor="middle">${i} = ${last.to[i]}</text></g>`,
+      `<g class="sl-pin" ${live ? `role="button" tabindex="0" data-input="${i}" aria-label="Change ${i}, now ${to[i]}"` : ""}><rect x="1" y="${PINS[i] - 17}" width="51" height="34" rx="5"/>` +
+        `<text class="sl-value" x="26" y="${PINS[i] + 5}" text-anchor="middle">${i} = ${to[i]}</text></g>`,
     );
   return `<svg class="sl-circuit" viewBox="0 0 ${W} 200" role="group" aria-label="Input a passes a 3 ns block, then a multiplexer that takes b when s is 0. Its output reaches a second multiplexer directly, used when s is 1, and through another 3 ns block, used when s is 0. The output is y.">${out.join("")}</svg>`;
 }
 
-const X = (t: number): number => 30 + t * 52;
-const FLOOR = 112;
+export const X = (t: number): number => 30 + t * 52;
+export const FLOOR = 112;
+export function ruler(after: string): string {
+  const out = [];
+  for (let t = 0; t <= 9; t++) out.push(`<path class="sl-tick" d="M${X(t)} ${FLOOR}v5"/><text class="sl-small" x="${X(t)}" y="${FLOOR + 19}" text-anchor="middle">${t}</text>`);
+  out.push(`<path class="sl-tick" d="M${X(0)} ${FLOOR}H${X(9)}"/><text class="sl-small" x="${X(0)}" y="${FLOOR + 37}">ns after ${after}</text>`);
+  return out.join("");
+}
 
 function axis({ last, tried }: View): string {
-  const b = bounds(last.sLate);
-  const out = [];
-  // Together: every change tried so far. With s late: that one change.
+  const b = bounds();
+  const out = [ruler("the inputs change")];
   const lands: { t: number; now: boolean }[] = [];
   const fresh = key(last.from) + key(last.to);
-  if (last.sLate) lands.push(...change(last.from, last.to, last.sLate).y.map((e) => ({ t: e.t, now: true })));
-  else
-    for (const k of tried) {
-      const [from, to] = [k.slice(0, 3), k.slice(3)].map((c) => STATES.find((x) => key(x) === c)!);
-      lands.push(...change(from, to).y.map((e) => ({ t: e.t, now: k === fresh })));
-    }
-  for (let t = 0; t <= 9; t++) out.push(`<path class="sl-tick" d="M${X(t)} ${FLOOR}v5"/><text class="sl-small" x="${X(t)}" y="${FLOOR + 19}" text-anchor="middle">${t}</text>`);
-  out.push(`<path class="sl-tick" d="M${X(0)} ${FLOOR}H${X(9)}"/><text class="sl-small" x="${X(0)}" y="${FLOOR + 37}">ns after ${last.sLate ? "a changes" : "the inputs change"}</text>`);
+  for (const k of tried) {
+    const [from, to] = [k.slice(0, 3), k.slice(3)].map((c) => STATES.find((x) => key(x) === c)!);
+    lands.push(...change(from, to).y.map((e) => ({ t: e.t, now: k === fresh })));
+  }
   out.push(`<path class="sl-early" d="M${X(b.earliest)} ${FLOOR}V12"/><text class="sl-early" x="${X(b.earliest) + 6}" y="20">report: not before ${b.earliest}</text>`);
   out.push(`<path class="sl-late" d="M${X(b.latest)} ${FLOOR}V12"/><text class="sl-late" x="${X(b.latest) - 6}" y="20" text-anchor="end">report: settled by ${b.latest}</text>`);
   const at = new Map<number, number>();
@@ -95,15 +107,14 @@ function axis({ last, tried }: View): string {
   return `<svg class="sl-axis" viewBox="0 0 ${W} 152" role="img" aria-label="${lands.length === 1 ? "One change" : `${lands.length} changes`} of y on a time axis from 0 to 9 ns, ${lands.length ? `the last at ${Math.max(...lands.map((l) => l.t))} ns` : "none so far"}. The report's bounds stand at ${b.earliest} and ${b.latest} ns.">${out.join("")}</svg>`;
 }
 
-export const svg = (view: View, live: boolean): string => circuit(view, live) + axis(view);
+export const svg = (view: View, live: boolean): string => circuit(view.last.to, change(view.last.from, view.last.to), { live }) + axis(view);
 
 const list = (w: string[]): string => (w.length < 2 ? w.join("") : `${w.slice(0, -1).join(", ")} and ${w.at(-1)}`);
 
 function story({ last }: View): string {
-  const { from, to, sLate } = last;
-  const e = change(from, to, sLate);
+  const { from, to } = last;
+  const e = change(from, to);
   const turned = INPUTS.filter((i) => from[i] !== to[i]);
-  if (sLate) return `a went to ${to.a}, and s to ${to.s} only ${sLate} ns later. y moved ${ns(e.y)} ns after a, by the longest route.`;
   const did = `${list(turned.map((i) => `${i} went to ${to[i]}`))}`;
   if (e.y.length) {
     const end = e.slow2.at(-1);
@@ -118,7 +129,6 @@ const latest = (tried: Set<string>): number =>
   Math.max(0, ...[...tried].flatMap((k) => change(STATES.find((x) => key(x) === k.slice(0, 3))!, STATES.find((x) => key(x) === k.slice(3))!).y.map((e) => e.t)));
 
 export function readout(view: View): string {
-  if (view.last.sLate) return story(view);
   if (view.all) return `All 56 changes tried, two or three inputs at once included. y never moved later than ${latest(view.tried)} ns.`;
   const n = view.tried.size;
   return `${story(view)} <span class="sl-tally">${n} of 56 changes tried, latest ${latest(view.tried)} ns.</span>`;

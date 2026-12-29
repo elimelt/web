@@ -1,8 +1,8 @@
 // Browser side: draw on the operands, type them, or draw a random pair.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { hex, OUTPUTS, parseHex, race, random64, W, type Race } from "./model.ts";
-import { barsPath, cells, END, most, readout, START, ticksPath } from "./render.ts";
+import { hex, parseHex, race, random64, W, type Race } from "./model.ts";
+import { barsPath, cells, END, GAP, most, readout, START, ticksPath, WIDE } from "./render.ts";
 
 define("carry-race", (root) => {
   const fields = { a: part<HTMLInputElement>(root, "a"), b: part<HTMLInputElement>(root, "b") };
@@ -46,8 +46,8 @@ define("carry-race", (root) => {
   let paint: { row: "a" | "b"; value: boolean; last: number } | null = null;
   const put = (event: PointerEvent, svg: Element) => {
     const box = svg.getBoundingClientRect();
-    const at = Math.floor(((event.clientX - box.left) / box.width) * OUTPUTS);
-    const i = Math.max(0, Math.min(W - 1, OUTPUTS - 1 - at));
+    const at = Math.floor(((event.clientX - box.left) / box.width) * WIDE - GAP);
+    const i = Math.max(0, Math.min(W - 1, W - 1 - at));
     if (!paint) {
       const name = (svg as SVGElement).dataset.row as "a" | "b";
       paint = { row: name, value: ((now[name] >> BigInt(i)) & 1n) === 0n, last: i };

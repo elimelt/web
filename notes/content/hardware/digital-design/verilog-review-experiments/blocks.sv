@@ -38,6 +38,16 @@ module blocks;
   always_ff @(posedge clk or posedge rst)  if (rst)  async_q <= 0;
   always_ff @(posedge clk or posedge rst2) if (rst2) async_edge <= 0;
 
+  logic rst_n = 1, low_q;         // active-low, asynchronous
+  always_ff @(posedge clk or negedge rst_n) if (!rst_n) low_q <= 0;
+
+  typedef enum logic [2:0] {S0 = 3'b001, S1 = 3'b010, S2 = 3'b100} state_t;
+  state_t ps;
+  logic [2:0] code = 3'b010;
+
+  logic [7:0] mem [0:3];
+  initial $readmemh("rom.hex", mem);
+
   wire two_drivers, nobody;
   assign two_drivers = 1'b0;
   assign two_drivers = 1'b1;
@@ -47,9 +57,13 @@ module blocks;
   int   turns = 0;
 
   initial begin
-    #1 rst2 = 1;
+    #1 rst2 = 1; rst_n = 0;
     #1 $display("before any clock edge: sync reset %b, async reset that starts at 1 %b, async reset that rises %b",
                 sync_q, async_q, async_edge);
+    $display("active-low reset that falls: %b", low_q);
+    ps = state_t'(code); $display("state_t'(3'b010) is %s", ps.name());
+    $display("1'bx ? 1011 : 0011 is %b", 1'bx ? 4'b1011 : 4'b0011);
+    $display("rom.hex, two words for four: %h %h %h %h", mem[0], mem[1], mem[2], mem[3]);
     p = 0; #1 p = 1; #1 k = 0;
     #4 $display("a <= b; b <= a;  gives a=%b b=%b", a, b);
     $display("c = d;  d = c;   gives c=%b d=%b", c, d);

@@ -53,28 +53,30 @@ a = y;                 b = x;
 
 Suppose it ends with `a` and `b` both 0. Then `a = y` ran before `y = 1`, or it would have read 1, and `b = x` ran before `x = 1` for the same reason. Those two steps come from <Key c="orange">the values that were read</Key>, so they aren't in doubt.
 
-The proof needs two more: that `x = 1` ran before `a = y`, and `y = 1` before `b = x`, because that is <Key c="blue">the order in the program</Key>. With all four, every operation runs before the next one all the way round a circle, and so before itself. No order can do that.
+The proof needs two more: that `x = 1` ran before `a = y`, and `y = 1` before `b = x`, because that is <Key c="blue">the order in the program</Key>. Put the four end to end and they close into a circle, in which every operation runs before itself. No order can do that.
 
-Switch off one promise at a time, until the circle opens.
+Below, a machine promises to keep all four kinds of pair in order. Switch off one promise at a time, until the circle opens.
 
 <Circles id="circles" />
 
 Only *store → load* makes a difference here: a store, and a load that comes after it in the same thread. That is the pair x86 doesn't keep.
 
-The switch stands for the whole machine, so it opened both sides at once, but one open side is enough. A fence in one thread therefore cures nothing. Each thread needs its own, between the store and the load.
+A *fence* is an instruction that holds a pair in place where the machine wouldn't. With the switch still off, put one in thread 0, and then in thread 1 instead.
 
-Why give up that pair? A store that misses in the cache has to [[systems/performance/microbenchmarks/false_sharing|take the line away from another core]], which took 69 to 126 ns on this machine. Nothing in the storing thread is waiting for that, so the core parks the store in a buffer and [[hardware/computer-architecture/out-of-order-execution|carries on with later loads]].
+<Try on="circles" do="SB:x86:0">One fence</Try> cures nothing, whichever thread has it, because the circle stays open on the other side. <Try on="circles" do="SB:x86:0+1">Both threads</Try> need one, between the store and the load.
 
-Its own thread can't tell, because a load that wants the parked value is [[systems/performance/microbenchmarks/store_fwd|given it from the buffer]]. On x86 the buffer also empties in the order it was filled, so other threads see the stores in the right order. They just see them late.
+Why would a machine give up that pair? A store that misses in the cache has to [[systems/performance/microbenchmarks/false_sharing|take the line away from another core]], which took 69 to 126 ns on the machine above. Nothing in the storing thread is waiting for that, so the core parks the store in a buffer and [[hardware/computer-architecture/out-of-order-execution|carries on with later loads]].
+
+Its own thread can't tell, because a load that wants the parked value is [[systems/performance/microbenchmarks/store_fwd|given it from the buffer]]. On x86 the buffer also empties in the order it was filled, so other threads see its stores late but in the right order.
 
 ## Four pairs, and who keeps them
 
-A load or a store, followed by a load or a store: there are only four pairs. A processor's memory model is mostly a list of the ones it keeps, and a fence buys back some of the rest.
+A load or a store, followed by a load or a store: there are only four pairs. A processor's memory model is mostly a list of the ones it keeps, and each fence buys back some of the rest.
 
 | | store → load | store → store | load → load | load → store |
 | --- | :-: | :-: | :-: | :-: |
 | **Kept without asking** | | | | |
-| one at a time | ✓ | ✓ | ✓ | ✓ |
+| one at a time, in program order | ✓ | ✓ | ✓ | ✓ |
 | x86 | – | ✓ | ✓ | ✓ |
 | ARM, POWER, RISC-V | – | – | – | – |
 | **Bought back by a fence** | | | | |
@@ -91,11 +93,11 @@ The table is about plain accesses to different places. Accesses to one location 
 
 The first row is what most people picture. Lamport named it [[systems/distributed-systems/replication-and-consistency/consistency|sequential consistency]] in 1979: the result is "the same as if the operations of all the processors were executed in some sequential order", with each processor's own in program order.
 
-Now put <Try on="circles" do="SB:x86">x86</Try> and then <Try on="circles" do="SB:weak">ARM</Try> into the figure and watch the small rings beside the other seven tests. x86 opens one more. ARM opens all of them, and these are not curiosities: with <Try on="circles" do="MP:weak">MP</Try>, a thread sees the flag that says the data is ready and then reads old data.<Side>Sarkar and colleagues ran SB, MP, LB, IRIW and 2+2W on [POWER and ARM chips](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf) and saw every one of these results on ARM. POWER showed all but LB, which it is allowed to show, in over 300 billion tries. On the x86 machine, MP, LB, IRIW and 2+2W came up 0 times in 50 million each.</Side>
+Now put <Try on="circles" do="SB:x86">x86</Try> and then <Try on="circles" do="SB:weak">ARM</Try> into the figure and watch the small rings beside the other seven tests. x86 opens one more. ARM opens all of them, <Try on="circles" do="MP:weak">MP</Try> included, where a thread sees the flag that says the data is ready and then reads old data.<Side>Sarkar and colleagues ran SB, MP, LB, IRIW and 2+2W on [POWER and ARM chips](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf) and saw every one of these results on ARM. POWER showed all but LB, which it is allowed to show, in over 300 billion tries. On the x86 machine, MP, LB, IRIW and 2+2W came up 0 times in 50 million each.</Side>
 
 ## Every result there is
 
-Fifty million runs without a bad result prove little: the next one might have it. A program this small allows a better test. Try every order there is, and throw out those that swap a pair the machine keeps.
+Fifty million runs without a bad result prove little: the next one might have it. A program this small allows a better test, which is to try every order there is and throw out those that swap a pair the machine keeps.
 
 <Listing id="orders" file="memory-ordering-experiments/orders.py" lines="9-36" />
 
@@ -116,16 +118,16 @@ x = 1;                 y = 2;
 y = 1;                 a = x;
 ```
 
-It takes *store → store* in thread 0 and *store → load* in thread 1, so <Try on="circles" do="R:x86">x86 lets it happen</Try>. Fencing thread 1 is enough there, while on ARM each side needs a fence. Remember this one: further down it breaks a lock.<Side>The circle treats a load that found a store's value as proof that the store had run. That fails for a thread's own stores, which it can read out of its buffer before anyone else sees them. So use it only where no thread touches a place twice. Within that limit it agrees with [a model of x86's store buffers](memory-ordering-experiments/check_tso.py) on all 1,216 programs tried.</Side>
+Forbidding it takes *store → store* in thread 0 and *store → load* in thread 1. The second isn't kept on x86, so <Try on="circles" do="R:x86">it can happen there</Try>. On x86 <Try on="circles" do="R:x86:1">a fence in thread 1</Try> is enough, while on ARM each thread needs one. Remember this circle: further down, it breaks a lock.<Side>Draw circles only for programs in which no thread touches a place twice. A thread can read its own store out of the buffer before anyone else sees it, and then rule 2 fails. Within that limit it agrees with [a model of x86's store buffers](memory-ordering-experiments/check_tso.py) on all 1,216 programs tried.</Side>
 
 ## Release and acquire keep three of the four
 
-C doesn't let you name a pair. You put a tag on one access instead, and the tag holds a whole side in place:
+C doesn't let you name a pair. You put a tag on one access instead, and the tag holds everything on one side of it:
 
-- a **release** store stays behind everything before it, loads and stores;
-- an **acquire** load stays ahead of everything after it.
+- whatever comes before a **release** store, load or store, stays before it;
+- whatever comes after an **acquire** load, load or store, stays after it.
 
-That is what handing over data needs, and what a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|lock]] gives you: taking it is an acquire, letting go is a release. The writer must keep *store → store* and the reader *load → load*, and the data itself can be an ordinary variable.
+That is what handing over data needs, and it is what a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|lock]] gives you, since taking it is an acquire and letting go is a release. The writer must keep *store → store* and the reader *load → load*, and the data itself can be an ordinary variable.
 
 ```c
 int data;
@@ -140,48 +142,54 @@ if (atomic_load_explicit(&ready, memory_order_acquire))
   use(data);
 ```
 
-Now tag the two flags the same way. The store is a release, which says nothing about what comes after it. The load is an acquire, which says nothing about what came before. The one pair the flags need falls between the two, and with these tags both flags were missed 1,796,820 times in 50 million, about as often as without them.
+Would the same tags save the two flags from the start of this note? Each thread there stores first, now with release, and then loads, now with acquire.
 
-`memory_order_seq_cst` closes that gap. It adds [a single order](https://eel.is/c++draft/atomics.order) that all `seq_cst` operations agree on, and it is what you get when you name no order at all. Start there, and weaken an access when you can say which pairs it needs.<Side>The name `acquire` can mean more in a processor's manual. RISC-V's [`lw.aq` and `sw.rl`](https://docs.riscv.org/reference/isa/v20260120/unpriv/zalasr.html) also stay in order with each other, so they serve for `seq_cst`. C11's `memory_order_consume` was meant to be a cheaper acquire. The current C++ draft no longer lists it.</Side>
+They would not. A release says nothing about what comes after it, and an acquire says nothing about what came before, so the one pair the flags need falls between the two. With these tags both flags were missed 1,796,820 times in 50 million, as readily as without them.
 
-On x86 three pairs are free, so all the cost sits in one place:
+`memory_order_seq_cst` closes that gap. It adds [a single order](https://eel.is/c++draft/atomics.order) that all `seq_cst` operations agree on, and it is what you get when you name no order at all. Start there, and weaken an access when you can say which pairs it needs.<Side>C11 also has `memory_order_consume`, meant as a cheaper acquire. The current C++ draft no longer lists it.</Side>
 
-| C11 | GCC 13.3 for x86 |
-| --- | --- |
-| load, any order | `movl` |
-| store, relaxed or release | `movl` |
-| store, `seq_cst` | `xchgl` |
-| fence, `acq_rel` | nothing |
-| fence, `seq_cst` | `lock orq $0, (%rsp)` |
-| read and modify, any order | `lock xaddl`, `xchgl` |
+Compilers turn the tags into the pairs that the machine doesn't already keep. RISC-V's fences spell them out:
 
-A `seq_cst` load is a plain `mov` because the missing pair has two ends and needs a barrier at only one of them. Compilers put it on the store, which makes sense as most programs load more than they store. With the line already in the core's own cache, the barrier adds 3.6 ns: a store and a load took 0.74 ns together with `mov`, 4.35 ns with `xchg`, and 11.70 ns with `mov` and `mfence`.
+| C11 | x86 | RISC-V |
+| --- | --- | --- |
+| relaxed load | `mov` | `lw` |
+| acquire load | `mov` | `lw`<br/>`fence r, rw` |
+| `seq_cst` load | `mov` | `fence rw, rw`<br/>`lw`<br/>`fence r, rw` |
+| relaxed store | `mov` | `sw` |
+| release store | `mov` | `fence rw, w`<br/>`sw` |
+| `seq_cst` store | `xchg` | `fence rw, w`<br/>`sw` |
 
-One warning for anyone who tests on x86 and ships elsewhere. C promises less than x86 does, even with every store a release and every load an acquire. Those two connect only where a load reads what a store wrote. In <Try on="circles" do="2+2W:x86">2+2W</Try> nobody reads anything, and C allows a result there that x86 rules out.<Side>IRIW is the other of the eight where they differ. [This script](memory-ordering-experiments/c11.py) checks all of them against the standard's happens-before rules.</Side>
+A `seq_cst` store followed by a `seq_cst` load needs a full barrier somewhere between the two. On x86 it comes with the store, as `xchg`, which is why the load can stay a plain `mov`. On RISC-V it comes with the load.<Side>ARMv8 has instructions for the purpose, `stlr` and `ldar`. An `ldar` also waits for an earlier `stlr` in its own thread, so the same two serve for release and acquire and for `seq_cst`.</Side>
+
+The barrier costs a few nanoseconds even when nobody else wants the line. A store and a load took 0.74 ns together with `mov` and 4.35 ns with `xchg`.
+
+The x86 column hides a mistake. Relaxed, acquire and release are all the same `mov`, so if you forget a `release`, tests on x86 will go on passing unless the compiler happens to move something. The bug is still there, and an ARM machine can show it.<Side>C is weaker than x86 even with every store a release and every load an acquire. In <Try on="circles" do="2+2W:x86">2+2W</Try> and IRIW it allows the strange result and x86 doesn't. [This script](memory-ordering-experiments/c11.py) checks all eight tests against the standard's happens-before rules.</Side>
 
 ## Where Peterson needs its fence
 
-Peterson's lock is the two flags with a tie-break. You raise yours, write `turn` to let the other go first, and wait while the other's flag is up and it is their turn. On x86 it lets both threads in.
+Peterson's lock is the two flags with a tie-break. You raise yours, write `turn` to let the other go first, and wait while the other's flag is up and it is their turn. As written it fails on x86, where both threads can get in.
 
-There are four places to put a fence. Make the lock safe with as few as you can.
+There are four places for a fence. Make the lock safe with as few as you can.
 
 <PetersonFences id="peterson" />
 
-It takes two, both after `turn`. The tempting spot is <Try on="peterson" do="flag0+flag1">right after the flag</Try>, so that the other thread is sure to see it. The flags do arrive. But thread 0's store to `turn` is still in its buffer when it finds `flag[1]` down and goes in. Thread 1 comes along, gives the turn away, and then thread 0's old store lands on top and gives it back.
+It takes two, one in each thread, both after `turn`.
 
-You have drawn this circle. Call `flag[1]` *x* and `turn` *y*, swap the two threads' numbers, and it is <Try on="circles" do="R:x86">test R</Try>: both write `turn`, and the one whose write lasts read the other's flag too early.
+The tempting spot is <Try on="peterson" do="flag0+flag1">right after the flag</Try>, so that the other thread is sure to see it. It does see it. But thread 0's store to `turn` is still in its buffer when it finds `flag[1]` down and goes in. Thread 1 comes along and gives the turn away, and then thread 0's old store lands on top and gives it back.
 
-The arrow to keep runs from the store to `turn` to the load of the flag. A fence placed before both of them isn't on it. A fence after `turn` is, and since the store to the flag comes earlier still, it is held to its place as well.
+You have drawn this circle. Call `flag[1]` *x* and `turn` *y*, and it is <Try on="circles" do="R:x86">test R</Try>: both threads write `turn`, and the one whose write lasts had already read the other's flag. In R one fence was enough, because we said whose write lasts. In the lock it can be either thread's, so both need one.
 
-On the x86 machine, two threads took the unfenced lock 10 million times each to add 1 to a shared counter, and lost between 85 and 173 of the 20 million additions in each of five runs. With `mfence` after `turn` they lost none. The lock with its fences after the flag wasn't run, so how rarely it fails is unknown.<Side>`xchg` works as store and fence in one. Use it for `turn`: on the flag it's the same mistake.</Side>
+The step that was open runs from the store to `turn` to the load of the flag. A fence has to stand between those two, and right after the flag is too early.
 
-In C, name no orders on the way in and all of this is taken care of. GCC makes both stores `xchg`, one more than x86 needs.
+On the x86 machine, two threads took the unfenced lock 10 million times each to add 1 to a shared counter, and lost between 85 and 173 of the 20 million additions in each of five runs. With `mfence` after `turn` they lost none. The version with its fences after the flag was only searched, not run, so how often it fails in practice is unknown.<Side>`xchg` works as store and fence in one. Use it for `turn`: on the flag it's the same mistake.</Side>
+
+In C, name no order on the way in and every access is `seq_cst`, which covers it. GCC makes both stores `xchg`, one more than x86 needs.
 
 <Listing id="peterson-c" file="memory-ordering-experiments/peterson.c" lines="7-20" />
 
 ## The compiler keeps none of them
 
-All of this was about the instructions that run. The compiler moves accesses before that, and with ordinary variables it may assume that no other thread is looking, because if one writes while another reads, that is a data race and the program has no defined meaning.
+All of this was about the instructions that run. The compiler moves accesses before that. With ordinary variables it may assume that no other thread is looking: if one thread writes while another reads, that is a data race, and C gives such a program no meaning.
 
 ```c
 int flag, data;
@@ -196,7 +204,7 @@ int reorder(int v) {
 }
 ```
 
-GCC reads `flag` once in `wait_plain`, and if it was 0 it loops for ever without looking again. In `reorder` the first store is gone and the load has moved up past the second:
+Before you read what GCC makes of it with `-O2`, guess how often `wait_plain` looks at the flag, and how many stores `reorder` does.
 
 ```asm
 wait_plain:
@@ -215,17 +223,19 @@ reorder:
   ret
 ```
 
-No fence instruction can repair that at run time. Atomics speak to both: a relaxed load is already enough to make `wait_plain` look again, and stronger orders hold the compiler to the same pairs as the processor. `volatile` also makes it look again, and orders nothing for the processor.
+`wait_plain` looks once, and if the flag was down it loops for ever. In `reorder` the first store is gone, and the load now runs before the only store left.
 
-## When stores reach threads one at a time
+No fence instruction can repair that at run time. Atomics bind the compiler as well as the processor: a relaxed load is enough to make `wait_plain` look again, and stronger orders hold both to the same pairs. `volatile` makes it look again too, but orders nothing for the processor.
+
+## When a store doesn't reach everyone at once
 
 There is one assumption left, and it's in the orange arrows. "The store ran first" takes for granted that a store happens at one moment for everybody.
 
-In IRIW, two threads each store to their own place and two others read both, in opposite orders. If one reader sees only `x` and the other only `y`, they disagree about which store came first. <Try on="circles" do="IRIW:RR">Keep *load → load*</Try> and the figure says that can't be.
+In IRIW, two threads each store to their own place and two others read both, in opposite orders. If one reader sees only `x` and the other only `y`, they disagree about which store came first. <Try on="circles" do="IRIW:RR">Keep *load → load*</Try> and the figure says that they can't.
 
-On POWER it can. A store may reach one core before another, and the result was seen on POWER6 and POWER7 with each reader's loads held in order. ARM's architecture allowed it too, until a [2017 revision](https://www.cl.cam.ac.uk/~pes20/armv8-mca/) promised that a store becomes visible to all other threads at once.<Side>Intel's 2007 description of x86 allowed IRIW as well. Later manuals forbid it, as [Sewell and colleagues](https://www.cl.cam.ac.uk/~mom22/cacm10.pdf) recount in the paper that gave x86 its precise model.</Side>
+On POWER they can. A store may reach one core before another, and the result was seen on POWER6 and POWER7 with each reader's loads held in order. ARM's architecture allowed it too, until a [2017 revision](https://www.cl.cam.ac.uk/~pes20/armv8-mca/) promised that a store becomes visible to all other threads at once.<Side>Intel's 2007 description of x86 didn't rule IRIW out either. Its manuals have forbidden it since late 2008, as [Sewell and colleagues](https://www.cl.cam.ac.uk/~mom22/cacm10.pdf) recount.</Side>
 
-A [full fence](https://www.kernel.org/doc/Documentation/memory-barriers.txt) between each reader's loads settles it, and no lighter one is sure to. C draws the line in the same place: with acquire loads the readers may disagree, and with `seq_cst` on all six accesses they can't. If your design needs two threads to agree on the order of unrelated events, `seq_cst` is what says so.
+A [full fence](https://www.kernel.org/doc/Documentation/memory-barriers.txt) between each reader's loads settles it, and no lighter one is sure to.<Side>`lwsync` doesn't settle IRIW, though it keeps *load → load*. POWER also allows test R with `lwsync` in thread 0 and `sync` in thread 1, against what the circle says, although the [Cambridge tests](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf) never saw it in some 50 billion tries.</Side> In C, the readers may disagree if their loads are acquires, and can't if all six accesses are `seq_cst`. So when two threads must agree on the order of two stores that have nothing to do with each other, acquire and release aren't enough.
 
 <details>
 <summary>How this was measured</summary>
@@ -236,7 +246,8 @@ A [full fence](https://www.kernel.org/doc/Documentation/memory-barriers.txt) bet
 - **Do the zeros mean anything?** Each test did reach the neighbouring results. In MP, the reader saw new data under an old flag 1,535,442 times, and IRIW gave all 15 of its allowed results.
 - **Fence costs.** [`fence_cost.c`](memory-ordering-experiments/fence_cost.c), one thread, 50 million turns, median of five. The store hits a line the core already owns. The range was 0.72 to 0.94 ns for `mov`, 4.25 to 4.66 for `xchg`, 6.22 to 6.43 for `mov` and a `lock or`, and 11.51 to 12.94 for `mov` and `mfence`.
 - **Moving a line.** 69 to 126 ns one way between two vCPUs ([`pingpong.c`](memory-ordering-experiments/pingpong.c)), leaving out one pair that shared its cores with other jobs.
-- **Other spellings.** With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` for the store and `mfence` for the fence.
+- **Compilers.** The table comes from [`mapping.c`](memory-ordering-experiments/mapping.c) at `-O2`: GCC 13.3 for x86-64, Clang 18.1 with `--target=riscv64` for RISC-V and `--target=aarch64` for ARM. An atomic add or exchange on x86 is a `lock` instruction or an `xchg` at every order.
+- **Other spellings.** GCC's `seq_cst` fence is `lock orq $0, (%rsp)`, and its `acq_rel` fence is no instruction at all. With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` for the store and `mfence` for the fence.
 - **Searches.** [`orders.py`](memory-ordering-experiments/orders.py), [`peterson.py`](memory-ordering-experiments/peterson.py), [`check_tso.py`](memory-ordering-experiments/check_tso.py) and [`c11.py`](memory-ordering-experiments/c11.py) run in seconds and need only Python. The lock was searched for one entry per thread and for two, with the same four safe placements.
 
 Everything measured is in [`results.jsonl`](memory-ordering-experiments/results.jsonl), and `run.sh` in the same folder repeats it.

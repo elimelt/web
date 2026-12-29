@@ -1,7 +1,7 @@
 // Browser side: the chart is one slider, moved by pointer or by keys.
 
 import { define, eachFrame, part } from "#lib/figure.ts";
-import { FROM, START, TO, cacheSvg, markHtml, plain, towers, words } from "./render.ts";
+import { FROM, START, TO, cacheSvg, markHtml, plain, ticksHtml, towers, words } from "./render.ts";
 
 define("row-length", (root) => {
   const chart = part(root, "chart");
@@ -10,6 +10,7 @@ define("row-length", (root) => {
   const draw = eachFrame(() => {
     const text = words(n);
     part(root, "mark").innerHTML = markHtml(n);
+    part(root, "ticks").innerHTML = ticksHtml(n);
     part(root, "words").innerHTML = text;
     part(root, "cache").innerHTML = cacheSvg(n);
     part(root, "towers").innerHTML = towers(n);

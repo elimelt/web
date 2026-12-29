@@ -19,10 +19,10 @@ define("sta-late", (root) => {
     all.hidden = view.tried.size === CHANGES.length;
     if (back) drawing.querySelector<SVGGElement>(`[data-input="${back}"]`)?.focus();
   };
-  const go = (from: Inputs, to: Inputs, sLate = 0) => {
+  const go = (from: Inputs, to: Inputs) => {
     const tried = new Set(view.tried);
-    if (!sLate) tried.add(key(from) + key(to));
-    view = { last: { from, to, sLate }, tried, all: false };
+    tried.add(key(from) + key(to));
+    view = { last: { from, to }, tried, all: false };
     draw(true);
   };
   const flip = (i: Input) => go(view.last.to, { ...view.last.to, [i]: (1 - view.last.to[i]) as Bit });
@@ -39,7 +39,7 @@ define("sta-late", (root) => {
     flip(i);
   });
   const tryAll = () => {
-    view = { last: { ...view.last, sLate: 0 }, tried: new Set(CHANGES.map((c) => key(c.from) + key(c.to))), all: true };
+    view = { last: view.last, tried: new Set(CHANGES.map((c) => key(c.from) + key(c.to))), all: true };
     draw(false);
   };
   all.addEventListener("click", tryAll);
@@ -47,12 +47,7 @@ define("sta-late", (root) => {
   draw(false);
 
   return {
-    /** "all", or before>after with an optional @ns by which s is late: "011>110@3.5". */
-    apply(state) {
-      if (state === "all") return tryAll();
-      const [change, late] = state.split("@");
-      const [from, to] = change.split(">").map((bits) => Object.fromEntries(INPUTS.map((i, n) => [i, Number(bits[n])])) as unknown as Inputs);
-      go(from, to, Number(late ?? 0));
-    },
+    /** "all": every change. */
+    apply: tryAll,
   };
 });

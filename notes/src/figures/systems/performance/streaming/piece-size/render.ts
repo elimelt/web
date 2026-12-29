@@ -1,12 +1,9 @@
-// Markup: the cost of streaming 1 GiB against the size of a piece, and two
-// rulers under it. The lower one is the upper one shifted by the number of
-// pieces, because on a log scale multiplying is moving.
+// Markup: the cost of streaming 1 GiB against the size of a piece.
 
 import { count } from "#lib/format.ts";
 import { BYTES, FIRST, L2, LAST, MEASURED, bytes, callTime, calls, modelTime, place, time } from "./model.ts";
 
-export const PIECES = [1, 20, 200];
-export const START = { step: 12, pieces: 20 };
+export const START = { step: 12 };
 const TOP = 400;
 const SPAN = LAST - FIRST;
 
@@ -17,10 +14,8 @@ const pct = (v: number): string => `${(v * 100).toFixed(3)}%`;
 export const left = (size: number): string => pct(place(size));
 const up = (ms: number): string => pct(Math.min(ms, TOP) / TOP);
 
-export const held = (n: number): string => `memory filled by ${n === 1 ? "1 piece" : `${n} pieces`}`;
-
 /** Everything the figure says about one state. */
-export function say(step: number, pieces: number) {
+export function say(step: number) {
   const size = 2 ** step;
   const t = time(size);
   return {
@@ -29,8 +24,6 @@ export function say(step: number, pieces: number) {
     calls: count(calls(size)),
     time: t ? `${count(Math.round(t.ms))} ms` : "not measured",
     from: t ? (t.from === "measured" ? "measured" : "estimated") : "",
-    memory: bytes(size * pieces),
-    shift: `${((-Math.log2(pieces) / SPAN) * 100).toFixed(3)}%`,
     text: `${bytes(size)} a piece`,
   };
 }
@@ -60,32 +53,29 @@ const ticks = (steps: number[]): string => steps.map((s) => `<span style="left:$
 const every = (from: number, to: number): number[] => Array.from({ length: (to - from) / 5 + 1 }, (_, i) => from + i * 5);
 
 export function render(): string {
-  const s = say(START.step, START.pieces);
+  const s = say(START.step);
   const lost = modelTime(4194304);
-  return `<div class="ps-body" style="--at:${s.left};--shift:${s.shift}">
+  return `<div class="ps-body" style="--at:${s.left}">
 <p class="ps-head">Time to stream 1 GiB, ms</p>
 <div class="ps-plot" data-part="plot">
 ${[0, 100, 200, 300, 400].map((v) => `<span class="ps-y" style="bottom:${up(v)}">${v}</span>`).join("")}
 ${areas()}
 <i class="ps-l2" style="left:${left(L2)}"></i><span class="ps-l2-name" style="left:${left(L2)}">2 MiB L2</span>
 ${points()}
-<span class="ps-label ps-off" style="left:0.4rem;top:0">↑ ${(modelTime(2 ** FIRST) / 1000).toFixed(0)} s at ${2 ** FIRST} B</span>
-<span class="ps-label ps-on-calls" style="left:0.4rem;bottom:52%">making<br>the calls</span>
+<span class="ps-label ps-off" style="left:13.5%;top:0">↑ ${(modelTime(2 ** FIRST) / 1000).toFixed(0)} s at ${2 ** FIRST} B</span>
+<span class="ps-label ps-on-calls" style="left:0.4rem;bottom:36%">making<br>the calls</span>
 <span class="ps-label" style="left:0.4rem;bottom:12%">copying and adding up the bytes</span>
 <span class="ps-label ps-on-extra" style="left:${left(2 ** 23.7)};bottom:${up(MEASURED[6].ms - 12)}">${Math.round(MEASURED[6].ms - lost)} ms more</span>
 </div>
 <input type="range" name="size" min="${FIRST}" max="${LAST}" step="1" value="${START.step}" disabled aria-label="Size of a piece" aria-valuetext="${s.text}">
 <div class="ps-ruler" aria-hidden="true"><b>size of one piece</b>${ticks(every(10, 30))}</div>
 <div class="ps-marks" aria-hidden="true"><span style="left:${left(119)}">CSV row</span><span style="left:${left(128e6)}">Parquet row group</span></div>
-<div class="ps-ruler ps-held" aria-hidden="true"><b data-part="held-name">${held(START.pieces)}</b><div class="ps-slide">${ticks(every(10, 40))}</div></div>
 <i class="ps-mark" aria-hidden="true"></i>
 </div>
 <dl class="ps-say" aria-live="polite">
 <div><dt>one piece</dt><dd data-part="piece">${s.piece}</dd></div>
 <div><dt>reads for 1 GiB</dt><dd data-part="calls">${s.calls}</dd></div>
 <div><dt>time<span data-part="from">, ${s.from}</span></dt><dd data-part="time">${s.time}</dd></div>
-<div><dt>memory held</dt><dd data-part="memory">${s.memory}</dd></div>
-</dl>
-<fieldset class="ps-count"><legend>Pieces held at once</legend>${PIECES.map((n) => `<label><input type="radio" name="pieces" value="${n}"${n === START.pieces ? " checked" : ""} disabled>${n}</label>`).join("")}</fieldset>`;
+</dl>`;
 }
 

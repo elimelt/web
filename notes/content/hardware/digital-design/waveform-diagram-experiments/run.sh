@@ -1,5 +1,6 @@
 #!/bin/sh
-# Remakes the three logs that the page's figures are tested against.
+# Remakes mux.txt, changes.txt and delays.txt, which the tests of the page's
+# figures read.
 # Icarus Verilog 12.0.
 set -e
 cd "$(dirname "$0")"

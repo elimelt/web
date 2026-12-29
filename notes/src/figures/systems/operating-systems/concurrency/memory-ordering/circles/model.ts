@@ -65,9 +65,18 @@ export function links(t: Test): Link[] {
   });
 }
 
+/** Threads with a fence between their two operations. */
+export type Fences = ReadonlySet<number>;
+const NONE: Fences = new Set();
+
+/** What holds a step inside a thread: the machine, a fence, or nothing. */
+export function holds(t: Test, l: Link, kept: ReadonlySet<Pair>, fences: Fences = NONE): "kept" | "fenced" | "" {
+  return kept.has(l.pair!) ? "kept" : fences.has(t.ring[l.from].thread) ? "fenced" : "";
+}
+
 /** An order of the operations that gives the strange result, or null if the circle is closed. */
-export function order(t: Test, kept: ReadonlySet<Pair>): number[] | null {
-  const open = links(t).find((l) => l.pair && !kept.has(l.pair));
+export function order(t: Test, kept: ReadonlySet<Pair>, fences: Fences = NONE): number[] | null {
+  const open = links(t).find((l) => l.pair && !holds(t, l, kept, fences));
   if (!open) return null;
   return t.ring.map((_, i) => (open.to + i) % t.ring.length);
 }
@@ -104,12 +113,13 @@ export const MACHINES: { id: string; name: string; kept: Pair[] }[] = [
 export interface State {
   test: string;
   kept: Set<Pair>;
+  fences: Fences;
 }
 
-/** "SB:x86" or "MP:WW+RR"; what is left out stays as it was. */
+/** "SB:x86", "MP:WW+RR", or "R:x86:1" with a fence in thread 1. Pairs left out stay as they were; fences don't. */
 export function parse(text: string, now: State): State {
-  const [id, keep] = text.split(":");
+  const [id, keep, fence] = text.split(":");
   const machine = MACHINES.find((m) => m.id === keep);
   const kept = keep === undefined ? now.kept : new Set(machine ? machine.kept : PAIRS.filter((p) => keep.split("+").includes(p)));
-  return { test: id || now.test, kept };
+  return { test: id || now.test, kept, fences: new Set(fence ? fence.split("+").map(Number) : []) };
 }

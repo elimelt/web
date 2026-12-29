@@ -10,7 +10,12 @@ export function cell(line: keyof Lines, word: number): string {
   return String(c[line]);
 }
 
+/** The column the reader fills in: each setting lies under a checkbox, which works without a script. */
+const COVERED = "lw";
+const covered = (line: string, v: string): string =>
+  `<label class="cover"><input type="checkbox" aria-label="Show ${line} for ${COVERED}"><i aria-hidden="true">?</i><span>${v}</span></label>`;
+
 export const render = (): string =>
   `<table><thead><tr><th></th>${COLUMNS.map(([n]) => `<th scope="col"><code>${n}</code></th>`).join("")}</tr></thead><tbody>${LINES.map(
-    (l) => `<tr><th scope="row">${l}</th>${COLUMNS.map(([, w]) => { const v = cell(l, w); return `<td class="${v === "X" ? "open" : ""}">${v}</td>`; }).join("")}</tr>`,
+    (l) => `<tr><th scope="row">${l}</th>${COLUMNS.map(([n, w]) => { const v = cell(l, w); return `<td class="${v === "X" ? "open" : ""}">${n === COVERED ? covered(l, v) : v}</td>`; }).join("")}</tr>`,
   ).join("")}</tbody></table>`;

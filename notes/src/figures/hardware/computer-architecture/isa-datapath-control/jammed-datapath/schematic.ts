@@ -94,6 +94,12 @@ function mux(line: Line, c: Cycle, jam: Jam): string {
   return `<polygon class="unit" points="${m.shape}"/>${against ? arm(String(c.want[line]), "arm asked") : ""}${value === null ? "" : arm(String(value), against ? "arm bad" : "arm")}`;
 }
 
+/** What the comparator found out for a branch: equal or not, or which is less. */
+function relation(c: Cycle): string {
+  if (bits(c.word, 14, 12) < 4) return c.rs1 === c.rs2 ? "=" : "≠";
+  return (c.got.BrUn ? c.rs1 < c.rs2 : s32(c.rs1) < s32(c.rs2)) ? "&lt;" : "≥";
+}
+
 export function schematic(c: Cycle, jam: Jam, k: number): string {
   const on = live(c, jam);
   const bad = spoiled(c, jam, k);
@@ -118,7 +124,7 @@ ${box(60, 108, 160, 42)}${text(140, 123, "name", "instruction memory")}${text(14
 ${box(244, 116, 62, 26).replace('"unit"', '"unit decoder"')}${text(275, 133, "name", "decoder")}
 ${box(44, 180, 178, 70)}${port(84, "rs1", "rs1-field", reg(19, 15))}${port(138, "rs2", "rs2-field", reg(24, 20))}${port(191, "rd", "rd-field", rd)}${text(54, 217, "name", "registers", "start")}${write}
 ${box(238, 180, 68, 42)}${text(272, 195, "name", "immediate")}${text(256, 242, cls("imm"), on.has("imm") ? num(c.imm) : "", "start")}
-${box(96, 262, 88, 44)}${text(140, 278, branch ? "num" : "name", branch ? `${num(c.rs1)} ${c.rs1 === c.rs2 ? "=" : "≠"} ${num(c.rs2)}` : "compare")}
+${box(96, 262, 88, 44)}${text(140, 278, branch ? "num" : "name", branch ? `${num(c.rs1)} ${relation(c)} ${num(c.rs2)}` : "compare")}
 ${mux("PCSel", c, jam)}${mux("ASel", c, jam)}${mux("BSel", c, jam)}${mux("WBSel", c, jam)}
 <polygon class="unit" points="34,366 116,366 146,384 176,366 258,366 218,428 74,428"/>
 ${text(74, 384, cls("a"), num(c.a))}${text(218, 384, cls("b"), num(c.b))}${text(146, 399, "name", "ALU")}

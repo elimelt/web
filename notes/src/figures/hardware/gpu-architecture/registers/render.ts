@@ -37,6 +37,6 @@ export function render(regs = 32): string {
     `<button type="button" data-part="more" aria-label="One register more" disabled>+</button></div>` +
     `<div class="rf-file" data-part="file" role="img" aria-label="The register file of one SM in four quarters, filled by warps">${draw(regs)}</div>` +
     `<p class="rf-foot"><span data-part="result" aria-live="polite">${result(regs)}</span><span class="rf-rest" data-part="rest">${rest(regs)}</span></p>` +
-    `<p class="rf-key"><span><i class="rf-k-used"></i>one warp’s registers</span><span><i class="rf-k-lost"></i>given to it but not used</span><span><i class="rf-k-free"></i>free</span>Each quarter is 32 lanes wide and 512 registers deep.</p>`
+    `<p class="rf-key"><span><i class="rf-k-first"></i>one warp</span><span><i class="rf-k-used"></i>the others</span><span><i class="rf-k-lost"></i>given but not used</span><span>A quarter: 32 lanes, 512 registers each</span></p>`
   );
 }

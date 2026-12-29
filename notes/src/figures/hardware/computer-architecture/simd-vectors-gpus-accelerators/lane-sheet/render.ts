@@ -12,8 +12,8 @@ const GAP = 4;
 
 const GROUPS: { name: string; note: string; ids: string[] }[] = [
   { name: "x86", note: "the instruction fixes the width", ids: ["avx2", "avx512"] },
-  { name: "RISC-V V", note: "one program, two chips", ids: ["rvv128", "rvv512"] },
   { name: "NVIDIA GPU", note: "one thread per element", ids: ["warp32"] },
+  { name: "RISC-V V", note: "one program, two chips", ids: ["rvv128", "rvv512"] },
 ];
 const LABEL: Record<string, [string, string]> = {
   avx2: ["AVX2", "8 lanes"],
@@ -49,7 +49,7 @@ function drawing(m: Machine, blocks: Block[], mark: number): string {
 }
 
 export function sheets(s: State, mark = -1): string {
-  return GROUPS.map((g) => {
+  const [x86, gpu, rvv] = GROUPS.map((g) => {
     const cols = g.ids.map((id) => {
       const m = machine(id);
       const blocks = sheet(m, s);
@@ -58,7 +58,9 @@ export function sheets(s: State, mark = -1): string {
 <p class="ls-count"><b>${t.rows}</b> ${t.rows === 1 ? "instruction" : "instructions"}<br><b>${t.used}</b> of ${t.slots} slots</p>${drawing(m, blocks, mark)}</div>`;
     });
     return `<div class="ls-group"><p class="ls-group-name">${g.name}<span>${g.note}</span></p><div class="ls-pair">${cols.join("")}</div></div>`;
-  }).join("");
+  });
+  // Two short sheets on the left, the tall one on the right.
+  return `<div class="ls-left">${x86}${gpu}</div>${rvv}`;
 }
 
 /** How element i looks on the strip: class, sign and spoken label. */
@@ -81,5 +83,5 @@ export function render(s: State): string {
 <div class="ls-controls"><label>Elements <input type="range" name="n" min="1" max="${MAX_N}" value="${s.n}" disabled> <output data-part="n-out">${s.n}</output></label>
 <label><input type="checkbox" name="test"${s.test ? " checked" : ""} disabled> Vector code tests its mask</label></div></div>
 <div class="ls-sheets" data-part="sheets">${sheets(s)}</div>
-<p class="ls-key"><span><i class="ls-k-add">+</i><i class="ls-k-sub">−</i> answer kept</span> <span><i class="ls-k-empty"></i> lane taken, nothing kept</span> <span><i class="ls-k-off">·</i> no element</span></p>`;
+<p class="ls-key"><span><i class="ls-k-add">+</i><i class="ls-k-sub">−</i> answer kept</span> <span><i class="ls-k-empty ls-k-ea"></i><i class="ls-k-empty ls-k-es"></i> lane taken, nothing kept</span> <span><i class="ls-k-off">·</i> no element</span></p>`;
 }

@@ -41,6 +41,9 @@ test("the numbers the note quotes", () => {
   assert.deepEqual(boxes, ["7.9%", "12.1%"]);
   assert.equal(ceiling(ends.own / SAMPLES).toFixed(2), "1.25");
   assert.match(panel({ fn: FUNCTIONS.indexOf(ends) }), /two boxes/);
+  const label = f("ReferenceInlineProcessor.handleMatch");
+  assert.equal(share(label.inclusive), "13.9%");
+  assert.equal(ceiling(label.inclusive / SAMPLES).toFixed(2), "1.16");
 });
 
 test("arrow keys stay in the picture and undo each other", () => {

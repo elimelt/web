@@ -1,14 +1,14 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { ringSvg } from "../die/draw.ts";
+import { chainSvg, ringSvg } from "../die/draw.ts";
 import { board } from "../die/drag.ts";
-import { PLACES, loads, ring } from "../die/model.ts";
+import { PLACES, chain, loads, ring } from "../die/model.ts";
 import { said, title } from "./render.ts";
 
 define("noc-ring", (root) => {
   const separate = part<HTMLInputElement>(root, "separate");
   const draw = () => {
     const r = ring(b.controllers);
-    part(root, "links").innerHTML = r ? ringSvg(r, separate.checked) : "";
+    part(root, "links").innerHTML = r ? ringSvg(r, separate.checked) : chainSvg(chain(b.controllers, separate.checked));
     part(root, "said").innerHTML = said(r, separate.checked, loads(b.controllers, { turned: true }).most);
     root.querySelector("svg")!.setAttribute("aria-label", title(r, separate.checked));
   };

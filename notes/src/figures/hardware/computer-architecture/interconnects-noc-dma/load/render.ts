@@ -15,13 +15,20 @@ export function gauge(l: Loads): string {
 
 export const title = (l: Loads): string => `Eight by eight tiles with eight memory controllers. The busiest link carries ${Math.round(l.most)} flits.`;
 
-export function render(start = PLACES.row, how: Traffic = {}): string {
+/** "row turned": a placement, then "turned" and "write" where they apply. */
+export function parse(state: string): { place: number[]; how: Traffic } {
+  const [place, ...how] = state.split(" ");
+  return { place: PLACES[place], how: { turned: how.includes("turned"), write: how.includes("write") } };
+}
+
+export function render(state = "row"): string {
+  const { place: start, how } = parse(state);
   const l = loads(start, how);
   return `${die(start, arrows(l), title(l))}
 <div class="nd-side">
 <p class="nd-key"><i class="nd-request"></i>requests <i class="nd-reply nl-gap"></i>replies<br>Drag a controller, <b class="nl-m">M</b>, to another tile.</p>
 <div data-part="gauge" aria-live="polite">${gauge(l)}</div>
-<label><input type="checkbox" name="turned" disabled> Replies go along the column first</label>
-<label><input type="checkbox" name="write" disabled> Write lines instead of reading them</label>
+<label><input type="checkbox" name="turned"${how.turned ? " checked" : ""} disabled> Replies go along the column first</label>
+<label><input type="checkbox" name="write"${how.write ? " checked" : ""} disabled> Write lines instead of reading them</label>
 </div>`;
 }

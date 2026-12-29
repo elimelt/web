@@ -4,11 +4,12 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { count } from "#lib/format.ts";
 import { BITS, FIRST, flip, hex, inRange, type Page } from "./model.ts";
-import { START, distanceWords, firstCells, l1Cells, l2Cells, pageCells, secondCells } from "./render.ts";
+import { distanceWords, firstCells, l1Cells, l2Cells, pageCells, secondCells, type State } from "./render.ts";
 
 define("address-ruler", (root) => {
-  const state = { ...START };
   const distance = part<HTMLInputElement>(root, "distance");
+  const state: State = { second: FIRST + Number(distance.defaultValue.replace(/,/g, "")), page: "4k" };
+  const pages = root.querySelectorAll<HTMLInputElement>("[type=radio]");
   const bits = part(root, "second");
   let stop = 12;
 
@@ -20,7 +21,7 @@ define("address-ruler", (root) => {
     part(root, "l2").innerHTML = l2Cells(state);
     part(root, "hex").textContent = hex(state.second);
     part(root, "way").textContent = distanceWords(state.second);
-    root.querySelectorAll<HTMLInputElement>('[name="page-size"]').forEach((r) => (r.checked = r.value === state.page));
+    pages.forEach((r) => (r.checked = r.value === state.page));
   };
   const showDistance = () => (distance.value = count(Math.abs(state.second - FIRST)));
   const focusBit = () => bits.querySelector<HTMLElement>(`[data-bit="${stop}"]`)?.focus();
@@ -59,7 +60,7 @@ define("address-ruler", (root) => {
   });
   root.addEventListener("change", (event) => {
     const r = event.target as HTMLInputElement;
-    if (r.name !== "page-size") return;
+    if (r.type !== "radio") return;
     state.page = r.value as Page;
     draw();
   });

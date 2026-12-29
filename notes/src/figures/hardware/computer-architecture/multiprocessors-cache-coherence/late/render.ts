@@ -8,7 +8,7 @@ export const OPENING = { travel: 6, waits: false };
 const X0 = 128;
 const X1 = 262;
 const TOP = 34;
-const UNIT = 17;
+const UNIT = 15;
 const END = play(SLOWEST, true).readsData + 1;
 const W = 390;
 const H = TOP + END * UNIT + 6;
@@ -45,11 +45,16 @@ export function drawing(travel: number, waits: boolean): string {
     right(0, "has data = 0", "lt-soft"),
     right(r.readsFlag - 0.25, "sees flag = 1"),
   ];
+  // Core 1 fetched the new value: from then on both may only read.
+  if (!stale) {
+    const both = (x: number, from: number): string => `<rect x="${x - 2}" y="${y(from)}" width="4" height="${y(END) - y(from)}" class="lt-read"/>`;
+    parts.push(both(X0, r.loadsData + 2), both(X1, r.readsData));
+  }
   if (r.acked !== null) {
     const ack: [[number, number], [number, number]] = [[X1, r.lands], [X0, r.acked]];
     parts.push(line(...ack, "lt-inv lt-dash"), along(...ack, 0.5, "ack", "lt-red"));
   }
-  if (stale) parts.push(right(r.loadsData + 0.4, "reads data = 0", "lt-red lt-strong"), right(Math.max(r.lands, r.loadsData + 1.35), "copy gone", "lt-soft"));
+  if (stale) parts.push(right(r.loadsData + 0.4, "reads data = 0", "lt-red lt-strong"), right(Math.max(r.lands, r.loadsData + 1.55), "copy gone", "lt-soft"));
   else {
     parts.push(line([X1, r.loadsData], [X0, r.loadsData + 2], "lt-msg"), line([X0, r.loadsData + 2], [X1, r.readsData], "lt-msg"), right(r.readsData, "reads data = 1", "lt-strong"));
     if (Math.abs(r.lands - r.readsFlag) >= 1) parts.push(right(r.lands, "copy gone", "lt-soft"));

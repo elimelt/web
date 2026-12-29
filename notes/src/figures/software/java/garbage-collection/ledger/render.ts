@@ -18,5 +18,5 @@ export function render(): string {
   const panels = HEAPS.map((h) => `<div class="gl-panel"><p class="gl-head"><b>${h.toLocaleString("en-US")} MB heap</b> <span>${LIVE[h]}</span><em>requests/s</em></p>${rows(results.runs, h).map(bar).join("")}</div>`).join("");
   return `<p class="gl-key"><span><i class="gl-stopped"></i> stopped</span> <span><i class="gl-waiting"></i> waiting for memory</span> <span><i class="gl-left"></i> left to run</span> <span><u></u> processor time of the collector's threads</span></p>
 ${panels}
-<p class="gl-foot">Each bar is 20 thread-seconds: two request threads for ten seconds, mean of three runs. A thread can be waiting when a stop begins, so stopped and waiting together are an upper bound. The mark counts core-seconds on the same scale, in stops and beside the program.</p>`;
+<p class="gl-foot">Each bar is 20 thread-seconds: two request threads for ten seconds, mean of three runs. A thread can be waiting when a stop begins, so the two together are an upper bound. The mark is processor time used by the collector's threads, out of the 20 core-seconds that two processors have in ten seconds.</p>`;
 }

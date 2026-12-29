@@ -34,7 +34,7 @@ export function flopsSvg(b: Block): string {
       over.push(from);
       out.push(wire(`M${tap(from)},${Y} V30 H${x - 18} V${Y} H${x}`, "sv-unmeant"));
     }
-    out.push(wire(`M${x + W},${Y} H${tap(r)}`), name(x + W + 14, Y - 12, r, "sv-mid"));
+    out.push(wire(`M${x + W},${Y} H${tap(r)}`), name(x + W + 14, Y + 18, r, "sv-mid"));
     out.push(`<rect class="sv-box" x="${x}" y="${Y - 24}" width="${W}" height="66" rx="2"/>`, name(x + 6, Y + 5, "D", "sv-pin"), name(x + W - 6, Y + 5, "Q", "sv-pin sv-end"));
     out.push(wire(`M${x},${Y + 22} l8,6 l-8,6`), wire(`M${x - 14},${Y + 60} V${Y + 28} H${x}`));
   });
@@ -44,7 +44,7 @@ export function flopsSvg(b: Block): string {
 
 export function sayHtml(b: Block, tried: number, chains: number): string {
   const done = isChain(wiring(b));
-  return `<span class="${done ? "so-chain" : ""}">${say(wiring(b))}</span> <span class="so-tried">Tried with these operators: ${tried} of 6 orders, ${chains === 1 ? "1 chain" : `${chains} chains`}.</span>`;
+  return `<span class="${done ? "so-chain" : ""}">${say(wiring(b))}</span> <span class="so-tried">${tried} of 6 orders tried with these operators, ${chains === 0 ? (tried === 1 ? "and it doesn't work" : "none works") : tried === 1 ? "and it works" : chains === tried ? "all work" : chains === 1 ? "1 works" : `${chains} work`}.</span>`;
 }
 
 export const render = (): string => `<div class="so-both"><div class="so-code"><code>always_ff @(posedge clk) begin</code>

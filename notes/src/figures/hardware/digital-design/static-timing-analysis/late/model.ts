@@ -45,6 +45,16 @@ export function bounds(sLate = 0): { latest: number; earliest: number } {
   return { latest: hi.y!, earliest: lo.y! };
 }
 
+/** Every route from an input to y, as the wires on it, with its sum. */
+export function routes(sLate = 0): { via: Wire[]; sum: number }[] {
+  const to = (w: Wire): { via: Wire[]; sum: number }[] => {
+    const b = BLOCKS.find((x) => x.out === w);
+    if (!b) return [{ via: [w], sum: w === "s" ? sLate : 0 }];
+    return b.ins.flatMap((i) => to(i).map((r) => ({ via: [...r.via, w], sum: r.sum + b.delay })));
+  };
+  return to("y");
+}
+
 export function settled(x: Inputs): Values {
   const v = { ...x } as Values;
   for (const b of BLOCKS) v[b.out] = b.f(v);
@@ -69,6 +79,19 @@ export function change(from: Inputs, to: Inputs, sLate = 0): Record<Wire, Edge[]
   return edges;
 }
 
+/** The wires that carried the last edge of y, from the input that set it off. */
+export function carriedBy(edges: Record<Wire, Edge[]>): Wire[] {
+  const via: Wire[] = ["y"];
+  let t = edges.y.at(-1)?.t;
+  if (t === undefined) return [];
+  for (let b = BLOCKS.find((x) => x.out === "y"); b; b = BLOCKS.find((x) => x.out === via[0])) {
+    t -= b.delay;
+    // At a tie the select comes first in ins: it decides what is passed.
+    via.unshift(b.ins.find((i) => edges[i].some((e) => e.t === t))!);
+  }
+  return via;
+}
+
 export const STATES: Inputs[] = Array.from({ length: 8 }, (_, n) => ({
   a: ((n >> 2) & 1) as Bit,
   b: ((n >> 1) & 1) as Bit,
@@ -81,6 +104,5 @@ export const CHANGES = STATES.flatMap((from) => STATES.filter((to) => key(to) !=
 export interface Tried {
   from: Inputs;
   to: Inputs;
-  sLate: number;
 }
-export const OPENING: Tried = { from: { a: 0, b: 0, s: 0 }, to: { a: 0, b: 1, s: 0 }, sLate: 0 };
+export const OPENING: Tried = { from: { a: 0, b: 0, s: 0 }, to: { a: 0, b: 1, s: 0 } };

@@ -33,33 +33,35 @@ A client sends 200 bytes to a server on the same machine, gets ten back, and ask
 
 <Listing id="code" file="strong-inference-experiments/stall.py" lines="6-9" name="stall.py, the client's side" />
 
-You suspect the server. So you send 600 more requests, and they're as slow as you expected. Four other explanations expected that too. All five are below, with what each says six experiments would show, and the first of the six is filled in. You have time for one more. Which?
+You suspect the server. So you send 600 more requests, and they're as slow as you expected. Four other explanations expected that too.
+
+Here are all five, then a sheet with a row for each experiment you could run. The row gives the result that each explanation predicts. The first experiment has been run, and you have time for one more. Which?
 
 <EvidenceSheet id="sheet" />
 
 ## Count before you run
 
-An experiment is worth what its results could strike, and you can read that off a row before anything has run. In the first row all five entries are the same. No result there can tell the explanations apart, however many requests you add.
+An experiment is worth the explanations its results could strike off the list, and you can read that from its row before anything has run. In the first row all five entries are the same. No result there can tell the explanations apart, however many requests you add.
 
 Sending both halves in one write can come out two ways. A fast result strikes three explanations and a slow one strikes the other two, so at least two go. Having the client's kernel send at once splits them just as evenly. Each of the other three <Try on="sheet" do="count">strikes four or only one</Try>, which makes it a good bet if you already favour an explanation and a poor one if you don't.
 
 Then count again, because a result changes what the others are worth. <Try on="sheet" do="one">After one write</Try> only Pause and Ack are left, and both say that no segment was sent again. A moment ago that count could have struck Loss. Now it can't strike anything.
 
-Price matters too. The kernel already keeps the number of segments sent again, and reading it takes a second, so read it first even if it strikes only one.<Side>Loss could have gone without any experiment. By default Linux waits [at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L163) before it repeats a lone segment, and the stall is 44.</Side>
+A cheap experiment can go first even if it strikes only one. The kernel already keeps the number of segments sent again, and reading it takes a second.<Side>Loss could have gone without any experiment. By default Linux waits [at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L163) before it repeats a lone segment, and the stall is 44.</Side>
 
 ## Two cures, one cause
 
 Run all six and Ack is the one left. No segment was sent again. Four writes took 44 ms and not 132. The other three experiments each brought a request down to 0.03 ms. Changing the server's kernel would have settled the matter in one run, but only because Ack was right, and you didn't know that.
 
-Look at two of those three together. The stall goes away if the client's kernel sends at once, which is what `TCP_NODELAY` asks for. It also goes away if the server's kernel acknowledges at once, with `TCP_QUICKACK`. Which of the two was at fault?
+Two of those cures are at opposite ends of the connection. The stall goes away if the client's kernel sends at once, which is what `TCP_NODELAY` asks for. It also goes away if the server's kernel acknowledges at once, with `TCP_QUICKACK`. Which of the two was at fault?
 
 Neither can stall a request by itself. The client's kernel follows [[flow-control#Silly window syndrome|Nagle's algorithm]] and keeps a small segment back while an earlier one is unacknowledged.<Side>The [manual page](https://man7.org/linux/man-pages/man7/tcp.7.html) says that data is held “until there is a sufficient amount to send out”, which sounds like Timer. But a single small write went out at once.</Side> The server's kernel puts off an acknowledgment for a while, hoping to send it along with a reply. And the server can't reply to half a request.
 
 <WaitRing />
 
-Each wait ends when the next one does, so they last until the server's kernel gives up on a reply and acknowledges anyway. Cut the ring in any one place and all of it comes apart. A cure shows that the stall needed that wait. It doesn't show that the wait was a mistake.
+Each of the three waits for the next, and nothing moves until the server's kernel gives up on a reply and acknowledges anyway. Cut the ring in any one place and all of it comes apart. A cure shows that the stall needed that wait. It doesn't show that the wait was a mistake.
 
-The third cut is easy to miss once a socket option has worked. If the server replies to each half as it arrives, both kernels can keep their habits, and a request takes less than 0.06 ms. One write does better still: with no second half, there is nothing to hold.
+The third cut is easy to miss once a socket option has worked. If the server replies to each half as it arrives, both kernels can keep their habits: the first reply carries the acknowledgment, and none is late. One write is simpler still. With no second half, there is nothing to hold.
 
 ## Steps 1, 2, 3 and 1′
 
@@ -73,13 +75,15 @@ Then comes 1′: split what is left into sharper hypotheses, and go round again.
 
 Ack says that the server's kernel is late. Linux's source sets the shortest delay at [40 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L155), and the clock said 43.99. Where do the other four come from?
 
-This kernel counts time in ticks of 4 ms, and a wait of ten ticks that starts between two of them has to be rounded up to eleven. That fits, which is all it has done so far. What would you run to strike it?<Side>Run the server on a kernel that ticks 1,000 times a second. If the rounding is to blame, the stall should shrink to 41 ms. That hasn't been tried here.</Side>
+This kernel counts time in ticks of 4 ms. Each request starts just after the tick that freed the last one, and a wait of at least ten ticks from there ends on the eleventh, almost 44 ms later. That fits, which is all it has done so far. What would you run to strike it?<Side>Sleep for a random few milliseconds before each request, so that it starts anywhere between two ticks. If the ticks are to blame, the stalls should spread from 40 to 44 ms. That hasn't been tried here.</Side>
 
-Platt turns the same habit into a private test, for your own thinking as much as for other people's. On hearing an explanation, ask: “But sir, what experiment could disprove your hypothesis?” On hearing of an experiment, it becomes “But sir, what hypothesis does your experiment disprove?” I keep it with [[systems/research/methods/how-to-read-a-paper|the three passes]] as part of how I review papers.
+Platt turns the same habit into a private test, for your own thinking as much as for other people's. On hearing an explanation, ask: “But sir, what experiment could disprove your hypothesis?” On hearing of an experiment, it becomes “But sir, what hypothesis does your experiment disprove?”
 
-It works on a latency regression too: rerun the program on one thread, and if it's still slow, contention between its threads is struck. A [[profiling-tracing-flame-graphs|profile]] that shows no time in lock waits speaks against contention as well, but a second profile of the same run says what the first one did.
+The question works on a latency regression too. Run the old and the new version on one thread: if the new one is still slower, contention between threads is struck. A [[profiling-tracing-flame-graphs|profile]] that shows no time in lock waits speaks against contention as well, but a second profile of the same run says what the first one did.
 
-If all you want to know is whether the new version is faster, you needn't strike its rivals one by one: [[experiments-and-benchmarking|hold them equal]].
+To learn only whether the new version is faster, you don't have to strike the other things that could change its time, such as a warm cache or a busy machine. You [[experiments-and-benchmarking|hold them equal]].
+
+I keep these reading notes with [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]] as part of the method behind my paper reviews, since both concern research conducted by explicit method.
 
 ## One band, then two
 
@@ -94,7 +98,7 @@ After one generation there was a single band, halfway between. What does that st
 
 Only the first column. The other two both predicted it, so a sharper band or a tenth repeat would have left them where they were. It took the second generation to part them: a halfway band and a light one, in equal amounts, and scattering was struck.
 
-Platt reports that the experiment showed the two strands separating. [The paper](https://doi.org/10.1073/pnas.44.7.671) claims less: each molecule has two halves that stay whole, and “it has not been shown that the molecular subunits found in the present experiment are single polynucleotide chains”. The strikes were sound. What the survivor's halves were made of was a question for the next list.
+Platt reports that the experiment showed the two strands separating. [The paper](https://doi.org/10.1073/pnas.44.7.671) claims less: each molecule has two halves that stay whole, and “it has not been shown that the molecular subunits found in the present experiment are single polynucleotide chains”. The strikes were sound. What the two halves were made of was left for the next round.
 
 ## When a strike is wrong
 
@@ -104,21 +108,22 @@ A philosopher would call this the Duhem–Quine problem: an experiment never tes
 
 The sheet shows what that costs. Suppose Ack had never occurred to you. <Try on="sheet" do="without-ack one">One write then leaves Pause alone</Try>, and it's tempting to start looking for the pause. <Try on="sheet" do="without-ack one nodelay">One more experiment</Try> strikes Pause too. An empty sheet feels like failure, but it's what stops you fixing the wrong program: some explanation is missing, or some prediction was wrong.
 
-Platt trusts only the strikes: “Any conclusion that is not an exclusion is insecure and must be rechecked.” O'Donohue and Buchanan also find that he never showed the fast-moving sciences of his day to use the method more than the slow ones. The history may well be weak. Asking what tomorrow's experiment could strike doesn't depend on it.
+Platt trusts only the strikes: “Any conclusion that is not an exclusion is insecure and must be rechecked.” O'Donohue and Buchanan also find that he never showed the fast-moving sciences of his day to use the method more than the slow ones. That weakens the paper's account of why fields progress, though the cycle remains useful as a test of whether a planned experiment can rule anything out.
 
 <details>
 <summary>How the results were recorded</summary>
 
-A virtual machine with four cores (Intel Xeon, 2.1 GHz) and Linux 6.18.44, 29 December 2026. Client and server are two threads of one Python process, connected over the loopback. Each case ran three times with 200 requests. Times are medians of one request, the range over the three runs, taken with nothing else running by `python3 nagle_time.py 200 3` ([program](strong-inference-experiments/nagle_time.py), [output](strong-inference-experiments/nagle_time.txt)). The counts are the kernel's own, read in separate runs by `nagle_counts.py` ([program](strong-inference-experiments/nagle_counts.py), [output](strong-inference-experiments/nagle_counts.json)). They cover the whole machine, other traffic included, so a stray one or two means nothing.
+A virtual machine with four cores (Intel Xeon, 2.1 GHz) and Linux 6.18.44, 29 December 2026. Client and server are two threads of one Python process, connected over the loopback. Each case ran three times with 200 requests. Times are medians of one request, the range over the three runs, taken with nothing else running by `python3 nagle_time.py 200 3` ([program](strong-inference-experiments/nagle_time.py), [output](strong-inference-experiments/nagle_time.txt)). The counts are the kernel's own, read in separate runs by `nagle_counts.py` ([program](strong-inference-experiments/nagle_counts.py), [output](strong-inference-experiments/nagle_counts.json)). They cover the whole machine, other traffic included, so one or two too many mean nothing.
 
 | Case | Time, ms | Delayed acknowledgments | Sent again |
 | --- | ---: | ---: | ---: |
-| Two writes, as they are | 43.99 | 200, 199, 199 | 0 |
-| Four writes of 50 bytes | 43.99 | 200, 200, 200 | 0 |
+| Two writes, as they are | 43.99 | 200, 200, 199 | 0 |
+| Four writes of 50 bytes | 43.99 | 200, 200, 202 | 0 |
 | One write | 0.027 | 0 | 0 |
-| Client `TCP_NODELAY` | 0.029 to 0.032 | 0 | 0, 0, 1 |
+| Client `TCP_NODELAY` | 0.029 to 0.032 | 0 | 0 |
 | Server `TCP_QUICKACK`, set before each read | 0.031 to 0.032 | 0 | 0 |
-| Server `TCP_QUICKACK`, set once | not timed | 200, 200, 199 | 0 |
-| Server replies to each half | 0.054 to 0.058 | 0 | 0 |
+| Server `TCP_QUICKACK`, set once | not timed | 202, 199, 199 | 0 |
+| Server replies to each half | not timed | 0 | 0 |
+| The same, and the client waits for each reply | 0.054 to 0.058 | 0 | 0 |
 
 </details>

@@ -49,7 +49,7 @@ test("results are the recorded ones", () => {
   assert.equal(counts.requests, 200);
   assert.deepEqual(counts.cases.again.retransmissions, [0, 0, 0]);
   for (const c of ["again", "four-writes", "quickack-once"]) for (const n of counts.cases[c].delayed_acks) assert.ok(n >= 195, c);
-  for (const c of ["one-write", "nodelay", "quickack", "reply-to-each-half"]) assert.deepEqual(counts.cases[c].delayed_acks, [0, 0, 0], c);
+  for (const c of ["one-write", "nodelay", "quickack", "server-replies-to-each-half", "reply-to-each-half"]) assert.deepEqual(counts.cases[c].delayed_acks, [0, 0, 0], c);
 });
 
 test("what is struck doesn't depend on the order, and Ack is never struck", () => {

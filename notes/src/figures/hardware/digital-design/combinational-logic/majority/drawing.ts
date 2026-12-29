@@ -174,7 +174,7 @@ export function mirror(): MosDrawing {
   ];
   const upName: Record<string, string> = { "0": "1", x: "u", y: "v" };
   const upper = lower.map((w) => ({ node: upName[w.node] ?? w.node, points: w.points.map(flip) }));
-  // MIRROR lists pMOS first: far pair, near pair, far two, near C.
+  // MIRROR lists pMOS first: far pair, near pair, far two, near B.
   const p = [place[1], place[0], place[3], place[4], place[2]].map(flip);
   const at = [...p, place[0], place[1], place[2], place[3], place[4], flip([X.inv, near]), [X.inv, near] as Point];
   const inv = X.inv - 24;

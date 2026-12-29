@@ -15,8 +15,8 @@ export function result(r: Run): string {
   if (r.end === "returns") return `${jam}<code>sum</code> returns <b class="${a0 === 7 ? "" : "bad"}">${big(a0)}</b>${a0 === 7 ? "." : ", not 7."}`;
   const after = r.n === 1 ? "one instruction" : `${r.n} instructions`;
   if (r.end === "endless") return `${jam}<b class="bad">still running</b> after 2,000 instructions.`;
-  if (r.end === "misaligned") return `${jam}<b class="bad">stops</b> after ${after}. Memory is asked for a word at ${num(r.at)}, which is not a multiple of 4.`;
-  return `${jam}<b class="bad">lost</b> after ${after}, at address ${num(r.at)}, where there is no program.`;
+  if (r.end === "misaligned") return `${jam}<b class="bad">stops</b> after ${after}. No word can start at ${num(r.at)}.`;
+  return `${jam}<b class="bad">lost</b> at address ${num(r.at)} after ${after}.`;
 }
 
 export function stepLine(r: Run, k: number): string {
@@ -69,7 +69,7 @@ export function render(): string {
 <div class="jd-run"><button type="button" name="prev" aria-label="Previous step" disabled>‹</button><div class="jd-strip"><div data-part="cells" aria-hidden="true">${cells(r, k)}</div><input type="range" name="step" min="1" max="${r.cycles.length}" value="${k + 1}" aria-label="Step of the run" style="width: ${span(r)}" disabled></div><button type="button" name="next" aria-label="Next step" disabled>›</button></div>
 <p class="jd-step" data-part="line">${stepLine(r, k)}</p>
 <div class="jd-body"><div class="jd-board" data-part="board">${board(r, k, false)}</div>
-<p class="jd-key"><i class="asked"></i> asked for by the decoder at this step <i class="held"></i> jammed. Press a setting to jam its line there, press it again to free it.</p>
+<p class="jd-key"><span><i class="asked"></i> asked for by the decoder at this step</span> <span><i class="held"></i> jammed.</span> Press a setting to jam its line there, press it again to free it.</p>
 <div class="jd-machine" data-part="machine">${schematic(r.cycles[k], r.jam, k)}</div>
 <div class="jd-regs"><b>Registers after this step</b><div data-part="regs">${regs(r, k)}</div><p>Red differs from the healthy machine at the same step.</p></div></div>`;
 }

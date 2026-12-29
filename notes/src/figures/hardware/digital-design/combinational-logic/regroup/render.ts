@@ -7,7 +7,7 @@ const DROP = 30;
 const x = (c: number): number => 14 + (COLUMNS - 1 - c) * STEP;
 const y = (r: number): number => 14 + r * DROP;
 
-const TITLES: Record<Order, string> = { chain: "One after another", pairs: "In pairs", every: "In pairs, for every column" };
+const TITLES: Record<Order, string> = { chain: "One after another", pairs: "In pairs", every: "At every column" };
 
 export function panel(order: Order): string {
   const js = joins(order);
