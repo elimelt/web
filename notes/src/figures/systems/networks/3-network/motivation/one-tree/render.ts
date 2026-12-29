@@ -5,7 +5,7 @@ import { KM, LINKS, NAMES, tree } from "./model.ts";
 
 // Placed by hand on 350 by 192, close to the real map, each name where no link runs.
 const XY: [number, number][] = [[34, 24], [26, 96], [48, 150], [114, 92], [170, 92], [168, 166], [236, 152], [224, 96], [214, 40], [292, 108], [314, 48]];
-const NAME: [number, number, string][] = [[46, 18, "start"], [35, 88, "start"], [48, 171, "middle"], [114, 113, "middle"], [170, 78, "middle"], [168, 186, "middle"], [236, 172, "middle"], [234, 93, "start"], [214, 26, "middle"], [291, 127, "start"], [334, 32, "end"]];
+const NAME: [number, number, string][] = [[46, 18, "start"], [37, 84, "start"], [48, 171, "middle"], [114, 113, "middle"], [170, 78, "middle"], [168, 186, "middle"], [236, 172, "middle"], [232, 82, "start"], [214, 26, "middle"], [291, 127, "start"], [334, 32, "end"]];
 
 export const OPENING = 10;
 
@@ -21,7 +21,7 @@ export function map(root: number): string {
     const [x, y] = XY[v];
     const [nx, ny, anchor] = NAME[v];
     const cls = ["ot-city", v === root ? "ot-root" : "", ends.includes(v) ? "ot-end" : ""].filter(Boolean).join(" ");
-    return `<g class="${cls}" data-city="${v}"><circle class="ot-hit" cx="${x}" cy="${y}" r="16"/><circle cx="${x}" cy="${y}" r="${v === root ? 9 : 5.5}"/><text x="${nx}" y="${ny}" text-anchor="${anchor}">${n}${v === root ? ", root" : ""}</text></g>`;
+    return `<g class="${cls}" data-city="${v}"><circle class="ot-hit" cx="${x}" cy="${y}" r="16"/><circle cx="${x}" cy="${y}" r="${v === root ? 9 : 5.5}"/><text x="${nx}" y="${ny}" text-anchor="${anchor}">${n}</text></g>`;
   }).join("");
   return `<svg class="ot-map" viewBox="0 0 356 192" role="img" aria-label="${esc(say(root).replace(/<[^>]+>/g, ""))}">${links}${cities}</svg>`;
 }
@@ -40,6 +40,6 @@ export function render(): string {
   const options = NAMES.map((n, v) => `<option value="${v}"${v === OPENING ? " selected" : ""}>${n}</option>`).join("");
   return `<div data-part="map">${map(OPENING)}</div>
 <p class="ot-key"><span class="ot-k-tree">in the tree</span><span class="ot-k-dark">idle</span><span class="ot-k-way">the detour</span></p>
-<p class="ot-say" data-part="say" aria-live="polite">${say(OPENING)}</p>
-<label class="ot-pick">Root of the tree <select name="root" disabled>${options}</select></label>`;
+<label class="ot-pick">Root of the tree <select name="root" disabled>${options}</select></label>
+<p class="ot-say" data-part="say" aria-live="polite">${say(OPENING)}</p>`;
 }
