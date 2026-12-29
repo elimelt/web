@@ -23,6 +23,11 @@ test("the text beside the figure", () => {
   assert.equal(ratio("1ms", TICKS), 1); // a millisecond off costs nothing
   assert.ok(Math.abs(ratio("1ms", 4 * TICKS) - 2) < 0.01);
   for (let s = 0; s <= 160; s += 4) assert.ok(ratio("10ms", s) < 1.01, `${s}`);
+  // Steps of 1 ms: three values only, and four of the five pinned runs lie between the upper two.
+  const values = new Set(Array.from({ length: 41 }, (_, i) => ratio("1ms", 4 * i).toFixed(1)));
+  assert.deepEqual([...values].sort(), ["1.0", "1.3", "2.0"]);
+  assert.ok(Math.abs(ratio("1ms", 1.6 * TICKS) - 4 / 3) < 0.01);
+  assert.equal(runs["1ms"].pinned.filter((r) => r >= 1.45 && r <= 1.6).length, 4);
   const ruined = Array.from({ length: 160 }, (_, s) => ratio("1ms", s) > 1.95).filter(Boolean).length;
   assert.ok(Math.abs(ruined - 80) <= 1, `${ruined} of 160 shifts double the time`);
   assert.ok(Math.abs(steady(2, 80, WINDOW).ratio - 20) < 0.1); // steps of 0.1 ms
