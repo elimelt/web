@@ -27,8 +27,7 @@ test("what the text says of the recordings", () => {
   const total = (d: Record<string, number>) => d.forward + d.backward + d.waiting;
   const steps = Object.values(data).map((d) => [total(d["1F1B"]), total(d["ZB-H1"])].map(Math.round));
   assert.deepEqual(steps, [[352, 445], [648, 739], [710, 687]]);
-  const longer = (part: "forward" | "backward") => Object.values(data).map((d) => Math.round((d["ZB-H1"][part] / d["1F1B"][part] - 1) * 100));
-  assert.deepEqual(longer("forward"), [62, 31, 4]);
-  assert.equal(longer("backward")[2], 17);
+  const four = data["4"];
+  assert.equal(Math.round((four["ZB-H1"].forward / four["1F1B"].forward - 1) * 100), 62);
   for (const d of Object.values(data)) assert.ok(d["ZB-H1"].waiting < d["1F1B"].waiting);
 });
