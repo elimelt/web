@@ -5,133 +5,147 @@ aliases:
 category: Networks
 tags:
   - dns
-  - name-resolution
-  - distributed-database
-  - top-level-domain
-  - name-server
-  - ttl
+  - caching
 date: 2024-03-07
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How DNS maps names to IP addresses through a hierarchy of zones and name servers, with iterative and recursive resolution, caching at every level, anycast root servers and a protocol that runs mainly over UDP.
+description: Look a name up yourself, one server at a time, over recorded replies. Then see what is left to ask the second time, how long an old address lives, and which parts of a reply to believe.
 sources:
-  - title: "RFC 1034: Domain Names - Concepts and Facilities"
+  - title: "RFC 1034: Domain Names, Concepts and Facilities"
     url: https://datatracker.ietf.org/doc/html/rfc1034
     type: spec
-  - title: "RFC 1035: Domain Names - Implementation and Specification"
-    url: https://datatracker.ietf.org/doc/html/rfc1035
+  - title: "RFC 2308: Negative Caching of DNS Queries"
+    url: https://datatracker.ietf.org/doc/html/rfc2308
     type: spec
-  - title: "RFC 7766: DNS Transport over TCP - Implementation Requirements"
+  - title: "RFC 3833: Threat Analysis of the Domain Name System"
+    url: https://datatracker.ietf.org/doc/html/rfc3833
+    type: spec
+  - title: "RFC 5452: Measures for Making DNS More Resilient against Forged Answers"
+    url: https://datatracker.ietf.org/doc/html/rfc5452
+    type: spec
+  - title: "RFC 7766: DNS Transport over TCP"
     url: https://datatracker.ietf.org/doc/html/rfc7766
     type: spec
-  - title: "Root Servers"
+  - title: "RFC 9156: DNS Query Name Minimisation to Improve Privacy"
+    url: https://datatracker.ietf.org/doc/html/rfc9156
+    type: spec
+  - title: "RSSAC003: Report on Root Zone TTLs"
+    url: https://itp.cdn.icann.org/en/files/root-server-system-advisory-committee-rssac-publications/rssac-003-root-zone-ttls-21aug15-en.pdf
+    type: report
+  - title: Root Servers
     url: https://root-servers.org/
     type: docs
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
     type: lecture
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
-    type: textbook
 ---
 
-The Domain Name System (DNS) is a distributed, hierarchical database that maps names, the human-readable identifiers of resources, to machine-readable IP addresses and other data. That mapping is called resolution, or lookup. The namespace is a tree of labels whose subtrees are administered separately, and the name servers form a matching hierarchy.
+You are a resolver. A browser wants the address of `www.example.com`, and the only address you know is 198.41.0.4, a root server's. You have asked it, and its reply is below. Whom do you ask next?
 
-DNS ([RFC 1034](https://datatracker.ietf.org/doc/html/rfc1034)) replaced `hosts.txt`, a file that machines fetched from a centralized server and resolved names against locally. Every name change meant redistributing the file to every machine on the network, which became impractical as the internet grew ([[systems/research/networking/development-of-the-dns|Development of the Domain Name System]]).
+<DnsQuest id="resolution" />
 
-## The DNS hierarchy
+The shortest route takes five queries, and two of them go to the root. The server for `com` knows that `ns1.example.net` runs `example.com`, but it has no address for that machine. <Try on="resolution" do="detour">You have to find it first</Try>, and that is a lookup of its own, from the top.<Side>Unbound, a resolver in wide use, took the same detour on the same servers. It gives less away, though: it asked the root only about `com` and then `net`, never the whole name. That is [query name minimisation](https://datatracker.ietf.org/doc/html/rfc9156).</Side>
 
-A name is a sequence of labels read from right to left, from the root of the tree down to a node.
+No server has a list of all names. The root knows who runs `com`, the server for `com` knows who runs `example.com`, and neither knows what is inside. So whoever runs `example.com` can add or move a name without telling anyone above.
 
-- The root has an empty label, so a fully qualified name such as `cs.washington.edu.` ends with a dot.
-- The label just below the root is the top-level domain (TLD), such as `edu` or `com`, each managed by a registry.
+## One zone, and a pointer down
 
-### Zones
+The tree of names is cut into zones, each run as one piece, and a server answers only for the zones it holds. This is the whole of `example.com`:
 
-A zone is a contiguous portion of the global namespace under one administrator. EDUCAUSE manages the `.edu` TLD, UW runs `washington.edu`, and the Allen School runs `cs.washington.edu`. Each zone has one or more authoritative name servers that hold its records.
+<Listing id="zone" file="DNS-experiments/zones/example.com.zone" name="example.com.zone, as the server on this page reads it" />
 
-A parent zone delegates authority with NS records that name the child zone's servers. The `washington.edu` zone delegates `cs.washington.edu` to the Allen School's servers this way.
+Each line is a record: a name, the seconds it may be kept, the class (always `IN`, for Internet), a type and its data. `@` stands for the zone itself.
 
-### Resource records
+| Type | The data is |
+| --- | --- |
+| `A`, `AAAA` | an IPv4 or IPv6 address |
+| `NS` | the name of a server that runs this zone |
+| `CNAME` | the name this one is another name for |
+| `MX` | a mail server for the domain, with a preference |
+| `SOA` | the zone's own settings |
 
-A zone's data is a set of resource records. Each has an owner name, a time to live (TTL) in seconds, a class (in practice `IN`), a type and type-specific data. Common types are `A` and `AAAA` (IPv4 and IPv6 addresses), `NS` (a name server for a zone), `CNAME` (an alias), `MX` (a mail server) and `PTR` (address to name, for reverse lookups). In the zone-file format of [RFC 1035](https://datatracker.ietf.org/doc/html/rfc1035), with documentation addresses, a small zone reads:
+What joins the zones is the `NS` record. `com`, the parent, holds one for `example.com`, and sends it to anyone who asks about a name in there. That reply is called a referral.
 
-```text
-example.com.      86400  IN  NS     ns1.example.com.
-ns1.example.com.  86400  IN  A      192.0.2.53
-example.com.       3600  IN  A      192.0.2.10
-example.com.       3600  IN  MX     10 mail.example.com.
-www.example.com.   3600  IN  CNAME  example.com.
-```
+A referral names a server, and a name is no use until it has an address. `ns1.example.net` runs `example.net`, the very zone its own address is in, so only the server you are looking for could tell you where it is. To break the circle, the parent keeps a copy of the address beside the `NS` record. The copy is called glue, and with it the server for `net` could send you straight on. `com` had none for you, because `ns1.example.net` isn't a name under `com`.
 
-## Resolution
+## The loop a resolver runs
 
-A client sends its query to a DNS resolver, which starts at a root name server. Each server answers with a referral to the servers of the next zone down, until a server authoritative for the name returns the record.
+What you did by hand fits in 17 lines. Look in the cache. If the answer isn't there, ask the closest zone you know, and keep what comes back.
 
-### Iterative vs. recursive queries
+<Listing id="loop" file="DNS-experiments/resolver.py" lines="1-17" name="resolver.py, run against the same servers" />
 
-In a recursive query, the resolver asks a server for the final answer, and that server performs the remaining steps. In an iterative query, each server returns only the next server to ask.
+<Try on="loop" do="14">The line that finds a server's address</Try> calls the function again. That was your detour. Leave the glue out of `net`, and it calls itself about `ns1.example.net` until Python stops it; a real resolver notices and gives up. `NONE` is how the cache remembers that a name has no address.
 
-Recursive service relieves the client of the work of resolution, and the server can build one cache shared across its whole pool of clients. RFC 1034 requires every name server to support iterative queries and makes recursion optional. Root and TLD servers answer only iteratively, which keeps them simple. Local resolvers typically offer recursion to their clients, so a typical lookup uses both modes. The client asks its resolver recursively, and the resolver walks the hierarchy iteratively:
+Your laptop doesn't run this loop. It sends one query to a resolver, which it usually learned about [from DHCP](/systems/networks/3-network/DHCP), and asks that one for the finished answer. That is a recursive query. The queries in the loop are iterative: each server says what it knows and is done. A server [doesn't have to offer](https://datatracker.ietf.org/doc/html/rfc1034#section-4.3.1) more, and the root's don't, or they would be doing everyone's work.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant L as Local resolver
-    participant Root as Root server
-    participant TLD as .edu server
-    participant UW as washington.edu server
-    participant CS as cs.washington.edu server
+## What is left the second time
 
-    Note over C,L: Recursive query, resolver does the walking
-    C->>L: resolve cs.washington.edu
-    Note over L,CS: Iterative queries, each referral names the next server
-    L->>Root: cs.washington.edu?
-    Root-->>L: ask the .edu servers
-    L->>TLD: cs.washington.edu?
-    TLD-->>L: ask the washington.edu servers
-    L->>UW: cs.washington.edu?
-    UW-->>L: ask the cs.washington.edu servers
-    L->>CS: cs.washington.edu?
-    CS-->>L: IP address
-    L-->>C: IP address
-    Note over L: Every referral and answer is cached for its TTL
-```
+Now <Try on="resolution" do="solved mail.example.com.">find `mail.example.com`</Try>. One query, because you already know who runs `example.com`.
 
-In the figure below the root, `.com` and `example.com` zone files are editable, and an iterative resolver without a cache resolves the query against them after every edit. A delegation works only if the parent's NS records name a server that holds the child zone and the resolver can find that server's address; `ns1.example.com` lies inside `example.com`, so its address can come only from the glue record in `.com`. A name that does not exist gives NXDOMAIN, and a name that exists without the requested type gives NODATA, a NOERROR response with an empty answer.
+Wait ten minutes and <Try on="resolution" do="solved +600 www.example.com.">find `www.example.com` again</Try>. Its address could be kept for 300 seconds and is gone, but the way to the server is good for two days, so this takes one query as well. Only a name that leads somewhere new costs more: <Try on="resolution" do="solved shop.example.com.">`shop.example.com`</Try> is an alias for a name under `org`, and you know nothing about `org` yet.
 
-<ZoneEditResolve />
+This is why the servers at the top can answer for the whole Internet. However many people use a resolver, it needs to ask the root about `com` only [once every two days](https://itp.cdn.icann.org/en/files/root-server-system-advisory-committee-rssac-publications/rssac-003-root-zone-ttls-21aug15-en.pdf).<Side>In practice at least daily. Unbound keeps nothing longer than a day unless told to, whatever the record says.</Side>
 
-### Caching
+## How long an old address lives
 
-Resolution lies on the critical path of nearly every connection, and resolvers reduce its latency mainly by caching. They keep query results, including the referrals from iterative resolution, for the duration of each record's TTL.
+The number of seconds on a record is its time to live, or TTL. No server knows who holds copies of its records, so it can't call them back. All it can do is say in advance how long each may be used.
 
-Records near the root change rarely and carry long TTLs. Every TLD delegation in the root zone has a TTL of 172,800 seconds, two days ([RSSAC003](https://itp.cdn.icann.org/en/files/root-server-system-advisory-committee-rssac-publications/rssac-003-root-zone-ttls-21aug15-en.pdf)). After one `.edu` lookup, a resolver sends `.edu` queries straight to the `.edu` servers for up to two days. Caching of this kind keeps the load on the root servers far below the total volume of lookups.
+Say that the users of one resolver look up your name ten times a second. <DnsTtl />.
 
-### Local nameservers
+Suppose you move `www` to a new machine at noon on Friday, and its TTL is a day. What has to happen first, and when?
 
-The local nameserver is the first server a client queries. It is usually run by the ISP, though it can run on the host itself or at an access point. Public resolvers such as Google's 8.8.8.8 are an alternative. Clients typically learn their local nameserver via DHCP.
+Lower the TTL to five minutes, before noon on Thursday. By Friday noon every copy that was allowed to live for a day has run out, and the ones taken since live five minutes. Then change the address, and keep the old machine running for those five minutes. Lowering the TTL on Friday, together with the address, does nothing for whoever took a copy on Friday morning.
 
-### Root name servers
+“No such name” is kept too, for a time set by [the last number of the `SOA` record](https://datatracker.ietf.org/doc/html/rfc2308#section-5), here 15 minutes. Look up a name just before you create it, and for your resolver it stays missing that long.<Side>These answers were [the surprise of the early DNS](/systems/research/networking/development-of-the-dns).</Side>
 
-The root is served by 13 named servers, `a.root-servers.net` through `m.root-servers.net`, operated by 12 independent organizations. Each name designates many server instances, 2,046 in total as of November 2026 ([root-servers.org](https://root-servers.org/)). They are reached by IP anycast. The same IP address is advertised from many locations, and routing delivers the query to a nearby one.
+## What a reply may tell you
 
-The number 13 comes from the original 512-byte limit on DNS messages over UDP. The response listing every root server had to fit in one message ([RSSAC FAQ](https://www.icann.org/groups/rssac/faq)).
+You ask the server of `example.org` for `www.example.org`. It answers truthfully, and adds some records that you didn't ask for. Untick what you shouldn't believe.
 
-## Protocol
+<DnsBelief id="belief" />
 
-DNS runs mainly over [[systems/networks/4-transport/UDP|UDP]] on port 53. The client retransmits on timeout, and a 16-bit ID field links each response to its query. A response too large for UDP is truncated with the TC flag set, and the client retries over TCP on port 53. [RFC 7766](https://datatracker.ietf.org/doc/html/rfc7766) requires implementations to support both transports.
+Records like these are called [cache poisoning](https://datatracker.ietf.org/doc/html/rfc3833#section-2.3), and the worst is <Try on="belief" do="xx.x.">not the false address</Try> for `www.example.com`. It is the record that says who runs `com`, because with <Try on="belief" do="xxxx.">that one alone</Try> the liar gets every later question about a name under `com`, except in zones you already know the way to.
 
-Servers are replicated for load and availability, so a query can return several records, from which the client picks one.
+The rule that stops both is <Try on="loop" do="16-17">the last two lines of the loop</Try>. You asked this server because it runs `example.org`, so it may tell you about `example.org` and the names below it, and nothing else. Given this very reply, Unbound kept the three records about `example.org` and later found the true addresses of the other two names.
 
-Plain DNS has no authentication, so responses can be spoofed. An off-path attacker who guesses the 16-bit ID can inject a forged answer. Resolvers therefore also randomize the UDP source port ([RFC 5452](https://datatracker.ietf.org/doc/html/rfc5452)). DNSSEC adds signatures that let a resolver verify answers, but its adoption is limited and it does not encrypt queries. DNS over TLS and DNS over HTTPS encrypt the hop from client to resolver.
+<a id="protocol"></a>
 
-## Related notes
+That settles what a server may say, not whether the reply came from it. Queries and replies are mostly single [UDP](/systems/networks/4-transport/UDP) packets to and from port 53, and the sender of a packet is easy to fake.<Side>A reply too big for UDP comes back cut short with a flag set, and the resolver [asks again over TCP](https://datatracker.ietf.org/doc/html/rfc7766).</Side> A forger who can't see your query has to guess its 16-bit ID and the port you sent it from, before the real reply arrives. They get another try with every new name they can make you look up, so 65,536 IDs are not enough by themselves. With [both chosen at random](https://datatracker.ietf.org/doc/html/rfc5452#section-9.2) there are some four billion combinations.
 
-- [[systems/networks/5-application/HTTP|HTTP]]
-- [[systems/networks/5-application/CDNs|content delivery networks]]
-- [[systems/networks/3-network/global-internet|the global Internet]]
-- [[systems/research/networking/development-of-the-dns|Development of the Domain Name System]]
+Someone who can see the query has nothing to guess. Against them a signature helps. With DNSSEC a zone signs its records, and its parent vouches for the key, so a record proves itself no matter who hands it to you. DNS over TLS or HTTPS does something else: it hides your questions between your laptop and the resolver, which you still have to trust.
+
+## When a lookup fails
+
+| You get | Who says so | What it means |
+| --- | --- | --- |
+| `NXDOMAIN` | the zone's server | There is no such name. |
+| `NOERROR`, no records | the zone's server | The name exists, but has nothing of the type you asked for. |
+| `REFUSED` | a server you shouldn't have asked | It doesn't hold that zone, or won't serve you. The `NS` record in the parent may be out of date. |
+| `SERVFAIL` | your resolver | It tried and found no answer that it could use. The servers are unreachable, the referrals lead nowhere, or a signature is wrong. |
+| nothing | nobody | That machine is down, or the packets don't get there. |
+
+To find the zone where it goes wrong, be the resolver again. `dig +trace www.example.com` walks down from the root and prints every referral. `dig +norecurse @a.root-servers.net www.example.com` puts one question to one server.
+
+<a id="root-name-servers"></a>
+
+## Where the first address comes from
+
+Every lookup needs one address that wasn't looked up, so resolvers are shipped with a list of the root's servers. It has thirteen names, `a.root-servers.net` to `m.root-servers.net`, because that was as many as [fit in a 512-byte reply](https://www.icann.org/groups/rssac/faq), the largest that DNS used to send over UDP.
+
+Thirteen addresses are not thirteen machines. Twelve organisations run [2,060 instances](https://root-servers.org/) of the root server behind them (28 December 2026). Many places on the Internet [announce the same address](/systems/networks/5-application/CDNs), so that your query goes to one nearby.
+
+<details>
+<summary>How this was made</summary>
+
+**The replies** come from six servers running NSD 4.8.0, each at its own address in a network namespace, with zones written for this note. The machine used could not reach the real DNS. Names and addresses are the ones reserved for documentation, except the root server's and the made-up names `ns1.nic` of the servers for `com`, `net` and `org`. Each zone has a single server here, while real ones have several. Every server was asked for every name beforehand; the page replays the replies and keeps the cache itself. Its choice of servers was compared with `resolver.py` over the network, and the shortest routes with a search of all routes.
+
+**The dishonest reply** is sent by a small program, since NSD won't load such records. All 32 ways to keep or drop its five records were run with real queries. Unbound 1.19.2 ran with its default checks but without DNSSEC, because these zones aren't signed.
+
+**The resolver with ten lookups a second** is arithmetic: one lookup that misses, then ten for each second of the TTL.
+
+Scripts, zones and results are in [DNS-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/5-application/DNS-experiments).
+
+</details>
