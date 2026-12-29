@@ -1,11 +1,6 @@
 ---
 title: SWECC Leadership Applications 2025-2026
-category: Thoughts
-tags:
-  - swecc
-  - leadership
-  - university-of-washington
-  - student-organizations
+category: Essays and Practice
 date: 2025-03-05
 updated: 2026-07-31
 status: needs-review

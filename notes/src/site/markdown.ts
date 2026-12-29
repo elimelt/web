@@ -1,8 +1,9 @@
 // The writing conventions on top of plain Markdown: [[links]], checked links,
 // callouts, Mermaid fences, and component tags found by name.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { CONTENT, ROOT, headingId, resolve } from "./corpus.ts";
+import { CONTENT, ROOT, corpus, fileUrl, headingId, resolve } from "./corpus.ts";
+import { notebook } from "./notebook.ts";
 
 type Node = {
   type: string;
@@ -19,17 +20,17 @@ type Node = {
 type VFile = { path?: string; history?: string[]; value: unknown };
 
 const SRC = path.join(ROOT, "src");
-const strict = process.env.NOTES_LINKS !== "warn";
+/** Mistakes found in the notes. The build lists them all, then stops (integration.ts). */
 export const problems: string[] = [];
 
-/** Reports a mistake in a note with its place, and stops a real build. */
 function mistake(file: string, node: Node | undefined, why: string): void {
-  const line = node?.position?.start.line;
+  // A .md file arrives here without its frontmatter, a .mdx file with it.
+  const skipped = file.endsWith(".md") ? (corpus().notes.find((n) => n.file === file)?.line ?? 1) - 1 : 0;
+  const line = node?.position && node.position.start.line + skipped;
   const message = `content/${file}${line ? `:${line}` : ""}: ${why}`;
-  if (strict && process.env.NODE_ENV === "production") throw new Error(message);
   if (!problems.includes(message)) {
     problems.push(message);
-    console.warn(message);
+    console.error(message);
   }
 }
 
@@ -62,7 +63,7 @@ function link(raw: string, hash: string | undefined, words: string | undefined, 
   const to = resolve(raw, file);
   if ("error" in to) {
     mistake(file, node, `the link ${to.error}`);
-    return text(words ?? raw);
+    return { type: "link", url: `/${raw}`, children: [text(words ?? raw)] };
   }
   return { type: "link", url: to.url + id, children: [text(words ?? to.note?.front.title ?? raw)] };
 }
@@ -81,7 +82,7 @@ export function remarkNotes() {
           if (embed) {
             const to = resolve(raw, file);
             if ("error" in to) mistake(file, node, `the image ${to.error}`);
-            else out.push({ type: "image", url: to.url, alt: words ?? "" } as Node);
+            else out.push({ type: "image", url: to.url, alt: words ?? "", data: { hProperties: { ...pngSize(to.url), loading: "lazy", decoding: "async" } } } as Node);
           } else out.push(link(raw, hash, words, file, node));
           last = m.index + m[0].length;
         }
@@ -90,7 +91,21 @@ export function remarkNotes() {
         parent.children!.splice(i, 1, ...out);
         return i + out.length;
       }
+      // $$…$$ alone on one line is a formula of its own, not one in a sentence.
+      if (node.type === "paragraph" && parent && node.children?.length === 1 && node.children[0].type === "inlineMath") {
+        const math = node.children[0];
+        const at = (math.position as { start: { offset?: number } } | undefined)?.start.offset;
+        if (at !== undefined && String(vfile.value).startsWith("$$", at)) {
+          const code = { type: "element", tagName: "code", properties: { className: ["language-math", "math-display"] }, children: [text(math.value!)] };
+          parent.children![i] = { type: "math", value: math.value, data: { hName: "pre", hChildren: [code] } };
+          return i + 1;
+        }
+      }
       if (["link", "image", "definition"].includes(node.type) && node.url) node.url = checked(node.url, file, node);
+      if (node.type === "image") {
+        const size = pngSize(node.url!);
+        node.data = { ...node.data, hProperties: { ...size, loading: "lazy", decoding: "async" } };
+      }
       if (node.type === "code" && node.lang === "mermaid" && parent) {
         parent.children![i] = {
           type: "mermaid",
@@ -98,8 +113,29 @@ export function remarkNotes() {
         };
       }
       if (node.type === "blockquote") callout(node);
+      if (node.type === "table" && parent && parent.type !== "tableBox") {
+        parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
+        return i;
+      }
+      // A link to a notebook on a line of its own shows the notebook, folded.
+      const only = node.type === "paragraph" && node.children?.length === 1 ? node.children[0] : undefined;
+      if (parent && only?.type === "link" && /^[^:]*\.ipynb$/.test(only.url ?? "")) {
+        const to = resolve(only.url!, file);
+        if ("url" in to) {
+          parent.children![i] = notebook(to.url, only.children!) as Node;
+          return i + 1;
+        }
+      }
     });
   };
+}
+
+/** Width and height of one of the site's own PNGs, so the text below doesn't jump when it arrives. */
+function pngSize(url: string): { width: number; height: number } | undefined {
+  const rel = url.endsWith(".png") ? corpus().files.find((f) => fileUrl(f) === url) : undefined;
+  if (!rel) return;
+  const head = readFileSync(path.join(CONTENT, rel)).subarray(0, 24);
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
 }
 
 function checked(url: string, file: string, node: Node): string {
@@ -221,5 +257,3 @@ const importNode = (name: string, from: string): Node => ({
     },
   },
 });
-
-export const readContent = (rel: string): string => readFileSync(path.join(CONTENT, rel), "utf8");

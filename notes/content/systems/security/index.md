@@ -1,11 +1,8 @@
 ---
 title: Systems Security
-category: Systems
+category: Security
 tags:
-  - security
-  - operating systems
-  - linux
-  - kernel
+  - access-control
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen

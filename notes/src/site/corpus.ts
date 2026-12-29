@@ -62,9 +62,13 @@ export function split(source: string): { front: Front; body: string; line: numbe
 }
 
 let cache: { notes: Note[]; files: string[] } | undefined;
+const kept: string[] = [];
+/** Notes marked `archive: true` or `draft: true`: in the repository, never published. */
+export const archived = (): string[] => (corpus(), kept);
 
 export function corpus(fresh = false): { notes: Note[]; files: string[] } {
   if (cache && !fresh) return cache;
+  kept.length = 0;
   const notes: Note[] = [];
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -75,7 +79,8 @@ export function corpus(fresh = false): { notes: Note[]; files: string[] } {
       else if (/\.mdx?$/.test(entry.name)) {
         const parts = split(readFileSync(path.join(CONTENT, rel), "utf8"));
         if (!parts) throw new Error(`content/${rel} has no frontmatter`);
-        if (parts.front.archive !== true) notes.push({ file: rel, slug: noteSlug(rel), ...parts });
+        if (parts.front.archive === true || parts.front.draft === true) kept.push(rel);
+        else notes.push({ file: rel, slug: noteSlug(rel), ...parts });
       } else files.push(rel);
     }
   };
