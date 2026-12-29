@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import reference from "../../../../../../../content/systems/networks/3-network/routing-experiments/abilene_spf.json" with { type: "json" };
 import { COSTS, NAMES, sweep } from "./model.ts";
-import { readout } from "./render.ts";
+import { readout, views } from "./render.ts";
 
 const id = (name: string) => NAMES.indexOf(name);
 
@@ -28,6 +28,16 @@ test("routers become final in order of cost and never change after; all fits the
       for (const e of s.best) assert.ok(!e || e.cost < 520);
     });
   });
+});
+
+test("a router reached over one link is called direct, not a way via itself", () => {
+  NAMES.forEach((_, source) => {
+    for (let k = 1; k <= NAMES.length; k++) {
+      const { rows } = views({ source, k });
+      for (const [, name, how] of rows.matchAll(/<strong>([^<]+)<.*?<span>([^<]+)<\/span><\/em>/g)) assert.notEqual(how, `via ${name}`);
+    }
+  });
+  assert.match(views({ source: id("Los Angeles"), k: 9 }).rows, /<b>221<\/b> <span>direct</);
 });
 
 test("what the text says: New York from Los Angeles", () => {

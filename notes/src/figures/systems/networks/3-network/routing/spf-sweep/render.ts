@@ -14,7 +14,7 @@ const MAX = 520;
 const pc = (cost: number): string => `${((100 * cost) / MAX).toFixed(2)}%`;
 
 /** Where a cost label sits by default, and the few that would be crossed there. */
-const NUDGE: Record<number, [number, number]> = { 0: [-8, 0], 2: [12, 2], 3: [0, 9], 9: [0, 8], 13: [13, 5], 10: [12, 3], 11: [-10, 2], 6: [11, 0], 4: [0, 8], 8: [0, 8] };
+const NUDGE: Record<number, [number, number]> = { 0: [-8, 0], 2: [12, 2], 3: [0, 9], 9: [11, 9], 13: [13, 5], 5: [0, -8], 7: [0, -8], 12: [0, -8], 10: [12, 3], 11: [-10, 2], 6: [11, 0], 4: [0, 8], 8: [0, 8] };
 
 function map(step: Step): string {
   const isFinal = (v: number) => step.final.includes(v);
@@ -44,7 +44,7 @@ function rows(steps: Step[], k: number): string {
       const moved = step.offers.find((o) => o.to === v && o.old !== null && o.cost < o.old);
       let mark = "";
       if (e) {
-        const how = e.first === null ? "" : ` <span>via ${NAMES[e.first]}</span>`;
+        const how = e.first === null ? "" : ` <span>${e.first === v ? "direct" : `via ${NAMES[e.first]}`}</span>`;
         const left = e.cost > MAX * 0.5;
         const ghost = moved ? `<s style="left:${pc(e.cost)};width:${pc(moved.old! - e.cost)}"></s><u style="left:${pc(moved.old!)}"></u>` : "";
         mark = `${ghost}<i style="left:${pc(e.cost)}"></i><em class="${left ? "rs-left" : ""}" style="${left ? `right:${pc(MAX - e.cost)}` : `left:${pc(e.cost)}`}"><b>${e.cost}</b>${how}</em>`;
@@ -79,5 +79,5 @@ export function render(): string {
   const cities = NAMES.map((n, i) => `<option value="${i}"${i === OPENING.source ? " selected" : ""}>${n}</option>`).join("");
   return `<div class="rs-bar"><button type="button" name="back" disabled aria-label="One router back">‹</button><button type="button" name="on" disabled>Next router ›</button><label>from <select name="source" disabled>${cities}</select></label></div>
 <p class="rs-say" data-part="say" aria-live="polite">${v.say}</p>
-<div class="rs-pair"><div class="rs-map" data-part="map">${v.map}</div><div class="rs-axis"><ol class="rs-rows" data-part="rows">${v.rows}</ol><p class="rs-key"><span><i class="rs-dot"></i> final</span> <span><i></i> open, best way so far</span></p></div></div>`;
+<div class="rs-pair"><div class="rs-map" data-part="map">${v.map}</div><div class="rs-axis"><ol class="rs-rows" data-part="rows">${v.rows}</ol><p class="rs-key"><span><i class="rs-dot"></i> final</span> <span><i></i> open, best way so far</span> <span><i class="rs-line"></i> cost reached</span> <span><i class="rs-was"></i> a dearer way it replaces</span></p></div></div>`;
 }

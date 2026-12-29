@@ -73,11 +73,11 @@ export function render(): string {
   const v = views(OPENING, false);
   const slot = (tag: string, name: string, cls: string, extra = "") => `<${tag} class="${cls}" data-part="${name}"${extra}>${v[name]}</${tag}>`;
   const rules = RULES.map(({ rule, words }) => `<label><input type="radio" name="rm-rule" value="${rule}"${rule === OPENING.rule ? " checked" : ""} disabled><span>${words}</span></label>`).join("");
-  return `<div class="rm-bar"><button type="button" name="back" disabled aria-label="One round back">‹</button><button type="button" name="on" disabled>Next round ›</button>${slot("p", "event", "rm-event", ' aria-live="polite"')}</div>
+  return `<div class="rm-bar"><button type="button" name="back" disabled aria-label="One round back">‹</button><button type="button" name="on" disabled>Next round ›</button>${slot("p", "event", "rm-event", ' aria-live="polite"')}<p class="rm-do">Press a link on either map to cut or repair it.</p></div>
 <div class="rm-pair">
-<section aria-label="Distance vector: RIP"><h3>Distance vector (RIP)</h3>${slot("p", "vector-say", "rm-say", ' aria-live="polite"')}${slot("div", "vector-map", "rm-map")}${slot("div", "vector-history", "rm-history")}
-<fieldset class="rm-rule"><legend>To the router a route came from, tell</legend>${rules}</fieldset></section>
-<section aria-label="Link state: OSPF"><h3>Link state (OSPF)</h3>${slot("p", "flood-say", "rm-say", ' aria-live="polite"')}${slot("div", "flood-map", "rm-map")}${slot("div", "flood-history", "rm-history")}</section>
+<section aria-label="Distance vector: RIP"><h3>Distance vector (RIP) <small>one round is one regular update, 30 seconds</small></h3>${slot("p", "vector-say", "rm-say", ' aria-live="polite"')}${slot("div", "vector-map", "rm-map")}${slot("div", "vector-history", "rm-history")}
+<fieldset class="rm-rule"><legend>Split horizon</legend>${rules}</fieldset></section>
+<section aria-label="Link state: OSPF"><h3>Link state (OSPF) <small>one step is one link crossed</small></h3>${slot("p", "flood-say", "rm-say", ' aria-live="polite"')}${slot("div", "flood-map", "rm-map")}${slot("div", "flood-history", "rm-history")}</section>
 </div>
-<p class="rm-key"><span><b class="rm-loop">4</b> its packets go in circles</span> <span><b class="rm-dead">4</b> its packets reach a router with no route</span> <span><b>–</b> knows no route</span> <span class="rm-do">Click a link to cut or repair it.</span></p>`;
+<p class="rm-key"><span><b class="rm-ok">4</b> its packets arrive</span> <span><b class="rm-loop">4</b> its packets go in circles</span> <span><b class="rm-dead">4</b> its packets reach a router with no route</span> <span><b>–</b> knows no route</span></p>`;
 }

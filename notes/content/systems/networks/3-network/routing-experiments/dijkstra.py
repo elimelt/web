@@ -4,7 +4,7 @@ from heapq import heappop, heappush
 def routes(links, me):
     """Cost and next hop to every router I can reach.
 
-    links[a][b] is what a and b report for their link.
+    links[a][b] is what a reports for sending to b.
     """
     final = {}
     found = [(0, me, None)]

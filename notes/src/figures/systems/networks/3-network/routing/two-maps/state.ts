@@ -10,13 +10,14 @@ export interface State {
 
 /** No history runs longer (checked for every sequence of up to three toggles). */
 export const LAST = 14;
+// Poisoned reverse is left out: up to three changes it draws the same pictures
+// as split horizon (a test holds it to that).
 export const RULES: { rule: Rule; words: string }[] = [
-  { rule: "none", words: "the route" },
-  { rule: "split", words: "nothing" },
-  { rule: "poison", words: "“16”" },
+  { rule: "none", words: "off" },
+  { rule: "split", words: "on" },
 ];
 
-export const OPENING: State = { toggles: [CHI_NYC, WAS_NYC], rule: "none", t: 4 };
+export const OPENING: State = { toggles: [CHI_NYC, WAS_NYC], rule: "none", t: 12 };
 
 /** "cut=12.13 rule=split t=3"; what is left out stays as it is, except that a new cut starts at 0. */
 export function parse(text: string, now: State): State {
@@ -39,14 +40,13 @@ export const at = (moments: Moment[], t: number): Moment => moments[Math.min(t, 
 
 export const linkName = (i: number): string => LINKS[i].map((v) => NAMES[v]).join(" – ");
 
+/** What happened at round 0, in words that hold at every later round. */
 export function event(s: Story): string {
   const others = s.down.filter((i) => i !== s.link);
-  const what = `${linkName(s.link)} has just ${s.down.includes(s.link) ? "failed" : "come back"}`;
-  if (!others.length) return `${what}.`;
-  return `${what}. Already out: ${others.length > 2 ? `${others.length} other links` : others.map(linkName).join(", ")}.`;
+  const what = `Last change: ${linkName(s.link)} ${s.down.includes(s.link) ? "cut" : "repaired"}.`;
+  if (!others.length) return what;
+  return `${what} Cut before that: ${others.length > 2 ? `${others.length} other links` : others.map(linkName).join(", ")}.`;
 }
-
-const clock = (t: number): string => (t === 0 ? "" : t % 2 ? `, ${t === 1 ? "" : `${(t - 1) / 2} min `}30 s` : `, ${t / 2} min`);
 
 const WORDS: [Fate, string, string][] = [
   ["arrives", "reaches", "reach"],
@@ -72,7 +72,7 @@ export function readout(s: State, st: Story): { vector: string; flood: string } 
   const f = Math.min(s.t, st.flood.length - 1);
   const over = (n: number, all: Moment[]) => (n === all.length - 1 && s.t > n ? " (settled)" : "");
   return {
-    vector: `Round ${v}${clock(v)}${over(v, st.vector)}: ${verdict(st.vector[v])}.`,
+    vector: `Round ${v}${over(v, st.vector)}: ${verdict(st.vector[v])}.`,
     flood: `Step ${f}${over(f, st.flood)}: ${verdict(st.flood[f])}.`,
   };
 }

@@ -23,15 +23,20 @@ def main():
     out = {}
     for triggered in (False, True):
         for rule in ("none", "split", "poison"):
-            runs = [rip_async.simulate(adj, (WASHINGTON, NEW_YORK), rule, seed, horizon=1500.0, triggered=triggered)
+            runs = [rip_async.simulate(adj, (WASHINGTON, NEW_YORK), rule, seed, horizon=1500.0, triggered=triggered,
+                                       watch=NEW_YORK)
                     for seed in range(500)]
             assert all(r["correct"] for r in runs)
             t = sorted(r["last_change"] for r in runs)
             out[f"{'triggered' if triggered else 'periodic'}/{rule}"] = {
                 "runs": len(runs),
-                "counted_to_16": sum(r["bogus_adoptions"] > 0 for r in runs),
+                # a router took up a route that no longer existed, at least once
+                "believed_old": sum(r["bogus_adoptions"] > 0 for r in runs),
+                # ... and the numbers climbed all the way
+                "climbed_to_15": sum(r["max_metric_seen"] == 15 for r in runs),
+                "looped": sum(r["looped"] for r in runs),
                 "settle_s": {"median": round(statistics.median(t), 3), "p10": round(t[50], 3),
-                             "p90": round(t[449], 3), "max": round(t[-1], 1)},
+                             "p90": round(t[449], 3), "max": round(t[-1], 3)},
             }
     text = json.dumps(out, indent=1)
     print(text)

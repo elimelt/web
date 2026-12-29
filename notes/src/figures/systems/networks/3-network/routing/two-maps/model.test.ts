@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ABILENE, CHI_NYC, DEST, INF, LINKS, NAMES, WAS_NYC, neighbours, play, shortest, type Net, type Rule } from "./model.ts";
-import { LAST, OPENING, at, parse, readout, story } from "./state.ts";
+import { LAST, OPENING, RULES as FIGURE_RULES, at, parse, readout, story } from "./state.ts";
 import { render, views } from "./render.ts";
 
 const RULES: Rule[] = ["none", "split", "poison"];
@@ -88,6 +88,28 @@ test("what the text says about New York's last link", () => {
   assert.deepEqual(split.vector.map((m) => m.cost), poison.vector.map((m) => m.cost));
 });
 
+test("the figure opens on what the first paragraph says", () => {
+  const s = story(OPENING);
+  assert.equal(s.vector[0].cost[id("Seattle")], 6);
+  assert.equal(at(s.vector, OPENING.t).cost[id("Seattle")], 14);
+  assert.ok([4, 12].every((t) => s.vector[t].fate[id("Seattle")] === "loops"));
+  assert.ok(at(s.flood, OPENING.t).cost.every((c, v) => v === DEST || c === INF));
+});
+
+test("split horizon: round 13 still holds what the text counts, and the switch offers no rule that changes nothing", () => {
+  const split = story(parse("cut=12.13 rule=split t=13", OPENING));
+  assert.equal(split.vector[13].cost.filter((c) => c === 15).length, 8);
+  assert.equal(split.vector[1].cost[id("Houston")], 3);
+  assert.equal(split.vector[1].hop[id("Houston")], id("Atlanta"));
+  const from = (toggles: number[], more: number) => {
+    if (toggles.length) assert.deepEqual(play(ABILENE, toggles, "poison").vector, play(ABILENE, toggles, "split").vector);
+    if (more) LINKS.forEach((_, i) => from([...toggles, i], more - 1));
+  };
+  from([], 3);
+  const pictures = FIGURE_RULES.map(({ rule }) => JSON.stringify(story({ ...OPENING, rule }).vector));
+  assert.equal(new Set(pictures).size, pictures.length);
+});
+
 test("what the text says about a cut that leaves a way round", () => {
   const s = play(ABILENE, [WAS_NYC], "none");
   const loops = (m: { fate: string[] }) => m.fate.flatMap((f, v) => (f === "loops" ? [NAMES[v]] : []));
@@ -95,6 +117,7 @@ test("what the text says about a cut that leaves a way round", () => {
   assert.deepEqual(loops(s.flood[1]), []);
   assert.equal(s.flood[0].hop[id("Washington")], id("Atlanta"));
   assert.equal(s.flood[0].hop[id("Atlanta")], id("Washington"));
+  assert.equal(s.vector.length - 1, 4);
 });
 
 test("states from the text, and the words over the maps", () => {
@@ -104,9 +127,9 @@ test("states from the text, and the words over the maps", () => {
   assert.deepEqual(parse("cut=99", OPENING), OPENING);
   assert.equal(parse("t=900", OPENING).t, LAST);
   assert.deepEqual(readout(OPENING, story(OPENING)), {
-    vector: "Round 4, 2 min: 10 routers send in circles.",
-    flood: "Step 4: 1 router sends to a dead end, 9 know no route.",
+    vector: "Round 12: 10 routers send in circles.",
+    flood: "Step 5 (settled): 10 routers know no route.",
   });
   assert.match(render(), /aria-pressed="true"/);
-  assert.match(views(OPENING, true).event, /Washington – New York has just failed\. Already out: Chicago – New York/);
+  assert.match(views(OPENING, true).event, /Last change: Washington – New York cut\. Cut before that: Chicago – New York\./);
 });
