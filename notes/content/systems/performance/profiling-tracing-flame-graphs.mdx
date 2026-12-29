@@ -9,17 +9,11 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "How metrics, sampling profilers and tracers differ, how the statistical error of a sampled profile depends on sample count, why lockstep sampling calls for odd or randomized intervals, and what profilers cost in measured overhead. Flame graphs are read on real py-spy profiles of Python-Markdown, followed by a minimal perf workflow and common measurement errors."
+description: "How to read a flame graph, on a real recorded profile. A box is a pile of interrupted moments, so its width is time and nothing else; one function can hide in several boxes; few samples lie by a known amount, and a sampler in step with the program lies completely."
 sources:
   - title: Gregg (2016), The Flame Graph, ACM Queue 14(2)
     url: https://queue.acm.org/detail.cfm?id=2927301
     type: paper
-  - title: Gregg, Flame Graphs
-    url: https://www.brendangregg.com/flamegraphs.html
-    type: docs
-  - title: Gregg, Linux perf Examples
-    url: https://www.brendangregg.com/perf.html
-    type: docs
   - title: Gregg, Off-CPU Analysis
     url: https://www.brendangregg.com/offcpuanalysis.html
     type: docs
@@ -29,171 +23,197 @@ sources:
   - title: Fedora change, Add -fno-omit-frame-pointer to default compilation flags
     url: https://fedoraproject.org/wiki/Changes/fno-omit-frame-pointer
     type: docs
-  - title: py-spy, README and sampling timer (src/timer.rs)
-    url: https://github.com/benfred/py-spy
+  - title: py-spy 0.4.4, sampling timer (src/timer.rs)
+    url: https://github.com/benfred/py-spy/blob/v0.4.4/src/timer.rs
     type: code
   - title: Linux perf-record documentation
-    url: https://github.com/torvalds/linux/blob/master/tools/perf/Documentation/perf-record.txt
+    url: https://github.com/torvalds/linux/blob/v6.18/tools/perf/Documentation/perf-record.txt
     type: docs
   - title: FlameGraph scripts (flamegraph.pl, stackcollapse)
     url: https://github.com/brendangregg/FlameGraph
     type: code
-  - title: Python-Markdown, the profiled workload
-    url: https://github.com/Python-Markdown/markdown
+  - title: Python-Markdown 3.11.4, the profiled program (inlinepatterns.py)
+    url: https://github.com/Python-Markdown/markdown/blob/3.11.4/markdown/inlinepatterns.py
     type: code
+  - title: Python support for the Linux perf profiler (CPython 3.13)
+    url: https://docs.python.org/3.13/howto/perf_profiling.html
+    type: docs
+  - title: The jcmd command (Java 23)
+    url: https://docs.oracle.com/en/java/javase/23/docs/specs/man/jcmd.html
+    type: docs
 ---
 
-Flame graphs began with a MySQL server that used 40% more CPU than expected. Its text stack profile ran to 591,622 lines, and no stack in it held more than 1.6% of the CPU time. The flame graph of the same samples placed most of the time under the join code.
+Two functions took 42% of the time in the picture below. One of them is easy to find. The other is nearly as big, and doesn't look it.
 
-Those samples came from a **profiler**, which estimates how a program's execution time is distributed over its code by observing program state, usually the call stack, at sampled instants. Metrics and traces observe a program in other ways, and together with profiles they connect analytic models such as [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]] to observed behavior. Each kind of tool shows only part of that behavior; a CPU profile of an I/O-bound program correctly reports that the program is idle. Every tool also perturbs the program it measures, by an amount that can itself be measured.
+The program is Python-Markdown, a library that turns Markdown into web pages, at work on 203 notes from this site. Each box is a function, standing on the function that called it, and its width is its share of the time. Press the two you would open first.
 
-## Metrics, profiles and traces
+<FlameHunt id="profile" />
 
-- **Metrics and counters** count events over an interval: CPU utilization, cache misses, requests per second. They are cheap enough to leave enabled permanently. Gregg's [USE method](https://www.brendangregg.com/usemethod.html) checks Utilization, Saturation and Errors for every resource before any profiler is run, so that the profile is aimed at the bottleneck.
-- **Profiling** samples state at a fixed or average rate, typically the stack of each on-CPU thread at about 100 Hz, and aggregates the samples. It answers where the time goes.
-- **Tracing** records every occurrence of chosen events, such as syscalls, scheduler switches or function calls, with timestamps. It answers what happened and in what order, and it is required for latency outliers and rare events, which a sampler seldom captures.
+The widest boxes are at the bottom, and none of them is an answer. <Try on="profile" do="InlineProcessor.run">`InlineProcessor.run`</Try> spans 61% of the picture, but its own code was running for only 2.5% of the time. For the rest, it was waiting for something it had called.
 
-A sampler's overhead is set by its sample rate, independent of how many function calls the program makes. Instrumentation adds a fixed cost to every *event*. A Python-Markdown workload made about 8.5 million function calls per second, Python and built-in. Deterministic instrumentation of every call with CPython's `cProfile` slowed it by a factor of 3.1, about 240 ns per call. A profiling hook written in Python slowed it by a factor of 17.
+A function spends its own time where nothing stands on it, so follow the top edge. The longest bare stretch belongs to <Try on="profile" do="InlineProcessor.__applyPattern">`__applyPattern`</Try>, and that is the easy one. The other takes a closer look at what a box is.
 
-| Profiler | Mechanism | Time vs. none |
+## A box is a pile of interrupted moments
+
+A profiler called py-spy stopped the program about a thousand times a second and wrote down its call stack: the function that was running, the one that had called it, and so on back to the start. That gave 6,971 stacks, many of them the same. Counted, they make a file. Three of its lines, shortened:
+
+```text
+…;__applyPattern 1488
+…;Reference…;getText;_findBracketEnds 845
+…;Link…;getText;_findBracketEnds 554
+```
+
+These are *folded* stacks: one line for each different stack, and how often it was seen.<Side>Brendan Gregg [invented flame graphs](https://queue.acm.org/detail.cfm?id=2927301) to find out why a MySQL server used about 40% more CPU than expected. Printed as text, its profile had 591,622 lines, and no stack in it held more than 1.6% of the time.</Side> The widths follow from it in a few lines of Python:
+
+<Listing id="widths" file="profiling-tracing-flame-graphs-experiments/flame.py" lines="9-16" />
+
+A box is one <Try on="widths" do="15">key of that dictionary</Try>, and the key is a whole path, from the bottom of the picture up to that function. Its width is the number of times the program was caught somewhere along the path.
+
+Nothing in the file says when a stack was seen. The boxes are sorted by name, which puts equal paths side by side so that they merge, and left to right is the alphabet, not time.
+
+## One function, two boxes
+
+Markdown has two kinds of link, `[text](url)` and `[text][label]`, and Python-Markdown handles each in a class of its own. Both classes call <Try on="profile" do="LinkInlineProcessor._findBracketEnds">`_findBracketEnds`</Try>. Two callers make two paths, and two paths make two boxes: 12.1% and 7.9% of the time, neither of them striking. Together they come to 20.1%, against 22.0% for `__applyPattern`.
+
+A helper with ten callers would be ten slivers. To find those, use a key that forgets the path:
+
+<Listing id="own" file="profiling-tracing-flame-graphs-experiments/flame.py" lines="19-24" />
+
+The search box that most flame graphs have adds up a function's boxes too. Try <Try on="profile" do="search:bracket">searching for *bracket*</Try>.
+
+How much could a repair gain? If `_findBracketEnds` took no time at all, 79.9% of the work would remain, and the program would run 1.25 times as fast. No rewrite of that function alone can [[systems/performance/amdahl-gustafson-scalability|do better than that]].
+
+There is a second kind of repair, and it isn't bound by a function's own time. Call the function less often, and part of its box goes, together with whatever those calls had standing on them.
+
+## Slow, or called too often?
+
+Here is the part of the [source](https://github.com/Python-Markdown/markdown/blob/3.11.4/markdown/inlinepatterns.py#L1276-L1314) that matters, shortened:
+
+```python
+def getText(self, data, index):
+    if self._bracket_data is not data:
+        self._bracket_data = data
+        self._bracket_ends = self._findBracketEnds(data)
+    end = self._bracket_ends[index]
+    ...
+
+def _findBracketEnds(data):
+    ...
+    for pos in range(len(data) + 1):
+        ...  # one turn for every character of the text
+```
+
+It was written to save time. A comment explains that searching forward from every `[` could take quadratic time, so the function finds the closing bracket for every position at once, and `getText` keeps the result for as long as it is given the same string.
+
+It often isn't. When a link is accepted, a placeholder takes its place in the text, which makes a new string, and the next link starts the scan again from the first character. If that is how it goes, a paragraph with ten `[text](url)` links is scanned eleven times: once by the class for the other kind of link, which rejects all ten, and then once for each link.
+
+That is a suspicion. The profile can't settle it, because a sample shows that the program was inside a function and not how often it went in. A million quick calls and one slow call draw the same box.
+
+To know, you have to record calls instead of moments. That is tracing, and it is priced by the event. This program makes 8.5 million calls a second, counting those to Python's built-in functions:
+
+| What is recorded | With | Running time, against none |
 | --- | --- | ---: |
-| py-spy, 10 Hz | external, pauses target | 0.98 |
-| py-spy, 100 Hz | external, pauses target | 0.98 |
-| py-spy, 1000 Hz | external, pauses target | 1.07 |
-| py-spy, 1000 Hz, non-blocking | external, no pause | 0.97 |
-| `ITIMER_PROF` signal handler | in-process, 250 Hz | 1.01 |
-| `cProfile` | C hook on every call | 3.10 |
-| `sys.setprofile` | Python hook on every call | 16.7 |
+| the stack, 100 times a second | py-spy | 0.98 |
+| the stack, 1,000 times a second | py-spy | 1.07 |
+| every call | `cProfile` | 3.1 |
+| every call, by a hook written in Python | `sys.setprofile` | 16.7 |
 
-Ratios are medians of five rounds. The uninstrumented run itself varied by 7% between rounds, so py-spy at 10 or 100 Hz had no measurable effect. At 1000 Hz its ratio ranged from 1.01 to 1.17.
+The first ratio is noise: the program's own time varied by 7% between rounds. The third is about 240 ns for each call, however short the call was, so a trace of everything also makes small, busy functions look worse than they are.
 
-py-spy reads the target's memory from a separate process with `process_vm_readv` and by default pauses the target while it copies each stack ([README](https://github.com/benfred/py-spy#how-does-py-spy-work)). The pauses account for the slowdown at 1000 Hz. With `--nonblocking`, which reads without pausing at the risk of an inconsistent stack, the same rate had no measurable cost.
+It is cheaper to trace only the suspect. Wrap that one function, count its calls and add up the lengths of the strings it is given. Kernel tracing follows the same rule: attach to [[systems/operating-systems/ebpf/hooks|few events]], and [[systems/operating-systems/ebpf/maps|add them up where they happen]] instead of sending each one out.
 
-## Sampling error and sampling rate
+## How many samples are enough?
 
-A sampled profile estimates proportions. Suppose $n$ samples are taken and a call path accounts for a fraction $p$ of the running time. The number of samples landing in it is approximately binomial, and the estimated share $\hat p$ has standard error
+You take 65 samples, and a function is running in 3 of them, about 5%. What would you be willing to say about its real share?
+
+Not much: anything from 2% to 13% could easily give that result. Each sample is a draw that hits the function with probability $p$, so after $n$ of them the measured share is typically off by
 
 $$
-\operatorname{SE}(\hat p) = \sqrt{\frac{p(1-p)}{n}}.
+\sqrt{\frac{p(1-p)}{n}}.
 $$
 
-The error depends on the number of samples, not on rate or duration separately. Sampling for 30 s at 99 Hz and for 3 s at 997 Hz gives about 3,000 samples per CPU either way. A frame holding 5% of the time is measured to ±2.7 percentage points from 65 samples and to ±0.26 points from 7,000. The binomial model assumes that samples are independent of the program's own timing, and periodic program behavior can violate that assumption.
+That is 2.7 points for 5% from 65 samples, and a quarter of a point from 7,000. Here is the profile from the top of the page, recorded five times at each of three rates:
 
-Five independent profiles were recorded at each of 10, 100 and 1000 Hz while Python-Markdown rendered the 203 Markdown files of this site eight times, 6 to 7 s of work. The function `LinkInlineProcessor._findBracketEnds` held about 21% of the samples as self time.
+<FifteenRecordings id="fifteen" />
 
-| Rate | Samples per run | `_findBracketEnds` self | Leaf functions |
-| --- | ---: | ---: | ---: |
-| 10 Hz | 54 to 70 | 14.8% to 40.0% | 22 to 28 |
-| 100 Hz | 596 to 667 | 20.3% to 23.5% | 76 to 90 |
-| 1000 Hz | 6,805 to 7,062 | 20.1% to 22.0% | 161 to 182 |
+Pick one line at 10 Hz and imagine it is all you have. In the second recording `_findBracketEnds` is almost three times the other function, and in the fifth it is about half. All five describe the same work.
 
-For the six functions with the most self time, the run-to-run standard deviation of each share was within a factor of two of the binomial standard error at all three rates. At 10 Hz, frames below a few percent appear in some runs and not in others. Each 10 Hz profile contained about one seventh as many distinct leaf functions as a 1000 Hz profile. A higher rate gives more samples per second at a higher overhead.
+Only the number of samples counts, so 30 seconds at 99 Hz tells you as much as 3 seconds at 990 Hz. Half the error takes four times the samples.
 
-A sampler with a fixed period can lock onto periodic structure in the program. If the sampler's period divides the program's period, every sample observes the same phase. A test program spent the first 2 ms of every 10 ms of wall-clock time in one function and the rest in another, so the first held 20% of the time. An in-process sampler fired by a 100 Hz interval timer reported that function at either 100% or 0% of the samples, depending only on the phase at which the timer was started. At 99 Hz the share was 19.4% to 20.5% in all five runs.
+The formula covers the luck of the draw and nothing more. Runs also differ from one another, and here they do so by more than the band allows, most of all in that second recording. Before you believe that a change moved a box, record both versions several times, with [[hardware/computer-architecture/experiments-and-benchmarking|the care you'd give any two timings]].
 
-Gregg samples at 99 Hz, "not 100, to avoid lock-step sampling" ([ACM Queue](https://queue.acm.org/detail.cfm?id=2927301)). py-spy instead draws each interval between samples from an exponential distribution, so its samples form a Poisson process with no fixed phase ([`timer.rs`](https://github.com/benfred/py-spy/blob/master/src/timer.rs), [issue 94](https://github.com/benfred/py-spy/issues/94)). At a mean of 100 Hz it reported 18.3% to 24.5%, from about 500 samples per run. Linux `perf record` samples at 4,000 Hz unless `-F` is given ([`builtin-record.c`](https://github.com/torvalds/linux/blob/master/tools/perf/builtin-record.c)).
+## Never sample in step
 
-## Flame graphs
+A program works in cycles of 10 ms and spends the first 2 ms of each in a function called `phase_a`. You sample it 100 times a second. What share will the profile give `phase_a`?
 
-A flame graph draws a set of sampled stacks so that visual area is proportional to sample count, and so to time ([Gregg 2016](https://queue.acm.org/detail.cfm?id=2927301)).
+<InStep id="step" />
 
-- Each box is a function on one call path; the y-axis is stack depth, with the root at the bottom and callees above their callers.
-- Box **width** is the fraction of samples whose stack contains that path, which is the inclusive time of the function and its callees when reached that way.
-- The **x-axis is not time**. Siblings are sorted (alphabetically in [`flamegraph.pl`](https://github.com/brendangregg/FlameGraph)) so that identical prefixes merge, regardless of when the samples were taken.
-- The **top edge** shows the function executing when each sample was taken. The frames below it are its ancestors.
+It says all or nothing, depending on when the sampler started. A look every 10 ms finds the program at the same point of its cycle each time, however long you go on. <Try on="step" do="200 0.5">Sampling twice as fast</Try> gives two points instead of one, and still no start that reports 20%.
 
-The `stackcollapse` scripts emit stacks in *folded* form, one line per distinct stack with its sample count:
+At <Try on="step" do="99">99 Hz</Try>, each look falls a tenth of a millisecond later in the cycle than the one before, and after a second the sampler has been everywhere. Now the share comes out near 20% wherever you start. That is why so many commands say 99: [Gregg chose it](https://queue.acm.org/detail.cfm?id=2927301) "to avoid lock-step sampling". py-spy waits a [random time](https://github.com/benfred/py-spy/blob/v0.4.4/src/timer.rs) between samples, which can't fall into step with anything.
 
-```text
-main;eval;hash_lookup 45
-main;eval;tokenize 15
-main;parse;tokenize 30
-main;parse 10
-```
+The picture is computed. These are recorded, five runs of five seconds each:
 
-Rendered at one character per two samples, those 100 samples give:
+| Sampler | Share it gave `phase_a` |
+| --- | --- |
+| every 10 ms (100 Hz) | 100, 0, 0, 0 and 0% |
+| every 10.1 ms (99 Hz) | 20.0, 20.2, 19.6, 19.4 and 20.4% |
+| py-spy, 10 ms on average | 18.3, 18.5, 24.5, 21.9 and 19.1% |
 
-```text
-[hash_lookup 45      ][tok 15][tokenize 30  ]
-[eval 60                     ][parse 40          ]
-[main 100                                        ]
-```
+## On your own program
 
-`eval` is 60% wide but has no self time, since every sample under it ends in a child. The 10% of `parse` not covered by children is its self time. `tokenize` appears in two boxes, 15% and 30%, because it is reached from two callers. Its total of 45% ties `hash_lookup` but shows only when the boxes are added, as the search of an interactive flame graph does. `eval` sits left of `parse` only because of the alphabetical sort.
+First ask whether the processor is the problem at all. A CPU profile catches only code that is running, so a slow program that waits for a disk, a lock or another server gives a nearly empty picture, and the picture is right. [[systems/performance/latency-throughput-and-utilization|Utilization]] tells you which case you have. For the waiting, record the stacks of threads that are *off* the CPU: `offcputime` from [BCC](https://github.com/iovisor/bcc) does that, and its `-f` prints them folded.
 
-<FlameGraph />
-
-In the recorded profiles at 1000 Hz, `InlineProcessor.run` (emphasis, links, code spans and other inline syntax) spans about 63% of the samples and block parsing 16%. The widest plateaus on the top edge belong to `_findBracketEnds` and `InlineProcessor.__applyPattern`.
-
-`_findBracketEnds` builds a table of the closing bracket for every position of a text block, one character per iteration of a Python loop. It is reached through reference-link and inline-link handling, so it appears as two boxes, of 12% to 13% and 8% to 9% across runs. A search for `bracket` sums them.
-
-`InlineProcessor.__applyPattern` holds about 23% as self time, most of it inside regular-expression matching. py-spy records only Python frames unless run with `--native`, so time in the C regex engine is attributed to the Python function that called it. At 10 Hz the same two plateaus appear in every run, while the narrow towers change from run to run.
-
-A wide frame near the bottom (`main`, an event loop) is only ancestry. A wide plateau along the top edge is a function consuming CPU itself. A wide frame whose children fan out into many narrow flames shows descendants that collectively dominate, and there the remedy lies in the parent's call rate.
-
-A **flame chart** (`flamegraph.pl --flamechart`, the Chrome DevTools performance panel) keeps samples in time order without merging, so its x-axis is time. A **differential** flame graph colors each frame of a second profile by its change against a first (red for growth, blue for reduction). A path present only in the first profile does not appear, and Gregg notes that this can mislead. An **off-CPU** flame graph sums blocked time instead of running time and so captures I/O, lock waits and scheduler delay ([Off-CPU Analysis](https://www.brendangregg.com/offcpuanalysis.html)). An **icicle** graph (`--inverted`) puts the root at the top. `--reverse` merges stacks from the leaf end, which groups a hot leaf such as a spin lock into one box regardless of its callers.
-
-## A minimal workflow
-
-On Linux, `perf` and the [FlameGraph scripts](https://github.com/brendangregg/FlameGraph) produce a system-wide CPU flame graph:
+If the processor is busy, record thirty seconds. For a Python program that is already running:
 
 ```bash
-perf stat -a -- sleep 10             # counters first: is this a CPU problem?
-                                     #   IPC, branch and cache misses
-perf record -F 99 -a -g -- sleep 30  # sample all CPUs at 99 Hz for 30 s,
-                                     #   with call stacks
-perf script | ./stackcollapse-perf.pl \
-            | ./flamegraph.pl > cpu.svg   # fold and render
+sudo py-spy record -d 30 -F -f raw \
+    -o out.folded --pid PID
 ```
 
-Instructions per cycle near the machine's ceiling indicate compute-bound code, for which the flame graph identifies algorithmic cost. An IPC of 0.2 indicates a core mostly stalled on memory or mispredicted branches. The fix then more likely lies in data layout, and the cache-miss counters of `perf stat -d` are the next measurement.
+For compiled code on Linux, with Gregg's [scripts](https://github.com/brendangregg/FlameGraph):
 
-For blocked time, `offcputime` from [BCC](https://github.com/iovisor/bcc) sums off-CPU durations by stack in the kernel and emits folded stacks with `-f`. For an interpreted runtime, `perf` sees the interpreter's C frames. A runtime-aware sampler such as `py-spy record -f raw` emits folded stacks of the program's own functions.
+```bash
+perf stat -p PID -- sleep 10
+perf record -F 99 -g -p PID -- sleep 30
+perf script | ./stackcollapse-perf.pl > out.folded
+./flamegraph.pl out.folded > out.svg
+```
 
-Missing frame pointers and missing JIT symbols both fail without an error. Stack walks with `-g` follow frame pointers, which GCC omits when optimizing on x86-64. Such code yields truncated stacks, drawn as disconnected towers under `[unknown]` ([Gregg, perf Examples](https://www.brendangregg.com/perf.html)). Fedora 38 and Ubuntu 24.04 build their packages with frame pointers ([Fedora change](https://fedoraproject.org/wiki/Changes/fno-omit-frame-pointer), [Gregg 2024](https://www.brendangregg.com/blog/2024-03-17/the-return-of-the-frame-pointers.html)), at a cost Gregg reports as usually under 1%. Self-built code still needs `-fno-omit-frame-pointer`.
+Either way you have folded stacks, and [`flame.py`](profiling-tracing-flame-graphs-experiments/flame.py), the file the two listings come from, prints the functions with the most own time. If `perf stat` reports far less than one instruction per cycle, the wide boxes are often waiting for memory, and the repair is in [[hardware/computer-architecture/caches-virtual-memory|how the data is laid out]] rather than in the code.
 
-The alternatives at record time are `--call-graph dwarf` and `--call-graph lbr`. The first copies 8 KB of user stack per sample for offline unwinding ([perf-record](https://github.com/torvalds/linux/blob/master/tools/perf/Documentation/perf-record.txt)). The second uses Intel's Last Branch Record; it needs no compiler support, records only user-space call chains and is limited to the depth of the hardware's branch record.
+A profile that has gone wrong still draws a picture, and nothing warns you:
 
-JIT runtimes need a symbol map in `/tmp/perf-PID.map`, written by `perf-map-agent` for Java or by Node's `--perf_basic_prof`. Without it every JIT frame is an anonymous address.
+| What you see | Why, and what to do |
+| --- | --- |
+| Broken towers, many on `[unknown]` | `perf -g` finds each caller through a frame pointer, and this code was compiled without them. Rebuild with `-fno-omit-frame-pointer`, or record with `--call-graph dwarf`, which copies 8 KB of stack for each sample. |
+| `_PyEval_EvalFrameDefault`, and none of your functions | `perf` sees the Python interpreter and not what it runs. Use py-spy, or start Python (3.12 or later) with `-X perf`. |
+| Java functions as bare addresses | `perf` has no names for code compiled while the program runs. Start Java with `-XX:+PreserveFramePointer`, and run `jcmd PID Compiler.perfmap` before `perf script`. |
+| No box is wide | Perhaps one helper under many callers. Sum by name. |
+| A Python function that is slow for no reason you can see | py-spy bills C code to the Python function that called it. Record with `--native`. |
 
-## Measurement traps
+The last row may well explain the easy one. `__applyPattern` hands text to the regular expression engine, which is written in C, so most of its 22% may be matching. This recording can't show it, because it was made without `--native`.
 
-- **Observer effect.** Tracing scheduler events on a CPU-saturated MySQL server, Gregg measured a 9% throughput drop with `perf` writing every event to a file and 6% with eBPF summarizing in the kernel ([Off-CPU Analysis](https://www.brendangregg.com/offcpuanalysis.html)).
-- **Wrong resource.** An on-CPU profile of a blocked program shows the idle path. If utilization counters say the CPU is not the bottleneck, profile off-CPU time or the saturated device instead.
-- **Cold start.** JIT compilation, cold caches and empty buffer pools dominate early samples. Profiles should cover steady state unless startup is the target.
-- **Too few samples.** A difference between two profiles smaller than a few standard errors of the share is not evidence of a change.
-- **Coordinated omission.** A load generator that waits for each response before sending the next under-samples the stalls in which the system performs worst. Open-loop load that records latency from the intended start avoids it. Tene's `wrk2` correction is described in [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking]], and the percentile side in [[systems/performance/tail-latency-percentiles|Tail Latency and Percentiles]].
-- **Averaged mixtures.** A profile summed over two request classes, or over day and night traffic, can show a blend that no single request experiences. Segmenting the samples by class first avoids it.
-- **Missing symbols and truncated stacks.** Many `[unknown]` frames or disconnected towers indicate a tooling failure ([[#A minimal workflow]]).
+<details>
+<summary>Other pictures that look like this one</summary>
 
-The benchmark suites under [[systems/performance/microbenchmarks/README|the OS benchmarks]] are the controlled-environment counterpart of these tools. They use the same counters without the variability of production traffic.
+| Name | What is different |
+| --- | --- |
+| Icicle graph | Upside down: the start of the program is at the top |
+| Flame chart | Left to right is time, and nothing is merged. Browser developer tools draw these |
+| Reversed flame graph | Stacks are merged from the running function down, so a helper with many callers is one box |
+| Differential flame graph | Two profiles: widths from the second, colours for what grew or shrank. A path that vanished isn't drawn |
+| Off-CPU flame graph | Width is time spent waiting |
 
-> [!note]- How this was measured
-> - **Workload**: [`workload.py`](profiling-tracing-flame-graphs-experiments/workload.py) renders every `.md` file under `notes/content` at commit `0c4a927` (203 files, 1,630,605 bytes) with Python-Markdown 3.11.4 and the `tables`, `fenced_code`, `toc` and `footnotes` extensions. Profiles use 8 passes (about 6 s); the overhead runs use 4 passes and report the workload's own `perf_counter` time, which excludes interpreter start-up.
-> - **Profiles**: [`record_profiles.sh`](profiling-tracing-flame-graphs-experiments/record_profiles.sh) runs `py-spy record -r RATE -F -f raw` five times at each rate, interleaved. The raw folded output and logs are in [`profiles.tar.gz`](profiling-tracing-flame-graphs-experiments/profiles.tar.gz); [`pack.py`](profiling-tracing-flame-graphs-experiments/pack.py) writes the figure's [`profiles.json`](profiling-tracing-flame-graphs-experiments/profiles.json), and [`analyze.py`](profiling-tracing-flame-graphs-experiments/analyze.py) computes the shares and spreads quoted above. py-spy omits samples in which the thread is idle.
-> - **Overhead**: [`overhead.sh`](profiling-tracing-flame-graphs-experiments/overhead.sh) runs every variant once per round, in a fixed order, for five rounds; [`inproc.py`](profiling-tracing-flame-graphs-experiments/inproc.py) holds the in-process profilers. Each time is divided by the same round's uninstrumented time; the table gives the median ratio, and the text below it the range at 1000 Hz.
-> - **In-process sampler**: set to 1000 Hz with `ITIMER_PROF`, it received 250 samples per second of CPU time, because Linux checks process CPU-time timers from the scheduler tick ([`update_process_times`](https://github.com/torvalds/linux/blob/master/kernel/time/timer.c)), 250 Hz on this kernel.
-> - **Lockstep**: [`aliasing.py`](profiling-tracing-flame-graphs-experiments/aliasing.py) aligns its two phases to a 10 ms grid of `time.monotonic()` and samples itself with `setitimer(ITIMER_REAL)`; [`aliasing.sh`](profiling-tracing-flame-graphs-experiments/aliasing.sh) makes five 5 s runs per sampler.
-> - **Checks**: [`figure_reference.py`](profiling-tracing-flame-graphs-experiments/figure_reference.py) confirms that `profiles.json` decodes to the raw py-spy stacks and recomputes sample counts, box widths and positions, and search totals from the folded text; `quartz-site/plugins/mdx/test/flame-graph.test.mjs` compares the figure's model with its output.
-> - **Environment**: 4-vCPU KVM guest on an Intel Xeon (family 6, model 173) at 2.3 GHz, Linux 6.18.44 with `CONFIG_HZ=250`, CPython 3.13.18, py-spy 0.4.4. Timed runs were pinned to two cores (`taskset -c 2,3`) under a lock that excluded other benchmarks; other jobs ran on the remaining two cores, which accounts for part of the run-to-run spread.
+</details>
 
-## Related notes
+<details>
+<summary>How this was recorded</summary>
 
-- [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
-- [[systems/performance/tail-latency-percentiles|Tail Latency, Percentiles, and Queueing Distributions]]
-- [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking in Computer Architecture]]
-- [[systems/performance/microbenchmarks/README|OS Benchmarks]]
-- [[ml/gpu-programming/gpu-basics|GPU Basics]]
+The [workload](profiling-tracing-flame-graphs-experiments/workload.py) renders every `.md` file of this site as it was at commit `0c4a927` (203 files, 1.6 MB) with Python-Markdown 3.11.4 and four of its extensions, eight times over for a profile and four times for the overhead table. [py-spy 0.4.4](profiling-tracing-flame-graphs-experiments/record_profiles.sh) recorded it five times at each rate, with `-F -f raw`. The first figure is the first recording at 1000 Hz, cut from the [raw output](profiling-tracing-flame-graphs-experiments/profiles.tar.gz) by [`case.py`](profiling-tracing-flame-graphs-experiments/case.py).
 
-## Sources
+For the [overhead](profiling-tracing-flame-graphs-experiments/overhead.sh), every variant ran once in each of five rounds. The [ratios](profiling-tracing-flame-graphs-experiments/overhead.txt) are medians of the time against the bare run of the same round; py-spy at 1000 Hz ranged from 1.01 to 1.17. The [periodic program](profiling-tracing-flame-graphs-experiments/aliasing.py) samples itself with a timer started at five different points of its cycle ([results](profiling-tracing-flame-graphs-experiments/aliasing.txt)).
 
-- [Gregg (2016), The Flame Graph, ACM Queue 14(2)](https://queue.acm.org/detail.cfm?id=2927301)
-- [Gregg, Flame Graphs](https://www.brendangregg.com/flamegraphs.html)
-- [Gregg, Linux perf Examples](https://www.brendangregg.com/perf.html)
-- [Gregg, Off-CPU Analysis](https://www.brendangregg.com/offcpuanalysis.html)
-- [Gregg (2024), The Return of the Frame Pointers](https://www.brendangregg.com/blog/2024-03-17/the-return-of-the-frame-pointers.html)
-- [Fedora change: Add -fno-omit-frame-pointer to default compilation flags](https://fedoraproject.org/wiki/Changes/fno-omit-frame-pointer)
-- [py-spy](https://github.com/benfred/py-spy), README and [`src/timer.rs`](https://github.com/benfred/py-spy/blob/master/src/timer.rs)
-- [perf-record documentation](https://github.com/torvalds/linux/blob/master/tools/perf/Documentation/perf-record.txt) and [`builtin-record.c`](https://github.com/torvalds/linux/blob/master/tools/perf/builtin-record.c)
-- [FlameGraph scripts](https://github.com/brendangregg/FlameGraph)
-- [Python-Markdown](https://github.com/Python-Markdown/markdown)
+All of it ran on a virtual machine with 4 vCPUs of an Intel Xeon (family 6, model 173, 2.3 GHz), Linux 6.18.44 and CPython 3.13.18, pinned to two cores while other jobs used the other two. Some of the spread between runs comes from those. How often `_findBracketEnds` is called on these notes was not counted.
+
+</details>

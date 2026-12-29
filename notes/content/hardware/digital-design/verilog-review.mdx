@@ -13,182 +13,251 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The SystemVerilog assumed in EE 271/CSE 371 (Spring 2025), from combinational and sequential logic to FSMs and test benches.
+description: How to write it in SystemVerilog, and how it goes wrong without an error. Widths, slices, operators, procedural blocks, modules, FSMs and test benches, with every value printed by a simulator.
 sources:
   - title: UW CSE/EE 371 review material, Spring 2025
     type: lecture
-  - title: "IEEE 1800-2017, IEEE Standard for SystemVerilog"
-    url: https://ieeexplore.ieee.org/document/8299595
-    type: standard
+  - title: UW CSE 369 lecture notes
+    type: lecture
   - title: "Quartus Prime Pro User Guide: Initial Constructs"
     url: https://www.intel.com/content/www/us/en/docs/programmable/683236/25-3/initial-constructs-and-memory-system-tasks.html
     type: documentation
+  - title: "Quartus error 10166 on an always_comb block that infers a latch"
+    url: https://community.altera.com/discussions/quartus-prime/false-latching-error/233462
+    type: documentation
 ---
 
-The Spring 2025 offering of EE 271/CSE 371 assumed SystemVerilog as background, and its review material runs from integer representation to FSMs and test benches. [[hardware/digital-design/system-verilog|SystemVerilog]] explains the basics more fully.
+For when you know what you want and not how SystemVerilog spells it. Every value on this page was printed by Icarus Verilog 12, with the declarations above its table.<Side>Where no x is involved, Verilator 5.020 prints the same. [The script](verilog-review-experiments/run.ts) reads the rows from this page and runs them.</Side> A value like `8'd44` is 44 in 8 bits.
 
-## Integer representation
+It covers what EE 271/CSE 371 took as known in Spring 2025; [[hardware/digital-design/system-verilog|SystemVerilog]] teaches how to read the language. If something has already gone wrong, start at [[#Expressions that lie]] or [[#It printed x, or inferred a latch]].
 
-- **Unsigned integers**: Standard binary (base 2) representation
-  - With $n$ bits, can represent integers $0$ to $2^n - 1$
-- **Signed integers**: Two's complement representation
-  - Most significant bit (MSB) has negative weight $-2^{n-1}$
-  - With $n$ bits, can represent integers $-2^{n-1}$ to $2^{n-1} - 1$
-  - MSB functions as sign bit (0 = nonnegative, 1 = negative)
-  - Negation: bitwise complement + 1 (`~x + 1`); in 8 bits, $5$ is `0000_0101` and $-5$ is `1111_1010 + 1 = 1111_1011`
+## Numbers and widths
 
-## Constants and data types
+```systemverilog
+logic        [7:0] u = 250;  // 0 to 255
+logic signed [7:0] s = -5;   // -128 to 127
+logic signed [3:0] t = -3;   // -8 to 7
+```
 
-- Multi-bit constants format: `<n>'<s><b>#...#`
-  - `<n>` = width in bits; unsized constants (`5`, `'hF`) are at least 32 bits
-  - `<s>` = signed designation (omit or `s`)
-  - `<b>` = radix/base (`d` = decimal, `h` = hex, `b` = binary, `o` = octal)
-  - Case-insensitive, underscores allowed for readability: `8'b1010_0110`
-  - Digits may include `x` (unknown) and `z` (high impedance)
-- `logic` is a 4-state type (0, 1, `x`, `z`) that replaces `wire` and `reg` for most signals: `logic [7:0] bus;`, or `logic signed [7:0]` for two's complement
+<VSheet run>
 
-## Operators
+| Write | Value | |
+| --- | --- | --- |
+| `4'd12`<br/>`4'b1100`<br/>`4'hC` | `4'b1100` | Width in bits, base, digits. Underscores are ignored: `8'b1010_0110`. |
+| `4'd20` | `4'd4` | Too big for its width. The top bits go, with a warning at most. |
+| `5`<br/>`'hF` | `32'd5`<br/>`32'd15` | No width means at least 32 bits. `5` is signed and `'hF` isn't. |
+| `-8'd5`<br/>`-8'sd5` | `251`<br/>`-5` | A constant with a base is unsigned unless it has an `s`. |
+| `u = '1;`<br/>`u = 1'b1;` | `8'b1111_1111`<br/>`8'b0000_0001` | `'0`, `'1` and `'x` fill the whole target. |
+| `-s`<br/>`~s + 8'sd1` | `5` | To negate, flip the bits and add one. |
+| `s = t;`<br/>`s = {4'b0, t};` | `-3`<br/>`13` | A signed source is widened with copies of its sign bit, any other with zeros. |
+| `4'(u)` | `4'b1010` | Cast to a width. Cutting gives no warning. |
+| `$signed(u)`<br/>`$unsigned(s)` | `-6`<br/>`251` | The same bits, read the other way. |
+| `$bits(u)` | `8` | Width of a variable, expression or type. |
+| `$clog2(8)`<br/>`$clog2(9)` | `3`<br/>`4` | Bits needed to count from 0 to N − 1. To hold N itself, use `$clog2(N + 1)`. |
 
-- Arithmetic: `+`, `-`, `*`, `/`, `%` (modulus), `**` (exponentiation)
-- Shift: `>>`, `<<` (logical); `>>>`, `<<<` (arithmetic). `>>>` fills with the sign bit only if the operand is signed; otherwise it fills with zeros.
-- Relational: `>`, `<`, `>=`, `<=`
-- Equality: `==`, `!=` (`x` if any operand bit is `x` or `z`); `===`, `!==` (case equality: matches `x` and `z` bits literally, always 0 or 1)
-- Bitwise: `~`, `&`, `|`, `^`
-- Reduction: unary `&`, `|`, `^` reduce all bits of one operand to one bit (`^v` is the parity of `v`)
-- Logical: `!`, `&&`, `||`
-- Ternary operator: `select ? <then_expr> : <else_expr>`
+</VSheet>
 
-## Bit manipulation
+`$clog2(1)` is 0, so `logic [$clog2(N)-1:0]` with N = 1 is `[-1:0]`, two bits wide.
 
-- Concatenation: `{sig, ..., sig}`, e.g. `{2'b11, 4'h0}` is `6'b110000`
-- Replication: `{n{m}}` (repeats value m, n times), e.g. `{3{2'b10}}` is `6'b101010`
+## Picking bits apart
 
-## Parameters
+```systemverilog
+logic [31:0] b = 32'h89AB_CDEF;    // a 32-bit bus
+logic  [7:0] mem [0:3];            // 4 words of 8 bits
+logic  [7:0] p = 8'h12, q = 8'h34;
+logic  [7:0] sum, x = 200, y = 100;
+logic        carry, SEL, I, J;
+int          i = 2, k = 13;
+```
 
-- Named constants with default values
-- Format for parameterized modules:
-  - `module <name> #(<parameter list>) (<port list>);`
-  - Example: `#(parameter N = 8)`
-- Override at instantiation: `counter #(.N(16)) c16 (...);`
+<VSheet run>
 
-## Modules and instantiation
+| Write | Value | |
+| --- | --- | --- |
+| `b[7:0]` | `8'hEF` | The low byte. Bit 0 is on the right. |
+| `b[31]` | `1'b1` | One bit. |
+| `b[4*i +: 4]` | `4'hD` | Nibble `i`: 4 bits, going up from bit `4*i`. |
+| `b[31 -: 8]` | `8'h89` | 8 bits, going down from bit 31. |
+| `b[i + 30]` | `1'bx` | Past the end reads as x. |
+| `{2'b10, 3'b011}` | `5'b10011` | Join. The first part is on the left. |
+| `{3{2'b10}}` | `6'b101010` | Repeat. |
+| `{b[7:0], b[15:8]}` | `16'hEFCD` | The low two bytes, swapped. |
+| `{p, q} = {q, p};` | `16'h3412` | Braces can be assigned to, so this swaps two variables. |
+| `{carry, sum} = x + y;` | `9'd300` | The target has 9 bits, so the carry is kept. |
+| `{SEL, I, J} = k;` | `3'b101` | The low three bits of 13. Handy in a test bench. |
+| `mem[i] = 8'h5A;` | `8'h5A` | A range before the name gives the bits in a word, one after it the number of words. |
 
-- Modules are the building blocks of design hierarchy
-- Ports define connections between module and environment
-- Port direction: `input`, `output`, `inout`
-- Module instantiation: `<type> <name> (<port connections>);` (the instance name is required)
-- Connection styles, for a module `tri_buf` with ports `out`, `in`, `enable`:
-  1. Positional: `tri_buf u1 (out, in, enable);`
-  2. Named/explicit: `tri_buf u1 (.out(y), .in(a), .enable(en));`
-  3. Implicit: `tri_buf u1 (.out, .in, .enable);` (when port and signal names match); `.*` does this for every port
+</VSheet>
+
+Two forms that don't compile:
+
+- `b[4*i+3 : 4*i]`, because the bounds of a `:` slice must be constants. Use `+:`.
+- `{1, 2'b00}`, because every part of a join needs a width. Use `1'b1`.
+
+## Operators that look alike
+
+```systemverilog
+logic        [3:0] n = 4'b1010, m = 4'b0101;
+logic signed [7:0] s = -5;
+```
+
+<VSheet run>
+
+| Write | Value | |
+| --- | --- | --- |
+| `n & m`<br/>`n && m` | `4'b0000`<br/>`1` | Bit by bit.<br/>Are both nonzero? |
+| `~n`<br/>`!n` | `4'b0101`<br/>`0` | Flip every bit.<br/>Is it zero? `if (~n)` isn't the same: it's true for every `n` but all ones. |
+| `&n`<br/>`\|n`<br/>`^n` | `0`<br/>`1`<br/>`0` | Are all bits 1?<br/>Is any bit 1?<br/>Are an odd number of bits 1? |
+| `s >> 1`<br/>`s >>> 1` | `8'd125`<br/>`-3` | Fill with 0.<br/>Fill with the sign, if the whole expression is signed. `<<<` is the same as `<<`. |
+| `s / 2`<br/>`s >>> 1` | `-2`<br/>`-3` | Division rounds toward zero, a shift rounds down. |
+| `s % 2` | `-1` | Takes the sign of the left side. To test for odd, use `s[0]`. |
+| `4'b1x00 == 4'b0x00`<br/>`4'b1x00 == 4'b1x00`<br/>`4'b1x00 === 4'b1x00` | `0`<br/>`x`<br/>`1` | `==` gives x only when the unknown bit decides. `===` matches x and z literally, so keep it in test benches. |
+| `0 && 1'bx`<br/>`1 \|\| 1'bx`<br/>`1 && 1'bx` | `0`<br/>`1`<br/>`x` | The same rule for logic: x only when it matters. |
+| `1'bx ? 4'b1011 : 4'b0011` | `4'bx011` | Where both choices agree, the bit is known. |
+| `1 + 2 << 1`<br/>`-2**2` | `6`<br/>`4` | Shifts come after `+`. A minus sign comes before `**`. |
+
+</VSheet>
+
+Precedence, tightest first: one-operand operators, `**`, `* / %`, `+ -`, shifts, `< <= > >=`, `== !=`, `&`, `^`, `|`, `&&`, `||`, `?:`.
+
+## Expressions that lie
+
+Two rules explain the first nine rows.
+
+- **Width.** Operands are widened before the operator runs, to the widest of them and of the variable being assigned. The two sides of a comparison are widened only to each other. Braces, casts and shift counts stand alone.
+- **Sign.** One unsigned operand, a shift count aside, makes the whole expression unsigned. Slices and joins are always unsigned, and so are constants like `8'd0`. The variable being assigned has no say.
+
+```systemverilog
+logic        [7:0] a = 200, b = 100, avg;
+logic        [8:0] sum;
+logic signed [7:0] s = -5, r;
+logic        [3:0] c = 3, flags = 4'b0001, v;
+```
+
+<VSheet run="lies">
+
+| Write | You want | You get | Write instead |
+| --- | --- | --- | --- |
+| `sum = {a + b};` | `300` | `44` | `sum = a + b;` |
+| `avg = (a + b) >> 1;` | `150` | `22` | `avg = (9'(a) + b) >> 1;` |
+| `a + b > 8'd255` | `1` | `0` | `9'(a) + b > 255` |
+| `~a == 55` | `1` | `0` | `~a == 8'd55` |
+| `c - 4'd5 < 0` | `1` | `0` | `c < 5`<br/>`$signed({1'b0, c}) - 5 < 0` |
+| `s < 8'd0` | `1` | `0` | `s < 0` |
+| `s < a` | `1` | `0` | `s < $signed({1'b0, a})` |
+| `r = (s >>> 1) + 8'd0;` | `-3` | `125` | `r = (s >>> 1) + 8'sd0;` |
+| `r = s[7:0] >>> 1;` | `-3` | `125` | `r = s >>> 1;` |
+| `flags & 4'b0010 == 4'b0010` | `0` | `1` | `(flags & 4'b0010) == 4'b0010` |
+| `v == 4'bxxxx` | `1` | `x` | `v === 4'bxxxx`<br/>`$isunknown(v)` |
+
+</VSheet>
+
+`(a + b) / 2` gives 150 without any help, because that 2 is 32 bits wide and widens the sum. The 1 in `>> 1` is a shift count, so it doesn't.
 
 ## Procedural blocks
 
-- **Always blocks**: Used for behavioral code, run repeatedly based on sensitivity list
-- SystemVerilog variants:
-  - `always_comb`: For combinational logic (auto sensitivity list)
-  - `always_latch`: For latch-based logic (auto sensitivity list)
-  - `always_ff`: For sequential/clocked logic (must specify sensitivity, e.g. `@(posedge clk)`)
-- **Assignments**: blocking `=` in `always_comb`, nonblocking `<=` in `always_ff`. Nonblocking assignments evaluate every right-hand side before updating any left-hand side. `a <= b; b <= a;` therefore swaps two registers, as two flip-flops would. With `=`, the second statement reads the new `a`.
-- **Initial blocks**: Run once at time zero, mainly in test benches. Quartus uses them as register and memory power-up values, but some synthesis tools ignore them, and they do not replace a reset.
+These rules first came up in lab, while building [[hardware/digital-design/karnaugh-maps|a 7-segment driver]].
 
-The `always_ff` block below assigns `q1` from `d`, `q2` from `q1` and `q3` from `q2`, and opens with `=` in every line, so all three registers load `d` at the same edge. Its lines can be reordered and each operator switched; the figure recomputes the flip-flops that synthesis infers and the register values over four clock edges. With `<=` in every line all six orders build the three-stage shift register, and with `=` in every line only the reversed order `q3 = q2; q2 = q1; q1 = d;` does.
+<VSheet>
 
-<NbaOrder />
+| For | Watch out |
+| --- | --- |
+| A gate or one expression<br/>`assign y = a & b;` | It holds for all time, so its place in the file doesn't matter. |
+| Logic that needs `if` or `case`<br/>`always_comb begin … end` | Use `=`. Give each output a value first, or a path that skips it asks for a latch. |
+| A register, which is [[hardware/digital-design/sequential-logic\|edge-triggered]]<br/>`always_ff @(posedge clk) q <= d;` | Use `<=`. |
+| The same, with asynchronous reset<br/>`always_ff @(posedge clk or posedge reset)` | The first line inside is `if (reset)`. In simulation, a reset that starts at 1 has no rising edge, so it waits for the clock. |
+| A latch you want<br/>`always_latch if (en) q = d;` | It's open for as long as `en` is 1. |
+| A value at power-up<br/>`initial q = 0;` | Runs once, at time zero. Quartus [uses it for registers and memories](https://www.intel.com/content/www/us/en/docs/programmable/683236/25-3/initial-constructs-and-memory-system-tasks.html); other tools may ignore it, and it doesn't replace a reset. |
+| A test bench clock<br/>`always #5 clk = ~clk;` | Give it a start, like `initial clk = 0;`, or it stays x. |
+| One of several values<br/>`case (op) 2'd0, 2'd3: y = a;` | Nothing falls through. Cover the rest with a `default`. |
+| Bits that don't matter<br/>`casez (op) 4'b1???: y = a;` | In a plain `case`, a `?` means z, and `4'b1???` won't match 1011. |
 
-## Latches vs. flip-flops
+</VSheet>
 
-- Both store one bit:
-  - A latch is level-sensitive: transparent (output follows input) while its enable is active, holding otherwise.
-  - A flip-flop is edge-triggered: it samples its input only at a clock edge.
-- Incomplete assignments can infer latches inadvertently
+**`=` or `<=`?** With `<=`, every right side is read before any left side changes, so `a <= b; b <= a;` in a clocked block swaps the two. With `=` they both end up holding the old `b`. In `always_comb`, use `=`, because there a later line should see what an earlier one computed.
 
-> [!warning] Accidental latch inference
-> If any path through a combinational always block leaves an output unassigned, the synthesizer must hold its old value, and it does that by inferring a latch. Assign every output on every path, add a `default` to case statements, or set default values at the top of the block. Using `always_comb` instead of `always @(*)` helps because tools warn when a block declared combinational infers storage.
+**Older code** writes `always @(a or b)`, or `always @(a, b)`, which means the same: run again when `a` or `b` changes. Leave out `b` and the simulator keeps an old answer where the hardware wouldn't. `always @(*)` makes the list for you, and `always_comb` goes further:
 
-## Case statements
+- It runs once at time zero. `always @(*) y = 1'b1;` reads nothing, never runs, and leaves `y` at x.
+- It follows signals that are read inside the functions it calls. `@(*)` sees only their arguments.
+- It says that you meant no storage and no second driver, so tools can object. Verilator warns about both, and Icarus about neither.
 
-- Select among alternatives inside always blocks
-- In combinational blocks, include a `default` case or assign defaults first
-- Each case has an implied break; there is no fall-through as in C
+## Modules and parameters
 
-## Finite State Machines (FSMs)
+<Listing file="verilog-review-experiments/counter.sv" lines="1-7" />
 
-- A way to conceptualize computation over time using state transition diagrams
-- Components:
-  1. State register (sequential logic)
-  2. Next state logic (combinational)
-  3. Output logic (combinational)
-- Implementation notes:
-  - States need some bit encoding (binary, one-hot, Gray); declare them with `enum` for readability
-  - Reset can be synchronous or asynchronous
-  - State logic can be one combined block or two separate blocks
+<VSheet>
 
-### Moore vs. Mealy FSMs
+| Connect it | Watch out |
+| --- | --- |
+| By position<br/>`counter u1 (clk, reset, q);` | Swap `clk` and `reset` and it still compiles. `q` stays x. |
+| By name, and 16 bits wide<br/>`counter #(.N(16)) u2 (.clk(clk), .reset(reset), .q(q16));` | The port is outside, your signal inside. A misspelled signal becomes a new wire that nobody drives; put `` `default_nettype none `` at the top of the file to make that an error. |
+| By matching names<br/>`counter u3 (.clk, .reset, .q);` | A signal with that name must exist, or it's an error. |
+| Every port by matching name<br/>`counter u4 (.*);` | A missing signal is an error here too. |
+| Three copies<br/>`for (genvar i = 0; i < 3; i++) begin : g counter u (.clk, .reset, .q(row[i])); end` | This makes three circuits, all running at once. |
 
-- **Moore**: Outputs depend only on current state
-  - Output changes synchronously with state changes
-- **Mealy**: Outputs depend on state and inputs
-  - Input changes can cause immediate output changes, so it can respond a cycle earlier
+</VSheet>
 
-### Example
+A connection of the wrong width is cut or padded, usually with a warning. To leave an output unconnected, write `.q()`.
 
-A Moore machine with synchronous reset whose output `z` is 1 once input `w` has been 1 for two or more consecutive cycles:
+## Finite state machines (FSMs)
 
-```systemverilog
-module detect11 (input  logic clk, reset, w,
-                 output logic z);
-  enum logic [1:0] {A, B, C} ps, ns;   // present and next state
+A state register, next-state logic and output logic. In `detect11`, `z` is 1 once `w` has been 1 at two clock edges in a row.
 
-  always_comb begin                    // next-state logic
-    ns = A;                            // default: no latch
-    case (ps)
-      A: if (w) ns = B;
-      B: if (w) ns = C;
-      C: if (w) ns = C;
-    endcase
-  end
+<Listing id="fsm" file="verilog-review-experiments/detect11.sv" lines="1-23" />
 
-  assign z = (ps == C);                // Moore output
+- **States.** Naming them with `enum` puts the names in the waveform. Choose the encoding yourself with `{A = 3'b001, …}`. To store plain bits in a state you need a cast, `state_t'(bits)`.
+- **Next state.** <Try on="fsm" do="8">The default</Try> covers every case in which `w` is 0, and the unused fourth code.
+- **Reset.** <Try on="fsm" do="21">This one</Try> is synchronous, so it needs a clock edge while `reset` is 1.
 
-  always_ff @(posedge clk)             // state register
-    if (reset) ps <= A;
-    else       ps <= ns;
-endmodule
+A **Moore** output depends on the state alone. A **Mealy** output also reads the input, here `assign z = (ps == B) && w;`, so it can answer a cycle earlier. It also moves whenever `w` does, in the middle of a cycle too. Both, sampled just before each clock edge:
+
+```text
+cycle  1 2 3 4 5 6 7 8
+w      0 1 1 0 1 1 1 0
+Moore  0 0 0 1 0 0 1 1
+Mealy  0 0 1 0 0 1 1 0
 ```
 
-With `w` held at 1 after reset, `z` becomes 1 after the second clock edge. The default `ns = A` covers every case where `w` is 0.
+When the machine also has to steer registers and adders, draw it as an [[hardware/digital-design/algorithmic-state-machines|algorithmic state machine]] first.
 
 ## Test benches
 
-- Simulation-only modules, with no ports, that drive the device under test and check its outputs
-- Control timing of signals using:
-  - Delay: `#<time>`
-  - Edge-sensitive: `@(<pos/neg>edge <signal>)`
-  - Level-sensitive: `wait(<expression>)`
-- Output test results using `$display` and related system tasks
-- Format specifiers for output: `%h` (hex), `%d` (decimal), `%b` (binary), `%t` (time)
+A module without ports that drives the one under test. [[hardware/digital-design/quartus-workflow|The Quartus and ModelSim workflow]] shows how to run it, and [[hardware/digital-design/system-verilog|SystemVerilog]] has one for a circuit without a clock.
 
-```systemverilog
-module detect11_tb;
-  logic clk, reset, w, z;
-  detect11 dut (.*);
+<Listing file="verilog-review-experiments/detect11.sv" lines="25-41" />
 
-  initial clk = 0;
-  always #5 clk = ~clk;                // 10-unit clock period
+It prints `t=30 z=1`.
 
-  initial begin
-    // change inputs at falling edges, away from the rising edge
-    reset = 1; w = 0; @(negedge clk);
-    reset = 0; w = 1; @(negedge clk);
-                      @(negedge clk);
-    $display("t=%0t z=%b", $time, z);   // expect z=1
-    $finish;
-  end
-endmodule
-```
+<VSheet>
 
-## Related
+| To | Watch out |
+| --- | --- |
+| Wait 10 time units<br/>`#10;` | `` `timescale `` sets the unit. |
+| Wait for an edge, or for eight<br/>`@(negedge clk);`<br/>`repeat (8) @(negedge clk);` | Change inputs at the falling edge, half a period away from the edge that reads them. |
+| Wait until something is 1<br/>`wait (done);` | Goes straight on if it already is. |
+| Try every input<br/>`for (int i = 0; i < 8; i++) begin {SEL, I, J} = i; #10; end` | With `logic [2:0] i` it never ends: 7 + 1 is 0. |
+| Check<br/>`if (z !== 1) $error("z is %b", z);` | With `!=`, an x passes without a word. |
+| Print once<br/>`$display("%0t %b %h %0d", $time, a, b, c);` | Straight after `q <= 1;` it shows the old `q`. `$strobe` waits for the new one. Plain `%d` pads with spaces. |
+| Print at every change<br/>`$monitor("%b", z);` | One at a time: a second call replaces the first. |
+| Stop<br/>`$finish;` or `$stop;` | A bench with a running clock never stops by itself. `$stop` leaves the simulator open. |
 
-- [[hardware/digital-design/system-verilog|SystemVerilog]]
-- [[hardware/digital-design/algorithmic-state-machines|Algorithmic State Machines]]
+</VSheet>
+
+## It printed x, or inferred a latch
+
+<VSheet>
+
+| You see | Look for |
+| --- | --- |
+| x from time zero | Follow it back to the first signal that is x. If that's a register, it was never reset, or `reset` fell before the first clock edge. |
+| x from an `always @(*)` that sets a constant | It never ran. Use `always_comb`. |
+| x that starts later | An index past the end, a memory word nobody wrote, or two drivers that disagree on one wire. |
+| z | Nothing drives it: a misspelled name, an unconnected port, or a tri-state buffer that's off. |
+| No x, but a wrong branch | `if (x)` takes the `else`, and `case (x)` the `default`. Test the condition with `$isunknown`. |
+| An inferred latch | [[hardware/digital-design/system-verilog\|A path that never assigns the output]]: an `if` without `else`, a `case` without `default`. Assign a default at the top of the block. In `always_comb`, Quartus can stop with [error 10166](https://community.altera.com/discussions/quartus-prime/false-latching-error/233462); Icarus says nothing. |
+| `y is not a valid l-value` | A block assigns `y`, which was declared as a net. Write `output logic y`. |
+
+</VSheet>
+
+ModelSim draws x as a red line, and [[hardware/digital-design/waveform-diagram|reading a waveform backwards]] finds where it began.

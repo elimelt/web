@@ -8,6 +8,8 @@ mkdir -p out bin
 gcc -O2 -Wall -o bin/cache_chase cache_chase.c -lm
 gcc -O2 -Wall -o bin/transpose transpose.c
 gcc -O2 -Wall -o bin/transpose_bench transpose_bench.c
+gcc -O2 -Wall -o bin/row_sweep row_sweep.c
+gcc -O2 -Wall -o bin/transpose_tiled transpose_tiled.c && bin/transpose_tiled
 
 # 1. Latency: working-set sweep, conflict strides, AMAT mix, transpose timing.
 taskset -c $CORE bin/cache_chase ws 5 > out/ws.jsonl  # the published sweep ran on cores 2,3
@@ -47,3 +49,14 @@ done
 # 4. Summary, and the figure's test fixture.
 python3 analyze.py out > results.json
 python3 make_fixture.py ../../../../quartz-site/plugins/mdx/test/cache-3c.fixture.json
+
+# 5. The row length figure: counted misses, timed sizes (published from a
+# second machine, see out/transpose-sweep-machine.txt), and the rule.
+bin/row_sweep 64 640 1 > out/row_sweep.txt
+: > out/transpose-sweep.jsonl
+for n in $(seq 200 300) $(seq 1000 2 1050) 1023 1025; do
+  taskset -c $CORE bin/transpose_bench $n $n 3 >> out/transpose-sweep.jsonl
+done
+python3 row_rule.py
+gcc -O2 -Wall -o bin/replacement replacement.c && bin/replacement > out/replacement.txt
+python3 make_row_figure.py > ../../../../src/figures/hardware/computer-architecture/caches-virtual-memory/row-length/data.json

@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Notes on Platt's Strong Inference, a method of structuring research around competing hypotheses and experiments designed to exclude them, with the Meselson and Stahl experiment as the worked example."
+description: "How to pick the next experiment: list the rival explanations, write down what each predicts, and count what a result could rule out. Worked on a 44 ms network stall, then on Platt's 1964 paper and the Meselson and Stahl experiment."
 sources:
   - title: "Strong Inference, John R. Platt, Science 146 (1964)"
     url: https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf
@@ -24,86 +24,101 @@ sources:
   - title: "The Weakness of Strong Inference, O'Donohue and Buchanan, Behavior and Philosophy 29 (2001)"
     url: https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37
     type: paper
+  - title: "Linux v6.18, include/net/tcp.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h
+    type: code
 ---
 
-John R. Platt's 1964 paper in *Science* opens by rejecting "a polite fiction that all science is equal". Some fields moved faster than others, and Platt finds the usual explanations, such as tractability of the subject, inadequate. The primary factor, he argues, is method. Without explicit alternative hypotheses, the time between decisive experiments goes to busywork, and researchers become "method-oriented" rather than "problem-oriented".
+A client sends 200 bytes to a server on the same machine, gets ten back, and asks again. A round trip like that should take a few hundredths of a millisecond. This one takes 44.
 
-The method he advocates, strong inference, applies the scientific method systematically in a repeated cycle. Each round devises alternative hypotheses and an experiment whose possible outcomes each exclude some of them, carries it out for a clean result, and starts again from the hypotheses that remain. Platt argues that the fastest-moving fields of his time, molecular biology and high-energy physics, applied this cycle consistently.
+<Listing id="code" file="strong-inference-experiments/stall.py" lines="6-9" name="stall.py, the client's side" />
 
-I keep these reading notes with [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]] as part of the method behind my paper reviews, since both concern research conducted by explicit method.
+You suspect the server. So you send 600 more requests, and they're as slow as you expected. Four other explanations expected that too. All five are below, with what each says six experiments would show, and the first of the six is filled in. You have time for one more. Which?
 
-## The cycle
+<EvidenceSheet id="sheet" />
 
-Platt states the method as steps applied "to every problem in science, formally and explicitly and regularly":
+## Count before you run
 
-1. **Devise alternative hypotheses.** Generate several competing explanations of the phenomenon.
-2. **Devise a crucial experiment.** Design one or more experiments with alternative possible outcomes, each of which will, as nearly as possible, exclude one or more of the hypotheses.
-3. **Carry out the experiment so as to get a clean result.**
-4. **Recycle.** Form subhypotheses that refine the possibilities that remain, and repeat.
+An experiment is worth what its results could strike, and you can read that off a row before anything has run. In the first row all five entries are the same. No result there can tell the explanations apart, however many requests you add.
 
-```mermaid
-flowchart TD
-    H[Devise alternative hypotheses]
-    E[Devise a crucial experiment that can eliminate some of them]
-    R[Carry out the experiment for a clean result]
-    X[Exclude the hypotheses the result rules out]
-    H --> E
-    E --> R
-    R --> X
-    X -->|recycle on what survives| H
-```
+Sending both halves in one write can come out two ways. A fast result strikes three explanations and a slow one strikes the other two, so at least two go. Having the client's kernel send at once splits them just as evenly. Each of the other three <Try on="sheet" do="count">strikes four or only one</Try>, which makes it a good bet if you already favour an explanation and a poor one if you don't.
 
-Each pass chooses a branch at one fork of what Platt, after Francis Bacon, calls the conditional inductive tree. He recommends spending a half hour or an hour a day on this analysis. The tree, the alternatives and the crucial experiments go in a permanent notebook.
+Then count again, because a result changes what the others are worth. <Try on="sheet" do="one">After one write</Try> only Pause and Ack are left, and both say that no segment was sent again. A moment ago that count could have struck Loss. Now it can't strike anything.
 
-An experiment is worth running, on this view, when one of its outcomes would rule something out. A result that merely fits the favored hypothesis leaves every rival standing.
+Price matters too. The kernel already keeps the number of segments sent again, and reading it takes a second, so read it first even if it strikes only one.<Side>Loss could have gone without any experiment. By default Linux waits [at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L163) before it repeats a lone segment, and the stall is 44.</Side>
 
-Platt condenses the method into one question:
+## Two cures, one cause
 
-> [!quote] The Question
-> "But sir, what experiment could disprove your hypothesis?" Or, on hearing an experiment described: "But sir, what hypothesis does your experiment disprove?"
+Run all six and Ack is the one left. No segment was sent again. Four writes took 44 ms and not 132. The other three experiments each brought a request down to 0.03 ms. Changing the server's kernel would have settled the matter in one run, but only because Ack was right, and you didn't know that.
 
-## Worked example: how DNA replicates
+Look at two of those three together. The stall goes away if the client's kernel sends at once, which is what `TCP_NODELAY` asks for. It also goes away if the server's kernel acknowledges at once, with `TCP_QUICKACK`. Which of the two was at fault?
 
-Platt cites the 1958 experiment of Meselson and Stahl, which showed that the two strands of the DNA double helix separate during replication. Three hypotheses were in play.
+Neither can stall a request by itself. The client's kernel follows [[flow-control#Silly window syndrome|Nagle's algorithm]] and keeps a small segment back while an earlier one is unacknowledged.<Side>The [manual page](https://man7.org/linux/man-pages/man7/tcp.7.html) says that data is held “until there is a sufficient amount to send out”, which sounds like Timer. But a single small write went out at once.</Side> The server's kernel puts off an acknowledgment for a while, hoping to send it along with a reply. And the server can't reply to half a request.
 
-- **Conservative:** the parent duplex stays intact; the copy is entirely new.
-- **Semiconservative:** the strands separate, and each daughter duplex has one old strand and one new strand.
-- **Dispersive:** old and new material are interspersed along every strand.
+<WaitRing />
 
-The crucial experiment labeled the parent DNA by density. *E. coli* grew for many generations with heavy ¹⁵N as its only nitrogen source, then was moved to ordinary ¹⁴N. In a cesium chloride density gradient, DNA collects where its buoyant density matches the solution. Heavy, light and hybrid DNA therefore form separate bands.
+Each wait ends when the next one does, so they last until the server's kernel gives up on a reply and acknowledges anyway. Cut the ring in any one place and all of it comes apart. A cure shows that the stall needed that wait. It doesn't show that the wait was a mistake.
 
-| Generations in ¹⁴N | Conservative | Semiconservative | Dispersive |
+The third cut is easy to miss once a socket option has worked. If the server replies to each half as it arrives, both kernels can keep their habits, and a request takes less than 0.06 ms. One write does better still: with no second half, there is nothing to hold.
+
+## Steps 1, 2, 3 and 1′
+
+John Platt described this way of working in [*Science* in 1964](https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf) and called it strong inference. He wanted it applied to every problem, “formally and explicitly and regularly”:
+
+1. Devise alternative hypotheses.
+2. Devise a crucial experiment, or several, whose possible outcomes would each exclude one or more of them.
+3. Carry it out so as to get a clean result.
+
+Then comes 1′: split what is left into sharper hypotheses, and go round again. He didn't call it 4, and with reason: what survives is the next list, not the answer.
+
+Ack says that the server's kernel is late. Linux's source sets the shortest delay at [40 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L155), and the clock said 43.99. Where do the other four come from?
+
+This kernel counts time in ticks of 4 ms, and a wait of ten ticks that starts between two of them has to be rounded up to eleven. That fits, which is all it has done so far. What would you run to strike it?<Side>Run the server on a kernel that ticks 1,000 times a second. If the rounding is to blame, the stall should shrink to 41 ms. That hasn't been tried here.</Side>
+
+Platt turns the same habit into a private test, for your own thinking as much as for other people's. On hearing an explanation, ask: “But sir, what experiment could disprove your hypothesis?” On hearing of an experiment, it becomes “But sir, what hypothesis does your experiment disprove?” I keep it with [[systems/research/methods/how-to-read-a-paper|the three passes]] as part of how I review papers.
+
+It works on a latency regression too: rerun the program on one thread, and if it's still slow, contention between its threads is struck. A [[profiling-tracing-flame-graphs|profile]] that shows no time in lock waits speaks against contention as well, but a second profile of the same run says what the first one did.
+
+If all you want to know is whether the new version is faster, you needn't strike its rivals one by one: [[experiments-and-benchmarking|hold them equal]].
+
+## One band, then two
+
+One of Platt's own examples has three explanations and two experiments. When a DNA double helix is copied, where does the old material go? Meselson and Stahl grew bacteria on heavy nitrogen for 14 generations, moved them to ordinary nitrogen, and spun their DNA in a salt solution, where it settles in a band according to its density.
+
+| After | Old helix stays whole | Each copy gets one old half | Old pieces scattered through both |
 | --- | --- | --- | --- |
-| 1 | heavy band and light band | one hybrid band | one hybrid band |
-| 2 | heavy band and light band | hybrid and light bands, equal amounts | one band, lighter than hybrid |
+| 1 generation | a heavy band and a light one | one band, halfway between | one band, halfway between |
+| 2 generations | a heavy band and a light one | a halfway band and a light one | one band, nearer to light |
 
-After one generation the DNA formed a single hybrid band, which excludes the conservative hypothesis. After two generations it formed hybrid and light bands in equal amounts, which excludes the dispersive one. Every outcome the experiment could have produced would have excluded at least one hypothesis.
+After one generation there was a single band, halfway between. What does that strike?
 
-In the figure below the protocol can be edited: the medium and length of each growth step, and whether the DNA is heated before centrifugation, which separates every duplex into its two strands. Each tube shows the bands one hypothesis predicts and which hypotheses that outcome would exclude. After one generation in ¹⁴N, semiconservative and dispersive replication predict the same hybrid band unless the DNA is heated first.
+Only the first column. The other two both predicted it, so a sharper band or a tenth repeat would have left them where they were. It took the second generation to part them: a halfway band and a light one, in equal amounts, and scattering was struck.
 
-<MeselsonStahlBands />
+Platt reports that the experiment showed the two strands separating. [The paper](https://doi.org/10.1073/pnas.44.7.671) claims less: each molecule has two halves that stay whole, and “it has not been shown that the molecular subunits found in the present experiment are single polynucleotide chains”. The strikes were sound. What the survivor's halves were made of was a question for the next list.
 
-## Why it works
+## When a strike is wrong
 
-Platt's case for holding several hypotheses at once quotes T. C. Chamberlin's 1890 "method of multiple working hypotheses". A researcher with one hypothesis grows attached to it and presses the facts to fit it. Holding several turns a conflict between people, each with a ruling theory, into a conflict between ideas.
+Each prediction leans on assumptions that the sheet doesn't show. Ack says that telling the server's kernel to acknowledge at once will cure the stall, as long as the option does that. But [Linux drops the setting](https://man7.org/linux/man-pages/man7/tcp.7.html) again by itself. Set it once, when the connection opens, and the server's kernel still delays its acknowledgment on nearly every one of 200 requests. Run the experiment that way and you strike the right explanation.
 
-Following Karl Popper, Platt treats exclusion as the secure step and holds that science advances only by disproof: "Any conclusion that is not an exclusion is insecure and must be rechecked." A crucial experiment is designed so that its result is informative whichever way it comes out.
+A philosopher would call this the Duhem–Quine problem: an experiment never tests a hypothesis alone, only together with whatever was assumed in predicting the result. [O'Donohue and Buchanan](https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37) hold it against Platt, along with a second objection, that you can't know the list of explanations is complete.
 
-For exploring the unknown, Platt calls the cycle the shortest path: "there is no faster method; this is the minimum sequence of steps." Steps 1 and 2 carry the difficulty. They are inventions "which must be cleverly chosen" so that hypothesis, experiment, outcome and exclusion form a rigorous syllogism. If the hypotheses omit the true explanation, the cycle excludes alternatives without converging on it.
+The sheet shows what that costs. Suppose Ack had never occurred to you. <Try on="sheet" do="without-ack one">One write then leaves Pause alone</Try>, and it's tempting to start looking for the pause. <Try on="sheet" do="without-ack one nodelay">One more experiment</Try> strikes Pause too. An empty sheet feels like failure, but it's what stops you fixing the wrong program: some explanation is missing, or some prediction was wrong.
 
-The same discipline applies to systems measurement. A latency regression fits many explanations at once (lock contention, cache misses, a changed workload). Rerunning on one thread is a crucial experiment, since a regression that persists excludes contention. Another profile of the same run excludes nothing. See [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking]] for recording such experiments.
+Platt trusts only the strikes: “Any conclusion that is not an exclusion is insecure and must be rechecked.” O'Donohue and Buchanan also find that he never showed the fast-moving sciences of his day to use the method more than the slow ones. The history may well be weak. Asking what tomorrow's experiment could strike doesn't depend on it.
 
-> [!note]- Criticism of Platt's historical claim
-> O'Donohue and Buchanan ([2001](https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37)) argue that Platt never shows that the fast-moving fields used strong inference more than the slow ones, and that closer readings of his case studies do not show the method in use. They add that the set of alternative hypotheses can never be enumerated completely. They also argue that, by the Duhem–Quine thesis, a "crucial" experiment excludes a hypothesis only together with the auxiliary assumptions used to derive its prediction. These points weaken the paper's account of why fields progress, though the cycle remains useful as a test of whether a planned experiment can rule anything out.
+<details>
+<summary>How the results were recorded</summary>
 
-## Sources
+A virtual machine with four cores (Intel Xeon, 2.1 GHz) and Linux 6.18.44, 29 December 2026. Client and server are two threads of one Python process, connected over the loopback. Each case ran three times with 200 requests. Times are medians of one request, the range over the three runs, taken with nothing else running by `python3 nagle_time.py 200 3` ([program](strong-inference-experiments/nagle_time.py), [output](strong-inference-experiments/nagle_time.txt)). The counts are the kernel's own, read in separate runs by `nagle_counts.py` ([program](strong-inference-experiments/nagle_counts.py), [output](strong-inference-experiments/nagle_counts.json)). They cover the whole machine, other traffic included, so a stray one or two means nothing.
 
-- [Strong Inference: Certain systematic methods of scientific thinking may produce much more rapid progress than others](https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf), John R. Platt, *Science* 146(3642):347–353, 1964. [doi:10.1126/science.146.3642.347](https://doi.org/10.1126/science.146.3642.347)
-- [The Replication of DNA in *Escherichia coli*](https://doi.org/10.1073/pnas.44.7.671), Meselson and Stahl, *PNAS*, 1958.
-- [The Weakness of Strong Inference](https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37), O'Donohue and Buchanan, *Behavior and Philosophy*, 2001.
+| Case | Time, ms | Delayed acknowledgments | Sent again |
+| --- | ---: | ---: | ---: |
+| Two writes, as they are | 43.99 | 200, 199, 199 | 0 |
+| Four writes of 50 bytes | 43.99 | 200, 200, 200 | 0 |
+| One write | 0.027 | 0 | 0 |
+| Client `TCP_NODELAY` | 0.029 to 0.032 | 0 | 0, 0, 1 |
+| Server `TCP_QUICKACK`, set before each read | 0.031 to 0.032 | 0 | 0 |
+| Server `TCP_QUICKACK`, set once | not timed | 200, 200, 199 | 0 |
+| Server replies to each half | 0.054 to 0.058 | 0 | 0 |
 
-## Related notes
-
-- [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]]
-- [[systems/research/methods/paper-review-template|Paper Review Template]]
-- [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and Benchmarking in Computer Architecture]]
+</details>

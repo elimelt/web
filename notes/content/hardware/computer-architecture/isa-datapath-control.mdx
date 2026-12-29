@@ -11,20 +11,14 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: How RV32I instructions are encoded and how a single-cycle datapath and a multicycle controller execute them, with decode and ALU control read from CVA6 and Rocket. The instruction mix and multicycle CPI of 18 Embench-IoT programs come from runs under an emulator.
+description: A processor is fixed wiring, and an instruction is a setting of its switches. One small loop buys the nine control lines of an RV32I machine, and jamming a line shows what each is for.
 sources:
-  - title: The RISC-V Instruction Set Manual, Volume I - Unprivileged ISA
-    url: https://riscv.github.io/riscv-isa-manual/snapshot/spec/
-    type: docs
   - title: RISC-V ISA manual source, RV32I chapter (riscv/riscv-isa-manual, src/unpriv/rv32.adoc)
     url: https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc
     type: docs
   - title: The RISC-V Instruction Set Manual, Volume II - Privileged Architecture
     url: https://riscv.github.io/riscv-isa-manual/snapshot/privileged/
     type: docs
-  - title: CVA6 (openhwgroup/cva6), commit e4184b6
-    url: https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a
-    type: source
   - title: Rocket Chip (chipsalliance/rocket-chip), commit 55bcad0
     url: https://github.com/chipsalliance/rocket-chip/tree/55bcad0f59436de98ea510334121de8546b9e9d7
     type: source
@@ -36,239 +30,177 @@ sources:
     type: source
 ---
 
-Why does a RISC-V branch keep bit 11 of its offset in instruction bit 7, the bit where a store keeps bit 0 of its immediate? Moving that one bit leaves every other immediate bit where the store format has it, so the hardware that assembles immediates needs less multiplexing ([[#RV32I encoding]]).
+Take `add a1, a0, a1` and `addi a0, a0, 4`. A machine that runs both needs one thing that a machine for either alone does not: a switch in front of the adder, to pick between a register and a number carried in the instruction.
 
-Encodings like these are part of the **instruction set architecture** (ISA), the specification of the instructions, their encodings, the architectural registers and the memory model that a processor implements. A microarchitecture implements the ISA with a **datapath**, the register file, ALU, memories and multiplexers that move and transform data. Its **control unit** is a function from the current instruction (and, in a multicycle or pipelined design, the current stage) to the multiplexer-select and enable signals that configure the datapath for that instruction.
+<TwoMuxes />
 
-Each instruction is fetched, decoded and executed, may access memory, and writes its result back. Processor designs differ in how many clock cycles those steps take and how much hardware they share.
+The instruction itself turns that switch. Some of its 32 bits name the registers, some may be a number, and the rest say how the switches must stand. That holds for the whole processor: it is fixed wiring, and an instruction is a setting of its switches.
 
-RV32I serves as the concrete ISA because its [specification](https://riscv.github.io/riscv-isa-manual/snapshot/spec/) is small enough to decode by hand. Two open cores also implement it in different styles: [CVA6](https://github.com/openhwgroup/cva6), a six-stage in-order pipeline written by hand in SystemVerilog, and [Rocket](https://github.com/chipsalliance/rocket-chip), a five-stage in-order core generated from Chisel. In [[hardware/computer-architecture/index|the computer architecture map]], the single-cycle and multicycle designs come before [[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipelining]] and [[hardware/computer-architecture/out-of-order-execution|out-of-order execution]].
+## Run a loop and buy what it needs
 
-## RV32I encoding
+Here is a loop that adds up an array, and what clang makes of it for RV32I, the base 32-bit RISC-V instruction set. On entry `a0` holds `p` and `a1` holds `n`.
 
-RV32I instructions are 32 bits and aligned on a four-byte boundary. The specification defines four core formats (R, I, S, U) and two variants (B, J) that differ from S and U only in how the immediate is encoded. `opcode` (bits 6:0) is in the same place in every format, so decode can begin before the other fields are interpreted. In the layout below, as in the specification, `imm[x]` names bit x of the immediate value, not a bit position in the instruction.
+<Listing file="isa-datapath-control-experiments/figure/sum.c" lines="6-10" name="sum.c" />
+
+<Listing file="isa-datapath-control-experiments/figure/sum.s" lang="riscv" name="sum.s, clang 18 at -O2" />
+
+The first line needs very little. The PC, a register, holds the address of the instruction, and a memory hands over the word stored there. Out of 32 registers one is read, here `zero`, which always reads as 0. An adder adds the instruction's own number, the sum goes into `a2`, and the PC moves on by 4. All of it happens between two ticks of one clock, and nothing has to be chosen.
+
+The instructions below ask for things that machine can't do. In the drawings, `rs1` and `rs2` are the registers an instruction reads, `rd` is the one it writes, and `imm`, for immediate, is the number it carries. The blue name belongs to the control line that sets the switch.
+
+Cover the drawings and say what you would buy for each. (`bge` can wait: it is a branch, like `bne`.)
+
+<Purchases />
+
+The branch is the expensive customer. `bne` has to compare `a0` with `a1` and also work out where `loop` is, 12 bytes back from the PC. A comparator of its own does the first job. That leaves the adder free for the second, once a switch can put the PC on its left input.
+
+The last two rows come from around the loop. `sum` ends with a `jalr`, which jumps to the address in `ra` and offers `PC + 4` as its result. Its destination here is `zero`, where writes are lost, and that makes it a return. The `sw` is in `main`, which stores the answer.
+
+Most of the lines select one of several inputs. `RegWEn`, register write enable, and `MemRW` only say whether anything is written. That makes eight lines. The ninth, `BrUn`, tells the comparator to read its inputs as unsigned numbers, and a loop over an `int` never asks for it.
+
+## The word is the setting
+
+All nine lines leave one block of logic, the decoder. It looks at the instruction word and, for a branch, at the comparator's answer. This is the word for `bne a0, a1, loop`, `0xfeb51ae3`, cut where the decoder cuts it:
 
 ```text
-bit:     31          25 24  20 19  15 14  12 11          7 6      0
-R-type:  funct7         rs2    rs1    funct3 rd            opcode
-I-type:  imm[11:0]             rs1    funct3 rd            opcode
-S-type:  imm[11:5]      rs2    rs1    funct3 imm[4:0]      opcode
-B-type:  imm[12|10:5]   rs2    rs1    funct3 imm[4:1|11]   opcode
-U-type:  imm[31:12]                          rd            opcode
-J-type:  imm[20|10:1|11|19:12]               rd            opcode
+1111111 01011 01010 001 10101 1100011
+imm     rs2   rs1   f3  imm   opcode
+        a1    a0    bne       branch
 ```
 
-`rs1`, `rs2`, and `rd` sit in the same bit positions in every format that uses them, so the register file read ports can be addressed before decode has resolved the instruction. The cost appears in the S format, whose immediate is split between bits 31:25 and the bits where other formats keep `rd`. The sign bit of every immediate is instruction bit 31, so sign extension runs in parallel with decoding.
+The two pieces marked `imm` hold the offset, −12. The opcode says what kind of instruction it is, and most lines depend on it alone. The three bits of `f3` tell relatives apart, such as `bne` from `beq`.
 
-B and J immediates encode offsets in multiples of 2 bytes. The encoding does not shift an S- or U-style immediate left by one in hardware. It keeps the sign bit and `imm[10:1]` in the instruction bits where the S and I formats put them and moves the displaced bit elsewhere, as with the branch's `imm[11]` in bit 7. The specification states that this rotation reduces instruction signal fanout and immediate multiplexer costs "by around a factor of 2" ([`rv32.adoc`](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc)).
+Now be the decoder: say how the nine lines must stand for `lw`, then look.
 
-For example, `add x5, x6, x7` is R-type with `opcode=0110011`, `funct3=000`, `funct7=0000000`, `rd=00101`, `rs1=00110`, `rs2=00111`. Concatenated, the fields give `0000000 00111 00110 000 00101 0110011` = `0x007302B3`.
+<DecoderTable />
 
-`addi x5, x6, -1` is I-type with `imm=111111111111` (-1 in 12-bit two's complement) and `opcode=0010011`, giving `0xFFF30293`. `beq x5, x6, -8` encodes the 13-bit offset `1111111111000` as `imm[12|10:5]=1111111` in bits 31:25 and `imm[4:1|11]=11001` in bits 11:7, giving `0xFE628CE3`. All three agree with `llvm-mc -triple=riscv32 -show-encoding` and with the figure's decoder.
+An X means that nothing listens. `add` takes both numbers from registers, so `BSel` points away from the immediate, and whatever `ImmSel` does goes unseen. The designer may leave such an entry open and let the tools fill in 0 or 1, whichever makes the logic smaller. It is the [[karnaugh-maps|don't-care]] of a Karnaugh map. In a decoder for these nine lines, open entries cut the count from 130 gates to 116.
 
-The figure below starts from that `beq` word. Pressing a bit flips it and decodes the word again: a flip in bits 31:7 changes a register, a function code or the immediate, while a flip in `opcode` changes the format and with it which bits form the immediate. The lines run from each instruction bit to the immediate bit it supplies.
+Rocket, an open RISC-V core, writes its decoder as this kind of table. Here are four rows, with 5 of the 27 columns:
 
-<RvEncoding word="0xFE628CE3" />
+| | Input 2 | Input 1 | Immediate | ALU does | Write `rd` |
+|---|---|---|---|---|---|
+| `ADD` | `RS2` | `RS1` | `X` | `ADD` | Y |
+| `SUB` | `RS2` | `RS1` | `X` | `SUB` | Y |
+| `LW` | `IMM` | `RS1` | `I` | `ADD` | Y |
+| `BNE` | `RS2` | `RS1` | `SB` | `SNE` | N |
 
-CVA6's `sign_extend` block builds every immediate variant from `instruction_i[31]` unconditionally, beside the main decoder block. It then selects one with `imm_select`, which the decoder sets from `opcode`:
+The `X` is there too. `BNE` is not what you would expect from our machine: Rocket compares in the ALU ("set if not equal") and has another adder for the target.<Side>[`IDecode.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/IDecode.scala), names shortened. A word that matches no row gets X in every column but the first, `legal`, which is N. The trap that follows throws everything else away. The adder for the target is in [`RocketCore.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/RocketCore.scala#L622).</Side> The instruction set fixes what `bne` means, and each design buys its own parts for it. More of that core is read in [[rtl-reading-lab|the RTL lab]].
 
-```systemverilog
-imm_i_type = {{CVA6Cfg.XLEN - 12{instruction_i[31]}}, instruction_i[31:20]};
-imm_s_type = {{CVA6Cfg.XLEN - 12{instruction_i[31]}}, instruction_i[31:25], instruction_i[11:7]};
-imm_sb_type = {{CVA6Cfg.XLEN - 13{instruction_i[31]}}, instruction_i[31], instruction_i[7],
-               instruction_i[30:25], instruction_i[11:8], 1'b0};
+## Jam one switch
+
+Suppose one of those lines breaks. Below, `WBSel` is stuck at ALU, so whatever the ALU makes is what gets written back. `sum` still runs its 22 instructions and returns.
+
+<JammedDatapath id="machine" />
+
+The cells marked red are the instructions that asked for something else. The `jalr` loses nothing, since its result goes to `zero`. Each of the four loads leaves an address in `a3` where a number should be, and `sum` adds up four addresses. It still stops on time, because `a0` and `a1`, which decide that, never pass through a load.
+
+Any jam can be read this way: find the instructions that wanted something else, and ask what each one loses. Try it on `RegWEn` stuck at 0, or `ASel` stuck at `rs1`, before you press.
+
+Some jams cost nothing. <Try on="machine" do="BrUn=1">`BrUn` at unsigned</Try> changes nothing here. It would if `n` were −1: `bge` would take that for 4,294,967,295, and the loop would run off the array.
+
+<Try on="machine" do="RegWEn=1">`RegWEn` at 1</Try> returns the right sum as well, but watch the registers.
+
+A branch has no destination. The bits where one would be, 11 to 7, are part of its offset. With the write line stuck, the register file takes them for a name: in `bne` they read 10101, which is register 21, or `s5`. The value it gets is whatever `WBSel` lets through. The decoder had left that open, because a branch writes nothing. An X is safe only as long as the lines around it work.
+
+Nobody notices, since neither `sum` nor `main` uses `s5`. But the calling convention says that a function must leave `s5` as it found it, so some other caller would lose a value, far from the fault.
+
+## Why a branch hides bit 11 in bit 7
+
+`ImmSel` chooses among five ways to gather a number from the word, one for each format. The B format, for branches, looks scrambled. Offset bits 10 to 1 come in two runs, the sign is in bit 31, and bit 11 sits alone in instruction bit 7, where a store keeps its bit 0.
+
+A branch target is always even, so bit 0 needn't be stored. The obvious plan is then to take a store's field and shift it left by one. Choose that plan and see what happens to the wires.
+
+<ImmediateWires id="wires" />
+
+A shift by one moves every bit. Each of the ten middle bits would come from one place for a store and from the next place for a branch, which means another wire and a wider switch for all ten. RISC-V leaves those ten where the store has them.
+
+Only bit 11 has to move, into the slot that bit 0 no longer needs. <Try on="wires" do="riscv S">The store's wires</Try> and <Try on="wires" do="riscv B">the branch's</Try> differ in that one line, apart from the sign. `jal` borrows from `lui` and the loads in the same way.
+
+The [manual](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc) puts the saving at "around a factor of 2". By this count it is 37 wires against 65, and in gates 128 against 194. The assembler does the scrambling once, and the hardware never undoes a shift.
+
+Two more choices in the format save time instead of wires. The sign is always bit 31, so filling the upper bits doesn't wait for the decoder. And the register names never move, whatever the format, so the registers can be read while the decoder is still working.
+
+## Everyone waits for the load
+
+One tick has to be long enough for the slowest instruction. Follow the black wires in the machine above and add up the parts they pass, with round numbers: 200 ps for a memory or the ALU, 100 ps to read or write a register.
+
+<ClockPaths clock="long" />
+
+A load uses all five parts one after another, so its 800 ps becomes the [[static-timing-analysis|clock period]]. `add` has its answer after 600 ps and then waits, every time. This also assumes a memory that answers in 200 ps, which only a [[caches-virtual-memory|cache]] can, and only when it has the word.
+
+## Short cycles, several of them
+
+The other way is to tick every 200 ps and do one part per tick, with registers between the parts to hold what the next one needs. The decoder becomes a [[algorithmic-state-machines|state machine]], because its lines now depend on the word and on the step. In return, one memory can serve both instructions and data, and the ALU can also step the PC.
+
+<ClockPaths clock="short" />
+
+An instruction now takes only the cycles it needs, and still `add` gains nothing: 800 ps, as before. A register step fills half of its cycle and pays for all of it. The branch gets faster, the load gets slower, and the rest stay where they were.
+
+So the average number of cycles is 4, plus the share of loads, minus the share of conditional branches. At 4 cycles of 200 ps the two machines tie, and short cycles win where branches outnumber loads. In how many of 18 real programs is that? Guess first. They come from the Embench suite.<Side>Compiled for RV32IM. RV32I alone has no multiplication, and without it the same programs run 1.46 times as many instructions at the median, and 25.3 times at worst.</Side>
+
+<LoadsBranches id="mix" />
+
+Only four gain, and none more than 4%, because most programs load more often than they branch. The register step matters more than the program does. At <Try on="mix" do="80">80 ps</Try> no program gains from short cycles, and at <Try on="mix" do="125">125 ps</Try> all of them do. A short cycle is as long as the longest part, so its gain depends on how evenly the work was cut.
+
+Look at the bars once more: in every short cycle, four of the five parts stand idle. Giving them the next instructions to work on is [[pipelining-hazards-branch-prediction|pipelining]], and it needs the second memory and the spare adder back.
+
+<details>
+<summary>The other instructions, as settings</summary>
+
+| Instruction | What it does | Settings that differ from `addi` |
+|---|---|---|
+| `lui` | `rd` = upper 20 bits | ImmSel U; the ALU passes its second input |
+| `auipc` | `rd` = PC + upper 20 bits | ImmSel U, ASel PC |
+| `jal` | jump within ±1 MiB, `rd` = PC + 4 | ImmSel J, ASel PC, PCSel ALU, WBSel PC+4 |
+| `jalr` | jump to `rs1` + number, bit 0 cleared | PCSel ALU, WBSel PC+4 |
+| `beq`, `blt`, ... | jump within ±4 KiB, or not | as `bne`; BrUn is unsigned for `bltu`, `bgeu` |
+| `lb`, `lh`, `lbu`, `lhu` | load 1 or 2 bytes | as `lw`; then pick the bytes and extend them |
+| `sb`, `sh` | store 1 or 2 bytes | as `sw`; only those bytes are written |
+
+`sub` and `sra` differ from `add` and `srl` in bit 30 of the word. `addi` has no such twin, because its bit 30 belongs to the number. The decoder must therefore look at the opcode before it believes bit 30.
+
+A trap, for an illegal word or an interrupt, is one more input to the switch in front of the PC. The machine saves the PC in `mepc` and the reason in `mcause`, and goes on at the address in `mtvec`. `mret` goes back and restores the [[kernel-abstraction|privilege mode]]. In a machine that has several instructions under way, [[out-of-order-execution|stopping cleanly]] is harder.
+
+</details>
+
+<details>
+<summary>Three words put together by hand</summary>
+
+`add x5, x6, x7` has opcode 0110011, `rd` 00101, `rs1` 00110, `rs2` 00111, and zeros in both function fields:
+
+```text
+0000000 00111 00110 000 00101 0110011
+= 0x007302b3
 ```
 
-(from [CVA6 `core/decoder.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/decoder.sv), commit `e4184b6`, reformatted)
+`addi x5, x6, -1` puts twelve ones, −1, where `add` has a function field and `rs2`:
 
-## Single-cycle datapath
-
-A single-cycle RV32I core executes one instruction per clock. The PC, register file and data memory update at the rising edge, and everything between them is combinational. A load passes through instruction memory, register read, ALU, data memory and the register write in that one cycle. The clock period is therefore bounded by the slowest instruction (the load), even though register-register ALU operations need less time.
-
-The datapath below follows a teaching organization of RV32I in which the ALU also computes branch and jump targets. The PC then has two sources (PC + 4 and the ALU output), and a separate comparator evaluates branch conditions. Its nine control signals are `PCSel`, `ImmSel` (immediate format), `RegWEn` (register write enable), `BrUn` (unsigned compare), `ASel` and `BSel` (the ALU's operand sources), `ALUSel`, `MemRW`, and `WBSel` (the value returned to `rd`). Patterson and Hennessy's RISC-V datapath (*Computer Organization and Design, RISC-V Edition*, chapter 4) adds a branch-target adder and names the corresponding signals `ALUSrc`, `MemtoReg`, `MemRead`/`MemWrite`, `RegWrite` and `PCSrc`.
-
-| Instruction | ASel, BSel, ALUSel | WBSel | PCSel |
-|---|---|---|---|
-| R-type | rs1, rs2, by funct3/funct7 | ALU | PC+4 |
-| I-type ALU | rs1, imm, by funct3 | ALU | PC+4 |
-| Load | rs1, imm, add | Mem | PC+4 |
-| Store | rs1, imm, add | none | PC+4 |
-| Branch | PC, imm, add | none | ALU if taken |
-| `jal` | PC, imm, add | PC+4 | ALU |
-| `jalr` | rs1, imm, add | PC+4 | ALU, bit 0 cleared |
-| `lui` | unused, imm, pass B | ALU | PC+4 |
-| `auipc` | PC, imm, add | ALU | PC+4 |
-
-The figure runs the following C program, compiled by clang 18 at `-O2` for plain RV32I and linked at address `0x1000`, one clock cycle per step. Its 37 dynamic instructions use all six formats.
-
-```c
-int a[4] = {3, -1, 4, 1};
-int total;
-int sum(const int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }
-int main(void) { total = sum(a, 4); return 0; }
+```text
+111111111111  00110 000 00101 0010011
+= 0xfff30293
 ```
 
-<RvDatapath start="lw" />
+`beq x5, x6, -8` has the offset 1111111111000, thirteen bits. Bit 12 and bits 10 to 5 go on the left, bits 4 to 1 and bit 11 on the right:
 
-Because each instruction completes within one cycle, the design needs no hazard logic. Each unit performs one job per instruction, so instruction and data memories are separate and the PC has its own +4 adder. Both memories are assumed to answer within the cycle. Real memories take many cycles, which [[hardware/computer-architecture/caches-virtual-memory|caches]] hide only in part.
-
-CVA6's integer register file is the flip-flop structure that the model assumes, parameterized over read ports and commit (write) ports:
-
-```systemverilog
-for (genvar i = 0; i < NR_READ_PORTS; i++) begin
-  assign rdata_o[i] = mem[raddr_i[i]];
-end
+```text
+1111111 00110 00101 000 11001 1100011
+= 0xfe628ce3
 ```
 
-(from [CVA6 `core/ariane_regfile_ff.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/ariane_regfile_ff.sv), commit `e4184b6`)
+All three agree with `llvm-mc -triple=riscv32 -show-encoding`.
 
-Reads are combinational (a multiplexer on the address, not a clocked read). Writes are synchronous and gated per commit port by a write-enable decoder. The decoder enables `x0` like any other register. `issue_read_operands.sv` sets the parameter `ZERO_REG_ZERO` for the integer file, and with it set the same clocked block assigns `mem[0] <= '0`, which overrides any write to `x0` in that cycle.
+</details>
 
-## Multicycle controller
+<details>
+<summary>How the numbers were made</summary>
 
-Splitting fetch, decode, execute, memory access, and write-back into separate cycles turns the single combinational controller into a finite state machine. Values that must survive from one cycle to the next (the fetched instruction, the register operands, the ALU result, the loaded word) are held in non-architectural registers. In a Moore-style controller each state fixes the control signals for its cycle, and the opcode selects the next state after decode.
+**The machine.** Its model runs in the page. It matches the [Unicorn](https://github.com/unicorn-engine/unicorn) emulator after each of the 36 instructions of the whole program and on 518 random ones that cover 37 instructions of RV32I, all but `fence`, `ecall` and `ebreak`. Every jammed run ends as it does in [a second machine](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/figure/jammed.py), written separately in Python. An open line carries its first setting: I, signed, `rs1`, ALU.
 
-In the multicycle MIPS design of Patterson and Hennessy's earlier editions, branches take 3 cycles (IF, ID, EX), ALU operations and stores take 4, and loads take 5 (IF, ID, EX, MEM, WB).
+**Gates.** AND, OR and NOT cells after `yosys` 0.33 with `abc`, from [these files](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/gates). The decoder covers the same 37 instructions and doesn't check for illegal words. The wire count leaves out the sign's wires, which are the same in both layouts.
 
-CPI rises above 1, but the clock period falls to the longest single step instead of the longest whole instruction. One ALU and one memory serve every step. In that design the ALU also increments the PC during fetch and computes the branch target during decode. A pipeline forgoes this reuse, since all five stages are active at once and each needs its own resources.
+**The 18 programs.** All of [Embench-IoT](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70) but wikisort, which needs floating point in software. Built with clang 18.1.3 at `-O2`, with `memcpy` and its like copying one byte at a time, which adds loads and stores. Each program's own check of its result passed, and [`mix.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/mix.py) counted every instruction of the timed part in Unicorn. Jumps, multiplications and divisions are taken as 4 cycles, which flatters a divider. Loads are 0.2% to 61% of the instructions, median 18%, and conditional branches 2% to 38%, median 11%. That gives 3.84 to 4.23 cycles per instruction, median 4.04.
 
-## ALU control and register-register instructions
+The delays are round numbers for the argument, not measurements.
 
-`funct3` and `funct7` together select the ALU operation. Instruction bit 30 (`funct7[5]`) separates `SUB` from `ADD` and `SRA` from `SRL` in R-type, and `SRAI` from `SRLI` in the I-type shift encoding. `ADDI` has no subtract counterpart, and its bit 30 is part of the immediate, so the ALU decoder must check `opcode` before it interprets bit 30.
-
-Rocket's `IDecode` uses a truth table in place of a case statement on raw `funct3`/`funct7`. Each row is one instruction, keyed by a bit pattern over `opcode`, `funct3` and `funct7`, and maps to a fixed-width control-signal vector:
-
-```scala
-ADD->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_ADD, N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
-SUB->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_SUB, N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
-SLL->  List(Y,N,N,N,N,N,Y,Y,A2_RS2,A1_RS1,IMM_X,DW_XPR,FN_SL,  N,M_X, N,N,N,N,N,N,Y,CSR.N,N,N,N,N),
-```
-
-(from [Rocket Chip `src/main/scala/rocket/IDecode.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/IDecode.scala), commit `55bcad0`)
-
-At elaboration time, [`DecodeLogic`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/Decode.scala) passes the table to Chisel's `decoder` with `QMCMinimizer` (Quine-McCluskey minimization), treating `X` entries as don't-cares, and emits the resulting logic. The table enumerates every control signal for every instruction, so it is exhaustive and mechanically checkable.
-
-CVA6's ALU folds the base RV32I operations into a wider operation set, with RV64 and the Zba/Zbb bit-manipulation extensions among them. It switches on a decoded `operation` enum instead of raw `funct3`/`funct7` bits. The decoder performs that translation once, and each functional unit switches on the internal opcode:
-
-```systemverilog
-unique case (fu_data_i.operation)
-  ANDL, ANDN: result_o = operand_a & operand_b_neg[CVA6Cfg.XLEN:1];
-  ADD, SUB, ADDUW, SH1ADD, SH2ADD, SH3ADD: result_o = adder_result;
-  SLTS, SLTU: result_o = {{CVA6Cfg.XLEN - 1{1'b0}}, less};
-```
-
-(from [CVA6 `core/alu.sv`](https://github.com/openhwgroup/cva6/blob/e4184b665b7c777224688e8973167c8c5842762a/core/alu.sv), commit `e4184b6`)
-
-## Memory operations, control flow, and traps
-
-Loads use the I-type format and stores the S-type format, with a 12-bit signed byte offset added to `rs1`. `LB`/`LH`/`LW` and the unsigned `LBU`/`LHU` set the access width and whether the loaded value is sign- or zero-extended into `rd`.
-
-Branches (B-type: `BEQ`, `BNE`, `BLT`, `BLTU`, `BGE`, `BGEU`) compare `rs1` with `rs2`. A taken branch adds the sign-extended offset to the PC, giving a range of ±4 KiB; otherwise it falls through to `PC+4`.
-
-`JAL` (J-type, ±1 MiB) and `JALR` (I-type, target `rs1 + imm` with bit 0 cleared) are unconditional. Both write `PC+4` into `rd` (by convention `x1`, the return address register) before jumping. Call and return are built this way, without dedicated instructions, and the figure's program returns from `sum` with `jalr zero, 0(ra)`.
-
-The U-type instructions supply upper bits. `LUI` places `imm[31:12]` in `rd` with the low 12 bits zero, and `AUIPC` adds that value to the PC, so `AUIPC` followed by `JALR` reaches any 32-bit PC-relative target.
-
-A trap (an exception or interrupt) into machine mode records the PC in `mepc` and the cause in `mcause` and jumps to the handler address in `mtvec`. `MRET` restores the PC and the previous privilege mode (`SRET` for traps delegated to S-mode), as the [privileged specification](https://riscv.github.io/riscv-isa-manual/snapshot/privileged/) defines. In a single-cycle or multicycle design this is one more input to the PC multiplexer. In a pipelined design, later instructions are already in flight when the trap is detected, which makes it a [[hardware/computer-architecture/out-of-order-execution#The reorder buffer makes exceptions precise|precise-exception]] problem.
-
-## Instruction mix of real programs
-
-Eighteen of the 19 [Embench-IoT](https://github.com/embench/embench-iot) programs were compiled by clang 18.1.3 at `-O2` for RV32IM; wikisort needs software floating point and was left out. Each ran to completion under the [Unicorn](https://github.com/unicorn-engine/unicorn) emulator, which counted every instruction in each benchmark's timed region, and each program's own result check passed. Each class's share of dynamic instructions is given as the median and range across the 18 programs.
-
-| Class | Median | Range | Multicycle cycles |
-|---|---|---|---|
-| Loads | 17.7% | 0.17–61.1% | 5 |
-| Stores | 5.5% | 0.04–27.8% | 4 |
-| Conditional branches | 11.0% | 2.1–38.5% | 3 |
-| `jal`, `jalr` | 1.8% | 0.01–8.7% | 4 |
-| ALU, `lui`, `auipc` | 55.7% | 0.19–92.1% | 4 |
-| Multiply, divide | 0.64% | 0–17.8% | 4 (assumed) |
-
-nsichneu, C code generated from a Petri-net model, is 61.1% loads and 38.5% conditional branches with almost no arithmetic. The Montgomery multiplication in aha-mont64 is 92.1% ALU instructions.
-
-The median program's conditional branches are taken 59% of the time, with a range from 21% (nsichneu) to 99.6% (crc32). That fraction sets how much a [[hardware/computer-architecture/pipelining-hazards-branch-prediction|pipeline]] that always predicts fall-through loses.
-
-Built for RV32I alone, the same programs call software multiply and divide routines. Their dynamic instruction counts grow by a median factor of 1.46 and at most 25.3 (depthconv, a depthwise convolution kernel from TensorFlow Lite), and six programs are unchanged. The factor depends on the routines, which here are plain shift-and-add and shift-subtract loops.
-
-## CPI, clock period, and the single-cycle vs. multicycle vs. pipelined tradeoff
-
-| Design | CPI | Clock period bound | Hardware reuse |
-|---|---|---|---|
-| Single-cycle | 1 | Slowest instruction (load) | None; each unit used once per instruction |
-| Multicycle | 3 to 5 per instruction, averaged over the mix | Slowest single step | Full; one ALU, one memory |
-| Pipelined | Approaches 1 (plus hazard stalls) | Slowest stage plus pipeline-register overhead | None; each stage has its own units |
-
-Time per instruction is CPI times the clock period. Take stage delays of 200 ps for instruction fetch, ALU, and data access and 100 ps for register read and write, the figures Patterson and Hennessy use in their pipelining example.
-
-- Single-cycle: the load sets the period at 200 + 100 + 200 + 200 + 100 = 800 ps, so every instruction takes 800 ps.
-- Multicycle: the period is 200 ps. With the cycle counts in the mix table, the 18 measured mixes give CPI from 3.84 (tarfind) to 4.23 (nsichneu), median 4.04. The average instruction then takes 768 to 845 ps, median 809 ps, before the overhead of the extra state registers.
-- Pipelined: the period is again about 200 ps and CPI is near 1, so about 200 ps per instruction, four times faster than single-cycle.
-
-With every class but loads and branches at 4 cycles, CPI is 4 plus the load fraction minus the branch fraction. The multicycle design is therefore faster than the 800 ps single-cycle period exactly when conditional branches outnumber loads, which holds for 4 of the 18 programs. Its main advantage is hardware reuse. Pipelining keeps the short period and overlaps instructions, which brings CPI back toward 1 but introduces hazards.
-
-## Edge cases or limits
-
-RV32I alone has no multiply, divide, or floating point. Those are separate extensions (M, F/D) that plug into the same register-file and decode structure but add functional units. Rocket's `MulDiv` and CVA6's `serdiv` divide iteratively over several cycles, so dependent instructions wait for the result.
-
-Because `x0` is hardwired to zero, the register file must special-case register 0. Rocket's `RegFile.write` skips address 0, and its bypass network treats a read of `x0` as a bypass of the constant 0. CVA6 overrides `mem[0]` as described above.
-
-A taken branch or jump to a target that is not four-byte aligned (without the compressed extension) raises an instruction-address-misaligned exception. The exception is reported on the branch or jump rather than on the target.
-
-> [!note]- How this was measured
-> **Builds.** [`harness/build.sh`](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness)
-> compiles each [Embench-IoT](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70)
-> program (commit `09c2ed8`, `GLOBAL_SCALE_FACTOR=1`, `WARMUP_HEAT=0`) with clang 18.1.3
-> (`--target=riscv32-unknown-elf -mabi=ilp32 -ffreestanding`) and links it with ld.lld 18.1.3
-> against a small freestanding C library whose `memcpy` and similar routines copy one byte at a time,
-> which raises the load and store counts of programs that copy much. For `-march=rv32i` it adds
-> software multiply and divide routines. Three configurations: RV32IM `-O2` (the tables), RV32IM
-> `-Os`, RV32I `-O2`.
->
-> **Counting.** [`mix.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/mix.py)
-> runs each ELF in Unicorn 2.1.4, counts executions of every translated block between
-> `start_trigger` and `stop_trigger`, classifies each block's words by opcode, and records a branch
-> as taken when the next block does not start at the branch's PC + 4. Capstone 5.0.9 disassembles
-> every executed static instruction as a check of the classes (no mismatches), and a per-instruction
-> hook ([`check_codehook.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/check_codehook.py))
-> reproduced the counts exactly for crc32 and slre. Emulation is deterministic, and a full rebuild
-> and rerun gave byte-identical output, so the spread reported is across programs. The timed regions
-> hold 1.76 to 6.30 million instructions per program at RV32IM `-O2`. At `-Os` the median multicycle
-> CPI is 4.04 with the same range; RV32I `-O2` gives a median of 3.95. The cycle counts for jumps and
-> for multiply and divide (4 each) are assumptions; a multicycle divider takes many more cycles.
->
-> **Figure.** The model decodes and executes instruction words in the browser. Its tests compare it
-> with Unicorn on every cycle of the figure's program (PC, all registers, data and stack) and on 518
-> random instructions covering the 37 RV32I instructions other than `fence`, `ecall` and `ebreak`, and its
-> disassembly with `llvm-mc -M no-aliases`
-> ([`figure/make_fixture.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/figure/make_fixture.py)).
-> Machine: 4-vCPU KVM guest (Intel Xeon, 2.3 GHz), Linux 6.18, Python 3.13.18; no result depends on
-> timing.
->
-> ```sh
-> cd notes/content/hardware/computer-architecture/isa-datapath-control-experiments
-> git clone https://github.com/embench/embench-iot /tmp/embench && git -C /tmp/embench checkout 09c2ed8
-> python3 -m venv /tmp/venv && /tmp/venv/bin/pip install unicorn==2.1.4 capstone==5.0.9 pyelftools==0.33
-> for c in "rv32im -O2" "rv32im -Os" "rv32i -O2"; do set -- $c
->   ./harness/build.sh /tmp/embench /tmp/build/$1$2 $1 $2
->   /tmp/venv/bin/python -I harness/mix.py /tmp/build/$1$2/*.elf > results/$1$2.jsonl; done
-> /tmp/venv/bin/python -I harness/summarize.py results/*.jsonl > results/summary.json
-> ```
-
-## Sources
-
-- [The RISC-V Instruction Set Manual, Volume I](https://riscv.github.io/riscv-isa-manual/snapshot/spec/) and the [source of its RV32I chapter](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc)
-- [The RISC-V Instruction Set Manual, Volume II](https://riscv.github.io/riscv-isa-manual/snapshot/privileged/)
-- [CVA6 source, commit e4184b6](https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a)
-- [Rocket Chip source, commit 55bcad0](https://github.com/chipsalliance/rocket-chip/tree/55bcad0f59436de98ea510334121de8546b9e9d7)
-- [Embench-IoT, commit 09c2ed8](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70)
-- [Unicorn](https://github.com/unicorn-engine/unicorn)
-- D. A. Patterson and J. L. Hennessy, *Computer Organization and Design*, Morgan Kaufmann (RISC-V edition, chapter 4; the multicycle design is in the third edition, chapter 5)
-
-## Related notes
-
-- [[hardware/computer-architecture/index|A working map of computer architecture]]
-- [[hardware/computer-architecture/pipelining-hazards-branch-prediction|Pipelining, hazards, and branch prediction]]
-- [[hardware/computer-architecture/out-of-order-execution|Out-of-order and superscalar execution]]
-- [[hardware/computer-architecture/caches-virtual-memory|Caches and virtual memory]]
-- [[hardware/digital-design/system-verilog|SystemVerilog]]
-- [[hardware/digital-design/algorithmic-state-machines|Algorithmic state machines]]
+</details>

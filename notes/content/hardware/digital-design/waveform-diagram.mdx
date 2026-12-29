@@ -12,113 +12,89 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Reading signals and bus values over time in a waveform diagram, a glitch traced through a gate-level multiplexer, and the Verilog syntax for buses, multi-bit constants, concatenation and test benches.
+description: A multiplexer gives one wrong nanosecond, and its waveform says why. Read the picture backwards from any edge to its cause, then see which delays make a glitch, which gate removes it, and why a test bench misses it.
 sources:
   - title: UW CSE 369 lecture notes
     type: lecture
+  - title: "Eichelberger (1965), Hazard Detection in Combinational and Sequential Switching Circuits"
+    url: https://courses.e-ce.uth.gr/CE664/papers/Hazards-and-FV/eichelberger-hazard-detection-mv-algebra.pdf
+    type: paper
 ---
 
-A 2:1 multiplexer with both data inputs held at 1 should output 1 whatever its select signal does. Built from gates with 1 ns delays, it outputs 0 for 1 ns, starting 4 ns after the select falls. Plotting the value of each of its signals against time, in a waveform diagram, shows where that pulse comes from and how long each change takes to propagate.
+Both inputs of this multiplexer are 1, so whichever it selects, the output should be 1. Here it is 0 for one nanosecond.
 
-In the diagram each signal is a row, and all rows share one time axis running left to right. An undetermined value, such as a gate output before any input has reached it, is drawn as `X`.
+<WaveCursor id="run" />
 
-## Buses and waveforms
+`I` and `J` are the inputs. The select signal `SEL` falls at 10 ns and rises at 20, and the output `V` is 0 from 14 to 15. A wrong value that passes like this is called a *glitch*. Which gate made it, and why does it follow one change of `SEL` and not the other? The picture answers both, once it is read from right to left.
 
-Related wires interpreted together as a bit field form a **bus**, also called a **bit vector**. A vertical slice of the diagram at any time gives the full state of the system, with each bus's bits at that slice reading as a number.
+## Every row is a wire
 
-## Circuit timing behavior
+Each row belongs to a wire of this circuit. An `assign` is a gate, and `#1` means that its output answers its inputs 1 ns later. While `SEL` is 1, `w[0]` passes on `I`. While it is 0, `w[1]` passes on `J`. [[hardware/digital-design/system-verilog|SystemVerilog]] puts the same multiplexer together piece by piece.
 
-The course's simple model gives every gate a fixed delay, 1 ns for hand analysis, and its output responds 1 ns after an input changes. Real delays vary with load, voltage and temperature. For an FPGA, the vendor's timing analyzer computes them ([[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]).
+<Listing id="code" file="waveform-diagram-experiments/mux.sv" lines="1-20" name="mux.sv, simulated with Icarus Verilog 12" />
 
-Paths through a circuit have different delays. After an input change, the output can pass through wrong values (a **glitch**) before the slowest path settles. The 2:1 multiplexer in the code, built from two inverters and the AOI gate of [[#Verilog buses]], computes $V = I \cdot \mathit{SEL} + J \cdot \overline{\mathit{SEL}}$. We hold `I = J = 1`, so `V` should stay 1, and let `SEL` fall at $t = 0$:
+A vertical cut through the rows is the whole circuit at one moment. The figure lists the values where the cursor stands, and you can drag it, as in the wave window of [[hardware/digital-design/quartus-workflow|ModelSim]].
 
-```verilog
-module MUX2 (V, SEL, I, J);
-    output logic V;
-    input logic SEL, I, J;
-    logic SELN, VN;
-    assign SELN = ~SEL;
-    AOI G2 (.F(VN), .A(I), .B(SEL), .C(SELN), .D(J));
-    assign V = ~VN;
-endmodule
-```
+`w` is a *bus*: three wires under one name, drawn as one row with a number in it. The leftmost digit is `w[2]`, so 5 means 101. Now put the cursor <Try on="run" do="11">at 11.5 ns</Try>. There `w` is 4, or 100, which says that the OR gate puts out 1 while both of its inputs are 0. No gate rests in such a state. This one hasn't answered yet.
 
-```text
-t (ns) -1  0   1   2   3   4   5
-SEL    ‾‾‾‾\_______________________
-SELN   ________/‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾
-w[0]   ‾‾‾‾‾‾‾‾\___________________
-w[1]   ____________/‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾
-w[2]   ‾‾‾‾‾‾‾‾‾‾‾‾\___/‾‾‾‾‾‾‾‾‾‾‾
-VN     ________________/‾‾‾\_______
-V      ‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾\___/‾‾‾
-```
+The red stretches are `X`, the simulator's way of saying that it doesn't know. `V` starts with one because the first inputs have four gates to pass before they reach it. An `X` that never ends has a different cause, usually a signal that nothing drives.
 
-`w[0] = I & SEL` falls at 1 ns, but `w[1] = SELN & J` rises only at 2 ns, because `SELN` lags by 1 ns. For 1 ns both OR inputs are 0, and that pulse reaches `V` two gates later, from 4 to 5 ns. The longest path is five gates, and `V` is valid 5 ns after `SEL` changes.
+## Follow the edge back
 
-With these delays, when `SEL` rises instead, `w[0]` rises before `w[1]` falls. One OR input is always 1, and no glitch occurs.
+A gate's output changes only because one of its inputs did, one delay earlier. To explain an edge, find the gate that drives its row, move one delay to the left, and look only at the rows which that gate reads. One of them has an edge there, and it is the cause. Then ask the same of that edge.
 
-The figure below simulates the same circuit with a delay of 1, 2 or 3 ns on each gate. After `SEL` falls, both OR inputs are 0 for as long as the path through `SELN` and the lower AND is slower than the upper AND, and the pulse reaches `V` only if it is at least as long as the delay of each later gate. When the upper AND is the slower path, the glitch moves to the rising edge. The consensus term `I & J`, which the Boolean function does not need, keeps one OR input at 1 throughout and removes the glitch for every choice of delays.
+Below, this has been done for the moment `V` goes wrong. Where does the edge that puts `V` right again come from? Work it out, then press it.
 
-<GlitchMux />
+<EdgeTracer id="trace" />
 
-Registers keep such glitches out of downstream logic by sampling only at clock edges ([[hardware/digital-design/sequential-logic|Sequential Logic]]).
+Both ends of the pulse go back to the same edge of `SEL`. <Try on="trace" do="V@14">The fall</Try> came through four gates, and <Try on="trace" do="V@15">the rise</Try> through five. The fifth is the inverter that makes `SELN`. With all gates equally fast, its 1 ns is the width of the pulse.
 
-> [!note]- Checking the trace in a simulator
-> Giving each `assign` in `AOI` and `MUX2` a `#1` delay under `` `timescale 1ns/1ns `` and simulating with Icarus Verilog 12 reproduces this trace, including the 1 ns pulse on `V` at 4 ns and no pulse when `SEL` rises. A continuous-assignment delay in Verilog is inertial: a pulse shorter than the delay is filtered out. The pulse on `V` is exactly 1 ns wide, so it passes.
+Most code in a lab has no `#` delays, and then a whole chain of edges lands on one instant. There is nothing to measure to the left, and only what each gate reads tells cause from effect.<Side>Glitches hide there as well. Run without its `#1`s, this circuit shows no pulse, because `V` falls and rises again within the same instant.</Side>
 
-## Verilog buses
+A register breaks the chain in another way. The edge on its output was caused by the clock, and the new value is what its input held just before. Go on from that input.
 
-`[n-1:0]` declares an $n$-bit bus. Individual bits are accessed with array syntax, and `bus[msb:lsb]` takes a slice of the bus, such as `bus[4:2]`.
+## Two routes from one switch
 
-```verilog
-// SystemVerilog code for AND-OR-INVERT circuit
-module AOI (F, A, B, C, D);
-    output logic F;
-    input logic A, B, C, D;
-    logic [2:0] w; // necessary
-    assign w[0] = A & B;
-    assign w[1] = C & D;
-    assign w[2] = w[0] | w[1];
-    assign F = ~w[2];
-endmodule
-```
+One AND gate at a time keeps the OR gate at 1. When `SEL` falls, the <Key c="purple">upper AND</Key> lets go and the <Key c="green">lower AND</Key> takes over. The upper one gets `SEL` directly, the lower one through the inverter, and from 11 to 12 ns neither is 1. The OR gate and the two inverters after it hand that gap on, and it leaves the circuit at 14 ns.
 
-## Multi-bit constants
+When `SEL` rises, the upper AND is early again. This time it is the one to take over, so for 1 ns both are 1, which does no harm.
 
-`n'b#...#` is a binary constant with width $n$; `d` and `h` select decimal and hexadecimal, so `4'd12`, `4'b1100` and `4'hC` are the same value. [[hardware/digital-design/verilog-review|SystemVerilog Review]] covers the full constant syntax.
+Now suppose that the upper AND is the slow one. What will `V` do on each side if its delay is 2 ns? And at 3?
 
-## Concatenation
+<RouteRace id="race" />
 
-`{A, B, C, ...}` concatenates signals into one wider value. The first signal supplies the most significant bits and the result's width is the sum of the widths, so `{2'b10, 3'b011}` is `5'b10011`. A concatenation can also be assigned to, as in the test bench below.
+<Try on="race" do="2">At 2 ns</Try> one gate lets go in the same instant as the other takes over, and `V` stays 1 on both sides. <Try on="race" do="3">At 3</Try> the upper AND is late to let go, which is harmless, and late to take over, which leaves a gap. The pulse has moved to the other edge of `SEL`.
 
-## Test benches
+Not every gap gets through. A gate given a `#` delay ignores a pulse shorter than that delay, so the gap has to last at least as long as the slowest of the three gates behind it. If each of the six gates takes 1, 2 or 3 ns, there are 729 circuits: 332 of them pulse when `SEL` falls, 396 never, and only one when it rises: the one you have just set.
 
-A test bench is a portless module used only in simulation. It instantiates the device under test (DUT), drives its inputs with a timed sequence of values (test vectors), and exposes its outputs for plotting. `#10` waits 10 time units, set by `` `timescale `` or the simulator's default.
+That doesn't make the delays a cure. On a chip they depend on wiring, voltage and temperature, and [[hardware/digital-design/static-timing-analysis|the tool that works them out]] gives a range, not a number.
 
-```verilog
-module MUX2_tb ();
-    logic SEL, I, J; // simulated inputs
-    logic V; // net for reading output
+## A gap between two loops
 
-    // instance of module we want to test ("device under test")
-    MUX2 dut (.V(V), .SEL(SEL), .I(I), .J(J));
+The cure can be seen on the multiplexer's [[hardware/digital-design/karnaugh-maps|Karnaugh map]]. Each AND gate is a loop there, and the gate is 1 while the input is inside its loop. When `SEL` falls, the input moves up one cell, out of the purple loop and into the green. A filled loop is a gate whose output is 1 at that moment.
 
-    initial // build stimulus (test vectors)
-    begin // start of "block" of code
-      {SEL, I, J} = 3'b100; #10; // t=0: S=1, I=0, J=0 -> V=0
-      I = 1; #10; // t=10: S=1, I=1, J=0 -> V=1
-      SEL = 0; #10; // t=20: S=0, I=1, J=0 -> V=0
-      J = 1; #10; // t=30: S=0, I=1, J=1 -> V=1
-      end // end of "block" of code
-endmodule // MUX2_tb
-```
+<LoopSteps />
 
-These four vectors cover half of the input combinations. The loop `for (i = 0; i < 8; i++) begin {SEL, I, J} = i; #10; end`, with `int i`, applies all eight, since the assignment keeps the low three bits of `i`.
+The two loops touch, but no loop holds both cells, and at 11.5 ns neither is filled. The lower row adds a gate that does hold both, `I & J`, in blue. It stays 1 all the way across, and with it none of the 729 circuits pulses on either edge.
 
-## Related
+A minimal cover leaves that loop out, because the other two already cover every 1. So does a synthesis tool: given all three products, Yosys builds the circuit from two and drops the third as redundant. Whoever needs it has to tell the tool to keep it.
 
-- [[hardware/digital-design/static-timing-analysis|Static Timing Analysis]]
-- [[hardware/digital-design/sequential-logic|Sequential Logic]]
-- [[hardware/digital-design/quartus-workflow|the Quartus and ModelSim workflow]]
-- [[hardware/digital-design/system-verilog|SystemVerilog]]
+The rule is general for a sum of products in which one input changes at a time: any two neighbouring 1s need a loop that holds them both. Using every loop that can't be made larger always achieves it, [as Eichelberger proved in 1965](https://courses.e-ce.uth.gr/CE664/papers/Hazards-and-FV/eichelberger-hazard-detection-mv-algebra.pdf).
+
+## Eight right answers
+
+Go back to the circuit with two loops and give it the usual test bench. It counts through `SEL`, `I`, `J` from 000 to 111, waits 10 ns each time, and looks at `V`. All eight answers are right, and the waveform shows no pulse anywhere.
+
+It has tried every input. But a glitch belongs to a change from one input to another, and there are 56 of those. How many does counting make?
+
+<ChangeGrid />
+
+Seven, and none of the six that pulse. To find a glitch, make the changes: go from every input to every other, and [count how often `V` moves](waveform-diagram-experiments/changes_tb.sv) instead of looking at where it ends.
+
+Only 111 → 011 changes a single input. In the other five `SEL` changes together with `I`, `J` or both, and there an extra gate can't promise anything. Take 010 → 101. The answer is 0 before and after, but a circuit that notices `J` first has the input 011 for a moment, and the right answer to that is 1.
+
+## Behind a register
+
+Most glitches are left alone. A [[hardware/digital-design/sequential-logic|register]] looks at its input only at the clock edge. If the clock leaves time for the slowest route, every pulse is over by then.
+
+A clock input or an asynchronous reset has no such protection, because it answers to an edge whenever one comes. If `V` were some register's clock, its return to 1 at 15 ns would be a tick that nobody sent.
