@@ -2,23 +2,28 @@
 
 weights.json   the network of ../cnn-mnist/cnn_mnist_model.json, 16 bits a
                weight, with its ten test digits and the scores NumPy recorded
-answers.json   what three networks answer for each of those digits wherever it
+answers.json   what the three networks below answer for each of those digits wherever it
                fits into the frame; room is how far it can go up, down, left
                and right
 
 Run after last_layer.py --seed 0 --save NETS:
-    python figure_data.py --nets NETS
+    python figure_data.py --data mnist.npz --nets NETS
+
+The networks: the page's own; the page's own with only its last layer trained
+again, on digits moved by up to 4 pixels; and conv3+mean, trained on digits in
+the middle.
 """
 
 import argparse
 import base64
+import copy
 import json
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from last_layer import Net, move, predict
+from last_layer import Net, init, move, predict, score, train
 
 HERE = Path(__file__).resolve().parent
 FIGURES = HERE.parents[3] / "src/figures/ml/deep-learning/convolutional-neural-networks"
@@ -42,7 +47,9 @@ def stored(model):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--data", type=Path, required=True)
     ap.add_argument("--nets", type=Path, required=True)
+    ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     model = json.loads((HERE.parent / "cnn-mnist/cnn_mnist_model.json").read_text())
     x = torch.tensor([d["pixels"] for d in model["digits"]], dtype=torch.float32).reshape(-1, 1, 28, 28) / 255
@@ -53,10 +60,19 @@ def main():
         "digits": [{"label": d["label"], "logits": d["logits"], "pixels": base64.b64encode(bytes(d["pixels"])).decode()} for d in model["digits"]],
     }, separators=(",", ":")) + "\n")
 
+    d = np.load(args.data)
+    images = lambda k: torch.tensor(d[k], dtype=torch.float32)[:, None] / 255
+    labels = lambda k: torch.tensor(d[k], dtype=torch.long)
     nets = {"flat": stored(model)}
-    for name, head in (("conv3+mean", "conv3"), ("flat+moved", "flat")):
-        nets[name] = Net(head)
-        nets[name].load_state_dict(torch.load(args.nets / f"{name}-0.pt"))
+    torch.manual_seed(args.seed)
+    nets["refit"] = copy.deepcopy(nets["flat"])
+    init(nets["refit"].out)
+    train(nets["refit"], images("x_train"), labels("y_train"), args.seed, reach=4, only=nets["refit"].out)
+    nets["average"] = Net("conv3")
+    nets["average"].load_state_dict(torch.load(args.nets / f"conv3+mean-{args.seed}.pt"))
+    for name, net in nets.items():
+        print(name, json.dumps(score(net, images("x_test"), labels("y_test"))))
+
     answers = []
     for i, image in enumerate(x):
         ink = image[0].nonzero()

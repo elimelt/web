@@ -1,5 +1,5 @@
 // Markup for the reach figure: the stack as a list, the patch of the image that
-// one unit at the top can see, shaded by paths.
+// one value at the top can see, shaded by paths.
 
 import { heat } from "../pixels.ts";
 import { KINDS, layers, OPENING, reach, recurrence } from "./model.ts";
@@ -22,7 +22,7 @@ export function patch(kinds: string[]): string {
     }),
   );
   const lines = Array.from({ length: VIEW - 1 }, (_, i) => `M${i + 1} 0V${VIEW}M0 ${i + 1}H${VIEW}`).join("");
-  return `<svg viewBox="0 0 ${VIEW} ${VIEW}" role="img" aria-label="The patch one unit can see, shaded by how many paths lead from each pixel to it">${heat(values, VIEW, top)}<path class="cr-grid" d="${lines}"/><path class="cr-hole" d="${holes}"/><rect class="cr-box" x="${from}" y="${from}" width="${side}" height="${side}"/></svg>`;
+  return `<svg viewBox="0 0 ${VIEW} ${VIEW}" role="img" aria-label="The patch one value can see, shaded by how many paths lead from each pixel to it">${heat(values, VIEW, top)}<path class="cr-grid" d="${lines}"/><path class="cr-hole" d="${holes}"/><rect class="cr-box" x="${from}" y="${from}" width="${side}" height="${side}"/></svg>`;
 }
 
 export const sizes = (kinds: string[]): string[] => {
@@ -35,8 +35,8 @@ export function readout(kinds: string[]): string {
   const { side, reached } = reach(layers(kinds));
   const all = side * side;
   const cut = side > VIEW ? " It is wider than the picture." : "";
-  if (reached === all) return `One unit sees ${side} × ${side} pixels.${cut}`;
-  return `One unit spans ${side} × ${side} pixels and sees ${reached.toLocaleString("en-US")} of those ${all.toLocaleString("en-US")}.${cut}`;
+  if (reached === all) return `One value sees ${side} × ${side} pixels.${cut}`;
+  return `One value spans ${side} × ${side} pixels and sees ${reached.toLocaleString("en-US")} of those ${all.toLocaleString("en-US")}.${cut}`;
 }
 
 export function render(): string {

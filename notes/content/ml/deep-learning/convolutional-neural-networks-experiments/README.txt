@@ -3,13 +3,15 @@
 | File | What it does |
 | --- | --- |
 | `last_layer.py` | trains the page's network and seven variants, three seeds each, and scores them on moved digits; `--merge` prints the table |
-| `figure_data.py` | packs the page's network for the browser and records three networks' answers for ten digits at every place |
+| `figure_data.py` | packs the page's network for the browser, trains its last layer again on moved digits, and records three networks' answers for ten digits at every place |
+| `wider_frame.py` | the averaging network on digits with a wide blank margin: is it the edge that still hurts? |
 | `residual.py`, `test_residual.py` | the block printed in the note, and what the note says of it |
 
 ```sh
 python last_layer.py --data mnist.npz --seed 0 --save NETS   # then --seed 1 and 2
 python last_layer.py --merge
-python figure_data.py --nets NETS                            # writes into src/figures
+python figure_data.py --data mnist.npz --nets NETS           # writes into src/figures
+python wider_frame.py --data mnist.npz --nets NETS --seed 0  # then 1 and 2
 python test_residual.py
 ```
 

@@ -40,6 +40,6 @@ test("the numbers in the text", () => {
   assert.equal(seen("c3 c3 c3").side, 7);
   assert.deepEqual(sizes(["c5", "p2", "c5", "none"]), ["5 × 5", "6 × 6", "14 × 14", ""]);
   assert.match(readout(OPENING), /spans 13 × 13 pixels and sees 49 of those 169/);
-  assert.equal(readout(["none", "none", "none", "none"]), "One unit sees 1 × 1 pixels.");
+  assert.equal(readout(["none", "none", "none", "none"]), "One value sees 1 × 1 pixels.");
   assert.match(render(), /49 of those 169/);
 });
