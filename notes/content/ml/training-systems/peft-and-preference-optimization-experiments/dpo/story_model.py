@@ -9,6 +9,8 @@ FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../servin
 
 
 class Stories(torch.nn.Module):
+    temp = 1.0  # sampling temperature
+
     def __init__(self, rank=4, bits=None):
         super().__init__()
         b = open(FILE, "rb").read()
@@ -72,7 +74,7 @@ class Stories(torch.nn.Module):
         t = t.repeat(n, 1) if t.dim() == 1 else t.repeat_interleave(n, 0)
         past, new = [], t
         for _ in range(length):
-            p = torch.softmax(self(new, past)[:, -1], -1)
+            p = torch.softmax(self(new, past)[:, -1] / self.temp, -1)
             new = torch.multinomial(p, 1, generator=gen)
             t = torch.cat([t, new], 1)
         return t

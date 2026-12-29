@@ -11,7 +11,8 @@ class Adapted(torch.nn.Module):
         self.W = W.requires_grad_(False)
         A = torch.randn(rank, into) / into**0.5
         self.A = torch.nn.Parameter(A)
-        self.B = torch.nn.Parameter(torch.zeros(out, rank))
+        B = torch.zeros(out, rank)
+        self.B = torch.nn.Parameter(B)
         self.scale = alpha / rank
 
     def forward(self, x):

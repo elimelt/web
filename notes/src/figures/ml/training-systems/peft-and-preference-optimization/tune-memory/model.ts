@@ -13,8 +13,8 @@ export const BLOCKS = LAYERS * (2 * DIM * DIM + 2 * DIM * KV_DIM + 3 * DIM * HID
 export const REST = 2 * VOCAB * DIM + (2 * LAYERS + 1) * DIM;
 export const PARAMS = BLOCKS + REST;
 
-/** LoRA weights on the four attention matrices of every block. */
-export const adapter = (rank: number): number => LAYERS * rank * (2 * (DIM + DIM) + 2 * (DIM + KV_DIM));
+/** LoRA weights on all seven matrices of every block: four of attention, three of the MLP. */
+export const adapter = (rank: number): number => LAYERS * rank * (2 * (DIM + DIM) + 2 * (DIM + KV_DIM) + 3 * (DIM + HIDDEN));
 export const RANK = 16;
 
 /** NF4 with double quantization: 4 bits, an 8-bit scale per 64 weights, a 32-bit one per 256 of those. */
@@ -34,7 +34,7 @@ export interface Copy {
   name: string;
   /** Why it is there. */
   job: string;
-  /** Pieces in GB; trained pieces are the weight, its gradient and Adam's state. */
+  /** Pieces in GB; trained pieces are the weight, its gradient, and Adam's two averages with a 32-bit copy of the weight. */
   parts: { what: string; kind: "frozen" | "trained"; gb: number }[];
   /** Said in place of the bar when nothing is stored. */
   none?: string;
@@ -43,7 +43,7 @@ export interface Copy {
 const trained = (weights: number): Copy["parts"] => [
   { what: "weights", kind: "trained", gb: (2 * weights) / GB },
   { what: "gradients", kind: "trained", gb: (2 * weights) / GB },
-  { what: "Adam’s state", kind: "trained", gb: (12 * weights) / GB },
+  { what: "Adam’s state and 32-bit weights", kind: "trained", gb: (12 * weights) / GB },
 ];
 
 export function copies(s: Setup): Copy[] {
