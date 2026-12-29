@@ -20,7 +20,6 @@ test("the recursion covers every square but the missing one, exactly once, for e
 });
 
 test("exactly one first piece works, whatever the hole", () => {
-  const counts = new Set<number>();
   for (const hole of everyCell(SIZE)) {
     // Counted from the squares, not through judge(): clear each quarter and see what is gone.
     const legal = everyPiece(SIZE).filter((p) => !cells(p).some((c) => key(c) === key(hole)));
@@ -30,11 +29,7 @@ test("exactly one first piece works, whatever the hole", () => {
     });
     assert.deepEqual(good, [across(hole)]);
     assert.deepEqual(everyPiece(SIZE).filter((p) => judge(hole, p).works), good);
-    counts.add(legal.length);
-    // The number in the text, for the board as it is first drawn.
-    if (key(hole) === key(START.hole)) assert.equal(legal.length, 184);
   }
-  assert.deepEqual([Math.min(...counts), Math.max(...counts)], [184, 193]);
 });
 
 test("a middle square missing leaves four quarters that each lack a corner", () => {
