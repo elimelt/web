@@ -2,10 +2,10 @@
 prints the numbers the note takes from it.  python3 two_sketches_test.py > two_sketches_test.txt
 """
 import gzip
+import json
 import os
 import random
 from bisect import bisect_left, bisect_right
-from collections import Counter
 from math import ceil, log
 
 import two_sketches
@@ -28,6 +28,7 @@ def off_in_position(q, answer):
 
 
 GRID = [i / 1000 for i in range(1, 1000)]
+SEVEN = (.5, .75, .9, .95, .99, .995, .999)  # what quant.py asked DataSketches
 
 print(f"{n:,} values, {ranked[0]} to {ranked[-1]:,}")
 for q in (.5, .9, .99, .995):
@@ -43,7 +44,7 @@ worst = max(abs(dd.quantile(q) / true(q) - 1) for q in GRID)
 assert worst <= .01 + 1e-9
 print(f"DDSketch, 1%: {len(dd.count)} buckets used, {max(dd.count) - min(dd.count) + 1} from lowest to highest,"
       f" ln(max/min)/ln(gamma) = {log(ranked[-1] / ranked[0]) / log(dd.gamma):.0f}; worst value error {worst:.2%};"
-      f" p99.5 = {dd.quantile(.995):,.0f}")
+      f" p99 = {dd.quantile(.99):,.0f}, p99.5 = {dd.quantile(.995):,.0f}")
 year = 365.25 * 86400e6
 print(f"  a microsecond to a year: {log(year) / log(dd.gamma):.0f} buckets")
 
@@ -76,8 +77,8 @@ class NoCoin(KLL):
 
 class Even(KLL):
     """The same room on every level."""
-    def room(self, h):
-        return self.k
+    def rooms(self):
+        return [self.k] * len(self.levels)
 
 
 def off(sketch):
@@ -93,7 +94,7 @@ def off(sketch):
 
 def run(kind, k, seeds=20):
     """Largest error and size over the runs, each with its own coins."""
-    errors, sizes, sketches = [], [], []
+    errors, at_seven, sizes, sketches = [], [], [], []
     for seed in range(seeds):
         random.seed(seed)
         sketch, most = kind(k), 0
@@ -102,36 +103,44 @@ def run(kind, k, seeds=20):
             most = max(most, sum(map(len, sketch.levels)))
         assert sum(len(level) << h for h, level in enumerate(sketch.levels)) == n
         errors.append(off(sketch))
+        at_seven.append(max(off_in_position(q, sketch.quantile(q)) for q in SEVEN))
         sizes.append(most)
         sketches.append(sketch)
     print(f"{kind.__name__}, k = {k}, {seeds} runs: never more than {max(sizes)} values in {len(sketch.levels)} levels;"
-          f" worst position error of a run {min(errors):.2%} to {max(errors):.2%}")
+          f" worst position error of a run {min(errors):.2%} to {max(errors):.2%}"
+          f" at 199 percentiles, up to {max(at_seven):.2%} at DataSketches' seven")
     return sketches
 
 
 runs = run(KLL, 200)
-for q in (.5, .9, .99, .995):
+for q in (.5, .9, .99, .995, .999):
     a = [sketch.quantile(q) for sketch in runs]
     print(f"  p{100 * q:g}: {min(a):,} to {max(a):,}, true {true(q):,}")
 run(KLL, 400)
 run(NoCoin, 200, seeds=1)  # no coins, so every run is the same
-run(Even, 60)
+run(Even, 54)  # about the same room in all
 
 
-def halvings(sketch, x, tally):
-    before = [len(level) for level in sketch.levels]
-    sketch.add(x)
-    for h in range(len(before)):  # a halving is the only way for a level to shrink
-        if len(sketch.levels[h]) < before[h] + (h == 0):
-            tally[h] += 1
-
-
-tally = Counter()
+with open(os.path.join(HERE, "../../../../src/figures/algorithms/probabilistic/quantile-sketches/stack/data.json")) as f:
+    drawn = json.load(f)["levels"]
 random.seed(0)
+tosses, coin = 0, two_sketches.randrange
+
+
+def counting(m):
+    global tosses
+    tosses += 1
+    return coin(m)
+
+
+two_sketches.randrange = counting
 sketch = KLL()
 for x in stream:
-    halvings(sketch, x, tally)
-print("  halvings per level, from the bottom:", [tally[h] for h in range(len(sketch.levels) - 1)])
+    sketch.add(x)
+two_sketches.randrange = coin
+assert tosses == sum(level["halved"] for level in drawn)
+assert [level["values"] for level in drawn] == [sorted(level) for level in sketch.levels]
+print("  halvings per level, from the bottom:", [level["halved"] for level in drawn])
 
 errors = []
 for seed in range(20):
@@ -172,3 +181,8 @@ for i, c in fine.count.items():
 ok = joined.count == coarse.count
 assert ok
 print("base 2^(1/32) with neighbours joined equals base 2^(1/16):", ok)
+
+day = range(1_797_811_200, 1_797_811_200 + 86400)  # 21 December 2026, in Unix time
+dd = DDSketch()
+print(f"1% of a Unix time in December 2026 is {.01 * day[0] / 86400:.0f} days; a day of them falls into"
+      f" {len({ceil(log(t, dd.gamma)) for t in day})} DDSketch bucket(s)")

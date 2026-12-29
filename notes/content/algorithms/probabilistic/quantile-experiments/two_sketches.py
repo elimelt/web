@@ -35,24 +35,26 @@ class KLL:
     def __init__(self, k=200):
         self.k, self.levels = k, [[]]
 
-    def room(self, h):
-        below = len(self.levels) - 1 - h
-        return max(2, ceil(self.k * (2/3)**below))
+    def rooms(self):
+        top = len(self.levels) - 1
+        return [max(2, ceil(self.k * (2/3)**(top - h)))
+                for h in range(top + 1)]
 
     def add(self, x):
         self.levels[0].append(x)
         self.tidy()
 
     def tidy(self):
-        for h, level in enumerate(self.levels):
-            if len(level) <= self.room(h):
-                continue
+        while sum(map(len, self.levels)) > sum(self.rooms()):
+            # the lowest buffer that has outgrown its room
+            h = min(h for h, room in enumerate(self.rooms())
+                    if len(self.levels[h]) > room)
             if h + 1 == len(self.levels):
                 self.levels.append([])
+            level = self.levels[h]
             level.sort()
             odd = [level.pop()] if len(level) % 2 else []
-            kept = level[randrange(2)::2]
-            self.levels[h + 1] += kept
+            self.levels[h + 1] += level[randrange(2)::2]
             level[:] = odd
 
     def quantile(self, q):

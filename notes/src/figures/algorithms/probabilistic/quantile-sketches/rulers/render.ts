@@ -4,7 +4,7 @@
 import { count } from "#lib/format.ts";
 import { type Answer, MARKS, type Ruler, answer, askFor, at, data } from "./model.ts";
 
-export const START = askFor(50);
+export const START = askFor(99.5);
 const RULERS: Ruler[] = ["position", "value"];
 const pc = (x: number): string => `${(100 * x).toFixed(2)}%`;
 
