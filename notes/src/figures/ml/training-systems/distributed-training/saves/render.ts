@@ -23,8 +23,11 @@ export function dotsHtml(tried: number[], step: number, cost: number): string {
     .map((k) => {
       const lost = 1 - shares(EVERY[k], COSTS[cost], FAILS).kept;
       const here = k === step;
-      // The label stands on the side where the curve is lower than the dot.
-      const cls = k > place(young(COSTS[cost])) ? "ts-left" : "ts-right";
+      // The label stands on the side where the curve is lower than the dot. Next to
+      // Young's line it goes right and higher, if the curve is still flat there.
+      const past = k - place(young(COSTS[cost]));
+      const rise = expected(EVERY[Math.min(k + 4, EVERY.length - 1)], COSTS[cost]) - expected(EVERY[k], COSTS[cost]);
+      const cls = Math.abs(past) < 1 && rise < 0.06 ? "ts-right ts-high" : past > 0 ? "ts-left" : "ts-right";
       return `<i class="ts-dot${here ? " ts-here" : ""}" style="left:${at(k)}%;bottom:${(100 * lost).toFixed(2)}%">${here ? `<b class="${cls}">${pct(lost)} lost</b>` : ""}</i>`;
     })
     .join("");
