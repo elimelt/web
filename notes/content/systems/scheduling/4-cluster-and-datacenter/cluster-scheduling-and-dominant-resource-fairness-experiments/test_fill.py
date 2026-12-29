@@ -37,6 +37,9 @@ assert fill((64,), [(17,), (17,), (17,), (16,)]) == [1, 1, 1, 0]
 # Adding up the shares: the first user could run 6 tasks on half of this cluster and gets 4.
 assert fill((24, 24), [(2, 2), (4, 1)], count=sum) == [4, 4]
 assert fill((24, 24), [(2, 2), (4, 1)]) == [6, 3]
+# A lie that pays with whole tasks: (4, 1) gets three, and five by claiming (5, 3).
+assert fill((36, 40), [(11, 7), (4, 1)]) == [2, 3]
+assert fill((36, 40), [(11, 7), (5, 3)]) == [1, 5]
 
 rng = random.Random(29)
 for _ in range(3000):

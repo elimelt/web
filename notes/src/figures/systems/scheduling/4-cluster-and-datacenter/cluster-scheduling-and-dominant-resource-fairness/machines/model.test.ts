@@ -18,6 +18,11 @@ test("every simple rule leaves tasks waiting that the total room could hold", ()
   }
 });
 
+test("fullest and even end where first fit does", () => {
+  assert.deepEqual(place("fullest"), place("first"));
+  assert.deepEqual(place("even"), place("first"));
+});
+
 test("emptiest and even added up run all seven without a move", () => {
   assert.deepEqual(place("both"), [0, 1, 2, 2, 1, 0, 0]);
   assert.deepEqual(place("emptiest"), [0, 1, 2, 0, 2, -1, 1]);
