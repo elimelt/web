@@ -13,171 +13,100 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: A matrix transpose written in CUDA four ways, from a PyTorch baseline and a naive kernel through coalesced reads to a shared-memory tiled kernel whose reads and writes both coalesce.
+description: A slow CUDA matrix transpose whose index lines you can edit, with the memory sectors that 32 threads touch drawn under them. Then a tile in shared memory, and why it is 33 floats wide.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
-  - title: CUDA C++ Best Practices Guide, Coalesced Access to Global Memory
-    url: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html
+  - title: CUDA Programming Guide, Writing SIMT Kernels (coalesced global access, shared memory access patterns)
+    url: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html
     type: docs
   - title: An Efficient Matrix Transpose in CUDA C/C++ (Mark Harris, NVIDIA Developer Blog)
     url: https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc/
     type: article
 ---
 
-Transpose performs no arithmetic on the data it moves, and its runtime depends almost entirely on the pattern of its global memory accesses. In the CSE 599K course demo, a sequence of hand-written CUDA kernels changes that pattern one step at a time. The sequence runs from a first attempt slower than PyTorch's transpose to a tiled kernel faster than it.
+This CUDA kernel transposes a matrix correctly and slowly. In a course demo it took 3.65 ms for 8,192 × 8,192 floats, where PyTorch took 0.56 ms. It does no arithmetic, so all of that time goes into moving data. What slows it down are its two index lines, which decide which thread moves which element.
 
-The kernels apply the architecture concepts from [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]. [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] repeats the same sequence as a case study, with the profiler finding behind each step.
+The launch gives every row of the input a block of 1,024 threads. A thread knows its number, `threadIdx.x`, and its block's, `blockIdx.x`, and moves one element in each of the loop's 8 steps. Change the lines and see what 32 neighbouring threads ask of memory.
 
-All timings come from the course demo on an 8192x8192 FP32 matrix. The slides do not record the GPU, so only the ratios between timings are meaningful. Each pass reads and writes $8192^2 \times 4$ bytes, about 537 MB in total, and dividing that by a time gives an achieved bandwidth.
+<KernelBench id="bench" />
 
-## Baseline: transpose in PyTorch
+## Thirty-two addresses at once
 
-`a.t()` changes only the tensor's stride metadata. The data is moved by `.contiguous()`.
+Each thread reads eight neighbouring floats, which sounds ideal. But it reads them one at a time, in eight separate loads, and memory doesn't serve a thread's loop. It serves a load, and a load belongs to a [warp](/ml/gpu-programming/gpu-basics): 32 threads with neighbouring numbers, which execute every instruction together.
 
-Kernel launches are asynchronous, so timing needs CUDA events. The tensor has to be allocated on the GPU for the events to time anything.
+Global memory is accessed in sectors of 32 bytes, or eight floats. A load or store takes [as many sectors as it needs to cover the warp's 32 addresses](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html#coalesced-global-memory-access).<Side>A cache may still hold the sector when the thread comes back for the next float. That can save a trip to the memory chips, but the warp has to ask again all the same.</Side> In the slow kernel, neighbouring threads read 8 floats apart, so each needs a sector of its own and uses an eighth of it.
 
-```python
-import torch
+Threads 2 floats apart would need 8 sectors, and threads 1 apart only 4. From 8 floats upward it is always 32, whether the distance is 8 or 100, because 32 threads can't touch more. Which thread takes which of the addresses makes no difference.
 
-num_rows = num_cols = 8192
-a = torch.randn(num_rows, num_cols, device="cuda")
+So <Try on="bench" do="reads">deal the columns out like cards</Try>: thread 0 takes column 0, thread 1 column 1, and after 1,024 columns it is thread 0's turn again. Each thread's own columns are now far apart, and the warp's reads cost an eighth of what they did. The course's second kernel read in this order and took 1.40 ms.
 
-res = a.t().contiguous()  # warmup
+## Reads in order, writes not
 
-start = torch.cuda.Event(enable_timing=True)
-end = torch.cuda.Event(enable_timing=True)
+The writes still take 32 sectors. Before you read on, try to get both sides down to 4.
 
-start.record()
+It can't be done. A read is cheap when the warp's elements are neighbours in a row of the input. A write is cheap when they are neighbours in a row of the output, which is a column of the input. <Try on="bench" do="writes">Deal out rows instead of columns</Try>, and the writes take 4 sectors but the reads take 32.
 
-for i in range(100):
-    res = a.t().contiguous()
+A compromise does better than either. If a warp takes <Try on="bench" do="patch">a patch of 8 rows by 4 columns</Try>, it needs 8 sectors to read and 4 to write.
 
-end.record()
-torch.cuda.synchronize()
+<WarpShapes />
 
-elapsed_time = start.elapsed_time(end)  # milliseconds
-time_per_iter = elapsed_time / 100
+That makes 12 instead of 36, and no other choice of 32 elements needs fewer.<Side>In an aligned 8 × 8 square, *r* read sectors and *w* write sectors have at most *r* × *w* elements in common. With *r* + *w* = 11 that is at most 30. Using several squares only makes it worse.</Side> The course didn't try it, so it has no timing. To reach 4 and 4, the warp has to stop writing the elements it has just read.
 
-print(f"Elapsed time: {elapsed_time} ms")
-print(f"Time per iteration: {time_per_iter} ms")
-```
+## A detour through shared memory
 
-The course demo measured 0.561 ms per iteration, about 956 GB/s.
+A warp can read one set of elements and write another if they wait somewhere in between, where other threads can pick them up. Shared memory is that place: a small memory on the chip, open to every thread of a block.
 
-## A first CUDA attempt
+Now each block moves a tile of 32 × 32 elements. Its warps read the tile <Try on="code" do="57-59">row by row</Try> from the input. Then they <Try on="code" do="63-65">write it out</Try> row by row to the output, and collect each of those rows from a column of the tile. Loads and stores of global memory take 4 sectors each.
 
-A CUDA kernel runs on the GPU as a grid of thread blocks, and each thread uses its block and thread indices to find its part of the output. We start by assigning one block to each row. A row of 8192 floats has more elements than a block can have threads (at most 1024), so each thread takes a contiguous slice of columns:
+<Listing id="code" file="how-to-write-a-fast-kernel-experiments/transpose.cu" lines="46-66" lang="cpp" name="transpose.cu, compiled for an H100 and run on a CPU" />
 
-```cpp
-#include <torch/extension.h>
-#include <stdio.h>
+A thread fills `tile[y][x]` and later writes out `tile[x][y]`, which another thread has filled. <Try on="code" do="61">The barrier</Try> makes every thread of the block wait until the whole tile is there. Run on a CPU without it, one thread after another, the kernel got nearly half of a 1,024 × 1,024 matrix wrong.
 
-__global__ void transpose(float* input, float* output, int num_rows, int num_cols) {
-    int row = blockIdx.x;
-    int col_start = threadIdx.x * (num_cols / blockDim.x);
-    int col_end = col_start + (num_cols / blockDim.x);
+<Try on="code" do="58">The bounds checks</Try> are there because the grid is rounded up, so that a matrix of any size is covered. The slow kernel rounds down. With 8,200 columns, `N / blockDim.x` is still 8, and the last 8 columns are never written. With fewer than 1,024 columns it writes nothing at all.
 
-    for (int col = col_start; col < col_end; ++col) {
-        if (col < num_cols) {
-            output[col * num_rows + row] = input[row * num_cols + col];
-        }
-    }
-}
+The column read hasn't gone away. It has moved to a memory with no sectors, and with a rule of its own.
 
-// transpose<<<num_rows, 1024>>>(input, output, num_rows, num_cols);
-```
+## The column that holds nothing
 
-The kernel is correct only when `num_cols` is a multiple of `blockDim.x`. Otherwise the integer division drops the trailing columns, and the `col < num_cols` check never fails.
+The listing declares the tile 33 floats wide, though nothing is ever stored in the last column. The obvious width is 32, and that is what the course's third kernel used.
 
-It took 3.65 ms in the course demo, 6.5 times slower than PyTorch. With 1024 threads each slice is 8 columns. On any loop iteration, adjacent threads read addresses 8 floats apart and write addresses 8 output rows ($8 \times 8192$ floats) apart, so both the loads and the stores are uncoalesced.
+Shared memory is split into 32 banks, and [successive words lie in successive banks](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html#shared-memory-bank-conflicts). A bank delivers one word at a time. If a warp wants several words from the same bank, its read has to be made in several passes, as many as the busiest bank has words to deliver.
 
-## Coalesced memory access
+Below, each line is 32 words of shared memory, one from every bank. A width of 33 fixes the read. Would 34 do as well? Decide before you press it.
 
-Global memory is accessed in 32-byte sectors. When a warp executes a load or store, the hardware merges the 32 threads' accesses into as many 32-byte transactions as are needed to cover the addresses they touch ([CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory)).
+<TileBanks id="banks" />
 
-If the 32 threads read 32 consecutive floats, those 128 bytes fill exactly 4 sectors. In the naive kernel the warp's addresses are 32 bytes apart. The same 32 loads then touch 32 sectors and use 4 of every 32 bytes transferred. Global memory approaches its rated bandwidth only when consecutive threads access consecutive addresses:
+At <Try on="banks" do="32">32</Try>, every row starts in bank 0, and the column stays there with it. At <Try on="banks" do="33">33</Try>, each row starts one bank further on, and 32 rows use all 32 banks. At <Try on="banks" do="34">34</Try> they move two banks at a time, so only the even banks are used, and each has two of the floats.
 
-```mermaid
-flowchart TB
-    subgraph Sliced["Naive: stride 8"]
-        t0["thread 0"] --> a0["addr 0"]
-        t1["thread 1"] --> a8["addr 8"]
-        t2["thread 2"] --> a16["addr 16"]
-        t31["thread 31"] --> a248["addr 248"]
-    end
-    subgraph Contig["Coalesced: stride 1"]
-        u0["thread 0"] --> b0["addr 0"]
-        u1["thread 1"] --> b1["addr 1"]
-        u2["thread 2"] --> b2["addr 2"]
-        u31["thread 31"] --> b31["addr 31"]
-    end
-```
+So the shift matters, not the amount of padding: any odd width works, and <Try on="banks" do="40">40</Try> wastes more memory than 33 and still takes 8 passes. Filling the tile was never a problem, because the 32 neighbours in a tile row lie in 32 different banks at any width. On a CPU, [padding a matrix](/hardware/computer-architecture/caches-virtual-memory#a-matrix-transpose) helps for the same reason, with cache sets in place of banks.
 
-> [!tip] Spotting uncoalesced access
-> Coalescing depends on the addresses one warp accesses in a single instruction, not on the addresses one thread accesses over its whole loop. Each thread in the naive kernel reads contiguous columns over time. The access pattern is still uncoalesced, because at any instant the warp's addresses are strided. The cost grows with the stride. A stride of 2 floats touches 8 sectors instead of 4 and uses half of each. From a stride of 8 floats (32 bytes) upward, every thread needs a sector of its own.
+## What each step bought
 
-The figure holds the kernel's memory lines with their index expressions open to editing, starting from the first attempt; the other kernels below are available from its menu. Under each line, one warp's 32 lanes are drawn against the 32-byte sectors or the shared-memory banks they touch. The table counts sectors and bank conflicts over the whole 8192x8192 launch and checks the edited kernel against a 1024x1024 transpose.
+| Kernel | Time | Sectors, millions | Passes, millions |
+| --- | --- | --- | --- |
+| Slow | 3.65 ms | 134.2 | 0 |
+| Reads in order | 1.40 ms | 75.5 | 0 |
+| 8 × 4 patches | not timed | 25.2 | 0 |
+| Tile, 32 wide | 0.312 ms | 16.8 | 69.2 |
+| Tile, 33 wide | 0.280 ms | 16.8 | 4.2 |
+| PyTorch | 0.561 ms | not counted | not counted |
 
-<IndexLab />
+The times are the course's, on a GPU that its slides don't name, so only their ratios mean anything. The padded tile is 13 times faster than the slow kernel and twice as fast as PyTorch.
 
-## Coalescing the reads
+Putting the writes in order cut the sectors 4.5 times, and the time fell by the same factor. Counts don't always predict that well. Putting the reads in order saved less than half the sectors and more than half the time.
 
-Next we assign one element per thread, with `threadIdx.x` running along a row of the input. Each warp then reads 32 consecutive floats. A 2D grid of 32x8 blocks covers the matrix:
+Padding removed 94% of the passes and only 10% of the time. When [Mark Harris timed the same step](https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc/) on a Tesla K20c, it raised the throughput from 98 to 144 GB/s, almost by half. How much a saving is worth depends on [what else the kernel is waiting for](/ml/gpu-programming/optimizing-gpu-kernels).
 
-```cpp
-__global__ void transpose_rows(const float* input, float* output, int num_rows, int num_cols) {
-    int col = blockIdx.x * blockDim.x + threadIdx.x;
-    int row = blockIdx.y * blockDim.y + threadIdx.y;
-    if (row < num_rows && col < num_cols) {
-        output[col * num_rows + row] = input[row * num_cols + col];
-    }
-}
+<details>
+<summary>How the counts were made, and what wasn't measured</summary>
 
-// dim3 block(32, 8);
-// dim3 grid((num_cols + 31) / 32, (num_rows + 7) / 8);
-```
+**No GPU was used.** The kernels are compiled for an H100 with nvcc 13.5. The same source then runs on a CPU, one block at a time, with every access to a float recorded. NVIDIA's two rules, for sectors and for banks, are applied to each warp's 32 addresses over the whole 8,192 × 8,192 matrix. The counts are what the rules predict, and leave out caches. They assume arrays that begin at a sector boundary. If a row begins inside a sector, 32 neighbouring floats touch 5.
 
-The reads now take 4 sectors per warp, and the course demo time falls to 1.40 ms.
+**The editable kernel** is a small model in this page, tested against those counts. It checks an edit on every thread of about 50 blocks and on four threads of every block, so a mistake that hides in the others would escape it.
 
-The writes do not improve, because traversing the input along its rows traverses the output down its columns. Consecutive threads write consecutive output rows, `num_rows` floats apart, and each store still touches 32 sectors.
+**The course times** are from a demo in CSE 599K at the University of Washington in spring 2025. PyTorch's is the mean of 100 runs of `a.t().contiguous()` after a warm-up: `a.t()` only swaps the strides, and `contiguous()` moves the data. The demo's second kernel used blocks of 32 × 8 threads with one element each, which gives the same counts as the version above. Its profile also reported a “33-way bank conflict”. A warp has 32 threads, so that number is not used here.
 
-## Coalescing both sides with shared-memory tiles
+[Kernels, scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/how-to-write-a-fast-kernel-experiments)
 
-A strided access to on-chip shared memory transfers no extra DRAM sectors, so the strided half of the transpose can move there. Each block reads a 32x32 tile with coalesced row accesses and stores it in shared memory. It then writes the tile out row by row at the transposed position. The code is the kernel from [Harris's transpose article](https://developer.nvidia.com/blog/efficient-matrix-transpose-cuda-cc/), with bounds checks added for sizes that are not multiples of 32:
-
-```cpp
-#define TILE 32
-
-__global__ void transpose_tiled(const float* input, float* output, int num_rows, int num_cols) {
-    __shared__ float tile[TILE][TILE + 1];  // +1 column of padding, see below
-
-    int x = blockIdx.x * TILE + threadIdx.x;  // input column
-    int y = blockIdx.y * TILE + threadIdx.y;  // input row
-    for (int j = 0; j < TILE; j += blockDim.y)
-        if (x < num_cols && y + j < num_rows)
-            tile[threadIdx.y + j][threadIdx.x] = input[(y + j) * num_cols + x];
-
-    __syncthreads();
-
-    x = blockIdx.y * TILE + threadIdx.x;  // output column (an input row)
-    y = blockIdx.x * TILE + threadIdx.y;  // output row (an input column)
-    for (int j = 0; j < TILE; j += blockDim.y)
-        if (x < num_rows && y + j < num_cols)
-            output[(y + j) * num_rows + x] = tile[threadIdx.x][threadIdx.y + j];
-}
-
-// dim3 block(32, 8);  each thread moves 4 elements of its block's tile
-// dim3 grid((num_cols + 31) / 32, (num_rows + 31) / 32);
-```
-
-`__syncthreads()` is required because each thread writes out elements that other threads of its block loaded.
-
-The padding column accounts for shared memory's 32 banks. Consecutive 4-byte words sit in consecutive banks. With a row width of 32, every element of a tile column lies in the same bank, and the warp's read of `tile[threadIdx.x][...]` serializes 32 ways. A width of 33 shifts each row by one bank and spreads the column across all 32 banks.
-
-In the course demo the unpadded tiled kernel ran in 312 µs and the padded one in 280 µs, about 1.9 TB/s. The padded kernel is 13 times faster than the first attempt and twice as fast as the PyTorch baseline.
-
-## Related notes
-
-- [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]
-- [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]
+</details>
