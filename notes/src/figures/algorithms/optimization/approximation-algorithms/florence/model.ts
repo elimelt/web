@@ -127,10 +127,16 @@ export function sentence(s: State, last = -1, gave = 0): string {
   if (gave) return `${MARRIAGES[last].join("–")} shares a family with ${word(gave)} other${gave === 1 ? "" : "s"} in the proof, which made way. No group may go past three families.`;
   if (g?.claims.length === 2) {
     const [a, b] = g.claims.map((c) => MARRIAGES[c]);
-    return `${a.find((f) => b.includes(f))} is in both marriages, so one pick can settle both. The second adds nothing.`;
+    const shared = a.find((f) => b.includes(f));
+    const ends = [...a, ...b].filter((f) => f !== shared);
+    const third = MARRIAGES.find((m) => ends.every((f) => m.includes(f)));
+    return `${shared} is in both marriages, so one pick can settle both. ${third ? `Claim ${third.join("–")} too, and these three families need two.` : "The second adds nothing."}`;
   }
   if (g?.claims.length === 3) return `${list([...g.families].sort())} are all tied to one another. One pick leaves a marriage unsettled, so they need two.`;
   if (out.length) return out.length <= 3 ? `Still missed: ${list(out.map((i) => MARRIAGES[i].join("–")))}.` : `${out.length === MARRIAGES.length ? "All twenty" : Word(out.length)} marriages have neither family picked.`;
   if (!low) return "Every marriage is settled. Nothing proves yet that fewer won’t do.";
-  return `The smallest cover has ${low + 1 === s.picked.length ? `${word(low)} or ${word(low + 1)}` : `between ${word(low)} and ${word(s.picked.length)}`} families.`;
+  const between = `The smallest cover has ${low + 1 === s.picked.length ? `${word(low)} or ${word(low + 1)}` : `between ${word(low)} and ${word(s.picked.length)}`} families.`;
+  // Seven pairs use fourteen of the fifteen families.
+  const pairsOnly = groups(s.claims).every((x) => x.families.length === 2);
+  return pairsOnly && low === Math.floor(FAMILIES.length / 2) ? `${between} Separate pairs can prove no more, since fifteen families make at most seven.` : between;
 }
