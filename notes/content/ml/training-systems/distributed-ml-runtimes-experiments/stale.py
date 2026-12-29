@@ -33,9 +33,9 @@ SIZES = [784, 64, 64, 10]
 BATCH = 32
 SEEDS = range(5)
 RATES = {
-    "sgd": [0.01 * 2 ** k for k in range(8)],
+    "sgd": [0.0025 * 2 ** k for k in range(10)],
     "momentum": [0.0005 * 2 ** k for k in range(9)],
-    "adam": [0.0000625 * 2 ** k for k in range(9)],
+    "adam": [0.000015625 * 2 ** k for k in range(11)],
 }
 # The race needs lower rates: 16 workers without a bound run 15 updates late.
 RACE_RATES = {
