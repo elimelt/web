@@ -7,21 +7,16 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Paper notes on three production storage systems from Google and Amazon, the Google File System, Bigtable and Dynamo."
+description: "Three storage systems from Google and Amazon, each read for what it doesn't promise, why its authors could leave that out, and who does the missing work."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Between 2003 and 2007, Google and Amazon published papers on storage systems they ran in production, each stating the workload and failures its design assumed. GFS (SOSP 2003) stores large files as replicated chunks under a single master and orders concurrent writes with leases. Bigtable (OSDI 2006) stores structured data as tablets on GFS and uses Chubby for coordination. Dynamo (SOSP 2007) keeps writes available during failures by accepting divergent versions, using consistent hashing, vector clocks and sloppy quorums.
+A storage system that promises less can be simpler or faster, or keep running where another would stop. The three papers here come from Google and Amazon, between 2003 and 2007. For each, ask what was left out and who has to make up for it.
 
-GFS comes first because Bigtable stores its files in it. Dynamo is independent of both. It applies [[systems/distributed-systems/scaling/sharding|consistent hashing]], [[systems/distributed-systems/foundations/clocks|vector clocks]] and the weak models of [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]].
+**The Google File System (2003)** doesn't promise that the copies of a file are the same, or that a record is in it only once. The programs that read the file have to cope. [[systems/distributed-systems/case-studies/google-file-system|Repairing a file as you read it]] teaches you to write one that does. The system also shows a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]] at work, which decides who puts the writes in order.
 
-## Google
+**Bigtable (2006)** changes a single row atomically, but never two together. Its tables can be cut up and moved between servers without copying the data. [[systems/distributed-systems/case-studies/bigtable|Following a read down to the disk]] lets you predict which requests are cheap, and explain why a crashed server takes no accepted write with it. Read it after the file system, which is where Bigtable keeps its files. They are built like the [[systems/databases/foundations/ch3-storage-and-retrieval|sorted files of a storage engine]], here shared by many machines.
 
-- [[systems/distributed-systems/case-studies/google-file-system|Google File System (GFS) Overview]]: the single-master architecture, chunk-based storage, the relaxed consistency model, and the lease-based write path, with a simulation of that path and measurements of pipelined data push.
-- [[systems/distributed-systems/case-studies/bigtable|Bigtable, A Distributed Storage System for Structured Data]]: the data model, tablet architecture, the use of GFS and Chubby, and the refinements that make reads and recovery fast, with a simulation of cached tablet lookups and measurements of Bloom filters, block size and log replay in RocksDB.
-
-## Amazon
-
-- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo: Amazon's Highly Available Key-value Store]]: consistent hashing with virtual nodes, vector-clock versioning, N, R, W quorums, hinted handoff, Merkle-tree anti-entropy and gossip membership, a simulation of stale reads driven by published latency fits, and how Amazon DynamoDB differs.
+**Dynamo (2007)** goes on accepting writes while its nodes can't reach each other, so it may hand back two versions of a shopping cart and leave the application to merge them. [[systems/distributed-systems/case-studies/dynamo-db|Working through its versions and quorums]] lets you say what a reader may get after an outage, and which settings make a stale answer less likely. It doesn't depend on the other two, but [[systems/distributed-systems/foundations/clocks|vector clocks]] help, since they are how it tells an old version from a rival one.

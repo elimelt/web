@@ -7,30 +7,20 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the foundational distributed systems notes, on remote procedure call, clocks and event ordering, global snapshots, mutual exclusion, and failure detection."
+description: "Five questions a machine has about the others when it can only send messages: whether the work was done, what came first, how things stood, whose turn it is, and who is still running."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Processes in a distributed system share no memory or clock. They communicate only by messages that may be delayed or lost, and they run on machines that may crash.
+You can't look at another machine. You can only send it a message and make something of the answer, or of the silence. These notes take five things you would want to know, and work out how much of each can be known.
 
-A [[systems/distributed-systems/foundations/RPC|remote procedure call]] can lose its request or its reply, or reach a server that then crashes, and its call semantics state what the caller can still rely on. [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Lamport's 1978 paper]] defines happened-before and logical clocks, and [[systems/distributed-systems/foundations/clocks|clocks]] extends them to vector, hybrid logical and TrueTime clocks; the two are best read together. Global snapshots and mutual exclusion build on that ordering. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] supplies the leases and leader election that [[systems/distributed-systems/consensus-and-commit/index|consensus]] and [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup]] depend on. Each of these notes includes measurements.
+**Did it do what I asked?** After a timeout, there is no telling. [[systems/distributed-systems/foundations/RPC|A payment sent twice]] shows what the server has to write down, and when, so that asking again is safe. Start here: it needs none of the others.
 
-## Communication
+**Which came first?** Read [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Lamport's paper of 1978]] for what messages alone can settle, and why some pairs of events have no order at all. Then you can [[systems/distributed-systems/foundations/clocks|choose a time stamp]] by what you will want to ask of it later.
 
-- [[systems/distributed-systems/foundations/RPC|Remote Procedure Call (RPC)]]: how a remote call differs from a local one, its cost over loopback UDP, TCP, HTTP/JSON and gRPC, at-least-once, at-most-once and exactly-once semantics measured under message loss and server crashes, idempotence, and the two generals problem.
+**How did things stand at one moment?** No two machines answer at the same instant, so a total can count the same money twice. [[systems/distributed-systems/foundations/consistent-global-state|Cutting through a recorded run]] teaches you to tell a sound total from a bad one, and to collect one while the system keeps running. It uses the order from Lamport's paper.
 
-## Time and order
+**Whose turn is it?** Machines can [[systems/distributed-systems/foundations/mutual-exclusion|share a file by asking one another]]. You work out how few each has to ask, and what the short list costs once some of them fail. This also builds on Lamport's order.
 
-- [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Time, Clocks, and the Ordering of Events in a Distributed System]]: the happened-before relation, logical clocks and the total order they induce, the mutual exclusion algorithm built on it, and bounds on physical clock synchronization.
-- [[systems/distributed-systems/foundations/clocks|Clocks]]: clock drift and synchronization accuracy, why physical timestamps cannot order events, and Lamport, vector, hybrid logical and TrueTime clocks, with an interactive space-time diagram.
-
-## Global state and coordination
-
-- [[systems/distributed-systems/foundations/consistent-global-state|Consistent Global State in Distributed Systems]]: consistent cuts and the vector-clock test, the lattice of global states with the Possibly and Definitely modalities, the Chandy-Lamport algorithm and its descendants, and measured snapshots over TCP.
-- [[systems/distributed-systems/foundations/mutual-exclusion|Distributed Mutual Exclusion]]: algorithms from Lamport's timestamped queue to Maekawa's quorums, and the leases and fencing tokens that lock services rely on.
-
-## Failure
-
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure Detectors, Leases, and Leader Election]]: the Chandra-Toueg hierarchy, heartbeat detector metrics, the phi accrual detector replayed on heartbeats recorded from a JVM under garbage-collection load, leases under bounded clock drift, fencing tokens, and leader election in Chubby, ZooKeeper, etcd and Raft.
+**Is it still running?** [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|A recording of heartbeats]] lets you set a timeout and count its false alarms, then make a wrong guess harmless. It can be read by itself, and is worth reading before [[systems/distributed-systems/consensus-and-commit/index|electing a leader]] or [[systems/distributed-systems/replication-and-consistency/primary-backup|promoting a backup]].
