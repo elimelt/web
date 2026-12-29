@@ -1,6 +1,6 @@
 // The test server's closed runs: results.json in littles-law-lab, configs m2 and m4.
 // Per number of clients: throughput in requests/s, then response time in ms, each
-// as median, least and most of three runs. Checked against results.json by the test.
+// as median, least and most of three runs. Written by littles-law-lab/summarize.py.
 
 export type Row = [n: number, x: number, xLeast: number, xMost: number, r: number, rLeast: number, rMost: number];
 

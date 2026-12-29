@@ -59,7 +59,7 @@ function ceiling(key: "cpu" | "io", s: Settings): string {
   // and the dots come close only further on. If the other line is close above, this name goes beside its name.
   const near = other > mine && (other - mine) * 1000 < 70;
   const y = py(near ? other * 1000 : x, TOPS.x) - 5;
-  const from = Math.min(N - 9, (near ? other : mine) * (alone(s) + s.think) + 1.4) + (near ? 4.5 : 0);
+  const from = Math.min(N - 9, (near ? other : mine) * (alone(s) + s.think) + 3.2) + (near ? 4.5 : 0);
   return `${line(`lll-cap lll-${key}${mine <= cap(s) ? "" : " lll-off"}`, [at(0, x, TOPS.x), at(N, x, TOPS.x)])}<text class="lll-name lll-${key}-text" x="${px(from).toFixed(1)}" y="${y.toFixed(1)}">${name} ${perSecond(mine)}</text>`;
 }
 
@@ -89,6 +89,18 @@ ${line(`lll-cap lll-${key}`, clip(from, 0, N, N / cap(s) - s.think, TOPS.r))}
 ${line("lll-model", curve)}${dots(s, 4, TOPS.r)}`;
 }
 
+export function keyHtml(s: Settings): string {
+  const now = recorded(s) && SERVER[s.ioWorkers] !== undefined;
+  const item = (cls: string, text: string): string => `<span><i class="lll-k-${cls}"></i>${text}</span>`;
+  return [
+    now ? item("dot", "measured, median and range of 3 runs") : "",
+    now && s.ioWorkers === MEASURED.ioWorkers ? "" : item("ghost", `measured with ${MEASURED.ioWorkers} I/O workers, 5.14 and 2.14 ms`),
+    item("model", "computed"),
+    item("free", "if nobody waited"),
+    item("cap", "if a stage never idled"),
+  ].join("");
+}
+
 export function tellHtml(s: Settings): string {
   const model = mva(network(s), N);
   const cell = (n: number): string => {
@@ -111,6 +123,6 @@ ${slider("io", "io", "I/O, each request", 2, 8, s.io)}
 <fieldset data-part="pool"><legend>I/O workers</legend>${[1, 2, 3, 4].map((n) => `<label><input type="radio" name="lll-pool" value="${n}"${n === s.ioWorkers ? " checked" : ""} disabled> ${n}</label>`).join("")}</fieldset>
 </div>
 <div class="lll-panels"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Throughput against clients" data-part="x">${xSvg(s)}</svg><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Response time against clients" data-part="r">${rSvg(s)}</svg></div>
-<p class="lll-key"><span><i class="lll-k-dot"></i>measured, median and range of 3 runs</span><span><i class="lll-k-ghost"></i>measured with 2 I/O workers</span><span><i class="lll-k-model"></i>computed</span><span><i class="lll-k-free"></i>if nobody waited</span><span><i class="lll-k-cap"></i>if a stage never idled</span></p>
+<p class="lll-key" data-part="key">${keyHtml(s)}</p>
 <p class="lll-tell"><em>Computed</em><span data-part="tell" aria-live="polite">${tellHtml(s)}</span></p>`;
 }
