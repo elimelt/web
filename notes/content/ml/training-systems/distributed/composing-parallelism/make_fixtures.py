@@ -53,7 +53,7 @@ def grid(n=90, seed=7):
         gb = dp * mb * mpp
         sched = rng.choice(["1f1b", "interleaved", "dualpipe"])
         cfg = dict(model=model, gpu=rng.choice(["h100", "h800"]),
-                   precision=rng.choice(["bf16", "fp8-dsv3"] if moe else ["bf16", "bf16", "fp32"]),
+                   precision=rng.choice(["bf16", "fp8-dsv3"] if moe else ["bf16", "llama3", "fp32"]),
                    world=world, tp=tp, cp=cp, pp=pp, ep=ep, seq=seq, global_batch=gb, micro_batch=mb,
                    zero=rng.choice([0, 1, 2, 3]), recompute=rng.choice(["none", "selective", "full"]),
                    schedule=sched, v=rng.choice([1, 2, 4]), order=rng.choice(["dp-pp", "pp-dp"]),

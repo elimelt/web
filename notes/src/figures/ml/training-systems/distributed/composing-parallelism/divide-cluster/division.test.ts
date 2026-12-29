@@ -30,10 +30,13 @@ test("no more teams can compute than there are sequences", () => {
 test("what the text says about the figure's states", () => {
   const pct = (f: Factors) => Math.round(100 * divide(f).ofPeak);
   const gb = (f: Factors) => Math.round(divide(f).memory);
-  assert.deepEqual([pct(START), gb(START), divide(START).teams], [3, 61, 2048]);
-  assert.deepEqual([pct(LLAMA), gb(LLAMA), divide(LLAMA).teams], [40, 59, 128]);
-  assert.deepEqual([4, 8, 32].map((p) => gb({ ...LLAMA, p })), [98, 73, 53]);
+  assert.deepEqual([pct(START), gb(START), divide(START).teams], [3, 67, 2048]);
+  assert.deepEqual([pct(LLAMA), gb(LLAMA), divide(LLAMA).teams], [40, 73, 128]);
+  assert.deepEqual([4, 8, 32].map((p) => gb({ ...LLAMA, p })), [132, 94, 65]);
   assert.deepEqual([4, 8, 32].map((p) => pct({ ...LLAMA, p })), [42, 41, 38]);
   assert.equal(pct({ t: 16, c: 8, p: 16 }), 38);
-  assert.deepEqual([pct({ t: 8, c: 32, p: 16 }), pct({ t: 4, c: 32, p: 16 }), gb({ t: 4, c: 32, p: 16 })], [42, 42, 72]);
+  assert.deepEqual([pct({ t: 8, c: 32, p: 16 }), pct({ t: 4, c: 32, p: 16 }), gb({ t: 4, c: 32, p: 16 })], [42, 42, 101]);
+  assert.deepEqual([pct({ ...LLAMA, p: 1 }), gb({ ...LLAMA, p: 1 })], [50, 69]);
+  assert.equal(gb({ t: 1, c: 128, p: 16 }), 267);
+  assert.deepEqual([4, 8, 32].map((p) => divide({ ...LLAMA, p }).fits), [false, false, true]);
 });

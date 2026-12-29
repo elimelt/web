@@ -1,12 +1,10 @@
-// Browser side: + and − double and halve a factor, and every division tried
-// stays on a short list.
+// Browser side: + and − double and halve a factor, and the latest divisions
+// stay on a list of fixed length.
 
 import { count } from "#lib/format.ts";
 import { define, part } from "#lib/figure.ts";
 import { START, allowed, divide, type Division, type Factor, type Factors } from "./division.ts";
-import { canGo, countHtml, memoryHtml, stepHtml, triesHtml } from "./render.ts";
-
-const KEEP = 6;
+import { ROWS, canGo, countHtml, memoryHtml, stepHtml, triesHtml } from "./render.ts";
 
 define("divide-cluster", (root) => {
   let now: Division = divide(START);
@@ -25,13 +23,12 @@ define("divide-cluster", (root) => {
       b.disabled = false;
       b.setAttribute("aria-disabled", String(!canGo(now, k as Factor, way === "+")));
     }
-    part(root, "shelf").hidden = !tries.length;
-    part(root, "tries").innerHTML = triesHtml(tries, true);
+    part(root, "tries").innerHTML = triesHtml([now, ...tries], true);
   };
 
   const go = (next: Factors) => {
     if (!allowed(next) || same(next, now)) return;
-    tries = [now, ...tries.filter((x) => !same(x, now) && !same(x, next))].slice(0, KEEP);
+    tries = [now, ...tries.filter((x) => !same(x, now) && !same(x, next))].slice(0, ROWS - 1);
     now = divide(next);
     draw();
   };

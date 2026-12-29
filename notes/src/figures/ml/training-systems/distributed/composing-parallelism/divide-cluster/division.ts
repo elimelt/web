@@ -8,6 +8,8 @@ export const SEQUENCES = 128;
 export const CAPACITY = 80;
 const LAYERS = 126;
 const ACHIEVED = 0.55;
+/** Without a pipeline, this many of the GPUs that hold the same weights share one copy of them. */
+const SHARE = 64;
 
 /** GPUs that share a layer, a sequence, and the stack of layers. */
 export interface Factors {
@@ -50,6 +52,7 @@ export function divide({ t, c, p }: Factors): Division {
     pp: p,
     // Without a pipeline the weights are gathered layer by layer (ZeRO-3).
     zero: p === 1 ? 3 : 2,
+    shard: p === 1 ? SHARE : 0,
     // A stage can't be cut into more chunks than it has layers.
     v: p === 1 ? 1 : Math.min(4, Math.floor(LAYERS / p)),
     stage_layers: p === 16 ? PUBLISHED["llama3-405b-128k"].stage_layers! : null,

@@ -5,6 +5,8 @@
   ports        bytes on every adapter and NVLink port, from eight rings built hop by hop
   hiding       a time line of layers that wait for their weights
   layers       one gather per layer: the delay that the whole-model count left out
+  gathered     what attention over gathered keys and values saves, from PyTorch's hooks
+  link         a pipeline is on NVLink only if every pair of neighbours shares a machine
 
 Run: python test_planner.py   (needs torch for the first; about 5 seconds)
 """
@@ -223,7 +225,48 @@ def test_layers():
     print(f"layers       405B without a pipeline: {delay:.1f} s of delay per step, {exposed:.1f} s waited on the time line, {dp['exposed']:.1f} in planner.py")
 
 
+# ------------------------------------------------------------------ gathered
+def test_gathered():
+    """One GPU's attention in Llama 3 405B at t = 8: 16 query heads, 1 key
+    head, its own stretch of the queries and everyone's keys and values."""
+    import torch
+    import torch.nn.functional as F
+
+    m = P.derived(P.MODELS["llama3-405b"])
+    prec, mine = P.PRECISIONS["llama3"], 64
+    for cp in (1, 4, 16):
+        saved = {}
+
+        def pack(t):
+            saved[t.untyped_storage().data_ptr()] = t.untyped_storage().nbytes()
+            return t
+
+        q, k, v = (torch.randn(1, heads, n, 128, dtype=torch.bfloat16, requires_grad=True)
+                   for heads, n in ((16, mine), (1, cp * mine), (1, cp * mine)))
+        with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+            out = F.scaled_dot_product_attention(q, k.expand(-1, 16, -1, -1), v.expand(-1, 16, -1, -1))
+        # the attention output is saved by the matrix that follows
+        got = sum(saved.values()) + (0 if out.untyped_storage().data_ptr() in saved else out.untyped_storage().nbytes())
+        rest = prec["act"] * (2 * m["h"] + 2 * m["ffn"]) / 8  # inputs of the two column-split layers, and the MLP
+        want = mine * (P.act_per_token(m, False, 8, prec, "megatron", "selective", cp) - rest)
+        assert got == want, (cp, got, want)
+    print("gathered     attention with c = 16 saves all 16 shares of K and V: PyTorch's saved tensors")
+
+
+def test_link():
+    for order, (t, c, p) in itertools.product(("pp-dp", "dp-pp"), itertools.product((1, 2, 4, 8), repeat=3)):
+        d = 1024 // (t * c * p)
+        stride = t * c * (1 if order == "pp-dp" else d)
+        one_machine = all(s * stride // 8 == (s + 1) * stride // 8 for s in range(p - 1))
+        if p > 1:
+            r = P.plan(dict(model="llama3-8b", world=1024, tp=t, cp=c, pp=p, global_batch=1024, order=order))
+            assert (r["comm"]["pp"]["link"] == "nvlink") == one_machine, (order, t, c, p)
+    print("link         pipelines within one machine use NVLink, all others the network")
+
+
 if __name__ == "__main__":
+    test_gathered()
+    test_link()
     test_messages()
     test_pipeline()
     test_ports()

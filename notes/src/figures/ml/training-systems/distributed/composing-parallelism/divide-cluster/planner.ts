@@ -84,6 +84,7 @@ export const MODELS: Record<string, ModelCfg> = {
 
 export const PRECISIONS: Record<string, Precision> = {
   bf16: { name: "BF16 mixed precision, FP32 Adam", w: 2, g: 2, o: 12, gc: 4, act: 2, fp8: false },
+  llama3: { name: "BF16 weights, FP32 gradients and Adam", w: 2, g: 4, o: 12, gc: 4, act: 2, fp8: false },
   "fp8-dsv3": { name: "FP8 GEMMs, FP32 master and grads, BF16 moments", w: 2, g: 4, o: 8, gc: 4, act: 2, fp8: true, fp8_expert_inputs: true },
   fp32: { name: "FP32 Adam", w: 4, g: 4, o: 8, gc: 4, act: 4, fp8: false },
 };
@@ -215,7 +216,7 @@ export function layerSplit(L: number, pp: number, override: number[] | null): nu
 }
 
 /** Bytes saved for backward per token of one layer on one GPU (see planner.py). */
-export function actPerToken(m: Derived, moeLayer: boolean, tp: number, prec: Precision, tpStyle: string, recompute: Recompute): number {
+export function actPerToken(m: Derived, moeLayer: boolean, tp: number, prec: Precision, tpStyle: string, recompute: Recompute, cp = 1): number {
   const a = prec.act;
   const h = m.h;
   const qkvo = m.q_dim + m.k_dim + m.v_dim + m.o_dim + m.attn_act_extra;
@@ -235,6 +236,7 @@ export function actPerToken(m: Derived, moeLayer: boolean, tp: number, prec: Pre
     b = (a * (attn + mlp)) / tp + lse + (4 * moe.n_routed) / tp;
   }
   if (tpStyle === "dtensor" && tp > 1 && !sel) b += a * (2 * (h - h / tp) + m.o_dim / tp);
+  if (cp > 1) b += (a * (m.k_dim + m.v_dim) * (cp - 1)) / Math.min(tp, m.n_kv);
   return b;
 }
 
@@ -415,8 +417,8 @@ export function plan(cfg: Partial<Config>): Plan {
         flopsTok += 6 * m.dense_layer;
       }
       flopsTok += 6 * c.seq * m.n_heads * (m.d_qk + m.d_v);
-      actTok += actPerToken(m, moeL, tp, prec, c.tp_style, c.recompute);
-      actTokMax = Math.max(actTokMax, actPerToken(m, moeL, tp, prec, c.tp_style, "none"));
+      actTok += actPerToken(m, moeL, tp, prec, c.tp_style, c.recompute, cp);
+      actTokMax = Math.max(actTokMax, actPerToken(m, moeL, tp, prec, c.tp_style, "none", cp));
     }
     if (i === 0) pDense += (m.V * h) / tp;
     if (i === pp - 1) {
@@ -522,7 +524,8 @@ export function plan(cfg: Partial<Config>): Plan {
     if (nbytes <= 0) return 0;
     let cost: { link: Link; bw: number; lat: number };
     if (kind === "p2p") {
-      const near = 2 * axisDims(c, axis)[0][0] <= g.gpus_per_node;
+      const [stride, size] = axisDims(c, axis)[0];
+      const near = size * stride <= g.gpus_per_node;
       cost = near ? { link: "nvlink", bw: g.nvl_bw, lat: g.alpha_nvl } : { link: "network", bw: g.ib_bw, lat: g.alpha_ib };
     } else cost = ringCost(g, kind, dims ?? axisDims(c, axis));
     const t = nbytes / cost.bw + count * cost.lat;
@@ -660,7 +663,7 @@ export function plan(cfg: Partial<Config>): Plan {
 }
 
 /** Published configurations (see planner.py's PUBLISHED for the sources and the assumed values). */
-const LLAMA: Partial<Config> = { model: "llama3-405b", gpu: "h100", precision: "bf16", tp: 8, pp: 16, zero: 2, recompute: "selective", schedule: "interleaved", v: 4, order: "pp-dp", stage_layers: [7, ...Array(14).fill(8), 7] };
+const LLAMA: Partial<Config> = { model: "llama3-405b", gpu: "h100", precision: "llama3", tp: 8, pp: 16, zero: 2, recompute: "selective", schedule: "interleaved", v: 4, order: "pp-dp", stage_layers: [7, ...Array(14).fill(8), 7] };
 export const PUBLISHED: Record<string, Partial<Config>> = {
   "llama3-405b-8k": { ...LLAMA, world: 8192, cp: 1, seq: 8192, global_batch: 2048 },
   "llama3-405b-16k": { ...LLAMA, world: 16384, cp: 1, seq: 8192, global_batch: 2048 },

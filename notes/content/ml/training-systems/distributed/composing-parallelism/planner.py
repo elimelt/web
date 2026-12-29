@@ -35,8 +35,12 @@ parallelism 8 messages per layer instead of 10, hid all data-parallel traffic
 under the backward pass, counted one gather per step for the whole model, gave
 a group with 8 members per node one network port instead of 8, used the
 pipeline formula for m >= p microbatches below that range too, and let the
-later stages of an interleaved pipeline hold too little. test_planner.py
-checks each of these against a separate reference.
+later stages of an interleaved pipeline hold too little. The same day, after a
+review: gradients of the Llama runs are kept in FP32, as the report says, not
+in BF16; the keys and values that context parallelism gathers are counted as
+saved until the backward pass; and a pipeline's link is NVLink only if the
+whole pipeline is inside one machine. test_planner.py checks each of these
+against a separate reference.
 """
 from __future__ import annotations
 
@@ -87,6 +91,8 @@ MODELS = {
 PRECISIONS = {
     # ZeRO's mixed-precision Adam: 2 + 2 + 12.
     "bf16": dict(name="BF16 mixed precision, FP32 Adam", w=2, g=2, o=12, gc=4, act=2, fp8=False),
+    # Llama 3, Section 3.3.2: gradients are summed over microbatches in FP32, and reduced in FP32.
+    "llama3": dict(name="BF16 weights, FP32 gradients and Adam", w=2, g=4, o=12, gc=4, act=2, fp8=False),
     # DeepSeek-V3 Section 3.3: FP32 master weights and gradients, BF16 Adam moments, FP8 GEMMs.
     # Section 3.3 also caches activations in FP8; here only the routed experts' inputs.
     "fp8-dsv3": dict(name="FP8 GEMMs, FP32 master and grads, BF16 moments", w=2, g=4, o=8, gc=4, act=2, fp8=True,
@@ -169,7 +175,7 @@ def layer_split(L, pp, override=None):
 # Activations
 
 
-def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none"):
+def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none", cp=1):
     """Bytes saved for backward per token of one layer on one GPU.
 
     Megatron-style TP + sequence parallelism: every tensor is divided by tp
@@ -188,7 +194,12 @@ def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none")
 
     tp_style="dtensor" (recompute="none" only) models torch's
     parallelize_module, which saves the all-gathered linear inputs (h instead
-    of h / tp) and a contiguous copy of the attention output."""
+    of h / tp) and a contiguous copy of the attention output.
+
+    cp > 1: attention runs on this GPU's queries and the keys and values of
+    the whole sequence, gathered from the cp group. It saves all of them, so
+    a GPU holds cp shares of K and V, for the key heads it works on. (Gathering
+    them again in the backward pass would save this and cost a third message.)"""
     a = prec["act"]
     h = m["h"]
     qkvo = m["q_dim"] + m["k_dim"] + m["v_dim"] + m["o_dim"] + m["attn_act_extra"]
@@ -210,6 +221,8 @@ def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none")
         b = a * (attn + mlp) / tp + lse + 4 * moe["n_routed"] / tp
     if tp_style == "dtensor" and tp > 1 and not sel:
         b += a * (2 * (h - h / tp) + m["o_dim"] / tp)
+    if cp > 1:
+        b += a * (m["k_dim"] + m["v_dim"]) * (cp - 1) / min(tp, m["n_kv"])
     return b
 
 
@@ -340,8 +353,8 @@ def plan(cfg):
                 p_dense += m["dense_layer"] / tp
                 flops_tok += 6 * m["dense_layer"]
             flops_tok += 6 * c["seq"] * m["n_heads"] * (m["d_qk"] + m["d_v"])
-            at = act_per_token(m, moe_l, tp, prec, c["tp_style"], c["recompute"])
-            at_none = act_per_token(m, moe_l, tp, prec, c["tp_style"], "none")
+            at = act_per_token(m, moe_l, tp, prec, c["tp_style"], c["recompute"], cp)
+            at_none = act_per_token(m, moe_l, tp, prec, c["tp_style"], "none", cp)
             act_tok += at
             act_tok_max = max(act_tok_max, at_none)
         if i == 0:
@@ -458,8 +471,9 @@ def plan(cfg):
         if nbytes <= 0:
             return 0.0
         if kind == "p2p":
-            stride = axis_dims(c, axis)[0][0]
-            lk = "nvlink" if 2 * stride <= g["gpus_per_node"] else "network"
+            # NVLink only if no two neighbours are in different machines
+            stride, size = axis_dims(c, axis)[0]
+            lk = "nvlink" if size * stride <= g["gpus_per_node"] else "network"
             bw, lat = (g["nvl_bw"], g["alpha_nvl"]) if lk == "nvlink" else (g["ib_bw"], g["alpha_ib"])
         else:
             _, lk, bw, lat = ring_cost(g, kind, dims or axis_dims(c, axis))
@@ -594,13 +608,13 @@ PUBLISHED = {
     # Table 4 of the Llama 3 paper, 8K-context stage on 8,192 GPUs. FSDP "shards
     # optimizer states and gradients" without resharding after forward (zero=2
     # under PP). Interleaving depth v is not reported; v = 4 here.
-    "llama3-405b-8k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=8192, tp=8, cp=1, pp=16,
+    "llama3-405b-8k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=8192, tp=8, cp=1, pp=16,
                            seq=8192, global_batch=2048, micro_batch=1, zero=2, recompute="selective",
                            schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
-    "llama3-405b-16k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=16384, tp=8, cp=1, pp=16,
+    "llama3-405b-16k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=16384, tp=8, cp=1, pp=16,
                             seq=8192, global_batch=2048, micro_batch=1, zero=2, recompute="selective",
                             schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
-    "llama3-405b-128k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=16384, tp=8, cp=16, pp=16,
+    "llama3-405b-128k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=16384, tp=8, cp=16, pp=16,
                              seq=131072, global_batch=128, micro_batch=1, zero=2, recompute="selective",
                              schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
     # DeepSeek-V3 Section 3.2 and 4.2: 2048 H800s, PP16 (DualPipe), EP64 over 8
