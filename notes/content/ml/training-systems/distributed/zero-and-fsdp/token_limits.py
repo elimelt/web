@@ -40,6 +40,11 @@ def delay_us(gpus, nodes):
     return 14 + (gpus - nodes) * 1.9 + (nodes - 1) * 4.0
 
 
+# What LL128 gets through eight 48 GB/s channels, one per adapter: 92% of them, but at
+# most 36.7 GB/s each on Hopper (perChMaxRingLL128Bws in the same file).
+LL128 = 8 * min(0.92 * 48e9, 36.7e9)
+
+
 for gpus in (128, 2048):
     print(f"{gpus} GPUs: delay {delay_us(gpus, gpus // 8) / 1e3:.2f} ms, "
-          f"bytes {2 * block * (gpus - 1) / gpus / (8 * NET * 0.92) * 1e3:.2f} ms")
+          f"bytes {2 * block * (gpus - 1) / gpus / LL128 * 1e3:.2f} ms")

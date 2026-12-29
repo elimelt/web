@@ -1,11 +1,7 @@
-// Markup for the timetable: a row per layer, time to the right, every setting
-// drawn to the same scale.
+// Markup for the timetable: a row per layer, time to the right, one scale for
+// all settings at the same speed of the link.
 
-import { GATHERS, LAYERS, LEADS, SPAN, START, simulate, type Setting } from "./model.ts";
-
-const pct = (t: number): string => `${((100 * t) / SPAN).toFixed(2)}%`;
-const bar = (cls: string, from: number, to: number): string =>
-  to > from ? `<i class="ft-${cls}" style="left:${pct(from)};width:${pct(to - from)}"></i>` : "";
+import { GATHERS, LAYERS, LEADS, START, simulate, span, type Setting } from "./model.ts";
 
 const GATHER_NAMES: Record<number, string> = { 0.5: "half as long as the layer", 1: "as long", 1.5: "1½ times as long" };
 const LEAD_NAMES: Record<number, string> = { 0: "when it is due", 1: "1 layer early", 2: "2 early", 4: "4 early" };
@@ -13,6 +9,10 @@ const LEAD_NAMES: Record<number, string> = { 0: "when it is due", 1: "1 layer ea
 /** The rows: weights arriving, held, in use, and gradients leaving. */
 export function rows(s: Setting): string {
   const { visits, stays, total } = simulate(s);
+  const longest = span(s.gather);
+  const pct = (t: number): string => `${((100 * t) / longest).toFixed(2)}%`;
+  const bar = (cls: string, from: number, to: number): string =>
+    to > from ? `<i class="ft-${cls}" style="left:${pct(from)};width:${pct(to - from)}"></i>` : "";
   const turn = visits[LAYERS - 1].end;
   // Every row stops where the step does, and has a line where the way back starts.
   const row = (cls: string, label: string, bars: string) =>
@@ -34,14 +34,14 @@ export function rows(s: Setting): string {
     return gap;
   });
   waits.push(bar("wait", at, total));
-  return `<div class="ft-row ft-head"><span></span><div><b style="right:${pct(SPAN - turn)}">forward</b><b style="left:${pct(turn)}">backward</b>${total < 0.8 * SPAN ? `<b style="left:${pct(total)}">end</b>` : ""}</div></div>
+  return `<div class="ft-row ft-head"><span></span><div><b style="right:${pct(longest - turn)}">forward</b><b style="left:${pct(turn)}">backward</b>${total < 0.8 * longest ? `<b style="left:${pct(total)}">end</b>` : ""}</div></div>
 ${layers}
 ${row("ft-gpu", "waiting", waits.join(""))}`;
 }
 
 export function verdict(s: Setting): string {
   const { waiting, total, held } = simulate(s);
-  return `<p>The GPU waits <strong>${Math.round((100 * waiting) / total)}%</strong> of the step.</p><p>Its memory holds up to <strong>${held} of ${LAYERS}</strong> layers, arriving ones included.</p>`;
+  return `<p>The GPU holds up to <strong>${held} of ${LAYERS}</strong> layers, arriving ones included.</p><p>It waits <strong>${Math.round((100 * waiting) / total)}%</strong> of the step.</p>`;
 }
 
 function choice(name: string, legend: string, options: [string, string][], now: string): string {
@@ -59,5 +59,5 @@ ${choice("keep", "After the forward pass", [["drop", "drop the weights"], ["keep
 <div class="ft-verdict" data-part="verdict" aria-live="polite">${verdict(START)}</div>
 <div class="ft-chart" data-part="chart" aria-hidden="true">${rows(START)}</div>
 <p class="ft-key"><span><i class="ft-arrive"></i>weights arriving</span> <span><i class="ft-held"></i>held</span> <span><i class="ft-run"></i>in use</span> <span><i class="ft-send"></i>gradients leaving</span></p>
-<p class="ft-note">A simulation of eight equal layers. The backward pass takes twice as long as the forward, and a layer’s gradients take as long as its gather, as when both are in 16 bits. The link carries one message at a time.</p>`;
+<p class="ft-note">A simulation of eight equal layers. The backward pass takes twice as long as the forward, and a layer’s gradients take as long as its gather, as when both are in 16 bits. The link carries one message at a time. The time scale changes only with the length of a gather.</p>`;
 }

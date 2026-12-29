@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { GATHERS, LEADS, SPAN, parse, simulate, START, type Setting } from "./model.ts";
+import { GATHERS, LEADS, START, parse, simulate, span, type Setting } from "./model.ts";
 
 const SETTINGS: Setting[] = LEADS.flatMap((lead) => GATHERS.flatMap((gather) => [false, true].map((keep) => ({ lead, gather, keep }))));
 
@@ -77,7 +77,7 @@ test("a gather never delays a layer that has its weights, and the link carries o
       .sort((a, b) => a[0] - b[0]);
     busy.forEach(([a], i) => assert.ok(i === 0 || a >= busy[i - 1][1] - 1e-9));
     visits.forEach((v, i) => assert.ok(v.run >= v.ready && (i === 0 || v.run >= visits[i - 1].end)));
-    assert.ok(total <= SPAN);
+    assert.ok(total <= span(s.gather));
   }
 });
 

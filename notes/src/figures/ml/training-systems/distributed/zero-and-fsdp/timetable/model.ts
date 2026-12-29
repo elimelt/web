@@ -80,8 +80,8 @@ export const LEADS = [0, 1, 2, 4];
 export const GATHERS = [0.5, 1, 1.5];
 /** Default: gathers asked for only when a layer is due. */
 export const START: Setting = { lead: 0, gather: 0.5, keep: false };
-/** The longest step any setting gives: every state is drawn to this scale. */
-export const SPAN = Math.max(...LEADS.flatMap((lead) => GATHERS.map((gather) => simulate({ lead, gather, keep: false }).total)));
+/** The longest step at this speed of the link: all its states are drawn to one scale. */
+export const span = (gather: number): number => Math.max(...LEADS.map((lead) => simulate({ lead, gather, keep: false }).total));
 
 /** "lead 1, gather 1.5, keep": what a <Try> names. Anything left out stays as it is. */
 export function parse(text: string, now: Setting): Setting {
