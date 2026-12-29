@@ -12,6 +12,8 @@ export const SIZES = [1, 2, 4, 8, 16, 32, 64];
 export const X_MAX = 40;
 
 export const NAMES: Record<Plan, string> = { stay: "stay, share the core", away: "go, come back later", copy: "go, bring the memory" };
+/** Width of the longest name in the drawing's units. */
+const LABEL = 138;
 const PLANS: Plan[] = ["stay", "away", "copy"];
 
 const frame = (size: "wide" | "narrow"): Frame => ({ ...FRAMES[size], xMax: X_MAX, yMax: 20, xStep: 10, yStep: 5 });
@@ -26,7 +28,12 @@ function chart(s: State, size: "wide" | "narrow"): string {
     if (p === "copy" && end(p) > f.yMax) return label("ln-copy", X(f, 0) + 6, Y(f, f.yMax) + 16, `${NAMES.copy}: ${secs(end(p))} s, off the chart`, "start");
     const near = p !== "stay" && !steep && Math.abs(end("away") - end("copy")) < 1.6;
     const low = near && (p === "copy" ? end("copy") <= end("away") : end("away") < end("copy"));
-    const y = Y(f, Math.min(end(p), f.yMax)) + (p === "stay" && steep ? 74 : low ? 18 : -7);
+    let y = Y(f, Math.min(end(p), f.yMax)) + (p === "stay" && steep ? 74 : low ? 18 : -7);
+    // Close under the steeper line there is no room above: the name goes right below its own line, clear of the third.
+    if (p === "away" && !steep && Math.min(end("stay"), f.yMax) - end("away") < 6) {
+      y = Y(f, lost(s, p, X_MAX - (LABEL * f.xMax) / (f.w - f.left - f.right))) + 14;
+      if (Math.abs(y - 4 - Y(f, end("copy"))) < 14) y += 24;
+    }
     return line(f, `ln-${p}`, p === "copy" ? [[0, end(p)], [X_MAX, end(p)]] : [[0, 0], [x, lost(s, p, x)]]) + label(`ln-${p}`, X(f, x), y, NAMES[p]);
   }).join("");
   const at = X(f, s.L);

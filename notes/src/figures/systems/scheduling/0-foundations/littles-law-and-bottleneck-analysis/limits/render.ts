@@ -107,7 +107,7 @@ export function tellHtml(s: Settings): string {
     const p = model[n - 1];
     return `<span><b>${n} clients</b> ${perSecond(p.x)} a second, ${p.r.toFixed(1)} ms</span>`;
   };
-  return `${cell(3)}${cell(N)}`;
+  return `${cell(3)}${cell(8)}${cell(N)}`;
 }
 
 const slider = (name: string, key: string, label: string, min: number, max: number, value: number): string =>

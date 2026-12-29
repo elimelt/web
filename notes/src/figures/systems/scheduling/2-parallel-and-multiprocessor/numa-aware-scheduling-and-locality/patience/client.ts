@@ -37,7 +37,8 @@ define("numa-patience", (root) => {
     /** A number of seconds, or "linux" to mark when it moves the pages. */
     apply(state) {
       s.linux = state === "linux";
-      set(state === "linux" ? 6 : +state, false);
+      if (s.linux) set(6, false);
+      else set(+state);
     },
   };
 });
