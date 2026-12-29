@@ -58,7 +58,7 @@ export function plot(report: number): string {
     const dots = css === "bl-blind" ? "" : at.map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="2.8"/>`).join("");
     return `<g class="${css}"><path d="M${at.map((p) => p.join(" ")).join("L")}"/>${dots}<text x="${right + 8}" y="${(names[i] + 4).toFixed(1)}">${name}</text></g>`;
   }).join("");
-  return `<svg viewBox="0 0 ${W} ${TALL + 38}" role="img" aria-label="Mean time against the number of balancers sharing the traffic, for five ways to choose a server, with reports every ${REPORTS[report]} service times">
+  return `<svg viewBox="0 0 ${W} ${TALL + 42}" role="img" aria-label="Mean time against the number of balancers sharing the traffic, for five ways to choose a server, with reports every ${REPORTS[report]} service times">
 <g class="bl-grid">${grid}</g>${under}<text x="${LEFT + PLOT / 2}" y="${TALL + 36}" text-anchor="middle">balancers sharing the traffic</text>${drawn}</svg>`;
 }
 
