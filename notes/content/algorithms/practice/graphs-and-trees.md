@@ -5,10 +5,7 @@ aliases:
 category: Algorithms
 tags:
   - graphs
-  - trees
-  - induction
-  - contradiction
-  - cycle detection
+  - proofs
 date: 2024-04-14
 updated: 2026-12-22
 authors:
