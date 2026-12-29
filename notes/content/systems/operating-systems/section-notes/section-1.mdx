@@ -1,0 +1,118 @@
+---
+title: C and GDB Review
+aliases:
+  - operating-systems/section-notes/section-1
+category: Software Engineering
+tags:
+  - cheatsheet
+date: 2024-01-04
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: draft
+description: A ten-line C program under the debugger shows what a pointer argument can change. Then static and extern, what printf can't tell you, and gdb commands by the question they answer.
+sources:
+  - https://sourceware.org/gdb/current/onlinedocs/gdb.html
+  - https://en.cppreference.com/w/c/language/storage_duration
+  - https://gcc.gnu.org/gcc-10/porting_to.html
+---
+
+Before running this, say what it prints. Then let the debugger show why.<Side>From the first section of the operating systems course, which went over pointers, `static` and `extern`, and gdb.</Side>
+
+<Listing id="words" file="section-1-experiments/words.c" />
+
+## What does `change(&w)` change?
+
+Compile with `-g`, which keeps names and line numbers for the debugger, and `-O0`, which keeps every variable in memory. Then stop at the call, which is line 9, and ask about `w` in two ways:
+
+<Listing id="stop" file="section-1-experiments/words.txt" lines="1-10" />
+
+`p w` gives what `w` holds, the address of some text. `p &w` gives the address of `w` itself. Now go into the call, let line 3 run, and look again. One address turns up in both halves of the session. Which?
+
+<Listing id="inside" file="section-1-experiments/words.txt" lines="11-22" />
+
+`0x7fffffffec78` is <Try on="stop" do="9-10">the address of `w`</Try> in `main`, and it is <Try on="inside" do="12">the value of `s`</Try> in `change`. C copies every argument, and what it copied here is an address. `*s` means the variable at that address, so assigning to `*s` assigns to `w`.
+
+<MemoryTwice />
+
+The program prints `s=hello w=class`. Nothing touched `main`'s own `s`, which is a different variable from the `s` in `change`. It didn't follow `w` either, because `char *w = s` copied an address too: `w` started out equal to `s`, and wasn't tied to it.
+
+Now take one star away. The function becomes `void change(char *s) { s = "class"; }`, and `main` calls `change(w)`. What does the program print this time? With `-Wextra`, gcc gives you a hint before you run it:
+
+<Listing id="copy" file="section-1-experiments/copy.txt" lines="3-5" />
+
+Set but not used: the new address goes into a copy, and the copy is thrown away when the call returns. It prints `s=hello w=hello`.
+
+All this assumes that the pointer holds an address. One that you never set holds whatever was left in that memory. If you're lucky it is an address the program may not use, and following it [[systems/operating-systems/memory/page-faults|faults]] at once. C promises nothing, though: [this program](section-1-experiments/loose.c) follows one, and a run of it printed a stray byte and exited normally. `-Wall` warns about it.
+
+## `static` and `extern`: who can use a name
+
+Each file is compiled on its own, and the linker then joins the pieces by name.
+
+<Listing id="count" file="section-1-experiments/count.c" />
+
+<Listing id="main" file="section-1-experiments/main.c" />
+
+The program prints `3 calls, total 6`. Before you read the table, try two changes to `main.c` in your head: declare `extern int step;` and print `step`, or write `int total;` without the `extern`. Each version compiles. Which one links?
+
+| You write | What you get |
+| --- | --- |
+| `static` on a function or a variable outside all functions | a name that only this file can use |
+| `static` on a local variable | one copy that keeps its value from call to call |
+| `extern int total;` | a promise that `total` is defined elsewhere, with no memory set aside |
+| `int total;` outside all functions | a definition that other files can use |
+| `extern int total = 1;` | a definition after all, with a warning from gcc |
+
+Neither links. The first ends in `undefined reference to 'step'`, because the only `step` is private to `count.c`. The second ends in `multiple definition of 'total'`: a name may be declared in many files and defined in one.<Side>Before version 10, gcc [merged the two](https://gcc.gnu.org/gcc-10/porting_to.html) into one variable without a word. Old code that depends on this needs `-fcommon`.</Side>
+
+`nm` lists the names in a compiled file, before anything is linked:
+
+<Listing id="nm" file="section-1-experiments/link.txt" lines="2-11" />
+
+T is code, D is data with a starting value, and B is data that starts at 0. A capital means that other files can use the name, a small letter that they can't. U is the exception. It marks a name that this file uses and doesn't define, so <Try on="nm" do="11">`U total`</Try> is the promise that `extern` made.
+
+`calls` is <Try on="nm" do="4">in B</Try>, like `total`. It was never on the stack, so nothing discards it when `bump` returns.
+
+## Who changed `w`?
+
+This program is short enough to find the assignment by reading. In a long one you may know only that the value is wrong. Tell gdb to watch the variable, and it stops right after the write:
+
+<Listing id="watch" file="section-1-experiments/watch.txt" lines="7-17" />
+
+You get the old value, the new one and <Try on="watch" do="13-14">the place</Try>. `change` is all on one line. In a function spread over several, gdb prints the line it will run next, and the write is usually the line above it.
+
+The watchpoint is <Try on="watch" do="15-17">deleted</Try> when `main` returns, since there is no `w` any more. For data that outlives the function, `watch -l p->count` watches the place in memory instead of the variable.<Side>On a local like `w` that is a nuisance. `watch -l w` stops [once more](section-1-experiments/watch-memory.txt) after `main` has returned, when `exit` reuses that piece of the stack.</Side>
+
+`printf` is of less use here. It reports only from the places you already suspected, and when a value changes quickly you need one after every write, and then have to read them all.
+
+With several [[systems/operating-systems/concurrency/4-concurrency-and-threads|threads]], the useful question is often where each of them is, and a thread that is stuck prints nothing. This program hangs:
+
+<Listing id="meet" file="section-1-experiments/meet.c" lines="7-21" />
+
+Attached to it, gdb says the following, shortened from [the whole output](section-1-experiments/threads.txt). What is each thread waiting for, and why does it never get it?
+
+<Listing id="threads" file="section-1-experiments/threads-short.txt" />
+
+Thread 2 is at <Try on="meet" do="10">line 10</Try> and wants `a`. Thread 1 is at <Try on="meet" do="19">line 19</Try> and wants `b`. With its first call each took the lock that the other wants. Neither lets go before it gets its second one, so neither will ever move: a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|deadlock]].
+
+## Which gdb command?
+
+| You want to | Type |
+| --- | --- |
+| start, with arguments | `run a b` |
+| look into a program that is already running | `gdb -p` and its process number, from the shell |
+| stop at a function or a line | `break change`, `break words.c:9` |
+| carry on to the next stop | `continue` |
+| run one source line, calls included | `next` or `n` |
+| run one source line, and go into calls | `step` or `s` |
+| run one machine instruction | `stepi` or `si`; `nexti` or `ni` doesn't go into calls |
+| run to the end of this function | `finish` |
+| see who called whom | `bt`, then `up` and `down` to move between them |
+| see the same for every thread | `thread apply all bt` |
+| list this function's variables | `info locals` |
+| see a value | `p w`, or `p/x n` in hexadecimal |
+| see the memory at an address | `x/6cb w` |
+| stop when a value changes | `watch w`, `watch -l p->count` |
+
+`p` takes an expression and prints its value. `x` takes an address and prints what is stored there. The letters after the slash say in what form: `x/6cb w` shows 6 characters (`c`) of one byte each (`b`), which are `hello` and its closing zero. `x/s w` prints the string, and `x/1gx &w` prints the 8 bytes (`g`) of `w` itself, in hexadecimal (`x`).
