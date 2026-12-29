@@ -5,7 +5,6 @@
     python3 measure_guess.py copies     # how far samples are from the nearest training point
     python3 measure_guess.py error      # the network's error against the exact average, by noise level
     python3 measure_guess.py guidance   # guided walks towards three of the eight clusters
-    python3 measure_guess.py small      # the same network trained on few points (needs about 5 minutes)
 
 Each writes its part of guess-results.json. Everything uses this note's scale:
 noisy = clean + sigma * noise. A DDPM point x_t is noisy / sqrt(1 + sigma^2), and
@@ -179,23 +178,9 @@ def guidance():
     return out
 
 
-def small():
-    """The note's network, trained on 16 or 200 points instead of 20,000."""
-    near = lambda x, y: float(np.median(d.cKDTree(y).query(x)[0]))
-    out = {}
-    fresh = d.dataset("eight", N, 900)
-    for n in (16, 200, 20_000):
-        d.N_TRAIN = n
-        params, log, _ = d.train("eight", 0)
-        x, data = run(network([p.astype(float) for p in params]), 50, 1), d.dataset("eight", n, 0)
-        out[n] = {"samples to nearest training point": near(x, data), "fresh data to nearest": near(fresh, data), "loss": log[-1]["loss"]}
-        print(n, out[n], flush=True)
-    return out
-
-
 if __name__ == "__main__":
     path = HERE / "guess-results.json"
     for name in sys.argv[1:]:
-        result = {"steps": steps, "swap": swap, "copies": copies, "error": error, "guidance": guidance, "small": small}[name]()
+        result = {"steps": steps, "swap": swap, "copies": copies, "error": error, "guidance": guidance}[name]()
         saved = json.loads(path.read_text()) if path.exists() else {}
         path.write_text(json.dumps({**saved, name: result}, indent=1))
