@@ -10,9 +10,10 @@ define("dc-box", (root) => {
   const add = part<HTMLButtonElement>(root, "add");
   let points: Pt[] = START;
   let held = -1;
+  let squares = false;
 
   const draw = (focus = -1) => {
-    box.innerHTML = boxSvg(points, true);
+    box.innerHTML = boxSvg(points, true, squares);
     box.querySelector(`[data-i="${held}"]`)?.classList.add("fn-held");
     part(root, "status").innerHTML = statusHtml(points);
     add.disabled = room(points).length === 0;
@@ -77,7 +78,8 @@ define("dc-box", (root) => {
   });
   return {
     apply(state) {
-      points = state === "full" ? FULL : START;
+      points = FULL;
+      squares = state === "squares";
       draw();
     },
   };

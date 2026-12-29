@@ -16,7 +16,8 @@ function name(p: Pt, i: number): string {
   return i ? `Point, ${side} side, height ${p.y.toFixed(2)} delta. Arrow keys move it.` : "p, the lowest point. Left and right arrows move it.";
 }
 
-export function boxSvg(points: Pt[], live: boolean): string {
+/** With `squares`, also the squares of side delta/2, no two points of which are as much as delta apart. */
+export function boxSvg(points: Pt[], live: boolean, squares = false): string {
   const discs = (r: boolean) =>
     points
       .filter((p) => p.x >= 0 === r)
@@ -31,7 +32,7 @@ export function boxSvg(points: Pt[], live: boolean): string {
     .join("");
   return `<clipPath id="fn-l"><path d="M0 0H${S}V${S}H0Z"/></clipPath><clipPath id="fn-r"><path d="M${S} 0H${2 * S}V${S}H${S}Z"/></clipPath>
 <g class="fn-near" clip-path="url(#fn-l)">${discs(false)}</g><g class="fn-near" clip-path="url(#fn-r)">${discs(true)}</g>
-<path class="fn-edge" d="M0 0H${2 * S}V${S}H0Z"/><path class="fn-line" d="M${S} -14V${S + 14}"/>${dots}`;
+${squares ? `<path class="fn-squares" d="M0 ${S / 2}H${2 * S}M${S / 2} 0V${S}M${1.5 * S} 0V${S}"/>` : ""}<path class="fn-edge" d="M0 0H${2 * S}V${S}H0Z"/><path class="fn-line" d="M${S} -14V${S + 14}"/>${dots}`;
 }
 
 export function statusHtml(points: Pt[]): string {

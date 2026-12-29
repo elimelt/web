@@ -53,3 +53,8 @@ test("an empty list of corners means that no place on a fine grid is free", () =
     for (let x = -1; x <= 1; x += 0.01) for (let y = 0; y < 0.999; y += 0.01) if (allowed({ x, y }, pts)) assert.ok(room(pts).some((c) => c.x >= 0 === x >= 0));
   }
 });
+
+test("no square of side delta/2 holds two points of the full arrangement", () => {
+  const squares = FULL.map((p) => `${Math.floor(p.x * 2)},${Math.floor(p.y * 2)}`);
+  assert.equal(new Set(squares).size, FULL.length);
+});

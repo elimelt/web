@@ -53,12 +53,12 @@ export function plotSvg(k: number, seen: number): string {
 
 const digits = (k: number): string => (piece(k) === 1 ? "single digits" : `${count(piece(k))} digits`);
 export const cutText = (k: number): string => (k ? `Cut down to ${digits(k)}` : "Not cut");
-export const readoutHtml = (k: number): string => `<b>${cutText(k)}</b> <span>${count(products(k))} digit products</span> <span>${Math.round(MS[k])} ms</span>`;
+export const readoutHtml = (k: number): string => `<b>${cutText(k)}</b> <span>${k ? `${count(3 ** k)} pieces` : "one piece"}</span> <span>${count(products(k))} digit products</span> <span>${Math.round(MS[k])} ms</span>`;
 
 export function render(): string {
   return `<div class="ca-row"><div class="ca-square"><svg viewBox="0 0 128 128" role="img" aria-label="Every digit of one number times every digit of the other. Each cut removes a quarter of every piece."><g data-part="square">${squareSvg(START)}</g></svg></div>
 <div class="ca-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Digit products and measured time against the size at which cutting stops, as shares of the uncut product"><g data-part="plot">${plotSvg(START, START)}</g></svg>
 <input type="range" name="cuts" min="0" max="${CUTS}" value="${START}" aria-label="Number of cuts" aria-valuetext="${cutText(START)}" disabled></div></div>
 <p class="ca-read" data-part="readout" aria-live="polite">${readoutHtml(START)}</p>
-<p class="ca-key">Two numbers of ${count(DIGITS)} digits. Left: the digit products still formed. Right: shares of the uncut product, the times recorded in December 2026 (method below).</p>`;
+<p class="ca-key">Left: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. Right: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
 }

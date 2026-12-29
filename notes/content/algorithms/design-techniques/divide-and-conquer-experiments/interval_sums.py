@@ -1,12 +1,24 @@
-from bisect import bisect_left, bisect_right
+from heapq import merge
 from itertools import accumulate
 
-def count(A, l, u):
-    if len(A) < 2:
-        return sum(l <= a <= u for a in A)
-    m = len(A) // 2
-    left = accumulate(reversed(A[:m]))
-    right = sorted(accumulate(A[m:]))
-    cross = sum(bisect_right(right, u - s)
-                - bisect_left(right, l - s) for s in left)
-    return count(A[:m], l, u) + cross + count(A[m:], l, u)
+def count(A, low, high):
+    """Runs of A whose sum is between low and high."""
+    found = 0
+
+    def solve(p):  # returns p sorted
+        nonlocal found
+        if len(p) < 2:
+            return p
+        mid = len(p) // 2
+        left, right = solve(p[:mid]), solve(p[mid:])
+        i = j = 0
+        for s in left:
+            while i < len(right) and right[i] < s + low:
+                i += 1
+            while j < len(right) and right[j] <= s + high:
+                j += 1
+            found += j - i
+        return list(merge(left, right))
+
+    solve(list(accumulate(A, initial=0)))
+    return found

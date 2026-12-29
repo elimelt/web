@@ -29,7 +29,7 @@ function tree(a: number): string {
 export function render(): string {
   const total = widths.reduce((t, w) => t + w, 0);
   const columns = widths.map((w) => `minmax(0, ${((w / total) * 100).toFixed(2)}fr)`).join(" ");
-  const cells = [1, 2, 3, 4].map((a) => `<div>${tree(a)}<p><b>${a}</b><span>${TOTALS[a - 1]}</span></p></div>`).join("");
+  const cells = [1, 2, 3, 4].map((a) => `<div>${tree(a)}<p><span><b>${a}</b> <small>${a > 1 ? "pieces" : "piece"}</small></span><span>${TOTALS[a - 1]}</span></p></div>`).join("");
   return `<div class="lw-row" style="grid-template-columns:${columns};--gap:${((GAP / total) * 100).toFixed(1)}%">${cells}</div>
-<p class="lw-key">Three cuts into 1, 2, 3 and 4 pieces of half the size, with work equal to a piece’s length. Each row is one level, the solid ones set the total written below.</p>`;
+<p class="lw-key">The first four levels. A box is one call, as wide as its work. The solid rows set the total, written below.</p>`;
 }

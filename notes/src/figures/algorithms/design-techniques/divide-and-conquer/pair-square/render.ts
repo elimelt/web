@@ -26,8 +26,8 @@ export function talliesHtml(cut: number): string {
 export const cutText = (cut: number): string => `${cut} of every ${N} items to the left`;
 
 export function render(cut = N / 2): string {
-  return `<div class="ps-plot"><input type="range" name="cut" min="1" max="${N - 1}" value="${cut}" aria-label="Where every call cuts" aria-valuetext="${cutText(cut)}" disabled>
+  return `<div class="ps-plot"><p class="ps-name" aria-hidden="true">Where every call cuts</p><input type="range" name="cut" min="1" max="${N - 1}" value="${cut}" aria-label="Where every call cuts" aria-valuetext="${cutText(cut)}" disabled>
 <svg viewBox="0 0 ${N} ${N}" role="img" aria-label="All pairs of ${N} items, in one rectangle for each cut"><g data-part="square">${squareSvg(cut)}</g></svg></div>
 <div class="ps-side"><div data-part="tallies">${talliesHtml(cut)}</div>
-<p class="ps-key">Every pair of ${N} items, one cell each. A rectangle holds the pairs that one cut separates, the first cut’s in the strongest color. All calls cut in the same proportion.</p></div>`;
+<p class="ps-key">Every pair of ${N} items, one cell each. A rectangle holds the pairs that one cut separates, the first cut’s in the strongest color.</p></div>`;
 }

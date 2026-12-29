@@ -26,7 +26,11 @@ test("the text's numbers", () => {
   assert.equal(products(11), 177147);
   assert.equal(MS.indexOf(Math.min(...MS)), 7);
   assert.equal(piece(7), 16);
-  // For five cuts time follows the products to within 3 points of the uncut run.
-  for (let k = 0; k <= 5; k++) assert.ok(Math.abs(MS[k] / MS[0] - products(k) / products(0)) < 0.03);
+  assert.equal(3 ** 9, 19683);
+  assert.equal(piece(9), 4);
+  // For five cuts time follows the products to within a tenth, and is 8% ahead of them after four.
+  const ratio = (k: number) => MS[k] / MS[0] / (products(k) / products(0));
+  for (let k = 0; k <= 5; k++) assert.ok(Math.abs(ratio(k) - 1) < 0.1);
+  assert.equal(ratio(4).toFixed(2), "0.92");
   assert.ok(MS[7] / MS[0] - products(7) / products(0) > 0.04);
 });
