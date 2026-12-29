@@ -32,6 +32,6 @@ export function bars({ to }: Lever): string {
 
 export function render(): string {
   return LEVERS.slice(1)
-    .map((l) => `<div role="listitem"><svg viewBox="0 -2 ${W} ${H + 3}" aria-hidden="true">${bars(l)}<line x1="0" x2="${W - 4}" y1="${H}" y2="${H}"/></svg><p><b>${l.rule}</b> ${l.gives}</p></div>`)
+    .map((l) => `<div role="listitem"><div><svg viewBox="0 -2 ${W} ${H + 3}" aria-hidden="true">${bars(l)}<line x1="0" x2="${W - 4}" y1="${H}" y2="${H}"/></svg></div><p><b>${l.rule}</b> ${l.gives}</p></div>`)
     .join("\n");
 }

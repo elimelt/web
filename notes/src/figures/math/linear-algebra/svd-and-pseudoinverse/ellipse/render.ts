@@ -24,7 +24,7 @@ function arrow(to: Vec, cls: string): string {
   const long = Math.hypot(...to);
   const [x, y] = [to[0] / long, to[1] / long];
   const back = (side: number): Vec => [to[0] - 0.1 * x + side * 0.045 * y, to[1] - 0.1 * y - side * 0.045 * x];
-  return `<path class="${cls}" d="M0 0L${p(to)}M${p(back(1))}L${p(to)}L${p(back(-1))}"/>`;
+  return `<path class="${cls}" d="M0 0L${p(to)}"/><path class="${cls} se-head" d="M${p(back(1))}L${p(to)}L${p(back(-1))}"/>`;
 }
 const label = (at: Vec, text: string, cls = "", anchor = "middle"): string => {
   const [x, y] = p(at).split(" ");
@@ -42,5 +42,5 @@ ${arrow(one.v, "se-one")}${arrow(two.v, "se-two")}${label(times(one.v, 1.17), "v
   const after = `<path class="se-shape" d="${curve(SHEAR)}"/>${plain.map((v) => arrow(apply(v), "se-plain")).join("")}
 ${arrow(apply(one.v), "se-one")}${arrow(apply(two.v), "se-two")}${label([1.62, 1.0], `${one.s.toFixed(2)} u₁`)}${label([-0.52, 0.66], `${two.s.toFixed(2)} u₂`)}`;
   return `<div><svg viewBox="-125 -115 250 230" role="img" aria-label="A unit circle with two perpendicular arrows, v1 and v2, and in grey the two axes">${before}</svg><p>before</p></div>
-<div><svg viewBox="-160 -115 340 230" role="img" aria-label="The circle has become an ellipse. v1 and v2 are now its long and short half axes, still perpendicular; the grey pair is 45 degrees apart">${after}</svg><p>after the shear</p></div>`;
+<div><svg viewBox="-160 -115 356 230" role="img" aria-label="The circle has become an ellipse. v1 and v2 are now its long and short half axes, still perpendicular; the grey pair is 45 degrees apart">${after}</svg><p>after the shear</p></div>`;
 }

@@ -47,7 +47,7 @@ const factor = (x: number): string => {
   return `${(x / 10 ** e).toFixed(1)} × 10${e < 0 ? "⁻" : ""}${digits}`;
 };
 
-export interface State { smeared: Picture; undone: Picture; smearedNote: string; undoneNote: string; sigma: string; inverse: string; tone: string; place: string; late: boolean }
+export interface State { smeared: Picture; undone: Picture; smearedNote: string; undoneNote: string; sigma: string; inverse: string; tone: string; place: string; zone: string }
 
 export function state(k: number): State {
   const smeared = smear(k);
@@ -62,7 +62,7 @@ export function state(k: number): State {
     inverse: factor(1 / SIGMA[k - 1]),
     tone: `${k} of ${N} parts`,
     place: `--at:${((100 * (k - 1)) / (N - 1)).toFixed(2)}%;--up:${(y(1 / SIGMA[k - 1]) / 1.8).toFixed(2)}%;--down:${(y(SIGMA[k - 1]) / 1.8).toFixed(2)}%`,
-    late: k > 0.7 * N,
+    zone: k < 0.25 * N ? "early" : k > 0.8 * N ? "late" : "",
   };
 }
 
@@ -84,12 +84,12 @@ export function render(): string {
 </div>
 <div class="sp-below">
 <div class="sp-photo"><img src="${address(PHOTO)}" width="${N}" height="${N}" alt="The photo before smearing"><p class="sp-foot">The photo</p></div>
-<div class="sp-scale" style="${now.place}">
+<div class="sp-scale" data-zone="" style="${now.place}">
 <label><span>Parts kept <output data-part="k">${START}</output> of ${N}</span><input type="range" name="keep" min="1" max="${N}" step="1" value="${START}" aria-valuetext="${now.tone}" disabled></label>
 <div class="sp-plot" role="img" aria-label="Sigma falls from 1 at the first part to 6 billionths at the last, and 1 over sigma rises from 1 to 180 million">
 <svg viewBox="0 0 ${N - 1} 180" preserveAspectRatio="none" aria-hidden="true"><path class="sp-one" d="M0 90H${N - 1}"/><g class="sp-all">${both}</g><svg class="sp-kept" data-part="kept" x="-.5" y="0" width="${START}" height="180" viewBox="-.5 0 ${START} 180" preserveAspectRatio="none">${both}</svg></svg>
-<p class="sp-name sp-inverse">1/σ, how much the part is multiplied on the right</p>
-<p class="sp-name sp-sigma">σ, how much the part is multiplied on the left</p>
+<p class="sp-name sp-inverse">on the right, times 1/σ</p>
+<p class="sp-name sp-sigma">on the left, times σ</p>
 <p class="sp-end sp-inverse">1.8 × 10⁸</p><p class="sp-end sp-sigma">5.6 × 10⁻⁹</p>
 <p class="sp-here"><output class="sp-inverse" data-part="inverse">${now.inverse}</output><output class="sp-sigma" data-part="sigma">${now.sigma}</output></p>
 </div></div></div>`;

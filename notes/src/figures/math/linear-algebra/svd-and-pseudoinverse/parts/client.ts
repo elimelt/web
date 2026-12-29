@@ -41,7 +41,7 @@ define("svd-parts", (root) => {
     kept.setAttribute("width", String(k));
     kept.setAttribute("viewBox", `-.5 0 ${k} 180`);
     scale.setAttribute("style", now.place);
-    scale.classList.toggle("late", now.late);
+    scale.dataset.zone = now.zone;
   });
   enable(root);
   slider.addEventListener("input", draw);
