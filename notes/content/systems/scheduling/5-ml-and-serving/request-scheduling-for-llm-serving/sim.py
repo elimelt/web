@@ -23,6 +23,10 @@ Policies (see POLICIES):
               whole in the same iteration as the running decodes.
   chunked     Sarathi-Serve style: every iteration carries all running
               decodes plus prefill chunks up to a token budget.
+
+`shortest=True` orders the queue by output length under any policy but
+static, and `limit` puts whoever has waited longer than that many seconds
+ahead of all others, oldest first.
 """
 
 from bisect import bisect_right
@@ -80,7 +84,7 @@ class Req:
         self.last = None    # time of the latest output token
 
 
-def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None):
+def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None, shortest=False, limit=None):
     """reqs: list of (arrival_s, prompt, output), sorted by arrival.
     keys: optional per-request sort key for sjf (default: true output length).
     trace: optional list; each iteration appends (start, end, kind, [(req, tokens)]).
@@ -104,8 +108,8 @@ def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None):
             r.finish = now
 
     def order(w):
-        if policy == "sjf":
-            w.sort(key=lambda r: (r.key, r.arr, r.i))
+        if policy == "sjf" or shortest:
+            w.sort(key=lambda r: (0, r.arr, r.i) if limit is not None and t - r.arr > limit else (1, r.key, r.arr, r.i))
 
     while nxt < n or waiting or running:
         while nxt < n and rs[nxt].arr <= t:

@@ -4,8 +4,8 @@ where every request is scheduled by sim.py's "mixed" policy except the
 4,073-token prompt, whose prefill is split at given cut points, one chunk per
 iteration. Iteration times come from sim.CostModel on cost_model.json.
 
-Writes quartz-site/plugins/mdx/test/chunked-prefill.fixture.json, which the
-figure's TypeScript model must reproduce. Run from notes/:
+Writes schedules.json beside the note's figure, which its TypeScript model must
+reproduce. Run from notes/:
 
     python3 content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving/chunk_cuts.py
 """
@@ -25,7 +25,7 @@ REQS = [(0.0, 126, 172), (0.281984, 209, 181), (0.658531, 209, 181), (1.433424, 
         (2.055513, 437, 88), (2.182089, 181, 104), (2.36855, 203, 138), (2.510507, 200, 177),
         (2.536968, 4073, 58), (2.611382, 91, 16)]
 LONG = 8
-OUT = Path("quartz-site/plugins/mdx/test/chunked-prefill.fixture.json")
+OUT = Path("src/figures/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving/stall/schedules.json")
 
 
 def split(cuts, p):
