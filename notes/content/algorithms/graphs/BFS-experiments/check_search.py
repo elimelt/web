@@ -34,15 +34,18 @@ def run(module, function, *args):
 
 def skip_repeats(graph, s):
     """Late mark, but a vertex that leaves the queue a second time is dropped."""
-    seen, queue, left = set(), collections.deque([s]), collections.Counter()
+    dist, seen, queue, left = {s: 0}, set(), collections.deque([s]), collections.Counter()
     while queue:
         u = queue.popleft()
         left[u] += 1
         if u in seen:
             continue
         seen.add(u)
-        queue.extend(v for v in graph[u] if v not in seen)
-    return left
+        for v in graph[u]:
+            if v not in seen:
+                dist[v] = dist[u] + 1
+                queue.append(v)
+    return dist, left
 
 
 def paths(G, s):
@@ -65,7 +68,8 @@ def grids():
         assert all(visits[i, j] == comb(i + j, i) for i, j in G)
         (dist, _), once, short = run(search, search.bfs, G, (0, 0))
         assert dist == true and set(once.values()) == {1}
-        skip = skip_repeats(G, (0, 0))
+        dist, skip = skip_repeats(G, (0, 0))
+        assert dist == true
         print(f"{n} x {n} grid: corner {visits[n-1, n-1]:,}, {visits.total():,} visits, queue up to {peak:,}; "
               f"early mark {once.total()} visits, queue up to {short}; "
               f"skipping repeats {skip.total()} leave the queue, {max(skip.values())} at most for one cell")
@@ -77,7 +81,7 @@ def grids():
 
 
 def random_graphs():
-    even = odd = wrong = 0
+    even = odd = wrong = skip_wrong = 0
     for seed in range(400):
         rng = random.Random(seed)
         G = nx.gnp_random_graph(rng.randint(3, 9), 0.35, seed=seed)
@@ -91,14 +95,19 @@ def random_graphs():
             assert len(p) - 1 == true[v] and nx.is_path(G, p)
         assert all(abs(dist[x] - dist[y]) <= 1 for x, y in G.edges)
         late, visits, _ = run(late_mark, late_mark.bfs, G, 0)
+        skip, _ = skip_repeats(G, 0)
         if nx.is_bipartite(G):
             even += 1
-            assert late == true and visits == paths(G, 0)
+            assert late == true and skip == true and visits == paths(G, 0)
         else:
             odd += 1
             wrong += late != true
+            skip_wrong += skip != true
     print(f"late mark: right on all {even} connected graphs without an odd cycle, "
-          f"wrong on {wrong} of {odd} with one")
+          f"wrong on {wrong} of {odd} with one; skipping repeats: wrong on {skip_wrong}")
+    triangle = {"s": "ab", "a": "sb", "b": "sa"}
+    print("triangle: late mark", late_mark.bfs(triangle, "s"), "skipping repeats", skip_repeats(triangle, "s")[0],
+          "early mark", search.bfs(triangle, "s")[0])
 
 
 def directed():
