@@ -33,7 +33,7 @@ export function skyline(i: number, sent: number): string {
 
 export function caption(i: number, sent: number): string {
   const { most, least, idle } = summary(i, sent);
-  return `Fullest <b>${most}</b>, ${idle ? `<b>${idle}</b> idle` : `emptiest <b>${least}</b>`}`;
+  return `<i class="pl-chip"></i>Fullest <b>${most}</b>, ${idle ? `<b>${idle}</b> idle` : `emptiest <b>${least}</b>`}`;
 }
 
 export function render(): string {

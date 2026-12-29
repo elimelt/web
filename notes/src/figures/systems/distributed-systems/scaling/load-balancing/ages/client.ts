@@ -9,6 +9,7 @@ define("lb-ages", (root) => {
   const age = part<HTMLInputElement>(root, "age");
   const plot = part(root, "curves");
   const state = { ...START };
+  let view = "curves";
 
   const draw = eachFrame(() => {
     plot.innerHTML = curves(state);
@@ -44,10 +45,12 @@ define("lb-ages", (root) => {
     if (event.buttons) drag(event);
   });
   return {
-    /** "servers compared, age", as in "2,10". */
+    /** "servers compared, time between copies, half to look at", as in "2,10,servers". */
     apply(to) {
-      const [d, a] = to.split(",").map(Number);
-      set({ compare: COMPARE.indexOf(d), age: AGES.indexOf(a) });
+      const [d, a, half] = to.split(",");
+      set({ compare: COMPARE.indexOf(Number(d)), age: AGES.indexOf(Number(a)) });
+      view = half;
     },
+    target: () => part(root, view).parentElement,
   };
 });
