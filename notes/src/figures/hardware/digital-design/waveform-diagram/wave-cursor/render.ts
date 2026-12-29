@@ -6,7 +6,7 @@ import { band, px, scale, wave } from "../draw.ts";
 export const START = 14.5;
 export const LAST = 23.5;
 const ROWS: (Sig | "w")[] = ["SEL", "I", "J", "SELN", "w", "VN", "V"];
-const TOP = 14, ROW = 29, H = 16, LEFT = 112, RIGHT = 474;
+const TOP = 28, ROW = 29, H = 16, LEFT = 112, RIGHT = 474;
 export const HEIGHT = TOP + ROWS.length * ROW + 26;
 const FOOT = TOP + ROWS.length * ROW;
 export const s = scale(LEFT, RIGHT, 0, 24);
@@ -44,5 +44,5 @@ export function render(t = START): string {
   const wrong = stretches(10, 24, (x) => run.at("V", x) === 0).map(([a, b]) => `<rect class="wf-wrong" x="${px(s.x(a))}" y="${top - 4}" width="${px(s.x(b) - s.x(a))}" height="${H + 8}"/>`);
   const ticks = [0, 5, 10, 15, 20].map((n) => `<path class="wf-tick" d="M${px(s.x(n))} ${FOOT - 4}v5"/><text class="wf-ns" x="${px(s.x(n))}" y="${FOOT + 16}">${n}${n ? "" : " ns"}</text>`);
   return `<svg viewBox="0 0 480 ${HEIGHT}" role="slider" tabindex="0" aria-label="Time of the cursor" aria-valuemin="0.5" aria-valuemax="${LAST}" aria-valuenow="${t}" aria-valuetext="${said(t)}">${wrong.join("")}${ticks.join("")}${rows.join("")}
-<g data-part="cursor" transform="translate(${px(s.x(t))} 0)"><path class="wc-cursor" d="M0 4V${FOOT + 4}"/><rect class="wc-tag" x="-26" y="${FOOT + 4}" width="52" height="18" rx="3"/><text class="wc-time" x="0" y="${FOOT + 17}">${t.toFixed(1)}</text></g></svg>`;
+<g data-part="cursor" transform="translate(${px(s.x(t))} 0)"><path class="wc-cursor" d="M0 17V${FOOT + 4}"/><rect class="wc-tag" x="-26" y="0" width="52" height="18" rx="3"/><text class="wc-time" x="0" y="13">${t.toFixed(1)}</text></g></svg>`;
 }

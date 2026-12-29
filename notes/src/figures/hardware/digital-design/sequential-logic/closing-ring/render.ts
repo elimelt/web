@@ -64,8 +64,8 @@ export function scene(r: Run, t: number): string {
     return `<path class="cr-clock" d="M${cx} 9V${inverted ? 17 : y - 4}${inverted ? `M${cx} 33V${y - 4}` : ""}"/>${gate}<text x="${cx + 10}" y="28" class="cr-door">${open ? "open" : "shut"}</text>`;
   };
   return `<svg viewBox="0 0 ${W} 122" role="img" aria-label="First door ${shut ? "shut" : "open"}, second door ${clk ? "open" : "shut"}">
-<path class="cr-clock" d="M44 9H${x2 + GATE / 2 + 2}"/>
-<text x="0" y="13">Clock ${clk ? 1 : 0}</text>
+<path class="cr-clock" d="M57 9H${x2 + GATE / 2 + 2}"/>
+<text x="0" y="13">Clock = ${clk ? 1 : 0}</text>
 ${lead(x1, !shut, true)}${lead(x2, clk, false)}
 ${wire(r, t, "d", `M16 ${Y}H${x1 - 3}`)}<text x="2" y="${Y + 4}" class="cr-name">D</text>
 ${wire(r, t, "mf", `M${end1} ${Y}H${x2 - 3}`)}

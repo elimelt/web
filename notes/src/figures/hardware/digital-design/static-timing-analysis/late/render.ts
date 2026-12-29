@@ -17,7 +17,7 @@ const PINS: Record<Input, number> = { a: 58, b: 104, s: 178 };
 const DRAWN: Record<Exclude<Wire, "y">, { d: string; at: [number, number] }> = {
   a: { d: "M52 58H88", at: [70, 50] },
   b: { d: "M52 104H206", at: [70, 96] },
-  s: { d: "M52 178H418V99M226 178V121", at: [150, 170] },
+  s: { d: "M52 178H418V90M226 178V112", at: [150, 170] },
   slow1: { d: "M148 58H206", at: [177, 50] },
   m1: { d: "M246 81H296M270 81V37H398", at: [334, 29] },
   slow2: { d: "M356 81H398", at: [377, 73] },

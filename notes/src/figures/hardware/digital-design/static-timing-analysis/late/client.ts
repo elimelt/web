@@ -16,7 +16,7 @@ define("sta-late", (root) => {
     drawing.innerHTML = svg(view, true);
     drawing.classList.toggle("sl-moving", moving);
     part(root, "readout").innerHTML = readout(view);
-    all.hidden = view.tried.size === CHANGES.length;
+    all.disabled = view.tried.size === CHANGES.length;
     if (back) drawing.querySelector<SVGGElement>(`[data-input="${back}"]`)?.focus();
   };
   const go = (from: Inputs, to: Inputs) => {
