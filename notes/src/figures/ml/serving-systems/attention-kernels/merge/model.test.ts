@@ -57,8 +57,10 @@ test("what the text says about cuts", () => {
 test("the heaviest piece shows its number however narrow it is", () => {
   const labels = (cuts: number[]) => sharesHtml(row.keys, cuts, run(row, cuts).share, false);
   assert.match(labels([1]), /^<li class="ak-top ak-first"[^>]*><b>75%/);
-  assert.match(labels([1, 20]), /class="ak-mute"/);
-  assert.doesNotMatch(labels([64, 128, 192]), /ak-top|ak-mute/);
+  // The piece beside it keeps its number too: five cuts, and the shares add up.
+  assert.match(labels([1, 33, 65, 129, 193]), /class="ak-beside"[^>]*><b>8\.0%/);
+  assert.match(labels([31]), /ak-top/);
+  assert.doesNotMatch(labels([64, 128, 192]), /ak-top|ak-beside/);
 });
 
 test("cuts stay apart", () => {

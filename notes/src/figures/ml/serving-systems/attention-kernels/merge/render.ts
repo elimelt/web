@@ -41,9 +41,9 @@ export function sharesHtml(n: number, cuts: number[], share: number[], dealt: bo
   const all = pieces(n, cuts, dealt);
   const top = share.indexOf(Math.max(...share));
   // A narrow piece has no room for its number. The heaviest one keeps it all
-  // the same, and a neighbor that would be in the way gives up its own.
-  const slim = !dealt && all[top].length < n / 9;
-  const role = (i: number): string => (!slim ? "" : i === top ? (i === 0 ? "ak-top ak-first" : i === all.length - 1 ? "ak-top ak-last" : "ak-top") : Math.abs(i - top) === 1 && all[i].length < n / 4 ? "ak-mute" : "");
+  // the same, and the pieces beside it move theirs down a line if they are short.
+  const slim = !dealt && all[top].length < n / 8;
+  const role = (i: number): string => (!slim ? "" : i === top ? (i === 0 ? "ak-top ak-first" : i === all.length - 1 ? "ak-top ak-last" : "ak-top") : Math.abs(i - top) === 1 ? "ak-beside" : "");
   return all
     .map((keys, i) => {
       const name = which(keys, dealt);
