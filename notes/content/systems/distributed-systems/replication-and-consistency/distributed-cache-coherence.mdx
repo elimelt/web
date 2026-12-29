@@ -15,152 +15,125 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How distributed caches keep copies consistent with the authoritative data, from Gray and Cheriton leases for linearizable caching and their costs to memcache leases against stale sets and thundering herds in look-aside caches, measured on Redis and PostgreSQL. NFS and DNS show the TTL-based alternative."
+description: "A cache and a database disagree although both programs that touched them ran without an error. Lease tokens, deletes sent from the log, leases that a write must wait for, and expiry, each found by looking for the copy that nobody had on record."
 sources:
   - title: "Gray and Cheriton (1989), Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency"
-    url: https://dl.acm.org/doi/10.1145/74850.74870
+    url: https://www.andrew.cmu.edu/course/15-440/assets/READINGS/gray1989.pdf
     type: paper
   - title: Nishtala et al. (2013), Scaling Memcache at Facebook, NSDI
     url: https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf
     type: paper
-  - title: memcached 1.6.46 protocol.txt (meta commands)
-    url: https://github.com/memcached/memcached/blob/1.6.46/doc/protocol.txt
-    type: code
-  - title: Design and Implementation of the Sun Network Filesystem (Sandberg et al., 1985)
-    url: https://pdos.csail.mit.edu/archive/6.824-2005/papers/sandberg-nfs.pdf
-    type: paper
-  - title: "RFC 7530: Network File System (NFS) Version 4 Protocol"
-    url: https://www.rfc-editor.org/rfc/rfc7530
-    type: spec
-  - title: "RFC 2181: Clarifications to the DNS Specification"
-    url: https://www.rfc-editor.org/rfc/rfc2181
-    type: spec
   - title: nfs(5) Linux manual page
     url: https://man7.org/linux/man-pages/man5/nfs.5.html
     type: docs
-  - title: Redis documentation, Scripting with Lua
-    url: https://redis.io/docs/latest/develop/programmability/eval-intro/
-    type: docs
+  - title: "RFC 8767: Serving Stale Data to Improve DNS Resiliency"
+    url: https://www.rfc-editor.org/rfc/rfc8767
+    type: spec
   - title: Computer systems lecture notes
     type: lecture
 ---
 
-Once a write completes, may a cache still return the old value? A set of caches is **coherent** under a consistency model when every read served by any cache returns a value that the model permits, given the writes applied to the authoritative copy. Under [[systems/distributed-systems/replication-and-consistency/consistency#Linearizability|linearizability]] no cache may return the old value, so a write must remove or update every cached copy before it completes.
+A lamp costs <Key c="blue">35</Key>, and the shop's database says so. The shop's page has said <Key c="orange">40</Key> all morning, because that is what the cache in front of the database holds. No program is running that would change it.
 
-Leases keep caches coherent in this sense, at a cost in server state and write latency. NFS, DNS and look-aside caches such as memcache accept copies that lag instead.
+Only two programs ever touched the price. One shows a page: it asks the cache, and if the cache has nothing, it reads the database and fills the cache. The other changes a price: it writes the database and then deletes the cached copy, so that the next page has to fetch the new one. Each ran once, to its end, without an error.
 
-## Linearizable caching with leases
+<CacheOrders id="orders" />
 
-A **lease** ([Gray and Cheriton 1989](https://dl.acm.org/doi/10.1145/74850.74870)) is a time-limited grant of a right, here the right to cache an item. A cache that fetches an item receives a lease with it and serves reads locally while the lease is valid, renewing it as needed. The server does not modify an item until every lease on it has expired or been relinquished. It has to record which caches hold leases on which items, and until when.
+The page <Try on="orders" do="plain GR">read 40 from the database</Try> and was then held up. Meanwhile the shop <Try on="orders" do="plain GRWD">wrote 35 and sent its delete</Try>, which found the cache empty. After that came the page's last line, and it <Try on="orders" do="plain GRWDS">put the 40 into the cache</Try>.
 
-The time limit makes the scheme fault tolerant. If a holder crashes or is partitioned, the server waits for its lease to expire and then proceeds. Expiry needs no message, only clocks with [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Leases|bounded drift]], so that the holder stops using a lease before the server reclaims it.
+This arrangement is called a [look-aside cache](/systems/distributed-systems/scaling/scaling-web-services), because the programs look in the cache and the cache itself never talks to the database. It is how Facebook ran memcache, and the engineers there called the accident a [stale set](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf). The old price stays until the next delete of the same key, which for a lamp may be months away.
 
-### Writes
+One order in ten doesn't mean one time in ten, since the page has to be slow at exactly the wrong moment. With real programs it still happens. In a test with Redis and PostgreSQL, 16 readers and 2 writers, about 2,700 of every million reads returned a price that had already been deleted, the latest of them 1.8 seconds after the delete.
 
-Linearizability requires that a write take effect only when no cache can still return the old value. Gray and Cheriton's server does not wait for every lease to expire. It asks each leaseholder for approval, which the holder gives by invalidating its copy, and applies the write once every holder has approved or its lease has expired. A failed holder therefore delays a write by at most one lease term. While a write waits, the server grants no new leases on the item, so a stream of readers cannot starve it.
+### Two repairs that don't help
 
-```mermaid
-sequenceDiagram
-    participant W as Writer
-    participant S as Server
-    participant C1 as Cache 1
-    participant C2 as Cache 2 (failed)
+Would it help to delete first and write second? <Try on="orders" do="first">Swap the shop's two lines</Try> and run a few orders before reading on.
 
-    W->>S: Update x
-    S->>C1: Invalidate x
-    S->>C2: Invalidate x
-    C1-->>S: Ack
-    Note over S,C2: No reply, so wait for C2's lease to expire
-    Note over S: One copy remains, so apply update
-    S-->>W: OK
-```
+<Try on="orders" do="first all">Six of the ten</Try> now leave 40 behind. A page that finds the cache empty after the delete reads a database that hasn't changed yet, and no second delete is coming to clean up. The delete has to come after the write, so that whatever was cached before the write is gone.
 
-### Lease terms
+The shop could also skip the delete and store 35 in the cache itself. That fails without any page at all. If two shops write 35 and then 30, but their messages to the cache arrive the other way round, the database ends at 30 and the cache at 35. This happens in 2 of the 6 orders of those four lines. Deletes give the same result whichever comes last.
 
-A longer term means fewer renewals, but a write that finds an unreachable holder waits longer. Gray and Cheriton evaluated terms with an analytic model driven by a file-access trace from one V system client, with the degree of sharing as a parameter. At one sharing cache, a 10 s term reduced consistency traffic to 10% of that with a zero term. Total server traffic was 4.5% above that of an infinite term. A heavily write-shared file can be given a zero term, which disables caching for it. When every lease has the same term, the server can reclaim all of them within that term, and varied terms spread renewals out over time. Short terms also reduce false sharing, where a write waits on a lease held by a cache that is no longer reading the file.
+## The copy in the page's hand
 
-### Costs
+The delete did remove every copy that the cache knew about. The one that did the damage wasn't in the cache yet. It was in the page's variable `p`, and nobody had a record of it.
 
-Server state grows with the number of cached items and holders. A write cannot complete while any holder is unreachable, and the wait lasts a full term. If each of $N$ holders is independently unreachable with probability $p$, a write waits a full term with probability $1 - (1 - p)^N$. With $p = 0.001$, that is 1% for 10 holders and 63% for 1000.
+So Facebook made the cache keep that record. When a page asks for a price that isn't there, the cache gives it a token, a number it remembers for this key, and the page has to <Try on="code" do="21-22">show the token</Try> when it brings the price. A delete <Try on="code" do="29">throws the token away</Try>, and with it the right to fill.
 
-## Look-aside caches and memcache leases
+<Listing id="code" file="distributed-cache-coherence-experiments/lookaside.py" name="lookaside.py, run in every order by orders.py" />
 
-In a [[systems/distributed-systems/scaling/scaling-web-services#Three-tier architecture: look-aside caching|look-aside cache]] the application reads the cache. On a miss it reads the database and fills the cache, and on a write it updates the database and then deletes the cached key. Facebook's memcache deletes rather than sets on a write because deletes are idempotent ([Nishtala et al. 2013, §2](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). The cache server tracks no readers and a write waits for no one, so the protocol has none of the costs above. It also gives no bound on staleness.
+The paper calls this token a lease. While it is valid, <Try on="code" do="14-15">other pages are told to wait</Try> a moment and ask again, which solves a second problem. When a popular price is deleted, every page that misses would go to the database at once.<Side>Facebook's servers give out one token per key every 10 seconds, as the listing does. For the keys that suffered most from such rushes, that lowered the peak from 17,000 database queries a second to 1,300 ([§3.2.1](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)).</Side>
 
-The cache and the database are separate systems, and races between them produce stale sets and thundering herds (§3.2.1). A **stale set** occurs when a reader misses, reads the old value from the database, and fills the cache only after a writer has updated the database and deleted the key. The old value then stays cached until the next write or eviction. A **thundering herd** occurs when a write invalidates a heavily read key, and every reader that misses before the first refill queries the database.
+In the Redis test, each write to one popular key cost this many database reads:
 
-Memcache's leases address both races. On a miss the server returns a 64-bit token bound to the key, and a delete invalidates outstanding tokens. A fill is stored only if its token is still valid, which rejects the stale set.
+| Pages asking at once | No tokens | One token at a time |
+| --- | --- | --- |
+| 4 | 3.9 | 1.0 |
+| 16 | 12.8 | 1.0 |
+| 32 | 22.8 | 1.0 |
 
-To limit herds, the server issues a token for a key at most once every 10 seconds and tells other readers that miss to wait a short time and retry. The holder typically fills within a few milliseconds. On a set of keys prone to herds, measured for a week, leases reduced the peak database query rate from 17K/s to 1.3K/s. Readers that tolerate slightly stale data can instead be served the recently deleted value, marked stale.
+And no read in that test returned a deleted price any more. Below, the order that failed has just run again with tokens.
 
-Upstream memcached's meta protocol has the same pieces ([protocol.txt](https://github.com/memcached/memcached/blob/1.6.46/doc/protocol.txt)). `mg` with `N` returns a `W` (won) flag to one missing client and `Z` to the rest. `md` with `I` marks an item stale and changes its CAS value, and `ms` with `C` stores only if the CAS value still matches.
+<CacheOrders id="tokens" with="tokens" />
 
-These leases grant the right to fill the cache, not the right to cache, and they do not make the cache linearizable. A value can still be read from the cache between the writer's database commit and its delete. With tokens, that window is the only one in which a cached value is older than the database.
+Now suppose that pages read from <Try on="tokens" do="replica">a replica</Try>, a second database that receives every change a little later. The tokens still work as designed, and 2 orders of 40 leave the old price in the cache for good. Look for one of them.
 
-<LeaseRace />
+In <Try on="tokens" do="replica WDGRSC">both of them</Try> the delete is over before the page even asks. The page gets a fresh token, which no delete is left to cancel, and reads a replica that still says 40. A token records who is filling the cache. It can't tell how old the thing is that they are filling it with.
 
-### Stale reads and herds on Redis and PostgreSQL
+The delete came too early, so Facebook moved it. The key to delete is written into the database's log together with the change, and beside every database a small program reads that log and sends the deletes. At a replica <Try on="tokens" do="log all">the delete now comes after the new price</Try>, and none of the 20 orders goes wrong.
 
-Redis 7.0.15 served as the cache and PostgreSQL 16 as the database. The figure's three protocols ran as Lua scripts, which Redis executes atomically ([Redis docs](https://redis.io/docs/latest/develop/programmability/eval-intro/)). Values are version numbers. A read is stale when it returns a version older than one whose cache delete completed before the read began.
+That also covers a shop program that dies between its two lines. With the delete in the program, the new price is stored and nobody is left to tell the cache. With the delete in the log, it is sent whatever became of the program.
 
-In the first workload, 16 readers draw from 10,000 keys by a Zipf distribution (exponent 0.99), and two writers target 500 writes/s in total. Each figure below is the mean of five 15 s runs.
+## Waiting until every copy is back
 
-| Metric | Plain | Tokens | Tokens + wait |
+Even without an accident there is a moment when both prices are about: after the shop's write and before its delete, any page that finds the cache full shows 40. For the price of a lamp that is fine. If the cached thing is the owner of a lock, it isn't, and then the write has to wait until no old copy can be used.
+
+[Gray and Cheriton](https://www.andrew.cmu.edu/course/15-440/assets/READINGS/gray1989.pdf) worked out how in 1989, for files. The server lists who holds a copy, and before it changes anything it asks each of them to give the copy up. Since a holder might be unreachable, every copy comes with a time limit, the original meaning of *lease*. A cache may answer from its copy until the limit and has to ask the server again after that.
+
+Here three caches hold leases of 10 seconds, and cache 2 loses its connection just as a new price arrives. Find a term at which few reads go to the server and the write doesn't wait long.
+
+<LeaseTerm id="lease" />
+
+A holder that can be reached gives up its copy at once. For cache 2 the server can do nothing but wait until the lease has run out, up to a whole term. Until then cache 2 is right to say 40, because the write hasn't happened yet.
+
+The other two suffer as well. While a write is waiting the server grants no new leases, as otherwise a steady stream of readers could put the write off forever. So caches 1 and 3 ask for every single read, and with a dead holder a longer term can mean *more* questions.
+
+With <Try on="lease" do="10 30 0">all three reachable</Try>, longer terms save less and less. A cache that sees $R$ reads a second asks once per term $t$ and then answers the next $Rt$ reads itself, so the share that reaches the server is
+
+$$
+\frac{1}{1 + Rt}
+$$
+
+The reads above come at the rate that Gray and Cheriton measured for files, 0.864 a second. Then 2 seconds bring the share down to 37%, 10 seconds to 10%, and 30 seconds to 4%. By their model, at 10 seconds the whole load of the server is 4.5% above what leases without an end would give, and a crashed machine holds up a write for 10 seconds at most.<Side>The holder judges the limit by its own clock. If that clock is slow, or the server's is fast, the server thinks a lease has ended that is still in use. [Leases and clocks](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) has the margin to allow for.</Side>
+
+That price goes up with the number of holders. If each is unreachable one time in a thousand, independently of the others, a write to something held by 10 caches waits 1% of the time. Held by 1,000, it waits 63% of the time.
+
+Leases can cover writing too. NFS version 4 lends a client a file under a [*delegation*](https://man7.org/linux/man-pages/man5/nfs.5.html), and while no one else wants the file, its changes can stay at the client. Then the only new copy is the borrower's, and it is lost if the borrower is. The caches of a [multiprocessor](/hardware/computer-architecture/multiprocessors-cache-coherence) work this way all the time, which is safe there because a core rarely dies without the rest of the machine.
+
+## Copies that nobody lists
+
+A DNS server has no idea who has looked up a name. It can't call an address back, so all it can do is put a time limit on each answer. Whoever moves a site has to lower that limit beforehand, and early enough for the answers with the old limit to run out.
+
+A time limit is worth having behind every other scheme too. In Facebook's main region 99.99% of the deletes got through within a second, and one in 100,000 still hadn't after an hour ([§7.3](https://pdos.csail.mit.edu/6.824/papers/memcache-fb.pdf)). If entries also expire after a day, one that was never deleted is wrong for a day at most. If they don't, it stays wrong until someone complains.
+
+| | Who knows of the copies | How long the old value can be read | What a write waits for |
 | --- | --- | --- | --- |
-| Stale reads per million | 2,699 | 0 | 0 |
-| DB reads per write, 10 hottest keys | 2.10 | 2.35 | 0.98 |
-| Reads per second | 38,436 | 27,494 | 27,961 |
+| Look-aside, delete after write | the cache knows its own, not the page's | without end, if a slow page fills last | nothing |
+| With tokens | the cache, and it knows who is filling | until the delete arrives, or without end from a late replica | nothing |
+| Leases | the server | not at all, once the write is done | every holder, or the end of its lease |
+| NFS version 3 | nobody | 3 to 60 seconds, less if the file is reopened | nothing |
+| DNS | nobody | the limit sent with the answer | nothing |
 
-Plain look-aside returned stale values in every run, 605 to 5,527 per million reads, from 10 to 45 distinct stale (key, version) pairs per run. The oldest stale read came 1.8 s after the delete it should have followed. A later write to the key replaced each stale entry, and none remained when a run ended.
+The limit in a DNS answer is a 32-bit number of seconds, so a slip of the keyboard can ask the whole internet to keep an address for 136 years. Nobody could take that back, and so [RFC 8767](https://www.rfc-editor.org/rfc/rfc8767) recommends that the machines keeping the copies believe no more than seven days of it.
 
-Tokens removed stale reads but not the extra database reads, since every reader that misses still queries the database. The wait held the hottest keys to about one query per write. The two token protocols read at the same rate, so the throughput loss comes from running Lua scripts in place of plain `GET` and `SET`, not from waiting.
+<details>
+<summary>How this was made</summary>
 
-With one key written 20 times per second, database reads per write grow with the number of readers unless they wait. Each entry is the mean of three 10 s runs, each within 6% of its mean.
+**The orders.** `orders.py` runs the programs as Python generators that stop before each operation on the database, the replica or the cache, and restarts them for every order there is. It also ran two pages and two shops against the printed cache: 18,524 orders, and in none does the cache end with a price the database doesn't have. The figures' own model is a separate program, and a test compares the two for every order that a figure can show.
 
-| Readers | Plain | Tokens | Tokens + wait |
-| --- | --- | --- | --- |
-| 4 | 3.94 | 3.92 | 1.00 |
-| 16 | 12.8 | 12.1 | 1.00 |
-| 32 | 22.8 | 19.3 | 1.00 |
+**The leases.** The reads are random, drawn once at 0.864 per second and cache. Messages take no time, and cache 2 is cut off from the moment the write arrives. A second program that handles one event after another gives the same answers at every setting tested.
 
-> [!note]- How this was measured
-> A 4-vCPU Intel Xeon VM at 2.3 GHz (Granite Rapids) with 15 GB of RAM, Linux 6.18.44, shared with other jobs. Every run was pinned to cores 2 and 3 with `taskset` and held a lock so that no other benchmark ran at the same time. Redis 7.0.15 and PostgreSQL 16.15 (`synchronous_commit=off`, `shared_buffers=64MB`) listened on Unix sockets; clients were Python 3.13 processes, each with its own connections, using redis-py 8.2.0, psycopg 3.3.10 and NumPy 2.5.5.
->
-> Each run starts with every key cached at version 0, so every database read follows an invalidation. Readers draw keys from their own seeded Zipf stream; writers run `UPDATE kv SET ver = ver + 1 ... RETURNING ver` and then delete the cache key at a fixed target rate. In Tokens, a miss adds a counter value to a per-key token set, a delete removes the set, and a fill succeeds only if its token is still in the set. In Tokens + wait, a key has at most one token, held for up to 10 s; a reader that misses while it is out sleeps 1 ms and retries. With 18 processes on two cores, the writers fell short of their target in some runs (92 to 500 writes/s).
->
-> A read counts as stale if it returned a version older than the newest one whose delete had returned before the read began, by `CLOCK_MONOTONIC`, which all processes on the machine share. Reads that overlap a write's commit-to-delete window are therefore not counted.
->
-> Commands: `PY=venv/bin/python BASE=<dir> ./run.sh`, then `summarize.py <dir>/results`. The [harness, per-run results and summary](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments) are in the repository.
+**The Redis test** is from December 2026: Redis 7.0.15 in front of PostgreSQL 16.15 on a 4-core Intel Xeon virtual machine at 2.3 GHz that was shared with other jobs, all of it on two of the cores. For the old prices, 16 readers picked from 10,000 keys by popularity (Zipf, exponent 0.99) and 2 writers aimed at 500 writes a second, in five runs of 15 seconds. Between 605 and 5,527 reads per million were wrong, counting only reads that began after the delete had finished. A later write to the same key ended each case. For the popular key, one writer made 20 writes a second, in three runs of 10 seconds. Tokens without the waiting left 19.3 database reads per write at 32 readers.
 
-## Weakly consistent caches: NFS and DNS
+[Programs, tests and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence-experiments)
 
-### Sun Network File System (NFS)
-
-NFS turns file operations on a mounted remote directory into RPCs. Versions 2 and 3 have no open or close RPC. Each read or write names a file handle and a byte offset, so the server keeps no per-client state, operations are idempotent, and after a server crash a client simply resends ([Sandberg et al. 1985](https://pdos.csail.mit.edu/archive/6.824-2005/papers/sandberg-nfs.pdf)).
-
-Clients cache file data and attributes. Cached attributes have a timeout, and cached data is revalidated against the modification time in them. The Sun client discarded attributes after 3 s for files and 30 s for directories; Linux uses 3 to 60 s and 30 to 60 s by default ([nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html)). Writes are buffered at the client and flushed on close, and Linux revalidates attributes on open. A file opened after another client closed it thus shows that client's writes (close-to-open consistency). Two clients that share a file concurrently can read stale data within the timeout.
-
-NFS version 4 ([RFC 7530](https://www.rfc-editor.org/rfc/rfc7530)) is stateful. It adds OPEN and CLOSE and can grant a client a lease-based **delegation** on a file, recalled by callback on a conflicting access as in [[#Writes]].
-
-### Domain Name System (DNS)
-
-DNS resolvers walk a hierarchy of authoritative servers (root, then `com`, then `google.com` for `www.google.com`). They cache answers and referrals for the TTL that the domain owner sets on each record, so a change at the authoritative server reaches clients only as cached copies expire. A TTL can be as large as $2^{31} - 1$ seconds ([RFC 2181, §8](https://www.rfc-editor.org/rfc/rfc2181)).
-
-## Write-through and write-back caches
-
-In a **write-through** cache, writes go to the store, which invalidates the other copies, and caches exploit locality only for reads. In a **write-back** cache, a writer asks the store to invalidate the other copies and waits for every acknowledgement, each possibly carrying modified data. It then writes locally. The store must order concurrent requests to avoid deadlock. Multiprocessor caches run the same invalidation protocol in hardware ([[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessor cache coherence]]).
-
-A failed write-back cache loses writes that have not reached the store. Long-running batch computations can restart from periodic distributed checkpoints. Otherwise each cache logs its changes to replicated storage, and a replacement replays the log, as in [[systems/distributed-systems/replication-and-consistency/primary-backup|primary-backup replication]].
-
-## Related notes
-
-- [[systems/distributed-systems/replication-and-consistency/consistency|Consistency models]]
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
-- [[systems/distributed-systems/scaling/scaling-web-services|Scaling web services]]
-- [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]]
-- [[hardware/computer-architecture/multiprocessors-cache-coherence|Multiprocessor cache coherence]]
-- [[systems/research/networking/development-of-the-dns|Development of the Domain Name System]]
-- [[systems/networks/5-application/DNS|Domain Name System (DNS)]]
-- [[systems/performance/microbenchmarks/false_sharing|False Sharing Benchmarks]]
-- [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]
-- [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
+</details>
