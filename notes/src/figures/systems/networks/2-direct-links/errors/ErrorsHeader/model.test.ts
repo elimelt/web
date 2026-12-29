@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc_hqx } from "./reference.ts";
 import * as m from "./model.ts";
-import { verdict } from "./render.ts";
+import { result, verdict } from "./render.ts";
 
 let seed = 7;
 const rand = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) % n;
@@ -135,4 +135,10 @@ test("crc: the 12 flips are 47 copies, and a header of zeros divides evenly", ()
   const f = m.state("crc", "forced");
   assert.deepEqual([f.size, m.judge("crc", f).starts.length], [12, 47]);
   assert.equal(m.remainder(Array(10).fill(0)), 0);
+});
+
+test("the row under the sum shows each column's change, and a single 0 when nothing changes", () => {
+  const row = (s: string) => result("sum", m.judge("sum", m.state("sum", s)));
+  assert.deepEqual(row("astray"), [...Array(15).fill(""), "+1"]);
+  for (const s of ["length", "swap", "sent"]) assert.deepEqual(row(s), [...Array(15).fill(""), "0"], s);
 });

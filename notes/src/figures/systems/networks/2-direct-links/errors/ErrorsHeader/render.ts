@@ -20,9 +20,12 @@ export function cells(j: Judged, flips: Set<number>): Cell[] {
 export const cellClass = (c: Cell): string => ["eh-bit", c.flipped && "eh-flipped", c.start && "eh-start"].filter(Boolean).join(" ");
 export const cellLabel = (i: number, c: Cell): string => `${ROWS[i >> 4]}, bit ${(i & 15) + 1} of 16: ${c.bit}${c.flipped ? ", flipped" : ""}`;
 
-/** The row under the header, one entry per column. */
+/** The row under the header, one entry per column. A sum that nothing changes shows a 0 at its end. */
 export function result(rule: Rule, j: Judged): string[] {
-  if (rule === "sum") return j.columns.map((c) => (c ? (c > 0 ? `+${c}` : `−${-c}`) : ""));
+  if (rule === "sum") {
+    const still = j.columns.every((c) => c === 0);
+    return j.columns.map((c, i) => (c ? (c > 0 ? `+${c}` : `−${-c}`) : still && i === 15 ? "0" : ""));
+  }
   return Array.from({ length: 16 }, (_, c) => String((j.value >> (15 - c)) & 1));
 }
 

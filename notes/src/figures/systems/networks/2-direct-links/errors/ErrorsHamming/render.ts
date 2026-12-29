@@ -19,7 +19,7 @@ export function groups(r: Received): string {
     const ok = holds(r.word, p);
     const count = r.word.reduce((c, b, i) => c + (i & p ? b : 0), 0);
     const dots = r.word.map((b, i) => `<i class="${i & p ? "em-in" : ""}">${b && i & p ? "•" : ""}</i>`).join("");
-    return `<li class="${ok ? "" : "em-odd"}"><span class="em-mini" aria-hidden="true">${dots}</span><span class="em-count">group <b>${p}</b>: ${count} ones, ${ok ? "even" : "<b>odd</b>"}</span></li>`;
+    return `<li class="${ok ? "" : "em-odd"}"><span class="em-mini" aria-hidden="true">${dots}</span><span class="em-count">group <b>${p}</b>: ${count} ones, <span class="em-parity-of">${ok ? "even" : "<b>odd</b>"}</span></span></li>`;
   }).join("");
 }
 
