@@ -31,4 +31,8 @@ def counts(n=20):
     for name, ws in (("1 to 100", small), ("powers of two", [2**i for i in range(n)])):
         out[name] = {"weights": ws, "W": sum(ws) // 2, "reached": states(ws, sum(ws) // 2),
                      "unmerged": unmerged(ws, sum(ws) // 2)}
+    # the figure's six items and its bag
+    for name, ws in (("six that meet", [10, 15, 20, 20, 25, 25]),
+                     ("six that never meet", [11, 17, 20, 22, 23, 24])):
+        out[name] = {"weights": ws, "W": 58, "reached": states(ws, 58), "unmerged": unmerged(ws, 58)}
     return out
