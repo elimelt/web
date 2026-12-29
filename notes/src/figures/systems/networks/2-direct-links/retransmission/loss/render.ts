@@ -9,7 +9,7 @@ export const OPENS: Loss = "0.05";
 /** Windows that last until a frame's ACK is back, and until that of its repeat is. */
 export const ROUND = 9, STALL = 21;
 
-const W = 350, H = 218, X0 = 30, X1 = 250, Y0 = 184, Y1 = 18, LAST = 32;
+const W = 350, H = 218, X0 = 36, X1 = 254, Y0 = 184, Y1 = 18, LAST = 32;
 const x = (w: number): number => X0 + ((w - 1) / (LAST - 1)) * (X1 - X0);
 const y = (u: number): number => Y0 - u * (Y0 - Y1);
 export const percent = (u: number): string => `${Math.round(u * 100)}%`;
