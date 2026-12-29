@@ -34,16 +34,16 @@ class EdgeTest(unittest.TestCase):
                                ("no-store", 0), ("no-cache", 0), ("", 0), ("Max-Age=5", 5), ("s-maxage=0, max-age=60", 0)]:
             self.assertEqual(lifetime(Reply({"cache-control": rules}, "")), seconds, rules)
 
-    def test_ben_gets_anas_page(self):
+    def test_ines_gets_omars_page(self):
         edge, shop = self.edge("max-age=60")
-        self.assertEqual(visit(edge, "Ana").body, "Hello Ana, soup 6")
-        self.assertEqual(visit(edge, "Ben").body, "Hello Ana, soup 6")
+        self.assertEqual(visit(edge, "Omar").body, "Hello Omar, soup 6")
+        self.assertEqual(visit(edge, "Ines").body, "Hello Omar, soup 6")
         self.assertEqual(shop.asked, 1)
 
     def test_private_is_the_cure(self):
         edge, shop = self.edge("private, max-age=60")
-        visit(edge, "Ana")
-        self.assertEqual(visit(edge, "Ben").body, "Hello Ben, soup 6")
+        visit(edge, "Omar")
+        self.assertEqual(visit(edge, "Ines").body, "Hello Ines, soup 6")
         self.assertEqual(shop.asked, 2)
 
     def test_expiry_age_and_purge(self):
@@ -73,7 +73,7 @@ class EdgeTest(unittest.TestCase):
 
     def test_paths_are_separate(self):
         edge, shop = self.edge("max-age=60")
-        visit(edge, "Ana", "/a"), visit(edge, "Ana", "/b")
+        visit(edge, "Omar", "/a"), visit(edge, "Omar", "/b")
         self.assertEqual(shop.asked, 2)
 
 

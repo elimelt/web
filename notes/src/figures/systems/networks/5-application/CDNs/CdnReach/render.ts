@@ -66,7 +66,7 @@ export function mapHtml(choice: Choice): string {
     choice.edge === choice.viewer ? "" : `<path class="cr-line cr-edge" d="${way(choice.viewer, choice.edge)}"/>`,
   ].join("");
 
-  return `<svg viewBox="0 0 400 400" role="img" aria-label="${esc(aria(choice))}"><path class="cr-sea" d="${disc}"/><g class="cr-land">${ground}</g>${rings}${ringNames}${lines}${cities(choice, xy)}</svg>`;
+  return `<svg class="cr-globe" viewBox="0 0 400 400" role="img" aria-label="${esc(aria(choice))}"><path class="cr-sea" d="${disc}"/><g class="cr-land">${ground}</g>${rings}${ringNames}${lines}${cities(choice, xy)}</svg>`;
 }
 
 function aria({ viewer, origin, edge }: Choice): string {
@@ -153,7 +153,7 @@ export function render(choice: Choice = START): string {
     `<label class="cr-pick cr-pick-${role}"><span>${label}</span><select name="${role}" disabled>${PLACES.map((p) => `<option${p.name === choice[role] ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`;
   return `<div class="cr-map" data-part="map">${mapHtml(choice)}</div>
 <div class="cr-side"><div class="cr-picks">${pick("viewer", "Viewer")}${pick("origin", "Origin")}${pick("edge", "Edge")}</div>
-<fieldset><legend>Connection</legend>${CONNECTIONS.map(([v, t]) => `<label><input type="radio" name="cr-connection" value="${v}"${v === choice.connection ? " checked" : ""} disabled> ${t}</label>`).join("")}</fieldset>
+<fieldset class="cr-ways"><legend>Connection</legend>${CONNECTIONS.map(([v, t]) => `<label><input type="radio" name="cr-connection" value="${v}"${v === choice.connection ? " checked" : ""} disabled> ${t}</label>`).join("")}</fieldset>
 <dl class="cr-rows" data-part="rows" aria-live="polite">${rowsHtml(choice)}</dl>
 <p class="cr-legend"><span class="cr-k cr-edge">round trip to the edge</span> <span class="cr-k cr-origin">round trip to the origin</span> <span class="cr-k cr-dots">the way without an edge</span></p></div>
 <p class="cr-note">The map is drawn around the viewer. Rings show how far light in glass gets in a round trip. The strips use medians measured between Microsoft’s data centres in these cities, July 2026, plus an assumed ${LINE} ms per trip for the viewer’s own line. Tap a city to move the edge.</p>`;
