@@ -4,30 +4,21 @@ aliases:
   - networks/2-direct-links/framing
 category: Networks
 tags:
-  - framing
-  - byte-stuffing
-  - bit-stuffing
-  - cobs
-  - length-prefix
-  - ppp
-  - hdlc
-  - sonet
+  - link-layer
+  - coding-theory
 date: 2024-01-15
 updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How link protocols mark frame boundaries with length fields, byte stuffing in PPP, COBS, bit stuffing in HDLC and SONET's fixed frame clock, how each recovers after an error, and the overhead and speed of stuffing measured on real text, executables, compressed files and packets.
+description: How a receiver finds where one message ends and the next begins. Damage any bit of a stream framed by a count, a flag or COBS, see which messages are lost, and find the frames of a clocked link by eye.
 sources:
-  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Framing"
-    url: https://book.systemsapproach.org/direct/framing.html
-    type: textbook
   - title: "RFC 1662: PPP in HDLC-like Framing"
     url: https://datatracker.ietf.org/doc/html/rfc1662
     type: rfc
   - title: "Cheshire and Baker (1999), Consistent Overhead Byte Stuffing"
-    url: https://doi.org/10.1109/90.769765
+    url: http://www.stuartcheshire.org/papers/COBSforToN.pdf
     type: paper
   - title: "RFC 2615: PPP over SONET/SDH"
     url: https://datatracker.ietf.org/doc/html/rfc2615
@@ -35,132 +26,152 @@ sources:
   - title: "RFC 9113: HTTP/2"
     url: https://datatracker.ietf.org/doc/html/rfc9113
     type: rfc
-  - title: "cobs (PyPI), a COBS implementation used as the test reference"
-    url: https://pypi.org/project/cobs/
-    type: software
+  - title: "Generic Framing Procedure, draft text shown to IEEE 802.17 (2001)"
+    url: https://www.ieee802.org/17/documents/presentations/may2001/gfp.pdf
+    type: docs
+  - title: "ITU-T G.783 (1992), SDH equipment functional blocks"
+    url: https://stuff.mit.edu/afs/net.mit.edu/dev/reference/ccitt/1992/g/g783.asc
+    type: standard
+  - title: "UNH InterOperability Laboratory, 100BASE-X PCS"
+    url: https://www.iol.unh.edu/sites/default/files/knowledgebase/fe/100BASE-X_PCS.pdf
+    type: docs
+  - title: "Computer Networks: A Systems Approach (Peterson and Davie), Framing"
+    url: https://book.systemsapproach.org/direct/framing.html
+    type: textbook
 ---
 
-One flipped bit in a frame's byte count can make a receiver lose every frame that follows. A receiver that finds boundaries by counting reads the next header at the wrong offset, and every later count then comes from payload bytes.
+Here are four messages, sent one after the other and written in hex. Where does the second one begin?
 
-Delimiting frames within the stream of bits that the physical layer delivers is the link layer's job of **framing**. The receiver has to find where each frame begins and ends, and to find the next boundary again after an error like that one, from the received stream alone and the marks the sender added to it. [Peterson and Davie](https://book.systemsapproach.org/direct/framing.html) group framing schemes by those marks. Byte-oriented schemes end a frame with a count or a reserved byte value, bit-oriented schemes reserve a bit pattern, and clock-based schemes send fixed-length frames at fixed intervals. A link whose line code has spare code groups, such as [[systems/networks/0-foundation/2-physical-layer|4B/5B]], can also mark boundaries with control symbols that never encode data.
-
-## Length fields
-
-DEC's DDCMP puts the frame's byte count in the header. If an error corrupts the count, the receiver collects the wrong number of bytes and the CRC marks the frame as bad. The receiver then waits for the next SYN character to resynchronize, so one framing error can damage back-to-back frames ([Peterson and Davie §2.3](https://book.systemsapproach.org/direct/framing.html)).
-
-A pure length prefix has no SYN character to wait for, and in the figure one flipped bit in the first count loses all four frames. The PPP and COBS tabs apply the same error to the first byte of frame 1.
-
-<FrameStuffing preset="resync" scheme="length" />
-
-Length prefixes are common above a reliable byte stream, where the transport has already removed corruption and loss. Each HTTP/2 frame begins with a 24-bit length ([RFC 9113 §4.1](https://datatracker.ietf.org/doc/html/rfc9113#section-4.1)). The protocol defines no resynchronization, and a length above the receiver's maximum is a `FRAME_SIZE_ERROR`.
-
-## Sentinels and byte stuffing
-
-BISYNC marks frame boundaries with reserved characters. SYN synchronizes, and STX (start of text) and ETX (end of text) surround the data. The sender inserts the escape character DLE before any sentinel byte in the data, as C strings escape a quote with a backslash. This is byte stuffing, or character stuffing.
-
-> [!example] Byte stuffing trace
-> With STX marking frame start, ETX marking frame end, and DLE as the escape byte, a payload that contains ETX is stuffed by the sender:
->
-> ```txt
-> payload:  A  ETX  B
-> on wire:  STX  A  DLE  ETX  B  ETX
-> ```
->
-> The receiver strips the DLE and keeps the following ETX as data; the unescaped ETX ends the frame. A DLE in the payload is itself escaped as DLE DLE.
-
-### PPP
-
-PPP carries IP packets over point-to-point links, framed as [RFC 1662](https://datatracker.ietf.org/doc/html/rfc1662) specifies:
-
-```txt
-Flag | Address | Control | Protocol | Payload  | FCS   | Flag
- 8   |    8    |    8    |   16     | variable | 16/32 |  8   (bits)
+```text
+6364207E7B617D0500002A627965
 ```
 
-The flag `0x7E` (binary 01111110) delimits frames, and one flag may end a frame and begin the next. Address and Control hold `0xFF` and `0x03`. The payload is at most 1500 bytes by default. The frame check sequence is a 16-bit CRC by default or a 32-bit one by negotiation (RFC 1662 §3.1), and the Link Control Protocol (LCP) negotiates these options.
+Nothing here says. These fourteen bytes can be cut into four messages in 286 ways, and a sender could have meant any of them. A [link](/systems/networks/0-foundation/2-physical-layer) delivers bits in order and knows nothing of messages, so the sender has to put the boundaries into the stream itself. That is framing.
 
-The sender replaces each byte in the escape set with `0x7D` followed by the byte XORed with `0x20`. `0x7E` is sent as `7D 5E` and `0x7D` as `7D 5D` (§4.2). The escape set holds `0x7D`, `0x7E` and each control character `0x00` to `0x1F` whose bit is set in the async control character map (ACCM). The ACCM defaults to `0xFFFFFFFF` on asynchronous links and to 0 on others (§7.1).
+The trouble is that a boundary travels on the same wire as the messages and is made of the same bits. The receiver has to tell the two apart, and has to manage it again after some of those bits were damaged on the way.
 
-Escaping protects control characters from equipment that inserts or removes them, such as modems that intercept XON and XOFF. The RFC notes that mapping all of them is rarely necessary.
+## Say how long each message is
 
-The next figure frames one payload under each framing scheme. Its checkbox applies the asynchronous default map.
+The shortest answer is a number in front: 4 and four bytes, then 3 and three bytes. Here the messages are sent like that, each with a [16-bit check](/systems/networks/2-direct-links/errors) at its end that tells the receiver whether the bytes survived. One bit was damaged, and the first 4 became a 5.
 
-<FrameStuffing />
+<FrameWire id="count" scheme="count" state="0,0" />
 
-### COBS
+The receiver takes one byte too many, and the check fails. Losing that message would be a fair price for one bit. But now the receiver reads its next count one byte late. It finds `7B`, which is the letter `{`, takes it for the number 123, and waits.
 
-Byte stuffing makes a frame's length depend on its data. A payload of `0x7E` bytes doubles, and [RFC 2615 §6](https://datatracker.ietf.org/doc/html/rfc2615) notes that a user can thereby double the bandwidth their packets consume.
+Damage <Try on="count" do="2,0">a byte inside a message</Try> instead, and only that message is lost. The counts are different, because the receiver finds each one by adding up all those before it. When one is wrong, the receiver is lost for good, or until it lands on a true count by luck.
 
-Consistent Overhead Byte Stuffing ([Cheshire and Baker, 1999](https://doi.org/10.1109/90.769765)) bounds the expansion. It removes every zero byte so that `0x00` can delimit frames. The payload, with a phantom zero appended, is cut at each zero. Each piece is sent as a code byte equal to its length plus one, followed by its nonzero bytes. A code byte thus stands in for a zero, and only the first is added. A run of 254 nonzero bytes takes code `0xFF`, meaning that no zero follows, so COBS adds at most one byte in 254.
+Above [TCP](/systems/networks/sockets) this hardly matters. TCP has already repaired the stream, so HTTP/2 can put a [24-bit length](https://datatracker.ietf.org/doc/html/rfc9113#section-4.1) in front of each frame and offer no way to find a lost boundary again. On a bare link, a count needs help.<Side>It can be given a check of its own. [GFP](https://www.ieee802.org/17/documents/presentations/may2001/gfp.pdf), which carries packets over optical networks, follows each two-byte count with two bytes of CRC. A receiver that is lost moves along byte by byte until it finds a pair that agrees.</Side>
 
-A corrupted code byte misplaces zeros within its own frame. The next `0x00` still marks a boundary.
+## Keep one value out of the data
 
-## Bit-oriented framing (HDLC)
+With a mark at each boundary, the receiver could start afresh there, whatever had happened before. Let the byte `7E` mean "a frame ends here". That works only if no message can ever say `7E`, and the first of ours already does.
 
-Bit-oriented protocols such as IBM's SDLC, standardized by ISO as HDLC, treat the frame as a bit stream. HDLC marks both ends of a frame with the bit sequence 01111110 and may send it while the link is idle.
+A string in C has the same problem with quotes, and puts a backslash before each one that is data: `\"`. That works for someone who reads from the start. But the quote is still in the text, and a reader who drops into the middle and sees one has to look back to learn whether it counts.
 
-Bit stuffing keeps the pattern out of the transmitted body, even across byte boundaries. The sender inserts a 0 after every five consecutive 1s and sends each byte least significant bit first (RFC 1662 §5). After five 1s, the receiver examines the next bit. If it is 0, the sender stuffed it, and the receiver removes it. If it is 1, the receiver examines one more bit. A 0 there completes the flag and ends the frame. A 1 makes seven consecutive 1s, which no correct frame contains, and the receiver discards the frame and waits for the next flag.
+PPP, which carries packets over serial lines, [goes one step further](https://datatracker.ietf.org/doc/html/rfc1662#section-4.2). Before a `7E` in the data it puts `7D`, and it also flips one bit of the `7E` itself, which goes out as `7D 5E`. A `7D` in the data gets the same treatment and becomes `7D 5D`. Now `7E` never occurs inside a frame at all, and any `7E` is a boundary, wherever the receiver begins to listen.
 
-> [!example] Bit stuffing trace
-> A payload containing the flag pattern 01111110 cannot be sent unmodified, because the receiver would end the frame early. After five 1s the sender stuffs a 0:
->
-> ```txt
-> payload:  0 1 1 1 1 1 1 0
-> on wire:  0 1 1 1 1 1 0 1 0
-> ```
->
-> The receiver counts five 1s, sees a 0 next, and deletes it, recovering the original bits. Only the actual flag arrives with six consecutive 1s.
+<FrameWire id="flag" scheme="flag" state="8,0" />
 
-PPP uses bit stuffing on bit-synchronous links and byte stuffing on the others.
+This time the flag between the first two messages was damaged. They run together and both are lost. The third is safe, because the receiver needs no history to recognise the next `7E`. A bit that <Try on="flag" do="5,5">turns data into a flag</Try> does less harm: one message falls into two pieces, and neither is accepted.
 
-## Overhead
+So two messages is the most that one damaged bit can cost. What would you change to make it one?
 
-The worst cases and the averages over random data follow from the rules:
+Send two flags between frames, one to end the first and one to begin the second. If either is damaged, the other still separates the two messages. PPP asks for only one, but it [recommends the second](https://datatracker.ietf.org/doc/html/rfc1662#section-4.4.2) after a pause, so that noise on the idle line isn't taken for the start of the next frame.
 
-- Bit stuffing adds at most one bit per five payload bits (20%, for all 1s). In random bits a stuffed 0 follows on average every $2^6 - 2 = 62$ bits, the expected number of fair coin flips to see five 1s in a row. Each stuffed 0 restarts the count, so the overhead is $1/62 \approx 1.6\%$.
-- Byte stuffing with two escaped values doubles a payload made entirely of those bytes (100%). For random bytes the overhead is $2/256 \approx 0.78\%$, and with PPP's 34-value asynchronous escape set it is $34/256 \approx 13.3\%$.
-- COBS adds $\lceil n/254 \rceil$ bytes to an $n$-byte payload with no zero, 6 bytes (0.4%) for 1500 bytes, and less when zeros are present.
+The price depends on what is being sent. A message made only of `7E` doubles in length, and it is the user, not the link, who decides what a message is made of.
 
-### Overhead on real data
+## Point to the next zero
 
-On real payloads, 15 files cut into 1500-byte frames and the 328 IP packets of four captures, each scheme added the following bytes as a percentage of payload. Delimiters and the FCS, which every scheme sends once per frame, are excluded.
+[COBS](http://www.stuartcheshire.org/papers/COBSforToN.pdf), consistent overhead byte stuffing, also reserves one value, `00`. It never inserts an escape. Each zero in the message is replaced by a number that says how many bytes ahead the next zero is, and one more number in front points to the first:
 
-| Payload | PPP (`7D`, `7E` only) | HDLC bits | COBS |
-| :-- | --: | --: | --: |
-| Text (5 files, 414 KB) | 0.07% | 0.35% | 0.40% |
-| Executables (5 files, 17.8 MB) | 0.30% | 1.80% | 0.08% |
-| Compressed (5 files, 2.9 MB) | 0.76% | 1.56% | 0.27% |
-| Packets (328, 103 KB) | 0.65% | 1.36% | 0.46% |
+```text
+message     05 00 00 2A
+sent     02 05 01 02 2A 00
+```
 
-Text has no zero bytes, and every text file met COBS's bound (0.400%), while byte stuffing escaped only `~` and `}`, at most 0.12% of the bytes. Executables hold long runs of zeros. COBS absorbs them (0.07% to 0.09% per file), but PPP's asynchronous map escapes every one. With that map the executables grew by 28% to 47% per file and 4.6% of their frames doubled, and text grew by 1.9% to 3.6%, from newlines and tabs.
+Follow it from the front: two bytes on there was a zero, one further on there was another, and two further on is the `00` that ends the frame. Every byte of the message has kept its place, and only the number in front is new.
 
-Compressed files and encrypted packets behaved like uniform random payloads, which gave 0.78%, 1.61% and 0.27%, the averages the stuffing rules predict. Small packets pay COBS's one-byte minimum, 1.3% for the median packet of 78 bytes.
+A number has to fit in a byte, so a long way to the next zero is covered in steps: 255 means that 254 bytes follow, and after them not a zero but another number. The whole overhead is one byte per message and at most one more for every 254 bytes, whatever the message contains.
 
-In software, bit stuffing is also the slowest of the three. On one core, table-driven C encoded HDLC at about 360 MB/s on every payload class. PPP with `7D` and `7E` escaped ran at 1,200 to 1,700 MB/s, and COBS at 800 to 2,300 MB/s, slowest on the zero-dense executables. PPP with the asynchronous map fell to about 540 MB/s on executables and compressed files, where its per-byte branch is unpredictable.
+<Listing id="code" file="framing-experiments/cobs_stream.py" name="cobs_stream.py, tested against the cobs package" />
 
-> [!note]- How this was measured
-> - **Payloads.** Text: argparse.py, typing.py and inspect.py from Python 3.12, the GPL-3 text and stdio.h. Executables: python3.12, git, gcc-13, libc.so.6 and libstdc++.so.6. Compressed: the pip and setuptools wheels, two gzipped changelogs and a PNG. All are Ubuntu 24.04 package files, cut into 1500-byte frames. Packets: the IP packets, link header removed, of `rsasnakeoil2.pcap`, `http2-data-reassembly.pcap`, `http2_follow_multistream.pcapng` and `quic-with-secrets.pcapng` from Wireshark's `test/captures` at commit `6815438e` (TLS, HTTP/2 and QUIC), keeping packets of at most 1500 bytes. `overhead.json` lists each file's SHA-256 and results, and `throughput.json` every run.
-> - **Overhead.** PPP escapes are counted per frame, HDLC stuffed bits with a byte-at-a-time automaton checked against a bit-level encoder, and COBS with the `cobs` package 1.2.3. The random baseline is 5 seeds of 2,000 frames; across seeds it ranged from 0.774% to 0.787% (PPP), 1.609% to 1.616% (HDLC) and 0.270% to 0.276% (COBS).
-> - **Correctness.** `test_schemes.py` checks the encoders against the `cobs` package on 3,013 inputs and against the examples in RFC 1662 and Peterson and Davie, and checks that every encoding decodes back without containing its delimiter.
-> - **Throughput.** `bench.c`, compiled with GCC 13.3 `-O2 -march=native`, encodes and decodes every frame of a class one frame per call for 0.5 s per scheme and direction, after checking the round trip. The figures are medians of 5 runs on one core of a 4-vCPU Intel Xeon VM at 2.3 GHz (Linux 6.18), pinned with `taskset`; every run was within 18% of its median. HDLC medians ranged from 357 to 372 MB/s (encode) and 294 to 321 MB/s (decode) across classes.
-> - **Reproduce.** In [`framing-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/framing-experiments), with Python 3.13.18, NumPy 2.5.5 and `cobs`: `python3 test_schemes.py`, `python3 overhead.py` (8 s), `cc -O2 -march=native -o data/bench bench.c`, then `python3 bench.py`.
+It looks as if the first mistake has come back. COBS fills the stream with numbers, and a wrong number is what silenced the first wire. So here is one: the 7 in front became a 6.
 
-## Clock-based framing (SONET)
+<FrameWire id="cobs" scheme="cobs" state="0,0" />
 
-The Synchronous Optical Network (SONET) sends fixed-length frames, so it needs no stuffing. An STS-1 frame, the lowest rate, is 9 rows of 90 bytes, 810 bytes in all, sent every 125 µs: $810 \times 8 \text{ bits} \times 8000 \text{ frames/s} = 51.84$ Mbps.
+One message is lost, because the numbers no longer decide where a frame ends. The receiver <Try on="code" do="25-27">cuts the stream at every zero first</Try> and follows the numbers only inside one piece. A bad number can't reach past it.
 
-The first two bytes of each frame hold a fixed framing pattern. The pattern can also occur in the payload, so the receiver declares synchronization only after finding it 810 bytes apart repeatedly.
+## Count ones
 
-For clock recovery, the payload is scrambled by XOR with a fixed 127-bit pseudorandom sequence. Data can reproduce a fixed sequence. [RFC 2615 §6](https://datatracker.ietf.org/doc/html/rfc2615) reports that users could send packets that caused low-transition-density synchronization problems, and it adds a self-synchronous $x^{43} + 1$ scrambler over the PPP payload.
+Hardware that sees a line one bit at a time can reserve a pattern of bits. HDLC ends a frame with 01111110, which has six 1s in a row, and keeps six 1s out of everything else: after five of them the sender always inserts a 0.
 
-> [!note]- Deep dive: SONET multiplexing and the payload pointer
-> SONET rates are integer multiples of STS-1, up to STS-768 (39,813.12 Mbps), and a frame lasts 125 µs at every rate. An STS-3 frame is therefore $3 \times 810 = 2430$ bytes, three STS-1 frames byte-interleaved so that each channel arrives at a steady rate. When the payload is to be one high-rate channel, the payloads are concatenated, written STS-Nc. An STS-3c is one 155.52 Mbps channel rather than three 51.84 Mbps channels sharing a fiber.
->
-> The payload may float across frame boundaries, with a pointer in the overhead giving the byte where it begins. The pointer absorbs small differences between a node's clock and that of the incoming signal.
+```text
+data    0 1 1 1 1 1 1 0
+sent    0 1 1 1 1 1 0 1 0
+```
 
-## Related notes
+The receiver counts too. After five 1s, it drops a 0. A sixth 1 means the flag, and a seventh tells it to throw the frame away.
 
-- [[systems/networks/2-direct-links/errors|Error detection]], for the CRCs that end PPP and HDLC frames
-- [[systems/networks/2-direct-links/retransmission|Retransmission]], which recovers the frames a framing error loses
-- [[systems/networks/2-direct-links/switching|Switched Ethernet]] and [[systems/networks/2-direct-links/multiple-access|multiple access]]
-- [[systems/networks/0-foundation/2-physical-layer|The physical layer]] and [[systems/networks/1-physical/coding-and-modulation|coding and modulation]]
+The sender inserts its 0 even when the next bit of the data is a 0 already. It has to, because the receiver sees only five 1s and a 0, and must drop that 0 every time or never.
+
+## What a reserved value costs
+
+These are the bytes that each method adds, as a share of the data, when files are sent in 1,500-byte frames and packets one to a frame. Marks and checks are left out, since every method sends those once per frame.
+
+| Data | Escape | Escape, serial | Bits | COBS |
+| :-- | --: | --: | --: | --: |
+| Worst case | 100% | 100% | 20% | 0.4% |
+| Random bytes | 0.78% | 13.3% | 1.6% | 0.27% |
+| Text | 0.07% | 2.8% | 0.35% | 0.40% |
+| Programs | 0.30% | 38.4% | 1.8% | 0.08% |
+| Compressed files | 0.76% | 14.1% | 1.6% | 0.27% |
+| IP packets | 0.65% | 22.4% | 1.4% | 0.46% |
+
+The first column escapes only `7E` and `7D`. The second is what PPP does on a serial line unless told otherwise: it escapes all 32 control characters as well, because modems used to act on some of them. Zero is one of the 32, and programs are full of zeros.
+
+COBS does best where zeros are common, because the place of a zero can hold the next number. On text, which has none, it costs more than the escapes do. Its advantage is the first row: nobody can choose a message that makes it expensive. With PPP a user can make their own packets take [up to twice the bandwidth](https://datatracker.ietf.org/doc/html/rfc2615#section-6).
+
+## Use a sign that isn't data
+
+Some links have nothing to reserve, because their [line code](/systems/networks/1-physical/coding-and-modulation) has signs to spare. Ethernet at 100 Mbit/s sends every 4 bits as one of 32 five-bit groups. Sixteen of the groups stand for data, and two of the others, called [J and K](https://www.iol.unh.edu/sites/default/files/knowledgebase/fe/100BASE-X_PCS.pdf), begin a frame. T and R end it.
+
+No message can contain them, so no message has to be rewritten. The price was paid earlier, in the fifth bit.
+
+## Or let the clock tell
+
+[SONET](https://book.systemsapproach.org/direct/framing.html), built by telephone companies for optical fibre, makes all frames the same length. The slowest version sends 810 bytes every 125 µs, and each frame starts with `F6 28`. Those bytes are not kept out of the data. The data may well contain `F6 28`, but not again and again at the same distance.
+
+Below is a made-up stream of that kind with much shorter frames, joined in the middle of one. Every <Key c="purple">F6 28</Key> is marked. How long is a frame?
+
+<FrameRows id="rows" />
+
+At <Try on="rows" do="27">27 bytes a row</Try>, the marks that begin a frame stand in a column, and the five that are data stay scattered. A real receiver knows the length and only has to find the column. The [standard](https://stuff.mit.edu/afs/net.mit.edu/dev/reference/ccitt/1992/g/g783.asc) gives it 250 µs for that, or two frames.
+
+After that it knows when the next mark is due, and can overlook a damaged one. What it can't overlook is <Try on="rows" do="27 lost">a lost byte</Try>. Everything after it comes too early, until the receiver notices, for which the standard allows five frames, and searches again.
+
+A pattern that data won't repeat by accident can still be repeated on purpose. When PPP was first sent over SONET, users [could make packets](https://datatracker.ietf.org/doc/html/rfc2615#section-6) that imitated the mark. Since then the packets are scrambled first, in a way that depends on 43 bits the user can't see.
+
+## Every bit, turned over once
+
+Here the four messages are sent three times over, under each method, and every single bit is damaged in turn.
+
+<FrameDamage id="damage" />
+
+Most bits cost the same everywhere: the message they belong to. The methods differ at the boundaries. A damaged flag costs two messages, a mark that comes by the clock costs none, and a damaged count costs everything that follows. Twelve is only where this stream ends. (Now and then the receiver lands on a true count by luck: that happened for 3 of the 96 bits in these counts.)
+
+Whatever is lost stays lost, since framing only finds the next good frame. Bringing back the missing one is the work of [retransmission](/systems/networks/2-direct-links/retransmission).
+
+<details>
+<summary>How this was measured</summary>
+
+**The figures** run the methods themselves, checked against the `cobs` package and against Python versions of PPP's escapes and HDLC's bit stuffing. A receiver of counts here waits for ever; a real one might give up after a time. The clocked receiver is taken to be in step already.
+
+**Overhead.** Five source and licence texts (414 KB), five programs and libraries (17.8 MB) and five compressed files (2.9 MB) from Ubuntu 24.04, cut into 1,500-byte frames, and the 328 IP packets of four captures from Wireshark's tests. Random bytes are the mean of five sets of 2,000 frames. For packets the cost of COBS is mostly its one byte per message.
+
+**Speed.** In C on one core of a 2.3 GHz Xeon, bit stuffing encodes about 370 MB/s whatever the data. Escaping only `7D` and `7E` reaches 1,500 to 1,750 MB/s, and COBS 870 to 2,300, slowest on programs. Medians of five runs with the machine otherwise idle.
+
+**Older protocols.** Peterson and Davie's [chapter on framing](https://book.systemsapproach.org/direct/framing.html) goes through older protocols that count (DDCMP) or use escapes (BISYNC).
+
+[Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/framing-experiments)
+
+</details>
