@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { NARROW, WIDE, boxWidth, marks, middle, type Point } from "./layout.ts";
 import { FAMILIES, MARRIAGES, groups } from "./model.ts";
 
-const triangles = [];
+const triangles: number[][] = [];
 for (let a = 0; a < 20; a++) for (let b = a + 1; b < 20; b++) for (let c = b + 1; c < 20; c++) if (new Set([a, b, c].flatMap((i) => MARRIAGES[i])).size === 3) triangles.push([a, b, c]);
 
 for (const l of [WIDE, NARROW]) {
