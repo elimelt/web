@@ -3,7 +3,7 @@
 // line slanting between them.
 
 import { count } from "#lib/format.ts";
-import { Connection, HEADER, MSS, ONE_WAY, ROOM, type Packet, type Step } from "./model.ts";
+import { BYTES_PER_MS, Connection, HEADER, MSS, ONE_WAY, ROOM, type Packet, type Step } from "./model.ts";
 
 export const SPAN = 10_000; // ms of history in view
 export const ASLEEP = 10_000; // ms the program has slept when the page opens
@@ -55,7 +55,8 @@ export function chart(c: Connection): string {
   for (let s = Math.ceil((now - SPAN) / 2000) * 2; s * 1000 <= now; s += 2) {
     if (s >= 0) ticks += `<line class="fc-grid" x1="${f(x(s * 1000, now))}" x2="${f(x(s * 1000, now))}" y1="0" y2="${HEIGHT}"/>`;
   }
-  return `${ticks}
+  const born = f(Math.max(0, x(0, now)));
+  return `<path class="fc-unread" d="M${born} ${HEIGHT}V${HEIGHT - FULL}H1000V${HEIGHT}Z"/>${ticks}
 <path class="fc-heard" d="${area(c.heard, now, STRIP)}"/><path class="fc-room" d="${area(c.room, now, HEIGHT)}"/>
 <line class="fc-shore" x1="0" x2="1000" y1="${STRIP}" y2="${STRIP}"/><line class="fc-shore" x1="0" x2="1000" y1="${HEIGHT}" y2="${HEIGHT}"/>
 ${c.packets.map((p) => line(p, now)).join("")}${calls.join("")}`;
@@ -81,7 +82,7 @@ const bytes = (n: number): string => (n === 1 ? "1 byte" : `${count(n)} bytes`);
 
 /** What is going on, and how long until the server asks again, if that is what everyone waits for. */
 export function status(c: Connection): { text: string; wait: string } {
-  const wait = c.nextProbe === null ? "" : `The server asks again in ${((c.nextProbe - c.now) / 1000).toFixed(1)} s.`;
+  const wait = c.nextProbe === null ? "" : `The server’s next window probe leaves in ${((c.nextProbe - c.now) / 1000).toFixed(1)} s.`;
   const under = c.onTheWay;
   const told = under.some((p) => p.from === "receiver" && p.window > 0);
   if (under.some((p) => p.kind === "data")) return { text: "Data is on its way.", wait: "" };
@@ -98,16 +99,17 @@ export function tally(c: Connection): string {
   if (!seen.length) return "No data arrived in these 10 seconds.";
   const data = seen.reduce((a, p) => a + p.len, 0);
   const n = seen.length;
-  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers.`;
+  const rate = (data * 8) / SPAN / 1000; // Mbit/s
+  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers. That uses ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} of the link’s ${(BYTES_PER_MS * 8) / 1000} Mbit/s.`;
 }
 
 export function render(): string {
   const c = opening();
   const s = status(c);
-  return `<p class="fc-label"><b class="fc-orange">Room the server last heard of</b> <output name="heard">${bytes(c.lastHeard)}</output></p>
+  return `<p class="fc-label"><b class="fc-orange">Server</b> has heard of room for <output name="heard">${bytes(c.lastHeard)}</output></p>
 <div class="fc-plot"><svg viewBox="0 0 1000 ${HEIGHT + 10}" preserveAspectRatio="none" aria-hidden="true" data-part="chart">${chart(c)}</svg><div data-part="marks" aria-hidden="true">${marks(c)}</div></div>
-<p class="fc-label fc-below"><b class="fc-blue">Room in the receiver’s buffer</b> <output name="room">${bytes(c.free)}</output></p>
-<p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span></p>
+<p class="fc-label fc-below"><b class="fc-blue">Receiver</b> has room for <output name="room">${bytes(c.free)}</output></p>
+<p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span><span class="fc-l-unread">data the program hasn’t read</span><span class="fc-l-call">call to recv</span></p>
 <div class="fc-keys"><button type="button" name="all" disabled>recv(65536)</button><button type="button" name="sip" disabled>recv(200)</button>
 <label><input type="checkbox" name="lose" disabled> lose the next window update</label><label><input type="checkbox" name="eager" disabled> announce every free byte</label></div>
 <p class="fc-status"><span data-part="text" aria-live="polite">${s.text}</span> <span data-part="wait">${s.wait}</span></p>

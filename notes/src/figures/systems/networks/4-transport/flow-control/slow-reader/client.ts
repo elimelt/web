@@ -67,20 +67,29 @@ define("flow-reader", (root) => {
   };
   const recv = (n: number) => {
     script = [];
+    c.greedy = false;
     c.recv(n);
     start();
     draw();
   };
 
   let held = 0;
-  const release = () => clearInterval(held);
+  const release = () => {
+    if (held) c.greedy = false;
+    clearInterval(held);
+    held = 0;
+  };
   for (const [name, n] of [["all", 65536], ["sip", 200]] as const) {
     const b = part<HTMLButtonElement>(root, name);
     b.addEventListener("pointerdown", (event) => {
       if (event.button) return;
       release();
       recv(n);
-      held = window.setInterval(() => recv(n), REPEAT);
+      // Held down, the large read takes everything as it comes.
+      held = window.setInterval(() => {
+        recv(n);
+        c.greedy = n > 200;
+      }, REPEAT);
     });
     for (const end of ["pointerup", "pointerleave", "pointercancel"] as const) b.addEventListener(end, release);
     // From the keyboard, or a screen reader, a click comes without a pointer.
@@ -104,7 +113,7 @@ define("flow-reader", (root) => {
   enable(root);
 
   return {
-    /** "read", "lose", "sips" or "eager": the program wakes up and does that. */
+    /** "read", "lose", "sips", "eager" or "busy": the program wakes up and does that. */
     apply(state) {
       release();
       c = opening();
@@ -113,6 +122,7 @@ define("flow-reader", (root) => {
       script = [];
       if (state === "sips" || state === "eager") script = Array.from({ length: SIPS }, (_, i) => ({ at: c.now + i * REPEAT, n: 200 }));
       else if (state !== "asleep") c.recv(65536);
+      c.greedy = state === "busy";
       start();
       draw();
     },

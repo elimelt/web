@@ -123,4 +123,48 @@ test("the opening picture and the words under it", () => {
   const sips = opening();
   sips.recv(200);
   assert.match(status(sips).text, /says nothing/);
+  // A trickle is not rounded down to nothing.
+  for (let i = 0; i < 30; i++) {
+    sips.recv(200);
+    sips.advance(sips.now + 300);
+  }
+  assert.match(tally(sips), /less than 0\.01 of the link’s/);
+});
+
+test("a program that reads on arrival gets one window a round trip, as the text says", () => {
+  const c = opening();
+  c.recv(65536);
+  c.greedy = true;
+  c.advance(ASLEEP + 2 * SPAN);
+  const seen = c.packets.filter((p) => p.kind === "data" && p.due > c.now - SPAN && p.due <= c.now);
+  const mbit = (seen.length * MSS * 8) / SPAN / 1000;
+  assert.ok(Math.abs(mbit - (OFFER * 8) / 600 / 1000) < 0.01, `${mbit}`);
+  assert.match(tally(c), /0\.2[456] of the link’s 10 Mbit/);
+  assert.equal(c.free, ROOM);
+  // One window is on the link for about 16 of every 600 ms.
+  assert.equal(Math.round((13 * (MSS + HEADER)) / 1250), 16);
+});
+
+test("the moments that the text names after a read", () => {
+  const first = (lose: boolean) => {
+    const c = opening();
+    c.loseNext = lose;
+    c.recv(65536);
+    c.advance(ASLEEP + 8000);
+    const after = (kind: string) => c.packets.find((p) => p.kind === kind && p.sent > ASLEEP)!;
+    return { data: (after("data").due - ASLEEP) / 1000, probe: (after("probe").sent - ASLEEP) / 1000 };
+  };
+  assert.equal(first(false).data.toFixed(1), "0.6");
+  assert.equal(first(true).probe.toFixed(1), "4.4");
+  assert.equal(first(true).data.toFixed(1), "5.3");
+  assert.ok(first(true).probe < first(true).data);
+  // The eighth small read is the first that is announced.
+  const c = opening();
+  const said: number[] = [];
+  for (let i = 1; i <= 8; i++) {
+    c.recv(200);
+    if (c.packets.at(-1)!.kind === "update") said.push(i);
+    c.advance(c.now + 300);
+  }
+  assert.deepEqual(said, [8]);
 });

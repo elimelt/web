@@ -38,6 +38,8 @@ export class Connection {
   heard: Step[] = [{ t: 0, v: OFFER }];
   /** Announce every free byte, and send into any window, however small. */
   eager = false;
+  /** The program reads each segment the moment it arrives. */
+  greedy = false;
   /** Lose the next window update. */
   loseNext = false;
   nextProbe: number | null = null;
@@ -161,6 +163,7 @@ export class Connection {
         note(this.room, this.now, this.free);
       }
       this.ack("ack");
+      if (this.greedy) this.recv(ROOM);
     } else {
       if (p.seq > this.una) this.flight += Math.ceil((p.seq - this.una) / MSS);
       this.una = Math.max(this.una, p.seq);
