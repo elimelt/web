@@ -14,7 +14,7 @@ export const OPENING: Mistake = "mask";
 
 /** The planted line, with the part that is wrong between bars. */
 export const CHOICES: [Mistake, string, string][] = [
-  ["mask", 'd1 = d2 @ p["W2"]|', "the line above"],
+  ["mask", 'd1 = d2 @ p["W2"]|', "the ReLU forgotten, as above"],
   ["transpose", '"W1": |X.T @ d1|', "transposed, which fits because W1 is square"],
   ["axis", '"b1": d1.sum(||)', "one sum over all 64 units"],
   ["extra", "d2 = d2 |* P * (1 - P)| / len(y)", "a slope that softmax had cancelled"],
