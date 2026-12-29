@@ -69,7 +69,7 @@ export function render(): string {
 <svg class="hw-teeth" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The wait from each place to the next key: one triangle for every gap"><path fill="currentColor" data-part="teeth" d="${teeth(points)}"/></svg>
 <svg class="hw-keys" viewBox="0 0 ${W} 10" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" data-part="ticks" d="${ticks(points)}"/></svg>
 <p class="hw-note">Each mark is a key. The height above a place is the walk from there to the next key.<span data-part="cut" hidden> The tallest are cut off.</span></p>
-<p class="hw-sub">The count for every multiplier</p>
+<p class="hw-sub">The count for every multiplier (those below 1/2 mirror these)</p>
 <div class="hw-land" data-part="land"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The count for multipliers from 0.5 to 1. Most lie well above 64, with a deep narrow dip at every simple fraction.">${hill()}</svg>
 ${TRUTH}
 <span class="hw-here" data-part="here" style="left:${f(x(START) * 100)}%" aria-hidden="true"><i data-part="dot" style="top:${f(y(countBy(points)) * 100)}%"></i></span></div>
