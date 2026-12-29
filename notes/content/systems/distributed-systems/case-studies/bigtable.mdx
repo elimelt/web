@@ -15,11 +15,17 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Notes on the Bigtable paper (OSDI 2006), from the sorted-map data model and the three-level tablet location hierarchy to compactions and the read-path refinements. A simulation counts cached tablet lookups, and RocksDB runs measure Bloom filters, block size and log replay."
+description: "Bigtable keeps a table as sorted files that never change, and a tablet is only a row that names them. Follow a read through a small table of this site's own links, split and crash its tablets, and see what a random read costs."
 sources:
   - title: "Chang et al. (2006), Bigtable: A Distributed Storage System for Structured Data, OSDI"
     url: https://static.googleusercontent.com/media/research.google.com/en//archive/bigtable-osdi06.pdf
     type: paper
+  - title: "Corbett et al. (2012), Spanner: Google's Globally-Distributed Database, OSDI"
+    url: https://www.cs.princeton.edu/courses/archive/fall15/cos518/papers/spanner.pdf
+    type: paper
+  - title: "Google Cloud, Bigtable overview"
+    url: https://docs.cloud.google.com/bigtable/docs/overview
+    type: docs
   - title: "LevelDB implementation notes (google/leveldb, doc/impl.md)"
     url: https://github.com/google/leveldb/blob/main/doc/impl.md
     type: docs
@@ -28,187 +34,149 @@ sources:
     type: code
 ---
 
-In 2006 more than sixty Google products kept their data in Bigtable, which held petabytes on thousands of commodity machines. [Chang et al.](https://static.googleusercontent.com/media/research.google.com/en//archive/bigtable-osdi06.pdf) described the system at OSDI that year. An application sees a sparse, distributed, persistent, multi-dimensional sorted map. The map is indexed by row key, column key and timestamp, and its values are uninterpreted byte strings:
+Google's table of the web had a row for every page, and the row for `maps.google.com/index.html` was named `com.google.maps/index.html`. [Bigtable](https://static.googleusercontent.com/media/research.google.com/en//archive/bigtable-osdi06.pdf), the system that held it, keeps a table in the order of its row names and leaves the names to the application. With the host turned around, everything at google.com lies in one stretch.
 
-```text
-(row:string, column:string, time:int64) -> string
-```
+The effect shows in any collection of addresses. These are the 2,484 pages that the notes on this site linked to in December 2026, kept in both orders. Each strip is cut into eight ranges that hold equally much.
 
-The map is kept sorted by row key and cut into contiguous row ranges called *tablets*. One tablet server serves each tablet. It keeps recent writes in memory and older data in immutable files in [[systems/distributed-systems/case-studies/google-file-system|GFS]]. A lock service, Chubby, names the single master and the live servers.
+<RowOrder id="order" />
 
-The tablet design reappears in later storage engines. [LevelDB](https://github.com/google/leveldb/blob/main/doc/impl.md)'s implementation notes call its layout "similar in spirit to the representation of a single Bigtable tablet". [RocksDB](https://github.com/facebook/rocksdb) is built on LevelDB, and HBase and Cassandra use the same design.
+Such a range is called a *tablet*, and one server at a time looks after it. To read everything about mit.edu, a program has to visit five tablets in the first order and one in the second.
 
-## Data model
+Choosing the names is how an application decides what lies together. Google Analytics named the row of a visit after the website and then the time, so one site's visits are neighbours, in the order they happened.<Side>With the time in front, every new visit would belong at the end of the table, and the server of the last tablet would take all the writes.</Side>
 
-### Rows
+## One place in every file
 
-Row keys are arbitrary strings of up to 64 KB (10 to 100 bytes is typical). A read or write of a single row is atomic, however many columns it touches.
+A row is made of *cells*. In this table a page has one for each note that links to it. The cell's column is `anchor:` and the name of the note, its value is the words of the link, and it carries a time. Google's table had such columns too, among others. A row stores only the cells it has, so two rows need have no column in common.
 
-Because tablets are the unit of distribution and load balancing, a scan of a short row range touches few machines, and the choice of row key determines locality.
+New cells go into a log in [[systems/distributed-systems/case-studies/google-file-system|GFS]], Google's file system, and into a sorted buffer in the server's memory, the *memtable*. When the buffer is full, it is written out as a sorted file, an *SSTable*, which never changes afterwards. A tablet is therefore a buffer and a few files, as in any [[systems/databases/foundations/ch3-storage-and-retrieval|LSM-tree]]. What Bigtable adds is where the files are: in GFS too, on other machines than the server that reads them.
 
-The paper's Webtable keys web pages by reversed hostname (`com.google.maps/index.html`), which places pages from one domain next to each other.
+Here is one read, from the whole table down to the cells. The black line is the row's place in the order.
 
-### Column families
+<ReadZoom id="read" />
 
-Column keys are grouped into *column families*, written `family:qualifier`. A family must be created before data is stored under it. A table may have unboundedly many columns but should have few families, hundreds at most, that rarely change. Access control and disk and memory accounting are done per family.
+Every file is sorted the same way, so the row has one place in each, and an index in memory says which block covers that place. The cells themselves may be in any of the files, or in all of them. <Try on="read" do="arxiv.org/abs/1706.03762 all">Without filters</Try> the server has to fetch a block from each file to find out.
 
-### Timestamps
+A [[algorithms/probabilistic/bloom-filters|Bloom filter]] per file, small enough to keep in memory, answers "not here" for most files before anything is fetched.<Side>The paper's filters hold pairs of row and column. The question here is about a whole row, so these hold row names, with 10 bits for each.</Side> Averaged over all the pages in this table, a read fetches 1.06 blocks with filters and 4.77 without. A page that <Try on="read" do="arxiv.org/abs/9999.99999">no note links to</Try> usually costs no fetch at all.
 
-Each cell holds versions indexed by a 64-bit timestamp. Bigtable can assign the timestamps as real time in microseconds, or the client can assign them and must then keep them unique. Versions are stored newest first. Garbage collection is set per family and keeps either the last $n$ versions or only recent ones, such as those of the last seven days.
+Whatever is wanted, whole blocks arrive: here 1,922 bytes for the 675 that answer the question. These blocks are 1 KB. Bigtable's are 64 KB unless the application chooses otherwise.
 
-## API
+The client also had to learn which server to ask. The list of tablets is kept as one more sorted table, `METADATA`, whose rows are named after the last row of each tablet, so the first name that isn't below the wanted row is the right one. That table is cut into tablets as well. Its first tablet lists the others, and a file in the lock service Chubby says who serves that first one.
 
-The API reads, writes and deletes cells, scans row ranges, and manages tables and column families. Transactions are limited to a single row (atomic read-modify-write). Writes across rows can only be batched by the client.
+A client that knows nothing therefore needs three round trips before it can ask its question. It remembers what it learns, and most reads go straight to the right server.<Side>If everything it remembers is out of date, it takes up to six: three requests to servers that no longer have the tablet, and three fresh answers. The paper gives the six without this breakdown.</Side>
 
-Cells can also serve as integer counters. Clients can run Sawzall scripts inside the servers to transform, filter and summarize data, but the scripts cannot write data back. Tables can be inputs and outputs of [[systems/databases/derived-data/ch10-batch-processing|MapReduce]] jobs.
+## A tablet is a row of file names
 
-## Building blocks
+A tablet's `METADATA` row also lists its files, and the position in the log from which its buffer could be rebuilt. With that row and GFS, any server can take over the tablet.
 
-Bigtable stores its commit logs and data files in GFS. Data files use the [[systems/databases/foundations/ch3-storage-and-retrieval#SSTables and LSM-trees|SSTable]] format, a persistent, ordered, immutable map from byte-string keys to byte-string values. An SSTable is a sequence of blocks (typically 64 KB) followed by a block index. The index is loaded into memory when the SSTable is opened, so a lookup costs one binary search in memory and one disk read. An SSTable can also be mapped entirely into memory.
+Below are the rows of three tablets, and the files they name, drawn over the part of the table each file covers. Two of the tablets were one until a moment ago. Try to get rid of file f1.
 
-Chubby is a lock service with five replicas kept consistent with [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos]]. It is available while a majority of the replicas can communicate, and its directories and small files serve as locks. Bigtable uses Chubby to ensure that at most one master is active and to store the root tablet's location. It also uses it to discover tablet servers and finalize their deaths, and to store schemas and access control lists.
+<FileNames id="files" />
 
-## Architecture
+The split wrote no file. The new row repeats the old one's list, and each half reads only its own side of the files. <Try on="files" do="merge">Merging the first half</Try> writes f7 and removes nothing, because the second half still reads f1, f2 and f3. They go once <Try on="files" do="merge,2:merge">it has been merged too</Try>.
 
-Bigtable runs as a client library, one master and many tablet servers. The master assigns tablets to tablet servers, detects added and expired servers, balances load, garbage-collects files in GFS, and handles schema changes. Each tablet server serves ten to a thousand tablets. It splits tablets that grow too large, which keeps them at about 100 to 200 MB by default.
+No one has to count how often a file is used. From time to time the master reads all the names in `METADATA` and deletes every file that isn't among them. Sharing needs no care either, since a file is never edited: two servers can read the same one without knowing of each other.
 
-Clients locate tablets and exchange data with tablet servers directly, so most clients never communicate with the master.
+<Listing id="code" file="bigtable-experiments/tablet.py" lines="40-66" name="tablet.py, tested against a plain dict" />
 
-| Between | Carries |
-| --- | --- |
-| Client and tablet server | reads and writes |
-| Client and master | rare requests |
-| Master and tablet server | tablet load requests |
-| Master and Chubby | master lock, servers directory |
-| Tablet server and Chubby | exclusive server lock |
-| Tablet server and GFS | commit logs and SSTables |
+Only <Try on="code" do="58-66">`merge`</Try> touches what the files hold. <Try on="code" do="40-44">`split`</Try> copies names. <Try on="code" do="47-49">`recover`</Try>, which a new server runs after the old one has died, reads only the log.<Side>A real server also loads each file's index into memory, so that it can find blocks. That is small beside the file.</Side>
 
-### Tablet location
+What a crash destroys is the buffer, so the cost depends on how much was written since the last file. <Try on="files" do="crash">Crash server 1</Try>, and 5.3 KB is read back from the log, while the 42 KB in the tablets' files stay where they are. When a tablet is moved on purpose, the old server first writes its buffer out, then does it again for the little that arrived meanwhile, and there is nothing left to replay. The paper puts the pause at typically less than a second.
 
-Tablet locations are stored in a three-level hierarchy analogous to a B+ tree. A Chubby file holds the location of the *root tablet*. The root tablet is the first tablet of a special `METADATA` table. It holds the locations of the other `METADATA` tablets, and it is never split, so the hierarchy stays at three levels.
+RocksDB, whose files descend from this design, shows the same difference on one machine. Opening a database with 256 MB in its log took 1.03 seconds, and 3 milliseconds when the buffer had been written out first.
 
-Each row of the other `METADATA` tablets holds the location of one user tablet, under a row key that encodes the tablet's table identifier and end row.
+All of this requires that a tablet has one server. Two would each keep a buffer that the other can't see, and each would add its own files to the row. So every server holds a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lock in Chubby]] and stops serving when it loses it. Before the master gives a silent server's tablets away, it takes that lock itself and deletes the lock's file, after which the old server can never serve again.
 
-A `METADATA` row is about 1 KB, and `METADATA` tablets are limited to 128 MB, so each holds about $2^{27} / 2^{10} = 2^{17}$ rows. The root tablet indexes $2^{17}$ `METADATA` tablets, and each of those indexes $2^{17}$ user tablets. The hierarchy can therefore address $2^{34}$ tablets, or $2^{61}$ bytes (2 EiB) of 128 MB tablets.
+The price is that Bigtable stops when Chubby does. In 14 clusters, some data was out of reach for that reason in 0.0047% of server hours (section 4).
 
-The client library caches tablet locations. Sometimes it does not know a location, or a server answers that it no longer serves the tablet. The client then moves one level up the hierarchy and repeats. With an empty cache a lookup takes three round trips, one of them a read from Chubby. With a stale cache it can take up to six, because stale entries are discovered only on use.
+## What a random read costs
 
-The client also prefetches, since each read of the `METADATA` table returns the locations of more than one tablet.
+The paper measures 1,000-byte values on 1 to 500 servers, with as many clients as servers and about 1 GB of data for each. These are values per second, from its Figure 6.
 
-<TabletLocation preset="cold" />
+| | One server | Each of 500 servers | All 500, against one |
+| --- | ---: | ---: | ---: |
+| Scans | 15,385 | 7,843 | 255 × |
+| Random reads, table in memory | 10,811 | 6,250 | 289 × |
+| Random writes | 8,850 | 2,000 | 113 × |
+| Sequential writes | 8,547 | 1,905 | 111 × |
+| Sequential reads | 4,425 | 2,469 | 279 × |
+| Random reads | 1,212 | 241 | 99 × |
 
-The paper does not break the six round trips down. In the simulation, a lookup takes six only when all three levels have moved since the cache was filled. It then makes a failed request at each level, followed by fresh reads of Chubby, the root tablet and a `METADATA` tablet. A stale entry above a valid one costs nothing until a lower level misses. A moved user tablet alone adds two round trips, the failed request and a `METADATA` read.
+Random reads pay for keeping the files on other machines. Each one brings a 64 KB block across the network and uses 1,000 bytes of it, so 1,212 reads a second move 75 MB. That was enough to occupy the server's processors, and nearly enough to fill the network link.
 
-### Tablet assignment
+A sequential read fetches the same block and has the next 64 values in it. A table held in memory fetches nothing. For applications that do read at random from files, the paper recommends smaller blocks, typically 8 KB.<Side>RocksDB reads a whole block per lookup as well: 4,077 bytes from its file with 4 KB blocks, and 64,902 with 64 KB blocks, for the same 1,000-byte value.</Side>
 
-The master assigns each tablet to one tablet server at a time, with a *tablet load* request. On startup a tablet server takes an exclusive lock on a uniquely named file in a *servers* directory, which the master monitors. The lock is held through a Chubby session, which is a [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|lease]]. A server that cannot renew the session, for example because of a network partition, loses the lock. It stops serving and tries to reacquire the lock as long as the file exists, and if the file is gone, the server kills itself.
+With 500 servers the blocks compete for shared links, and random reads gain least from the added machines. But writes, which fetch no blocks, gain hardly more. The paper blames uneven load for most of what is lost: other jobs ran on the same machines, and tablets were moved away from busy servers only sparingly, because a tablet can't be used while it moves.
 
-The master periodically asks each server about its lock. A server may report that it lost the lock, or fail to answer on several attempts. The master then tries to take the lock on that server's file itself. If it succeeds, Chubby is reachable and the server is dead or cut off from Chubby. The master deletes the file, which guarantees that the server never serves again, and marks its tablets unassigned.
+The experiment has no second system beside it and no crash in it. It also gives each server about 1 GB, where the paper describes servers in use with ten to a thousand tablets of 100 to 200 MB.
 
-A starting master takes the *master* lock in Chubby, asks each live server which tablets it serves, and scans `METADATA` to mark the rest unassigned. The master initiates every change to the set of tablets except splits. A tablet server commits a split by writing the new tablet's entry to `METADATA` and then notifying the master.
+## What its users asked for next
 
-The master kills itself if its Chubby session expires. Tablet assignments survive, since the next master reconstructs them.
+A change to one row is atomic, whatever the number of columns, and a change to two rows is not. The authors had planned general transactions and left them out, since most applications turned out to need only single rows (section 9).
 
-> [!warning] Chubby availability bounds Bigtable availability
-> Both servers and master stop when they lose Chubby, so a long Chubby outage makes Bigtable unavailable. The paper measured this across 14 Bigtable clusters using 11 Chubby instances. On average, 0.0047% of server hours had some data unavailable because of Chubby, and 0.0326% in the worst cluster.
+Google's Spanner paper tells it differently six years later: "the lack of cross-row transactions in Bigtable led to frequent complaints". It concludes that programmers are [better off](https://www.cs.princeton.edu/courses/archive/fall15/cos518/papers/spanner.pdf) with transactions that are sometimes slow than "always coding around the lack" of them. Percolator added transactions on top of Bigtable. Spanner itself began as a store much like Bigtable, and [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|commits across its tablets]].
 
-### Tablet serving
+The tablet, meanwhile, was copied widely. LevelDB's implementation is by its own account [similar in spirit](https://github.com/google/leveldb/blob/main/doc/impl.md) to a single Bigtable tablet, and RocksDB grew out of LevelDB. In the Bigtable that Google rents out today, a server still has only [pointers to tablets](https://docs.cloud.google.com/bigtable/docs/overview) that are stored elsewhere, and giving a tablet to another server is quick for the reason it was in 2006: "the actual data is not copied".
 
-Updates are appended to a *commit log* of redo records in GFS. Recent updates are kept in a sorted in-memory buffer, the *memtable*, and older ones in a sequence of SSTables.
+<details>
+<summary>More from the paper, to look up</summary>
 
-A write is first checked against a list of permitted writers in a Chubby file, which is almost always a hit in the Chubby client cache. It is then appended to the commit log with group commit and inserted into the memtable. A read is checked the same way and answered from a merged view of the memtable and the SSTables. All of them are sorted, so the merge is a single pass.
+| | | Section |
+| --- | --- | --- |
+| Row names | up to 64 KB, typically 10 to 100 bytes | 2 |
+| Column families | created in advance, at most hundreds in a table; access rights and accounting go by family | 2 |
+| Versions | a cell keeps several, by time, newest first; a family keeps the last *n* or those of the last days | 2 |
+| Locality groups | families read together share files, so page contents aren't read along with page metadata; a group can be held in memory | 6 |
+| Compression | block by block; two passes shrank a table of web pages 10 to 1, where Gzip typically managed 3 or 4 to 1, helped by one host's pages lying together | 6 |
+| Caches | one for cells that are read again, one for blocks whose neighbours are read next | 6 |
+| Log | one per server, for all its tablets, so many small writes go out together; after a crash it is sorted by tablet first, or 100 new servers would each read all of it | 6 |
+| Slow log writes | two threads with a file each; the server switches when one is slow, and sequence numbers remove duplicates | 6 |
+| Reach of `METADATA` | rows of about 1 KB in tablets of 128 MB: three levels name $2^{34}$ tablets | 5.1 |
 
-```mermaid
-flowchart TD
-    W[Write] --> CL[Commit log in GFS]
-    CL --> MT[Memtable]
-    MT -->|minor compaction| SST[SSTables in GFS]
-    R[Read] --> MV[Merged view]
-    MT --> MV
-    SST --> MV
-```
+Some tables in production in 2006 (Table 2 and section 8):
 
-To recover a tablet, a server reads the tablet's `METADATA` entry. The entry lists the tablet's SSTables and a set of *redo points*, which are positions in commit logs. The server loads the SSTable indexes and rebuilds the memtable by replaying the updates committed after the redo points.
+| Table | Before compression | After |
+| --- | ---: | ---: |
+| Web crawl | 800 TB | 11% |
+| Analytics, visits | 200 TB | 14% |
+| Analytics, summaries | 20 TB | 29% |
+| Earth, images, stored already compressed | 70 TB | |
+| Earth, index for serving | 0.5 TB | 64% |
 
-### Compactions
+</details>
 
-When the memtable reaches a size threshold it is frozen and written to GFS as an SSTable. This *minor compaction* bounds memory use and the amount of log replayed during recovery.
+<details>
+<summary>The RocksDB measurements</summary>
 
-Each minor compaction adds an SSTable that reads must merge. A background *merging compaction* periodically combines a few SSTables and the memtable into one. Its output may contain deletion entries that mask data in older SSTables. A *major compaction* rewrites all of a tablet's SSTables into one, with no deletion entries and no deleted data, and so bounds how long deleted data remains stored. Later systems refined this scheme into leveled and tiered [[systems/databases/foundations/ch3-storage-and-retrieval#Compaction policies|compaction policies]].
+Recorded for this note's version of 22 December 2026, with rocksdict 0.3.29 (RocksDB 9.8.4) and Python 3.13.18, on a shared 4-vCPU Intel Xeon guest (Granite Rapids, 2.3 GHz, 15 GB, Linux 6.18.44). The rows have 13-byte names and 1,000 random bytes, without compression or automatic merging. Means of three seeds.
 
-## Refinements
+Blocks fetched per lookup, 100,000 rows in 16 files that each span the whole range:
 
-### Locality groups
+| Filter | Row absent | Row present | False "maybe" |
+| --- | ---: | ---: | ---: |
+| none | 17.5 | 9.2 | |
+| 5 bits per row | 1.58 | 1.73 | 9.0% |
+| 10 bits per row | 0.17 | 1.08 | 0.9% |
 
-Column families grouped into a *locality group* get their own SSTables. Families that are not read together, such as Webtable's page metadata and contents, are then not scanned together. Tuning such as in-memory serving is set per locality group, and `METADATA` keeps its location family in memory.
+A lookup stops at the first file that has the row, which is why a present row costs about half as much without filters.
 
-### Compression
+Seconds to open a database whose last writes are only in the log, read-only and then read-write. A read-write open also writes the recovered buffer out as a file.
 
-Compression is chosen per locality group and applied to each SSTable block separately, so a small read decompresses one block. Many clients use a two-pass scheme. The first pass applies Bentley and McIlroy's method for long common strings across a large window. The second, faster pass looks for repetitions within a 16 KB window. The scheme encodes at 100 to 200 MB/s and decodes at 400 to 1000 MB/s.
+| In the log | Read-only | Read-write |
+| --- | ---: | ---: |
+| 16 MB | 0.040 | 0.080 |
+| 64 MB | 0.18 | 0.38 |
+| 256 MB | 1.03 | 1.71 |
+| any of these, buffer written out first | under 0.004 | under 0.008 |
 
-On one version each of many Webtable pages, it reduced space 10 to 1, compared with 3 or 4 to 1 for Gzip on HTML. The ratio is higher because reversed-hostname keys put pages from one host in the same blocks. In the paper's table of production tables, an 800 TB crawl table compresses to 11% of its size.
+</details>
 
-### Caching
+<details>
+<summary>How the figures were made</summary>
 
-A tablet server's *scan cache* holds key-value pairs returned by the SSTable layer and serves repeated reads of the same data. Its *block cache* holds SSTable blocks and serves reads near recent ones, such as sequential scans.
+The table holds every external link in the text of this site's notes on 29 December 2026: 2,854 cells in 2,484 rows, 391 KB. It is loaded note by note, oldest first, in 8 tablets whose buffers are written out at 9 KB. The third figure shows two tablets of the same table with larger buffers. Sizes are scaled down, and a cell counts the bytes of its names and value and 14 for time and lengths. Everything runs in this page, in one process: no server, no GFS and no network.
 
-### Bloom filters
+Each of the 2,484 rows, and as many names that don't exist, was read with and without filters and compared with a scan of the recorded links. Random sequences of the third figure's steps were checked to leave every cell in exactly one tablet.
 
-A read may have to consult every SSTable of a tablet. Clients can request in-memory [[algorithms/probabilistic/bloom-filters|Bloom filters]] for a locality group's SSTables. A filter answers whether an SSTable might hold data for a given row and column, so most lookups for absent data never read a block.
+[Data, scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/bigtable-experiments)
 
-The RocksDB test table had 100,000 rows of 1000 bytes in 16 SSTables, each spanning the whole key range. Without filters, a lookup of an absent row read 17.5 data blocks, one per SSTable and occasionally two. Filters of 5 and 10 bits per key reduced that to 1.58 and 0.165 blocks. Their measured false-positive rates were 9.0% and 0.94% per probe ([[systems/databases/foundations/ch3-storage-and-retrieval#Bloom filters|derivation]]).
-
-A lookup of a present row stops at the first SSTable that holds it. It read 9.2 blocks, or 1.08 with 10-bit filters.
-
-### Commit log
-
-Each tablet server writes one commit log shared by all its tablets. A single log avoids many concurrently written GFS files and makes group commit more effective. If a dead server's tablets went to 100 servers, though, each of them would read the whole log. The master therefore first has the log sorted by `(table, row name, log sequence number)`, in 64 MB segments on different servers, so that each tablet's entries are contiguous.
-
-Because GFS writes have latency spikes, each server has two log-writing threads with separate files and switches to the idle one when the active one is slow. Sequence numbers let recovery discard entries written by both.
-
-### Speeding up tablet recovery
-
-Before the master moves a tablet, the source server does a minor compaction and stops serving the tablet. It then does a second minor compaction, usually very fast, for the updates that arrived during the first. The target server loads the tablet without replaying any log.
-
-A RocksDB process exited with 16, 64 or 256 MB of writes present only in its commit log. A read-only reopen, which replays the log into a memtable, took 40 ms, 181 ms and 1.03 s (seed ranges within 11%). A read-write reopen also writes the recovered memtable out as an SSTable, and took 80 ms, 0.38 s and 1.71 s. When the process ran a minor compaction before it exited, either reopen took under 8 ms at every size.
-
-### Exploiting immutability
-
-SSTables are immutable, so reads of them need no synchronization. The memtable is the only mutable structure. It makes each row copy-on-write, so reads and writes proceed in parallel. Deleted data is removed by mark-and-sweep garbage collection of obsolete SSTables, with the SSTables listed in `METADATA` as roots. The child tablets of a split share the parent's SSTables.
-
-## Evidence
-
-The paper's benchmarks used 1000-byte values on 1 to 500 tablet servers. Over that range aggregate throughput grows by more than 100 times, and random reads from memory by almost 300 times. Throughput per server drops sharply from 1 to 50 servers, which the paper attributes to load imbalance.
-
-Random reads from disk scale worst, about 100 times for 500 times the servers. Each 1000-byte read transfers a 64 KB block over the network, and these transfers saturate the shared 1 Gbit/s links. A single tablet server performed 1212 random disk reads per second, compared with 10,811 from memory.
-
-RocksDB shows the same block granularity. With block-cache fills turned off, a random 1000-byte lookup read 4,077, 16,235 and 64,902 bytes from the SSTable file with 4, 16 and 64 KiB blocks, one whole block each time. With `O_DIRECT` reads, which bypass the guest's page cache, one Python thread completed 22,200, 17,300 and 11,200 lookups per second (seed ranges within 12% of each mean). At 64 KiB the lookups moved about 720 MB/s of blocks to return 11 MB/s of values.
-
-## Applications
-
-### Google Analytics
-
-The raw click table (about 200 TB, compressed to 14%) has one row per end-user session. Rows are keyed by site name and session start time, so a site's sessions are contiguous and in time order. Periodic MapReduce jobs compute per-site summaries from it into a 20 TB summary table (compressed to 29%).
-
-### Google Earth
-
-The imagery table holds about 70 TB without compression, since the images are already compressed. Its rows are named so that adjacent geographic segments are stored together. The 500 GB serving index takes tens of thousands of queries per second per datacenter. It is spread over hundreds of tablet servers with in-memory column families.
-
-> [!note]- How the RocksDB runs and the figure were made
-> The harness is [bench.py](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/case-studies/bigtable-experiments) in `bigtable-experiments/`, beside the note. `results/` holds every run as JSON lines, and `python summarize.py` writes `results/summary.txt` with means and ranges. It ran on a shared 4-vCPU Intel Xeon (Granite Rapids, 2.3 GHz) KVM guest with 15 GB of memory, Linux 6.18.44, Python 3.13.18 and rocksdict 0.3.29, which bundles RocksDB 9.8.4. Timed runs were pinned to two cores under a lock that kept other benchmarks off them; other jobs still shared the disk.
->
-> - **Common settings:** 1000-byte random values, 13-byte row keys, compression and automatic compactions off, three seeds per configuration.
-> - **Bloom filters** (`python bench.py bloom --dir DIR`): 100,000 rows written in random order and flushed into 1, 4 or 16 equal SSTables, each spanning the key range; 20,000 lookups each of present (even) and absent (odd) row numbers. Blocks per lookup are RocksDB's data-block cache hits plus misses. The false-positive rate is filter positives that were not true positives, over filter probes of SSTables that did not hold the row. Not timed.
-> - **Block size** (`python bench.py block --dir DIR`): 100,000 rows in one SSTable with 4, 16 or 64 KB blocks, reopened with `fill_cache` off so every lookup reads its block from the file. Bytes per lookup are RocksDB's SSTable read counters, which agree with `rchar` in `/proc/self/io`. Throughput is one Python thread doing 20,000 random lookups after 2,000 warm-up lookups, with `use_direct_reads`; direct reads bypass the guest's page cache but may still hit the host's.
-> - **Recovery** (`python bench.py recovery --dir DIR`): a child process writes 16, 64 or 256 MB, optionally flushes the memtable, syncs the log and exits without closing the database; the parent then times a read-only open and a read-write open.
-> - **Figure:** `quartz-site/plugins/mdx/src/components/tablet-location/model.ts` runs the location algorithm on a six-tablet table. Its test checks all 48 settings of the controls against a closed-form count written separately, and against the paper's three and six round trips.
-
-## Related notes
-
-- [[systems/distributed-systems/case-studies/google-file-system|Google File System]]
-- [[systems/databases/foundations/ch3-storage-and-retrieval|Storage and retrieval: SSTables and LSM-trees]]
-- [[systems/distributed-systems/scaling/sharding|Sharding]]
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing critical state]]
-- [[algorithms/probabilistic/bloom-filters|Bloom filters]]
-- [[systems/databases/derived-data/ch10-batch-processing|Batch processing and MapReduce]]
+</details>
