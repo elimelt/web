@@ -4,17 +4,23 @@
 """
 import socket, struct, sys, time
 
-HELLO = bytes([53, 1, 1,  # this is a Discover
-               55, 3, 1, 3, 6,  # send mask, router, DNS
-               255])
+HELLO = bytes([
+    # this is a Discover
+    53, 1, 1,
+    # send mask, router, DNS
+    55, 3, 1, 3, 6,
+    255])
 
 def discover(mac, xid):
-    # 1, 1, 6: a client, Ethernet, 6-byte address
+    # 1, 1, 6: a client, Ethernet,
+    # 6-byte address
     # 1: it has been trying for one second
     # 0x8000: please broadcast the answers
-    head = struct.pack("!4B4s2H16x6s202x",
-                       1, 1, 6, 0, xid, 1, 0x8000, mac)
-    return head + b"\x63\x82\x53\x63" + HELLO
+    head = struct.pack(
+        "!4B4s2H16x6s202x",
+        1, 1, 6, 0, xid, 1, 0x8000, mac)
+    magic = b"\x63\x82\x53\x63"
+    return head + magic + HELLO
 
 def options(msg):
     at, found = 240, {}

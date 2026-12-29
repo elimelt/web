@@ -34,21 +34,24 @@ export function stairsHtml(s: State): string {
   return `<div class="dl-away" style="${wide(s.from, s.to)}"></div>${rows.join("")}`;
 }
 
+/** Keeps a number on one line with its unit. */
+const tied = (text: string): string => text.replace(/(\d) (h|min)\b/g, "$1\u00a0$2");
+
 export function verdictHtml(s: State): string {
   const v = verdict(s);
-  return `<b class="${v.lost ? "dl-lost" : "dl-kept"}">${v.head}</b> ${v.why}`;
+  return tied(`<b class="${v.lost ? "dl-lost" : "dl-kept"}">${v.head}</b> ${v.why}`);
 }
 
 export const bestText = (best: number | null): string => (best === null ? "Shortest outage that took it away: none yet." : `Shortest outage that took it away: ${hours(best)}.`);
 
 const slider = (part: "from" | "to" | "all", label: string, s: State) => {
   const now = part === "to" ? s.to : s.from;
-  return `<button type="button" class="dl-grab dl-${part}" data-drag="${part}" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="48" aria-valuenow="${now / HOUR}" aria-valuetext="down from ${hours(s.from)} to ${hours(s.to)}" disabled>${part === "all" ? `<span class="dl-long"><span class="dl-word">down </span><span data-part="long">${hours(s.to - s.from)}</span></span>` : ""}</button>`;
+  return `<button type="button" class="dl-grab dl-${part}" data-drag="${part}" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="48" aria-valuenow="${now / HOUR}" aria-valuetext="down from ${hours(s.from)} to ${hours(s.to)}" disabled></button>`;
 };
 
 export function render(s: State = OPENING): string {
   const ticks = [0, 12, 24, 36, 48].map((h) => `<span class="dl-at" style="left:${at(h * HOUR)}">${h} h</span>`).join("");
-  return `<div class="dl-name">Server</div>
+  return `<div class="dl-name">Server <span class="dl-down">down <span data-part="long">${hours(s.to - s.from)}</span></span></div>
 <div class="dl-server" data-part="lane"><div class="dl-band" data-part="band" style="${wide(s.from, s.to)}">${slider("all", "Move the outage", s)}${slider("from", "Outage begins", s)}${slider("to", "Outage ends", s)}</div></div>
 <div class="dl-name dl-host">Laptop</div>
 <div class="dl-pct" aria-hidden="true"><span class="dl-at" style="left:${at(T1 * DAY)}">50%</span><span class="dl-at" style="left:${at(T2 * DAY)}">87.5%</span></div>

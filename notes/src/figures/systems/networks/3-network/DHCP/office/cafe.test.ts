@@ -30,7 +30,7 @@ function mostHeld(lease: number): number {
 
 test("the addresses a café needs, for each lease", () => {
   const text = readFileSync(new URL("../../../../../../../content/systems/networks/3-network/DHCP.mdx", import.meta.url), "utf8");
-  const rows = [...text.matchAll(/^\| (\d+) (minutes|hours?|days) \|.*\| ([\d,]+) \|$/gm)].map((m) => [Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2][0] as "m"]!, Number(m[3].replace(",", ""))]);
+  const rows = [...text.matchAll(/^\| (\d+)(?: |&nbsp;)(minutes|hours?|days) \|.*\| ([\d,]+) \|$/gm)].map((m) => [Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2][0] as "m"]!, Number(m[3].replace(",", ""))]);
   assert.equal(rows.length, 5);
   for (const [lease, held] of rows) assert.equal(mostHeld(lease), held, `${lease} minutes`);
 });
