@@ -67,6 +67,34 @@ test("what the text says about the list", () => {
   assert.equal(at(300).rto, 244000);
 });
 
+test("after the loss the window shrinks step by step, and the words for each line say so", () => {
+  const at = (line: number) => info.tcp_info.findLast((s: { t: number }) => s.t <= time(lines[line]));
+  // The threshold drops at once. The window follows while segments arrive.
+  assert.equal(at(28).snd_ssthresh, 4);
+  assert.ok(at(29).snd_cwnd > 4 && at(36).snd_cwnd === 4);
+  // Four sent for nine that arrive: lines 28 and 31, and nothing on 29.
+  assert.deepEqual(FACTS[28].frees, []);
+  assert.deepEqual(FACTS[29].frees, [30]);
+  assert.match(explain(28), /shrinking to 4, so nothing/);
+  assert.match(explain(29), /every second one: line 31/);
+  assert.match(explain(31), /nothing new left/);
+  assert.match(explain(22), /room for one more/);
+});
+
+test("line 38 is a probe: the kernel had not cut its window or called anything lost", () => {
+  const last = info.tcp_info.at(-1);
+  assert.ok(last.t > time(lines[37]));
+  assert.deepEqual([last.ca_state, last.snd_cwnd], [0, 4]);
+});
+
+test("a room of one waits only within a millisecond of the last segment", () => {
+  for (const f of ["connection.txt", ...[2, 3, 4, 5].map((n) => `connection-run${n}.txt`)]) {
+    const ls = dump(f);
+    const wait = (time(ls[22]) - time(ls[21])) * 1000;
+    assert.equal(fromClient(ls[23]), wait > 0.975, `${f}: ${wait}`);
+  }
+});
+
 test("the other four recordings have the same segments", () => {
   const key = (l: string, base: number[]) => {
     const [mine, theirs] = fromClient(l) ? base : [base[1], base[0]];

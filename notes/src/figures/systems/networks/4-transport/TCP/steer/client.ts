@@ -3,7 +3,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { FIRST_PATH, FIRST_WINDOW, MAX_WINDOW, SECONDS, Sender, TICK, newPath, rate, score, type Driver, type Path } from "./model.ts";
-import { NAMES, W, cells, nameTops, pathSvg, pathWords, traceSvg, tripSvg, x } from "./render.ts";
+import { NAMES, W, cells, coach, nameTops, pathSvg, pathWords, traceSvg, tripSvg, x } from "./render.ts";
 
 /** Simulated seconds in one real second. */
 const SPEED = 2.5;
@@ -24,6 +24,8 @@ define("tcp-steer", (root) => {
   let live: Sender | null = null;
   let last = 0;
   let clock = 0;
+  /** Whether the reader has steered yet. Until then the clock stands still. */
+  let moved = false;
 
   const run = (d: Driver): Sender | undefined => (runs[d] ??= d === "hand" ? undefined : new Sender(d, rate(path)).run(SECONDS));
 
@@ -52,6 +54,7 @@ define("tcp-steer", (root) => {
     live = new Sender("hand", rate(next));
     live.aim = FIRST_WINDOW;
     clock = 0;
+    moved = false;
     last = performance.now();
     root.classList.add("st-blind");
     part(root, "title").textContent = "Your window, in packets";
@@ -68,15 +71,13 @@ define("tcp-steer", (root) => {
   const step = (now: number) => {
     if (!live) return;
     // A hidden tab stops the clock instead of skipping ahead.
-    clock += (Math.min(now - last, 100) / 1000) * SPEED;
+    if (moved) clock += (Math.min(now - last, 100) / 1000) * SPEED;
     last = now;
     live.run(Math.min(clock, SECONDS));
     trace.innerHTML = traceSvg(live.points);
     trip.innerHTML = tripSvg(live.points);
     hand.style.left = `${(x(live.points.length * TICK) / W) * 100}%`;
-    const recent = live.points.slice(-10);
-    const lost = recent.reduce((n, p) => n + p.lost, 0);
-    const text = clock < 5 ? "Drag up and down in the drawing, or hold ↑ and ↓. Use the link, and don't lose packets." : `Last round trip ${Math.round((recent.at(-1)?.trip ?? 0.1) * 1000)} ms. ${lost ? `${lost.toLocaleString("en-US")} packets lost in the last second.` : "Nothing lost in the last second."}`;
+    const text = coach(moved, live.points);
     if (say.textContent !== text) say.textContent = text;
     if (clock < SECONDS) requestAnimationFrame(step);
     else finish();
@@ -108,6 +109,7 @@ define("tcp-steer", (root) => {
   const aim = eachFrame(() => live && place());
   const point = (event: PointerEvent) => {
     if (!live) return;
+    moved = true;
     const box = plot.getBoundingClientRect();
     live.aim = Math.max(1, Math.min(MAX_WINDOW, (1 - (event.clientY - box.top) / box.height) * MAX_WINDOW));
     aim();
@@ -122,6 +124,7 @@ define("tcp-steer", (root) => {
     const by = { ArrowUp: 10, ArrowRight: 10, ArrowDown: -10, ArrowLeft: -10, PageUp: 100, PageDown: -100, Home: -MAX_WINDOW, End: MAX_WINDOW }[event.key];
     if (!live || !by) return;
     event.preventDefault();
+    moved = true;
     live.aim = Math.max(1, Math.min(MAX_WINDOW, live.aim + by));
     aim();
   });

@@ -18,6 +18,11 @@ test("add and subtract keeps the gap, until one has nothing left to give", () =>
   for (const [a, b] of path) assert.ok(Math.abs(a - b - 20) < 1e-9);
 });
 
+test("the start's own share is what add and subtract keeps, on average", () => {
+  const { mean } = walk([70, 12], "add", "subtract");
+  assert.deepEqual(mean, [70, 12]);
+});
+
 test("multiply and halve keeps the ratio", () => {
   for (const s of [[70, 12], [12, 70], [50, 50]] as Point[]) for (const [a, b] of walk(s, "multiply", "halve").path) assert.ok(Math.abs(a / b - s[0] / s[1]) < 1e-9 * (s[0] / s[1]));
 });
@@ -25,5 +30,9 @@ test("multiply and halve keeps the ratio", () => {
 test("only one of the four pairs evens out the start on the page", () => {
   const even = (["add", "multiply"] as const).flatMap((up) => (["subtract", "halve"] as const).filter((down) => Math.abs(shares({ ...FIRST, up, down })[0] - 50) <= 1).map((down) => `${up} ${down}`));
   assert.deepEqual(even, ["add halve"]);
-  assert.match(render(), /97%/);
+  // Shares are averages over a round. At the bottom of the saw, just after a cut, add and subtract would read 97.
+  const you = (up: "add" | "multiply", down: "subtract" | "halve") => shares({ ...FIRST, up, down })[0];
+  assert.deepEqual([you("add", "subtract"), you("multiply", "halve"), you("add", "halve")], [85, 85, 50]);
+  assert.ok(you("multiply", "subtract") > 95);
+  assert.ok(render().includes(`<b>${you("multiply", "subtract")}%</b>`));
 });

@@ -34,5 +34,5 @@ for i, r in enumerate(seg):
 last = info[-1]
 print(f"after the handshake: srtt {first[0]:.1f} ms, rto {first[1]:.0f} ms; Linux: {info[0]['rtt'] / 1000:.1f}, {info[0]['rto'] / 1000:.0f}")
 print(f"before the silence:  srtt {mine.srtt:.1f} ms, rto {mine.rto():.0f} ms; Linux: {last['rtt'] / 1000:.1f}, {last['rto'] / 1000:.0f}")
-assert abs(mine.srtt - last["rtt"] / 1000) < 1
+assert abs(mine.srtt - last["rtt"] / 1000) < 0.2
 print("ok")

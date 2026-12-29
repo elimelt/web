@@ -31,7 +31,7 @@ export function explain(i: number): string {
     case "data": {
       const what = `Bytes ${r.seq} to ${r.end! - 1}`;
       if (f.first !== undefined) {
-        const before = f.cause === undefined ? `Nothing arrived for ${Math.round(r.ms - ROWS[i - 1].ms)} ms, and a timer ran out.` : `${cap(n(f.cause))} was the ${ORDINAL[FACTS[f.cause].repeat]} repeat of ACK ${ROWS[f.cause].ack}.`;
+        const before = f.cause === undefined ? `Nothing arrived for ${Math.round(r.ms - ROWS[i - 1].ms)} ms, and a timer ran out. The last segment is tried once more.` : `${cap(n(f.cause))} was the ${ORDINAL[FACTS[f.cause].repeat]} repeat of ACK ${ROWS[f.cause].ack}.`;
         return `${what} again, first sent on ${n(f.first)}. ${before}`;
       }
       if (f.lost) {
@@ -45,7 +45,14 @@ export function explain(i: number): string {
       if (f.news.some((k) => FACTS[k].first !== undefined && FACTS[k].cause !== undefined)) return `The hole is filled, so the number jumps to ${r.ack}: everything before it has arrived.`;
       return `Everything before ${r.ack} has arrived.${f.frees.length ? ` That leaves room for one more segment, and the sender allows itself another on top: ${lines(f.frees)}.` : ""}`;
     case "repeat": {
-      const more = f.frees.length ? (f.frees.length === 1 && FACTS[f.frees[0]].first !== undefined ? ` The third repeat, so the sender stops waiting and sends ${r.ack} again on ${n(f.frees[0])}.` : ` The sender may replace what has arrived: ${lines(f.frees)}.`) : "";
+      const resent = FACTS.findIndex((g) => g.first !== undefined && g.cause !== undefined);
+      const unsent = FACTS.some((g, k) => k > i && g.kind === "data" && g.first === undefined);
+      const more =
+        f.frees[0] === resent ? ` The third repeat, so the sender stops waiting and sends ${r.ack} again on ${n(resent)}.`
+        : i < resent ? (f.frees.length ? ` The sender may replace what has arrived: ${lines(f.frees)}.` : " There is room for one more, but Linux may wait a millisecond to send two together.")
+        : f.frees.length ? ` The window is shrinking to 4, so the sender replaces about every second one: ${lines(f.frees)}.`
+        : unsent ? " The window is shrinking to 4, so nothing takes its place."
+        : " There is nothing new left to send.";
       return `Still waiting for ${r.ack}. ${cap(lines(f.news))} arrived, out of order.${more}`;
     }
     case "reply":

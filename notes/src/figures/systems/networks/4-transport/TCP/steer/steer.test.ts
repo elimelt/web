@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { C, FIRST_PATH, MAX_WINDOW, QUEUE, SECONDS, Sender, TICK, TRIP, cubic, newPath, rate, score, type Driver } from "./model.ts";
-import { render } from "./render.ts";
+import { HOW, coach, render } from "./render.ts";
 
 const ref = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/4-transport/tcp-lab/steer_reference.json", import.meta.url), "utf8"));
 const run = (d: Driver) => new Sender(d).run(SECONDS);
@@ -73,15 +73,21 @@ test("sentences in the note", () => {
   // Reno climbs ten packets a second.
   const reno = run("reno").points;
   assert.ok(Math.abs(reno[589].window - reno[489].window - 100) < 3);
+  // The link is free again at 40 s, and a minute in Reno still leaves room on it.
+  assert.ok(reno.at(-1)!.window < 400 && run("cubic").points.at(-1)!.window > 400);
   const k = Math.cbrt((0.3 * 1000) / C);
+  // CUBIC back at 1,000 packets: its curve, unless its estimate of Reno, 0.53 packets per round trip, is there first.
+  const back = (rtt: number) => Math.min(k, (300 / ((3 * 0.3) / 1.7)) * rtt);
+  assert.deepEqual([0.2, 0.1, 0.02].map((r) => Math.round(back(r))), [9, 9, 9]);
+  assert.ok(back(0.01) < 6);
+  assert.deepEqual([0.2, 0.02].map((r) => 500 * r), [100, 10]);
   assert.ok(Math.abs(k - 9.09) < 0.01 && Math.abs(cubic(0, k, 1000) - 700) < 1e-9);
-  // 10 Gbit/s and 100 ms in packets of 1,500 bytes, and the climb from half of it.
-  const w = (1e10 * 0.1) / 12_000;
-  assert.equal(Math.round(w), 83_333);
-  assert.ok((w / 2) * 0.1 > 3600);
   const mathis = (p: number, rtt: number) => (12_000 / rtt) * Math.sqrt(1.5 / p) / 1e6;
-  const table = [[14.7, 3.67, 0.919], [147, 36.7, 9.19], [1470, 367, 91.9]];
-  [1e-2, 1e-4, 1e-6].forEach((p, i) => [0.01, 0.04, 0.16].forEach((rtt, j) => near(mathis(p, rtt), table[i][j], 0.002, `${p} ${rtt}`)));
+  near(mathis(1e-4, 0.04), 36.7, 0.002, "one in 10,000 at 40 ms");
+  near(mathis(1e-2, 0.04), 3.67, 0.002, "one in 100 at 40 ms");
+  // The climb in the text: W / 2 round trips at 3W / 4 packets carry 1 / p packets.
+  const peak = Math.sqrt(8 / (3 * 1e-4));
+  near((3 * peak) / 4, Math.sqrt(1.5 / 1e-4), 1e-9, "mean window");
 });
 
 test("paths the reader may get: they fit the drawing, and the top of it is always a bad idea", () => {
@@ -96,6 +102,12 @@ test("paths the reader may get: they fit the drawing, and the top of it is alway
     assert.ok(s.lost > 50_000 && score(s).share > 0.98, `${s.lost}`);
     for (const d of ["reno", "cubic"] as const) assert.ok(score(new Sender(d, rate(p)).run(SECONDS)).share > 0.7);
   }
+});
+
+test("the driver is told how to steer until the first move", () => {
+  const s = new Sender("hand").run(30);
+  assert.equal(coach(false, s.points), HOW);
+  assert.match(coach(true, s.points), /^Last round trip \d+ ms\. Nothing lost/);
 });
 
 test("the page before any script", () => {
