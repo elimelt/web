@@ -31,7 +31,7 @@ export function dayHtml(d: Day, change: number): string {
     .map((v) => `<i class="hf-${v.how}${v.old ? " hf-stale" : ""}" style="left:${pos(v.at)}%" title="${clock(v.at)}, ${SAY[v.how]}${v.old ? ", out of date" : ""}"></i>`)
     .join("");
   const fresh = d.fresh.map(([a, b]) => `<i style="left:${pos(a)}%;width:${(Number(pos(b)) - Number(pos(a))).toFixed(2)}%"></i>`).join("");
-  return `<div class="hf-server"><span style="width:${cut}%">on the server: <b>soup 6</b></span><span><b>soup 7</b></span></div>
+  return `<div class="hf-server"><span style="width:${cut}%"><b>soup 6</b></span><span><b>soup 7</b></span></div>
 <div class="hf-fresh">${fresh}</div>
 <div class="hf-views">${views}</div>`;
 }
@@ -62,6 +62,7 @@ export function render(): string {
   const hours = [8, 10, 12, 14, 16, 18, 20].map((h) => `<span style="left:${pos(h * 60)}%">${h}:00</span>`).join("");
   return `<label class="hf-field"><span>Cache-Control:</span><input type="text" name="field" value="${esc(field)}" placeholder="(not sent)" maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" disabled></label>
 <div class="hf-presets" role="group" aria-label="Values to try">${presets}</div>
+<p class="hf-tag">On the server</p>
 <div class="hf-day"><div data-part="day">${dayHtml(d, change)}</div>
 <input type="range" name="change" min="${OPEN + 10}" max="${CLOSE - 10}" step="10" value="${change}" aria-label="When the price changes" aria-valuetext="${clock(change)}" disabled>
 <div class="hf-hours" aria-hidden="true">${hours}</div></div>
