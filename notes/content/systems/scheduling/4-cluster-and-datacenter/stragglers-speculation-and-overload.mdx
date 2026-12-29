@@ -12,164 +12,146 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How parallel jobs and fan-out services cope with stragglers, from MapReduce backup tasks, LATE, Mantri and Dolly to hedged and tied requests. Measurements show when copies shorten a job and when their extra work slows jobs under load."
+description: "When a second copy of a slow task is worth a machine: the time the first run has left against a fresh run, who else is waiting for that machine, and why a fixed time limit copies everything on a slow day."
 sources:
   - title: "Dean and Ghemawat (2004), MapReduce: Simplified Data Processing on Large Clusters, OSDI"
     url: https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html
     type: paper
   - title: "Zaharia et al. (2008), Improving MapReduce Performance in Heterogeneous Environments, OSDI"
-    url: https://www.usenix.org/conference/osdi-08/improving-mapreduce-performance-heterogeneous-environments
+    url: https://www.usenix.org/legacy/events/osdi08/tech/full_papers/zaharia/zaharia_html/index.html
     type: paper
   - title: "Ananthanarayanan et al. (2010), Reining in the Outliers in Map-Reduce Clusters using Mantri, OSDI"
-    url: https://www.usenix.org/conference/osdi10/reining-outliers-map-reduce-clusters-using-mantri
+    url: https://amplab.cs.berkeley.edu/wp-content/uploads/2012/03/mantri_osdi.pdf
     type: paper
   - title: "Ananthanarayanan et al. (2013), Effective Straggler Mitigation: Attack of the Clones, NSDI"
     url: https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan
     type: paper
-  - title: "Dean and Barroso (2013), The Tail at Scale, CACM"
-    url: https://research.google/pubs/the-tail-at-scale/
-    type: paper
+  - title: "SPARK-32170: Improve the speculation for the inefficient tasks by the task metrics"
+    url: https://issues.apache.org/jira/browse/SPARK-32170
+    type: docs
+  - title: "Apache Spark 4.0 migration guide, Core"
+    url: https://spark.apache.org/docs/4.0.0/core-migration-guide.html
+    type: docs
 ---
 
-A job split into 100 parallel tasks finishes only when its slowest task does. If each task independently has a 1% chance of being slow, the job has at least one slow task with probability $1 - 0.99^{100} \approx 63\%$. In general, a job of $k$ tasks that run in parallel completes at
+Sixty tasks start at the same moment, each on its own machine, and the next step needs the output of all of them. Most take about 10 minutes. The slowest, a **straggler**, takes 76, and for the last 28 of those it is the only one still running.
 
-$$
-T_{\text{job}} = \max(T_1, \dots, T_k)
-$$
+To hurry it, you can start a second copy of a task on a spare machine, keep the output of whichever run finishes first, and stop the other. This is called **speculative execution**.<Side>A task has to be safe to run twice for this. One that sends mail, or adds to a counter somewhere, [isn't](https://kb.databricks.com/scala/understanding-speculative-execution).</Side> Suppose that all you can see is a clock. You pick a minute in advance, the blue line below, and every task still running then gets a copy. Drag the line to end the stage as soon as you can without using much more machine time.
 
-A subtask that finishes much later than its peers is a **straggler**, and one straggler sets this maximum. The same arithmetic governs a request that fans out to many servers. Across 100 servers, the median request is slower than a single server's 99th percentile ([[systems/performance/tail-latency-percentiles|measured]], [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#Fan-Out|derived]]).
+<Stage id="stage" />
 
-**Speculative execution** launches a second copy of a straggling subtask on another machine and keeps whichever copy finishes first. The copy is extra work. When the cluster has no idle capacity, copies compete with useful work and can make every job slower, so speculation is bound up with [overload](#speculation-under-load).
+From <Try on="stage" do="20">minute 20</Try> down to <Try on="stage" do="12">minute 12</Try> the stage ends after 34 minutes, and the machines work about as long as they would have without copies. Below that the line starts to catch ordinary tasks that were about to finish anyway. At <Try on="stage" do="5">minute 5</Try> all sixty get a copy. That takes 28% more machine time, and the stage ends no sooner.
 
-## Where stragglers come from
+Why do the ten copies at minute 12 cost so little? The slowest task had 64 minutes to go, and its copy needed 10. When the copy finished, both machines were free, after 20 machine-minutes in place of 64. Four of the tasks save machine time like that, and they almost pay for the other six copies.
 
-Dean and Ghemawat saw a disk with correctable errors whose reads slowed from 30 MB/s to 1 MB/s, competing tasks on the same machine, and a bug that disabled processor caches and slowed computation by more than a factor of one hundred ([MapReduce, §3.6](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html)). Mantri's study of Bing adds network congestion and uneven work per task ([Ananthanarayanan et al. 2010](https://www.usenix.org/conference/osdi10/reining-outliers-map-reduce-clusters-using-mantri)). In Mantri's Bing traces, outliers inflated median job completion time by 34%.
+The four copies that lose at minute 12 belong to tasks with about three times as much input as the others, because a copy has to start over with all of it. However early the copies start, these big tasks keep the stage going until minute 34.
 
-A copy helps against some of these causes and not others.
+Google's MapReduce [started copies late](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), for whatever was still running when a job was close to done. With copies, sorting a terabyte took 891 seconds instead of 1,283. Spark, if you turn speculation on, [waits until 90% of the tasks are done](https://spark.apache.org/docs/4.0.0/core-migration-guide.html), and then copies those that have run for 3 times the median. Here that is <Try on="stage" do="31.5">after minute 31</Try>.
 
-| Cause | Example | Does a copy help? |
-| --- | --- | --- |
-| Slow machine | failing disk, disabled caches | Yes, the copy runs at normal speed |
-| Transient contention | a noisy neighbor | Usually, if the episode lasts long enough for a copy to overtake |
-| Input skew | one partition holds 4x the data | No, the copy has the same work |
-| Shared bottleneck | a hot storage block | No, the copy adds load to it |
+A line at minute 0 makes sense for small jobs. With five tasks there is hardly a median to compare with, and by the time there is, the job is nearly over. On traces from Facebook and Bing, copying every task of the small jobs from the start [finished them 34% to 46% sooner](https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan) than copying only the late ones. It took about 5% more resources.
 
-## Backup tasks
+## Time left, against a fresh start
 
-MapReduce copies whatever is still running near the end of a job. "When a MapReduce operation is close to completion, the master schedules backup executions of the remaining in-progress tasks," and a task counts as done when either execution finishes ([Dean and Ghemawat 2004, §3.6](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html)).
+To the clock, a slow machine and a big input look the same. But a worker can also report how much input its task has and how much of that it has read. Here are five running tasks and one idle machine.
 
-The policy costs little because near the end of a job most workers sit idle. The paper reports that backups typically added no more than a few percent to the resources a job used. On a cluster of about 1,800 machines, sorting 1 TB took 891 seconds with backups and 1,283 seconds without them, 44% longer (§5.3).
+<Pick id="pick" />
 
-Backups copy every task still running, including ones about to finish, so most copies are killed without having helped.
+A has been running longest, and it is nearly done. C has read the least because it has only just started. B has a long way to go, but it is reading at full speed, and a copy would have 40 GB to read from the beginning.
 
-## Choosing which task to copy
+D and E are held up by their machines. E would gain 5 minutes from a copy. D reads a sixth of what others do, so it needs 48 more minutes where a fresh run needs 10.
 
-Hadoop added selection. Each task reports a **progress score** between 0 and 1, roughly the fraction of its work done. Hadoop marked a task as a straggler when its score fell more than 0.2 below the average of its category and it had run for at least a minute ([Zaharia et al. 2008](https://www.usenix.org/conference/osdi-08/improving-mapreduce-performance-heterogeneous-environments)).
+What a copy gains is the difference between those two numbers. Systems have come at it from different sides:
 
-The rule assumes that machines run at the same speed and that a task's score grows at a constant rate. On virtual machines sharing hosts, both assumptions fail. Zaharia et al. observed runs on 900 EC2 nodes in which 80% of reduce tasks were speculated.
+- Hadoop at first compared progress, the share of its input that a task has read. It copied whatever was 20 points behind the average, which here is C.
+- [LATE](https://www.usenix.org/legacy/events/osdi08/tech/full_papers/zaharia/zaharia_html/index.html) divided what was left by the speed so far, and ranked tasks by the time left. D comes first, but B comes second, although a copy of B would lose. Ranking by time left works only when tasks are about the same size.
+- [Mantri](https://amplab.cs.berkeley.edu/wp-content/uploads/2012/03/mantri_osdi.pdf) also estimated the fresh run, from the size of the task's input and the speed of the job's other tasks.
+- Spark [since version 3.4](https://issues.apache.org/jira/browse/SPARK-32170) can also look at how fast a late task processes its data, and leave it alone if the rate is normal.
 
-### LATE: longest approximate time to end
+With both numbers in hand, the rule is short:
 
-LATE replaces "behind the average" with an estimate of when each task will finish.
+<Listing id="rule" file="straggler-lab/copy_rule.py" lines="6-28" name="copy_rule.py" />
 
-- The **progress rate** of a task is its progress score divided by the time it has run.
-- Its **estimated time left** is $(1 - \text{score}) / \text{rate}$.
+It doesn't have to wait until most tasks are done, because the usual speed can be read off tasks that are still running. <Try on="stage" do="rule 2">Apply it to the sixty tasks at minute 2</Try>, and only the six on slow machines get a copy. All six copies win, and the machines work 14% less than without them.
 
-For example, task A has run 40 s and reports 0.8, a rate of 0.02 per second and about 10 s left. Task B has run 20 s and reports 0.2, a rate of 0.01 and about 80 s left. B will finish last, so copying B saves the most time.
+The four big tasks still take up to 34 minutes. They needed [their input cut into smaller pieces](/systems/databases/derived-data/ch10-batch-processing) before the job started.
 
-When a slot frees up, LATE decides whether and what to copy by these rules.
+## When others are waiting for the machine
 
-1. **SpeculativeCap.** At most 10% of the cluster's slots may run copies at once.
-2. **SlowNodeThreshold.** A worker whose own progress rate is below the 25th percentile of workers receives no copies.
-3. **SlowTaskThreshold.** Among running tasks without a copy, LATE picks the one with the longest estimated time left whose rate is below the 25th percentile of task rates.
+If other tasks are queued, a copy makes one of them wait, and <Try on="rule" do="27-28">the last line</Try> compares machine time instead. Without a copy, one machine is busy for the time left. With a copy, two are busy for the length of a fresh run. So the copy frees more machine time than it takes only when the time left is more than twice a fresh run.
 
-On EC2 clusters of about 200 virtual machines, LATE improved Hadoop's response times by a factor of 2.
+D passes that test easily, at 48 minutes against 20. E doesn't: a copy would finish it 5 minutes sooner, and would use 20 machine-minutes in place of 15.
 
-The figure simulates one job of 40 tasks on 10 workers, one of which runs at a quarter of normal speed. Once every task has started, the job stops whenever a worker falls idle. Selecting a running task and then an idle worker launches a copy there, up to three copies in all, and a dashed line projects each running task's end from its progress rate so far. When the job ends, a table compares its finish time and extra work with four policies on the same job: no speculation, backup tasks, LATE, and a **hedge** that copies any task once it outlasts the 95th percentile of finished tasks. Each row can be drawn on the timeline.
+Does a rule that saves machine time make jobs shorter? Below, simulated jobs arrive in a stream at 12 machines. Each machine spends 8% of its time at a fifth of its speed. Some slowness lasts, like that of [a disk with errors](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), and some passes, like a neighbour's burst of work, so the length of a slow spell varies along the bottom. Make the machines busier, and look for the way of copying that never does harm.
 
-<StragglerTimeline scenario="slow-node" seed={6} />
+<Spells id="spells" />
 
-In this job the slow worker's last task ends at 7.73 task durations. Backup tasks bring the finish to 5.11 with 8 copies, and LATE to 5.02 with one. The hedge reaches 5.79, because it waits before copying.
+At <Try on="spells" do="0.85">91% busy</Try>, the rule makes jobs 16% to 31% longer, however long the spells last. At <Try on="spells" do="0.7">75%</Try> it needs spells of more than two tasks to gain anything. Now replace its last line with `return False`, so that it copies only when no task is waiting. Then jobs never get longer, whatever the load or the length of the spells. On the fullest cluster they hardly get shorter either, because a machine is seldom idle.
 
-The cap also limits LATE. With 10 workers it allows one copy at a time, so when several workers slow at once it copies their tasks one after another.
+The last line counts a minute on a slow machine as if it were worth a minute on a fast one. The machine that a copy of D frees is the slow one. Left alone, D has 8 GB still to read. With a copy, the cluster reads 10 GB, and D's machine reads almost 2 more that are thrown away. A copy can save machine time and still add work.
 
-## Acting earlier: Mantri and Dolly
+By the rule, copies add about 2% to the work, on machines that had only 9% of their time to spare. Close to full load the wait [grows with the inverse of what is spare](/systems/scheduling/0-foundations/queueing-theory). Most jobs then finish later, and at most a fifth finish sooner.
 
-Later systems act before the end of a job.
+With <Try on="spells" do="0.5">half the time to spare</Try>, that extra work costs the others little. If a slow machine also stays slow for long, moving a task off it is worth making somebody wait: at the right end of the chart the rule cuts job times by 15%, and copying on idle machines only by 11%.
 
-**Mantri** monitors tasks for their whole lifetime. It estimates $t_{\text{rem}}$, the time a running task has left, and $t_{\text{new}}$, the time a fresh copy would take, scaling $t_{\text{new}}$ by the task's input size. It restarts a task when a restart has a more than even chance of finishing sooner, at most three times. With $c$ copies running, it adds one more only when $P(t_{\text{rem}} > t_{\text{new}} \cdot \frac{c+1}{c}) > \delta$, with $\delta = 0.25$ by default. The factor $\frac{c+1}{c}$ charges the new copy for the slot it occupies. In Bing's production clusters Mantri reduced job completion time by 32% on average.
+A copy therefore has two tests to pass. A fresh run has to beat the time left, and the machine has to be one that nobody is waiting for, unless the cluster has plenty to spare and slow machines stay slow for long.
 
-**Dolly** skips detection for small jobs and clones every task up front ([Ananthanarayanan et al. 2013](https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan)). Job sizes in the Facebook and Bing traces are heavy-tailed, and the smallest 90% of jobs consumed as little as 6% of the resources, so cloning them costs little. With a budget of 5% extra resources, Dolly improved the average completion time of small jobs by 34% to 46% over LATE and Mantri.
+On twelve real worker processes, copies shortened the slowest jobs when jobs ran one at a time, unless the trouble was a big input. With passing slow spells, the slowest tenth of jobs took 0.94 s or more without copies and 0.82 s or more under LATE. When jobs arrived in a stream, and a job's copies went ahead of later jobs' tasks, LATE made jobs 5% to 7% longer on average and copying everything 13% to 24%.
 
-## When a copy cannot help
+## The line on a slow day
 
-A task with more input is slow on any machine, so a copy adds work and shortens nothing.
+Here are the sixty tasks again, with the line at minute 15. Now make every machine slower, as they would be if the network that all of them read through were overloaded.
 
-<StragglerTimeline scenario="skew" seed={3} />
+<Crowd id="crowd" />
 
-In this job, 3 of the 40 tasks hold four times the input. Every policy finishes at the same time, because each copy of a large task restarts from zero and loses the race. Backup tasks added 16.4% extra work, LATE 6.1%, and hedging 11.1%. Copies placed by hand do no better. All workers run at the same speed, so a copy that starts after its original also finishes after it.
+When an ordinary task takes 21 minutes, all sixty are still running at minute 15, and all sixty get a copy. The same six win as before. The other 54 cost only machine time here, because every copy in the drawing finds a free machine. On a real cluster they would slow the overloaded network further and push more tasks over the line. Retries [keep an overloaded service down](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload) by the same loop.
 
-Mantri avoids these copies because its $t_{\text{new}}$ grows with input size. The remedy for skew is finer partitioning.
+Two limits prevent this. A line that is <Try on="crowd" do="2 follow">a multiple of today's median</Try>, as in Spark, moves up with the tasks and catches the same ten. And a cap holds whatever the line does: LATE never lets copies take more than 10% of the cluster's slots.
 
-## Real processes on loopback TCP
+A request to a server is over too soon to report progress, so a [hedged request](/systems/performance/tail-latency-percentiles), a second one sent when the first takes too long, has only the clock. It can still follow the day, by waiting as long as 95% of recent requests took.
 
-To check the simulator, a MapReduce-style master and 12 worker processes ran the same four policies over loopback TCP. Each task is real CPU work (about 0.15 s). A slowed worker gets a smaller CPU quota, the way Linux's `cpu.max` throttles a container.
+<details>
+<summary>Measured on worker processes</summary>
 
-With one slow worker, the 90th-percentile job took 1.20 s without speculation and 0.77 s with backup tasks, while the median stayed near 0.75 s. Backup tasks launched about 9 copies per job for 7% extra work. LATE reached nearly the same tail (0.79 s) with 1.1%.
+A master and 12 worker processes ran jobs over loopback TCP, with the policies in [policy.py](straggler-lab/policy.py). A task was about 0.15 s of hashing under a [CPU quota](/systems/kubernetes/resources-and-cgroups), and a slow worker had a smaller quota. The hedge copies a task that has outlasted 95% of the job's finished tasks.
 
-With skewed input, as in the figure, no copy won a single race in 45 jobs. The policies only added work, 14.6% for backup tasks and 5.6% for LATE.
+One job of 48 tasks at a time, 15 jobs for each row. Job time is the median, then the 90th percentile. Copies shortened the slowest jobs, except where the trouble was a big input, and never the middle one.
 
-> [!note]- How this was measured
-> - **Code**: [`cluster.py`](straggler-lab/cluster.py) (master and workers), [`policy.py`](straggler-lab/policy.py) (the four policies, shared with the simulator), [`sim.py`](straggler-lab/sim.py) (the simulator the figure ports), [`summarize.py`](straggler-lab/summarize.py). Raw results are in [`single.jsonl`](straggler-lab/single.jsonl) and [`stream.jsonl`](straggler-lab/stream.jsonl); [`run_all.sh`](straggler-lab/run_all.sh) reruns everything.
-> - **Machine**: a shared cloud VM with 4 vCPUs (Intel Xeon, Granite Rapids), Linux 6.18.44, Python 3.13.18; not the author's machine. Master and workers were pinned to two cores no other benchmark used during the runs.
-> - **Setup**: a task is about 1,000 rounds of SHA-256 over 32 KiB. Each worker computes for 12% of every 10 ms period; the slow node gets a quarter of that, and skewed jobs have 4 of 48 tasks with four times the input. Workers report progress every 20 ms. 15 jobs of 48 tasks per scenario and policy; the job stream used 3 runs of 30 jobs per load.
-> - **Policies**: speculation starts only when a job has no unstarted tasks, as in Hadoop. LATE uses a 10% cap (one copy with 12 workers) and evaluates a task after 50 ms (Hadoop's one minute, scaled). The hedge copies a task that has run longer than the 95th percentile of the job's finished tasks, once 10 have finished.
-> - **Limits**: the quota emulates a slowdown rather than a real faulty disk or neighbor, and loopback has no network congestion, so the shared-bottleneck row was not measured.
+| Trouble | Policy | Job time | Extra work | Copies a job | Copies that won |
+| --- | --- | --- | --- | --- | --- |
+| One worker at a quarter speed | none | 0.74 s, 1.20 s | | | |
+| | copy all that still run | 0.75 s, 0.77 s | 7.0% | 9.1 | 0.3 |
+| | LATE | 0.75 s, 0.79 s | 1.1% | 1.5 | 0.3 |
+| | hedge | 0.75 s, 0.88 s | 0.7% | 1.0 | 0.2 |
+| Passing slow spells on every worker | none | 0.75 s, 0.94 s | | | |
+| | copy all that still run | 0.75 s, 0.79 s | 7.4% | 9.3 | 0.7 |
+| | LATE | 0.75 s, 0.82 s | 1.6% | 1.3 | 0.6 |
+| | hedge | 0.75 s, 0.82 s | 1.6% | 1.4 | 0.4 |
+| 4 tasks with 4 times the input | none | 1.11 s, 1.23 s | | | |
+| | copy all that still run | 1.12 s, 1.22 s | 14.6% | 8.1 | 0 |
+| | LATE | 1.11 s, 1.22 s | 5.6% | 1.3 | 0 |
+| | hedge | 1.12 s, 1.21 s | 11.5% | 3.5 | 0 |
 
-## Speculation under load
+Jobs of 24 tasks arriving at random, 3 runs of 30 jobs for each load. Every worker had slow spells as long as a usual task on average. The rule wasn't among the policies. The figures are mean job times against the same runs without copies. Single runs range widely: at 50%, copying everything made jobs 2%, 8% and 29% longer, and LATE 2% shorter, 5% and 11% longer.
 
-Backup tasks cost little only when nothing else is waiting. In a shared cluster the next job's tasks are queued, and a copy delays them.
+| Load | Copy all that still run | LATE | Hedge |
+| --- | --- | --- | --- |
+| 50% | 13% longer | 5% longer | 2% longer |
+| 85% | 20% longer | 7% longer | 3% longer |
+| 95% | 24% longer | 5% longer | 3% longer |
 
-The same cluster ran a stream of 24-task jobs arriving at random at 50%, 85% and 95% of capacity, with contention episodes on every worker. A job's copies took precedence over the next job's unstarted tasks, as in Hadoop's FIFO scheduler.
+Load is the work that arrives as a share of what 12 healthy workers can do. The spells take away 6.4% of that, so the last row is a cluster with slightly more work than it can finish. The machine was a shared cloud VM with 4 vCPUs (Intel Xeon, Granite Rapids), Linux 6.18.44 and Python 3.13.18, with master and workers pinned to two cores that no other benchmark used. Raw results: [one job](straggler-lab/single.jsonl), [stream](straggler-lab/stream.jsonl). Code: [cluster.py](straggler-lab/cluster.py).
 
-No policy shortened jobs in the stream. Backup tasks raised the mean job time in all 9 paired runs, by 13% at half load and 24% at 95% on average, with 13% to 14% extra work. LATE's cap held its cost to 5% to 7% longer jobs, and the hedge to 2% to 3%.
+</details>
 
-In a stream, a copy shortens one job only by delaying another. LATE's SpeculativeCap and Mantri's $\frac{c+1}{c}$ charge guard against this. A copy is worth launching only when the time it saves exceeds the delay it imposes on other work, and that delay grows as the cluster fills. In online services, hedges without cancellation turn a stable queue unstable at 60% load, as measured in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#Hedged Requests Add Load|Hedged Requests Add Load]].
+<details>
+<summary>How the figures were made</summary>
 
-## Hedged and tied requests
+**The sixty tasks** are [made up](straggler-lab/stage.py): 50 ordinary ones, 4 with about three times the input, and 6 on machines between 1.6 and 8 times slower. A copy has a 5% chance of a slow machine of its own. Every copy finds a free machine at once, speeds stay constant, and stopping a run takes no time.
 
-Online services apply the same idea per request. Requests finish faster than any feedback loop could react, so the client acts on a delay set in advance instead of estimating progress.
+**The streams of jobs** come from [a simulator](straggler-lab/spells.py) of the measured cluster: 12 machines, jobs of 24 tasks, a job's copies ahead of later jobs' tasks. Copies by the rule go ahead of any waiting task, and those "on idle machines" never do. Each point is 100 streams of 2,000 jobs, without the first 500, with the same arrivals and spells for every policy. The thin bars are two standard errors each way. Copying everything at 91% adds so much work that the queue was still growing at the end, so its "3 to 6 times" depends on the length of the stream.
 
-A **hedged request** goes to one replica first. If no reply arrives within a delay, often the 95th-percentile latency, the client sends a copy to a second replica and uses whichever answer arrives first. Only the slowest 5% of requests are hedged, so the extra load is about 5%. In Dean and Barroso's benchmark, which read 1,000 keys spread across 100 BigTable servers, hedging after 10 ms reduced the 99.9th-percentile latency from 1,800 ms to 74 ms while sending 2% more requests ([The Tail at Scale](https://research.google/pubs/the-tail-at-scale/)).
+The measured streams had 30 jobs and began with an empty cluster. They ended before the queue had reached its usual length, so at high load they show less harm than the figure. Given the arrivals, sizes and spells of those 36 runs, the simulator's mean job times are within 10% of the measured ones in 29 of them. At worst they are 16% too low, at the highest load.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant A as Replica A
-    participant B as Replica B
+**Not measured.** No run here had more than 12 workers, real disks or a real network.
 
-    C->>A: request
-    Note over C,A: no reply within the p95 delay
-    C->>B: hedged copy
-    B-->>C: first answer is used
-    C->>A: cancel
-```
-
-A **tied request** removes the wait. The client enqueues the request on two servers at once, and each copy carries the identity of the other server. Whichever server starts the request first sends the other a cancellation for its copy. To keep both servers from starting it at the same instant, the client delays the second copy by about two network message delays, 1 ms or less. In Dean and Barroso's benchmark, tied requests cut median latency by 16% and the 99.9th percentile by nearly 40%.
-
-## Keeping speculation from causing overload
-
-During a slowdown many tasks look slow at once. A policy that copies all of them can double the load when the system has the least capacity, much like a retry storm. The following rules keep copies bounded.
-
-- **Cap the copies.** LATE limits copies to 10% of slots. gRPC's hedging shares a [retry budget](https://github.com/grpc/proposal/blob/master/A6-client-retries.md).
-- **Cancel the loser** as soon as one copy finishes, so a copy holds a slot only while the race is open.
-- **Track the threshold.** A hedge delay fixed at the p95 of a quiet period hedges far more than 5% of requests once load rises.
-- **Remove persistently slow machines** from rotation, since a copy offsets variance, not a broken machine.
-
-When load exceeds capacity regardless, the remedy is to refuse work instead of duplicating it ([[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload]]).
-
-## Related Notes
-
-- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload Management]]
-- [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Cluster Scheduling and DRF]]
-- [[systems/distributed-systems/scaling/load-balancing|Load Balancing]]
+</details>
