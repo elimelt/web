@@ -15,12 +15,16 @@ try:
     for port, name in enumerate(("one", "two", "pc"), 1):
         lab.host(tag, name, port, f"02:00:00:00:01:0{port}")
     procs = [lab.networkd(f"dhcp-{tag}-one", lab.server_config("192.168.1.1", 86400), "/tmp/dhcp/w1.log"),
-             lab.networkd(f"dhcp-{tag}-two", lab.server_config("192.168.1.2", 3600), "/tmp/dhcp/w2.log")]
+             lab.networkd(f"dhcp-{tag}-two", lab.server_config("192.168.1.2", 3600, router="192.168.1.2"), "/tmp/dhcp/w2.log")]
     time.sleep(4)
     out = lab.sh(f"ip netns exec dhcp-{tag}-pc python3 {lab.HERE}/whoserves.py eth0")
     print(out, end="")
-    lines = sorted(out.splitlines())
-    assert len(lines) == 2 and lines[0].startswith("192.168.1.1 offers 192.168.1.") and lines[1].endswith("for 3600 s"), out
+    lines = out.splitlines()
+    offers = sorted(zip(lines[::2], lines[1::2]))
+    assert len(offers) == 2, out
+    for (offer, gives), me, lease in zip(offers, ("192.168.1.1", "192.168.1.2"), (86400, 3600)):
+        assert offer.startswith(f"{me} offers 192.168.1.") and offer.endswith(f"for {lease} s"), out
+        assert gives == f"    router {me}, DNS {me}", out
 finally:
     for p in procs:
         p.terminate()

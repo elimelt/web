@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { DAY, HOUR, OPENING, RANGE, STEP, drag, hours, parse, play, simulate, verdict, type Outages, type State } from "./model.ts";
+import { stairsHtml } from "./render.ts";
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
@@ -47,15 +48,23 @@ test("a second server saves every lease", () => {
 });
 
 test("the opening, and what the text says of the states it sets", () => {
-  assert.match(verdict(OPENING).why, /^2 Requests get no answer\. The next, after 18 h 45 min,/);
+  assert.match(verdict(OPENING).why, /^2 Requests get no answer\. The next, after 18 h 45 min, renews the lease\.$/);
   assert.match(verdict(parse("1-11")).why, /never noticed/);
   assert.equal(verdict(parse("12-24")).lost, true);
   assert.equal(verdict(parse("10-30")).lost, true);
-  // The fold on the real client: twelve tries before the broadcasts begin.
-  assert.equal(play(parse("10-30")).tries.filter((t) => t.to === "server").length, 12);
+  // The margin note on the shortest outage: the last try is 24 s before the end.
+  assert.equal(Math.round(DAY - Math.max(...play(parse("12-24")).tries.filter((t) => t.lease === 0).map((t) => t.t))), 24);
   const second = parse("10-30 second");
   assert.equal(verdict(second).lost, false);
   assert.equal(play(second).tries.find((t) => t.by)!.t, 21 * HOUR);
+});
+
+test("a lost address is marked in the row of the lease that ran out", () => {
+  const rows = (s: string) => stairsHtml(parse(s)).split('<div class="dl-row">').slice(1).map((r) => r.includes("address lost"));
+  assert.deepEqual(rows("9-18"), [false, false, false, false]);
+  assert.deepEqual(rows("12-24"), [true, false, false, false], "also when the server is back at that moment");
+  assert.deepEqual(rows("10-30"), [true, false, false, false]);
+  assert.deepEqual(rows("24-40"), [false, true, false, false], "the second lease runs out");
 });
 
 test("an outage can be neither turned round nor pushed off the end", () => {

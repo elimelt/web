@@ -40,7 +40,7 @@ export interface Try {
 export interface Run {
   leases: Lease[];
   tries: Try[];
-  /** Times without an address. */
+  /** Times without an address, one for each lease that ran out; empty spans too. */
   gaps: Span[];
 }
 
@@ -131,7 +131,7 @@ export function verdict(s: State, run = play(s)): { lost: boolean; head: string;
       to >= RANGE
         ? "Nobody has answered since."
         : to === from
-          ? "The server came back at that very moment, and the laptop has to start again."
+          ? "The server is back at that very moment, too late: the laptop has to start again with a Discover."
           : `It has had none for ${hours(to - from)} when the server is back.`;
     return { lost: true, head: `The laptop loses its address after ${hours(from)}.`, why };
   }
@@ -139,6 +139,6 @@ export function verdict(s: State, run = play(s)): { lost: boolean; head: string;
   const tries = failed === 1 ? "One Request gets" : `${failed} Requests get`;
   const saved = run.tries.find((t, i) => t.by && i && !run.tries[i - 1].by);
   if (!saved) return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer, and its lease still runs when the drawing ends.` };
-  const who = saved.by === "B" ? "the second server renews the lease" : "the server renews the lease";
-  return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer. The next, after ${hours(saved.t)}, does, and ${who}.` };
+  const where = saved.by === "B" ? " at the second server" : "";
+  return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer. The next, after ${hours(saved.t)}, renews the lease${where}.` };
 }

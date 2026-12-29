@@ -7,13 +7,16 @@ each in its own namespace with a private /run/systemd and configuration.
     sudo python3 lab.py outage 600 20 700  # a 600 s lease, server down from
                                            # 20 s to 700 s after the start
     sudo python3 lab.py second 600 20 640  # the same, and a second server on
-                                           # the link that starts later and
-                                           # stays up
+                                           # the link that starts at 20 s
+                                           # and stays up; it has the same
+                                           # addresses to give out, and no
+                                           # record of the first one's leases
 
 The server process is killed; its machine and address stay.
 
 Every packet goes to raw/<name>.txt as tcpdump -v prints it, with its time.
-Everything made here starts with "dhcp-" and is removed at the end.
+The namespaces start with "dhcp-" and are removed at the end. Logs and
+configuration stay in /tmp/dhcp and /tmp/dhcp-*.
 """
 import os
 import signal
@@ -57,7 +60,7 @@ def networkd(ns, config, log):
     return subprocess.Popen(["ip", "netns", "exec", ns, "unshare", "-m", "sh", "-c", script], stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
-def server_config(address, lease, rapid="no"):
+def server_config(address, lease, rapid="no", router="192.168.1.1"):
     return f"""[Match]
 Name=eth0
 [Network]
@@ -72,9 +75,9 @@ RapidCommit={rapid}
 DefaultLeaseTimeSec={lease}
 MaxLeaseTimeSec={lease}
 EmitDNS=yes
-DNS=192.168.1.1
+DNS={router}
 EmitRouter=yes
-Router=192.168.1.1
+Router={router}
 """
 
 

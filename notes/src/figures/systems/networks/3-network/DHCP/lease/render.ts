@@ -25,10 +25,13 @@ export function stairsHtml(s: State): string {
       .join("");
     // The marks of the first lease are named; the later ones look the same.
     const marks = [T1, T2].map((m) => l.start + m * DAY).filter((t) => t < RANGE);
-    return `<div class="dl-row"><b class="dl-lease" style="${wide(l.start, l.end)}"></b>${full > l.end ? `<b class="dl-spare" style="${wide(l.end, full)}"></b>` : ""}${marks.map((t) => `<i class="dl-mark" style="left:${at(t)}"></i>`).join("")}${tries}</div>`;
+    // A lease that ran out ends in a red bar, also where the next one starts at
+    // the same moment. The label goes where the row is free.
+    const gap = l.ran === "out" ? run.gaps.find(([from]) => from === l.end) : undefined;
+    const lost = gap ? `<div class="dl-gap" style="${wide(...gap)}"><span>address lost</span></div>` : "";
+    return `<div class="dl-row"><b class="dl-lease" style="${wide(l.start, l.end)}"></b>${full > l.end ? `<b class="dl-spare" style="${wide(l.end, full)}"></b>` : ""}${marks.map((t) => `<i class="dl-mark" style="left:${at(t)}"></i>`).join("")}${tries}${lost}</div>`;
   });
-  const gap = run.gaps[0] && run.gaps[0][1] > run.gaps[0][0] ? `<div class="dl-gap" style="${wide(...run.gaps[0])}"><span>no address</span></div>` : "";
-  return `<div class="dl-away" style="${wide(s.from, s.to)}"></div>${gap}${rows.join("")}`;
+  return `<div class="dl-away" style="${wide(s.from, s.to)}"></div>${rows.join("")}`;
 }
 
 export function verdictHtml(s: State): string {
@@ -53,5 +56,5 @@ export function render(s: State = OPENING): string {
 <div class="dl-axis" aria-hidden="true">${ticks}</div>
 <p class="dl-said" data-part="said" aria-live="polite">${verdictHtml(s)}</p>
 <div class="dl-foot"><label><input type="checkbox" name="second"${s.second ? " checked" : ""} disabled> A second server can extend the lease</label><span data-part="best">${bestText(null)}</span></div>
-<p class="dl-key">Blue is the lease in use. A red line is a Request that nobody answers, and a green dot is one that gets a new lease. Dashed is the time left on the old one.</p>`;
+<p class="dl-key">Blue: the laptop may use the address. Red line: a Request that nobody answers. Green dot: a Request that renews the lease for 24 hours, and dashed is what was left of the old one.</p>`;
 }
