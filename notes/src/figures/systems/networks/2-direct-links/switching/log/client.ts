@@ -3,12 +3,13 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { hop, tell } from "./model.ts";
-import { OPENING, act, drawing, logHtml, play, powerOn } from "./render.ts";
+import { act, drawing, logHtml, play } from "./render.ts";
 
 const TICK = 420;
 
 define("switching-log", (root) => {
-  let lan = play(OPENING);
+  const start = root.dataset.start!;
+  let lan = play(start);
   let clock = 0;
 
   const draw = () => {
@@ -40,7 +41,7 @@ define("switching-log", (root) => {
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("[data-act]");
     if (!b || b.disabled) return;
-    if (b.dataset.act === "power") lan = powerOn();
+    if (b.dataset.act === "again") lan = play(start);
     else act(lan, b.dataset.act!);
     draw();
     say();

@@ -3,7 +3,7 @@
 
 import { esc } from "#lib/format.ts";
 import { AT, CABLES, H, HOSTS, SPARE, SWITCHES, W, NUMBER, arrow, box, far, host, line, rim, seat, type End } from "../drawing.ts";
-import { act, play, powerOn, tell, type Lan } from "./model.ts";
+import { act, flying, play, tell, type Lan } from "./model.ts";
 
 const SHOWN = 5;
 
@@ -40,36 +40,45 @@ export function logHtml(lan: Lan): string {
   return lan.log
     .slice(from)
     .map((e, i) => {
-      const { what, said } = tell(e);
+      const { what, said } = tell(e, flying(lan, e));
       return `<li value="${from + i + 1}"${from + i === lan.log.length - 1 ? ' class="sl-last"' : ""}><b>${esc(what)}</b> ${esc(said)}</li>`;
     })
     .join("");
 }
 
 const button = (name: string, label: string, say: string): string => `<button type="button" data-act="${name}" aria-label="${say}" disabled>${label}</button>`;
+const row = (label: string, buttons: string): string => `<div class="sl-row"><span>${label}</span>${buttons}</div>`;
 
-export function controls(): string {
-  const send = HOSTS.map((src) => {
-    const to = HOSTS.filter((h) => h !== src).map((h) => button(`${src}>${h}`, h, `${src} sends to ${h}`));
-    return `<div class="sl-row"><span>${src} sends to</span>${to.join("")}${button(`${src}>*`, "everyone", `${src} sends to everyone`)}</div>`;
-  }).join("");
-  return `${send}
-<div class="sl-row"><span>C moves to</span>${SWITCHES.map((sw) => button(`C@${sw}`, `S${sw}`, `C moves to S${sw}`)).join("")}</div>
-<div class="sl-row"><span>Spare cable</span>${button("in", "in", "Plug the spare cable in")}${button("out", "out", "Pull the spare cable out")}</div>
-<div class="sl-row"><span>Or</span>${button("wait", "wait five minutes", "Let five quiet minutes pass")}${button("power", "power off and on", "Turn every switch off and on")}</div>`;
+/** Rows of events a figure can offer. Each place in the note shows the ones it is about. */
+export type Row = "wait" | "move" | "sign" | "spare";
+
+export function controls(rows: Row[]): string {
+  const send = HOSTS.map((src) => row(`${src} sends to`, HOSTS.filter((h) => h !== src).map((h) => button(`${src}>${h}`, h, `${src} sends to ${h}`)).join("") + button(`${src}>*`, "everyone", `${src} sends to everyone`))).join("");
+  const more: Record<Row, string> = {
+    sign: row("A, as C, to", button("AasC>B", "B", "A sends to B with C’s address as the source") + button("AasC>*", "everyone", "A sends to everyone with C’s address as the source")),
+    move: row("C moves to", SWITCHES.map((sw) => button(`C@${sw}`, `S${sw}`, `C moves to S${sw}`)).join("")),
+    spare: row("Spare cable", button("in", "in", "Plug the spare cable in") + button("out", "out", "Pull the spare cable out")),
+    wait: "",
+  };
+  const last = (rows.includes("wait") ? button("wait", "wait five minutes", "Let five quiet minutes pass") : "") + button("again", "start again", "Go back to how this figure began");
+  return send + rows.map((r) => more[r]).join("") + row("Or", last);
 }
 
-export const OPENING = "A>C";
+export interface Options {
+  /** The events that have happened when the figure is first seen. */
+  start: string;
+  rows: Row[];
+}
 
-export function render(): string {
-  const lan = play(OPENING);
+export function render({ start, rows }: Options): string {
+  const lan = play(start);
   return `<div class="sl-lan"><div data-part="drawing">${drawing(lan)}</div>
-<p class="sl-key"><i class="sl-k-knew"></i> the switch had the address <i class="sl-k-flood"></i> it flooded</p></div>
+<p class="sl-key"><span><i class="sl-k-sent"></i> from the sender</span> <span><i class="sl-k-knew"></i> the switch had the address</span> <span><i class="sl-k-flood"></i> it flooded</span></p></div>
 <div class="sl-side">
-<div class="sl-events">${controls()}</div>
+<div class="sl-events">${controls(rows)}</div>
 <ol class="sl-log" data-part="log">${logHtml(lan)}</ol>
 <p class="sl-say" data-part="say" aria-live="polite"></p>
 </div>`;
 }
 
-export { act, play, powerOn };
+export { act, play };

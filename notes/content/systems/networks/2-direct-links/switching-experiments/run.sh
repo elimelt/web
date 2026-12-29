@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 ns() { unshare -nm --propagation private sh -c "mount -t sysfs sysfs /sys && $*"; }
 ns python3 events.py 70    # switch.py against the kernel, 980 events
-ns python3 storm.py        # one broadcast in a loop
+ns python3 storm.py        # frames that circle, and what they leave behind
 ./stp_all.sh               # the spanning tree, 100 s
 ./stp_all.sh quiet         # the same with no broadcasts, 7.5 min
 python3 test_tree.py       # tree.py against stp_ref.py and the kernel

@@ -25,7 +25,12 @@ export interface Moment {
   /** What each switch takes for the root, and its distance in cables. */
   root: Record<Sw, Sw>;
   away: Record<Sw, number>;
+  /** The message S3 keeps for port 3, the port that gets blocked. */
+  kept: string;
 }
+
+/** A message as the note writes it: the root, the distance to it, the sender. */
+export const message = (root: number, away: number, by: number): string => `S${root}, ${away}, S${by}`;
 
 export function at(run: Run, t: number): Moment {
   const now = { ...run.before };
@@ -43,7 +48,8 @@ export function at(run: Run, t: number): Moment {
       .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     [root[sw], away[sw]] = holds[0] ?? [sw, 0];
   }
-  return { port, root, away };
+  const [r, cost, by] = now["holds s3p3"].split(" ");
+  return { port, root, away, kept: message(Number(r[1]), Number(cost), Number(by[1])) };
 }
 
 export interface Step {
@@ -64,19 +70,18 @@ export function steps(change: Change): Step[] {
     const [shut, learn, open] = [when(run, "s3p3", "blocking"), when(run, "s3p4", "learning"), when(run, "s3p4", "forwarding")];
     return [
       { at: 0, time: "0 s", said: "The cable goes in. Its two ports listen, and carry no frames yet." },
-      { at: shut, time: s(shut), said: "S3 hears S1 itself on port 4. That beats what S2 says on port 3, so S3 blocks port 3. C is cut off." },
+      { at: shut, time: s(shut), said: "Port 4 now leads S3 to the root, 1 away. On port 3, S2’s message is lower than its own: S3 blocks the port, and C is cut off." },
       { at: learn, time: s(learn), said: "The new ports begin to learn addresses. They still pass nothing on." },
       { at: open, time: s(open), said: "The new ports open, and C is back." },
     ];
   }
   if (change === "cut12") {
     const drop = when(run, "s3p3", "listening");
-    const told = run.log.find(([t, key, value]) => t >= drop && key === "holds s2p4" && value.startsWith("s1"))![0];
     const [learn, open] = [when(run, "s3p3", "learning"), when(run, "s3p3", "forwarding")];
     return [
-      { at: 0, time: "0 s", said: "S2 has heard of S1 on no other port. It takes itself for the root and tells S3." },
-      { at: drop / 2, time: `to ${s(drop)}`, said: "S3 ignores that. The last thing it heard from S2, “S1 is the root, 1 away”, is better, and it keeps the better message." },
-      { at: told, time: s(told), said: "The old message has expired. S3 starts to open port 3 and tells S2 where the root is." },
+      { at: 0, time: "0 s", said: "S2 knows no other way to S1, so it takes itself for the root and tells S3." },
+      { at: drop / 2, time: `to ${s(drop)}`, said: "S3 goes on keeping what S2 said before, because that is lower than what S2 says now." },
+      { at: drop, time: s(drop), said: "The old message has expired. S3 starts to open port 3, and through it S2 hears of S1 again within 2 seconds." },
       { at: learn, time: s(learn), said: "Port 3 begins to learn addresses." },
       { at: open, time: s(open), said: "Port 3 opens, and B is back." },
     ];
@@ -84,10 +89,10 @@ export function steps(change: Change): Step[] {
   if (change === "cut13") {
     const [learn, open] = [when(run, "s3p3", "learning"), when(run, "s3p3", "forwarding")];
     return [
-      { at: 0, time: "0 s", said: "S3 loses its way to the root, but on port 3 it holds another: S1, 1 away from S2. It starts to open port 3 at once." },
+      { at: 0, time: "0 s", said: "S3 loses its way to the root, but it has kept S2’s message on port 3, which leads there too. It starts to open the port at once." },
       { at: learn, time: s(learn), said: "Port 3 begins to learn addresses." },
       { at: open, time: s(open), said: "Port 3 opens, and C is back." },
     ];
   }
-  return [{ at: 0, time: "0 s", said: "Port 3 of S3 was blocked, so this cable carried nothing. No host notices." }];
+  return [{ at: 0, time: "0 s", said: "S3 had blocked its end and used nothing that came over this cable. No host notices." }];
 }

@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { HOSTS, SPARE, SWITCHES, swOf, portOf, type End, type Host, type Sw } from "../drawing.ts";
-import { cable, handle, hop, play, powerOn, send, tell, type Lan, type To } from "./model.ts";
-import { controls, drawing, logHtml, render } from "./render.ts";
+import { act, cable, flying, handle, hop, play, powerOn, send, tell, type Lan, type To } from "./model.ts";
+import { controls, drawing, logHtml, render, type Row } from "./render.ts";
 
 const dir = new URL("../../../../../../../content/systems/networks/2-direct-links/switching-experiments/", import.meta.url);
 const kernel = JSON.parse(readFileSync(new URL("events.json", dir), "utf8")) as { logs: { event: [string, ...unknown[]]; got: Record<Host, number>; tables: Record<string, Record<Host, number>> }[][] };
@@ -21,12 +21,7 @@ test("tables and deliveries are those of Linux bridges, event by event", () => {
       const [kind, x, y, signed] = step.event;
       let got: Record<Host, number> = { A: 0, B: 0, C: 0 };
       if (kind === "send") {
-        if (signed) {
-          // The page has no forged frames; its switches still have to treat them as Linux does.
-          lan.log.push({ kind: "send", src: signed as Host, to: y as To, knew: [], flooded: [], corrected: [], forgot: [], got, endless: false, stopped: false });
-          lan.copies = [{ src: signed as Host, to: y as To, at: lan.at[x as Host], entry: lan.log.length - 1 }];
-          while (lan.copies.length) hop(lan);
-        } else send(lan, x as Host, y as To);
+        send(lan, x as Host, y as To, (signed as Host | null) ?? undefined);
         got = lan.log.at(-1)!.got;
       } else if (kind === "move") {
         const end = `${String(x)[1]}.${y}` as End;
@@ -68,6 +63,7 @@ test("what the text says about the move", () => {
   assert.deepEqual(last(`${start} C>A B>C`).e.got, { A: 0, B: 0, C: 0 });
   assert.deepEqual(last(`${start} C>* B>C`).e.got, { A: 0, B: 0, C: 1 });
   assert.equal(last(`${start} wait B>C`).e.got.C, 1);
+  assert.deepEqual(last(`${start} C>A B>C C>* B>C`).e.got, { A: 0, B: 0, C: 1 });
 });
 
 test("with the spare cable in, one broadcast circles until it comes out", () => {
@@ -89,8 +85,53 @@ test("with the spare cable in, one broadcast circles until it comes out", () => 
   assert.match(tell(lan.log.at(-1)!).said, /circling stops/);
   // Known addresses don't circle, even in a loop.
   assert.equal(last("A>C C>A B>* in A>C").e.endless, false);
-  // Any flooded frame does.
-  assert.equal(last("in A>C").e.endless, true);
+});
+
+test("a frame to a silent host circles until that host speaks", () => {
+  for (let wait = 0; wait < 9; wait++) {
+    const { lan, e } = last("in A>C");
+    assert.equal(e.endless, true);
+    assert.match(tell(e).said, /as long as C is silent/);
+    for (let i = 0; i < wait; i++) hop(lan);
+    assert.equal(e.over, undefined);
+    act(lan, "C>A");
+    for (let i = 0; i < 9; i++) hop(lan);
+    // C's own frame may now go round after A, whose entries the loop has bent into a circle.
+    assert.ok(!flying(lan, e));
+    assert.equal(e.over, "heard");
+    assert.match(tell(e).said, /^It went round until a switch heard C/);
+  }
+});
+
+test("pulling the cable ends the storm but leaves A unreachable until it speaks, as on Linux", () => {
+  const storm = JSON.parse(readFileSync(new URL("storm.json", dir), "utf8")).broadcast as { after_the_pull: Record<string, number> }[];
+  assert.equal(storm.length, 5);
+  for (const r of storm) assert.deepEqual(r.after_the_pull, { s1_has_A_on_port: 3, A_gets_from_B: 0, A_gets_from_B_once_A_spoke: 1 });
+  for (let wait = 0; wait < 12; wait++) {
+    const lan = play("A>C C>A B>* in A>*");
+    for (let i = 0; i < wait; i++) hop(lan);
+    act(lan, "out");
+    assert.equal(lan.table[1].get("A"), 3);
+    assert.match(tell(lan.log.at(-2)!).said, /went round until the cable came out/);
+    for (const [word, got] of [["B>A", 0], ["C>A", 0], ["A>*", 0], ["B>A", 1]] as const) {
+      act(lan, word);
+      assert.equal(lan.log.at(-1)!.got.A, got, `${word} after ${wait}`);
+    }
+  }
+});
+
+test("a signed frame takes C's frames away until C is heard again at each switch", () => {
+  assert.equal(last("A>C C>A B>C AasC>B").e.got.B, 1);
+  assert.match(last("A>C C>A B>C AasC>B").said, /S1 and S2 believe it/);
+  assert.deepEqual(last("A>C C>A B>C AasC>B B>C").e.got, { A: 1, B: 0, C: 0 });
+  // C to B corrects S2 and not S1.
+  const { lan } = last("A>C C>A B>C AasC>B C>B");
+  assert.deepEqual([lan.table[1].get("C"), lan.table[2].get("C")], [1, 4]);
+});
+
+test("a switch that floods into nothing isn't said to flood", () => {
+  assert.match(last("A>C C>A B>C C@1 A>C").said, /S3 doesn’t, and nothing else is plugged in there\. Nobody gets it/);
+  assert.match(last("A>C C>A B>* in A>* out B>A").said, /on the port the frame came in on/);
 });
 
 test("a switch never sends a frame back out of the port it came in on", () => {
@@ -99,7 +140,7 @@ test("a switch never sends a frame back out of the port it came in on", () => {
 });
 
 test("every reachable state draws and reads cleanly", () => {
-  const words = ["A>B", "A>C", "A>*", "B>A", "B>*", "C>A", "C>B", "C>*", "C@1", "C@2", "C@3", "in", "out", "wait"];
+  const words = ["A>B", "A>C", "A>*", "B>A", "B>*", "C>A", "C>B", "C>*", "AasC>B", "AasC>*", "C@1", "C@2", "C@3", "in", "out", "wait"];
   let seed = 5;
   const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (let k = 0; k < 400; k++) {
@@ -112,8 +153,8 @@ test("every reachable state draws and reads cleanly", () => {
     assert.equal(new Set(hosts).size, 3, script);
     assert.ok(!hosts.some((e) => SPARE.includes(e)));
   }
-  assert.match(render(), /got it/);
-  assert.equal(controls().match(/<button/g)!.length, 16);
+  assert.match(render({ start: "A>C", rows: ["wait"] }), /got it/);
+  for (const [rows, n] of [[["wait"], 11], [["move", "sign", "wait"], 16], [["spare"], 12]] as [Row[], number][]) assert.equal(controls(rows).match(/<button/g)!.length, n);
 });
 
 export type { Sw };

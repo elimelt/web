@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { CABLES, swOf, type Sw } from "../drawing.ts";
 import { PAIRS, RUNS, at, steps, type Change } from "./model.ts";
-import { barsHtml, drawing, render, stepsHtml } from "./render.ts";
+import { barsHtml, compared, drawing, render, stepsHtml } from "./render.ts";
 
 const dir = new URL("../../../../../../../content/systems/networks/2-direct-links/switching-experiments/", import.meta.url);
 type Raw = { what: string; outage: Record<string, [number, number] | null>; log: [number, string, string, string][] };
@@ -65,10 +65,25 @@ test("the sentences describe the recorded state", () => {
   assert.equal(see("cut12", 1).root[2], 2);
   assert.equal(see("cut12", 1).port["3.3"], "blocking");
   assert.equal(RUNS.cut12.log.some(([t, k]) => k === "holds s3p3" && t > 0 && t < 15), false, "S3 keeps the old message");
-  assert.deepEqual([see("cut12", 2).root[2], see("cut12", 2).away[2]], [1, 2]);
+  // S2 hears of S1 again within 2 s of port 3 starting to open.
+  assert.equal(see("cut12", 2).port["3.3"], "listening");
+  const t = steps("cut12")[2].at;
+  assert.equal(steps("cut12")[2].time, "19 s");
+  assert.deepEqual([at(RUNS.cut12, t + 2).root[2], at(RUNS.cut12, t + 2).away[2]], [1, 2]);
   assert.equal(see("cut13", 0).port["3.3"], "listening");
   assert.equal(see("cut13", 0).away[3], 2);
   assert.equal(at(RUNS.cut23, 0).port["3.4"], "forwarding");
+});
+
+test("the messages shown at the blocked port are the ones that keep it blocked", () => {
+  const see = (c: Change, i: number) => compared(at(RUNS[c], steps(c)[i].at));
+  assert.deepEqual(see("plug", 0), []);
+  assert.deepEqual(see("plug", 1), [["S2 says", "S1, 1, S2"], ["S3 would say", "S1, 1, S3"]]);
+  assert.deepEqual(see("cut12", 1), [["S2 says now", "S2, 0, S2"], ["S3 has kept", "S1, 1, S2"]]);
+  assert.deepEqual(see("cut12", 2), []);
+  assert.deepEqual(see("cut13", 0), []);
+  // Lower wins, compared from the left; all numbers here have one digit.
+  assert.ok("S1, 1, S2" < "S1, 1, S3" && "S1, 1, S2" < "S2, 0, S2");
 });
 
 test("everything draws", () => {
