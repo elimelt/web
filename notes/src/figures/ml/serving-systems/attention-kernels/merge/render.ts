@@ -26,22 +26,28 @@ export function stripHtml(row: Row, cuts: number[], dealt: boolean): string {
 
 const pct = (x: number): string => {
   const p = 100 * x;
-  return p >= 99.95 ? "100%" : p >= 10 ? `${p.toFixed(0)}%` : p >= 0.05 ? `${p.toFixed(1)}%` : "0%";
+  return p > 99.5 ? "over 99%" : p >= 10 ? `${p.toFixed(0)}%` : p >= 0.05 ? `${p.toFixed(1)}%` : "<0.1%";
 };
 
 const which = (keys: number[], dealt: boolean): string => (dealt ? `keys ${keys[0] + 1}, ${keys[1] + 1}, …` : keys.length === 1 ? `key ${keys[0] + 1}` : `keys ${keys[0] + 1}–${keys.at(-1)! + 1}`);
 
-/** Names the heaviest piece, which may be too narrow to carry its own number. */
+/** Names the heaviest piece. Short enough for one line on a phone. */
 export function shareLabel(n: number, cuts: number[], share: number[], dealt: boolean): string {
   const at = share.indexOf(Math.max(...share));
-  return `Each piece’s share of the weight. Heaviest: ${which(pieces(n, cuts, dealt)[at], dealt)}, with ${pct(share[at])}`;
+  return `Share of the weight. Heaviest: ${which(pieces(n, cuts, dealt)[at], dealt)}, ${pct(share[at])}`;
 }
 
 export function sharesHtml(n: number, cuts: number[], share: number[], dealt: boolean): string {
-  return pieces(n, cuts, dealt)
+  const all = pieces(n, cuts, dealt);
+  const top = share.indexOf(Math.max(...share));
+  // A narrow piece has no room for its number. The heaviest one keeps it all
+  // the same, and a neighbor that would be in the way gives up its own.
+  const slim = !dealt && all[top].length < n / 9;
+  const role = (i: number): string => (!slim ? "" : i === top ? (i === 0 ? "ak-top ak-first" : i === all.length - 1 ? "ak-top ak-last" : "ak-top") : Math.abs(i - top) === 1 && all[i].length < n / 4 ? "ak-mute" : "");
+  return all
     .map((keys, i) => {
       const name = which(keys, dealt);
-      return `<li style="flex-grow:${dealt ? 1 : keys.length}" title="${name}: ${pct(share[i])}"><b>${pct(share[i])}</b><span>${name}</span></li>`;
+      return `<li class="${role(i)}" style="flex-grow:${dealt ? 1 : keys.length}" title="${name}: ${pct(share[i])}"><b>${pct(share[i])}</b><span>${name}</span></li>`;
     })
     .join("");
 }
@@ -65,12 +71,12 @@ export const handleHtml = (cuts: number[], n: number, live: boolean): string =>
 export function render(data: unknown): string {
   const row = rowOf(data);
   const o = run(row, START);
-  return `<p class="ak-label">Scores of 256 keys for one query</p>
+  return `<p class="ak-label">Scores of 256 keys for one query, from −12 to 16. One point more means 2.7 times the weight.</p>
 <div class="ak-strip" data-part="strip"><div data-part="bars">${stripHtml(row, START, false)}</div><div data-part="cuts">${handleHtml(START, row.keys, false)}</div></div>
 <p class="ak-label ak-sub" data-part="heaviest">${shareLabel(row.keys, START, o.share, false)}</p>
 <ol class="ak-shares" data-part="shares">${sharesHtml(row.keys, START, o.share, false)}</ol>
 <div class="ak-controls"><button type="button" name="less" disabled>Remove a cut</button><button type="button" name="more" disabled>Add a cut</button><label><input type="checkbox" name="deal" disabled> deal the keys out in turn</label></div>
 <div class="ak-out ak-plain"><p><span>Plain mean of the pieces’ outputs</span> <b data-part="plain-off">${offText(o.plainOff)}</b></p><div data-part="plain">${outputHtml(o.plain, row.ref)}</div></div>
 <div class="ak-out ak-merged"><p><span>Merged by weight</span> <b data-part="merged-off">${offText(o.mergedOff)}</b></p><div data-part="merged">${outputHtml(o.merged, row.ref)}</div></div>
-<p class="ak-foot">Bars are the 64 numbers of the output, and the dark ticks are where they belong. The error is the length of the difference over the length of the right output.</p>`;
+<p class="ak-foot">Bars are the 64 numbers of the output, and the short lines are the right values. The error is the length of the difference over the length of the right output.</p>`;
 }
