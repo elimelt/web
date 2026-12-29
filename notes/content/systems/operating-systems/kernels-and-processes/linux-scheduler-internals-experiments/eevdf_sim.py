@@ -6,6 +6,11 @@ features: PLACE_LAG, PLACE_DEADLINE_INITIAL, RUN_TO_PARITY, PREEMPT_SHORT,
 DELAY_DEQUEUE, DELAY_ZERO, WAKEUP_PREEMPTION; HRTICK off. One cfs_rq, no
 group scheduling, no load balancing, no wakeup or switch overhead.
 
+Sim.polls, set on the class before use: a periodic task reads its own CPU
+clock all the time, as the probe in schedlab.c does. Each read makes the kernel
+account for the task (task_sched_runtime), so it notices the end of its request
+at once instead of at the next tick.
+
 Task spec (dict):
   name, nice, slice (us, 0 = default), and either
   kind="hog" (runnable from t=0 forever) or
@@ -41,12 +46,16 @@ class Ent:
         self.next_act = 0  # index of the next activation
         self.pending = None  # release time of the activation being served
         self.lat = []
+        self.released = 0.0
+        self.fin = []  # from release to the end of the work
 
     def vd(self, d):  # calc_delta_fair
         return d * 1024.0 / self.w
 
 
 class Sim:
+    polls = False
+
     def __init__(self, specs, horizon, tick0=0.0):
         self.e = [Ent(i, s) for i, s in enumerate(specs)]
         self.horizon = horizon
@@ -210,7 +219,7 @@ class Sim:
     def wake(self, x, release):
         self.update_curr()
         x.remaining = x.work
-        x.pending = release
+        x.pending = x.released = release
         if x.delayed:
             self.update_lag(x)
             if x.vlag > 0:
@@ -288,7 +297,14 @@ class Sim:
             for x in self.e:
                 if x.kind == "periodic" and x.delayed and x.next_act < len(x.wakes) and x.wakes[x.next_act] < tw:
                     tw, wx = x.wakes[x.next_act], x
-            t = min(tc, tw, nt)
+            tp = float("inf")
+            if (self.polls and c is not None and c.kind == "periodic"
+                    and self.nr_queued() > 1):
+                stop = c.deadline
+                if c.vprot > c.v:
+                    stop = min(stop, c.vprot)
+                tp = self.tlast + max(0.5, (stop - c.v) * c.w / 1024)
+            t = min(tc, tw, nt, tp)
             if t > self.horizon:
                 self.t = self.horizon
                 self.update_curr()
@@ -296,12 +312,14 @@ class Sim:
             self.t = t
             if t == tc:
                 self.update_curr()
+                c.fin.append(t - c.released)
                 if c.next_act < len(c.wakes) and c.wakes[c.next_act] <= t:
                     # next release already passed: start it at once, no sleep
                     rel = c.wakes[c.next_act]
                     c.next_act += 1
                     c.remaining = c.work
                     c.lat.append(t - rel)
+                    c.released = rel
                 else:
                     self.sleep()
             elif t == tw:
@@ -313,14 +331,16 @@ class Sim:
                 self.update_curr()
                 if self.need:
                     self.schedule()
-                nt += TICK
+                if t == nt:
+                    nt += TICK
             self.snap()
         return self
 
 
 def summary(sim):
     return {"runs": [[i, round(a, 6), round(b, 6)] for i, a, b in sim.runs],
-            "lat": [[round(l, 6) for l in x.lat] for x in sim.e]}
+            "lat": [[round(l, 6) for l in x.lat] for x in sim.e],
+            "fin": [[round(l, 6) for l in x.fin] for x in sim.e]}
 
 
 if __name__ == "__main__":
