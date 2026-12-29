@@ -10,7 +10,8 @@ test("the states the text names", () => {
   assert.deepEqual([height(chain.first), total(chain.first)], [7, 28]);
   assert.deepEqual([height(chain.smaller), total(chain.smaller)], [1, 7]);
   assert.deepEqual([chain.moved.first.length, chain.moved.smaller.length], [7, 1]);
-  for (const [merges, h] of [["ab cd ef gh", 1], ["ab cd ef gh ac eg", 2], [HALVES, 3]] as const) {
+  // The last one puts a set 2 steps high under one as large but only 1 step high.
+  for (const [merges, h] of [["ab cd ef gh", 1], ["ab cd ef gh ac eg", 2], [HALVES, 3], ["ab cd ac ef eg eh", 2], ["ab cd ac ef eg eh ae", 3]] as const) {
     assert.equal(height(play(merges).smaller), h, merges);
   }
 });
@@ -39,6 +40,13 @@ test("every order of merges stays within the recorded tallest trees", () => {
     const all = sets(s);
     for (const a of all) for (const b of all) if (a !== b) {
       const next = merge(s, a[0], b[0]);
+      // The text: a merge makes a higher tree when what goes under is at least as high.
+      for (const rule of ["first", "smaller"] as const) {
+        const high = (set: number[]) => Math.max(...set.map((v) => depth(s[rule], v)));
+        const [under, over] = next.moved[rule].includes(a[0]) ? [high(a), high(b)] : [high(b), high(a)];
+        const joined = Math.max(...[...a, ...b].map((v) => depth(next[rule], v)));
+        assert.equal(joined > Math.max(high(a), high(b)), under >= over);
+      }
       // What moved is what got one step deeper, and nothing else changed depth.
       for (const rule of ["first", "smaller"] as const) {
         for (let v = 0; v < DOTS.length; v++) assert.equal(depth(next[rule], v) - depth(s[rule], v), next.moved[rule].includes(v) ? 1 : 0);

@@ -41,7 +41,7 @@ export function forestSvg(f: Forest, moved: readonly number[], at: Places): stri
 }
 
 export function countHtml(f: Forest): string {
-  return `<b>${steps(height(f))}</b> at most, ${total(f)} in all`;
+  return `<b>${steps(height(f))}</b> at most<br>${total(f)} added up`;
 }
 
 export const label = (rule: Rule, f: Forest): string => `${NAMES[rule]}. ${describe(f)}.`;
@@ -72,4 +72,3 @@ export function render(): string {
 <div class="tr-sides">${side("first", s)}${side("smaller", s)}</div>
 <p class="tr-key"><span class="tr-swatch"></span>one step farther from its name since the last merge</p>`;
 }
-
