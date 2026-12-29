@@ -23,7 +23,7 @@ export function outcome(log: Log, choice: Choice, r = play(log, choice)): string
     const from = r.acks.lastIndexOf(true, NOW - 1) + 2;
     return `<b>Nothing is lost.</b> S1 was only cut off and returns in second 13. No write was accepted from second ${from} to second ${first - 1}.`;
   }
-  if (lost) return `<b class="pl-bad">${lost} keys are gone.</b> S3 had received only part of the copy, and starts empty. S1 still had all ${lost}, until it came back and was made the backup of S3.`;
+  if (lost) return `<b class="pl-bad">${lost} keys are gone.</b> The copy to S3 wasn’t finished, so S3 starts empty. S1 still had all ${lost}, until it came back and was made the backup of S3.`;
   return "<b>Nothing is lost,</b> and S3 accepts writes at once. S1 was only cut off: it comes back as the backup.";
 }
 
