@@ -2,13 +2,14 @@
 
 Four small captures from Wireshark's test suite, pinned to one commit and
 checked by SHA-256: a TLS session over TCP, two HTTP/2 transfers and a QUIC
-connection. All hold whole Ethernet frames from real hosts. They are
-downloaded into ./data/ and not committed.
+connection. All hold whole packets in Ethernet framing. The 56 frames of
+rsasnakeoil2.pcap were recorded on a loopback interface and never crossed a
+link. The files are downloaded into ./data/ and not committed.
 
 Some frames are larger than an Ethernet frame can be, because the capturing
 host recorded them before its network card split them (TCP segmentation
-offload). `wire_frames()` keeps only frames of at most 1514 bytes, the size
-that actually crosses an Ethernet link without its 4-byte FCS.
+offload). `wire_frames()` keeps only frames of at most 1514 bytes, the most
+an ordinary Ethernet link carries, not counting its 4-byte FCS.
 """
 
 from __future__ import annotations
