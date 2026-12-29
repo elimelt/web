@@ -2,11 +2,8 @@
 title: Distributed Systems Foundations
 category: Distributed Systems
 tags:
-  - distributed systems
-  - clocks
-  - ordering
-  - failure detection
-  - rpc
+  - clocks-and-ordering
+  - fault-tolerance
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen

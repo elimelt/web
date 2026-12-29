@@ -1,10 +1,5 @@
 ---
 title: Reference
-category: Reference
-tags:
-  - reference
-  - cheatsheets
-  - slides
 date: 2026-07-31
 updated: 2026-12-22
 authors:

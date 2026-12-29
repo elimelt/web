@@ -1,11 +1,6 @@
 ---
 title: Natural Language Processing
-category: Natural Language Processing
-tags:
-  - nlp
-  - tokenization
-  - classification
-  - neural networks
+category: Machine Learning
 date: 2026-07-31
 updated: 2026-12-22
 authors:
