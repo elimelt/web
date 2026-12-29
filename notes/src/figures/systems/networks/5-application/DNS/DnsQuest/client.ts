@@ -1,8 +1,8 @@
 // Browser side: a press on a zone sends the question to its server.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { ask, answers, finish, next, start, wait, zones, type State } from "./model.ts";
-import { bare, cacheHtml, opening, questionHtml, replyHtml, scoreHtml } from "./render.ts";
+import { ask, answers, next, start, wait, zones, type State } from "./model.ts";
+import { bare, cacheHtml, named, opening, questionHtml, replyHtml, scoreHtml } from "./render.ts";
 
 define("dns-quest", (root) => {
   let s = opening();
@@ -53,14 +53,8 @@ define("dns-quest", (root) => {
   enable(root);
   draw();
   return {
-    /** "detour", "solved", or "solved" and then jobs: names, or +seconds to wait. */
     apply(state) {
-      s = opening();
-      if (state === "detour") s = ask(s, "com.");
-      else {
-        s = finish(s);
-        for (const w of state.split(" ").slice(1)) s = w[0] === "+" ? wait(s, Number(w)) : finish(start(s, w));
-      }
+      s = named(state);
       draw();
     },
   };

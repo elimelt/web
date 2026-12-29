@@ -1,10 +1,18 @@
 // Markup for the lookup game: the question, the last reply as it came, and
 // the cache, whose rows are also the servers to ask.
 
-import { JOBS, answers, ask, fresh, meaning, next, span, zones, type Rec, type Sent, type State } from "./model.ts";
+import { JOBS, answers, ask, finish, fresh, meaning, next, span, start, wait, zones, type Rec, type Sent, type State } from "./model.ts";
 
 /** The page opens after the first query. */
 export const opening = (): State => ask(fresh(), ".");
+
+/** The state a phrase in the text names: "ask" and then the zones pressed, or
+ *  "solved" and then jobs to look up, or +seconds to wait. */
+export function named(state: string): State {
+  const [verb, ...words] = state.split(" ");
+  if (verb === "ask") return words.reduce(ask, opening());
+  return words.reduce((s, w) => (w[0] === "+" ? wait(s, Number(w)) : finish(start(s, w))), finish(opening()));
+}
 
 export const bare = (n: string): string => (n === "." ? "root" : n.replace(/\.$/, ""));
 const b = (n: string) => `<b>${bare(n)}</b>`;
@@ -29,6 +37,8 @@ function sentence(q: Sent): string {
     case "alias":
       return `${b(q.name)} is another name for ${b(r.answer.at(-1)![3])}.`;
     case "referral":
+      // Glue for the very name that was asked about.
+      if (ns![3] === q.name) return `That machine runs ${b(ns![0])} itself, so I keep a copy of its address: ${b(r.additional[0][3])}.`;
       return `I don’t have that. Ask ${b(ns![3])}, which runs ${b(ns![0])}, at ${b(r.additional[0][3])}.`;
     case "no-address":
       return `I don’t have that. Ask ${b(ns![3])}, which runs ${b(ns![0])}.`;
@@ -56,7 +66,7 @@ function recordsHtml(q: Sent): string {
 export function replyHtml(s: State, note = ""): string {
   const q = s.sent.at(-1);
   if (!q) return note || `<p class="dq-said">${s.questions.length ? "Nothing sent yet." : "Nothing had to be sent."}</p>`;
-  return `<p class="dq-from">${q.server}, ${q.zone === "." ? "a root server" : `for ${bare(q.zone)}`}</p>
+  return `<p class="dq-from">You asked ${q.server}, ${q.zone === "." ? "a root server" : `which runs ${bare(q.zone)}`}, about ${bare(q.name)}</p>
 <p class="dq-said">“${sentence(q)}”</p>${recordsHtml(q)}${q.news || meaning(q.reply) === "refused" ? "" : `<p class="dq-stale">You knew that already.</p>`}`;
 }
 
@@ -99,7 +109,7 @@ export function render(): string {
 <p class="dq-score"><span data-part="score" aria-live="polite">${scoreHtml(s)}</span><button type="button" name="step" data-part="step" disabled>Show the next step</button></p>
 <div class="dq-more" data-part="more" hidden><p><span class="dq-label">Now find</span> ${names}</p>
 <p><span class="dq-label">or first wait</span> <button type="button" name="wait" value="600" disabled>10 minutes</button><button type="button" name="wait" value="7200" disabled>2 hours</button><button type="button" name="wait" value="172800" disabled>2 days</button></p></div>
-<p class="dq-note">The replies were recorded from NSD, a name server in wide use, on a small DNS built for this note. Real zones have several servers each; these have one.</p>`;
+<p class="dq-note">The replies were recorded from NSD, a name server, on a small DNS built for this note. Each zone here has one server; real ones have several.</p>`;
 }
 
 export { next };

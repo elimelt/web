@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { JOBS, ask, finish, fresh, next, start, wait, zones, type State } from "./model.ts";
+import { named, questionHtml, replyHtml, scoreHtml } from "./render.ts";
 
 // The Python resolver of DNS-experiments, asking the real servers over UDP.
 const file = new URL("../../../../../../../content/systems/networks/5-application/DNS-experiments/runs.json", import.meta.url);
@@ -79,4 +80,26 @@ test("the text's numbers", () => {
   assert.equal(count(s, "shop.example.com."), 4);
   assert.equal(count(wait(s, 172800), "www.example.com."), 5);
   assert.equal(next(ask(fresh(), ".")), "com.");
+});
+
+const text = readFileSync(new URL("../../../../../../../content/systems/networks/5-application/DNS.mdx", import.meta.url), "utf8");
+
+test("every state that the text names shows what its sentence says", () => {
+  const said = (state: string) => {
+    const s = named(state);
+    return [questionHtml(s), replyHtml(s), scoreHtml(s)].join(" ").replace(/<[^>]+>/g, "");
+  };
+  const shows: Record<string, RegExp> = {
+    "ask com. example.com.": /Where is ns1\.example\.net\?.*You asked 192\.0\.2\.10, which runs com, about www\.example\.com/s,
+    "ask com. example.com. com.": /which runs com, about ns1\.example\.net.*Refused/s,
+    "ask com. example.com. . net.": /which runs net, about ns1\.example\.net.*keep a copy of its address: 198\.51\.100\.53/s,
+    "solved mail.example.com.": /203\.0\.113\.25 after 1 query\./,
+    "solved +600 www.example.com.": /203\.0\.113\.80 after 1 query\./,
+    "solved shop.example.com.": /203\.0\.113\.90 after 4 queries\./,
+    "solved wwww.example.com.": /There is no wwww\.example\.com.*No address after 1 query\./s,
+    "solved example.com.": /example\.com exists, but it has no address.*No address after 1 query\./s,
+  };
+  const used = [...text.matchAll(/<Try on="resolution" do="([^"]+)">/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(used), new Set(Object.keys(shows)));
+  for (const u of used) assert.match(said(u), shows[u], u);
 });

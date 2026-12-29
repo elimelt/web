@@ -29,6 +29,7 @@ export function render(): string {
       `<label><input type="checkbox" name="keep" value="${i}" checked disabled><span><b>${bare(name)}</b> <span class="db-data">${type === "NS" ? "is run by" : "is at"} ${bare(data)}</span></span></label>`,
   ).join("");
   return `<div class="db-columns"><fieldset><legend>The reply of 198.51.100.77. Keep:</legend>${rows}</fieldset>
-<div><p class="db-head">Later, your users look up</p><ul data-part="later">${laterHtml(keep)}</ul></div></div>
-<p class="db-verdict" data-part="verdict" aria-live="polite">${verdictHtml(keep)}</p>`;
+<div><p class="db-head">Later, three users look up</p><ul data-part="later">${laterHtml(keep)}</ul></div></div>
+<p class="db-verdict" data-part="verdict" aria-live="polite">${verdictHtml(keep)}</p>
+<p class="db-note">You knew nothing under com before. Each lookup starts from what you kept here.</p>`;
 }

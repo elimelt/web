@@ -23,3 +23,9 @@ test("the zone rule keeps what misleads nobody, and what Unbound keeps", () => {
   const cache = (JSON.parse(readFileSync(file, "utf8")).liar["cache after the liar's reply"] as string[]).map((l) => l.split("\t").toSpliced(1, 2).join(" "));
   RECORDS.forEach((r, i) => assert.equal(cache.includes(r.toSpliced(1, 1).join(" ")), keep[i], r.join(" ")));
 });
+
+test("the harm of each false record by itself, as the text has it", () => {
+  const misled = (state: string) => later([...state].map((c) => c === "x")).filter((l) => l.address === LIAR).map((l) => l.name);
+  assert.deepEqual(misled("xx.xx"), ["www.example.com."]);
+  assert.deepEqual(misled("xxxx."), ["www.example.com.", "mail.example.com."]);
+});
