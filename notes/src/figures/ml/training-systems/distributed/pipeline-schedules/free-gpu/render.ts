@@ -1,6 +1,6 @@
 // Markup for the free GPU puzzle: 1F1B above, the reader's rule below, on one
 // scale, with the earliest possible end as a line behind both. On a phone only
-// the first and the last microbatch keep their numbers.
+// the first and the last microbatch keep their numbers, and weight gradients none.
 
 import { FLOOR, GPUS, MICROBATCHES, byRule, idle, oneForwardOneBackward, zbH1, type Job, type Run } from "./model.ts";
 
