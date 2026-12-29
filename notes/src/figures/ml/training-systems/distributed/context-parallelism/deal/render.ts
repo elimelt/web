@@ -3,8 +3,8 @@
 
 import { GPUS, QUARTERS, S, SLICE, dealt, outcome, ownersOf, type Deal, type Outcome } from "./model.ts";
 
-/** Pairs of the last quarter of one document, the most one GPU can be dealt. */
-const WIDEST = 904;
+/** Bars are drawn against a fair share, on one scale in both figures: no deal reaches twice a share. */
+export const WIDEST = 2;
 const pct = (x: number): string => `${+(x * 100).toFixed(2)}%`;
 
 export const START = 40;
@@ -25,8 +25,10 @@ export function triangle(o: Outcome, boundary = S): string {
 
 export function rowLabels(o: Outcome): string {
   return o.runs
-    .filter((r) => r.to - r.from > 2)
-    .map((r) => `<span class="cp-tag cp-${GPUS[r.gpu]}" style="top:${pct(r.from / S)};height:${pct((r.to - r.from) / S)}">${GPUS[r.gpu]}</span>`)
+    .map((r) => {
+      const tokens = r.to - r.from;
+      return `<span class="cp-tag cp-${GPUS[r.gpu]}${tokens > 2 ? "" : " cp-thin"}" style="top:${pct(r.from / S)};height:${pct(tokens / S)}">${tokens > 2 ? GPUS[r.gpu] : ""}</span>`;
+    })
     .join("");
 }
 
@@ -42,11 +44,11 @@ export function sliceButtons(slices: string): string {
 export function bars(o: Outcome): string {
   const rows = GPUS.map((g, i) => {
     const mine = o.runs.filter((r) => r.gpu === i);
-    const pieces = (mine.length > 4 ? [{ pairs: o.work[i] }] : mine).map((r) => `<i class="cp-${g}" style="width:${pct(r.pairs / WIDEST)}"></i>`).join("");
+    const pieces = (mine.length > 4 ? [{ pairs: o.work[i] }] : mine).map((r) => `<i class="cp-${g}" style="width:${pct(r.pairs / o.share / WIDEST)}"></i>`).join("");
     const top = i === o.busiest && o.slowdown > 1.005;
     return `<div class="cp-row"><span class="cp-gpu">${g}</span><span class="cp-bar">${pieces}</span><span class="cp-times${top ? " cp-top" : ""}">${(o.work[i] / o.share).toFixed(2)}</span></div>`;
   }).join("");
-  return `<div class="cp-rows">${rows}<span class="cp-share" style="--at:${(o.share / WIDEST).toFixed(4)}"></span></div>`;
+  return `<div class="cp-rows">${rows}<span class="cp-share" style="--at:${1 / WIDEST}"></span></div>`;
 }
 
 export function verdict(o: Outcome): string {

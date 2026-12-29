@@ -47,15 +47,17 @@ export function dealt(kind: Deal, boundary: number): number[] {
   return [...ends(0, boundary), ...ends(boundary, S)];
 }
 
-export function outcome(owners: number[], boundary = S): Outcome {
+export function outcome(owners: number[], boundary = S, kind?: Deal): Outcome {
   const runs: Run[] = [];
   const work = GPUS.map(() => 0);
   owners.forEach((gpu, p) => {
     const doc = p < boundary ? 0 : boundary;
     const pairs = p - doc + 1;
     const last = runs.at(-1);
-    // A slice stays whole in the drawing, though its neighbour is the same GPU's.
-    if (last && last.gpu === gpu && last.doc === doc && p % SLICE) {
+    // Two slices of the same GPU side by side stay two in the drawing. Dealt by
+    // document, that happens in the middle of each.
+    const starts = kind === "docs" ? 2 * (p - doc) === (p < boundary ? boundary : S) - doc : p % SLICE === 0;
+    if (last && last.gpu === gpu && last.doc === doc && !starts) {
       last.to = p + 1;
       last.pairs += pairs;
     } else runs.push({ gpu, from: p, to: p + 1, doc, pairs });
