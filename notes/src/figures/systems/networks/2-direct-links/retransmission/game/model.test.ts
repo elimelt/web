@@ -44,13 +44,25 @@ test("every configuration that breaks has a line that breaks it", () => {
 });
 
 test("claims in the text", () => {
-  assert.deepEqual(run().map(text), ["PAY", "PAY1", "PAY1", "PAY10", "PAY10", "PAY10", "PAY100"]);
-  assert.equal(OPENS.single, 1);
-  assert.equal(attack(start(single[1].config), single[1].config).path!.length, 6);
-  assert.equal(after(single[1].config, "frame, timer, frame, ack, lose frame, ack").broken!.how, "forgot");
+  assert.deepEqual(run().map(text), ["PAY", "PAY2", "PAY2", "PAY25", "PAY25", "PAY25", "PAY255"]);
+  assert.equal(windows[OPENS.windows].label, "3,2");
+  assert.equal(attack(start(single[0].config), single[0].config).path!.length, 6);
+  assert.equal(after(single[0].config, "frame, timer, frame, ack, lose frame, ack").broken!.how, "forgot");
   assert.equal(after(config(4, 4, 1), "lose frame, frame, ack").broken!.how, "forgot");
-  assert.deepEqual(after(config(4, 3, 3), "frame, frame, frame, timer, frame").broken, { how: "took", got: 0, place: 4 });
-  assert.deepEqual(overtaking.map(({ config: c }) => attack(start(c), c).path!.length), [6, 9, 12]);
+  assert.deepEqual(after(config(4, 3, 2), "frame, frame, frame, timer, frame").broken, { how: "took", got: 0, place: 4 });
+  const late = [2, 3, 4].map((n) => config(n, 1, 1, { overtake: true }));
+  assert.deepEqual(late.map((c) => attack(start(c), c).path!.length), [6, 9, 12]);
+  assert.deepEqual([python.rows.length, python.rows.filter((r: { broken: string | null }) => !r.broken).length], [204, 84]);
+});
+
+test("the board gives nothing away until the reader asks or wins", () => {
+  for (const choice of windows) {
+    const { config: c } = choice;
+    const said = verdictHtml(start(c), choice, false);
+    assert.equal(said, `Is there a way to break windows of ${c.send} and ${c.receive}? Try it, or ask for the next move.`);
+    assert.notEqual(verdictHtml(start(c), choice), said);
+  }
+  assert.match(verdictHtml(after(config(4, 3, 2), "frame, frame, frame, timer, frame"), windows[OPENS.windows], false), /Broken/);
 });
 
 test("a frame that arrives early is held, then read in order", () => {

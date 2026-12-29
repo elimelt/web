@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
-import { LOSSES, percent } from "./render.ts";
+import { LOSSES, percent, plotLabel } from "./render.ts";
 
 const R = 9, K = 12;
 
@@ -19,6 +19,13 @@ test("the simulated lines agree with the closed forms", () => {
 test("numbers in the text", () => {
   assert.equal(percent(data.lines.sr["0.05"][R - 1]), "69%");
   assert.equal(percent(0.95 / (0.95 + 12 * 0.05)), "61%");
+  for (const loss of LOSSES) assert.ok(data.lines.gbn[loss][31] - data.lines.gbn[loss][R - 1] < 0.005);
+  assert.ok(data.lines.sr["0.2"][31] - data.lines.sr["0.2"][R + K - 1] > 0.08);
+});
+
+test("the words for a screen reader change with the loss rate", () => {
+  assert.match(plotLabel("0.05"), /5% of frames lost.*Selective Repeat 69%, 93% and 95%/);
+  assert.match(plotLabel("0.2"), /20% of frames lost.*Selective Repeat 43%, 69% and 78%/);
 });
 
 test("measured dots lie by the lines", () => {
