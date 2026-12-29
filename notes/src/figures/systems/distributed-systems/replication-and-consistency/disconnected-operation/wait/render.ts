@@ -15,5 +15,5 @@ export function render(): string {
     .join("");
   return `<label class="lw-ctl"><span>Each record is <output data-part="say">${waitText(LAST)}</output></span><input type="range" name="wait" min="0" max="${LAST}" step="1" value="${LAST}" aria-label="How long a record waits before it is sent" aria-valuetext="${waitText(LAST)}" disabled><span class="lw-ends" aria-hidden="true"><span>at once</span><span>at the end</span></span></label>
 ${body}
-<p class="lw-key"><i class="lw-k1"></i> sent <i class="lw-k2"></i> cancelled first, or never logged. Each bar runs from the first operation to the last.</p>`;
+<p class="lw-key"><i class="lw-k1"></i> sent <i class="lw-k2"></i> not sent. Each bar runs from the first record to the last.</p>`;
 }
