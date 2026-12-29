@@ -1,5 +1,8 @@
 #!/bin/sh
-# Reproduces every number in the Bloom filter note. Run it in the directory
+# Reproduces the counts in the Bloom filter note. The RocksDB part needs no data:
+#   gcc -O2 -o rocksdb_loops rocksdb_loops.c && ./rocksdb_loops 100000 50 200000000 > rocksdb_loops.json
+#   python3 checks.py; python3 checks.py leveldb
+# For the rest, run this in the directory
 # where the HyperLogLog and Count-Min harness (../sketch-experiments) left
 # distinct.bin, the 60,974,808 distinct 64-bit key hashes of the benchmark in
 # order of first appearance; the first 5,843,219 are the keys of hour 0.
