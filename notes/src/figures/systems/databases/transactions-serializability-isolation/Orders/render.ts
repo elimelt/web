@@ -48,7 +48,7 @@ export function gridHtml(state: State): string {
     const head = l === 0 || LEVELS[l - 1].db !== level.db ? `<p class="or-db">${level.db}</p>` : "";
     return `${head}<div class="or-row${l === state.level ? " or-here" : ""}"><span class="or-level">${level.name}</span><span class="or-cells">${cells}</span><span class="or-count">${wrong ? `<b>${wrong}</b> wrong` : "none wrong"}</span></div>`;
   }).join("");
-  return `<div class="or-row or-top"><span class="or-level">order, time down</span><span class="or-cells">${cols}</span><span class="or-count"></span></div>${rows}`;
+  return `<div class="or-row or-top"><span class="or-level">order, top to bottom</span><span class="or-cells">${cols}</span><span class="or-count"></span></div>${rows}`;
 }
 
 export const keyHtml = (): string =>
@@ -58,7 +58,7 @@ export function detailHtml(state: State): string {
   const level = LEVELS[state.level];
   const r = run(state.kind, state.lock, level.id, state.order);
   const v = verdict(state.kind, r);
-  const why = v === "wrong" ? ` <span class="or-why">${edges(state.kind, r).map((e) => reason(state.kind, e)).join(" ")}</span>` : "";
+  const why = v !== "failed" ? ` <span class="or-why">${edges(state.kind, r).map((e) => reason(state.kind, e)).join(" ")}</span>` : "";
   return `<p class="or-which">${level.db}, ${level.name}${state.lock ? ", <code>FOR UPDATE</code>" : ""}</p>
 <div class="tx-heads">${heads()}</div><ol class="tx">${transcript(state.kind, r)}</ol>
 <p class="or-end or-end-${v}"><b>${ending(state.kind, r)}</b>${why}</p>`;
@@ -71,5 +71,5 @@ export function render(state: State = OPENING): string {
 <div class="or-grid" data-part="grid" role="group" aria-label="Twenty orders on seven levels. Arrow keys move.">${gridHtml(state)}</div>
 <p class="or-key">${keyHtml()}</p>
 <div class="or-detail" data-part="detail" aria-live="polite">${detailHtml(state)}</div>
-<p class="or-source">Recorded on PostgreSQL ${VERSIONS.pg.split(" ")[1]} and MySQL ${VERSIONS.mysql.split(" ")[1]}. ${NAME.A} is on the left in every order.</p>`;
+<p class="or-source">Recorded on PostgreSQL ${VERSIONS.pg.split(" ")[1]} and MySQL ${VERSIONS.mysql.split(" ")[1]}. ${NAME.A} is on the left in every order. PostgreSQL treats read uncommitted as read committed.</p>`;
 }

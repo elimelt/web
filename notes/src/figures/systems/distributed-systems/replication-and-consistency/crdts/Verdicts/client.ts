@@ -1,14 +1,8 @@
 import { define, enable, part } from "../../../../../../lib/figure.ts";
-import { START, type Act, type Phone, type State } from "./model.ts";
+import { SCENES, START, type Act, type Phone, type State } from "./model.ts";
 import { cellHtml, cellLabel, joinHtml, verdictsHtml } from "./render.ts";
 
 const NEXT = new Map<Act, Act>([[null, "add"], ["add", "remove"], ["remove", null]]);
-const STATES: Record<string, State> = {
-  start: START,
-  // Ben puts the tent back after hearing of the remove, with a slow clock.
-  slow: { acts: { Ana: ["add", "remove", null], Ben: [null, null, "add"] }, heard: [true, true], slow: true },
-};
-
 const fresh = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 define("tent-rules", (root) => {
@@ -49,7 +43,7 @@ define("tent-rules", (root) => {
   draw();
   return {
     apply(state) {
-      s = fresh(STATES[state]);
+      s = fresh(SCENES[state]);
       draw();
     },
   };

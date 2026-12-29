@@ -38,7 +38,7 @@ export function filesHtml(s: State): string {
 
 export function scoreHtml(s: State): string {
   const t = total(s);
-  return s.times.length ? `<b>${(t / s.times.length).toFixed(1)}</b> writes per batch` : "";
+  return s.times.length ? `<b>${(t / s.times.length).toFixed(1)}</b> writes per batch<br>${t} in all` : "";
 }
 
 export function statusHtml(s: State, least?: number): string {

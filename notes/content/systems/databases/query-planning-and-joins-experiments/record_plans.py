@@ -60,8 +60,12 @@ def main(out):
     res = {"week": {}, "sums": []}
     with psycopg.connect(DSN, autocommit=True) as c:
         res["version"] = c.execute("show server_version").fetchone()[0]
-        c.execute("drop statistics if exists shop_deps")
+        # One ANALYZE for every state, so that only the statistics object and
+        # the index differ between them, never the sample.
         c.execute("drop index if exists orders_cust")
+        c.execute("drop statistics if exists norway")
+        c.execute("create statistics norway on country, currency, language from customers")
+        c.execute("analyze")
 
         def week(index, stats):
             for extra in ((), ("currency",), ("language",), ("currency", "language")):
@@ -72,6 +76,12 @@ def main(out):
                 key += ("/index" if index else "") + ("/stats" if stats else "")
                 res["week"][key] = r
                 print(key, r["rows_read"], flush=True)
+        week(False, True)
+        c.execute("create index orders_cust on orders (cust_id)")
+        week(True, True)
+        c.execute("drop statistics norway")
+        week(True, False)
+        c.execute("drop index orders_cust")
         week(False, False)
         res["four"] = explain(c, FOUR)
         # The true size of every connected set of the four filtered tables.
@@ -89,14 +99,6 @@ def main(out):
             print(s, guess, true, flush=True)
         res["mean_cust"] = c.execute(
             "select attname, n_distinct, most_common_freqs[1:2] from pg_stats where tablename='customers'").fetchall()
-        c.execute("create index orders_cust on orders (cust_id)")
-        week(True, False)
-        c.execute("create statistics shop_deps (dependencies) "
-                  "on country, currency, language from customers")
-        c.execute("analyze customers")
-        week(True, True)
-        c.execute("drop index orders_cust")
-        week(False, True)
     json.dump(res, open(out, "w"), indent=1)
 
 

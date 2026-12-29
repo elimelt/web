@@ -8,9 +8,9 @@ of these:
     ok        request and reply arrive
     request   the request is lost
     reply     the server does the work, the reply is lost
-    crash@i   the server process dies just before the i-th line it would run
+    crash@i   the server process ends just before the i-th line it would run
 
-The server is a real process, killed with os._exit from a trace hook, and
+The server is a real process that ends itself with os._exit in a trace hook, and
 `disk` is a SQLite file, so whatever survives a crash here did survive it.
 A new process starts before the next send. Prints a summary and writes
 break-servers.json, which the figure's test compares with its own model.
@@ -87,7 +87,7 @@ class Server:
                 return trace
 
             sys.settrace(trace)
-            result = space["pay"]("7f", 30)
+            result = space["pay"]("7f", "ana", 30)
             sys.settrace(None)
             print(json.dumps([result, lines]), file=replies, flush=True)
 

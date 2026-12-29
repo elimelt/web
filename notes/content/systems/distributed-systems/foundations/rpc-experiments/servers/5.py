@@ -1,6 +1,6 @@
-def pay(id, amount):
+def pay(id, who, amount):
     with disk.transaction():
         if id not in disk:
-            disk["ana"] -= amount
-            disk[id] = disk["ana"]
+            disk[who] -= amount
+            disk[id] = disk[who]
     return disk[id]

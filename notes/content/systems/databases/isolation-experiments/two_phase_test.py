@@ -102,7 +102,19 @@ def compare(runs, orders, kind, key, items_only=False):
     return same == len(orders)
 
 
+def finished_is_forgotten():
+    """Whoever has finished is in nobody's way, even before the others ask again."""
+    locks = Locks()
+    assert locks.acquire("A", "x", "write") == "granted"
+    assert locks.acquire("B", "y", "write") == "granted"
+    assert locks.acquire("A", "y", "write") == "wait"
+    locks.finish("B")
+    assert locks.acquire("B", "x", "write") == "wait"
+    assert locks.acquire("A", "y", "write") == "granted"
+
+
 if __name__ == "__main__":
+    finished_is_forgotten()
     d = json.load(open(sys.argv[1]))
     good = [compare(d["runs"], d["orders"], k, f"{k}/mysql/SERIALIZABLE") for k in START]
     # Locking only rows that exist is what READ COMMITTED with FOR UPDATE does.

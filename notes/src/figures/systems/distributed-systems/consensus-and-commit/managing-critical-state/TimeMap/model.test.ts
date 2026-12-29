@@ -48,7 +48,7 @@ test("surviving the loss of any one region means every write leaves the leader's
   }
 });
 
-test("19 ms is the least for Virginia among groups of up to 5 that survive any one region", () => {
+test("19 ms is the least for Virginia among groups of up to 7 that survive any one region", () => {
   let least = Infinity;
   const go = (count: number[], from: number, left: number) => {
     if (left === 0) {
@@ -58,7 +58,7 @@ test("19 ms is the least for Virginia among groups of up to 5 that survive any o
     }
     for (let p = from; p < PLACES.length; p++) go(count.map((n, i) => n + Number(i === p)), p, left - 1);
   };
-  for (const n of [2, 3, 4, 5]) go(PLACES.map(() => 0), 0, n);
+  for (const n of [2, 3, 4, 5, 6, 7]) go(PLACES.map(() => 0), 0, n);
   assert.equal(least, 19);
 });
 
@@ -71,6 +71,9 @@ test("numbers the note prints", () => {
   assert.equal(v(three, "Toronto")!.toMajority, 28);
   assert.equal(v("Virginia, Toronto, Iowa, Ireland; leader Virginia; from Virginia")!.toMajority, 28);
   assert.equal(v("Virginia, Toronto, Iowa, Ireland, Tokyo; leader Virginia; from Virginia")!.toMajority, 28);
+  // Losing Toronto costs a group of four or five more than a group of three.
+  assert.equal(v("Virginia, Toronto, Iowa, Ireland; leader Virginia; from Virginia", "Toronto")!.total, 72);
+  assert.equal(v("Virginia, Toronto, Iowa, Ireland, Tokyo; leader Virginia; from Virginia", "Toronto")!.total, 72);
   const book = "Iowa 2, Virginia, Netherlands 2;";
   assert.deepEqual([v(`${book} leader Virginia; from Netherlands`)!.toLeader, v(`${book} leader Virginia; from Netherlands`)!.toMajority], [85, 28]);
   assert.deepEqual([v(`${book} leader Netherlands; from Netherlands`)!.toLeader, v(`${book} leader Netherlands; from Netherlands`)!.toMajority], [1, 85]);

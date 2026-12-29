@@ -44,7 +44,7 @@ export function drawing(r: Run): string {
   for (const [i, a] of r.attempts.entries()) {
     const nth = ["first", "second", "third"][i];
     const start = y;
-    out.push(text((CLIENT + SERVER) / 2, y - 5, `pay(7f, ${AMOUNT})`, "call", "middle"));
+    out.push(text((CLIENT + SERVER) / 2, y - 5, `pay(7f, ana, ${AMOUNT})`, "call", "middle"));
     out.push(arrow(y, true, a.fault === "request"));
     const middle = (CLIENT + SERVER) / 2;
     out.push(cut(i, "request", middle, y + SLANT / 2, a.fault === "request", `Lose the ${nth} request`));
@@ -85,7 +85,7 @@ function serverWork(out: string[], a: Attempt, i: number, nth: string, top: numb
   }
   if (crash) {
     buttons.push(cut(i, a.fault, SERVER, y - 13, true, `Cut the server's power ${WHERE[crash]}, ${nth} request`));
-    out.push(text(SERVER + 16, y - 7, a.lost ? `power cut, ${a.lost === "undone" ? `ana: ${a.balance}` : "memory gone"}` : "power cut", "dead"));
+    out.push(text(SERVER + 16, y - 7, a.lost ? `power cut, ${a.lost === "undone" ? `ana: ${a.balance}` : "note gone"}` : "power cut", "dead"));
     out.push(line(SERVER, y - 4, SERVER, y + 24, "down"), ...buttons);
     return y - 4;
   }
@@ -114,7 +114,7 @@ export const OPENING: { server: number; faults: Fault[] } = { server: 0, faults:
 export function tabsHtml(server: number, done: ReadonlySet<number>): string {
   return SERVERS.map(
     (s, i) =>
-      `<button type="button" data-server="${i}" aria-pressed="${i === server}"${done.has(i) ? ' class="fell"' : ""}><span class="no">${i + 1}</span> <span class="name">${s.name}</span> <span class="state">${done.has(i) ? "broken" : "stands"}</span></button>`,
+      `<button type="button" data-server="${i}" aria-pressed="${i === server}"${done.has(i) ? ' class="fell"' : ""}><span class="no">${i + 1}</span> <span class="name">${s.name}</span> <span class="state">${done.has(i) ? "broken" : "&nbsp;"}</span></button>`,
   ).join("");
 }
 export { SENDS };

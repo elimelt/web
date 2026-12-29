@@ -21,9 +21,10 @@ ${ticks.map((v) => `<line class="ic-grid" x1="${L}" x2="${W - R}" y1="${py(v)}" 
 
 export function panelsHtml(done: boolean): string {
   const at = (done ? held : before).at(-1)!;
+  const other = none.at(-1)!;
   return `
-<div><p>The table’s file <b>${at[1].toFixed(1)} MB</b></p>${panel(1, 35, [0, 10, 20, 30], done)}</div>
-<div><p>Pages read to find one row <b>${at[2].toFixed(0)}</b></p>${panel(2, 35, [0, 10, 20, 30], done)}</div>`;
+<div><p>The table’s file <span><b>${at[1].toFixed(1)} MB</b>, against ${other[1].toFixed(1)}</span></p>${panel(1, 35, [0, 10, 20, 30], done)}</div>
+<div><p>Pages read to find one row <span><b>${at[2].toFixed(0)}</b>, against ${other[2].toFixed(0)}</span></p>${panel(2, 35, [0, 10, 20, 30], done)}</div>`;
 }
 
 export const render = (done: boolean): string => `

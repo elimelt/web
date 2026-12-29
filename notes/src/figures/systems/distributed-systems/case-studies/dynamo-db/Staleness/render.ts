@@ -17,7 +17,7 @@ const timeLabel = (ms: number): string => (ms >= 1000 ? `${ms / 1000} s` : `${ms
 
 function plot(d: Data, mode: Mode, R: number, W: number, width: number): string {
   const L = 62;
-  const right = mode === "up" ? 12 : 72;
+  const right = mode === "up" ? 12 : 82;
   const T = 26;
   const H = 230;
   const height = T + H + 46;

@@ -1,5 +1,6 @@
 """Tests for versions.py: Figure 3 of the paper, random histories against the
-true happened-before relation, and the case the clocks miss.
+true happened-before relation, the case the clocks miss, and a write made after
+a read that missed one.
 
     python3 versions_test.py
 """
@@ -51,17 +52,37 @@ def same_node_twice():
     """Two clients read the same version, and both write through Sx."""
     x = []
     put("Sx", [x], {}, "book")
-    _, ana = get([x])
-    _, ben = get([x])
-    a = put("Sx", [x], ana, "book, pen")
-    b = put("Sx", [x], ben, "book, mug")
+    _, phone = get([x])
+    _, laptop = get([x])
+    a = put("Sx", [x], phone, "book, pen")
+    b = put("Sx", [x], laptop, "book, mug")
     assert (a, b) == ({"Sx": 2}, {"Sx": 3})
     return get([x])[0]
+
+
+def after_a_miss():
+    """A client misses a write, then writes through the node that answered it.
+
+    The write it missed and its own are rivals, so both are kept.
+    """
+    a, d = [], []
+    put("A", [a, d], {}, "book")
+    put("A", [a], get([a])[1], "book, pen")
+    stale, ctx = get([d])
+    assert stale == {"book"}
+    put("D", [d, a], ctx, "book, mug")
+    assert get([a, d])[0] == {"book, pen", "book, mug"}
+    # The same when the node that answered had never heard of the cart.
+    a, d = [], []
+    put("A", [a], {}, "book, pen")
+    put("D", [d, a], get([d])[1], "mug")
+    assert get([a, d])[0] == {"book, pen", "mug"}
 
 
 if __name__ == "__main__":
     figure_3()
     random_histories()
+    after_a_miss()
     left = same_node_twice()
     assert left == {"book, mug"}  # the pen is gone, and no read shows a conflict
     print("all pass. Two clients through one node, what is left:", left)

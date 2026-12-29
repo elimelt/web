@@ -1,3 +1,3 @@
-def pay(id, amount):
-    disk["ana"] -= amount
-    return disk["ana"]
+def pay(id, who, amount):
+    disk[who] -= amount
+    return disk[who]

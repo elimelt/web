@@ -7,19 +7,19 @@ export const PAGES: PageId[] = ["stock", "sold"];
 export const START: Record<PageId, number> = { stock: 10, sold: 0 };
 
 export interface Step {
-  tx: "Ana" | "Ben";
+  tx: "Noor" | "Leo";
   /** Absent on a commit. */
   page?: PageId;
   delta?: number;
 }
 
 export const STEPS: Step[] = [
-  { tx: "Ana", page: "stock", delta: -2 },
-  { tx: "Ana", page: "sold", delta: 2 },
-  { tx: "Ana" },
-  { tx: "Ben", page: "stock", delta: -3 },
-  { tx: "Ben", page: "sold", delta: 3 },
-  { tx: "Ben" },
+  { tx: "Noor", page: "stock", delta: -2 },
+  { tx: "Noor", page: "sold", delta: 2 },
+  { tx: "Noor" },
+  { tx: "Leo", page: "stock", delta: -3 },
+  { tx: "Leo", page: "sold", delta: 3 },
+  { tx: "Leo" },
 ];
 
 export interface Rules {

@@ -10,16 +10,16 @@ export function bodyHtml(w: World): string {
     return `<td${wrong ? ' class="bc-wrong"' : ""}><b>${n}</b>${how ? ` <span class="bc-how">${how}</span>` : ""}${wrong ? ` <span class="bc-off">${wrong}</span>` : ""}</td>`;
   };
   const row = (name: string, f: (p: Phone) => string) => `<tr><th scope="row">${name}</th>${PHONES.map(f).join("")}</tr>`;
-  return `<tr class="bc-birds"><th scope="row">birds it has heard of</th>${PHONES.map((p) => `<td>${dots("Ana", w.phone[p].per.Ana)} ${dots("Ben", w.phone[p].per.Ben)}</td>`).join("")}</tr>
+  return `<tr class="bc-birds"><th scope="row">birds it has heard of</th>${PHONES.map((p) => `<td>${dots("Iris", w.phone[p].per.Iris)} ${dots("Omar", w.phone[p].per.Omar)}</td>`).join("")}</tr>
   ${row("add the two counts", (p) => cell(p, w.phone[p].sum))}
   ${row("keep the larger", (p) => cell(p, w.phone[p].max))}
-  ${row("keep the larger for each phone", (p) => cell(p, heard(p), `${w.phone[p].per.Ana} + ${w.phone[p].per.Ben}`))}`;
+  ${row("keep the larger for each phone", (p) => cell(p, heard(p), `${w.phone[p].per.Iris} + ${w.phone[p].per.Omar}`))}`;
 }
 
 export function copiesHtml(w: World): string {
   const first = Math.max(0, w.sent.length - 5);
   return w.sent.slice(first).map((m, i) => `<button type="button" class="bc-copy" data-deliver="${first + i}" disabled aria-label="Deliver ${m.from}’s copy with ${total(m.copy.per)} birds to ${other(m.from)}, arrived ${m.arrived} times">
-    <span>${m.from} to ${other(m.from)}</span> ${dots("Ana", m.copy.per.Ana)} ${dots("Ben", m.copy.per.Ben)} <span class="bc-times">${m.arrived ? `arrived${m.arrived > 1 ? ` ${m.arrived}×` : ""}` : "on its way"}</span></button>`).join("");
+    <span>${m.from} to ${other(m.from)}</span> ${dots("Iris", m.copy.per.Iris)} ${dots("Omar", m.copy.per.Omar)} <span class="bc-times">${m.arrived ? `arrived${m.arrived > 1 ? ` ${m.arrived}×` : ""}` : "on its way"}</span></button>`).join("");
 }
 export const full = (w: World, p: Phone) => w.birds[p] >= MOST;
 

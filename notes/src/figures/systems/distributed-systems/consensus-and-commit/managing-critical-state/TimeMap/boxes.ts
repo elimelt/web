@@ -31,16 +31,22 @@ export function spotAt(leader: number, spots: Spot[], p: number): [number, numbe
 }
 
 /** Text anchor and offset of a label, by side. */
-export const LABEL = [
+const LABEL = [
   { dx: DOT, dy: 4.5, anchor: "start" },
   { dx: -DOT, dy: 4.5, anchor: "end" },
-  { dx: 0, dy: -DOT - 1, anchor: "middle" },
-  { dx: 0, dy: DOT + 10, anchor: "middle" },
+  { dx: 0, dy: -DOT - 2, anchor: "middle" },
+  { dx: 0, dy: DOT + 11, anchor: "middle" },
 ] as const;
 
-export function labelBox(x: number, y: number, side: number, text: string, of: number): Box {
-  const w = wide(text);
+/** Where a label starts from its place. The leader's stands farther off, clear of the replicas around it. */
+export function labelAt(side: number, middle: boolean): { dx: number; dy: number; anchor: "start" | "end" | "middle" } {
   const { dx, dy, anchor } = LABEL[side];
+  return { dx: dx + (middle ? 5 * Math.sign(dx) : 0), dy: dy + (middle && !dx ? 5 * Math.sign(dy) : 0), anchor };
+}
+
+export function labelBox(x: number, y: number, side: number, text: string, of: number, middle = false): Box {
+  const w = wide(text);
+  const { dx, dy, anchor } = labelAt(side, middle);
   const x0 = x + dx - (anchor === "start" ? 0 : anchor === "end" ? w : w / 2);
   return { x0, x1: x0 + w, y0: y + dy - 11, y1: y + dy + 4, of };
 }
@@ -51,9 +57,9 @@ export function boxes(leader: number, spots: Spot[]): Box[] {
   const out: Box[] = [];
   PLACES.forEach((name, p) => {
     const [x, y] = spotAt(leader, spots, p);
-    const r = p === leader ? 14 : 12;
+    const r = p === leader ? 16 : 12;
     out.push({ x0: x - r, x1: x + r, y0: y - r, y1: y + r, of: p });
-    out.push(labelBox(x, y, spots[p].side, name, p));
+    out.push(labelBox(x, y, spots[p].side, name, p, p === leader));
   });
   RINGS.forEach((ms, i) => {
     const [x, y] = at(ms, spots[PLACES.length + i].angle);

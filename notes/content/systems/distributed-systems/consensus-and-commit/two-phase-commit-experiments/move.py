@@ -1,7 +1,8 @@
 """Move crates between two PostgreSQL servers: both change, or neither does.
 
 Needs max_prepared_transactions > 0 on both servers, and an existing,
-empty file named by DECIDED. crash_test.py kills this program after every
+empty file named by DECIDED. Transactions are named move-1, move-2, ...:
+recover() leaves other people's alone. crash_test.py kills this program after every
 line of move() and checks what recover() makes of it.
 """
 import os
@@ -47,5 +48,5 @@ def recover():
         for (t,) in rows.fetchall():
             if t in decided:
                 db(f"COMMIT PREPARED '{t}'")
-            else:
+            elif t.startswith("move-"):
                 db(f"ROLLBACK PREPARED '{t}'")

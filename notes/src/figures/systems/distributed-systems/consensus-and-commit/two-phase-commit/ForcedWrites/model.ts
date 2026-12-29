@@ -2,7 +2,7 @@
 // Elko (1), and a switch for every kind of log record: forced (its writer
 // waits for the disk) or not (a crash may lose it). search() explores every
 // order of deliveries, crashes, restarts, timeouts and late disk writes, with
-// at most two crashes, breadth first, so the run it returns is a shortest one
+// at most two crashes (or as many as asked for, up to three), breadth first, so the run it returns is a shortest one
 // in which the move is committed somewhere and aborted somewhere else.
 //
 // The page ships only the answers, in verdicts.json, written by build.ts.
@@ -58,7 +58,7 @@ export interface Step {
 const SAID = { commit: 1, abort: 2 };
 
 /** plain: leave out timeouts, and questions that a known decision will answer. */
-function* steps(s: State, { forced, unknown }: Setting, plain: boolean): Generator<[State, Step]> {
+function* steps(s: State, { forced, unknown }: Setting, plain: boolean, most: number): Generator<[State, Step]> {
   const copy = (): State => ({ ...s, p: [...s.p], plog: [...s.plog], pbuf: [...s.pbuf] });
   const cWrite = (t: State, bit: number, force: boolean) => {
     t.buf |= bit;
@@ -173,7 +173,7 @@ function* steps(s: State, { forced, unknown }: Setting, plain: boolean): Generat
       t.net |= 1 << (M_ASK + i);
       yield [t, { who: i, what: "ask" }];
     }
-    if (s.p[i] !== DOWN && s.crashes < 2) {
+    if (s.p[i] !== DOWN && s.crashes < most) {
       const t = copy();
       t.p[i] = DOWN;
       t.pbuf[i] = 0;
@@ -199,7 +199,7 @@ function* steps(s: State, { forced, unknown }: Setting, plain: boolean): Generat
     decide(t, "abort");
     yield [t, { who: "C", what: "timeout" }];
   }
-  if (s.role !== DOWN && s.role !== IDLE && s.crashes < 2) {
+  if (s.role !== DOWN && s.role !== IDLE && s.crashes < most) {
     const t = copy();
     Object.assign(t, { role: DOWN, buf: 0, votes: 0, acks: 0, crashes: s.crashes + 1 });
     yield [t, { who: "C", what: "crash", note: s.buf }];
@@ -226,12 +226,12 @@ const pack = (s: State): number => {
   return (hi * 2 ** 18 + mid) * 2 ** 14 + s.net;
 };
 
-export function search(setting: Setting, plain = false): { run: Step[] | null; states: number } {
+export function search(setting: Setting, plain = false, crashes = 2): { run: Step[] | null; states: number } {
   const first: State = { role: IDLE, log: 0, buf: 0, votes: 0, acks: 0, p: [WORKING, WORKING], plog: [0, 0], pbuf: [0, 0], net: 0, crashes: 0, said: 0 };
   const seen = new Set([pack(first)]);
   const queue: { s: State; from: number; step: Step | null }[] = [{ s: first, from: -1, step: null }];
   for (let at = 0; at < queue.length; at++) {
-    for (const [t, step] of steps(queue[at].s, setting, plain)) {
+    for (const [t, step] of steps(queue[at].s, setting, plain, crashes)) {
       if (t.said === 3) {
         const run = [step];
         for (let i = at; queue[i].step; i = queue[i].from) run.unshift(queue[i].step!);
@@ -287,14 +287,22 @@ export function tell(run: Step[]): string[] {
   return out;
 }
 
+export interface Loss {
+  rec: Rec;
+  who: "C" | 0 | 1;
+}
+
 /** The record whose loss starts the trouble: the one the last crash took. */
-export function lost(run: Step[]): Rec | null {
-  let found: Rec | null = null;
+export function lost(run: Step[]): Loss | null {
+  let found: Loss | null = null;
   const last: Partial<Record<"C" | 0 | 1, Rec>> = { C: "list" };
   for (const { who, what, note } of run) {
     if (what === "yes") last[who] = "yes";
     if (what === "commit" || what === "abort") last[who] = `${what}${who === "C" ? "C" : "P"}`;
-    if (what === "crash" && note) found = last[who] ?? null;
+    if (what === "crash" && note) {
+      const rec = last[who];
+      found = rec ? { rec, who } : null;
+    }
   }
   return found;
 }
@@ -304,7 +312,7 @@ export interface Verdict {
   /** States seen by the search that found nothing, or before it found a run. */
   states: number;
   story?: string[];
-  lost?: Rec;
+  lost?: Loss;
 }
 
 export function judge(setting: Setting): Verdict {

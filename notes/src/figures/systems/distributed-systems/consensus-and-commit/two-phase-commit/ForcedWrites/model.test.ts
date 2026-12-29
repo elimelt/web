@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { allSettings, cost, judge, keyOf, search, settingOf } from "./model.ts";
-import { render, verdict } from "./render.ts";
+import { lostBox, render, spare, verdict } from "./render.ts";
 import verdicts from "./verdicts.json" with { type: "json" };
 
 const at = "../../../../../../../content/systems/distributed-systems/consensus-and-commit/two-phase-commit-experiments/waits.json";
@@ -34,9 +34,22 @@ test("exactly two settings can spare nothing more: presumed abort and presumed c
 test("each story takes one unforced record", () => {
   for (const [key, i] of Object.entries(verdicts.settings)) {
     if (i < 0) continue;
-    const lost = verdicts.stories[i].lost!;
+    const lost = verdicts.stories[i].lost.rec;
     assert.ok(!settingOf(key).forced.has(lost as never), `${key} ${lost}`);
   }
+});
+
+test("a safe setting says how many kinds of record are forced for nothing", () => {
+  assert.deepEqual(spare(settingOf("abort:011010")), []);
+  assert.deepEqual(spare(settingOf("commit:111001")), []);
+  assert.deepEqual(spare(settingOf("abort:111111")), ["list", "abortC", "abortP"]);
+  assert.deepEqual(spare(settingOf("commit:111111")), ["abortC", "commitP"]);
+});
+
+test("only the box of the machine that crashed is struck out", () => {
+  assert.equal(lostBox(settingOf("abort:011000")), "commit commitP 3");
+  assert.equal(lostBox(settingOf("commit:011001")), "abort list 1");
+  assert.equal(render().match(/class="fw-lost"/g)?.length, 1);
 });
 
 test("the markup is finished before any script runs", () => {

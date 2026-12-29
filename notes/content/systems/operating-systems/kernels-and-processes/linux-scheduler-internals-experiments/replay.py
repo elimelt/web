@@ -12,11 +12,17 @@ import gzip
 import json
 import sys
 
-from eevdf_pick import V, pick
+from eevdf_pick import pick
 
 TICK = 4_000_000
 BLUR = 20_000  # ns: picklog notices gaps longer than this
 SETTLE = 200_000_000  # skip the start, when tasks are still being set up
+
+
+def V(queue):
+    """The even share: the average of all v, by weight."""
+    weights = sum(t["weight"] for t in queue)
+    return sum(t["weight"] * t["v"] for t in queue) / weights
 
 
 def new_request(task):

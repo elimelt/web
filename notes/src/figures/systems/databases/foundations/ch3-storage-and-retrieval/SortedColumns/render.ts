@@ -11,7 +11,7 @@ const NAMES: Record<Column, [string, string]> = {
   l_shipdate: ["date", "ship date"],
   l_quantity: ["qty", "quantity"],
   l_shipmode: ["mode", "ship mode"],
-  l_shipinstruct: ["notes", "delivery instructions"],
+  l_shipinstruct: ["deliver", "delivery instructions"],
   l_returnflag: ["return", "return flag"],
   l_linestatus: ["status", "line status"],
 };
@@ -46,12 +46,12 @@ export function ticks(o: Outcome): string {
   return `<path d="${d}"/>`;
 }
 
-export const kb = (bytes: number): string => (bytes < 1000 ? "0" : String(Math.round(bytes / 1000)));
+export const kb = (bytes: number): string => (bytes < 1000 ? "&lt;1" : String(Math.round(bytes / 1000)));
 
 export function readout(o: Outcome): string {
   const plain = o.columns.reduce((a, c) => a + c.raw, 0);
   const { rows, read } = o.found;
-  return `<span><b>${kb(o.bytes)} KB</b> in all, ${kb(plain)} as plain codes</span><span class="sc-month"><b>${read} of ${ROWS} blocks</b> hold the ${rows} rows of September 1994</span>`;
+  return `<span><b>${kb(o.bytes)} KB</b> in all, ${kb(plain)} without runs</span><span class="sc-month"><b>${read} of ${ROWS} blocks</b> hold the ${rows} rows of September 1994</span>`;
 }
 
 export const aria = (c: Column, rank: number): string => `Sort by ${NAMES[c][1]} first. Now sort key ${rank} of 7`;
@@ -66,5 +66,5 @@ export function render(): string {
   }).join("");
   return `<div class="sc-table">${columns}<div class="sc-col sc-query"><span class="sc-head"><span>Sept. 1994</span></span>${svg(ticks(o), "ticks", " sc-ticks")}<span class="sc-size">KB</span></div></div>
 <div class="sc-out" data-part="out" aria-live="polite">${readout(o)}</div>
-<p class="sc-note">An orders table of 60,105 rows, one drawn from each block of 250, darker for later values. The small numbers give the order of the sort keys.</p>`;
+<p class="sc-note">60,105 order lines, generated. Each stripe is one row out of a block of 250, darker for later values. The number under a name is its place among the sort keys.</p>`;
 }

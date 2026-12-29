@@ -1,13 +1,14 @@
-// 1,800 recorded leader crashes: three variants, six ranges of timeouts, 100 crashes each.
+// 1,500 recorded leader crashes: three variants, five widths of the random part
+// of the election timeout in ms, 100 crashes each.
 
 import data from "./data.json" with { type: "json" };
 
 export const VARIANTS = [
-  ["stock", "library as it comes"],
-  ["paper", "voter’s timer as in the paper"],
+  ["stock", "Library as it comes"],
+  ["paper", "Timer as in the paper"],
   ["prevote", "Pre-Vote"],
 ] as const;
-export const RANGES = ["150", "151", "155", "175", "200", "300"] as const;
+export const RANGES = ["0", "5", "25", "50", "150"] as const;
 export type Range = (typeof RANGES)[number];
 export type Variant = (typeof VARIANTS)[number][0];
 export const LONG = 500;

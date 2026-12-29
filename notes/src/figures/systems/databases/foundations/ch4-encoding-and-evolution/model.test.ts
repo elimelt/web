@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { OPENING, STATES, gridHtml } from "./Evolve/render.ts";
 import { V1, RECORD, avroPieces, flat, jsonBytes, jsonPieces, judge, protoPieces, readAvroAlone, readAvroKnown, readProto, type Field, type Read } from "./model.ts";
 
 const root = new URL("../../../../../../content/systems/databases/foundations/ch4-encoding-and-evolution-experiments/libraries.json", import.meta.url);
@@ -49,4 +50,27 @@ test("the states the note describes", () => {
   assert.equal(judge("proto", V1, rename).state, "right");
   assert.equal(judge("alone", V1, rename).state, "right");
   assert.equal(judge("json", V1, rename).state, "error");
+});
+
+test("the table of edits, and the words in the figure's cells", () => {
+  // Per edit: a new program with an old record, then an old program with a new one.
+  const table: Record<string, Record<string, [string, string]>> = {
+    drop: { json: ["right", "error"], proto: ["right", "filled"], known: ["right", "error"], alone: ["wrong", "error"] },
+    add: { json: ["filled", "right"], proto: ["filled", "right"], known: ["filled", "right"], alone: ["error", "right"] },
+    rename: { json: ["error", "error"], proto: ["right", "right"], known: ["error", "error"], alone: ["right", "right"] },
+    swap: { json: ["right", "right"], proto: ["right", "right"], known: ["right", "right"], alone: ["wrong", "wrong"] },
+    "reuse-name": { json: ["wrong", "wrong"], proto: ["filled", "filled"], known: ["wrong", "wrong"], alone: ["wrong", "wrong"] },
+    "reuse-number": { json: ["filled", "error"], proto: ["wrong", "wrong"], known: ["filled", "error"], alone: ["wrong", "wrong"] },
+  };
+  for (const [edit, readers] of Object.entries(table)) {
+    for (const [id, want] of Object.entries(readers)) {
+      const v2 = STATES[edit]();
+      const got = [judge(id as "json", V1, v2).state, judge(id as "json", v2, V1).state];
+      assert.deepEqual(got, want, `${edit} ${id}`);
+    }
+  }
+  const text = (edit: string) => gridHtml(STATES[edit](), OPENING).replace(/<[^>]*>/g, "");
+  assert.match(text("reuse-number"), /downloads = 1,551,108, the old size/);
+  assert.match(text("reuse-name"), /size = 1,551,108, the old size/);
+  assert.match(text("drop"), /python_version = “21.2”, size = 3/);
 });

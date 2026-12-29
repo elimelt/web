@@ -32,18 +32,18 @@ def merge_join(customers, orders):
 
 
 def cheapest_order(tables, rows, linked):
-    # best[set] = (rows made on the way, plan)
+    # rows(s): rows that joining s makes
+    # linked(a, b): can they be joined?
+    # best[s]: (rows made so far, plan)
     best = {frozenset([t]): (0, t) for t in tables}
     for size in range(2, len(tables) + 1):
         for combo in combinations(tables, size):
             whole = frozenset(combo)
-            splits = [
-                (best[a][0] + best[b][0] + rows(whole),
-                 (best[a][1], best[b][1]))
-                for a in list(best) if a < whole
-                for b in [whole - a]
-                if b in best and linked(a, b)
-            ]
-            if splits:
-                best[whole] = min(splits, key=lambda s: s[0])
+            for a in [s for s in best if s < whole]:
+                b = whole - a
+                if b not in best or not linked(a, b):
+                    continue
+                made = best[a][0] + best[b][0] + rows(whole)
+                if whole not in best or made < best[whole][0]:
+                    best[whole] = made, (best[a][1], best[b][1])
     return best

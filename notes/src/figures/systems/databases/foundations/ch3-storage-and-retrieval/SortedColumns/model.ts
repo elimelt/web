@@ -2,7 +2,7 @@
 // specification's distributions with the same random stream as
 // join-experiments/tpch_gen.py. The rows are sorted by the reader's order of
 // columns, and each column is stored as runs or as plain codes, whichever is
-// smaller.
+// smaller. A code takes as many bits as its column needs.
 
 import { mulberry32 } from "../PageMap/model.ts";
 
@@ -90,8 +90,8 @@ export function sortOrder(t: Table, order: readonly Column[]): Uint32Array {
 
 /** Bytes of an unsigned LEB128 varint. */
 export const varint = (n: number): number => (n < 128 ? 1 : n < 16384 ? 2 : n < 2097152 ? 3 : 4);
-/** Bytes of one dictionary code. */
-export const codeWidth = (distinct: number): number => (distinct <= 256 ? 1 : 2);
+/** Bits of one dictionary code. */
+export const codeBits = (distinct: number): number => Math.max(1, Math.ceil(Math.log2(distinct)));
 
 export interface ColumnStats {
   column: Column;
@@ -99,7 +99,7 @@ export interface ColumnStats {
   runs: number;
   /** One dictionary code per row. */
   raw: number;
-  /** One (code, varint run length) pair per run. */
+  /** One code and one varint run length per run. */
   rle: number;
   /** The smaller of the two. */
   bytes: number;
@@ -108,17 +108,18 @@ export interface ColumnStats {
 export function columnStats(t: Table, column: Column, perm: Uint32Array): ColumnStats {
   const codes = t.codes[column];
   const distinct = t.values[column].length;
-  const w = codeWidth(distinct);
-  let rle = 0;
+  const bits = codeBits(distinct);
+  let lengths = 0;
   let runs = 0;
   let start = 0;
   for (let i = 1; i <= t.rows; i++) {
     if (i < t.rows && codes[perm[i]] === codes[perm[start]]) continue;
-    rle += w + varint(i - start);
+    lengths += varint(i - start);
     runs++;
     start = i;
   }
-  const raw = t.rows * w;
+  const raw = Math.ceil((t.rows * bits) / 8);
+  const rle = Math.ceil((runs * bits) / 8) + lengths;
   return { column, distinct, runs, raw, rle, bytes: Math.min(raw, rle) };
 }
 

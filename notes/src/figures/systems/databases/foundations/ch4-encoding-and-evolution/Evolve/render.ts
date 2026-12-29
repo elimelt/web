@@ -28,7 +28,13 @@ const WORD: Record<Verdict["state"], string> = { right: "Right", filled: "Filled
 
 function cellHtml(v2: Field[], p: Pick, chosen: Pick): string {
   const v = verdict(v2, p);
-  const values = v.odd.map((o) => `${o.field.name} = ${show(o.value)}`);
+  // Whose value a wrong field holds, where the reader took one whole field for another.
+  const [writer, who] = p.way === "newReadsOld" ? [V1, "old"] : [v2, "new"];
+  const taken = (f: Field): string => {
+    const from = v.state !== "wrong" || p.reader === "alone" ? undefined : writer.find((w) => (p.reader === "proto" ? w.number === f.number : w.name === f.name));
+    return from ? `, the ${who} ${from.name}` : "";
+  };
+  const values = v.odd.map((o) => `${o.field.name} = ${show(o.value)}${taken(o.field)}`);
   const detail = v.error ?? values.slice(0, 2).join(", ") + (values.length > 2 ? ` and ${values.length - 2} more` : "");
   const on = p.reader === chosen.reader && p.way === chosen.way;
   return `<td><button type="button" class="ev-cell ev-${v.state}" data-reader="${p.reader}" data-way="${p.way}" aria-pressed="${on}"><b>${WORD[v.state]}${detail ? ":" : ""}</b>${detail ? ` <span>${esc(detail).replaceAll("_", "_<wbr>")}</span>` : ""}</button></td>`;
@@ -74,7 +80,7 @@ export function rowsHtml(v2: Field[]): string {
       (f, i) =>
         `<li data-id="${f.id}"><input name="number" value="${Number.isNaN(f.number) ? "" : f.number}" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="Number of ${esc(f.name)}" disabled>` +
         `<input name="name" value="${esc(f.name)}" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Name of field ${i + 1}" disabled>` +
-        `<span class="ev-kind">${f.kind === "string" ? "text" : f.kind === "bool" ? "yes/no" : "integer"}${f.added ? ", new" : ""}</span>` +
+        `<span class="ev-kind">${f.kind === "string" ? "text" : f.kind === "bool" ? "yes/no" : "integer"}${f.added ? ", default 0" : ""}</span>` +
         `<button type="button" name="up" aria-label="Move ${esc(f.name)} up"${i ? "" : ' data-first=""'} disabled>↑</button>` +
         `<button type="button" name="delete" aria-label="Delete ${esc(f.name)}" disabled>×</button></li>`,
     )
@@ -83,7 +89,7 @@ export function rowsHtml(v2: Field[]): string {
 
 export function tallyHtml(fooled: Set<string>): string {
   const names = READERS.filter((r) => fooled.has(r.id)).map((r) => r.label);
-  return `Wrong without an error so far: ${fooled.size} of 4 readers${names.length ? ` (${names.join("; ")})` : ""}.`;
+  return `Found so far: ${fooled.size} of 4 readers that go wrong without an error${names.length ? ` (${names.join("; ")})` : ""}.`;
 }
 
 export function fooledBy(v2: Field[]): ReaderId[] {
@@ -95,9 +101,9 @@ export const OPENING: Pick = { reader: "alone", way: "newReadsOld" };
 export function render(): string {
   const v2 = STATES.drop();
   return (
-    `<div class="ev-schemas"><div class="ev-old"><p class="ev-title">Version 1</p><ol>${V1.map((f) => `<li><span>${f.number}</span> ${f.name}</li>`).join("")}</ol></div>` +
-    `<div class="ev-new"><p class="ev-title">Version 2</p><ol data-part="rows">${rowsHtml(v2)}</ol>` +
-    `<p class="ev-actions"><button type="button" name="add" disabled>Add a field</button> <button type="button" name="same" disabled>Copy version 1 again</button></p></div></div>` +
+    `<div class="ev-schemas"><div class="ev-old"><p class="ev-title">Old schema</p><ol>${V1.map((f) => `<li><span>${f.number}</span> ${f.name}</li>`).join("")}</ol></div>` +
+    `<div class="ev-new"><p class="ev-title">New schema</p><ol data-part="rows">${rowsHtml(v2)}</ol>` +
+    `<p class="ev-actions"><button type="button" name="add" disabled>Add a field</button> <button type="button" name="same" disabled>Copy the old schema</button></p></div></div>` +
     `<table class="ev-grid"><thead><tr><td></td><th scope="col">New program, old record</th><th scope="col">Old program, new record</th></tr></thead><tbody data-part="grid">${gridHtml(v2, OPENING)}</tbody></table>` +
     `<p class="ev-tally" data-part="tally" role="status">${tallyHtml(new Set(fooledBy(v2)))}</p>` +
     `<div class="ev-bytes" data-part="bytes">${bytesHtml(v2, OPENING)}</div>`

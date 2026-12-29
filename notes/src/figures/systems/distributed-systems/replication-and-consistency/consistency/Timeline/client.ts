@@ -98,14 +98,9 @@ define("consistency-run", (root) => {
   });
 
   const setRule = (next: Rule) => {
-    // One shared timeline keeps the reader's arrangement, as far as it fits.
-    if (next !== "each" && rule !== "each") {
-      rule = next;
-      bs = bs.map((b) => b.ops.reduce((acc, o) => place(acc, o.id, acc.at[o.id], rule), b));
-    } else {
-      rule = next;
-      bs = boards(name, rule);
-    }
+    // Every rule starts from its own opening, the state the text describes.
+    rule = next;
+    bs = boards(name, rule);
     build();
   };
 

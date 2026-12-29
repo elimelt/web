@@ -1,29 +1,14 @@
-"""Checks the three stores printed in the note against a plain dict, on random
+"""Checks the two stores printed in the note against a plain dict, on random
 operations, and records the short bash session. Run: python3 -m unittest -v"""
 import os, random, subprocess, tempfile, unittest
 from pathlib import Path
 
-from hashed import Hashed
 from sorted_later import SortedLater
 
 HERE = Path(__file__).parent
 
 
 class Stores(unittest.TestCase):
-    def test_hashed(self):
-        r = random.Random(1)
-        with tempfile.TemporaryDirectory() as d:
-            store, truth = Hashed(d + "/f"), {}
-            for i in range(20000):
-                k = f"k{r.randrange(500)}"
-                if r.random() < 0.5:
-                    v = f"v,{i}"
-                    store.set(k, v)
-                    truth[k] = v
-                else:
-                    self.assertEqual(store.get(k), truth.get(k))
-            store.file.close()
-
     def test_sorted_later(self):
         for seed in range(30):
             r = random.Random(seed)

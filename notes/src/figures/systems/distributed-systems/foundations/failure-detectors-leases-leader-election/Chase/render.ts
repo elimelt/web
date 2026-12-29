@@ -51,7 +51,7 @@ export const SHAPES: Shape[] = [
 ];
 const TOP = 24;
 const FOOT = 268;
-const HEIGHT = 290;
+const HEIGHT = 306;
 const MAX = 620;
 const y = (ms: number): number => FOOT - ((FOOT - TOP) * Math.min(ms, MAX)) / MAX;
 const f = (n: number): string => n.toFixed(1);
@@ -70,7 +70,7 @@ export function movingSvg(s: Shape, r: Replay): string {
   const a = r.tau[first - FULL];
   const b = r.tau[last - 1 - FULL];
   return `<path class="ch-over" d="${over}"/><path class="ch-line" d="${line}"/>
-<text class="ch-tag" x="${s.left + 6}" y="${f(y(a) - 8)}">${Math.round(a)} ms</text>
+<text class="ch-tag" x="${s.left + 6}" y="${f(y(a) - 8)}">${s.name === "wide" ? "timeout " : ""}${Math.round(a)} ms</text>
 <text class="ch-tag" x="${s.right}" y="${f(y(b) - 8)}" text-anchor="end">${Math.round(b)} ms</text>`;
 }
 
@@ -81,14 +81,14 @@ function stillSvg(s: Shape): string {
   const rows = [0, 200, 400, 600].map((v) => `<path class="ch-grid" d="M${s.left} ${f(y(v))}H${s.right}"/><text x="${s.left - 6}" y="${f(y(v) + 4)}" text-anchor="end">${v}</text>`).join("");
   const ticks = [180, 190, 200].map((t) => `<text x="${f(x(t * 1000))}" y="${FOOT + 17}" text-anchor="middle">3:${String(t - 180).padStart(2, "0")}</text>`).join("");
   return `<rect class="ch-work" x="${f(x(180_000))}" y="${TOP}" width="${f(s.right - x(180_000))}" height="${FOOT - TOP}"/>
-<text x="${f(x(180_000))}" y="${TOP - 9}">garbage collector busy</text>${rows}${ticks}<path class="ch-needle ch-${s.name}-needle" d="${needles}"/>`;
+<text x="${f(x(180_000))}" y="${TOP - 9}">garbage collector busy</text><text x="${s.left}" y="${FOOT + 34}">each silence, in ms${s.name === "wide" ? "" : ", and the timeout as a line"}</text>${rows}${ticks}<path class="ch-needle ch-${s.name}-needle" d="${needles}"/>`;
 }
 
 const power = (phi: number): string => (phi <= 6 ? (10 ** phi).toLocaleString("en-US") : `10<sup>${phi}</sup>`);
 
 export function scoreHtml(state: State, r: Replay): string {
   const n = r.alarms.length;
-  return `Expected: one false alarm in ${power(state.phi)} heartbeats. Raised: <b>${n}</b> in ${JUDGED.toLocaleString("en-US")}${n ? `, ${r.here === n ? (n === 1 ? "drawn here" : "all drawn here") : `${r.here} of them drawn here`}` : ""}.`;
+  return `Expected: one false alarm in ${power(state.phi)} heartbeats. Raised: <b>${n}</b> in the ${JUDGED.toLocaleString("en-US")} after the first thousand${n ? `, ${r.here === n ? (n === 1 ? "drawn here" : "all drawn here") : `${r.here} of them drawn here`}` : ""}.`;
 }
 
 export const phiText = (phi: number): string => `${phi}, ${zForPhi(phi).toFixed(1)} standard deviations`;

@@ -10,6 +10,16 @@ function list(words: string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+/** Why entries on a majority aren't committed: an earlier leader added them. */
+function waiting(s: State): string {
+  const own = s.servers[s.leader!];
+  const n = s.stored.toSorted((a, b) => b - a)[MAJORITY - 1];
+  if (s.rule !== "own" || n <= s.promised.length) return "";
+  const old = Array.from({ length: n - s.promised.length }, (_, i) => String(s.promised.length + i + 1));
+  const copies = s.stored.filter((x) => x >= n).length;
+  return ` ${name(s.leader!)} now counts ${copies} copies of ${old.length > 1 ? "entries" : "entry"} ${list(old)}, but ${old.length > 1 ? "they aren’t" : "it isn’t"} from term ${own.term}, so ${old.length > 1 ? "they aren’t" : "it isn’t"} committed.`;
+}
+
 /** One sentence or two on what the last move did. */
 export function sentence(s: State): string {
   const l = s.last;
@@ -28,7 +38,7 @@ export function sentence(s: State): string {
     case "copy": {
       const did = [l.replaced ? `drops ${l.replaced === 1 ? "an entry" : `${l.replaced} entries`} that ${leader} doesn’t have` : "", l.gained ? `stores ${l.gained === 1 ? "one entry" : `${l.gained} entries`}` : ""].filter(Boolean);
       const said = did.length ? `${name(l.server)} ${did.join(" and ")}.` : `${name(l.server)} already has all of ${leader}’s log.`;
-      return l.done.length ? `${said} ${l.done.length > 1 ? "Entries" : "Entry"} ${list(l.done.map(String))} ${l.done.length > 1 ? "are" : "is"} now committed.` : said;
+      return l.done.length ? `${said} ${l.done.length > 1 ? "Entries" : "Entry"} ${list(l.done.map(String))} ${l.done.length > 1 ? "are" : "is"} now committed.` : `${said}${waiting(s)}`;
     }
     case "elect": {
       const c = name(l.server);

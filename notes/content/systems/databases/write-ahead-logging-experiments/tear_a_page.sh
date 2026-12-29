@@ -1,6 +1,6 @@
 #!/bin/bash
 # What a half-written page does to redo, on a real PostgreSQL 16 with full_page_writes off and on.
-# After Ana's COMMIT the server is killed with her page still in memory, so the file holds the old page.
+# After Noor's COMMIT the server is killed with her page still in memory, so the file holds the old page.
 # The first run stops there, as a control. In the others the first 512 bytes of the new page are put into the file, as if power had failed during its write.
 #   sudo -u postgres bash tear_a_page.sh <empty dir> <port> > tear_a_page.txt
 set -e

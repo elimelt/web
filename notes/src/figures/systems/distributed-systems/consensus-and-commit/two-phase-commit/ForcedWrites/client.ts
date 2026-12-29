@@ -1,6 +1,6 @@
 import { define, enable, part } from "../../../../../../lib/figure.ts";
 import { settingOf, type Outcome, type Rec } from "./model.ts";
-import { costHtml, OPENING, verdict, verdictHtml } from "./render.ts";
+import { costHtml, lostBox, OPENING, verdictHtml } from "./render.ts";
 
 define("forced-writes", (root) => {
   const boxes = [...root.querySelectorAll<HTMLButtonElement>("button[data-rec]")];
@@ -11,10 +11,10 @@ define("forced-writes", (root) => {
 
   const draw = () => {
     const s = { forced, unknown };
-    const { lost } = verdict(s);
+    const gone = lostBox(s);
     for (const b of boxes) {
       b.setAttribute("aria-pressed", String(forced.has(b.dataset.rec as Rec)));
-      b.classList.toggle("fw-lost", b.dataset.rec === lost);
+      b.classList.toggle("fw-lost", b.dataset.box === gone);
     }
     for (const r of radios) r.checked = r.value === unknown;
     for (const id of ["commit", "abort"] as const) part(root, `cost-${id}`).textContent = costHtml(s, id);

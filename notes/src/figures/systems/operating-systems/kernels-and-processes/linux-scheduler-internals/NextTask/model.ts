@@ -10,6 +10,8 @@ export interface Pick {
   woke: boolean;
   /** CPU time the chosen task then used, ms. */
   ran: number;
+  /** How that turn ended: it slept, a sleeper woke, its request was used up, or another process cut in. */
+  end: "slept" | "woke" | "used" | "cut";
   tasks: Partial<Record<Name, [v: number, deadline: number]>>;
 }
 export const PICKS = data as unknown as Pick[];
@@ -30,18 +32,30 @@ const ms = (x: number): string => Math.abs(x).toFixed(2);
 
 /** What the kernel's choice shows, in a sentence or two. */
 export function why(p: Pick, guess: Name | null): string {
-  const run = p.run;
+  const run = called(p.run);
   const owed = queued(p).filter((n) => eligible(p, n));
   const first = dueFirst(p);
-  const said = guess === null ? `The kernel ran ${run}.` : guess === run ? `So did the kernel.` : `The kernel ran ${run}.`;
-  if (guess && guess !== run && !eligible(p, guess)) {
-    return `${said} ${cap(guess)} is ahead of its share by ${ms(p.tasks[guess]![0] - p.V)} ms, so it has to wait${guess === first ? ", although it is due first" : ""}.`;
+  const said = guess === null ? `The kernel ran ${run}.` : guess === p.run ? `So did the kernel.` : `The kernel ran ${run}.`;
+  if (guess && guess !== p.run && !eligible(p, guess)) {
+    const rest = owed.length > 1 ? ` Of the other two, ${run} has the earlier deadline.` : "";
+    return `${said} ${cap(called(guess))} is ahead of its share by ${ms(p.tasks[guess]![0] - p.V)} ms, so it has to wait${guess === first ? ", although its deadline is first" : ""}.${rest}`;
   }
-  if (guess && guess !== run) return `${said} Both are behind, and ${run} is due sooner.`;
-  if (owed.length === 1) return `${said} ${cap(run)} was the only one not ahead${first !== run ? `, although ${first} is due first` : ""}.`;
-  const later = owed.filter((n) => n !== run);
-  return `${said} ${cap(later.join(" and "))} ${later.length > 1 ? "are" : "is"} behind too, and due later.${!eligible(p, first) ? ` ${cap(first)} is due first but ahead.` : ""}`;
+  if (guess && guess !== p.run) return `${said} Both are behind, and ${run} has the earlier deadline.`;
+  if (owed.length === 1) return `${said} ${cap(run)} was the only one not ahead${first !== p.run ? `, although ${called(first)} has the first deadline` : ""}.`;
+  const later = owed.filter((n) => n !== p.run);
+  return `${said} ${cap(later.map(called).join(" and "))} ${later.length > 1 ? "are" : "is"} behind too, with a later deadline.${!eligible(p, first) ? ` ${cap(called(first))} has the first deadline but is ahead.` : ""}`;
 }
+
+const ENDS = {
+  slept: "then went to sleep",
+  woke: "until the editor woke up",
+  used: "which used up its request",
+  cut: "until another process on the machine cut in",
+};
+/** What became of the turn. */
+export const turn = (p: Pick): string => `${cap(called(p.run))} ran for ${ms(p.ran)} ms${p.end === "slept" ? " and" : ","} ${ENDS[p.end]}.`;
+
+const called = (n: Name): string => (n === "editor" ? "the editor" : n);
 const cap = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 export const LO = -0.4;

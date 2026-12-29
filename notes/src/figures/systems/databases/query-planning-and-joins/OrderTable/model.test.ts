@@ -27,4 +27,9 @@ test("the numbers in the note", () => {
   assert.equal(cost(CHAIN, g, "guess"), SIZE.LP.guess + SIZE.OLP.guess + SIZE.COLP.guess);
   assert.equal(cost(CHAIN, t, "true"), 98192);
   assert.equal(cost(CHAIN, g, "true"), 1816474);
+  assert.equal(cost(CHAIN, { ...t, COLP: 2 }, "true"), 937333);
+  // The rows for all four, top to bottom: cheapest first by the guesses, dearest first by count.
+  const last = (p: Picks, by: Sizes) => [1, 2, 3].map((cut) => cost(CHAIN, { ...p, COLP: cut }, by));
+  assert.deepEqual(last(g, "guess"), last(g, "guess").toSorted((a, b) => a - b));
+  assert.deepEqual(last(t, "true"), last(t, "true").toSorted((a, b) => b - a));
 });

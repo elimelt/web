@@ -2,7 +2,7 @@
 
   python3 check_wal.py > check_wal.json
 
-The program is the page's: Ana takes 2 and commits, Ben takes 3 and commits. Either page may be
+The program is the page's: Noor takes 2 and commits, Leo takes 3 and commits. Either page may be
 written back after any step and the power may fail after any step: 1 + 4 + ... + 4^6 = 5,461 ways.
 "Right" is worked out without the store: the sum of the committed changes among the flushed records,
 and every sale that was told "done" must be among them.
@@ -14,7 +14,7 @@ from itertools import product
 
 import wal
 
-STEPS = [("Ana", "stock", -2), ("Ana", "sold", 2), ("Ana",), ("Ben", "stock", -3), ("Ben", "sold", 3), ("Ben",)]
+STEPS = [("Noor", "stock", -2), ("Noor", "sold", 2), ("Noor",), ("Leo", "stock", -3), ("Leo", "sold", 3), ("Leo",)]
 START = {"stock": 10, "sold": 0}
 PAGES = list(START)
 
@@ -102,15 +102,30 @@ def every_crash():
 
 
 class Interrupted(wal.Store):
-    """Recovery that loses power after `left` undo steps, having written the pages in `writes` first."""
+    """Recovery that loses power at change number `left` + 1 to a page, whether redo or undo makes it."""
 
-    left = 0
     logs_undo = True
 
+    def __init__(self, disk, log, left):
+        super().__init__(disk, log)
+        store = self
+
+        class Page(wal.Page):
+            def __setattr__(self, name, value):
+                if name == "n" and hasattr(self, "n"):
+                    if store.left == 0:
+                        raise PowerFails
+                    store.left -= 1
+                object.__setattr__(self, name, value)
+
+        self.left = left
+        self.pages = {p: Page(x.n, x.lsn) for p, x in disk.items()}
+
+    def write_back(self, page):
+        self.flush()
+        self.disk[page] = wal.Page(self.pages[page].n, self.pages[page].lsn)
+
     def change(self, tx, page, delta, undoes=0):
-        if self.left == 0:
-            raise PowerFails
-        self.left -= 1
         if self.logs_undo:
             super().change(tx, page, delta, undoes)
         else:
@@ -118,8 +133,8 @@ class Interrupted(wal.Store):
 
 
 def crash_in_recovery(rounds=2):
-    """Recovery interrupted twice at every point with every choice of page writes, then left alone."""
-    tried = wrong = longest = 0
+    """Recovery interrupted twice at every change it makes, with every choice of page writes, then left alone."""
+    tried = wrong = longest = redo = undo = 0
     states = {}
     for writes in schedules():
         disk, log, told = run(writes)
@@ -127,14 +142,15 @@ def crash_in_recovery(rounds=2):
     for _ in range(rounds):
         more = {}
         for disk, log, told in states.values():
-            for left in range(3):
+            for left in range(12):  # more than recovery ever makes
                 for w in range(4):
-                    s = Interrupted(deepcopy(disk), list(log))
-                    s.left = left
+                    s = Interrupted(deepcopy(disk), list(log), left)
                     try:
                         s.recover()
+                        assert left < 11 or s.left, "range is too short"
                     except PowerFails:
-                        pass
+                        # Undo has logged something by then, redo hasn't.
+                        redo, undo = redo + (not s.tail), undo + bool(s.tail)
                     for i, p in enumerate(PAGES):
                         if w >> i & 1:
                             s.write_back(p)
@@ -146,16 +162,28 @@ def crash_in_recovery(rounds=2):
         tried += 1
         wrong += not right(log, told, s.pages)
         longest = max(longest, len(s.log))
-    return {"states": tried, "wrong": wrong, "longestLog": longest}
+    return {"cutInRedo": redo, "cutInUndo": undo, "states": tried, "wrong": wrong, "longestLog": longest}
+
+
+def between_flush_and_answer():
+    """The power fails when Leo's commit is on disk and he hasn't been told. No page was ever written."""
+    s = wal.Store(fresh(), [])
+    for step in STEPS[:5]:
+        s.commit(*step) if len(step) == 1 else s.change(*step)
+    s.append("Leo")
+    s.flush()
+    after = wal.Store(s.disk, s.log)
+    after.recover()
+    return {p: after.pages[p].n for p in PAGES}
 
 
 def undo_again(logged, times=4):
-    """Ben's change is on disk and he never committed. Each recovery undoes it, the page is written, the power fails."""
+    """Leo's change is on disk and he never committed. Each recovery undoes it, the page is written, the power fails."""
     disk, log, _ = run((0, 0, 0, 1))
     seen = [disk["stock"].n]
     for _ in range(times):
-        s = Interrupted(disk, log)
-        s.left, s.logs_undo = 9, logged
+        s = Interrupted(disk, log, 99)
+        s.logs_undo = logged
         s.recover()
         s.write_back("stock")
         seen.append(disk["stock"].n)
@@ -163,18 +191,18 @@ def undo_again(logged, times=4):
 
 
 def redo_without_losers():
-    """Ben changes the stock, then Ana does and commits; no page is written. Redo that leaves Ben's record out,
+    """Leo changes the stock, then Noor does and commits; no page is written. Redo that leaves Leo's record out,
     against wal.py on the same log. Right is 8."""
     out = {}
     for skip in (False, True):
         s = wal.Store(fresh(), [])
-        for step in (("Ben", "stock", -3), ("Ana", "stock", -2), ("Ana", "sold", 2)):
+        for step in (("Leo", "stock", -3), ("Noor", "stock", -2), ("Noor", "sold", 2)):
             s.change(*step)
-        s.commit("Ana")
+        s.commit("Noor")
         after = wal.Store(s.disk, s.log)
         if skip:  # the redo pass on the committed records alone; recover() then finds every page up to date
             for r in s.log:
-                if r.page and r.tx == "Ana":
+                if r.page and r.tx == "Noor":
                     after.pages[r.page].n += r.delta
                     after.pages[r.page].lsn = r.lsn
         after.recover()
@@ -184,4 +212,5 @@ def redo_without_losers():
 
 if __name__ == "__main__":
     print(json.dumps({"rules": every_crash(), "crashInRecovery": crash_in_recovery(),
+                      "betweenFlushAndAnswer": between_flush_and_answer(),
                       "redoWithoutLosers": redo_without_losers(), "undoAgain": {"logged": undo_again(True), "notLogged": undo_again(False)}}, indent=1))

@@ -53,7 +53,8 @@ export function movingSvg(s: Shape, timeout: number): string {
   const tag = cx(n) > (s.from + s.to) / 2 ? `<text class="si-n" x="${f(cx(n) - 8)}" y="${f(at - 8)}" text-anchor="end">${n}</text>` : `<text class="si-n" x="${f(cx(n) + 9)}" y="${f(at - 8)}">${n}</text>`;
   return `<path class="si-over" d="${over}"/>
 <path class="si-line" d="M${s.left} ${f(at)}H${s.to}"/>
-<text class="si-tag" x="${s.left + 6}" y="${f(at - 7)}">${timeout} ms</text>
+<path class="si-grip" d="M${s.right - 12} ${f(at - 6)}l5 -7l5 7zM${s.right - 12} ${f(at + 6)}l5 7l5 -7z"/>
+<text class="si-tag" x="${s.left + 6}" y="${f(at - 7)}">timeout ${timeout} ms</text>
 <circle class="si-dot" cx="${f(cx(n))}" cy="${f(at)}" r="4.5"/>${tag}`;
 }
 
@@ -68,11 +69,11 @@ function stillSvg(s: Shape): string {
   const needles = LONG.map((k) => `M${f(x(starts[k]))} ${f(y(100))}V${f(y(gaps[k]))}`).join("");
   let curve = "";
   for (let v = MAX; v >= MIN; v -= 2) curve += `${curve ? "L" : "M"}${f(cx(longer(gaps, v)))} ${f(y(v))}`;
-  const counts = [0, 50, 250].map((c) => `<text x="${f(cx(c))}" y="${FOOT + 17}" text-anchor="${c === 250 ? "end" : "middle"}">${c}</text>`).join("");
+  const counts = [0, 10, 50, 250].map((c) => `<text x="${f(cx(c))}" y="${FOOT + 17}" text-anchor="${c === 250 ? "end" : "middle"}">${c}</text>`).join("");
   return `<rect class="si-work" x="${f(x(w0))}" y="${TOP}" width="${f(x(w1) - x(w0))}" height="${FOOT - TOP}"/>
 <text x="${f((x(w0) + x(w1)) / 2)}" y="${TOP - 9}" text-anchor="middle">garbage collector busy</text>
 ${rows}${minutes}${counts}
-<text x="${s.to}" y="${FOOT + 34}" text-anchor="end">${s.name === "wide" ? "how many are longer" : "how many longer"}</text>
+<text x="${s.to}" y="${FOOT + 34}" text-anchor="end">${s.name === "wide" ? "how many are longer (root scale)" : "longer ones, root scale"}</text>
 <text x="${s.left}" y="${FOOT + 34}">${s.name === "wide" ? "silence after each heartbeat, in ms" : "each silence, in ms"}</text>
 <rect class="si-usual" x="${s.left}" y="${f(y(100))}" width="${s.right - s.left}" height="${f(FOOT - y(100))}"/>
 <path class="si-needle" d="${needles}"/>
@@ -81,7 +82,7 @@ ${rows}${minutes}${counts}
 
 export function scoreHtml(timeout: number): string {
   const n = longer(gaps, timeout);
-  return `Waiting ${timeout} ms: <b>${alarms(n)}</b> in ten minutes, and a real crash goes unnoticed for ${timeout} ms.`;
+  return `Waiting ${timeout} ms: <b>${alarms(n)}</b> in ten minutes, and a crash goes unnoticed for up to ${timeout} ms.`;
 }
 
 export const valueText = (timeout: number): string => `${timeout} milliseconds, ${alarms(longer(gaps, timeout))}`;

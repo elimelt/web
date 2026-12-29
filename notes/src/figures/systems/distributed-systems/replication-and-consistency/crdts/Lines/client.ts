@@ -14,23 +14,23 @@ define("two-lists", (root) => {
     part(root, "verdict").textContent = verdict(list);
     for (const i of root.querySelectorAll<HTMLInputElement>("input")) {
       const what = i.name.split("-")[1];
-      i.checked = i.value === (what === "rule" ? s.rule : s.way[what as "Ana" | "Ben"]);
+      i.checked = i.value === (what === "rule" ? s.rule : s.way[what as "Iris" | "Omar"]);
     }
   };
   root.addEventListener("change", (event) => {
     const i = event.target as HTMLInputElement;
     const what = i.name.split("-")[1];
     if (what === "rule") s.rule = i.value as NameRule;
-    else s.way[what as "Ana" | "Ben"] = i.value as Way;
+    else s.way[what as "Iris" | "Omar"] = i.value as Way;
     draw();
   });
   enable(root);
   draw();
   return {
-    /** "rule Ana's way Ben's way", such as "either up up". */
+    /** "rule Iris's way Omar's way", such as "either up up". */
     apply(state) {
-      const [rule, Ana, Ben] = state.split(" ");
-      s = { rule: rule as NameRule, way: { Ana: Ana as Way, Ben: Ben as Way } };
+      const [rule, Iris, Omar] = state.split(" ");
+      s = { rule: rule as NameRule, way: { Iris: Iris as Way, Omar: Omar as Way } };
       draw();
     },
   };

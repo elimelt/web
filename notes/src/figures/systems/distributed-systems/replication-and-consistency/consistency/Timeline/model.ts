@@ -45,10 +45,17 @@ export const recorded = (name: RunName) => data[name];
 
 export const clients = (ops: Op[]): string[] => [...new Set(ops.map((o) => o.who))];
 
+/** Where writes start when their middles would lie too close together to read. */
+const OPENS: Partial<Record<RunName, Record<number, number>>> = {
+  checked: { 0: 20, 3: 29 },
+  // In the order of etcd's log, which leaves only Ana's read to move.
+  local: { 0: 14, 2: 28 },
+};
+
 export function boards(name: RunName, rule: Rule): Board[] {
   const ops = run(name);
   const middle = (list: Op[]) => Object.fromEntries(list.map((o) => [o.id, (o.start + o.end) / 2]));
-  if (rule !== "each") return [{ whose: null, ops, at: middle(ops) }];
+  if (rule !== "each") return [{ whose: null, ops, at: { ...middle(ops), ...OPENS[name] } }];
   return clients(ops).map((whose) => {
     const seen = ops.filter((o) => o.who === whose || o.kind === "set");
     return { whose, ops: seen, at: middle(seen) };
@@ -116,8 +123,8 @@ export function story(b: Board): Story {
 
 /** Arrangements the text refers to: run and rule, then instants by board. */
 const SHOWN: Partial<Record<string, Record<number, number>[]>> = {
-  // Cleo's write moved before Ana's, as etcd ordered them.
-  "checked clock": [{ 0: 23.59, 1: 13.18, 2: 36.77, 3: 17 }],
+  // Cleo's write between Ben's first read and Ana's write, as etcd ordered them.
+  "checked clock": [{ 0: 27, 1: 8, 2: 36.77, 3: 17 }],
   // Ana's read moved back to before Ben's write.
   "local own": [{ 0: 14, 1: 21, 2: 28, 3: 53.13, 4: 36.67 }],
   "anywhere each": [

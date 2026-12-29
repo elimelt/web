@@ -1,3 +1,6 @@
+def save_to_disk(server):
+    """Returns once the write is on disk (fsync)."""
+
 class Server:
     promised = 0
     accepted = (0, None)
@@ -17,11 +20,10 @@ class Server:
         save_to_disk(self)
         return True
 
-
 def pick(promises, mine):
+    # (ballot, value) pairs: the highest ballot wins
     ballot, value = max(promises)
     return value if ballot > 0 else mine
-
 
 def run_ballot(ballot, mine, servers):
     majority = len(servers) // 2 + 1
@@ -32,7 +34,3 @@ def run_ballot(ballot, mine, servers):
     value = pick(promises, mine)
     votes = [s.accept(ballot, value) for s in servers]
     return value if votes.count(True) >= majority else None
-
-
-def save_to_disk(server):
-    """Stands for a write that has finished (fsync) before the reply leaves."""

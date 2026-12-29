@@ -4,7 +4,7 @@
 const W = 164;
 const H = 176;
 const CLIENT = 30;
-const SERVER = 122;
+const SERVER = 114;
 const SEND = 34;
 const ARRIVE = 50;
 const LIMIT = 140;
@@ -17,29 +17,25 @@ const arrived = line(CLIENT + 15, SEND + 3, SERVER - 6, ARRIVE - 1, "msg") + `<p
 const client = `<rect class="view" x="8" y="0" width="${CLIENT + 7}" height="${H}"/><text x="${CLIENT - 3}" y="14" text-anchor="middle">client</text>${line(CLIENT, 22, CLIENT, LIMIT, "lane")}${line(CLIENT, SEND, CLIENT + 15, SEND + 3, "msg")}<circle class="dot" cx="${CLIENT}" cy="${SEND}" r="3"/>${line(CLIENT - 8, LIMIT, CLIENT + 8, LIMIT, "limit")}<text x="${CLIENT - 3}" y="${LIMIT + 18}" text-anchor="middle">0.2 s</text>`;
 const server = `<text x="${SERVER}" y="14" text-anchor="middle">server</text>`;
 
-export const HISTORIES: { title: string; balance: string; paid: boolean; draw: string }[] = [
+export const HISTORIES: { title: string; balance: string; draw: string }[] = [
   {
     title: "The request was lost",
     balance: "100",
-    paid: false,
-    draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + line(CLIENT + 15, SEND + 3, 76, SEND + 9, "msg") + cross(80, SEND + 10),
+    draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + line(CLIENT + 15, SEND + 3, 72, SEND + 9, "msg") + cross(76, SEND + 10),
   },
   {
-    title: "The server died before paying",
-    balance: "100",
-    paid: false,
-    draw: line(SERVER, 22, SERVER, 72, "lane") + arrived + cross(SERVER, 76),
+    title: "The server died",
+    balance: "100, or 70 if it had paid",
+    draw: line(SERVER, 22, SERVER, 72, "lane") + arrived + cross(SERVER, 76) + `<text x="${SERVER + 9}" y="80">pays?</text>`,
   },
   {
     title: "The reply was lost",
     balance: "70",
-    paid: true,
-    draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + arrived + paid(76) + line(SERVER, 92, 81, 99, "msg") + cross(76, 100),
+    draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + arrived + paid(76) + line(SERVER, 92, 77, 99, "msg") + cross(72, 100),
   },
   {
     title: "The server is slow",
     balance: "100, soon 70",
-    paid: true,
     draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + arrived + line(SERVER, ARRIVE, SERVER, LIMIT + 14, "busy") + paid(LIMIT + 14),
   },
 ];

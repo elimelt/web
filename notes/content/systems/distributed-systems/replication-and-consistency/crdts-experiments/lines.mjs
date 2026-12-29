@@ -37,9 +37,9 @@ function yjs(a, b) {
 }
 
 const results = {};
-for (const Ana of ["up", "down"]) for (const Ben of ["up", "down"]) {
-  const a = keys(BLOCK.Ana, Ana), b = keys(BLOCK.Ben, Ben);
-  results[`automerge ${Ana} ${Ben}`] = automerge(a, b);
-  results[`yjs ${Ana} ${Ben}`] = yjs(a, b);
+for (const Iris of ["up", "down"]) for (const Omar of ["up", "down"]) {
+  const a = keys(BLOCK.Iris, Iris), b = keys(BLOCK.Omar, Omar);
+  results[`automerge ${Iris} ${Omar}`] = automerge(a, b);
+  results[`yjs ${Iris} ${Omar}`] = yjs(a, b);
 }
 console.log(JSON.stringify({ automerge: "3.5.0", yjs: "13.6.33", results }, null, 1));

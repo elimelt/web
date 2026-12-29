@@ -16,7 +16,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Dynamo never refuses to change a shopping cart, even when its copies can't reach each other, so sometimes a read finds two carts. How it tells an old copy from a rival one, what quorums still promise when nodes fail, and which later systems kept the idea."
+description: "Dynamo would rather take a change to a shopping cart than refuse it, even when its copies can't reach each other, so sometimes a read finds two carts. How it tells an old copy from a rival one, what quorums still promise when nodes fail, and which later systems kept the idea."
 sources:
   - title: "DeCandia et al. (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP"
     url: https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
@@ -33,6 +33,9 @@ sources:
   - title: "Amazon DynamoDB Developer Guide: How global tables work"
     url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html
     type: docs
+  - title: "Amazon DynamoDB Developer Guide: Working with items and attributes"
+    url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/WorkingWithItems.html
+    type: docs
   - title: "Apache Cassandra documentation: Dynamo"
     url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo
     type: docs
@@ -41,89 +44,91 @@ sources:
     type: docs
 ---
 
-Two nodes hold the same shopping cart, and their copies disagree. One says *book, pen*. The other says *book, mug*. What should the checkout charge for?
+Take a mug out of your Amazon cart in 2007, and it could be back when you reached the checkout. [The engineers' paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf) on Dynamo, the store that kept the carts, says so: "deleted items can resurface". They had weighed it against the alternatives, and chosen it.
 
-It depends on what the cart held before. Suppose it held a book when the two nodes lost touch with each other. The customer then added a pen on a phone, which was talking to one node, and a mug on a laptop, which was talking to the other.
+One way to get there is a broken link. Your cart holds a book, a pen and a mug, on two nodes that lose touch with each other. You take out the mug on your phone, which talks to one node, and the pen on your laptop, which talks to the other.
 
 <CartCopies id="cart" />
 
-Now press *pen* and *mug* in the top row, so that all three were in the cart before the cut. The two copies are the same as they were, but the customer has taken one thing out on each device, and the cart should hold one book.
+You wanted the book alone, and neither way of settling the copies gives you that. Before you look for a better one, press *pen* and *mug* in the top row, so that neither was in the cart before the cut.
 
-No rule that sees only the two copies can get both cases right. Dynamo, the store that Amazon described in [a 2007 paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf), is built in the knowledge that its readers will sometimes be handed two such copies.
+The two copies are the same as they were. But now you have *added* something on each device, and the cart should hold all three. No rule that sees only the copies can get both cases right.
 
 ## Why neither write was refused
 
-The disagreement could have been prevented. If one of the two nodes had refused its write, there would be a single cart, and a customer looking at an error message. That is the choice of every store that needs [[systems/distributed-systems/consensus-and-commit/paxos-intro|a majority to agree]] before it writes.
+Had one of the nodes refused its write, there would be a single cart, and a customer looking at an error message. Every store that needs [[systems/distributed-systems/consensus-and-commit/paxos-intro|a majority to agree]] before it writes has chosen that.
 
-For Amazon's cart service the refusal was the worse outcome: adding to a cart could "never be forgotten or rejected". A mug that comes back can be taken out again at the checkout, but a mug that goes missing is a sale that never happens.
+For Amazon's cart service the refusal was worse: adding to a cart could "never be forgotten or rejected". A mug that comes back can be taken out again, but a mug that goes missing is a sale that never happens.
 
-Once every write is accepted, the settling has to happen at the read. The store can't merge carts, because to Dynamo a cart is a string of bytes under a key. It hands both copies to the cart service, which knows what they mean.<Side>A service that can afford to lose a write may have Dynamo keep the later timestamp instead, as Amazon did for session data. A file system can ask its user, which is what [[systems/distributed-systems/replication-and-consistency/disconnected-operation|Coda]] does.</Side>
+Once both writes are accepted, something has to settle them later. To Dynamo a cart is a string of bytes under a key, so the store could compare little but times. Keeping the later one <Try on="cart" do="book / book, pen / book, mug">loses the pen you added</Try>.<Side>Amazon chose that for session data. A file system can ask its user, as [[systems/distributed-systems/replication-and-consistency/disconnected-operation|Coda]] does.</Side>
 
-Amazon's cart service took the union. It never loses an addition, and "deleted items can resurface", as the paper puts it. A cart that also recorded what was taken out wouldn't have that problem, which is where [[systems/distributed-systems/replication-and-consistency/crdts|data types that merge themselves]] begin.
+So Dynamo hands both copies to the next reader, the cart service, which at least knows that they are lists. It takes the union. Given both copies, that never loses an addition, and it brings back whatever only one device took out. A cart that also recorded its removals would get both cases right, which is where [[systems/distributed-systems/replication-and-consistency/crdts|data types that merge themselves]] begin.
 
 ## Telling an old copy from a rival one
 
-Most of the time there is nothing to settle. <Try on="cart" do="book / book / book, mug">Undo the phone's change</Try>, and the laptop's cart is just a newer version of the phone's. Dynamo can see that by itself, but not from the time of day: a later write may have been made without any knowledge of the earlier one.
+Most of the time there is nothing to settle, because one copy is just older than the other. The time of day can't show that: a later write may not have *seen* the earlier one. Each version therefore carries a [[systems/distributed-systems/foundations/clocks|vector clock]], which says how many writes from each node are part of its past.
 
-What counts is whether the later write had *seen* the earlier one. Each version therefore carries a [[systems/distributed-systems/foundations/clocks|vector clock]], which says how many writes from each node are part of its past. In the figure they are the small print: `Sx 2` for the phone and `Sx 1, Sy 1` for the laptop, each with a write that the other lacks.
+In the figure, the phone's `Sx 2` and the laptop's `Sx 1, Sy 1` each count a write that the other lacks. Had <Try on="cart" do="book / book / book, mug">only the laptop written</Try>, the phone's copy would still say `Sx 1`, and the laptop's clock would cover it.
 
 <Listing id="code" file="systems/distributed-systems/case-studies/dynamo-experiments/versions.py" />
 
-<Try on="code" do="1-3">A clock that covers another</Try> belongs to a version that replaces it. <Try on="code" do="13-19">A read</Try> returns every version that is left, together with a context, which the caller passes back with its next write. A merged cart written that way covers both of the copies it was made from, so the next read finds one cart.
+<Try on="code" do="1-3">A clock that covers another</Try> belongs to a version that replaces it. <Try on="code" do="13-19">A read</Try> returns every version that is left, with a context that the caller passes back when it writes. A merged cart written that way covers both of the copies it was made from.
 
-Now let Ana and Ben share a cart with a book in it. Both of them read it. Ana adds a pen, and Ben, still looking at the old cart, adds a mug. Both of their writes go through node Sx. What does the next read return?
+Now let both devices talk to Sx. The cart holds a book, and both have read it. The phone adds a pen. Then the laptop, still showing the old cart, adds a mug. Work out what the next read returns from <Try on="code" do="22-30">`put`</Try>.
 
-Work it out from <Try on="code" do="22-28">`put`</Try>. Sx has counted one write so far, so Ana's cart gets `{Sx: 2}` and Ben's gets `{Sx: 3}`. Three covers two. The pen is gone, and no read will ever show that there was a conflict. A clock with one count per node can't express that two clients wrote side by side through the same node.<Side>The paper doesn't say what Dynamo does here. [Preguiça et al.](https://arxiv.org/abs/1011.5808) described the flaw in 2010, with a clock that gives each write its own mark. Riak, an open-source descendant of Dynamo, adopted it.</Side>
+Sx has counted one write so far, so the phone's cart gets `{Sx: 2}`. For the laptop's it counts on from its own copy, which is now the phone's, and gives `{Sx: 3}`. Three covers two, as if the laptop had seen the pen. The pen is gone, and no read will ever show that there was a conflict.<Side>The Dynamo paper doesn't discuss this case. [Preguiça et al.](https://arxiv.org/abs/1011.5808) (2010) count Dynamo among the systems that have the flaw, and describe a clock that gives each write its own mark. Riak, an open-source descendant of Dynamo, adopted it.</Side>
 
-How often did real carts split? In 24 hours of production traffic, 99.94% of requests to the cart service saw exactly one version.<Side>The shares given for two, three and four versions add up to 0.001%. The paper doesn't say what the other 0.06% saw.</Side> For the rest, the paper blames many clients writing at once, usually automated ones, more than failures. If its clocks count the way these do, a pair like Ana and Ben never showed up in that number.
+How often did real carts split? In 24 hours of production traffic, 99.94% of requests to the cart service saw exactly one version, and about 0.001% saw two or more.<Side>The paper doesn't account for the other 0.06%.</Side> The paper blames not failures but many clients, usually automated, writing at once. Any of a cart's nodes may take a write, so that needs no broken link.
 
 ## How many nodes to wait for
 
-A cart is kept on more than two nodes, typically three. Every write is sent to all three and reported as done once $W$ of them have it. Every read asks all three and takes the first $R$ answers. Waiting for fewer is faster, and [[systems/performance/tail-latency-percentiles|the slowest requests]] were the ones Amazon cared about: a typical service wanted 99.9% of them finished within 300 ms.
+A cart is kept on more than two nodes, typically three. A write is sent to all three and reported as done once $W$ of them have it. A read asks all three and takes the first $R$ answers. Waiting for fewer is faster, and [[systems/performance/tail-latency-percentiles|slow requests]] mattered: a typical service wanted 99.9% of its requests finished within 300 ms.
 
-The price is that a read may be answered by nodes that the write hasn't reached yet. Below is the share of such reads, with [message and disk delays fitted at LinkedIn](https://arxiv.org/abs/1204.6082) and every node up. Look for a setting where no read misses the write and nobody has to wait for the slowest node.
+The price is that a read may be answered by nodes that the write hasn't reached yet. Below is their share in a simulation, with every node up and [delays fitted to measurements from LinkedIn](https://arxiv.org/abs/1204.6082). Find a setting where no read misses the write and nobody waits for the slowest node.
 
 <Staleness id="up" mode="up" w={1} r={1} />
 
-<Try on="up" do="2 2">Two and two</Try> is the only one, and it is what the paper calls common. Any two nodes that have the write and any two that answer must share one, because there are only three. The same holds for <Try on="up" do="3 1">three and one</Try>, but there the slowest disk holds up every write, and one in 1,000 takes over 110 ms instead of 21.
+<Try on="up" do="2 2">Two and two</Try> is the only one, and a common choice, the paper says. Any two nodes that have the write and any two that answer must share one, because there are only three. The same holds whenever $W + R$ is more than 3. But with <Try on="up" do="3 1">three and one</Try> the slowest disk holds up every write, and one in 1,000 takes over 110 ms instead of 21.
 
-With <Try on="up" do="1 1">one and one</Try> the misses are over soon. On a spinning disk more than half the reads miss the write at the instant it is reported, one in 14 after 10 ms, and one in 1,000 after 50. The write is already on its way to the other nodes, and the read only has to arrive after it.
+With <Try on="up" do="1 1">one and one</Try> the misses are over soon, because the write is already on its way to the other nodes. On a spinning disk they go from more than half the reads to one in 1,000 within 50 ms.
 
 ## When the three nodes change
 
-Two and two still works with one node down. With two down, a store that insists on those three nodes has to refuse. Dynamo passes over the missing ones and uses the next nodes in line, so it can go on accepting writes for as long as enough nodes are up anywhere.
+With two of the three down, a store that insists on those three has to refuse a write that waits for two. Dynamo uses the next nodes in line instead. That is how both sides of a broken link can take a write: each counts the nodes it can't reach as down, and finds substitutes.<Side>With $W = 1$ a write is refused only when no node at all is up. But until a second node has it, one dead disk can lose it.</Side>
 
-A substitute keeps the write with a hint that says whose it is, and hands it over when that node returns. The paper calls this a *sloppy quorum*. The argument that any two must meet any two was about three fixed nodes, though. Switch nodes off and on until a read can miss the write.
+A substitute keeps the write with a hint that says whose it is, and hands it over when that node returns. The paper calls this a *sloppy quorum*. But any two had to meet any two only because the three were fixed. Switch nodes off and on until a read can miss the write.
 
 <MissedWrite id="miss" />
 
-One change isn't enough, but two are. If <Try on="miss" do="write / read AB">A and B fail after the write</Try>, the read asks D and E, which have never heard of this cart. If <Try on="miss" do="write AB / read">A and B were down for the write</Try> and have just come back, they answer with what they had before, while the new cart waits at D and E.
+One node down at each step is never enough, but two at the same step can be. If <Try on="miss" do="write / read AB">A and B fail after the write</Try>, the read asks D and E, which have never heard of this cart. If <Try on="miss" do="write AB / read">A and B were down for the write</Try> and have just come back, they answer with the old cart, while the new one waits at D and E.
 
-How often does that happen? Below, nodes fail for ten seconds at a time on average, and one that returns gets the writes it missed about a second later. Both numbers are guesses, because the paper gives neither.
+How often? Below, nodes fail for ten seconds at a time on average, and one that returns gets the writes it missed about a second later. Both numbers are guesses.
 
 <Staleness id="down" mode="down" w={2} r={2} />
 
-With no failures, waiting made every read safer. Here the misses thin out for a tenth of a second and then climb. Just after a write, the nodes that are down are the ones that were down during it, so the read meets the same substitutes. A minute later the outage has ended, another has begun, and the read goes to nodes that the write never saw.
+Here the misses thin out for a tenth of a second and then climb. The early ones come from a third copy that is still on its way: while only two nodes have the write, one node coming or going is enough.
 
-The level where the climb ends can be worked out by hand. With each node down 5% of the time, two or more of the cart's three are down 0.73% of the time. A store that counts only those three would refuse the request. Dynamo takes it, asks one home node and two substitutes, and in a third of the cases the substitutes answer first. That makes 0.24%, and the rare times when all three are down make up the rest.
+Once the third copy has landed it takes two. At first that is rare, because the nodes that are down are still the ones that were down during the write, and the read meets the same substitutes. A minute later another outage has begun, and the read goes to nodes that the write never saw.
 
-Nothing you choose for $W$ and $R$ brings it to zero. A larger quorum makes the reader's surprise rarer, and it is still the reader who has to cope with it.<Side>A miss usually repairs itself. The third answer arrives a moment later, and Dynamo then sends the newest version to every node that answered without it. The simulation leaves this out.</Side>
+With 5% of nodes down, a store that counts only the three refuses one write in 140. Dynamo takes practically all of them, and in the end one read in 400 misses. <Try on="down" do="2 3">Reading from three</Try> cuts that to one in 8,000. <Try on="down" do="3 2">Waiting for a third node to write</Try> doesn't, since the third copy arrives anyway.
+
+A reader can't tell that it has missed a write.<Side>When the third answer arrives, Dynamo sends the newest version to every node that answered without it. The simulation leaves this out.</Side> If it then changes the cart, through a node that lacks that write too, the new version carries an old context. The two are rivals, and a later read gets both.
 
 ## Who kept the bargain
 
-Dynamo's parts were copied widely, its central choice much less. What happens now when two writes don't know of each other?
+What do later stores do with two writes that don't know of each other?
 
 | | Two writes, neither aware of the other |
 | --- | --- |
-| Dynamo, 2007 | Both are kept, and the next reader merges them. |
-| [Riak](https://docs.riak.com/riak/kv/2.2.3/learn/concepts/causal-context) | Both are kept, even through one node, and the next reader merges them. |
+| Dynamo, 2007 | Both are kept if they went through different nodes, and the next reader merges them. |
+| [Riak](https://docs.riak.com/riak/kv/2.2.3/learn/concepts/causal-context) | Both are kept, even through one node, if the bucket allows it and uses the newer clocks. |
 | [Cassandra](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo) | In each column the later timestamp wins. The other value is dropped. |
-| [DynamoDB](https://www.usenix.org/conference/atc22/presentation/vig), one Region | One leader puts them in order. It reports a write once two of three replicas have it. |
+| [DynamoDB](https://www.usenix.org/conference/atc22/presentation/vig), one Region | One of the item's nodes, the leader, puts them in order, and the later replaces the earlier. A writer [can ask to be refused](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/WorkingWithItems.html) if the item isn't as it expects. |
 | [DynamoDB, several Regions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html) | The later write wins, or with strong consistency switched on, [one of them can fail](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-mrsc.html). |
 
-DynamoDB, the service that Amazon has sold since 2012, "shared most of the name of the previous Dynamo system but little of its architecture", in the words of its own engineers. A partition of it that can't assemble two replicas stops accepting writes, which is the outcome the cart service was built to avoid. In return, its users never see two carts.
+DynamoDB, which Amazon has sold since 2012, "shared most of the name of the previous Dynamo system but little of its architecture", its engineers say. When two of an item's three nodes can't log a write, it is refused, which is what the cart service was built to avoid. In return, no reader is handed two carts, though a writer that doesn't ask can still overwrite a pen it never saw.
 
-That isn't the reason they give for the change, though. Every team at Amazon had to run its own Dynamo and become expert at it, and many chose a store that fitted them less well but that somebody else ran.
+The 2007 paper had seen a reason coming: some developers "may not want to write their own conflict resolution mechanisms". DynamoDB's engineers give another: every team had to run its own Dynamo, and many chose a store that suited them less but that somebody else ran.
 
 <details>
 <summary>The rest of the machine</summary>
@@ -132,12 +137,12 @@ Section numbers are the paper's.
 
 | Question | Dynamo's answer |
 | --- | --- |
-| Which nodes keep a key? (4.2, 6.2) | The first $N$ met on a [[systems/distributed-systems/scaling/sharding|consistent hashing]] ring. Random positions turned out to make adding a node slow, almost a day in the busy season. Equal, fixed partitions replaced them. |
-| What if a substitute dies with its hints? (4.7) | Nodes compare hash trees of the keys they share. For one different key among $2^h$ that takes $1 + 2h$ comparisons. |
+| Which nodes keep a key? (4.2, 6.2) | The first three met on a [[systems/distributed-systems/scaling/sharding\|consistent hashing]] ring. Random positions turned out to make adding a node slow, almost a day in the busy season. Equal, fixed partitions replaced them. |
+| What if a substitute dies with its hints? (4.7) | Nodes that share keys compare hash trees of them from the root down, follow only the branches that differ, and copy what is missing. |
 | How does a node learn of the others? (4.8) | An administrator adds or removes it. The news spreads by gossip, one random peer a second. |
-| When is a node down? (4.8.3) | When it doesn't answer *me*. Nobody else has to agree. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] covers what a wrong guess costs. |
-| Who handles a write that follows a read? (5) | The node that answered the read fastest. It has what was just read, which makes [[systems/distributed-systems/replication-and-consistency/consistency|reading your own writes]] likelier. |
-| How are slow requests kept rare? (6.1, 6.4) | Writes are buffered in memory while one node writes to disk, which cut the 99.9th percentile by a factor of 5 at peak. Clients that find the right node themselves see 30.4 ms where a load balancer gave 68.9. |
+| When is a node down? (4.8.3) | When it doesn't answer the node that asks. Nobody else has to agree. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election\|Failure detectors]] covers what a wrong guess costs. |
+| Who handles a write that follows a read? (5) | The node that answered the read fastest. It has what was just read, which makes [[systems/distributed-systems/replication-and-consistency/consistency\|reading your own writes]] likelier. |
+| How are slow requests kept rare? (6.1) | Writes wait in memory, and one of the three nodes puts each on disk at once. That cut the 99.9th percentile by a factor of 5 at peak. A crash loses what a node hadn't yet written. |
 | Did it work? (6.6) | 99.9995% of requests were answered in time over two years, and no data loss was reported. |
 
 </details>
@@ -145,12 +150,12 @@ Section numbers are the paper's.
 <details>
 <summary>How this was made</summary>
 
-**Carts.** "Should hold" replays both devices' changes on the first cart. The clocks are computed, and all 4,096 states are tested.
+**Every node up.** The model is the one in Bailis et al., *Probabilistically Bounded Staleness*: each message gets an independent delay from the distributions they fitted to latencies of LinkedIn's store Voldemort, 4 million writes per setting. For one and one, they report 97.4% of reads up to date at once on SSDs and 43.9% on disks. Here it is 97.4% and 43.7%. On disks, they need 45.5 ms until 99.9% are, and this model about 52. The reason wasn't found.
 
-**Every node up.** The model is the PBS paper's: each message gets an independent delay from the distributions fitted there to LinkedIn's Voldemort, 4 million writes per setting. For one and one, PBS reports 97.4% of reads up to date at once on SSDs and 43.9% on disks. Here it is 97.4% and 43.7%. On disks, PBS needs 45.5 ms until 99.9% are, and this model about 52. The reason wasn't found.
+**Nodes down.** The same delays with disks, 6 million writes per failure rate. Each node fails and returns independently of the others. Outages last 10 s on average and a hint takes another second, both assumed, because the paper gives neither. A substitute that has never heard of the cart counts as an answer, also assumed. Real failures often come together, which this leaves out, as it does read repair and hash trees.
 
-**Nodes down.** The same delays with disks, 6 million writes per failure rate. Each node fails and returns independently of the others. Outages last 10 s on average and a hint takes another second, both assumed. Real failures often come together, which this leaves out, as it does read repair and hash trees.
+**Where the climb ends.** After 100 s every hint has been delivered, so only nodes that are down at the read matter. With each down 5% of the time, exactly two of the cart's three are down 0.71% of the time. The read then asks the third and two substitutes, and in one case out of three both substitutes answer before it. That makes 0.24%. All three are down 0.0125% of the time, which brings it to the 0.25% in the figure.
 
-**Checks.** The counts come from [quorums.go](/systems/distributed-systems/case-studies/dynamo-experiments/quorums.go). An older simulator in Python, [dynsim.py](/systems/distributed-systems/case-studies/dynamo-experiments/dynsim.py), was written separately and agrees at every point that [compare_quorums.py](/systems/distributed-systems/case-studies/dynamo-experiments/compare_quorums.py) tries. The listing passes [its tests](/systems/distributed-systems/case-studies/dynamo-experiments/versions_test.py) on the paper's own example and on 2,000 random histories. Dynamo itself was never released, so nothing here ran on it.
+**Checks.** The counts come from [quorums.go](/systems/distributed-systems/case-studies/dynamo-experiments/quorums.go). An older simulator in Python, [dynsim.py](/systems/distributed-systems/case-studies/dynamo-experiments/dynsim.py), was written separately and agrees at every point that [compare_quorums.py](/systems/distributed-systems/case-studies/dynamo-experiments/compare_quorums.py) tries. The listing passes [its tests](/systems/distributed-systems/case-studies/dynamo-experiments/versions_test.py) on the paper's own example and on 2,000 random histories in which each client writes to the node it read from. Dynamo itself was never released, so nothing here ran on it.
 
 </details>

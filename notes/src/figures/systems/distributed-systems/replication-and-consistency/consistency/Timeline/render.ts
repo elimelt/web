@@ -72,7 +72,7 @@ export function boardHtml(b: Board, i: number, rule: Rule, live: boolean): strin
 <span class="ex-knob ${cls}${wrong.has(o.id) ? " ex-wrong" : ""}${can ? "" : " ex-fixed"}" data-knob="${o.id}"${can ? ` data-op="${o.id}"` : ""} style="${at.knob}" ${slider}></span>`;
   });
   const h = height(b);
-  const ticks = [0, 10, 20, 30, 40, 50].map((t) => `<span style="left:${pct(t)}">${t}${t === 50 ? " ms" : ""}</span>`).join("");
+  const ticks = [0, 10, 20, 30, 40, 50].map((t) => `<span style="left:${pct(t)}">${t}${t === 50 ? "<i> ms</i>" : ""}</span>`).join("");
   return `${b.whose ? `<p class="ex-whose">${b.whose}’s timeline</p>` : ""}<div class="ex-board" data-board="${i}">
 <div class="ex-names" style="height:${h + 30}px">${names.map((n, r) => `<span style="top:${r * ROW + BAR - 7}px">${n}</span>`).join("")}<span style="top:${h + 6}px">place</span></div>
 <div class="ex-plot" data-part="plot" style="height:${h + 48}px">${parts.join("\n")}

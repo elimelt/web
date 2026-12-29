@@ -6,7 +6,7 @@ const NAME: Record<RuleId, [string, string]> = {
   last: ["Latest wins", "the event with the newest time decides"],
   final: ["Gone for good", "one remove, and it never comes back"],
 };
-const at = (p: Phone, h: number) => `${9 + h}:${p === "Ana" ? "00" : "30"}`;
+const at = (p: Phone, h: number) => `${9 + h}:${p === "Iris" ? "00" : "30"}`;
 
 export function cellHtml(s: State, p: Phone, h: number): string {
   const es = events(s);
@@ -31,8 +31,8 @@ export function render(): string {
   const row = (p: Phone) => `<b class="${p.toLowerCase()}-name tr-who-${p.toLowerCase()}">${p}</b>` + Array.from({ length: HOURS }, (_, h) =>
     `<button type="button" class="tr-cell tr-${p.toLowerCase()}" style="grid-column:${2 * h + 1}" data-phone="${p}" data-hour="${h}" aria-label="${cellLabel(s, p, h)}" disabled>${cellHtml(s, p, h)}</button>`).join("");
   const join = (h: number) => `<button type="button" class="tr-join${s.heard[h] ? "" : " tr-cut"}" style="grid-column:${2 * h + 2}" data-join="${h}" aria-pressed="${s.heard[h]}" aria-label="In touch after hour ${h + 1}" disabled>${joinHtml(s.heard[h])}</button>`;
-  return `<div class="tr-run">${row("Ana")}${join(0)}${join(1)}${row("Ben")}</div>
-  <label class="tr-slow"><input type="checkbox" name="slow" disabled> Ben’s clock is two hours slow</label>
+  return `<div class="tr-run">${row("Iris")}${join(0)}${join(1)}${row("Omar")}</div>
+  <label class="tr-slow"><input type="checkbox" name="slow" disabled> Omar’s clock is two hours slow</label>
   <table><caption>Once both have heard everything, the tent is</caption><tbody data-part="verdicts" aria-live="polite">${verdictsHtml(s)}</tbody></table>`;
 }
 export { PHONES };

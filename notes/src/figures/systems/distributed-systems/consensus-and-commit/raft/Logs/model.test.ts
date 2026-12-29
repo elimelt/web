@@ -4,6 +4,7 @@ import * as sim from "../../../../../../../content/systems/distributed-systems/c
 import { append, commit, grants } from "../../../../../../../content/systems/distributed-systems/consensus-and-commit/raft-experiments/rules.ts";
 import { allowed, start, step, winners } from "./model.ts";
 import type { Move, State } from "./model.ts";
+import { sentence } from "./render.ts";
 import { crash, old } from "../puzzles.ts";
 
 /** A breadth-first search stops here; what it saw is every state up to some number of moves. */
@@ -189,4 +190,29 @@ test("the printed rules, against plain readings of the paper", () => {
     for (let n = 1; n <= b.length; n++) if (b[n - 1] === term && stored.filter((x) => x >= n).length >= 3) want = n;
     assert.equal(commit(e(...b), term, stored, 0), want);
   }
+});
+
+test("what the text says about the figures", () => {
+  // Servers from 0 here, from 1 on the page.
+  const play = (s: State, ...ms: (Move["type"] | [Move["type"], number])[]) =>
+    ms.reduce((t, m) => {
+      const move = (typeof m === "string" ? { type: m } : { type: m[0], server: m[1] }) as Move;
+      assert.ok(allowed(t, move));
+      return step(t, move);
+    }, s);
+  // S3 wins without the fourth entry and overwrites S2's copy.
+  assert.deepEqual(terms(play(crash(), ["crash", 0], ["elect", 2], "write", ["copy", 1])).slice(1, 3), ["1123", "1123"]);
+  // Neither server without the third entry can win.
+  for (const c of [3, 4]) assert.equal(play(crash(), ["crash", 0], ["elect", c]).leader, null);
+  // S2 can win too. Copies of the fourth entry alone don't commit it, and the figure says why.
+  let s = play(crash(), ["crash", 0], ["elect", 1], ["copy", 2], ["copy", 3]);
+  assert.equal(s.promised.length, 3);
+  assert.match(sentence(s), /S2 now counts 3 copies of entry 4, but it isn’t from term 3, so it isn’t committed/);
+  s = play(s, "write", ["copy", 2], ["copy", 3]);
+  assert.equal(s.promised.length, 5);
+  // Under Raft's rule both old and new entry are committed together, and S5 can't win.
+  s = play({ ...old(), rule: "own" }, ["copy", 2], "write", ["copy", 1]);
+  assert.equal(s.promised.length, 1);
+  s = play(s, ["copy", 2]);
+  assert.deepEqual([s.promised.length, winners(s).includes(4)], [3, false]);
 });

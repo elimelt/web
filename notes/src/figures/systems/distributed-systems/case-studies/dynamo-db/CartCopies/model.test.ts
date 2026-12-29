@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALL, ITEMS, OPENING, bits, names, parse, settle } from "./model.ts";
+import { parts } from "./render.ts";
 
 // Independent reference: replay the taps. Every item a side changed is one
 // "add" or "remove"; played one after the other on one cart, they give what the
@@ -34,9 +35,9 @@ test("wanted is the replay of both sides' taps, for every state", () => {
 
 test("the same two copies, two right answers", () => {
   const a = settle(OPENING);
-  const b = settle({ ...OPENING, start: bits(["book", "pen", "mug"]) });
-  assert.deepEqual(names(a.wanted), ["book", "pen", "mug"]);
-  assert.deepEqual(names(b.wanted), ["book"]);
+  const b = settle({ ...OPENING, start: bits(["book"]) });
+  assert.deepEqual(names(a.wanted), ["book"]);
+  assert.deepEqual(names(b.wanted), ["book", "pen", "mug"]);
   assert.equal(a.union, b.union);
   assert.deepEqual(names(a.latest), ["book", "mug"]);
 });
@@ -50,6 +51,11 @@ test("no rule that sees only the copies is right for more than one start in gene
       const differ = names(p ^ l).length;
       assert.equal(answers.size, 2 ** differ);
     }
+});
+
+test("the last row names the device whose cart it shows", () => {
+  for (const [state, name] of [["book / book, pen / book, mug", "the laptop’s"], ["book / book, pen / book", "the phone’s"], ["book / book / book, mug", "the laptop’s"], ["book / book / book", ""]])
+    assert.match(parts(parse(state)).results, new RegExp(`Latest write<small>${name}</small>`));
 });
 
 test("parse", () => {

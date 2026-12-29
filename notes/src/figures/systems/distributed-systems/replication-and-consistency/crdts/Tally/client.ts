@@ -24,7 +24,7 @@ define("bird-count", (root) => {
   });
   draw();
   return {
-    /** The opening messages, and then Ana's first copy once more. */
+    /** The opening messages, and then Iris's first copy once more. */
     apply() {
       steps = [...START, { deliver: 0 }];
       draw();

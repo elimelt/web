@@ -12,7 +12,9 @@ test("scattered updates touch as many leaves as chance says", () => {
   }
 });
 
-// SQLite 3.54.1, results/summary.txt: write_bytes per byte of record updated.
+// SQLite 3.54.1, results/summary.txt: write_bytes per byte of record updated. The map
+// takes for granted that a commit fits in the cache. With 32 MiB the largest doesn't, and
+// what SQLite passed to write() is more: see results-commit-cache.txt.
 test("the ratio agrees with what SQLite wrote", () => {
   const measured: Record<number, number> = { 1: 70.35, 10: 70.35, 100: 70.26, 1000: 69.3, 10_000: 61.23, 100_000: 22.78 };
   for (const [n, m] of Object.entries(measured)) {

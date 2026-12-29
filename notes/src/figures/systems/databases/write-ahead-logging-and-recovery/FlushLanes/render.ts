@@ -37,7 +37,7 @@ export function lanesHtml(n: number): string {
 const plain = (x: number): string => String(Number(x.toFixed(1)));
 
 export function scoreHtml(n: number): string {
-  return `<b>${plain(average(n))}</b> ${n > 2 ? "commits" : "commit"} per flush in this model, <b>${plain(MEASURED[n])}</b> on PostgreSQL`;
+  return `<b>${plain(average(n))}</b> ${n > 2 ? "commits" : "commit"} per flush on average in this model, <b>${plain(MEASURED[n])}</b> on PostgreSQL`;
 }
 
 export function render(): string {

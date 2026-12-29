@@ -14,7 +14,7 @@ export function rowsHtml(r: Range): string {
 export function render(r: Range): string {
   const radios = RANGES.map((x) => `<label><input type="radio" name="range" value="${x}"${x === r ? " checked" : ""} disabled>${x}</label>`).join("");
   const axis = [0, LONG, 1000, 1500, 2000, 2500, 3000].map((ms) => `<span style="left:${at(ms)}%"${ms % 1000 ? ' class="dt-minor"' : ""}>${ms ? (ms % 1000 ? ms / 1000 : `${ms / 1000}`) : "0"}</span>`).join("");
-  return `<fieldset><legend>Each server waits at least 150 ms and at most (ms)</legend><div>${radios}</div></fieldset>
+  return `<fieldset><legend>Each server waits 150 ms plus a random part of up to (ms)</legend><div>${radios}</div></fieldset>
 <div data-part="rows">${rowsHtml(r)}</div>
 <div class="dt-axis" aria-hidden="true">${axis}</div><p class="dt-unit">seconds without a leader, one line for each of 100 crashes</p>`;
 }

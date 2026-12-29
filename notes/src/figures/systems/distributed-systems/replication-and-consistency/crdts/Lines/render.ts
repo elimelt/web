@@ -12,7 +12,7 @@ export function listHtml(list: Row[]): string {
     const [a, b] = [y(i), y(r.on)];
     const bulge = Math.min(GUTTER - 8, 14 + 9 * Math.abs(i - r.on)) * 1.3;
     const end = b + (a > b ? 5 : -5);
-    return [`<g class="tl-${r.who.toLowerCase()}"><path fill="none" stroke="currentColor" stroke-width="2"${r.who === "Ben" ? ' stroke-dasharray="2 3"' : ""} d="M${GUTTER} ${a}C${GUTTER - bulge} ${a} ${GUTTER - bulge} ${end} ${GUTTER} ${end}"/><circle fill="currentColor" cx="${GUTTER}" cy="${a}" r="3"/></g>`];
+    return [`<g class="tl-${r.who.toLowerCase()}"><path fill="none" stroke="currentColor" stroke-width="2"${r.who === "Omar" ? ' stroke-dasharray="2 3"' : ""} d="M${GUTTER} ${a}C${GUTTER - bulge} ${a} ${GUTTER - bulge} ${end} ${GUTTER} ${end}"/><circle fill="currentColor" cx="${GUTTER}" cy="${a}" r="3"/></g>`];
   });
   const row = (cls: string, text: string) => `<li class="${cls}">${text}</li>`;
   return `<svg width="${GUTTER + 6}" height="${(list.length + 1) * ROW}" viewBox="0 0 ${GUTTER + 6} ${(list.length + 1) * ROW}" aria-hidden="true">${arcs.join("")}</svg>
@@ -35,7 +35,7 @@ export function render(uid = "tl"): string {
   const rules: Array<[NameRule, string]> = [["left", "its left neighbour"], ["either", "either neighbour"]];
   return `<div class="tl-own">${PHONES.map(own).join("")}</div>
   <div class="tl-rule">A character may name ${pick(`${uid}-rule`, rules, s.rule)}</div>
-  <p class="tl-cap">The list both phones end up with. A line’s curve leads to what its first character names.</p>
+  <p class="tl-cap">The list both phones end up with. A curve, solid for Iris and dotted for Omar, leads from each line to what its first character names.</p>
   <div class="tl-list" data-part="list">${listHtml(list)}</div>
   <p class="tl-verdict" data-part="verdict" aria-live="polite">${verdict(list)}</p>`;
 }

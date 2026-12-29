@@ -17,7 +17,7 @@ define("join-broken-plan", (root) => {
   // A browser may restore old ticks after a reload.
   draw();
   return {
-    /** "stats", "index", "-language": the opening state with that changed. */
+    /** "stats", "index", "index stats", "-language": the opening state with that changed. */
     apply(state) {
       const s: State = { ...OPENING };
       for (const word of state.split(" ")) {

@@ -29,130 +29,121 @@ sources:
   - title: Schottdorf and VanBenschoten (2018), CockroachDB's parallel commit RFC
     url: https://github.com/cockroachdb/cockroach/blob/master/docs/RFCS/20180324_parallel_commit.md
     type: docs
-  - title: Corbett et al. (2012), Spanner, Google's Globally-Distributed Database
+  - title: Corbett et al. (2013), Spanner, Google's Globally Distributed Database
     url: https://storage.googleapis.com/gweb-research2023-media/pubtools/1974.pdf
     type: paper
 ---
 
-Twelve crates move from a warehouse in Reno to one in Elko. Each warehouse keeps its stock in its own PostgreSQL database, so the move is two updates, and each database can commit only its own.
+A warehouse in Reno sends twelve crates to one in Elko. Reno has 60 in stock and Elko 40. Each keeps its count in its own PostgreSQL database, so the move is two updates, and each database can commit only its own.
 
-Commit Reno first, and a crash before the second commit loses twelve crates. Commit Elko first, and the same crash counts them twice. What's missing is a state between open and committed, in which Elko can say: my half is done and on disk, I can still go either way, and I'll go the way you tell me.
+Commit Reno first, and a crash before the second commit loses twelve crates. Commit Elko first, and the same crash counts them twice. What's missing is a state between open and committed, in which each database can say: my half is done and on disk, I can still go either way, and I'll go the way you tell me.
 
-PostgreSQL has that state. [`PREPARE TRANSACTION 't7'`](https://www.postgresql.org/docs/16/sql-prepare-transaction.html) runs whatever checks were left for the commit, writes the transaction to disk and detaches it from its connection. From then on `COMMIT PREPARED 't7'` or `ROLLBACK PREPARED 't7'` will finish it, from any connection, even after a restart.<Side>It is off by default, and PostgreSQL's manual advises against it unless you're writing a transaction manager. The program below is a small one.</Side>
+[`PREPARE TRANSACTION 'move-7'`](https://www.postgresql.org/docs/16/sql-prepare-transaction.html) puts a PostgreSQL transaction into that state, after running the checks that were left for the commit. From then on `COMMIT PREPARED 'move-7'` or `ROLLBACK PREPARED 'move-7'` will finish it, from any connection to that database, even after a restart.<Side>It is off by default, and the manual advises against it unless you're writing a transaction manager.</Side>
 
-<Listing id="move" file="systems/distributed-systems/consensus-and-commit/two-phase-commit-experiments/move.py" lines="21-38" />
+<Listing id="move" file="systems/distributed-systems/consensus-and-commit/two-phase-commit-experiments/move.py" lines="22-39" />
 
-The two phases are the two pairs of lines around `force(t)`. The program asks both databases to prepare, and only when both have done so does it tell them to commit. In between, it writes `t7` to a file of its own and waits until the disk has it.
+The two phases are the two pairs of lines around `force(t)`. A database that has prepared has *voted yes*. After two yeses the program writes `move-7` to a file of its own, waits until the disk has it, and tells both to commit.
 
 ## The line that decides
 
-Now kill the program somewhere in `move`. A database that hasn't prepared rolls back by itself when the connection closes. One that has prepared waits, and the next start of the program tells it what to do:
+Kill the program somewhere in `move`. A database that hasn't prepared rolls back when the connection closes. One that has prepared waits, so before the program moves anything else it has to call this:
 
-<Listing id="recover" file="systems/distributed-systems/consensus-and-commit/two-phase-commit-experiments/move.py" lines="41-51" />
+<Listing id="recover" file="systems/distributed-systems/consensus-and-commit/two-phase-commit-experiments/move.py" lines="42-52" />
 
-Which is the first line after which a crash still ends with the twelve crates moved?
+From which line on does a crash no longer stop the move?
 
-It is `force(t)`. A crash just before it leaves two databases that have both said yes, and `recover` rolls both back, because the file has no `t7`. A crash just after it ends with both committed, though neither had been told anything yet. The two `COMMIT PREPARED` lines only carry the decision out.<Side>`recover` forces the file as well, because `t7` may have been written and not yet be on disk. It must not run beside a move in progress. And it should run again a little later: a `PREPARE` that was on its way when the program died can arrive after the first look.</Side>
+It is `force(t)`. A crash just before it leaves two databases that have both voted yes, and `recover` rolls both back, because the file has no `move-7`. A crash just after it ends with both committed.
 
-The same function handles a refusal. If Elko's `PREPARE` fails, `move` stops with an error, `t7` never gets into the file, and `recover` rolls Reno back.<Side>One no is enough, and so is one database that never replies. In [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]] a majority can go ahead without the rest.</Side>
+The two `COMMIT PREPARED` lines only carry the decision out. Both halves will happen, but not at the same moment: between the two lines, anyone who adds up the warehouses counts 88 crates.
+
+`recover` must not run beside a move in progress, and should run again a little later, because a `PREPARE` still on its way can arrive after the first look. It forces the file before believing it, since `move-7` may not have reached the disk.<Side>The file has to exist beforehand. If an `fsync` ever fails, stop and don't retry: [[systems/databases/write-ahead-logging-and-recovery#When fsync fails|the second one can succeed with nothing written]].</Side>
+
+The same function handles a refusal. If Elko's `PREPARE` fails, `move` stops with an error, `move-7` never gets into the file, and `recover` rolls Reno back.<Side>A database that never replies counts as a no too, but `move` has no timeout and would wait for ever. In [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]] a majority can go ahead without the rest.</Side>
 
 ## Elko's side of it
 
 You are on call at Elko. The program is gone, the database server has crashed and been restarted, and every change to the stock hangs:
 
 ```text
-elko=# SELECT gid, prepared FROM pg_prepared_xacts;
- gid |           prepared
------+-------------------------------
- t7  | 2026-12-29 00:10:52.342461+00
-
-elko=# SELECT crates FROM stock;
- crates
+elko=# SELECT gid FROM pg_prepared_xacts;
+  gid
 --------
-     40
+ move-7
 
 elko=# UPDATE stock SET crates = crates - 1;
-ERROR:  canceling statement due to lock timeout
 ```
 
-The prepared transaction has survived the crash, and so has its lock on the row. You could clear it with one command. Which one?
+The prepared transaction has survived the crash, and so has its lock on the row. Do you end it with one of two commands, or leave the stock locked until the program is back and runs `recover()`?
 
 <OnCall id="oncall" />
 
-Rolling back is right only if the program died before its decision reached the disk, and committing is right only if it died after. The row in `pg_prepared_xacts` is the same in all three cases, so nothing at Elko can tell you which one you have. The program's file can.
+Rolling back is right only if the program died before its decision reached the disk, and committing only if it died after. The row in `pg_prepared_xacts` is the same in all three cases. Only the program's file can tell you which one you have.
 
-That is what a yes costs. Until it prepares, Elko may roll back whenever it likes, to break a [[systems/databases/transactions-serializability-isolation|deadlock]] or because a check fails. By preparing it gives that right away, and it has to keep its locks until someone who knows the decision passes it on. Such a transaction is called *in doubt*.
+Until it prepares, Elko may roll back whenever it likes, to break a [[systems/databases/transactions-serializability-isolation|deadlock]] or because a check fails. By voting yes it gives up that right. The transaction is now *in doubt*, and Elko has to keep its locks until someone who knows the decision passes it on.<Side>To find forgotten ones, look for old rows in `pg_prepared_xacts`.</Side>
 
-The program, or *coordinator*, is never in doubt, because it makes the decision. So whoever finds a transaction in a log after a crash can read off what to do:
-
-| Whose log | What it holds | What it may do without asking |
-| --- | --- | --- |
-| Database | nothing | roll back |
-| Database | its yes | nothing: keep the locks and ask |
-| Database | its yes and the outcome | finish, and tell others who ask |
-| Coordinator | no decision | abort |
-| Coordinator | commit | send commit until every database has acknowledged it |
+The program, or *coordinator*, is never in doubt, because it makes the decision.
 
 ## Asking the neighbours
 
-Elko could ask Reno. PostgreSQL has no way to, but the protocol allows it, and [it often helps](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf). If Reno has been told the decision, it can pass it on. If Reno hasn't voted yet, it can refuse now, which settles the matter: abort.
+Elko could ask Reno. PostgreSQL has no command for that, but [the protocol allows it](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf). If Reno has finished, it knows the decision. If Reno hasn't voted yet, as can happen when both are asked at once, it can refuse now, and the outcome is abort.
 
-But in two of the three cases above Reno is in doubt as well, and then the two of them know nothing between them. They wait until the coordinator, or at least its disk, comes back.
+But after the first two of the three lines above, Reno is in doubt as well. Both wait until the coordinator, or at least its disk, comes back. If the disk is lost for good, an operator can still save the stock by ending both halves the same way. The customer may have been told the opposite.
 
-No other protocol gets rid of that wait altogether. As long as messages can be lost, [any protocol for this can leave a database stuck](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf). It can only be made [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|rarer and shorter]]. Spanner still runs two-phase commit, but it [replicates every yes and every decision](https://storage.googleapis.com/gweb-research2023-media/pubtools/1974.pdf) with Paxos. When the machine that made the decision dies, the wait lasts until another one takes over its log, and nobody has to repair a disk.
+[Any protocol for this can leave a database stuck](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), because the message that would settle the matter may be lost. The wait can only be made [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|rarer and shorter]]. Spanner [logs its yeses and its decision through Paxos](https://storage.googleapis.com/gweb-research2023-media/pubtools/1974.pdf), so that another machine can take over from a dead coordinator.
 
 ## Which writes have to wait
 
-A move waits for five forced writes: a yes and a commit in each database, and the decision. Forcing is the slow part, so it's worth asking which of them could go to disk whenever the disk gets round to it.
+A move waits for five forced writes: a yes and a commit in each database, and the decision. Forcing is most of the cost: in [a benchmark on one machine](two-phase-commit-experiments/results.txt), the decision came after 317 µs, and after 54 µs when nobody waited for the disk. Which writes could go to disk later?
 
-In the next figure the coordinator's decision and both yeses are forced. A search has tried every order of messages, restarts and up to two crashes, and has found a run that goes wrong. Click records until it finds none, with as few forced writes as you can.
+Below, the databases don't wait for their commits, and a run goes wrong. A small model found it by trying every order of messages, restarts and up to two crashes. The *list*, which our program doesn't have, names the databases about to be asked.
+
+Click a record to force it or not. For each answer under the time lines, find a setting that survives and forces nothing it could spare.
 
 <ForcedWrites id="waits" />
 
-Elko's commit looks redundant, since the coordinator has the decision on disk. But the coordinator can't keep every old decision for ever. It forgets a move once both databases have acknowledged it, so an acknowledgement means *I will never ask again*, and Elko can say that only when the outcome is on its own disk.
+Two waits are needed either way. A yes promises that Elko can still commit after a crash, and a coordinator that has told the customer must find its commit again.
 
-There are two ways out, and both have names. In [presumed abort](https://www.microsoft.com/en-us/research/wp-content/uploads/1993/08/49-NewPCOpt.pdf) a move without a record was aborted, and <Try on="waits" do="abort:011010">the databases force their commits</Try>. Nothing about an abort needs to be forced or even written by the coordinator. The program above works this way: `recover` rolls back whatever isn't in the file, and `t7` may leave the file once both `COMMIT PREPARED` have returned.
+Elko's own commit looks redundant, since the coordinator has the decision on disk. But it can't keep every decision for ever, so it forgets a move once both databases have acknowledged it. An acknowledgement means *I will never ask again*, and Elko can promise that only with the outcome on its own disk.
 
-In *presumed commit* a move without a record was committed. Now Reno and Elko can commit lazily, and needn't acknowledge at all, because the answer they'd get later is the right one.<Side>PostgreSQL always forces `COMMIT PREPARED`. A comment in [its source](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/twophase.c) calls doing it lazily “probably a contradiction”, which holds for a coordinator that presumes abort.</Side> What becomes dangerous is a coordinator that crashes before it has decided and comes back with no record. So it has to <Try on="waits" do="commit:111001">write down whom it is about to ask</Try> before it asks, and now it's an abort that the databases have to force and acknowledge.
+That holds in [presumed abort](https://www.microsoft.com/en-us/research/wp-content/uploads/1993/08/49-NewPCOpt.pdf), where a move without a record was aborted and <Try on="waits" do="abort:011010">the databases force their commits</Try>. Nobody has to force an abort, because whoever loses it asks and hears abort again. Our program works this way.
+
+In *presumed commit* a move without a record was committed. Now Reno and Elko can commit lazily, and needn't acknowledge at all, because the answer they'd get later is the right one. An abort is what silence now gets wrong: a database that lost it would ask, hear commit, and commit. So the databases have to force and acknowledge aborts instead.
+
+Silence would also be wrong if the coordinator crashed before it decided, so it has to <Try on="waits" do="commit:111001">force its list</Try> before it asks anybody. After a crash, a list without a decision means abort, which is why the commit is still forced. No list means that the move was finished and forgotten.
 
 ## What the customer waits for
 
-With sixteen databases instead of two, presumed commit forces 18 writes for a commit and presumed abort 33. Which one can tell the customer first?
+Presumed commit forces four writes for a commit, and presumed abort five. Which can tell the customer first?
 
-| On one machine, one move at a time | Presumed abort | Presumed commit | Overlapped |
-| --- | ---: | ---: | ---: |
-| Forced writes, 16 databases | 33 | 18 | 33 |
-| Answer after, 16 databases | 856 µs | 1,009 µs | 728 µs |
-| Answer after, 1 database | 260 µs | 354 µs | 187 µs |
-| Locks held, 1 database | 366 µs | 254 µs | 294 µs |
+Presumed abort can, after 317 µs in the same benchmark, against 447. What counts is the longest chain of writes that wait for each other, not their number. In presumed abort that chain has two links: the yeses, written at the same time, and the decision. Presumed commit puts the list in front, which makes three.
 
-What counts is the longest chain of writes that wait for each other, not their number. In presumed abort that chain has two links, since all the yeses are written at the same time, and the commits in the databases come after the answer. In presumed commit it has three: the list, the yeses, the decision. What it gains is that locks are released sooner.
+What presumed commit saves is work: with sixteen databases, 18 forced writes instead of 33, and no acknowledgements.
 
-The last column gets the chain down to one. The coordinator commits whenever everybody has said yes, so once every yes is on disk, the decision follows from them. It only has to be possible to find them. The coordinator therefore writes its list *while* the databases prepare, and the move is committed at the moment when the list and every yes are on disk.
+The chain can be cut to one link, because the decision needn't be written at all if it can be worked out from the yeses. The list says whose yeses to look for after a crash. So the coordinator forces it *while* the databases prepare, and the move is committed at the moment when the list and every yes are on disk. That took 218 µs.
 
-If the coordinator dies, anyone who finds the list can ask each database on it whether it prepared, and make those that didn't promise that they never will. CockroachDB calls this [parallel commits](https://github.com/cockroachdb/cockroach/blob/master/docs/RFCS/20180324_parallel_commit.md). There, a write is a round of replication between machines, and the answer comes after one round instead of two.
+After a crash, though, even the coordinator has to ask each database on the list whether it prepared. One that hasn't must promise that it never will, or a late yes would commit a move already declared aborted. CockroachDB calls this [parallel commits](https://github.com/cockroachdb/cockroach/blob/master/docs/RFCS/20180324_parallel_commit.md). There, a write is a round of replication between machines, so one round is saved out of two.
 
-Cheapest of all is a move that needs none of this. For the system behind Google's ads, a Spanner commit at a single site [took 72 ms on average, and one across several sites 103 ms](https://storage.googleapis.com/gweb-research2023-media/pubtools/1974.pdf). Rows that change together are best [[systems/distributed-systems/scaling/sharding|kept on the same machine]].
+Crates that spend a day on a lorry need none of this. Reno can record “twelve on the way to Elko” in the transaction that takes them off its stock, and Elko adds them when the message arrives, [[systems/distributed-systems/foundations/RPC|once, however often it is sent]]. Nothing stays locked, but Elko can no longer refuse, only send them back.
 
 <details>
 <summary>How the crashes were run</summary>
 
-[`crash_test.py`](two-phase-commit-experiments/crash_test.py) starts two PostgreSQL 16 servers and kills [`move.py`](two-phase-commit-experiments/move.py) after each of the nine lines of `move`, once leaving the servers alone and once killing them too (`kill -9` for every process) and restarting them. Each of the 18 crashes was repaired with `recover()`, and where Elko was in doubt also by hand, followed by `recover()`. The [results](two-phase-commit-experiments/crashes.txt) were the same whether or not the servers died. The power was never cut, so this shows that the order of writes is right, not that `fsync` works. The session at Elko is from [`oncall.sh`](two-phase-commit-experiments/oncall.sh), without the row counts, the `SET lock_timeout` line and the error's context line.
+[`crash_test.py`](two-phase-commit-experiments/crash_test.py) starts two PostgreSQL 16 servers and kills [`move.py`](two-phase-commit-experiments/move.py) after each of the nine lines of `move`, once leaving the servers alone and once killing them too (`kill -9` for every process) and restarting them. Each of the 18 crashes was repaired with `recover()`, and where Elko was in doubt also by hand, followed by `recover()`. The [results](two-phase-commit-experiments/crashes.txt) were the same whether or not the servers died. The power was never cut, so this shows that the order of writes is right, not that `fsync` works. A last run checked that `recover()` leaves alone what other programs have prepared at Elko. The session at Elko is from [`oncall.sh`](two-phase-commit-experiments/oncall.sh), shortened. There, the hanging update ends with a `lock_timeout`.
 
 </details>
 
 <details>
 <summary>How the forced writes were searched</summary>
 
-The model has one coordinator, two databases and a network that delays and reorders messages for as long as it likes. A crash loses every record that wasn't forced and hasn't reached the disk on its own. A setting is broken if one side has committed, or the customer has been told so, while another has aborted. Two searches, written separately in TypeScript and in [Python](two-phase-commit-experiments/waits_check.py), agree on all 128 settings, of which 12 are safe. The largest took 210,500 states. Two crashes and two databases are a small world: a longer run could in principle break a setting that survives here. The two smallest that survive are the two protocols in the literature.
+The model has one coordinator, two databases and a network that delays and reorders messages for as long as it likes. A crash loses every record that wasn't forced and hasn't reached the disk on its own. A setting is broken if one side has committed, or the customer has been told so, while another has aborted. Two searches, written separately in TypeScript and in [Python](two-phase-commit-experiments/waits_check.py), agree on all 128 settings, of which 12 are safe. The largest took 210,500 states. The two smallest that survive are the two protocols in the literature, and both also survive three crashes. The network never delivers a message twice, and more databases or more crashes weren't tried.
 
 </details>
 
 <details>
 <summary>How the times were measured</summary>
 
-[`commit_bench.py`](two-phase-commit-experiments/commit_bench.py) runs a coordinator and up to 16 participants as processes on one machine, connected over TCP on localhost. Each has its own log file on the same disk, and a forced write is `pwrite` and `fdatasync`, a median of 95 µs here. Every participant votes yes. Times are means of the medians from 5 repetitions of 2,000 moves; the [full table](two-phase-commit-experiments/results.txt) has the spread and the 99th percentiles. “Overlapped” times only the path without failures, not the recovery that makes it safe.
+[`commit_bench.py`](two-phase-commit-experiments/commit_bench.py) runs a coordinator and up to 16 participants as processes on one machine, connected over TCP on localhost. Each has its own log file on the same disk, and a forced write is `pwrite` and `fdatasync`, a median of 95 µs here. Every participant votes yes. Times are means of the medians from 5 repetitions of 2,000 moves; the [full table](two-phase-commit-experiments/results.txt) has the spread and the 99th percentiles. The table calls presumed abort `2pc`, presumed commit `pc` and the scheme with one link `implicit`; for that one only the path without failures was timed, not the recovery that makes it safe. Its lock times start at `PREPARE`, after presumed commit has already written its list, so they flatter that protocol.
 
-The machine was a cloud VM with 4 CPUs of a 2.1 GHz Xeon, Linux 6.18 and ext4. With 17 processes on 4 CPUs and one disk, the numbers for 16 databases are higher than separate machines would give, and the network costs next to nothing.
+The machine was a cloud VM with 4 CPUs of a 2.1 GHz Xeon, Linux 6.18 and ext4. The network costs next to nothing here, and everybody shares one disk.
 
 </details>

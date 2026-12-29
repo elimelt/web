@@ -3,7 +3,7 @@
 // Under "positions" an edit says where it happened by counting characters, and
 // a phone applies it as it comes. Under the other two rules every character has
 // a name and hangs on a neighbour's name. The text is a walk over that tree:
-// - "left" (RGA): on the character it was typed after, newest sibling first.
+// - "left" (RGA): on the character it was typed after, highest name first.
 // - "either" (Fugue, Weidner and Kleppmann, Algorithm 1): on the left neighbour,
 //   or if that already has something after it, before the right neighbour.
 
@@ -117,18 +117,18 @@ export class Copy {
   }
 }
 
-export const PHONES = ["Ana", "Ben"] as const;
+export const PHONES = ["Iris", "Omar"] as const;
 export type Phone = (typeof PHONES)[number];
 
 /** Both phones hold base; each makes its steps alone; then each hears the other's, in order. */
 export function merge(rule: Rule, base: string, steps: Record<Phone, Step[]>): Record<Phone, Copy> {
   const first = new Copy("0", rule);
   const typed = [...base].map((ch, i) => first.step({ ins: i, ch }));
-  const copy = { Ana: new Copy("Ana", rule), Ben: new Copy("Ben", rule) };
+  const copy = { Iris: new Copy("Iris", rule), Omar: new Copy("Omar", rule) };
   for (const p of PHONES) for (const op of typed) copy[p].receive(op, "0");
-  const sent = { Ana: steps.Ana.map((s) => copy.Ana.step(s)), Ben: steps.Ben.map((s) => copy.Ben.step(s)) };
-  for (const op of sent.Ben) copy.Ana.receive(op, "Ben");
-  for (const op of sent.Ana) copy.Ben.receive(op, "Ana");
+  const sent = { Iris: steps.Iris.map((s) => copy.Iris.step(s)), Omar: steps.Omar.map((s) => copy.Omar.step(s)) };
+  for (const op of sent.Omar) copy.Iris.receive(op, "Omar");
+  for (const op of sent.Iris) copy.Omar.receive(op, "Iris");
   return copy;
 }
 
@@ -153,10 +153,10 @@ export function typedBetween(before: string, after: string): Step[] {
 const word = (at: number, w: string): Step[] => [...w].map((ch, i) => ({ ins: at + i, ch }));
 export const BASE = "Meet at 6";
 export const SCENES: Record<string, Record<Phone, Step[]>> = {
-  // Ben types the 7 after the 6, then deletes the 6.
-  meet: { Ana: word(8, "the cafe at "), Ben: [{ ins: 9, ch: "7" }, { del: 8 }] },
-  // Ben deletes the 6 first.
-  gap: { Ana: word(8, "the cafe at "), Ben: [{ del: 8 }, { ins: 8, ch: "7" }] },
-  both: { Ana: [{ ins: 9, ch: "5" }, { del: 8 }], Ben: [{ ins: 9, ch: "7" }, { del: 8 }] },
-  gone: { Ana: [...BASE].map(() => ({ del: 0 })), Ben: [{ ins: 9, ch: "7" }, { del: 8 }] },
+  // Omar types the 7 after the 6, then deletes the 6.
+  meet: { Iris: word(8, "the cafe at "), Omar: [{ ins: 9, ch: "7" }, { del: 8 }] },
+  // Omar deletes the 6 first.
+  gap: { Iris: word(8, "the cafe at "), Omar: [{ del: 8 }, { ins: 8, ch: "7" }] },
+  both: { Iris: [{ ins: 9, ch: "5" }, { del: 8 }], Omar: [{ ins: 9, ch: "7" }, { del: 8 }] },
+  gone: { Iris: [...BASE].map(() => ({ del: 0 })), Omar: [{ ins: 9, ch: "7" }, { del: 8 }] },
 };

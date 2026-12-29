@@ -1,6 +1,6 @@
 // Markup: one row for every way to make a set, drawn as two blocks under the
-// four tables. The row kept for each set is ringed. Below, what the plan for
-// all four expects to make and what it makes.
+// four tables. The row kept for each set is ringed. Below, how many rows the
+// plan for all four makes, by the guesses and by count.
 
 import { count } from "#lib/format.ts";
 import { CHAIN, SETS, SIZE, cheapest, cost, splits, steps, type Picks, type Sizes } from "./model.ts";
@@ -52,7 +52,7 @@ export function resultHtml(s: State): string {
   const first = steps(CHAIN, s.picks)[0];
   const bar = (cls: string, n: number, label: string) =>
     `<div class="ot-bar ${cls}"><span>${label} <b>${count(n)}</b></span><i style="width:${((n / MOST) * 100).toFixed(2)}%"></i></div>`;
-  return `<p>The plan for all four starts with ${words(first)}.</p>${bar("ot-guess", expected, "Rows it expects to make")}${bar("ot-true", made, "Rows it makes")}`;
+  return `<p>The plan for all four starts with ${words(first)}.</p>${bar("ot-guess", expected, "By the guesses it makes")}${bar("ot-true", made, "By count it makes")}`;
 }
 
 export function render(): string {

@@ -1,6 +1,6 @@
 // One item on a shared list, added and removed on two phones that hear from
 // each other only at the joins the reader leaves open. Four rules read the same events.
-export const PHONES = ["Ana", "Ben"] as const;
+export const PHONES = ["Iris", "Omar"] as const;
 export type Phone = (typeof PHONES)[number];
 export type Act = "add" | "remove" | null;
 export const HOURS = 3;
@@ -8,10 +8,16 @@ export interface State {
   acts: Record<Phone, Act[]>;
   /** Whether the phones swap everything after hour i. After the last hour they always do. */
   heard: boolean[];
-  /** Ben's clock runs two hours behind. */
+  /** Omar's clock runs two hours behind. */
   slow: boolean;
 }
-export const START: State = { acts: { Ana: ["add", "remove", null], Ben: [null, "add", null] }, heard: [true, false], slow: false };
+export const START: State = { acts: { Iris: ["add", "remove", null], Omar: [null, "add", null] }, heard: [true, false], slow: false };
+export const SCENES: Record<string, State> = {
+  start: START,
+  // Omar puts the tent back after hearing of the remove, with a right clock and a slow one.
+  after: { acts: { Iris: ["add", "remove", null], Omar: [null, null, "add"] }, heard: [true, true], slow: false },
+  slow: { acts: { Iris: ["add", "remove", null], Omar: [null, null, "add"] }, heard: [true, true], slow: true },
+};
 
 export interface Event {
   id: string;
@@ -25,21 +31,21 @@ export interface Event {
 }
 
 export function events(s: State): Event[] {
-  const knows: Record<Phone, Set<string>> = { Ana: new Set(), Ben: new Set() };
+  const knows: Record<Phone, Set<string>> = { Iris: new Set(), Omar: new Set() };
   const out: Event[] = [];
   for (let h = 0; h < HOURS; h++) {
     for (const who of PHONES) {
       const act = s.acts[who][h];
       if (!act) continue;
       const id = `${who}${h}`;
-      // Ana acts on the hour, Ben at half past.
-      const stamp = (9 + h) * 60 + (who === "Ben" ? 30 - (s.slow ? 120 : 0) : 0);
+      // Iris acts on the hour, Omar at half past.
+      const stamp = (9 + h) * 60 + (who === "Omar" ? 30 - (s.slow ? 120 : 0) : 0);
       out.push({ id, who, hour: h, act, stamp, seen: new Set(knows[who]) });
       knows[who].add(id);
     }
-    if (s.heard[h]) knows.Ana = knows.Ben = new Set([...knows.Ana, ...knows.Ben]);
-    knows.Ana = new Set(knows.Ana);
-    knows.Ben = new Set(knows.Ben);
+    if (s.heard[h]) knows.Iris = knows.Omar = new Set([...knows.Iris, ...knows.Omar]);
+    knows.Iris = new Set(knows.Iris);
+    knows.Omar = new Set(knows.Omar);
   }
   return out;
 }

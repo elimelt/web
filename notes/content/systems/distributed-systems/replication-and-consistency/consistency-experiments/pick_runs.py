@@ -47,13 +47,13 @@ def cut(name):
         {"who": NAMES[o["p"]], "kind": {"w": "set", "r": "saw"}[o["kind"]], "place": places[o["v"]], "start": ms(o["call"]), "end": ms(o["ret"]), "member": o["m"] + 1, "revision": o["rev"]}
         for o in sorted(kept, key=lambda o: (o["p"], o["call"]))
     ]
-    as_ops = [X.Op(o["who"], o["kind"], o["place"], o["start"], o["end"]) for o in out]
+    as_ops = tuple(X.Op(o["who"], o["kind"], o["place"], o["start"], o["end"]) for o in out)
     return {
         "source": f"{file} history {index}",
         "ops": out,
         "clock": X.linearizable(as_ops) is not None,
         "own": X.sequential(as_ops) is not None,
-        "each": all(v is not None for v in X.causal(as_ops).values()),
+        "each": all(v is not None for v in X.causal(as_ops)),
     }
 
 

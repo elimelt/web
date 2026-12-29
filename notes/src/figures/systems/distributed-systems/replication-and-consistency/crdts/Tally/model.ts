@@ -1,6 +1,6 @@
 // Two phones count birds and send each other copies of their count. Each copy
 // can arrive late, or again. Three ways of merging run on the same messages.
-export const PHONES = ["Ana", "Ben"] as const;
+export const PHONES = ["Iris", "Omar"] as const;
 export type Phone = (typeof PHONES)[number];
 export type PerPhone = Record<Phone, number>;
 export interface Count {
@@ -16,20 +16,20 @@ export interface World {
   birds: PerPhone;
 }
 
-const zero = (): Count => ({ sum: 0, max: 0, per: { Ana: 0, Ben: 0 } });
-export const total = (c: PerPhone) => c.Ana + c.Ben;
-export const other = (p: Phone): Phone => (p === "Ana" ? "Ben" : "Ana");
+const zero = (): Count => ({ sum: 0, max: 0, per: { Iris: 0, Omar: 0 } });
+export const total = (c: PerPhone) => c.Iris + c.Omar;
+export const other = (p: Phone): Phone => (p === "Iris" ? "Omar" : "Iris");
 
 export function merge(mine: Count, theirs: Count): Count {
   return {
     sum: mine.sum + theirs.sum,
     max: Math.max(mine.max, theirs.max),
-    per: { Ana: Math.max(mine.per.Ana, theirs.per.Ana), Ben: Math.max(mine.per.Ben, theirs.per.Ben) },
+    per: { Iris: Math.max(mine.per.Iris, theirs.per.Iris), Omar: Math.max(mine.per.Omar, theirs.per.Omar) },
   };
 }
 
 export function play(steps: Step[]): World {
-  const w: World = { phone: { Ana: zero(), Ben: zero() }, sent: [], birds: { Ana: 0, Ben: 0 } };
+  const w: World = { phone: { Iris: zero(), Omar: zero() }, sent: [], birds: { Iris: 0, Omar: 0 } };
   for (const s of steps) {
     if ("saw" in s) {
       const c = w.phone[s.saw];
@@ -47,5 +47,5 @@ export function play(steps: Step[]): World {
 }
 
 const saw = (saw: Phone, n: number): Step[] => Array.from({ length: n }, () => ({ saw }));
-export const START: Step[] = [...saw("Ana", 3), { send: "Ana" }, { deliver: 0 }, ...saw("Ana", 2), ...saw("Ben", 1), { send: "Ana" }, { send: "Ben" }, { deliver: 1 }, { deliver: 2 }];
+export const START: Step[] = [...saw("Iris", 3), { send: "Iris" }, { deliver: 0 }, ...saw("Iris", 2), ...saw("Omar", 1), { send: "Iris" }, { send: "Omar" }, { deliver: 1 }, { deliver: 2 }];
 export const MOST = 9;

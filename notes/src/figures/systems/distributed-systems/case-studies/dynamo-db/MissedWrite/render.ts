@@ -11,12 +11,15 @@ export function parts(up: Up): { write: string[]; read: string[]; pairs: string;
     if (o.asked.includes(i)) return o.has.includes(i) ? "has it" : i < N ? "older" : "nothing";
     return o.hintFor[i] === null ? "" : `keeps it for ${NODES[o.hintFor[i]!]}`;
   });
-  const pairs = o.pairs
+  // A write that was refused can't be missed, so there is nothing to list.
+  const refused = o.has.length < 2;
+  const pairs = (refused ? [] : o.pairs)
     .map(({ pair, finds }) => `<li class="${finds ? "mw-finds" : "mw-misses"}"><b>${NODES[pair[0]]}, ${NODES[pair[1]]}</b> ${finds ? "finds it" : "misses it"}</li>`)
     .join("");
   const missed = o.pairs.filter((p) => !p.finds).length;
   const score =
-    o.has.length < 2 ? "Fewer than two nodes were up, so even this write is refused."
+    !o.has.length ? "No node was up, so the write is refused."
+    : refused ? `Only ${NODES[o.has[0]]} took the write, so the customer is told that it failed. ${NODES[o.has[0]]} may keep it all the same.`
     : o.asked.length < 2 ? "Fewer than two nodes can answer, so even this read is refused."
     : missed === 0 ? `Whichever two of ${list(o.asked.map((i) => NODES[i]))} answer first, the read finds the write.`
     : missed === o.pairs.length ? "Every answer misses a write that was acknowledged."
@@ -30,7 +33,7 @@ export function render(up: Up): string {
     ${NODES.map((n, i) => `<button type="button" disabled data-when="${id}" data-node="${i}" aria-pressed="${up[id][i]}" class="${cls(p[id][i])}"><b>${n}</b><small>${p[id][i]}</small></button>`).join("")}
   </div>`;
   return `<div class="mw-homes" aria-hidden="true"><span>the key’s three nodes</span><span>next in line</span></div>
-  <p class="mw-when">The write goes to the first three that are up. Two of them acknowledge it.</p>
+  <p class="mw-when">The write goes to the first three that are up, and is done once two of them have it.</p>
   ${row("write", "Nodes up when the write arrives")}
   <p class="mw-when">Then a read asks the first three that are up, and takes the first two answers.</p>
   ${row("read", "Nodes up when the read arrives")}

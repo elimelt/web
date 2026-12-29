@@ -34,7 +34,7 @@ function cell(s: State, o: Outcome, i: number, p: PageId, live: boolean): string
   // Below the crash nothing runs, so there is no value to show.
   const n = o.memory[i]?.[p].n;
   const what = n === undefined ? `write the ${p} page here` : `${p} page, ${n} in memory after step ${i + 1}, ${on ? "written to disk" : "not written"}`;
-  return `<td><button type="button" class="ct-page" data-key="${i}-${p}" data-step="${i}" data-bit="${bit}" aria-pressed="${on}" aria-label="${what}"${live ? "" : " disabled"}>${n ?? "·"}</button></td>`;
+  return `<td><button type="button" class="ct-page" data-key="${i}-${p}" data-step="${i}" data-bit="${bit}" aria-pressed="${on}" aria-label="${what}"${live ? "" : " disabled"}>${n ?? "&nbsp;"}</button></td>`;
 }
 
 function line(at: number): string {
@@ -54,11 +54,13 @@ export function stepsHtml(s: State, o: Outcome, live: boolean): string {
   return start + rows.join("");
 }
 
-const act = (a: Act): string => `<span class="ct-act ct-${a.kind}">${a.kind} ${signed(a.delta)}</span>`;
+const upTo = (lsn: number): string => (lsn > 1 ? `1–${lsn}` : "1");
+// What the page has seen already is skipped.
+const act = (a: Act): string => `<span class="ct-act ct-${a.kind}">${a.kind === "has" ? "skip" : a.kind} ${signed(a.delta)}</span>`;
 
 export function afterHtml(o: Outcome): string {
-  const log = o.flushed ? (o.flushed > 1 ? `1–${o.flushed}` : "1") : "empty";
-  const disk = PAGES.map((p) => `<td><span class="ct-page ct-on">${o.disk[p].n}</span><small>${o.disk[p].lsn ? `saw up to ${o.disk[p].lsn}` : "saw none"}</small></td>`).join("");
+  const log = o.flushed ? upTo(o.flushed) : "empty";
+  const disk = PAGES.map((p) => `<td><span class="ct-page ct-on">${o.disk[p].n}</span><small>${o.disk[p].lsn ? `has seen ${upTo(o.disk[p].lsn)}` : "has seen none"}</small></td>`).join("");
   const work = PAGES.map((p) => `<td>${o.acts[p].map(act).join("") || "–"}</td>`).join("");
   const end = PAGES.map((p) => `<td class="ct-final">${o.final[p]}</td>`).join("");
   return `<tr class="ct-found"><th scope="row">Found on disk</th><td>${o.flushed ? `<span class="ct-rec ct-kept">${log}</span>` : `<small>${log}</small>`}</td>${disk}</tr>
@@ -69,16 +71,16 @@ export function afterHtml(o: Outcome): string {
 export function verdict(s: State, o: Outcome): string {
   if (o.lost) {
     const gone = o.told.filter((t) => !o.kept.includes(t));
-    return gone.length > 1 ? "Ana and Ben were told “done”, and both sales are gone." : `${gone[0]} was told “done”, and the sale is gone.`;
+    return gone.length > 1 ? "Noor and Leo were told “done”, and both sales are gone." : `${gone[0]} was told “done”, and the sale is gone.`;
   }
   if (o.mixed) {
     const { stock, sold } = o.final;
     if (stock + sold !== 10) return `${stock} in stock and ${sold} sold make ${stock + sold}. There were 10 mugs.`;
-    const want = { none: 0, Ana: 2, "Ana,Ben": 5 }[o.kept.join() || "none"];
+    const want = { none: 0, Noor: 2, "Noor,Leo": 5 }[o.kept.join() || "none"];
     return `The pages say ${sold} were sold. The sales that committed come to ${want}.`;
   }
   if (o.kept.length === 2) return "Both sales are whole.";
-  if (o.kept.length === 1) return s.at > 3 ? "Ana’s sale is whole. Ben’s is gone, and nobody had told him “done”." : "Ana’s sale is whole.";
+  if (o.kept.length === 1) return s.at > 3 ? "Noor’s sale is whole. Leo’s is gone, and nobody had told him “done”." : "Noor’s sale is whole.";
   return "Everything is as it was before, and nobody had been told “done”.";
 }
 

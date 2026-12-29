@@ -25,6 +25,7 @@ class SortedLater:
                 return file[i][1]
 
     def merge(self, start, end):
+        # Of equal keys, the newest file's comes out first.
         records = heapq.merge(*self.files[start:end], key=first)
         self.files[start:end] = [
             [next(same) for _, same in groupby(records, first)]

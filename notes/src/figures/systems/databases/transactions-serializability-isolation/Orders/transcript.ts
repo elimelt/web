@@ -1,4 +1,4 @@
-// The two sessions side by side, time running down. Used by both figures.
+// The two sessions side by side, time running down, one row to a statement. Used by both figures.
 
 import { esc } from "#lib/format.ts";
 import { NAME, other, type Kind, type Run, type Step } from "./model.ts";
@@ -51,7 +51,7 @@ export function transcript(kind: Kind, r: Run, between: (i: number) => string = 
       const word = s.n === 2 ? "COMMIT" : WORD[kind][s.who === "A" ? 0 : 1][s.n];
       const w = wait(r, i);
       const cls = [s.did === "gone" || s.did === "none" ? "tx-off" : "", s.error ? "tx-fail" : ""].join(" ");
-      return `<li class="tx-step tx-${s.who} ${cls}" data-key="${s.who}${s.n}"><span class="tx-who">${NAME[s.who]}: </span><code>${esc(word)}</code>${w ? ` <span class="tx-wait">${w}</span>` : ""} <span class="tx-out">${esc(result(kind, r, s))}</span>${between(i)}</li>`;
+      return `<li class="tx-step tx-${s.who} ${cls}" data-key="${s.who}${s.n}" style="grid-row:${i + 1}"><span class="tx-who">${NAME[s.who]}: </span><code>${esc(word)}</code>${w ? ` <span class="tx-wait">${w}</span>` : ""} <span class="tx-out">${esc(result(kind, r, s))}</span>${between(i)}</li>`;
     })
     .join("");
 }

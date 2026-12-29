@@ -3,7 +3,7 @@
 // paths through the drawing instead of sets that phones carry.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HOURS, START, events, onList, type Act, type Phone, type State } from "./model.ts";
+import { HOURS, RULES, SCENES, events, onList, type Act, type Phone, type State } from "./model.ts";
 
 function* states(): Generator<State> {
   const acts: Act[] = [null, "add", "remove"];
@@ -11,7 +11,7 @@ function* states(): Generator<State> {
     let k = c;
     const take = (n: number) => { const d = k % n; k = (k - d) / n; return d; };
     const row = () => Array.from({ length: HOURS }, () => acts[take(3)]);
-    yield { acts: { Ana: row(), Ben: row() }, heard: [take(2) === 1, take(2) === 1], slow: take(2) === 1 };
+    yield { acts: { Iris: row(), Omar: row() }, heard: [take(2) === 1, take(2) === 1], slow: take(2) === 1 };
   }
 }
 /** a came before b if they share a phone, or an open join lies between them. */
@@ -36,8 +36,10 @@ test("every state agrees with the published definitions", () => {
 test("no two events carry the same time", () => {
   for (const s of states()) { const t = events(s).map((e) => e.stamp); assert.equal(new Set(t).size, t.length); }
 });
-test("the opening, and Ben's slow clock after he has seen the remove", () => {
-  assert.deepEqual(["add", "remove", "last", "final"].map((r) => onList(r as any, events(START))), [true, false, true, false]);
-  const later = events({ acts: { Ana: ["add", "remove", null], Ben: [null, null, "add"] }, heard: [true, true], slow: true });
-  assert.deepEqual(["add", "remove", "last", "final"].map((r) => onList(r as any, later)), [true, true, false, false]);
+test("what the note says of each scene", () => {
+  const says = (scene: string) => RULES.map((r) => onList(r, events(SCENES[scene])));
+  assert.deepEqual(RULES, ["add", "remove", "last", "final"]);
+  assert.deepEqual(says("start"), [true, false, true, false]);
+  assert.deepEqual(says("after"), [true, true, true, false]);
+  assert.deepEqual(says("slow"), [true, true, false, false]);
 });

@@ -76,6 +76,14 @@ test("the counts the text gives", () => {
   }
 });
 
+test("the reader waits without a failure in six orders of MySQL's serializable, and one fails in twelve", () => {
+  const vs = ORDERS.map((_, o) => verdict("oncall", run("oncall", false, "mysql/SERIALIZABLE", o)));
+  assert.deepEqual([vs.filter((v) => v === "waited").length, vs.filter((v) => v === "failed").length], [6, 12]);
+  ORDERS.forEach((order, o) => assert.equal(vs[o] === "failed", /^(AB|BA)/.test(order)));
+  for (const level of ["pg/REPEATABLE READ", "pg/SERIALIZABLE"])
+    assert.equal(ORDERS.filter((_, o) => failed(run("oncall", true, level, o))).length, 18);
+});
+
 test("every state draws", () => {
   for (const kind of KINDS) for (const lock of [false, true]) for (let level = 0; level < 7; level++) {
     const g = gridHtml({ kind, lock, level, order: 0 });
@@ -94,19 +102,20 @@ test("every phrase in the text leads to a run that shows what it says", () => {
     return `${words}: ${verdict(kind as Kind, r)}`;
   });
   assert.deepEqual(seen, [
-    "refuses all 18 bad orders: failed",
+    "refuses all 18 orders: failed",
     "lets all 18 through: wrong",
     "read *a* before the transfer and *b* after it: wrong",
-    "see Alice's update before she commits: right",
     "transfer, MySQL read uncommitted: wrong",
     "transfer, read committed: wrong",
     "counter, read committed: wrong",
     "doctors, repeatable read: wrong",
-    "booking, read committed: wrong",
+    "booking, repeatable read: wrong",
     "failing one of them: failed",
+    "the reader waits: waited",
     "the doctors: waited",
     "the counter: waited",
+    "it fails after waiting: failed",
     "the booking: wrong",
-    "the gap in the index: failed",
+    "one of them is failed: failed",
   ]);
 });

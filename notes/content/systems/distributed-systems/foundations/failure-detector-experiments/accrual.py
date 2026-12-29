@@ -4,7 +4,8 @@ from statistics import NormalDist, fmean, pstdev
 
 class Accrual:
     def __init__(self, phi=8, window=1000, floor=0):
-        # odds of 1 in 10**phi, in deviations
+        # a normal gap exceeds the mean by this many
+        # standard deviations once in 10**phi times
         self.z = -NormalDist().inv_cdf(10**-phi)
         self.gaps = deque(maxlen=window)
         self.floor = floor

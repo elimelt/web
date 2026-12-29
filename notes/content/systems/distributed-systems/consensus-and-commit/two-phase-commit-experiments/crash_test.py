@@ -7,6 +7,8 @@ For every line of move(), with and without killing both servers as well:
   rollback  type ROLLBACK PREPARED at Elko by hand, then run recover()
 Then once more with nobody killed and an Elko that says no: a deferred
 constraint there fails, which PREPARE TRANSACTION has to notice.
+And once with transactions of other programs prepared at Elko, in the same
+database and in another one, which recover() has to leave alone.
 
 Starts two throwaway clusters under --dir (run as root, it uses the
 postgres account for them) and removes them. Writes crashes.json and
@@ -48,7 +50,7 @@ def child(line):
         return trace
 
     sys.settrace(trace)
-    program.move("t7", CRATES)
+    program.move("move-7", CRATES)
     sys.exit("move() finished without dying")
 
 
@@ -57,7 +59,7 @@ class Cluster:
         self.name, self.port, self.bin, self.user = name, port, bindir, user
         self.data = root / name
         self.dsn = f"host=127.0.0.1 port={port} user=postgres dbname=postgres"
-        self.run("initdb", "-D", self.data, "-U", "postgres", "-A", "trust", "--no-instructions")
+        self.run("initdb", "-D", self.data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-instructions")
         with open(self.data / "postgresql.conf", "a") as f:
             f.write(f"port={port}\nlisten_addresses='127.0.0.1'\nunix_socket_directories=''\n"
                     "max_prepared_transactions=4\nshared_buffers=16MB\nmax_connections=20\n")
@@ -114,6 +116,8 @@ def main():
     if args.line:
         return child(args.line)
 
+    import psycopg
+
     root = pathlib.Path(args.dir)
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
@@ -148,11 +152,11 @@ def main():
                             c.kill()
                             c.start()
                         c.settle()
-                    seen = {c.name: {"prepared": c.prepared() == ["t7"], "crates": c.crates()} for c in (reno, elko)}
-                    seen["decided"] = decided.read_text().split() == ["t7"]
+                    seen = {c.name: {"prepared": c.prepared() == ["move-7"], "crates": c.crates()} for c in (reno, elko)}
+                    seen["decided"] = decided.read_text().split() == ["move-7"]
                     assert row.setdefault("found", seen) == seen
                     if repair != "recover" and seen["elko"]["prepared"]:
-                        elko.sql(f"{repair.upper()} PREPARED 't7'")
+                        elko.sql(f"{repair.upper()} PREPARED 'move-7'")
                     subprocess.run([sys.executable, "-c", "import move; move.recover()"], cwd=HERE, check=True)
                     assert reno.prepared() == elko.prepared() == []
                     if repair == "recover" or seen["elko"]["prepared"]:
@@ -167,13 +171,28 @@ def main():
                  "$$ BEGIN RAISE EXCEPTION 'no room'; END $$")
         elko.sql("CREATE CONSTRAINT TRIGGER room AFTER UPDATE ON stock DEFERRABLE INITIALLY DEFERRED "
                  "FOR EACH ROW EXECUTE FUNCTION full_up()")
-        said_no = subprocess.run([sys.executable, "-c", "import move; move.move('t7', 12)"], cwd=HERE,
+        said_no = subprocess.run([sys.executable, "-c", "import move; move.move('move-7', 12)"], cwd=HERE,
                                  capture_output=True, text=True).stderr
         assert "no room" in said_no and "PREPARE TRANSACTION" in said_no, said_no
-        assert reno.prepared() == ["t7"] and elko.prepared() == []
+        assert reno.prepared() == ["move-7"] and elko.prepared() == []
         subprocess.run([sys.executable, "-c", "import move; move.recover()"], cwd=HERE, check=True)
         refused = [reno.crates(), elko.crates()]
         assert refused == [60, 40] and reno.prepared() == []
+
+        # Somebody else's transactions.
+        elko.sql("DROP TRIGGER room ON stock")
+        elko.sql("CREATE DATABASE billing")
+        for db, gid in ("postgres", "billing-10"), ("billing", "billing-9"):
+            with psycopg.connect(elko.dsn.replace("dbname=postgres", f"dbname={db}"), autocommit=True) as c:
+                for text in "BEGIN", "CREATE TABLE bill (n int)", f"PREPARE TRANSACTION '{gid}'":
+                    c.execute(text)
+        line = next(i for i in lines if "force(t)" in source[i - 1])
+        assert subprocess.run([sys.executable, __file__, "--line", str(line)], cwd=HERE).returncode == 9
+        for c in (reno, elko):
+            c.settle()
+        subprocess.run([sys.executable, "-c", "import move; move.recover()"], cwd=HERE, check=True)
+        others = sorted(elko.prepared())
+        assert others == ["billing-10", "billing-9"] and [reno.crates(), elko.crates()] == [48, 52]
     finally:
         reno.stop()
         elko.stop()
@@ -190,6 +209,7 @@ def main():
         print(f"| `{r['code']}` | {'yes' if r['servers_killed'] else 'no'} | {say(f['reno'])} | {say(f['elko'])} | "
               f"{'yes' if f['decided'] else 'no'} | {cell('recover')} | {cell('commit')} | {cell('rollback')} |")
     print(f"\nElko fails its PREPARE TRANSACTION ('no room'), recover(): {refused[0]} + {refused[1]} = {sum(refused)}")
+    print(f"Two other programs had transactions prepared at Elko; after recover() they are still there: {', '.join(others)}")
 
 
 if __name__ == "__main__":

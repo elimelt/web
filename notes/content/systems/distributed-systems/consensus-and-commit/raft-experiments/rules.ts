@@ -8,9 +8,10 @@ export function grants(mine: Entry[], theirs: Entry[]) {
   return b > a || (b === a && theirs.length >= mine.length);
 }
 
-// Follower: take what the leader sent after index prev,
+// Follower: take what the leader sent after entry prev,
 // if my log has the leader's entry there. Null tells the
-// leader to go back one.
+// leader to go back one. Entries count from 1 and the
+// array from 0, so log[prev] is the place after prev.
 export function append(
   log: Entry[], prev: number, prevTerm: number, sent: Entry[],
 ) {
@@ -24,7 +25,7 @@ export function append(
 }
 
 // Leader: how far is my log committed? stored[i] is how
-// much of it server i holds.
+// much of it server i holds, and one of them is me.
 export function commit(
   log: Entry[], term: number, stored: number[], before: number,
 ) {

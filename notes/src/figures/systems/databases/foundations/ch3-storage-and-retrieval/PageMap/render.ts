@@ -35,5 +35,5 @@ export function render(): string {
 <span class="pm-keys" role="radiogroup" aria-label="Which records change">${radio("scattered", "scattered keys")}${radio("together", "neighbouring keys")}</span></div>
 <svg class="pm-map" viewBox="0 0 ${COLS} ${ROWS}" role="img" aria-label="The ${n(LEAVES)} leaf pages of the table, the changed ones marked"><path class="pm-all" d="M0 0h${COLS}v${ROWS - 1}h${LEAVES % COLS ? (LEAVES % COLS) - COLS : 0}v1h-${LEAVES % COLS || COLS}z"/><path class="pm-hit" data-part="hit" d="${dots(pages)}"/><circle class="pm-find" data-part="find" r="5"${pages.length > 2 ? " hidden" : ""} cx="${(pages[0] % COLS) + 0.5}" cy="${Math.floor(pages[0] / COLS) + 0.5}"/></svg>
 <div class="pm-out" data-part="out" aria-live="polite">${readout(cost(records, pages.length))}</div>
-<p class="pm-note">Each dot is one of the table's ${n(LEAVES)} leaf pages, about 30 records each, in key order.</p>`;
+<p class="pm-note">Each dot is a page of about 30 records, ${n(LEAVES)} in all, in key order. This commit changes the orange ones.</p>`;
 }

@@ -10,15 +10,15 @@ def new_name(facts, who):
 def add(facts, who, item):
     return facts | {("add", new_name(facts, who), item)}
 
-def remove(facts, who, item):
-    seen = {name for name, i in standing(facts) if i == item}
-    name = new_name(facts, who)
-    return facts | {("cancel", name, old) for old in seen}
-
 def standing(facts):
     gone = {f[2] for f in facts if f[0] == "cancel"}
     return {(f[1], f[2]) for f in facts
             if f[0] == "add" and f[1] not in gone}
+
+def remove(facts, who, item):
+    seen = {name for name, i in standing(facts) if i == item}
+    name = new_name(facts, who)
+    return facts | {("cancel", name, old) for old in seen}
 
 def type_after(facts, who, left, char):
     return facts | {("typed", new_name(facts, who), left, char)}
@@ -33,7 +33,7 @@ def characters(facts):
     todo = [t for t in typed if t[1] is None]
     shown = []
     while todo:
-        name, _, char = todo.pop()  # the newest first
+        name, _, char = todo.pop()  # highest name first
         if name not in gone:
             shown.append((name, char))
         # Then whatever was typed right after it.

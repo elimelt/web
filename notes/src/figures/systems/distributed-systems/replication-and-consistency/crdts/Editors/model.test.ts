@@ -41,7 +41,7 @@ test("names after either neighbour: as the Python Fugue", () => {
 test("what the note says about each scene", () => {
   const both = (rule: Rule, scene: string) => {
     const m = merge(rule, BASE, SCENES[scene]);
-    return [m.Ana.text(), m.Ben.text()];
+    return [m.Iris.text(), m.Omar.text()];
   };
   assert.deepEqual(both("positions", "meet"), ["Meet at 7he cafe at 6", "Meet at the cafe at 7"]);
   assert.deepEqual(both("left", "meet"), Array(2).fill("Meet at the cafe at 7"));
@@ -54,6 +54,6 @@ test("typing in the boxes gives the text typed", () => {
   for (const [a, b] of [["Meet at 6", "Meet at 7"], ["", "x"], ["aaa", "aa"], ["abc", ""], ["a😀b", "a😀cb"]]) assert.equal(alone(a, typedBetween(a, b)), b);
 });
 test("a long text does not overflow the walk", () => {
-  const m = merge("left", "x".repeat(3000), { Ana: [{ ins: 3000, ch: "y" }], Ben: [] });
-  assert.equal(m.Ben.text().length, 3001);
+  const m = merge("left", "x".repeat(3000), { Iris: [{ ins: 3000, ch: "y" }], Omar: [] });
+  assert.equal(m.Omar.text().length, 3001);
 });

@@ -1,9 +1,9 @@
 // Markup of the time map: the map, the group beside it, and the sentence that
 // adds a write up.
 
-import { LABEL, RINGS, RING_TEXT, type Box, type Spot, at, boxes, clash, spotAt, wide } from "./boxes.ts";
+import { RINGS, RING_TEXT, type Box, type Spot, at, boxes, clash, labelAt, spotAt, wide } from "./boxes.ts";
 import layouts from "./layout.json" with { type: "json" };
-import { type Group, MOST, OPENING, PLACES, SIZE, type Write, needed, parse, radius, rtt, size, write } from "./model.ts";
+import { type Group, LOCAL, MOST, OPENING, PLACES, SIZE, type Write, needed, parse, radius, rtt, size, write } from "./model.ts";
 
 /** Bars in the list all have this many ms at full width. */
 const FULL = 400;
@@ -17,7 +17,7 @@ export function pips(n: number, leads: boolean): [number, number][] {
   const m = leads ? n - 1 : n;
   const r = leads ? radius(1) : [0, 0, 5, 6, 7, 8, 9, 10][m];
   const ring = Array.from({ length: m }, (_, i): [number, number] => {
-    const a = (i / m) * 2 * Math.PI + (m === 2 ? Math.PI / 2 : 0);
+    const a = (i / m) * 2 * Math.PI + (m < 3 ? Math.PI / 2 : 0);
     return [r * Math.sin(a), -r * Math.cos(a)];
   });
   return leads ? [[0, 0], ...ring] : ring;
@@ -58,7 +58,7 @@ export function mapHtml(g: Group, lost: number): string {
   const leg = w && g.client !== mid ? `<line class="tm-leg" x1="${SIZE / 2}" y1="${SIZE / 2}" x2="${n1(cx)}" y2="${n1(cy)}"/>` : "";
   const nodes = PLACES.map((name, p) => {
     const [x, y] = spotAt(mid, s, p);
-    const l = LABEL[s[p].side];
+    const l = labelAt(s[p].side, p === mid);
     const n = g.count[p];
     const leads = !!w && p === mid;
     let left = w?.waited[p] ?? 0;
@@ -69,13 +69,16 @@ export function mapHtml(g: Group, lost: number): string {
       })
       .join("");
     const mark = n ? dots : `<circle class="tm-empty" r="3"/>`;
-    const from = p === g.client ? `<rect class="tm-client" x="-12" y="-12" width="24" height="24" rx="4"/>` : "";
+    // Wide enough for the replicas inside it.
+    const box = leads && n > 1 ? 15 : 11;
+    const from = p === g.client ? `<rect class="tm-client" x="${-box}" y="${-box}" width="${2 * box}" height="${2 * box}" rx="4"/>` : "";
     const cross = p === lost ? `<path class="tm-cross" d="M-9 -9L9 9M9 -9L-9 9"/>` : "";
     const say = `${name}: ${n ? `${n} replica${n > 1 ? "s" : ""}` : "no replica"}${leads ? ", the leader" : ""}${p === mid ? "" : `, ${rtt(mid, p)} ms from the leader`}. Press to add one.`;
     return `<g class="tm-place${n ? " tm-has" : ""}" data-place="${p}" role="button" tabindex="0" aria-label="${say}" style="transform:translate(${n1(x)}px,${n1(y)}px)"><circle class="tm-hit" r="17"/>${from}${mark}${cross}<text x="${l.dx}" y="${l.dy}" text-anchor="${l.anchor}">${name}</text></g>`;
   }).join("");
   let label = "";
-  if (w) {
+  // A circle within one region is too small to label; the sentence beside the map has its time.
+  if (w && w.toMajority > LOCAL) {
     const at = circleLabel(mid, w.toMajority);
     label = `<text class="tm-disc-text" x="${n1(at.x)}" y="${n1(at.y + 4.5)}">${w.toMajority} ms</text>`;
   }
@@ -86,7 +89,7 @@ export function mapHtml(g: Group, lost: number): string {
 export function sumHtml(g: Group, lost: number): string {
   const w = write(g, lost);
   const n = size(g);
-  if (!w) return `<b class="tm-stop">No writes.</b> <span>Only ${n - g.count[lost]} of ${n} replicas are left, and a majority is ${needed(n) + 1}.</span>`;
+  if (!w) return `<b class="tm-stop">No writes.</b> <span>Only ${n - g.count[lost]} of ${n} replicas ${n - g.count[lost] === 1 ? "is" : "are"} left, and a majority is ${needed(n) + 1}.</span>`;
   const head = lost < 0 ? "A write takes" : `Without ${PLACES[lost]}, a write takes`;
   const moved = lost >= 0 && w.leader !== g.leader ? ` ${PLACES[w.leader]} leads now.` : "";
   return `${head} <b>${w.total} ms</b>: <span class="tm-a">${w.toLeader} to the leader</span> and <span class="tm-b">${w.toMajority} to a majority</span>.${moved}`;
@@ -101,7 +104,7 @@ export function rowsHtml(g: Group, lost: number): string {
     const n = g.count[p];
     const what = w ? `${w.total} ms` : "no writes";
     const less = size(g) > 1 ? `<button type="button" class="tm-less" data-less="${p}" aria-label="Take a replica out of ${PLACES[p]}">−</button>` : "";
-    return `<li><span class="tm-name">${PLACES[p]}${n > 1 ? ` ×${n}` : ""}</span>${less}<button type="button" class="tm-lose" data-lose="${p}" aria-pressed="${p === lost}"><span class="tm-what${w ? "" : " tm-stop"}">${what}</span>${w ? bar(w) : `<span class="tm-bar tm-none"></span>`}</button></li>`;
+    return `<li><span class="tm-name">${PLACES[p]}${n > 1 ? ` ×${n}` : ""}</span>${less}<button type="button" class="tm-lose" data-lose="${p}" aria-pressed="${p === lost}" aria-label="Lose ${PLACES[p]}: ${what}"><span class="tm-what${w ? "" : " tm-stop"}">${what}</span>${w ? bar(w) : `<span class="tm-bar tm-none"></span>`}</button></li>`;
   };
   const order = PLACES.map((_, p) => p)
     .filter((p) => g.count[p])
@@ -117,12 +120,13 @@ export const countHtml = (g: Group): string => `${size(g)} replica${size(g) > 1 
 export function render(text = OPENING): string {
   const g = parse(text);
   return `<p class="tm-set"><label>Writes come from <select name="client" disabled>${options(g, "client")}</select></label> <label>The leader is in <select name="leader" disabled>${options(g, "leader")}</select></label></p>
-<div class="tm-main"><div class="tm-map"><svg data-part="map" viewBox="0 0 ${SIZE} ${SIZE}" role="group" aria-label="Places around the leader. Distance is round-trip time.">${mapHtml(g, -1)}</svg>
-<p class="tm-hint">Tap a place to add a replica.</p></div>
+<div class="tm-main"><div class="tm-map"><svg data-part="map" viewBox="0 0 ${SIZE} ${SIZE}" role="group" aria-label="Places around the leader. Farther out means a longer round trip.">${mapHtml(g, -1)}</svg>
+<p class="tm-key"><span class="tm-key-lead">leader</span> <span class="tm-key-wait">waited for</span> <span>not waited for</span> <span class="tm-key-from">writers</span></p></div>
 <div class="tm-side">
 <p class="tm-sum" data-part="sum" aria-live="polite">${sumHtml(g, -1)}</p>
 <p class="tm-head"><span data-part="count">${countHtml(g)}</span><span>if it is lost</span></p>
 <ol data-part="rows">${rowsHtml(g, -1)}</ol>
+<p class="tm-hint">Tap a place on the map to add a replica, − to take one out, or a time to see that region fail.</p>
 </div></div>`;
 }
 

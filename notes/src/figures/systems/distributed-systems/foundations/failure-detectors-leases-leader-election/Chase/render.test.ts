@@ -49,3 +49,12 @@ test("draws one red mark for each alarm it counts", () => {
       assert.match(scoreHtml({ phi, floor }, r), new RegExp(`<b>${r.alarms.length}</b>`));
     }
 });
+
+test("three of the alarms were raised while the process was quiet", () => {
+  const quiet = replay({ phi: 8, floor: false }).alarms.filter((k) => starts[k] < 180_000 || starts[k] >= 420_000).map((k) => Math.round(gaps[k]));
+  assert.deepEqual(quiet, [107, 105, 104]);
+});
+
+test("a fixed line at 381 ms does as well as the detector with a minimum spread", () => {
+  assert.equal([...gaps.slice(FULL)].filter((g) => g > 381).length, 1);
+});

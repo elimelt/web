@@ -68,6 +68,22 @@ test("states the text sets", () => {
   const clash = replay(parse("11 12 11 22 23 22 31 32"));
   assert.equal(clash.ballots[2].offer, "Bo");
   assert.match(say(clash), /later of the two/);
+  // One server, two buyers.
+  const mind = replay(parse("11 12 11 22 23 21"));
+  assert.deepEqual([mind.ballots[0].votes, mind.ballots[0].offer], [[1], "Ada"]);
+  assert.deepEqual([mind.ballots[1].votes, mind.ballots[1].offer], [[1], "Bo"]);
+  // Ada on S1 and S3, in two ballots: unsold, and a ballot that hears S1 and S2 would offer Bo.
+  const apart = replay(parse("11 12 11 22 23 22 31 33 33"));
+  assert.deepEqual(apart.servers.map((s) => s.accepted), [{ ballot: 1, value: "Ada" }, { ballot: 2, value: "Bo" }, { ballot: 3, value: "Ada" }]);
+  assert.deepEqual(buyers(apart), []);
+  // A forgotten promise alone: S1 had accepted nobody when it was wiped.
+  const promise = replay(parse("11 12 21 w1"), 2);
+  assert.equal(promise.servers[1].accepted ?? promise.servers[0].accepted, null);
+  const sold = parse("11 12").reduce(play, promise);
+  assert.deepEqual(buyers(sold), ["Ada"]);
+  assert.deepEqual(buyers(parse("23 21 23").reduce(play, sold)), ["Ada", "Bo"]);
+  // With the disk intact, S1 refuses ballot 1 and the seat stays Bo's to sell.
+  assert.equal(open(replay(parse("11 12 21"), 2), 1, 1), null);
   // Every sentence can be written for every table.
   for (const u of all) if (u.moves.length) assert.doesNotMatch(say(u), /undefined|null|NaN/);
 });

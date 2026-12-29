@@ -20,7 +20,7 @@ export interface Outcome {
   /** The start with every change of either side made to it. */
   wanted: number;
   union: number;
-  /** The laptop wrote last. */
+  /** The laptop wrote last, if it wrote at all. */
   latest: number;
 }
 
@@ -55,5 +55,5 @@ export function parse(state: string): Carts {
   return { start, phone, laptop };
 }
 
-/** The two histories of the opening: the copies are the same in both. */
-export const OPENING: Carts = parse("book / book, pen / book, mug");
+/** All three were in the cart, and each device took one out. */
+export const OPENING: Carts = parse("book, pen, mug / book, pen / book, mug");

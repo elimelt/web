@@ -42,12 +42,15 @@ interface Task {
   released: number;
   waits: number[];
   finishes: number[];
+  debts: number[];
 }
 export interface Result {
   runs: [task: number, start: number, end: number][];
   /** For every wakeup, µs until the task first runs, and until its work is done. */
   waits: number[][];
   finishes: number[][];
+  /** For every time a task falls asleep, how far it is ahead of V, 0 if it isn't. */
+  debts: number[][];
 }
 
 /** onTime: a waking task's requests end when they are used up, not at the next tick. On 6.18 that
@@ -55,7 +58,7 @@ export interface Result {
 export function simulate(specs: Spec[], horizon: number, tick0 = 0, onTime = false): Result {
   const all: Task[] = specs.map((s, i) => ({
     i, w: WEIGHTS[s.nice + 20], slice: s.slice || BASE_SLICE, naps: s.kind === "periodic", wakes: s.wakes ?? [], work: s.work ?? 0,
-    v: 0, deadline: 0, lag: 0, vprot: 0, queued: false, delayed: false, seq: 0, left: 0, next: 0, pending: null, released: 0, waits: [], finishes: [],
+    v: 0, deadline: 0, lag: 0, vprot: 0, queued: false, delayed: false, seq: 0, left: 0, next: 0, pending: null, released: 0, waits: [], finishes: [], debts: [],
   }));
   const runs: Result["runs"] = [];
   let tree: Task[] = [];
@@ -180,6 +183,7 @@ export function simulate(specs: Spec[], horizon: number, tick0 = 0, onTime = fal
     if (short) c.vprot = Math.min(c.vprot, c.v + virtual(c, Math.min(c.slice, shortest())));
   }
   function sleep(c: Task) {
+    c.debts.push(eligible(c.v) ? 0 : c.v - V());
     if (eligible(c.v)) {
       rememberLag(c);
       c.queued = false;
@@ -220,7 +224,7 @@ export function simulate(specs: Spec[], horizon: number, tick0 = 0, onTime = fal
     if (now > horizon) {
       now = horizon;
       account();
-      return { runs, waits: all.map((x) => x.waits), finishes: all.map((x) => x.finishes) };
+      return { runs, waits: all.map((x) => x.waits), finishes: all.map((x) => x.finishes), debts: all.map((x) => x.debts) };
     }
     if (c && now === done) {
       account();
@@ -304,6 +308,9 @@ export interface Score {
   atOnce: number;
   /** Mean ms from waking to the end of the work. */
   done: number;
+  /** Share of sleeps that begin ahead of the even share, and how far ahead, in ms, on average over all of them. */
+  ahead: number;
+  debt: number;
 }
 export function score(slice: number, onTime: boolean, n = 4800, work = WORK, seed = 5): Score {
   const { wakes, tick0 } = wakeups(n, seed);
@@ -311,6 +318,8 @@ export function score(slice: number, onTime: boolean, n = 4800, work = WORK, see
   return {
     atOnce: r.waits[2].filter((x) => x < 1).length / n,
     done: r.finishes[2].reduce((a, x) => a + x, 0) / n / 1000,
+    ahead: r.debts[2].filter((x) => x > 0).length / n,
+    debt: r.debts[2].reduce((a, x) => a + x, 0) / n / 1000,
   };
 }
 

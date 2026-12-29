@@ -4,6 +4,7 @@ from psycopg.errors import (DeadlockDetected,
                             SerializationFailure)
 
 def serializable(conn, work, tries=20):
+    # conn was opened with autocommit=True
     for attempt in range(tries):
         try:
             with conn.transaction():

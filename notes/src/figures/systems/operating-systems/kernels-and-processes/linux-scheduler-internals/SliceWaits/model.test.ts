@@ -53,12 +53,26 @@ test("rows show the same wakeups for every slice", () => {
     for (const x of r) assert.ok(x.runs.at(-1)![2] > AFTER - 1 && x.done < AFTER);
   }
 });
+test("an early finish is what the editor owes when it falls asleep, times the three tasks", () => {
+  for (const onTime of [false, true])
+    for (const s of STOPS) {
+      const r = score(s, onTime);
+      assert.ok(Math.abs(r.done - 3 * (WORK / 1000 - r.debt)) < 0.01, `${s}: ${r.done} and ${r.debt}`);
+    }
+  assert.equal(Math.round(score(100, false).ahead * 100), 63);
+  assert.equal(Math.round(score(2100, false).ahead * 100), 1);
+});
+test("the table for other amounts of work", () => {
+  const got = [520, 1020, 1520, 2020].map((w) => [[2100, false], [w + 100, false], [100, false], [100, true]].map(([s, t]) => score(s as number, t as boolean, 4800, w).done.toFixed(2)));
+  assert.deepEqual(got, [["1.56", "1.08", "1.00", "1.56"], ["2.98", "2.23", "1.93", "3.06"], ["4.27", "3.72", "2.90", "4.56"], ["5.45", "5.46", "4.13", "6.06"]]);
+});
 test("what the page says about when the work is done", () => {
   const done = (s: number, onTime = false) => score(s, onTime).done;
   const share = (3 * WORK) / 1000;
   assert.equal(share.toFixed(2), "1.56");
   for (const s of [2100, 4000, 8000]) assert.ok(Math.abs(done(s) - share) < 0.01, "the default takes a fair share");
   assert.equal(done(600).toFixed(2), "1.05");
+  assert.equal(done(1000).toFixed(2), "1.31");
   for (const s of [100, 200, 300, 400, 500]) {
     assert.ok(done(s) > 0.95 && done(s) < 1.01, "less than the work gains next to nothing more");
     assert.ok(Math.abs(done(s, true) - share) < 0.04, "and falls back to the fair share if requests end on time");

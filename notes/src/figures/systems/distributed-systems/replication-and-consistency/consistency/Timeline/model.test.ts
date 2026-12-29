@@ -85,6 +85,28 @@ test("only Ana's read has to leave its bar in the local run", () => {
   assert.deepEqual(out.map((o) => `${o.who} ${o.kind}`), ["Ana saw"]);
 });
 
+test("from the opening of the local run, only Ana's read can be moved to put it right", () => {
+  const [b] = boards("local", "own");
+  const works = new Set<string>();
+  for (const o of b.ops)
+    for (let t = 0; t <= SPAN; t += 0.25) {
+      const c = place(b, o.id, t, "own");
+      if (!story(c).wrong.length) {
+        works.add(`${o.who} ${o.kind}`);
+        assert.ok(c.at[o.id] <= c.at[2]);
+      }
+    }
+  assert.deepEqual([...works], ["Ana saw"]);
+  const [d] = solved("local", "own")!;
+  assert.deepEqual(b.ops.filter((o) => Math.abs(b.at[o.id] - d.at[o.id]) > 0.2).map((o) => o.id), [1]);
+});
+
+test("the shared runs open in the order the text starts from", () => {
+  const opens = (n: RunName, r: Rule) => order(boards(n, r)[0]).map((o) => `${o.who} ${o.kind}`);
+  assert.deepEqual(opens("checked", "clock"), ["Ben saw", "Ana set", "Cleo set", "Ben saw"]);
+  assert.deepEqual(opens("local", "clock"), opens("local", "own"));
+});
+
 test("a client of its own ends at another place", () => {
   const ends = solved("anywhere", "each")!.map((b) => [b.whose, story(b).spells.at(-1)!.place]);
   assert.deepEqual(ends, [["Ben", "pier"], ["Cleo", "park"]]);

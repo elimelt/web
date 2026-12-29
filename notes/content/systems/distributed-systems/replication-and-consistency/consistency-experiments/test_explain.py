@@ -25,13 +25,14 @@ from validate import random_history  # noqa: E402
 
 
 def verdict(ops):
-    ops = [X.Op(o["p"], {"w": "set", "r": "saw"}[o["kind"]], o["v"] or "café", o["call"], o["ret"]) for o in ops]
+    X.explain.cache_clear()
+    ops = tuple(X.Op(o["p"], {"w": "set", "r": "saw"}[o["kind"]], o["v"] or "café", o["call"], o["ret"]) for o in ops)
     for op in ops:  # every witness is an order of the operations it should hold
         assert op.start <= op.end
     lin, seq, cau = X.linearizable(ops), X.sequential(ops), X.causal(ops)
     for order in (lin, seq):
         assert order is None or sorted(order, key=str) == sorted(ops, key=str)
-    return {"linearizable": lin is not None, "sequential": seq is not None, "causal": all(v is not None for v in cau.values())}
+    return {"linearizable": lin is not None, "sequential": seq is not None, "causal": all(v is not None for v in cau)}
 
 
 def main():

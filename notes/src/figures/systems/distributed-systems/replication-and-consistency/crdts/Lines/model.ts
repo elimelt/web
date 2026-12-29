@@ -9,8 +9,8 @@ export interface State {
   rule: NameRule;
   way: Record<Phone, Way>;
 }
-export const START: State = { rule: "left", way: { Ana: "up", Ben: "up" } };
-export const BLOCK: Record<Phone, string[]> = { Ana: ["Sleep:", "mats", "tent"], Ben: ["Cook:", "mugs", "stove"] };
+export const START: State = { rule: "left", way: { Iris: "up", Omar: "up" } };
+export const BLOCK: Record<Phone, string[]> = { Iris: ["Sleep:", "mats", "tent"], Omar: ["Cook:", "mugs", "stove"] };
 export const BELOW = "water";
 
 /** The keystrokes that put the three lines above the first, top down or bottom up. */
@@ -52,7 +52,7 @@ export function rows(copy: Copy): Row[] {
 
 export function run(s: State): Row[] {
   const steps = Object.fromEntries(PHONES.map((p) => [p, keys(BLOCK[p], s.way[p])])) as Record<Phone, Step[]>;
-  return rows(merge(s.rule, `${BELOW}\n`, steps).Ana);
+  return rows(merge(s.rule, `${BELOW}\n`, steps).Iris);
 }
 /** True if each person's three lines are still together. */
 export const whole = (list: Row[]): boolean => PHONES.every((p) => {

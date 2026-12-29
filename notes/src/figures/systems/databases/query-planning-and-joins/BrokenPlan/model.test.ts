@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OPENING, all, method, off, plan } from "./model.ts";
+import { OPENING, all, method, off, plan, type State } from "./model.ts";
 
 test("every state has a recorded plan, and all give the same answer", () => {
   assert.equal(all().length, 16);
@@ -31,4 +31,11 @@ test("the claims in the text", () => {
     assert.equal(p.read, 1_100_000);
   }
   assert.equal(plan({ ...OPENING, index: true }).read, 120_000);
+  // Both repairs together: nine times the rows of the index alone.
+  assert.equal(plan({ ...OPENING, index: true, stats: true }).read, 1_100_000);
+  const guess = (s: Partial<State>) => plan({ ...OPENING, ...s }).lines.find((l) => l.table === "customers")!.guess;
+  assert.equal(guess({ currency: false }), 42);
+  assert.equal(guess({ stats: true }), 2057);
+  // Without repeated conditions the statistics object changes nothing.
+  assert.equal(guess({ currency: false, language: false }), guess({ stats: true }));
 });

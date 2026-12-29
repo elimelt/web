@@ -1,6 +1,5 @@
 // Ask for 0.5 ms slices, then let the kernel say what it noted.
 //   cc ask.c -o ask && ./ask        (se.slice is in ns)
-#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,11 +15,11 @@ struct attr {  // struct sched_attr in <linux/sched/types.h>
 };
 
 long ask_for_slice(uint64_t ns) {
-  struct attr a = {
-    .size = sizeof a,
-    .sched_policy = SCHED_OTHER,
-    .sched_runtime = ns,
-  };
+  struct attr a;
+  // the call sets nice too: keep it
+  if (syscall(SYS_sched_getattr, 0, &a, sizeof a, 0))
+    return -1;
+  a.sched_runtime = ns;
   return syscall(SYS_sched_setattr, 0, &a, 0);
 }
 

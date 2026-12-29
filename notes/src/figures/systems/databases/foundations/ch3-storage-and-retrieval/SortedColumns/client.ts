@@ -14,7 +14,7 @@ define("storage-columns", (root) => {
       head.setAttribute("aria-label", aria(c, rank));
       head.querySelector("small")!.textContent = String(rank);
       part(root, `strip-${c}`).innerHTML = strip(table!, c, o.perm);
-      part(root, `size-${c}`).textContent = kb(o.columns[i].bytes);
+      part(root, `size-${c}`).innerHTML = kb(o.columns[i].bytes);
     });
     part(root, "ticks").innerHTML = ticks(o);
     part(root, "out").innerHTML = readout(o);

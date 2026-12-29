@@ -7,8 +7,8 @@ define("eevdf-slice-waits", (root) => {
   const time = part<HTMLInputElement>(root, "time");
   const say = part(root, "say");
   const scores = say.dataset.scores!.split(" ").map((s) => {
-    const [atOnce, done] = s.split(",").map(Number);
-    return { atOnce, done };
+    const [atOnce, done, ahead] = s.split(",").map(Number);
+    return { atOnce, done, ahead };
   });
   const made = new Map<string, string>();
   const draw = () => {

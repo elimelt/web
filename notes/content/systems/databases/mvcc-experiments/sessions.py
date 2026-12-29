@@ -1,6 +1,6 @@
 """Types SQL into several psql sessions in a fixed order and prints what each one answers.
 
-    python3 sessions.py two_writers > two_writers.txt      (and overdraft, overdraft_serializable, chain, report)
+    python3 sessions.py two_writers > two_writers.txt      (and overdraft, overdraft_serializable)
 
 A line that is still running after half a second is waiting for a lock: the script marks it and goes on, and the answer
 appears where it arrives. MVCC_PSQL holds the options that reach the server.
@@ -79,10 +79,7 @@ def play(steps, level):
 ADD = "update account\n     set balance = balance + 10\n     where name = 'checking';"
 GET = "select balance from account where name = '{}';"
 OUT = "update account\n     set balance = balance - 100\n     where name = '{}';"
-PUT = "update account set balance = 1 where name = '{}';"
 OVERDRAFT = [("A", "begin;"), ("B", "begin;"), ("A", BOTH), ("B", BOTH), ("A", OUT.format("checking")), ("B", OUT.format("savings")), ("A", "commit;"), ("B", "commit;")]
-# T1 reads what T2 overwrites, and T2 reads what T3 overwrites
-CHAIN = [("T1", "begin;"), ("T2", "begin;"), ("T3", "begin;"), ("T1", GET.format("checking")), ("T2", GET.format("savings")), ("T2", PUT.format("checking")), ("T3", PUT.format("savings"))]
 
 
 def main():
@@ -94,18 +91,6 @@ def main():
         print("\n".join(play(OVERDRAFT, "repeatable read")))
     elif what == "overdraft_serializable":
         print("\n".join(play(OVERDRAFT, "serializable")))
-    elif what == "chain":  # every order of the three commits
-        from itertools import permutations
-        for order in permutations(["T1", "T2", "T3"]):
-            said = play(CHAIN + [(t, "commit;") for t in order], "serializable")
-            print("commit order", *order, "->", next((l for l in said if "ERROR" in l), "all commit"))
-    elif what == "report":  # T2 withdraws, T3 deposits, T1 only reads, before or after the deposit commits
-        for early in (True, False):
-            start = [("T2", "begin;"), ("T2", BOTH), ("T3", "begin;"), ("T3", PUT.format("savings"))]
-            read = [("T1", "begin;"), ("T1", BOTH), ("T1", "commit;")]
-            done = [("T3", "commit;")]
-            said = play(start + (read + done if early else done + read) + [("T2", PUT.format("checking")), ("T2", "commit;")], "serializable")
-            print("report", "before" if early else "after", "the deposit commits ->", next((l for l in said if "ERROR" in l), "all commit"))
 
 
 if __name__ == "__main__":

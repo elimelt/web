@@ -3,7 +3,7 @@ def covers(a, b):
     return all(a.get(node, 0) >= n for node, n in b.items())
 
 
-def unsettled(versions):
+def remaining(versions):
     """Drop each version that another one covers."""
     return [(clock, value) for clock, value in versions
             if not any(covers(other, clock) and other != clock
@@ -11,7 +11,7 @@ def unsettled(versions):
 
 
 def get(replicas):
-    found = unsettled([v for held in replicas for v in held])
+    found = remaining([v for held in replicas for v in held])
     context = {}
     for clock, _ in found:
         for node, n in clock.items():
@@ -20,9 +20,10 @@ def get(replicas):
 
 
 def put(node, replicas, context, value):
-    """Node, whose own versions come first, takes the write."""
-    count = max([c.get(node, 0) for c, _ in replicas[0]] + [0])
+    """Node takes the write. Its own copies are replicas[0]."""
+    own = [clock.get(node, 0) for clock, _ in replicas[0]]
+    count = max(own, default=0)
     clock = {**context, node: count + 1}
     for held in replicas:
-        held[:] = unsettled(held + [(clock, value)])
+        held[:] = remaining(held + [(clock, value)])
     return clock

@@ -1,7 +1,7 @@
 done = {}
 
-def pay(id, amount):
+def pay(id, who, amount):
     if id not in done:
-        disk["ana"] -= amount
-        done[id] = disk["ana"]
+        disk[who] -= amount
+        done[id] = disk[who]
     return done[id]
