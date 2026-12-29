@@ -57,6 +57,7 @@ define("frame-wire", (root) => {
     pick.querySelector<HTMLElement>(`[data-bit="${bit}"]`)?.focus({ preventScroll: true });
   });
 
+  part(root, "hint").hidden = false;
   draw();
   return {
     apply(state) {

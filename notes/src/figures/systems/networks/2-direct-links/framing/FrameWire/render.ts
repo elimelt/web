@@ -40,13 +40,13 @@ export function cellsHtml(scheme: Wire, st: State, focus = Math.max(0, st.at), l
 }
 
 export function bitsHtml(scheme: Wire, st: State, live = false): string {
-  if (st.at < 0) return `<span class="fw-what">Nothing is damaged. Pick a byte.</span>`;
+  if (st.at < 0) return `<span class="fw-what">Nothing is damaged.</span>`;
   const sent = send(scheme)[st.at];
   const now = sent.v ^ (1 << st.bit);
   const buttons = [7, 6, 5, 4, 3, 2, 1, 0]
     .map((k) => `<button type="button" data-bit="${k}" aria-pressed="${k === st.bit}" aria-label="Bit worth ${1 << k}, now ${(now >> k) & 1}"${live ? "" : " disabled"}>${(now >> k) & 1}</button>`)
     .join("");
-  return `<span class="fw-what">Byte ${st.at + 1}, ${esc(sent.role)}: ${hex(sent.v)} became ${hex(now)}</span><span class="fw-bits">${buttons}</span>`;
+  return `<span class="fw-what">Byte ${st.at + 1}, ${esc(sent.role)}: <b>${hex(sent.v)}</b> became <b>${hex(now)}</b></span><span class="fw-flip"><span>Its bits, one flipped:</span><span class="fw-bits">${buttons}</span></span>`;
 }
 
 /** Shown when the receiver is stuck. */
@@ -58,10 +58,16 @@ export function waiting(o: Outcome): string {
 /** The whole outcome in words, for a screen reader. */
 export const verdict = (o: Outcome): string => `${o.ok.filter(Boolean).length} of 4 messages arrive. ${waiting(o)}`.trim();
 
+const BARS = `<span><b class="k-bar"></b>frame accepted</span><span><b class="k-bad"></b>frame rejected</span><span><b class="k-wait"></b>end not found</span>`;
 const KEY: Record<Wire, string> = {
-  count: `<b class="k-mark"></b> count <span class="grey">11 9F</span> check <b class="k-bar"></b> taken for one frame, and the check agrees <b class="k-bad"></b> taken for one frame, and it doesn’t <b class="k-wait"></b> still waiting`,
-  flag: `<b class="k-mark"></b> flag <b class="k-help"></b> escape, and the byte it changed`,
-  cobs: `<b class="k-mark"></b> end of a frame <b class="k-help"></b> bytes to the next zero`,
+  count: `<span><b class="k-mark"></b>count</span><span class="grey">check</span>${BARS}`,
+  flag: `<span><b class="k-mark"></b>flag</span><span><b class="k-help"></b>escape and the byte it changed</span><span class="grey">check</span>${BARS}`,
+  cobs: `<span><b class="k-mark"></b>end of a frame</span><span><b class="k-help"></b>distance to the next zero</span><span class="grey">check</span>${BARS}`,
+};
+const TITLE: Record<Wire, string> = {
+  count: "The four messages, each with its length in front.",
+  flag: "The four messages, with 7E around them.",
+  cobs: "The four messages in COBS, with 00 after each.",
 };
 
 export const namesHtml = (o: Outcome): string =>
@@ -70,11 +76,12 @@ export const namesHtml = (o: Outcome): string =>
 export function render(scheme: Wire, state: string): string {
   const st = parse(state);
   const o = flip(scheme, st.at, st.bit);
-  return `<div class="fw-wire" data-part="wire">${cellsHtml(scheme, st)}</div>
+  return `<p class="fw-title">${TITLE[scheme]} <span data-part="hint" hidden>Press any byte to damage it.</span></p>
+<div class="fw-wire" data-part="wire">${cellsHtml(scheme, st)}</div>
 <div class="fw-pick" data-part="pick">${bitsHtml(scheme, st)}</div>
 <ul class="fw-names" data-part="names" aria-hidden="true">${namesHtml(o)}</ul>
 <p class="fw-say" data-part="say">${waiting(o)}</p><p class="fw-sr" data-part="sr" role="status"></p>
-<p class="fw-key">${KEY[scheme]}</p>`;
+<div class="fw-key">${KEY[scheme]}</div>`;
 }
 
 export const NAME: Record<Scheme, string> = {

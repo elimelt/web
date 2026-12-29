@@ -80,9 +80,9 @@ function body(scheme: "count" | "flag" | "cobs", m: Message, msg: number): Cell[
   // Messages here are far shorter than 254 bytes; cobs() below handles any length.
   let at = -1;
   return cobs(all).map((v, k): Cell => {
-    if (k === 0) return { v, kind: "help", msg, role: "pointer to the first 00" };
+    if (k === 0) return { v, kind: "help", msg, role: "distance to the first 00" };
     at++;
-    return all[at] === 0 ? { v, kind: "help", msg, role: "00 turned into a pointer" } : { v, kind: own(at, n), msg, role: label(at, n) };
+    return all[at] === 0 ? { v, kind: "help", msg, role: "a 00, sent as the distance to the next" } : { v, kind: own(at, n), msg, role: label(at, n) };
   });
 }
 
@@ -281,6 +281,23 @@ export function flip(scheme: Exclude<Scheme, "bits">, at: number, bit: number, m
   if (at >= 0) cells[at] = { ...cells[at], v: cells[at].v ^ (1 << bit) };
   const segments = receive(scheme, cells.map((c) => c.v));
   return { cells, segments, ...arrived(segments.flatMap((s) => (s.got ? [s.got] : [])), messages.map((m) => bytesSent(scheme, m))) };
+}
+
+/** Which bytes on the wire hold a boundary: a count, or any bit of a mark. */
+export function boundaries(scheme: Scheme, messages: Message[]): boolean[] {
+  if (scheme !== "bits") return send(scheme, messages).map((c) => c.kind === "mark");
+  const out = Array.from({ length: Math.ceil(sendBits(messages).length / 8) }, () => false);
+  let at = 0;
+  const flag = () => {
+    out[at >> 3] = out[(at + 7) >> 3] = true;
+    at += 8;
+  };
+  flag();
+  for (const m of messages) {
+    at += stuff(checked(m.bytes).flatMap(lsb)).length;
+    flag();
+  }
+  return out;
 }
 
 /** For each byte on the wire, the messages lost by the worst of its eight flips. */

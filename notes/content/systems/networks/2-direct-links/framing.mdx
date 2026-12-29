@@ -26,12 +26,12 @@ sources:
   - title: "RFC 9113: HTTP/2"
     url: https://datatracker.ietf.org/doc/html/rfc9113
     type: rfc
-  - title: "Generic Framing Procedure, draft text shown to IEEE 802.17 (2001)"
-    url: https://www.ieee802.org/17/documents/presentations/may2001/gfp.pdf
-    type: docs
-  - title: "ITU-T G.783 (1992), SDH equipment functional blocks"
-    url: https://stuff.mit.edu/afs/net.mit.edu/dev/reference/ccitt/1992/g/g783.asc
+  - title: "ITU-T G.7041 (2016), Generic framing procedure"
+    url: https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-G.7041-201608-I%21%21PDF-E&type=items
     type: standard
+  - title: "MaxLinear, SONET/SDH Essentials (2008)"
+    url: https://www.maxlinear.com/uploadedfiles/home/sonet-sdh-essentials_022508.pdf
+    type: docs
   - title: "UNH InterOperability Laboratory, 100BASE-X PCS"
     url: https://www.iol.unh.edu/sites/default/files/knowledgebase/fe/100BASE-X_PCS.pdf
     type: docs
@@ -46,64 +46,62 @@ Here are four messages, sent one after the other and written in hex. Where does 
 6364207E7B617D0500002A627965
 ```
 
-Nothing here says. These fourteen bytes can be cut into four messages in 286 ways, and a sender could have meant any of them. A [link](/systems/networks/0-foundation/2-physical-layer) delivers bits in order and knows nothing of messages, so the sender has to put the boundaries into the stream itself. That is framing.
+The sender meant `cd ~`, `{a}`, the four bytes `05 00 00 2A` and `bye`, so the second begins at `7B`. Nothing in the stream says so: it can be cut into four messages in 286 ways, and a sender could have meant any of them.
 
-The trouble is that a boundary travels on the same wire as the messages and is made of the same bits. The receiver has to tell the two apart, and has to manage it again after some of those bits were damaged on the way.
+A [link](/systems/networks/0-foundation/2-physical-layer) delivers bits in order and knows nothing of messages, so the sender has to put the boundaries into the stream itself. That is framing. The boundaries are then made of the same bits as the messages, so data can look like a boundary and noise can destroy one. Each method below gets the same test: how many messages does one flipped bit cost?
 
 ## Say how long each message is
 
-The shortest answer is a number in front: 4 and four bytes, then 3 and three bytes. Here the messages are sent like that, each with a [16-bit check](/systems/networks/2-direct-links/errors) at its end that tells the receiver whether the bytes survived. One bit was damaged, and the first 4 became a 5.
+Put a number in front: 4 and four bytes, then 3 and three bytes. Behind each message, and not counted, comes a [16-bit check](/systems/networks/2-direct-links/errors) that tells the receiver whether the bytes survived. One bit was flipped on the way, and the first 4 became a 5.
 
 <FrameWire id="count" scheme="count" state="0,0" />
 
-The receiver takes one byte too many, and the check fails. Losing that message would be a fair price for one bit. But now the receiver reads its next count one byte late. It finds `7B`, which is the letter `{`, takes it for the number 123, and waits.
+The receiver takes one byte too many, and that byte is the count of the second message. The check fails, and one message for one bit would be a fair price. But the receiver now looks for its next count one byte late. It reads `7B`, the letter `{`, as 123, and waits for more bytes than were ever sent.
 
-Damage <Try on="count" do="2,0">a byte inside a message</Try> instead, and only that message is lost. The counts are different, because the receiver finds each one by adding up all those before it. When one is wrong, the receiver is lost for good, or until it lands on a true count by luck.
+Damage <Try on="count" do="2,0">a byte inside a message</Try> instead, and only that message is lost. A count does more harm because the receiver finds each one by adding up all those before it. After a wrong one it is lost for good, unless it lands on a true count by luck.
 
-Above [TCP](/systems/networks/sockets) this hardly matters. TCP has already repaired the stream, so HTTP/2 can put a [24-bit length](https://datatracker.ietf.org/doc/html/rfc9113#section-4.1) in front of each frame and offer no way to find a lost boundary again. On a bare link, a count needs help.<Side>It can be given a check of its own. [GFP](https://www.ieee802.org/17/documents/presentations/may2001/gfp.pdf), which carries packets over optical networks, follows each two-byte count with two bytes of CRC. A receiver that is lost moves along byte by byte until it finds a pair that agrees.</Side>
+So a count is safe where something below has already repaired the stream. HTTP/2 can put a [24-bit length](https://datatracker.ietf.org/doc/html/rfc9113#section-4.1) in front of each frame, with no way to find a lost boundary again, because it runs over [TCP](/systems/networks/sockets). On a bare link, the count needs a check of its own.<Side>[GFP](https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-G.7041-201608-I%21%21PDF-E&type=items), which carries packets over optical networks, follows each two-byte count with two bytes of CRC, enough to repair one wrong bit. A lost receiver moves along byte by byte until such a pair agrees, and the next one too.</Side>
 
 ## Keep one value out of the data
 
-With a mark at each boundary, the receiver could start afresh there, whatever had happened before. Let the byte `7E` mean "a frame ends here". That works only if no message can ever say `7E`, and the first of ours already does.
+Let the byte `7E` mean "a frame ends here", and the receiver can start afresh at each one, whatever happened before. That works only if no message can say `7E`, and the first of ours already does.
 
-A string in C has the same problem with quotes, and puts a backslash before each one that is data: `\"`. That works for someone who reads from the start. But the quote is still in the text, and a reader who drops into the middle and sees one has to look back to learn whether it counts.
+Putting an escape in front of it, as C writes a quote inside a string as `\"`, is not enough. The quote is still in the text, and a receiver that has lost its place can't tell whether it counts without looking back.
 
-PPP, which carries packets over serial lines, [goes one step further](https://datatracker.ietf.org/doc/html/rfc1662#section-4.2). Before a `7E` in the data it puts `7D`, and it also flips one bit of the `7E` itself, which goes out as `7D 5E`. A `7D` in the data gets the same treatment and becomes `7D 5D`. Now `7E` never occurs inside a frame at all, and any `7E` is a boundary, wherever the receiver begins to listen.
+PPP, which carries packets over serial lines, therefore [changes the byte as well](https://datatracker.ietf.org/doc/html/rfc1662#section-4.2). It sends `7D` and then the byte with one bit flipped (an XOR with hex 20), so `7E` goes out as `7D 5E`. A `7D` in the data gets the same treatment and becomes `7D 5D`. Now `7E` never occurs inside a frame, and any `7E` is a boundary.
+
+That is what the count lacked. A receiver can find its place again only at a mark that it knows on sight, without help from any byte before it, and that the data can't imitate. Every other method here is a way to make one.
 
 <FrameWire id="flag" scheme="flag" state="8,0" />
 
-This time the flag between the first two messages was damaged. They run together and both are lost. The third is safe, because the receiver needs no history to recognise the next `7E`. A bit that <Try on="flag" do="5,5">turns data into a flag</Try> does less harm: one message falls into two pieces, and neither is accepted.
+This time the flag between the first two messages was damaged. They run together and both are lost, but the next `7E` puts the receiver right. A flip that <Try on="flag" do="5,5">turns data into a flag</Try> does less harm: one message falls into two pieces, and the check rejects both.
 
-So two messages is the most that one damaged bit can cost. What would you change to make it one?
-
-Send two flags between frames, one to end the first and one to begin the second. If either is damaged, the other still separates the two messages. PPP asks for only one, but it [recommends the second](https://datatracker.ietf.org/doc/html/rfc1662#section-4.4.2) after a pause, so that noise on the idle line isn't taken for the start of the next frame.
-
-The price depends on what is being sent. A message made only of `7E` doubles in length, and it is the user, not the link, who decides what a message is made of.
+Two messages is the most that one flipped bit can cost. With two flags between frames the most is one, because the flag that survives still separates them, and the empty frame between two good flags is [ignored](https://datatracker.ietf.org/doc/html/rfc1662#section-3.1). PPP asks for only one.
 
 ## Point to the next zero
 
-[COBS](http://www.stuartcheshire.org/papers/COBSforToN.pdf), consistent overhead byte stuffing, also reserves one value, `00`. It never inserts an escape. Each zero in the message is replaced by a number that says how many bytes ahead the next zero is, and one more number in front points to the first:
+Escapes are cheap until someone sends a message made only of `7E`, which doubles in length. [COBS](http://www.stuartcheshire.org/papers/COBSforToN.pdf), consistent overhead byte stuffing, reserves `00` and never inserts an escape. It replaces each zero in the message by the distance to the next one, and puts the distance to the first in front. This is our third message with its check:
 
 ```text
-message     05 00 00 2A
-sent     02 05 01 02 2A 00
+message     05 00 00 2A D1 1C
+sent     02 05 01 04 2A D1 1C 00
 ```
 
-Follow it from the front: two bytes on there was a zero, one further on there was another, and two further on is the `00` that ends the frame. Every byte of the message has kept its place, and only the number in front is new.
+The `02` means one byte and then a zero. The `01` means a zero at once. The `04` means three bytes and then a zero, which this time is the mark that ends the frame.
 
-A number has to fit in a byte, so a long way to the next zero is covered in steps: 255 means that 254 bytes follow, and after them not a zero but another number. The whole overhead is one byte per message and at most one more for every 254 bytes, whatever the message contains.
+A distance has to fit in a byte, so `FF` has a meaning of its own: 254 bytes follow, and after them not a zero but another number. COBS therefore adds one byte per message and at most one more for every 254, whatever the message contains.
 
 <Listing id="code" file="framing-experiments/cobs_stream.py" name="cobs_stream.py, tested against the cobs package" />
 
-It looks as if the first mistake has come back. COBS fills the stream with numbers, and a wrong number is what silenced the first wire. So here is one: the 7 in front became a 6.
+Now there are numbers all through the stream, and one wrong number cost the first receiver everything. Here the 7 in front became a 6.
 
 <FrameWire id="cobs" scheme="cobs" state="0,0" />
 
-One message is lost, because the numbers no longer decide where a frame ends. The receiver <Try on="code" do="25-27">cuts the stream at every zero first</Try> and follows the numbers only inside one piece. A bad number can't reach past it.
+One message is lost, because the distances don't decide where a frame ends. The receiver <Try on="code" do="25-27">cuts the stream at every zero first</Try> and follows the distances only inside one piece. To lose two messages, the flip has to hit <Try on="cobs" do="7,0">a zero between them</Try>.
 
 ## Count ones
 
-Hardware that sees a line one bit at a time can reserve a pattern of bits. HDLC ends a frame with 01111110, which has six 1s in a row, and keeps six 1s out of everything else: after five of them the sender always inserts a 0.
+Hardware that sees a line one bit at a time can reserve a pattern of bits. HDLC ends a frame with 01111110, and keeps six 1s in a row out of everything else: after five of them the sender always inserts a 0.
 
 ```text
 data    0 1 1 1 1 1 1 0
@@ -112,65 +110,60 @@ sent    0 1 1 1 1 1 0 1 0
 
 The receiver counts too. After five 1s, it drops a 0. A sixth 1 means the flag, and a seventh tells it to throw the frame away.
 
-The sender inserts its 0 even when the next bit of the data is a 0 already. It has to, because the receiver sees only five 1s and a 0, and must drop that 0 every time or never.
+The sender has to insert its 0 even when the next bit is a 0 already, because the receiver sees only five 1s and a 0, and can't tell an inserted 0 from one that was data. A flipped bit costs what it does with `7E`, two messages at most.
 
 ## What a reserved value costs
 
-These are the bytes that each method adds, as a share of the data, when files are sent in 1,500-byte frames and packets one to a frame. Marks and checks are left out, since every method sends those once per frame.
+These are the bytes that each method adds to files sent in 1,500-byte frames and to IP packets, as a share of the data. Marks and checks are left out, since every method has them, but the number that COBS puts in front is counted.
 
-| Data | Escape | Escape, serial | Bits | COBS |
+| Data | Escape 2 values | Escape 34 values | Insert bits | COBS |
 | :-- | --: | --: | --: | --: |
 | Worst case | 100% | 100% | 20% | 0.4% |
-| Random bytes | 0.78% | 13.3% | 1.6% | 0.27% |
 | Text | 0.07% | 2.8% | 0.35% | 0.40% |
 | Programs | 0.30% | 38.4% | 1.8% | 0.08% |
 | Compressed files | 0.76% | 14.1% | 1.6% | 0.27% |
 | IP packets | 0.65% | 22.4% | 1.4% | 0.46% |
 
-The first column escapes only `7E` and `7D`. The second is what PPP does on a serial line unless told otherwise: it escapes all 32 control characters as well, because modems used to act on some of them. Zero is one of the 32, and programs are full of zeros.
+PPP has to escape `7E` and `7D`. On a serial line it also escapes the 32 control characters unless told otherwise, because modems used to act on some of them. Zero is one of the 32, and programs are full of zeros.
 
-COBS does best where zeros are common, because the place of a zero can hold the next number. On text, which has none, it costs more than the escapes do. Its advantage is the first row: nobody can choose a message that makes it expensive. With PPP a user can make their own packets take [up to twice the bandwidth](https://datatracker.ietf.org/doc/html/rfc2615#section-6).
+COBS gains from zeros, because the place of a zero can hold the next number, and only on text, which has none, is it not the cheapest. It also has a limit that no user can push it past: 0.4% for a long message, though a 40-byte one still pays 2.5% for its one byte. With PPP, users can make their own packets take [up to twice the bandwidth](https://datatracker.ietf.org/doc/html/rfc2615#section-6).
 
 ## Use a sign that isn't data
 
-Some links have nothing to reserve, because their [line code](/systems/networks/1-physical/coding-and-modulation) has signs to spare. Ethernet at 100 Mbit/s sends every 4 bits as one of 32 five-bit groups. Sixteen of the groups stand for data, and two of the others, called [J and K](https://www.iol.unh.edu/sites/default/files/knowledgebase/fe/100BASE-X_PCS.pdf), begin a frame. T and R end it.
+Some links don't have to take a value from the data, because their [line code](/systems/networks/1-physical/coding-and-modulation) has signs to spare. Ethernet at 100 Mbit/s sends every 4 bits as one of 32 five-bit groups. Sixteen of them stand for data. Two others, called [J and K](https://www.iol.unh.edu/sites/default/files/knowledgebase/fe/100BASE-X_PCS.pdf), begin a frame, T and R end it, and an idle group fills the gaps.
 
-No message can contain them, so no message has to be rewritten. The price was paid earlier, in the fifth bit.
+No message can contain these, so none has to be rewritten. The cost is the fifth bit, 25% on top of any data at all. If the start or the end of a frame is damaged, the idle groups still separate it from its neighbours.
 
 ## Or let the clock tell
 
-[SONET](https://book.systemsapproach.org/direct/framing.html), built by telephone companies for optical fibre, makes all frames the same length. The slowest version sends 810 bytes every 125 µs, and each frame starts with `F6 28`. Those bytes are not kept out of the data. The data may well contain `F6 28`, but not again and again at the same distance.
+[SONET](https://book.systemsapproach.org/direct/framing.html), built by telephone companies for optical fibre, makes all frames the same length. The slowest version sends 810 bytes every 125 µs, and each of its frames starts with [`F6 28`](https://www.maxlinear.com/uploadedfiles/home/sonet-sdh-essentials_022508.pdf). The data may well contain `F6 28` too, but not again and again at the same distance.
 
-Below is a made-up stream of that kind with much shorter frames, joined in the middle of one. Every <Key c="purple">F6 28</Key> is marked. How long is a frame?
+Here is a made-up stream of that kind with much shorter frames, joined in the middle of one. Each box is a byte, and each <Key c="purple">F6 28</Key> is marked. How long is a frame? Change the length of the rows until you know.
 
 <FrameRows id="rows" />
 
-At <Try on="rows" do="27">27 bytes a row</Try>, the marks that begin a frame stand in a column, and the five that are data stay scattered. A real receiver knows the length and only has to find the column. The [standard](https://stuff.mit.edu/afs/net.mit.edu/dev/reference/ccitt/1992/g/g783.asc) gives it 250 µs for that, or two frames.
+The marks that begin a frame stand in one column at <Try on="rows" do="27">27 bytes a row</Try> and at no other width, while the five that are data stay scattered. A real receiver is told the length and has to find where a frame starts among 6,480 bits.
 
-After that it knows when the next mark is due, and can overlook a damaged one. What it can't overlook is <Try on="rows" do="27 lost">a lost byte</Try>. Everything after it comes too early, until the receiver notices, for which the standard allows five frames, and searches again.
+Once it has found that, it knows when the next mark is due, and can overlook a damaged one. What it can't overlook is <Try on="rows" do="27 lost">a lost byte</Try>. Everything after it comes too early until the receiver notices and searches again.
 
-A pattern that data won't repeat by accident can still be repeated on purpose. When PPP was first sent over SONET, users [could make packets](https://datatracker.ietf.org/doc/html/rfc2615#section-6) that imitated the mark. Since then the packets are scrambled first, in a way that depends on 43 bits the user can't see.
+A pattern that data won't repeat by accident can still be repeated on purpose. When PPP was first sent over SONET, users [could make packets](https://datatracker.ietf.org/doc/html/rfc2615#section-6) that imitated the mark. Since then every bit of a packet is XORed with the one sent 43 bits before it, starting from random bits, so users can't know what their data will look like on the fibre.
 
 ## Every bit, turned over once
 
-Here the four messages are sent three times over, under each method, and every single bit is damaged in turn.
+The four messages are sent three times over, under each method, and every single bit is flipped in turn.
 
 <FrameDamage id="damage" />
 
-Most bits cost the same everywhere: the message they belong to. The methods differ at the boundaries. A damaged flag costs two messages, a mark that comes by the clock costs none, and a damaged count costs everything that follows. Twelve is only where this stream ends. (Now and then the receiver lands on a true count by luck: that happened for 3 of the 96 bits in these counts.)
+Inside a message, a flipped bit costs that message under every method. The methods differ at the boundaries. A damaged flag costs its two neighbours, and a damaged count costs everything that follows, however long the stream is. A damaged clock mark costs nothing, because the receiver knew when it was due. Losing a whole byte, which isn't tried here, would hurt the clock more than a flag.
 
-Whatever is lost stays lost, since framing only finds the next good frame. Bringing back the missing one is the work of [retransmission](/systems/networks/2-direct-links/retransmission).
+Over TCP, then, a count is enough. On a line that damages bits, reserve a value, and take COBS if no user should be able to double the traffic. Spare signs and fixed lengths leave the data alone, but have to be built into the hardware at both ends. None of these brings a lost message back, which is the work of [retransmission](/systems/networks/2-direct-links/retransmission).
 
 <details>
 <summary>How this was measured</summary>
 
-**The figures** run the methods themselves, checked against the `cobs` package and against Python versions of PPP's escapes and HDLC's bit stuffing. A receiver of counts here waits for ever; a real one might give up after a time. The clocked receiver is taken to be in step already.
+**The figures** run the methods themselves, checked against the `cobs` package and against Python versions of PPP's escapes and HDLC's bit stuffing. The receiver of counts waits for ever; a real one might give up. In the last figure it lands on a true count by luck after 3 of the 96 flips in a count, and the clocked receiver starts in step.
 
-**Overhead.** Five source and licence texts (414 KB), five programs and libraries (17.8 MB) and five compressed files (2.9 MB) from Ubuntu 24.04, cut into 1,500-byte frames, and the 328 IP packets of four captures from Wireshark's tests. Random bytes are the mean of five sets of 2,000 frames. For packets the cost of COBS is mostly its one byte per message.
-
-**Speed.** In C on one core of a 2.3 GHz Xeon, bit stuffing encodes about 370 MB/s whatever the data. Escaping only `7D` and `7E` reaches 1,500 to 1,750 MB/s, and COBS 870 to 2,300, slowest on programs. Medians of five runs with the machine otherwise idle.
-
-**Older protocols.** Peterson and Davie's [chapter on framing](https://book.systemsapproach.org/direct/framing.html) goes through older protocols that count (DDCMP) or use escapes (BISYNC).
+**Overhead.** Five source and licence texts (414 KB), five programs and libraries (17.8 MB) and five compressed files (2.9 MB) from Ubuntu 24.04, cut into 1,500-byte frames, and the 328 IP packets of at most 1,500 bytes in four captures from Wireshark's tests.
 
 [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/2-direct-links/framing-experiments)
 

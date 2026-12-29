@@ -1,24 +1,28 @@
-import { LENGTH, MAX, MIN, aligned, marks, stream } from "./model.ts";
+import { LENGTH, LOST, MAX, MIN, aligned, marks, stream } from "./model.ts";
 
 const W = 10;
 const H = 8;
 
-/** Bytes as boxes, darker for larger values, in four paths; F6 28 in a fifth. */
+/** Bytes as boxes in one path, F6 28 in another, and a line where a byte went missing. */
 export function svg(width: number, lose: boolean): string {
   const s = stream(lose);
-  const at = marks(s);
-  const mark = new Set(at.flatMap((i) => [i, i + 1]));
-  const paths = ["", "", "", "", ""];
-  s.forEach((v, i) => {
-    const d = `M${(i % width) * W + 0.5} ${Math.floor(i / width) * H + 0.5}h${W - 1}v${H - 1}h${1 - W}z`;
-    paths[mark.has(i) ? 4 : v >> 6] += d;
+  const mark = new Set(marks(s).flatMap((i) => [i, i + 1]));
+  const x = (i: number) => (i % width) * W;
+  const y = (i: number) => Math.floor(i / width) * H;
+  let plain = "";
+  let found = "";
+  s.forEach((_, i) => {
+    const d = `M${x(i) + 0.5} ${y(i) + 0.5}h${W - 1}v${H - 1}h${1 - W}z`;
+    if (mark.has(i)) found += d;
+    else plain += d;
   });
-  return `<svg viewBox="0 0 ${MAX * W} ${Math.ceil(LENGTH / MIN) * H}" aria-hidden="true">${paths.map((d, i) => `<path class="${i === 4 ? "fr-mark" : `fr-${i}`}" d="${d}"/>`).join("")}</svg>`;
+  const gone = lose ? `<path class="fr-gone" d="M${x(LOST)} ${y(LOST) - 3}v${H + 6}"/>` : "";
+  return `<svg viewBox="-2 0 ${MAX * W + 2} ${Math.ceil(LENGTH / MIN) * H}" aria-hidden="true"><path class="fr-byte" d="${plain}"/><path class="fr-mark" d="${found}"/>${gone}</svg>`;
 }
 
 export function sentence(width: number, lose: boolean): string {
   const at = marks(stream(lose));
-  return `F6 28 occurs ${at.length} times, at most ${aligned(at, width)} of them in one column.`;
+  return `${lose ? "One byte is missing at the red line. " : ""}F6 28 occurs ${at.length} times, at most ${aligned(at, width)} of them in one column.`;
 }
 
 export const render = (width: number): string => `<div data-part="rows">${svg(width, false)}</div>
