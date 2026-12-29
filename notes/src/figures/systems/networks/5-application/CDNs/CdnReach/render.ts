@@ -138,7 +138,7 @@ export function rowsHtml(choice: Choice): string {
       const width = (100 * t.ms) / LONGEST;
       const start = left;
       left += width;
-      const label = width > 9 ? `<span>${t.step}</span>` : "";
+      const label = width > 10 ? `<span>${t.step}</span>` : "";
       return t.ms ? `<i class="cr-trip cr-${t.to}${label ? "" : " cr-short"}" style="left:${start.toFixed(2)}%;width:${width.toFixed(2)}%">${label}</i>` : "";
     }).join("");
     const said = r.trips.filter((t) => t.ms).map((t) => `${t.step} ${t.ms} ms`).join(", ");
