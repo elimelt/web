@@ -5,7 +5,7 @@ Python 3.13.18, PyTorch 2.16.0, NumPy 2.5.5, one thread each, on a 4-CPU Intel X
 
 | Script | What it makes | Date |
 | --- | --- | --- |
-| `recall.py` | the recall game: `results/recall.jsonl`, one line per run, and `results/recall.json`, which the page reads. About 40 CPU minutes | 2026-12-29 |
+| `recall.py` | the recall game: `results/recall.jsonl`, one line per run, and `results/recall.json`, which the page reads | 2026-12-29 |
 | `start.py` | the factor per step before training: `results/start.json` | 2026-12-29 |
 | `context.py input.txt` | the loss when only the last k letters are read: `results/context.json` | 2026-12-29 |
 | `scan.py` | the listing on the page, checked against a loop | 2026-12-29 |
