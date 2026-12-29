@@ -43,6 +43,9 @@ export function resultHtml(v: View, r: Run): string {
   )}${row("On average", `<b>${pct(share(v.term))}</b> while no write waits`, n && v.term ? `<b>${secs(mean)}</b>, ${v.term} s at most` : "<b>0 s</b>")}</tbody></table>`;
 }
 
+/** A mark every 10 seconds, at the same places as the reads above it. */
+const AXIS = [0, 10, 20, 30, 40, 50, 60].map((t) => `<span style="left:${at(t)}">${t % 20 ? "" : t === SPAN ? `${t} s` : t}</span>`).join("");
+
 export const laneLabel = (v: View, r: Run, i: number): string => {
   const l = r.lanes[i];
   const n = (k: string) => l.reads.filter((x) => x.kind === k).length;
@@ -57,7 +60,7 @@ export function render(v: View = START): string {
   ).join("");
   return `<div class="lt-row lt-top"><span class="lt-name"></span><div class="lt-mark" data-part="mark">${markHtml(v, r)}</div></div>
 ${lanes}
-<div class="lt-row lt-axis" aria-hidden="true"><span class="lt-name"></span><div><span>0</span><span>20</span><span>40</span><span>60 s</span></div></div>
+<div class="lt-row lt-axis" aria-hidden="true"><span class="lt-name"></span><div>${AXIS}</div></div>
 <div class="lt-sliders"><label>Lease term <output data-part="termsay">${v.term} s</output><input type="range" name="term" min="0" max="60" value="${v.term}" disabled></label><label>The write arrives at <output data-part="writesay">${v.write} s</output><input type="range" name="write" min="0" max="60" value="${v.write}" disabled></label></div>
 <div class="lt-result" data-part="result" aria-live="polite">${resultHtml(v, r)}</div>
 <p class="lt-key"><span><i class="lt-k-ask"></i>a read that asks the server</span> <span><i class="lt-k-hit"></i>a read from the cache</span> <span><i class="lt-k-lease"></i>a lease</span> <span><i class="lt-k-wait"></i>the write waits</span> <span><i class="lt-k-lost"></i>no answer</span> <span><b class="lt-old">orange</b> is the old price, <b class="lt-new">blue</b> the new one</span></p>`;
