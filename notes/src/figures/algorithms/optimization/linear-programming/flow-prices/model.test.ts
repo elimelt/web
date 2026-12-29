@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALL, PIPES, START, cutFound, largest, press } from "./model.ts";
+import { cut } from "./render.ts";
 
 const read = (name: string) => readFileSync(new URL(`../../../../../../content/algorithms/optimization/linear-programming-experiments/${name}`, import.meta.url), "utf8");
 const printed = read("max_flow_lp.txt");
@@ -47,4 +48,14 @@ test("a second press takes the width back but keeps the price", () => {
   const once = press(START, 3), twice = press(once, 3);
   assert.deepEqual([once.wide, twice.wide, twice.tried], [3, -1, [3]]);
   assert.ok(!cutFound(once) && cutFound(press(once, 4)) && cutFound(ALL) && !cutFound(START));
+});
+
+test("the cut is as large as the flow, also with a pipe widened", () => {
+  assert.match(cut(ALL), /cut: 9</);
+  for (const i of PIPES.keys()) {
+    const s = press(ALL, i), { room, total } = largest(s.wide);
+    assert.equal(room.reduce((sum, r, j) => sum + (PIPES[j][4] ? r : 0), 0), 9 + PIPES[i][4]);
+    assert.equal(total, 9 + PIPES[i][4]);
+    assert.ok(cut(s).includes(`cut: ${total}<`));
+  }
 });

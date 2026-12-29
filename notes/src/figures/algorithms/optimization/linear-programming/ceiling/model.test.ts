@@ -66,3 +66,13 @@ test("no line runs through another line's name, at any setting", () => {
     labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => assert.ok(a.box.left >= b.box.right || b.box.left >= a.box.right || a.box.top >= b.box.bottom || b.box.top >= a.box.bottom, `${s}: ${a.words} on ${b.words}`)));
   }
 });
+
+test("a ceiling above 13 is never written beside the best plan", () => {
+  const x = 26 + 34 * BEST.x, y = 24 + 34 * (8.5 - BEST.y);
+  for (const s of settings) {
+    const top = layout(mix(s)).labels.find((l) => l.of === "top");
+    if (!top || mix(s).ceiling === 3 * BEST.value) continue;
+    const { left, right, top: high, bottom } = top.box;
+    assert.ok(Math.max(left - x, x - right, high - y, y - bottom) > 10, `${s}: ${top.words}`);
+  }
+});
