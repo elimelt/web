@@ -66,6 +66,6 @@ function row(p: Problem, i: number): string {
 export function render(): string {
   const list = (longest: boolean) => `<ol>${PROBLEMS.map((p, i) => (p.longest === longest ? row(p, i) : "")).join("")}</ol>`;
   return `<p class="wr-key"><span>Row: where a window starts. Column: where it ends.</span> <span><i class="wr-k-good"></i>passes the test</span> <span><i class="wr-k-path"></i>looked at by the loop</span> <span><i class="wr-k-ring"></i>the best one, missed</span></p>
-<p class="wr-group">The longest stretch</p>${list(true)}
-<p class="wr-group">The shortest stretch <span>(here the loop drops starts while the window passes)</span></p>${list(false)}`;
+<p class="wr-group">The longest stretch <span>(first loop)</span></p>${list(true)}
+<p class="wr-group">The shortest stretch <span>(second loop)</span></p>${list(false)}`;
 }

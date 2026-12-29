@@ -1,4 +1,4 @@
-"""The three listings of the note. check_windows.py tests them."""
+"""The code of the note: four listings, then the repairs. check_windows.py tests it."""
 from collections import Counter, deque
 from math import inf
 
@@ -42,3 +42,111 @@ def shortest_at_least(A, K):
             starts.pop()
         starts.append(r)
     return best
+
+
+def shortest_sum(A, K):
+    l = total = 0
+    best = inf
+    for r, x in enumerate(A):
+        total += x
+        while total >= K:
+            best = min(best, r - l + 1)
+            total -= A[l]
+            l += 1
+    return best
+
+
+def longest_sum_at_least(A, S):
+    P = [0]
+    for x in A:
+        P.append(P[-1] + x)
+    starts, best = [], 0
+    for i, p in enumerate(P):
+        if not starts or p < P[starts[-1]]:
+            starts.append(i)
+    for r in reversed(range(len(P))):
+        while starts and P[r] - P[starts[-1]] >= S:
+            best = max(best, r - starts.pop())
+    return best
+
+
+def longest_within(A, d):
+    """max - min <= d with two deques, one for the largest and one for the smallest."""
+    hi, lo, l, best = deque(), deque(), 0, 0
+    for r, x in enumerate(A):
+        while hi and A[hi[-1]] <= x:
+            hi.pop()
+        while lo and A[lo[-1]] >= x:
+            lo.pop()
+        hi.append(r)
+        lo.append(r)
+        while A[hi[0]] - A[lo[0]] > d:
+            l += 1
+            if hi[0] < l:
+                hi.popleft()
+            if lo[0] < l:
+                lo.popleft()
+        best = max(best, r - l + 1)
+    return best
+
+
+def longest_with_changes(s, k):
+    """Longest window that is all one letter once k are changed. `most` is the highest
+    count seen so far in any window, and is never lowered when a letter leaves."""
+    c, most, l, best = Counter(), 0, 0, 0
+    for r, x in enumerate(s):
+        c[x] += 1
+        most = max(most, c[x])
+        while r - l + 1 - most > k:
+            c[s[l]] -= 1
+            l += 1
+        best = max(best, r - l + 1)
+    return best
+
+
+def longest_sum_exactly(A, S):
+    """First position of every prefix sum, in a hash table."""
+    first, p, best = {0: 0}, 0, 0
+    for r, x in enumerate(A, 1):
+        p += x
+        if p - S in first:
+            best = max(best, r - first[p - S])
+        first.setdefault(p, r)
+    return best
+
+
+def shortest_sum_exactly(A, S):
+    """The same table with the latest position of every prefix sum."""
+    last, p, best = {0: 0}, 0, None
+    for r, x in enumerate(A, 1):
+        p += x
+        if p - S in last:
+            n = r - last[p - S]
+            best = n if best is None else min(best, n)
+        last[p] = r
+    return best
+
+
+def at_most(A, m):
+    """(windows with at most m distinct values, length of the longest one)"""
+    c, l, n, best = Counter(), 0, 0, 0
+    for r, x in enumerate(A):
+        c[x] += 1
+        while len(c) > m:
+            c[A[l]] -= 1
+            if not c[A[l]]:
+                del c[A[l]]
+            l += 1
+        n += r - l + 1
+        best = max(best, r - l + 1)
+    return n, best
+
+
+def count_sum_exactly(A, S):
+    """Number of windows with sum S: the same table with a count for every prefix sum."""
+    seen, p, n = Counter({0: 1}), 0, 0
+    for x in A:
+        p += x
+        n += seen[p - S]
+        seen[p] += 1
+    return n
