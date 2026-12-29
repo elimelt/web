@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "When a second copy of a slow task is worth a machine: the time the first run has left against a fresh run, what a copy costs a cluster that others are using, and why a fixed time limit copies everything on a slow day."
+description: "When a second copy of a slow task is worth a machine: the time the first run has left against a fresh run, why copies slow down a cluster that is nearly full, and why a fixed time limit copies everything on a slow day."
 sources:
   - title: "Dean and Ghemawat (2004), MapReduce: Simplified Data Processing on Large Clusters, OSDI"
     url: https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html
@@ -26,6 +26,9 @@ sources:
   - title: "Ananthanarayanan et al. (2013), Effective Straggler Mitigation: Attack of the Clones, NSDI"
     url: https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan
     type: paper
+  - title: "SPARK-32170: Improve the speculation for the inefficient tasks by the task metrics"
+    url: https://issues.apache.org/jira/browse/SPARK-32170
+    type: docs
   - title: "Apache Spark 4.0 migration guide, Core"
     url: https://spark.apache.org/docs/4.0.0/core-migration-guide.html
     type: docs
@@ -33,19 +36,19 @@ sources:
 
 Sixty tasks start at the same moment, each on its own machine, and the next step needs the output of all of them. Most take about 10 minutes. The slowest takes 76, and for the last 28 of those it is the only one still running.
 
-To hurry it, you can start a second copy of a task on a spare machine, keep the output of whichever run finishes first, and stop the other.<Side>A task has to be safe to run twice for this. One that sends mail, or adds to a counter somewhere, [isn't](https://kb.databricks.com/scala/understanding-speculative-execution).</Side> Suppose that all you can see is a clock, so at some minute every task still running gets a copy. Drag that minute, and look for the one that ends the stage soonest without using much more machine time.
+To hurry it, you can start a second copy of a task on a spare machine, keep the output of whichever run finishes first, and stop the other.<Side>A task has to be safe to run twice for this. One that sends mail, or adds to a counter somewhere, [isn't](https://kb.databricks.com/scala/understanding-speculative-execution).</Side> Suppose that all you can see is a clock. You pick a minute in advance, the blue line below, and every task still running then gets a copy. Drag the line to end the stage as soon as you can without using much more machine time.
 
 <Stage id="stage" />
 
 From <Try on="stage" do="20">minute 20</Try> down to <Try on="stage" do="12">minute 12</Try> the stage ends after 34 minutes, and the machines work about as long as they would have without copies. Below that the line starts to catch ordinary tasks that were about to finish anyway. At <Try on="stage" do="5">minute 5</Try> all sixty get a copy. That takes 28% more machine time, and the stage ends no sooner.
 
-Why are the ten copies at minute 12 almost free? The slowest task had 64 minutes to go, and its copy needed 10. When the copy finished, both machines were free, so they had spent 20 minutes on what would have taken one of them 64.
+Why do the ten copies at minute 12 cost so little? The slowest task had 64 minutes to go, and its copy needed 10. When the copy finished, both machines were free, after 20 machine-minutes in place of 64. Four of the tasks save machine time like that, and they almost pay for the other six copies.
 
-The stage never ends before minute 34, however early the copies start, because four of its tasks are slow for another reason. They have about three times as much input as the others, and their copies start over with all of it.
+The copies that lose belong to tasks with about three times as much input as the others, because a copy has to start over with all of it. However early the copies start, the big tasks keep the stage going until minute 34.
 
-Google's MapReduce [drew its line late](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), and copied whatever was still running when a job was close to done. In a sort of a terabyte without copies, all but 5 of the reduce tasks were finished after 960 seconds, and those 5 took 300 more. With copies the whole sort took 891 seconds instead of 1,283. Spark's line, if you turn speculation on, is a multiple of the median task time: 3 times the median once 90% of the tasks are done, which is <Try on="stage" do="31.5">after minute 31</Try> here. Before version 4.0 it was [1.5 times, after 75%](https://spark.apache.org/docs/4.0.0/core-migration-guide.html).
+Google's MapReduce [started copies late](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), for whatever was still running when a job was close to done. With copies, sorting a terabyte took 891 seconds instead of 1,283. Without them, the last 5 reduce tasks had kept the job waiting for 300 seconds. Spark, if you turn speculation on, waits until 90% of the tasks are done, and then copies those that have run for 3 times the median. Here that is <Try on="stage" do="31.5">after minute 31</Try>. Before version 4.0 it was [1.5 times, after 75%](https://spark.apache.org/docs/4.0.0/core-migration-guide.html).
 
-A line at minute 0 makes sense for small jobs. With five tasks there is hardly a median to compare with, and by the time there is, the job is nearly over. On traces from Facebook and Bing, copying every task of the small jobs from the start [finished them 34% to 46% sooner](https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan) for about 5% more resources, because all the small jobs together use little of a cluster.
+A line at minute 0 makes sense for small jobs. With five tasks there is hardly a median to compare with, and by the time there is, the job is nearly over. On traces from Facebook and Bing, copying every task of the small jobs from the start [finished them 34% to 46% sooner](https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/ananthanarayanan) than copying only the late ones. It took about 5% more resources, because all the small jobs together use little of a cluster.
 
 ## Time left, against a fresh start
 
@@ -53,60 +56,65 @@ To the clock, a slow machine and a big input look the same. But a worker can als
 
 <Pick id="pick" />
 
-A has been running longest, and it is nearly done. C has read the least because it has only just started. B has a long way to go, but it is reading at full speed, and a copy would have 40 GB to read from the beginning. Only D is being held up by its machine. It reads a sixth of what others do, so it needs 48 more minutes where a fresh run needs 10.
+A has been running longest, and it is nearly done. C has read the least because it has only just started. B has a long way to go, but it is reading at full speed, and a copy would have 40 GB to read from the beginning.
 
-What a copy gains is the difference between those two numbers. The systems that followed MapReduce differ in which of them they tried to estimate:
+D and E are held up by their machines. E would gain 5 minutes from a copy. D reads a sixth of what others do, so it needs 48 more minutes where a fresh run needs 10.
 
-- Hadoop at first compared progress. Once a task had run for a minute, it was copied if it was 20 points behind the average, and among these five that is C.
-- [LATE](https://www.usenix.org/legacy/events/osdi08/tech/full_papers/zaharia/zaharia_html/index.html) divided what was left by the speed so far, and ranked tasks by the time left. That puts D first, but it puts B second, and a copy of B loses. The ranking takes the tasks of a job to be about equally big.
-- [Mantri](https://amplab.cs.berkeley.edu/wp-content/uploads/2012/03/mantri_osdi.pdf) scaled the time of a fresh run by the task's input as well.
+What a copy gains is the difference between those two numbers. Several systems have tried to estimate one of them, or both:
 
-With both estimates, the choice is a comparison:
+- Hadoop at first compared progress, the share of its input that a task has read. It copied a task that had run for a minute and was 20 points behind the average. The average of these five is 34%, so it would copy C.
+- [LATE](https://www.usenix.org/legacy/events/osdi08/tech/full_papers/zaharia/zaharia_html/index.html) divided what was left by the speed so far, and ranked tasks by the time left. D comes first, but B comes second, although a copy of B would lose. The ranking takes a job's tasks to be about equally big.
+- [Mantri](https://amplab.cs.berkeley.edu/wp-content/uploads/2012/03/mantri_osdi.pdf) also estimated the fresh run, from the size of the task's input and the speed of the job's other tasks.
+- Spark has [since version 3.4](https://issues.apache.org/jira/browse/SPARK-32170) checked a late task against the metrics of the finished ones, and copied it only if it is inefficient.
+
+With both numbers in hand, the rule is short:
 
 <Listing id="rule" file="straggler-lab/copy_rule.py" lines="6-28" name="copy_rule.py" />
 
-It also removes the reason to wait. <Try on="stage" do="rule 2">Apply it to the sixty tasks at minute 2</Try>, and only the six on slow machines get a copy. All six copies win, and the machines work 14% less than without them.
+It doesn't have to wait until most tasks are done, because the usual speed can be read off tasks that are still running. <Try on="stage" do="rule 2">Apply it to the sixty tasks at minute 2</Try>, and only the six on slow machines get a copy. All six copies win, and the machines work 14% less than without them.
 
-The four big tasks still take up to 34 minutes. For those, the input has to be [cut into smaller pieces](/systems/databases/derived-data/ch10-batch-processing) before the job starts.
+The four big tasks still take up to 34 minutes. Only [cutting the input into smaller pieces](/systems/databases/derived-data/ch10-batch-processing) before the job starts would help them.
 
 ## When others are waiting for the machine
 
-On an idle machine even a small gain is worth having. If other tasks are queued, a copy makes them wait, and <Try on="rule" do="27-28">the last line</Try> compares machine time instead. Without a copy, one machine is busy for the time left. With a copy, two are busy for the length of a fresh run. So the copy frees more machine time than it takes only when the time left is more than twice a fresh run.
+If other tasks are queued, a copy makes them wait, and <Try on="rule" do="27-28">the last line</Try> compares machine time instead. Without a copy, one machine is busy for the time left. With a copy, two are busy for the length of a fresh run. So the copy frees more machine time than it takes only when the time left is more than twice a fresh run.
 
-D passes that test easily, at 48 minutes against 20. E doesn't: a copy would finish it 5 minutes sooner and would use 20 machine-minutes in place of 15. Mantri makes the same distinction. When tasks are waiting and no slot is free, it adds a copy only if that lowers the total.
+D passes that test easily, at 48 minutes against 20. E doesn't: a copy would finish it 5 minutes sooner, and would use 20 machine-minutes in place of 15. Mantri has a cheaper move for a full cluster. It first considers stopping the slow run and starting it again elsewhere, which for D takes 10 machine-minutes.
 
-All of this assumes that a slow run stays slow. A failing disk will: Google had one that read [1 MB/s instead of 30](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html). A neighbour's burst of work may be over before the copy gets anywhere.
+But the minutes that a copy of D frees are minutes on a machine that reads a sixth as fast as the others. Left alone, D has 8 GB still to read. With a copy, the cluster reads 10 GB, and D's machine reads almost 2 more that are thrown away. When the machine is at fault, a copy that saves machine time still adds work.
 
-Below, simulated jobs arrive in a stream at 12 machines. Each machine spends 8% of its time at a fifth of its speed, in spells that can be short or long. How long does a spell have to last before copies help?
+Slowness may also pass. MapReduce's authors give the example of a disk whose errors slow it [from 30 MB/s to 1](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html), and waiting won't cure that. A neighbour's burst of work may be over before the copy gets anywhere.
+
+Below, simulated jobs arrive in a stream at 12 machines. Each machine spends 8% of its time at a fifth of its speed, in spells that can be short or long. How long does a spell have to last before copies help, and what changes when the machines get busier?
 
 <Spells id="spells" />
 
-With the machines <Try on="spells" do="0.5">half busy</Try>, copies shorten jobs once a spell outlasts a task or two, whichever way they are chosen. At <Try on="spells" do="0.85">91% busy</Try>, copying everything makes jobs 18% to 41% longer, however long the spells last. It adds about 10% more work, and the machines had 9% to spare.
+With the machines <Try on="spells" do="0.5">half busy</Try>, spells of two tasks are long enough, whichever way the copies are chosen. At <Try on="spells" do="0.7">75%</Try>, copying everything always makes jobs longer, and the rule needs spells of more than two tasks. At <Try on="spells" do="0.85">91%</Try> no spell is long enough. Even by the rule, which copies least, jobs take 16% to 31% longer.
 
-The rule adds only 2%. Even so, spells have to last about four tasks before it helps a cluster that full, and with shorter ones it does harm. Each of its copies was expected to save machine time, but the expectation was that a slow run would stay slow, and the spell had ended before the copy caught up.
+The rule adds only about 2% to the work, but these machines had only 9% of their time to spare. Close to full load the wait [grows with the inverse of what is spare](/systems/scheduling/0-foundations/queueing-theory), so losing a fifth of it costs every job more than a few of them gain.
 
-Twelve real worker processes, with spells about as long as a task, gave the same answer. Every way of choosing made the average job longer: LATE by 5% to 7%, copying everything by 13% to 24%.
+Spells shorter than a task do harm even when half the machines are idle. The slow run recovers while its copy is still catching up. The copy gains little, and its machine is taken when the next job arrives.
 
-If a machine has been slow for hours, every task it takes will need a copy, and it is better to send it none.
+Twelve real worker processes, with spells about as long as a task, gave the same sign. In three runs at each load, LATE made jobs 5% to 7% longer on average and copying everything 13% to 24%, though single runs varied a lot. The rule wasn't measured.
 
 ## The line on a slow day
 
-Here are the sixty tasks again, with the line at minute 15. Now make every machine slower, as they would be if the whole cluster were short of something.
+Here are the sixty tasks again, with the line at minute 15. Now make every machine slower, as they would be if the network that all of them read through were overloaded.
 
 <Crowd id="crowd" />
 
-When an ordinary task takes 21 minutes, all sixty are still running at minute 15, and all sixty get a copy. The same six win as before. The other 54 copies ask for machines at the very time when there are too few. Where they get them, they slow the first runs further, which puts more tasks over the line. Retries can keep a service down [in the same way](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload).
+When an ordinary task takes 21 minutes, all sixty are still running at minute 15, and all sixty get a copy. The same six win as before. In the drawing the other 54 cost only machine time, because every copy finds a free machine. On a real cluster they would read through the same overloaded network, slow the first runs further, and push more tasks over the line. Retries [keep an overloaded service down](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload) by the same loop.
 
 Two limits prevent this. A line that is <Try on="crowd" do="2 follow">a multiple of today's median</Try>, as in Spark, moves up with the tasks and catches the same ten. And a cap holds whatever the line does: LATE never lets copies take more than 10% of the cluster's slots.
 
-A request to a server is over too soon to report any progress, so the clock really is all there is. A [hedged request](/systems/performance/tail-latency-percentiles), a second one sent when the first takes too long, therefore needs a delay that keeps up with the latencies of the day.
+A request to a server is over too soon to report any progress, so the clock really is all there is. A [hedged request](/systems/performance/tail-latency-percentiles), a second one sent when the first takes too long, can still follow the day: send it when the first has taken longer than 95% of recent requests did.
 
 <details>
 <summary>Measured on worker processes</summary>
 
-A master and 12 worker processes ran jobs over loopback TCP, with the four policies of the [first simulator](straggler-lab/sim.py). A task was about 0.15 s of hashing under a [CPU quota](/systems/kubernetes/resources-and-cgroups), and a slow worker had a smaller quota. The hedge copies a task that has outlasted 95% of the job's finished tasks.
+A master and 12 worker processes ran jobs over loopback TCP, with the policies in [policy.py](straggler-lab/policy.py). A task was about 0.15 s of hashing under a [CPU quota](/systems/kubernetes/resources-and-cgroups), and a slow worker had a smaller quota. The hedge copies a task that has outlasted 95% of the job's finished tasks.
 
-One job of 48 tasks at a time, 15 jobs for each row. Job time is the median, then the 90th percentile.
+One job of 48 tasks at a time, 15 jobs for each row. Job time is the median, then the 90th percentile. With one slow worker, copies helped the slowest jobs and not the middle one.
 
 | Trouble | Policy | Job time | Extra work | Copies a job | Copies that won |
 | --- | --- | --- | --- | --- | --- |
@@ -119,7 +127,7 @@ One job of 48 tasks at a time, 15 jobs for each row. Job time is the median, the
 | | LATE | 1.11 s, 1.22 s | 5.6% | 1.3 | 0 |
 | | hedge | 1.12 s, 1.21 s | 11.5% | 3.5 | 0 |
 
-Jobs of 24 tasks arriving at random, 3 runs of 30 jobs for each load. Every worker had slow spells as long as a usual task on average. The figures are mean job times against the same run without copies.
+Jobs of 24 tasks arriving at random, 3 runs of 30 jobs for each load. Every worker had slow spells as long as a usual task on average. The figures are mean job times against the same runs without copies. Single runs range widely: at 50%, copying everything made jobs 2%, 8% and 29% longer, and LATE 2% shorter, 5% and 11% longer.
 
 | Load | Copy all that still run | LATE | Hedge |
 | --- | --- | --- | --- |
@@ -127,7 +135,7 @@ Jobs of 24 tasks arriving at random, 3 runs of 30 jobs for each load. Every work
 | 85% | 20% longer | 7% longer | 3% longer |
 | 95% | 24% longer | 5% longer | 3% longer |
 
-Load is the work that arrives as a share of what 12 healthy workers can do. The spells take away 6.4% of that, so the last row is a cluster with slightly more work than it can finish. The machine was a shared cloud VM with 4 vCPUs (Intel Xeon, Granite Rapids), Linux 6.18.44 and Python 3.13.18, with master and workers pinned to two cores that no other benchmark used. Raw results: [one job](straggler-lab/single.jsonl), [stream](straggler-lab/stream.jsonl). Code: [cluster.py](straggler-lab/cluster.py), [policy.py](straggler-lab/policy.py).
+Load is the work that arrives as a share of what 12 healthy workers can do. The spells take away 6.4% of that, so the last row is a cluster with slightly more work than it can finish. The machine was a shared cloud VM with 4 vCPUs (Intel Xeon, Granite Rapids), Linux 6.18.44 and Python 3.13.18, with master and workers pinned to two cores that no other benchmark used. Raw results: [one job](straggler-lab/single.jsonl), [stream](straggler-lab/stream.jsonl). Code: [cluster.py](straggler-lab/cluster.py).
 
 </details>
 
@@ -136,7 +144,9 @@ Load is the work that arrives as a share of what 12 healthy workers can do. The 
 
 **The sixty tasks** are [made up](straggler-lab/stage.py): 50 ordinary ones, 4 with about three times the input, and 6 on machines between 1.6 and 8 times slower. A copy has a 5% chance of a slow machine of its own. Every copy finds a free machine at once, speeds stay constant, and stopping a run takes no time.
 
-**The streams of jobs** come from [a simulator](straggler-lab/spells.py) of the measured cluster: 12 machines, jobs of 24 tasks, a job's copies ahead of later jobs' tasks. Copies by the rule go ahead of waiting tasks too. Each point is 100 runs of 60 jobs, with the same arrivals and spells for every policy, and the thin bars are two standard errors each way. Given the arrivals, sizes and spells of the 36 measured runs, its mean job times are within 10% of the measured ones in 29 of them. At worst they are 16% too low, at the highest load.
+**The streams of jobs** come from [a simulator](straggler-lab/spells.py) of the measured cluster: 12 machines, jobs of 24 tasks, a job's copies ahead of later jobs' tasks. Copies by the rule go ahead of waiting tasks too. Each point is 100 streams of 2,000 jobs, without the first 500, with the same arrivals and spells for every policy. The thin bars are two standard errors each way. Copying everything at 91% adds so much work that the queue was still growing at the end, so its "3 to 6 times" depends on the length of the stream.
+
+The measured streams had 30 jobs and began with an empty cluster. They ended before a queue had built up, so at high load they show less harm than the figure. Given the arrivals, sizes and spells of those 36 runs, the simulator's mean job times are within 10% of the measured ones in 29 of them. At worst they are 16% too low, at the highest load.
 
 **Not measured.** No run here had more than 12 workers, real disks or a real network.
 

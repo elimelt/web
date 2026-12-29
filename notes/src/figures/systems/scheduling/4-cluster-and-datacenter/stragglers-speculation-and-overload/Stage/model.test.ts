@@ -31,6 +31,8 @@ test("what the note says about the stage", () => {
   const floor = outcome(12).rows.filter((r) => r.end > 26);
   assert.ok(floor.every((r) => r.copy === "lost"));
   assert.equal(floor.length, 4);
+  // At minute 12 four copies free more machine time than they take.
+  assert.equal(outcome(12).rows.filter((r) => r.copy !== "none" && 2 * (r.end - 12) < r.first - 12).length, 4);
 });
 
 test("an empty stage, and markup without NaN", () => {

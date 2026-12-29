@@ -1,6 +1,7 @@
 """python3 test_copy_rule.py: the printed rule against runs stepped minute by minute."""
 
 import random
+import statistics as st
 
 from copy_rule import Running, minutes_left, should_copy
 from stage import tasks
@@ -41,9 +42,21 @@ def test_against_steps():
 
 def test_on_the_stage():
     now = 2
-    chosen = [i for i, (gb, first, _) in enumerate(tasks()) if should_copy(Running(gb, gb * now / first, now), 1.0, True)]
+    running = [Running(gb, gb * now / first, now) for gb, first, _ in tasks()]
+    usual = st.median(t.gb_done / t.minutes for t in running)  # nothing has finished yet
+    chosen = [i for i, t in enumerate(running) if should_copy(t, usual, True)]
     slow = [i for i, (gb, first, _) in enumerate(tasks()) if first > 1.2 * gb]
     assert chosen == slow and len(slow) == 6
+
+
+def test_work_read_for_d():
+    """D of the note: 8 GB left to read alone, about 12 with a copy."""
+    d = Running(10, 2, 12)
+    left = minutes_left(d)
+    assert round(left) == 48 and should_copy(d, 1.0, False)
+    slow = d.gb_done / d.minutes
+    assert round(slow * left) == 8
+    assert round(d.gb + slow * d.gb / 1.0, 1) == 11.7
 
 
 def test_no_progress_yet():

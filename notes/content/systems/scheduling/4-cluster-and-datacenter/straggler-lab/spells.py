@@ -6,17 +6,24 @@ the rule in copy_rule.py. One tick is a hundredth of a normal task. A machine
 in a spell runs at a fifth of its speed. Spells take 8% of the time whatever
 their mean length, so every setting loses the same capacity (6.4%).
 
-    python3 spells.py replay          the nine recorded streams, simulated
-    python3 spells.py sweep > spells.json     about 15 minutes on one core
+    python3 spells.py replay          the recorded streams, simulated
+    python3 spells.py > spells.json   the sweep, in C: 9 minutes on 3 busy cores
+
+On a nearly full cluster a queue takes hundreds of jobs to reach its usual
+length, so the sweep runs 2,000 jobs a stream and leaves out the first 500. It
+uses spells_fast.c, which test_spells.py compares with run() below.
 """
 
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import random
 import statistics as st
+import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -160,25 +167,58 @@ def replay():
                   + "  ".join(f"{a:.2f}/{b:.2f}" for a, b in zip(sim, real)))
 
 
-def sweep(seeds: int = 100, jobs: int = 60):
-    out = []
-    for load in (0.5, 0.7, 0.85):
-        for spell in (0.5, 1, 2, 4, 8, 16, 32):
-            res = {}
-            for pol in ("none", "backup", "late", "rule"):
-                res[pol] = [run(pol, *world(random.Random(s), load, jobs, spell)) for s in range(seeds)]
-            base = [r["mean"] for r in res["none"]]
-            for pol in ("backup", "late", "rule"):
-                m = [r["mean"] for r in res[pol]]
-                ratio = sum(m) / sum(base)
-                # Standard error of a ratio of means over paired runs.
-                dev = [x - ratio * b for x, b in zip(m, base)]
-                se = st.stdev(dev) / len(m) ** 0.5 / st.mean(base)
-                out.append({"load": load, "spell": spell, "policy": pol, "ratio": round(ratio, 4), "se": round(se, 4),
-                            "extra": round(st.mean(r["extra"] for r in res[pol]), 4),
-                            "won": round(sum(r["won"] for r in res[pol]) / max(1, sum(r["copies"] for r in res[pol])), 3)})
-                print(out[-1], file=sys.stderr, flush=True)
-    json.dump({"seeds": seeds, "jobs": jobs, "rows": out}, sys.stdout, indent=1)
+POLICIES = ("none", "backup", "late", "rule")
+
+
+def build(where: str) -> str:
+    """Compiles spells_fast.c, the same scheduler in C."""
+    exe = os.path.join(where, "spells_fast")
+    subprocess.run(["cc", "-O2", "-o", exe, os.path.join(HERE, "spells_fast.c"), "-lm"], check=True)
+    return exe
+
+
+def run_fast(exe: str, policy: str, jobs: list[Job], eps) -> tuple[list[float], dict]:
+    """Every job's time in task times, and the totals run() gives."""
+    lines = [f"{POLICIES.index(policy)} {len(jobs)}"]
+    lines += [f"{j.arrival!r} " + " ".join(str(int(x.units)) for x in j.tasks) for j in jobs]
+    lines += [f"{len(m)} " + " ".join(f"{a!r} {b!r}" for a, b in m) for m in eps]
+    out = subprocess.run([exe], input="\n".join(lines), capture_output=True, text=True, check=True).stdout
+    units, copies, won, *done = map(int, out.split())
+    need = sum(int(x.units) for j in jobs for x in j.tasks)
+    times = [(d - j.arrival) / TICKS for d, j in zip(done, jobs)]
+    return times, {"extra": units / need - 1, "copies": copies, "won": won}
+
+
+def cell(args):
+    """One load and spell length: every policy on the same streams."""
+    exe, load, spell, seeds, jobs, skip = args
+    res = {p: [] for p in POLICIES}
+    for s in range(seeds):
+        js, eps = world(random.Random(s), load, jobs, spell)
+        for p in POLICIES:
+            times, totals = run_fast(exe, p, js, eps)
+            late = len(times) - (len(times) - skip) // 3
+            res[p].append({**totals, "mean": st.mean(times[skip:]), "end": st.mean(times[late:])})
+    base, out = [r["mean"] for r in res["none"]], []
+    for p in POLICIES[1:]:
+        m = [r["mean"] for r in res[p]]
+        ratio = sum(m) / sum(base)
+        # Standard error of a ratio of means over paired runs.
+        se = st.stdev(x - ratio * b for x, b in zip(m, base)) / len(m) ** 0.5 / st.mean(base)
+        out.append({"load": load, "spell": spell, "policy": p, "ratio": round(ratio, 4), "se": round(se, 4),
+                    "end": round(sum(r["end"] for r in res[p]) / sum(r["end"] for r in res["none"]), 3),
+                    "extra": round(st.mean(r["extra"] for r in res[p]), 4),
+                    "won": round(sum(r["won"] for r in res[p]) / max(1, sum(r["copies"] for r in res[p])), 3)})
+        print(out[-1], file=sys.stderr, flush=True)
+    return out
+
+
+def sweep(seeds: int = 100, jobs: int = 2000, skip: int = 500, workers: int = 3):
+    with tempfile.TemporaryDirectory() as d, multiprocessing.Pool(workers) as pool:
+        exe = build(d)
+        cells = [(exe, load, spell, seeds, jobs, skip) for load in (0.5, 0.7, 0.85) for spell in (0.5, 1, 2, 4, 8, 16, 32)]
+        rows = [r for c in pool.imap(cell, cells) for r in c]
+    json.dump({"seeds": seeds, "jobs": jobs, "skipped": skip, "rows": rows}, sys.stdout, indent=1)
 
 
 if __name__ == "__main__":
