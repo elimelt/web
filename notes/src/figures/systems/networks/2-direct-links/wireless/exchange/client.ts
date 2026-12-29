@@ -3,7 +3,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { tell, type Scene } from "./model.ts";
-import { CHOICE, FIRST, plot, readyText } from "./render.ts";
+import { CHOICE, FIRST, plot, readyText, strip } from "./render.ts";
 
 define("radio-exchange", (root) => {
   const scene = root.dataset.scene as Scene;
@@ -24,7 +24,10 @@ define("radio-exchange", (root) => {
     buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(Object.entries(CHOICE[scene][i][1]).every(([k, v]) => rules[k as "ask"] === v))));
   };
   const soon = eachFrame(draw);
-  const set = (i: number) => (rules = { ...rules, ...CHOICE[scene][i][1] });
+  const set = (i: number) => {
+    rules = { ...rules, ...CHOICE[scene][i][1] };
+    part(root, "cost").innerHTML = strip(rules);
+  };
 
   enable(root);
   slider.value = String(ready);

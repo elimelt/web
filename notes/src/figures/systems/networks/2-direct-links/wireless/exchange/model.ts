@@ -146,19 +146,31 @@ export function tell(rules: Rules, ready: number): { good: boolean; text: string
   const lost = (by: Who, kind: Kind) => s.sent.some((f) => f.by === by && f.kind === kind && f.hurt);
   const waited = s.waits.find((w) => w.from < 400);
   if (rules.scene === "exposed") {
+    if (!waited && ready > LONG.frame) return { good: s.told.length === 2, text: s.told.length === 2 ? "A’s exchange is over before C starts." : "B has A’s frame, but its ACK is drowned at A by C. A will send the whole frame again." };
     if (!rules.deaf && !waited) return { good: true, text: "Both start in the same instant, before either can hear the other. Both frames and both ACKs arrive." };
     if (!rules.deaf) return ready < 0 ? { good: true, text: "C is first. A hears it and waits until D’s ACK is over." } : { good: true, text: "C hears A and waits until B’s ACK is over, though its frame wouldn’t have reached B." };
-    if (s.told.length === 2) return ready > LONG.frame ? { good: true, text: "A’s exchange is over before C starts." } : { good: true, text: "Both frames arrive, and so do both ACKs. They end at nearly the same moment." };
+    if (s.told.length === 2) return { good: true, text: "Both frames arrive, and so do both ACKs. They end at nearly the same moment." };
     const who = lost("B", "ACK") ? ["B", "A", "C"] : ["D", "C", "A"];
     return { good: false, text: `${who[0]} has ${who[1]}’s frame, but its ACK is drowned at ${who[1]} by ${who[2]}. ${who[1]} will send the whole frame again.` };
   }
   if (rules.ask) {
     if (crash(s)) return { good: true, text: "The two RTS overlap at B, and neither is answered. That costs a short RTS and no frame." };
-    if (lost("A", "frame")) return { good: false, text: "C was sending its own RTS while the CTS went out, so it never heard it. It asks again in the middle of A’s frame, and the frame is lost." };
-    if (lost("C", "frame")) return { good: false, text: "A was sending its own RTS while B answered C, so it never heard the CTS. It asks again in the middle of C’s frame, and the frame is lost." };
+    if (lost("A", "frame")) return { good: false, text: "C was sending its own RTS while the CTS went out, so it never heard it. It keeps asking into A’s frame, and the frame is lost." };
+    if (lost("C", "frame")) return { good: false, text: "A was sending its own RTS while B answered C, so it never heard the CTS. It keeps asking into C’s frame, and the frame is lost." };
     return waited?.who === "A" ? { good: true, text: "C asked first. A hears B’s CTS and waits." } : { good: true, text: "C hears B’s CTS and waits until the ACK is over." };
   }
   if (lost("A", "frame")) return { good: false, text: "C hears nothing and sends. B gets two signals at once and can read neither frame." };
-  if (lost("C", "frame")) return { good: true, text: "A’s frame is through. C’s is lost, because B was sending the ACK when it arrived." };
+  if (lost("C", "frame")) return { good: false, text: "A’s frame is through. C’s is lost, because B was sending the ACK when it arrived." };
   return waited ? { good: true, text: "C hears B’s ACK and waits until it’s over." } : { good: true, text: "A’s exchange is over before C starts." };
+}
+
+/** The moments, as [from, to) in µs, at which C's frame may be ready and a whole frame then has to be sent again. */
+export function costly(rules: Rules): [number, number][] {
+  const out: [number, number][] = [];
+  for (let t = READY.min; t < READY.max; t++) {
+    if (tell(rules, t).good) continue;
+    if (out.at(-1)?.[1] === t) out.at(-1)![1] = t + 1;
+    else out.push([t, t + 1]);
+  }
+  return out;
 }

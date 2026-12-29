@@ -23,7 +23,7 @@ function zones({ A, B }: Plan): string {
   const roomy = d >= 74;
   const side = (s: number): P => ({ x: mid.x + s * ux * R, y: mid.y + s * uy * R - 7 });
   return `<path class="rr-only-a" d="${crescent(A, B, [up, down])}"/><path class="rr-only-b" d="${crescent(B, A, [down, up])}"/>
-${circle(A, "rr-reach rr-a")}${circle(B, "rr-reach")}
+${circle(A, "rr-reach rr-a")}${circle(B, "rr-reach rr-b")}
 ${roomy ? word(side(-1), ["hears A,", "can’t reach B"]) + word(side(1), ["reaches B,", "can’t hear A"]) : ""}${word({ x: mid.x, y: mid.y - 64 }, ["hears A,", "reaches B"])}`;
 }
 
@@ -59,7 +59,7 @@ export const SAY: Record<Case, string> = {
 };
 
 export function share(plan: Plan): string {
-  return `A can’t be heard in <b>${Math.round(100 * hiddenShare(dist(plan.A, plan.B)))}%</b> of the area around B.`;
+  return `A can’t be heard in <b>${Math.round(100 * hiddenShare(dist(plan.A, plan.B)))}%</b> of the area from which B can be disturbed.`;
 }
 
 export function render(): string {

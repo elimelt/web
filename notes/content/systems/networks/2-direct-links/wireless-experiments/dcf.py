@@ -4,6 +4,8 @@ An event simulation of 802.11a's contention rules (DCF) in microseconds, for
 laptops that hear each other and for laptops that hear only the access point,
 with and without RTS/CTS. A frame is received if nothing else its receiver can
 hear overlaps it. There is no noise, no capture, and no propagation delay.
+A frame may hold several packets, as since 802.11n. It is then lost as a whole,
+or, with partly=True, the packets that were over before the overlap are kept.
 
     python3 dcf.py            the table in the note, written to dcf.json
     python3 -m unittest dcf   the checks at the end of this file
@@ -21,6 +23,7 @@ CW_MIN, CW_MAX = 15, 1023
 RETRIES = 7
 PAYLOAD = 1500
 DATA_BYTES = 24 + 8 + PAYLOAD + 4  # MAC header, LLC/SNAP, packet, checksum
+DELIMITER = 4                      # before each packet of a longer frame
 AP = 2
 
 
@@ -31,9 +34,9 @@ def airtime(length, rate):
 
 
 class Times:
-    def __init__(self, rate):
+    def __init__(self, rate, packets=1):
         basic = min(rate, 24)
-        self.data = airtime(DATA_BYTES, rate)
+        self.data = airtime(DATA_BYTES if packets == 1 else packets * (DELIMITER + DATA_BYTES), rate)
         self.ack = airtime(14, basic)
         self.rts = airtime(20, basic)
         self.cts = airtime(14, basic)
@@ -42,8 +45,9 @@ class Times:
 
 
 class Sim:
-    def __init__(self, rate, visible, handshake, seed, retries=RETRIES):
-        self.t = Times(rate)
+    def __init__(self, rate, visible, handshake, seed, retries=RETRIES, packets=1, partly=False):
+        self.t = Times(rate, packets)
+        self.packets, self.partly = packets, partly
         self.rng = random.Random(seed)
         self.handshake, self.retries = handshake, retries
         self.hears = {0: {AP}, 1: {AP}, AP: {0, 1}}
@@ -62,6 +66,7 @@ class Sim:
         self.epoch = [0, 0]               # cancels stale timers
         self.waiting = [None, None]       # the answer a laptop expects
         self.delivered, self.lost, self.sent = [0, 0], 0, 0
+        self.kept, self.arrived = [0, 0], 0
 
     def draw(self, i):
         return self.rng.randint(0, self.cw[i])
@@ -102,7 +107,8 @@ class Sim:
             self.send(i, AP, "DATA", self.t.data, SIFS + self.t.ack)
 
     def send(self, src, dst, kind, length, nav):
-        frame = {"src": src, "dst": dst, "kind": kind, "nav": nav, "hurt": set()}
+        frame = {"src": src, "dst": dst, "kind": kind, "nav": nav, "hurt": set(),
+                 "start": self.now, "until": None}
         for n in (0, 1, AP):
             # Overlaps, and stations that are themselves sending, hear nothing whole.
             others = [f for f in self.on_air if f["src"] in self.hears[n] or f["src"] == n]
@@ -111,8 +117,12 @@ class Sim:
                     f["hurt"].add(n)
             elif src in self.hears[n] and others:
                 frame["hurt"].add(n)
+                if n == AP:
+                    frame["until"] = self.now
                 for f in others:
                     f["hurt"].add(n)
+                    if n == AP and f["until"] is None:
+                        f["until"] = self.now
         self.on_air.append(frame)
         for i in (0, 1):
             if i == src or src in self.hears[i]:
@@ -129,30 +139,36 @@ class Sim:
             if i != src and i != dst and src in self.hears[i] and i not in frame["hurt"]:
                 self.nav[i] = max(self.nav[i], self.now + frame["nav"])
         whole = dst not in frame["hurt"]
+        frame["kept"] = self.packets if whole else 0
+        if self.partly and kind == "DATA" and not whole and frame["until"] is not None and frame["until"] > frame["start"]:
+            frame["kept"] = int(self.packets * (frame["until"] - frame["start"]) / self.t.data)
+            whole = frame["kept"] > 0
         if dst == AP:
             i = src
             self.waiting[i] = "CTS" if kind == "RTS" else "ACK"
             self.at(self.now + self.t.timeout, self.give_up, i, self.sent, self.waiting[i])
             if whole:
-                self.at(self.now + SIFS, self.answer, i, kind)
+                self.at(self.now + SIFS, self.answer, i, kind, frame["kept"])
         elif whole and self.waiting[dst] == kind:
             self.waiting[dst] = None
             if kind == "CTS":
                 self.at(self.now + SIFS, self.send, dst, AP, "DATA", self.t.data, SIFS + self.t.ack)
             else:
                 self.delivered[dst] += 1
+                self.arrived += self.kept[dst]
                 self.next_frame(dst)
         for i in (0, 1):
             if self.idle_since[i] is None and not any(f["src"] == i or f["src"] in self.hears[i] for f in self.on_air):
                 self.idle_since[i] = self.now
                 self.start_counting(i)
 
-    def answer(self, i, kind):
+    def answer(self, i, kind, kept):
         if any(f["src"] == AP for f in self.on_air):
             return
         if kind == "RTS":
             self.send(AP, i, "CTS", self.t.cts, 2 * SIFS + self.t.data + self.t.ack)
         else:
+            self.kept[i] = kept
             self.send(AP, i, "ACK", self.t.ack, 0)
 
     def give_up(self, i, attempt, answer):
@@ -209,11 +225,11 @@ def bianchi(rate, handshake, n=2):
     return one / (idle * SLOT + one * ok + (1 - idle - one) * bad)
 
 
-def goodput(rate, visible, handshake, seeds=10, seconds=20):
+def goodput(rate, visible, handshake, seeds=10, seconds=20, packets=1, partly=False):
     out = []
     for seed in range(seeds):
-        s = Sim(rate, visible, handshake, seed).run(seconds * 1_000_000)
-        out.append((sum(s.delivered) * PAYLOAD * 8 / seconds / 1e6, 1 - sum(s.delivered) / s.sent, s.lost / (s.lost + sum(s.delivered))))
+        s = Sim(rate, visible, handshake, seed, packets=packets, partly=partly).run(seconds * 1_000_000)
+        out.append((s.arrived * PAYLOAD * 8 / seconds / 1e6, 1 - sum(s.delivered) / s.sent, s.lost / (s.lost + sum(s.delivered))))
     return [statistics.mean(x) for x in zip(*out)] + [statistics.stdev(x[0] for x in out)]
 
 
@@ -234,12 +250,17 @@ class Checks(unittest.TestCase):
 
 if __name__ == "__main__":
     rows = []
-    for rate in (54, 6):
+    for rate, packets, partly in ((54, 1, False), (54, 8, False), (54, 8, True), (6, 1, False)):
         for visible in (True, False):
             for handshake in (False, True):
-                mbit, fail, drop, sd = goodput(rate, visible, handshake)
-                rows.append(dict(rate=rate, hear_each_other=visible, handshake=handshake, mbit=round(mbit, 2), sd=round(sd, 3), attempts_failed=round(fail, 3), dropped=round(drop, 4)))
+                mbit, fail, drop, sd = goodput(rate, visible, handshake, packets=packets, partly=partly)
+                rows.append(dict(rate=rate, packets=packets, partly=partly, air=Times(rate, packets).data, hear_each_other=visible, handshake=handshake, mbit=round(mbit, 2), sd=round(sd, 3), attempts_failed=round(fail, 3), dropped=round(drop, 4)))
                 print(rows[-1])
+    # Many laptops that all hear each other, by Bianchi's formula.
+    crowd = [dict(rate=rate, laptops=n, handshake=h, mbit=round(bianchi(rate, h, n) * PAYLOAD * 8, 2))
+             for rate in (54, 6) for n in (2, 5, 20, 50) for h in (False, True)]
+    for row in crowd:
+        print(row)
     if "--dry" not in sys.argv:
         with open("dcf.json", "w") as f:
-            json.dump({"payload": PAYLOAD, "seeds": 10, "seconds": 20, "rows": rows}, f, indent=1)
+            json.dump({"payload": PAYLOAD, "seeds": 10, "seconds": 20, "rows": rows, "crowd": crowd}, f, indent=1)
