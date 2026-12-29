@@ -8,7 +8,7 @@ const load = (places: Places) =>
   Array.from({ length: MACHINES }, (_, m) => TASKS.filter((_, i) => places[i] === m).reduce((s, t) => [s[0] + t.size[0], s[1] + t.size[1]], [0, 0]));
 
 test("every simple rule leaves tasks waiting that the total room could hold", () => {
-  for (const pick of ["first", "tight", "spread"] as const) {
+  for (const pick of ["first", "fullest", "emptiest", "even"] as const) {
     const places = place(pick);
     const waiting = TASKS.filter((_, i) => places[i] < 0);
     assert.ok(waiting.length >= 1, pick);
@@ -16,6 +16,11 @@ test("every simple rule leaves tasks waiting that the total room could hold", ()
     for (const [c, m] of load(places)) assert.ok(c <= CAP[0] && m <= CAP[1]);
     for (let m = 0; m < MACHINES; m++) for (const t of waiting) assert.ok(!fits(t.size, free(places, m)));
   }
+});
+
+test("emptiest and even added up run all seven without a move", () => {
+  assert.deepEqual(place("both"), [0, 1, 2, 2, 1, 0, 0]);
+  assert.deepEqual(place("emptiest"), [0, 1, 2, 0, 2, -1, 1]);
 });
 
 test("first fit: the last task waits beside 9 free CPUs, and moving one task lets it in", () => {

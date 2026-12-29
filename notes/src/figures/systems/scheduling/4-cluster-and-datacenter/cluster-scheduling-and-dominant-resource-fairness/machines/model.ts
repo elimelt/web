@@ -1,6 +1,6 @@
 // Tasks on machines, each task whole and on one machine. A machine is a square like the
 // cluster's: tasks go tip to tail from the lower left, and what is left is the rectangle
-// between the last tip and the upper right corner. No DOM.
+// between the last tip and the upper right corner: a task uses up its columns and its rows. No DOM.
 
 /** CPUs, and memory in units of 4 GB. */
 export type Size = readonly [number, number];
@@ -38,16 +38,28 @@ export const free = (places: Places, machine: number): Size => {
 
 export const fits = (size: Size, room: Size): boolean => size[0] <= room[0] && size[1] <= room[1];
 
-export type Pick = "first" | "tight" | "spread";
+/** What a new task looks for among the machines with room. "both" adds up the emptiest and the most even. */
+export type Pick = "first" | "fullest" | "emptiest" | "even" | "both";
 
-/** Places the tasks in order: on the first machine with room, the fullest one, or the emptiest one. */
+/** How good a machine looks with the task on it, from 0 to 1. Ties go to the lower number. */
+const SCORE: Record<Pick, (cpus: number, memory: number) => number> = {
+  first: () => 0,
+  fullest: (c, m) => (c + m) / 2,
+  emptiest: (c, m) => 1 - (c + m) / 2,
+  even: (c, m) => 1 - Math.abs(c - m),
+  both: (c, m) => (SCORE.emptiest(c, m) + SCORE.even(c, m)) / 2,
+};
+
+/** Places the tasks in order, each where the score is highest. */
 export function place(pick: Pick): Places {
   const places: Places = TASKS.map(() => -1);
   TASKS.forEach((t, i) => {
     const open = Array.from({ length: MACHINES }, (_, m) => m).filter((m) => fits(t.size, free(places, m)));
-    const room = (m: number) => free(places, m)[0] + free(places, m)[1];
-    if (pick === "tight") open.sort((a, b) => room(a) - room(b) || a - b);
-    if (pick === "spread") open.sort((a, b) => room(b) - room(a) || a - b);
+    const score = (m: number) => {
+      const [c, g] = free(places, m);
+      return Math.round(1e9 * SCORE[pick](1 - (c - t.size[0]) / CAP[0], 1 - (g - t.size[1]) / CAP[1]));
+    };
+    open.sort((a, b) => score(b) - score(a) || a - b);
     if (open.length) places[i] = open[0];
   });
   return places;

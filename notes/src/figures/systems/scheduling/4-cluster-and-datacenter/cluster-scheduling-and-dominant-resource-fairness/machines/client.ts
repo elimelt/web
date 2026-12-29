@@ -1,7 +1,8 @@
 // Browser side: pick a task, then a machine. A press on a machine moves the picked task if it fits there.
+// A <Try> state is "solved" (the first task moved) or one of the ways to place all seven anew.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { fits, free, TASKS, type Places } from "./model.ts";
+import { fits, free, place, TASKS, type Pick, type Places } from "./model.ts";
 import { nextWaiting, OPENING, readout, svgFor } from "./render.ts";
 
 define("drf-machines", (root) => {
@@ -45,7 +46,7 @@ define("drf-machines", (root) => {
   enable(root);
   return {
     apply: (state) => {
-      places = state === "solved" ? [1, 0, 1, 1, 2, 2, 0] : [...OPENING];
+      places = state === "solved" ? [1, 0, 1, 1, 2, 2, 0] : place(state as Pick);
       picked = nextWaiting(places);
       draw();
     },
