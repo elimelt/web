@@ -3,14 +3,10 @@ title: Xen and the Art of Virtualization
 aliases:
   - systems-research/xen
   - systems/research/xen
-category: Systems Research
+category: Virtualization and Containers
 tags:
   - virtualization
-  - hypervisor
-  - xen
-  - operating-system
-  - systems
-  - paper-notes
+  - papers
 date: 2025-01-26
 updated: 2026-12-22
 authors:

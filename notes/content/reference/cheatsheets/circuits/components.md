@@ -2,13 +2,10 @@
 title: Electronic Components
 aliases:
   - cheatsheets/circuits/components
-category: Reference
+category: Circuits and Digital Design
 tags:
-  - transistors
-  - op-amps
-  - diodes
-  - passive-components
-  - amplifiers
+  - circuits
+  - cheatsheet
 date: 2024-03-11
 updated: 2026-12-22
 authors:
