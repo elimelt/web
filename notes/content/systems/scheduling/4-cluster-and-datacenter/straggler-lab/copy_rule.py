@@ -16,7 +16,7 @@ def minutes_left(t: Running) -> float:
 
 
 def should_copy(t: Running, usual_speed: float, idle: bool):
-    """usual_speed: the median of the finished tasks.
+    """usual_speed: GB a minute, the median of the tasks so far.
     idle: nobody else is waiting for the machine."""
     if t.gb_done == 0:
         return False  # no speed to go by yet

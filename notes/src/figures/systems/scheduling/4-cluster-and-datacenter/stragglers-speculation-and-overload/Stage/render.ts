@@ -40,11 +40,11 @@ export function svg(k: Look, line: number, rule: number, seen: [number, number])
   const above = line > 70;
   return `<svg class="st-${k.w > 400 ? "wide" : "narrow"}" viewBox="0 0 ${k.w} ${k.h}">
 <g aria-hidden="true">${axis}${bars}
-<text class="st-big" x="${k.x0 + 8}" y="${f(y(76))}">${k.w > 400 ? "The stage ends" : "Ends"} after ${Math.round(o.end)} min</text>
+<text class="st-big" x="${k.x0 + 8}" y="${f(y(TOP) - 8)}">${k.w > 400 ? "The stage ends" : "Ends"} after ${Math.round(o.end)} min</text>
 <path class="st-end" d="M${k.x0} ${f(y(o.end))}H${f(right)}"/>
 <text x="${k.x0}" y="${k.y0 + 15}">${TASKS.length} tasks, by minutes needed</text>
 ${k.ticks.map((p) => `<path class="st-grid" d="M${f(xm(p / 100))} ${f(y(TOP))}V${k.y0}"/><text x="${f(xm(p / 100))}" y="${k.y0 + 15}" text-anchor="middle">${p ? `+${p}%` : 0}</text>`).join("")}
-<text class="st-name" x="${k.w - 2}" y="${k.h - 2}" text-anchor="end">machine time</text>
+<text class="st-name" x="${k.w - 2}" y="${k.h - 2}" text-anchor="end">extra machine time</text>
 <clipPath id="${id}"><rect x="0" y="${f(y(seen[1]) - 1)}" width="${k.w}" height="${f((seen[1] - seen[0]) * k.perMin + 2)}"/></clipPath>
 <path class="st-curve" clip-path="url(#${id})" d="M${curve.join("L")}"/>
 <path class="st-line" d="M${k.x0} ${f(y(line))}H${k.w - 4}"/>
