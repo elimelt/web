@@ -62,5 +62,5 @@ export function render(): string {
   return `<label class="xr-number"><span>1, then</span><input type="text" name="number" value="${esc(START)}" aria-label="Second number, a decimal" maxlength="${MAX_CHARS}" inputmode="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" disabled></label>
 <label class="xr-digits"><input type="range" name="digits" min="1" max="${MOST}" value="${r.digits}" aria-label="Correct digits of (1 \u2212 \u221a5)/2 after the point" disabled><output data-part="count">${digitsText(r.digits)}</output></label>
 <div class="xr-chart"><p class="xr-title">Size of each number <span><i></i> positive <i class="xr-neg"></i> negative</span></p><div class="xr-frame">${rows}${cols}<div class="xr-plot" data-part="plot">${plotHtml(r)}</div></div></div>
-<p class="xr-foot"><span data-part="verdict" aria-live="polite">${verdictHtml(r)}</span><label class="xr-show"><input type="checkbox" name="pieces" disabled> show its two pieces</label></p>`;
+<p class="xr-foot"><span data-part="verdict" aria-live="polite">${verdictHtml(r)}</span><label class="xr-show" data-part="show" hidden><input type="checkbox" name="pieces" disabled> draw both pieces</label></p>`;
 }

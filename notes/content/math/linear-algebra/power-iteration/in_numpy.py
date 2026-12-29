@@ -12,11 +12,6 @@ c = np.linalg.solve(P, [1.0, 0.0])
 print((P @ (lam**10 * c)).real)
 # [524800. 523776.]
 
-# A is symmetric, so eigh will do.
-lam, Q = np.linalg.eigh(A)
-print(lam)
-# [2. 4.]
-
 # A direction is missing here. eig doesn't say.
 lam, P = np.linalg.eig([[1.0, 1.0], [0.0, 1.0]])
 print(f"{np.linalg.cond(P):.0e}")

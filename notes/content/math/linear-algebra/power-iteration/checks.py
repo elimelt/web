@@ -1,15 +1,11 @@
 """Checks behind the numbers of "Eigenvalues, Eigenvectors, and Diagonalization".
 
     python3 checks.py            # a few seconds, NumPy only
-    python3 checks.py --graph    # also PageRank on this site's links (SciPy)
-
-Everything printed here is quoted in the note or in its figures' tests.
 """
 
 import os
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-import json
 import subprocess
 import sys
 from decimal import Decimal, getcontext
@@ -47,6 +43,7 @@ while len(s) <= 100:
 exact = run(b0, 100)
 bad = next(k for k in range(101) if Fraction(s[k]) != exact[k])
 assert bad == 86 and all((x * 2**53).denominator == 1 for x in exact)
+assert max(map(abs, s[2:80])) < 1 < abs(s[80])
 assert smallest(s) == smallest(exact) == 40
 off = Decimal(b0) - PSI
 c = off / ROOT5
@@ -90,6 +87,20 @@ for e in (1e-1, 1e-3):  # the split of (0,1) as the second direction closes in
     assert np.allclose(np.linalg.solve(P, [0, 1]), [-1 / e, 1 / e])
     assert np.allclose(np.array([[1, 1], [0, 1 + e]]) @ P[:, 1], (1 + e) * P[:, 1])
 
+J = np.array([[0.9, 1], [0, 0.9]])  # powers with a missing direction
+assert all(np.allclose(np.linalg.matrix_power(J, k), [[0.9**k, k * 0.9 ** (k - 1)], [0, 0.9**k]]) for k in range(1, 99))
+
+# --- eigenvalues as roots of the polynomial -------------------------------------
+n, true, root_miss, eig_miss = 30, np.arange(1, 31), [], []
+for seed in range(10):
+    Q, _ = np.linalg.qr(np.random.default_rng(seed).normal(size=(n, n)))
+    M = (Q * true) @ Q.T
+    M = (M + M.T) / 2
+    miss = lambda found: max(np.abs(found - t).min() for t in true)
+    root_miss.append(miss(np.roots(np.poly(M))))
+    eig_miss.append(miss(np.linalg.eigvals(M)))
+print(f"eigenvalues 1 to 30: eigvals misses by {max(eig_miss):.0e} at most, roots by {min(root_miss):.1f} to {max(root_miss):.1f}")
+
 # --- power iteration ----------------------------------------------------------
 g = np.random.default_rng(3)
 Q, _ = np.linalg.qr(g.normal(size=(200, 200)))
@@ -115,14 +126,20 @@ for r in (0.5, 0.9, 0.99):
     t = [steps(r, seed) for seed in range(10)]
     print(f"ratio {r}: median {np.median(t):g} steps ({min(t)} to {max(t)}), ln(1e8)/(1-r) = {log(1e8) / (1 - r):.0f}")
 
+# --- PageRank -------------------------------------------------------------------
+second = []
+for seed in range(20):
+    g = np.random.default_rng(seed)
+    links = (g.random((40, 40)) < g.choice([0.03, 0.1, 0.3])).astype(float)
+    out = links.sum(axis=0)
+    step = np.where(out > 0, links / np.maximum(out, 1), 1 / 40)  # no links: jump
+    size = np.sort(np.abs(np.linalg.eigvals(0.85 * step + 0.15 / 40)))
+    assert abs(size[-1] - 1) < 1e-12
+    second.append(size[-2])
+assert max(second) < 0.85 + 1e-12
+print(f"PageRank on 20 random graphs: ratio {min(second):.2f} to {max(second):.4f}")
+
 # --- the printed programs -----------------------------------------------------
 for name in ("the_run.py", "in_numpy.py"):
     print(f"--- {name}, NumPy {np.__version__}")
     print(subprocess.run([sys.executable, HERE / name], capture_output=True, text=True, check=True).stdout, end="")
-
-if "--graph" in sys.argv:
-    from power_iteration_experiments import pagerank_experiment
-    r = pagerank_experiment((0.85, 0.99))
-    for row in r["rows"]:
-        row.pop("seconds")
-    (HERE / "pagerank.json").write_text(json.dumps(r, indent=1) + "\n")

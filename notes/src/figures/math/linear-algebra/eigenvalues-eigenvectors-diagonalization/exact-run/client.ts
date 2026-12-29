@@ -36,6 +36,7 @@ define("exact-run", (root) => {
     apply(state) {
       number.value = state === "pieces" ? START : psi(Number(state));
       pieces.checked = true;
+      part(root, "show").hidden = false;
       draw();
     },
   };
