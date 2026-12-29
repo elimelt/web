@@ -1,6 +1,6 @@
 // The log of the nine commands meets a server that another laptop changed.
-// Coda's side is a replay with the checks of Kistler and Satyanarayanan (1992),
-// section 4.5.2. Git's side was recorded by git_session.py.
+// Coda's side is a model: the log cancelled by the rules of today's client, replayed
+// with the checks of Kistler and Satyanarayanan (1992), section 4.5.2. Git's side was recorded by git_session.py.
 
 import recorded from "../../../../../../../content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments/git-session.json" with { type: "json" };
 import type { Rec } from "../log/cml.ts";

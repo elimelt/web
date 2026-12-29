@@ -11,5 +11,5 @@ define("other-laptop", (root) => {
   enable(root);
   const now = radios.find((r) => r.checked);
   if (now) show(now.value);
-  return { apply: show, target: () => part(root, "detail") };
+  return { apply: show, target: () => root.querySelector(".ol-row:has(input:checked)") };
 });

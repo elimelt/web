@@ -41,6 +41,7 @@ define("disconnected-log", (root) => {
       texts = add ? [...TRIP, ...cmds] : cmds;
       draw();
     },
-    target: () => part(root, "sum"),
+    // The top, so that the commands and the log are on the screen, not only the sum.
+    target: () => root.querySelector(".dl-have"),
   };
 });

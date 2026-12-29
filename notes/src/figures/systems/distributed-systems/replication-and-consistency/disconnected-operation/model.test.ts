@@ -84,6 +84,10 @@ test("what a plain push checks, as recorded", () => {
   }
 });
 
+test("a merge of two sales keeps one of them, as recorded", () => {
+  assert.deepEqual(recorded.count, { clean: true, left: "9" });
+});
+
 test("odd input is refused, never thrown", () => {
   for (const t of ["", "rm", "rm /", "rm ..", "mv a", "fly", "mkdir tmp/tmp", "mv notes.txt notes.txt", "rmdir notes.txt", "write x/y/z", "cat \u0000", "write <b>"]) assert.ok(play([t]).lines[0].error, t);
   assert.ok(play(["mkdir a", "mkdir a/b", "mv a a/b"]).lines[2].error);
