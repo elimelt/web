@@ -1,13 +1,8 @@
 ---
 title: Deep Learning
-category: Deep Learning
+category: Machine Learning
 tags:
-  - deep learning
-  - neural networks
-  - transformers
-  - cnn
-  - rnn
-  - diffusion
+  - neural-networks
 date: 2026-07-31
 updated: 2026-12-22
 authors:

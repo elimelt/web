@@ -5,10 +5,8 @@ aliases:
   - systems/operating-systems/lecture-notes/kernel-abstraction
 category: Operating Systems
 tags:
-  - hardware-modes
-  - kernel-mode
-  - user-mode
-  - dual-mode-operation
+  - system-calls
+  - interrupts
 date: 2024-01-08
 updated: 2026-12-22
 authors:
