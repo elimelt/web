@@ -22,7 +22,7 @@ const LEFT = (share: number): string => `${((at(share) / WIDTH) * 100).toFixed(2
 const height = (r: number): number => 6 + ((r * 0.6180339887) % 1) * (HEIGHT - 12);
 
 export const cell = (k: Size, subset: Subset, ticket: Ticket) => data[k][subset][ticket];
-export const dotsPath = (k: Size, subset: Subset, ticket: Ticket): string => cell(k, subset, ticket).runs.map((e, r) => `M${at(e).toFixed(1)} ${height(r).toFixed(1)}h0`).join("");
+export const dotsPath = (k: Size, subset: Subset, ticket: Ticket): string => cell(k, subset, ticket).runs.map((e, r) => `M${at(e).toFixed(1)} ${height(r).toFixed(1)}h.1`).join("");
 
 const times = (e: number): string => (e < 1.995 ? e.toFixed(2) : e.toFixed(1));
 export const rangeHtml = (k: Size, subset: Subset, ticket: Ticket): string => {
@@ -34,7 +34,7 @@ const NAMES: Record<Ticket, string> = { plain: "<i>u</i>", weighted: "<i>u</i> /
 
 function row(k: Size, subset: Subset, ticket: Ticket, named: boolean): string {
   const { low, high } = cell(k, subset, ticket);
-  return `<div class="sr-row"><p class="sr-head">${named ? `<span class="sr-ticket">ticket ${NAMES[ticket]}</span> ` : ""}<span data-part="range-${ticket}">${rangeHtml(k, subset, ticket)}</span></p>
+  return `<div class="sr-row"><p class="sr-head">${named ? `<span class="sr-ticket">ticket ${NAMES[ticket]}</span> ` : "Each dot is one of 200 samples. "}<span data-part="range-${ticket}">${rangeHtml(k, subset, ticket)}</span></p>
 <div class="sr-plot"><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="none" role="img" aria-label="200 estimates, nine in ten between ${times(low)} and ${times(high)} times the truth"><path class="sr-truth" d="M${at(1).toFixed(1)} 0V${HEIGHT}"/><path class="sr-dots" data-part="dots-${ticket}" d="${dotsPath(k, subset, ticket)}"/></svg></div></div>`;
 }
 
@@ -46,7 +46,7 @@ export function render(live: boolean): string {
   const bar = live
     ? `<div class="sr-bar"><span role="radiogroup" aria-label="Views of">views of ${radios("subset", Object.entries(SUBSETS), subset)}</span><span role="radiogroup" aria-label="Records kept">from ${radios("k", SIZES.map((s) => [s, Number(s).toLocaleString("en-US")]), k)} records</span></div>`
     : "";
-  const ticks = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((v) => `<span${v === 1 ? ' class="sr-one"' : ""} style="left:${LEFT(v)}">${v === 1 ? "truth" : `${v}×`}</span>`).join("");
+  const ticks = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((v) => `<span${v === 1 ? ' class="sr-one"' : v === 0.2 || v === 20 ? ' class="sr-spare"' : ""} style="left:${LEFT(v)}">${v === 1 ? "truth" : `${v}×`}</span>`).join("");
   return `${bar}${row(k, subset, "plain", live)}${live ? row(k, subset, "weighted", true) : ""}
 <div class="sr-ticks" aria-hidden="true">${ticks}</div>`;
 }

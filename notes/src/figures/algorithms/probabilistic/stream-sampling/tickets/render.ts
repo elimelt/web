@@ -36,14 +36,14 @@ export function dotsPath(d: Draw): string {
   return [...rows].sort((a, b) => a[0] - b[0]).map(([row, cells]) => {
     let at = -1;
     return [...cells].sort((a, b) => a - b).map((c) => {
-      const step = at < 0 ? `M${c * 2} ${row * 2}h0` : `m${(c - at) * 2} 0h0`;
+      const step = at < 0 ? `M${c * 2} ${row * 2}h.1` : `m${((c - at) * 2 - 0.1).toFixed(1)} 0h.1`;
       at = c;
       return step;
     }).join("");
   }).join("");
 }
 
-export const keptPath = (d: Draw, ids: ArrayLike<number>): string => Array.from(ids, (i) => `M${x(i).toFixed(1)} ${y(d.u[i]).toFixed(1)}h0`).join("");
+export const keptPath = (d: Draw, ids: ArrayLike<number>): string => Array.from(ids, (i) => `M${x(i).toFixed(1)} ${y(d.u[i]).toFixed(1)}h.1`).join("");
 
 /** u = t, or u = wt until it reaches 1. A stair where whole numbers of views show, then straight. */
 export function linePath(kind: Ticket, t: number): string {
@@ -67,8 +67,11 @@ const TOP = (py: number): string => `${((py / HEIGHT) * 100).toFixed(2)}%`;
 
 /** The words that belong to the line and move with it. */
 export function marksHtml(kind: Ticket, s: Sample): string {
-  const start = y(s.t);
-  const near = `<span class="tk-mark" style="left:0;top:${TOP(start)}">cut-off <i>t</i> = 1/${odds(s.t)}</span>`;
+  // Under the line and to its right, where the drawing is emptiest.
+  const px = kind === "plain" ? WIDTH * 0.8 : across(1 / s.t) * 0.72;
+  const u = kind === "plain" ? s.t : 2 ** ((px / WIDTH) * DOUBLINGS) * s.t;
+  // With many records kept there is no empty place for it, and the line is known by then.
+  const near = kind === "weighted" && 1 / s.t < 200 ? "" : `<span class="tk-mark" style="left:${LEFT(px)};top:${TOP(y(u))}"><i>u</i> = ${kind === "plain" ? "<i>t</i>" : "<i>w</i> · <i>t</i>"}</span>`;
   if (kind === "plain" || 1 / s.t >= 2 ** DOUBLINGS) return near;
   return `${near}<span class="tk-sure" style="left:${LEFT(across(1 / s.t))}"><span>from ${count(Math.ceil(1 / s.t))} views<br>all stay</span></span>`;
 }
@@ -76,7 +79,7 @@ export function marksHtml(kind: Ticket, s: Sample): string {
 export function readHtml(kind: Ticket, k: number, s: Sample): string {
   const off = Math.round((s.estimate / VIEWS - 1) * 100);
   const how = off === 0 ? "within 1% of" : `${Math.abs(off)}% ${off < 0 ? "below" : "above"}`;
-  return `The ${count(k)} kept records say <b>${count(Math.round(s.estimate))}</b> views, ${how} the true ${count(VIEWS)}.`;
+  return `The cut-off <i>t</i> is 1/${odds(s.t)}. The ${count(k)} kept records say <b>${count(Math.round(s.estimate))}</b> views, ${how} the true ${count(VIEWS)}.`;
 }
 
 export const split = (s: Sample, kind: Ticket): { lucky: number[]; sure: number[] } => {
